@@ -51,6 +51,7 @@ func TestAllNativeCapabilitiesUseSelectedTransport(t *testing.T) {
 					request = invocationRequest(t, definition, capability.Key, input, credential)
 				}
 				calls := 0
+				respond := atlassianServerSession(t, request)
 				adapter.providerHTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 					t.Error("native request fell back to core provider transport")
 					return nil, errors.New("fixture core route forbidden")
@@ -61,7 +62,7 @@ func TestAllNativeCapabilitiesUseSelectedTransport(t *testing.T) {
 						t.Fatal("native request changed credential")
 					}
 					if server {
-						return atlassianServerResponse(t, request, r), nil
+						return respond(r), nil
 					}
 					if r.URL.Host != key+".example.test" {
 						t.Fatal("native request escaped configured origin")

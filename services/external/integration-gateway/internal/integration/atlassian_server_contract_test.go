@@ -107,7 +107,8 @@ func validateAtlassianWireRequest(t *testing.T, invocation Request, request *htt
 	if prefix == "/" {
 		prefix = ""
 	}
-	if !strings.HasPrefix(copy.URL.Path, prefix+"/rest/api/") {
+	if !strings.HasPrefix(copy.URL.Path, prefix+"/rest/api/") &&
+		!(invocation.Operation == confluenceInlineCreate && copy.URL.Path == prefix+"/rest/inlinecomments/1.0/comments") {
 		t.Fatal("wire request escaped configured API context")
 	}
 	copy.URL.Path, copy.URL.RawPath = strings.TrimPrefix(copy.URL.Path, prefix), ""

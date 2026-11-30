@@ -22,7 +22,7 @@ func TestCredentialResourcePermissionProfile(t *testing.T) {
 			if key == "confluence-server-dc" && capability.Key == "confluence.page.update" {
 				want = CredentialResourcePermissionConfluencePageUpdateV1
 			}
-			if key == "confluence-server-dc" && (capability.Key == "confluence.page.comment.create" || capability.Key == "confluence.page.create") {
+			if key == "confluence-server-dc" && (capability.Key == "confluence.page.comment.create" || capability.Key == "confluence.page.comment.inline.create" || capability.Key == "confluence.page.create") {
 				want = CredentialResourcePermissionConfluenceContentCreateV1
 			}
 			if key == "jira-server-dc" {

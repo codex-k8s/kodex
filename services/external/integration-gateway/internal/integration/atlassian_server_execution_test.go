@@ -40,6 +40,8 @@ func atlassianServerInput(operation string) map[string]any {
 		return map[string]any{"page_id": "101", "expected_version": 2, "title": "Updated fixture", "body": "<p>new</p>"}
 	case "confluence.page.comment.list":
 		return map[string]any{"page_id": "101", "limit": 2}
+	case confluenceInlineCreate:
+		return map[string]any{"page_id": "101", "expected_version": 2, "original_selection": "old", "body": "Comment <not markup>"}
 	case "confluence.page.comment.create":
 		return map[string]any{"page_id": "101", "body": "Comment <not markup>"}
 	default:
@@ -164,7 +166,8 @@ func atlassianServerResponse(t *testing.T, invocation Request, request *http.Req
 			t.Fatalf("unsupported Jira Server call: %s %s", request.Method, path)
 		}
 	} else {
-		if request.URL.Host != "confluence.example.invalid" || !strings.HasPrefix(request.URL.Path, "/docs/rest/api/") {
+		if request.URL.Host != "confluence.example.invalid" || !strings.HasPrefix(request.URL.Path, "/docs/rest/api/") &&
+			!(invocation.Operation == confluenceInlineCreate && request.URL.Path == "/docs/rest/inlinecomments/1.0/comments") {
 			t.Fatalf("wrong Confluence Server route: %s", request.URL)
 		}
 		path := strings.TrimPrefix(request.URL.Path, "/docs/rest/api")
@@ -175,6 +178,20 @@ func atlassianServerResponse(t *testing.T, invocation Request, request *http.Req
 			value = map[string]any{"id": 42, "key": "DEMO", "name": "Fixture"}
 		case request.Method == http.MethodGet && path == "/content/101":
 			value = confluenceServerPageFixture("101", "Fixture", 2)
+		case request.Method == http.MethodPost && path == "/docs/rest/inlinecomments/1.0/comments":
+			var payload struct {
+				ContainerID, ContainerVersion, Body, OriginalSelection string
+				NumMatches, MatchIndex                                 int
+			}
+			if json.NewDecoder(request.Body).Decode(&payload) != nil || payload.ContainerID != "101" || payload.ContainerVersion != "2" ||
+				payload.OriginalSelection != "old" || payload.NumMatches != 1 || payload.MatchIndex != 0 || payload.Body != "<p>Comment &lt;not markup&gt;</p>" {
+				t.Fatal("inline POST lost version, unique text or escaped body")
+			}
+			value = map[string]any{"id": "104", "markerRef": "fixture-marker"}
+		case request.Method == http.MethodGet && path == "/content/104" && invocation.Operation == confluenceInlineCreate:
+			comment := confluenceServerCommentFixture("104", "101", "<p>Comment &lt;not markup&gt;</p>")
+			comment["extensions"] = map[string]any{"location": "inline", "inlineProperties": map[string]string{"originalSelection": "old", "markerRef": "fixture-marker"}}
+			value = comment
 		case request.Method == http.MethodGet && path == "/content/101/child/comment":
 			value = map[string]any{"start": 0, "limit": 2, "size": 1,
 				"results": []any{confluenceServerCommentFixture("103", "101", "<p>Existing</p>")}}
@@ -224,6 +241,32 @@ func atlassianServerResponse(t *testing.T, invocation Request, request *http.Req
 	return response
 }
 
+// atlassianServerSession keeps the synthetic inline marker across the write and its readback.
+// atlassianServerSession сохраняет синтетический маркер между записью и контрольным чтением.
+func atlassianServerSession(t *testing.T, invocation Request) func(*http.Request) *http.Response {
+	t.Helper()
+	inlineWritten := false
+	return func(r *http.Request) *http.Response {
+		response := atlassianServerResponse(t, invocation, r)
+		if invocation.Operation != confluenceInlineCreate {
+			return response
+		}
+		if r.Method == http.MethodPost {
+			inlineWritten = true
+		}
+		if !inlineWritten || r.URL.Path != "/docs/rest/api/content/101" {
+			return response
+		}
+		_ = response.Body.Close()
+		page := confluenceServerPageFixture("101", "Fixture", 2)
+		page["body"] = map[string]any{"storage": map[string]string{
+			"value": `<p><ac:inline-comment-marker ac:ref="fixture-marker">old</ac:inline-comment-marker></p>`, "representation": "storage"}}
+		updated, _ := json.Marshal(page)
+		response.Body = io.NopCloser(strings.NewReader(string(updated)))
+		return response
+	}
+}
+
 // jiraServerCommentFixture carries synthetic provider attribution that the ordinary tool result must omit.
 // jiraServerCommentFixture содержит синтетические данные автора, которые исключаются из обычного ответа инструмента.
 func jiraServerCommentFixture(id string) map[string]any {
@@ -250,11 +293,12 @@ func testAtlassianServerCapabilities(t *testing.T, key string) {
 			credential := testCredential(t, adapter, "synthetic-server-token")
 			request := atlassianServerInvocation(t, adapter, key, capability.Key, atlassianServerInput(capability.Key), credential)
 			mutations := 0
+			respond := atlassianServerSession(t, request)
 			adapter.providerHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.Method != http.MethodGet {
 					mutations++
 				}
-				return atlassianServerResponse(t, request, r), nil
+				return respond(r), nil
 			})}
 			result, err := adapter.Execute(t.Context(), request)
 			if err != nil || result.Receipt.ProviderEffectRef == "" {

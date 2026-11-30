@@ -1,8 +1,9 @@
 openapi: 3.0.3
 info:
-  version: 1.3.0
+  version: 1.4.0
   description: Самостоятельно описанный ограниченный контракт по официальной документации;
-    это не полный официальный OpenAPI и не grant.
+    это не полный официальный OpenAPI и не grant. Запись inline использует
+    отдельный versioned API встроенного плагина Confluence Data Center.
   title: Confluence Server / Data Center — ограниченный REST v1
 security:
 - bearerAuth: []
@@ -16,6 +17,15 @@ components:
       type: http
       scheme: basic
   schemas:
+    InlineCommentAcknowledgment:
+      type: object
+      required: [id, markerRef]
+      properties:
+        id:
+          oneOf:
+          - {type: string, pattern: '^[0-9]+$', maxLength: 64}
+          - {type: integer, minimum: 1}
+        markerRef: {type: string, minLength: 1, maxLength: 256}
     PageCreate:
       type: object
       properties:
@@ -397,6 +407,43 @@ components:
       - space
       - version
 paths:
+  /rest/inlinecomments/1.0/comments:
+    post:
+      operationId: confluence.page.comment.inline.create
+      description: Создание одного нового обсуждения к уникальной цитате. Это маршрут встроенного плагина, поставляемого с Confluence 8.5.9, и отдельный ограниченный контракт.
+      externalDocs:
+        url: https://jira.atlassian.com/browse/CONFSERVER-58176
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [containerId, containerVersion, originalSelection, body, matchIndex, numMatches, parentCommentId, lastFetchTime, serializedHighlights]
+              properties:
+                containerId: {type: string, pattern: '^[0-9]+$', maxLength: 64}
+                containerVersion: {type: string, pattern: '^[0-9]+$', maxLength: 10}
+                originalSelection: {type: string, minLength: 1, maxLength: 500}
+                body: {type: string, minLength: 1, maxLength: 50000}
+                matchIndex: {type: integer, enum: [0]}
+                numMatches: {type: integer, enum: [1]}
+                parentCommentId: {type: string, enum: ['0']}
+                lastFetchTime: {type: string, pattern: '^[0-9]+$', maxLength: 16}
+                serializedHighlights: {type: string, enum: ['[]']}
+      responses:
+        '200':
+          description: Идентификатор ответа и нативный маркер. Runtime отдельно проверяет комментарий и привязку в storage страницы.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InlineCommentAcknowledgment'}
+        '201':
+          description: Идентификатор созданного комментария и нативный маркер.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InlineCommentAcknowledgment'}
+        default:
+          description: Закрытый отказ либо неизвестный результат записи. Автоматически повторять POST нельзя.
   /rest/api/user/current:
     get:
       operationId: confluence.identity.read
@@ -704,7 +751,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ContentVersion'
+                oneOf:
+                - {$ref: '#/components/schemas/ContentVersion'}
+                - {$ref: '#/components/schemas/FooterComment'}
         '400':
           description: Закрытый отказ; ошибочное тело не выдаёт полномочия и не разрешает
             повтор неизвестного write.
