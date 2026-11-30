@@ -349,6 +349,8 @@ func (adapter *Adapter) executeConfluenceServer(ctx context.Context, request Req
 		return adapter.createConfluenceServerPage(ctx, request, capability, configuration, input)
 	case "confluence.page.update":
 		return adapter.updateConfluenceServerPage(ctx, request, capability, configuration, input)
+	case confluenceInlineCreate:
+		return adapter.createConfluenceServerInlineComment(ctx, request, capability, configuration, input)
 	case "confluence.page.comment.list", "confluence.page.comment.create":
 		return adapter.executeConfluenceServerComment(ctx, request, capability, configuration, input)
 	default:

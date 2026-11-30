@@ -460,7 +460,7 @@ func (adapter *Adapter) Execute(ctx context.Context, request Request) (Result, e
 	defer cancel()
 	request.permissionEffect = nil
 	if request.PersonalCredentialAdmission && request.ResourcePermissionProfile != "" || capability.ResourceScope.Kind == "GITLAB_SCOPE" || capability.ResourceScope.Kind == "GITHUB_SCOPE" || definition.Spec.Adapter == "SENTRY" || definition.Spec.Adapter == "OBSERVABILITY" ||
-		definition.Metadata.Key == confluenceServerDefinition && request.Operation == "confluence.page.comment.create" {
+		definition.Metadata.Key == confluenceServerDefinition && (request.Operation == "confluence.page.comment.create" || request.Operation == confluenceInlineCreate) {
 		request.permissionEffect = &permissionEffectObservation{}
 	}
 	var result Result

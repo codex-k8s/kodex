@@ -2,7 +2,7 @@ apiVersion: integrations.kodex.io/v1
 kind: IntegrationPackage
 metadata:
   key: confluence-server-dc
-  version: 1.5.0
+  version: 1.6.0
   origin: SHIPPED
 spec:
   name: Confluence Server / Data Center
@@ -105,6 +105,30 @@ spec:
     - {key: id, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
     - {key: page_id, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
     - {key: version, type: INTEGER, required: true, minimum: 1, maximum: 2147483647}
+    execution: {idempotency: EFFECT_KEY, timeoutSeconds: 30, maxAttempts: 1, retryBackoffMilliseconds: 500}
+  - key: confluence.page.comment.inline.create
+    name: Добавить комментарий к фрагменту страницы
+    description: Добавляет один комментарий к точной уникальной цитате из указанной версии текущей страницы. Выбирайте текст из одного обычного абзаца или пункта списка. Перед новым действием после неизвестного результата прочитайте inline-комментарии страницы.
+    operation: confluence.page.comment.inline.create
+    risk: WRITE
+    approvalPolicy: HUMAN_EACH_EFFECT
+    allowedApprovalPolicies: [NONE, HUMAN_EACH_EFFECT, HUMAN_SCOPED]
+    approvalScope:
+      name: Фрагмент страницы
+      requiredInputPaths: [/page_id, /original_selection]
+      limits: {durationSeconds: 604800, maxEffects: 10000}
+    resourceScope: {kind: CONFLUENCE_SPACE, connectionFields: [base_url, context_path, space_key]}
+    inputFields:
+    - {key: space_key, type: STRING, format: IDENTIFIER, required: false, maximumLength: 64}
+    - {key: page_id, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
+    - {key: expected_version, type: INTEGER, required: true, minimum: 1, maximum: 2147483647}
+    - {key: original_selection, type: STRING, format: PLAIN, required: true, maximumLength: 500}
+    - {key: body, type: STRING, format: PLAIN, required: true, maximumLength: 8192}
+    outputFields:
+    - {key: id, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
+    - {key: page_id, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
+    - {key: version, type: INTEGER, required: true, minimum: 1, maximum: 2147483647}
+    - {key: marker_ref, type: STRING, format: PLAIN, required: true, maximumLength: 256}
     execution: {idempotency: EFFECT_KEY, timeoutSeconds: 30, maxAttempts: 1, retryBackoffMilliseconds: 500}
   - key: confluence.identity.read
     name: Проверить текущую учётную запись
