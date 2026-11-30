@@ -2,7 +2,7 @@ apiVersion: integrations.kodex.io/v1
 kind: IntegrationPackage
 metadata:
   key: confluence-server-dc
-  version: 1.4.0
+  version: 1.5.0
   origin: SHIPPED
 spec:
   name: Confluence Server / Data Center
@@ -63,8 +63,8 @@ spec:
     maxAttempts: 3
   capabilities:
   - key: confluence.page.comment.list
-    name: Прочитать комментарии под страницей
-    description: Читает одну страницу комментариев под текущей страницей в заданном пространстве. Возвращает ID, версию и текст комментария.
+    name: Прочитать комментарии страницы
+    description: Читает одну страницу обычных комментариев (footer, по умолчанию) или комментариев к фрагменту (inline) в заданном пространстве. Возвращает ID, версию и текст, а для inline — исходный выделенный фрагмент и идентификатор привязки.
     operation: confluence.page.comment.list
     risk: READ
     approvalPolicy: NONE
@@ -79,6 +79,7 @@ spec:
     - {key: page_id, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
     - {key: limit, type: INTEGER, required: false, minimum: 1, maximum: 20}
     - {key: cursor, type: STRING, format: PLAIN, required: false, maximumLength: 16}
+    - {key: location, type: STRING, format: PLAIN, required: false, maximumLength: 6, allowedValues: [footer, inline]}
     outputFields:
     - {key: count, type: INTEGER, required: true, minimum: 0, maximum: 20}
     - {key: comments, type: STRING, format: PLAIN, required: true, maximumLength: 65536}

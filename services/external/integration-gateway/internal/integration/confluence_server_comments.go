@@ -13,25 +13,36 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 )
 
-// confluenceServerFooterComment carries the comment identity and its page container, version and storage text.
-// confluenceServerFooterComment хранит идентификацию комментария, страницу, версию и содержимое storage.
-type confluenceServerFooterComment struct {
+// confluenceServerComment carries the provider's comment identity, page, version and optional inline anchor.
+// confluenceServerComment хранит идентификацию комментария, страницу, версию и необязательную привязку к фрагменту.
+type confluenceServerComment struct {
 	ID, Type, Status string
 	Container        struct{ ID, Type string }
-	Extensions       struct{ Location string }
-	Version          struct{ Number int64 }
-	Body             struct {
+	Extensions       struct {
+		Location         string
+		InlineProperties struct{ OriginalSelection, MarkerRef string }
+	}
+	Version struct{ Number int64 }
+	Body    struct {
 		Storage struct{ Value, Representation string }
 	}
 }
 
-// validForPage accepts a current footer comment with the exact verified page as its container.
-// validForPage принимает актуальный комментарий под страницей с точно сверенным контейнером.
-func (comment confluenceServerFooterComment) validForPage(pageID string) bool {
-	return decimalID(comment.ID) && comment.ID != pageID && comment.Type == "comment" && comment.Status == "current" &&
-		comment.Container.ID == pageID && comment.Container.Type == "page" &&
-		(comment.Extensions.Location == "" || comment.Extensions.Location == "footer") &&
-		comment.Version.Number > 0 && comment.Version.Number <= 2147483647 && comment.Body.Storage.Representation == "storage"
+// validForPage also requires a bounded original selection and marker for inline reads.
+// validForPage для inline-чтения также требует ограниченные по размеру исходный фрагмент и маркер.
+func (comment confluenceServerComment) validForPage(pageID, location string) bool {
+	if !decimalID(comment.ID) || comment.ID == pageID || comment.Type != "comment" || comment.Status != "current" ||
+		comment.Container.ID != pageID || comment.Container.Type != "page" || comment.Version.Number < 1 ||
+		comment.Version.Number > 2147483647 || comment.Body.Storage.Representation != "storage" {
+		return false
+	}
+	if location == "footer" {
+		return comment.Extensions.Location == "" || comment.Extensions.Location == "footer"
+	}
+	anchor := comment.Extensions.InlineProperties
+	return location == "inline" && (comment.Extensions.Location == "inline" || comment.Extensions.Location == "") &&
+		strings.TrimSpace(anchor.OriginalSelection) != "" && len(anchor.OriginalSelection) <= 8192 &&
+		strings.TrimSpace(anchor.MarkerRef) != "" && len(anchor.MarkerRef) <= 256
 }
 
 // executeConfluenceServerComment resolves the current parent page in the configured space before listing or adding footer comments.
@@ -41,6 +52,7 @@ func (adapter *Adapter) executeConfluenceServerComment(ctx context.Context, requ
 	var value struct {
 		PageID       string `json:"page_id"`
 		Body, Cursor string
+		Location     string
 		Limit        int
 	}
 	if decodeProviderJSON(input, &value) != nil || !decimalID(value.PageID) {
@@ -66,7 +78,19 @@ func (adapter *Adapter) executeConfluenceServerComment(ctx context.Context, requ
 		return Result{}, &SafeError{Code: "INTEGRATION_REQUEST_REJECTED"}
 	}
 	path := "/content/" + value.PageID + "/child/comment"
-	query := url.Values{"expand": {"container,version,body.storage"}, "location": {"footer"},
+	location := value.Location
+	if location == "" {
+		location = "footer"
+	}
+	expand := "container,version,body.storage"
+	switch location {
+	case "footer":
+	case "inline":
+		expand += ",extensions.inlineProperties"
+	default:
+		return Result{}, &SafeError{Code: "INTEGRATION_REQUEST_REJECTED"}
+	}
+	query := url.Values{"expand": {expand}, "location": {location},
 		"start": {strconv.Itoa(offset)}, "limit": {strconv.Itoa(limit)}}
 	response, err := adapter.confluenceServerJSON(ctx, request, capability, configuration, http.MethodGet, path, query, nil, "")
 	if err != nil {
@@ -74,7 +98,7 @@ func (adapter *Adapter) executeConfluenceServerComment(ctx context.Context, requ
 	}
 	var page struct {
 		Start, Limit, Size *int
-		Results            []confluenceServerFooterComment
+		Results            []confluenceServerComment
 		Links              struct{ Next string } `json:"_links"`
 	}
 	if decodeProviderJSON(response, &page) != nil || page.Start == nil || page.Limit == nil || page.Size == nil ||
@@ -84,11 +108,17 @@ func (adapter *Adapter) executeConfluenceServerComment(ctx context.Context, requ
 	comments := make([]map[string]any, 0, len(page.Results))
 	seen := make(map[string]bool, len(page.Results))
 	for _, item := range page.Results {
-		if !item.validForPage(value.PageID) || seen[item.ID] {
+		if !item.validForPage(value.PageID, location) || seen[item.ID] {
 			return Result{}, &SafeError{Code: "INTEGRATION_RESPONSE_INVALID"}
 		}
 		seen[item.ID] = true
-		comments = append(comments, map[string]any{"id": item.ID, "version": item.Version.Number, "body": item.Body.Storage.Value})
+		comment := map[string]any{"id": item.ID, "version": item.Version.Number, "body": item.Body.Storage.Value}
+		if location == "inline" {
+			anchor := item.Extensions.InlineProperties
+			comment["original_selection"] = anchor.OriginalSelection
+			comment["marker_ref"] = anchor.MarkerRef
+		}
+		comments = append(comments, comment)
 	}
 	next, err := confluenceServerNextOffset(configuration, path, query, offset, *page.Limit, len(comments), page.Links.Next)
 	if err != nil {
@@ -126,7 +156,7 @@ func (adapter *Adapter) createConfluenceServerComment(ctx context.Context, reque
 	if err != nil {
 		return Result{}, err
 	}
-	var comment confluenceServerFooterComment
+	var comment confluenceServerComment
 	if decodeProviderJSON(response, &comment) != nil || !decimalID(comment.ID) || comment.ID == pageID || comment.Type != "comment" {
 		return Result{}, &UnknownOutcomeError{}
 	}
@@ -136,7 +166,7 @@ func (adapter *Adapter) createConfluenceServerComment(ctx context.Context, reque
 		// Server/DC может опустить expanded поля в ответе. Сверяем точный объект отдельным чтением без повтора записи.
 		observed, err := adapter.confluenceServerJSON(ctx, request, capability, configuration, http.MethodGet, "/content/"+id,
 			url.Values{"expand": {"container,version,body.storage"}}, nil, "")
-		comment = confluenceServerFooterComment{}
+		comment = confluenceServerComment{}
 		if err != nil || decodeProviderJSON(observed, &comment) != nil || comment.ID != id || !comment.matchesCreate(pageID, expected, marker) {
 			return Result{}, &UnknownOutcomeError{}
 		}
@@ -146,8 +176,8 @@ func (adapter *Adapter) createConfluenceServerComment(ctx context.Context, reque
 
 // matchesCreate verifies the acknowledged comment's parent, first version and exact body. Confluence may strip the HTML marker.
 // matchesCreate сверяет страницу, первую версию и точный текст комментария из ответа Confluence. Он может удалить HTML-маркер.
-func (comment confluenceServerFooterComment) matchesCreate(pageID, expected, marker string) bool {
+func (comment confluenceServerComment) matchesCreate(pageID, expected, marker string) bool {
 	storage := strings.TrimSpace(comment.Body.Storage.Value)
 	body := strings.TrimSpace(strings.TrimSuffix(storage, marker))
-	return comment.validForPage(pageID) && comment.Version.Number == 1 && body == expected
+	return comment.validForPage(pageID, "footer") && comment.Version.Number == 1 && body == expected
 }
