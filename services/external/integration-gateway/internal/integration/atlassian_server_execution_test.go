@@ -188,7 +188,7 @@ func atlassianServerResponse(t *testing.T, invocation Request, request *http.Req
 			}
 			value = map[string]any{"start": 0, "limit": 2, "size": len(pages), "results": pages, "_links": map[string]any{}}
 		case request.Method == http.MethodPost && path == "/content" && invocation.Operation == "confluence.page.comment.create":
-			var payload confluenceServerFooterComment
+			var payload confluenceServerComment
 			if json.NewDecoder(request.Body).Decode(&payload) != nil || payload.Type != "comment" || payload.Container.ID != "101" || payload.Container.Type != "page" ||
 				payload.Body.Storage.Representation != "storage" || payload.Body.Storage.Value != "<p>Comment &lt;not markup&gt;</p>\n"+confluenceServerMarker(invocation) {
 				t.Fatal("Server comment lost its exact parent, escaped text or effect marker")

@@ -50,6 +50,54 @@ func TestConfluenceServerCommentListingChecksScopeAndCursor(t *testing.T) {
 	}
 }
 
+// TestConfluenceServerInlineCommentListing verifies the explicit inline selector and preserves the provider's exact marker and quote.
+// TestConfluenceServerInlineCommentListing проверяет явный выбор inline и сохраняет точный маркер и цитату провайдера.
+func TestConfluenceServerInlineCommentListing(t *testing.T) {
+	for _, scenario := range []struct{ name, location, selection, marker string }{
+		{"inline", "inline", "Selected paragraph", "fixture-marker-1"},
+		{"missing selection", "inline", "", "fixture-marker-1"},
+		{"footer on inline request", "footer", "Selected paragraph", "fixture-marker-1"},
+		{"missing marker", "inline", "Selected paragraph", ""},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			adapter := testAdapter(t)
+			credential := testCredential(t, adapter, "synthetic-server-token")
+			operation := "confluence.page.comment.list"
+			request := atlassianServerInvocation(t, adapter, confluenceServerDefinition, operation,
+				map[string]any{"page_id": "101", "location": "inline", "limit": 2}, credential)
+			adapter.providerHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if !strings.HasSuffix(r.URL.Path, "/child/comment") {
+					return atlassianServerResponse(t, request, r), nil
+				}
+				query := r.URL.Query()
+				if query.Get("location") != "inline" || !strings.Contains(query.Get("expand"), "extensions.inlineProperties") {
+					t.Fatalf("invalid inline selector: %v", query)
+				}
+				item := confluenceServerCommentFixture("103", "101", "<p>Fixture</p>")
+				item["extensions"] = map[string]any{"location": scenario.location, "inlineProperties": map[string]string{
+					"originalSelection": scenario.selection, "markerRef": scenario.marker,
+				}}
+				body, _ := json.Marshal(map[string]any{"start": 0, "limit": 2, "size": 1, "results": []any{item}})
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(body))), Request: r}, nil
+			})}
+			result, err := adapter.Execute(t.Context(), request)
+			if scenario.name != "inline" {
+				if err == nil {
+					t.Fatal("unproven inline anchor accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire, err := json.Marshal(result)
+			if err != nil || !strings.Contains(string(wire), scenario.marker) || !strings.Contains(string(wire), scenario.selection) {
+				t.Fatal("inline anchor missing from managed result")
+			}
+		})
+	}
+}
+
 // TestConfluenceServerCommentWriteIsSingleAttempt covers wrong parent and a lost provider response without issuing a second POST.
 // TestConfluenceServerCommentWriteIsSingleAttempt проверяет чужую страницу и потерю ответа без второго POST.
 func TestConfluenceServerCommentWriteIsSingleAttempt(t *testing.T) {
