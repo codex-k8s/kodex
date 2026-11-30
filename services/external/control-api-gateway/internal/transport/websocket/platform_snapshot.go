@@ -196,7 +196,7 @@ func (server *Server) projectPlatformSnapshot(ctx context.Context, kind, project
 
 // projectPlatformSnapshotPage composes one kind's fresh typed owner reads, preserving explicit project context and separate organizational catalogs/cursors. It adds overview/gates, access registries, assistant/bootstrap and runtime/provider data only in their declared branches; financial summary is mandatory even when the typed provider-catalog size outcome permits a reduced catalog. Managed configurations keep four kind-specific page records. Optional denied/not-found parts are handled only at their existing branches; other failures abort this kind without inventing data. It returns projections, not authority or durable state.
 // projectPlatformSnapshotPage объединяет свежие типизированные чтения одного вида у владельцев, сохраняя явный контекст проекта и отдельные организационные каталоги с курсорами. Обзор, подтверждения, реестры доступа, помощник, bootstrap, runtime и provider добавляются только в своих ветвях; финансовая сводка обязательна даже при допустимом сокращении каталога по типизированному исходу размера. Управляемые конфигурации сохраняют четыре записи страниц по видам. Необязательные отказанные или отсутствующие части обрабатываются только в прежних ветвях; другие ошибки прерывают этот вид без выдуманных данных. Результат — проекции, а не полномочия или устойчивое состояние.
-func (server *Server) projectPlatformSnapshotPage(ctx context.Context, kind, projectRef string, localize func(string) string, assistantPageSize int32) (map[string]any, error) {
+func (server *Server) projectPlatformSnapshotPage(ctx context.Context, kind, projectRef string, localize func(string) string, pageSize int32) (map[string]any, error) {
 	scoped, err := scopedProjectContext(ctx, projectRef)
 	if err != nil {
 		return nil, err
@@ -320,11 +320,11 @@ func (server *Server) projectPlatformSnapshotPage(ctx context.Context, kind, pro
 		}
 		return snapshotWithCatalog(response, localize)
 	case "INTEGRATION_CONNECTION", "INTEGRATION_GRANT":
-		definitions, readErr := server.query.ListIntegrationDefinitions(ctx, &controlplanev1.ListIntegrationDefinitionsRequest{Page: platformPage()})
+		definitions, readErr := server.query.ListIntegrationDefinitions(ctx, &controlplanev1.ListIntegrationDefinitionsRequest{Page: &controlplanev1.PageRequest{PageSize: pageSize}})
 		if readErr != nil {
 			return nil, readErr
 		}
-		connections, readErr := server.query.ListIntegrationConnections(ctx, &controlplanev1.ListIntegrationConnectionsRequest{Page: platformPage()})
+		connections, readErr := server.query.ListIntegrationConnections(ctx, &controlplanev1.ListIntegrationConnectionsRequest{Page: &controlplanev1.PageRequest{PageSize: pageSize}})
 		if readErr != nil {
 			return nil, readErr
 		}
@@ -413,7 +413,7 @@ func (server *Server) projectPlatformSnapshotPage(ctx context.Context, kind, pro
 		if readErr != nil {
 			return nil, withPlatformSnapshotReadStage(platformSnapshotAssistantGetStage, readErr)
 		}
-		conversations, readErr := server.assistant.ListAssistantConversations(scoped, &controlplanev1.ListAssistantConversationsRequest{ProjectRef: projectRef, Page: &controlplanev1.PageRequest{PageSize: assistantPageSize}})
+		conversations, readErr := server.assistant.ListAssistantConversations(scoped, &controlplanev1.ListAssistantConversationsRequest{ProjectRef: projectRef, Page: &controlplanev1.PageRequest{PageSize: pageSize}})
 		if readErr != nil {
 			return nil, withPlatformSnapshotReadStage(platformSnapshotConversationListStage, readErr)
 		}
@@ -505,7 +505,7 @@ func (server *Server) projectPlatformSnapshotPage(ctx context.Context, kind, pro
 		if financeErr != nil {
 			return nil, financeErr
 		}
-		response, readErr := server.query.ListProviderAccounts(scoped, &controlplanev1.ListProviderAccountsRequest{Page: &controlplanev1.PageRequest{PageSize: assistantPageSize}})
+		response, readErr := server.query.ListProviderAccounts(scoped, &controlplanev1.ListProviderAccountsRequest{Page: &controlplanev1.PageRequest{PageSize: pageSize}})
 		if readErr != nil {
 			if providerCatalogOversized(readErr) {
 				return map[string]any{"catalog": map[string]any{"financialSummary": financeMap, "providerCatalogUnavailable": true}}, nil
@@ -624,13 +624,17 @@ func (multiplexer *sessionMultiplexer) boundedPlatformSnapshot(envelope generate
 	return multiplexer.boundedPlatformSnapshotWithin(multiplexer.ctx, envelope)
 }
 
-// boundedPlatformSnapshotWithin freshly reads/projects and measures the entire envelope against maximumFrameBytes under the supplied context. Only assistant/provider kinds halve whole owner pages to one; provider overflow may retain the verified financial summary with an unavailable-catalog flag. A successful live assistant read remembers only its scoped page size. Denials/errors are not retried as size failures, content is never truncated, and this method does not enqueue or advance a cursor.
-// boundedPlatformSnapshotWithin заново читает, проецирует и измеряет полный конверт относительно maximumFrameBytes в переданном контексте. Только виды помощника и провайдера делят целые owner-страницы до единицы; переполнение провайдера может сохранить проверенную финансовую сводку с признаком недоступного каталога. Успешное активное чтение помощника запоминает только размер страницы своей области. Отказы и ошибки не повторяются как ошибки размера, содержимое не усекается, очередь и курсор этот метод не меняет.
+// boundedPlatformSnapshotWithin freshly reads/projects and measures the entire envelope against maximumFrameBytes under the supplied context. Assistant, provider and integration kinds halve whole owner pages to one, keeping owner-issued pagination. Provider overflow may retain the verified financial summary with an unavailable-catalog flag. A successful live assistant read remembers only its scoped page size. Denials/errors are not retried as size failures, content is never truncated, and this method does not enqueue or advance a cursor.
+// boundedPlatformSnapshotWithin заново читает, проецирует и измеряет полный конверт относительно maximumFrameBytes в переданном контексте. Виды помощника, провайдера и интеграций уменьшают размер запрашиваемых страниц до единицы, сохраняя выданную владельцем пагинацию. Переполнение провайдера может сохранить проверенную финансовую сводку с признаком недоступного каталога. Успешное активное чтение помощника запоминает только размер страницы своей области. Отказы и ошибки не повторяются как ошибки размера, содержимое не усекается, очередь и курсор этот метод не меняет.
 func (multiplexer *sessionMultiplexer) boundedPlatformSnapshotWithin(ctx context.Context, envelope generated.PlatformSnapshotEnvelope) (generated.PlatformSnapshotEnvelope, error) {
 	initialPageSize := int32(platformSnapshotPageSize)
 	if envelope.Kind == generated.PlatformResourceKindSystemAssistant {
 		initialPageSize = multiplexer.assistantSnapshotInitialPageSize()
 	}
+	canReducePage := envelope.Kind == generated.PlatformResourceKindSystemAssistant ||
+		envelope.Kind == generated.PlatformResourceKindProviderAccount ||
+		envelope.Kind == generated.PlatformResourceKindIntegrationConnection ||
+		envelope.Kind == generated.PlatformResourceKindIntegrationGrant
 	for attempt, pageSize := 1, initialPageSize; ; attempt, pageSize = attempt+1, max(1, pageSize/2) {
 		started := time.Now()
 		parentBudget := runSnapshotParentBudget(ctx, started)
@@ -678,7 +682,7 @@ func (multiplexer *sessionMultiplexer) boundedPlatformSnapshotWithin(ctx context
 				return envelope, nil
 			}
 		}
-		if (envelope.Kind != generated.PlatformResourceKindSystemAssistant && envelope.Kind != generated.PlatformResourceKindProviderAccount) || pageSize == 1 {
+		if !canReducePage || pageSize == 1 {
 			slog.Error(platformSnapshotSizeFailure, "kind", envelope.Kind, "error_class", "frame_size", "frame_bytes", len(encoded))
 			return generated.PlatformSnapshotEnvelope{}, errPlatformSnapshotSize
 		}
