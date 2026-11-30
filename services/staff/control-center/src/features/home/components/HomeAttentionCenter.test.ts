@@ -5,6 +5,7 @@ import { createSSRApp, defineComponent, h } from "vue";
 import { describe, expect, it, vi } from "vitest";
 import { i18n } from "@/app/i18n";
 import type { Run } from "@/shared/api/generated/openapi/types.gen";
+import { normalizeProblem } from "@/shared/api/problem";
 import HomeAttentionCenter from "./HomeAttentionCenter.vue";
 
 vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
@@ -31,6 +32,35 @@ describe("HomeAttentionCenter states", () => {
     expect(template).toContain('v-if="gatesProblem"');
     expect(template).toContain('v-if="runsProblem"');
     expect(template).toContain("total === 0");
+  });
+
+  it("показывает повтор подключения вместо вечной загрузки", async () => {
+    const app = createSSRApp({
+      render: () =>
+        h(HomeAttentionCenter, {
+          gates: [],
+          failedRuns: [],
+          providerAccounts: [],
+          projects: [],
+          gatesReady: false,
+          runsReady: false,
+          providerReady: false,
+          gatesLoading: true,
+          runsLoading: true,
+          providerLoading: true,
+          connectionProblem: normalizeProblem({
+            status: 503,
+            code: "UNAVAILABLE",
+            retryable: true,
+          }),
+        }),
+    });
+    app.use(i18n);
+    const html = await renderToString(app);
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("Повторить");
+    expect(html).not.toContain("home-attention__skeleton");
+    expect(html).not.toContain("home-attention__empty");
   });
 
   it("показывает только подтверждённую потерю авторизации, без выдуманного срока", () => {
