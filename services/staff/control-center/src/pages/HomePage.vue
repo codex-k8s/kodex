@@ -15,6 +15,7 @@ import {
 import { usePlatformStore } from "@/features/platform/store";
 import { useProvidersStore } from "@/features/providers/store";
 import { useRealtimeStore } from "@/features/realtime/store";
+import { normalizeProblem } from "@/shared/api/problem";
 import HomeResultCatalog from "@/features/home/components/HomeResultCatalog.vue";
 import WorkboardSection from "@/features/workboard/components/WorkboardSection.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
@@ -66,6 +67,13 @@ const refreshing = computed(
   () =>
     realtime.platformState.state === "connecting" ||
     realtime.platformState.state === "recovering",
+);
+const platformLive = computed(() => realtime.platformState.state === "live");
+const attentionProblem = computed(() =>
+  realtime.platformState.state === "offline" &&
+  realtime.platformState.attempt > 0
+    ? normalizeProblem({ status: 503, code: "UNAVAILABLE", retryable: true })
+    : undefined,
 );
 const showSessions = computed(() => sessionCatalogTotal.value !== 0);
 const showResults = computed(() => artifactCatalogTotal.value !== 0);
@@ -134,13 +142,15 @@ function chooseActionProject(value: unknown): void {
       :failed-runs="failedRuns"
       :provider-accounts="providerAccountsNeedingAuthorization"
       :projects="visibleProjects"
-      :gates-ready="overviewReady"
-      :runs-ready="runsReady"
-      :provider-ready="providerReady"
-      :gates-loading="!overviewReady"
-      :runs-loading="!runsReady"
-      :provider-loading="!providerReady"
+      :gates-ready="overviewReady || platformLive"
+      :runs-ready="runsReady || platformLive"
+      :provider-ready="providerReady || platformLive"
+      :gates-loading="!overviewReady && !platformLive"
+      :runs-loading="!runsReady && !platformLive"
+      :provider-loading="!providerReady && !platformLive"
+      :connection-problem="attentionProblem"
       :refreshing="refreshing"
+      @retry-connection="retryRealtime"
       @retry-gates="retryRealtime"
       @retry-runs="retryRealtime"
       @retry-providers="retryRealtime"

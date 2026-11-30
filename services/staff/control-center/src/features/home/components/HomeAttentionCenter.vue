@@ -43,6 +43,7 @@ const props = defineProps<{
   runsProblem?: AppProblem;
   providerProblem?: AppProblem;
   providerMoreProblem?: AppProblem;
+  connectionProblem?: AppProblem;
   refreshing?: boolean;
 }>();
 const emit = defineEmits<{
@@ -51,6 +52,7 @@ const emit = defineEmits<{
   retryProviders: [];
   moreProviders: [pageSize: number];
   retryMoreProviders: [pageSize: number];
+  retryConnection: [];
 }>();
 const { locale, t } = useI18n();
 
@@ -65,9 +67,11 @@ const ready = computed(
 );
 const initialLoading = computed(
   () =>
-    (props.gatesLoading && !props.gatesReady) ||
-    (props.runsLoading && !props.runsReady) ||
-    (props.providerLoading && !props.providerReady),
+    total.value === 0 &&
+    !props.connectionProblem &&
+    ((props.gatesLoading && !props.gatesReady) ||
+      (props.runsLoading && !props.runsReady) ||
+      (props.providerLoading && !props.providerReady)),
 );
 const projectNames = computed(
   () => new Map(props.projects.map((project) => [project.ref, project.name])),
@@ -140,7 +144,7 @@ useCursorInfiniteScroll({
         </h2>
       </div>
       <span
-        v-if="refreshing && ready"
+        v-if="refreshing && (ready || total > 0)"
         class="home-attention__refresh"
         role="status"
       >
@@ -175,6 +179,11 @@ useCursorInfiniteScroll({
           !(failedRunsCount ?? failedRuns.length),
       }"
     >
+      <ProblemNotice
+        v-if="connectionProblem"
+        :problem="connectionProblem"
+        @retry="emit('retryConnection')"
+      />
       <ProblemNotice
         v-if="gatesProblem"
         :problem="gatesProblem"
@@ -332,6 +341,7 @@ useCursorInfiniteScroll({
           !gatesProblem &&
           !runsProblem &&
           !providerProblem &&
+          !connectionProblem &&
           total === 0
         "
         class="home-attention__empty"
