@@ -65,12 +65,26 @@ func workspaceExecutorContainer(input runtimecontract.RunnerInput) (corev1.Conta
 	security := restrictedSecurityContext(10002)
 	security.RunAsGroup = int64Pointer(29000)
 	// This dedicated daemon owns PID-1 reaping itself; the normal image init would make it a child.
+	// Role startup verifies the authenticated socket handshake without an exec probe in that PID namespace.
 	// Этот отдельный daemon сам собирает потомков как PID1; штатный init образа сделал бы его child.
+	// Роль при старте проверяет защищённый сокет без запуска exec-пробы в пространстве PID исполнителя.
 	return corev1.Container{Name: workspaceExecutorName, Image: input.ImageReference, ImagePullPolicy: corev1.PullIfNotPresent,
 		Command: []string{"/usr/local/bin/kodex-agent-runner"}, Args: []string{runtimecontract.WorkspaceExecutorMode}, WorkingDir: runtimecontract.RuntimeWorkspaceWorkingRoot,
 		Env: []corev1.EnvVar{{Name: "HOME", Value: "/tmp"}, {Name: "OTEL_SDK_DISABLED", Value: "true"}}, SecurityContext: security,
-		VolumeMounts: []corev1.VolumeMount{work, {Name: workspaceExecutorSocketVolume, MountPath: "/run/kodex/workspace"}, {Name: workspaceExecutorTmpVolume, MountPath: "/tmp"}}, Resources: resources,
-		ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"/usr/bin/test", "-S", runtimecontract.WorkspaceExecutorSocket}}}, PeriodSeconds: 2, TimeoutSeconds: 1, FailureThreshold: 30}}, true
+		VolumeMounts: []corev1.VolumeMount{work, {Name: workspaceExecutorSocketVolume, MountPath: "/run/kodex/workspace"}, {Name: workspaceExecutorTmpVolume, MountPath: "/tmp"}}, Resources: resources}, true
+}
+
+// priorWorkspaceExecutorProbe identifies exactly the previous producer's readiness check for
+// comparison with existing Pods. Newly rendered Pods rely on the role's socket handshake.
+// priorWorkspaceExecutorProbe определяет точную прежнюю проверку для сверки существующих Pod.
+// Новые Pod используют подтверждение готовности через сокет роли.
+func priorWorkspaceExecutorProbe() *corev1.Probe {
+	return &corev1.Probe{
+		ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"/usr/bin/test", "-S", runtimecontract.WorkspaceExecutorSocket}}},
+		PeriodSeconds:    2,
+		TimeoutSeconds:   1,
+		FailureThreshold: 30,
+	}
 }
 
 // configureManagedWorkspacePod adds the optional command container only for a qualified ordinary
