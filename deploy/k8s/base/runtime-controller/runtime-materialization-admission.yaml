@@ -794,15 +794,21 @@ spec:
          (!has(variables.workspaceExecutors[0].stdin) || !variables.workspaceExecutors[0].stdin) &&
          (!has(variables.workspaceExecutors[0].tty) || !variables.workspaceExecutors[0].tty) &&
          (!has(variables.workspaceExecutors[0].volumeDevices) || size(variables.workspaceExecutors[0].volumeDevices) == 0) &&
-         has(variables.workspaceExecutors[0].readinessProbe) &&
-         variables.workspaceExecutors[0].readinessProbe.exec.command ==
-           ['/usr/bin/test', '-S', '/run/kodex/workspace/authority/executor.sock'] &&
-         !has(variables.workspaceExecutors[0].readinessProbe.httpGet) &&
-         !has(variables.workspaceExecutors[0].readinessProbe.tcpSocket) &&
-         !has(variables.workspaceExecutors[0].readinessProbe.grpc) &&
-         variables.workspaceExecutors[0].readinessProbe.periodSeconds == 2 &&
-         variables.workspaceExecutors[0].readinessProbe.timeoutSeconds == 1 &&
-         variables.workspaceExecutors[0].readinessProbe.failureThreshold == 30)
+         (!has(variables.workspaceExecutors[0].readinessProbe) ||
+          (has(variables.workspaceExecutors[0].readinessProbe.exec) &&
+           variables.workspaceExecutors[0].readinessProbe.exec.command ==
+             ['/usr/bin/test', '-S', '/run/kodex/workspace/authority/executor.sock'] &&
+           !has(variables.workspaceExecutors[0].readinessProbe.httpGet) &&
+           !has(variables.workspaceExecutors[0].readinessProbe.tcpSocket) &&
+           !has(variables.workspaceExecutors[0].readinessProbe.grpc) &&
+           !has(variables.workspaceExecutors[0].readinessProbe.terminationGracePeriodSeconds) &&
+           (!has(variables.workspaceExecutors[0].readinessProbe.initialDelaySeconds) ||
+            variables.workspaceExecutors[0].readinessProbe.initialDelaySeconds == 0) &&
+           (!has(variables.workspaceExecutors[0].readinessProbe.successThreshold) ||
+            variables.workspaceExecutors[0].readinessProbe.successThreshold == 1) &&
+           variables.workspaceExecutors[0].readinessProbe.periodSeconds == 2 &&
+           variables.workspaceExecutors[0].readinessProbe.timeoutSeconds == 1 &&
+           variables.workspaceExecutors[0].readinessProbe.failureThreshold == 30)))
       message: managed workspace executor process or credential boundary is invalid
     - expression: >-
         size(variables.workspaceExecutors) == 0 ||
