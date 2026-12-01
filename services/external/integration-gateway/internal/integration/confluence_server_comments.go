@@ -31,9 +31,7 @@ type confluenceServerComment struct {
 // validForPage also requires a bounded original selection and marker for inline reads.
 // validForPage для inline-чтения также требует ограниченные по размеру исходный фрагмент и маркер.
 func (comment confluenceServerComment) validForPage(pageID, location string) bool {
-	if !decimalID(comment.ID) || comment.ID == pageID || comment.Type != "comment" || comment.Status != "current" ||
-		comment.Container.ID != pageID || comment.Container.Type != "page" || comment.Version.Number < 1 ||
-		comment.Version.Number > 2147483647 || comment.Body.Storage.Representation != "storage" {
+	if !comment.belongsToPage(pageID) {
 		return false
 	}
 	if location == "footer" {
@@ -43,6 +41,14 @@ func (comment confluenceServerComment) validForPage(pageID, location string) boo
 	return location == "inline" && (comment.Extensions.Location == "inline" || comment.Extensions.Location == "") &&
 		strings.TrimSpace(anchor.OriginalSelection) != "" && len(anchor.OriginalSelection) <= 8192 &&
 		strings.TrimSpace(anchor.MarkerRef) != "" && len(anchor.MarkerRef) <= 256
+}
+
+// belongsToPage verifies the current provider object and its page container independently of anchors.
+// belongsToPage проверяет текущий объект и его страницу-контейнер независимо от привязки к тексту.
+func (comment confluenceServerComment) belongsToPage(pageID string) bool {
+	return decimalID(comment.ID) && comment.ID != pageID && comment.Type == "comment" && comment.Status == "current" &&
+		comment.Container.ID == pageID && comment.Container.Type == "page" && comment.Version.Number >= 1 &&
+		comment.Version.Number <= 2147483647 && comment.Body.Storage.Representation == "storage"
 }
 
 // executeConfluenceServerComment resolves the current parent page in the configured space before listing or adding footer comments.

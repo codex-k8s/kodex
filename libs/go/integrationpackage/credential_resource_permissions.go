@@ -80,7 +80,7 @@ func CredentialResourcePermissionContractFor(definitionKey, capabilityKey string
 		return CredentialResourcePermissionContract{Profile: CredentialResourcePermissionConfluencePageUpdateV1,
 			Operation: capabilityKey, ResourceKind: "CONFLUENCE_SPACE", Risk: "WRITE", ApprovalPolicy: "HUMAN_EACH_EFFECT", ReadCapabilities: []string{"confluence.space.read", "confluence.identity.read"}}, true
 	}
-	if definitionKey == "confluence-server-dc" && (capabilityKey == "confluence.page.comment.create" || capabilityKey == "confluence.page.comment.inline.create" || capabilityKey == "confluence.page.create") {
+	if definitionKey == "confluence-server-dc" && (capabilityKey == "confluence.page.comment.create" || capabilityKey == "confluence.page.comment.inline.create" || capabilityKey == "confluence.page.comment.reply" || capabilityKey == "confluence.page.create") {
 		return CredentialResourcePermissionContract{Profile: CredentialResourcePermissionConfluenceContentCreateV1,
 			Operation: capabilityKey, ResourceKind: "CONFLUENCE_SPACE", Risk: "WRITE", ApprovalPolicy: "HUMAN_EACH_EFFECT", ReadCapabilities: []string{"confluence.space.read", "confluence.identity.read"}}, true
 	}

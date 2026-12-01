@@ -2,7 +2,7 @@ apiVersion: integrations.kodex.io/v1
 kind: IntegrationPackage
 metadata:
   key: confluence-server-dc
-  version: 1.6.0
+  version: 1.7.0
   origin: SHIPPED
 spec:
   name: Confluence Server / Data Center
@@ -129,6 +129,31 @@ spec:
     - {key: page_id, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
     - {key: version, type: INTEGER, required: true, minimum: 1, maximum: 2147483647}
     - {key: marker_ref, type: STRING, format: PLAIN, required: true, maximumLength: 256}
+    execution: {idempotency: EFFECT_KEY, timeoutSeconds: 30, maxAttempts: 1, retryBackoffMilliseconds: 500}
+  - key: confluence.page.comment.reply
+    name: Ответить в ветке комментария
+    description: Публикует один ответ под указанным родительским комментарием. Передайте ID и вид ветки (footer или inline) из списка комментариев. Для inline ответ появится в существующем обсуждении к фрагменту. Если результат неизвестен, проверьте ветку перед новым действием.
+    operation: confluence.page.comment.reply
+    risk: WRITE
+    approvalPolicy: HUMAN_EACH_EFFECT
+    allowedApprovalPolicies: [NONE, HUMAN_EACH_EFFECT, HUMAN_SCOPED]
+    approvalScope:
+      name: Ветка комментария
+      requiredInputPaths: [/page_id, /parent_comment_id, /location]
+      limits: {durationSeconds: 604800, maxEffects: 10000}
+    resourceScope: {kind: CONFLUENCE_SPACE, connectionFields: [base_url, context_path, space_key]}
+    inputFields:
+    - {key: space_key, type: STRING, format: IDENTIFIER, required: false, maximumLength: 64}
+    - {key: page_id, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
+    - {key: parent_comment_id, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
+    - {key: location, type: STRING, format: PLAIN, required: true, maximumLength: 6, allowedValues: [footer, inline]}
+    - {key: body, type: STRING, format: PLAIN, required: true, maximumLength: 8192}
+    outputFields:
+    - {key: id, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
+    - {key: page_id, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
+    - {key: parent_comment_id, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
+    - {key: location, type: STRING, format: PLAIN, required: true, maximumLength: 6, allowedValues: [footer, inline]}
+    - {key: version, type: INTEGER, required: true, minimum: 1, maximum: 2147483647}
     execution: {idempotency: EFFECT_KEY, timeoutSeconds: 30, maxAttempts: 1, retryBackoffMilliseconds: 500}
   - key: confluence.identity.read
     name: Проверить текущую учётную запись
