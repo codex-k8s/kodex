@@ -1947,8 +1947,10 @@ func runtimePodMatches(existing, desired *corev1.Pod) bool {
 	return true
 }
 
-// canonicalRuntimeContainers deep-copies containers and clears termination-message defaults, port protocols and probe success thresholds solely for immutable Pod comparison, leaving supplied objects unchanged.
-// canonicalRuntimeContainers глубоко копирует контейнеры и очищает значения по умолчанию сообщения завершения, протоколов портов и порогов успеха probes только для сравнения Pod, не меняя исходные объекты.
+// canonicalRuntimeContainers normalizes known API defaults and the exact former executor probe
+// for immutable Pod comparison. It never mutates the supplied containers.
+// canonicalRuntimeContainers нормализует значения API по умолчанию и точную прежнюю пробу
+// исполнителя для сравнения Pod. Переданные контейнеры сохраняются без изменений.
 func canonicalRuntimeContainers(values []corev1.Container) []corev1.Container {
 	result := make([]corev1.Container, len(values))
 	for index := range values {
@@ -1962,6 +1964,9 @@ func canonicalRuntimeContainers(values []corev1.Container) []corev1.Container {
 			if probe != nil {
 				probe.SuccessThreshold = 0
 			}
+		}
+		if result[index].Name == workspaceExecutorName && apiequality.Semantic.DeepEqual(result[index].ReadinessProbe, priorWorkspaceExecutorProbe()) {
+			result[index].ReadinessProbe = nil
 		}
 	}
 	return result

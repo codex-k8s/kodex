@@ -52,6 +52,15 @@ func TestManagedWorkspaceActualPodRenderSeparatesCredentialsAndPreservesBudget(t
 	if len(executor.Command) != 1 || executor.Command[0] != "/usr/local/bin/kodex-agent-runner" {
 		t.Fatal("image init would take PID1 away from the executor")
 	}
+	if executor.ReadinessProbe != nil || executor.LivenessProbe != nil || executor.StartupProbe != nil {
+		t.Fatal("executor readiness must rely on the role handshake without launching a process")
+	}
+	inFlight := pod.DeepCopy()
+	inFlight.Spec.Containers[3].ReadinessProbe = priorWorkspaceExecutorProbe()
+	inFlight.Spec.Containers[3].ReadinessProbe.SuccessThreshold = 1
+	if !runtimePodMatches(inFlight, pod) || !managedWorkspacePodMatches(inFlight, input) || inFlight.Spec.Containers[3].ReadinessProbe == nil {
+		t.Fatal("the exact previous probe must remain observable during an upgrade")
+	}
 	if executor.SecurityContext.RunAsUser == nil || *executor.SecurityContext.RunAsUser != 10002 || executor.SecurityContext.RunAsGroup == nil || *executor.SecurityContext.RunAsGroup != 29000 || len(executor.VolumeMounts) != 3 || len(executor.Env) != 2 || len(executor.EnvFrom) != 0 {
 		t.Fatal("executor boundary incomplete")
 	}
@@ -74,6 +83,10 @@ func TestManagedWorkspaceActualPodRenderSeparatesCredentialsAndPreservesBudget(t
 		}
 	}
 	for _, mutate := range []func(*corev1.Pod){
+		func(p *corev1.Pod) {
+			p.Spec.Containers[3].ReadinessProbe = priorWorkspaceExecutorProbe()
+			p.Spec.Containers[3].ReadinessProbe.Exec.Command[0] = "/bin/false"
+		},
 		func(p *corev1.Pod) { p.Spec.Containers[3].Command = nil },
 		func(p *corev1.Pod) { p.Spec.Containers[3].Command = []string{"/usr/local/bin/kodex-init"} },
 		func(p *corev1.Pod) {
