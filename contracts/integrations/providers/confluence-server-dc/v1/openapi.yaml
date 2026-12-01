@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  version: 1.4.0
+  version: 1.5.0
   description: Самостоятельно описанный ограниченный контракт по официальной документации;
     это не полный официальный OpenAPI и не grant. Запись inline использует
     отдельный versioned API встроенного плагина Confluence Data Center.
@@ -407,6 +407,60 @@ components:
       - space
       - version
 paths:
+  /rest/tinymce/1/content/{pageId}/comments/{commentId}/comment:
+    post:
+      operationId: confluence.page.comment.reply
+      description: Публикует ответ в ветке обычного комментария через встроенный редактор Confluence 8.5.9.
+      parameters:
+      - {name: pageId, in: path, required: true, schema: {type: string, pattern: '^[0-9]+$'}}
+      - {name: commentId, in: path, required: true, schema: {type: string, pattern: '^[0-9]+$'}}
+      - {name: actions, in: query, required: true, schema: {type: string, enum: ['true']}}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [html, watch, uuid]
+              properties:
+                html: {type: string, minLength: 1, maxLength: 50000}
+                watch: {type: string, enum: ['false']}
+                uuid: {type: string, format: uuid}
+      responses:
+        '200': {description: Подтверждение ответа с id и parentId.}
+        '201': {description: Подтверждение ответа с id и parentId.}
+        default: {description: Закрытый отказ или неизвестный итог записи.}
+  /rest/inlinecomments/1.0/comments/{commentId}/replies:
+    post:
+      operationId: confluence.inline-reply.write.native
+      description: Нативный ответ в существующей ветке к выделенному фрагменту Confluence 8.5.9.
+      parameters:
+      - {name: commentId, in: path, required: true, schema: {type: string, pattern: '^[0-9]+$'}}
+      - {name: containerId, in: query, required: true, schema: {type: string, pattern: '^[0-9]+$'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [body, commentId]
+              properties:
+                body: {type: string, minLength: 1, maxLength: 50000}
+                commentId: {type: string, pattern: '^[0-9]+$'}
+      responses:
+        '200': {description: Идентификатор ответа.}
+        '201': {description: Идентификатор ответа.}
+        default: {description: Закрытый отказ или неизвестный итог записи.}
+  /rest/inlinecomments/1.0/comments/replies/{replyId}/commentId:
+    get:
+      operationId: confluence.inline-reply.parent.read.native
+      description: Возвращает ID родительского комментария по ID ответа для проверки итоговой записи.
+      parameters:
+      - {name: replyId, in: path, required: true, schema: {type: string, pattern: '^[0-9]+$'}}
+      responses:
+        '200': {description: ID родительского комментария.}
+        default: {description: Закрытый отказ.}
   /rest/inlinecomments/1.0/comments:
     post:
       operationId: confluence.page.comment.inline.create

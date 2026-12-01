@@ -124,7 +124,16 @@ func (adapter *Adapter) callProviderResponse(ctx context.Context, call providerC
 	}
 
 	body := []byte(nil)
-	if call.Body != nil {
+	form, footerReply := call.Body.(confluenceFooterReplyForm)
+	if footerReply {
+		if call.Method != http.MethodPost || call.Capability.Operation != confluenceCommentReply || call.Capability.OpenAPI != nil || call.MultipartBody != nil || call.lokiRulerYAML != nil {
+			return nil, &SafeError{Code: providerConfigurationInvalidCode}
+		}
+		body = []byte(url.Values{"html": {form.HTML}, "watch": {"false"}, "uuid": {form.UUID}}.Encode())
+		if len(body) > maximumResponseBytes {
+			return nil, &SafeError{Code: providerRequestRejectedCode}
+		}
+	} else if call.Body != nil {
 		body, err = json.Marshal(call.Body)
 		if err != nil || len(body) > maximumResponseBytes {
 			return nil, &SafeError{Code: providerRequestRejectedCode}
@@ -181,6 +190,10 @@ func (adapter *Adapter) callProviderResponse(ctx context.Context, call providerC
 		}
 		if len(body) > 0 {
 			request.Header.Set("Content-Type", "application/json")
+		}
+		if footerReply {
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+			request.Header.Set("X-Atlassian-Token", "no-check")
 		}
 		if call.lokiRulerYAML != nil {
 			request.Header.Set("Content-Type", "application/yaml")

@@ -50,6 +50,9 @@ func TestAtlassianProviderContractsMatchDefinitions(t *testing.T) {
 			if key == jiraServerDefinition {
 				internalPrerequisites = 2
 			}
+			if key == confluenceServerDefinition {
+				internalPrerequisites = 2
+			}
 			variants := 0
 			if key == confluenceServerDefinition {
 				post := document.Paths.Value("/rest/api/content").Post
@@ -66,6 +69,12 @@ func TestAtlassianProviderContractsMatchDefinitions(t *testing.T) {
 				t.Fatal("provider/package operation coverage differs")
 			}
 			for _, operation := range inspection.Operations {
+				if key == confluenceServerDefinition && (operation.ID == "confluence.inline-reply.write.native" || operation.ID == "confluence.inline-reply.parent.read.native") {
+					if _, exposed := definition.Capability(operation.ID); exposed {
+						t.Fatal("native reply prerequisite became a user tool")
+					}
+					continue
+				}
 				if key == jiraServerDefinition && operation.ID == "jira.create-metadata.read" && operation.Method == "GET" && operation.Path == "/rest/api/2/issue/createmeta/{projectKey}/issuetypes/{issueTypeId}" {
 					if _, exposed := definition.Capability(operation.ID); exposed {
 						t.Fatal("create metadata became an independent agent tool")
@@ -108,7 +117,8 @@ func validateAtlassianWireRequest(t *testing.T, invocation Request, request *htt
 		prefix = ""
 	}
 	if !strings.HasPrefix(copy.URL.Path, prefix+"/rest/api/") &&
-		!(invocation.Operation == confluenceInlineCreate && copy.URL.Path == prefix+"/rest/inlinecomments/1.0/comments") {
+		!(invocation.Operation == confluenceInlineCreate && copy.URL.Path == prefix+"/rest/inlinecomments/1.0/comments") &&
+		!(invocation.Operation == confluenceCommentReply && (strings.HasPrefix(copy.URL.Path, prefix+"/rest/inlinecomments/1.0/comments/") || strings.HasPrefix(copy.URL.Path, prefix+"/rest/tinymce/1/content/"))) {
 		t.Fatal("wire request escaped configured API context")
 	}
 	copy.URL.Path, copy.URL.RawPath = strings.TrimPrefix(copy.URL.Path, prefix), ""

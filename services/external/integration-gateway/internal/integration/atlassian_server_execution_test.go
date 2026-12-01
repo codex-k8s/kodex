@@ -42,6 +42,8 @@ func atlassianServerInput(operation string) map[string]any {
 		return map[string]any{"page_id": "101", "limit": 2}
 	case confluenceInlineCreate:
 		return map[string]any{"page_id": "101", "expected_version": 2, "original_selection": "old", "body": "Comment <not markup>"}
+	case confluenceCommentReply:
+		return map[string]any{"page_id": "101", "parent_comment_id": "103", "location": "footer", "body": "Reply <not markup>"}
 	case "confluence.page.comment.create":
 		return map[string]any{"page_id": "101", "body": "Comment <not markup>"}
 	default:
@@ -167,7 +169,7 @@ func atlassianServerResponse(t *testing.T, invocation Request, request *http.Req
 		}
 	} else {
 		if request.URL.Host != "confluence.example.invalid" || !strings.HasPrefix(request.URL.Path, "/docs/rest/api/") &&
-			!(invocation.Operation == confluenceInlineCreate && request.URL.Path == "/docs/rest/inlinecomments/1.0/comments") {
+			invocation.Operation != confluenceCommentReply && !(invocation.Operation == confluenceInlineCreate && request.URL.Path == "/docs/rest/inlinecomments/1.0/comments") {
 			t.Fatalf("wrong Confluence Server route: %s", request.URL)
 		}
 		path := strings.TrimPrefix(request.URL.Path, "/docs/rest/api")
@@ -178,6 +180,27 @@ func atlassianServerResponse(t *testing.T, invocation Request, request *http.Req
 			value = map[string]any{"id": 42, "key": "DEMO", "name": "Fixture"}
 		case request.Method == http.MethodGet && path == "/content/101":
 			value = confluenceServerPageFixture("101", "Fixture", 2)
+		case request.Method == http.MethodGet && path == "/content/103" && invocation.Operation == confluenceCommentReply:
+			comment := confluenceServerCommentFixture("103", "101", "<p>Existing</p>")
+			if invocation.Input["location"] == "inline" {
+				comment["extensions"] = map[string]any{"location": "inline", "inlineProperties": map[string]string{"originalSelection": "old", "markerRef": "fixture-marker"}}
+			}
+			value = comment
+		case request.Method == http.MethodPost && path == "/docs/rest/tinymce/1/content/101/comments/103/comment":
+			if request.ParseForm() != nil || request.PostForm.Get("html") != "<p>Reply &lt;not markup&gt;</p>" || request.PostForm.Get("watch") != "false" || request.PostForm.Get("uuid") == "" {
+				t.Fatal("footer reply lost escaped body or form metadata")
+			}
+			value = map[string]int{"id": 105, "parentId": 103}
+		case request.Method == http.MethodPost && path == "/docs/rest/inlinecomments/1.0/comments/103/replies":
+			var reply struct{ Body, CommentID string }
+			if request.URL.Query().Get("containerId") != "101" || json.NewDecoder(request.Body).Decode(&reply) != nil || reply.CommentID != "103" || reply.Body != "<p>Reply &lt;not markup&gt;</p>" {
+				t.Fatal("inline reply lost exact thread or escaped body")
+			}
+			value = map[string]int{"id": 105}
+		case request.Method == http.MethodGet && path == "/docs/rest/inlinecomments/1.0/comments/replies/105/commentId":
+			value = 103
+		case request.Method == http.MethodGet && path == "/content/105" && invocation.Operation == confluenceCommentReply:
+			value = confluenceServerCommentFixture("105", "101", "<p>Reply &lt;not markup&gt;</p>")
 		case request.Method == http.MethodPost && path == "/docs/rest/inlinecomments/1.0/comments":
 			var payload struct {
 				ContainerID, ContainerVersion, Body, OriginalSelection string
