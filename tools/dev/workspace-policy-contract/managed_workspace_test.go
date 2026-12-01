@@ -99,6 +99,13 @@ func TestManagedWorkspaceActualProducerFullAdmission(t *testing.T) {
 					spec["volumes"] = append(spec["volumes"].([]any), map[string]any{"name": "foreign-credential", "secret": map[string]any{"secretName": "synthetic"}})
 				},
 			}
+			if fixture.Name == "legacy" || strings.HasPrefix(fixture.Name, "commands") {
+				previous := runtimeClone(t, fixture.Pod)
+				managedContainer(previous, "workspace-executor")["readinessProbe"] = previousExecutorProbe()
+				if failures := evaluate(previous, fixture.Params, user); len(failures) > 0 {
+					t.Fatal("previous controller rejected during rollout:", failures)
+				}
+			}
 			if strings.HasPrefix(fixture.Name, "commands") {
 				mutations["wrong executor image"] = func(p map[string]any) {
 					managedContainer(p, "workspace-executor")["image"] = "registry.example.invalid/foreign@sha256:" + strings.Repeat("f", 64)
@@ -158,7 +165,14 @@ func TestManagedWorkspaceActualProducerFullAdmission(t *testing.T) {
 					}
 				}
 				mutations["probe execution"] = func(p map[string]any) {
-					managedContainer(p, "workspace-executor")["readinessProbe"].(map[string]any)["exec"] = map[string]any{"command": []any{"/bin/bash", "-c", "true"}}
+					probe := previousExecutorProbe()
+					probe["exec"] = map[string]any{"command": []any{"/bin/bash", "-c", "true"}}
+					managedContainer(p, "workspace-executor")["readinessProbe"] = probe
+				}
+				mutations["different probe interval"] = func(p map[string]any) {
+					probe := previousExecutorProbe()
+					probe["periodSeconds"] = float64(5)
+					managedContainer(p, "workspace-executor")["readinessProbe"] = probe
 				}
 			}
 			for name, mutate := range mutations {
@@ -171,6 +185,18 @@ func TestManagedWorkspaceActualProducerFullAdmission(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// previousExecutorProbe describes the exact previously emitted probe with Kubernetes defaults.
+// previousExecutorProbe описывает точную прежнюю пробу со значениями Kubernetes по умолчанию.
+func previousExecutorProbe() map[string]any {
+	return map[string]any{
+		"exec":             map[string]any{"command": []any{"/usr/bin/test", "-S", "/run/kodex/workspace/authority/executor.sock"}},
+		"periodSeconds":    float64(2),
+		"timeoutSeconds":   float64(1),
+		"failureThreshold": float64(30),
+		"successThreshold": float64(1),
 	}
 }
 
