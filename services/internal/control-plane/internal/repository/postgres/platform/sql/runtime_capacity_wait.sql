@@ -15,6 +15,7 @@ WITH changed AS (
       AND (EXISTS(SELECT 1 FROM changed) OR root.state <> 'QUEUED' OR NOT root.presentation_metadata ? 'runtimeQueueReason')
       AND root.organization_id = @organization_id::uuid
       AND root.state IN ('QUEUED', 'RUNNING')
+      AND (root.workflow_version_id IS NULL OR root.execution_started_at IS NULL)
       AND NOT EXISTS (SELECT 1 FROM control_plane.run_nodes active
                       WHERE active.root_run_id = root.id AND active.type = 'AGENT_EXECUTION' AND active.state = 'RUNNING')
     RETURNING root.id, root.state

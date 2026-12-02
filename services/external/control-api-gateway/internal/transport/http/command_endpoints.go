@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
@@ -358,6 +359,20 @@ func validWorkflowGateTimeouts(body generated.WorkflowInput) bool {
 	return true
 }
 
+// workflowMetadataProblem returns a closed public field code after checking the editable title
+// and purpose against their HTTP text bounds. Request text is never included in the error.
+// workflowMetadataProblem возвращает закрытый публичный код поля после проверки диапазонов
+// названия и назначения. Текст запроса не попадает в ошибку.
+func workflowMetadataProblem(body generated.WorkflowInput) string {
+	if strings.TrimSpace(body.Name) == "" || utf8.RuneCountInString(body.Name) > 160 || strings.ContainsRune(body.Name, 0) {
+		return "WORKFLOW_NAME_INVALID"
+	}
+	if strings.TrimSpace(body.Purpose) == "" || utf8.RuneCountInString(body.Purpose) > 1000 || strings.ContainsRune(body.Purpose, 0) {
+		return "WORKFLOW_PURPOSE_INVALID"
+	}
+	return ""
+}
+
 // CreateWorkflow binds project context and creates owner workflow metadata, attaching a mapped draft only when a nonempty step list is present. An input-fields-only body does not create Draft here; publication is a separate command.
 // CreateWorkflow привязывает проект и создаёт metadata процесса владельца, прикладывая draft только при непустых шагах. Одни input fields Draft здесь не создают; публикация выполняется отдельно.
 func (server *Server) CreateWorkflow(w http.ResponseWriter, r *http.Request, projectRef generated.ProjectRef, p generated.CreateWorkflowParams) {
@@ -389,11 +404,12 @@ func (server *Server) UpdateWorkflowDraft(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if !validWorkflowGateTimeouts(body) {
-		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
+	if code := workflowMetadataProblem(body); code != "" {
+		writeLocalProblem(w, http.StatusBadRequest, code, false)
 		return
 	}
-	if !ok {
+	if !validWorkflowGateTimeouts(body) {
+		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
 		return
 	}
 	response, err := server.control.Command.UpdateWorkflowDraft(r.Context(), &controlplanev1.UpdateWorkflowDraftRequest{Mutation: m, WorkflowRef: ref, Draft: workflowDraft(body)})

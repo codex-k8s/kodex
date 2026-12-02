@@ -157,6 +157,10 @@ func testServerWorkflowRootDeadline(t *testing.T, scenario string) {
 		return execute(command.LaunchRun, key, nil, command.LaunchRunInput{ProjectRef: project.Ref, Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}, Task: "Сохранить материал и точную историю решения."}).Run
 	}
 	root := launch("launch")
+	if root.State != "QUEUED" || root.StartedAt != nil {
+		t.Fatal("server-driven workflow was presented as running at submission")
+	}
+	assertWorkflowClockUnset(t, ctx, pool, root.Ref)
 	read := func() serverRootDeadlineProof {
 		t.Helper()
 		var raw []byte

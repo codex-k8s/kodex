@@ -32,7 +32,15 @@ func ServerTextBytes(version entity.WorkflowVersion) int {
 // Прежняя проверка общей формы и свежий допуск БД остаются обязательными; предикат не выдаёт
 // возможностей и не доказывает отсутствие привязок обязательного дочернего процесса.
 func ValidServerVersion(version entity.WorkflowVersion) bool {
-	if version.ExecutionMode != ServerDAGV1 || (version.ReworkPolicy != "" && version.ReworkPolicy != OwnerApprovedUpstreamV1) || (version.ResultEvidenceProfile != "" && !NativeReviewEvidence(version.ResultEvidenceProfile)) || len(version.Steps) < 1 || len(version.Steps) > MaximumSteps || version.Concurrency < 1 || version.Concurrency > 2 {
+	return len(version.Steps) > 0 && ValidServerDraft(version)
+}
+
+// ValidServerDraft checks the same bounded server definition as a runnable version while allowing
+// an editor to persist metadata before adding the first step. It grants no validation or launch eligibility.
+// ValidServerDraft проверяет ту же ограниченную серверную структуру, что и запускаемая версия,
+// допуская сохранение метаданных до первого этапа. Не разрешает проверку или запуск.
+func ValidServerDraft(version entity.WorkflowVersion) bool {
+	if version.ExecutionMode != ServerDAGV1 || (version.ReworkPolicy != "" && version.ReworkPolicy != OwnerApprovedUpstreamV1) || (version.ResultEvidenceProfile != "" && !NativeReviewEvidence(version.ResultEvidenceProfile)) || len(version.Steps) > MaximumSteps || version.Concurrency < 1 || version.Concurrency > 2 {
 		return false
 	}
 	raw, err := json.Marshal(version)

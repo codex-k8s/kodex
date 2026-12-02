@@ -36,8 +36,8 @@ var (
 	// queryRuntimeClaimexecutionInsertRuntimeLeasesRefRunIdWorkloadInstance содержит создание CLAIMED аренды с разрешёнными ревизией runtime, исполнителем, ограждением, поколением, хешем ввода и сроком; организацию, лимит и неизменяемую ревизию проверяют до записи.
 	//go:embed sql/runtime_claimexecution_insert_runtime_leases_ref_run_id_workload_instance.sql
 	queryRuntimeClaimexecutionInsertRuntimeLeasesRefRunIdWorkloadInstance string
-	// queryRuntimeClaimexecutionUpdateRunNodesStateStartedAtVersion embeds QUEUED-turn startup and RUNNING-node assignment with preserved first start times and node version advancement; the node write is ID-only, so claim/state eligibility must already be established.
-	// queryRuntimeClaimexecutionUpdateRunNodesStateStartedAtVersion содержит запуск QUEUED хода и назначение RUNNING узлу с сохранением первого времени начала и увеличением версии узла; запись узла идёт только по ID, поэтому допустимость состояния и захвата проверяют заранее.
+	// queryRuntimeClaimexecutionUpdateRunNodesStateStartedAtVersion starts an admitted run, turn and execution node and returns the workflow root node ref only on its initial transition. First starts remain intact. The caller has already checked claim eligibility.
+	// queryRuntimeClaimexecutionUpdateRunNodesStateStartedAtVersion запускает допущенные запуск, ход и узел исполнения и возвращает ссылку корневого узла только при его первом переходе. Первое время начала сохраняется. Допустимость захвата уже проверена вызывающим.
 	//go:embed sql/runtime_claimexecution_update_run_nodes_state_started_at_version.sql
 	queryRuntimeClaimexecutionUpdateRunNodesStateStartedAtVersion string
 	// queryRuntimeReadexecutionartifactSelectArtifactContent embeds version/digest-pinned artifact-content metadata resolution through a current fenced lease, runtime snapshot or file catalog and CLEAN lifecycle checks; it returns object descriptors, not bytes or a new antivirus result.

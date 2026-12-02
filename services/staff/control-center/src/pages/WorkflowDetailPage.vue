@@ -28,7 +28,7 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import { usePlatformStore } from "@/features/platform/store";
 import { workflowLaunchReadiness } from "@/features/platform/workflow-launch";
-import { asProblem, type AppProblem } from "@/shared/api/problem";
+import { AppProblem, asProblem } from "@/shared/api/problem";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import PageFrame from "@/shared/ui/PageFrame.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
@@ -186,6 +186,7 @@ const validDAG = computed(
       "ref",
       form.reworkPolicy,
       form.resultEvidenceProfile,
+      true,
     ),
 );
 function changeEvidenceProfile(event: Event): void {
@@ -470,6 +471,24 @@ async function save() {
     !validCompletionText.value
   )
     return;
+  const invalidField = [
+    { field: "NAME", value: form.name, maxLength: 160 },
+    { field: "PURPOSE", value: form.purpose, maxLength: 1000 },
+  ].find(
+    ({ value, maxLength }) =>
+      !value.trim() ||
+      Array.from(value).length > maxLength ||
+      value.includes("\0"),
+  );
+  if (invalidField) {
+    problem.value = new AppProblem({
+      status: 400,
+      code: `WORKFLOW_${invalidField.field}_INVALID`,
+      kind: "unknown",
+      retryable: false,
+    });
+    return;
+  }
   const current = loadGeneration;
   busy.value = true;
   problem.value = undefined;
@@ -481,7 +500,7 @@ async function save() {
     );
     if (current === loadGeneration) await load();
   } catch (error) {
-    problem.value = asProblem(error);
+    if (current === loadGeneration) problem.value = asProblem(error);
   } finally {
     busy.value = false;
   }

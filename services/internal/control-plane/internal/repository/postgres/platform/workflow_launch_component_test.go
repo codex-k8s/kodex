@@ -57,6 +57,23 @@ var queryWorkflowLaunchOriginDiagnostics string
 //go:embed testdata/sql/runtime_deadline_proof.sql
 var queryRuntimeDeadlineProof string
 
+// assertWorkflowClockUnset checks database state before admission, without rewriting timestamps.
+// assertWorkflowClockUnset проверяет состояние БД до допуска, не подменяя отметки времени.
+func assertWorkflowClockUnset(t *testing.T, ctx context.Context, database queryRunner, runRef string) {
+	t.Helper()
+	var started, ends *time.Time
+	var seconds *int32
+	var step *string
+	var leases, nodes int64
+	var eligible bool
+	if err := database.QueryRow(ctx, queryRuntimeDeadlineProof, pgx.StrictNamedArgs{"run_ref": runRef}).Scan(&started, &ends, &seconds, &step, &leases, &nodes, &eligible); err != nil {
+		t.Fatal("read queued workflow clock", err)
+	}
+	if started != nil || ends != nil || seconds != nil || step != nil || !eligible {
+		t.Fatal("queue wait started or consumed a workflow clock")
+	}
+}
+
 // queryRuntimeDeadlineArchiveProof reads the exact session archive digest and byte size for the
 // selected run.
 // queryRuntimeDeadlineArchiveProof читает точный дайджест архива сессии и размер в байтах для
@@ -230,11 +247,13 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 		return items[0]
 	}
 	complete := func(key string, lease map[string]any, success bool) command.Result {
-		code := ""
-		if !success {
-			code = "RUNTIME_UNAVAILABLE"
+		input := command.CompleteExecutionInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: success, ResultSummary: "Bounded fixture result", Usage: turnUsageFixture()}
+		if success {
+			input.NativeSession = nativeCheckpointForClaimFixture(lease)
+		} else {
+			input.SafeErrorCode = "RUNTIME_UNAVAILABLE"
 		}
-		return execute(command.CompleteExecution, worker, key, command.CompleteExecutionInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: success, SafeErrorCode: code, ResultSummary: "Bounded fixture result", Usage: turnUsageFixture()}, nil)
+		return execute(command.CompleteExecution, worker, key, input, nil)
 	}
 	launch := func(key string, lease map[string]any) command.Result {
 		var diagnostics map[string]any
@@ -983,10 +1002,17 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 			if operation == command.RenewExecution {
 				time.Sleep(1100 * time.Millisecond)
 			}
+			if queued := read(root.Ref); queued.State != "QUEUED" || queued.StartedAt != nil {
+				t.Fatal("workflow launch record is shown as started before a claim")
+			}
+			assertWorkflowClockUnset(t, ctx, pool, root.Ref)
 			lease := claim(key+"-claim", root.Ref)
 			deadline, err := runtimecontract.DecodeRuntimeExecutionDeadline(lease["executionDeadline"])
 			if err != nil || deadline == nil || len(deadline.Clocks) != 1 || deadline.Clocks[0].TimeoutSeconds != 1 {
 				t.Fatalf("exact first claim clock missing: %v", err)
+			}
+			if started := read(root.Ref); started.State != "RUNNING" || started.StartedAt == nil || !started.StartedAt.Equal(deadline.Clocks[0].StartedAt) {
+				t.Fatal("workflow first claim did not publish its real start")
 			}
 			initial := deadline.Clocks[0]
 			renewed := execute(command.RenewExecution, worker, key+"-initial-renew", command.LeaseInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation")}, nil)
@@ -1045,6 +1071,13 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 			originClock, _ := runtimecontract.DecodeRuntimeExecutionDeadline(origin["executionDeadline"])
 			child := execute(command.DelegateExecution, worker, "step-clock-"+name+"-delegate", command.DelegateInput{LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"), TargetAgentRef: specialist.Ref, WorkflowStepKey: "step", Task: "Exact stage"}, nil).Run
 			complete("step-clock-"+name+"-coordinator-complete", origin, true)
+			if !gatedStep {
+				time.Sleep(1100 * time.Millisecond)
+			}
+			if queued := read(child.Ref); queued.State != "QUEUED" || queued.StartedAt != nil {
+				t.Fatal("workflow stage is shown as started before its claim")
+			}
+			assertWorkflowClockUnset(t, ctx, pool, child.Ref)
 			stage := claim("step-clock-"+name+"-stage", child.Ref)
 			deadline, err := runtimecontract.DecodeRuntimeExecutionDeadline(stage["executionDeadline"])
 			if err != nil || deadline == nil || len(deadline.Clocks) != 2 {
@@ -1061,6 +1094,9 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 			}
 			if stepClock.StepKey != "step" || stepClock.TimeoutSeconds != 1 || !deadline.EffectiveDeadlineAt.Equal(stepClock.DeadlineAt) {
 				t.Fatal("step timeout not pinned")
+			}
+			if started := read(child.Ref); started.State != "RUNNING" || started.StartedAt == nil || !started.StartedAt.Equal(stepClock.StartedAt) {
+				t.Fatal("step first claim did not publish its own start")
 			}
 			var gate entity.OwnerGate
 			if gatedStep {
@@ -1108,6 +1144,18 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 		if pool.QueryRow(ctx, queryAssistantCurrentConfigurationExpire, stringMap(initial, "leaseRef")).Scan(&previousExpiry) != nil {
 			t.Fatal("exact synthetic lease expiry fixture failed")
 		}
+		// Reconcile the expired lease without assigning a second writer while the
+		// original writer still owns its native checkpoint.
+		reconciled := execute(command.ClaimExecution, worker, "reclaim-clock-expire", command.LeaseInput{
+			WorkloadInstance: "workflow-launch-fixture", Limit: 1,
+			SchedulingCapacity: &command.RuntimeSchedulingCapacity{ObservedAt: time.Now(), Overhead: command.RuntimeNodeCapacity{Pods: 1}},
+		}, nil)
+		if len(reconciled.RuntimeItems) != 0 || read(root.Ref).State != "RUNNING" {
+			t.Fatal("expired lease reconciliation restarted or stopped an active workflow")
+		}
+		if stopped := complete("reclaim-clock-stopped-writer", initial, true); stopped.Runtime["nativeCheckpointRecorded"] != true {
+			t.Fatal("expired writer did not record its exact stopped checkpoint")
+		}
 		reclaimed := claim("reclaim-clock-again", root.Ref)
 		if runtimeRevisionMapInt64(reclaimed, "generation") <= runtimeRevisionMapInt64(initial, "generation") || stringMap(reclaimed, "leaseRef") == stringMap(initial, "leaseRef") {
 			t.Fatal("reclaim did not issue fresh fenced lease")
@@ -1117,6 +1165,9 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 			t.Fatal("old reclaimed fence renewed")
 		}
 		cancelRun("reclaim-clock-cancel", root.Ref)
+		if stopped := complete("reclaim-clock-cancelled-writer", reclaimed, true); stopped.Runtime["nativeCheckpointRecorded"] != true {
+			t.Fatal("cancelled writer did not record its exact stopped checkpoint")
+		}
 		cancelled := read(root.Ref)
 		retry := execute(command.RetryRun, owner, "reclaim-clock-retry", command.RunCommandInput{RunRef: root.Ref}, &cancelled.Version).Run
 		if retry.Ref == root.Ref {

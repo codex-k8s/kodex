@@ -2,14 +2,68 @@ package httptransport
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
 	"github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
+	"github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/usertext"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
+
+// TestWorkflowMetadataPatchWire verifies the editor's empty-step payload and optimistic version,
+// public readback on success, and safe field/version failures at the HTTP boundary.
+// TestWorkflowMetadataPatchWire проверяет тело формы без этапов и ожидаемую версию, публичный
+// успешный ответ и безопасные причины отказа по полю и версии на HTTP-границе.
+func TestWorkflowMetadataPatchWire(t *testing.T) {
+	const path = "/api/v1/workflows/wfl_fixture01"
+	const save = `{"name":"Новое название","purpose":"Новое назначение","coordinatorAgentRef":"agt_fixture01","executionMode":"MANAGER_DRIVEN","maxConcurrency":1,"timeoutSeconds":3600,"inputFields":[],"steps":[],"completionCriteria":""}`
+	workflow := &cp.Workflow{Ref: "wfl_fixture01", Name: "Новое название", Purpose: "Новое назначение", Version: 4, State: cp.WorkflowState_WORKFLOW_STATE_DRAFT,
+		DraftVersion: &cp.WorkflowVersion{Ref: "wfv_draft01", Version: 1, Revision: 1, State: cp.WorkflowState_WORKFLOW_STATE_DRAFT, MaxConcurrency: 1, TimeoutSeconds: 3600},
+	}
+	workflowReadinessFixture(workflow)
+	client := &catalogRPCRecorder{response: &cp.UpdateWorkflowDraftResponse{Workflow: workflow}}
+	texts, err := usertext.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{control: &controlplaneclient.Client{Command: cp.NewPlatformCommandServiceClient(client)}, texts: texts}
+	handler := server.localizationMiddleware(generated.Handler(server))
+	writer := httptest.NewRecorder()
+	handler.ServeHTTP(writer, managedTestRequest(http.MethodPatch, path, save))
+	input, ok := client.request.(*cp.UpdateWorkflowDraftRequest)
+	if writer.Code != http.StatusOK || !ok || input.GetWorkflowRef() != workflow.Ref || input.GetMutation().GetExpectedVersion() != 3 || input.GetMutation().GetIdempotencyKey() != "managed-fixture-01" ||
+		input.GetDraft().GetName() != workflow.Name || input.GetDraft().GetPurpose() != workflow.Purpose || input.GetDraft().GetMaxConcurrency() != 1 || input.GetDraft().GetTimeoutSeconds() != 3600 || len(input.GetDraft().GetSteps()) != 0 {
+		t.Fatalf("metadata PATCH lost its state or pins: status=%d", writer.Code)
+	}
+	var saved generated.Workflow
+	if json.Unmarshal(writer.Body.Bytes(), &saved) != nil || saved.Name != workflow.Name || saved.Purpose != workflow.Purpose || saved.State != "DRAFT" || saved.Draft == nil || len(saved.Draft.Steps) != 0 {
+		t.Fatal("metadata PATCH response did not preserve the empty draft")
+	}
+	for _, testcase := range []struct {
+		body, code, title string
+		failure           error
+		status            int
+	}{
+		{`{"name":" ","purpose":"Valid"}`, "WORKFLOW_NAME_INVALID", "Введите название процесса длиной от 1 до 160 символов.", nil, http.StatusBadRequest},
+		{`{"name":"Valid","purpose":" "}`, "WORKFLOW_PURPOSE_INVALID", "Введите назначение процесса длиной от 1 до 1 000 символов.", nil, http.StatusBadRequest},
+		{save, "VERSION_OR_STATE_CONFLICT", "Объект изменился; проверьте актуальную версию и повторите действие", status.Error(codes.Aborted, "stale fixture version"), http.StatusPreconditionFailed},
+	} {
+		client.request, client.failure = nil, testcase.failure
+		writer := httptest.NewRecorder()
+		request := managedTestRequest(http.MethodPatch, path, testcase.body)
+		request.Header.Set("Accept-Language", "ru")
+		handler.ServeHTTP(writer, request)
+		var problem generated.Problem
+		if json.Unmarshal(writer.Body.Bytes(), &problem) != nil || writer.Code != testcase.status || problem.Code != testcase.code || problem.Title != testcase.title || (client.request != nil) != (testcase.failure != nil) {
+			t.Fatalf("metadata PATCH did not preserve the safe failure %s: status=%d code=%s", testcase.code, writer.Code, problem.Code)
+		}
+	}
+}
 
 // TestWorkflowSaveAndReadPreserveDraftAlongsidePublication checks save and read retain separate
 // draft and published bodies/revision pins without granting the draft published launch readiness.

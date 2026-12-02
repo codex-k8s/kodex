@@ -4997,6 +4997,10 @@ const ru = {
     KUBERNETES_STAGING_QUOTA_EXCEEDED:
       "Исчерпана квота временного хранилища Kubernetes. Дождитесь подтверждённой очистки или устраните её ошибку; повторная отправка данных не выполнена.",
     PROMPT_TEMPLATE_INVALID: "Исправьте ошибку шаблона.",
+    WORKFLOW_NAME_INVALID:
+      "Введите название процесса длиной от 1 до 160 символов.",
+    WORKFLOW_PURPOSE_INVALID:
+      "Введите назначение процесса длиной от 1 до 1 000 символов.",
     UNAVAILABLE: "Сервис временно недоступен. Core-состояние не потеряно.",
     CSRF_REJECTED: "Защитный контекст сессии устарел. Войдите снова.",
     CONTENT_LENGTH_REQUIRED:
@@ -9967,6 +9971,10 @@ const en = {
     KUBERNETES_STAGING_QUOTA_EXCEEDED:
       "Kubernetes staging storage quota is exhausted. Wait for confirmed cleanup or resolve its failure; no payload was resent.",
     PROMPT_TEMPLATE_INVALID: "Fix the template error.",
+    WORKFLOW_NAME_INVALID:
+      "Enter a workflow name between 1 and 160 characters.",
+    WORKFLOW_PURPOSE_INVALID:
+      "Enter a workflow purpose between 1 and 1,000 characters.",
     UNAVAILABLE: "The service is temporarily unavailable. Core state is safe.",
     CSRF_REJECTED: "Session protection context expired. Sign in again.",
     CONTENT_LENGTH_REQUIRED:

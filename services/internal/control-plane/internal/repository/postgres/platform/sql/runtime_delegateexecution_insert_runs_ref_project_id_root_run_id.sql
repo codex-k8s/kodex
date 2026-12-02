@@ -17,9 +17,9 @@ SELECT @run_ref,
        @title,
        @task,
        @input,
-       'RUNNING',
+       CASE WHEN root.workflow_version_id IS NULL THEN 'RUNNING' ELSE 'QUEUED' END,
        @initiated_by::uuid,
-       clock_timestamp()
+       CASE WHEN root.workflow_version_id IS NULL THEN clock_timestamp() END
 FROM control_plane.runs root
 WHERE root.id = @root_run_id::uuid
   AND root.organization_id = @organization_id::uuid
