@@ -525,7 +525,14 @@ describe("RunPage runtime presentation", () => {
     const pinia = createPinia();
     const router = createRouter({
       history: createMemoryHistory(),
-      routes: [{ path: "/runs/:runRef", component: RunPage }],
+      routes: [
+        { path: "/runs/:runRef", component: RunPage },
+        {
+          path: "/integrations",
+          name: "integrations",
+          component: { render: () => null },
+        },
+      ],
     });
     await router.push("/runs/run_public_example");
     await router.isReady();
