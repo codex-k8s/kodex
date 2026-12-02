@@ -1382,6 +1382,13 @@ const ru = {
   },
   home: {
     failedRuns: "Запуски с ошибкой",
+    attentionTabs: "Уведомления",
+    attentionUnread: "Непрочитанные",
+    attentionRead: "Прочитанные",
+    attentionMarkRead: "Пометить прочитанным",
+    attentionEmptyRead: "Прочитанных уведомлений пока нет.",
+    attentionReadSaveFailed:
+      "Не удалось сохранить отметку о прочтении. Повторите попытку.",
     activeFilter: "Активные",
     terminalFilter: "Завершённые",
     stateFilter: "Состояние запусков",
@@ -6472,6 +6479,12 @@ const en = {
   home: {
     ...ru.home,
     failedRuns: "Failed runs",
+    attentionTabs: "Notifications",
+    attentionUnread: "Unread",
+    attentionRead: "Read",
+    attentionMarkRead: "Mark as read",
+    attentionEmptyRead: "No read notifications yet.",
+    attentionReadSaveFailed: "Could not save the read status. Try again.",
     activeFilter: "Active",
     terminalFilter: "Completed",
     stateFilter: "Run state",

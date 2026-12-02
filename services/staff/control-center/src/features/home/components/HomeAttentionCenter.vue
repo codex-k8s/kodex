@@ -3,12 +3,21 @@ import { useServerMessage } from "@/shared/ui/server-message";
 import {
   AlertTriangle,
   CalendarClock,
+  Check,
   KeyRound,
   ShieldQuestion,
 } from "@lucide/vue";
-import { computed, ref } from "vue";
+import { computed, nextTick, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
+import {
+  gateAttentionId,
+  homeAttentionStoragePrefix,
+  providerAttentionId,
+  runAttentionId,
+  useHomeAttentionReadState,
+  type HomeAttentionScope,
+} from "@/features/home/attention-read";
 import type {
   OwnerGate,
   Project,
@@ -25,6 +34,7 @@ import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 
 const props = defineProps<{
+  readScope?: HomeAttentionScope;
   gates: OwnerGate[];
   gatesCount?: number;
   failedRuns: Run[];
@@ -55,6 +65,46 @@ const emit = defineEmits<{
   retryConnection: [];
 }>();
 const { locale, t } = useI18n();
+const { isRead, markRead } = useHomeAttentionReadState(() => props.readScope);
+const tabs = [
+  { id: "unread", label: "home.attentionUnread" },
+  { id: "read", label: "home.attentionRead" },
+] as const;
+type AttentionTab = (typeof tabs)[number]["id"];
+const selectedTab = ref<AttentionTab>("unread");
+const tabList = ref<HTMLElement>();
+const tabsId = `home-attention-${useId()}`;
+const readSaveFailed = ref(false);
+
+function separateByReadStatus<T>(items: T[], id: (item: T) => string) {
+  const grouped: Record<AttentionTab, T[]> = { unread: [], read: [] };
+  for (const item of items)
+    grouped[isRead(id(item)) ? "read" : "unread"].push(item);
+  return grouped;
+}
+
+const groupedGates = computed(() =>
+  separateByReadStatus(props.gates, gateAttentionId),
+);
+const groupedRuns = computed(() =>
+  separateByReadStatus(props.failedRuns, runAttentionId),
+);
+const groupedProviders = computed(() =>
+  separateByReadStatus(props.providerAccounts, providerAttentionId),
+);
+const tabGates = computed(() => groupedGates.value[selectedTab.value]);
+const tabRuns = computed(() => groupedRuns.value[selectedTab.value]);
+const tabProviders = computed(() => groupedProviders.value[selectedTab.value]);
+const unreadCount = computed(
+  () =>
+    groupedGates.value.unread.length +
+    groupedRuns.value.unread.length +
+    groupedProviders.value.unread.length,
+);
+const tabTotal = computed(
+  () =>
+    tabGates.value.length + tabRuns.value.length + tabProviders.value.length,
+);
 
 const total = computed(
   () =>
@@ -93,26 +143,83 @@ const serverMessage = useServerMessage();
 const providerRoot = ref<HTMLElement>();
 const providerSentinel = ref<HTMLElement>();
 const visibleLimit = ref(5);
-const visibleGates = computed(() => props.gates.slice(0, visibleLimit.value));
+const visibleGates = computed(() =>
+  tabGates.value.slice(0, visibleLimit.value),
+);
 const visibleFailedRuns = computed(() =>
-  props.failedRuns.slice(
+  tabRuns.value.slice(
     0,
-    Math.max(0, visibleLimit.value - props.gates.length),
+    Math.max(0, visibleLimit.value - tabGates.value.length),
   ),
 );
 const visibleProviderAccounts = computed(() =>
-  props.providerAccounts.slice(
+  tabProviders.value.slice(
     0,
     Math.max(
       0,
-      visibleLimit.value - props.gates.length - props.failedRuns.length,
+      visibleLimit.value - tabGates.value.length - tabRuns.value.length,
     ),
   ),
 );
+watch(selectedTab, () => {
+  visibleLimit.value = 5;
+  if (providerRoot.value) providerRoot.value.scrollTop = 0;
+});
+watch(
+  () => homeAttentionStoragePrefix(props.readScope),
+  () => {
+    readSaveFailed.value = false;
+    selectedTab.value = "unread";
+    visibleLimit.value = 5;
+  },
+);
+
+function focusTab(tab: AttentionTab): void {
+  tabList.value
+    ?.querySelector<HTMLButtonElement>(`[data-tab="${tab}"]`)
+    ?.focus();
+}
+
+function handleTabKey(event: KeyboardEvent): void {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const next =
+    event.key === "Home" ||
+    (event.key !== "End" && selectedTab.value === "read")
+      ? "unread"
+      : "read";
+  selectedTab.value = next;
+  focusTab(next);
+}
+
+async function markNotificationRead(
+  id: string,
+  event: MouseEvent,
+): Promise<void> {
+  const button = event.currentTarget;
+  const buttons = Array.from(
+    providerRoot.value?.querySelectorAll<HTMLButtonElement>(
+      ".home-attention__mark",
+    ) ?? [],
+  );
+  const activeIndex =
+    document.activeElement === button && button instanceof HTMLButtonElement
+      ? buttons.indexOf(button)
+      : -1;
+  readSaveFailed.value = !markRead(id);
+  if (readSaveFailed.value || activeIndex < 0) return;
+  await nextTick();
+  const remaining = providerRoot.value?.querySelectorAll<HTMLButtonElement>(
+    ".home-attention__mark",
+  );
+  const next = remaining?.[activeIndex] ?? remaining?.[activeIndex - 1];
+  if (next) next.focus();
+  else focusTab(selectedTab.value);
+}
 const providerPageSize = useAdaptiveCursorPageSize({
   container: providerRoot,
   itemSelector: ".home-attention__provider-item",
-  itemCount: () => props.providerAccounts.length,
+  itemCount: () => tabProviders.value.length,
   estimatedViewportHeight: 420,
   estimatedItemHeight: 84,
   minimum: 5,
@@ -122,12 +229,12 @@ useCursorInfiniteScroll({
   root: providerRoot,
   sentinel: providerSentinel,
   enabled: () =>
-    (visibleLimit.value < total.value ||
+    (visibleLimit.value < tabTotal.value ||
       Boolean(props.providerNextPageToken)) &&
     !props.providerLoadingMore &&
     !props.providerMoreProblem,
   loadMore: () => {
-    if (visibleLimit.value < total.value) visibleLimit.value += 5;
+    if (visibleLimit.value < tabTotal.value) visibleLimit.value += 5;
     else emit("moreProviders", providerPageSize.value);
   },
   rootMargin: "0px 0px 40px",
@@ -140,7 +247,13 @@ useCursorInfiniteScroll({
       <div class="home-attention__heading">
         <h2 id="home-attention-title">
           {{ $t("workboard.attention") }}
-          <span v-if="total" class="home-attention__count">{{ total }}</span>
+          <span
+            v-if="ready || total > 0"
+            class="home-attention__count"
+            aria-live="polite"
+            aria-atomic="true"
+            >{{ unreadCount }}</span
+          >
         </h2>
       </div>
       <span
@@ -160,25 +273,63 @@ useCursorInfiniteScroll({
     </header>
 
     <div
-      v-if="initialLoading"
-      class="home-attention__skeleton"
-      role="status"
-      :aria-label="$t('common.loading')"
+      ref="tabList"
+      class="home-attention__tabs"
+      role="tablist"
+      :aria-label="$t('home.attentionTabs')"
+      @keydown="handleTabKey"
     >
-      <span /><span /><span />
+      <button
+        v-for="tab in tabs"
+        :id="`${tabsId}-${tab.id}`"
+        :key="tab.id"
+        :data-tab="tab.id"
+        type="button"
+        role="tab"
+        :aria-selected="selectedTab === tab.id"
+        :aria-controls="`${tabsId}-panel`"
+        :tabindex="selectedTab === tab.id ? 0 : -1"
+        @click="selectedTab = tab.id"
+      >
+        {{ $t(tab.label) }}
+      </button>
+    </div>
+
+    <div
+      v-if="initialLoading"
+      :id="`${tabsId}-panel`"
+      role="tabpanel"
+      :aria-labelledby="`${tabsId}-${selectedTab}`"
+    >
+      <div
+        class="home-attention__skeleton"
+        role="status"
+        :aria-label="$t('common.loading')"
+      >
+        <span /><span /><span />
+      </div>
     </div>
     <div
       v-else
+      :id="`${tabsId}-panel`"
       ref="providerRoot"
       class="home-attention__body"
+      role="tabpanel"
+      :aria-labelledby="`${tabsId}-${selectedTab}`"
       tabindex="0"
-      :aria-label="$t('workboard.attention')"
       :class="{
         'home-attention__body--single':
           !(gatesCount ?? gates.length) ||
           !(failedRunsCount ?? failedRuns.length),
       }"
     >
+      <p
+        v-if="readSaveFailed"
+        class="home-attention__read-problem"
+        role="alert"
+      >
+        {{ $t("home.attentionReadSaveFailed") }}
+      </p>
       <ProblemNotice
         v-if="connectionProblem"
         :problem="connectionProblem"
@@ -201,56 +352,70 @@ useCursorInfiniteScroll({
       />
 
       <slot name="gates">
-        <div v-if="gates.length" class="home-attention__group">
+        <div v-if="visibleGates.length" class="home-attention__group">
           <div class="home-attention__group-head">
             <ShieldQuestion :size="18" aria-hidden="true" />
             <h3>{{ $t("home.pending") }}</h3>
             <span v-if="gatesCount !== undefined">{{ gatesCount }}</span>
             <RouterLink to="/decisions">{{ $t("common.all") }}</RouterLink>
           </div>
-          <RouterLink
+          <div
             v-for="gate in visibleGates"
-            :key="gate.ref"
-            :to="{
-              path: runPath(gate.runRef, gate.projectRef),
-              query: { nodeRef: gate.nodeRef },
-            }"
-            class="home-attention__item"
+            :key="gateAttentionId(gate)"
+            class="home-attention__row"
           >
-            <span class="home-attention__lead home-attention__lead--gate">
-              <ShieldQuestion :size="17" aria-hidden="true" />
-            </span>
-            <div class="home-attention__copy">
-              <h4>{{ serverMessage(gate.title) }}</h4>
-              <SafeSummary :content="gate.contextSummary" />
-              <p>
-                <span>{{
-                  gate.scopeKind === "ORGANIZATION"
-                    ? $t("decisions.organizationScope")
-                    : projectName(gate.projectRef)
-                }}</span>
-                <span
-                  >{{ $t("workboard.initiator") }}:
-                  {{ gate.requestedBy.displayName }}</span
-                >
-              </p>
-            </div>
-            <div class="home-attention__aside">
-              <StatusBadge :state="gate.state" tone="warning" />
-              <time v-if="gate.expiresAt" :datetime="gate.expiresAt">
-                <CalendarClock :size="13" aria-hidden="true" />{{
-                  formatDate(gate.expiresAt)
-                }}
-              </time>
-            </div>
-            <span class="home-attention__action">{{
-              $t("home.reviewDecision")
-            }}</span>
-          </RouterLink>
+            <RouterLink
+              :to="{
+                path: runPath(gate.runRef, gate.projectRef),
+                query: { nodeRef: gate.nodeRef },
+              }"
+              class="home-attention__item"
+            >
+              <span class="home-attention__lead home-attention__lead--gate">
+                <ShieldQuestion :size="17" aria-hidden="true" />
+              </span>
+              <div class="home-attention__copy">
+                <h4>{{ serverMessage(gate.title) }}</h4>
+                <SafeSummary :content="gate.contextSummary" />
+                <p>
+                  <span>{{
+                    gate.scopeKind === "ORGANIZATION"
+                      ? $t("decisions.organizationScope")
+                      : projectName(gate.projectRef)
+                  }}</span>
+                  <span
+                    >{{ $t("workboard.initiator") }}:
+                    {{ gate.requestedBy.displayName }}</span
+                  >
+                </p>
+              </div>
+              <div class="home-attention__aside">
+                <StatusBadge :state="gate.state" tone="warning" />
+                <time v-if="gate.expiresAt" :datetime="gate.expiresAt">
+                  <CalendarClock :size="13" aria-hidden="true" />{{
+                    formatDate(gate.expiresAt)
+                  }}
+                </time>
+              </div>
+              <span class="home-attention__action">{{
+                $t("home.reviewDecision")
+              }}</span>
+            </RouterLink>
+            <button
+              v-if="readScope && selectedTab === 'unread'"
+              class="icon-button home-attention__mark"
+              type="button"
+              :aria-label="$t('home.attentionMarkRead')"
+              :title="$t('home.attentionMarkRead')"
+              @click="markNotificationRead(gateAttentionId(gate), $event)"
+            >
+              <Check :size="17" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </slot>
       <slot name="failed">
-        <div v-if="failedRuns.length" class="home-attention__group">
+        <div v-if="visibleFailedRuns.length" class="home-attention__group">
           <div
             class="home-attention__group-head home-attention__group-head--danger"
           >
@@ -258,64 +423,94 @@ useCursorInfiniteScroll({
             <h3>{{ $t("runs.title") }} · {{ $t("workboard.attention") }}</h3>
             <RouterLink to="/runs">{{ $t("common.all") }}</RouterLink>
           </div>
-          <RouterLink
+          <div
             v-for="run in visibleFailedRuns"
-            :key="run.ref"
-            :to="runPath(run.ref, run.projectRef)"
-            class="home-attention__item"
+            :key="runAttentionId(run)"
+            class="home-attention__row"
           >
-            <span class="home-attention__lead home-attention__lead--failure">
-              <AlertTriangle :size="17" aria-hidden="true" />
-            </span>
-            <div class="home-attention__copy">
-              <h4>{{ run.title }}</h4>
-              <SafeSummary
-                :content="runListSummary(run)"
-                :fallback="run.activitySummary"
-              />
-              <p>
-                <span>{{ projectName(run.projectRef) }}</span>
-                <span>{{ run.target.displayName }}</span>
-              </p>
-            </div>
-            <div class="home-attention__aside">
-              <StatusBadge :state="run.state" tone="danger" />
-              <time :datetime="run.finishedAt ?? run.createdAt">
-                {{ formatDate(run.finishedAt ?? run.createdAt) }}
-              </time>
-            </div>
-            <span class="home-attention__action">{{ $t("home.openRun") }}</span>
-          </RouterLink>
+            <RouterLink
+              :to="runPath(run.ref, run.projectRef)"
+              class="home-attention__item"
+            >
+              <span class="home-attention__lead home-attention__lead--failure">
+                <AlertTriangle :size="17" aria-hidden="true" />
+              </span>
+              <div class="home-attention__copy">
+                <h4>{{ run.title }}</h4>
+                <SafeSummary
+                  :content="runListSummary(run)"
+                  :fallback="run.activitySummary"
+                />
+                <p>
+                  <span>{{ projectName(run.projectRef) }}</span>
+                  <span>{{ run.target.displayName }}</span>
+                </p>
+              </div>
+              <div class="home-attention__aside">
+                <StatusBadge :state="run.state" tone="danger" />
+                <time :datetime="run.finishedAt ?? run.createdAt">
+                  {{ formatDate(run.finishedAt ?? run.createdAt) }}
+                </time>
+              </div>
+              <span class="home-attention__action">{{
+                $t("home.openRun")
+              }}</span>
+            </RouterLink>
+            <button
+              v-if="readScope && selectedTab === 'unread'"
+              class="icon-button home-attention__mark"
+              type="button"
+              :aria-label="$t('home.attentionMarkRead')"
+              :title="$t('home.attentionMarkRead')"
+              @click="markNotificationRead(runAttentionId(run), $event)"
+            >
+              <Check :size="17" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </slot>
       <div
-        v-if="providerAccounts.length"
+        v-if="visibleProviderAccounts.length"
         class="home-attention__group home-attention__provider-group"
       >
-        <RouterLink
+        <div
           v-for="account in visibleProviderAccounts"
-          :key="account.ref"
-          to="/administration/providers"
-          class="home-attention__item home-attention__provider-item"
+          :key="providerAttentionId(account)"
+          class="home-attention__row"
         >
-          <span class="home-attention__lead home-attention__lead--gate">
-            <KeyRound :size="17" aria-hidden="true" />
-          </span>
-          <div class="home-attention__copy">
-            <h4>{{ $t("home.providerAuthorizationLost") }}</h4>
-            <p>{{ account.name }}</p>
-          </div>
-          <div class="home-attention__aside">
-            <StatusBadge :state="account.state" tone="warning" />
-          </div>
-          <span class="home-attention__action">{{
-            $t("home.renewAuthorization")
-          }}</span>
-        </RouterLink>
+          <RouterLink
+            to="/administration/providers"
+            class="home-attention__item home-attention__provider-item"
+          >
+            <span class="home-attention__lead home-attention__lead--gate">
+              <KeyRound :size="17" aria-hidden="true" />
+            </span>
+            <div class="home-attention__copy">
+              <h4>{{ $t("home.providerAuthorizationLost") }}</h4>
+              <p>{{ account.name }}</p>
+            </div>
+            <div class="home-attention__aside">
+              <StatusBadge :state="account.state" tone="warning" />
+            </div>
+            <span class="home-attention__action">{{
+              $t("home.renewAuthorization")
+            }}</span>
+          </RouterLink>
+          <button
+            v-if="readScope && selectedTab === 'unread'"
+            class="icon-button home-attention__mark"
+            type="button"
+            :aria-label="$t('home.attentionMarkRead')"
+            :title="$t('home.attentionMarkRead')"
+            @click="markNotificationRead(providerAttentionId(account), $event)"
+          >
+            <Check :size="17" aria-hidden="true" />
+          </button>
+        </div>
       </div>
       <div
         v-if="
-          visibleLimit < total ||
+          visibleLimit < tabTotal ||
           providerNextPageToken ||
           providerLoadingMore ||
           providerMoreProblem
@@ -342,11 +537,20 @@ useCursorInfiniteScroll({
           !runsProblem &&
           !providerProblem &&
           !connectionProblem &&
-          total === 0
+          !providerNextPageToken &&
+          !providerLoadingMore &&
+          !providerMoreProblem &&
+          tabTotal === 0
         "
         class="home-attention__empty"
       >
-        {{ $t("workboard.noAttention") }}
+        {{
+          $t(
+            selectedTab === "read"
+              ? "home.attentionEmptyRead"
+              : "workboard.noAttention",
+          )
+        }}
       </p>
     </div>
   </section>
@@ -395,6 +599,30 @@ useCursorInfiniteScroll({
   margin-left: auto;
   color: var(--accent-strong);
   font-size: 0.8rem;
+}
+.home-attention__tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px 12px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.home-attention__tabs button {
+  min-height: 38px;
+  padding: 4px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.home-attention__tabs button[aria-selected="true"] {
+  border-bottom-color: var(--accent-strong);
+  color: var(--text);
+  font-weight: 600;
+}
+.home-attention__read-problem {
+  margin: 10px 16px;
+  color: var(--danger);
 }
 .home-attention__provider-group {
   min-width: 0;
@@ -465,6 +693,18 @@ useCursorInfiniteScroll({
   margin-left: auto;
   font-size: 0.78rem;
 }
+.home-attention__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border-bottom: 1px solid var(--hairline);
+}
+.home-attention__row:last-child {
+  border-bottom: 0;
+}
+.home-attention__mark {
+  margin-inline-end: 16px;
+}
 .home-attention__item {
   display: grid;
   grid-template-columns: 32px minmax(0, 1fr) auto auto;
@@ -472,7 +712,6 @@ useCursorInfiniteScroll({
   gap: 14px;
   min-height: 84px;
   padding: 10px 16px;
-  border-bottom: 1px solid var(--hairline);
   color: inherit;
   text-decoration: none;
 }
@@ -498,9 +737,6 @@ useCursorInfiniteScroll({
   font-size: 0.78rem;
   font-weight: 600;
   white-space: nowrap;
-}
-.home-attention__item:last-child {
-  border-bottom: 0;
 }
 .home-attention__item:hover {
   background: var(--panel);
@@ -581,6 +817,14 @@ useCursorInfiniteScroll({
   }
   .home-attention__item {
     grid-template-columns: 32px minmax(0, 1fr);
+  }
+  .home-attention__tabs button,
+  .home-attention__mark {
+    min-height: 44px;
+  }
+  .home-attention__mark {
+    min-width: 44px;
+    margin-inline-end: 8px;
   }
   .home-attention__aside {
     align-items: flex-start;
