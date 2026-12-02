@@ -97,14 +97,22 @@ function canPrepareKubernetesMaterial(
 function credentialLabel(connection: IntegrationConnection): string {
   if (needsBinding(connection))
     return t("integrations.openapiTemplateNeedsBinding");
-  return (
-    serverMessage(connection.credentialsHint) ||
-    t(
+  if (connection.definitionKey === "email")
+    return t(
+      connection.state === "CONNECTED"
+        ? "integrations.credentialsConfigured"
+        : "personalConnections.mailSetupNeeded",
+    );
+  const delivery = readCredentialDelivery(connection.credentialDelivery);
+  if (delivery?.kind === "NONE")
+    return t("integrations.credentialsNotRequired");
+  if (connection.credentialPolicy === "PROJECT_SHARED")
+    return t(
       connection.credentialsConfigured
         ? "integrations.credentialsConfigured"
         : "integrations.credentialsNotConfigured",
-    )
-  );
+    );
+  return t("integrations.personalCredentialAction");
 }
 function activeGrantCount(connection: IntegrationConnection): number {
   return connection.grants.filter((grant) => grant.enabled).length;

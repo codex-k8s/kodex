@@ -68,6 +68,13 @@ async function fixture(
     const request = route.request(),
       url = new URL(request.url());
     if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+    if (
+      url.pathname === "/api/v1/me/integration-connections" &&
+      request.method() === "GET"
+    ) {
+      await route.fulfill({ json: { items: [] } });
+      return;
+    }
     if (url.pathname === "/api/v1/personal-email-mailboxes") {
       if (request.method() === "GET") {
         await route.fulfill({ json: { items: exists ? [mailbox()] : [] } });
@@ -231,6 +238,8 @@ test("личный mailbox: lost create ACK сверяется без повто
 }) => {
   const state = await fixture(page, { lostCreate: true });
   await page.goto("/e2e/fixtures/personal-email.html");
+  await page.getByRole("button", { name: "Добавить подключение" }).click();
+  await page.getByRole("button", { name: "Почта", exact: true }).click();
   await page.getByLabel("Название", { exact: true }).fill("я".repeat(161));
   await page.getByLabel("Адрес отправителя").fill("owner@example.test");
   await expect(
@@ -252,7 +261,10 @@ test("личный mailbox: lost create ACK сверяется без повто
     page.getByText("Подключение создано.", { exact: false }),
   ).toBeVisible();
   expect(state.creates).toHaveLength(1);
-  await page.getByRole("link", { name: "Настроить ящик" }).first().click();
+  await page
+    .getByRole("dialog", { name: "Моя почта" })
+    .getByRole("link", { name: "Настроить ящик" })
+    .click();
   await expect(
     page.getByRole("heading", { name: "Владелец почтовых реквизитов" }),
   ).toBeVisible();

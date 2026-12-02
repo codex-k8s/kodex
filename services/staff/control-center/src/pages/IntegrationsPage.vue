@@ -20,6 +20,7 @@ import {
   prepareConnectionConfiguration,
   type PendingCredentialSetup,
 } from "@/features/integrations/connection-setup";
+import { readCredentialDelivery } from "@/features/integrations/credential-delivery";
 import { loadExactIntegrationDefinition } from "@/features/integrations/definition-lookup";
 import IntegrationCatalogPanel from "@/features/integrations/ui/IntegrationCatalogPanel.vue";
 import {
@@ -40,7 +41,6 @@ import {
   isPersonalGitHubScope,
 } from "@/features/integrations/github-scope-form";
 import PersonalConnectionsPanel from "@/features/integrations/ui/PersonalConnectionsPanel.vue";
-import PersonalEmailConnectionsPanel from "@/features/integrations/ui/PersonalEmailConnectionsPanel.vue";
 import IntegrationConnectionsPanel from "@/features/integrations/ui/IntegrationConnectionsPanel.vue";
 import IntegrationGrantsPanel from "@/features/integrations/ui/IntegrationGrantsPanel.vue";
 import type { IntegrationGrantSelection } from "@/features/integrations/grant-candidates";
@@ -215,12 +215,20 @@ watch(
     integrationsLoaded.value = false;
   },
 );
-const sectionForQuery = (section: unknown) =>
-  section === "personal"
-    ? "PERSONAL"
-    : section === "communications"
-      ? "COMMUNICATIONS"
-      : "CONNECTIONS";
+const sectionForQuery = (section: unknown): IntegrationsSection => {
+  switch (section) {
+    case "personal":
+      return "PERSONAL";
+    case "communications":
+      return "COMMUNICATIONS";
+    case "catalog":
+      return "CATALOG";
+    case "grants":
+      return "GRANTS";
+    default:
+      return "CONNECTIONS";
+  }
+};
 const activeSection = ref<IntegrationsSection>(
   sectionForQuery(route.query.section),
 );
@@ -779,25 +787,14 @@ function selectSection(section: IntegrationsSection): void {
   void router.replace({
     query: {
       ...route.query,
-      section:
-        section === "PERSONAL"
-          ? "personal"
-          : section === "COMMUNICATIONS"
-            ? "communications"
-            : undefined,
+      section: section === "CONNECTIONS" ? undefined : section.toLowerCase(),
     },
   });
 }
 watch(
   () => route.query.section,
   (section) => {
-    if (
-      section === "personal" ||
-      section === "communications" ||
-      activeSection.value === "PERSONAL" ||
-      activeSection.value === "COMMUNICATIONS"
-    )
-      activeSection.value = sectionForQuery(section);
+    activeSection.value = sectionForQuery(section);
   },
 );
 
@@ -1053,7 +1050,7 @@ async function submit(): Promise<void> {
         name: form.name,
         publicConfiguration,
       });
-      activeSection.value = "CONNECTIONS";
+      selectSection("CONNECTIONS");
       operationSuccess.value = `Подключение «${updated.name}» изменено.`;
       closeConnectionDialog(true);
       return;
@@ -1092,7 +1089,7 @@ async function submit(): Promise<void> {
       problem.value = asProblem(outcome.error);
       return;
     }
-    activeSection.value = "CONNECTIONS";
+    selectSection("CONNECTIONS");
     operationSuccess.value = `Подключение «${outcome.connection.name}» сохранено.`;
     closeConnectionDialog(true);
   } catch (error) {
@@ -1197,7 +1194,7 @@ async function selectGrantConnection(connectionRef: string): Promise<void> {
 
 function openGrants(connection: IntegrationConnection): void {
   if (!connection.nextActions.includes("MANAGE_GRANTS")) return;
-  activeSection.value = "GRANTS";
+  selectSection("GRANTS");
   void selectGrantConnection(connection.ref);
 }
 
@@ -1311,7 +1308,7 @@ onBeforeUnmount(() => {
           v-if="activeSection === 'CONNECTIONS'"
           class="button"
           type="button"
-          @click="activeSection = 'CATALOG'"
+          @click="selectSection('CATALOG')"
         >
           <PackageOpen :size="16" aria-hidden="true" />
           {{ $t("integrationsRedesign.tabs.CATALOG") }}
@@ -1344,6 +1341,8 @@ onBeforeUnmount(() => {
         >
           {{ operationSuccess }}
         </div>
+
+        <PersonalApprovalConsentsPanel v-if="activeSection === 'GRANTS'" />
 
         <AsyncState
           v-if="
@@ -1461,7 +1460,10 @@ onBeforeUnmount(() => {
           />
         </section>
         <div v-else-if="activeSection === 'PERSONAL'" class="stack">
-          <PersonalConnectionsPanel /><PersonalEmailConnectionsPanel /><PersonalApprovalConsentsPanel />
+          <PersonalConnectionsPanel
+            include-mail
+            :definitions="platform.definitions"
+          />
         </div>
       </div>
 
@@ -1505,9 +1507,22 @@ onBeforeUnmount(() => {
               {{
                 isUnboundOpenAPITemplate(detailsConnection, detailsDefinition)
                   ? $t("integrations.openapiTemplateNextStep")
-                  : detailsConnection.credentialsConfigured
-                    ? $t("integrations.credentialsConfigured")
-                    : $t("integrations.credentialsNotConfigured")
+                  : detailsConnection.definitionKey === "email"
+                    ? $t(
+                        detailsConnection.state === "CONNECTED"
+                          ? "integrations.credentialsConfigured"
+                          : "personalConnections.mailSetupNeeded",
+                      )
+                    : readCredentialDelivery(
+                          detailsConnection.credentialDelivery,
+                        )?.kind === "NONE"
+                      ? $t("integrations.credentialsNotRequired")
+                      : detailsConnection.credentialPolicy ===
+                          "INITIATOR_REQUIRED"
+                        ? $t("integrations.personalCredentialAction")
+                        : detailsConnection.credentialsConfigured
+                          ? $t("integrations.credentialsConfigured")
+                          : $t("integrations.credentialsNotConfigured")
               }}
             </p>
             <p v-if="detailsConnection.lastTestOutcome">

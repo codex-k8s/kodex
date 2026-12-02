@@ -13,7 +13,7 @@ import {
   asProblem,
   type AppProblem,
 } from "../../src/shared/api/problem";
-import PersonalEmailConnectionsPanel from "../../src/features/integrations/ui/PersonalEmailConnectionsPanel.vue";
+import PersonalConnectionsPanel from "../../src/features/integrations/ui/PersonalConnectionsPanel.vue";
 import EmailMailboxOwnershipPanel from "../../src/features/integrations/ui/EmailMailboxOwnershipPanel.vue";
 import EmailMailboxCredentialPanel from "../../src/features/integrations/ui/EmailMailboxCredentialPanel.vue";
 import EmailMailboxFields from "../../src/features/integrations/ui/EmailMailboxFields.vue";
@@ -82,7 +82,7 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <main style="padding: 24px; max-width: 1000px; margin: auto" class="stack">
-    <PersonalEmailConnectionsPanel />
+    <PersonalConnectionsPanel include-mail />
     <ProblemNotice v-if="problem" :problem="problem" />
     <section
       v-if="connection"

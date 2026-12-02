@@ -1,7 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, useId } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useId } from "vue";
 import { useI18n } from "vue-i18n";
-import { KeyRound, RefreshCw, Search } from "@lucide/vue";
+import {
+  KeyRound,
+  Mail,
+  PackageOpen,
+  Plus,
+  RefreshCw,
+  Search,
+} from "@lucide/vue";
 import {
   personalConnectionAllows,
   usePersonalConnections,
@@ -15,10 +22,43 @@ import KubernetesResourceMaterialPanel from "./KubernetesResourceMaterialPanel.v
 import KubernetesIdentitySetupPanel from "./KubernetesIdentitySetupPanel.vue";
 import { isPersonalKubernetesSetup } from "../kubernetes-identity-setup-api";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import ModalDialog from "@/shared/ui/ModalDialog.vue";
+import PersonalEmailConnectionsPanel from "./PersonalEmailConnectionsPanel.vue";
+import { usePersonalEmailConnections } from "../personal-email-connections";
+import type { IntegrationDefinition } from "@/shared/api/generated/openapi/types.gen";
 
+const props = defineProps<{
+  includeMail?: boolean;
+  definitions?: Readonly<Record<string, IntegrationDefinition>>;
+}>();
 const { t } = useI18n();
 const prefix = useId();
 const model = usePersonalConnections();
+const mailbox = props.includeMail ? usePersonalEmailConnections() : undefined;
+const addView = ref<"TYPE" | "EMAIL">();
+const mailboxItems = computed(
+  () =>
+    mailbox?.items.value.filter(
+      (item) => item.ownership.policy === "INITIATOR_REQUIRED",
+    ) ?? [],
+);
+const mailboxProblem = computed(() => mailbox?.problem.value);
+const mailboxLoading = computed(() => mailbox?.loading.value ?? false);
+const mailboxBusy = computed(() => mailbox?.busy.value ?? false);
+const pendingMailbox = computed(() => Boolean(mailbox?.pending.value));
+const loadingAny = computed(() => loading.value || mailboxLoading.value);
+const canLoadMore = computed(() =>
+  Boolean(nextPageToken.value || mailbox?.nextPageToken.value),
+);
+function loadAll(more = false): void {
+  if (mailbox && !more) mailbox.query.value = query.value;
+  void model.load(more);
+  void mailbox?.load(more);
+}
+function suspend(): void {
+  model.suspend();
+  mailbox?.suspend();
+}
 const {
   items,
   query,
@@ -33,16 +73,25 @@ const {
   unavailable,
 } = model;
 const entries = computed(() =>
-  items.value.map((connection) => ({
-    connection,
-    sshContext: personalSSHSetupContext(connection),
-  })),
+  items.value
+    .filter(
+      (connection) =>
+        !mailboxItems.value.some(
+          (item) => item.ownership.connectionRef === connection.connectionRef,
+        ) &&
+        (connection.policy === "INITIATOR_REQUIRED" ||
+          Boolean(connection.credential)),
+    )
+    .map((connection) => ({
+      connection,
+      sshContext: personalSSHSetupContext(connection),
+    })),
 );
 onMounted(() => {
-  window.addEventListener("pagehide", model.suspend);
-  void model.load();
+  window.addEventListener("pagehide", suspend);
+  loadAll();
 });
-onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
+onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
 </script>
 
 <template>
@@ -52,18 +101,34 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
         <h2 :id="`${prefix}-title`">{{ t("personalConnections.title") }}</h2>
         <p class="muted">{{ t("personalConnections.description") }}</p>
       </div>
-      <button
-        class="button"
-        type="button"
-        :disabled="!!busyRef || loading || unavailable"
-        @click="model.load()"
-      >
-        <RefreshCw :size="16" aria-hidden="true" />{{
-          t("personalConnections.refresh")
-        }}
-      </button>
+      <div class="personal-actions">
+        <button
+          class="button"
+          type="button"
+          :disabled="!!busyRef || mailboxBusy || loadingAny || unavailable"
+          @click="loadAll()"
+        >
+          <RefreshCw :size="16" aria-hidden="true" />{{
+            t("personalConnections.refresh")
+          }}
+        </button>
+        <button
+          v-if="mailbox"
+          class="button button--primary"
+          type="button"
+          @click="addView = pendingMailbox ? 'EMAIL' : 'TYPE'"
+        >
+          <Plus :size="16" aria-hidden="true" />{{
+            t(
+              pendingMailbox
+                ? "personalConnections.resumeEmail"
+                : "personalConnections.addConnection",
+            )
+          }}
+        </button>
+      </div>
     </header>
-    <form class="personal-search" @submit.prevent="model.load()">
+    <form class="personal-search" @submit.prevent="loadAll()">
       <label :for="`${prefix}-search`">{{
         t("personalConnections.search")
       }}</label>
@@ -72,12 +137,12 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
         v-model="query"
         type="search"
         maxlength="200"
-        :disabled="!!busyRef || unavailable"
+        :disabled="!!busyRef || mailboxBusy || unavailable"
       />
       <button
         class="button"
         type="submit"
-        :disabled="!!busyRef || loading || unavailable"
+        :disabled="!!busyRef || mailboxBusy || loadingAny || unavailable"
       >
         <Search :size="16" aria-hidden="true" />{{
           t("personalConnections.find")
@@ -85,17 +150,74 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
       </button>
     </form>
     <ProblemNotice v-if="problem" :problem="problem" />
+    <ProblemNotice
+      v-if="mailboxProblem && addView !== 'EMAIL'"
+      :problem="mailboxProblem"
+    />
     <p v-if="requiresRefresh" role="alert">
       {{ t("personalConnections.refreshRequired") }}
     </p>
     <p v-if="success" role="status">
       {{ t(`personalConnections.success.${success}`) }}
     </p>
-    <p v-if="loading" role="status">{{ t("personalConnections.loading") }}</p>
-    <p v-if="!loading && !problem && !items.length">
+    <p v-if="loadingAny" role="status">
+      {{ t("personalConnections.loading") }}
+    </p>
+    <p
+      v-if="
+        !loadingAny &&
+        !problem &&
+        !mailboxProblem &&
+        !entries.length &&
+        !mailboxItems.length
+      "
+    >
       {{ t("personalConnections.empty") }}
     </p>
 
+    <article
+      v-for="item in mailboxItems"
+      :key="`mail:${item.ownership.connectionRef}`"
+      class="card personal-connection"
+    >
+      <header class="personal-heading">
+        <h3>{{ item.name }}</h3>
+        <span>{{ t("personalConnections.mailType") }}</span>
+      </header>
+      <p>
+        {{
+          t(
+            item.available
+              ? "states.READY"
+              : `personalEmail.states.${item.ownership.state}`,
+          )
+        }}
+      </p>
+      <p
+        v-if="!item.available && item.ownership.state !== 'REVOKED'"
+        class="muted"
+      >
+        {{
+          t(
+            item.ownership.ownerEligible ||
+              item.ownership.state === "UNCONFIGURED"
+              ? "personalConnections.mailSetupNeeded"
+              : "personalEmail.ownerUnavailable",
+          )
+        }}
+      </p>
+      <RouterLink
+        class="button"
+        :to="{
+          name: 'integrations',
+          query: {
+            section: 'personal',
+            connectionRef: item.ownership.connectionRef,
+          },
+        }"
+        >{{ t("personalEmail.open") }}</RouterLink
+      >
+    </article>
     <article
       v-for="{ connection, sshContext } in entries"
       :key="connection.connectionRef"
@@ -104,9 +226,16 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
     >
       <header class="personal-heading">
         <h3>{{ connection.name }}</h3>
-        <span>{{ t(`personalConnections.policy.${connection.policy}`) }}</span>
+        <span>{{
+          props.definitions?.[connection.definitionKey]?.name ??
+          connection.definitionKey
+        }}</span>
       </header>
-      <p>
+      <p
+        v-if="
+          connection.policy === 'INITIATOR_REQUIRED' || connection.credential
+        "
+      >
         {{
           t(
             `personalConnections.states.${connection.credential?.state ?? "NOT_CONFIGURED"}`,
@@ -344,14 +473,53 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
       </form>
     </article>
     <button
-      v-if="nextPageToken"
+      v-if="canLoadMore"
       class="button"
       type="button"
-      :disabled="loading || !!busyRef || requiresRefresh || unavailable"
-      @click="model.load(true)"
+      :disabled="
+        loadingAny || !!busyRef || mailboxBusy || requiresRefresh || unavailable
+      "
+      @click="loadAll(true)"
     >
       {{ t("personalConnections.more") }}
     </button>
+    <ModalDialog
+      v-if="addView && mailbox"
+      :title="
+        t(
+          addView === 'TYPE'
+            ? 'personalConnections.addConnection'
+            : 'personalEmail.title',
+        )
+      "
+      :busy="mailboxBusy"
+      size="sm"
+      @close="addView = undefined"
+    >
+      <div v-if="addView === 'TYPE'" class="stack">
+        <p>{{ t("personalConnections.chooseType") }}</p>
+        <div class="personal-actions">
+          <button class="button" type="button" @click="addView = 'EMAIL'">
+            <Mail :size="16" aria-hidden="true" />{{
+              t("personalConnections.mailType")
+            }}
+          </button>
+          <RouterLink
+            class="button"
+            :to="{ name: 'integrations', query: { section: 'catalog' } }"
+          >
+            <PackageOpen :size="16" aria-hidden="true" />{{
+              t("personalConnections.integrationCatalog")
+            }}
+          </RouterLink>
+        </div>
+      </div>
+      <PersonalEmailConnectionsPanel
+        v-else
+        :model="mailbox"
+        @open="addView = undefined"
+      />
+    </ModalDialog>
   </section>
 </template>
 
@@ -377,7 +545,7 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
 }
 .personal-search input {
   flex: 1;
-  min-width: 180px;
+  min-width: min(180px, 100%);
 }
 .personal-connection {
   padding: 20px;

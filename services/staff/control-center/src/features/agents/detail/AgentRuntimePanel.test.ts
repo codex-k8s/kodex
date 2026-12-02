@@ -1,4 +1,9 @@
 import { defineComponent, ref, type Ref, type SetupContext } from "vue";
+import { createPinia } from "pinia";
+import {
+  routeLocationKey,
+  type RouteLocationNormalizedLoaded,
+} from "vue-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { captureSetupState } from "@/test-utils/setup-harness";
 import type { AgentRuntimeConfigurationView } from "@/shared/api/generated/openapi/types.gen";
@@ -73,6 +78,12 @@ async function panel(): Promise<State> {
         return setup({ agentRef: "agent-one", canEdit: true }, context);
       },
     }),
+    (app) => {
+      app.use(createPinia());
+      app.provide(routeLocationKey, {
+        fullPath: "/agent/runtime",
+      } as RouteLocationNormalizedLoaded);
+    },
   )) as unknown as State;
   await vi.waitFor(() => expect(state.view.value).toBeDefined());
   return state;

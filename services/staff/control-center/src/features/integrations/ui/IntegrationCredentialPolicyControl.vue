@@ -48,7 +48,13 @@ const {
 <template>
   <div class="credential-policy-control">
     <small>{{
-      t(`credentialPolicy.modes.${connection.credentialPolicy}`)
+      connection.definitionKey === "email"
+        ? t(
+            connection.credentialPolicy === "INITIATOR_REQUIRED"
+              ? "personalEmail.personal"
+              : "personalEmail.service",
+          )
+        : t(`credentialPolicy.modes.${connection.credentialPolicy}`)
     }}</small>
     <button
       v-if="credentialPolicySupported(connection, definition)"

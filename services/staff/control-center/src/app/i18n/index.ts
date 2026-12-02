@@ -71,6 +71,12 @@ const ru = {
     myConnections: "Открыть «Мои подключения»",
   },
   personalConnections: {
+    addConnection: "Добавить подключение",
+    resumeEmail: "Продолжить настройку почты",
+    chooseType: "Выберите, что хотите подключить.",
+    mailType: "Почта",
+    mailSetupNeeded: "Укажите настройки и проверьте доступ к почтовому ящику.",
+    integrationCatalog: "Каталог интеграций",
     metadataUnknown:
       "Тип личных реквизитов не подтверждён. Обновите данные перед настройкой или проверкой подключения.",
     brokerManaged:
@@ -120,7 +126,7 @@ const ru = {
     },
     title: "Мои подключения",
     description:
-      "Ваши личные ключи внешних систем. Они используются только от вашего имени; вход в платформу не предоставляет права во внешних системах.",
+      "Подключения к внешним системам и почтовым ящикам, которые работают от вашего имени.",
     refresh: "Обновить",
     search: "Найти подключение",
     find: "Найти",
@@ -1659,6 +1665,8 @@ const ru = {
   },
   runtime: {
     environmentNotActive: "Окружение не активно.",
+    askForModelAccount:
+      "Попросите администратора подключить общий аккаунт модели и предоставить доступ к нему.",
     editEnvironment: "Редактировать окружение",
     environmentCannotBind: "Пока нельзя привязать",
     viewEnvironment: "Просмотреть окружение",
@@ -2850,6 +2858,8 @@ const ru = {
       "Для этого подключения защищённые учётные данные не требуются.",
     credentialsConfigured: "Учётные данные настроены",
     credentialsNotConfigured: "Учётные данные не настроены",
+    personalCredentialAction:
+      "Проверьте личный ключ в разделе «Мои подключения».",
     detailsCredentialsTitle: "Учётные данные и проверка",
     publicConfiguration: "Публичные настройки",
     noCapabilities: "Доступных возможностей пока нет.",
@@ -5043,6 +5053,12 @@ const en = {
     myConnections: "Open My connections",
   },
   personalConnections: {
+    addConnection: "Add connection",
+    resumeEmail: "Resume email setup",
+    chooseType: "Choose what you want to connect.",
+    mailType: "Email",
+    mailSetupNeeded: "Enter the mailbox settings and verify access.",
+    integrationCatalog: "Integration catalog",
     metadataUnknown:
       "The personal credential type is unconfirmed. Refresh before configuring or testing the connection.",
     brokerManaged: "These credentials use separate protected connection setup.",
@@ -5093,7 +5109,7 @@ const en = {
     },
     title: "My connections",
     description:
-      "Your personal keys for external systems. Platform sign-in does not grant external permissions.",
+      "Connections to external systems and mailboxes that act on your behalf.",
     refresh: "Refresh",
     search: "Find a connection",
     find: "Find",
@@ -6758,6 +6774,8 @@ const en = {
   runtime: {
     ...ru.runtime,
     environmentNotActive: "The environment is not active.",
+    askForModelAccount:
+      "Ask an administrator to connect a shared model account and grant access to it.",
     editEnvironment: "Edit environment",
     environmentCannotBind: "Unavailable for binding",
     viewEnvironment: "View environment",
@@ -7828,6 +7846,7 @@ const en = {
       "This connection does not require protected credentials.",
     credentialsConfigured: "Credentials configured",
     credentialsNotConfigured: "Credentials not configured",
+    personalCredentialAction: "Check your personal key in My connections.",
     detailsCredentialsTitle: "Credentials and connection check",
     publicConfiguration: "Public settings",
     noCapabilities: "No capabilities are available yet.",

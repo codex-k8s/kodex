@@ -1,16 +1,16 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, useId } from "vue";
+import { useId } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
-import { usePersonalEmailConnections } from "../personal-email-connections";
+import type { usePersonalEmailConnections } from "../personal-email-connections";
 const { t } = useI18n(),
-  prefix = useId(),
-  model = usePersonalEmailConnections();
+  prefix = useId();
+const emit = defineEmits<{ open: [] }>();
+const { model } = defineProps<{
+  model: ReturnType<typeof usePersonalEmailConnections>;
+}>();
 const {
-  items,
-  query,
-  nextPageToken,
   name,
   nameValid,
   sender,
@@ -21,17 +21,11 @@ const {
   pending,
   createdRef,
 } = model;
-onMounted(() => {
-  window.addEventListener("pagehide", model.suspend);
-  void model.load();
-});
-onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
 </script>
 
 <template>
-  <section class="card stack" :aria-labelledby="`${prefix}-title`">
+  <div class="stack">
     <header class="stack">
-      <h2 :id="`${prefix}-title`">{{ t("personalEmail.title") }}</h2>
       <p>{{ t("personalEmail.description") }}</p>
     </header>
     <ProblemNotice v-if="problem" :problem="problem" />
@@ -53,6 +47,7 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
       <p>{{ t("personalEmail.created") }}</p>
       <RouterLink
         class="button"
+        @click="emit('open')"
         :to="{
           name: 'integrations',
           query: { section: 'personal', connectionRef: createdRef },
@@ -60,77 +55,6 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
         >{{ t("personalEmail.open") }}</RouterLink
       >
     </div>
-    <form class="stack" @submit.prevent="model.load()">
-      <label class="field" :for="`${prefix}-search`"
-        ><span>{{ t("personalEmail.search") }}</span
-        ><input
-          :id="`${prefix}-search`"
-          v-model="query"
-          type="search"
-          maxlength="200"
-          :disabled="busy"
-      /></label>
-      <div class="actions">
-        <button class="button" type="submit" :disabled="busy || loading">
-          {{ t("personalEmail.find") }}</button
-        ><button
-          class="button"
-          type="button"
-          :disabled="busy || loading"
-          @click="model.load()"
-        >
-          {{ t("personalEmail.refresh") }}
-        </button>
-      </div>
-    </form>
-    <p v-if="loading" role="status">{{ t("personalEmail.loading") }}</p>
-    <p v-else-if="!problem && !items.length">{{ t("personalEmail.empty") }}</p>
-    <ul class="stack">
-      <li
-        v-for="item in items"
-        :key="item.ownership.connectionRef"
-        class="stack"
-      >
-        <strong>{{ item.name }}</strong
-        ><span>{{
-          t(
-            item.ownership.policy === "INITIATOR_REQUIRED"
-              ? "personalEmail.personal"
-              : "personalEmail.service",
-          )
-        }}</span>
-        <span
-          >{{ t(`personalEmail.states.${item.ownership.state}`) }} —
-          {{
-            t(
-              item.available
-                ? "personalEmail.available"
-                : "personalEmail.notReady",
-            )
-          }}</span
-        >
-        <RouterLink
-          class="button"
-          :to="{
-            name: 'integrations',
-            query: {
-              section: 'personal',
-              connectionRef: item.ownership.connectionRef,
-            },
-          }"
-          >{{ t("personalEmail.open") }}</RouterLink
-        >
-      </li>
-    </ul>
-    <button
-      v-if="nextPageToken"
-      class="button"
-      type="button"
-      :disabled="busy || loading"
-      @click="model.load(true)"
-    >
-      {{ t("personalEmail.next") }}
-    </button>
     <form class="stack" @submit.prevent="model.create()">
       <label class="field" :for="`${prefix}-name`"
         ><span>{{ t("personalEmail.name") }}</span
@@ -164,5 +88,5 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
       </button>
       <p class="muted">{{ t("personalEmail.noRights") }}</p>
     </form>
-  </section>
+  </div>
 </template>
