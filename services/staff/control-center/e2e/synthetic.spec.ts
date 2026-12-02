@@ -34,6 +34,7 @@ import { checkContextResources } from "./fixtures/context-resources";
 import { checkIntegrationPackage } from "./fixtures/integration-package";
 import { checkEmailEffects } from "./fixtures/email-effects";
 import { checkGrantCandidates } from "./fixtures/grant-candidates";
+import { syntheticCatalogRun } from "./fixtures/catalog-run";
 import {
   checkRunsCatalog,
   type SyntheticSnapshotInstaller,
@@ -115,6 +116,7 @@ const projects: Project[] = Array.from({ length: 8 }, (_, index) => ({
   pendingGateCount: 0,
   updatedAt: index === 0 ? "2026-09-04T11:00:00Z" : "2026-09-04T10:00:00Z",
   nextActions: [
+    ...(index === 0 ? (["EDIT"] as const) : []),
     "CREATE_RUN",
     "CREATE_AGENT",
     "CREATE_WORKFLOW",
@@ -193,7 +195,24 @@ test.afterEach(async ({ page }) => {
   await journals.get(page)?.finish();
 });
 
-for (const { width, height, part, title } of syntheticJourneyProfiles()) {
+const integrationNavigationProfiles = [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+].map(({ width, height }) => ({
+  width,
+  height,
+  part: "PROVIDERS_INTEGRATIONS" as const,
+  title: `synthetic: навигация интеграций ${String(width)}px`,
+  navigationOnly: true,
+}));
+
+for (const { width, height, part, title, navigationOnly } of [
+  ...syntheticJourneyProfiles().map((profile) => ({
+    ...profile,
+    navigationOnly: false,
+  })),
+  ...integrationNavigationProfiles,
+]) {
   test(title, async ({ context, page, browserName }, testInfo) => {
     const includes = (section: Exclude<typeof part, "ALL">) =>
       includesJourneySection(part, section);
@@ -814,6 +833,111 @@ for (const { width, height, part, title } of syntheticJourneyProfiles()) {
         "data-presentation-state",
         "live",
       );
+    }
+    if (navigationOnly) {
+      const project = projects[0];
+      if (!project) throw new Error("Missing synthetic project");
+      let subscriptionReads = 0;
+      await page.route("**/api/v1/integration-connections**", (route) =>
+        new URL(route.request().url()).searchParams.get("definitionKey") ===
+        "telegram"
+          ? route.fulfill({
+              json: { items: [], nextPageToken: "", nextActions: [] },
+            })
+          : route.fallback(),
+      );
+      await page.route(
+        `**/api/v1/projects/${project.ref}/telegram-subscription`,
+        async (route) => {
+          expect(route.request().method()).toBe("GET");
+          subscriptionReads++;
+          await route.fulfill({ json: { canManage: true } });
+        },
+      );
+      await page.route(
+        `**/api/v1/projects/${project.ref}/interaction-deliveries**`,
+        (route) => route.fulfill({ json: { items: [] } }),
+      );
+      await page.goto(`/projects/${project.ref}`);
+      const telegram = page.getByRole("heading", {
+        name: "Уведомления проекта в Telegram",
+      });
+      const channels = page.getByRole("link", {
+        name: "Каналы связи",
+        exact: true,
+      });
+      await expect(channels).toBeVisible();
+      await expect(telegram).toHaveCount(0);
+      expect(subscriptionReads).toBe(0);
+      await channels.click();
+      await expect(
+        page.getByRole("tab", { name: "Каналы связи", selected: true }),
+      ).toBeVisible();
+      await expect(telegram).toBeVisible();
+      await expect(
+        page.getByText("Подписка не настроена.", { exact: true }),
+      ).toBeVisible();
+      expect(subscriptionReads).toBeGreaterThan(0);
+
+      const kubernetesRun = syntheticCatalogRun(144, project.ref);
+      const kubeNode = {
+        ref: "nod_kubernetes_navigation",
+        runRef: kubernetesRun.ref,
+        type: "AGENT_EXECUTION",
+        state: "QUEUED",
+        displayName: "Синтетическая сессия",
+        attempt: 1,
+        artifactRefs: [],
+        childRunRefs: [],
+        createdAt: kubernetesRun.createdAt,
+        nextActions: [],
+      };
+      await page.route(`**/api/v1/runs/${kubernetesRun.ref}/graph`, (route) =>
+        route.fulfill({
+          json: {
+            run: kubernetesRun,
+            graph: {
+              runRef: kubernetesRun.ref,
+              sequence: 0,
+              revision: 1,
+              nodes: [kubeNode],
+              edges: [],
+            },
+          },
+        }),
+      );
+      const kubernetesRequests: string[] = [];
+      await page.route(
+        `**/api/v1/runs/${kubernetesRun.ref}/nodes/**/kubernetes-*`,
+        (route) => {
+          const request = route.request();
+          kubernetesRequests.push(new URL(request.url()).pathname);
+          expect(request.method()).toBe("GET");
+          return route.fulfill({ json: { items: [], nextPageToken: "" } });
+        },
+      );
+      await page.goto(
+        `/integrations?kubernetesRunRef=${kubernetesRun.ref}&kubernetesNodeRef=unbound_node`,
+      );
+      await expect(
+        page.getByText("Сессия этого запуска недоступна."),
+      ).toBeVisible();
+      expect(kubernetesRequests).toEqual([]);
+      await page.goto(
+        `/integrations?kubernetesRunRef=${kubernetesRun.ref}&kubernetesNodeRef=${kubeNode.ref}`,
+      );
+      const operations = page.getByTestId("integration-kubernetes-operations");
+      await expect(operations.getByTestId("kubernetes-tools")).toBeVisible();
+      await expect(
+        operations.getByTestId("kubernetes-stream-input"),
+      ).toBeVisible();
+      await expect.poll(() => kubernetesRequests.length).toBeGreaterThan(0);
+      expect(
+        kubernetesRequests.every((path) =>
+          path.includes(`/nodes/${kubeNode.ref}/`),
+        ),
+      ).toBe(true);
+      return;
     }
     if (!includes("CORE_ENV")) {
       await expect(

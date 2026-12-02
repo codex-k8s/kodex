@@ -46,6 +46,8 @@ import IntegrationConnectionsPanel from "@/features/integrations/ui/IntegrationC
 import IntegrationGrantsPanel from "@/features/integrations/ui/IntegrationGrantsPanel.vue";
 import type { IntegrationGrantSelection } from "@/features/integrations/grant-candidates";
 import IntegrationSectionTabs from "@/features/integrations/ui/IntegrationSectionTabs.vue";
+import IntegrationKubernetesOperations from "@/features/integrations/ui/IntegrationKubernetesOperations.vue";
+import TelegramNotifications from "@/features/telegram-notifications/TelegramNotifications.vue";
 import {
   buildIntegrationPackages,
   flattenIntegrationGrants,
@@ -214,9 +216,42 @@ watch(
     integrationsLoaded.value = false;
   },
 );
+const sectionForQuery = (section: unknown) =>
+  section === "personal"
+    ? "PERSONAL"
+    : section === "communications"
+      ? "COMMUNICATIONS"
+      : "CONNECTIONS";
 const activeSection = ref<IntegrationsSection>(
-  route.query.section === "personal" ? "PERSONAL" : "CONNECTIONS",
+  sectionForQuery(route.query.section),
 );
+const communicationsProjects = computed(() =>
+  platform.projectList.filter((project) =>
+    project.nextActions.includes("EDIT"),
+  ),
+);
+const communicationsProjectRef = computed({
+  get() {
+    const candidate = route.query.projectRef ?? selectedProjectRef();
+    return communicationsProjects.value.some(
+      (project) => project.ref === candidate,
+    )
+      ? String(candidate)
+      : "";
+  },
+  set(projectRef: string) {
+    void router.replace({ query: { ...route.query, projectRef } });
+  },
+});
+const kubernetesOperation = computed(() => {
+  const { kubernetesRunRef: runRef, kubernetesNodeRef: nodeRef } = route.query;
+  return typeof runRef === "string" &&
+    runRef.length > 0 &&
+    typeof nodeRef === "string" &&
+    nodeRef.length > 0
+    ? { runRef, nodeRef }
+    : undefined;
+});
 const catalogSearch = ref("");
 const catalogCategory = ref("");
 const catalogDefinitions = ref<IntegrationDefinition[]>([]);
@@ -745,16 +780,25 @@ function selectSection(section: IntegrationsSection): void {
   void router.replace({
     query: {
       ...route.query,
-      section: section === "PERSONAL" ? "personal" : undefined,
+      section:
+        section === "PERSONAL"
+          ? "personal"
+          : section === "COMMUNICATIONS"
+            ? "communications"
+            : undefined,
     },
   });
 }
 watch(
   () => route.query.section,
   (section) => {
-    if (section === "personal") activeSection.value = "PERSONAL";
-    else if (activeSection.value === "PERSONAL")
-      activeSection.value = "CONNECTIONS";
+    if (
+      section === "personal" ||
+      section === "communications" ||
+      activeSection.value === "PERSONAL" ||
+      activeSection.value === "COMMUNICATIONS"
+    )
+      activeSection.value = sectionForQuery(section);
   },
 );
 
@@ -1303,7 +1347,11 @@ onBeforeUnmount(() => {
         </div>
 
         <AsyncState
-          v-if="activeSection !== 'APPROVALS' && activeSection !== 'PERSONAL'"
+          v-if="
+            activeSection === 'CONNECTIONS' ||
+            activeSection === 'CATALOG' ||
+            activeSection === 'GRANTS'
+          "
           :loading="platform.loading.integrations"
           :problem="platform.problems.integrations"
           @retry="reloadIntegrationWorkspace"
@@ -1312,6 +1360,11 @@ onBeforeUnmount(() => {
             v-if="connectionProblem && activeSection === 'CONNECTIONS'"
             :problem="connectionProblem"
             @retry="reloadIntegrationWorkspace"
+          />
+          <IntegrationKubernetesOperations
+            v-if="activeSection === 'CONNECTIONS' && kubernetesOperation"
+            :key="JSON.stringify(kubernetesOperation)"
+            v-bind="kubernetesOperation"
           />
           <div v-if="activeSection === 'CONNECTIONS'" ref="connectionListRoot">
             <IntegrationConnectionsPanel
@@ -1386,6 +1439,28 @@ onBeforeUnmount(() => {
           />
         </AsyncState>
 
+        <section v-else-if="activeSection === 'COMMUNICATIONS'" class="stack">
+          <label>
+            {{ $t("app.project") }}
+            <select v-model="communicationsProjectRef">
+              <option value="">
+                {{ $t("integrationsRedesign.communicationProject") }}
+              </option>
+              <option
+                v-for="project in communicationsProjects"
+                :key="project.ref"
+                :value="project.ref"
+              >
+                {{ project.name }}
+              </option>
+            </select>
+          </label>
+          <TelegramNotifications
+            v-if="communicationsProjectRef"
+            :key="communicationsProjectRef"
+            :project-ref="communicationsProjectRef"
+          />
+        </section>
         <div v-else-if="activeSection === 'PERSONAL'" class="stack">
           <PersonalConnectionsPanel /><PersonalEmailConnectionsPanel /><PersonalApprovalConsentsPanel />
         </div>

@@ -9,6 +9,7 @@ import type {
 export type IntegrationsSection =
   | "CONNECTIONS"
   | "PERSONAL"
+  | "COMMUNICATIONS"
   | "CATALOG"
   | "GRANTS"
   | "APPROVALS";

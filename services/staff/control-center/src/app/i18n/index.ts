@@ -2977,8 +2977,10 @@ const ru = {
       "Проверка «{name}» выполняется. Результат появится после обновления сведений о подключении.",
     testFinished: "Проверка «{name}» завершена: {outcome}.",
     tabsLabel: "Разделы интеграций",
+    communicationProject: "Выберите проект",
     tabs: {
       CONNECTIONS: "Подключения",
+      COMMUNICATIONS: "Каналы связи",
       PERSONAL: "Мои подключения",
       CATALOG: "Каталог пакетов",
       GRANTS: "Разрешения",
@@ -7944,8 +7946,10 @@ const en = {
       "Checking “{name}”. The result will appear after refreshing the connection details.",
     testFinished: "Check of “{name}” finished: {outcome}.",
     tabsLabel: "Integration sections",
+    communicationProject: "Select a project",
     tabs: {
       CONNECTIONS: "Connections",
+      COMMUNICATIONS: "Communications",
       PERSONAL: "My connections",
       CATALOG: "Package catalog",
       GRANTS: "Grants",

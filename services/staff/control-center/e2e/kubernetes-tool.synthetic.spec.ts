@@ -190,3 +190,34 @@ test("Kubernetes ToolPanel explains the persisted PF preflight rejection without
   expect(writes).toBe(0);
   expect(failures).toEqual([]);
 });
+
+test("Диалог сессии открывает переписку без панелей Kubernetes", async ({
+  page,
+}) => {
+  const unexpected: string[] = [];
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (await handleSyntheticRuntimeRequest(route, url, unexpected)) return;
+    if (url.pathname.startsWith("/api/")) {
+      unexpected.push(url.pathname);
+      return route.abort();
+    }
+    await route.fulfill({
+      response: await route.fetch({
+        url: `http://127.0.0.1:43122${url.pathname}${url.search}`,
+      }),
+    });
+  });
+  await page.goto("/e2e/fixtures/kubernetes-stream-input.html?chat");
+  const dialog = page.getByRole("dialog", { name: "Текущая сессия" });
+  await expect(
+    dialog.getByRole("heading", { name: "Работа ИИ-сотрудника" }),
+  ).toBeVisible();
+  for (const id of [
+    "kubernetes-tools",
+    "kubernetes-capture-history",
+    "kubernetes-stream-input",
+  ])
+    await expect(dialog.getByTestId(id)).toHaveCount(0);
+  expect(unexpected).toEqual([]);
+});
