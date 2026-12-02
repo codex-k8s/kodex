@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { syntheticAssistantRuntimeConfig } from "./fixtures/assistant-runtime-config";
 import { forwardSyntheticStaticRequest } from "./synthetic-runtime-route";
 import { overlaySchemaFixture } from "../src/test-utils/runtime-catalog-fixture";
+import { effectiveRuntimeResources } from "../src/features/runtime/environment-form";
 import {
   helperPins,
   helperPolicy,
@@ -91,7 +92,7 @@ const environment: RuntimeEnvironmentSet = {
       digest,
     },
     policy: {
-      resources: helperPolicy.resources,
+      resources: effectiveRuntimeResources(helperPolicy.resources),
       volumes: [],
       network: {
         denyByDefault: true,
