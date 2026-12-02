@@ -1,6 +1,8 @@
 import { requestSignal } from "@/shared/api/client";
 import {
+  changeArtifactBinding,
   deleteArtifact,
+  downloadArtifactRevision,
   getArtifactImpact,
   listArtifacts,
   purgeArtifact,
@@ -10,8 +12,13 @@ import type {
   Artifact,
   ArtifactImpact,
   ArtifactPurgeReceipt,
+  VfsUploadTarget,
 } from "@/shared/api/generated/openapi/types.gen";
-import { mutate, type MutationHeaders } from "@/shared/api/mutation";
+import {
+  mutate,
+  mutateWithRetry,
+  type MutationHeaders,
+} from "@/shared/api/mutation";
 import { asProblem, unwrap, type AppProblem } from "@/shared/api/problem";
 import { readWithRetry } from "@/shared/api/read-retry";
 import { runtimeConfig } from "@/shared/config/runtime";
@@ -21,6 +28,61 @@ import type {
   AsyncEntityPage,
   AsyncEntityPickerItem,
 } from "@/shared/ui/async-entity-picker";
+
+export async function readArtifactPreview(
+  artifact: Pick<Artifact, "ref" | "currentRevisionRef">,
+  signal: AbortSignal,
+): Promise<Blob> {
+  const { data } = await readWithRetry(
+    () =>
+      unwrap(
+        downloadArtifactRevision({
+          path: {
+            artifactRef: artifact.ref,
+            revisionRef: artifact.currentRevisionRef,
+          },
+          query: { purpose: "PREVIEW" },
+          parseAs: "blob",
+          signal: requestSignal(signal),
+        }),
+      ),
+    undefined,
+    signal,
+  );
+  signal.throwIfAborted();
+  if (!(data instanceof Blob)) throw new Error("Missing artifact preview");
+  return data;
+}
+
+export async function bindArtifactToVfsFolder(
+  artifact: Pick<Artifact, "ref" | "version">,
+  target: VfsUploadTarget,
+  enabled: boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  if (target.kind === "PROJECT")
+    throw new Error("Project folders do not bind files");
+  const { data } = await mutateWithRetry((headers) => {
+    signal.throwIfAborted();
+    return changeArtifactBinding({
+      path: { artifactRef: artifact.ref },
+      body: {
+        folderPath: target.path,
+        targetVersion: target.targetVersion,
+        enabled,
+      },
+      headers: versionedHeaders(headers),
+      signal: requestSignal(signal),
+    });
+  }, artifact.version);
+  signal.throwIfAborted();
+  if (
+    data.ref !== artifact.ref ||
+    data.projectRef !== target.projectRef ||
+    data.version !== artifact.version + 1
+  )
+    throw new Error("Unexpected file binding receipt");
+}
 
 export interface ArtifactListItem extends AsyncEntityPickerItem {
   artifact: Artifact;
@@ -45,6 +107,7 @@ export type ArtifactListFilters = ArtifactListBaseFilters &
   );
 
 export interface ArtifactUploadRequest {
+  folderPath?: string;
   signal: AbortSignal;
   onProgress: (progress: { loadedBytes: number; totalBytes: number }) => void;
 }
@@ -107,10 +170,10 @@ function uploadArtifactRequest(
     const path = `/api/v1/projects/${encodeURIComponent(projectRef)}/artifacts`;
     const cleanup = () => request.signal.removeEventListener("abort", abort);
     const abort = () => xhr.abort();
-    xhr.open(
-      "POST",
-      new URL(path, `${runtimeConfig().apiBaseUrl}/`).toString(),
-    );
+    const url = new URL(path, `${runtimeConfig().apiBaseUrl}/`);
+    if (request.folderPath)
+      url.searchParams.set("folderPath", request.folderPath);
+    xhr.open("POST", url.toString());
     xhr.withCredentials = true;
     xhr.timeout = runtimeConfig().requestTimeoutMs;
     xhr.setRequestHeader("Accept", "application/json");

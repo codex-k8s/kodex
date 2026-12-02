@@ -1,0 +1,94 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, shallowRef } from "vue";
+import { readArtifactPreview } from "../../src/features/files/api";
+import FilePreviewDialog from "../../src/features/files/FilePreviewDialog.vue";
+import VfsBrowser from "../../src/features/files/VfsBrowser.vue";
+import ConfirmDialogHost from "../../src/shared/ui/ConfirmDialogHost.vue";
+import type { Artifact } from "../../src/shared/api/generated/openapi/types.gen";
+
+const options = new URLSearchParams(location.search);
+const mediaTypes = {
+  txt: "text/plain",
+  pdf: "application/pdf",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+} as const;
+const kind = (options.get("type") ?? "txt") as keyof typeof mediaTypes;
+const artifact: Artifact = {
+  ref: "art_fixture123456",
+  currentRevisionRef: "arev_fixture123456",
+  projectRef: "prj_fixture123456",
+  fileName: `Синтетический файл.${kind}`,
+  mediaType: mediaTypes[kind],
+  sizeBytes: 1,
+  digest: `sha256:${"a".repeat(64)}`,
+  source: "CONTROL_CENTER",
+  scanState: "CLEAN",
+  previewAvailable: true,
+  revision: 1,
+  version: 1,
+  agentBindings: [],
+  createdAt: "2026-10-04T00:00:00Z",
+  lifecycleState: "ACTIVE",
+  nextActions: ["DOWNLOAD"],
+};
+const open = ref(true);
+const body = shallowRef<Blob>();
+const text = ref<string>();
+const loading = ref(true);
+const unavailable = ref(false);
+const isVfs = computed(() => options.has("vfs"));
+const labels = {
+  find: "Найти",
+  loading: "Загрузка",
+  protectedPreview: "Безопасный предпросмотр",
+  zoom: "Масштаб",
+  unavailable: "Предпросмотр недоступен",
+  size: "Размер",
+  version: "Версия",
+  source: "Источник",
+  added: "Добавлен",
+  close: "Закрыть",
+  download: "Скачать",
+};
+onMounted(async () => {
+  if (isVfs.value) return;
+  try {
+    const bytes = await readArtifactPreview(
+      artifact,
+      new AbortController().signal,
+    );
+    if (kind === "txt") text.value = await bytes.text();
+    else body.value = bytes;
+  } catch {
+    unavailable.value = true;
+  } finally {
+    loading.value = false;
+  }
+});
+</script>
+
+<template>
+  <main>
+    <VfsBrowser v-if="isVfs" project-ref="prj_fixture123456" />
+    <FilePreviewDialog
+      v-else-if="open"
+      :artifact="artifact"
+      :preview-text="text"
+      :document-body="body"
+      :labels="labels"
+      :loading="loading"
+      :unavailable="unavailable"
+      :format-bytes="String"
+      :format-date="String"
+      :source-label="String"
+      delete-label="Удалить"
+      action-unavailable-label="Недоступно"
+      :lifecycle-available="false"
+      @close="open = false"
+    />
+    <ConfirmDialogHost />
+  </main>
+</template>

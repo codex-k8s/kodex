@@ -11296,6 +11296,27 @@ func (e VFSNodeSelectionReason) Valid() bool {
 	}
 }
 
+// Defines values for VFSUploadTargetKind.
+const (
+	VFSUploadTargetKindAGENT       VFSUploadTargetKind = "AGENT"
+	VFSUploadTargetKindENVIRONMENT VFSUploadTargetKind = "ENVIRONMENT"
+	VFSUploadTargetKindPROJECT     VFSUploadTargetKind = "PROJECT"
+)
+
+// Valid indicates whether the value is a known member of the VFSUploadTargetKind enum.
+func (e VFSUploadTargetKind) Valid() bool {
+	switch e {
+	case VFSUploadTargetKindAGENT:
+		return true
+	case VFSUploadTargetKindENVIRONMENT:
+		return true
+	case VFSUploadTargetKindPROJECT:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WorkflowExecutionMode.
 const (
 	WorkflowExecutionModeMANAGERDRIVEN WorkflowExecutionMode = "MANAGER_DRIVEN"
@@ -12987,16 +13008,16 @@ func (e GetProviderAccountParamsUsagePurpose) Valid() bool {
 
 // Defines values for ListRunsParamsTargetType.
 const (
-	AGENT    ListRunsParamsTargetType = "AGENT"
-	WORKFLOW ListRunsParamsTargetType = "WORKFLOW"
+	ListRunsParamsTargetTypeAGENT    ListRunsParamsTargetType = "AGENT"
+	ListRunsParamsTargetTypeWORKFLOW ListRunsParamsTargetType = "WORKFLOW"
 )
 
 // Valid indicates whether the value is a known member of the ListRunsParamsTargetType enum.
 func (e ListRunsParamsTargetType) Valid() bool {
 	switch e {
-	case AGENT:
+	case ListRunsParamsTargetTypeAGENT:
 		return true
-	case WORKFLOW:
+	case ListRunsParamsTargetTypeWORKFLOW:
 		return true
 	default:
 		return false
@@ -13533,9 +13554,18 @@ type ArtifactSource string
 
 // ArtifactBindingInput defines model for ArtifactBindingInput.
 type ArtifactBindingInput struct {
-	AgentRef OpaqueRef `json:"agentRef"`
-	Enabled  bool      `json:"enabled"`
+	AgentRef      *OpaqueRef `json:"agentRef,omitempty"`
+	Enabled       bool       `json:"enabled"`
+	FolderPath    *string    `json:"folderPath,omitempty"`
+	TargetVersion *int64     `json:"targetVersion,omitempty"`
+	union         json.RawMessage
 }
+
+// ArtifactBindingInput0 defines model for .
+type ArtifactBindingInput0 = interface{}
+
+// ArtifactBindingInput1 defines model for .
+type ArtifactBindingInput1 = interface{}
 
 // ArtifactBindingTarget defines model for ArtifactBindingTarget.
 type ArtifactBindingTarget struct {
@@ -20257,10 +20287,24 @@ type VFSNodeSelectionReason string
 
 // VFSNodePage defines model for VFSNodePage.
 type VFSNodePage struct {
-	Items         []VFSNode `json:"items"`
-	NextPageToken string    `json:"nextPageToken"`
-	Total         int64     `json:"total"`
+	Items         []VFSNode        `json:"items"`
+	NextPageToken string           `json:"nextPageToken"`
+	Total         int64            `json:"total"`
+	UploadTarget  *VFSUploadTarget `json:"uploadTarget,omitempty"`
 }
+
+// VFSUploadTarget defines model for VFSUploadTarget.
+type VFSUploadTarget struct {
+	Kind          VFSUploadTargetKind `json:"kind"`
+	Name          string              `json:"name"`
+	Path          string              `json:"path"`
+	ProjectRef    OpaqueRef           `json:"projectRef"`
+	TargetRef     OpaqueRef           `json:"targetRef"`
+	TargetVersion int64               `json:"targetVersion"`
+}
+
+// VFSUploadTargetKind defines model for VFSUploadTarget.Kind.
+type VFSUploadTargetKind string
 
 // Workflow defines model for Workflow.
 type Workflow struct {
@@ -22363,7 +22407,10 @@ type ListArtifactsParamsSourceKinds string
 
 // UploadArtifactParams defines parameters for UploadArtifact.
 type UploadArtifactParams struct {
-	RunRef         *OpaqueRef     `form:"runRef,omitempty" json:"runRef,omitempty"`
+	RunRef *OpaqueRef `form:"runRef,omitempty" json:"runRef,omitempty"`
+
+	// FolderPath Канонический путь папки сотрудника или окружения. Владелец проверяет область и скрывает содержимое от Runtime до назначения доступа.
+	FolderPath     *string        `form:"folderPath,omitempty" json:"folderPath,omitempty"`
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
 	XFileName      string         `json:"X-File-Name"`
@@ -24006,6 +24053,142 @@ type UpdateWorkflowDraftJSONRequestBody = WorkflowInput
 
 // CommandWorkflowJSONRequestBody defines body for CommandWorkflow for application/json ContentType.
 type CommandWorkflowJSONRequestBody = WorkflowCommand
+
+// AsArtifactBindingInput0 returns the union data inside the ArtifactBindingInput as a ArtifactBindingInput0
+func (t ArtifactBindingInput) AsArtifactBindingInput0() (ArtifactBindingInput0, error) {
+	var body ArtifactBindingInput0
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromArtifactBindingInput0 overwrites any union data inside the ArtifactBindingInput as the provided ArtifactBindingInput0
+func (t *ArtifactBindingInput) FromArtifactBindingInput0(v ArtifactBindingInput0) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeArtifactBindingInput0 performs a merge with any union data inside the ArtifactBindingInput, using the provided ArtifactBindingInput0
+func (t *ArtifactBindingInput) MergeArtifactBindingInput0(v ArtifactBindingInput0) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsArtifactBindingInput1 returns the union data inside the ArtifactBindingInput as a ArtifactBindingInput1
+func (t ArtifactBindingInput) AsArtifactBindingInput1() (ArtifactBindingInput1, error) {
+	var body ArtifactBindingInput1
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromArtifactBindingInput1 overwrites any union data inside the ArtifactBindingInput as the provided ArtifactBindingInput1
+func (t *ArtifactBindingInput) FromArtifactBindingInput1(v ArtifactBindingInput1) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeArtifactBindingInput1 performs a merge with any union data inside the ArtifactBindingInput, using the provided ArtifactBindingInput1
+func (t *ArtifactBindingInput) MergeArtifactBindingInput1(v ArtifactBindingInput1) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t ArtifactBindingInput) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	if err != nil {
+		return nil, err
+	}
+	object := make(map[string]json.RawMessage)
+	if t.union != nil {
+		err = json.Unmarshal(b, &object)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if t.AgentRef != nil {
+		object["agentRef"], err = json.Marshal(t.AgentRef)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'agentRef': %w", err)
+		}
+	}
+
+	object["enabled"], err = json.Marshal(t.Enabled)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling 'enabled': %w", err)
+	}
+
+	if t.FolderPath != nil {
+		object["folderPath"], err = json.Marshal(t.FolderPath)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'folderPath': %w", err)
+		}
+	}
+
+	if t.TargetVersion != nil {
+		object["targetVersion"], err = json.Marshal(t.TargetVersion)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'targetVersion': %w", err)
+		}
+	}
+	b, err = json.Marshal(object)
+	return b, err
+}
+
+func (t *ArtifactBindingInput) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	if err != nil {
+		return err
+	}
+	object := make(map[string]json.RawMessage)
+	err = json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["agentRef"]; found {
+		err = json.Unmarshal(raw, &t.AgentRef)
+		if err != nil {
+			return fmt.Errorf("error reading 'agentRef': %w", err)
+		}
+	}
+
+	if raw, found := object["enabled"]; found {
+		err = json.Unmarshal(raw, &t.Enabled)
+		if err != nil {
+			return fmt.Errorf("error reading 'enabled': %w", err)
+		}
+	}
+
+	if raw, found := object["folderPath"]; found {
+		err = json.Unmarshal(raw, &t.FolderPath)
+		if err != nil {
+			return fmt.Errorf("error reading 'folderPath': %w", err)
+		}
+	}
+
+	if raw, found := object["targetVersion"]; found {
+		err = json.Unmarshal(raw, &t.TargetVersion)
+		if err != nil {
+			return fmt.Errorf("error reading 'targetVersion': %w", err)
+		}
+	}
+
+	return err
+}
 
 // AsAssistantRunPin0 returns the union data inside the AssistantRunPin as a AssistantRunPin0
 func (t AssistantRunPin) AsAssistantRunPin0() (AssistantRunPin0, error) {
@@ -45225,6 +45408,19 @@ func (siw *ServerInterfaceWrapper) UploadArtifact(w http.ResponseWriter, r *http
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "runRef"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "runRef", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "folderPath" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "folderPath", r.URL.Query(), &params.FolderPath, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "folderPath"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "folderPath", Err: err})
 		}
 		return
 	}

@@ -1462,6 +1462,16 @@ export type VfsNodePage = {
     items: Array<VfsNode>;
     total: number;
     nextPageToken: string;
+    uploadTarget?: VfsUploadTarget;
+};
+
+export type VfsUploadTarget = {
+    path: string;
+    projectRef: OpaqueRef;
+    kind: 'PROJECT' | 'AGENT' | 'ENVIRONMENT';
+    name: string;
+    targetVersion: number;
+    targetRef: OpaqueRef;
 };
 
 export type SchedulePage = {
@@ -4141,8 +4151,10 @@ export type ArtifactRevisionPage = {
     nextPageToken?: string;
 };
 
-export type ArtifactBindingInput = {
-    agentRef: OpaqueRef;
+export type ArtifactBindingInput = unknown & {
+    agentRef?: OpaqueRef;
+    folderPath?: string;
+    targetVersion?: number;
     enabled: boolean;
 };
 
@@ -12794,6 +12806,10 @@ export type UploadArtifactData = {
     };
     query?: {
         runRef?: OpaqueRef;
+        /**
+         * Канонический путь папки сотрудника или окружения. Владелец проверяет область и скрывает содержимое от Runtime до назначения доступа.
+         */
+        folderPath?: string;
     };
     url: '/api/v1/projects/{projectRef}/artifacts';
 };

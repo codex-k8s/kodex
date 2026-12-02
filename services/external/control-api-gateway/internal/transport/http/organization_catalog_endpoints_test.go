@@ -258,7 +258,7 @@ func TestVFSIncludesAutomationEnvironmentAndAvatarKinds(t *testing.T) {
 			Ref: "node_fixture01", Path: "/projects/prj_fixture01/node_fixture01", ParentPath: "/projects/prj_fixture01",
 			Name: "TYPE_Источник", Kind: kind, Directory: kind != controlplanev1.VFSNodeKind_VFS_NODE_KIND_AVATAR,
 			LifecycleState: "ACTIVE", SelectionReason: "DIRECTORY",
-		}}, 1, "")
+		}}, 1, "", nil)
 		var page generated.VFSNodePage
 		if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &page) != nil || len(page.Items) != 1 ||
 			string(page.Items[0].Kind) != strings.TrimPrefix(kind.String(), "VFS_NODE_KIND_") || page.Items[0].Name != "TYPE_Источник" {
@@ -328,12 +328,12 @@ func TestVFSRejectsMalformedPathAndUnknownProducerKind(t *testing.T) {
 		}
 	}
 	recorder := httptest.NewRecorder()
-	writeVFSPage(recorder, []*controlplanev1.VFSNode{{Ref: "node", Path: "/projects", Kind: controlplanev1.VFSNodeKind(999)}}, 1, "")
+	writeVFSPage(recorder, []*controlplanev1.VFSNode{{Ref: "node", Path: "/projects", Kind: controlplanev1.VFSNodeKind(999)}}, 1, "", nil)
 	if recorder.Code != http.StatusBadGateway {
 		t.Fatal("unknown VFS kind accepted")
 	}
 	recorder = httptest.NewRecorder()
-	writeVFSPage(recorder, nil, 0, "")
+	writeVFSPage(recorder, nil, 0, "", nil)
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"items":[]`) {
 		t.Fatal("empty VFS page is not an array")
 	}

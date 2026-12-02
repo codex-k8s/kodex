@@ -1,0 +1,460 @@
+import { expect, test, type Page, type Route } from "@playwright/test";
+import { zipSync, strToU8 } from "fflate";
+import { CFB, utils, write } from "xlsx";
+import { installSyntheticCsrf } from "./fixtures/browser-session";
+import { syntheticAssistantRuntimeConfig } from "./fixtures/assistant-runtime-config";
+import { forwardSyntheticStaticRequest } from "./synthetic-runtime-route";
+import type {
+  VfsNode,
+  VfsUploadTarget,
+} from "../src/shared/api/generated/openapi/types.gen";
+
+function pdf(): Buffer {
+  const streams = [
+    "BT /F1 22 Tf 55 720 Td (First fixture page) Tj ET",
+    "BT /F1 22 Tf 55 650 Td (Second fixture page) Tj ET",
+  ];
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 4 0 R >>",
+    `<< /Length ${streams[0]?.length} >>\nstream\n${streams[0]}\nendstream`,
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>",
+    `<< /Length ${streams[1]?.length} >>\nstream\n${streams[1]}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let body = "%PDF-1.4\n";
+  const offsets = ["0000000000 65535 f \n"];
+  for (const [index, object] of objects.entries()) {
+    offsets.push(`${String(body.length).padStart(10, "0")} 00000 n \n`);
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  }
+  return Buffer.from(
+    `${body}xref\n0 ${offsets.length}\n${offsets.join("")}trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${body.length}\n%%EOF\n`,
+  );
+}
+function doc(): Buffer {
+  const text = "First fixture page\r\fSecond fixture page\r";
+  const word = Buffer.alloc(512);
+  word.writeUInt16LE(0xa5ec);
+  word.writeUInt16LE(0xc1, 2);
+  word.writeUInt32LE(text.length, 0x4c);
+  word.writeUInt32LE(21, 0x1a6);
+  word.write(text, 450);
+  const table = Buffer.alloc(21);
+  table.writeUInt8(2);
+  table.writeUInt32LE(16, 1);
+  table.writeUInt32LE(text.length, 9);
+  table.writeUInt32LE(0x40000000 + 450 * 2, 15);
+  const compound = CFB.utils.cfb_new();
+  CFB.utils.cfb_add(compound, "WordDocument", word);
+  CFB.utils.cfb_add(compound, "0Table", table);
+  return CFB.write(compound, { type: "buffer" }) as Buffer;
+}
+function docx(): Buffer {
+  return Buffer.from(
+    zipSync({
+      "[Content_Types].xml": strToU8(
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+      ),
+      "word/document.xml": strToU8(
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>First fixture page</w:t><w:br w:type="page"/><w:t>Second fixture page</w:t></w:r></w:p></w:body></w:document>',
+      ),
+    }),
+  );
+}
+function workbook(type: "xls" | "xlsx"): Buffer {
+  const book = utils.book_new();
+  utils.book_append_sheet(
+    book,
+    utils.aoa_to_sheet([["First worksheet"]]),
+    "Один",
+  );
+  const data = Array.from({ length: 85 }, (_, row) =>
+    Array.from(
+      { length: 45 },
+      (_, column) => `Ячейка ${row + 1}.${column + 1}`,
+    ),
+  );
+  utils.book_append_sheet(book, utils.aoa_to_sheet(data), "Два");
+  return write(book, {
+    type: "buffer",
+    bookType: type === "xls" ? "biff8" : "xlsx",
+  }) as Buffer;
+}
+async function mount(
+  page: Page,
+  query: string,
+  handler: (route: Route, url: URL) => Promise<void>,
+): Promise<void> {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    expect(url.origin).toBe("https://kodex.test");
+    if (url.pathname === "/config/runtime-config.json")
+      return route.fulfill({
+        json: {
+          ...syntheticAssistantRuntimeConfig(),
+          apiBaseUrl: "/",
+          realtimeUrl: "/api/v1",
+        },
+      });
+    if (url.pathname.startsWith("/api/")) return handler(route, url);
+    await forwardSyntheticStaticRequest(route);
+  });
+  await page.goto(`/e2e/fixtures/files-vfs.html?${query}`);
+}
+const documents = {
+  txt: () => Buffer.from("Длинная строка\n".repeat(900)),
+  pdf,
+  doc,
+  docx,
+  xls: () => workbook("xls"),
+  xlsx: () => workbook("xlsx"),
+};
+for (const [type, bytes] of Object.entries(documents)) {
+  test(`Точный безопасный просмотр ${type.toUpperCase()}`, async ({
+    page,
+  }, testInfo) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    let reads = 0;
+    await mount(page, `type=${type}`, async (route, url) => {
+      expect(url.pathname).toBe(
+        "/api/v1/artifacts/art_fixture123456/revisions/arev_fixture123456/content",
+      );
+      expect(url.searchParams.get("purpose")).toBe("PREVIEW");
+      reads++;
+      await route.fulfill({
+        body: bytes(),
+        contentType: "application/octet-stream",
+      });
+    });
+    const dialog = page.getByRole("dialog", {
+      name: `Синтетический файл.${type}`,
+    });
+    await expect(dialog).toBeVisible();
+    if (type === "txt") {
+      const content = dialog.locator(".file-preview-dialog__content");
+      await expect(content.locator("pre")).toContainText("Длинная строка");
+      expect(
+        await content.evaluate((element) => {
+          element.scrollTop = 500;
+          return element.scrollTop;
+        }),
+      ).toBeGreaterThan(300);
+    } else if (type === "pdf" || type === "doc" || type === "docx") {
+      await expect(dialog.getByText("Страница 1 из 2")).toBeVisible();
+      const canvas = dialog.locator("canvas");
+      const firstPixels =
+        type === "pdf"
+          ? await canvas.evaluate((element: HTMLCanvasElement) =>
+              element.toDataURL(),
+            )
+          : undefined;
+      await dialog.getByRole("button", { name: "Далее" }).click();
+      await expect(dialog.getByText("Страница 2 из 2")).toBeVisible();
+      if (type === "pdf") {
+        await expect(canvas).toBeVisible();
+        expect(
+          await canvas.evaluate((element: HTMLCanvasElement) =>
+            element.toDataURL(),
+          ),
+        ).not.toBe(firstPixels);
+      } else {
+        await expect(dialog.getByText("Second fixture page")).toBeVisible();
+      }
+    } else {
+      await dialog.getByLabel("Лист").selectOption("Два");
+      await expect(
+        dialog.getByText("Ячейка 1.1", { exact: true }),
+      ).toBeVisible();
+      const scroll = dialog.locator(".document-preview__scroll");
+      const size = await scroll.evaluate((element) => {
+        element.scrollLeft = 800;
+        element.scrollTop = 500;
+        return [element.scrollLeft, element.scrollTop];
+      });
+      expect(size[0]).toBeGreaterThan(400);
+      expect(size[1]).toBeGreaterThan(300);
+      await expect(dialog.getByText("Часть 1 из 4")).toBeVisible();
+      await dialog.getByRole("button", { name: "Далее" }).click();
+      await expect(dialog.getByText("Часть 2 из 4")).toBeVisible();
+      await expect(
+        dialog.getByText("Ячейка 1.41", { exact: true }),
+      ).toBeVisible();
+    }
+    await expect(
+      dialog.getByRole("button", { name: "Скачать" }),
+    ).toBeInViewport();
+    expect(reads).toBe(1);
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: testInfo.outputPath(`preview-${type}.png`) });
+  });
+}
+
+const project = "prj_fixture123456";
+const base = `/projects/${project}`;
+function folder(
+  key: string,
+  path: string,
+  parentPath: string,
+  name: string,
+  kind: VfsNode["kind"] = "DIRECTORY",
+): VfsNode {
+  return {
+    ref: key,
+    path,
+    parentPath,
+    name,
+    kind,
+    directory: true,
+    projectRef: project,
+    entityRef: "",
+    runRef: "",
+    sizeBytes: 0,
+    digest: "",
+    version: 0,
+    revisionRef: "",
+    revision: 0,
+    lifecycleState: "ACTIVE",
+    scanState: "",
+    resourceKind: "",
+    selectable: false,
+    selectionReason: "DIRECTORY",
+    nextActions: [],
+  };
+}
+for (const kind of ["AGENT", "ENVIRONMENT"] as const) {
+  const isAgent = kind === "AGENT";
+  const collection = isAgent ? "agents" : "environments";
+  const targetRef = isAgent ? "agt_fixture123456" : "env_fixture123456";
+  const root = `${base}/${collection}/${targetRef}`;
+  const target: VfsUploadTarget = {
+    path: `${root}/workspace/inputs`,
+    targetRef,
+    projectRef: project,
+    kind,
+    targetVersion: 4,
+    name: isAgent ? "Синтетический сотрудник" : "Рабочее окружение",
+  };
+  test(`Пустая папка VFS, загрузка и отзыв доступа (${kind})`, async ({
+    page,
+  }, testInfo) => {
+    await installSyntheticCsrf(page.context(), "f");
+    const children: Record<string, VfsNode> = {
+      "/projects": folder(
+        "project",
+        base,
+        "/projects",
+        "Тестовый проект",
+        "PROJECT",
+      ),
+      [base]: folder(collection, `${base}/${collection}`, base, collection),
+      [`${base}/${collection}`]: folder(
+        targetRef,
+        root,
+        `${base}/${collection}`,
+        target.name,
+        kind,
+      ),
+      [root]: folder("workspace", `${root}/workspace`, root, "workspace"),
+      [`${root}/workspace`]: folder(
+        "inputs",
+        target.path,
+        `${root}/workspace`,
+        "inputs",
+      ),
+    };
+    const files: Array<{
+      ref: string;
+      version: number;
+      projectRef: string;
+      scanState: string;
+    }> = [];
+    const mutations: unknown[] = [];
+    let mounted: VfsNode | undefined;
+    let currentTargetVersion = target.targetVersion;
+    await mount(page, "vfs=1", async (route, url) => {
+      if (url.pathname === "/api/v1/vfs/nodes") {
+        const path = url.searchParams.get("path") ?? "";
+        const child = path === target.path ? mounted : children[path];
+        if (path === target.path)
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        await route.fulfill({
+          json: {
+            items: child ? [child] : [],
+            total: child ? 1 : 0,
+            nextPageToken: "",
+            ...(path === target.path
+              ? {
+                  uploadTarget: {
+                    ...target,
+                    targetVersion: currentTargetVersion,
+                  },
+                }
+              : {}),
+          },
+        });
+        return;
+      }
+      if (
+        url.pathname === `/api/v1/projects/${project}/artifacts` &&
+        route.request().method() === "POST"
+      ) {
+        expect(url.searchParams.get("folderPath")).toBe(target.path);
+        if (route.request().headers()["x-file-name"] === "failed.txt") {
+          await route.fulfill({
+            status: 413,
+            json: {
+              status: 413,
+              code: "PAYLOAD_TOO_LARGE",
+              title: "Файл слишком большой",
+              retryable: false,
+            },
+          });
+          return;
+        }
+        const file = {
+          ref: `art_fixture12345${files.length + 1}`,
+          projectRef: project,
+          version: 1,
+          scanState: "CLEAN",
+        };
+        files.push(file);
+        await route.fulfill({ status: 201, json: file });
+        return;
+      }
+      const artifact = files.find(
+        (item) => url.pathname === `/api/v1/artifacts/${item.ref}/bindings`,
+      );
+      expect(artifact).toBeDefined();
+      const mutation = route.request().postDataJSON();
+      expect(route.request().headers()["if-match"]).toBe(
+        mutation.enabled ? '"1"' : '"2"',
+      );
+      mutations.push(mutation);
+      if (artifact === files[1]) {
+        await route.fulfill({
+          status: 409,
+          json: {
+            status: 409,
+            code: "VERSION_MISMATCH",
+            title: "Не удалось назначить доступ",
+            retryable: false,
+          },
+        });
+        return;
+      }
+      if (!artifact) throw new Error("Missing fixture artifact");
+      if (isAgent) currentTargetVersion++;
+      mounted = mutation.enabled
+        ? {
+            ...folder(
+              artifact.ref,
+              `${target.path}/${artifact.ref}`,
+              target.path,
+              "success.txt",
+            ),
+            directory: false,
+            kind: "INPUT",
+            entityRef: artifact.ref,
+            sizeBytes: 17,
+            digest: `sha256:${"a".repeat(64)}`,
+            version: 2,
+            revision: 1,
+            revisionRef: "arev_fixture123456",
+            scanState: "CLEAN",
+            resourceKind: "ARTIFACT",
+            selectionReason: "IMMUTABLE_CONTEXT",
+            nextActions: ["BIND", "DOWNLOAD"],
+          }
+        : undefined;
+      await route.fulfill({
+        json: { ...artifact, version: mutation.enabled ? 2 : 3 },
+      });
+    });
+    for (const name of [
+      "Тестовый проект",
+      isAgent ? "ИИ-сотрудники" : "Окружения",
+      target.name,
+      "workspace",
+      "inputs",
+    ])
+      await page
+        .getByRole("button", { name: new RegExp(name, "i") })
+        .last()
+        .click();
+    const layout = page.locator(".vfs-browser__notice");
+    await expect(layout).toContainText("Загрузка");
+    await expect(layout).toHaveCSS("padding-inline-start", "14px");
+    await expect(layout).toContainText("Здесь пока ничего нет");
+    await expect(layout).toHaveCSS("padding-inline-start", "14px");
+    await expect(page.locator(".vfs-breadcrumb-separator")).toHaveCount(5);
+    await page.getByRole("button", { name: "Загрузить файлы сюда" }).click();
+    const dialog = page.getByRole("dialog", { name: "Загрузить файлы сюда" });
+    await expect(
+      dialog.getByText(
+        isAgent
+          ? /Сотрудник «Синтетический сотрудник»/
+          : /Сотрудники проекта, которым назначено окружение/,
+      ),
+    ).toBeVisible();
+    await dialog.getByLabel("Выбрать файлы").setInputFiles([
+      {
+        name: "success.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("synthetic success"),
+      },
+      {
+        name: "partial.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("synthetic partial"),
+      },
+      {
+        name: "failed.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("synthetic failure"),
+      },
+    ]);
+    await dialog
+      .getByRole("button", { name: "Загрузить", exact: true })
+      .click();
+    await expect(dialog.getByText("Файл доступен в папке")).toBeVisible();
+    await expect(
+      dialog.getByText("Файл загружен, доступ не назначен"),
+    ).toBeVisible();
+    await expect(dialog.getByText("Файл не загружен")).toBeVisible();
+    expect(mutations).toEqual([
+      { folderPath: target.path, targetVersion: 4, enabled: true },
+      {
+        folderPath: target.path,
+        targetVersion: isAgent ? 5 : 4,
+        enabled: true,
+      },
+    ]);
+    await page.screenshot({
+      path: testInfo.outputPath("vfs-folder-upload.png"),
+    });
+    await dialog.getByRole("button", { name: "Закрыть" }).click();
+    await page.getByRole("button", { name: /success\.txt/ }).click();
+    await page.getByRole("button", { name: "Убрать доступ из папки" }).click();
+    await expect(page.getByRole("dialog")).toContainText(
+      "Убрать доступ к «success.txt» через эту папку?",
+    );
+    await page.locator("[data-confirm-dialog-primary]").click();
+    await expect(layout).toContainText("Здесь пока ничего нет");
+    expect(mutations.at(-1)).toEqual({
+      folderPath: target.path,
+      targetVersion: isAgent ? 5 : 4,
+      enabled: false,
+    });
+    await page
+      .getByRole("navigation")
+      .getByRole("button", { name: target.name })
+      .click();
+    await expect(
+      page.getByRole("button", { name: /workspace/ }).last(),
+    ).toBeVisible();
+  });
+}

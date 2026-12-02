@@ -182,11 +182,15 @@ func (repository *Repository) decorateVFSSelection(ctx context.Context, tx pgx.T
 			artifact.NextActions = slices.DeleteFunc(artifact.NextActions, func(action string) bool { return action == "DOWNLOAD" || action == "BIND" })
 		}
 		node.NextActions = artifact.NextActions
-		if node.RunRef != "" && node.Kind == "INPUT" || node.Kind == "AVATAR" || strings.HasPrefix(node.Ref, "knowledge-input:") || strings.HasPrefix(node.Ref, "skill-file:") {
+		folderBinding := strings.HasPrefix(node.Ref, "knowledge-input:") || strings.HasPrefix(node.Ref, "environment-input:")
+		if node.RunRef != "" && node.Kind == "INPUT" || node.Kind == "AVATAR" || folderBinding || strings.HasPrefix(node.Ref, "skill-file:") {
 			node.SelectionReason = "IMMUTABLE_CONTEXT"
 			node.NextActions = []string{}
 			if contains(artifact.NextActions, "DOWNLOAD") {
 				node.NextActions = []string{"DOWNLOAD"}
+			}
+			if folderBinding && contains(artifact.NextActions, "BIND") {
+				node.NextActions = append(node.NextActions, "BIND")
 			}
 			return nil
 		}

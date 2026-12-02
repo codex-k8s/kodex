@@ -282,7 +282,7 @@ func (server *Server) uploadArtifact(stream artifactUploadServer, fullMethod str
 	artifact, err := server.service.UploadArtifact(stream.Context(), p, mutation(metadata.GetMutation()), repository.ArtifactUpload{
 		ProjectRef: metadata.GetProjectRef(), RunRef: metadata.GetRunRef(), FileName: metadata.GetFileName(),
 		MediaType: metadata.GetMediaType(), SizeBytes: metadata.GetSizeBytes(), Digest: "sha256:" + upload.sha256,
-		Reader: upload.file,
+		FolderPath: metadata.GetFolderPath(), Reader: upload.file,
 	})
 	if err != nil {
 		return transportError(err)
@@ -296,7 +296,8 @@ func (server *Server) uploadArtifact(stream artifactUploadServer, fullMethod str
 // смешивать идентификаторы проектной и организационной загрузки.
 func validateArtifactUploadScope(metadata *controlplanev1.UploadArtifactMetadata, projectRequired bool) error {
 	if metadata == nil || projectRequired && metadata.GetProjectRef() == "" ||
-		!projectRequired && (metadata.GetProjectRef() != "" || metadata.GetRunRef() != "") {
+		!projectRequired && (metadata.GetProjectRef() != "" || metadata.GetRunRef() != "" || metadata.GetFolderPath() != "") ||
+		len(metadata.GetFolderPath()) > 1000 || metadata.GetFolderPath() != "" && metadata.GetRunRef() != "" {
 		return status.Error(codes.InvalidArgument, "artifact upload scope is invalid")
 	}
 	return nil
@@ -503,7 +504,7 @@ func (server *Server) downloadArtifact(request *controlplanev1.DownloadArtifactR
 // ChangeArtifactBinding применяет связь сотрудника с артефактом через
 // версионируемую доменную команду и возвращает изменённый снимок артефакта.
 func (server *Server) ChangeArtifactBinding(ctx context.Context, request *controlplanev1.ChangeArtifactBindingRequest) (*controlplanev1.ChangeArtifactBindingResponse, error) {
-	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_ChangeArtifactBinding_FullMethodName, command.ChangeArtifactBinding, request.GetMutation(), command.ArtifactBindingInput{ArtifactRef: request.GetArtifactRef(), AgentRef: request.GetAgentRef(), Enabled: request.GetEnabled()}, func(result command.Result) *controlplanev1.ChangeArtifactBindingResponse {
+	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_ChangeArtifactBinding_FullMethodName, command.ChangeArtifactBinding, request.GetMutation(), command.ArtifactBindingInput{ArtifactRef: request.GetArtifactRef(), AgentRef: request.GetAgentRef(), Enabled: request.GetEnabled(), FolderPath: request.GetFolderPath(), TargetVersion: request.GetTargetVersion()}, func(result command.Result) *controlplanev1.ChangeArtifactBindingResponse {
 		return &controlplanev1.ChangeArtifactBindingResponse{Artifact: castArtifact(*result.Artifact)}
 	})
 }

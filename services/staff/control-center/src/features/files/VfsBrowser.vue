@@ -6,6 +6,7 @@ import {
   Folder,
   RefreshCw,
   Search,
+  Upload,
 } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -14,9 +15,14 @@ import type {
   VfsNode,
   VfsKind,
   SearchVfsData,
+  VfsUploadTarget,
 } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
+import { bindArtifactToVfsFolder } from "./api";
+import VfsFolderUploadDialog from "./VfsFolderUploadDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import { useServerMessage } from "@/shared/ui/server-message";
+import { requestConfirmation } from "@/shared/ui/confirmation";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 import { loadVfsPage, vfsEntityRoute } from "./vfs";
@@ -37,6 +43,8 @@ import {
 } from "./vfs-actions";
 
 const { locale, t } = useI18n();
+const serverMessage = useServerMessage();
+const russian = computed(() => locale.value.toLowerCase().startsWith("ru"));
 const props = defineProps<{ projectRef?: string }>();
 const route = useRoute();
 const router = useRouter();
@@ -70,7 +78,7 @@ const projectFolders = new Set([
 function folderLabel(path: string, raw: string, projectRef: string): string {
   return projectFolders.has(raw) && path === `/projects/${projectRef}/${raw}`
     ? t(`vfs.folder.${raw}`)
-    : raw;
+    : serverMessage(raw);
 }
 function nodeLabel(node: VfsNode): string {
   return node.directory
@@ -210,11 +218,66 @@ const entityLocation = computed(() => {
 const nextPageToken = ref("");
 const total = ref(0);
 const loading = ref(false);
+const uploadTarget = ref<VfsUploadTarget>();
+const uploadingTo = ref<{ target: VfsUploadTarget; name: string }>();
 const problem = ref<AppProblem>();
 let controller: AbortController | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
 const consumedCursors = new Set<string>();
+function openFolderUpload(): void {
+  const target = uploadTarget.value;
+  if (!target || target.path !== path.value) return;
+  const name = folders.value
+    .map((folder) => folderLabel(folder.path, folder.name, target.projectRef))
+    .join(" > ");
+  uploadingTo.value = { target, name };
+}
+async function revokeFolderAccess(): Promise<void> {
+  const target = uploadTarget.value;
+  const node = selected.value;
+  if (
+    !target ||
+    !node ||
+    target.kind === "PROJECT" ||
+    node.parentPath !== target.path ||
+    !node.nextActions.includes("BIND") ||
+    actionBusy.value
+  )
+    return;
+  if (
+    !(await requestConfirmation(
+      russian.value
+        ? `Убрать доступ к «${node.name}» через эту папку?`
+        : `Remove access to “${node.name}” through this folder?`,
+    ))
+  )
+    return;
+  if (
+    selected.value !== node ||
+    uploadTarget.value !== target ||
+    actionBusy.value
+  )
+    return;
+  actionController?.abort();
+  const request = vfsActionController();
+  actionController = request;
+  actionBusy.value = true;
+  try {
+    await bindArtifactToVfsFolder(
+      { ref: node.entityRef, version: node.version },
+      target,
+      false,
+      request.signal,
+    );
+    selected.value = undefined;
+    await load();
+  } catch (error) {
+    if (!request.signal.aborted) problem.value = asProblem(error);
+  } finally {
+    if (actionController === request) actionBusy.value = false;
+  }
+}
 async function load(more = false): Promise<void> {
   if (queryNeedsMoreCharacters.value) {
     nodes.value = [];
@@ -229,6 +292,7 @@ async function load(more = false): Promise<void> {
   controller = request;
   const current = ++generation;
   loading.value = true;
+  if (!more) uploadTarget.value = undefined;
   problem.value = undefined;
   try {
     const token = more ? nextPageToken.value : undefined;
@@ -252,6 +316,7 @@ async function load(more = false): Promise<void> {
     )
       throw new Error("Invalid VFS cursor sequence");
     if (!more) consumedCursors.clear();
+    if (!more) uploadTarget.value = page.uploadTarget;
     if (token) consumedCursors.add(token);
     nodes.value = entries;
     checked.value = checked.value.filter((item) =>
@@ -330,6 +395,8 @@ watch(
     controller?.abort();
     actionController?.abort();
     actionBusy.value = false;
+    uploadTarget.value = undefined;
+    uploadingTo.value = undefined;
     checked.value = [];
     prepared.value = [];
     receipts.value = [];
@@ -380,22 +447,29 @@ onBeforeUnmount(() => {
             query = '';
           "
         >
-          {{ $t("nav.projects") }}</button
-        ><button
-          v-for="(folder, index) in folders"
-          :key="folder.path"
-          class="button button--ghost"
-          @click="
-            folders = folders.slice(0, index + 1);
-            query = '';
-          "
-        >
-          {{
-            props.projectRef
-              ? folderLabel(folder.path, folder.name, props.projectRef)
-              : folder.name
-          }}
+          {{ $t("nav.projects") }}
         </button>
+        <template v-for="(folder, index) in folders" :key="folder.path">
+          <span class="vfs-breadcrumb-separator" aria-hidden="true">&gt;</span>
+          <button
+            class="button button--ghost"
+            :aria-current="
+              index === folders.length - 1 ? 'location' : undefined
+            "
+            @click="
+              folders = folders.slice(0, index + 1);
+              query = '';
+            "
+          >
+            {{
+              folderLabel(
+                folder.path,
+                folder.name,
+                props.projectRef ?? folder.path.split("/")[2] ?? "",
+              )
+            }}
+          </button>
+        </template>
       </nav>
       <button
         class="icon-button"
@@ -451,6 +525,17 @@ onBeforeUnmount(() => {
           </button>
         </fieldset>
       </details>
+    </div>
+    <div v-if="uploadTarget" class="vfs-upload-action">
+      <button
+        class="button button--primary"
+        type="button"
+        :disabled="loading || actionBusy"
+        @click="openFolderUpload"
+      >
+        <Upload :size="17" aria-hidden="true" />
+        {{ russian ? "Загрузить файлы сюда" : "Upload files here" }}
+      </button>
     </div>
     <div v-if="checked.length" class="vfs-bulk" :aria-busy="actionBusy">
       <span>{{ $t("common.selectedCount", { count: checked.length }) }}</span>
@@ -528,10 +613,16 @@ onBeforeUnmount(() => {
     >
       {{ $t("vfs.searchMinLength") }}
     </p>
-    <p v-else-if="loading && !nodes.length" role="status">
+    <p
+      v-else-if="loading && !nodes.length"
+      class="vfs-browser__notice"
+      role="status"
+    >
       {{ $t("common.loading") }}
     </p>
-    <p v-else-if="!nodes.length && !problem">{{ $t("common.empty") }}</p>
+    <p v-else-if="!nodes.length && !problem" class="vfs-browser__notice">
+      {{ $t("common.empty") }}
+    </p>
     <div class="vfs-content" :class="{ 'vfs-content--selected': selected }">
       <div ref="scrollRoot" class="vfs-list" :aria-busy="loading">
         <div v-for="node in nodes" :key="node.ref" class="vfs-entry">
@@ -604,6 +695,19 @@ onBeforeUnmount(() => {
           {{ $t("vfs.download") }}
         </button>
         <button
+          v-if="
+            uploadTarget?.kind !== 'PROJECT' &&
+            selected.parentPath === uploadTarget?.path &&
+            selected.nextActions.includes('BIND')
+          "
+          class="button"
+          type="button"
+          :disabled="actionBusy"
+          @click="revokeFolderAccess"
+        >
+          {{ russian ? "Убрать доступ из папки" : "Remove folder access" }}
+        </button>
+        <button
           v-if="selected.directory"
           class="button"
           @click="open(selected)"
@@ -631,6 +735,13 @@ onBeforeUnmount(() => {
         </dl>
       </aside>
     </div>
+    <VfsFolderUploadDialog
+      v-if="uploadingTo"
+      :target="uploadingTo.target"
+      :folder-name="uploadingTo.name"
+      @close="uploadingTo = undefined"
+      @uploaded="load()"
+    />
   </section>
 </template>
 
@@ -644,6 +755,10 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 16px 14px;
   color: var(--muted);
+}
+.vfs-upload-action {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
 }
 .vfs-filter,
 .vfs-kind-filter fieldset {
@@ -708,9 +823,14 @@ onBeforeUnmount(() => {
 }
 .vfs-toolbar nav {
   display: flex;
+  align-items: center;
   gap: 4px;
   min-width: 0;
   overflow: hidden;
+}
+.vfs-breadcrumb-separator {
+  flex: none;
+  color: var(--muted);
 }
 .vfs-toolbar nav button {
   min-width: 0;

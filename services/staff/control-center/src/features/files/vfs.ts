@@ -54,6 +54,29 @@ export function validateVfsPage(
   page: VfsNodePage,
   options: { projectRef?: string; path: string; query: string },
 ): void {
+  const target = page.uploadTarget;
+  if (target) {
+    const root = `/projects/${target.projectRef}`;
+    const scopePath = {
+      PROJECT: `${root}/files`,
+      AGENT: `${root}/agents/${target.targetRef}/workspace/inputs`,
+      ENVIRONMENT: `${root}/environments/${target.targetRef}/workspace/inputs`,
+    }[target.kind];
+    if (
+      Boolean(options.query.trim()) ||
+      typeof target.name !== "string" ||
+      !target.name.trim() ||
+      !/^[a-zA-Z0-9_-]{8,96}$/.test(target.projectRef) ||
+      !/^[a-zA-Z0-9_-]{8,96}$/.test(target.targetRef) ||
+      !Number.isSafeInteger(target.targetVersion) ||
+      target.targetVersion < 1 ||
+      target.path !== options.path ||
+      target.path !== scopePath ||
+      (target.kind === "PROJECT" && target.targetRef !== target.projectRef) ||
+      (options.projectRef && target.projectRef !== options.projectRef)
+    )
+      throw new Error("Invalid VFS upload target");
+  }
   if (
     !Array.isArray(page.items) ||
     !Number.isSafeInteger(page.total) ||

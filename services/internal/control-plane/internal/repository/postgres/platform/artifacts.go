@@ -113,6 +113,9 @@ func (repository *Repository) UploadArtifact(ctx context.Context, principal valu
 	if err := repository.requireArtifactUploadAccess(ctx, tx, scope, input.ProjectRef); err != nil {
 		return entity.Artifact{}, err
 	}
+	if err := repository.authorizeScopedArtifactUpload(ctx, tx, scope, input); err != nil {
+		return entity.Artifact{}, err
+	}
 	fileName := safeFileName(input.FileName)
 	lockScopeID := projectID
 	if lockScopeID == "" {
@@ -143,6 +146,12 @@ func (repository *Repository) UploadArtifact(ctx context.Context, principal valu
 		ref, objectReceipt.Key, objectReceipt.VersionID, objectReceipt.ETag,
 		objectReceipt.Digest, objectReceipt.SizeBytes, scanJSON); err != nil {
 		return entity.Artifact{}, errs.ErrUnavailable
+	}
+	if input.FolderPath != "" {
+		tag, err := tx.Exec(ctx, queryVFSArtifactFolderCreate, pgx.StrictNamedArgs{"organization_id": scope.organizationID, "artifact_ref": item.Ref, "folder_path": input.FolderPath})
+		if err != nil || tag.RowsAffected() != 1 {
+			return entity.Artifact{}, errs.ErrUnavailable
+		}
 	}
 	item.ProjectRef = input.ProjectRef
 	item.RunRef = input.RunRef
@@ -362,6 +371,9 @@ func (repository *Repository) preflightArtifactUpload(
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if err := repository.requireArtifactUploadAccess(ctx, tx, scope, input.ProjectRef); err != nil {
+		return nil, err
+	}
+	if err := repository.authorizeScopedArtifactUpload(ctx, tx, scope, input); err != nil {
 		return nil, err
 	}
 	replayed, err := readArtifactUploadReceipt(ctx, tx, scope, mutation)
@@ -1128,7 +1140,7 @@ func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, 
 // остаются во внешнем execution.
 func (repository *Repository) changeArtifactBinding(ctx context.Context, tx pgx.Tx, scope scope, input command.Command) (commandOutcome, error) {
 	payload, ok := input.Payload.(command.ArtifactBindingInput)
-	if !ok || payload.ArtifactRef == "" || payload.AgentRef == "" || input.Mutation.ExpectedVersion == nil {
+	if !ok || payload.ArtifactRef == "" || (payload.AgentRef == "") == (payload.FolderPath == "") || input.Mutation.ExpectedVersion == nil {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	var artifactID, projectID, projectRef string
@@ -1138,6 +1150,16 @@ func (repository *Repository) changeArtifactBinding(ctx context.Context, tx pgx.
 	}
 	if version != *input.Mutation.ExpectedVersion {
 		return commandOutcome{}, errs.ErrVersionMismatch
+	}
+	if payload.FolderPath != "" {
+		target, err := repository.vfsBindingTarget(ctx, tx, scope, payload, projectID, true)
+		if err != nil {
+			return commandOutcome{}, err
+		}
+		if target.Kind == "ENVIRONMENT" {
+			return repository.changeVFSEnvironmentBinding(ctx, tx, scope, payload, target, artifactID)
+		}
+		payload.AgentRef = target.TargetRef
 	}
 	var agentID string
 	var canManageArtifacts bool

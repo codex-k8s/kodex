@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/artifactpolicy"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
@@ -78,6 +79,7 @@ func artifactRevisionRow(row rowScanner) (entity.ArtifactRevision, error) {
 	if err != nil {
 		return entity.ArtifactRevision{}, errs.ErrUnavailable
 	}
+	item.PreviewAvailable = item.PreviewAvailable || artifactpolicy.DocumentPreviewAvailable(item.MediaType, item.ScanState, item.SizeBytes)
 	return item, nil
 }
 
@@ -187,6 +189,7 @@ func (repository *Repository) ListArtifactRevisions(ctx context.Context, princip
 			rows.Close()
 			return nil, 0, "", errs.ErrUnavailable
 		}
+		item.PreviewAvailable = item.PreviewAvailable || artifactpolicy.DocumentPreviewAvailable(item.MediaType, item.ScanState, item.SizeBytes)
 		items = append(items, item)
 	}
 	rowErr := rows.Err()

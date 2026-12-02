@@ -40,6 +40,9 @@ export default mergeConfig(base, {
         modelMeasurements: fileURLToPath(
           new URL("./e2e/fixtures/model-measurements.html", import.meta.url),
         ),
+        filesVfs: fileURLToPath(
+          new URL("./e2e/fixtures/files-vfs.html", import.meta.url),
+        ),
         runGraph: fileURLToPath(
           new URL("./e2e/fixtures/run-graph.html", import.meta.url),
         ),

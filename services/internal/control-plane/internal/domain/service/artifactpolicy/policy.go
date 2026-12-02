@@ -36,10 +36,9 @@ const (
 	// PreviewAvailable обозначает форматы, допущенные к preview встроенными проверками содержимого,
 	// без самостоятельной выдачи видимости ресурса.
 	PreviewAvailable = "AVAILABLE"
-	// PreviewUnavailable marks a result with no supported preview, including accepted PDF/Office
-	// formats and failed format inspection.
-	// PreviewUnavailable обозначает результат без поддерживаемого preview, включая принятые PDF и
-	// Office форматы и отказ проверки формата.
+	// PreviewUnavailable marks a result with no supported preview, including unsupported Office formats
+	// and failed format inspection.
+	// PreviewUnavailable обозначает результат без поддерживаемого preview, включая неподдерживаемые Office форматы и отказ проверки формата.
 	PreviewUnavailable = "UNAVAILABLE"
 	// PreviewBlocked marks preview explicitly blocked by executable, active-content or archive
 	// quarantine policy.
@@ -126,9 +125,12 @@ func InspectReader(fileName, declaredMediaType string, reader Reader, sizeBytes 
 	if bytes.HasPrefix(head, []byte("PK\x03\x04")) {
 		return inspectOfficeArchive(reader, sizeBytes), nil
 	}
+	if bytes.HasPrefix(head, []byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}) {
+		return inspectLegacyOffice(reader, sizeBytes, extension), nil
+	}
 	switch detected {
 	case "application/pdf":
-		return Verdict{MediaType: detected, ScanState: ScanClean, PreviewState: PreviewUnavailable}, nil
+		return documentVerdict(detected, sizeBytes), nil
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
 		return Verdict{MediaType: detected, ScanState: ScanClean, PreviewState: PreviewAvailable}, nil
 	}
@@ -312,7 +314,7 @@ func inspectOfficeArchive(content Reader, sizeBytes int64) Verdict {
 	if mediaType == "" {
 		return Verdict{MediaType: "application/zip", ScanState: ScanFailed, PreviewState: PreviewUnavailable}
 	}
-	return Verdict{MediaType: mediaType, ScanState: ScanClean, PreviewState: PreviewUnavailable}
+	return documentVerdict(mediaType, sizeBytes)
 }
 
 // dangerousArchiveEntry rejects known macro, executable and script filename suffixes in normalized

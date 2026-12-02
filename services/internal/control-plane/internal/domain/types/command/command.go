@@ -1392,8 +1392,9 @@ type IntegrationApprovalSelection struct {
 // ArtifactBindingInput выбирает точные связь артефакта и агента и активность, оставляя ревизию,
 // lifecycle и допустимость чтения владельцу.
 type ArtifactBindingInput struct {
-	ArtifactRef, AgentRef string
-	Enabled               bool
+	ArtifactRef, AgentRef, FolderPath string
+	TargetVersion                     int64
+	Enabled                           bool
 }
 
 // ArtifactLifecycleInput binds an artifact lifecycle request to the exact impact digest rather than

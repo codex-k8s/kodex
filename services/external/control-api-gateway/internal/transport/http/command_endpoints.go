@@ -679,7 +679,20 @@ func (server *Server) ChangeArtifactBinding(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	response, err := server.control.Command.ChangeArtifactBinding(r.Context(), &controlplanev1.ChangeArtifactBindingRequest{Mutation: m, ArtifactRef: ref, AgentRef: body.AgentRef, Enabled: body.Enabled})
+	agentRef := stringValue(body.AgentRef)
+	folderPath := stringValue(body.FolderPath)
+	var targetVersion int64
+	if body.TargetVersion != nil {
+		targetVersion = *body.TargetVersion
+	}
+	legacy := body.AgentRef != nil && agentRef != "" && body.FolderPath == nil && body.TargetVersion == nil
+	folder := body.AgentRef == nil && body.FolderPath != nil && validVFSPath(folderPath) &&
+		body.TargetVersion != nil && targetVersion >= 1 && targetVersion <= maximumSafeJSONInteger
+	if !legacy && !folder {
+		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
+		return
+	}
+	response, err := server.control.Command.ChangeArtifactBinding(r.Context(), &controlplanev1.ChangeArtifactBindingRequest{Mutation: m, ArtifactRef: ref, AgentRef: agentRef, Enabled: body.Enabled, FolderPath: folderPath, TargetVersion: targetVersion})
 	writeRPCResult(w, http.StatusOK, response, err, "artifact", "")
 }
 
@@ -755,9 +768,15 @@ func (server *Server) UploadArtifact(w http.ResponseWriter, r *http.Request, pro
 	if !ok {
 		return
 	}
+	folderPath := stringValue(p.FolderPath)
+	if p.FolderPath != nil && (!validVFSPath(folderPath) || p.RunRef != nil) {
+		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
+		return
+	}
 	server.uploadArtifact(w, r, artifactUploadRequest{
 		projectRef:     projectRef,
 		runRef:         stringValue(p.RunRef),
+		folderPath:     folderPath,
 		fileName:       p.XFileName,
 		idempotencyKey: p.IdempotencyKey,
 	})
@@ -777,6 +796,7 @@ func (server *Server) UploadOrganizationArtifact(w http.ResponseWriter, r *http.
 type artifactUploadRequest struct {
 	projectRef     string
 	runRef         string
+	folderPath     string
 	fileName       string
 	idempotencyKey string
 }
@@ -822,7 +842,7 @@ func (server *Server) uploadArtifact(w http.ResponseWriter, r *http.Request, upl
 		writeRPCProblem(w, err)
 		return
 	}
-	if err = stream.Send(&controlplanev1.UploadArtifactRequest{Part: &controlplanev1.UploadArtifactRequest_Metadata{Metadata: &controlplanev1.UploadArtifactMetadata{Mutation: m, ProjectRef: upload.projectRef, RunRef: upload.runRef, FileName: upload.fileName, MediaType: r.Header.Get("Content-Type"), SizeBytes: r.ContentLength}}}); err != nil {
+	if err = stream.Send(&controlplanev1.UploadArtifactRequest{Part: &controlplanev1.UploadArtifactRequest_Metadata{Metadata: &controlplanev1.UploadArtifactMetadata{Mutation: m, ProjectRef: upload.projectRef, RunRef: upload.runRef, FolderPath: upload.folderPath, FileName: upload.fileName, MediaType: r.Header.Get("Content-Type"), SizeBytes: r.ContentLength}}}); err != nil {
 		writeRPCProblem(w, err)
 		return
 	}

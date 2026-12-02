@@ -4991,6 +4991,11 @@ paths:
           in: query
           required: false
           schema: { $ref: "#/components/schemas/OpaqueRef" }
+        - name: folderPath
+          in: query
+          description: Канонический путь папки сотрудника или окружения. Владелец проверяет область и скрывает содержимое от Runtime до назначения доступа.
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 1000 }
       requestBody:
         required: true
         description: Поток одного файла размером до 512 MiB; gateway и control-plane сверяют Content-Length и SHA-256 без полной буферизации тела.
@@ -13564,6 +13569,18 @@ components:
             maximum: 9007199254740991,
           }
         nextPageToken: { type: string, maxLength: 2048 }
+        uploadTarget: { $ref: "#/components/schemas/VFSUploadTarget" }
+    VFSUploadTarget:
+      type: object
+      additionalProperties: false
+      required: [path, projectRef, kind, name, targetVersion, targetRef]
+      properties:
+        path: { type: string, maxLength: 1000 }
+        projectRef: { $ref: "#/components/schemas/OpaqueRef" }
+        kind: { type: string, enum: [PROJECT, AGENT, ENVIRONMENT] }
+        name: { type: string, minLength: 1 }
+        targetVersion: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        targetRef: { $ref: "#/components/schemas/OpaqueRef" }
     SchedulePage:
       type: object
       additionalProperties: false
@@ -19626,9 +19643,16 @@ components:
     ArtifactBindingInput:
       type: object
       additionalProperties: false
-      required: [agentRef, enabled]
+      required: [enabled]
+      oneOf:
+        - required: [agentRef]
+          not: { anyOf: [{ required: [folderPath] }, { required: [targetVersion] }] }
+        - required: [folderPath, targetVersion]
+          not: { required: [agentRef] }
       properties:
         agentRef: { $ref: "#/components/schemas/OpaqueRef" }
+        folderPath: { type: string, minLength: 1, maxLength: 1000 }
+        targetVersion: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
         enabled: { type: boolean }
     ArtifactPage:
       type: object

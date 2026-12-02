@@ -1091,7 +1091,8 @@ func (service *Service) UploadArtifact(ctx context.Context, p value.Principal, m
 		return entity.Artifact{}, err
 	}
 	if input.SizeBytes < 0 || input.SizeBytes > repository.MaximumArtifactBytes || input.Reader == nil ||
-		(strings.TrimSpace(input.ProjectRef) == "" && strings.TrimSpace(input.RunRef) != "") {
+		(strings.TrimSpace(input.ProjectRef) == "" && strings.TrimSpace(input.RunRef) != "") ||
+		len(input.FolderPath) > 1000 || input.FolderPath != "" && (input.ProjectRef == "" || input.RunRef != "") {
 		return entity.Artifact{}, errs.ErrInvalid
 	}
 	actualDigest, err := hashUploadContent(input.Reader, input.SizeBytes, repository.MaximumArtifactBytes, input.Digest)
@@ -1113,7 +1114,8 @@ func (service *Service) UploadArtifact(ctx context.Context, p value.Principal, m
 	mutation.IntentDigest = digest(struct {
 		ProjectRef, RunRef, FileName, MediaType, Digest string
 		SizeBytes                                       int64
-	}{input.ProjectRef, input.RunRef, input.FileName, input.MediaType, input.Digest, input.SizeBytes})
+		FolderPath                                      string `json:",omitempty"`
+	}{input.ProjectRef, input.RunRef, input.FileName, input.MediaType, input.Digest, input.SizeBytes, input.FolderPath})
 	if err := mutation.Validate(); err != nil {
 		return entity.Artifact{}, errs.ErrInvalid
 	}

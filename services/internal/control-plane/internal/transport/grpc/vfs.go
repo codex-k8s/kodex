@@ -21,6 +21,16 @@ func (server *Server) ListVFSNodes(ctx context.Context, request *controlplanev1.
 		}
 		response := &controlplanev1.ListVFSNodesResponse{Total: total, Page: &controlplanev1.PageInfo{NextPageToken: next}}
 		response.Nodes = castResponseItems(items, castVFSNode)
+		if request.GetQuery() == "" && request.GetPage().GetPageToken() == "" && request.GetLifecycleState() != "DELETED" {
+			target, err := server.service.GetVFSUploadTarget(ctx, p, request.GetProjectRef(), request.GetPath())
+			if err != nil {
+				return nil, err
+			}
+			if target != nil {
+				response.UploadTarget = &controlplanev1.VFSUploadTarget{Path: target.Path, ProjectRef: target.ProjectRef,
+					Kind: target.Kind, Name: target.Name, TargetRef: target.TargetRef, TargetVersion: target.TargetVersion}
+			}
+		}
 		return response, nil
 
 	})

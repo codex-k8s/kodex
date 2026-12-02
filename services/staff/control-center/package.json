@@ -55,12 +55,15 @@
     "@vue-flow/core": "1.48.2",
     "@vue-flow/minimap": "1.5.4",
     "codemirror": "6.0.2",
+    "fflate": "0.8.3",
     "js-yaml": "4.3.1",
+    "pdfjs-dist": "6.5.438",
     "pinia": "3.0.4",
     "smol-toml": "1.8.0",
     "vue": "3.5.41",
     "vue-i18n": "11.4.8",
-    "vue-router": "4.6.3"
+    "vue-router": "4.6.3",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@asyncapi/parser": "3.6.3",
