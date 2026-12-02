@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import {
-  Clock3,
   KeyRound,
   MessagesSquare,
   PackageOpen,
@@ -35,7 +34,6 @@ const tabs: Array<{
   { key: "COMMUNICATIONS", icon: MessagesSquare, count: "unavailable" },
   { key: "CATALOG", icon: PackageOpen, count: "packages" },
   { key: "GRANTS", icon: ShieldCheck, count: "grants" },
-  { key: "APPROVALS", icon: Clock3, count: "unavailable" },
 ];
 </script>
 
@@ -66,11 +64,6 @@ const tabs: Array<{
       <span v-else-if="tab.count === 'grants'" class="tab-count">{{
         grantCount
       }}</span>
-      <span
-        v-else-if="tab.key === 'APPROVALS'"
-        class="tab-count tab-count--locked"
-        >—</span
-      >
     </button>
   </nav>
 </template>

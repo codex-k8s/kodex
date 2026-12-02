@@ -11,8 +11,7 @@ export type IntegrationsSection =
   | "PERSONAL"
   | "COMMUNICATIONS"
   | "CATALOG"
-  | "GRANTS"
-  | "APPROVALS";
+  | "GRANTS";
 
 const approvalPolicies: readonly IntegrationCapability["approvalPolicy"][] = [
   "NONE",

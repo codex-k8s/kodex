@@ -2989,7 +2989,6 @@ const ru = {
       PERSONAL: "Мои подключения",
       CATALOG: "Каталог пакетов",
       GRANTS: "Разрешения",
-      APPROVALS: "Ожидают решения",
     },
     catalogTitle: "Каталог пакетов",
     catalogDescription:
@@ -3088,10 +3087,6 @@ const ru = {
     chooseConnectionHint: "Выберите подключение с действием MANAGE_GRANTS.",
     resourceScopeUnavailable:
       "Resource scope, режим учётной записи, срок и Human Gate policy не представлены текущим API. Разрешение нельзя расширить локально.",
-    approvalsTitle: "Решения Human Gate",
-    decisionsEntry:
-      "Подтверждения интеграций доступны в общей очереди решений. В выбранном решении показаны подключение, операция, область ресурса и безопасное описание эффекта.",
-    openDecisions: "Открыть решения",
     approvalsDescription:
       "Неизменяемое намерение, effect preview, actor, root initiator и результат решения.",
     backendUnavailableShort: "backend недоступен",
@@ -7964,7 +7959,6 @@ const en = {
       PERSONAL: "My connections",
       CATALOG: "Package catalog",
       GRANTS: "Grants",
-      APPROVALS: "Pending decisions",
     },
     catalogTitle: "Package catalog",
     catalogDescription:
@@ -8063,10 +8057,6 @@ const en = {
     chooseConnectionHint: "Choose a connection with the MANAGE_GRANTS action.",
     resourceScopeUnavailable:
       "Resource scope, credential mode, expiry, and Human Gate policy are not represented by the current API. The UI cannot widen the grant locally.",
-    approvalsTitle: "Human Gate decisions",
-    decisionsEntry:
-      "Integration approvals are available in Decisions. A selected decision shows its connection, operation, resource scope and safe effect preview.",
-    openDecisions: "Open Decisions",
     approvalsDescription:
       "Immutable intent, effect preview, actor, root initiator, and decision outcome.",
     backendUnavailableShort: "backend unavailable",

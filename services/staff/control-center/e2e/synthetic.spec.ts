@@ -919,6 +919,11 @@ for (const { width, height, part, title, navigationOnly } of [
       await expect(
         page.getByRole("tab", { name: "Каналы связи", selected: true }),
       ).toBeVisible();
+      await expect(
+        page
+          .getByRole("tablist", { name: "Разделы интеграций" })
+          .getByText("Ожидают решения", { exact: true }),
+      ).toHaveCount(0);
       await expect(telegram).toBeVisible();
       await expect(
         page.getByText("Подписка не настроена.", { exact: true }),

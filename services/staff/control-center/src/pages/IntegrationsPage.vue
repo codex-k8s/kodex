@@ -21,7 +21,6 @@ import {
   type PendingCredentialSetup,
 } from "@/features/integrations/connection-setup";
 import { loadExactIntegrationDefinition } from "@/features/integrations/definition-lookup";
-import IntegrationApprovalPanel from "@/features/integrations/ui/IntegrationApprovalPanel.vue";
 import IntegrationCatalogPanel from "@/features/integrations/ui/IntegrationCatalogPanel.vue";
 import {
   gitLabScopeForm,
@@ -1464,7 +1463,6 @@ onBeforeUnmount(() => {
         <div v-else-if="activeSection === 'PERSONAL'" class="stack">
           <PersonalConnectionsPanel /><PersonalEmailConnectionsPanel /><PersonalApprovalConsentsPanel />
         </div>
-        <IntegrationApprovalPanel v-else />
       </div>
 
       <ModalDialog
