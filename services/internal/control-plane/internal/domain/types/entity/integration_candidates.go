@@ -74,6 +74,7 @@ type IntegrationCapabilityCandidate struct {
 	CurrentGrantRef     string
 	CurrentGrantVersion int64
 	Pins                IntegrationCandidatePins
+	ResourceScope       map[string]string
 }
 
 // IntegrationCandidatePage stores the common context, dependency pins, total, and opaque next-page

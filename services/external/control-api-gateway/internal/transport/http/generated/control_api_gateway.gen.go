@@ -15300,6 +15300,9 @@ type IntegrationGrantCapabilityCandidate struct {
 	Grantable           bool                          `json:"grantable"`
 	Pins                IntegrationGrantCandidatePins `json:"pins"`
 	Reason              IntegrationCandidateReason    `json:"reason"`
+
+	// ResourceScope Канонические публичные параметры ресурса доступной операции. Namespace Kubernetes выбирается отдельно.
+	ResourceScope *map[string]string `json:"resourceScope,omitempty"`
 }
 
 // IntegrationGrantCapabilityCandidatePage defines model for IntegrationGrantCapabilityCandidatePage.

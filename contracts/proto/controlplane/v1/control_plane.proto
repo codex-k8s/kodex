@@ -3457,6 +3457,8 @@ message IntegrationGrantCapabilityCandidate {
   string current_grant_ref = 4;
   int64 current_grant_version = 5;
   IntegrationGrantCandidatePins pins = 6;
+  // Canonical public resource values for grantable candidates. A Kubernetes namespace is selected separately.
+  map<string, string> resource_scope = 7;
 }
 message ListIntegrationGrantConnectionCandidatesRequest {
   IntegrationCandidatePurpose purpose = 1;

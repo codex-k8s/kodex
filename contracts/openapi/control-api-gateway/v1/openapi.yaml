@@ -20994,6 +20994,12 @@ components:
             maximum: 9007199254740991,
           }
         pins: { $ref: "#/components/schemas/IntegrationGrantCandidatePins" }
+        resourceScope:
+          description: Канонические публичные параметры ресурса доступной операции. Namespace Kubernetes выбирается отдельно.
+          type: object
+          minProperties: 1
+          maxProperties: 9
+          additionalProperties: { type: string, minLength: 1, maxLength: 349528 }
     IntegrationGrantCapabilityCandidatePage:
       type: object
       additionalProperties: false

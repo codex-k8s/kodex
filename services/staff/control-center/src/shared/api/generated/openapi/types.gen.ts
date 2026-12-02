@@ -4736,6 +4736,12 @@ export type IntegrationGrantCapabilityCandidate = {
     currentGrantRef?: OpaqueRef;
     currentGrantVersion?: number;
     pins: IntegrationGrantCandidatePins;
+    /**
+     * Канонические публичные параметры ресурса доступной операции. Namespace Kubernetes выбирается отдельно.
+     */
+    resourceScope?: {
+        [key: string]: string;
+    };
 };
 
 export type IntegrationGrantCapabilityCandidatePage = {

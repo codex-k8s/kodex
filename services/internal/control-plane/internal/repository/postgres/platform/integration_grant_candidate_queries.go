@@ -114,7 +114,8 @@ func (repository *Repository) ListIntegrationGrantCapabilityCandidates(ctx conte
 		if err != nil || definition.ValidateConfiguration(configuration) != nil {
 			return errs.ErrUnavailable
 		}
-		if _, err := capability.ResourceScopeValues(configuration); err != nil {
+		resourceScope, err := capability.ResourceScopeValues(configuration)
+		if err != nil {
 			return errs.ErrUnavailable
 		}
 		if capability.Operation == repositoryBundleOperation {
@@ -126,7 +127,13 @@ func (repository *Repository) ListIntegrationGrantCapabilityCandidates(ctx conte
 				row.Reason = "RECIPIENT_UNAVAILABLE"
 			}
 		}
-		result.Items = append(result.Items, entity.IntegrationCapabilityCandidate{Capability: projection, Grantable: row.Reason == "READY", Reason: row.Reason, CurrentGrantRef: grantRef, CurrentGrantVersion: grantVersion, Pins: pins})
+		if row.Reason != "READY" {
+			resourceScope = nil
+		}
+		result.Items = append(result.Items, entity.IntegrationCapabilityCandidate{
+			Capability: projection, Grantable: row.Reason == "READY", Reason: row.Reason,
+			CurrentGrantRef: grantRef, CurrentGrantVersion: grantVersion, Pins: pins, ResourceScope: resourceScope,
+		})
 		return nil
 	})
 	result.IntegrationCandidatePage = page

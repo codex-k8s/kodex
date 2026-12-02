@@ -8,7 +8,7 @@ import {
   Trash2,
   Workflow,
 } from "@lucide/vue";
-import { computed, ref, useId, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import {
@@ -20,6 +20,10 @@ import {
   approvalScopeOptions,
   validApprovalScopeSelection,
 } from "@/features/integrations/approval-scope-options";
+import {
+  connectionFieldText,
+  connectionOptionText,
+} from "@/features/integrations/connection-field-text";
 import type {
   IntegrationConnection,
   IntegrationGrantConnectionCandidate,
@@ -31,8 +35,11 @@ import type {
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import KubernetesGrantScopeField from "./KubernetesGrantScopeField.vue";
 import { kubernetesGrantScopeFields } from "../kubernetes-grant-scope";
-import SafeStructuredData from "@/shared/ui/SafeStructuredData.vue";
+import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
+import { asProblem } from "@/shared/api/problem";
+import { idempotencyKey } from "@/shared/api/mutation";
+import { requestSignal } from "@/shared/api/client";
 import {
   useCursorInfiniteScroll,
   type AsyncEntityOption,
@@ -57,6 +64,23 @@ const props = defineProps<{
   search?: string;
   loading?: boolean;
   hasMore?: boolean;
+  filterConnection?: IntegrationConnection;
+  filterConnectionRef: string;
+  loadFilterConnections: (
+    query: string,
+    cursor: string | undefined,
+    signal: AbortSignal,
+    pageSize?: number,
+  ) => Promise<AsyncEntityOptionPage>;
+  wizardOpen: boolean;
+  readConnection: (ref: string) => Promise<IntegrationConnection>;
+  writeGrant: (
+    selection: IntegrationGrantSelection,
+    requestKey: string,
+  ) => Promise<IntegrationConnection>;
+  projectName: (
+    item: IntegrationGrantPresentation,
+  ) => Promise<string | undefined>;
 }>();
 
 const emit = defineEmits<{
@@ -65,19 +89,23 @@ const emit = defineEmits<{
   "update:targetKind": [value: "AGENT" | "WORKFLOW"];
   "update:targetRef": [value: string];
   "update:capabilityKey": [value: string];
-  save: [selection: IntegrationGrantSelection];
+  "open-wizard": [];
+  "close-wizard": [];
+  "filter-connection": [connectionRef: string];
   revoke: [grant: IntegrationGrantPresentation];
   "update:search": [value: string];
   more: [];
 }>();
 
-const { t } = useI18n();
+const i18n = useI18n();
+const { t, locale } = i18n;
 const fieldPrefix = `integration-grants-${useId()}`;
 const chosenProject = ref<AsyncEntityOption>();
 const chosenTarget = ref<AsyncEntityOption>();
 const chosenCapability = ref<AsyncEntityOption>();
 const projectCandidate = ref<IntegrationGrantProjectCandidate>();
 const recipientCandidate = ref<IntegrationGrantRecipientCandidate>();
+const selectedRecipients = ref<IntegrationGrantRecipientCandidate[]>([]);
 const capabilityCandidate = ref<IntegrationGrantCapabilityCandidate>();
 const approvalScopePaths = ref<string[]>([]);
 const kubernetesNamespace = ref("");
@@ -132,9 +160,55 @@ const connectionCandidate = computed(() => {
     : undefined;
 });
 function scopeLabel(candidate: IntegrationGrantConnectionCandidate): string {
-  return Object.entries(candidate.resourceScope)
-    .map(([key, value]) => `${key}=${value.slice(0, 160)}`)
+  return scopeSummary(candidate.resourceScope);
+}
+function scopeSummary(values: Record<string, string>): string {
+  const { owner, repository, repositories, scope_kind: kind } = values;
+  if (owner && repository)
+    return repository.startsWith(`${owner}/`)
+      ? repository
+      : `${owner}/${repository}`;
+  if (repositories) {
+    try {
+      const entries: unknown = JSON.parse(repositories);
+      if (Array.isArray(entries)) {
+        const names = entries.flatMap((entry: unknown) =>
+          entry &&
+          typeof entry === "object" &&
+          "full_name" in entry &&
+          typeof entry.full_name === "string"
+            ? [entry.full_name]
+            : [],
+        );
+        if (names.length === entries.length) return names.join(" · ");
+      }
+    } catch {
+      // Preserve a legacy literal locator if it is not a structured list.
+    }
+  }
+  return Object.entries(values)
+    .map(([key, value]) =>
+      key === "scope_kind" && kind
+        ? connectionOptionText(kind, locale.value, undefined, undefined)
+        : value,
+    )
+    .filter(Boolean)
     .join(" · ");
+}
+function grantScope(item: IntegrationGrantPresentation): string {
+  return scopeSummary(item.grant.resourceScope.values);
+}
+function scopeFieldLabel(
+  key: string,
+  connection: IntegrationConnection,
+): string {
+  if (key === "namespace") return t("kubernetesGrants.namespaceLabel");
+  const field = connection.configurationFields?.find(
+    (item) => item.key === key,
+  );
+  return field
+    ? connectionFieldText(field, locale.value, undefined).label
+    : connectionOptionText(key, locale.value, undefined, undefined);
 }
 function approvalPolicyLabel(value: string): string {
   const key = `integrations.approvalPolicies.${value}`;
@@ -240,6 +314,7 @@ const selection = computed<IntegrationGrantSelection | undefined>(() => {
     !project?.grantable ||
     !recipient?.grantable ||
     !capability?.grantable ||
+    !Object.keys(capability.resourceScope ?? {}).length ||
     project.projectRef !== props.projectRef ||
     recipient.recipientRef !== props.targetRef ||
     recipient.recipientKind !== props.targetKind ||
@@ -289,9 +364,6 @@ function changeApprovalPolicy(value: string): void {
       ? [...(requiredApprovalScopePaths.value ?? [])].sort()
       : [];
 }
-function submit(): void {
-  if (selection.value && !props.busy) emit("save", selection.value);
-}
 function clearCapability(): void {
   kubernetesNamespace.value = "";
   approvalScopePaths.value = [];
@@ -306,6 +378,7 @@ function clearRecipient(): void {
   recipientGeneration += 1;
   recipientCandidate.value = undefined;
   chosenTarget.value = undefined;
+  selectedRecipients.value = [];
   recipientRows.clear();
   clearCapability();
   emit("update:targetRef", "");
@@ -337,7 +410,34 @@ function chooseRecipient(option: AsyncEntityOption): void {
   clearCapability();
   recipientCandidate.value = candidate;
   chosenTarget.value = option;
+  selectedRecipients.value = [candidate];
   emit("update:targetRef", option.ref);
+}
+function changeRecipients(value: string | readonly string[] | null): void {
+  if (!Array.isArray(value)) return;
+  const picked = new Map(
+    selectedRecipients.value.map((item) => [item.recipientRef, item]),
+  );
+  const next = value
+    .map((ref: string) => picked.get(ref) ?? recipientRows.get(ref))
+    .filter(
+      (item): item is IntegrationGrantRecipientCandidate => !!item?.grantable,
+    );
+  const primary = next[0];
+  if (primary?.recipientRef !== recipientCandidate.value?.recipientRef)
+    clearCapability();
+  selectedRecipients.value = next;
+  recipientCandidate.value = primary;
+  emit("update:targetRef", primary?.recipientRef ?? "");
+}
+function recipientOption(
+  item: IntegrationGrantRecipientCandidate,
+): AsyncEntityOption {
+  return {
+    ref: item.recipientRef,
+    title: item.name,
+    description: t(`integrationsRedesign.targetKind.${item.recipientKind}`),
+  };
 }
 function chooseCapability(option: AsyncEntityOption): void {
   const candidate = capabilityRows.get(option.ref);
@@ -458,9 +558,7 @@ async function loadRecipients(
   page.items.forEach((item) => recipientRows.set(item.recipientRef, item));
   return {
     items: page.items.map((item) => ({
-      ref: item.recipientRef,
-      title: item.name,
-      description: t(`integrationsRedesign.targetKind.${item.recipientKind}`),
+      ...recipientOption(item),
       meta: t(`integrationCandidates.${item.reason}`),
       disabled: !item.grantable,
       disabledReason: item.grantable
@@ -543,7 +641,8 @@ watch(
     () => props.selectedConnection?.ref,
     () => props.selectedConnection?.version,
   ],
-  () => {
+  ([connectionRef], [previousRef]) => {
+    if (review.value && connectionRef === previousRef) return;
     clearProject();
   },
   { flush: "sync" },
@@ -566,7 +665,17 @@ watch(
     () => props.targetKind,
     () => props.targetRef,
   ],
-  () => {
+  (
+    [, project, kind, target],
+    [, previousProject, previousKind, previousTarget],
+  ) => {
+    if (
+      review.value &&
+      project === previousProject &&
+      kind === previousKind &&
+      target === previousTarget
+    )
+      return;
     clearCapability();
   },
   { flush: "sync" },
@@ -579,6 +688,393 @@ const canManageSelected = computed(
     !!props.selectedConnection &&
     connectionAllows(props.selectedConnection, "MANAGE_GRANTS"),
 );
+
+type ReviewStatus = "pending" | "existing" | "issued" | "failed" | "unknown";
+type ReviewedRecipient = {
+  candidate: IntegrationGrantRecipientCandidate;
+  status: ReviewStatus;
+  message?: string;
+  attempt?: { input: IntegrationGrantSelection; key: string };
+};
+type GrantReview = {
+  connection: IntegrationConnection;
+  projectName: string;
+  operation: IntegrationCapability;
+  scope: Record<string, string>;
+  input: IntegrationGrantSelection;
+  recipients: ReviewedRecipient[];
+  confirmed: boolean;
+};
+const steps = ["connection", "recipients", "scope", "review"] as const;
+const wizardStep = ref(0);
+const wizardStepContent = ref<HTMLElement>();
+const review = ref<GrantReview>();
+const reviewing = ref(false);
+const issuing = ref(false);
+const wizardProblem = ref("");
+const wizardBusy = computed(
+  () => props.busy || reviewing.value || issuing.value,
+);
+const grantDetails = shallowRef<IntegrationGrantPresentation>();
+const detailProject = ref<string>();
+const detailProjectLoading = ref(false);
+const wizardLabel = (label: string) =>
+  t(`integrationsRedesign.grantWizard.${label}`);
+const mayConfirm = computed(
+  () =>
+    review.value?.recipients.some((row) => row.status === "pending") &&
+    review.value.recipients.every((row) => row.status !== "failed"),
+);
+const mayRetry = computed(
+  () =>
+    review.value?.confirmed &&
+    review.value.recipients.some(
+      (row) => row.status === "failed" || row.status === "unknown",
+    ),
+);
+watch(
+  () => props.wizardOpen,
+  () => {
+    wizardStep.value = 0;
+    review.value = undefined;
+    wizardProblem.value = "";
+  },
+);
+watch(wizardStep, async () => {
+  await nextTick();
+  wizardStepContent.value?.focus();
+});
+watch(issuing, async (active) => {
+  if (active) return;
+  await nextTick();
+  wizardStepContent.value?.focus();
+});
+
+async function openGrantDetails(
+  item: IntegrationGrantPresentation,
+): Promise<void> {
+  grantDetails.value = item;
+  detailProject.value = undefined;
+  detailProjectLoading.value = true;
+  try {
+    const name = await props.projectName(item);
+    if (grantDetails.value === item) detailProject.value = name;
+  } catch {
+    if (grantDetails.value === item) detailProject.value = undefined;
+  } finally {
+    if (grantDetails.value === item) detailProjectLoading.value = false;
+  }
+}
+
+function changeFilterConnection(
+  value: string | readonly string[] | null,
+): void {
+  emit("filter-connection", typeof value === "string" ? value : "");
+}
+
+function canonicalEntries(values: Record<string, unknown>): string {
+  return JSON.stringify(
+    Object.entries(values).sort(([left], [right]) => left.localeCompare(right)),
+  );
+}
+
+function sameReviewedConnection(
+  current: IntegrationConnection,
+  reviewed: IntegrationConnection,
+): boolean {
+  return (
+    current.ref === reviewed.ref &&
+    current.definitionKey === reviewed.definitionKey &&
+    current.definitionVersion === reviewed.definitionVersion &&
+    current.definitionDigest === reviewed.definitionDigest &&
+    current.credentialPolicy === reviewed.credentialPolicy &&
+    canonicalEntries(current.publicConfiguration) ===
+      canonicalEntries(reviewed.publicConfiguration) &&
+    connectionAllows(current, "MANAGE_GRANTS")
+  );
+}
+
+class GrantReviewError extends Error {}
+
+async function readReviewedConnection(
+  batch: GrantReview,
+): Promise<IntegrationConnection> {
+  const connection = await props.readConnection(batch.connection.ref);
+  if (!sameReviewedConnection(connection, batch.connection))
+    throw new GrantReviewError(wizardLabel("connectionChanged"));
+  return connection;
+}
+
+function selectedScope(
+  candidate: IntegrationGrantCapabilityCandidate | undefined,
+  namespace: string | undefined,
+): Record<string, string> | undefined {
+  if (!candidate?.resourceScope) return undefined;
+  return {
+    ...candidate.resourceScope,
+    ...(namespace ? { namespace } : {}),
+  };
+}
+
+async function candidateFor(
+  batch: GrantReview,
+  row: ReviewedRecipient,
+  connection: IntegrationConnection,
+): Promise<IntegrationGrantCapabilityCandidate> {
+  const { projectRef, recipientKind, capabilityKey } = batch.input;
+  const load = capabilityCandidates(
+    {
+      connectionRef: connection.ref,
+      projectRef,
+      recipientKind,
+      recipientRef: row.candidate.recipientRef,
+    },
+    { ...row.candidate.pins, connectionVersion: connection.version },
+  );
+  const signal = requestSignal();
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await load(capabilityKey, cursor, signal, 40);
+    const item = page.items.find(
+      ({ capability }) => capability.key === capabilityKey,
+    );
+    if (item) {
+      if (!item.grantable)
+        throw new GrantReviewError(t(`integrationCandidates.${item.reason}`));
+      const { capability } = item;
+      if (
+        capability.operation !== batch.operation.operation ||
+        capability.resourceKind !== batch.operation.resourceKind ||
+        canonicalEntries(
+          selectedScope(item, batch.input.kubernetesNamespace) ?? {},
+        ) !== canonicalEntries(batch.scope) ||
+        !allowedIntegrationApprovalPolicies(capability).includes(
+          batch.input.approvalPolicy,
+        ) ||
+        (batch.input.approvalPolicy === "HUMAN_SCOPED" &&
+          !validApprovalScopeSelection(
+            batch.input.approvalScopePaths ?? [],
+            approvalScopeOptions(capability.inputSchema),
+            capability.approvalScope?.requiredInputPaths,
+          ))
+      )
+        break;
+      return item;
+    }
+    cursor = page.nextPageToken || undefined;
+    if (cursor && seen.has(cursor)) break;
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+  throw new GrantReviewError(wizardLabel("checkFailed"));
+}
+
+function checkedSelection(
+  batch: GrantReview,
+  row: ReviewedRecipient,
+  connection: IntegrationConnection,
+  candidate: IntegrationGrantCapabilityCandidate,
+): IntegrationGrantSelection {
+  const scope = kubernetesGrantScopeFields(
+    connection,
+    candidate.capability,
+    batch.input.kubernetesNamespace ?? "",
+    batch.input.recipientKind,
+    row.candidate.recipientRef,
+  );
+  if (!scope) throw new GrantReviewError(wizardLabel("checkFailed"));
+  return {
+    ...batch.input,
+    connectionVersion: connection.version,
+    recipientRef: row.candidate.recipientRef,
+    kubernetesGrantRef: undefined,
+    ...scope,
+  };
+}
+
+function grantMatches(
+  connection: IntegrationConnection,
+  input: IntegrationGrantSelection,
+  batch: GrantReview,
+  expectedRef?: string,
+  expectedVersion?: number,
+): boolean {
+  if (connection.ref !== input.connectionRef) return false;
+  const matches = connection.grants.filter(
+    (grant) =>
+      grant.enabled &&
+      grant.capabilityKey === input.capabilityKey &&
+      grant.approvalPolicy === input.approvalPolicy &&
+      grant.resourceScope.kind === batch.operation.resourceKind &&
+      canonicalEntries(grant.resourceScope.values) ===
+        canonicalEntries(batch.scope) &&
+      (input.recipientKind === "AGENT"
+        ? grant.agentRef === input.recipientRef && !grant.workflowRef
+        : grant.workflowRef === input.recipientRef && !grant.agentRef) &&
+      (!expectedRef || grant.ref === expectedRef) &&
+      (!expectedVersion || grant.version === expectedVersion) &&
+      JSON.stringify([...(grant.approvalScopePaths ?? [])].sort()) ===
+        JSON.stringify([...(input.approvalScopePaths ?? [])].sort()),
+  );
+  return matches.length === 1;
+}
+
+function alreadyGranted(
+  connection: IntegrationConnection,
+  input: IntegrationGrantSelection,
+  candidate: IntegrationGrantCapabilityCandidate,
+  batch: GrantReview,
+): boolean {
+  const ref =
+    candidate.capability.resourceKind === "KUBERNETES_TARGET"
+      ? input.kubernetesGrantRef
+      : candidate.currentGrantRef;
+  return (
+    !!ref &&
+    grantMatches(
+      connection,
+      input,
+      batch,
+      ref,
+      candidate.capability.resourceKind === "KUBERNETES_TARGET"
+        ? undefined
+        : candidate.currentGrantVersion,
+    )
+  );
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof GrantReviewError) return error.message;
+  const key = `serverMessages.${asProblem(error).code}`;
+  return i18n.te(key) ? t(key) : wizardLabel("checkFailed");
+}
+
+async function prepareReview(): Promise<void> {
+  const input = selection.value;
+  const connection = props.selectedConnection;
+  const operation = selectedCapability.value;
+  const scope = selectedScope(
+    capabilityCandidate.value,
+    input?.kubernetesNamespace,
+  );
+  const project = projectCandidate.value;
+  if (
+    !input ||
+    !connection ||
+    !operation ||
+    !scope ||
+    !project ||
+    !connectionCandidate.value ||
+    wizardBusy.value
+  )
+    return;
+  const batch: GrantReview = {
+    connection,
+    projectName: project.name,
+    operation,
+    scope,
+    input,
+    recipients: selectedRecipients.value.map((candidate) => ({
+      candidate,
+      status: "pending",
+    })),
+    confirmed: false,
+  };
+  if (!batch.recipients.length) return;
+  reviewing.value = true;
+  wizardProblem.value = "";
+  review.value = batch;
+  try {
+    const current = await readReviewedConnection(batch);
+    for (const row of batch.recipients) {
+      try {
+        const candidate = await candidateFor(batch, row, current);
+        const selection = checkedSelection(batch, row, current, candidate);
+        if (alreadyGranted(current, selection, candidate, batch))
+          row.status = "existing";
+      } catch (error) {
+        row.status = "failed";
+        row.message = errorText(error);
+      }
+    }
+    wizardStep.value = 3;
+  } catch (error) {
+    review.value = undefined;
+    wizardProblem.value = errorText(error);
+  } finally {
+    reviewing.value = false;
+  }
+}
+
+async function issueGrants(): Promise<void> {
+  const batch = review.value;
+  if (!batch || wizardBusy.value || (!mayConfirm.value && !mayRetry.value))
+    return;
+  const retrying = batch.confirmed;
+  batch.confirmed = true;
+  issuing.value = true;
+  try {
+    for (const row of batch.recipients) {
+      if (row.status === "issued" || (retrying && row.status === "existing"))
+        continue;
+      row.message = undefined;
+      try {
+        await issueRecipient(batch, row);
+      } catch (error) {
+        row.status = row.attempt ? "unknown" : "failed";
+        row.message = errorText(error);
+      }
+    }
+  } finally {
+    issuing.value = false;
+  }
+}
+
+async function issueRecipient(
+  batch: GrantReview,
+  row: ReviewedRecipient,
+): Promise<void> {
+  const current = await readReviewedConnection(batch);
+  const candidate = await candidateFor(batch, row, current);
+  const input = checkedSelection(batch, row, current, candidate);
+  if (alreadyGranted(current, input, candidate, batch)) {
+    row.status = row.attempt ? "issued" : "existing";
+    row.attempt = undefined;
+    return;
+  }
+  const replaying = !!row.attempt;
+  const attempt = row.attempt ?? { input, key: idempotencyKey() };
+  row.attempt = attempt;
+  let receipt: IntegrationConnection;
+  try {
+    receipt = await props.writeGrant(attempt.input, attempt.key);
+  } catch (error) {
+    const { status } = asProblem(error);
+    if (status >= 400 && status < 500 && status !== 408 && status !== 429)
+      row.attempt = undefined;
+    // A definitive OCC rejection of an exact replay proves that attempt never committed.
+    if (!replaying || status !== 412) throw error;
+    return issueRecipient(batch, row);
+  }
+  if (
+    !sameReviewedConnection(receipt, batch.connection) ||
+    !grantMatches(
+      receipt,
+      attempt.input,
+      batch,
+      attempt.input.kubernetesGrantRef,
+    )
+  )
+    throw new Error("Grant receipt did not confirm the reviewed selection");
+  row.status = "issued";
+  row.attempt = undefined;
+}
+
+function goBack(): void {
+  review.value = undefined;
+  wizardProblem.value = "";
+  wizardStep.value -= 1;
+}
 </script>
 
 <template>
@@ -588,9 +1084,19 @@ const canManageSelected = computed(
         <h2 id="grants-title">{{ t("integrationsRedesign.grantsTitle") }}</h2>
         <p>{{ t("integrationsRedesign.grantsDescription") }}</p>
       </div>
-      <span class="result-count">{{
-        t("integrationsRedesign.grantCount", { count: grants.length })
-      }}</span>
+      <div class="grant-heading-actions">
+        <span class="result-count">{{
+          t("integrationsRedesign.grantCount", { count: grants.length })
+        }}</span>
+        <button
+          class="button button--primary"
+          type="button"
+          @click="emit('open-wizard')"
+        >
+          <Plus :size="16" aria-hidden="true" />
+          {{ wizardLabel("open") }}
+        </button>
+      </div>
     </header>
 
     <div class="grant-workspace">
@@ -613,12 +1119,16 @@ const canManageSelected = computed(
           <label class="connection-picker">
             <span>{{ t("integrationsRedesign.connectionPicker") }}</span>
             <AsyncEntityPicker
-              :model-value="selectedConnection?.ref"
-              :selected="connectionOption"
-              :load-page="loadConnections"
+              :model-value="filterConnectionRef"
+              :selected="
+                filterConnection
+                  ? { ref: filterConnection.ref, title: filterConnection.name }
+                  : undefined
+              "
+              :load-page="loadFilterConnections"
               :trigger-label="t('integrationsRedesign.connectionPicker')"
               :placeholder="t('integrationsRedesign.allConnections')"
-              @update:model-value="changeConnection"
+              @update:model-value="changeFilterConnection"
             />
           </label>
         </div>
@@ -631,7 +1141,7 @@ const canManageSelected = computed(
                   {{ t("integrationsRedesign.grantColumns.target") }}
                 </th>
                 <th scope="col">
-                  {{ t("integrationsRedesign.grantColumns.capability") }}
+                  {{ t("integrations.operation") }}
                 </th>
                 <th scope="col">
                   {{ t("integrationsRedesign.grantColumns.resource") }}
@@ -659,13 +1169,12 @@ const canManageSelected = computed(
                       <strong :title="item.targetName">{{
                         item.targetName
                       }}</strong>
-                      <span :title="item.connectionName">
+                      <span>
                         {{
                           t(
                             `integrationsRedesign.targetKind.${item.targetKind}`,
                           )
                         }}
-                        · {{ item.connectionName }}
                       </span>
                     </div>
                   </div>
@@ -684,47 +1193,30 @@ const canManageSelected = computed(
                           : t("integrationsRedesign.capabilityUnavailable")
                       }}</strong
                     >
-                    <span>
-                      {{ t("integrations.risk." + item.grant.risk) }} ·
-                      {{ approvalPolicyLabel(item.grant.approvalPolicy) }}
-                    </span>
                   </div>
                 </td>
                 <td>
                   <div class="grant-resource">
                     <span>{{ resourceKindLabel(item.resourceKind) }}</span>
                     <span
-                      v-if="item.resourceValues[0]"
+                      v-if="grantScope(item)"
                       class="grant-resource-preview"
-                      :title="`${item.resourceValues[0].key}=${item.resourceValues[0].value}`"
-                      >{{ item.resourceValues[0].value }}</span
                     >
-                    <details class="grant-technical-details">
-                      <summary>
-                        {{ t("integrations.technicalDetails") }}
-                      </summary>
-                      <code>{{ item.capabilityKey }}</code>
-                      <code>{{ item.resourceKind }}</code>
-                      <code>{{ item.grant.approvalPolicy }}</code>
-                      <code
-                        v-for="path in item.grant.approvalScopePaths"
-                        :key="path"
-                      >
-                        {{ approvalPathLabel(path) }}
-                      </code>
-                      <code
-                        v-for="entry in item.resourceValues"
-                        :key="entry.key"
-                      >
-                        {{ entry.key }}={{ entry.value }}
-                      </code>
-                    </details>
+                      {{ grantScope(item) }}
+                    </span>
                   </div>
                 </td>
                 <td>
                   <StatusBadge :state="item.enabled ? 'ENABLED' : 'REVOKED'" />
                 </td>
                 <td class="grant-actions">
+                  <button
+                    class="button grant-details-button"
+                    type="button"
+                    @click="openGrantDetails(item)"
+                  >
+                    {{ t("common.details") }}
+                  </button>
                   <button
                     v-if="
                       item.enabled &&
@@ -753,29 +1245,148 @@ const canManageSelected = computed(
         </p>
         <span ref="sentinel" class="grant-sentinel" aria-hidden="true" />
       </div>
+    </div>
 
-      <aside class="grant-editor" aria-labelledby="grant-editor-title">
-        <header>
-          <div>
-            <h3 id="grant-editor-title">
-              {{
-                t(
-                  currentGrant?.enabled
-                    ? "integrationsRedesign.updateGrant"
-                    : "integrationsRedesign.grantEditorTitle",
-                )
-              }}
-            </h3>
-            <p v-if="selectedConnection">{{ selectedConnection.name }}</p>
-            <p v-else>{{ t("integrationsRedesign.chooseConnectionHint") }}</p>
-          </div>
-          <StatusBadge
-            v-if="selectedConnection"
-            :state="selectedConnection.state"
-          />
-        </header>
+    <ModalDialog
+      v-if="grantDetails"
+      :title="wizardLabel('details')"
+      size="lg"
+      @close="grantDetails = undefined"
+    >
+      <dl class="grant-summary">
+        <dt>{{ t("integrations.project") }}</dt>
+        <dd>
+          {{
+            detailProjectLoading
+              ? t("common.loading")
+              : detailProject || t("common.unavailable")
+          }}
+        </dd>
+        <dt>{{ t("integrations.target") }}</dt>
+        <dd>
+          {{ grantDetails.targetName }} ·
+          {{ t(`integrationsRedesign.targetKind.${grantDetails.targetKind}`) }}
+        </dd>
+        <dt>{{ wizardLabel("connection") }}</dt>
+        <dd>{{ grantDetails.connectionName }}</dd>
+        <dt>{{ t("integrations.operation") }}</dt>
+        <dd>
+          {{
+            grantDetails.capabilityAvailable
+              ? grantDetails.capabilityName
+              : t("integrationsRedesign.capabilityUnavailable")
+          }}
+        </dd>
+        <dt>{{ t("integrations.resourceScope") }}</dt>
+        <dd>
+          {{ resourceKindLabel(grantDetails.resourceKind) }}
+          <strong v-if="grantScope(grantDetails)">{{
+            grantScope(grantDetails)
+          }}</strong>
+        </dd>
+        <dt>{{ t("integrations.approvalPolicy") }}</dt>
+        <dd>
+          {{ approvalPolicyLabel(grantDetails.grant.approvalPolicy) }}
+          <ul
+            v-if="grantDetails.grant.approvalScopePaths?.length"
+            class="grant-summary-paths"
+          >
+            <li
+              v-for="path in grantDetails.grant.approvalScopePaths"
+              :key="path"
+            >
+              {{ approvalPathLabel(path) }}
+            </li>
+          </ul>
+        </dd>
+        <dt>{{ t("integrationsRedesign.grantColumns.state") }}</dt>
+        <dd>
+          <StatusBadge :state="grantDetails.enabled ? 'ENABLED' : 'REVOKED'" />
+        </dd>
+      </dl>
+      <details class="grant-technical-details">
+        <summary>{{ t("integrations.technicalDetails") }}</summary>
+        <dl class="grant-summary">
+          <dt>{{ t("integrations.operation") }}</dt>
+          <dd>
+            <code>{{ grantDetails.capabilityKey }}</code>
+          </dd>
+          <dt>{{ t("integrations.resourceKind") }}</dt>
+          <dd>
+            <code>{{ grantDetails.resourceKind }}</code>
+          </dd>
+          <dt>{{ t("integrations.approvalPolicy") }}</dt>
+          <dd>
+            <code>{{ grantDetails.grant.approvalPolicy }}</code>
+          </dd>
+          <template
+            v-for="entry in grantDetails.resourceValues"
+            :key="entry.key"
+          >
+            <dt>{{ scopeFieldLabel(entry.key, grantDetails.connection) }}</dt>
+            <dd>
+              <code>{{ entry.key }}={{ entry.value }}</code>
+            </dd>
+          </template>
+        </dl>
+      </details>
+      <template #actions>
+        <button class="button" type="button" @click="grantDetails = undefined">
+          {{ t("common.close") }}
+        </button>
+      </template>
+    </ModalDialog>
 
-        <form class="grant-form" @submit.prevent="submit">
+    <ModalDialog
+      v-if="wizardOpen"
+      :title="wizardLabel('open')"
+      :busy="wizardBusy"
+      size="lg"
+      @close="emit('close-wizard')"
+    >
+      <ol class="grant-steps">
+        <li
+          v-for="(step, index) in steps"
+          :id="`${fieldPrefix}-${step}`"
+          :key="step"
+          :aria-current="index === wizardStep ? 'step' : undefined"
+        >
+          {{ wizardLabel(step) }}
+        </li>
+      </ol>
+      <div
+        ref="wizardStepContent"
+        class="grant-step-content"
+        role="region"
+        :aria-labelledby="`${fieldPrefix}-${steps[wizardStep]}`"
+        tabindex="-1"
+      >
+        <div v-if="wizardStep === 0" class="grant-form">
+          <label class="field">
+            <span>{{ wizardLabel("connection") }}</span>
+            <AsyncEntityPicker
+              :model-value="selectedConnection?.ref"
+              :selected="connectionOption"
+              :load-page="loadConnections"
+              :trigger-label="wizardLabel('connection')"
+              :placeholder="t('integrationsRedesign.connectionPicker')"
+              @update:model-value="changeConnection"
+            />
+          </label>
+          <p v-if="connectionCandidateLoading" role="status">
+            {{ t("common.loading") }}
+          </p>
+          <p
+            v-else-if="selectedConnection && !connectionCandidate?.grantable"
+            role="status"
+          >
+            {{ t("integrationsRedesign.resourceScopeMissing") }}
+          </p>
+          <p v-else-if="!selectedConnection">
+            {{ t("integrationsRedesign.chooseConnectionHint") }}
+          </p>
+        </div>
+        <div v-else-if="wizardStep === 1" class="grant-form">
           <label class="field">
             <span>{{ t("integrations.project") }}</span>
             <AsyncEntityPicker
@@ -814,7 +1425,20 @@ const canManageSelected = computed(
           <label class="field">
             <span>{{ t("integrations.target") }}</span>
             <AsyncEntityPicker
-              :key="recipientContextKey"
+              v-if="targetKind === 'AGENT'"
+              :key="`${recipientContextKey}:agents`"
+              :model-value="selectedRecipients.map((item) => item.recipientRef)"
+              :selected-options="selectedRecipients.map(recipientOption)"
+              :load-page="loadRecipients"
+              :disabled="!canManageSelected || busy || !projectCandidate"
+              :trigger-label="t('integrations.target')"
+              :placeholder="t('integrations.chooseTarget')"
+              multiple
+              @update:model-value="changeRecipients"
+            />
+            <AsyncEntityPicker
+              v-else
+              :key="`${recipientContextKey}:workflow`"
               :model-value="targetRef"
               :selected="targetOption"
               :load-page="loadRecipients"
@@ -825,6 +1449,8 @@ const canManageSelected = computed(
               @update:model-value="$event === null && clearRecipient()"
             />
           </label>
+        </div>
+        <div v-else-if="wizardStep === 2" class="grant-form">
           <label class="field">
             <span>{{ t("integrations.capability") }}</span>
             <AsyncEntityPicker
@@ -944,23 +1570,13 @@ const canManageSelected = computed(
             </label>
           </fieldset>
 
-          <SafeStructuredData
-            v-if="connectionCandidate"
-            :value="connectionCandidate.resourceScope"
-            literal
-            :label="t('integrations.resourceScope')"
-          />
-          <div v-else class="missing-boundary">
+          <dl v-if="capabilityCandidate?.resourceScope" class="grant-summary">
+            <dt>{{ t("integrations.resourceScope") }}</dt>
+            <dd>{{ scopeSummary(capabilityCandidate.resourceScope) }}</dd>
+          </dl>
+          <div v-else-if="selectedCapability" class="missing-boundary">
             <LockKeyhole :size="17" aria-hidden="true" />
-            <span v-if="connectionCandidateLoading">{{
-              t("integrationsRedesign.resourceScopeLoading")
-            }}</span>
-            <span v-else-if="selectedConnection">
-              {{ t("integrationsRedesign.resourceScopeMissing") }}
-            </span>
-            <span v-else>{{
-              t("integrationsRedesign.resourceScopeRefresh")
-            }}</span>
+            <span>{{ t("integrationsRedesign.resourceScopeMissing") }}</span>
           </div>
           <p v-if="!currentGrant?.enabled" class="grant-boundary">
             {{ t("integrations.grantBoundary") }}
@@ -968,23 +1584,123 @@ const canManageSelected = computed(
           <p v-if="currentGrant?.enabled" class="grant-existing-note">
             {{ t("integrationsRedesign.existingGrantHint") }}
           </p>
-          <button
-            class="button button--primary"
-            type="submit"
-            :disabled="!canManageSelected || busy || !selection"
-          >
-            <Plus :size="15" aria-hidden="true" />
-            {{
-              t(
-                currentGrant?.enabled
-                  ? "integrationsRedesign.updateGrant"
-                  : "integrations.grant",
-              )
-            }}
-          </button>
-        </form>
-      </aside>
-    </div>
+        </div>
+        <div v-else-if="review" class="grant-form">
+          <dl class="grant-summary">
+            <dt>{{ t("integrations.project") }}</dt>
+            <dd>{{ review.projectName }}</dd>
+            <dt>{{ wizardLabel("connection") }}</dt>
+            <dd>{{ review.connection.name }}</dd>
+            <dt>{{ t("integrations.operation") }}</dt>
+            <dd>{{ review.operation.name }}</dd>
+            <dt>{{ t("integrations.resourceScope") }}</dt>
+            <dd>
+              {{ resourceKindLabel(review.operation.resourceKind) }}
+              <strong>{{ scopeSummary(review.scope) }}</strong>
+            </dd>
+            <dt>{{ t("integrations.approvalPolicy") }}</dt>
+            <dd>
+              {{ approvalPolicyLabel(review.input.approvalPolicy) }}
+              <ul
+                v-if="review.input.approvalScopePaths?.length"
+                class="grant-summary-paths"
+              >
+                <li v-for="path in review.input.approvalScopePaths" :key="path">
+                  {{ approvalPathLabel(path) }}
+                </li>
+              </ul>
+            </dd>
+          </dl>
+          <h3 class="grant-subheading">
+            {{ wizardLabel(review.confirmed ? "results" : "recipients") }}
+          </h3>
+          <ul class="grant-review-results" aria-live="polite">
+            <li
+              v-for="row in review.recipients"
+              :key="row.candidate.recipientRef"
+            >
+              <span>
+                <strong>{{ row.candidate.name }}</strong>
+                <small>{{
+                  t(
+                    `integrationsRedesign.targetKind.${row.candidate.recipientKind}`,
+                  )
+                }}</small>
+              </span>
+              <span>
+                <span>{{ wizardLabel(row.status) }}</span>
+                <small v-if="row.message">{{ row.message }}</small>
+              </span>
+            </li>
+          </ul>
+        </div>
+        <p v-if="wizardProblem" role="alert">{{ wizardProblem }}</p>
+      </div>
+      <template #actions>
+        <button
+          v-if="wizardStep > 0 && !review?.confirmed"
+          class="button"
+          type="button"
+          :disabled="wizardBusy"
+          @click="goBack"
+        >
+          {{ wizardLabel("back") }}
+        </button>
+        <button
+          v-if="wizardStep < 2"
+          class="button button--primary"
+          type="button"
+          :disabled="
+            wizardBusy ||
+            !canManageSelected ||
+            (wizardStep === 0
+              ? !connectionCandidate?.grantable
+              : !projectCandidate?.grantable || !selectedRecipients.length)
+          "
+          @click="wizardStep += 1"
+        >
+          {{ t("common.next") }}
+        </button>
+        <button
+          v-else-if="wizardStep === 2"
+          class="button button--primary"
+          type="button"
+          :disabled="
+            wizardBusy ||
+            !canManageSelected ||
+            !selection ||
+            !connectionCandidate
+          "
+          @click="prepareReview"
+        >
+          {{ reviewing ? t("common.loading") : t("common.next") }}
+        </button>
+        <button
+          v-else-if="mayConfirm || mayRetry"
+          class="button button--primary"
+          type="button"
+          :disabled="wizardBusy"
+          @click="issueGrants"
+        >
+          {{
+            issuing
+              ? t("common.loading")
+              : mayRetry
+                ? wizardLabel("retry")
+                : t("common.confirm")
+          }}
+        </button>
+        <button
+          v-else
+          class="button"
+          type="button"
+          :disabled="wizardBusy"
+          @click="emit('close-wizard')"
+        >
+          {{ t("common.close") }}
+        </button>
+      </template>
+    </ModalDialog>
   </section>
 </template>
 
@@ -998,7 +1714,7 @@ const canManageSelected = computed(
 }
 .panel-heading,
 .grant-target,
-.grant-editor > header,
+.grant-heading-actions,
 .missing-boundary {
   display: flex;
   align-items: center;
@@ -1068,36 +1784,28 @@ const canManageSelected = computed(
   margin-top: 4px;
   overflow-wrap: anywhere;
 }
-.panel-heading,
-.grant-editor > header {
+.panel-heading {
   justify-content: space-between;
   align-items: flex-start;
 }
 .panel-heading h2,
 .panel-heading p,
-.grant-editor h3,
-.grant-editor p,
 .grant-empty h3,
 .grant-empty p,
 .grant-boundary {
   margin-bottom: 0;
 }
 .panel-heading p,
-.grant-editor p,
 .grant-empty p,
 .result-count,
 .grant-boundary {
   color: var(--muted);
 }
-.grant-workspace {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 350px;
-  gap: 14px;
-  align-items: start;
-}
-.grant-list-column,
-.grant-editor {
+.grant-workspace,
+.grant-list-column {
   min-width: 0;
+}
+.grant-list-column {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
@@ -1192,6 +1900,7 @@ const canManageSelected = computed(
 }
 .grant-actions .button {
   white-space: nowrap;
+  margin-block: 2px;
 }
 .grant-target {
   min-width: 0;
@@ -1204,18 +1913,19 @@ const canManageSelected = computed(
   gap: 2px;
 }
 .grant-target-text > *,
-.grant-capability > *,
-.grant-resource-preview {
+.grant-capability > * {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .grant-target-text > span,
-.grant-capability > span,
 .grant-resource > span {
   color: var(--muted);
   font-size: 0.72rem;
+}
+.grant-resource-preview {
+  overflow-wrap: anywhere;
 }
 .grant-icon {
   display: inline-grid;
@@ -1227,20 +1937,72 @@ const canManageSelected = computed(
   color: var(--accent-strong);
   background: var(--accent-soft);
 }
-.grant-editor {
-  position: sticky;
-  top: 74px;
-  overflow: hidden;
-}
-.grant-editor > header {
-  padding: 13px;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel);
-}
 .grant-form {
   display: grid;
+  gap: 14px;
+}
+.grant-form > p {
+  margin: 0;
+}
+.grant-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 0;
+  margin: 0 0 20px;
+  list-style: none;
+}
+.grant-steps li {
+  padding: 8px 0;
+  border-bottom: 2px solid var(--border);
+  color: var(--muted);
+}
+.grant-steps li[aria-current="step"] {
+  border-color: var(--accent-strong);
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+.grant-summary {
+  display: grid;
+  grid-template-columns: minmax(112px, 30%) minmax(0, 1fr);
+  gap: 10px 16px;
+  margin: 0 0 14px;
+}
+.grant-summary dt {
+  color: var(--muted);
+}
+.grant-summary dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.grant-summary dd > strong {
+  display: block;
+}
+.grant-summary-paths {
+  padding-inline-start: 18px;
+  margin: 4px 0 0;
+}
+.grant-subheading {
+  margin: 0;
+}
+.grant-review-results {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.grant-review-results li {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
-  padding: 13px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.grant-review-results small {
+  display: block;
+  color: var(--muted);
 }
 .missing-boundary {
   align-items: flex-start;
@@ -1278,12 +2040,6 @@ const canManageSelected = computed(
   height: 1px;
 }
 @media (max-width: 1060px) {
-  .grant-workspace {
-    grid-template-columns: 1fr;
-  }
-  .grant-editor {
-    position: static;
-  }
   .grant-list-column {
     max-height: none;
   }

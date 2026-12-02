@@ -64,6 +64,10 @@ import {
 import { usePlatformStore } from "@/features/platform/store";
 import { asProblem, unwrap, type AppProblem } from "@/shared/api/problem";
 import {
+  changeIntegrationGrant,
+  getAgent,
+  getProject,
+  getWorkflow,
   listIntegrationDefinitions,
   listIntegrationConnections,
 } from "@/shared/api/generated/openapi/sdk.gen";
@@ -75,7 +79,7 @@ import type {
   IntegrationDefinition,
   EmailMailboxOwnership,
 } from "@/shared/api/generated/openapi/types.gen";
-import { idempotencyKey } from "@/shared/api/mutation";
+import { idempotencyKey, mutate } from "@/shared/api/mutation";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
@@ -611,6 +615,8 @@ watch(
   refreshTestFeedback,
 );
 const grantConnectionRef = ref("");
+const wizardConnectionRef = ref("");
+const grantWizardOpen = ref(false);
 const formSubmitted = ref(false);
 const configurationMode = ref<"FORM" | "YAML">("FORM");
 const yamlContent = ref("");
@@ -713,10 +719,15 @@ const visiblePackages = computed(() =>
 const allGrants = computed(() => flattenIntegrationGrants(connections.value));
 const visibleGrants = computed(() =>
   grantConnectionRef.value
-    ? allGrants.value.filter(
-        (item) => item.connectionRef === grantConnectionRef.value,
-      )
+    ? grantFilterConnection.value
+      ? flattenIntegrationGrants([grantFilterConnection.value])
+      : []
     : allGrants.value,
+);
+const grantFilterConnection = computed(
+  () =>
+    platform.connections[grantConnectionRef.value] ??
+    connections.value.find((item) => item.ref === grantConnectionRef.value),
 );
 const selectedDefinition = computed(
   () =>
@@ -800,8 +811,8 @@ const credentialProblemKey = computed(() => {
   }
 });
 const grantConnection = computed(() =>
-  grantConnectionRef.value
-    ? platform.connections[grantConnectionRef.value]
+  wizardConnectionRef.value
+    ? platform.connections[wizardConnectionRef.value]
     : undefined,
 );
 
@@ -1194,7 +1205,7 @@ async function command(
 let grantSelectionGeneration = 0;
 async function selectGrantConnection(connectionRef: string): Promise<void> {
   const generation = ++grantSelectionGeneration;
-  grantConnectionRef.value = connectionRef;
+  wizardConnectionRef.value = connectionRef;
   grant.capabilityKey = "";
   grant.projectRef = "";
   grant.targetKind = "AGENT";
@@ -1213,49 +1224,143 @@ async function selectGrantConnection(connectionRef: string): Promise<void> {
 function openGrants(connection: IntegrationConnection): void {
   if (!connection.nextActions.includes("MANAGE_GRANTS")) return;
   selectSection("GRANTS");
+  grantWizardOpen.value = true;
   void selectGrantConnection(connection.ref);
 }
 
-async function saveGrant(selection: IntegrationGrantSelection): Promise<void> {
-  const connection = grantConnection.value;
-  if (
-    !connection?.nextActions.includes("MANAGE_GRANTS") ||
-    !grant.targetRef ||
-    !grant.capabilityKey ||
-    selection.connectionRef !== connection.ref ||
-    selection.connectionVersion !== connection.version ||
-    selection.projectRef !== grant.projectRef ||
-    selection.recipientKind !== grant.targetKind ||
-    selection.recipientRef !== grant.targetRef ||
-    selection.capabilityKey !== grant.capabilityKey
-  )
-    return;
-  busy.value = true;
-  problem.value = undefined;
+function beginGrantWizard(): void {
+  void selectGrantConnection("");
+  grantWizardOpen.value = true;
+}
+
+function closeGrantWizard(): void {
+  grantWizardOpen.value = false;
+  void selectGrantConnection("");
+}
+
+async function loadGrantFilterConnections(
+  query: string,
+  cursor: string | undefined,
+  signal: AbortSignal,
+  pageSize = 40,
+) {
+  const { data } = await unwrap(
+    listIntegrationConnections({
+      query: { query: query.trim(), pageToken: cursor, pageSize },
+      signal: requestSignal(signal),
+    }),
+  );
+  return {
+    items: data.items.map(({ ref, name }) => ({ ref, title: name })),
+    nextPageToken: data.nextPageToken || undefined,
+  };
+}
+
+async function selectGrantFilter(connectionRef: string): Promise<void> {
+  grantConnectionRef.value = connectionRef;
+  if (!connectionRef) return;
+  connectionSearch.value = "";
   try {
-    await platform.changeConnectionGrant(connection, {
-      capabilityKey: grant.capabilityKey,
-      approvalPolicy: selection.approvalPolicy,
-      ...(grant.targetKind === "AGENT"
-        ? { agentRef: grant.targetRef }
-        : { workflowRef: grant.targetRef }),
-      enabled: true,
-      ...(selection.kubernetesNamespace
-        ? { kubernetesNamespace: selection.kubernetesNamespace }
-        : {}),
-      ...(selection.kubernetesGrantRef
-        ? { kubernetesGrantRef: selection.kubernetesGrantRef }
-        : {}),
-      ...(selection.approvalScopePaths
-        ? { approvalScopePaths: selection.approvalScopePaths }
-        : {}),
-    });
-    grant.targetRef = "";
+    await platform.readConnection(connectionRef);
   } catch (error) {
-    problem.value = asProblem(error);
-  } finally {
-    busy.value = false;
+    if (grantConnectionRef.value === connectionRef)
+      problem.value = asProblem(error);
   }
+}
+
+function searchGrantList(query: string): void {
+  grantConnectionRef.value = "";
+  connectionSearch.value = query;
+}
+
+async function saveGrant(
+  selection: IntegrationGrantSelection,
+  requestKey: string,
+): Promise<IntegrationConnection> {
+  if (
+    !grantWizardOpen.value ||
+    selection.connectionRef !== wizardConnectionRef.value ||
+    selection.projectRef !== grant.projectRef ||
+    selection.recipientKind !== grant.targetKind
+  )
+    throw new Error("Integration grant review is stale");
+  const { data: receipt } = await mutate(
+    (headers) =>
+      changeIntegrationGrant({
+        path: { connectionRef: selection.connectionRef },
+        headers: {
+          ...headers,
+          "If-Match": headers["If-Match"] ?? "",
+        },
+        signal: requestSignal(),
+        body: {
+          capabilityKey: selection.capabilityKey,
+          approvalPolicy: selection.approvalPolicy,
+          ...(selection.recipientKind === "AGENT"
+            ? { agentRef: selection.recipientRef }
+            : { workflowRef: selection.recipientRef }),
+          enabled: true,
+          ...(selection.kubernetesNamespace
+            ? { kubernetesNamespace: selection.kubernetesNamespace }
+            : {}),
+          ...(selection.kubernetesGrantRef
+            ? { kubernetesGrantRef: selection.kubernetesGrantRef }
+            : {}),
+          ...(selection.approvalScopePaths
+            ? { approvalScopePaths: selection.approvalScopePaths }
+            : {}),
+        },
+      }),
+    selection.connectionVersion,
+    requestKey,
+  );
+  if (
+    receipt.ref !== selection.connectionRef ||
+    !Number.isSafeInteger(receipt.version) ||
+    receipt.version !== selection.connectionVersion + 1
+  )
+    throw new Error(
+      "Integration grant receipt does not match the reviewed connection",
+    );
+  const cached = platform.connections[receipt.ref];
+  if (!cached || cached.version <= receipt.version) {
+    platform.connections[receipt.ref] = receipt;
+    if (
+      !connectionSearch.value.trim() &&
+      !connectionEntries.value.some((entry) => entry.ref === receipt.ref)
+    )
+      connectionEntries.value = [receipt, ...connectionEntries.value];
+  }
+  return receipt;
+}
+
+async function grantProjectName(
+  item: IntegrationGrantPresentation,
+): Promise<string | undefined> {
+  const { agentRef, workflowRef } = item.grant;
+  const recipient = agentRef
+    ? (platform.agents[agentRef] ??
+      (await unwrap(getAgent({ path: { agentRef }, signal: requestSignal() })))
+        .data)
+    : workflowRef
+      ? (platform.workflows[workflowRef] ??
+        (
+          await unwrap(
+            getWorkflow({ path: { workflowRef }, signal: requestSignal() }),
+          )
+        ).data)
+      : undefined;
+  if (!recipient?.projectRef || recipient.ref !== (agentRef ?? workflowRef))
+    return undefined;
+  const { projectRef } = recipient;
+  const project =
+    platform.projects[projectRef] ??
+    (
+      await unwrap(
+        getProject({ path: { projectRef }, signal: requestSignal() }),
+      )
+    ).data;
+  return project.ref === projectRef ? project.name : undefined;
 }
 
 async function revokeGrant(item: IntegrationGrantPresentation): Promise<void> {
@@ -1434,6 +1539,13 @@ onBeforeUnmount(() => {
           <IntegrationGrantsPanel
             v-else
             :grants="visibleGrants"
+            :filter-connection="grantFilterConnection"
+            :filter-connection-ref="grantConnectionRef"
+            :load-filter-connections="loadGrantFilterConnections"
+            :wizard-open="grantWizardOpen"
+            :read-connection="platform.readConnection"
+            :write-grant="saveGrant"
+            :project-name="grantProjectName"
             :selected-connection="grantConnection"
             :project-ref="grant.projectRef"
             :target-kind="grant.targetKind"
@@ -1442,15 +1554,17 @@ onBeforeUnmount(() => {
             :busy="busy"
             :search="connectionSearch"
             :loading="connectionLoading"
-            :has-more="!!connectionCursor"
+            :has-more="!grantConnectionRef && !!connectionCursor"
+            @open-wizard="beginGrantWizard"
+            @close-wizard="closeGrantWizard"
+            @filter-connection="selectGrantFilter"
             @select-connection="selectGrantConnection"
-            @update:search="connectionSearch = $event"
+            @update:search="searchGrantList"
             @more="loadConnections(true)"
             @update:project-ref="grant.projectRef = $event"
             @update:target-kind="grant.targetKind = $event"
             @update:target-ref="grant.targetRef = $event"
             @update:capability-key="grant.capabilityKey = $event"
-            @save="saveGrant"
             @revoke="revokeGrant"
           />
         </AsyncState>

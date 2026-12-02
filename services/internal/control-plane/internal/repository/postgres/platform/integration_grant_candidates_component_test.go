@@ -49,6 +49,11 @@ func testIntegrationGrantSelectors(t *testing.T, ctx context.Context, service *p
 	if err != nil || capabilities.Total != 2 || len(capabilities.Items) != 2 || capabilities.Pins.ConnectionVersion < 1 || capabilities.Pins.RecipientVersion != agent.Version {
 		t.Fatalf("capabilities: %+v %v", capabilities, err)
 	}
+	for _, item := range capabilities.Items {
+		if !item.Grantable || len(item.ResourceScope) != 1 || item.ResourceScope["journal"] != connection.PublicConfiguration["journal"] {
+			t.Fatalf("grantable capability must project its canonical public journal scope: %s", item.Capability.Key)
+		}
+	}
 	capInput.Filter.Query = "%"
 	literal, err := service.ListIntegrationGrantCapabilityCandidates(ctx, owner, capInput)
 	if err != nil || literal.Total != 0 || len(literal.Items) != 0 {
