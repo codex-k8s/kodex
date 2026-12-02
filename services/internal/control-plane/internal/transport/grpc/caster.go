@@ -926,6 +926,7 @@ func castConnection(value entity.IntegrationConnection) *controlplanev1.Integrat
 	}
 	result := &controlplanev1.IntegrationConnection{
 		CredentialDeliveryKind: kind, BrokerIdentityPurpose: purpose,
+		GithubDiscovery:     castGitHubDiscovery(value.GitHubDiscovery),
 		CredentialLocalized: castIntegrationFieldText(value.CredentialLocalized),
 		CredentialPolicy:    controlplanev1.IntegrationCredentialPolicy(controlplanev1.IntegrationCredentialPolicy_value["INTEGRATION_CREDENTIAL_POLICY_"+string(value.CredentialPolicy)]),
 		Ref:                 value.Ref, Version: value.Version, DefinitionKey: value.DefinitionKey, Name: value.Name,

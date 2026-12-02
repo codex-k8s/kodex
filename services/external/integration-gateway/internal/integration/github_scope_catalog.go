@@ -20,6 +20,11 @@ func executeGitHubScopeCatalog(ctx context.Context, client *github.Client, reque
 		return Result{}, &SafeError{Code: "INTEGRATION_REQUEST_REJECTED"}
 	}
 	if request.Operation == "github.identity.read" {
+		if request.healthCheck && request.sharedGitHubHealth != nil {
+			if err := observeSharedGitHubConnection(ctx, client, capability, configuration, identity, request.GitHubDiscoveryPage, request.sharedGitHubHealth); err != nil {
+				return Result{}, err
+			}
+		}
 		return providerResult(request, "github-user:"+strconv.FormatInt(identity.ID, 10), identity)
 	}
 	if request.Operation != "github.repository.list" {
@@ -81,11 +86,17 @@ func (adapter *Adapter) discoverPersonalGitHubRepositories(ctx context.Context, 
 	if err != nil {
 		return nil, &SafeError{Code: "INTEGRATION_CONFIGURATION_INVALID"}
 	}
-	repos, next, err := listGitHubAuthenticatedRepositories(ctx, client, capability, request.GitHubDiscoveryPage, 100)
+	return githubDiscoveryPage(ctx, client, capability, identity, request.GitHubDiscoveryPage)
+}
+
+// githubDiscoveryPage returns only validated coordinates from the authenticated account's numeric page.
+// githubDiscoveryPage возвращает только проверенные координаты с числовой страницы аутентифицированного аккаунта.
+func githubDiscoveryPage(ctx context.Context, client *github.Client, capability integrationpackage.Capability, identity githubScopedIdentity, number int) (*integrationpackage.GitHubDiscoveryPage, error) {
+	repos, next, err := listGitHubAuthenticatedRepositories(ctx, client, capability, number, 100)
 	if err != nil {
 		return nil, err
 	}
-	page := &integrationpackage.GitHubDiscoveryPage{IdentityID: identity.ID, Login: identity.Login, Page: request.GitHubDiscoveryPage, NextPage: next, Items: []integrationpackage.GitHubDiscoveredRepository{}}
+	page := &integrationpackage.GitHubDiscoveryPage{IdentityID: identity.ID, Login: identity.Login, Page: number, NextPage: next, Items: []integrationpackage.GitHubDiscoveredRepository{}}
 	for _, repo := range repos {
 		view, valid := projectGitHubScopedRepository(repo)
 		if !valid {

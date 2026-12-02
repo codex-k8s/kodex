@@ -2875,6 +2875,24 @@ func (e IntegrationConnectionCommandAction) Valid() bool {
 	}
 }
 
+// Defines values for IntegrationConnectionInputCredentialPolicy.
+const (
+	IntegrationConnectionInputCredentialPolicyINITIATORREQUIRED IntegrationConnectionInputCredentialPolicy = "INITIATOR_REQUIRED"
+	IntegrationConnectionInputCredentialPolicyPROJECTSHARED     IntegrationConnectionInputCredentialPolicy = "PROJECT_SHARED"
+)
+
+// Valid indicates whether the value is a known member of the IntegrationConnectionInputCredentialPolicy enum.
+func (e IntegrationConnectionInputCredentialPolicy) Valid() bool {
+	switch e {
+	case IntegrationConnectionInputCredentialPolicyINITIATORREQUIRED:
+		return true
+	case IntegrationConnectionInputCredentialPolicyPROJECTSHARED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for IntegrationCredentialDelivery0Kind.
 const (
 	IntegrationCredentialDelivery0KindNONE  IntegrationCredentialDelivery0Kind = "NONE"
@@ -9483,16 +9501,16 @@ func (e RuntimeWebAccessRuleProtocol) Valid() bool {
 
 // Defines values for SSHIdentitySetupPolicy.
 const (
-	SSHIdentitySetupPolicyINITIATORREQUIRED SSHIdentitySetupPolicy = "INITIATOR_REQUIRED"
-	SSHIdentitySetupPolicyPROJECTSHARED     SSHIdentitySetupPolicy = "PROJECT_SHARED"
+	INITIATORREQUIRED SSHIdentitySetupPolicy = "INITIATOR_REQUIRED"
+	PROJECTSHARED     SSHIdentitySetupPolicy = "PROJECT_SHARED"
 )
 
 // Valid indicates whether the value is a known member of the SSHIdentitySetupPolicy enum.
 func (e SSHIdentitySetupPolicy) Valid() bool {
 	switch e {
-	case SSHIdentitySetupPolicyINITIATORREQUIRED:
+	case INITIATORREQUIRED:
 		return true
-	case SSHIdentitySetupPolicyPROJECTSHARED:
+	case PROJECTSHARED:
 		return true
 	default:
 		return false
@@ -15040,6 +15058,7 @@ type IntegrationConnection struct {
 	DefinitionDigest               string                                     `json:"definitionDigest"`
 	DefinitionKey                  string                                     `json:"definitionKey"`
 	DefinitionVersion              string                                     `json:"definitionVersion"`
+	GithubDiscovery                *GitHubRepositoryDiscoveryPage             `json:"githubDiscovery,omitempty"`
 	Grants                         []IntegrationGrant                         `json:"grants"`
 
 	// KubernetesSetupRequirements Безопасные требования scoped подключения для локального экспорта до Begin. Отсутствие означает недоступность требований; эти метаданные не выдают доступ к target и не заменяют проверки владельца.
@@ -15063,7 +15082,8 @@ type IntegrationConnectionState string
 
 // IntegrationConnectionCommand defines model for IntegrationConnectionCommand.
 type IntegrationConnectionCommand struct {
-	Action IntegrationConnectionCommandAction `json:"action"`
+	Action              IntegrationConnectionCommandAction `json:"action"`
+	GithubDiscoveryPage *int                               `json:"githubDiscoveryPage,omitempty"`
 }
 
 // IntegrationConnectionCommandAction defines model for IntegrationConnectionCommand.Action.
@@ -15071,10 +15091,15 @@ type IntegrationConnectionCommandAction string
 
 // IntegrationConnectionInput defines model for IntegrationConnectionInput.
 type IntegrationConnectionInput struct {
-	DefinitionKey       string                  `json:"definitionKey"`
-	Name                string                  `json:"name"`
-	PublicConfiguration *map[string]interface{} `json:"publicConfiguration,omitempty"`
+	// CredentialPolicy An explicit initial GitHub credential mode. Omitting it retains the package default.
+	CredentialPolicy    *IntegrationConnectionInputCredentialPolicy `json:"credentialPolicy,omitempty"`
+	DefinitionKey       string                                      `json:"definitionKey"`
+	Name                string                                      `json:"name"`
+	PublicConfiguration *map[string]interface{}                     `json:"publicConfiguration,omitempty"`
 }
+
+// IntegrationConnectionInputCredentialPolicy An explicit initial GitHub credential mode. Omitting it retains the package default.
+type IntegrationConnectionInputCredentialPolicy string
 
 // IntegrationConnectionUpdateInput defines model for IntegrationConnectionUpdateInput.
 type IntegrationConnectionUpdateInput struct {

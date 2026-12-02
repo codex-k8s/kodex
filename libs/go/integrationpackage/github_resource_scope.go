@@ -2,6 +2,8 @@ package integrationpackage
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -21,6 +23,17 @@ type GitHubRepositorySelection struct {
 type GitHubResourceScope struct {
 	Kind         string
 	Repositories []GitHubRepositorySelection
+}
+
+// SelectionDigest identifies the exact, ordered repository coordinates in a validated selection.
+// SelectionDigest идентифицирует точные упорядоченные координаты проверенного списка репозиториев.
+func (scope GitHubResourceScope) SelectionDigest() string {
+	if scope.Kind != "SELECTED" {
+		return ""
+	}
+	values, _ := json.Marshal(scope.Repositories)
+	digest := sha256.Sum256(values)
+	return hex.EncodeToString(digest[:])
 }
 
 // errGitHubResourceScope rejects malformed, ambiguous and unbounded repository selectors without exposing provider data.

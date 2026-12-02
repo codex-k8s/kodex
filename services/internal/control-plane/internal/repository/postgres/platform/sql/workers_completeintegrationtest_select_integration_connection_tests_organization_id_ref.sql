@@ -1,7 +1,9 @@
 -- name: workers_completeintegrationtest_select_integration_connection_tests_organization_id_ref :one
 SELECT t.id::text,t.connection_id::text,c.ref,t.fence_digest,t.generation,t.state,t.lease_ref,t.lease_expires_at,
-       t.attempt,t.created_at,c.definition_key,c.state,c.enabled,t.purpose,c.definition_version,c.definition_digest,COALESCE(t.credential_kind,'')
+       t.attempt,t.created_at,c.definition_key,c.state,c.enabled,t.purpose,c.definition_version,c.definition_digest,COALESCE(t.credential_kind,''),
+       COALESCE(discovery.requested_page,0), t.input_snapshot->'configuration'
 FROM control_plane.integration_connection_tests t
+LEFT JOIN control_plane.integration_github_service_discovery discovery ON discovery.test_id=t.id
 JOIN control_plane.integration_connections c ON c.id=t.connection_id
 WHERE t.organization_id=$1::uuid AND t.ref=$2 AND t.claimed_workload=$3
   AND (t.purpose='OWNER_TEST' OR (

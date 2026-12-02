@@ -1898,6 +1898,7 @@ message IntegrationConnection {
   map<string, IntegrationFieldDisplay> credential_localized = 26;
   repeated IntegrationConfigurationField configuration_fields = 27;
   // Последняя текущая страница discovery для администратора, запросившего проверку.
+  GitHubRepositoryDiscoveryPage github_discovery = 28;
 }
 
 // Безопасные pins текущей связи; не являются grant на чтение или изменение.
@@ -3526,6 +3527,7 @@ message CreateIntegrationConnectionRequest {
   reserved 4;
   google.protobuf.Struct public_configuration = 5;
   reserved 6;
+  string credential_policy = 7;
 }
 message CreateIntegrationConnectionResponse {
   IntegrationConnection connection = 1;
@@ -3557,6 +3559,7 @@ message ConfigureIntegrationConnectionCredentialResponse {
 message TestIntegrationConnectionRequest {
   MutationContext mutation = 1;
   string connection_ref = 2;
+  int32 github_discovery_page = 3;
 }
 message TestIntegrationConnectionResponse {
   IntegrationConnection connection = 1;
@@ -5087,6 +5090,8 @@ message CompleteIntegrationConnectionTestRequest {
   bool success = 6;
   string result_summary = 7;
   string safe_error_code = 8;
+  GitHubRepositoryDiscoveryPage github_discovery = 9;
+  string github_selection_digest = 10;
 }
 message CompleteIntegrationConnectionTestResponse {
   IntegrationConnection connection = 1;

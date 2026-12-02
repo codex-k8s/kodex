@@ -39,6 +39,12 @@ import {
 import SSHIdentitySetupPanel from "@/features/integrations/ui/SSHIdentitySetupPanel.vue";
 import IntegrationCredentialField from "@/features/integrations/ui/IntegrationCredentialField.vue";
 import { usesMultilineSSHCredential } from "@/features/integrations/credential-input";
+import { githubSetupText } from "@/features/integrations/github-setup-text";
+import {
+  githubConfiguredScope,
+  isScopedGitHubConnection,
+} from "@/features/integrations/github-repository-scope";
+import GitHubRepositoryScopeSelector from "@/features/integrations/ui/GitHubRepositoryScopeSelector.vue";
 import PersonalApprovalConsentsPanel from "@/features/integrations/ui/PersonalApprovalConsentsPanel.vue";
 import {
   githubScopeForm,
@@ -70,6 +76,7 @@ import {
   getWorkflow,
   listIntegrationDefinitions,
   listIntegrationConnections,
+  queryEffectiveAccess,
 } from "@/shared/api/generated/openapi/sdk.gen";
 import { requestSignal } from "@/shared/api/client";
 import { selectedProjectRef } from "@/shared/project-context";
@@ -79,7 +86,7 @@ import type {
   IntegrationDefinition,
   EmailMailboxOwnership,
 } from "@/shared/api/generated/openapi/types.gen";
-import { idempotencyKey, mutate } from "@/shared/api/mutation";
+import { csrfToken, idempotencyKey, mutate } from "@/shared/api/mutation";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
@@ -105,6 +112,22 @@ const fieldPrefix = `integration-connection-${useId()}`;
 const platform = usePlatformStore();
 const route = useRoute();
 const router = useRouter();
+const githubText = computed(() => githubSetupText(locale.value));
+const githubPersonalSetupRef = computed(() => {
+  const ref = route.query.githubSetupRef;
+  return typeof ref === "string" && /^int_[A-Za-z0-9_-]{8,96}$/.test(ref)
+    ? ref
+    : undefined;
+});
+const githubMode =
+  ref<IntegrationConnection["credentialPolicy"]>("INITIATOR_REQUIRED");
+const githubSharedAllowed = ref(false);
+function githubPersonalSetupPath(connectionRef: string) {
+  return {
+    path: "/integrations",
+    query: { section: "personal", githubSetupRef: connectionRef },
+  };
+}
 const connectionSearch = ref("");
 const connectionEntries = ref<IntegrationConnection[]>([]);
 const connectionListRoot = ref<HTMLElement>();
@@ -504,14 +527,32 @@ const detailsDefinition = computed(() =>
     ? platform.definitions[detailsConnection.value.definitionKey]
     : undefined,
 );
-const detailsConfiguration = computed(() =>
-  detailsConnection.value
-    ? publicIntegrationConfiguration(
-        detailsConnection.value,
-        detailsDefinition.value,
-      )
-    : [],
+const detailsGitHubScoped = computed(() => {
+  const connection = detailsConnection.value;
+  return !!connection && isScopedGitHubConnection(connection);
+});
+const detailsGitHubScope = computed(() =>
+  detailsConnection.value && detailsGitHubScoped.value
+    ? githubConfiguredScope(detailsConnection.value.publicConfiguration)
+    : undefined,
 );
+const detailsConfiguration = computed(() => {
+  const connection = detailsConnection.value;
+  if (!connection) return [];
+  const entries = publicIntegrationConfiguration(
+    connection,
+    detailsDefinition.value,
+  );
+  return detailsGitHubScoped.value
+    ? entries
+        .filter(({ key }) => !["scope_kind", "repositories"].includes(key))
+        .map((entry) =>
+          entry.key === "service_identity"
+            ? { ...entry, label: githubText.value.serviceIdentity }
+            : entry,
+        )
+    : entries;
+});
 async function openDetailsAction(
   action: "EDIT" | "CREDENTIAL" | "GRANTS",
 ): Promise<void> {
@@ -538,10 +579,15 @@ watch(
       !/^[A-Za-z0-9_-]{8,128}$/.test(connectionRef) ||
       (invocationRef !== undefined &&
         (typeof invocationRef !== "string" ||
-          !/^[A-Za-z0-9_-]{8,128}$/.test(invocationRef))) ||
-      detailsConnection.value?.ref === connectionRef
-    )
+          !/^[A-Za-z0-9_-]{8,128}$/.test(invocationRef)))
+    ) {
+      detailsConnection.value = undefined;
+      detailsProblem.value = undefined;
       return;
+    }
+    if (detailsConnection.value?.ref === connectionRef) return;
+    detailsConnection.value = undefined;
+    detailsProblem.value = undefined;
     try {
       const connection = await platform.readConnection(connectionRef);
       if (current !== detailsGeneration) return;
@@ -575,6 +621,17 @@ async function refreshConnectionDetails(): Promise<void> {
   } finally {
     detailsLoading.value = false;
   }
+}
+function updateGitHubDetails(snapshot: IntegrationConnection): void {
+  const current = detailsConnection.value;
+  if (
+    !current ||
+    current.ref !== snapshot.ref ||
+    snapshot.version < current.version
+  )
+    return;
+  detailsConnection.value = snapshot;
+  platform.connections[snapshot.ref] = snapshot;
 }
 const deleteCandidate = ref<IntegrationConnection>();
 const busy = ref(false);
@@ -759,6 +816,53 @@ const boundCredentialDefinition = computed(
     credentialConnection.value.definitionDigest !==
       selectedDefinition.value.digest,
 );
+const githubCreate = computed(
+  () =>
+    dialogMode.value === "CREATE" &&
+    isPersonalGitHubScope(selectedDefinition.value),
+);
+watch([dialog, githubCreate], ([open, github], _previous, onCleanup) => {
+  githubSharedAllowed.value = false;
+  if (!open || !github) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  const target = {
+    kind: "RESOURCE_KIND",
+    resourceKind: "INTEGRATION",
+  } as const;
+  void (async () => {
+    try {
+      const { data } = await unwrap(
+        queryEffectiveAccess({
+          body: { target, permissionKeys: ["integration.manage"] },
+          headers: { "X-CSRF-Token": csrfToken() },
+          signal: requestSignal(controller.signal),
+        }),
+      );
+      const [decision] = data.items;
+      if (!controller.signal.aborted)
+        githubSharedAllowed.value =
+          data.items.length === 1 &&
+          decision?.decision === "ALLOWED" &&
+          decision.permissionKey === "integration.manage" &&
+          decision.target.kind === target.kind &&
+          decision.target.resourceKind === target.resourceKind &&
+          !decision.target.projectRef &&
+          !decision.target.resourceRef;
+    } catch {
+      /* The personal mode remains available if service authority cannot be confirmed. */
+    }
+  })();
+});
+function changeGitHubMode(
+  mode: IntegrationConnection["credentialPolicy"],
+): void {
+  if (mode === "PROJECT_SHARED" && !githubSharedAllowed.value) return;
+  githubMode.value = mode;
+  credentialValue.value = "";
+  credentialRequired.value = false;
+  form.configuration.service_identity = "";
+}
 const requiresCredential = computed(() =>
   definitionRequiresCredential(selectedDefinition.value),
 );
@@ -767,13 +871,18 @@ const showsCredentialInput = computed(
     dialogMode.value === "CREDENTIAL" ||
     (dialogMode.value !== "EDIT" &&
       requiresCredential.value &&
-      !isPersonalGitHubScope(selectedDefinition.value)),
+      (!githubCreate.value || githubMode.value === "PROJECT_SHARED")),
 );
 const visibleConfigurationFields = computed(() => {
   const definition = configurationDefinition.value;
   const gitLabFields = gitLabScopeForm(definition, form.configuration);
   if (gitLabFields !== definition?.configurationFields) return gitLabFields;
-  return githubScopeForm(definition);
+  return githubScopeForm(
+    definition,
+    githubCreate.value
+      ? githubMode.value === "PROJECT_SHARED"
+      : editingConnection.value?.credentialPolicy === "PROJECT_SHARED",
+  );
 });
 const dialogCapabilities = computed(
   () =>
@@ -838,6 +947,7 @@ function openConnection(definitionKey: string): void {
     platform.definitions[definitionKey];
   if (!canCreateConnection.value || !definition?.available) return;
   dialogMode.value = "CREATE";
+  githubMode.value = "INITIATOR_REQUIRED";
   form.definitionKey = definition.key;
   form.name = definition.name;
   form.configuration = Object.fromEntries(
@@ -1051,6 +1161,10 @@ async function submit(): Promise<void> {
   )
     return;
   formSubmitted.value = true;
+  const selectedGitHubMode = githubCreate.value ? githubMode.value : undefined;
+  if (selectedGitHubMode === "PROJECT_SHARED" && !githubSharedAllowed.value)
+    return;
+  const optionalSharedToken = selectedGitHubMode === "PROJECT_SHARED";
   if (
     dialogMode.value !== "CREDENTIAL" &&
     configurationMode.value === "YAML" &&
@@ -1062,7 +1176,11 @@ async function submit(): Promise<void> {
     Object.keys(preparedConfiguration.value.problems).length
   )
     return;
-  if (showsCredentialInput.value && !credentialValue.value.trim()) {
+  if (
+    showsCredentialInput.value &&
+    !optionalSharedToken &&
+    !credentialValue.value.trim()
+  ) {
     credentialRequired.value = true;
     return;
   }
@@ -1073,7 +1191,13 @@ async function submit(): Promise<void> {
   const oneTimeCredential = credentialValue.value;
   credentialValue.value = "";
   try {
-    const publicConfiguration = preparedConfiguration.value.value;
+    const publicConfiguration = { ...preparedConfiguration.value.value };
+    if (selectedGitHubMode) {
+      publicConfiguration.scope_kind = "ALL_ACCESSIBLE";
+      delete publicConfiguration.repositories;
+      if (selectedGitHubMode === "INITIATOR_REQUIRED")
+        delete publicConfiguration.service_identity;
+    }
     if (dialogMode.value === "EDIT" && editingConnection.value) {
       const updated = await platform.updateConnection(editingConnection.value, {
         name: form.name,
@@ -1089,12 +1213,17 @@ async function submit(): Promise<void> {
         connection: {
           definitionKey: form.definitionKey,
           name: form.name,
+          ...(selectedGitHubMode
+            ? { credentialPolicy: selectedGitHubMode }
+            : {}),
           ...(Object.keys(publicConfiguration).length
             ? { publicConfiguration }
             : {}),
         },
         credentialValue: oneTimeCredential,
-        requiresCredential: showsCredentialInput.value,
+        requiresCredential:
+          showsCredentialInput.value &&
+          (!optionalSharedToken || !!oneTimeCredential.trim()),
         ...(pendingCredential.value
           ? { pending: pendingCredential.value }
           : {}),
@@ -1118,9 +1247,20 @@ async function submit(): Promise<void> {
       problem.value = asProblem(outcome.error);
       return;
     }
-    selectSection("CONNECTIONS");
+    if (
+      selectedGitHubMode &&
+      outcome.connection.credentialPolicy !== selectedGitHubMode
+    )
+      throw new Error("GitHub setup credential mode changed");
     operationSuccess.value = `Подключение «${outcome.connection.name}» сохранено.`;
     closeConnectionDialog(true);
+    if (isPersonalGitHubScope(definition)) {
+      activeSection.value = "CONNECTIONS";
+      await router.replace({
+        path: "/integrations",
+        query: { connectionRef: outcome.connection.ref },
+      });
+    } else selectSection("CONNECTIONS");
   } catch (error) {
     problem.value = asProblem(error);
   } finally {
@@ -1593,8 +1733,10 @@ onBeforeUnmount(() => {
         </section>
         <div v-else-if="activeSection === 'PERSONAL'" class="stack">
           <PersonalConnectionsPanel
+            :key="githubPersonalSetupRef ?? 'personal-connections'"
             include-mail
             :definitions="platform.definitions"
+            :setup-connection-ref="githubPersonalSetupRef"
           />
         </div>
       </div>
@@ -1635,6 +1777,30 @@ onBeforeUnmount(() => {
         <div class="connection-details">
           <section class="connection-details__section">
             <h3>{{ $t("integrations.detailsCredentialsTitle") }}</h3>
+            <template v-if="detailsGitHubScoped">
+              <p>
+                <strong>{{
+                  detailsConnection.credentialPolicy === "PROJECT_SHARED"
+                    ? githubText.shared
+                    : githubText.personal
+                }}</strong>
+              </p>
+              <p
+                v-if="
+                  detailsConnection.credentialPolicy === 'INITIATOR_REQUIRED' &&
+                  detailsGitHubScope
+                "
+              >
+                {{ githubText.currentScope }}
+                {{
+                  detailsGitHubScope.kind === "ALL_ACCESSIBLE"
+                    ? githubText.allRepositories
+                    : detailsGitHubScope.repositories
+                        .map(({ fullName }) => fullName)
+                        .join(", ")
+                }}
+              </p>
+            </template>
             <p>
               {{
                 isUnboundOpenAPITemplate(detailsConnection, detailsDefinition)
@@ -1664,6 +1830,15 @@ onBeforeUnmount(() => {
             <p v-if="detailsConnection.lastTestedAt">
               {{ new Date(detailsConnection.lastTestedAt).toLocaleString() }}
             </p>
+            <GitHubRepositoryScopeSelector
+              v-if="
+                detailsGitHubScoped &&
+                detailsConnection.credentialPolicy === 'PROJECT_SHARED'
+              "
+              :key="detailsConnection.ref"
+              :shared-connection="detailsConnection"
+              @snapshot="updateGitHubDetails"
+            />
           </section>
           <section
             v-if="detailsConfiguration.length"
@@ -1725,6 +1900,15 @@ onBeforeUnmount(() => {
         </div>
         <template #actions>
           <div class="connection-details__actions">
+            <RouterLink
+              v-if="
+                detailsGitHubScoped &&
+                detailsConnection.credentialPolicy === 'INITIATOR_REQUIRED'
+              "
+              class="button button--primary"
+              :to="githubPersonalSetupPath(detailsConnection.ref)"
+              >{{ githubText.continue }}</RouterLink
+            >
             <button
               v-if="canEditIntegrationConnection(detailsConnection)"
               class="button"
@@ -1746,7 +1930,10 @@ onBeforeUnmount(() => {
               {{ $t("integrations.configureCredential") }}
             </button>
             <button
-              v-if="detailsConnection.nextActions.includes('TEST')"
+              v-if="
+                !detailsGitHubScoped &&
+                detailsConnection.nextActions.includes('TEST')
+              "
               class="button button--primary"
               type="button"
               :disabled="!!commandRef"
@@ -1870,6 +2057,36 @@ onBeforeUnmount(() => {
           :inert="busy"
           @submit.prevent="submit"
         >
+          <fieldset
+            v-if="githubCreate"
+            class="field field--wide github-setup-mode"
+          >
+            <legend>{{ githubText.mode }}</legend>
+            <label>
+              <input
+                type="radio"
+                :name="`${fieldPrefix}-github-mode`"
+                :checked="githubMode === 'INITIATOR_REQUIRED'"
+                @change="changeGitHubMode('INITIATOR_REQUIRED')"
+              />
+              <span
+                ><strong>{{ githubText.personal }}</strong
+                ><small>{{ githubText.personalHelp }}</small></span
+              >
+            </label>
+            <label v-if="githubSharedAllowed">
+              <input
+                type="radio"
+                :name="`${fieldPrefix}-github-mode`"
+                :checked="githubMode === 'PROJECT_SHARED'"
+                @change="changeGitHubMode('PROJECT_SHARED')"
+              />
+              <span
+                ><strong>{{ githubText.shared }}</strong
+                ><small>{{ githubText.sharedHelp }}</small></span
+              >
+            </label>
+          </fieldset>
           <section class="field field--wide manifest-summary">
             <div>
               <strong>{{
@@ -2000,6 +2217,7 @@ onBeforeUnmount(() => {
           <IntegrationCredentialField
             v-if="showsCredentialInput"
             :model-value="credentialValue"
+            :optional="githubCreate && githubMode === 'PROJECT_SHARED'"
             :credential-secret-key="selectedDefinition.credentialSecretKey"
             :definition-name="selectedDefinition.name"
             :authentication-scheme="
@@ -2027,6 +2245,13 @@ onBeforeUnmount(() => {
             <p>
               {{ $t("integrations.editCredentialHelp") }}
             </p>
+          </section>
+          <section
+            v-else-if="githubCreate"
+            class="field field--wide card credential-boundary"
+          >
+            <strong>{{ githubText.token }}</strong>
+            <p>{{ githubText.personalHelp }}</p>
           </section>
           <section v-else class="field field--wide card credential-boundary">
             <strong>{{ $t("integrations.credentials") }}</strong>
@@ -2144,6 +2369,25 @@ onBeforeUnmount(() => {
   margin: 0;
   border-radius: 8px;
   background: var(--panel);
+}
+.github-setup-mode {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.github-setup-mode label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+.github-setup-mode label span {
+  display: grid;
+  gap: 3px;
+}
+.github-setup-mode small {
+  color: var(--text-secondary);
 }
 .manifest-summary {
   display: grid;

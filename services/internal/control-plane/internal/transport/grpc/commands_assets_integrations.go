@@ -11,6 +11,7 @@ import (
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	repository "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -602,7 +603,8 @@ func (server *Server) DeleteSchedule(ctx context.Context, request *controlplanev
 // CreateIntegrationConnection создаёт включённое подключение только из
 // публичной конфигурации; реквизиты задаются отдельным защищённым RPC.
 func (server *Server) CreateIntegrationConnection(ctx context.Context, request *controlplanev1.CreateIntegrationConnectionRequest) (*controlplanev1.CreateIntegrationConnectionResponse, error) {
-	payload := command.ConnectionInput{DefinitionKey: request.GetDefinitionKey(), Name: request.GetName(), PublicConfiguration: asMap(request.GetPublicConfiguration()), Enabled: true}
+	payload := command.ConnectionInput{DefinitionKey: request.GetDefinitionKey(), Name: request.GetName(), PublicConfiguration: asMap(request.GetPublicConfiguration()),
+		CredentialPolicy: entity.IntegrationCredentialPolicy(request.GetCredentialPolicy()), Enabled: true}
 	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_CreateIntegrationConnection_FullMethodName, command.CreateConnection, request.GetMutation(), payload, func(result command.Result) *controlplanev1.CreateIntegrationConnectionResponse {
 		return &controlplanev1.CreateIntegrationConnectionResponse{Connection: castConnection(*result.Connection)}
 	})
@@ -650,7 +652,7 @@ func (server *Server) ConfigureIntegrationConnectionCredential(ctx context.Conte
 // TestIntegrationConnection запрашивает проверку подключения доменной командой
 // и возвращает записанное ею состояние подключения.
 func (server *Server) TestIntegrationConnection(ctx context.Context, request *controlplanev1.TestIntegrationConnectionRequest) (*controlplanev1.TestIntegrationConnectionResponse, error) {
-	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_TestIntegrationConnection_FullMethodName, command.TestConnection, request.GetMutation(), command.ConnectionInput{Ref: request.GetConnectionRef()}, func(result command.Result) *controlplanev1.TestIntegrationConnectionResponse {
+	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_TestIntegrationConnection_FullMethodName, command.TestConnection, request.GetMutation(), command.ConnectionInput{Ref: request.GetConnectionRef(), GitHubDiscoveryPage: request.GetGithubDiscoveryPage()}, func(result command.Result) *controlplanev1.TestIntegrationConnectionResponse {
 		return &controlplanev1.TestIntegrationConnectionResponse{Connection: castConnection(*result.Connection)}
 	})
 }

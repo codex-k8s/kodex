@@ -16,6 +16,7 @@ import { useI18n } from "vue-i18n";
 
 import { sharedSSHSetupContext } from "../ssh-identity-setup-context";
 import { canConfigureCredential } from "@/features/integrations/connection-setup";
+import { isScopedGitHubConnection } from "@/features/integrations/github-repository-scope";
 import {
   canEditIntegrationConnection,
   connectionAllows,
@@ -287,7 +288,12 @@ function capabilityPreview(connection: IntegrationConnection): string {
                     <RouterLink
                       :to="{
                         name: 'integrations',
-                        query: { section: 'personal' },
+                        query: {
+                          section: 'personal',
+                          ...(isScopedGitHubConnection(connection)
+                            ? { githubSetupRef: connection.ref }
+                            : {}),
+                        },
                       }"
                     >
                       {{ t("personalConnections.title") }}

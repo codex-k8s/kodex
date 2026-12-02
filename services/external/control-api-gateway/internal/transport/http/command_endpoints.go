@@ -611,7 +611,7 @@ func (server *Server) CreateIntegrationConnection(w http.ResponseWriter, r *http
 	public, _ := structpb.NewStruct(config)
 	response, err := server.control.Command.CreateIntegrationConnection(r.Context(), &controlplanev1.CreateIntegrationConnectionRequest{
 		Mutation: m, DefinitionKey: body.DefinitionKey, Name: body.Name,
-		PublicConfiguration: public,
+		PublicConfiguration: public, CredentialPolicy: stringValue(body.CredentialPolicy),
 	})
 	writeRPCResult(w, http.StatusCreated, response, err, "connection", "")
 }
@@ -641,8 +641,16 @@ func (server *Server) CommandIntegrationConnection(w http.ResponseWriter, r *htt
 	}
 	var response proto.Message
 	var err error
+	var githubDiscoveryPage int32
+	if body.GithubDiscoveryPage != nil {
+		if body.Action != generated.IntegrationConnectionCommandActionTEST || *body.GithubDiscoveryPage < 1 || *body.GithubDiscoveryPage > 10000 {
+			writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
+			return
+		}
+		githubDiscoveryPage = int32(*body.GithubDiscoveryPage)
+	}
 	if body.Action == generated.IntegrationConnectionCommandActionTEST {
-		response, err = server.control.Command.TestIntegrationConnection(r.Context(), &controlplanev1.TestIntegrationConnectionRequest{Mutation: m, ConnectionRef: ref})
+		response, err = server.control.Command.TestIntegrationConnection(r.Context(), &controlplanev1.TestIntegrationConnectionRequest{Mutation: m, ConnectionRef: ref, GithubDiscoveryPage: githubDiscoveryPage})
 	} else if body.Action == generated.IntegrationConnectionCommandActionENABLE || body.Action == generated.IntegrationConnectionCommandActionDISABLE {
 		response, err = server.control.Command.SetIntegrationConnectionEnabled(r.Context(), &controlplanev1.SetIntegrationConnectionEnabledRequest{Mutation: m, ConnectionRef: ref, Enabled: body.Action == generated.IntegrationConnectionCommandActionENABLE})
 	} else {

@@ -23651,6 +23651,7 @@ components:
           credentialPolicy,
         ]
       properties:
+        githubDiscovery: { $ref: "#/components/schemas/GitHubRepositoryDiscoveryPage" }
         kubernetesSetupRequirements:
           { $ref: "#/components/schemas/KubernetesIdentitySetupRequirements" }
         credentialDelivery:
@@ -23725,6 +23726,10 @@ components:
       properties:
         definitionKey: { type: string, minLength: 1, maxLength: 100 }
         name: { type: string, minLength: 1, maxLength: 160 }
+        credentialPolicy:
+          type: string
+          enum: [INITIATOR_REQUIRED, PROJECT_SHARED]
+          description: An explicit initial GitHub credential mode. Omitting it retains the package default.
         publicConfiguration:
           { type: object, maxProperties: 50, additionalProperties: true }
     IntegrationConnectionUpdateInput:
@@ -23739,7 +23744,9 @@ components:
       type: object
       additionalProperties: false
       required: [action]
-      properties: { action: { type: string, enum: [TEST, ENABLE, DISABLE] } }
+      properties:
+        action: { type: string, enum: [TEST, ENABLE, DISABLE] }
+        githubDiscoveryPage: { type: integer, minimum: 1, maximum: 10000 }
     IntegrationGrantInput:
       type: object
       additionalProperties: false

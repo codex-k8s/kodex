@@ -5698,6 +5698,7 @@ export type IntegrationGrant = {
 };
 
 export type IntegrationConnection = {
+    githubDiscovery?: GitHubRepositoryDiscoveryPage;
     kubernetesSetupRequirements?: KubernetesIdentitySetupRequirements;
     credentialDelivery?: IntegrationCredentialDelivery;
     credentialLocalized?: IntegrationLocalizedFieldText;
@@ -5741,6 +5742,10 @@ export type IntegrationDefinitionConfigurationBinding = {
 export type IntegrationConnectionInput = {
     definitionKey: string;
     name: string;
+    /**
+     * An explicit initial GitHub credential mode. Omitting it retains the package default.
+     */
+    credentialPolicy?: 'INITIATOR_REQUIRED' | 'PROJECT_SHARED';
     publicConfiguration?: {
         [key: string]: unknown;
     };
@@ -5755,6 +5760,7 @@ export type IntegrationConnectionUpdateInput = {
 
 export type IntegrationConnectionCommand = {
     action: 'TEST' | 'ENABLE' | 'DISABLE';
+    githubDiscoveryPage?: number;
 };
 
 export type IntegrationGrantInput = {

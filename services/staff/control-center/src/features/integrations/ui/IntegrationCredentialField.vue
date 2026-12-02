@@ -6,6 +6,7 @@ import type { IntegrationLocalizedFieldText } from "@/shared/api/generated/opena
 
 const props = defineProps<{
   modelValue: string;
+  optional?: boolean;
   credentialSecretKey?: string;
   definitionName?: string;
   localized?: IntegrationLocalizedFieldText;
@@ -64,7 +65,7 @@ const help = computed(
       :value="modelValue"
       :placeholder="presented.placeholder"
       rows="7"
-      required
+      :required="!optional"
       maxlength="16384"
       autocomplete="off"
       autocapitalize="none"
@@ -83,7 +84,7 @@ const help = computed(
       :value="modelValue"
       :placeholder="presented.placeholder"
       type="password"
-      required
+      :required="!optional"
       maxlength="16384"
       autocomplete="new-password"
       autocapitalize="none"

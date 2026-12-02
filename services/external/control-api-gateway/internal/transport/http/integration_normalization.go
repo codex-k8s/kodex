@@ -223,6 +223,15 @@ func normalizeIntegrationShape(value map[string]any, descriptor protoreflect.Mes
 		if value["credentialPolicy"] == "INITIATOR_REQUIRED" && value["credentialsConfigured"] == true {
 			return errPublicIntegrationShape
 		}
+		if raw, present := value["githubDiscovery"]; present {
+			page, pageOK := raw.(map[string]any)
+			configuration, configurationOK := value["publicConfiguration"].(map[string]any)
+			login, loginOK := page["login"].(string)
+			if !pageOK || !configurationOK || !loginOK || login == "" || login != configuration["service_identity"] ||
+				value["definitionKey"] != "github" || value["credentialPolicy"] != "PROJECT_SHARED" || value["state"] != "CONNECTION_STATE_CONNECTED" {
+				return errPublicIntegrationShape
+			}
+		}
 	case "controlplane.v1.IntegrationDefinitionConfigurationBinding":
 		switch value["state"] {
 		case "ABSENT":

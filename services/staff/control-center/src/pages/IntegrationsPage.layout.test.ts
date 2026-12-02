@@ -13,6 +13,10 @@ const connectionsSource = readFileSync(
   ),
   "utf8",
 );
+const baseCSS = readFileSync(
+  new URL("../app/styles/base.css", import.meta.url),
+  "utf8",
+);
 const connectionsTemplate = connectionsSource.slice(
   connectionsSource.indexOf("<template>"),
   connectionsSource.indexOf("<style scoped>"),
@@ -69,21 +73,20 @@ describe("IntegrationsPage layout", () => {
   });
 
   it("переносит полный статус учётных данных внутри своей ячейки без обрезки", () => {
-    const rule = pageSource.match(
-      /\.integration-page :deep\(\.connection-table td:nth-child\(4\) > \.status-badge\)\s*\{([^}]+)\}/,
-    )?.[1];
+    const rule = baseCSS.match(/\.status-badge--message\s*\{([^}]+)\}/)?.[1];
     expect(rule).toBeDefined();
-    expect(rule).toContain("box-sizing: border-box;");
-    expect(rule).toContain("max-width: 100%;");
+    expect(rule).toContain("min-width: 0;");
     expect(rule).toContain("white-space: normal;");
     expect(rule).toContain("overflow-wrap: anywhere;");
     expect(rule).not.toContain("overflow: hidden;");
     expect(rule).not.toContain("text-overflow: ellipsis;");
+    expect(connectionsSource).toContain("gap: 8px;");
+    expect(connectionsTemplate).toContain("? 'message'");
     expect(connectionsTemplate).toContain(
       ':label="credentialLabel(connection)"',
     );
     expect(connectionsSource).toContain(
-      "serverMessage(connection.credentialsHint)",
+      '"integrations.credentialsNotConfigured"',
     );
     expect(connectionsSource).toContain("grant.enabled");
   });

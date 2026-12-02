@@ -1,13 +1,47 @@
 <script setup lang="ts">
-import { toRef, useId } from "vue";
+import { computed, ref, toRef, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { PersonalIntegrationConnection } from "@/shared/api/generated/openapi/types.gen";
-import { useGitHubRepositoryScope } from "../github-repository-scope";
+import type {
+  GitHubDiscoveredRepository,
+  IntegrationConnection,
+  PersonalIntegrationConnection,
+} from "@/shared/api/generated/openapi/types.gen";
+import {
+  githubConfiguredScope,
+  useGitHubRepositoryScope,
+} from "../github-repository-scope";
+import { useGitHubSharedRepositoryScope } from "../github-shared-repository-scope";
+import { githubSetupText } from "../github-setup-text";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
-const props = defineProps<{ connection: PersonalIntegrationConnection }>();
-const emit = defineEmits<{ changed: [] }>();
+import { canEditIntegrationConnection } from "./model";
+const props = defineProps<{
+  connection?: PersonalIntegrationConnection;
+  configuredConnection?: IntegrationConnection;
+  sharedConnection?: IntegrationConnection;
+}>();
+const emit = defineEmits<{
+  changed: [];
+  confirmed: [];
+  scopeUpdated: [];
+  snapshot: [connection: IntegrationConnection];
+}>();
 const prefix = useId();
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const copy = computed(() => githubSetupText(locale.value));
+const shared = props.sharedConnection
+  ? useGitHubSharedRepositoryScope(
+      toRef(() => props.sharedConnection!),
+      (value) => emit("snapshot", value),
+    )
+  : undefined;
+const model =
+  shared ??
+  useGitHubRepositoryScope(
+    toRef(() => props.connection!),
+    () => emit("changed"),
+    toRef(props, "configuredConnection"),
+    () => emit("scopeUpdated"),
+  );
 const {
   busy,
   problem,
@@ -17,9 +51,69 @@ const {
   saved,
   discover,
   toggle,
-  save,
+  save: persist,
   canDiscover,
-} = useGitHubRepositoryScope(toRef(props, "connection"), () => emit("changed"));
+} = model;
+const canChoose = computed(
+  () => !shared || shared.current.value.state === "CONNECTED",
+);
+const canSave = computed(() =>
+  shared
+    ? shared.canSave.value
+    : !busy.value &&
+      (!props.configuredConnection ||
+        canEditIntegrationConnection(props.configuredConnection)),
+);
+const canVerify = computed(() => shared?.canVerify.value ?? false);
+const sharedStatus = computed(() => {
+  const current = shared?.current.value;
+  if (!current) return "";
+  if (!current.credentialsConfigured) return copy.value.token;
+  if (current.state === "TESTING") return copy.value.testing;
+  if (current.state !== "CONNECTED") return copy.value.test;
+  return copy.value.ready;
+});
+const search = ref("");
+const repositories = ref<GitHubDiscoveredRepository[]>([]);
+watch(
+  page,
+  (value, previous) => {
+    if (!value) {
+      repositories.value = [];
+      return;
+    }
+    const known =
+      value.page !== 1 && value.identityId === previous?.identityId
+        ? repositories.value
+        : [];
+    repositories.value = [
+      ...new Map(
+        [...known, ...value.items].map((repo) => [repo.id, repo]),
+      ).values(),
+    ];
+  },
+  { immediate: true },
+);
+watch(
+  () => props.connection?.connectionRef,
+  () => {
+    search.value = "";
+  },
+);
+const visibleRepositories = computed(() => {
+  const query = search.value.trim().toLowerCase();
+  return repositories.value.filter((repo) =>
+    repo.fullName.toLowerCase().includes(query),
+  );
+});
+const effective = computed(() => {
+  const value = shared?.current.value ?? props.configuredConnection;
+  return value && githubConfiguredScope(value.publicConfiguration);
+});
+async function save() {
+  await persist();
+  if (saved.value) emit("confirmed");
+}
 </script>
 <template>
   <section
@@ -30,9 +124,43 @@ const {
     <h4 :id="`${prefix}-title`">
       {{ t("personalConnections.githubScope.title") }}
     </h4>
-    <p>{{ t("personalConnections.githubScope.description") }}</p>
+    <p>
+      {{
+        shared
+          ? copy.sharedScopeHelp
+          : t("personalConnections.githubScope.description")
+      }}
+    </p>
+    <p v-if="sharedStatus" role="status">
+      <strong>{{ sharedStatus }}</strong>
+    </p>
+    <p v-if="effective">
+      {{ copy.currentScope }}
+      <strong>{{
+        effective.kind === "ALL_ACCESSIBLE"
+          ? copy.allRepositories
+          : effective.repositories.map((repo) => repo.fullName).join(", ")
+      }}</strong>
+    </p>
     <ProblemNotice v-if="problem" :problem="problem" />
     <button
+      v-if="canVerify"
+      class="button"
+      type="button"
+      @click="shared?.verifyConnection()"
+    >
+      {{ t("integrations.testConnection") }}
+    </button>
+    <button
+      v-else-if="shared?.current.value.state === 'TESTING' && !busy"
+      class="button"
+      type="button"
+      @click="shared.resumeVerification()"
+    >
+      {{ copy.refreshVerification }}
+    </button>
+    <button
+      v-if="canChoose"
       class="button"
       type="button"
       :disabled="!canDiscover"
@@ -51,31 +179,42 @@ const {
         })
       }}
     </p>
-    <fieldset :disabled="busy">
-      <legend>{{ t("personalConnections.githubScope.scope") }}</legend>
-      <label
-        ><input
-          v-model="kind"
-          type="radio"
-          :name="`${prefix}-kind`"
-          value="ALL_ACCESSIBLE"
-        />{{ t("personalConnections.githubScope.all") }}</label
-      >
-      <label
-        ><input
-          v-model="kind"
-          type="radio"
-          :name="`${prefix}-kind`"
-          value="SELECTED"
-        />{{ t("personalConnections.githubScope.selected") }}</label
-      >
+    <fieldset v-if="canChoose" class="github-scope__choices" :disabled="busy">
+      <legend>{{ copy.repositories }}</legend>
+      <div class="github-scope__modes">
+        <label>
+          <input
+            v-model="kind"
+            type="radio"
+            :name="`${prefix}-kind`"
+            value="ALL_ACCESSIBLE"
+          />
+          {{ copy.allRepositories }}
+        </label>
+        <label>
+          <input
+            v-model="kind"
+            type="radio"
+            :name="`${prefix}-kind`"
+            value="SELECTED"
+          />
+          {{ t("personalConnections.githubScope.selected") }}
+        </label>
+      </div>
       <p v-if="kind === 'SELECTED'">
         {{
           t("personalConnections.githubScope.count", { count: selected.length })
         }}
       </p>
-      <ul v-if="page">
-        <li v-for="repo in page.items" :key="repo.id">
+      <label v-if="repositories.length" class="github-scope__search">
+        {{ copy.searchRepositories }}
+        <input v-model="search" type="search" maxlength="201" />
+      </label>
+      <ul
+        v-if="kind === 'SELECTED' && visibleRepositories.length"
+        class="github-scope__repositories"
+      >
+        <li v-for="repo in visibleRepositories" :key="repo.id">
           <label>
             <input
               type="checkbox"
@@ -99,8 +238,15 @@ const {
           </label>
         </li>
       </ul>
-      <p v-if="page && !page.items.length">
-        {{ t("personalConnections.githubScope.empty") }}
+      <p
+        v-if="kind === 'SELECTED' && page && !visibleRepositories.length"
+        role="status"
+      >
+        {{
+          search.trim()
+            ? copy.missingRepository
+            : t("personalConnections.githubScope.empty")
+        }}
       </p>
       <button
         v-if="page?.nextPage"
@@ -114,7 +260,7 @@ const {
       <button
         class="button"
         type="button"
-        :disabled="kind === 'SELECTED' && !selected.length"
+        :disabled="!canSave || (kind === 'SELECTED' && !selected.length)"
         @click="save"
       >
         {{ t("personalConnections.githubScope.save") }}
@@ -126,3 +272,34 @@ const {
     <p class="muted">{{ t("personalConnections.githubScope.limits") }}</p>
   </section>
 </template>
+
+<style scoped>
+.github-scope__choices {
+  min-width: 0;
+  margin: 8px 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.github-scope__modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-bottom: 8px;
+}
+.github-scope__modes label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.github-scope__search {
+  display: grid;
+  gap: 5px;
+  margin-block: 8px;
+}
+.github-scope__repositories {
+  max-height: 16rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+</style>

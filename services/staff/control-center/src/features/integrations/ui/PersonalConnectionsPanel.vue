@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useId } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   KeyRound,
@@ -26,15 +26,21 @@ import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import PersonalEmailConnectionsPanel from "./PersonalEmailConnectionsPanel.vue";
 import { usePersonalEmailConnections } from "../personal-email-connections";
 import type { IntegrationDefinition } from "@/shared/api/generated/openapi/types.gen";
+import { githubSetupText } from "../github-setup-text";
 
 const props = defineProps<{
   includeMail?: boolean;
   definitions?: Readonly<Record<string, IntegrationDefinition>>;
+  setupConnectionRef?: string;
 }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const setupText = computed(() => githubSetupText(locale.value));
 const prefix = useId();
-const model = usePersonalConnections();
-const mailbox = props.includeMail ? usePersonalEmailConnections() : undefined;
+const model = usePersonalConnections(undefined, props.setupConnectionRef);
+const mailbox =
+  props.includeMail && !props.setupConnectionRef
+    ? usePersonalEmailConnections()
+    : undefined;
 const addView = ref<"TYPE" | "EMAIL">();
 const mailboxItems = computed(
   () =>
@@ -61,6 +67,7 @@ function suspend(): void {
 }
 const {
   items,
+  setupConnection,
   query,
   nextPageToken,
   loading,
@@ -87,6 +94,50 @@ const entries = computed(() =>
       sshContext: personalSSHSetupContext(connection),
     })),
 );
+const setupCredential = computed(() =>
+  props.setupConnectionRef
+    ? entries.value[0]?.connection.credential
+    : undefined,
+);
+const setupScopeConfirmed = ref(false);
+const pendingScopeVersion = ref<number>();
+watch(
+  () => setupCredential.value?.bindingRef,
+  () => {
+    setupScopeConfirmed.value = false;
+  },
+);
+const setupPhase = computed(() => {
+  const credential = setupCredential.value;
+  if (!credential?.credentialConfigured || credential.state === "REVOKED")
+    return setupText.value.token;
+  if (credential.state !== "READY") return setupText.value.test;
+  if (
+    pendingScopeVersion.value !== undefined &&
+    credential.connectionVersion <= pendingScopeVersion.value
+  )
+    return setupText.value.test;
+  if (setupScopeConfirmed.value || setupConnection.value)
+    return setupText.value.ready;
+  return setupText.value.repositories;
+});
+let setupPollAttempts = 0;
+watch(
+  [() => setupCredential.value?.state, loading, busyRef],
+  ([state, isLoading, active], previous, onCleanup) => {
+    if (state !== "CHECKING") {
+      setupPollAttempts = 0;
+      return;
+    }
+    if (previous?.[0] !== state) setupPollAttempts = 0;
+    if (isLoading || active || setupPollAttempts >= 35) return;
+    const timer = setTimeout(() => {
+      setupPollAttempts++;
+      void model.load();
+    }, 1000);
+    onCleanup(() => clearTimeout(timer));
+  },
+);
 onMounted(() => {
   window.addEventListener("pagehide", suspend);
   loadAll();
@@ -98,10 +149,25 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
   <section class="personal-connections" :aria-labelledby="`${prefix}-title`">
     <header class="personal-heading">
       <div>
-        <h2 :id="`${prefix}-title`">{{ t("personalConnections.title") }}</h2>
-        <p class="muted">{{ t("personalConnections.description") }}</p>
+        <h2 :id="`${prefix}-title`">
+          {{
+            setupConnectionRef
+              ? setupText.continue
+              : t("personalConnections.title")
+          }}
+        </h2>
+        <p v-if="!setupConnectionRef" class="muted">
+          {{ t("personalConnections.description") }}
+        </p>
       </div>
       <div class="personal-actions">
+        <RouterLink
+          v-if="setupConnectionRef"
+          class="button"
+          :to="{ path: '/integrations', query: { section: 'personal' } }"
+        >
+          {{ setupText.allConnections }}
+        </RouterLink>
         <button
           class="button"
           type="button"
@@ -128,7 +194,11 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
         </button>
       </div>
     </header>
-    <form class="personal-search" @submit.prevent="loadAll()">
+    <form
+      v-if="!setupConnectionRef"
+      class="personal-search"
+      @submit.prevent="loadAll()"
+    >
       <label :for="`${prefix}-search`">{{
         t("personalConnections.search")
       }}</label>
@@ -233,14 +303,24 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
       </header>
       <p
         v-if="
-          connection.policy === 'INITIATOR_REQUIRED' || connection.credential
+          setupConnectionRef ||
+          connection.policy === 'INITIATOR_REQUIRED' ||
+          connection.credential
         "
       >
         {{
-          t(
-            `personalConnections.states.${connection.credential?.state ?? "NOT_CONFIGURED"}`,
-          )
+          setupConnectionRef
+            ? setupPhase
+            : t(
+                `personalConnections.states.${connection.credential?.state ?? "NOT_CONFIGURED"}`,
+              )
         }}
+      </p>
+      <p
+        v-if="setupConnectionRef && connection.credential?.state === 'INVALID'"
+        class="muted"
+      >
+        {{ setupText.credentialError }}
       </p>
       <p v-if="!connection.available || !connection.enabled" class="muted">
         {{ t("personalConnections.unavailable") }}
@@ -296,12 +376,18 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
         v-if="
           connection.definitionKey === 'github' &&
           connection.policy === 'INITIATOR_REQUIRED' &&
-          connection.credential?.verifiedCapabilityKeys.includes(
+          (pendingScopeVersion === undefined ||
+            connection.connectionVersion > pendingScopeVersion) &&
+          connection.credential?.state === 'READY' &&
+          connection.credential.verifiedCapabilityKeys.includes(
             'github.identity.read',
           )
         "
         :connection="connection"
+        :configured-connection="setupConnection"
         @changed="model.load()"
+        @confirmed="setupScopeConfirmed = true"
+        @scope-updated="pendingScopeVersion = connection.connectionVersion"
       />
       <KubernetesIdentitySetupPanel
         v-if="isPersonalKubernetesSetup(connection)"

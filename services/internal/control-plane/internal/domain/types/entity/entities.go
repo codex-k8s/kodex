@@ -1324,6 +1324,7 @@ type IntegrationGrant struct {
 // сами произвольные вложенные значения автоматически не скрывают.
 type IntegrationConnection struct {
 	KubernetesSetupRequirements                                             *KubernetesIdentitySetupRequirements
+	GitHubDiscovery                                                         *integrationpackage.GitHubDiscoveryPage `json:",omitempty"`
 	CredentialDelivery                                                      integrationpackage.CredentialDelivery
 	CredentialLocalized                                                     map[string]integrationpackage.FieldText `json:",omitempty"`
 	ConfigurationFields                                                     []IntegrationConfigurationField         `json:",omitempty"`

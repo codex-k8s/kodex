@@ -9,6 +9,7 @@ package command
 import (
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
@@ -1460,6 +1461,8 @@ type ConnectionInput struct {
 	Ref, DefinitionKey, Name, MaterializationRef string
 	PublicConfiguration                          map[string]any
 	CredentialRevision                           *entity.IntegrationCredentialRevision
+	CredentialPolicy                             entity.IntegrationCredentialPolicy `json:"credentialPolicy,omitempty"`
+	GitHubDiscoveryPage                          int32                              `json:",omitempty"`
 	Enabled                                      bool
 }
 
@@ -1815,6 +1818,8 @@ type IntegrationInvocationInput struct {
 // решения человека.
 type IntegrationConnectionTestInput struct {
 	TestRef, LeaseRef, Fence, ResultSummary, SafeErrorCode string
+	GitHubDiscovery                                        *integrationpackage.GitHubDiscoveryPage `json:",omitempty"`
+	GitHubSelectionDigest                                  string                                  `json:",omitempty"`
 	Generation                                             int64
 	Success                                                bool
 }

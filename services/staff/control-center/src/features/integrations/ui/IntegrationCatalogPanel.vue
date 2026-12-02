@@ -235,19 +235,13 @@ function categoryLabel(category: string): string {
                   <Info :size="17" aria-hidden="true" />
                 </button>
                 <button
-                  class="icon-button"
-                  :class="{ 'icon-button--primary': item.canConnect }"
+                  v-if="item.canConnect"
+                  class="button package-actions__connect"
                   type="button"
-                  :disabled="!item.canConnect"
-                  :title="
-                    item.canConnect
-                      ? t('integrations.connect')
-                      : t('integrationsRedesign.connectUnavailable')
-                  "
-                  :aria-label="t('integrations.connect')"
                   @click="emit('connect', item.key)"
                 >
-                  <Plus :size="17" aria-hidden="true" />
+                  <Plus :size="15" aria-hidden="true" />
+                  {{ t("personalConnections.addConnection") }}
                 </button>
               </div>
 
@@ -341,7 +335,8 @@ function categoryLabel(category: string): string {
                       emit('connect', item.key);
                     "
                   >
-                    <Plus :size="15" />{{ t("integrations.connect") }}
+                    <Plus :size="15" aria-hidden="true" />
+                    {{ t("personalConnections.addConnection") }}
                   </button>
                 </template>
               </ModalDialog>
@@ -518,14 +513,16 @@ function categoryLabel(category: string): string {
 }
 .package-actions {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 2px;
+  gap: 4px;
 }
 .package-table__actions-heading {
   text-align: right !important;
 }
-.package-actions .icon-button--primary {
-  color: var(--accent-strong);
+.package-actions__connect {
+  white-space: nowrap;
 }
 .approval-fact {
   display: inline-flex;

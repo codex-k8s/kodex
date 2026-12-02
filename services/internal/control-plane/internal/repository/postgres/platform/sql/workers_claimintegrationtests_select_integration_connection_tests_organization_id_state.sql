@@ -5,8 +5,10 @@ SELECT t.id::text,t.ref,t.generation,c.ref,c.definition_key,c.public_configurati
  COALESCE(cr.secret_resource_version,''),COALESCE(cr.content_sha256,''),cr.created_at,
  t.credential_kind,t.input_digest,COALESCE(t.broker_identity_revision_id::text,''),c.credential_revision_id IS NOT NULL,
  COALESCE(identity.ref,''),COALESCE(identity.revision,0),COALESCE(identity.purpose,''),COALESCE(identity.target_ref,''),identity.created_at,
- COALESCE(subject.ref,''),COALESCE(subject.active AND subject.kind='SERVICE' AND identity.binding_id IS NULL AND identity.credential_policy='PROJECT_SHARED',false)
+ COALESCE(subject.ref,''),COALESCE(subject.active AND subject.kind='SERVICE' AND identity.binding_id IS NULL AND identity.credential_policy='PROJECT_SHARED',false),
+ COALESCE(discovery.requested_page,0)
 FROM control_plane.integration_connection_tests t
+LEFT JOIN control_plane.integration_github_service_discovery discovery ON discovery.test_id=t.id
 JOIN control_plane.integration_connections c ON c.id=t.connection_id AND c.organization_id=t.organization_id
 JOIN control_plane.integration_definitions d ON d.stable_key=c.definition_key
 LEFT JOIN control_plane.integration_credential_revisions cr ON cr.id=c.credential_revision_id AND cr.organization_id=c.organization_id

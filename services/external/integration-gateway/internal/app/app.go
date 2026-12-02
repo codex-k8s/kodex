@@ -231,18 +231,21 @@ func processIntegrationWork(ctx context.Context, control *controlplaneclient.Cli
 		operation, cancel := context.WithTimeout(ctx, config.OperationTimeout)
 		var result string
 		var operationErr error
+		var githubObservation integration.GitHubSharedConnectionTestObservation
 		if claim.GetDefinitionKey() == "ssh-compose" {
 			if len(sshWorkers) != 1 || sshWorkers[0] == nil {
 				operationErr = errors.New("SSH worker unavailable")
 			} else {
 				result, operationErr = sshWorkers[0].test(operation, claim)
 			}
+		} else if claim.GetDefinitionKey() == "github" {
+			result, githubObservation, operationErr = adapter.TestSharedGitHubConnection(operation, integration.RequestFromTest(claim))
 		} else {
 			result, operationErr = adapter.Test(operation, integration.RequestFromTest(claim))
 		}
 		cancel()
 		metrics.Operation(true, operationErr == nil, false)
-		if err := completeTest(ctx, control, claim, result, operationErr); err != nil {
+		if err := completeTest(ctx, control, claim, result, githubObservation, operationErr); err != nil {
 			return processed, err
 		}
 		processed++
@@ -312,13 +315,14 @@ func logInvocationOutcome(ctx context.Context, logger *slog.Logger, operationErr
 // RU: completeTest передаёт классифицированный результат адаптера с точными lease, fence и generation проверки, локально отклоняя отсутствующую аренду.
 // The idempotency key includes lease generation; owner validation and the RPC error remain authoritative, with no retry here.
 // RU: Ключ идемпотентности включает поколение аренды; owner-проверка и RPC-ошибка остаются авторитетными, повтора здесь нет.
-func completeTest(ctx context.Context, control *controlplaneclient.Client, claim *controlplanev1.IntegrationConnectionTestClaim, result string, operationErr error) error {
+func completeTest(ctx context.Context, control *controlplaneclient.Client, claim *controlplanev1.IntegrationConnectionTestClaim, result string, githubObservation integration.GitHubSharedConnectionTestObservation, operationErr error) error {
 	lease := claim.GetLease()
 	if lease == nil {
 		return errors.New("integration test lease is missing")
 	}
 	success, code := integration.Outcome(operationErr)
-	_, err := control.Runtime.CompleteIntegrationConnectionTest(ctx, &controlplanev1.CompleteIntegrationConnectionTestRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: stableKey(claim.GetTestRef(), fmt.Sprintf("complete:%d", lease.GetGeneration()))}, TestRef: claim.GetTestRef(), LeaseRef: lease.GetRef(), Fence: lease.GetFence(), Generation: lease.GetGeneration(), Success: success, ResultSummary: result, SafeErrorCode: code})
+	_, err := control.Runtime.CompleteIntegrationConnectionTest(ctx, &controlplanev1.CompleteIntegrationConnectionTestRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: stableKey(claim.GetTestRef(), fmt.Sprintf("complete:%d", lease.GetGeneration()))}, TestRef: claim.GetTestRef(), LeaseRef: lease.GetRef(), Fence: lease.GetFence(), Generation: lease.GetGeneration(), Success: success, ResultSummary: result, SafeErrorCode: code,
+		GithubDiscovery: githubDiscoveryProto(githubObservation.Discovery), GithubSelectionDigest: githubObservation.SelectionDigest})
 	return err
 }
 
