@@ -5,7 +5,6 @@ import PromptTargetPreview from "@/features/agents/detail/PromptTargetPreview.vu
 import type { PromptTarget } from "@/features/agents/detail/prompt-context";
 import {
   Bot,
-  Check,
   ChevronDown,
   Files,
   FolderKanban,
@@ -13,7 +12,16 @@ import {
   Play,
   Workflow as WorkflowIcon,
 } from "@lucide/vue";
-import { computed, nextTick, reactive, ref, useId, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onScopeDispose,
+  reactive,
+  ref,
+  useId,
+  watch,
+} from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
@@ -31,6 +39,8 @@ import NewRunSessionPicker, {
 import NewRunSessionPolicy from "@/features/new-run/components/NewRunSessionPolicy.vue";
 import { type NewRunTargetType } from "@/features/new-run/model";
 import { usePlatformStore } from "@/features/platform/store";
+import { readSubscription } from "@/features/telegram-notifications/api";
+import { telegramSubscriptionStateMessages } from "@/features/telegram-notifications/messages";
 import { useRealtimeStore } from "@/features/realtime/store";
 import {
   createExecutionTargetPickerLoader,
@@ -75,6 +85,76 @@ const currentUserName = computed(
 );
 const canLaunch = computed(() =>
   project.value?.nextActions.includes("CREATE_RUN"),
+);
+const notificationProject = computed(() =>
+  project.value?.nextActions.includes("EDIT") ? projectRef.value : undefined,
+);
+const notificationSubscription =
+  ref<Awaited<ReturnType<typeof readSubscription>>>();
+const notificationStatus = ref<"LOADING" | "READY" | "UNAVAILABLE">("LOADING");
+let notificationRequest: AbortController | undefined;
+
+async function refreshNotificationChannel(): Promise<void> {
+  notificationRequest?.abort();
+  const ref = notificationProject.value;
+  if (!ref) return;
+  const controller = new AbortController();
+  notificationRequest = controller;
+  try {
+    const result = await readSubscription(ref, controller.signal);
+    if (controller.signal.aborted) return;
+    notificationSubscription.value = result;
+    notificationStatus.value = "READY";
+  } catch {
+    if (controller.signal.aborted) return;
+    notificationSubscription.value = undefined;
+    notificationStatus.value = "UNAVAILABLE";
+  }
+}
+
+watch(
+  notificationProject,
+  () => {
+    notificationSubscription.value = undefined;
+    notificationStatus.value = "LOADING";
+    void refreshNotificationChannel();
+  },
+  { immediate: true },
+);
+function onNotificationFocus(): void {
+  void refreshNotificationChannel();
+}
+
+onMounted(() => window.addEventListener("focus", onNotificationFocus));
+onScopeDispose(() => {
+  notificationRequest?.abort();
+  window.removeEventListener("focus", onNotificationFocus);
+});
+
+const notificationSummary = computed(() => {
+  if (!notificationProject.value)
+    return t("runs.newRun.projectNotificationSettings");
+  if (notificationStatus.value === "LOADING") return t("common.loading");
+  if (notificationStatus.value === "UNAVAILABLE")
+    return t("runs.newRun.notificationReadUnavailable");
+  return notificationSubscription.value?.subscription?.state === "ACTIVE"
+    ? t("runs.newRun.controlCenterAndTelegram")
+    : t("runs.controlCenterOnly");
+});
+const notificationDetail = computed(() => {
+  if (notificationStatus.value !== "READY") return undefined;
+  const state = notificationSubscription.value?.subscription?.state;
+  if (state === "ACTIVE") return t("runs.newRun.projectTelegramEnabled");
+  return t(
+    state
+      ? telegramSubscriptionStateMessages[state]
+      : "telegramNotifications.absent",
+  );
+});
+const canChooseChannel = computed(
+  () =>
+    notificationProject.value !== undefined &&
+    (notificationSubscription.value?.canManage ?? true),
 );
 const busy = ref(false);
 const problem = ref<AppProblem>();
@@ -834,36 +914,34 @@ watch(
                   {{ $t("runs.notifications") }}
                 </h2>
               </header>
-              <label class="notification-choice">
-                <input
-                  type="radio"
-                  name="new-run-notification"
-                  value="CONTROL_CENTER"
-                  checked
-                />
-                <span class="notification-choice__mark" aria-hidden="true">
-                  <Check :size="14" />
-                </span>
-                <span>
-                  <strong>{{ $t("runs.controlCenterOnly") }}</strong>
-                  <small>{{ $t("runs.optionalChannelsHint") }}</small>
-                </span>
-              </label>
-              <label class="notification-choice notification-choice--disabled">
-                <input
-                  type="radio"
-                  name="new-run-notification"
-                  value="EXTERNAL"
-                  disabled
-                />
-                <span class="notification-choice__mark" aria-hidden="true" />
-                <span>
-                  <strong>{{ $t("runs.newRun.externalChannel") }}</strong>
-                  <small>{{
-                    $t("runs.newRun.externalChannelUnavailable")
-                  }}</small>
-                </span>
-              </label>
+              <div class="new-run-notifications" role="status">
+                <strong>{{ notificationSummary }}</strong>
+                <small v-if="notificationDetail">{{
+                  notificationDetail
+                }}</small>
+              </div>
+              <RouterLink
+                v-if="canChooseChannel"
+                :to="{
+                  name: 'integrations',
+                  query: { section: 'communications', projectRef },
+                }"
+                class="button"
+                target="_blank"
+                rel="noopener"
+              >
+                {{ $t("runs.newRun.chooseNotificationChannel") }}
+              </RouterLink>
+              <button
+                v-if="
+                  notificationProject && notificationStatus === 'UNAVAILABLE'
+                "
+                class="button"
+                type="button"
+                @click="refreshNotificationChannel"
+              >
+                {{ $t("vfs.refresh") }}
+              </button>
             </section>
           </div>
 
@@ -996,7 +1074,7 @@ watch(
             </div>
             <div>
               <dt>{{ $t("runs.notifications") }}</dt>
-              <dd>{{ $t("runs.controlCenterOnly") }}</dd>
+              <dd>{{ notificationSummary }}</dd>
             </div>
           </dl>
           <p class="launch-summary__authority">
@@ -1228,57 +1306,13 @@ watch(
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.notification-choice {
-  position: relative;
-  display: flex;
-  min-height: 64px;
-  align-items: center;
-  gap: 11px;
-  padding: 10px 12px;
-  border: 1px solid var(--accent);
-  border-radius: 7px;
-  background: var(--accent-soft);
-  cursor: pointer;
-}
-.notification-choice:focus-within {
-  outline: 3px solid rgba(27, 111, 196, 0.45);
-  outline-offset: 2px;
-}
-.notification-choice input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  min-height: 1px;
-  opacity: 0;
-}
-.notification-choice__mark {
+.new-run-notifications {
   display: grid;
-  width: 20px;
-  height: 20px;
-  flex: 0 0 auto;
-  place-items: center;
-  border-radius: 50%;
-  color: white;
-  background: var(--accent);
+  gap: 4px;
+  margin-bottom: 10px;
 }
-.notification-choice > span:last-child {
-  display: grid;
-  gap: 3px;
-}
-.notification-choice small {
+.new-run-notifications small {
   color: var(--text-secondary);
-  font-weight: 400;
-  line-height: 1.4;
-}
-.notification-choice--disabled {
-  border-color: var(--border);
-  background: var(--panel);
-  color: var(--text-secondary);
-  cursor: not-allowed;
-}
-.notification-choice--disabled .notification-choice__mark {
-  border: 1px solid var(--border-strong);
-  background: transparent;
 }
 .workflow-checkbox {
   display: flex;

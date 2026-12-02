@@ -42,8 +42,17 @@ describe("NewRunPage layout", () => {
     expect(template).toContain("runs.newRun.titleWillBeSuggested");
     expect(template).toContain("runs.newRun.initiatorAndSource");
     expect(template).toContain("runs.newRun.manualSource");
-    expect(template).toContain("runs.newRun.externalChannelUnavailable");
+
     expect(source).not.toContain("Boolean(form.title.trim())");
+  });
+
+  it("показывает фактический канал проекта и ведёт к настройкам без потери черновика", () => {
+    expect(source).toContain("readSubscription(ref, controller.signal)");
+    expect(source).toContain('subscription?.state === "ACTIVE"');
+    expect(template).not.toContain('name="new-run-notification"');
+    expect(template.match(/{{ notificationSummary }}/g)).toHaveLength(2);
+    expect(template).toContain("runs.newRun.chooseNotificationChannel");
+    expect(template).toContain('target="_blank"');
   });
 
   it("не подменяет отсутствие выбора файлов отсутствием файлов в Проекте", () => {

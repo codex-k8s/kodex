@@ -2368,9 +2368,11 @@ const ru = {
       initiatorAndSource: "Инициатор и источник",
       manualSource: "Control Center",
       initiatorHint: "Полномочия будут повторно проверены при запуске.",
-      externalChannel: "Дополнительно во внешний канал",
-      externalChannelUnavailable:
-        "В Проекте нет подключённого канала уведомлений. Он настраивается как необязательная интеграция.",
+      controlCenterAndTelegram: "Control Center и Telegram",
+      chooseNotificationChannel: "Выбрать канал проекта",
+      projectTelegramEnabled: "Действует подписка Telegram для проекта.",
+      projectNotificationSettings: "По настройкам проекта",
+      notificationReadUnavailable: "Не удалось проверить канал проекта.",
       taskPlaceholder: "Опишите результат, ограничения и критерии готовности",
       taskHint:
         "Задание получит выбранный ИИ-сотрудник или координатор Процесса.",
@@ -7334,9 +7336,12 @@ const en = {
       initiatorAndSource: "Initiator and source",
       manualSource: "Control Center",
       initiatorHint: "Permissions are checked again when the run starts.",
-      externalChannel: "Also notify an external channel",
-      externalChannelUnavailable:
-        "This Project has no notification channel. It can be configured as an optional integration.",
+      controlCenterAndTelegram: "Control Center and Telegram",
+      chooseNotificationChannel: "Choose project channel",
+      projectTelegramEnabled:
+        "The project has an active Telegram subscription.",
+      projectNotificationSettings: "Per project settings",
+      notificationReadUnavailable: "Could not check the project channel.",
       taskPlaceholder:
         "Describe the result, constraints, and completion criteria",
       taskHint:

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import { telegramSubscriptionStateMessages } from "./messages";
 import { useTelegramNotifications } from "./state";
 
 const props = defineProps<{ projectRef: string }>();
@@ -34,13 +35,6 @@ const {
   save,
   more,
 } = useTelegramNotifications(() => props.projectRef);
-const subscriptionState = {
-  ACTIVE: "telegramNotifications.active",
-  DISABLED: "telegramNotifications.disabled",
-  EXPIRED: "telegramNotifications.expired",
-  EXHAUSTED: "telegramNotifications.exhausted",
-  SCOPE_REVOKED: "telegramNotifications.revoked",
-} as const;
 const deliveryState = {
   WAITING_APPROVAL: "telegramNotifications.waiting",
   DUE: "telegramNotifications.due",
@@ -73,7 +67,9 @@ const deliveryState = {
     <p v-if="saved" role="status">{{ t("telegramNotifications.saved") }}</p>
     <template v-if="ready">
       <div v-if="subscription" class="telegram-notifications__status">
-        <strong>{{ t(subscriptionState[subscription.state]) }}</strong>
+        <strong>{{
+          t(telegramSubscriptionStateMessages[subscription.state])
+        }}</strong>
         <p>
           {{
             t("telegramNotifications.target", {

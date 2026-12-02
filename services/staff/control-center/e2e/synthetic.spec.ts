@@ -461,6 +461,12 @@ for (const { width, height, part, title, navigationOnly } of [
             project,
           ]),
         ),
+        ...Object.fromEntries(
+          projects.map((project) => [
+            `/api/v1/projects/${project.ref}/telegram-subscription`,
+            { canManage: project.nextActions.includes("EDIT") },
+          ]),
+        ),
         "/api/v1/bootstrap": bootstrap,
         "/api/v1/overview": overview,
         "/api/v1/projects": {
@@ -838,6 +844,7 @@ for (const { width, height, part, title, navigationOnly } of [
       const project = projects[0];
       if (!project) throw new Error("Missing synthetic project");
       let subscriptionReads = 0;
+      let telegramActive = false;
       await page.route("**/api/v1/integration-connections**", (route) =>
         new URL(route.request().url()).searchParams.get("definitionKey") ===
         "telegram"
@@ -851,7 +858,31 @@ for (const { width, height, part, title, navigationOnly } of [
         async (route) => {
           expect(route.request().method()).toBe("GET");
           subscriptionReads++;
-          await route.fulfill({ json: { canManage: true } });
+          await route.fulfill({
+            json: {
+              canManage: true,
+              ...(telegramActive && {
+                subscription: {
+                  ref: "tgs_navigation",
+                  projectRef: project.ref,
+                  connectionRef: "int_navigation",
+                  version: 1,
+                  enabled: true,
+                  state: "ACTIVE",
+                  eventTypes: ["FINISHED"],
+                  scopeDigest: "a".repeat(64),
+                  botId: 12345678,
+                  chatDisplay: "…1234",
+                  topicDisplay: "NONE",
+                  expiresAt: "2030-01-02T00:00:00Z",
+                  updatedAt: "2030-01-01T00:00:00Z",
+                  maxEffects: 1,
+                  usedEffects: 0,
+                  canManage: true,
+                },
+              }),
+            },
+          });
         },
       );
       await page.route(
@@ -878,6 +909,51 @@ for (const { width, height, part, title, navigationOnly } of [
         page.getByText("Подписка не настроена.", { exact: true }),
       ).toBeVisible();
       expect(subscriptionReads).toBeGreaterThan(0);
+
+      await page.goto(`/projects/${project.ref}/runs/new`);
+      const notifications = page.getByRole("region", { name: "Уведомления" });
+      await expect(notifications.getByRole("status")).toContainText(
+        "Только Control Center",
+      );
+      const channelLink = notifications.getByRole("link", {
+        name: "Выбрать канал проекта",
+      });
+      await expect(channelLink).toHaveAttribute(
+        "href",
+        `/integrations?section=communications&projectRef=${project.ref}`,
+      );
+      await expect(channelLink).toHaveAttribute("target", "_blank");
+      const task = page.getByPlaceholder(
+        "Опишите результат, ограничения и критерии готовности",
+      );
+      await task.fill("Черновик задачи");
+      telegramActive = true;
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(notifications.getByRole("status")).toContainText(
+        "Control Center и Telegram",
+      );
+      await expect(
+        page
+          .getByRole("definition")
+          .filter({ hasText: "Control Center и Telegram" }),
+      ).toBeVisible();
+      await expect(task).toHaveValue("Черновик задачи");
+
+      const launchOnlyProject = projects[1];
+      if (!launchOnlyProject) throw new Error("Missing launch-only project");
+      await page.route(
+        `**/api/v1/projects/${launchOnlyProject.ref}/telegram-subscription`,
+        () => {
+          throw new Error(
+            "Project editor status must not load for a launch-only role",
+          );
+        },
+      );
+      await page.goto(`/projects/${launchOnlyProject.ref}/runs/new`);
+      await expect(notifications.getByRole("status")).toContainText(
+        "По настройкам проекта",
+      );
+      await expect(channelLink).toHaveCount(0);
 
       const kubernetesRun = syntheticCatalogRun(144, project.ref);
       const kubeNode = {

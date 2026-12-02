@@ -696,12 +696,16 @@ test-scoped-backup-reader:
 
 .PHONY: test-control-plane-migration
 .PHONY: test-telegram-resource-create test-telegram-notifications-owner test-telegram-authority-delivery
+.PHONY: test-telegram-notifications-owner-after-kubernetes
 
 test-telegram-resource-create:
 	@timeout 180s node --test tools/release/telegram-runtime-observability.test.mjs tools/release/telegram-resource-create.test.mjs
 
 test-telegram-notifications-owner:
 	@timeout 600s bash scripts/tests/control-plane-postgres-test.sh --telegram-notifications-owner
+
+test-telegram-notifications-owner-after-kubernetes:
+	@timeout 600s bash scripts/tests/control-plane-postgres-test.sh --telegram-notifications-owner-after-kubernetes
 
 test-control-plane-migration:
 	@timeout 1500s node --test tools/release/control-plane-migration.test.mjs tools/release/control-plane-immutable-migration.test.mjs tools/release/portable-component-cohort.test.mjs tools/release/github-repository-scope-proof.test.mjs tools/release/sentry-observability-proof.test.mjs tools/release/telegram-notifications-proof.test.mjs

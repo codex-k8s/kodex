@@ -146,6 +146,33 @@ func telegramFixturePrincipal(t *testing.T, ctx context.Context, r *Repository, 
 		Permission: input.Operation, CorrelationRef: input.Operation + "-telegram-component", CallerWorkload: input.CallerWorkload, CredentialRevision: 1}
 }
 
+// TestTelegramGrantUpsertAfterManagedKubernetesComponent verifies that PostgreSQL can plan the
+// actual Telegram upsert using the partial ordinary-grant index on schema047 without writing data.
+// TestTelegramGrantUpsertAfterManagedKubernetesComponent проверяет, что PostgreSQL на схеме047
+// планирует запрос Telegram через частичный индекс обычных разрешений без записи данных.
+func TestTelegramGrantUpsertAfterManagedKubernetesComponent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, isolatedAssistantComponentDSN(t))
+	if err != nil {
+		t.Fatal("open isolated Telegram owner database", err)
+	}
+	defer pool.Close()
+	const id = "00000000-0000-4000-8000-000000000001"
+	var plan string
+	err = pool.QueryRow(ctx, "EXPLAIN (FORMAT JSON) "+queryTelegramGrantUpsert, pgx.StrictNamedArgs{
+		"ref": "igr_fixture", "organization_id": id, "connection_id": id, "project_id": id,
+		"subscription_ref": "tgs_fixture", "actor_id": id, "scope": "{}", "scope_digest": strings.Repeat("a", 64),
+		"definition_version": "1.0.0", "definition_digest": strings.Repeat("b", 64),
+	}).Scan(&plan)
+	if err != nil {
+		t.Fatal("plan Telegram grant upsert on managed Kubernetes schema", err)
+	}
+	if !strings.Contains(plan, `"Conflict Arbiter Indexes": ["integration_grants_ordinary_target_unique"]`) {
+		t.Fatal("Telegram upsert does not use the ordinary grant conflict index")
+	}
+}
+
 // TestTelegramSubscriptionOwnerComponent checks the actual Configure/receipt/source/claim/Begin/complete lifecycle and stale-pin/no-repeat boundaries without calling Telegram.
 // TestTelegramSubscriptionOwnerComponent проверяет настоящий Configure/receipt/source/claim/Begin/complete lifecycle и stale-pin/no-repeat boundaries без обращения к Telegram.
 func TestTelegramSubscriptionOwnerComponent(t *testing.T) {
