@@ -2571,12 +2571,12 @@ func safeInvocationRef(value string) bool {
 	return true
 }
 
-// safeToolCallResult returns fixed failures, selected reference markers or
-// private-evidence commitments rather than raw tool/provider content. Successful
+// safeToolCallResult returns fixed failures, safe presentation results and selected
+// references or private-evidence commitments. Successful
 // file/workflow reads need specialized receipts in recordToolCallPhase; invocation
 // receipts require an exact digest/reference and recognized owner-observed state.
-// safeToolCallResult возвращает фиксированные ошибки, выбранные reference markers
-// либо private-evidence commitments вместо raw tool/provider content. Для file/
+// safeToolCallResult возвращает фиксированные ошибки, безопасные результаты presentation tools,
+// ссылки или private-evidence commitments. Для file/
 // workflow reads нужны специальные receipts в recordToolCallPhase; invocation
 // receipts требуют точные digest/ref и известное наблюдённое owner-состояние.
 func safeToolCallResult(tool string, result any, toolErr error) string {
@@ -2647,6 +2647,25 @@ func safeToolCallResult(tool string, result any, toolErr error) string {
 		return string(raw)
 	}
 	values, _ := result.(map[string]any)
+	// Эти callbacks возвращают лишь owner-issued refs и revision. В журнал
+	// не попадают входной заголовок, activity summary и прочие поля ответа.
+	switch tool {
+	case "propose_run_metadata":
+		ref, _ := values["run_ref"].(string)
+		if values["ok"] != true || !strings.HasPrefix(ref, "run_") || !validAssistantResourceRef(ref) {
+			return "TOOL_UNAVAILABLE"
+		}
+		raw, _ := json.Marshal(map[string]any{"ok": true, "run_ref": ref})
+		return string(raw)
+	case "propose_assistant_metadata":
+		ref, _ := values["conversation_ref"].(string)
+		revision, _ := values["title_revision"].(int64)
+		if values["ok"] != true || !strings.HasPrefix(ref, "cnv_") || !validAssistantResourceRef(ref) || revision < 1 {
+			return "TOOL_UNAVAILABLE"
+		}
+		raw, _ := json.Marshal(map[string]any{"ok": true, "conversation_ref": ref, "title_revision": revision})
+		return string(raw)
+	}
 	for _, key := range []string{"plan_ref", "conversation_ref", "child_run_ref", "run_ref"} {
 		if value, ok := values[key].(string); ok && value != "" {
 			return tool + ":" + value

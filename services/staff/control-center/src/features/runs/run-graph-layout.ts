@@ -1,5 +1,6 @@
 import { graphlib, layout as layoutDagre } from "@dagrejs/dagre";
 import type { EdgeLabel, GraphLabel, NodeLabel } from "@dagrejs/dagre";
+import { compareRunSessionOrder } from "@/features/runs/run-session-graph";
 
 import type {
   RunEdge,
@@ -73,7 +74,7 @@ export function layoutRunGraph(
   });
   graph.setDefaultEdgeLabel(() => ({}));
 
-  for (const node of [...nodes].sort(compareNodes)) {
+  for (const node of [...nodes].sort(compareRunSessionOrder)) {
     graph.setNode(node.ref, {
       width: runGraphNodeWidth,
       height: runGraphNodeHeight,
@@ -180,7 +181,7 @@ function completedReturnContinuations(
     const next = continuations
       .get(edge.targetNodeRef)
       ?.filter((item) => Date.parse(item.startedAt ?? "") >= finishedAt)
-      .sort(compareNodes)[0];
+      .sort(compareRunSessionOrder)[0];
     if (next && next.ref !== child.ref) result.push([child.ref, next.ref]);
   }
   return result.sort(
@@ -261,13 +262,6 @@ export function smoothRunEdgePath(
     );
   }
   return segments.join(" ");
-}
-
-function compareNodes(left: RunNode, right: RunNode): number {
-  return (
-    left.createdAt.localeCompare(right.createdAt) ||
-    left.ref.localeCompare(right.ref)
-  );
 }
 
 function compareEdges(left: RunEdge, right: RunEdge): number {

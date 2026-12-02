@@ -53,6 +53,21 @@ async function changeProject(value: string): Promise<void> {
 onMounted(async () => {
   selectProjectRef(projectRef.value);
   await assistant.load(context.value, projectRef.value);
+  if (
+    assistant.assistant &&
+    new URLSearchParams(location.search).has("attachmentCheck")
+  )
+    platform.bootstrap = {
+      organizationRef: "org_concurrency",
+      currentUser: { ref: "usr_concurrency", displayName: "Owner" },
+      initialized: true,
+      onboardingComplete: true,
+      webOnlyReady: true,
+      assistant: assistant.assistant,
+      platformRole: "OWNER",
+      nextActions: [],
+      speechTranscription: { available: false, reason: "STT_NOT_CONFIGURED" },
+    };
   initialized.value = true;
   realtime.openPlatform();
 });

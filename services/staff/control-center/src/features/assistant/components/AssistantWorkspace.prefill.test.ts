@@ -138,7 +138,10 @@ function creationWorkspace() {
     }),
   });
   const clear = vi.fn();
-  const finalize = vi.fn(() => Promise.resolve(undefined));
+  const finalize = vi.fn<() => Promise<string | undefined>>(
+    async () => undefined,
+  );
+  const assistantAttachmentOwner = ref("fixture-owner");
   const startingConversation = ref(false);
   const creationSource = source.slice(
     source.indexOf("async function startConversation()"),
@@ -180,6 +183,7 @@ function creationWorkspace() {
       currentDraftKey: computed(() => view.store.selectedRef),
       messageDrafts: view.messageDrafts,
       message: view.message,
+      assistantAttachmentOwner,
       attachmentComposer: ref({ clear, finalize }),
       composer: ref({ focus: view.focus }),
       scrollToLatest: vi.fn(),
@@ -203,6 +207,7 @@ function creationWorkspace() {
     ...view,
     ...bindings,
     store,
+    assistantAttachmentOwner,
     clear,
     finalize,
     resolveCreate,
@@ -211,6 +216,33 @@ function creationWorkspace() {
 }
 
 describe("AssistantWorkspace создание диалога", () => {
+  it("оставляет текст при отзыве возможности во время подготовки вложения", async () => {
+    const view = creationWorkspace();
+    try {
+      let finish!: () => void;
+      view.finalize.mockReturnValue(
+        new Promise((resolve) => {
+          finish = () => resolve("attach_fixture");
+        }),
+      );
+      view.updateMessage("Текст с вложением");
+      const sending = view.send();
+      view.assistantAttachmentOwner.value = "";
+      finish();
+      await sending;
+      expect(view.store.send).not.toHaveBeenCalled();
+      expect(view.message.value).toBe("Текст с вложением");
+      await view.send();
+      expect(view.store.send).toHaveBeenCalledWith(
+        "Текст с вложением",
+        undefined,
+        "QUEUE",
+      );
+    } finally {
+      view.dispose();
+    }
+  });
+
   it("блокирует поздний ввод и send при delayed create, затем принимает сообщение только нового диалога", async () => {
     const view = creationWorkspace();
     try {

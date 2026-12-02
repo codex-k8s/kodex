@@ -739,17 +739,15 @@ test.describe("web-only fresh installation", () => {
     await waitForConnected(page);
     await expectRunState(page, "Завершён");
     expect(await readRunUsage(page, firstRunRef)).toEqual(usageBeforeReload);
-    const runTools = page.getByRole("toolbar", {
-      name: "Инструменты запуска",
-    });
-    await runTools.getByRole("button", { name: "Контекст узла" }).click();
-    const nodeContext = page.getByRole("dialog", { name: "Контекст узла" });
-    await expect(nodeContext).toContainText("lead-plan.txt");
-    await nodeContext.getByRole("button", { name: "Закрыть" }).first().click();
-    await runTools
-      .getByRole("button", { name: "Ход работы", exact: true })
+    await expect(
+      page.getByRole("button", { name: "Контекст узла" }),
+    ).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Ход работы всего запуска" })
       .click();
-    const activity = page.getByRole("dialog", { name: "Ход работы" });
+    const activity = page.getByRole("dialog", {
+      name: "Ход работы всего запуска",
+    });
     await expect(activity).toBeVisible();
     const artifact = activity
       .locator(".run-file-event")
@@ -2489,7 +2487,7 @@ test.describe("web-only fresh installation", () => {
     const graphNodes = page
       .getByRole("region", { name: "Граф выполнения" })
       .locator('[role="button"][data-node-ref]');
-    await expect(graphNodes).toHaveCount(5, {
+    await expect(graphNodes).toHaveCount(4, {
       timeout: 300_000,
     });
     await expect
@@ -2547,9 +2545,13 @@ test.describe("web-only fresh installation", () => {
       "DELEGATED_TO",
       "WAITING_FOR",
     ]);
-    const visibleSessionEdgeTypes = authoritativeEdgeTypes.filter(
-      (type) => type !== "WAITING_FOR",
-    );
+    const visibleSessionEdgeTypes = [
+      "CALLBACK_TO",
+      "CALLBACK_TO",
+      "CONTINUES",
+      "DELEGATED_TO",
+      "DELEGATED_TO",
+    ];
     await expect
       .poll(
         () =>
@@ -2566,13 +2568,14 @@ test.describe("web-only fresh installation", () => {
       )
       .toEqual(visibleSessionEdgeTypes);
     await page
-      .getByRole("toolbar", { name: "Инструменты запуска" })
-      .getByRole("button", { name: "Ход работы" })
+      .getByRole("button", { name: "Ход работы всего запуска" })
       .click();
-    const activityDrawer = page.getByRole("dialog", { name: "Ход работы" });
+    const activityDrawer = page.getByRole("dialog", {
+      name: "Ход работы всего запуска",
+    });
     await expect(activityDrawer).toBeVisible();
     await activityDrawer
-      .getByRole("combobox", { name: "Контекст узла" })
+      .getByRole("combobox", { name: "Сессия" })
       .selectOption("");
     await expect(
       activityDrawer.getByText("Результат дочернего ИИ-сотрудника доставлен", {
@@ -2670,11 +2673,10 @@ test.describe("web-only fresh installation", () => {
     await waitForTerminalSuccess(page);
     await assertNoDuplicateGraphNodes(page);
     await page
-      .getByRole("toolbar", { name: "Инструменты запуска" })
-      .getByRole("button", { name: "Ход работы" })
+      .getByRole("button", { name: "Ход работы всего запуска" })
       .click();
     await expect(
-      page.getByRole("dialog", { name: "Ход работы" }),
+      page.getByRole("dialog", { name: "Ход работы всего запуска" }),
     ).toContainText(/решение/i);
   });
 
@@ -3266,7 +3268,15 @@ test.describe("web-only fresh installation", () => {
     await expect(workspaceToolbar).toBeVisible();
     await expect(graphToolbar).toBeVisible();
     await expect(legend).toBeVisible();
-    await expect(graphToolbar.locator(".graph-view-switch")).toBeVisible();
+    await expect(
+      graphToolbar.getByRole("button", { name: "Ход работы всего запуска" }),
+    ).toBeVisible();
+    await expect(
+      graphToolbar.getByRole("button", { name: "Список узлов" }),
+    ).toHaveCount(0);
+    await expect(
+      workspace.locator('[data-node-type="ROOT_PROCESS"]'),
+    ).toHaveCount(0);
     await expect(
       graphToolbar.getByRole("button", { name: "Уменьшить масштаб" }),
     ).toBeVisible();

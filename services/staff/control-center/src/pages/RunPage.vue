@@ -6,19 +6,10 @@ import { useServerMessage } from "@/shared/ui/server-message";
 import { runListSummary } from "@/shared/ui/run-summary";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
-import {
-  Activity,
-  Bot,
-  ChevronDown,
-  ListChecks,
-  PanelRightOpen,
-  Terminal,
-  Sparkles,
-} from "@lucide/vue";
+import { Bot, ChevronDown, ListChecks, Sparkles } from "@lucide/vue";
 import {
   type ComponentPublicInstance,
   computed,
-  nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
@@ -32,6 +23,7 @@ import {
 } from "@/features/platform/run-refresh";
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
+import { loadAttachmentEligibility } from "@/features/new-run/attachment-eligibility";
 import {
   openAssistantWorkspace,
   requestAssistantRunDebug,
@@ -47,9 +39,6 @@ import type { IntegrationApprovalConsentSelection } from "@/shared/api/generated
 import IntegrationIntentPreview from "@/features/workboard/components/IntegrationIntentPreview.vue";
 import RunActivityDrawer from "@/features/runs/RunActivityDrawer.vue";
 import RunGraphCanvas from "@/features/runs/RunGraphCanvas.vue";
-import { observeRunOutlineClearance } from "@/features/runs/run-outline-clearance";
-import RunNodeInspector from "@/features/runs/RunNodeInspector.vue";
-import RunSessionDetailsDialog from "@/features/runs/RunSessionDetailsDialog.vue";
 import RunTokenUsage from "@/features/runs/RunTokenUsage.vue";
 import {
   hydrateRunArtifacts,
@@ -65,7 +54,7 @@ import {
   runtimeProgressKey,
 } from "@/features/runs/runtime-text";
 import {
-  indexRunSessionOwnership,
+  indexVisibleRunSessionOwnership,
   projectRunSessionGraph,
   resolveRunSessionSelection,
 } from "@/features/runs/run-session-graph";
@@ -208,7 +197,7 @@ const nodeExecutionLabels = computed(() =>
   ),
 );
 const sessionOwnership = computed(() =>
-  indexRunSessionOwnership(allRunNodes.value),
+  indexVisibleRunSessionOwnership(allRunNodes.value),
 );
 
 function stateLabel(state?: string): string | undefined {
@@ -303,38 +292,6 @@ const openedStreamRef = ref<string>();
 const selectedNode = computed(() =>
   sessionGraph.value?.nodes.find((node) => node.ref === selectedRef.value),
 );
-const selectedAgent = computed(() =>
-  selectedNode.value?.agentRef
-    ? platform.agents[selectedNode.value.agentRef]
-    : undefined,
-);
-const selectedRun = computed(() => {
-  const ref = selectedNode.value?.runRef;
-  const candidate = ref ? platform.runs[ref] : undefined;
-  if (
-    !candidate ||
-    candidate.rootRunRef !== graph.value?.runRef ||
-    candidate.projectRef !== run.value?.projectRef
-  )
-    return undefined;
-  return candidate;
-});
-const kubernetesOperationsTarget = computed(() => {
-  const node = selectedNode.value;
-  if (
-    !selectedRun.value ||
-    !node ||
-    !["ROOT_PROCESS", "AGENT_EXECUTION"].includes(node.type)
-  )
-    return undefined;
-  return {
-    name: "integrations",
-    query: {
-      kubernetesRunRef: selectedRun.value.ref,
-      kubernetesNodeRef: node.ref,
-    },
-  };
-});
 const futureNodeRefs = computed(() =>
   (sessionGraph.value?.nodes ?? [])
     .filter(
@@ -378,7 +335,7 @@ const integrationConsents = ref<
 >({});
 const comments = ref<Record<string, string>>({});
 const turnAttachmentComposer = ref<AttachmentComposerHandle>();
-const turnAttachmentState = ref<AttachmentComposerState>({
+const emptyTurnAttachments: AttachmentComposerState = {
   count: 0,
   uploadedCount: 0,
   totalBytes: 0,
@@ -386,7 +343,8 @@ const turnAttachmentState = ref<AttachmentComposerState>({
   hasErrors: false,
   overLimit: false,
   ready: true,
-});
+};
+const turnAttachmentState = ref(emptyTurnAttachments);
 const gateAttachmentStates = ref<Record<string, AttachmentComposerState>>({});
 const gateAttachmentComposers = new Map<string, AttachmentComposerHandle>();
 const busy = ref(false);
@@ -399,50 +357,81 @@ const problem = ref<AppProblem>();
 const artifactProblem = ref<AppProblem>();
 const activityOpen = ref(false);
 const summaryExpanded = ref(false);
-const canvasSummary = ref<HTMLElement>();
-const outlineSummaryBottom = ref(0);
-watch(
-  [canvasSummary, activityOpen, summaryExpanded],
-  ([summary], _previous, onCleanup) => {
-    if (!summary) {
-      outlineSummaryBottom.value = 0;
-      return;
-    }
-    onCleanup(
-      observeRunOutlineClearance(summary, (bottom) => {
-        outlineSummaryBottom.value = bottom;
-      }),
-    );
-  },
-  { flush: "post" },
-);
 const activityNodeRef = ref<string>();
-const activityDrawer = ref<HTMLElement>();
-const nodeInspectorOpen = ref(false);
-const nodeDetailsOpen = ref(false);
-const nodeRunProblem = ref<AppProblem>();
+const addressedNodeRef = ref<string>();
+const activityNode = computed(() =>
+  sessionGraph.value?.nodes.find((node) => node.ref === activityNodeRef.value),
+);
+const turnAttachmentScope = computed(() => {
+  const current = run.value;
+  if (
+    !activityOpen.value ||
+    activityNodeRef.value ||
+    !current?.projectRef ||
+    !current?.nextActions.includes("ADD_TURN") ||
+    (current.target.type !== "AGENT" && current.target.type !== "WORKFLOW")
+  )
+    return undefined;
+  return {
+    actor: platform.bootstrap?.currentUser?.ref,
+    organization: platform.bootstrap?.organizationRef,
+    projectRef: current.projectRef,
+    runRef: current.ref,
+    runVersion: current.version,
+    targetRef: current.target.ref,
+    targetType: current.target.type,
+    targetVersion: current.target.version,
+  };
+});
+const turnAttachmentScopeKey = computed(() =>
+  turnAttachmentScope.value ? JSON.stringify(turnAttachmentScope.value) : "",
+);
+const eligibleTurnAttachmentScope = ref("");
+const canAttachToTurn = computed(
+  () =>
+    Boolean(turnAttachmentScopeKey.value) &&
+    eligibleTurnAttachmentScope.value === turnAttachmentScopeKey.value,
+);
 watch(
   [
-    nodeDetailsOpen,
-    () => selectedNode.value?.runRef,
-    runRef,
-    () => graph.value?.runRef,
+    turnAttachmentScopeKey,
+    () => realtime.platformSequence,
+    () => realtime.platformState.state,
   ],
-  async ([open, ref, anchorRef, rootRef], _, onCleanup) => {
-    nodeRunProblem.value = undefined;
-    if (!open || !ref || !rootRef || selectedRun.value) return;
+  async ([scopeKey], previous, onCleanup) => {
+    if (scopeKey !== previous?.[0]) eligibleTurnAttachmentScope.value = "";
+    const scope = turnAttachmentScope.value;
+    if (!scope?.actor || !scope.organization || !scopeKey) return;
     const controller = new AbortController();
     onCleanup(() => controller.abort());
+    let eligible = false;
     try {
-      await platform.loadGraphRunMetadata(ref, anchorRef, controller.signal);
-    } catch (error) {
-      if (!controller.signal.aborted) nodeRunProblem.value = asProblem(error);
+      const { projectRef, runRef, targetRef, targetType } = scope;
+      const result = await loadAttachmentEligibility(
+        { projectRef, runRef, targetRef, targetType },
+        controller.signal,
+      );
+      eligible = result.eligible && result.runVersion === scope.runVersion;
+    } catch {
+      // Пропущенное или отклонённое чтение блокирует вложения, сохраняя текст.
     }
+    if (!controller.signal.aborted)
+      eligibleTurnAttachmentScope.value = eligible ? scopeKey : "";
   },
+  { immediate: true },
+);
+watch(
+  canAttachToTurn,
+  (allowed) => {
+    if (allowed) return;
+    turnAttachmentComposer.value?.clear();
+    turnAttachmentState.value = emptyTurnAttachments;
+  },
+  { flush: "sync" },
 );
 const transcriptReadProblem = ref<AppProblem>();
 const transcriptProblem = computed(() =>
-  activityOpen.value || nodeDetailsOpen.value
+  activityOpen.value
     ? (transcriptReadProblem.value ??
       platform.runTranscriptProblems[graph.value?.runRef ?? runRef.value])
     : undefined,
@@ -468,7 +457,7 @@ function refreshTranscriptHistory(): void {
   const current = run.value;
   const organizationRef = platform.bootstrap?.organizationRef;
   const nextScope =
-    (activityOpen.value || nodeDetailsOpen.value) &&
+    activityOpen.value &&
     organizationRef &&
     current &&
     snapshot &&
@@ -521,7 +510,6 @@ function refreshTranscriptHistory(): void {
     });
 }
 const gateDialogOpen = ref(false);
-const activityTrigger = ref<HTMLButtonElement>();
 const hasAuthoritativeSnapshot = computed(() =>
   Boolean(run.value && graph.value),
 );
@@ -542,23 +530,6 @@ const refreshKey = computed(() => {
   const rootRef = graph.value?.runRef ?? run.value?.rootRunRef ?? runRef.value;
   return authoritativeRunRefreshKey(run.value, platform.events[rootRef] ?? {});
 });
-
-watch(
-  [sessionGraph, requestedNodeRef],
-  ([snapshot, nodeRef]) => {
-    const requestedSessionRef = nodeRef
-      ? sessionOwnership.value.get(nodeRef)
-      : undefined;
-    selectedRef.value = resolveRunSessionSelection(
-      snapshot?.nodes ?? [],
-      sessionOwnership.value,
-      selectedRef.value,
-      nodeRef,
-    );
-    if (requestedSessionRef) nodeInspectorOpen.value = true;
-  },
-  { immediate: true },
-);
 
 async function hydrateSnapshotArtifacts(
   snapshot: Run,
@@ -661,11 +632,13 @@ async function continueRun() {
     return;
   const generation = mutationGeneration;
   const project = routeProjectRef.value ?? current.projectRef;
-  const composer = turnAttachmentComposer.value;
+  const composer = canAttachToTurn.value
+    ? turnAttachmentComposer.value
+    : undefined;
+  const attachmentScope = turnAttachmentScopeKey.value;
   const sessionRef = current.sessionRef;
   const input = {
     runRef: current.ref,
-    nodeRef: selectedNode.value?.ref,
     task: turn.value.trim(),
   };
   busy.value = true;
@@ -673,6 +646,12 @@ async function continueRun() {
   try {
     const attachmentSetRef = await composer?.finalize();
     if (!mutationCurrent(generation, current.ref)) return;
+    if (
+      attachmentSetRef &&
+      (!canAttachToTurn.value ||
+        attachmentScope !== turnAttachmentScopeKey.value)
+    )
+      return;
     if (
       runSessionStorageBlocker(run.value, platform.bootstrap?.organizationRef)
     )
@@ -808,34 +787,21 @@ function inspectGateNode(gate: OwnerGate): void {
   if (!node) return;
   select(node);
   gateDialogOpen.value = false;
-  nodeInspectorOpen.value = true;
+  openActivity(node.ref);
 }
 function select(node: RunNode) {
   selectedRef.value = node.ref;
 }
 function openNodeDetails(node: RunNode): void {
   select(node);
-  nodeDetailsOpen.value = true;
+  openActivity(node.ref);
 }
 function openActivity(nodeRef?: string): void {
   activityNodeRef.value = nodeRef;
   activityOpen.value = true;
-  void nextTick(() => activityDrawer.value?.focus());
   // Terminal WS delta может прийти раньше авторитетного Run readback с
-  // вычисленными nextActions. Drawer всегда освежает eligibility продолжения.
-  void refreshScheduler.request(runRef.value);
-}
-function closeActivity(): void {
-  activityOpen.value = false;
-  void nextTick(() => activityTrigger.value?.focus());
-}
-function openNodeActivity(nodeRef: string): void {
-  nodeInspectorOpen.value = false;
-  openActivity(nodeRef);
-}
-function openSelectedDetails(): void {
-  nodeInspectorOpen.value = false;
-  nodeDetailsOpen.value = true;
+  // вычисленными nextActions. Общий ход обновляет возможность продолжения.
+  if (!nodeRef) void refreshScheduler.request(runRef.value);
 }
 async function downloadArtifact(artifact: Artifact): Promise<void> {
   if (!artifact.nextActions.includes("DOWNLOAD")) return;
@@ -909,7 +875,6 @@ watch(refreshKey, (next) => {
 watch(
   [
     activityOpen,
-    nodeDetailsOpen,
     runRef,
     routeProjectRef,
     () => platform.bootstrap?.organizationRef,
@@ -953,8 +918,7 @@ watch(runRef, async (next, previous) => {
   activityOpen.value = false;
   activityNodeRef.value = undefined;
   selectedRef.value = undefined;
-  nodeInspectorOpen.value = false;
-  nodeDetailsOpen.value = false;
+  addressedNodeRef.value = undefined;
   gateDialogOpen.value = false;
   turn.value = "";
   turnAttachmentComposer.value?.clear();
@@ -963,6 +927,32 @@ watch(runRef, async (next, previous) => {
   await load(next);
   if (runRef.value === next) openCurrentStream();
 });
+watch(
+  [sessionGraph, requestedNodeRef],
+  ([snapshot, nodeRef]) => {
+    const requestedSessionRef = nodeRef
+      ? sessionOwnership.value.get(nodeRef)
+      : undefined;
+    selectedRef.value = resolveRunSessionSelection(
+      snapshot?.nodes ?? [],
+      sessionOwnership.value,
+      selectedRef.value,
+      nodeRef,
+    );
+    if (!nodeRef) addressedNodeRef.value = undefined;
+    if (
+      nodeRef &&
+      requestedSessionRef &&
+      snapshot?.nodes.some((node) => node.ref === requestedSessionRef) &&
+      addressedNodeRef.value !== nodeRef
+    ) {
+      addressedNodeRef.value = nodeRef;
+      openActivity(requestedSessionRef);
+    }
+  },
+  { immediate: true },
+);
+
 onMounted(async () => {
   const initialRef = runRef.value;
   await load(initialRef);
@@ -1048,47 +1038,12 @@ onBeforeUnmount(() => {
             {{ $t("common.sessionStorageUnavailable") }}
           </p>
         </div>
-        <div
-          class="run-workspace"
-          :class="{ 'run-workspace--activity': activityOpen }"
-          :style="{
-            '--run-outline-summary-bottom': `${outlineSummaryBottom}px`,
-          }"
-        >
+        <div class="run-workspace">
           <nav
             class="run-workspace-toolbar"
             role="toolbar"
             :aria-label="$t('runs.workspaceTools')"
           >
-            <button
-              class="icon-button"
-              type="button"
-              :disabled="!selectedNode"
-              :aria-label="$t('runs.context')"
-              :title="$t('runs.context')"
-              @click="nodeInspectorOpen = true"
-            >
-              <PanelRightOpen :size="18" aria-hidden="true" />
-            </button>
-            <RouterLink
-              v-if="kubernetesOperationsTarget"
-              class="icon-button"
-              :to="kubernetesOperationsTarget"
-              :aria-label="$t('kubernetesTool.title')"
-              :title="$t('kubernetesTool.title')"
-            >
-              <Terminal :size="18" aria-hidden="true" />
-            </RouterLink>
-            <button
-              ref="activityTrigger"
-              class="icon-button"
-              type="button"
-              :aria-label="$t('runs.activity')"
-              :title="$t('runs.activity')"
-              @click="openActivity()"
-            >
-              <Activity :size="18" aria-hidden="true" />
-            </button>
             <button
               class="icon-button run-workspace-assistant"
               type="button"
@@ -1112,7 +1067,7 @@ onBeforeUnmount(() => {
             </button>
           </nav>
 
-          <aside ref="canvasSummary" class="run-canvas-summary">
+          <aside class="run-canvas-summary">
             <div class="run-canvas-summary__heading">
               <strong :title="run.target.displayName">{{
                 run.target.displayName
@@ -1182,7 +1137,6 @@ onBeforeUnmount(() => {
           <section id="run-graph-panel" class="graph-panel">
             <div class="graph-panel__canvas">
               <RunGraphCanvas
-                :compact="activityOpen"
                 :root-ref="sessionGraph.runRef"
                 :nodes="sessionGraph.nodes"
                 :edges="sessionGraph.edges"
@@ -1192,6 +1146,7 @@ onBeforeUnmount(() => {
                 :execution-labels="nodeExecutionLabels"
                 @select="select"
                 @details="openNodeDetails"
+                @activity="openActivity()"
               />
             </div>
           </section>
@@ -1327,31 +1282,16 @@ onBeforeUnmount(() => {
           </div>
         </ModalDialog>
         <ModalDialog
-          v-if="selectedNode && nodeInspectorOpen"
-          :title="$t('runs.context')"
-          size="xl"
-          @close="nodeInspectorOpen = false"
-        >
-          <RunNodeInspector
-            :node="selectedNode"
-            :nodes="allRunNodes"
-            :artifacts="artifactList"
-            :project-ref="routeProjectRef ?? run.projectRef"
-            :run="selectedRun"
-            :agent="selectedAgent"
-            :execution-label="nodeExecutionLabels[selectedNode.ref]"
-            @close="nodeInspectorOpen = false"
-            @activity="openNodeActivity"
-            @details="openSelectedDetails"
-          />
-        </ModalDialog>
-        <aside
           v-if="activityOpen"
-          ref="activityDrawer"
-          class="run-activity-overlay"
-          tabindex="-1"
-          :aria-label="$t('runs.activity')"
-          @keydown.esc.stop="closeActivity"
+          :title="
+            activityNodeRef
+              ? $t('runs.activityForNode', {
+                  name: activityNode?.displayName ?? '',
+                })
+              : $t('runs.activityAll')
+          "
+          size="xl"
+          @close="activityOpen = false"
         >
           <RunActivityDrawer
             :open="true"
@@ -1362,11 +1302,13 @@ onBeforeUnmount(() => {
             :artifacts="artifactList"
             :initiator-summary="runInputSummary"
             :initial-node-ref="activityNodeRef"
-            @close="closeActivity"
             @download="downloadArtifact"
           >
             <template
-              v-if="transcriptProblem || run.nextActions.includes('ADD_TURN')"
+              v-if="
+                transcriptProblem ||
+                (!activityNodeRef && run.nextActions.includes('ADD_TURN'))
+              "
               #composer
             >
               <ProblemNotice
@@ -1375,7 +1317,7 @@ onBeforeUnmount(() => {
                 compact
               />
               <form
-                v-if="run.nextActions.includes('ADD_TURN')"
+                v-if="!activityNodeRef && run.nextActions.includes('ADD_TURN')"
                 class="run-continuation"
                 @submit.prevent="continueRun"
               >
@@ -1388,6 +1330,7 @@ onBeforeUnmount(() => {
                   />
                 </label>
                 <AttachmentComposer
+                  v-if="canAttachToTurn"
                   ref="turnAttachmentComposer"
                   compact
                   purpose="SESSION_TURN"
@@ -1410,28 +1353,6 @@ onBeforeUnmount(() => {
               </form>
             </template>
           </RunActivityDrawer>
-        </aside>
-        <RunSessionDetailsDialog
-          v-if="selectedNode && nodeDetailsOpen && selectedRun"
-          :run="selectedRun"
-          :viewed-run="run"
-          :node="selectedNode"
-          :nodes="allRunNodes"
-          :events="eventList"
-          :history-problem="transcriptProblem"
-          :artifacts="artifactList"
-          :agent="selectedAgent"
-          :execution-label="nodeExecutionLabels[selectedNode.ref]"
-          @close="nodeDetailsOpen = false"
-          @download="downloadArtifact"
-        />
-        <ModalDialog
-          v-else-if="selectedNode && nodeDetailsOpen"
-          :title="selectedNode.displayName"
-          size="xl"
-          @close="nodeDetailsOpen = false"
-        >
-          <AsyncState :loading="!nodeRunProblem" :problem="nodeRunProblem" />
         </ModalDialog>
       </div>
       <section v-else class="run-empty-state">
@@ -1467,7 +1388,6 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
 }
 .run-page-body {
-  --run-activity-width: clamp(520px, 54%, 720px);
   position: relative;
   container-type: inline-size;
   container-name: run-workspace;
@@ -1707,30 +1627,10 @@ onBeforeUnmount(() => {
   inset: 0;
   background: var(--canvas);
 }
-.run-workspace--activity .graph-panel {
-  right: var(--run-activity-width);
-}
-.run-workspace--activity .run-workspace-toolbar {
-  left: calc((100% - var(--run-activity-width)) / 2);
-}
 .graph-panel__canvas {
   width: 100%;
   height: 100%;
   min-height: 0;
-}
-.run-activity-overlay {
-  position: absolute;
-  z-index: 24;
-  inset-block: 0;
-  right: 0;
-  display: flex;
-  width: var(--run-activity-width);
-  min-height: 0;
-  border: 0;
-  border-left: 1px solid var(--border);
-  outline: 0;
-  background: var(--surface);
-  box-shadow: -14px 0 36px rgba(16, 22, 30, 0.14);
 }
 .run-continuation {
   display: grid;
@@ -1759,78 +1659,10 @@ onBeforeUnmount(() => {
     border-right: 0;
     border-radius: 0 7px 7px 0;
   }
-  .run-workspace--activity .run-canvas-summary {
-    top: 70px;
-    width: min(360px, calc((100% - var(--run-activity-width)) / 2 - 86px));
-  }
-  .run-workspace--activity .run-canvas-summary__heading {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .run-workspace--activity .run-canvas-summary__heading strong {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .run-workspace--activity .run-canvas-summary__details > a {
-    grid-column: 1 / -1;
-  }
-  .run-workspace--activity .run-workspace-toolbar {
-    top: 70px;
-  }
 }
 @media (min-width: 761px) and (max-width: 1100px) {
-  .run-workspace-toolbar,
-  .run-workspace--activity .run-workspace-toolbar {
+  .run-workspace-toolbar {
     top: 84px;
-  }
-}
-@media (min-width: 761px) {
-  @container run-workspace (max-width: 1344px) {
-    .run-workspace--activity .run-canvas-summary {
-      top: 136px;
-      width: calc(100% - var(--run-activity-width) - 28px);
-      max-height: max(46px, calc(100% - 280px));
-      grid-template-rows: auto minmax(0, 1fr);
-      padding: 6px 8px;
-    }
-    .run-workspace--activity .run-canvas-summary__heading {
-      grid-template-columns: minmax(0, 1fr) auto 32px;
-      align-items: center;
-      gap: 6px;
-    }
-    .run-workspace--activity .run-canvas-summary__toggle {
-      display: inline-flex;
-      width: 32px;
-      height: 32px;
-      min-height: 32px;
-      padding: 0;
-    }
-    .run-workspace--activity
-      .run-canvas-summary__toggle[aria-expanded="true"]
-      svg {
-      transform: rotate(180deg);
-    }
-    .run-workspace--activity .run-canvas-summary__details {
-      display: none;
-    }
-    .run-workspace--activity .run-canvas-summary__details--expanded {
-      display: grid;
-      min-height: 0;
-      overflow: auto;
-    }
-    .run-workspace--activity .run-workspace-toolbar {
-      top: 84px;
-    }
-  }
-  @container run-workspace (max-width: 920px) {
-    .run-activity-overlay {
-      left: 0;
-      width: 100%;
-      min-width: 0;
-    }
-    .run-workspace--activity .graph-panel {
-      right: 0;
-    }
   }
 }
 @media (max-width: 760px) {
@@ -1856,7 +1688,7 @@ onBeforeUnmount(() => {
     grid-template-rows: 44px 16px;
     gap: 4px 2px;
   }
-  .graph-panel__canvas :deep(.graph-view-switch) {
+  .graph-panel__canvas :deep(.graph-toolbar__activity) {
     grid-column: 1 / span 2;
     grid-row: 1;
     justify-content: center;
@@ -1922,19 +1754,10 @@ onBeforeUnmount(() => {
     min-height: 0;
     overflow: auto;
   }
-  .run-workspace-toolbar,
-  .run-workspace--activity .run-workspace-toolbar {
+  .run-workspace-toolbar {
     top: 8px;
     left: 8px;
     transform: none;
-  }
-  .run-activity-overlay {
-    left: 0;
-    width: 100%;
-    min-width: 0;
-  }
-  .run-workspace--activity .graph-panel {
-    right: 0;
   }
 }
 </style>

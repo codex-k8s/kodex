@@ -10,7 +10,7 @@ import { runNodePresentationKey } from "@/features/runs/run-owner";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
 defineProps<NodeProps<RunGraphNodeData>>();
-const emit = defineEmits<{ select: [node: RunNode] }>();
+const emit = defineEmits<{ details: [node: RunNode] }>();
 const { t } = useI18n();
 
 function nodeIcon(type: RunNode["type"]): Component {
@@ -48,8 +48,9 @@ function nodeIcon(type: RunNode["type"]): Component {
     :aria-label="data.accessibleLabel"
     :aria-pressed="data.selected"
     :aria-busy="data.active || undefined"
-    @keydown.enter.stop.prevent="emit('select', data.node)"
-    @keydown.space.stop.prevent="emit('select', data.node)"
+    aria-haspopup="dialog"
+    @keydown.enter.stop.prevent="emit('details', data.node)"
+    @keydown.space.stop.prevent="emit('details', data.node)"
   >
     <Handle
       id="target"

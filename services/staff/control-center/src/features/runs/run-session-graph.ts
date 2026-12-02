@@ -38,9 +38,41 @@ export function indexRunSessionOwnership(
   return ownership;
 }
 
+// Служебный корень может обозначать сотрудника только при однозначной связи с его сессией.
+// Независимые ветви процесса сохраняются без выдуманной связи между ними.
+export function indexVisibleRunSessionOwnership(
+  nodes: RunNode[],
+): ReadonlyMap<string, string> {
+  const ownership = indexRunSessionOwnership(nodes);
+  const byRef = new Map(nodes.map((node) => [node.ref, node]));
+  const rootSessions = new Map<string, RunNode[]>();
+  for (const node of nodes) {
+    if (node.type !== "AGENT_EXECUTION" || !node.parentNodeRef) continue;
+    const rootRef = ownership.get(node.parentNodeRef);
+    const root = rootRef && byRef.get(rootRef);
+    if (!root || root.type !== "ROOT_PROCESS" || root.runRef !== node.runRef)
+      continue;
+    const attached = rootSessions.get(root.ref) ?? [];
+    attached.push(node);
+    rootSessions.set(root.ref, attached);
+  }
+  const visible = new Map<string, string>();
+  for (const [node, owner] of ownership) {
+    if (byRef.get(owner)?.type === "AGENT_EXECUTION") visible.set(node, owner);
+    else {
+      const candidates = rootSessions.get(owner);
+      if (candidates?.length === 1 && candidates[0])
+        visible.set(node, candidates[0].ref);
+    }
+  }
+  return visible;
+}
+
 export function projectRunSessionGraph(graph: RunGraph): RunGraph {
-  const ownership = indexRunSessionOwnership(graph.nodes);
-  const nodes = graph.nodes.filter(isRunSessionNode);
+  const ownership = indexVisibleRunSessionOwnership(graph.nodes);
+  const nodes = graph.nodes
+    .filter((node) => node.type === "AGENT_EXECUTION")
+    .sort(compareRunSessionOrder);
   const nodeRefs = new Set(nodes.map((node) => node.ref));
   const edges: RunEdge[] = [];
   const projectedEdges = new Set<string>();
@@ -64,6 +96,15 @@ export function projectRunSessionGraph(graph: RunGraph): RunGraph {
   }
 
   return { ...graph, nodes, edges };
+}
+
+export function compareRunSessionOrder(left: RunNode, right: RunNode): number {
+  return (
+    Number(Boolean(right.startedAt)) - Number(Boolean(left.startedAt)) ||
+    (left.startedAt ?? "").localeCompare(right.startedAt ?? "") ||
+    left.createdAt.localeCompare(right.createdAt) ||
+    left.ref.localeCompare(right.ref)
+  );
 }
 
 export function resolveRunSessionSelection(

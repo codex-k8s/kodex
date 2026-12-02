@@ -48,6 +48,7 @@ const props = withDefaults(
     groupTools?: boolean;
     activeItemId?: string | null;
     closedExecutionKeys?: readonly string[];
+    chronological?: boolean;
   }>(),
   { embedded: false, groupTools: true, closedExecutionKeys: () => [] },
 );
@@ -65,6 +66,13 @@ const displayItems = computed(() =>
     activeItemId.value,
     props.closedExecutionKeys,
   ).map((item) => {
+    const metadata = item.toolCall && toolMetadata(item.toolCall);
+    const toolResult = item.toolCall
+      ? {
+          metadata,
+          response: metadata ? undefined : toolResponse(item.toolCall),
+        }
+      : undefined;
     const text = (
       value: string | undefined,
       messageKind = item.messageKind,
@@ -95,6 +103,7 @@ const displayItems = computed(() =>
           : undefined;
       return {
         ...item,
+        toolResult,
         summary: key ? t(key) : item.summary,
         completedServiceHistory,
         compactIntegrationSuccess: false,
@@ -105,6 +114,7 @@ const displayItems = computed(() =>
     const compactIntegrationSuccess = isStandaloneIntegrationSuccess(item);
     return {
       ...item,
+      toolResult,
       summary,
       progress,
       compactIntegrationSuccess,
@@ -358,6 +368,70 @@ function structuredToolResult(result: string): boolean {
     return false;
   }
 }
+const protectedToolField =
+  /credential|authorization|password|token|secret|cookie|private[_-]?key|base64|raw|payload/i;
+const opaqueToolRef =
+  /\b(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}\b/g;
+function sanitizeToolValue(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") return value.replace(opaqueToolRef, "—");
+  if (typeof value !== "object" || value === null) return value;
+  if (depth >= 5) return "—";
+  if (Array.isArray(value))
+    return value.map((entry) => sanitizeToolValue(entry, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !protectedToolField.test(key))
+      .map(([key, field]) => [key, sanitizeToolValue(field, depth + 1)]),
+  );
+}
+function formatToolCode(value: unknown): string {
+  return JSON.stringify(sanitizeToolValue(value), null, 2) ?? "";
+}
+function toolMetadata(tool: NonNullable<RunActivityItem["toolCall"]>) {
+  const result = tool.safeResult.trim();
+  if (
+    isAssistantPlanToolReceipt(tool) ||
+    integrationToolPresentationState(tool) ||
+    (["read_file", "read_task_session", "get_workflow_catalog"].includes(
+      tool.tool,
+    ) &&
+      structuredToolResult(result)) ||
+    ([
+      "propose_run_metadata",
+      "propose_assistant_metadata",
+      "delegate_agent",
+    ].includes(tool.tool) &&
+      new RegExp(`^${tool.tool}:(?:run|cnv)_[a-zA-Z0-9_-]{8,96}$`).test(
+        result,
+      )) ||
+    (managedTools.has(tool.tool) && result === `${tool.tool}:completed`) ||
+    (tool.state === "FAILED" && /^[A-Z][A-Z0-9_]{0,127}$/.test(result))
+  )
+    return structuredToolResult(result)
+      ? JSON.stringify(sanitizeToolValue(JSON.parse(result)))
+      : result.replace(opaqueToolRef, "—");
+  return undefined;
+}
+function toolResponse(tool: NonNullable<RunActivityItem["toolCall"]>) {
+  const result = tool.safeResult.trim();
+  if (
+    !result ||
+    nativeResultLabel(tool) ||
+    ["COMPLETED", "RUNNING", "TOOL_UNAVAILABLE"].includes(result) ||
+    result.startsWith("i18n:") ||
+    result === `${tool.tool}:completed`
+  )
+    return undefined;
+  const code = structuredToolResult(result)
+    ? formatToolCode(JSON.parse(result))
+    : result.replace(opaqueToolRef, "—");
+  const characters = [...code];
+  const limit = 1800;
+  return {
+    code: characters.slice(0, limit).join(""),
+    truncated: characters.length > limit,
+  };
+}
 function toolPreview(
   toolCall: NonNullable<RunActivityItem["toolCall"]>,
   working: boolean,
@@ -377,6 +451,7 @@ function toolPreview(
     )
   )
     return undefined;
+  const result = toolCall.safeResult.trim();
   return (toolCall.state === "SUCCEEDED" &&
     managedTools.has(toolCall.tool) &&
     (toolCall.safeResult === `${toolCall.tool}:completed` ||
@@ -390,7 +465,9 @@ function toolPreview(
     isAssistantPlanToolReceipt(toolCall) ||
     Boolean(integrationToolPresentationState(toolCall))
     ? undefined
-    : toolCall.safeResult || undefined;
+    : structuredToolResult(result)
+      ? JSON.stringify(sanitizeToolValue(JSON.parse(result)))
+      : result || undefined;
 }
 
 function compactServiceRow(item: (typeof displayItems.value)[number]): boolean {
@@ -460,18 +537,21 @@ const following = ref(true);
 const historicalLimit = ref(50);
 
 const sections = computed(() =>
-  [false, true].map((historical) => {
+  (props.chronological ? [false] : [false, true]).map((historical) => {
     const groups: {
       id: string;
       items: (typeof displayItems.value)[number][];
       tools: boolean;
     }[] = [];
-    const entries = displayItems.value.filter(
-      (entry) => entry.historical === historical,
-    );
-    for (const item of historical
-      ? entries.slice(-historicalLimit.value)
-      : entries) {
+    const entries = props.chronological
+      ? [...displayItems.value].sort(
+          (left, right) =>
+            Date.parse(left.occurredAt) - Date.parse(right.occurredAt) ||
+            (left.sequence ?? 0) - (right.sequence ?? 0) ||
+            left.id.localeCompare(right.id),
+        )
+      : displayItems.value.filter((entry) => entry.historical === historical);
+    for (const item of entries) {
       const last = groups.at(-1);
       if (
         props.groupTools &&
@@ -483,10 +563,35 @@ const sections = computed(() =>
         last.items.push(item);
       } else groups.push({ id: item.id, items: [item], tools: false });
     }
-    for (const group of groups) group.tools = group.items.length >= 4;
-    return { historical, groups, total: entries.length };
+    let remaining =
+      historical || props.chronological
+        ? Math.max(0, entries.length - historicalLimit.value)
+        : 0;
+    const visibleGroups = groups.flatMap((group) => {
+      if (remaining >= group.items.length) {
+        remaining -= group.items.length;
+        return [];
+      }
+      const items = group.items.slice(remaining);
+      remaining = 0;
+      return [{ ...group, items, tools: group.items.length >= 4 }];
+    });
+    return { historical, groups: visibleGroups, total: entries.length };
   }),
 );
+
+async function showEarlier(): Promise<void> {
+  const element = log.value;
+  const previousHeight = element?.scrollHeight ?? 0;
+  const previousTop = element?.scrollTop ?? 0;
+  historicalLimit.value += 50;
+  await nextTick();
+  if (element) {
+    if (!element.contains(document.activeElement))
+      element.focus({ preventScroll: true });
+    element.scrollTop = previousTop + element.scrollHeight - previousHeight;
+  }
+}
 
 function onScroll(): void {
   const element = log.value;
@@ -545,6 +650,7 @@ function bytes(value: number): string {
     :class="{ 'run-transcript--embedded': embedded }"
     :role="embedded ? undefined : 'log'"
     :aria-live="embedded ? undefined : 'polite'"
+    tabindex="-1"
     @scroll.passive="onScroll"
   >
     <ModelMeasurements :items="props.items" />
@@ -559,12 +665,21 @@ function bytes(value: number): string {
           · {{ section.total }}
         </summary>
         <button
-          v-if="section.historical && section.total > historicalLimit"
+          v-if="
+            (section.historical || chronological) &&
+            section.total > historicalLimit
+          "
           type="button"
           class="button button--ghost"
-          @click="historicalLimit += 50"
+          @click="showEarlier"
         >
-          {{ $t("runs.earlierServiceHistory") }}
+          {{
+            $t(
+              chronological
+                ? "runs.activityOlder"
+                : "runs.earlierServiceHistory",
+            )
+          }}
         </button>
         <ol class="run-activity-list">
           <template v-for="group in section.groups" :key="group.id">
@@ -660,6 +775,15 @@ function bytes(value: number): string {
                         ? toolLabel(item.toolCall)
                         : item.actor || $t("runs.platformActor")
                     }}</strong>
+                    <span v-if="item.toolCall && item.actor">{{
+                      item.actor
+                    }}</span>
+                    <span
+                      v-if="
+                        item.contextLabel && item.contextLabel !== item.actor
+                      "
+                      >{{ item.contextLabel }}</span
+                    >
                     <span v-if="item.phase" class="run-transcript__phase">{{
                       $t(`runs.messagePhases.${item.phase}`)
                     }}</span>
@@ -744,30 +868,31 @@ function bytes(value: number): string {
                                 </dd>
                               </template>
                             </dl>
-                            <SafeStructuredData
-                              v-if="
-                                Object.keys(
-                                  nativeOtherParameters(item.toolCall),
-                                ).length
-                              "
-                              :value="nativeOtherParameters(item.toolCall)"
-                            />
                           </template>
-                          <SafeStructuredData
-                            v-else
-                            :value="item.toolCall.safeParameters"
-                          />
+                          <pre
+                            class="run-tool-code"
+                            tabindex="0"
+                          ><code>{{ formatToolCode(nativeTools.has(item.toolCall.tool) ? nativeOtherParameters(item.toolCall) : item.toolCall.safeParameters) }}</code></pre>
                         </section>
                         <section>
                           <strong>{{ $t("runs.toolResult") }}</strong>
                           <p v-if="nativeResultLabel(item.toolCall)">
                             {{ nativeResultLabel(item.toolCall) }}
                           </p>
+                          <template v-if="item.toolResult?.response">
+                            <pre
+                              class="run-tool-code"
+                              tabindex="0"
+                            ><code>{{ item.toolResult.response.code }}</code></pre>
+                            <small v-if="item.toolResult.response.truncated">{{
+                              $t("runs.toolResultTruncated")
+                            }}</small>
+                          </template>
+                          <p v-else>{{ $t("runs.toolResultUnavailable") }}</p>
                           <SafeMarkdown
-                            v-else-if="item.toolCall.safeResult"
-                            :content="item.toolCall.safeResult"
+                            v-if="item.toolResult?.metadata"
+                            :content="item.toolResult.metadata"
                           />
-                          <p v-else>{{ $t("common.noData") }}</p>
                         </section>
                         <details
                           v-if="nativeTools.has(item.toolCall.tool)"
@@ -897,7 +1022,10 @@ function bytes(value: number): string {
                       {{ $t("serverMessages.INTEGRATION_ADMISSION_BLOCKED") }}
                     </p>
                     <SafeMarkdown
-                      v-if="toolPreview(item.toolCall, item.working)"
+                      v-if="
+                        !item.toolResult?.response?.truncated &&
+                        toolPreview(item.toolCall, item.working)
+                      "
                       :content="toolPreview(item.toolCall, item.working) ?? ''"
                       class="run-transcript__preview"
                     />
@@ -1017,6 +1145,14 @@ function bytes(value: number): string {
 </template>
 
 <style scoped>
+.run-tool-code {
+  max-height: 16rem;
+  padding: 8px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+}
 .run-transcript {
   position: relative;
   min-height: 0;

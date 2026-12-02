@@ -18,6 +18,21 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func TestPresentationToolSafeResult(t *testing.T) {
+	run := map[string]any{"ok": true, "run_ref": "run_fixture123456", "summary": "PRIVATE_CANARY"}
+	if result := safeToolCallResult("propose_run_metadata", run, nil); result != `{"ok":true,"run_ref":"run_fixture123456"}` {
+		t.Fatalf("run metadata projection = %q", result)
+	}
+	conversation := map[string]any{"ok": true, "conversation_ref": "cnv_fixture123456", "title_revision": int64(4), "title": "PRIVATE_CANARY"}
+	if result := safeToolCallResult("propose_assistant_metadata", conversation, nil); result != `{"conversation_ref":"cnv_fixture123456","ok":true,"title_revision":4}` {
+		t.Fatalf("assistant metadata projection = %q", result)
+	}
+	conversation["title_revision"] = int64(0)
+	if result := safeToolCallResult("propose_assistant_metadata", conversation, nil); result != "TOOL_UNAVAILABLE" {
+		t.Fatalf("invalid assistant metadata projection = %q", result)
+	}
+}
+
 // toolProjectionOwner injects receipt transport failures and counts synthetic invocation dispatches.
 // It models lost acknowledgements without granting authority, calling an API or accessing a database.
 // toolProjectionOwner подставляет transport failures receipt и считает synthetic invocation dispatch.
