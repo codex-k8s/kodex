@@ -1659,6 +1659,9 @@ const ru = {
   },
   runtime: {
     environmentNotActive: "Окружение не активно.",
+    editEnvironment: "Редактировать окружение",
+    environmentCannotBind: "Пока нельзя привязать",
+    viewEnvironment: "Просмотреть окружение",
     environmentPublishedMissing: "Нет опубликованной версии окружения.",
     environmentPromotedMissing: "Нет допущенного образа для окружения.",
     environmentContractStale:
@@ -6755,6 +6758,9 @@ const en = {
   runtime: {
     ...ru.runtime,
     environmentNotActive: "The environment is not active.",
+    editEnvironment: "Edit environment",
+    environmentCannotBind: "Unavailable for binding",
+    viewEnvironment: "View environment",
     environmentPublishedMissing: "The environment has no published version.",
     environmentPromotedMissing: "The environment has no admitted image.",
     environmentContractStale:

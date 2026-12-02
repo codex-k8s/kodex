@@ -3,6 +3,7 @@ import {
   bindAgentRuntimeEnvironment,
   createConfigOverlayDraft,
   getAgentRuntimeConfiguration,
+  getRuntimeEnvironmentSet,
   listRuntimeEnvironmentSets,
   listOrganizationRuntimeEnvironmentSets,
   listRuntimeSelections,
@@ -51,6 +52,25 @@ export async function loadAgentRuntime(
         await unwrap(
           getAgentRuntimeConfiguration({
             path: { agentRef },
+            signal: requestSignal(signal),
+          }),
+        )
+      ).data,
+    undefined,
+    signal,
+  );
+}
+
+export function loadRuntimeEnvironment(
+  environmentRef: string,
+  signal?: AbortSignal,
+): Promise<RuntimeEnvironmentSet> {
+  return readWithRetry(
+    async () =>
+      (
+        await unwrap(
+          getRuntimeEnvironmentSet({
+            path: { environmentRef },
             signal: requestSignal(signal),
           }),
         )
@@ -172,6 +192,7 @@ export async function searchRuntimeEnvironments(
   search: string,
   pageToken?: string,
   pageSize = 30,
+  signal?: AbortSignal,
 ): Promise<RuntimeEnvironmentPage> {
   if (!projectRef) {
     let cursor = pageToken;
@@ -191,10 +212,12 @@ export async function searchRuntimeEnvironments(
                   ...(cursor ? { pageToken: cursor } : {}),
                   pageSize,
                 },
-                signal: requestSignal(),
+                signal: requestSignal(signal),
               }),
             )
           ).data,
+        undefined,
+        signal,
       );
       items.push(...page.items.filter((item) => !item.projectRef));
       cursor = page.nextPageToken;
@@ -213,9 +236,11 @@ export async function searchRuntimeEnvironments(
               ...(pageToken ? { pageToken } : {}),
               pageSize,
             },
-            signal: requestSignal(),
+            signal: requestSignal(signal),
           }),
         )
       ).data,
+    undefined,
+    signal,
   );
 }
