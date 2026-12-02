@@ -14,6 +14,7 @@ import (
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
 	"github.com/codex-k8s/kodex/libs/go/httpserver"
+	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/transportprofile"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
 	secretbrokerv1 "github.com/codex-k8s/kodex/libs/go/secretbrokerapi/gen/secretbroker/v1"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
@@ -95,21 +96,23 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 		Target: config.SecretBrokerTarget, TLSServerName: config.SecretBrokerTLSServerName, CAFile: config.ControlPlaneCAFile,
 		ResolverTarget: config.ControlPlaneTarget, ResolverTLSServerName: config.ControlPlaneTLSServerName, ResolverCAFile: config.ControlPlaneCAFile,
 		ClientCertificateFile: config.ControlPlaneCertificateFile, ClientPrivateKeyFile: config.ControlPlanePrivateKeyFile, ApplicationGrantFile: config.ApplicationGrantFile,
-		ExpectedIssuerUID: issuerUID, ExpectedIssuerGID: issuerGID, DialTimeout: config.RequestTimeout, Operations: integrationBrokerOperations(config.SSHInvocationCapacity)})
+		ExpectedIssuerUID: issuerUID, ExpectedIssuerGID: issuerGID, DialTimeout: config.RequestTimeout, Operations: integrationBrokerOperations(config)})
 	if err != nil {
 		return err
 	}
 	dependencies = append(dependencies, serviceruntime.ShutdownOperation{Name: "broker client", Timeout: config.ShutdownTimeout / 4, Run: func(context.Context) error { return broker.Close() }})
-	brokerConsumers, err = newKubernetesHealthRegistry(lifecycle, config.InstanceID, adapter, secretbrokerv1.NewManagedKubernetesServiceClient(broker.ManagedKubernetesBrokerConnection()), control.KubernetesOperations)
-	if err != nil {
-		return err
-	}
-	brokerConsumers.SSH, err = newSSHConfiguredConsumer(lifecycle, config, adapter, secretbrokerv1.NewManagedSSHServiceClient(broker.SSHIdentityBrokerConnection()))
-	if err != nil {
-		return err
-	}
-	if err := checkBrokerIdentityDelivery(startup, brokerConsumers); err != nil {
-		return err
+	if config.RPCProfile != transportprofile.TrustedCluster {
+		brokerConsumers, err = newKubernetesHealthRegistry(lifecycle, config.InstanceID, adapter, secretbrokerv1.NewManagedKubernetesServiceClient(broker.ManagedKubernetesBrokerConnection()), control.KubernetesOperations)
+		if err != nil {
+			return err
+		}
+		brokerConsumers.SSH, err = newSSHConfiguredConsumer(lifecycle, config, adapter, secretbrokerv1.NewManagedSSHServiceClient(broker.SSHIdentityBrokerConnection()))
+		if err != nil {
+			return err
+		}
+		if err := checkBrokerIdentityDelivery(startup, brokerConsumers); err != nil {
+			return err
+		}
 	}
 	sshWorker := &sshComposeWorker{control: control, broker: secretbrokerv1.NewRuntimeCredentialProjectionServiceClient(broker.SSHComposeCredentialConnection()), adapter: adapter, config: config}
 	technical, err := httpserver.New(httpserver.StandardProcessConfig(config.TechnicalListen), readiness, metrics.PrometheusHandler())

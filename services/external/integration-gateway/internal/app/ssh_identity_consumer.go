@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"sync/atomic"
+
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
+	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/transportprofile"
 	sb "github.com/codex-k8s/kodex/libs/go/secretbrokerapi/gen/secretbroker/v1"
 	"github.com/codex-k8s/kodex/services/external/integration-gateway/internal/integration"
-	"sync/atomic"
 )
 
 // sshIdentityConsumer forwards health work and optionally owns finite invocation activities through the fixed broker-purpose path; the default Run remains health-only until qualified mixed composition.
@@ -87,12 +89,15 @@ func (consumer *sshIdentityConsumer) Failure() <-chan struct{} {
 	return consumer.activities.failure
 }
 
-// integrationBrokerOperations combines the registered purpose methods with the unchanged Compose projection; execution and reconciliation stay closed at capacity zero.
-// integrationBrokerOperations объединяет registered purpose methods с прежней Compose projection; execution и reconciliation остаются закрытыми при capacity zero.
-func integrationBrokerOperations(sshCapacity uint32) map[string]string {
+// integrationBrokerOperations keeps the trusted broker client within the Compose projection contract and selects protected purpose methods according to configured SSH capacity.
+// integrationBrokerOperations ограничивает клиент trusted-профиля контрактом выдачи данных Compose и выбирает методы защищённого профиля по настроенной ёмкости SSH.
+func integrationBrokerOperations(config Config) map[string]string {
+	if config.RPCProfile == transportprofile.TrustedCluster {
+		return controlplaneclient.SSHComposeCredentialProjectionOperations()
+	}
 	operations := integrationGatewayHealthBrokerOperations()
 	operations["ssh.health.probe"] = controlplaneclient.SSHIdentityBrokerOperations()["ssh.health.probe"]
-	if sshCapacity != 0 {
+	if config.SSHInvocationCapacity != 0 {
 		registered := controlplaneclient.SSHIdentityBrokerOperations()
 		operations["ssh.execute"] = registered["ssh.execute"]
 		operations["ssh.reconcile"] = registered["ssh.reconcile"]

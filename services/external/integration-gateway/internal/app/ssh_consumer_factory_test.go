@@ -2,10 +2,13 @@ package app
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
+	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/transportprofile"
 	sb "github.com/codex-k8s/kodex/libs/go/secretbrokerapi/gen/secretbroker/v1"
 	"github.com/codex-k8s/kodex/services/external/integration-gateway/internal/integration"
 )
@@ -58,7 +61,7 @@ func TestSSHConsumerFactoryKeepsHealthAndCapacitySeparate(t *testing.T) {
 // TestSSHBrokerProfileKeepsDisabledExecutionClosed сравнивает actual generated method names и доказывает отсутствие generic credential либо KUBE stream authority в factory.
 func TestSSHBrokerProfileKeepsDisabledExecutionClosed(t *testing.T) {
 	for _, capacity := range []uint32{0, 1} {
-		operations := integrationBrokerOperations(capacity)
+		operations := integrationBrokerOperations(Config{SSHInvocationCapacity: capacity})
 		if operations["ssh.health.probe"] != sb.ManagedSSHService_ProbeSSHIdentity_FullMethodName || operations["kubernetes.execute"] != sb.ManagedKubernetesService_ExecuteManagedKubernetesOperation_FullMethodName {
 			t.Fatal("purpose health registry lost the real generated method")
 		}
@@ -76,6 +79,15 @@ func TestSSHBrokerProfileKeepsDisabledExecutionClosed(t *testing.T) {
 	}
 }
 
+// TestTrustedBrokerAllowsOnlyComposeProjection verifies the trusted client selects exactly the existing server-owned projection operations before startup.
+// TestTrustedBrokerAllowsOnlyComposeProjection проверяет, что клиент trusted-профиля выбирает только действующие серверные операции выдачи данных Compose до запуска.
+func TestTrustedBrokerAllowsOnlyComposeProjection(t *testing.T) {
+	operations := integrationBrokerOperations(Config{RPCProfile: transportprofile.TrustedCluster})
+	if !maps.Equal(operations, controlplaneclient.SSHComposeCredentialProjectionOperations()) {
+		t.Fatal("trusted client operations differ from the broker projection contract")
+	}
+}
+
 // TestSSHInvocationCapacityConfiguration rejects invalid process values before Dial while retaining explicit zero by default; it grants no claim authority.
 // TestSSHInvocationCapacityConfiguration отвергает неверные process values до Dial и сохраняет explicit zero по умолчанию; claim authority не выдаётся.
 func TestSSHInvocationCapacityConfiguration(t *testing.T) {
@@ -87,5 +99,14 @@ func TestSSHInvocationCapacityConfiguration(t *testing.T) {
 		if (err == nil) != valid || valid && config.SSHInvocationCapacity > 4 {
 			t.Fatal("SSH capacity crossed the process bound")
 		}
+	}
+	t.Setenv("KODEX_RPC_PROFILE", transportprofile.TrustedCluster)
+	t.Setenv("INTEGRATION_GATEWAY_SSH_INVOCATION_CAPACITY", "1")
+	if _, err := loadConfig(); err == nil {
+		t.Fatal("trusted profile accepted protected SSH execution capacity")
+	}
+	t.Setenv("INTEGRATION_GATEWAY_SSH_INVOCATION_CAPACITY", "0")
+	if _, err := loadConfig(); err != nil {
+		t.Fatal("trusted profile rejected ordinary integration configuration")
 	}
 }
