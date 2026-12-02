@@ -42,13 +42,14 @@ func (owner *Owner) CompleteSSHIdentityHealthProbe(ctx context.Context, binding 
 		return managedssh.HealthReceipt{}, sshrepo.ErrIdentityUnavailable
 	}
 	request := &cp.CompleteSSHIdentityHealthProbeRequest{Binding: sshHealthOwnerBinding(binding), AttemptRef: admission.AttemptRef, SnapshotDigest: admission.SnapshotDigest, Outcome: cp.ManagedSSHHealthOutcome_MANAGED_SSH_HEALTH_OUTCOME_UNAVAILABLE}
-	if observation.ObservedSubjectDigest != "" || !observation.QualifiedUntil.IsZero() {
-		if !managedssh.Digest(observation.ObservedSubjectDigest) || observation.QualifiedUntil.IsZero() || observation.QualifiedUntil.Nanosecond() != 0 {
+	if observation != (managedssh.HealthObservation{}) {
+		if !managedssh.Digest(observation.ObservedSubjectDigest) || observation.QualifiedUntil.IsZero() || observation.QualifiedUntil.Nanosecond() != 0 || !observation.TargetDisplay.Valid() {
 			return managedssh.HealthReceipt{}, sshrepo.ErrIdentityRejected
 		}
 		request.Outcome = cp.ManagedSSHHealthOutcome_MANAGED_SSH_HEALTH_OUTCOME_AUTHENTICATED
 		request.ObservedSubjectDigest = observation.ObservedSubjectDigest
 		request.QualifiedUntil = timestamppb.New(observation.QualifiedUntil)
+		request.TargetHost, request.TargetLogin = observation.TargetDisplay.Host, observation.TargetDisplay.Login
 		if request.QualifiedUntil.CheckValid() != nil {
 			return managedssh.HealthReceipt{}, sshrepo.ErrIdentityRejected
 		}

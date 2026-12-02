@@ -161,6 +161,7 @@ type Capability struct {
 	AllowedApprovalPolicies []string               `yaml:"allowedApprovalPolicies" json:"allowedApprovalPolicies"`
 	ResourceScope           ResourceScope          `yaml:"resourceScope" json:"resourceScope"`
 	ApprovalScope           *ApprovalScopeContract `yaml:"approvalScope,omitempty" json:"approvalScope,omitempty"`
+	PreviewFields           []EffectPreviewField   `yaml:"previewFields,omitempty" json:"previewFields,omitempty"`
 	InputFields             []Field                `yaml:"inputFields" json:"inputFields"`
 	OutputFields            []Field                `yaml:"outputFields" json:"outputFields"`
 	Execution               Execution              `yaml:"execution" json:"execution"`
@@ -906,6 +907,11 @@ func validate(result *Package) error {
 			openAPIOperationIDs[capability.OpenAPI.OperationID] = struct{}{}
 		} else if capability.OpenAPI != nil || capability.Execution.Idempotency == string(IdempotencyOneAttempt) && result.Spec.Adapter != string(AdapterKubernetes) && !(result.Spec.Adapter == string(AdapterSSHTarget) && result.Metadata.Key == SSHExecuteDefinitionKey && capability.Operation == "ssh.execute") {
 			return errors.New("integration capability exceeds adapter contract")
+		}
+		if len(capability.PreviewFields) > 0 {
+			if _, err := capability.EffectPreviewInputs(); err != nil {
+				return err
+			}
 		}
 		if _, exists := capabilityOperations[capability.Operation]; exists {
 			return errors.New("integration package operation is duplicated")

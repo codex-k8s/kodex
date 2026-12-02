@@ -211,6 +211,9 @@ message CompleteSSHIdentityHealthProbeRequest {
  ManagedSSHHealthOutcome outcome = 4;
  string observed_subject_digest = 5;
  google.protobuf.Timestamp qualified_until = 6;
+ // Display-only literals from the authenticated operator profile. The pair is absent on older receipts.
+ string target_host = 7;
+ string target_login = 8;
 }
 message CompleteSSHIdentityHealthProbeResponse {
  string test_ref = 1;

@@ -1,13 +1,20 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import { integrationEffectPreview } from "@/features/workboard/integration-effect-preview";
+import {
+  canApproveIntegrationPreview,
+  integrationEffectPreview,
+} from "@/features/workboard/integration-effect-preview";
 import type { IntegrationIntent } from "@/shared/api/generated/openapi/types.gen";
+import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import SafeStructuredData from "@/shared/ui/SafeStructuredData.vue";
 
 // Обе поверхности согласования используют только безопасную owner-проекцию:
 // raw input и неизвестные preview-поля не получают запасного отображения.
-const props = defineProps<{ intent: IntegrationIntent }>();
+const props = defineProps<{
+  intent: IntegrationIntent;
+  detailsOnly?: boolean;
+}>();
 const { t } = useI18n();
 const risk = computed(() => {
   const value = props.intent.effectPreview.risk;
@@ -48,6 +55,9 @@ const approvalScope = computed<ApprovalScopePreview | undefined>(() => {
   return scope as ApprovalScopePreview;
 });
 const effect = computed(() => integrationEffectPreview(props.intent));
+const approvalAvailable = computed(() =>
+  canApproveIntegrationPreview(props.intent),
+);
 const hasTechnicalPreview = computed(
   () => Object.keys(effect.value.technical).length > 0,
 );
@@ -73,6 +83,8 @@ function effectFieldLabel(key: string): string {
       tree_sha: true,
       bundle_sha256: true,
       runtime_image: true,
+      ssh_host: true,
+      ssh_login: true,
     },
     key,
   )
@@ -93,13 +105,21 @@ function effectFieldLabel(key: string): string {
       }}
     </h3>
     <dl>
-      <div v-if="effect.repositoryName">
+      <div v-if="!detailsOnly && effect.repositoryName">
         <dt>{{ $t("decisions.integrationRepository") }}</dt>
         <dd>{{ effect.repositoryName }}</dd>
       </div>
-      <div>
+      <div v-if="!detailsOnly">
         <dt>{{ $t("integrations.connections") }}</dt>
         <dd>{{ intent.connectionName }}</dd>
+      </div>
+      <div v-if="!detailsOnly && effect.operationLabel">
+        <dt>{{ $t("decisions.integrationOperation") }}</dt>
+        <dd>{{ effect.operationLabel }}</dd>
+      </div>
+      <div v-if="!detailsOnly && effect.targetLabel && !effect.repositoryName">
+        <dt>{{ $t("decisions.integrationTarget") }}</dt>
+        <dd>{{ effect.targetLabel }}</dd>
       </div>
       <div>
         <dt>{{ $t("decisions.integrationRiskLabel") }}</dt>
@@ -111,21 +131,64 @@ function effectFieldLabel(key: string): string {
     <p v-if="!effect.complete" class="decision-preview-warning" role="status">
       {{ $t("decisions.integrationPreviewIncomplete") }}
     </p>
+    <p
+      v-if="!detailsOnly && !approvalAvailable"
+      class="decision-preview-warning"
+      role="status"
+    >
+      {{ $t("decisions.integrationPreviewApprovalBlocked") }}
+    </p>
     <section v-if="effect.fields.length" class="decision-effect-fields">
-      <h4>{{ $t("decisions.integrationParameters") }}</h4>
+      <h4>{{ $t("decisions.integrationMoreParameters") }}</h4>
       <dl>
         <div
           v-for="field in effect.fields"
           :key="field.key"
           :class="{
-            'decision-effect-field--text': typeof field.value === 'string',
+            'decision-effect-field--text':
+              typeof field.value === 'string' &&
+              (field.format !== 'SHORT_TEXT' || field.value.length > 512),
+            'decision-effect-field--important': field.important,
           }"
         >
-          <dt>{{ effectFieldLabel(field.key) }}</dt>
+          <dt>{{ field.label ?? effectFieldLabel(field.key) }}</dt>
           <dd>
-            <span v-if="field.hidden">{{
+            <span v-if="field.missing">{{ $t("common.unavailable") }}</span>
+            <span v-else-if="field.hidden">{{
               $t("decisions.integrationValueHidden")
             }}</span>
+            <component
+              v-else-if="
+                typeof field.value === 'string' &&
+                field.format &&
+                (field.format !== 'SHORT_TEXT' || field.value.length > 512)
+              "
+              :is="field.value.length > 512 ? 'details' : 'div'"
+              class="decision-effect-disclosure"
+            >
+              <summary v-if="field.value.length > 512">
+                {{ $t("common.details") }}
+              </summary>
+              <SafeMarkdown
+                v-if="field.format === 'MARKDOWN'"
+                :content="field.value"
+                class="decision-effect-value"
+                literal
+              />
+              <pre
+                v-else-if="
+                  field.format === 'CODE' || field.format === 'STRUCTURED'
+                "
+                class="decision-effect-value"
+                tabindex="0"
+              ><code>{{ field.value }}</code></pre>
+              <p
+                v-else
+                class="decision-effect-value decision-effect-value--multiline"
+              >
+                {{ field.value }}
+              </p>
+            </component>
             <SafeStructuredData
               v-else
               :value="field.value"
@@ -147,7 +210,12 @@ function effectFieldLabel(key: string): string {
           <dt>
             <code>{{ approvalPathLabel(field.path) }}</code>
           </dt>
-          <dd><SafeStructuredData :value="field.value" literal /></dd>
+          <dd>
+            <span v-if="field.value === null">{{
+              $t("decisions.integrationValueHidden")
+            }}</span>
+            <SafeStructuredData v-else :value="field.value" literal />
+          </dd>
         </div>
       </dl>
       <p>{{ $t("decisions.approvalScopeMutable") }}</p>
@@ -157,7 +225,7 @@ function effectFieldLabel(key: string): string {
         </li>
       </ul>
     </section>
-    <section class="decision-resource-scope">
+    <section v-if="!detailsOnly" class="decision-resource-scope">
       <h4>{{ $t("integrations.resourceScope") }}</h4>
       <SafeStructuredData :value="intent.resourceScope.values" literal />
     </section>
@@ -240,6 +308,9 @@ function effectFieldLabel(key: string): string {
   margin: 0;
   overflow-wrap: anywhere;
 }
+.decision-effect-field--important > dt {
+  font-weight: 600;
+}
 .decision-preview-warning {
   color: var(--warning);
 }
@@ -247,6 +318,19 @@ function effectFieldLabel(key: string): string {
   display: block;
   max-height: 16rem;
   overflow: auto;
+}
+.decision-effect-value--multiline {
+  white-space: pre-wrap;
+}
+.decision-effect-disclosure summary {
+  cursor: pointer;
+  color: var(--accent-strong);
+}
+.decision-effect-disclosure pre {
+  padding: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface);
 }
 small.decision-preview-warning {
   display: block;

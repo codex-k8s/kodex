@@ -53,7 +53,15 @@ func integrationScopedGatePreview(capability integrationpackage.Capability, inpu
 	}
 	sort.Strings(mutable)
 	selected := any(resolved.Values)
-	if !showValues {
+	valuesComplete := showValues
+	if showValues {
+		for i, value := range resolved.Values {
+			if integrationpackage.ProtectedEffectPreviewKey(value.Path) || !safeGatePreviewData(value.Value, 0) {
+				resolved.Values[i].Value = nil
+				valuesComplete = false
+			}
+		}
+	} else {
 		redacted := make([]map[string]string, 0, len(resolved.Values))
 		for _, value := range resolved.Values {
 			redacted = append(redacted, map[string]string{"path": value.Path, "type": value.Type})
@@ -68,7 +76,7 @@ func integrationScopedGatePreview(capability integrationpackage.Capability, inpu
 	if err != nil {
 		return nil, errs.ErrUnavailable
 	}
-	return map[string]any{"selected": selected, "mutablePaths": mutable, "scopeDigest": resolved.Digest,
+	return map[string]any{"selected": selected, "mutablePaths": mutable, "scopeDigest": resolved.Digest, "valuesComplete": valuesComplete,
 		"consentPolicy": map[string]any{"maxDurationSeconds": limits.DurationSeconds, "maxEffects": limits.MaxEffects, "allowedLifetimes": lifetimes}}, nil
 }
 

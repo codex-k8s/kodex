@@ -135,6 +135,40 @@ it("truncated и отсутствующий safe preview не превращаю
   expect(missing).toContain("Безопасное описание действия неполное");
 });
 
+it("Markdown и блок кода показывают безопасное содержание без активного HTML", async () => {
+  const value = intent();
+  value.effectPreview.approvalAvailable = true;
+  value.effectPreview.fields = [
+    {
+      key: "body",
+      label: "Описание",
+      format: "MARKDOWN",
+      type: "STRING",
+      opaque: false,
+      truncated: false,
+      required: true,
+      value:
+        "# Проверка\n\n**Жирный текст** <img src=x onerror=unexpected()> [упоминание](javascript:unexpected())",
+    },
+    {
+      key: "literal",
+      label: "Буквальное значение",
+      format: "CODE",
+      type: "STRING",
+      opaque: false,
+      truncated: false,
+      required: true,
+      value: 'sample "<value>"\nnext',
+    },
+  ];
+  const html = await render(value);
+  expect(html).toContain("<strong>Жирный текст</strong>");
+  expect(html).toContain("&lt;img");
+  expect(html).not.toContain("<img");
+  expect(html).not.toContain('href="javascript:');
+  expect(html).toContain("sample &quot;&lt;value&gt;&quot;\nnext");
+});
+
 it("HUMAN_SCOPED сохраняет selected и mutable paths; строки остаются буквальными", async () => {
   const value = intent();
   value.effectPreview.approvalPolicy = "HUMAN_SCOPED";

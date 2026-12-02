@@ -1841,8 +1841,11 @@ type CompleteSSHIdentityHealthProbeRequest struct {
 	Outcome               ManagedSSHHealthOutcome  `protobuf:"varint,4,opt,name=outcome,proto3,enum=controlplane.v1.ManagedSSHHealthOutcome" json:"outcome,omitempty"`
 	ObservedSubjectDigest string                   `protobuf:"bytes,5,opt,name=observed_subject_digest,json=observedSubjectDigest,proto3" json:"observed_subject_digest,omitempty"`
 	QualifiedUntil        *timestamppb.Timestamp   `protobuf:"bytes,6,opt,name=qualified_until,json=qualifiedUntil,proto3" json:"qualified_until,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Display-only literals from the authenticated operator profile. The pair is absent on older receipts.
+	TargetHost    string `protobuf:"bytes,7,opt,name=target_host,json=targetHost,proto3" json:"target_host,omitempty"`
+	TargetLogin   string `protobuf:"bytes,8,opt,name=target_login,json=targetLogin,proto3" json:"target_login,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CompleteSSHIdentityHealthProbeRequest) Reset() {
@@ -1915,6 +1918,20 @@ func (x *CompleteSSHIdentityHealthProbeRequest) GetQualifiedUntil() *timestamppb
 		return x.QualifiedUntil
 	}
 	return nil
+}
+
+func (x *CompleteSSHIdentityHealthProbeRequest) GetTargetHost() string {
+	if x != nil {
+		return x.TargetHost
+	}
+	return ""
+}
+
+func (x *CompleteSSHIdentityHealthProbeRequest) GetTargetLogin() string {
+	if x != nil {
+		return x.TargetLogin
+	}
+	return ""
 }
 
 type CompleteSSHIdentityHealthProbeResponse struct {
@@ -2928,7 +2945,7 @@ const file_controlplane_v1_managed_ssh_proto_rawDesc = "" +
 	"\bidentity\x18\x03 \x01(\v2*.controlplane.v1.ManagedSSHIdentityLocatorR\bidentity\x12%\n" +
 	"\x0etransport_mode\x18\x04 \x01(\tR\rtransportMode\x129\n" +
 	"\n" +
-	"expires_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\xf6\x02\n" +
+	"expires_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\xba\x03\n" +
 	"%CompleteSSHIdentityHealthProbeRequest\x12B\n" +
 	"\abinding\x18\x01 \x01(\v2(.controlplane.v1.ManagedSSHHealthBindingR\abinding\x12\x1f\n" +
 	"\vattempt_ref\x18\x02 \x01(\tR\n" +
@@ -2936,7 +2953,10 @@ const file_controlplane_v1_managed_ssh_proto_rawDesc = "" +
 	"\x0fsnapshot_digest\x18\x03 \x01(\tR\x0esnapshotDigest\x12B\n" +
 	"\aoutcome\x18\x04 \x01(\x0e2(.controlplane.v1.ManagedSSHHealthOutcomeR\aoutcome\x126\n" +
 	"\x17observed_subject_digest\x18\x05 \x01(\tR\x15observedSubjectDigest\x12C\n" +
-	"\x0fqualified_until\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x0equalifiedUntil\"s\n" +
+	"\x0fqualified_until\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x0equalifiedUntil\x12\x1f\n" +
+	"\vtarget_host\x18\a \x01(\tR\n" +
+	"targetHost\x12!\n" +
+	"\ftarget_login\x18\b \x01(\tR\vtargetLogin\"s\n" +
 	"&CompleteSSHIdentityHealthProbeResponse\x12\x19\n" +
 	"\btest_ref\x18\x01 \x01(\tR\atestRef\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\x12\x18\n" +

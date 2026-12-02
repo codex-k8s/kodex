@@ -37,6 +37,7 @@ import IntegrationApprovalConsentFields from "@/features/workboard/components/In
 import { validIntegrationConsent } from "@/features/workboard/integration-approval-consent";
 import type { IntegrationApprovalConsentSelection } from "@/shared/api/generated/openapi/types.gen";
 import IntegrationIntentPreview from "@/features/workboard/components/IntegrationIntentPreview.vue";
+import { canApproveIntegrationPreview } from "@/features/workboard/integration-effect-preview";
 import RunActivityDrawer from "@/features/runs/RunActivityDrawer.vue";
 import RunGraphCanvas from "@/features/runs/RunGraphCanvas.vue";
 import RunTokenUsage from "@/features/runs/RunTokenUsage.vue";
@@ -683,7 +684,12 @@ async function decide(
     !gate.allowedDecisions.includes(decision)
   )
     return;
-  if (decision === "APPROVE" && !bundleManifestReady(gate)) return;
+  if (
+    decision === "APPROVE" &&
+    (!bundleManifestReady(gate) ||
+      !canApproveIntegrationPreview(gate.integrationIntent))
+  )
+    return;
   if (
     decision === "APPROVE" &&
     !validIntegrationConsent(
@@ -1245,6 +1251,7 @@ onBeforeUnmount(() => {
                       busy ||
                       !gateAttachmentsReady(gate.ref) ||
                       !bundleManifestReady(gate) ||
+                      !canApproveIntegrationPreview(gate.integrationIntent) ||
                       !validIntegrationConsent(
                         gate.integrationIntent,
                         integrationConsents[gate.ref],

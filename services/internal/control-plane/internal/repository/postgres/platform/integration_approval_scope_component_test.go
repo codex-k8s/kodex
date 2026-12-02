@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
-	"github.com/codex-k8s/kodex/libs/go/objectstorage/objectstoragetest"
 	domainerrs "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
@@ -54,19 +53,7 @@ func runScopedIntegrationApprovalComponent(t *testing.T, configurable bool) {
 		t.Fatal("open disposable PostgreSQL")
 	}
 	defer pool.Close()
-	repository, err := New(pool, "openai-codex", "gpt-5", objectstoragetest.New())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := repository.ConfigureProviderCredential(ProviderCredentialConfig{
-		SecretName: "runtime-provider-openai-default-r1", SecretUID: "10000000-0000-4000-8000-000000000001",
-		SecretResourceVersion: "1", ContentSHA256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := repository.ConfigureRoleImages(syntheticRoleImageComponentConfig()); err != nil {
-		t.Fatal(err)
-	}
+	repository := newConfiguredAssistantComponentRepository(t, pool, "gpt-5")
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := repository.Bootstrap(ctx); err != nil {
 			t.Fatalf("bootstrap attempt %d: %v", attempt+1, err)
@@ -110,9 +97,9 @@ func resolveIntegrationEffectTestPrincipals(t *testing.T, ctx context.Context, r
 // view-only/event/outbox projections redact them and preserve invocation bindings/cardinality on
 // completion replay. An approved typed scope may serve a new effect, while exhaustion or changed
 // selected values require new gates. Active path changes are rejected, grant revocation blocks
-// queued work/stale approval and a pinned gate preview survives later grant revisions. Retired
-// executable packages reject OPEN reads/approval; after run cancellation, terminal history remains
-// safely readable without decision actions or schema expansion. Deferred cleanup restores the
+// queued work/stale approval and a pinned gate preview survives later grant revisions. A retired
+// package keeps its gate preview redacted and blocks approval; terminal history remains safely
+// readable following run cancellation. Deferred cleanup restores the
 // in-memory definition; no external effect is sent.
 // testScopedIntegrationApproval временно устанавливает синтетическую HUMAN_SCOPED definition и
 // выполняет serializable reconciliation, затем проверяет запрет повторных scope paths и
@@ -121,7 +108,7 @@ func resolveIntegrationEffectTestPrincipals(t *testing.T, ctx context.Context, r
 // bindings/cardinality при replay completion. Одобренный typed scope может обслужить новый effect,
 // но исчерпание или изменение выбранных значений требует новых gates. Изменение активных paths
 // запрещено, отзыв grant блокирует queued work и устаревшее approval, а закреплённый gate preview
-// переживает поздние grant revisions. Retired executable packages запрещают OPEN reads/approval;
+// переживает поздние grant revisions. Недоступный пакет скрывает предпросмотр и блокирует одобрение;
 // после отмены run terminal history читается безопасно без decision actions и расширения схемы.
 // Отложенная очистка восстанавливает definition в памяти; внешний effect не отправляется.
 func testScopedIntegrationApproval(t *testing.T, ctx context.Context, repository *Repository, pool *pgxpool.Pool, configurable bool) {
@@ -544,15 +531,34 @@ SET reserved_effects=max_effects WHERE origin_gate_id=(SELECT id FROM control_pl
 	t.Run("retired-open-guard", func(t *testing.T) {
 		repository.integrationDefinitions["synthetic"] = next
 		defer func() { repository.integrationDefinitions["synthetic"] = modified }()
-		if _, readErr := service.GetOwnerGate(ctx, owner, stringMap(changed, "gateRef")); !errors.Is(readErr, domainerrs.ErrForbidden) {
-			t.Fatal("retired OPEN package preview was accepted", readErr)
+		gateRef := stringMap(changed, "gateRef")
+		redactedOpen := func(gate entity.OwnerGate) bool {
+			if gate.State != "OPEN" || gate.IntegrationIntent == nil {
+				return false
+			}
+			preview := gate.IntegrationIntent.EffectPreview
+			fields, known := preview["fields"].([]any)
+			return known && len(fields) == 0 && preview["approvalAvailable"] == false
 		}
-		if _, _, _, listErr := service.ListOwnerGates(ctx, owner, query.Filter{ProjectRef: project.Project.Ref, State: "OPEN"}); !errors.Is(listErr, domainerrs.ErrForbidden) {
-			t.Fatal("retired OPEN catalog preview was accepted", listErr)
+		if gate, readErr := service.GetOwnerGate(ctx, owner, gateRef); readErr != nil || !redactedOpen(gate) {
+			t.Fatal("retired OPEN preview did not preserve the redacted gate", readErr)
+		}
+		gates, _, _, listErr := service.ListOwnerGates(ctx, owner, query.Filter{ProjectRef: project.Project.Ref, State: "OPEN"})
+		if listErr != nil {
+			t.Fatal("retired package made the OPEN catalog unavailable", listErr)
+		}
+		var found bool
+		for _, gate := range gates {
+			if gate.Ref == gateRef {
+				found = redactedOpen(gate)
+			}
+		}
+		if !found {
+			t.Fatal("retired OPEN catalog did not preserve the redacted gate")
 		}
 		if _, approveErr := service.Execute(ctx, command.Command{Kind: command.ResolveOwnerGate, Principal: owner,
 			Mutation: value.Mutation{IdempotencyKey: "scoped-retired-open-approve", ExpectedVersion: &gateVersion},
-			Payload:  command.GateResolutionInput{GateRef: stringMap(changed, "gateRef"), Decision: "APPROVE"}}); !errors.Is(approveErr, domainerrs.ErrConflict) {
+			Payload:  command.GateResolutionInput{GateRef: gateRef, Decision: "APPROVE"}}); !errors.Is(approveErr, domainerrs.ErrConflict) {
 			t.Fatal("retired/revoked OPEN gate approval was accepted", approveErr)
 		}
 	})

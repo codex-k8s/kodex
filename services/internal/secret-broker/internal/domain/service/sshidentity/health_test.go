@@ -66,7 +66,11 @@ func (f *healthPortsFixture) ProbeSSHIdentity(context.Context, managedssh.Health
 	if f.cancel != nil {
 		f.cancel()
 	}
-	return managedssh.HealthObservation{ObservedSubjectDigest: strings.Repeat("c", 64), QualifiedUntil: time.Now().Add(time.Hour).Truncate(time.Second)}, f.errorProbe
+	return managedssh.HealthObservation{
+		ObservedSubjectDigest: strings.Repeat("c", 64),
+		QualifiedUntil:        time.Now().Add(time.Hour).Truncate(time.Second),
+		TargetDisplay:         managedssh.HealthTargetDisplay{Host: "192.0.2.10", Login: "kodex_health"},
+	}, f.errorProbe
 }
 
 // newHealthPortsFixture creates synthetic metadata only and never claims actual key parsing, storage, SSH reachability or owner persistence.

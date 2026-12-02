@@ -45,7 +45,7 @@ func (service *HealthService) Probe(ctx context.Context, binding managedssh.Bind
 		metadata, keyErr := service.keys.PrepareSSHIdentity(material)
 		if len(material) > 0 && len(material) <= 16384 && keyErr == nil && metadata.ContentSHA256 == admission.Identity.ContentSHA256 && metadata.AuthenticationSHA256 == admission.Identity.AuthenticationSHA256 {
 			actual, probeErr := service.probe.ProbeSSHIdentity(operation, admission, material)
-			if probeErr == nil && operation.Err() == nil && managedssh.Digest(actual.ObservedSubjectDigest) && actual.QualifiedUntil.After(time.Now()) && actual.QualifiedUntil.Nanosecond() == 0 {
+			if probeErr == nil && operation.Err() == nil && managedssh.Digest(actual.ObservedSubjectDigest) && actual.QualifiedUntil.After(time.Now()) && actual.QualifiedUntil.Nanosecond() == 0 && actual.TargetDisplay.Valid() {
 				observation = actual
 			}
 		}

@@ -61,9 +61,10 @@ func validSSHHealthCompletion(input command.SSHIdentityHealthComplete) bool {
 	}
 	switch input.Outcome {
 	case entity.PersonalIntegrationCredentialAuthenticated:
-		return managedssh.Digest(input.ObservedSubjectDigest) && !input.QualifiedUntil.IsZero() && input.QualifiedUntil.Nanosecond()%1000 == 0
+		return managedssh.Digest(input.ObservedSubjectDigest) && !input.QualifiedUntil.IsZero() && input.QualifiedUntil.Nanosecond()%1000 == 0 &&
+			(input.TargetDisplay == (managedssh.HealthTargetDisplay{}) || input.TargetDisplay.Valid())
 	case entity.PersonalIntegrationCredentialAuthenticationRejected, entity.PersonalIntegrationCredentialVerificationUnavailable:
-		return input.ObservedSubjectDigest == "" && input.QualifiedUntil.IsZero()
+		return input.ObservedSubjectDigest == "" && input.QualifiedUntil.IsZero() && input.TargetDisplay == (managedssh.HealthTargetDisplay{})
 	default:
 		return false
 	}

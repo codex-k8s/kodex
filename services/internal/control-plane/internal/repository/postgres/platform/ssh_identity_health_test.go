@@ -43,9 +43,18 @@ func TestSSHHealthCompletionClosedUnion(t *testing.T) {
 	if !validSSHHealthOwnerCompletion(input) {
 		t.Fatal("complete authentication fact rejected")
 	}
+	input.TargetDisplay = managedssh.HealthTargetDisplay{Host: "192.0.2.10", Login: "kodex_health"}
+	if !validSSHHealthOwnerCompletion(input) {
+		t.Fatal("canonical SSH target display rejected")
+	}
 	for _, mutate := range []func(*command.SSHIdentityHealthComplete){func(i *command.SSHIdentityHealthComplete) { i.ObservedSubjectDigest = "" }, func(i *command.SSHIdentityHealthComplete) { i.QualifiedUntil = time.Time{} }, func(i *command.SSHIdentityHealthComplete) { i.QualifiedUntil = i.QualifiedUntil.Add(time.Nanosecond) }, func(i *command.SSHIdentityHealthComplete) { i.Outcome = "FUTURE" }, func(i *command.SSHIdentityHealthComplete) {
 		i.Outcome = entity.PersonalIntegrationCredentialVerificationUnavailable
-	}, func(i *command.SSHIdentityHealthComplete) { i.SnapshotDigest = "" }} {
+	}, func(i *command.SSHIdentityHealthComplete) { i.SnapshotDigest = "" },
+		func(i *command.SSHIdentityHealthComplete) { i.TargetDisplay.Login = "" },
+		func(i *command.SSHIdentityHealthComplete) { i.TargetDisplay.Login = "root" },
+		func(i *command.SSHIdentityHealthComplete) { i.TargetDisplay.Host = "https://192.0.2.10" },
+		func(i *command.SSHIdentityHealthComplete) { i.TargetDisplay.Host = "::ffff:192.0.2.10" },
+	} {
 		changed := input
 		mutate(&changed)
 		if validSSHHealthOwnerCompletion(changed) {
@@ -55,6 +64,10 @@ func TestSSHHealthCompletionClosedUnion(t *testing.T) {
 	input.Outcome = entity.PersonalIntegrationCredentialVerificationUnavailable
 	input.ObservedSubjectDigest = ""
 	input.QualifiedUntil = time.Time{}
+	if validSSHHealthOwnerCompletion(input) {
+		t.Fatal("unavailable read carried an authenticated target display")
+	}
+	input.TargetDisplay = managedssh.HealthTargetDisplay{}
 	if !validSSHHealthOwnerCompletion(input) {
 		t.Fatal("joined unavailable read rejected")
 	}

@@ -10,6 +10,7 @@ for (const width of [390, 2900]) {
     page.on("pageerror", (error) => failures.push(error.message));
     const reads: string[] = [];
     const lists: URLSearchParams[] = [];
+    const body = `i18n:INTERACTION_AUTHORITY_CHANGED\n\n${"Подробность решения. ".repeat(40)}`;
     const gate: OwnerGate = {
       scopeKind: "PROJECT",
       organizationRef: "org_synthetic",
@@ -29,7 +30,7 @@ for (const width of [390, 2900]) {
         operation: "create_issue",
         resourceScope: {
           kind: "GITHUB_REPOSITORY",
-          values: { repository: "team/project" },
+          values: { owner: "team", repository: "project" },
           digest: "a".repeat(64),
         },
         effectKey: `eff_${"a".repeat(32)}`,
@@ -38,14 +39,19 @@ for (const width of [390, 2900]) {
           inputBytes: 128,
           risk: "WRITE",
           approvalPolicy: "HUMAN_EACH_EFFECT",
-          contentComplete: true,
+          contentComplete: false,
+          approvalAvailable: false,
+          operationLabel: "Подготовить задачу",
+          summary: "Подготовка задачи для выбранного репозитория.",
           fields: [
             {
               key: "body",
               type: "STRING",
-              bytes: "i18n:INTERACTION_AUTHORITY_CHANGED".length,
+              bytes: new TextEncoder().encode(body).length,
               opaque: false,
-              value: "i18n:INTERACTION_AUTHORITY_CHANGED",
+              value: body,
+              truncated: false,
+              format: "MARKDOWN",
             },
             {
               key: "title",
@@ -53,18 +59,25 @@ for (const width of [390, 2900]) {
               bytes: 12,
               opaque: false,
               value: "TYPE_LITERAL",
+              truncated: false,
             },
           ],
         },
       },
       requestedBy: { ref: "user_navigation", displayName: "Владелец" },
       state: "OPEN",
-      allowedDecisions: ["APPROVE"],
+      allowedDecisions: ["APPROVE", "REJECT"],
       decisionConsequences: [
         {
           decision: "APPROVE",
           safeSummary: "i18n:GATE_CONSEQUENCE_EXTERNAL_EFFECT",
           executesExternalEffect: true,
+          terminalForRun: false,
+        },
+        {
+          decision: "REJECT",
+          safeSummary: "i18n:GATE_CONSEQUENCE_REJECT_EFFECT",
+          executesExternalEffect: false,
           terminalForRun: false,
         },
       ],
@@ -210,15 +223,35 @@ for (const width of [390, 2900]) {
     );
     expect(reads).toContain("gate_addressed");
     const intent = page.locator(".decision-integration-intent");
-    await expect(intent).toContainText("Подключение согласования");
-    await expect(intent).toContainText("team/project");
+    const detail = page.locator(".decision-detail");
+    const quickActions = detail.locator(".decision-actions--quick");
+    await expect(detail).toContainText("Подключение согласования");
+    await expect(detail).toContainText("team/project");
+    await expect(detail).toContainText("Подготовить задачу");
+    await expect(detail).toContainText(
+      "Подготовка задачи для выбранного репозитория.",
+    );
+    await expect(
+      quickActions.getByRole("button", { name: "Одобрить" }),
+    ).toBeDisabled();
+    const reject = quickActions.getByRole("button", { name: "Отклонить" });
+    await reject.focus();
+    await reject.press("Enter");
+    await expect(detail.locator("textarea")).toBeFocused();
     await expect(intent).toContainText("TYPE_LITERAL");
-    await expect(intent).toContainText("i18n:INTERACTION_AUTHORITY_CHANGED");
+    const bodyDisclosure = intent.locator("details.decision-effect-disclosure");
+    const markdownBody = bodyDisclosure.locator(".safe-markdown");
+    await expect(markdownBody).toBeHidden();
+    await bodyDisclosure.locator("summary").press("Enter");
+    await expect(markdownBody).toBeVisible();
+    await expect(markdownBody).toContainText(
+      "i18n:INTERACTION_AUTHORITY_CHANGED",
+    );
     await expect(intent).toContainText(`eff_${"a".repeat(32)}`);
-    await expect(page.locator(".decision-option")).toContainText(
+    await expect(page.locator(".decision-option").first()).toContainText(
       "Результат будет подтверждён отдельной квитанцией.",
     );
-    await expect(page.locator(".decision-option")).not.toContainText("i18n:");
+    await expect(page.locator(".decision-options")).not.toContainText("i18n:");
     await page
       .getByRole("button", {
         name: "Открыть адресованную историю",
@@ -231,6 +264,10 @@ for (const width of [390, 2900]) {
     expect(reads.at(-1)).toBe("gate_history");
     await expect(intent).toContainText(`eff_${"d".repeat(32)}`);
     await expect(page.locator(".decision-detail")).toContainText("Одобрено");
+    await expect(detail).toContainText(
+      "Подготовка задачи для выбранного репозитория.",
+    );
+    await expect(quickActions).toHaveCount(0);
     await expect(intent).toContainText("TYPE_LITERAL");
     await expect(page.locator(".decision-toolbar__count")).toContainText("91");
     expect(

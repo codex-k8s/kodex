@@ -848,6 +848,44 @@
             "$ref": "#/$defs/field"
           }
         },
+        "previewFields": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "label",
+              "format",
+              "important"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "format": {
+                "enum": [
+                  "SHORT_TEXT",
+                  "MULTILINE",
+                  "MARKDOWN",
+                  "CODE",
+                  "STRUCTURED"
+                ]
+              },
+              "important": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
         "outputFields": {
           "type": "array",
           "minItems": 1,

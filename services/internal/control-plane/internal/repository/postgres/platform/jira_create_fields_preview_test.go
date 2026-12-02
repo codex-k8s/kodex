@@ -21,7 +21,7 @@ func TestJiraCreateFieldsGatePreviewRetainsExactIntent(t *testing.T) {
 	input := map[string]any{"summary": "Synthetic create", "fields_json": `{"platform":"test","hours":0,"epic":"DEMO-42"}`, "reporter_self": true}
 	raw, _ := json.Marshal(input)
 	digest := sha256.Sum256(raw)
-	preview, err := integrationGatePreview(definitions, "jira-server-dc", "jira.issue.create", "jira.issue.create", raw, hex.EncodeToString(digest[:]))
+	preview, err := integrationGatePreview(definitions["jira-server-dc"], "jira.issue.create", "jira.issue.create", raw, hex.EncodeToString(digest[:]))
 	if err != nil || preview["contentComplete"] != true {
 		t.Fatal("explicit intent hidden", err)
 	}
@@ -39,7 +39,7 @@ func TestJiraCreateFieldsGatePreviewRetainsExactIntent(t *testing.T) {
 	}
 	input["fields_json"] = `{"platform":"other","hours":0,"epic":"DEMO-42"}`
 	changed, _ := json.Marshal(input)
-	if _, err := integrationGatePreview(definitions, "jira-server-dc", "jira.issue.create", "jira.issue.create", changed, hex.EncodeToString(digest[:])); err == nil {
+	if _, err := integrationGatePreview(definitions["jira-server-dc"], "jira.issue.create", "jira.issue.create", changed, hex.EncodeToString(digest[:])); err == nil {
 		t.Fatal("changed input retained prior approval digest")
 	}
 }

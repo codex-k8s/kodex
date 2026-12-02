@@ -14,12 +14,12 @@ type MarkdownBlock =
   | { type: "unordered-list" | "ordered-list"; items: InlineToken[][] }
   | { type: "table"; header: InlineToken[][]; rows: InlineToken[][][] };
 
-const props = defineProps<{ content: string }>();
+const props = defineProps<{ content: string; literal?: boolean }>();
 const opaqueRefPattern =
   /\b(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}\b/g;
 
 function safeText(value: string): string {
-  return value.replace(opaqueRefPattern, "—");
+  return props.literal ? value : value.replace(opaqueRefPattern, "—");
 }
 
 function executionLocalPath(raw: string): string | undefined {
@@ -251,10 +251,12 @@ function parseStructuredResult(source: string): object | undefined {
   }
 }
 
-const structuredResult = computed(() => parseStructuredResult(props.content));
+const structuredResult = computed(() =>
+  props.literal ? undefined : parseStructuredResult(props.content),
+);
 const blocks = computed(() =>
   structuredResult.value === undefined
-    ? parseBlocks(serverMessage(props.content))
+    ? parseBlocks(props.literal ? props.content : serverMessage(props.content))
     : [],
 );
 const serverMessage = useServerMessage();

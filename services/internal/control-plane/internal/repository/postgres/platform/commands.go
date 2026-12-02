@@ -3247,6 +3247,13 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 	}
 	if integrationInvocationID != "" {
 		if payload.Decision == "APPROVE" {
+			gate := entity.OwnerGate{Ref: payload.GateRef, ProjectRef: projectRef, State: "OPEN", AllowedDecisions: allowed}
+			if err := repository.projectGateIntent(ctx, tx, scope, &gate, true); err != nil {
+				return commandOutcome{}, err
+			}
+			if gate.IntegrationIntent == nil || gate.IntegrationIntent.EffectPreview["approvalAvailable"] != true {
+				return commandOutcome{}, errs.ErrConflict
+			}
 			if err := repository.requireEmailGateMailboxTx(ctx, tx, scope, integrationInvocationID); err != nil {
 				return commandOutcome{}, err
 			}

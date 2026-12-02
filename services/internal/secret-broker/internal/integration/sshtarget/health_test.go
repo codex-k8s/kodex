@@ -41,6 +41,9 @@ func TestSSHHealthExecuteUsesOnlyFixedReads(t *testing.T) {
 		if err != nil || !managedssh.Digest(observation.ObservedSubjectDigest) || observation.QualifiedUntil.Unix() != profile.ValidUntil || behavior.connections.Load() != 1 || behavior.identityCalls.Load() != 6 || behavior.commands.Load() != 0 || refreshCalls != 2 {
 			t.Fatalf("fixed joined identity read failed: %v, identity=%d command=%d refresh=%d", err, behavior.identityCalls.Load(), behavior.commands.Load(), refreshCalls)
 		}
+		if observation.TargetDisplay.Host != profile.Address || observation.TargetDisplay.Login != profile.User || !observation.TargetDisplay.Valid() {
+			t.Fatal("joined proof lost the allowlisted display target")
+		}
 	}
 }
 
@@ -58,7 +61,7 @@ func TestSSHHealthRevokedAfterReadCannotAuthenticate(t *testing.T) {
 		}
 		return nil
 	})
-	if err == nil || observation.ObservedSubjectDigest != "" || calls != 2 || behavior.commands.Load() != 0 {
+	if err == nil || observation != (managedssh.HealthObservation{}) || calls != 2 || behavior.commands.Load() != 0 {
 		t.Fatal("late revoked operator produced authentication")
 	}
 }

@@ -15,7 +15,15 @@ import {
   ShieldQuestion,
   UserRound,
 } from "@lucide/vue";
-import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useId,
+  watch,
+} from "vue";
 import {
   gateSelection,
   readAddressedGate,
@@ -28,6 +36,10 @@ import IntegrationApprovalConsentFields from "@/features/workboard/components/In
 import { validIntegrationConsent } from "@/features/workboard/integration-approval-consent";
 import type { IntegrationApprovalConsentSelection } from "@/shared/api/generated/openapi/types.gen";
 import IntegrationIntentPreview from "@/features/workboard/components/IntegrationIntentPreview.vue";
+import {
+  canApproveIntegrationPreview,
+  integrationEffectPreview,
+} from "@/features/workboard/integration-effect-preview";
 import { useGateCatalog } from "@/features/workboard/gate-catalog";
 import { useGateProjects } from "@/features/workboard/gate-projects";
 import GateProjectFilter from "@/features/workboard/components/GateProjectFilter.vue";
@@ -155,6 +167,7 @@ const decisionDrafts = ref<Record<string, DecisionAction>>({});
 const validationMessages = ref<Record<string, string>>({});
 const attachmentStates = ref<Record<string, AttachmentComposerState>>({});
 const selectedAttachmentComposer = ref<AttachmentComposerHandle>();
+const decisionResponse = ref<HTMLElement>();
 const resolutionAttachmentSets = ref<Record<string, AttachmentSet>>({});
 const sourceAttachmentSets = ref<Record<string, AttachmentSet>>({});
 const busyRef = ref("");
@@ -323,6 +336,13 @@ const selectedActions = computed(() =>
   selected.value
     ? decisionActionLayout(selected.value.gate)
     : { primary: undefined, secondary: [] },
+);
+const selectedIntegrationEffect = computed(() => {
+  const intent = selected.value?.gate.integrationIntent;
+  return intent ? integrationEffectPreview(intent) : undefined;
+});
+const selectedApprovalAllowed = computed(() =>
+  canApproveIntegrationPreview(selected.value?.gate.integrationIntent),
 );
 const selectedDecision = computed(() => {
   if (!selected.value) return undefined;
@@ -569,6 +589,27 @@ function clearValidation(gateRef: string): void {
 const integrationConsents = ref<
   Record<string, IntegrationApprovalConsentSelection>
 >({});
+async function chooseIntegrationDecision(
+  gate: OwnerGate,
+  decision: "APPROVE" | "REJECT",
+): Promise<void> {
+  selectDecision(gate, decision);
+  if (
+    decision === "APPROVE" &&
+    bundleManifestReady(gate) &&
+    validIntegrationConsent(
+      gate.integrationIntent,
+      integrationConsents.value[gate.ref],
+    )
+  ) {
+    await decide(gate);
+    return;
+  }
+  await nextTick();
+  decisionResponse.value?.scrollIntoView({ block: "start" });
+  if (decision === "REJECT")
+    decisionResponse.value?.querySelector("textarea")?.focus();
+}
 async function decide(gate: OwnerGate): Promise<void> {
   const decision =
     decisionDrafts.value[gate.ref] ?? decisionActionLayout(gate).primary;
@@ -579,7 +620,12 @@ async function decide(gate: OwnerGate): Promise<void> {
     !gate.allowedDecisions.includes(decision)
   )
     return;
-  if (decision === "APPROVE" && !bundleManifestReady(gate)) return;
+  if (
+    decision === "APPROVE" &&
+    (!bundleManifestReady(gate) ||
+      !canApproveIntegrationPreview(gate.integrationIntent))
+  )
+    return;
   if (
     decision === "APPROVE" &&
     !validIntegrationConsent(
@@ -912,6 +958,89 @@ const serverMessage = useServerMessage();
               </dd>
             </div>
             <div>
+              <dt>
+                <UserRound :size="15" aria-hidden="true" />{{
+                  $t("decisions.requestedBy")
+                }}
+              </dt>
+              <dd>{{ selected.gate.requestedBy.displayName }}</dd>
+            </div>
+            <div v-if="selectedIntegrationEffect">
+              <dt>{{ $t("decisions.integrationOperation") }}</dt>
+              <dd>
+                {{
+                  selectedIntegrationEffect.operationLabel ??
+                  (selectedIntegrationEffect.commentIssue
+                    ? $t("decisions.integrationIssueComment", {
+                        issue: selectedIntegrationEffect.commentIssue,
+                      })
+                    : $t("integrationsRedesign.effectPreview"))
+                }}
+              </dd>
+            </div>
+            <div v-if="selectedIntegrationEffect">
+              <dt>{{ $t("decisions.integrationTarget") }}</dt>
+              <dd>
+                {{
+                  selectedIntegrationEffect.targetLabel ??
+                  $t("common.unavailable")
+                }}
+              </dd>
+            </div>
+          </dl>
+
+          <section
+            v-if="selectedIntegrationEffect"
+            class="decision-integration-summary"
+          >
+            <p>
+              {{
+                selectedIntegrationEffect.summary ??
+                serverMessage(selected.gate.consequencesSummary)
+              }}
+            </p>
+            <div
+              v-if="selected.canResolve"
+              class="decision-actions decision-actions--quick"
+            >
+              <button
+                v-if="selected.gate.allowedDecisions.includes('APPROVE')"
+                class="button button--primary"
+                type="button"
+                :disabled="
+                  busyRef === selected.gate.ref || !selectedApprovalAllowed
+                "
+                @click="chooseIntegrationDecision(selected.gate, 'APPROVE')"
+              >
+                {{ $t("common.approve") }}
+              </button>
+              <button
+                v-if="selected.gate.allowedDecisions.includes('REJECT')"
+                class="button button--danger"
+                type="button"
+                :disabled="busyRef === selected.gate.ref"
+                @click="chooseIntegrationDecision(selected.gate, 'REJECT')"
+              >
+                {{ $t("common.reject") }}
+              </button>
+            </div>
+            <p
+              v-if="selected.canResolve && !selectedApprovalAllowed"
+              class="decision-validation"
+              role="status"
+            >
+              {{ $t("decisions.integrationPreviewApprovalBlocked") }}
+            </p>
+          </section>
+
+          <IntegrationIntentPreview
+            v-if="selected.gate.integrationIntent"
+            :intent="selected.gate.integrationIntent"
+            details-only
+          />
+
+          <dl class="decision-meta">
+            <div>
               <dt>{{ $t("runs.sessionNode") }}</dt>
               <dd>
                 <span v-if="selected.run">
@@ -928,14 +1057,6 @@ const serverMessage = useServerMessage();
                   {{ $t("decisions.openNode") }}
                 </RouterLink>
               </dd>
-            </div>
-            <div>
-              <dt>
-                <UserRound :size="15" aria-hidden="true" />{{
-                  $t("decisions.requestedBy")
-                }}
-              </dt>
-              <dd>{{ selected.gate.requestedBy.displayName }}</dd>
             </div>
             <div>
               <dt>
@@ -1042,19 +1163,6 @@ const serverMessage = useServerMessage();
             @verified="setBundleVerified(selected.gate, $event)"
           />
           <KubernetesChildGatePanel :gate="selected.gate" />
-          <IntegrationIntentPreview
-            v-if="selected.gate.integrationIntent"
-            :intent="selected.gate.integrationIntent"
-          />
-
-          <IntegrationApprovalConsentFields
-            v-if="selected.canResolve && selected.gate.integrationIntent"
-            :key="`${selected.gate.ref}:${selected.gate.version}`"
-            v-model="integrationConsents[selected.gate.ref]"
-            :intent="selected.gate.integrationIntent"
-            :disabled="busyRef === selected.gate.ref"
-          />
-
           <section
             class="decision-audit"
             aria-labelledby="decision-audit-title"
@@ -1105,7 +1213,18 @@ const serverMessage = useServerMessage();
             </p>
           </section>
 
-          <template v-if="selected.canResolve">
+          <div
+            v-if="selected.canResolve"
+            ref="decisionResponse"
+            class="decision-response"
+          >
+            <IntegrationApprovalConsentFields
+              v-if="selected.gate.integrationIntent"
+              :key="`${selected.gate.ref}:${selected.gate.version}`"
+              v-model="integrationConsents[selected.gate.ref]"
+              :intent="selected.gate.integrationIntent"
+              :disabled="busyRef === selected.gate.ref"
+            />
             <fieldset
               class="decision-options"
               :disabled="busyRef === selected.gate.ref"
@@ -1126,6 +1245,7 @@ const serverMessage = useServerMessage();
                   :name="`decision-${selected.gate.ref}`"
                   :value="decision"
                   :checked="selectedDecision === decision"
+                  :disabled="decision === 'APPROVE' && !selectedApprovalAllowed"
                   @change="selectDecision(selected.gate, decision)"
                 />
                 <span class="decision-option__copy">
@@ -1182,7 +1302,8 @@ const serverMessage = useServerMessage();
                   busyRef === selected.gate.ref ||
                   !attachmentsReady(selected.gate.ref) ||
                   (selectedDecision === 'APPROVE' &&
-                    (!bundleManifestReady(selected.gate) ||
+                    (!selectedApprovalAllowed ||
+                      !bundleManifestReady(selected.gate) ||
                       !validIntegrationConsent(
                         selected.gate.integrationIntent,
                         integrationConsents[selected.gate.ref],
@@ -1211,7 +1332,7 @@ const serverMessage = useServerMessage();
                 }}
               </span>
             </div>
-          </template>
+          </div>
           <div
             v-else-if="view === 'PENDING'"
             class="decision-unavailable"
@@ -1488,6 +1609,20 @@ const serverMessage = useServerMessage();
   border-left: 3px solid var(--warning);
   background: var(--warning-soft);
 }
+.decision-integration-summary {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+.decision-integration-summary p {
+  margin: 0;
+  line-height: 1.5;
+}
+.decision-integration-summary .decision-validation {
+  margin-top: 10px;
+}
+.decision-response {
+  scroll-margin-block: 16px;
+}
 .decision-audit {
   display: grid;
   gap: 9px;
@@ -1626,6 +1761,9 @@ const serverMessage = useServerMessage();
 }
 .decision-actions .button {
   min-width: 190px;
+}
+.decision-actions--quick .button {
+  min-width: 120px;
 }
 .decision-actions > span {
   color: var(--muted);
