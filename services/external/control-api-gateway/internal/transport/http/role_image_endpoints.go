@@ -8,7 +8,14 @@ import (
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
+	"google.golang.org/grpc"
 )
+
+// maximumRoleImageDetailResponseBytes covers the bounded hundred-row build history with two
+// source files per row. The option applies only to exact, permission-checked image details.
+// maximumRoleImageDetailResponseBytes покрывает ограниченную сотню строк истории с двумя
+// исходными файлами на строку. Лимит применяется только к чтению точного образа с проверкой прав.
+const maximumRoleImageDetailResponseBytes = 56 << 20
 
 // ListRoleEnvironments reads owner-visible environment templates and maps them to an explicitly allocated public page; it does not build templates or validate every returned enum itself.
 // ListRoleEnvironments читает видимые шаблоны окружений владельца и переносит их в явно созданную публичную страницу; шаблоны не собирает и каждый enum ответа сам не проверяет.
@@ -59,7 +66,7 @@ func (server *Server) ListRoleImageRecipes(writer http.ResponseWriter, request *
 // GetRoleImageRecipe requires a returned recipe in the route project, validates lineage/source, builds and optional risk history, then maps detail and admission failure with version ETag. Project mismatch is NOT_FOUND; this endpoint's local check does not independently compare recipeRef to the returned recipe ref.
 // GetRoleImageRecipe требует рецепт в проекте маршрута, проверяет lineage/source, builds и необязательную risk history, затем проецирует detail и admission failure с ETag версии. Чужой проект даёт NOT_FOUND; локальная проверка отдельно не сравнивает recipeRef со ссылкой ответа.
 func (server *Server) GetRoleImageRecipe(writer http.ResponseWriter, request *http.Request, projectRef generated.ProjectRef, recipeRef generated.RecipeRef) {
-	response, err := server.control.RoleImages.GetRoleImageRecipe(request.Context(), &controlplanev1.GetRoleImageRecipeRequest{RecipeRef: recipeRef})
+	response, err := server.control.RoleImages.GetRoleImageRecipe(request.Context(), &controlplanev1.GetRoleImageRecipeRequest{RecipeRef: recipeRef}, grpc.MaxCallRecvMsgSize(maximumRoleImageDetailResponseBytes))
 	if err != nil {
 		writeRPCProblem(writer, err)
 		return
@@ -145,7 +152,7 @@ func validRoleImageBuildSource(build *controlplanev1.ImageBuild) bool {
 	if build.GetSourceAvailable() {
 		return strings.TrimSpace(build.GetDockerfile()) != ""
 	}
-	return build.GetDockerfile() == ""
+	return build.GetDockerfile() == "" && build.GetGeneratedDockerfile() == ""
 }
 
 // CreateRoleImageRecipe binds project context and maps environment selection into the dedicated CREATE action with idempotency, then checks the returned receipt before ETag/HTTP201. It does not directly run a build or accept vulnerability risk.
@@ -165,7 +172,7 @@ func (server *Server) CreateRoleImageRecipe(writer http.ResponseWriter, request 
 	}
 	response, err := server.control.RoleImages.ManageRoleImageRecipe(request.Context(), &controlplanev1.ManageRoleImageRecipeRequest{
 		Mutation: mutation, Action: controlplanev1.RoleImageRecipeAction_ROLE_IMAGE_RECIPE_ACTION_CREATE,
-		ProjectRef: projectRef, RoleDefinitionRef: body.RoleDefinitionRef, Name: body.Name,
+		ProjectRef: projectRef, RoleDefinitionRef: stringValue(body.RoleDefinitionRef), Name: body.Name,
 		Environment: roleEnvironmentSelection(body.Environment),
 	})
 	if err != nil {
@@ -303,11 +310,16 @@ func publicRoleEnvironment(input *controlplanev1.RoleEnvironment) generated.Role
 // publicRoleImageRecipe maps recipe scope/version/lineage and visible environment data, derives promoted readiness from a nonempty reference and preserves optional pins/actions. It omits internal build policy hashes and does not independently validate numeric conversions or ownership.
 // publicRoleImageRecipe преобразует scope/version/lineage и видимый environment, выводит promoted readiness из непустой ссылки и сохраняет optional pins/actions. Внутренние build policy hashes не выдаёт, числовые casts и владение отдельно не проверяет.
 func publicRoleImageRecipe(input *controlplanev1.RoleImageRecipe) generated.RoleImageRecipe {
+	declaredTools := make([]generated.RoleImageArtifactTool, 0, len(input.GetDeclaredTools()))
+	for _, tool := range input.GetDeclaredTools() {
+		declaredTools = append(declaredTools, generated.RoleImageArtifactTool{Name: tool.GetName(), Version: tool.GetVersion()})
+	}
 	result := generated.RoleImageRecipe{
 		Ref: input.GetRef(), Version: int64(input.GetVersion()), ProjectRef: input.GetProjectRef(),
 		ScopeKind: runtimeResourceScopeKind(input.GetScopeKind().String()), OrganizationRef: input.GetOrganizationRef(),
-		RoleDefinitionRef: input.GetRoleDefinitionRef(), Name: input.GetName(),
-		State: generated.RoleImageRecipeState(input.GetState()), Generation: int64(input.GetGeneration()),
+		RoleDefinitionRef: optionalManagedString(input.GetRoleDefinitionRef()), Name: input.GetName(),
+		DeclaredTools: &declaredTools,
+		State:         generated.RoleImageRecipeState(input.GetState()), Generation: int64(input.GetGeneration()),
 		PromotedImageReady: input.GetPromotedImageReference() != "",
 		SourceAvailable:    input.GetSourceAvailable(),
 		CreatedAt:          protoTime(input.GetCreatedAt()), UpdatedAt: protoTime(input.GetUpdatedAt()),
@@ -361,6 +373,7 @@ func publicRoleImageBuild(input *controlplanev1.ImageBuild) generated.RoleImageB
 		Attempt:    int(input.GetAttempt()), Stage: generated.RoleImageBuildStage(strings.TrimPrefix(input.GetStage().String(), "IMAGE_BUILD_STAGE_")),
 		ProgressPercent: int(input.GetProgressPercent()), CreatedAt: protoTime(input.GetCreatedAt()), UpdatedAt: protoTime(input.GetUpdatedAt()),
 		ConfigurationRevisionRef: optionalManagedString(input.GetConfigurationRevisionRef()),
+		GeneratedDockerfile:      optionalManagedString(input.GetGeneratedDockerfile()),
 	}
 	if value := input.GetSafeErrorCode(); value != "" {
 		result.SafeErrorCode = &value

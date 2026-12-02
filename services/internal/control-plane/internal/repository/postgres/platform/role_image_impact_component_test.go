@@ -44,7 +44,7 @@ func testRoleImageImpactLifecycle(t *testing.T, ctx context.Context, r *Reposito
 		t.Fatal(err)
 	}
 	version := int64(recipe.Version)
-	updated, err := r.Manage(ctx, roleimagerepo.ManageInput{Principal: resolved, Action: "UPDATE", ProjectRef: recipe.ProjectRef, RecipeRef: recipe.Ref, RoleDefinitionRef: agent.RoleDefinitionRef, Name: recipe.Name, Recipe: recipe.Input, Mutation: roleImageTestMutation("role-impact-recipe-update", "UPDATE", &version)})
+	updated, err := r.Manage(ctx, roleimagerepo.ManageInput{Principal: resolved, Action: "UPDATE", ProjectRef: recipe.ProjectRef, RecipeRef: recipe.Ref, Name: recipe.Name, Recipe: recipe.Input, Mutation: roleImageTestMutation("role-impact-recipe-update", "UPDATE", &version)})
 	if err != nil || updated.Build == nil {
 		t.Fatalf("update role impact recipe: %v", err)
 	}
@@ -248,5 +248,37 @@ func testRoleImageImpactLifecycle(t *testing.T, ctx context.Context, r *Reposito
 	r.roleImages.PolicySHA256 = policy
 	if !errors.Is(replayErr, errs.ErrConflict) {
 		t.Fatalf("stale admission policy replay accepted: %v", replayErr)
+	}
+
+	secondValues := []entity.RuntimeEnvironmentValue{{Name: "MODE", Value: "second-environment"}}
+	second, err := service.Execute(ctx, command.Command{
+		Kind: command.CreateRuntimeEnvironment, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "reusable-role-image-second-environment"},
+		Payload: command.RuntimeEnvironmentInput{
+			ProjectRef: recipe.ProjectRef, Name: "Other environment on the same image",
+			ImageArtifactRef: target.Ref, Values: secondValues,
+		},
+	})
+	if err != nil || second.RuntimeEnvironment == nil {
+		t.Fatalf("create a separate environment for the same reusable artifact: %v", err)
+	}
+	other := second.RuntimeEnvironment
+	currentAgent, err = service.GetAgent(ctx, owner, unselectedAgent.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.Execute(ctx, command.Command{
+		Kind: command.BindAgentRuntimeEnvironment, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "reusable-role-image-bind-other", ExpectedVersion: &currentAgent.Version},
+		Payload:  command.RuntimeEnvironmentBindingInput{AgentRef: currentAgent.Ref, EnvironmentRef: other.Ref, VersionRef: other.CurrentVersion.Ref},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	otherView, err := service.GetAgentRuntimeConfiguration(ctx, owner, currentAgent.Ref)
+	if err != nil || otherView.Environment.Ref == view.Environment.Ref ||
+		otherView.Environment.CurrentVersion.Image.Digest != view.Environment.CurrentVersion.Image.Digest ||
+		otherView.Environment.CurrentVersion.Image.ArtifactRef != target.Ref ||
+		!reflect.DeepEqual(otherView.Environment.CurrentVersion.Values, secondValues) {
+		t.Fatalf("same admitted image did not retain an independent agent environment: %v", err)
 	}
 }

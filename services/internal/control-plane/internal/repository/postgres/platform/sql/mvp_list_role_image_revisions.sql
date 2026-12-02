@@ -3,7 +3,7 @@ SELECT revision.ref, recipe.ref, revision.revision, revision.recipe_version,
        revision.recipe_generation, revision.spec_sha256, COALESCE(artifact.ref, ''),
        revision.provenance_sha256, revision.source_sha256, revision.immutable_build_sha256,
        revision.manifest_digest, revision.promoted_reference, revision.promotion_receipt_sha256,
-       revision.created_at
+       revision.created_at, COALESCE(revision.specification->'Tools', '[]'::jsonb)
 FROM control_plane.role_image_recipe_revisions revision
 JOIN control_plane.role_image_recipes recipe ON recipe.id = revision.recipe_id
 LEFT JOIN control_plane.image_artifacts artifact ON artifact.id = revision.image_artifact_id

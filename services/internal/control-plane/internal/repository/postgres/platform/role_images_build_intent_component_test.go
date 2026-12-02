@@ -62,7 +62,10 @@ func TestRoleImageBuildFreshCorrelationComponent(t *testing.T) {
 			lease := roleimagerepo.BuildLeaseInput{Principal: worker, IdempotencyKey: "fresh-correlation-report-" + terminal,
 				BuildRef: claim.Build.Ref, LeaseToken: claim.LeaseToken, ExpectedVersion: claim.Build.Version,
 				ExpectedAttempt: claim.Build.Attempt, ExpectedFence: claim.Fence}
-			progress := roleimagerepo.BuildProgressInput{BuildLeaseInput: lease, Stage: "CONTEXT_VALIDATION", ProgressPercent: 15}
+			generated := "# syntax=registry.invalid/dockerfile@sha256:" + strings.Repeat("f", 64) + "\n" + specification.Dockerfile
+			progress := roleimagerepo.BuildProgressInput{
+				BuildLeaseInput: lease, Stage: "CONTEXT_VALIDATION", ProgressPercent: 15, GeneratedDockerfile: generated,
+			}
 			first, err := service.ReportBuildProgress(ctx, progress)
 			if err != nil {
 				t.Fatal(err)
@@ -130,6 +133,10 @@ func TestRoleImageBuildFreshCorrelationComponent(t *testing.T) {
 			detail, err := repository.GetOrganization(ctx, resolved, created.Recipe.Ref)
 			if err != nil || len(detail.Builds) != 1 || detail.Builds[0].Version != result.Version {
 				t.Fatalf("replay changed persisted build: %v", err)
+			}
+			if detail.Recipe.Input.Dockerfile != specification.Dockerfile || detail.Builds[0].Dockerfile != specification.Dockerfile ||
+				detail.Builds[0].GeneratedDockerfile != generated {
+				t.Fatal("build history conflated the owner's immutable source with the generated file")
 			}
 		})
 	}

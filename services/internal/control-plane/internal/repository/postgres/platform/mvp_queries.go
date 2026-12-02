@@ -866,10 +866,12 @@ func (repository *Repository) listRoleImageRevisions(ctx context.Context, tx pgx
 	defer rows.Close()
 	return readRevisionRowsPage(ctx, tx, rows, limit, func(rows rowScanner) (entity.RoleImageRecipeRevision, error) {
 		var item entity.RoleImageRecipeRevision
+		var declared []byte
 		if err := rows.Scan(&item.Ref, &item.RecipeRef, &item.Revision, &item.RecipeVersion,
 			&item.RecipeGeneration, &item.SpecSHA256, &item.ImageArtifactRef, &item.ProvenanceSHA256,
 			&item.SourceSHA256, &item.ImmutableBuildSHA256, &item.ManifestDigest,
-			&item.PromotedReference, &item.PromotionReceiptSHA256, &item.CreatedAt); err != nil {
+			&item.PromotedReference, &item.PromotionReceiptSHA256, &item.CreatedAt, &declared); err != nil ||
+			decodeJSON(declared, &item.DeclaredTools) != nil {
 			return item, errs.ErrUnavailable
 		}
 		return item, nil

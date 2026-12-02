@@ -1468,29 +1468,30 @@ func (x *RoleImageRecipeInput) GetDockerfile() string {
 }
 
 type RoleImageRecipe struct {
-	state                       protoimpl.MessageState    `protogen:"open.v1"`
-	Ref                         string                    `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
-	Version                     uint64                    `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`
-	RoleDefinitionRef           string                    `protobuf:"bytes,3,opt,name=role_definition_ref,json=roleDefinitionRef,proto3" json:"role_definition_ref,omitempty"`
-	Name                        string                    `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	State                       string                    `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`
-	Generation                  uint64                    `protobuf:"varint,7,opt,name=generation,proto3" json:"generation,omitempty"`
-	SpecSha256                  string                    `protobuf:"bytes,8,opt,name=spec_sha256,json=specSha256,proto3" json:"spec_sha256,omitempty"`
-	PolicyRevision              uint64                    `protobuf:"varint,9,opt,name=policy_revision,json=policyRevision,proto3" json:"policy_revision,omitempty"`
-	PolicySha256                string                    `protobuf:"bytes,10,opt,name=policy_sha256,json=policySha256,proto3" json:"policy_sha256,omitempty"`
-	RoleRuntimeContractRevision uint64                    `protobuf:"varint,11,opt,name=role_runtime_contract_revision,json=roleRuntimeContractRevision,proto3" json:"role_runtime_contract_revision,omitempty"`
-	RoleRuntimeContractSha256   string                    `protobuf:"bytes,12,opt,name=role_runtime_contract_sha256,json=roleRuntimeContractSha256,proto3" json:"role_runtime_contract_sha256,omitempty"`
-	ActiveImageArtifactRef      string                    `protobuf:"bytes,13,opt,name=active_image_artifact_ref,json=activeImageArtifactRef,proto3" json:"active_image_artifact_ref,omitempty"`
-	PromotedImageReference      string                    `protobuf:"bytes,14,opt,name=promoted_image_reference,json=promotedImageReference,proto3" json:"promoted_image_reference,omitempty"`
-	CreatedAt                   *timestamppb.Timestamp    `protobuf:"bytes,15,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt                   *timestamppb.Timestamp    `protobuf:"bytes,16,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	NextActions                 []string                  `protobuf:"bytes,17,rep,name=next_actions,json=nextActions,proto3" json:"next_actions,omitempty"`
-	Environment                 *RoleEnvironmentSelection `protobuf:"bytes,18,opt,name=environment,proto3" json:"environment,omitempty"`
-	ProjectRef                  string                    `protobuf:"bytes,19,opt,name=project_ref,json=projectRef,proto3" json:"project_ref,omitempty"`
-	ManagedLineage              *RoleImageManagedLineage  `protobuf:"bytes,20,opt,name=managed_lineage,json=managedLineage,proto3" json:"managed_lineage,omitempty"`
-	SourceAvailable             bool                      `protobuf:"varint,21,opt,name=source_available,json=sourceAvailable,proto3" json:"source_available,omitempty"`
-	ScopeKind                   RuntimeResourceScopeKind  `protobuf:"varint,22,opt,name=scope_kind,json=scopeKind,proto3,enum=controlplane.v1.RuntimeResourceScopeKind" json:"scope_kind,omitempty"`
-	OrganizationRef             string                    `protobuf:"bytes,23,opt,name=organization_ref,json=organizationRef,proto3" json:"organization_ref,omitempty"`
+	state                       protoimpl.MessageState      `protogen:"open.v1"`
+	Ref                         string                      `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
+	Version                     uint64                      `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`
+	RoleDefinitionRef           string                      `protobuf:"bytes,3,opt,name=role_definition_ref,json=roleDefinitionRef,proto3" json:"role_definition_ref,omitempty"`
+	Name                        string                      `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	State                       string                      `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`
+	Generation                  uint64                      `protobuf:"varint,7,opt,name=generation,proto3" json:"generation,omitempty"`
+	SpecSha256                  string                      `protobuf:"bytes,8,opt,name=spec_sha256,json=specSha256,proto3" json:"spec_sha256,omitempty"`
+	PolicyRevision              uint64                      `protobuf:"varint,9,opt,name=policy_revision,json=policyRevision,proto3" json:"policy_revision,omitempty"`
+	PolicySha256                string                      `protobuf:"bytes,10,opt,name=policy_sha256,json=policySha256,proto3" json:"policy_sha256,omitempty"`
+	RoleRuntimeContractRevision uint64                      `protobuf:"varint,11,opt,name=role_runtime_contract_revision,json=roleRuntimeContractRevision,proto3" json:"role_runtime_contract_revision,omitempty"`
+	RoleRuntimeContractSha256   string                      `protobuf:"bytes,12,opt,name=role_runtime_contract_sha256,json=roleRuntimeContractSha256,proto3" json:"role_runtime_contract_sha256,omitempty"`
+	ActiveImageArtifactRef      string                      `protobuf:"bytes,13,opt,name=active_image_artifact_ref,json=activeImageArtifactRef,proto3" json:"active_image_artifact_ref,omitempty"`
+	PromotedImageReference      string                      `protobuf:"bytes,14,opt,name=promoted_image_reference,json=promotedImageReference,proto3" json:"promoted_image_reference,omitempty"`
+	CreatedAt                   *timestamppb.Timestamp      `protobuf:"bytes,15,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt                   *timestamppb.Timestamp      `protobuf:"bytes,16,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	NextActions                 []string                    `protobuf:"bytes,17,rep,name=next_actions,json=nextActions,proto3" json:"next_actions,omitempty"`
+	Environment                 *RoleEnvironmentSelection   `protobuf:"bytes,18,opt,name=environment,proto3" json:"environment,omitempty"`
+	ProjectRef                  string                      `protobuf:"bytes,19,opt,name=project_ref,json=projectRef,proto3" json:"project_ref,omitempty"`
+	ManagedLineage              *RoleImageManagedLineage    `protobuf:"bytes,20,opt,name=managed_lineage,json=managedLineage,proto3" json:"managed_lineage,omitempty"`
+	SourceAvailable             bool                        `protobuf:"varint,21,opt,name=source_available,json=sourceAvailable,proto3" json:"source_available,omitempty"`
+	ScopeKind                   RuntimeResourceScopeKind    `protobuf:"varint,22,opt,name=scope_kind,json=scopeKind,proto3,enum=controlplane.v1.RuntimeResourceScopeKind" json:"scope_kind,omitempty"`
+	OrganizationRef             string                      `protobuf:"bytes,23,opt,name=organization_ref,json=organizationRef,proto3" json:"organization_ref,omitempty"`
+	DeclaredTools               []*RoleImageDeclaredProgram `protobuf:"bytes,24,rep,name=declared_tools,json=declaredTools,proto3" json:"declared_tools,omitempty"`
 	unknownFields               protoimpl.UnknownFields
 	sizeCache                   protoimpl.SizeCache
 }
@@ -1679,6 +1680,13 @@ func (x *RoleImageRecipe) GetOrganizationRef() string {
 	return ""
 }
 
+func (x *RoleImageRecipe) GetDeclaredTools() []*RoleImageDeclaredProgram {
+	if x != nil {
+		return x.DeclaredTools
+	}
+	return nil
+}
+
 type RoleImageManagedLineage struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	ConfigurationRef string                 `protobuf:"bytes,1,opt,name=configuration_ref,json=configurationRef,proto3" json:"configuration_ref,omitempty"`
@@ -1799,6 +1807,7 @@ type ImageBuild struct {
 	ScopeKind                RuntimeResourceScopeKind `protobuf:"varint,24,opt,name=scope_kind,json=scopeKind,proto3,enum=controlplane.v1.RuntimeResourceScopeKind" json:"scope_kind,omitempty"`
 	OrganizationRef          string                   `protobuf:"bytes,25,opt,name=organization_ref,json=organizationRef,proto3" json:"organization_ref,omitempty"`
 	ProjectRef               string                   `protobuf:"bytes,26,opt,name=project_ref,json=projectRef,proto3" json:"project_ref,omitempty"`
+	GeneratedDockerfile      string                   `protobuf:"bytes,27,opt,name=generated_dockerfile,json=generatedDockerfile,proto3" json:"generated_dockerfile,omitempty"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -2011,6 +2020,13 @@ func (x *ImageBuild) GetOrganizationRef() string {
 func (x *ImageBuild) GetProjectRef() string {
 	if x != nil {
 		return x.ProjectRef
+	}
+	return ""
+}
+
+func (x *ImageBuild) GetGeneratedDockerfile() string {
+	if x != nil {
+		return x.GeneratedDockerfile
 	}
 	return ""
 }
@@ -3874,17 +3890,18 @@ func (x *RenewImageBuildResponse) GetLeaseExpiresAt() *timestamppb.Timestamp {
 }
 
 type ReportImageBuildProgressRequest struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	IdempotencyKey  string                 `protobuf:"bytes,1,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	ImageBuildRef   string                 `protobuf:"bytes,2,opt,name=image_build_ref,json=imageBuildRef,proto3" json:"image_build_ref,omitempty"`
-	ExpectedVersion uint64                 `protobuf:"varint,3,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
-	ExpectedAttempt uint32                 `protobuf:"varint,4,opt,name=expected_attempt,json=expectedAttempt,proto3" json:"expected_attempt,omitempty"`
-	ExpectedFence   uint64                 `protobuf:"varint,5,opt,name=expected_fence,json=expectedFence,proto3" json:"expected_fence,omitempty"`
-	LeaseToken      string                 `protobuf:"bytes,6,opt,name=lease_token,json=leaseToken,proto3" json:"lease_token,omitempty"`
-	Stage           ImageBuildStage        `protobuf:"varint,7,opt,name=stage,proto3,enum=controlplane.v1.ImageBuildStage" json:"stage,omitempty"`
-	ProgressPercent uint32                 `protobuf:"varint,8,opt,name=progress_percent,json=progressPercent,proto3" json:"progress_percent,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	IdempotencyKey      string                 `protobuf:"bytes,1,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	ImageBuildRef       string                 `protobuf:"bytes,2,opt,name=image_build_ref,json=imageBuildRef,proto3" json:"image_build_ref,omitempty"`
+	ExpectedVersion     uint64                 `protobuf:"varint,3,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	ExpectedAttempt     uint32                 `protobuf:"varint,4,opt,name=expected_attempt,json=expectedAttempt,proto3" json:"expected_attempt,omitempty"`
+	ExpectedFence       uint64                 `protobuf:"varint,5,opt,name=expected_fence,json=expectedFence,proto3" json:"expected_fence,omitempty"`
+	LeaseToken          string                 `protobuf:"bytes,6,opt,name=lease_token,json=leaseToken,proto3" json:"lease_token,omitempty"`
+	Stage               ImageBuildStage        `protobuf:"varint,7,opt,name=stage,proto3,enum=controlplane.v1.ImageBuildStage" json:"stage,omitempty"`
+	ProgressPercent     uint32                 `protobuf:"varint,8,opt,name=progress_percent,json=progressPercent,proto3" json:"progress_percent,omitempty"`
+	GeneratedDockerfile string                 `protobuf:"bytes,9,opt,name=generated_dockerfile,json=generatedDockerfile,proto3" json:"generated_dockerfile,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ReportImageBuildProgressRequest) Reset() {
@@ -3971,6 +3988,13 @@ func (x *ReportImageBuildProgressRequest) GetProgressPercent() uint32 {
 		return x.ProgressPercent
 	}
 	return 0
+}
+
+func (x *ReportImageBuildProgressRequest) GetGeneratedDockerfile() string {
+	if x != nil {
+		return x.GeneratedDockerfile
+	}
+	return ""
 }
 
 type ReportImageBuildProgressResponse struct {
@@ -8157,7 +8181,7 @@ const file_controlplane_v1_role_images_proto_rawDesc = "" +
 	"\ttool_keys\x18\x11 \x03(\tR\btoolKeys\x12\x1e\n" +
 	"\n" +
 	"dockerfile\x18\x12 \x01(\tR\n" +
-	"dockerfile\"\xa8\b\n" +
+	"dockerfile\"\xfa\b\n" +
 	"\x0fRoleImageRecipe\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\x12.\n" +
@@ -8188,7 +8212,8 @@ const file_controlplane_v1_role_images_proto_rawDesc = "" +
 	"\x10source_available\x18\x15 \x01(\bR\x0fsourceAvailable\x12H\n" +
 	"\n" +
 	"scope_kind\x18\x16 \x01(\x0e2).controlplane.v1.RuntimeResourceScopeKindR\tscopeKind\x12)\n" +
-	"\x10organization_ref\x18\x17 \x01(\tR\x0forganizationRefJ\x04\b\x06\x10\aR\x05input\"\x84\x02\n" +
+	"\x10organization_ref\x18\x17 \x01(\tR\x0forganizationRef\x12P\n" +
+	"\x0edeclared_tools\x18\x18 \x03(\v2).controlplane.v1.RoleImageDeclaredProgramR\rdeclaredToolsJ\x04\b\x06\x10\aR\x05input\"\x84\x02\n" +
 	"\x17RoleImageManagedLineage\x12+\n" +
 	"\x11configuration_ref\x18\x01 \x01(\tR\x10configurationRef\x12!\n" +
 	"\frevision_ref\x18\x02 \x01(\tR\vrevisionRef\x12\x1a\n" +
@@ -8198,7 +8223,7 @@ const file_controlplane_v1_role_images_proto_rawDesc = "" +
 	"\n" +
 	"source_ref\x18\x05 \x01(\tR\tsourceRef\x12'\n" +
 	"\x0fsource_revision\x18\x06 \x01(\tR\x0esourceRevision\x12\x16\n" +
-	"\x06origin\x18\a \x01(\tR\x06origin\"\xf3\b\n" +
+	"\x06origin\x18\a \x01(\tR\x06origin\"\xa6\t\n" +
 	"\n" +
 	"ImageBuild\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x18\n" +
@@ -8235,7 +8260,8 @@ const file_controlplane_v1_role_images_proto_rawDesc = "" +
 	"scope_kind\x18\x18 \x01(\x0e2).controlplane.v1.RuntimeResourceScopeKindR\tscopeKind\x12)\n" +
 	"\x10organization_ref\x18\x19 \x01(\tR\x0forganizationRef\x12\x1f\n" +
 	"\vproject_ref\x18\x1a \x01(\tR\n" +
-	"projectRef\"\xc6\x12\n" +
+	"projectRef\x121\n" +
+	"\x14generated_dockerfile\x18\x1b \x01(\tR\x13generatedDockerfile\"\xc6\x12\n" +
 	"\rImageArtifact\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\x12\x1d\n" +
@@ -8429,7 +8455,7 @@ const file_controlplane_v1_role_images_proto_rawDesc = "" +
 	"imageBuild\x12\x1f\n" +
 	"\vlease_token\x18\x02 \x01(\tR\n" +
 	"leaseToken\x12D\n" +
-	"\x10lease_expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x0eleaseExpiresAt\"\xf3\x02\n" +
+	"\x10lease_expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x0eleaseExpiresAt\"\xa6\x03\n" +
 	"\x1fReportImageBuildProgressRequest\x12'\n" +
 	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12&\n" +
 	"\x0fimage_build_ref\x18\x02 \x01(\tR\rimageBuildRef\x12)\n" +
@@ -8439,7 +8465,8 @@ const file_controlplane_v1_role_images_proto_rawDesc = "" +
 	"\vlease_token\x18\x06 \x01(\tR\n" +
 	"leaseToken\x126\n" +
 	"\x05stage\x18\a \x01(\x0e2 .controlplane.v1.ImageBuildStageR\x05stage\x12)\n" +
-	"\x10progress_percent\x18\b \x01(\rR\x0fprogressPercent\"`\n" +
+	"\x10progress_percent\x18\b \x01(\rR\x0fprogressPercent\x121\n" +
+	"\x14generated_dockerfile\x18\t \x01(\tR\x13generatedDockerfile\"`\n" +
 	" ReportImageBuildProgressResponse\x12<\n" +
 	"\vimage_build\x18\x01 \x01(\v2\x1b.controlplane.v1.ImageBuildR\n" +
 	"imageBuild\"\xc3\x03\n" +
@@ -9062,9 +9089,10 @@ var file_controlplane_v1_role_images_proto_goTypes = []any{
 	(*PageInfo)(nil),                                         // 86: controlplane.v1.PageInfo
 	(*timestamppb.Timestamp)(nil),                            // 87: google.protobuf.Timestamp
 	(RuntimeResourceScopeKind)(0),                            // 88: controlplane.v1.RuntimeResourceScopeKind
-	(*ImageToolInventory)(nil),                               // 89: controlplane.v1.ImageToolInventory
-	(*MutationContext)(nil),                                  // 90: controlplane.v1.MutationContext
-	(*RoleImagePromotionReceipt)(nil),                        // 91: controlplane.v1.RoleImagePromotionReceipt
+	(*RoleImageDeclaredProgram)(nil),                         // 89: controlplane.v1.RoleImageDeclaredProgram
+	(*ImageToolInventory)(nil),                               // 90: controlplane.v1.ImageToolInventory
+	(*MutationContext)(nil),                                  // 91: controlplane.v1.MutationContext
+	(*RoleImagePromotionReceipt)(nil),                        // 92: controlplane.v1.RoleImagePromotionReceipt
 }
 var file_controlplane_v1_role_images_proto_depIdxs = []int32{
 	84,  // 0: controlplane.v1.ListOrganizationRoleImageRecipeRevisionsRequest.page:type_name -> controlplane.v1.PageRequest
@@ -9080,173 +9108,174 @@ var file_controlplane_v1_role_images_proto_depIdxs = []int32{
 	17,  // 10: controlplane.v1.RoleImageRecipe.environment:type_name -> controlplane.v1.RoleEnvironmentSelection
 	22,  // 11: controlplane.v1.RoleImageRecipe.managed_lineage:type_name -> controlplane.v1.RoleImageManagedLineage
 	88,  // 12: controlplane.v1.RoleImageRecipe.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
-	0,   // 13: controlplane.v1.ImageBuild.stage:type_name -> controlplane.v1.ImageBuildStage
-	87,  // 14: controlplane.v1.ImageBuild.lease_expires_at:type_name -> google.protobuf.Timestamp
-	87,  // 15: controlplane.v1.ImageBuild.created_at:type_name -> google.protobuf.Timestamp
-	87,  // 16: controlplane.v1.ImageBuild.updated_at:type_name -> google.protobuf.Timestamp
-	88,  // 17: controlplane.v1.ImageBuild.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
-	11,  // 18: controlplane.v1.ImageArtifact.platforms:type_name -> controlplane.v1.RoleImagePlatform
-	1,   // 19: controlplane.v1.ImageArtifact.admission_verdict:type_name -> controlplane.v1.ImageAdmissionVerdict
-	87,  // 20: controlplane.v1.ImageArtifact.promoted_at:type_name -> google.protobuf.Timestamp
-	87,  // 21: controlplane.v1.ImageArtifact.created_at:type_name -> google.protobuf.Timestamp
-	87,  // 22: controlplane.v1.ImageArtifact.updated_at:type_name -> google.protobuf.Timestamp
-	15,  // 23: controlplane.v1.ImageArtifact.declared_tools:type_name -> controlplane.v1.RoleImageTool
-	2,   // 24: controlplane.v1.ImageArtifact.promotion_state:type_name -> controlplane.v1.ImagePromotionState
-	88,  // 25: controlplane.v1.ImageArtifact.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
-	89,  // 26: controlplane.v1.ImageArtifact.verified_tool_inventory:type_name -> controlplane.v1.ImageToolInventory
-	75,  // 27: controlplane.v1.ImageArtifact.admission_attempt:type_name -> controlplane.v1.ImageAdmissionAttempt
-	74,  // 28: controlplane.v1.ImageArtifact.risk_decision:type_name -> controlplane.v1.ImageAdmissionRiskDecision
-	84,  // 29: controlplane.v1.ListRoleImageRecipesRequest.page:type_name -> controlplane.v1.PageRequest
-	21,  // 30: controlplane.v1.ListRoleImageRecipesResponse.recipes:type_name -> controlplane.v1.RoleImageRecipe
-	86,  // 31: controlplane.v1.ListRoleImageRecipesResponse.page:type_name -> controlplane.v1.PageInfo
-	21,  // 32: controlplane.v1.GetRoleImageRecipeResponse.recipe:type_name -> controlplane.v1.RoleImageRecipe
-	23,  // 33: controlplane.v1.GetRoleImageRecipeResponse.builds:type_name -> controlplane.v1.ImageBuild
-	24,  // 34: controlplane.v1.GetRoleImageRecipeResponse.active_artifact:type_name -> controlplane.v1.ImageArtifact
-	24,  // 35: controlplane.v1.GetRoleImageRecipeResponse.promotion_candidate:type_name -> controlplane.v1.ImageArtifact
-	56,  // 36: controlplane.v1.GetRoleImageRecipeResponse.admission_failure:type_name -> controlplane.v1.RoleImageAdmissionFailure
-	90,  // 37: controlplane.v1.ManageRoleImageRecipeRequest.mutation:type_name -> controlplane.v1.MutationContext
-	3,   // 38: controlplane.v1.ManageRoleImageRecipeRequest.action:type_name -> controlplane.v1.RoleImageRecipeAction
-	17,  // 39: controlplane.v1.ManageRoleImageRecipeRequest.environment:type_name -> controlplane.v1.RoleEnvironmentSelection
-	21,  // 40: controlplane.v1.ManageRoleImageRecipeResponse.recipe:type_name -> controlplane.v1.RoleImageRecipe
-	23,  // 41: controlplane.v1.ManageRoleImageRecipeResponse.image_build:type_name -> controlplane.v1.ImageBuild
-	24,  // 42: controlplane.v1.ManageRoleImageRecipeResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
-	84,  // 43: controlplane.v1.ListOrganizationRoleImageRecipesRequest.page:type_name -> controlplane.v1.PageRequest
-	21,  // 44: controlplane.v1.ListOrganizationRoleImageRecipesResponse.recipes:type_name -> controlplane.v1.RoleImageRecipe
-	86,  // 45: controlplane.v1.ListOrganizationRoleImageRecipesResponse.page:type_name -> controlplane.v1.PageInfo
-	21,  // 46: controlplane.v1.GetOrganizationRoleImageRecipeResponse.recipe:type_name -> controlplane.v1.RoleImageRecipe
-	23,  // 47: controlplane.v1.GetOrganizationRoleImageRecipeResponse.builds:type_name -> controlplane.v1.ImageBuild
-	24,  // 48: controlplane.v1.GetOrganizationRoleImageRecipeResponse.active_artifact:type_name -> controlplane.v1.ImageArtifact
-	24,  // 49: controlplane.v1.GetOrganizationRoleImageRecipeResponse.promotion_candidate:type_name -> controlplane.v1.ImageArtifact
-	56,  // 50: controlplane.v1.GetOrganizationRoleImageRecipeResponse.admission_failure:type_name -> controlplane.v1.RoleImageAdmissionFailure
-	90,  // 51: controlplane.v1.ManageOrganizationRoleImageRecipeRequest.mutation:type_name -> controlplane.v1.MutationContext
-	3,   // 52: controlplane.v1.ManageOrganizationRoleImageRecipeRequest.action:type_name -> controlplane.v1.RoleImageRecipeAction
-	17,  // 53: controlplane.v1.ManageOrganizationRoleImageRecipeRequest.environment:type_name -> controlplane.v1.RoleEnvironmentSelection
-	21,  // 54: controlplane.v1.ManageOrganizationRoleImageRecipeResponse.recipe:type_name -> controlplane.v1.RoleImageRecipe
-	23,  // 55: controlplane.v1.ManageOrganizationRoleImageRecipeResponse.image_build:type_name -> controlplane.v1.ImageBuild
-	24,  // 56: controlplane.v1.ManageOrganizationRoleImageRecipeResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
-	90,  // 57: controlplane.v1.RequestOrganizationRoleImagePromotionRequest.mutation:type_name -> controlplane.v1.MutationContext
-	91,  // 58: controlplane.v1.RequestOrganizationRoleImagePromotionResponse.receipt:type_name -> controlplane.v1.RoleImagePromotionReceipt
-	11,  // 59: controlplane.v1.RoleImageBuildInput.platforms:type_name -> controlplane.v1.RoleImagePlatform
-	14,  // 60: controlplane.v1.RoleImageBuildInput.packages:type_name -> controlplane.v1.RoleImagePackage
-	15,  // 61: controlplane.v1.RoleImageBuildInput.tools:type_name -> controlplane.v1.RoleImageTool
-	88,  // 62: controlplane.v1.RoleImageBuildInput.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
-	23,  // 63: controlplane.v1.ClaimImageBuildResponse.image_build:type_name -> controlplane.v1.ImageBuild
-	39,  // 64: controlplane.v1.ClaimImageBuildResponse.input:type_name -> controlplane.v1.RoleImageBuildInput
-	87,  // 65: controlplane.v1.ClaimImageBuildResponse.lease_expires_at:type_name -> google.protobuf.Timestamp
-	23,  // 66: controlplane.v1.RenewImageBuildResponse.image_build:type_name -> controlplane.v1.ImageBuild
-	87,  // 67: controlplane.v1.RenewImageBuildResponse.lease_expires_at:type_name -> google.protobuf.Timestamp
-	0,   // 68: controlplane.v1.ReportImageBuildProgressRequest.stage:type_name -> controlplane.v1.ImageBuildStage
-	23,  // 69: controlplane.v1.ReportImageBuildProgressResponse.image_build:type_name -> controlplane.v1.ImageBuild
-	23,  // 70: controlplane.v1.CompleteImageBuildResponse.image_build:type_name -> controlplane.v1.ImageBuild
-	24,  // 71: controlplane.v1.CompleteImageBuildResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
-	23,  // 72: controlplane.v1.FailImageBuildResponse.image_build:type_name -> controlplane.v1.ImageBuild
-	24,  // 73: controlplane.v1.ClaimImageAdmissionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
-	87,  // 74: controlplane.v1.ClaimImageAdmissionResponse.claim_expires_at:type_name -> google.protobuf.Timestamp
-	1,   // 75: controlplane.v1.RecordImageAdmissionRequest.verdict:type_name -> controlplane.v1.ImageAdmissionVerdict
-	24,  // 76: controlplane.v1.RecordImageAdmissionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
-	88,  // 77: controlplane.v1.RoleImageAdmissionFailure.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
-	56,  // 78: controlplane.v1.FailImageAdmissionResponse.admission_failure:type_name -> controlplane.v1.RoleImageAdmissionFailure
-	56,  // 79: controlplane.v1.ExpireImageAdmissionClaimResponse.admission_failure:type_name -> controlplane.v1.RoleImageAdmissionFailure
-	64,  // 80: controlplane.v1.GetImageAdmissionRecoveryTerminalResponse.terminal_proof:type_name -> controlplane.v1.GetImageAdmissionTerminalResponse
-	4,   // 81: controlplane.v1.GetImageAdmissionTerminalResponse.terminal_state:type_name -> controlplane.v1.ImageAdmissionTerminalState
-	24,  // 82: controlplane.v1.GetImageAdmissionTerminalResponse.claimed_artifact:type_name -> controlplane.v1.ImageArtifact
-	24,  // 83: controlplane.v1.ClaimImagePromotionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
-	87,  // 84: controlplane.v1.ClaimImagePromotionResponse.claim_expires_at:type_name -> google.protobuf.Timestamp
-	24,  // 85: controlplane.v1.AuthorizeImagePromotionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
-	87,  // 86: controlplane.v1.AuthorizeImagePromotionResponse.authorization_expires_at:type_name -> google.protobuf.Timestamp
-	24,  // 87: controlplane.v1.CompleteImagePromotionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
-	5,   // 88: controlplane.v1.ImageVulnerabilitySeverityCount.severity:type_name -> controlplane.v1.ImageVulnerabilitySeverity
-	6,   // 89: controlplane.v1.ImageVulnerabilityFinding.advisory_kind:type_name -> controlplane.v1.ImageVulnerabilityAdvisoryKind
-	5,   // 90: controlplane.v1.ImageVulnerabilityFinding.severity:type_name -> controlplane.v1.ImageVulnerabilitySeverity
-	7,   // 91: controlplane.v1.ImageVulnerabilityFinding.fix_state:type_name -> controlplane.v1.ImageVulnerabilityFixState
-	88,  // 92: controlplane.v1.ImageVulnerabilityReport.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
-	8,   // 93: controlplane.v1.ImageVulnerabilityReport.state:type_name -> controlplane.v1.ImageVulnerabilityReportState
-	71,  // 94: controlplane.v1.ImageVulnerabilityReport.severity_counts:type_name -> controlplane.v1.ImageVulnerabilitySeverityCount
-	9,   // 95: controlplane.v1.ImageAdmissionRiskDecision.action:type_name -> controlplane.v1.ImageAdmissionRiskAction
-	87,  // 96: controlplane.v1.ImageAdmissionRiskDecision.decided_at:type_name -> google.protobuf.Timestamp
-	88,  // 97: controlplane.v1.ImageAdmissionRiskDecision.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
-	10,  // 98: controlplane.v1.ImageAdmissionAttempt.state:type_name -> controlplane.v1.ImageAdmissionAttemptState
-	84,  // 99: controlplane.v1.GetOrganizationImageVulnerabilityReportRequest.page:type_name -> controlplane.v1.PageRequest
-	5,   // 100: controlplane.v1.GetOrganizationImageVulnerabilityReportRequest.severity:type_name -> controlplane.v1.ImageVulnerabilitySeverity
-	84,  // 101: controlplane.v1.GetImageVulnerabilityReportRequest.page:type_name -> controlplane.v1.PageRequest
-	5,   // 102: controlplane.v1.GetImageVulnerabilityReportRequest.severity:type_name -> controlplane.v1.ImageVulnerabilitySeverity
-	73,  // 103: controlplane.v1.GetOrganizationImageVulnerabilityReportResponse.report:type_name -> controlplane.v1.ImageVulnerabilityReport
-	72,  // 104: controlplane.v1.GetOrganizationImageVulnerabilityReportResponse.findings:type_name -> controlplane.v1.ImageVulnerabilityFinding
-	86,  // 105: controlplane.v1.GetOrganizationImageVulnerabilityReportResponse.page:type_name -> controlplane.v1.PageInfo
-	73,  // 106: controlplane.v1.GetImageVulnerabilityReportResponse.report:type_name -> controlplane.v1.ImageVulnerabilityReport
-	72,  // 107: controlplane.v1.GetImageVulnerabilityReportResponse.findings:type_name -> controlplane.v1.ImageVulnerabilityFinding
-	86,  // 108: controlplane.v1.GetImageVulnerabilityReportResponse.page:type_name -> controlplane.v1.PageInfo
-	90,  // 109: controlplane.v1.DecideOrganizationImageAdmissionRiskRequest.mutation:type_name -> controlplane.v1.MutationContext
-	9,   // 110: controlplane.v1.DecideOrganizationImageAdmissionRiskRequest.action:type_name -> controlplane.v1.ImageAdmissionRiskAction
-	90,  // 111: controlplane.v1.DecideImageAdmissionRiskRequest.mutation:type_name -> controlplane.v1.MutationContext
-	9,   // 112: controlplane.v1.DecideImageAdmissionRiskRequest.action:type_name -> controlplane.v1.ImageAdmissionRiskAction
-	74,  // 113: controlplane.v1.DecideOrganizationImageAdmissionRiskResponse.decision:type_name -> controlplane.v1.ImageAdmissionRiskDecision
-	75,  // 114: controlplane.v1.DecideOrganizationImageAdmissionRiskResponse.admission_attempt:type_name -> controlplane.v1.ImageAdmissionAttempt
-	24,  // 115: controlplane.v1.DecideOrganizationImageAdmissionRiskResponse.artifact:type_name -> controlplane.v1.ImageArtifact
-	74,  // 116: controlplane.v1.DecideImageAdmissionRiskResponse.decision:type_name -> controlplane.v1.ImageAdmissionRiskDecision
-	75,  // 117: controlplane.v1.DecideImageAdmissionRiskResponse.admission_attempt:type_name -> controlplane.v1.ImageAdmissionAttempt
-	24,  // 118: controlplane.v1.DecideImageAdmissionRiskResponse.artifact:type_name -> controlplane.v1.ImageArtifact
-	18,  // 119: controlplane.v1.RoleImageService.ListRoleEnvironments:input_type -> controlplane.v1.ListRoleEnvironmentsRequest
-	25,  // 120: controlplane.v1.RoleImageService.ListRoleImageRecipes:input_type -> controlplane.v1.ListRoleImageRecipesRequest
-	27,  // 121: controlplane.v1.RoleImageService.GetRoleImageRecipe:input_type -> controlplane.v1.GetRoleImageRecipeRequest
-	29,  // 122: controlplane.v1.RoleImageService.ManageRoleImageRecipe:input_type -> controlplane.v1.ManageRoleImageRecipeRequest
-	31,  // 123: controlplane.v1.RoleImageService.ListOrganizationRoleImageRecipes:input_type -> controlplane.v1.ListOrganizationRoleImageRecipesRequest
-	33,  // 124: controlplane.v1.RoleImageService.GetOrganizationRoleImageRecipe:input_type -> controlplane.v1.GetOrganizationRoleImageRecipeRequest
-	12,  // 125: controlplane.v1.RoleImageService.ListOrganizationRoleImageRecipeRevisions:input_type -> controlplane.v1.ListOrganizationRoleImageRecipeRevisionsRequest
-	35,  // 126: controlplane.v1.RoleImageService.ManageOrganizationRoleImageRecipe:input_type -> controlplane.v1.ManageOrganizationRoleImageRecipeRequest
-	37,  // 127: controlplane.v1.RoleImageService.RequestOrganizationRoleImagePromotion:input_type -> controlplane.v1.RequestOrganizationRoleImagePromotionRequest
-	76,  // 128: controlplane.v1.RoleImageService.GetOrganizationImageVulnerabilityReport:input_type -> controlplane.v1.GetOrganizationImageVulnerabilityReportRequest
-	77,  // 129: controlplane.v1.RoleImageService.GetImageVulnerabilityReport:input_type -> controlplane.v1.GetImageVulnerabilityReportRequest
-	80,  // 130: controlplane.v1.RoleImageService.DecideOrganizationImageAdmissionRisk:input_type -> controlplane.v1.DecideOrganizationImageAdmissionRiskRequest
-	81,  // 131: controlplane.v1.RoleImageService.DecideImageAdmissionRisk:input_type -> controlplane.v1.DecideImageAdmissionRiskRequest
-	40,  // 132: controlplane.v1.RoleImageService.ClaimImageBuild:input_type -> controlplane.v1.ClaimImageBuildRequest
-	42,  // 133: controlplane.v1.RoleImageService.RenewImageBuild:input_type -> controlplane.v1.RenewImageBuildRequest
-	44,  // 134: controlplane.v1.RoleImageService.ReportImageBuildProgress:input_type -> controlplane.v1.ReportImageBuildProgressRequest
-	46,  // 135: controlplane.v1.RoleImageService.CompleteImageBuild:input_type -> controlplane.v1.CompleteImageBuildRequest
-	48,  // 136: controlplane.v1.RoleImageService.FailImageBuild:input_type -> controlplane.v1.FailImageBuildRequest
-	50,  // 137: controlplane.v1.RoleImageService.GetImageSupplyWorkAvailability:input_type -> controlplane.v1.GetImageSupplyWorkAvailabilityRequest
-	52,  // 138: controlplane.v1.RoleImageService.ClaimImageAdmission:input_type -> controlplane.v1.ClaimImageAdmissionRequest
-	54,  // 139: controlplane.v1.RoleImageService.RecordImageAdmission:input_type -> controlplane.v1.RecordImageAdmissionRequest
-	57,  // 140: controlplane.v1.RoleImageService.FailImageAdmission:input_type -> controlplane.v1.FailImageAdmissionRequest
-	59,  // 141: controlplane.v1.RoleImageService.ExpireImageAdmissionClaim:input_type -> controlplane.v1.ExpireImageAdmissionClaimRequest
-	63,  // 142: controlplane.v1.RoleImageService.GetImageAdmissionTerminal:input_type -> controlplane.v1.GetImageAdmissionTerminalRequest
-	61,  // 143: controlplane.v1.RoleImageService.GetImageAdmissionRecoveryTerminal:input_type -> controlplane.v1.GetImageAdmissionRecoveryTerminalRequest
-	65,  // 144: controlplane.v1.RoleImageService.ClaimImagePromotion:input_type -> controlplane.v1.ClaimImagePromotionRequest
-	67,  // 145: controlplane.v1.RoleImageService.AuthorizeImagePromotion:input_type -> controlplane.v1.AuthorizeImagePromotionRequest
-	69,  // 146: controlplane.v1.RoleImageService.CompleteImagePromotion:input_type -> controlplane.v1.CompleteImagePromotionRequest
-	19,  // 147: controlplane.v1.RoleImageService.ListRoleEnvironments:output_type -> controlplane.v1.ListRoleEnvironmentsResponse
-	26,  // 148: controlplane.v1.RoleImageService.ListRoleImageRecipes:output_type -> controlplane.v1.ListRoleImageRecipesResponse
-	28,  // 149: controlplane.v1.RoleImageService.GetRoleImageRecipe:output_type -> controlplane.v1.GetRoleImageRecipeResponse
-	30,  // 150: controlplane.v1.RoleImageService.ManageRoleImageRecipe:output_type -> controlplane.v1.ManageRoleImageRecipeResponse
-	32,  // 151: controlplane.v1.RoleImageService.ListOrganizationRoleImageRecipes:output_type -> controlplane.v1.ListOrganizationRoleImageRecipesResponse
-	34,  // 152: controlplane.v1.RoleImageService.GetOrganizationRoleImageRecipe:output_type -> controlplane.v1.GetOrganizationRoleImageRecipeResponse
-	13,  // 153: controlplane.v1.RoleImageService.ListOrganizationRoleImageRecipeRevisions:output_type -> controlplane.v1.ListOrganizationRoleImageRecipeRevisionsResponse
-	36,  // 154: controlplane.v1.RoleImageService.ManageOrganizationRoleImageRecipe:output_type -> controlplane.v1.ManageOrganizationRoleImageRecipeResponse
-	38,  // 155: controlplane.v1.RoleImageService.RequestOrganizationRoleImagePromotion:output_type -> controlplane.v1.RequestOrganizationRoleImagePromotionResponse
-	78,  // 156: controlplane.v1.RoleImageService.GetOrganizationImageVulnerabilityReport:output_type -> controlplane.v1.GetOrganizationImageVulnerabilityReportResponse
-	79,  // 157: controlplane.v1.RoleImageService.GetImageVulnerabilityReport:output_type -> controlplane.v1.GetImageVulnerabilityReportResponse
-	82,  // 158: controlplane.v1.RoleImageService.DecideOrganizationImageAdmissionRisk:output_type -> controlplane.v1.DecideOrganizationImageAdmissionRiskResponse
-	83,  // 159: controlplane.v1.RoleImageService.DecideImageAdmissionRisk:output_type -> controlplane.v1.DecideImageAdmissionRiskResponse
-	41,  // 160: controlplane.v1.RoleImageService.ClaimImageBuild:output_type -> controlplane.v1.ClaimImageBuildResponse
-	43,  // 161: controlplane.v1.RoleImageService.RenewImageBuild:output_type -> controlplane.v1.RenewImageBuildResponse
-	45,  // 162: controlplane.v1.RoleImageService.ReportImageBuildProgress:output_type -> controlplane.v1.ReportImageBuildProgressResponse
-	47,  // 163: controlplane.v1.RoleImageService.CompleteImageBuild:output_type -> controlplane.v1.CompleteImageBuildResponse
-	49,  // 164: controlplane.v1.RoleImageService.FailImageBuild:output_type -> controlplane.v1.FailImageBuildResponse
-	51,  // 165: controlplane.v1.RoleImageService.GetImageSupplyWorkAvailability:output_type -> controlplane.v1.GetImageSupplyWorkAvailabilityResponse
-	53,  // 166: controlplane.v1.RoleImageService.ClaimImageAdmission:output_type -> controlplane.v1.ClaimImageAdmissionResponse
-	55,  // 167: controlplane.v1.RoleImageService.RecordImageAdmission:output_type -> controlplane.v1.RecordImageAdmissionResponse
-	58,  // 168: controlplane.v1.RoleImageService.FailImageAdmission:output_type -> controlplane.v1.FailImageAdmissionResponse
-	60,  // 169: controlplane.v1.RoleImageService.ExpireImageAdmissionClaim:output_type -> controlplane.v1.ExpireImageAdmissionClaimResponse
-	64,  // 170: controlplane.v1.RoleImageService.GetImageAdmissionTerminal:output_type -> controlplane.v1.GetImageAdmissionTerminalResponse
-	62,  // 171: controlplane.v1.RoleImageService.GetImageAdmissionRecoveryTerminal:output_type -> controlplane.v1.GetImageAdmissionRecoveryTerminalResponse
-	66,  // 172: controlplane.v1.RoleImageService.ClaimImagePromotion:output_type -> controlplane.v1.ClaimImagePromotionResponse
-	68,  // 173: controlplane.v1.RoleImageService.AuthorizeImagePromotion:output_type -> controlplane.v1.AuthorizeImagePromotionResponse
-	70,  // 174: controlplane.v1.RoleImageService.CompleteImagePromotion:output_type -> controlplane.v1.CompleteImagePromotionResponse
-	147, // [147:175] is the sub-list for method output_type
-	119, // [119:147] is the sub-list for method input_type
-	119, // [119:119] is the sub-list for extension type_name
-	119, // [119:119] is the sub-list for extension extendee
-	0,   // [0:119] is the sub-list for field type_name
+	89,  // 13: controlplane.v1.RoleImageRecipe.declared_tools:type_name -> controlplane.v1.RoleImageDeclaredProgram
+	0,   // 14: controlplane.v1.ImageBuild.stage:type_name -> controlplane.v1.ImageBuildStage
+	87,  // 15: controlplane.v1.ImageBuild.lease_expires_at:type_name -> google.protobuf.Timestamp
+	87,  // 16: controlplane.v1.ImageBuild.created_at:type_name -> google.protobuf.Timestamp
+	87,  // 17: controlplane.v1.ImageBuild.updated_at:type_name -> google.protobuf.Timestamp
+	88,  // 18: controlplane.v1.ImageBuild.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
+	11,  // 19: controlplane.v1.ImageArtifact.platforms:type_name -> controlplane.v1.RoleImagePlatform
+	1,   // 20: controlplane.v1.ImageArtifact.admission_verdict:type_name -> controlplane.v1.ImageAdmissionVerdict
+	87,  // 21: controlplane.v1.ImageArtifact.promoted_at:type_name -> google.protobuf.Timestamp
+	87,  // 22: controlplane.v1.ImageArtifact.created_at:type_name -> google.protobuf.Timestamp
+	87,  // 23: controlplane.v1.ImageArtifact.updated_at:type_name -> google.protobuf.Timestamp
+	15,  // 24: controlplane.v1.ImageArtifact.declared_tools:type_name -> controlplane.v1.RoleImageTool
+	2,   // 25: controlplane.v1.ImageArtifact.promotion_state:type_name -> controlplane.v1.ImagePromotionState
+	88,  // 26: controlplane.v1.ImageArtifact.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
+	90,  // 27: controlplane.v1.ImageArtifact.verified_tool_inventory:type_name -> controlplane.v1.ImageToolInventory
+	75,  // 28: controlplane.v1.ImageArtifact.admission_attempt:type_name -> controlplane.v1.ImageAdmissionAttempt
+	74,  // 29: controlplane.v1.ImageArtifact.risk_decision:type_name -> controlplane.v1.ImageAdmissionRiskDecision
+	84,  // 30: controlplane.v1.ListRoleImageRecipesRequest.page:type_name -> controlplane.v1.PageRequest
+	21,  // 31: controlplane.v1.ListRoleImageRecipesResponse.recipes:type_name -> controlplane.v1.RoleImageRecipe
+	86,  // 32: controlplane.v1.ListRoleImageRecipesResponse.page:type_name -> controlplane.v1.PageInfo
+	21,  // 33: controlplane.v1.GetRoleImageRecipeResponse.recipe:type_name -> controlplane.v1.RoleImageRecipe
+	23,  // 34: controlplane.v1.GetRoleImageRecipeResponse.builds:type_name -> controlplane.v1.ImageBuild
+	24,  // 35: controlplane.v1.GetRoleImageRecipeResponse.active_artifact:type_name -> controlplane.v1.ImageArtifact
+	24,  // 36: controlplane.v1.GetRoleImageRecipeResponse.promotion_candidate:type_name -> controlplane.v1.ImageArtifact
+	56,  // 37: controlplane.v1.GetRoleImageRecipeResponse.admission_failure:type_name -> controlplane.v1.RoleImageAdmissionFailure
+	91,  // 38: controlplane.v1.ManageRoleImageRecipeRequest.mutation:type_name -> controlplane.v1.MutationContext
+	3,   // 39: controlplane.v1.ManageRoleImageRecipeRequest.action:type_name -> controlplane.v1.RoleImageRecipeAction
+	17,  // 40: controlplane.v1.ManageRoleImageRecipeRequest.environment:type_name -> controlplane.v1.RoleEnvironmentSelection
+	21,  // 41: controlplane.v1.ManageRoleImageRecipeResponse.recipe:type_name -> controlplane.v1.RoleImageRecipe
+	23,  // 42: controlplane.v1.ManageRoleImageRecipeResponse.image_build:type_name -> controlplane.v1.ImageBuild
+	24,  // 43: controlplane.v1.ManageRoleImageRecipeResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
+	84,  // 44: controlplane.v1.ListOrganizationRoleImageRecipesRequest.page:type_name -> controlplane.v1.PageRequest
+	21,  // 45: controlplane.v1.ListOrganizationRoleImageRecipesResponse.recipes:type_name -> controlplane.v1.RoleImageRecipe
+	86,  // 46: controlplane.v1.ListOrganizationRoleImageRecipesResponse.page:type_name -> controlplane.v1.PageInfo
+	21,  // 47: controlplane.v1.GetOrganizationRoleImageRecipeResponse.recipe:type_name -> controlplane.v1.RoleImageRecipe
+	23,  // 48: controlplane.v1.GetOrganizationRoleImageRecipeResponse.builds:type_name -> controlplane.v1.ImageBuild
+	24,  // 49: controlplane.v1.GetOrganizationRoleImageRecipeResponse.active_artifact:type_name -> controlplane.v1.ImageArtifact
+	24,  // 50: controlplane.v1.GetOrganizationRoleImageRecipeResponse.promotion_candidate:type_name -> controlplane.v1.ImageArtifact
+	56,  // 51: controlplane.v1.GetOrganizationRoleImageRecipeResponse.admission_failure:type_name -> controlplane.v1.RoleImageAdmissionFailure
+	91,  // 52: controlplane.v1.ManageOrganizationRoleImageRecipeRequest.mutation:type_name -> controlplane.v1.MutationContext
+	3,   // 53: controlplane.v1.ManageOrganizationRoleImageRecipeRequest.action:type_name -> controlplane.v1.RoleImageRecipeAction
+	17,  // 54: controlplane.v1.ManageOrganizationRoleImageRecipeRequest.environment:type_name -> controlplane.v1.RoleEnvironmentSelection
+	21,  // 55: controlplane.v1.ManageOrganizationRoleImageRecipeResponse.recipe:type_name -> controlplane.v1.RoleImageRecipe
+	23,  // 56: controlplane.v1.ManageOrganizationRoleImageRecipeResponse.image_build:type_name -> controlplane.v1.ImageBuild
+	24,  // 57: controlplane.v1.ManageOrganizationRoleImageRecipeResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
+	91,  // 58: controlplane.v1.RequestOrganizationRoleImagePromotionRequest.mutation:type_name -> controlplane.v1.MutationContext
+	92,  // 59: controlplane.v1.RequestOrganizationRoleImagePromotionResponse.receipt:type_name -> controlplane.v1.RoleImagePromotionReceipt
+	11,  // 60: controlplane.v1.RoleImageBuildInput.platforms:type_name -> controlplane.v1.RoleImagePlatform
+	14,  // 61: controlplane.v1.RoleImageBuildInput.packages:type_name -> controlplane.v1.RoleImagePackage
+	15,  // 62: controlplane.v1.RoleImageBuildInput.tools:type_name -> controlplane.v1.RoleImageTool
+	88,  // 63: controlplane.v1.RoleImageBuildInput.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
+	23,  // 64: controlplane.v1.ClaimImageBuildResponse.image_build:type_name -> controlplane.v1.ImageBuild
+	39,  // 65: controlplane.v1.ClaimImageBuildResponse.input:type_name -> controlplane.v1.RoleImageBuildInput
+	87,  // 66: controlplane.v1.ClaimImageBuildResponse.lease_expires_at:type_name -> google.protobuf.Timestamp
+	23,  // 67: controlplane.v1.RenewImageBuildResponse.image_build:type_name -> controlplane.v1.ImageBuild
+	87,  // 68: controlplane.v1.RenewImageBuildResponse.lease_expires_at:type_name -> google.protobuf.Timestamp
+	0,   // 69: controlplane.v1.ReportImageBuildProgressRequest.stage:type_name -> controlplane.v1.ImageBuildStage
+	23,  // 70: controlplane.v1.ReportImageBuildProgressResponse.image_build:type_name -> controlplane.v1.ImageBuild
+	23,  // 71: controlplane.v1.CompleteImageBuildResponse.image_build:type_name -> controlplane.v1.ImageBuild
+	24,  // 72: controlplane.v1.CompleteImageBuildResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
+	23,  // 73: controlplane.v1.FailImageBuildResponse.image_build:type_name -> controlplane.v1.ImageBuild
+	24,  // 74: controlplane.v1.ClaimImageAdmissionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
+	87,  // 75: controlplane.v1.ClaimImageAdmissionResponse.claim_expires_at:type_name -> google.protobuf.Timestamp
+	1,   // 76: controlplane.v1.RecordImageAdmissionRequest.verdict:type_name -> controlplane.v1.ImageAdmissionVerdict
+	24,  // 77: controlplane.v1.RecordImageAdmissionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
+	88,  // 78: controlplane.v1.RoleImageAdmissionFailure.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
+	56,  // 79: controlplane.v1.FailImageAdmissionResponse.admission_failure:type_name -> controlplane.v1.RoleImageAdmissionFailure
+	56,  // 80: controlplane.v1.ExpireImageAdmissionClaimResponse.admission_failure:type_name -> controlplane.v1.RoleImageAdmissionFailure
+	64,  // 81: controlplane.v1.GetImageAdmissionRecoveryTerminalResponse.terminal_proof:type_name -> controlplane.v1.GetImageAdmissionTerminalResponse
+	4,   // 82: controlplane.v1.GetImageAdmissionTerminalResponse.terminal_state:type_name -> controlplane.v1.ImageAdmissionTerminalState
+	24,  // 83: controlplane.v1.GetImageAdmissionTerminalResponse.claimed_artifact:type_name -> controlplane.v1.ImageArtifact
+	24,  // 84: controlplane.v1.ClaimImagePromotionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
+	87,  // 85: controlplane.v1.ClaimImagePromotionResponse.claim_expires_at:type_name -> google.protobuf.Timestamp
+	24,  // 86: controlplane.v1.AuthorizeImagePromotionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
+	87,  // 87: controlplane.v1.AuthorizeImagePromotionResponse.authorization_expires_at:type_name -> google.protobuf.Timestamp
+	24,  // 88: controlplane.v1.CompleteImagePromotionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
+	5,   // 89: controlplane.v1.ImageVulnerabilitySeverityCount.severity:type_name -> controlplane.v1.ImageVulnerabilitySeverity
+	6,   // 90: controlplane.v1.ImageVulnerabilityFinding.advisory_kind:type_name -> controlplane.v1.ImageVulnerabilityAdvisoryKind
+	5,   // 91: controlplane.v1.ImageVulnerabilityFinding.severity:type_name -> controlplane.v1.ImageVulnerabilitySeverity
+	7,   // 92: controlplane.v1.ImageVulnerabilityFinding.fix_state:type_name -> controlplane.v1.ImageVulnerabilityFixState
+	88,  // 93: controlplane.v1.ImageVulnerabilityReport.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
+	8,   // 94: controlplane.v1.ImageVulnerabilityReport.state:type_name -> controlplane.v1.ImageVulnerabilityReportState
+	71,  // 95: controlplane.v1.ImageVulnerabilityReport.severity_counts:type_name -> controlplane.v1.ImageVulnerabilitySeverityCount
+	9,   // 96: controlplane.v1.ImageAdmissionRiskDecision.action:type_name -> controlplane.v1.ImageAdmissionRiskAction
+	87,  // 97: controlplane.v1.ImageAdmissionRiskDecision.decided_at:type_name -> google.protobuf.Timestamp
+	88,  // 98: controlplane.v1.ImageAdmissionRiskDecision.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
+	10,  // 99: controlplane.v1.ImageAdmissionAttempt.state:type_name -> controlplane.v1.ImageAdmissionAttemptState
+	84,  // 100: controlplane.v1.GetOrganizationImageVulnerabilityReportRequest.page:type_name -> controlplane.v1.PageRequest
+	5,   // 101: controlplane.v1.GetOrganizationImageVulnerabilityReportRequest.severity:type_name -> controlplane.v1.ImageVulnerabilitySeverity
+	84,  // 102: controlplane.v1.GetImageVulnerabilityReportRequest.page:type_name -> controlplane.v1.PageRequest
+	5,   // 103: controlplane.v1.GetImageVulnerabilityReportRequest.severity:type_name -> controlplane.v1.ImageVulnerabilitySeverity
+	73,  // 104: controlplane.v1.GetOrganizationImageVulnerabilityReportResponse.report:type_name -> controlplane.v1.ImageVulnerabilityReport
+	72,  // 105: controlplane.v1.GetOrganizationImageVulnerabilityReportResponse.findings:type_name -> controlplane.v1.ImageVulnerabilityFinding
+	86,  // 106: controlplane.v1.GetOrganizationImageVulnerabilityReportResponse.page:type_name -> controlplane.v1.PageInfo
+	73,  // 107: controlplane.v1.GetImageVulnerabilityReportResponse.report:type_name -> controlplane.v1.ImageVulnerabilityReport
+	72,  // 108: controlplane.v1.GetImageVulnerabilityReportResponse.findings:type_name -> controlplane.v1.ImageVulnerabilityFinding
+	86,  // 109: controlplane.v1.GetImageVulnerabilityReportResponse.page:type_name -> controlplane.v1.PageInfo
+	91,  // 110: controlplane.v1.DecideOrganizationImageAdmissionRiskRequest.mutation:type_name -> controlplane.v1.MutationContext
+	9,   // 111: controlplane.v1.DecideOrganizationImageAdmissionRiskRequest.action:type_name -> controlplane.v1.ImageAdmissionRiskAction
+	91,  // 112: controlplane.v1.DecideImageAdmissionRiskRequest.mutation:type_name -> controlplane.v1.MutationContext
+	9,   // 113: controlplane.v1.DecideImageAdmissionRiskRequest.action:type_name -> controlplane.v1.ImageAdmissionRiskAction
+	74,  // 114: controlplane.v1.DecideOrganizationImageAdmissionRiskResponse.decision:type_name -> controlplane.v1.ImageAdmissionRiskDecision
+	75,  // 115: controlplane.v1.DecideOrganizationImageAdmissionRiskResponse.admission_attempt:type_name -> controlplane.v1.ImageAdmissionAttempt
+	24,  // 116: controlplane.v1.DecideOrganizationImageAdmissionRiskResponse.artifact:type_name -> controlplane.v1.ImageArtifact
+	74,  // 117: controlplane.v1.DecideImageAdmissionRiskResponse.decision:type_name -> controlplane.v1.ImageAdmissionRiskDecision
+	75,  // 118: controlplane.v1.DecideImageAdmissionRiskResponse.admission_attempt:type_name -> controlplane.v1.ImageAdmissionAttempt
+	24,  // 119: controlplane.v1.DecideImageAdmissionRiskResponse.artifact:type_name -> controlplane.v1.ImageArtifact
+	18,  // 120: controlplane.v1.RoleImageService.ListRoleEnvironments:input_type -> controlplane.v1.ListRoleEnvironmentsRequest
+	25,  // 121: controlplane.v1.RoleImageService.ListRoleImageRecipes:input_type -> controlplane.v1.ListRoleImageRecipesRequest
+	27,  // 122: controlplane.v1.RoleImageService.GetRoleImageRecipe:input_type -> controlplane.v1.GetRoleImageRecipeRequest
+	29,  // 123: controlplane.v1.RoleImageService.ManageRoleImageRecipe:input_type -> controlplane.v1.ManageRoleImageRecipeRequest
+	31,  // 124: controlplane.v1.RoleImageService.ListOrganizationRoleImageRecipes:input_type -> controlplane.v1.ListOrganizationRoleImageRecipesRequest
+	33,  // 125: controlplane.v1.RoleImageService.GetOrganizationRoleImageRecipe:input_type -> controlplane.v1.GetOrganizationRoleImageRecipeRequest
+	12,  // 126: controlplane.v1.RoleImageService.ListOrganizationRoleImageRecipeRevisions:input_type -> controlplane.v1.ListOrganizationRoleImageRecipeRevisionsRequest
+	35,  // 127: controlplane.v1.RoleImageService.ManageOrganizationRoleImageRecipe:input_type -> controlplane.v1.ManageOrganizationRoleImageRecipeRequest
+	37,  // 128: controlplane.v1.RoleImageService.RequestOrganizationRoleImagePromotion:input_type -> controlplane.v1.RequestOrganizationRoleImagePromotionRequest
+	76,  // 129: controlplane.v1.RoleImageService.GetOrganizationImageVulnerabilityReport:input_type -> controlplane.v1.GetOrganizationImageVulnerabilityReportRequest
+	77,  // 130: controlplane.v1.RoleImageService.GetImageVulnerabilityReport:input_type -> controlplane.v1.GetImageVulnerabilityReportRequest
+	80,  // 131: controlplane.v1.RoleImageService.DecideOrganizationImageAdmissionRisk:input_type -> controlplane.v1.DecideOrganizationImageAdmissionRiskRequest
+	81,  // 132: controlplane.v1.RoleImageService.DecideImageAdmissionRisk:input_type -> controlplane.v1.DecideImageAdmissionRiskRequest
+	40,  // 133: controlplane.v1.RoleImageService.ClaimImageBuild:input_type -> controlplane.v1.ClaimImageBuildRequest
+	42,  // 134: controlplane.v1.RoleImageService.RenewImageBuild:input_type -> controlplane.v1.RenewImageBuildRequest
+	44,  // 135: controlplane.v1.RoleImageService.ReportImageBuildProgress:input_type -> controlplane.v1.ReportImageBuildProgressRequest
+	46,  // 136: controlplane.v1.RoleImageService.CompleteImageBuild:input_type -> controlplane.v1.CompleteImageBuildRequest
+	48,  // 137: controlplane.v1.RoleImageService.FailImageBuild:input_type -> controlplane.v1.FailImageBuildRequest
+	50,  // 138: controlplane.v1.RoleImageService.GetImageSupplyWorkAvailability:input_type -> controlplane.v1.GetImageSupplyWorkAvailabilityRequest
+	52,  // 139: controlplane.v1.RoleImageService.ClaimImageAdmission:input_type -> controlplane.v1.ClaimImageAdmissionRequest
+	54,  // 140: controlplane.v1.RoleImageService.RecordImageAdmission:input_type -> controlplane.v1.RecordImageAdmissionRequest
+	57,  // 141: controlplane.v1.RoleImageService.FailImageAdmission:input_type -> controlplane.v1.FailImageAdmissionRequest
+	59,  // 142: controlplane.v1.RoleImageService.ExpireImageAdmissionClaim:input_type -> controlplane.v1.ExpireImageAdmissionClaimRequest
+	63,  // 143: controlplane.v1.RoleImageService.GetImageAdmissionTerminal:input_type -> controlplane.v1.GetImageAdmissionTerminalRequest
+	61,  // 144: controlplane.v1.RoleImageService.GetImageAdmissionRecoveryTerminal:input_type -> controlplane.v1.GetImageAdmissionRecoveryTerminalRequest
+	65,  // 145: controlplane.v1.RoleImageService.ClaimImagePromotion:input_type -> controlplane.v1.ClaimImagePromotionRequest
+	67,  // 146: controlplane.v1.RoleImageService.AuthorizeImagePromotion:input_type -> controlplane.v1.AuthorizeImagePromotionRequest
+	69,  // 147: controlplane.v1.RoleImageService.CompleteImagePromotion:input_type -> controlplane.v1.CompleteImagePromotionRequest
+	19,  // 148: controlplane.v1.RoleImageService.ListRoleEnvironments:output_type -> controlplane.v1.ListRoleEnvironmentsResponse
+	26,  // 149: controlplane.v1.RoleImageService.ListRoleImageRecipes:output_type -> controlplane.v1.ListRoleImageRecipesResponse
+	28,  // 150: controlplane.v1.RoleImageService.GetRoleImageRecipe:output_type -> controlplane.v1.GetRoleImageRecipeResponse
+	30,  // 151: controlplane.v1.RoleImageService.ManageRoleImageRecipe:output_type -> controlplane.v1.ManageRoleImageRecipeResponse
+	32,  // 152: controlplane.v1.RoleImageService.ListOrganizationRoleImageRecipes:output_type -> controlplane.v1.ListOrganizationRoleImageRecipesResponse
+	34,  // 153: controlplane.v1.RoleImageService.GetOrganizationRoleImageRecipe:output_type -> controlplane.v1.GetOrganizationRoleImageRecipeResponse
+	13,  // 154: controlplane.v1.RoleImageService.ListOrganizationRoleImageRecipeRevisions:output_type -> controlplane.v1.ListOrganizationRoleImageRecipeRevisionsResponse
+	36,  // 155: controlplane.v1.RoleImageService.ManageOrganizationRoleImageRecipe:output_type -> controlplane.v1.ManageOrganizationRoleImageRecipeResponse
+	38,  // 156: controlplane.v1.RoleImageService.RequestOrganizationRoleImagePromotion:output_type -> controlplane.v1.RequestOrganizationRoleImagePromotionResponse
+	78,  // 157: controlplane.v1.RoleImageService.GetOrganizationImageVulnerabilityReport:output_type -> controlplane.v1.GetOrganizationImageVulnerabilityReportResponse
+	79,  // 158: controlplane.v1.RoleImageService.GetImageVulnerabilityReport:output_type -> controlplane.v1.GetImageVulnerabilityReportResponse
+	82,  // 159: controlplane.v1.RoleImageService.DecideOrganizationImageAdmissionRisk:output_type -> controlplane.v1.DecideOrganizationImageAdmissionRiskResponse
+	83,  // 160: controlplane.v1.RoleImageService.DecideImageAdmissionRisk:output_type -> controlplane.v1.DecideImageAdmissionRiskResponse
+	41,  // 161: controlplane.v1.RoleImageService.ClaimImageBuild:output_type -> controlplane.v1.ClaimImageBuildResponse
+	43,  // 162: controlplane.v1.RoleImageService.RenewImageBuild:output_type -> controlplane.v1.RenewImageBuildResponse
+	45,  // 163: controlplane.v1.RoleImageService.ReportImageBuildProgress:output_type -> controlplane.v1.ReportImageBuildProgressResponse
+	47,  // 164: controlplane.v1.RoleImageService.CompleteImageBuild:output_type -> controlplane.v1.CompleteImageBuildResponse
+	49,  // 165: controlplane.v1.RoleImageService.FailImageBuild:output_type -> controlplane.v1.FailImageBuildResponse
+	51,  // 166: controlplane.v1.RoleImageService.GetImageSupplyWorkAvailability:output_type -> controlplane.v1.GetImageSupplyWorkAvailabilityResponse
+	53,  // 167: controlplane.v1.RoleImageService.ClaimImageAdmission:output_type -> controlplane.v1.ClaimImageAdmissionResponse
+	55,  // 168: controlplane.v1.RoleImageService.RecordImageAdmission:output_type -> controlplane.v1.RecordImageAdmissionResponse
+	58,  // 169: controlplane.v1.RoleImageService.FailImageAdmission:output_type -> controlplane.v1.FailImageAdmissionResponse
+	60,  // 170: controlplane.v1.RoleImageService.ExpireImageAdmissionClaim:output_type -> controlplane.v1.ExpireImageAdmissionClaimResponse
+	64,  // 171: controlplane.v1.RoleImageService.GetImageAdmissionTerminal:output_type -> controlplane.v1.GetImageAdmissionTerminalResponse
+	62,  // 172: controlplane.v1.RoleImageService.GetImageAdmissionRecoveryTerminal:output_type -> controlplane.v1.GetImageAdmissionRecoveryTerminalResponse
+	66,  // 173: controlplane.v1.RoleImageService.ClaimImagePromotion:output_type -> controlplane.v1.ClaimImagePromotionResponse
+	68,  // 174: controlplane.v1.RoleImageService.AuthorizeImagePromotion:output_type -> controlplane.v1.AuthorizeImagePromotionResponse
+	70,  // 175: controlplane.v1.RoleImageService.CompleteImagePromotion:output_type -> controlplane.v1.CompleteImagePromotionResponse
+	148, // [148:176] is the sub-list for method output_type
+	120, // [120:148] is the sub-list for method input_type
+	120, // [120:120] is the sub-list for extension type_name
+	120, // [120:120] is the sub-list for extension extendee
+	0,   // [0:120] is the sub-list for field type_name
 }
 
 func init() { file_controlplane_v1_role_images_proto_init() }

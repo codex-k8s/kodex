@@ -66,9 +66,10 @@ func TestDockerfileKeepsInstallationStepPhysicallySecretFreeAndRestoresRuntimeAB
 		RoleRuntimeContractSha256: strings.Repeat("d", 64),
 		InstallationBlock:         "echo first",
 	}
+	input.Dockerfile = "FROM " + input.BaseImageReference + "@" + input.BaseImageDigest + "\n"
 	first := installationScript(input)
-	dockerfileRaw := dockerfile(
-		input,
+	dockerfileRaw := renderDockerfileForTest(
+		t, input,
 		"registry.example.test/kodex/dockerfile",
 		"registry.example.test/kodex/agent-runner",
 		"sha256:"+strings.Repeat("e", 64),

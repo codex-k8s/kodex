@@ -2265,6 +2265,22 @@ const ru = {
     },
   },
   roleImages: {
+    buildBase: "База сборки",
+    buildBaseHelp:
+      "Выбор закреплённого базового образа и шаблона Dockerfile. Рабочее окружение сотрудника настраивается отдельно.",
+    chooseBuildBase: "Выберите базу сборки",
+    applyDockerfileTemplate: "Подставить шаблон Dockerfile",
+    applyDockerfileTemplateConfirm:
+      "Заменить текущий исходный текст шаблоном выбранной базы?",
+    generatedBuildDockerfile: "Сгенерированный Dockerfile сборки",
+    reusableImage: "Для разных ролей",
+    declaredToolsCount: "Заявлено программ · {count}",
+    noDeclaredTools: "Для этой ревизии программы не заявлены.",
+    programName: "Программа",
+    viewDeclaredTools: "Просмотреть",
+    programVersion: "Версия",
+    dockerfileBaseChanged:
+      "В Dockerfile должна быть указана новая закреплённая база. Измените FROM вручную или подставьте шаблон.",
     editImage: "Редактировать образ",
     viewImage: "Просмотреть образ",
     environmentImageRevision: "Ревизия образа в окружении",
@@ -6341,6 +6357,22 @@ const en = {
     skipToContent: "Skip to content",
   },
   roleImages: {
+    buildBase: "Build base",
+    buildBaseHelp:
+      "Selects the pinned base image and Dockerfile template. Each employee's environment is configured separately.",
+    chooseBuildBase: "Choose a build base",
+    applyDockerfileTemplate: "Use Dockerfile template",
+    applyDockerfileTemplateConfirm:
+      "Replace the current source with the template for the selected base?",
+    generatedBuildDockerfile: "Generated build Dockerfile",
+    reusableImage: "Reusable across roles",
+    declaredToolsCount: "Declared programs · {count}",
+    noDeclaredTools: "This revision declares no programs.",
+    programName: "Program",
+    viewDeclaredTools: "View",
+    programVersion: "Version",
+    dockerfileBaseChanged:
+      "Set the newly selected pinned base in the Dockerfile. Update FROM manually or apply the template.",
     editImage: "Edit image",
     viewImage: "View image",
     environmentImageRevision: "Image revision from the environment",

@@ -18075,20 +18075,23 @@ type RoleImageArtifactTool struct {
 
 // RoleImageBuild defines model for RoleImageBuild.
 type RoleImageBuild struct {
-	Attempt                  int                      `json:"attempt"`
-	ConfigurationRevisionRef *OpaqueRef               `json:"configurationRevisionRef,omitempty"`
-	CreatedAt                Timestamp                `json:"createdAt"`
-	DiagnosticCode           *string                  `json:"diagnosticCode,omitempty"`
-	DiagnosticSummary        *string                  `json:"diagnosticSummary,omitempty"`
-	Dockerfile               *string                  `json:"dockerfile,omitempty"`
-	OrganizationRef          OpaqueRef                `json:"organizationRef"`
-	ProgressPercent          int                      `json:"progressPercent"`
-	ProjectRef               string                   `json:"projectRef"`
-	RecipeGeneration         int64                    `json:"recipeGeneration"`
-	RecipeRef                OpaqueRef                `json:"recipeRef"`
-	Ref                      OpaqueRef                `json:"ref"`
-	SafeErrorCode            *string                  `json:"safeErrorCode,omitempty"`
-	ScopeKind                RuntimeResourceScopeKind `json:"scopeKind"`
+	Attempt                  int        `json:"attempt"`
+	ConfigurationRevisionRef *OpaqueRef `json:"configurationRevisionRef,omitempty"`
+	CreatedAt                Timestamp  `json:"createdAt"`
+	DiagnosticCode           *string    `json:"diagnosticCode,omitempty"`
+	DiagnosticSummary        *string    `json:"diagnosticSummary,omitempty"`
+	Dockerfile               *string    `json:"dockerfile,omitempty"`
+
+	// GeneratedDockerfile Точный Dockerfile, сформированный сборщиком для этой попытки. Читается с тем же правом, что исходник.
+	GeneratedDockerfile *string                  `json:"generatedDockerfile,omitempty"`
+	OrganizationRef     OpaqueRef                `json:"organizationRef"`
+	ProgressPercent     int                      `json:"progressPercent"`
+	ProjectRef          string                   `json:"projectRef"`
+	RecipeGeneration    int64                    `json:"recipeGeneration"`
+	RecipeRef           OpaqueRef                `json:"recipeRef"`
+	Ref                 OpaqueRef                `json:"ref"`
+	SafeErrorCode       *string                  `json:"safeErrorCode,omitempty"`
+	ScopeKind           RuntimeResourceScopeKind `json:"scopeKind"`
 
 	// SourceAvailable Авторитетный допуск к исходному Dockerfile этой сборки; metadata не выдаёт право чтения исходника.
 	SourceAvailable bool                `json:"sourceAvailable"`
@@ -18239,10 +18242,11 @@ type RoleImageRebindResult struct {
 
 // RoleImageRecipe defines model for RoleImageRecipe.
 type RoleImageRecipe struct {
-	ActiveImageArtifactRef *OpaqueRef          `json:"activeImageArtifactRef,omitempty"`
-	CreatedAt              Timestamp           `json:"createdAt"`
-	Environment            RoleEnvironmentView `json:"environment"`
-	Generation             int64               `json:"generation"`
+	ActiveImageArtifactRef *OpaqueRef               `json:"activeImageArtifactRef,omitempty"`
+	CreatedAt              Timestamp                `json:"createdAt"`
+	DeclaredTools          *[]RoleImageArtifactTool `json:"declaredTools,omitempty"`
+	Environment            RoleEnvironmentView      `json:"environment"`
+	Generation             int64                    `json:"generation"`
 
 	// ManagedLineage Авторитетное происхождение рецепта; у SHIPPED baseline может отсутствовать managed revision. Отсутствие lineage не назначает UI право изменения.
 	ManagedLineage         *RoleImageManagedLineage `json:"managedLineage,omitempty"`
@@ -18253,7 +18257,7 @@ type RoleImageRecipe struct {
 	PromotedImageReady     bool                     `json:"promotedImageReady"`
 	PromotedImageReference *string                  `json:"promotedImageReference,omitempty"`
 	Ref                    OpaqueRef                `json:"ref"`
-	RoleDefinitionRef      OpaqueRef                `json:"roleDefinitionRef"`
+	RoleDefinitionRef      *OpaqueRef               `json:"roleDefinitionRef,omitempty"`
 	ScopeKind              RuntimeResourceScopeKind `json:"scopeKind"`
 
 	// SourceAvailable Авторитетный допуск к исходному тексту; false скрывает dockerfile и installationBlock, сохраняя metadata.
@@ -18293,7 +18297,7 @@ type RoleImageRecipeCopyInput struct {
 type RoleImageRecipeCreateInput struct {
 	Environment       RoleEnvironmentSelection `json:"environment"`
 	Name              string                   `json:"name"`
-	RoleDefinitionRef OpaqueRef                `json:"roleDefinitionRef"`
+	RoleDefinitionRef *OpaqueRef               `json:"roleDefinitionRef,omitempty"`
 }
 
 // RoleImageRecipeDetail defines model for RoleImageRecipeDetail.
@@ -18314,20 +18318,21 @@ type RoleImageRecipePage struct {
 
 // RoleImageRecipeRevision defines model for RoleImageRecipeRevision.
 type RoleImageRecipeRevision struct {
-	CreatedAt              Timestamp `json:"createdAt"`
-	ImageArtifactRef       OpaqueRef `json:"imageArtifactRef"`
-	ImmutableBuildSha256   string    `json:"immutableBuildSha256"`
-	ManifestDigest         string    `json:"manifestDigest"`
-	PromotedReference      *string   `json:"promotedReference,omitempty"`
-	PromotionReceiptSha256 string    `json:"promotionReceiptSha256"`
-	ProvenanceSha256       string    `json:"provenanceSha256"`
-	RecipeGeneration       int64     `json:"recipeGeneration"`
-	RecipeRef              OpaqueRef `json:"recipeRef"`
-	RecipeVersion          int64     `json:"recipeVersion"`
-	Ref                    OpaqueRef `json:"ref"`
-	Revision               int64     `json:"revision"`
-	SourceSha256           string    `json:"sourceSha256"`
-	SpecSha256             string    `json:"specSha256"`
+	CreatedAt              Timestamp                `json:"createdAt"`
+	DeclaredTools          *[]RoleImageArtifactTool `json:"declaredTools,omitempty"`
+	ImageArtifactRef       OpaqueRef                `json:"imageArtifactRef"`
+	ImmutableBuildSha256   string                   `json:"immutableBuildSha256"`
+	ManifestDigest         string                   `json:"manifestDigest"`
+	PromotedReference      *string                  `json:"promotedReference,omitempty"`
+	PromotionReceiptSha256 string                   `json:"promotionReceiptSha256"`
+	ProvenanceSha256       string                   `json:"provenanceSha256"`
+	RecipeGeneration       int64                    `json:"recipeGeneration"`
+	RecipeRef              OpaqueRef                `json:"recipeRef"`
+	RecipeVersion          int64                    `json:"recipeVersion"`
+	Ref                    OpaqueRef                `json:"ref"`
+	Revision               int64                    `json:"revision"`
+	SourceSha256           string                   `json:"sourceSha256"`
+	SpecSha256             string                   `json:"specSha256"`
 }
 
 // RoleImageRecipeRevisionPage defines model for RoleImageRecipeRevisionPage.

@@ -83,7 +83,14 @@ async function mount(
     revisionNextPageToken: {},
     dependencies: {},
     createAllowed: {},
-    environments: [{ key: "standard", available: true }],
+    environments: [
+      { key: "standard", available: true, dockerfileTemplate: source },
+      {
+        key: "other-base",
+        available: true,
+        dockerfileTemplate: source.replace(/a{64}/, "b".repeat(64)),
+      },
+    ],
     environmentByKey: new Map(),
     roleDefinitionByRef: new Map(),
     loadingDetail: false,
@@ -117,6 +124,8 @@ async function mount(
     loadingForm: Ref<boolean>;
     load: () => Promise<void>;
     save: () => Promise<void>;
+    selectEnvironment: (key: string) => void;
+    applyDockerfileTemplate: () => Promise<void>;
     requestBuild: () => Promise<void>;
     cancelCurrentBuild: () => Promise<void>;
     promote: () => Promise<void>;
@@ -147,9 +156,25 @@ async function mount(
 describe.each(["ORGANIZATION", "PROJECT"] as const)(
   "черновик при realtime (%s)",
   (scopeKind) => {
+    it("смена базы сохраняет стадии, шаблон применяется только по явной команде", async () => {
+      const { setup, source } = await mount(scopeKind);
+      const draft =
+        "# локальный комментарий\n" +
+        source.trimEnd() +
+        " AS build\nRUN printf source\nFROM build\n";
+      setup.dockerfile.value = draft;
+      setup.selectEnvironment("other-base");
+      expect(setup.dockerfile.value).toBe(draft);
+      expect(setup.canSave.value).toBe(false);
+      await setup.applyDockerfileTemplate();
+      expect(setup.dockerfile.value).toBe(
+        source.replace(/a{64}/, "b".repeat(64)),
+      );
+      expect(setup.canSave.value).toBe(true);
+    });
     it("сохраняет локальный FROM и исходную OCC версию после обновления статуса", async () => {
       const { platform, store, setup, recipe, source } = await mount(scopeKind);
-      const draft = source.replace(/a{64}/, "b".repeat(64));
+      const draft = source + "RUN printf local-draft\n";
       setup.dockerfile.value = draft;
       store.loadDetail.mockImplementationOnce(() => {
         store.recipes[recipe.ref] = { ...recipe, version: 2 };

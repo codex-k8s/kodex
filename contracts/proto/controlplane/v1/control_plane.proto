@@ -6791,6 +6791,11 @@ message ProviderModelCatalogStatus {
   ProviderModelCatalogFailure failure = 5;
 }
 
+message RoleImageDeclaredProgram {
+  string name = 1;
+  string version = 2;
+}
+
 message RoleImageRecipeRevision {
   string ref = 1;
   string recipe_ref = 2;
@@ -6806,6 +6811,7 @@ message RoleImageRecipeRevision {
   string promoted_reference = 12;
   string promotion_receipt_sha256 = 13;
   google.protobuf.Timestamp created_at = 14;
+  repeated RoleImageDeclaredProgram declared_tools = 15;
 }
 message ListRoleImageRecipeRevisionsRequest {
   string recipe_ref = 1;

@@ -16301,7 +16301,6 @@ components:
           ref,
           version,
           projectRef,
-          roleDefinitionRef,
           name,
           state,
           environment,
@@ -16322,6 +16321,10 @@ components:
         name: { type: string, minLength: 1, maxLength: 160 }
         state: { type: string, enum: [ACTIVE, ARCHIVED] }
         environment: { $ref: "#/components/schemas/RoleEnvironmentView" }
+        declaredTools:
+          type: array
+          maxItems: 128
+          items: { $ref: "#/components/schemas/RoleImageArtifactTool" }
         sourceAvailable:
           type: boolean
           description: Авторитетный допуск к исходному тексту; false скрывает dockerfile и installationBlock, сохраняя metadata.
@@ -16404,6 +16407,11 @@ components:
           type: boolean
           description: Авторитетный допуск к исходному Dockerfile этой сборки; metadata не выдаёт право чтения исходника.
         dockerfile: { type: string, minLength: 1, maxLength: 262144 }
+        generatedDockerfile:
+          type: string
+          minLength: 1
+          maxLength: 270336
+          description: Точный Dockerfile, сформированный сборщиком для этой попытки. Читается с тем же правом, что исходник.
         attempt: { type: integer, minimum: 1 }
         stage:
           {
@@ -16435,7 +16443,7 @@ components:
     RoleImageRecipeCreateInput:
       type: object
       additionalProperties: false
-      required: [roleDefinitionRef, name, environment]
+      required: [name, environment]
       properties:
         roleDefinitionRef: { $ref: "#/components/schemas/OpaqueRef" }
         name: { type: string, minLength: 1, maxLength: 160 }
@@ -17421,6 +17429,10 @@ components:
         manifestDigest: { type: string, pattern: "^sha256:[a-f0-9]{64}$" }
         promotedReference: { type: string, maxLength: 1000 }
         promotionReceiptSha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        declaredTools:
+          type: array
+          maxItems: 128
+          items: { $ref: "#/components/schemas/RoleImageArtifactTool" }
         createdAt: { $ref: "#/components/schemas/Timestamp" }
     RoleImageRecipeRevisionPage:
       type: object

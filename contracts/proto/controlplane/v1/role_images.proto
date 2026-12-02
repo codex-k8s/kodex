@@ -155,6 +155,7 @@ message RoleImageRecipe {
   bool source_available = 21;
   RuntimeResourceScopeKind scope_kind = 22;
   string organization_ref = 23;
+  repeated RoleImageDeclaredProgram declared_tools = 24;
 }
 
 message RoleImageManagedLineage {
@@ -212,6 +213,7 @@ message ImageBuild {
   RuntimeResourceScopeKind scope_kind = 24;
   string organization_ref = 25;
   string project_ref = 26;
+  string generated_dockerfile = 27;
 }
 
 enum ImageAdmissionVerdict {
@@ -445,6 +447,7 @@ message ReportImageBuildProgressRequest {
   string lease_token = 6;
   ImageBuildStage stage = 7;
   uint32 progress_percent = 8;
+  string generated_dockerfile = 9;
 }
 message ReportImageBuildProgressResponse {
   ImageBuild image_build = 1;

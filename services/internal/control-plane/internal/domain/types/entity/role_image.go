@@ -101,7 +101,7 @@ type ImageBuild struct {
 	Attempt, ProgressPercent                                              uint32
 	LeaseExpiresAt                                                        *time.Time
 	CreatedAt, UpdatedAt                                                  time.Time
-	Dockerfile                                                            string
+	Dockerfile, GeneratedDockerfile                                       string
 }
 
 // RoleImageManagedLineage pins a recipe to its managed configuration revision, source, ownership mode,
@@ -253,6 +253,7 @@ type RoleImageRecipeRevision struct {
 	PromotedReference, PromotionReceiptSHA256                  string
 	Revision, RecipeVersion, RecipeGeneration                  uint64
 	CreatedAt                                                  time.Time
+	DeclaredTools                                              []RoleImageTool
 }
 
 // RoleImagePromotionReceipt records the owner's promotion result for an exact recipe, artifact,

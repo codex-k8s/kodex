@@ -153,14 +153,14 @@ func (client *Client) Claim(ctx context.Context, key string) (Claim, error) {
 // Report передаёт progress с сохранёнными version/attempt/fence/token и меняет лишь
 // claim.Version после наличия build со строго большей версией. Идентичность build
 // и полная связка claim в ответе локально не сравниваются.
-func (client *Client) Report(ctx context.Context, claim *Claim, key string, stage controlplanev1.ImageBuildStage, percent uint32) error {
+func (client *Client) Report(ctx context.Context, claim *Claim, key string, stage controlplanev1.ImageBuildStage, percent uint32, generatedDockerfile string) error {
 	var response *controlplanev1.ReportImageBuildProgressResponse
 	err := client.call(ctx, func(callCtx context.Context) error {
 		var callErr error
 		response, callErr = client.shared.RoleImages.ReportImageBuildProgress(callCtx, &controlplanev1.ReportImageBuildProgressRequest{
 			IdempotencyKey: key, ImageBuildRef: claim.BuildID, ExpectedVersion: claim.Version,
 			ExpectedAttempt: claim.Attempt, ExpectedFence: claim.Fence, LeaseToken: claim.LeaseToken,
-			Stage: stage, ProgressPercent: percent,
+			Stage: stage, ProgressPercent: percent, GeneratedDockerfile: generatedDockerfile,
 		})
 		return callErr
 	})

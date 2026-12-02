@@ -56,12 +56,12 @@ func (runner *Runner) Cycle(ctx context.Context) error {
 	}
 	runner.metrics.Observe("claim", "success")
 	if err := runner.client.Report(ctx, &claim, uuid.NewString(),
-		controlplanev1.ImageBuildStage_IMAGE_BUILD_STAGE_MATERIALIZATION, 5); err != nil {
+		controlplanev1.ImageBuildStage_IMAGE_BUILD_STAGE_MATERIALIZATION, 5, ""); err != nil {
 		return err
 	}
-	prepared, diagnostic, err := runner.executor.Prepare(ctx, claim.Input, func() error {
+	prepared, diagnostic, err := runner.executor.Prepare(ctx, claim.Input, func(generatedDockerfile string) error {
 		return runner.client.Report(ctx, &claim, uuid.NewString(),
-			controlplanev1.ImageBuildStage_IMAGE_BUILD_STAGE_CONTEXT_VALIDATION, 15)
+			controlplanev1.ImageBuildStage_IMAGE_BUILD_STAGE_CONTEXT_VALIDATION, 15, generatedDockerfile)
 	})
 	if err != nil {
 		if diagnostic == "CONTEXT_REPORT_REJECTED" {
@@ -102,7 +102,7 @@ func (runner *Runner) Cycle(ctx context.Context) error {
 			return errors.Join(ctx.Err(), runner.client.Fail(context.WithoutCancel(ctx), claim, uuid.NewString(),
 				"BUILD_CANCELLED", "LEASE_REVOKED", "Build was cancelled"))
 		case phase := <-phases:
-			if err := runner.client.Report(ctx, &claim, uuid.NewString(), phase.Stage, phase.Percent); err != nil {
+			if err := runner.client.Report(ctx, &claim, uuid.NewString(), phase.Stage, phase.Percent, ""); err != nil {
 				cancelBuild()
 				<-result
 				return err
@@ -126,7 +126,7 @@ func (runner *Runner) Cycle(ctx context.Context) error {
 			}
 			runner.metrics.Observe("build", "success")
 			if err := runner.client.Report(ctx, &claim, uuid.NewString(),
-				controlplanev1.ImageBuildStage_IMAGE_BUILD_STAGE_PROVENANCE, 90); err != nil {
+				controlplanev1.ImageBuildStage_IMAGE_BUILD_STAGE_PROVENANCE, 90, ""); err != nil {
 				return err
 			}
 			if err := runner.client.Complete(ctx, claim, uuid.NewString(), completed.evidence); err != nil {

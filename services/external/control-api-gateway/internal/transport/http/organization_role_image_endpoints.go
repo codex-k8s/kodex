@@ -1,9 +1,11 @@
 package httptransport
 
 import (
+	"net/http"
+
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
-	"net/http"
+	"google.golang.org/grpc"
 )
 
 // validOrganizationRoleImageRecipe requires nonnil ORGANIZATION scope and a consistent owner organization/empty-project resource scope; it does not derive organization identity from a client request.
@@ -110,7 +112,7 @@ func (server *Server) ListSystemRoleImageRecipes(writer http.ResponseWriter, req
 // GetSystemRoleImageRecipe requires the exact recipe and organization scope, validates related build/artifact ownership, lineage/source and risk history, then projects detail/admission failure with version ETag without performing admission itself.
 // GetSystemRoleImageRecipe требует точный рецепт и организационную область, сверяет владение build/artifact, lineage/source и risk history, затем проецирует detail/admission failure с ETag без самостоятельного допуска.
 func (server *Server) GetSystemRoleImageRecipe(writer http.ResponseWriter, request *http.Request, recipeRef generated.RecipeRef) {
-	response, err := server.control.RoleImages.GetOrganizationRoleImageRecipe(request.Context(), &controlplanev1.GetOrganizationRoleImageRecipeRequest{RecipeRef: recipeRef})
+	response, err := server.control.RoleImages.GetOrganizationRoleImageRecipe(request.Context(), &controlplanev1.GetOrganizationRoleImageRecipeRequest{RecipeRef: recipeRef}, grpc.MaxCallRecvMsgSize(maximumRoleImageDetailResponseBytes))
 	if err != nil {
 		writeRPCProblem(writer, err)
 		return

@@ -261,7 +261,7 @@ func validateDocument(kind string, value document) error {
 	case KindRoleImage:
 		if value.RoleImage != nil {
 			if value.BaseImage != "" || len(value.Packages) != 0 || value.Template != "" || value.Definition != nil || value.STT != nil ||
-				value.RoleImage.RoleDefinitionRef == "" || value.RoleImage.Environment.EnvironmentKey == "" {
+				value.RoleImage.Environment.EnvironmentKey == "" {
 				return errors.New("role image specification is invalid")
 			}
 			return nil

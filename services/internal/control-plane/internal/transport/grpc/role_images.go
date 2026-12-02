@@ -99,6 +99,7 @@ func castRoleImageRecipe(input entity.RoleImageRecipe) *controlplanev1.RoleImage
 		RoleRuntimeContractSha256:   input.RoleRuntimeContractSHA256,
 		ActiveImageArtifactRef:      input.ActiveImageArtifactRef,
 		PromotedImageReference:      input.PromotedImageReference,
+		DeclaredTools:               castRoleImageDeclaredTools(input.Input.Tools),
 		CreatedAt:                   timestamp(input.CreatedAt), UpdatedAt: timestamp(input.UpdatedAt),
 		NextActions: append([]string(nil), input.NextActions...),
 		Environment: &controlplanev1.RoleEnvironmentSelection{
@@ -180,7 +181,7 @@ func castImageBuild(input entity.ImageBuild) *controlplanev1.ImageBuild {
 		ProvenanceSha256: input.ProvenanceSHA256, ImmutableBuildSha256: input.ImmutableBuildSHA256,
 		SafeErrorCode: input.SafeErrorCode, DiagnosticCode: input.DiagnosticCode,
 		DiagnosticSummary: input.DiagnosticSummary, CreatedAt: timestamp(input.CreatedAt),
-		UpdatedAt: timestamp(input.UpdatedAt), Dockerfile: input.Dockerfile,
+		UpdatedAt: timestamp(input.UpdatedAt), Dockerfile: input.Dockerfile, GeneratedDockerfile: input.GeneratedDockerfile,
 	}
 	if input.LeaseExpiresAt != nil {
 		result.LeaseExpiresAt = timestamp(*input.LeaseExpiresAt)
@@ -456,8 +457,9 @@ func (server *RoleImageServer) ReportImageBuildProgress(ctx context.Context, req
 		input := roleimagerepository.BuildProgressInput{
 			BuildLeaseInput: roleImageLeaseInput(p, request.GetIdempotencyKey(), request.GetImageBuildRef(),
 				request.GetLeaseToken(), request.GetExpectedVersion(), request.GetExpectedFence(), request.GetExpectedAttempt()),
-			Stage:           strings.TrimPrefix(request.GetStage().String(), "IMAGE_BUILD_STAGE_"),
-			ProgressPercent: request.GetProgressPercent(),
+			Stage:               strings.TrimPrefix(request.GetStage().String(), "IMAGE_BUILD_STAGE_"),
+			ProgressPercent:     request.GetProgressPercent(),
+			GeneratedDockerfile: request.GetGeneratedDockerfile(),
 		}
 		build, err := server.service.ReportBuildProgress(ctx, input)
 		if err != nil {

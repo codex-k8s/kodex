@@ -141,18 +141,21 @@ func scanLockedRecipe(row roleImageRowScanner) (lockedRecipe, error) {
 // SourceAvailable true, propagating row failure before projection.
 // scanBuild сканирует публичный build tuple, декодирует сохранённый recipe JSON и копирует
 // Dockerfile с SourceAvailable=true, передавая row failure до преобразования.
-func scanBuild(row roleImageRowScanner) (entity.ImageBuild, error) {
+func scanBuild(row roleImageRowScanner, history bool) (entity.ImageBuild, error) {
 	var result entity.ImageBuild
 	var specification []byte
-	err := row.Scan(&result.Ref, &result.RecipeRef, &result.SpecSHA256, &result.Stage,
+	destinations := []any{&result.Ref, &result.RecipeRef, &result.SpecSHA256, &result.Stage,
 		&result.StagingReference, &result.ManifestDigest, &result.ProvenanceSHA256,
 		&result.ImmutableBuildSHA256, &result.SafeErrorCode, &result.DiagnosticCode,
 		&result.DiagnosticSummary, &result.LeaseTokenSHA256, &result.ClaimantWorkload,
 		&result.Version, &result.RecipeVersion, &result.RecipeGeneration, &result.Fence,
 		&result.AuthorityGeneration, &result.Attempt, &result.ProgressPercent,
 		&result.LeaseExpiresAt, &result.CreatedAt, &result.UpdatedAt, &specification,
-		&result.ScopeKind, &result.OrganizationRef, &result.ProjectRef)
-	if err != nil {
+		&result.ScopeKind, &result.OrganizationRef, &result.ProjectRef}
+	if history {
+		destinations = append(destinations, &result.GeneratedDockerfile)
+	}
+	if err := row.Scan(destinations...); err != nil {
 		return entity.ImageBuild{}, err
 	}
 	var recipe entity.RoleImageRecipeInput

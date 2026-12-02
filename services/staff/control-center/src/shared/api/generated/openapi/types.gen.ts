@@ -2610,10 +2610,11 @@ export type RoleImageRecipe = {
     ref: OpaqueRef;
     version: number;
     projectRef: string;
-    roleDefinitionRef: OpaqueRef;
+    roleDefinitionRef?: OpaqueRef;
     name: string;
     state: 'ACTIVE' | 'ARCHIVED';
     environment: RoleEnvironmentView;
+    declaredTools?: Array<RoleImageArtifactTool>;
     /**
      * Авторитетный допуск к исходному тексту; false скрывает dockerfile и installationBlock, сохраняя metadata.
      */
@@ -2663,6 +2664,10 @@ export type RoleImageBuild = {
      */
     sourceAvailable: boolean;
     dockerfile?: string;
+    /**
+     * Точный Dockerfile, сформированный сборщиком для этой попытки. Читается с тем же правом, что исходник.
+     */
+    generatedDockerfile?: string;
     attempt: number;
     stage: 'QUEUED' | 'MATERIALIZATION' | 'CONTEXT_VALIDATION' | 'BASE_PULL' | 'SOLVING' | 'INSTALLATION' | 'TRUSTED_RUNTIME_FINALIZATION' | 'STAGING_PUSH' | 'PROVENANCE' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'EXPIRED' | 'DEAD_LETTER';
     progressPercent: number;
@@ -2674,7 +2679,7 @@ export type RoleImageBuild = {
 };
 
 export type RoleImageRecipeCreateInput = {
-    roleDefinitionRef: OpaqueRef;
+    roleDefinitionRef?: OpaqueRef;
     name: string;
     environment: RoleEnvironmentSelection;
 };
@@ -3176,6 +3181,7 @@ export type RoleImageRecipeRevision = {
     manifestDigest: string;
     promotedReference?: string;
     promotionReceiptSha256: string;
+    declaredTools?: Array<RoleImageArtifactTool>;
     createdAt: Timestamp;
 };
 

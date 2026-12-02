@@ -23,5 +23,18 @@ func castRoleImageRecipeRevision(value entity.RoleImageRecipeRevision) *controlp
 		ImmutableBuildSha256: value.ImmutableBuildSHA256, ImageArtifactRef: value.ImageArtifactRef,
 		ManifestDigest: value.ManifestDigest, PromotedReference: value.PromotedReference,
 		PromotionReceiptSha256: value.PromotionReceiptSHA256, CreatedAt: timestamp(value.CreatedAt),
+		DeclaredTools: castRoleImageDeclaredTools(value.DeclaredTools),
 	}
+}
+
+// castRoleImageDeclaredTools copies only the display name and version; pinned source locations and
+// their package verification data remain internal.
+// castRoleImageDeclaredTools копирует только имя и версию для отображения. Закреплённые адреса
+// программ и данные проверки пакетов остаются во внутреннем представлении.
+func castRoleImageDeclaredTools(tools []entity.RoleImageTool) []*controlplanev1.RoleImageDeclaredProgram {
+	result := make([]*controlplanev1.RoleImageDeclaredProgram, 0, len(tools))
+	for _, tool := range tools {
+		result = append(result, &controlplanev1.RoleImageDeclaredProgram{Name: tool.Name, Version: tool.Version})
+	}
+	return result
 }

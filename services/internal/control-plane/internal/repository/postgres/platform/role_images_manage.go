@@ -224,7 +224,7 @@ func (repository *Repository) getRoleImageRecipe(ctx context.Context, querier ro
 	}
 	builds := make([]entity.ImageBuild, 0)
 	for rows.Next() {
-		build, scanErr := scanBuild(rows)
+		build, scanErr := scanBuild(rows, true)
 		if scanErr != nil {
 			rows.Close()
 			return roleimagerepo.Detail{}, errs.ErrUnavailable
@@ -457,7 +457,7 @@ func (repository *Repository) applyRoleImageManage(ctx context.Context, tx pgx.T
 		}
 		if input.Action == "CANCEL_BUILD" {
 			build, err := scanBuild(tx.QueryRow(ctx, queryRoleImagesCancelExactBuild,
-				current.organizationID, locked.ID, input.BuildRef))
+				current.organizationID, locked.ID, input.BuildRef), false)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return roleimagerepo.ManageResult{}, "", "", errs.ErrNotFound
 			}
@@ -693,7 +693,7 @@ func (repository *Repository) insertRoleImageBuild(ctx context.Context, tx pgx.T
 	}
 	defer rows.Close()
 	for rows.Next() {
-		build, scanErr := scanBuild(rows)
+		build, scanErr := scanBuild(rows, true)
 		if scanErr != nil {
 			return nil, errs.ErrUnavailable
 		}

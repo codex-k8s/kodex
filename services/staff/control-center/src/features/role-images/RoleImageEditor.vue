@@ -100,6 +100,11 @@ const dockerfile = ref("");
 const editBaseline = shallowRef<RoleImageRecipe>();
 const loadingForm = ref(false);
 const diffOpen = ref(false);
+const templateConfirmationPending = ref(false);
+const programSelection = ref<{
+  generation: number;
+  tools: RoleImageRecipe["declaredTools"];
+}>();
 const buildsExpanded = ref(false);
 const revisionsExpanded = ref(false);
 const revisionRoot = ref<HTMLElement>();
@@ -180,6 +185,10 @@ const currentArtifact = computed(() =>
   artifact.value?.recipeGeneration === currentBuild.value?.recipeGeneration
     ? artifact.value
     : undefined,
+);
+const declaredTools = computed(
+  () =>
+    recipe.value?.declaredTools ?? currentArtifact.value?.declaredTools ?? [],
 );
 const admissionFailure = computed(() =>
   currentRoleImageAdmissionFailure(
@@ -275,12 +284,25 @@ const summaryStatus = computed<{ state: string; label?: string }>(() => {
 const dependencies = computed(() =>
   props.recipeRef ? (store.dependencies[props.recipeRef] ?? []) : [],
 );
-const dockerfileMessages = computed(() =>
-  validateDockerfile(dockerfile.value).map((key) => t(key)),
-);
 const selectedEnvironment = computed(() =>
   store.environments.find((item) => item.key === environmentKey.value),
 );
+const dockerfileMessages = computed(() => {
+  const messages = validateDockerfile(dockerfile.value);
+  const template = selectedEnvironment.value?.dockerfileTemplate;
+  if (template) {
+    const pinnedBase = template.trim().split(/\s+/)[1];
+    const firstFrom = dockerfile.value.match(/^\s*FROM[ \t]+([^\s]+)/im);
+    if (
+      pinnedBase &&
+      firstFrom &&
+      firstFrom[1] !== "\\" &&
+      firstFrom[1] !== pinnedBase
+    )
+      messages.push("roleImages.dockerfileBaseChanged");
+  }
+  return messages.map((key) => t(key));
+});
 const hasLocalChanges = computed(() =>
   Boolean(
     recipe.value &&
@@ -307,7 +329,6 @@ const canSave = computed(
     !loadingForm.value &&
     sourceVisible.value &&
     name.value.trim().length > 0 &&
-    (Boolean(props.organizationScope) || Boolean(roleDefinitionRef.value)) &&
     Boolean(selectedEnvironment.value?.available) &&
     dockerfileMessages.value.length === 0 &&
     (!props.recipeRef ||
@@ -318,7 +339,7 @@ const canSave = computed(
 const roleLabel = computed(() => {
   if (props.organizationScope) return t("assistant.settings.systemScope");
   const ref = recipe.value?.roleDefinitionRef ?? roleDefinitionRef.value;
-  if (!ref) return t("roleImages.chooseRole");
+  if (!ref) return t("roleImages.reusableImage");
   return (
     store.roleDefinitionByRef.get(ref)?.label ?? t("roleImages.unknownRole")
   );
@@ -380,6 +401,20 @@ watch(supportingCatalogVersion, () => {
     Object.values(platform.roleEnvironments),
   );
 });
+watch(
+  [() => store.environments, sourceVisible, () => props.recipeRef],
+  ([environments, visible, recipeRef]) => {
+    if (!visible || recipeRef || environmentKey.value || dockerfile.value)
+      return;
+    const recommended = environments.find(
+      (environment) => environment.available && environment.recommended,
+    );
+    if (!recommended) return;
+    environmentKey.value = recommended.key;
+    dockerfile.value = recommended.dockerfileTemplate;
+  },
+  { immediate: true },
+);
 
 function setEditBaseline(value: RoleImageRecipe): void {
   // Snapshot не разделяет изменяемые source/OCC поля с realtime store.
@@ -405,12 +440,14 @@ function clearDraft(): void {
   dockerfile.value = "";
   diffOpen.value = false;
   openedBuildSources.value.clear();
+  templateConfirmationPending.value = false;
+  programSelection.value = undefined;
 }
 
 function sync(value = recipe.value): void {
   if (!value) return;
   name.value = value.name;
-  roleDefinitionRef.value = value.roleDefinitionRef;
+  roleDefinitionRef.value = value.roleDefinitionRef ?? "";
   environmentKey.value = value.environment.environmentKey;
   dockerfile.value = sourceVisible.value
     ? (value.environment.dockerfile ?? "")
@@ -448,12 +485,6 @@ async function load(): Promise<void> {
   try {
     await Promise.all(tasks);
     if (disposed || current !== loadGeneration) return;
-    if (!props.recipeRef && !environmentKey.value) {
-      const recommended = store.environments.find(
-        (environment) => environment.available && environment.recommended,
-      );
-      if (recommended) selectEnvironment(recommended.key);
-    }
     sync();
   } finally {
     if (current === loadGeneration) loadingForm.value = false;
@@ -461,10 +492,57 @@ async function load(): Promise<void> {
 }
 
 function selectEnvironment(key: string): void {
-  if (!sourceVisible.value) return;
+  const environment = store.environments.find((entry) => entry.key === key);
+  if (!sourceVisible.value || !environment?.available) return;
+  if (!props.recipeRef && !environmentKey.value && !dockerfile.value)
+    dockerfile.value = environment.dockerfileTemplate;
   environmentKey.value = key;
-  const environment = store.environments.find((item) => item.key === key);
-  dockerfile.value = environment?.dockerfileTemplate ?? "";
+}
+
+function mayApplyDockerfileTemplate(): boolean {
+  return (
+    sourceVisible.value &&
+    !store.mutating &&
+    (!recipe.value || recipe.value.nextActions.includes("UPDATE"))
+  );
+}
+
+async function applyDockerfileTemplate(): Promise<void> {
+  const environment = selectedEnvironment.value;
+  if (
+    !mayApplyDockerfileTemplate() ||
+    !environment?.available ||
+    !environment.dockerfileTemplate ||
+    environment.dockerfileTemplate === dockerfile.value ||
+    templateConfirmationPending.value
+  )
+    return;
+  const currentContext = contextGeneration;
+  const source = dockerfile.value;
+  if (source) {
+    templateConfirmationPending.value = true;
+    let confirmed = false;
+    try {
+      confirmed = await requestConfirmation({
+        message: t("roleImages.applyDockerfileTemplateConfirm"),
+        confirmLabel: t("roleImages.applyDockerfileTemplate"),
+        tone: "primary",
+      });
+    } finally {
+      if (contextIsCurrent(currentContext))
+        templateConfirmationPending.value = false;
+    }
+    if (!confirmed) return;
+  }
+  if (
+    contextIsCurrent(currentContext) &&
+    mayApplyDockerfileTemplate() &&
+    selectedEnvironment.value?.key === environment.key &&
+    selectedEnvironment.value.dockerfileTemplate ===
+      environment.dockerfileTemplate &&
+    dockerfile.value === source
+  )
+    dockerfile.value = environment.dockerfileTemplate;
 }
 
 async function save(): Promise<void> {
@@ -516,7 +594,7 @@ async function save(): Promise<void> {
       return;
     }
     const created = await store.create(resourceScope.value, {
-      ...(!props.organizationScope
+      ...(!props.organizationScope && roleDefinitionRef.value
         ? { roleDefinitionRef: roleDefinitionRef.value }
         : {}),
       name: name.value.trim(),
@@ -978,10 +1056,10 @@ onBeforeUnmount(() => {
                     v-model="roleDefinitionRef"
                     :id="`${fieldNamePrefix}-role`"
                     :name="`${fieldNamePrefix}-role`"
-                    :disabled="!!recipe || !store.roleDefinitions.length"
+                    :disabled="!!recipe"
                   >
-                    <option value="" disabled>
-                      {{ t("roleImages.chooseRole") }}
+                    <option value="">
+                      {{ t("roleImages.reusableImage") }}
                     </option>
                     <option
                       v-for="role in store.roleDefinitions"
@@ -1005,7 +1083,7 @@ onBeforeUnmount(() => {
                 </span>
               </label>
               <label class="field">
-                <span>{{ t("roleImages.environment") }}</span>
+                <span>{{ t("roleImages.buildBase") }}</span>
                 <span class="select-title-only">
                   <select
                     :id="`${fieldNamePrefix}-environment`"
@@ -1022,7 +1100,7 @@ onBeforeUnmount(() => {
                     "
                   >
                     <option value="" disabled>
-                      {{ t("roleImages.chooseEnvironment") }}
+                      {{ t("roleImages.chooseBuildBase") }}
                     </option>
                     <option
                       v-for="environment in store.environments"
@@ -1041,7 +1119,7 @@ onBeforeUnmount(() => {
                   <span class="select-title-only__title" aria-hidden="true">{{
                     environmentKey
                       ? environmentLabel
-                      : t("roleImages.chooseEnvironment")
+                      : t("roleImages.chooseBuildBase")
                   }}</span>
                   <ChevronDown
                     class="select-title-only__arrow"
@@ -1049,8 +1127,26 @@ onBeforeUnmount(() => {
                     aria-hidden="true"
                   />
                 </span>
+                <small>{{ t("roleImages.buildBaseHelp") }}</small>
               </label>
             </div>
+            <button
+              v-if="
+                sourceVisible &&
+                selectedEnvironment?.dockerfileTemplate &&
+                (!recipe || recipe.nextActions.includes('UPDATE'))
+              "
+              type="button"
+              class="button dockerfile-template-action"
+              :disabled="
+                store.mutating ||
+                templateConfirmationPending ||
+                dockerfile === selectedEnvironment.dockerfileTemplate
+              "
+              @click="applyDockerfileTemplate"
+            >
+              {{ t("roleImages.applyDockerfileTemplate") }}
+            </button>
             <RoleImageDockerfileEditor
               v-if="sourceVisible"
               v-model="dockerfile"
@@ -1211,7 +1307,7 @@ onBeforeUnmount(() => {
                   @toggle="toggleBuildSource(build.ref, $event)"
                 >
                   <summary>
-                    {{ t("roleImages.dockerfile") }} ·
+                    {{ t("roleImages.sourceTitle") }} ·
                     {{
                       t("roleImages.generationLabel", {
                         generation: build.recipeGeneration,
@@ -1225,7 +1321,23 @@ onBeforeUnmount(() => {
                   <CodeEditor
                     v-if="openedBuildSources.has(build.ref)"
                     :model-value="build.dockerfile"
-                    :label="t('roleImages.dockerfile')"
+                    :label="t('roleImages.sourceTitle')"
+                    language="dockerfile"
+                    readonly
+                  />
+                </details>
+                <details
+                  v-if="build.sourceAvailable && build.generatedDockerfile"
+                  class="build-source"
+                  @toggle="toggleBuildSource(`${build.ref}:generated`, $event)"
+                >
+                  <summary>
+                    {{ t("roleImages.generatedBuildDockerfile") }}
+                  </summary>
+                  <CodeEditor
+                    v-if="openedBuildSources.has(`${build.ref}:generated`)"
+                    :model-value="build.generatedDockerfile"
+                    :label="t('roleImages.generatedBuildDockerfile')"
                     language="dockerfile"
                     readonly
                   />
@@ -1297,6 +1409,18 @@ onBeforeUnmount(() => {
                 <small>{{
                   new Date(revision.createdAt).toLocaleString()
                 }}</small>
+                <button
+                  class="button revision-programs"
+                  type="button"
+                  @click="
+                    programSelection = {
+                      generation: revision.recipeGeneration,
+                      tools: revision.declaredTools,
+                    }
+                  "
+                >
+                  {{ t("roleImages.viewDeclaredTools") }}
+                </button>
               </article>
               <div
                 v-if="store.revisionNextPageToken[recipe.ref]"
@@ -1317,7 +1441,7 @@ onBeforeUnmount(() => {
                 <dd>{{ recipe?.generation ?? "—" }}</dd>
               </div>
               <div>
-                <dt>{{ t("roleImages.environment") }}</dt>
+                <dt>{{ t("roleImages.buildBase") }}</dt>
                 <dd>{{ environmentLabel }}</dd>
               </div>
               <div>
@@ -1402,13 +1526,28 @@ onBeforeUnmount(() => {
           </section>
           <section class="panel artifact-card">
             <TerminalSquare :size="20" aria-hidden="true" />
-            <h2>{{ t("roleImages.declaredTools") }}</h2>
-            <ul v-if="artifact?.declaredTools.length" class="tool-list">
-              <li v-for="tool in artifact.declaredTools" :key="tool.name">
-                <code>{{ tool.name }}</code
-                ><span>{{ tool.version }}</span>
-              </li>
-            </ul>
+            <template v-if="recipe">
+              <h2>{{ t("roleImages.declaredTools") }}</h2>
+              <div class="declared-tools-summary">
+                <span>{{
+                  t("roleImages.declaredToolsCount", {
+                    count: declaredTools.length,
+                  })
+                }}</span>
+                <button
+                  class="button"
+                  type="button"
+                  @click="
+                    programSelection = {
+                      generation: recipe.generation,
+                      tools: declaredTools,
+                    }
+                  "
+                >
+                  {{ t("roleImages.viewDeclaredTools") }}
+                </button>
+              </div>
+            </template>
             <h2>{{ t("roleImages.verifiedInventory") }}</h2>
             <template
               v-if="artifact && verifiedImageInventoryAvailable(artifact)"
@@ -1482,6 +1621,40 @@ onBeforeUnmount(() => {
         </aside>
       </div>
     </template>
+    <ModalDialog
+      v-if="programSelection"
+      :title="t('roleImages.declaredTools')"
+      size="lg"
+      @close="programSelection = undefined"
+    >
+      <p>
+        {{
+          t("roleImages.generationLabel", {
+            generation: programSelection.generation,
+          })
+        }}
+      </p>
+      <table v-if="programSelection.tools?.length" class="declared-tools-table">
+        <thead>
+          <tr>
+            <th scope="col">{{ t("roleImages.programName") }}</th>
+            <th scope="col">{{ t("roleImages.programVersion") }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="tool in programSelection.tools"
+            :key="`${tool.name}@${tool.version}`"
+          >
+            <td>
+              <code>{{ tool.name }}</code>
+            </td>
+            <td>{{ tool.version }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-else>{{ t("roleImages.noDeclaredTools") }}</p>
+    </ModalDialog>
     <ModalDialog
       v-if="confirmationAction && recipe"
       :title="
@@ -1826,7 +1999,7 @@ onBeforeUnmount(() => {
 .revision-row {
   min-height: 88px;
   display: grid;
-  grid-template-columns: minmax(160px, 0.5fr) minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(140px, 0.5fr) minmax(0, 1fr) auto auto auto;
   align-items: center;
   gap: 12px;
   padding: 12px 0;
@@ -1882,6 +2055,30 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--border);
   color: var(--text-secondary);
   text-align: center;
+}
+.dockerfile-template-action {
+  justify-self: start;
+}
+.declared-tools-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.declared-tools-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.declared-tools-table th,
+.declared-tools-table td {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.revision-programs {
+  justify-self: start;
 }
 .facts-panel h2,
 .artifact-card h2 {
@@ -1977,6 +2174,9 @@ onBeforeUnmount(() => {
   .build-progress {
     grid-column: 1 / -1;
     grid-row: 2;
+  }
+  .revision-row {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
   .save-boundary {
     align-items: stretch;

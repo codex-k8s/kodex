@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract/roleimagebuild"
 )
 
 // TestFinalInventoryProbeIsTrustedReadOnlyAndAfterUserSource checks rendered ordering, runner restoration and read-only probing.
@@ -13,8 +14,8 @@ import (
 // Дополнительно отклоняются псевдонимы владельца, перекрывающие доверенные этапы; сборка и допуск образа не выполняются.
 func TestFinalInventoryProbeIsTrustedReadOnlyAndAfterUserSource(t *testing.T) {
 	digest := strings.Repeat("a", 64)
-	input := &controlplanev1.RoleImageBuildInput{Dockerfile: "FROM registry.invalid/base@sha256:" + digest + " AS owner\nRUN printf owner\n", SpecSha256: digest, ImmutableBuildSha256: digest, RoleRuntimeContractSha256: digest, FrontendSha256: digest}
-	text := string(dockerfile(input, "registry.invalid/frontend", "registry.invalid/runtime", "sha256:"+digest))
+	input := &controlplanev1.RoleImageBuildInput{Dockerfile: "FROM registry.invalid/base@sha256:" + digest + " AS owner\nRUN printf owner\n", BaseImageReference: "registry.invalid/base", BaseImageDigest: "sha256:" + digest, SpecSha256: digest, ImmutableBuildSha256: digest, RoleRuntimeContractSha256: digest, FrontendSha256: digest}
+	text := string(renderDockerfileForTest(t, input, "registry.invalid/frontend", "registry.invalid/runtime", "sha256:"+digest))
 	for _, required := range []string{
 		"FROM registry.invalid/base@sha256:" + digest + " AS owner\nRUN printf owner\nFROM owner AS kodex-final-rootfs",
 		"FROM kodex-final-rootfs AS kodex-tool-probe\nUSER root",
@@ -35,8 +36,19 @@ func TestFinalInventoryProbeIsTrustedReadOnlyAndAfterUserSource(t *testing.T) {
 	for _, alias := range []string{"trusted-runtime", "kodex-tool-probe", "kodex-final-rootfs"} {
 		input.BaseImageReference, input.BaseImageDigest = "registry.invalid/base", "sha256:"+digest
 		input.Dockerfile = "FROM registry.invalid/base@sha256:" + digest + " AS " + alias
-		if validOwnerDockerfile(input) {
+		if _, err := roleimagebuild.ParseSource(input.Dockerfile, input.BaseImageReference+"@"+input.BaseImageDigest); err == nil {
 			t.Fatal("owner can shadow trusted stage")
 		}
 	}
+}
+
+// renderDockerfileForTest applies the worker's parse-and-render path to an exact pinned source.
+// renderDockerfileForTest применяет разбор и рендеринг сборщика к точному закреплённому исходнику.
+func renderDockerfileForTest(t *testing.T, input *controlplanev1.RoleImageBuildInput, frontend, repository, digest string) []byte {
+	t.Helper()
+	source, err := roleimagebuild.ParseSource(input.Dockerfile, input.BaseImageReference+"@"+input.BaseImageDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dockerfile(input, source, frontend, repository, digest)
 }
