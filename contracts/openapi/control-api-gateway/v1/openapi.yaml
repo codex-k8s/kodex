@@ -21119,6 +21119,22 @@ components:
             maximum: 9007199254740991,
           }
         - { type: string, pattern: "^(0|-?[1-9][0-9]{0,18})$", maxLength: 20 }
+    IntegrationFieldDisplay:
+      type: object
+      additionalProperties: false
+      properties:
+        label: { type: string, minLength: 1, maxLength: 120 }
+        help: { type: string, minLength: 1, maxLength: 500 }
+        placeholder: { type: string, minLength: 1, maxLength: 300 }
+        optionLabels:
+          type: object
+          maxProperties: 32
+          additionalProperties: { type: string, minLength: 1, maxLength: 120 }
+    IntegrationLocalizedFieldText:
+      type: object
+      maxProperties: 12
+      description: Языковые теги в нижнем регистре. При отсутствии перевода используется английский текст, затем базовая подпись.
+      additionalProperties: { $ref: "#/components/schemas/IntegrationFieldDisplay" }
     IntegrationConfigurationField:
       type: object
       additionalProperties: false
@@ -21127,6 +21143,7 @@ components:
         key: { type: string, pattern: "^[a-z][a-z0-9_]{0,63}$" }
         label: { type: string, maxLength: 160 }
         help: { type: string, maxLength: 500 }
+        localized: { $ref: "#/components/schemas/IntegrationLocalizedFieldText" }
         valueType:
           { type: string, enum: [TEXT, URL, STRING_LIST, INTEGER, BOOLEAN] }
         required: { type: boolean }
@@ -21242,6 +21259,7 @@ components:
         executionRoute: { type: string, enum: [MANAGED_MCP, INTERACTION] }
         adapterReadiness: { type: string, enum: [READY, NOT_READY] }
         credentialSecretKey: { type: string, maxLength: 120 }
+        credentialLocalized: { $ref: "#/components/schemas/IntegrationLocalizedFieldText" }
         connectionCount:
           {
             type: integer,
@@ -23631,6 +23649,11 @@ components:
           { $ref: "#/components/schemas/KubernetesIdentitySetupRequirements" }
         credentialDelivery:
           { $ref: "#/components/schemas/IntegrationCredentialDelivery" }
+        credentialLocalized: { $ref: "#/components/schemas/IntegrationLocalizedFieldText" }
+        configurationFields:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/IntegrationConfigurationField" }
         brokerIdentity:
           { $ref: "#/components/schemas/IntegrationBrokerIdentityMetadata" }
         ref: { $ref: "#/components/schemas/OpaqueRef" }

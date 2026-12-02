@@ -4779,10 +4779,27 @@ export type IntegrationCapability = {
  */
 export type IntegrationIntegerBound = number | string;
 
+export type IntegrationFieldDisplay = {
+    label?: string;
+    help?: string;
+    placeholder?: string;
+    optionLabels?: {
+        [key: string]: string;
+    };
+};
+
+/**
+ * Языковые теги в нижнем регистре. При отсутствии перевода используется английский текст, затем базовая подпись.
+ */
+export type IntegrationLocalizedFieldText = {
+    [key: string]: IntegrationFieldDisplay;
+};
+
 export type IntegrationConfigurationField = {
     key: string;
     label: string;
     help: string;
+    localized?: IntegrationLocalizedFieldText;
     valueType: 'TEXT' | 'URL' | 'STRING_LIST' | 'INTEGER' | 'BOOLEAN';
     required: boolean;
     placeholder?: string;
@@ -4817,6 +4834,7 @@ export type IntegrationDefinition = {
     executionRoute: 'MANAGED_MCP' | 'INTERACTION';
     adapterReadiness: 'READY' | 'NOT_READY';
     credentialSecretKey?: string;
+    credentialLocalized?: IntegrationLocalizedFieldText;
     connectionCount: number;
     healthyConnectionCount: number;
 };
@@ -5676,6 +5694,8 @@ export type IntegrationGrant = {
 export type IntegrationConnection = {
     kubernetesSetupRequirements?: KubernetesIdentitySetupRequirements;
     credentialDelivery?: IntegrationCredentialDelivery;
+    credentialLocalized?: IntegrationLocalizedFieldText;
+    configurationFields?: Array<IntegrationConfigurationField>;
     brokerIdentity?: IntegrationBrokerIdentityMetadata;
     ref: OpaqueRef;
     version: number;

@@ -29,6 +29,10 @@ import {
 } from "@/features/integrations/gitlab-scope-form";
 import IntegrationPublicConfigurationFields from "@/features/integrations/ui/IntegrationPublicConfigurationFields.vue";
 import {
+  connectionApprovalText,
+  connectionConfigurationProblem,
+} from "@/features/integrations/connection-field-text";
+import {
   sharedSSHSetupContext,
   isSSHBrokerDefinition,
 } from "@/features/integrations/ssh-identity-setup-context";
@@ -49,6 +53,7 @@ import IntegrationKubernetesOperations from "@/features/integrations/ui/Integrat
 import TelegramNotifications from "@/features/telegram-notifications/TelegramNotifications.vue";
 import {
   buildIntegrationPackages,
+  canEditIntegrationConnection,
   flattenIntegrationGrants,
   integrationCategories,
   isUnboundOpenAPITemplate,
@@ -91,7 +96,7 @@ import {
 } from "@/features/integrations/configuration-yaml";
 
 const serverMessage = useServerMessage();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const fieldPrefix = `integration-connection-${useId()}`;
 const platform = usePlatformStore();
 const route = useRoute();
@@ -614,7 +619,7 @@ const configurationDiff = ref(false);
 const originalConfigurationYaml = computed(() =>
   serializeConfigurationDocument(
     Object.fromEntries(
-      (selectedDefinition.value?.configurationFields ?? [])
+      configurationFields.value
         .filter((field) =>
           Object.hasOwn(
             editingConnection.value?.publicConfiguration ?? {},
@@ -637,14 +642,14 @@ function selectConfigurationMode(mode: "FORM" | "YAML"): void {
   if (mode === configurationMode.value || !selectedDefinition.value) return;
   if (mode === "YAML") {
     yamlContent.value = connectionDraftYaml(
-      selectedDefinition.value.configurationFields,
+      configurationFields.value,
       form.configuration,
     );
     configurationMode.value = mode;
     try {
       form.configuration = parseConnectionYaml(
         yamlContent.value,
-        selectedDefinition.value.configurationFields,
+        configurationFields.value,
       );
       yamlInvalid.value = false;
     } catch {
@@ -655,7 +660,7 @@ function selectConfigurationMode(mode: "FORM" | "YAML"): void {
   try {
     form.configuration = parseConnectionYaml(
       yamlContent.value,
-      selectedDefinition.value.configurationFields,
+      configurationFields.value,
     );
     yamlInvalid.value = false;
     configurationMode.value = mode;
@@ -669,10 +674,7 @@ function updateYaml(value: string): void {
   yamlContent.value = value;
   if (!selectedDefinition.value) return;
   try {
-    form.configuration = parseConnectionYaml(
-      value,
-      selectedDefinition.value.configurationFields,
-    );
+    form.configuration = parseConnectionYaml(value, configurationFields.value);
     yamlInvalid.value = false;
   } catch {
     yamlInvalid.value = true;
@@ -724,6 +726,20 @@ const selectedDefinition = computed(
     catalogDefinitions.value.find((item) => item.key === form.definitionKey) ??
     platform.definitions[form.definitionKey],
 );
+const configurationDefinition = computed(() => {
+  const definition = selectedDefinition.value;
+  const editing = editingConnection.value;
+  return definition && editing?.configurationFields
+    ? {
+        ...definition,
+        configurationFields: editing.configurationFields,
+        capabilities: editing.capabilities,
+      }
+    : definition;
+});
+const configurationFields = computed(
+  () => configurationDefinition.value?.configurationFields ?? [],
+);
 const boundCredentialDefinition = computed(
   () =>
     dialogMode.value === "CREDENTIAL" &&
@@ -742,16 +758,23 @@ const showsCredentialInput = computed(
       requiresCredential.value &&
       !isPersonalGitHubScope(selectedDefinition.value)),
 );
-const visibleConfigurationFields = computed(() =>
-  githubScopeForm(selectedDefinition.value).filter((field) =>
-    gitLabScopeForm(selectedDefinition.value, form.configuration).some(
-      (item) => item.key === field.key,
-    ),
-  ),
+const visibleConfigurationFields = computed(() => {
+  const definition = configurationDefinition.value;
+  const gitLabFields = gitLabScopeForm(definition, form.configuration);
+  if (gitLabFields !== definition?.configurationFields) return gitLabFields;
+  return githubScopeForm(definition);
+});
+const dialogCapabilities = computed(
+  () =>
+    (dialogMode.value === "CREDENTIAL"
+      ? credentialConnection.value?.capabilities
+      : editingConnection.value?.capabilities) ??
+    selectedDefinition.value?.capabilities ??
+    [],
 );
 const preparedConfiguration = computed(() =>
   prepareConnectionConfiguration(
-    (selectedDefinition.value?.configurationFields ?? []).map(
+    configurationFields.value.map(
       (field) =>
         visibleConfigurationFields.value.find(
           (item) => item.key === field.key,
@@ -867,24 +890,23 @@ function editableConfigurationValue(
 }
 
 async function openEdit(connection: IntegrationConnection): Promise<void> {
-  if (!connection.nextActions.includes("UPDATE")) return;
+  if (!canEditIntegrationConnection(connection)) return;
   commandRef.value = connection.ref;
   problem.value = undefined;
   operationSuccess.value = "";
   try {
     const current = await platform.readConnection(connection.ref);
     const definition = platform.definitions[current.definitionKey];
-    if (!definition || !current.nextActions.includes("UPDATE")) return;
+    if (!definition || !canEditIntegrationConnection(current)) return;
     dialogMode.value = "EDIT";
     editingConnection.value = current;
     credentialConnection.value = undefined;
     form.definitionKey = current.definitionKey;
     form.name = current.name;
     form.configuration = Object.fromEntries(
-      definition.configurationFields.map((field) => [
-        field.key,
-        editableConfigurationValue(current, field),
-      ]),
+      (current.configurationFields ?? definition.configurationFields).map(
+        (field) => [field.key, editableConfigurationValue(current, field)],
+      ),
     );
     credentialValue.value = "";
     pendingCredential.value = undefined;
@@ -991,19 +1013,14 @@ watch(
 );
 
 function configurationProblem(field: IntegrationConfigurationField): string {
-  const code = preparedConfiguration.value.problems[field.key];
-  if (code === "REQUIRED") return "Заполните обязательное поле.";
-  if (code === "INVALID_HTTPS_URL")
-    return "Укажите полный URL с протоколом https://.";
-  if (code === "INVALID_RESOURCE_PATH")
-    return "Укажите абсолютный путь без параметров, фрагмента и перехода к родительскому каталогу.";
-  if (code === "INVALID_VALUE")
-    return "Значение не соответствует схеме подключения.";
-  return "";
+  return connectionConfigurationProblem(
+    preparedConfiguration.value.problems[field.key],
+    locale.value,
+  );
 }
 const configurationErrorMessages = computed(() =>
   Object.fromEntries(
-    (selectedDefinition.value?.configurationFields ?? []).map((field) => [
+    configurationFields.value.map((field) => [
       field.key,
       configurationProblem(field),
     ]),
@@ -1018,7 +1035,8 @@ async function submit(): Promise<void> {
     (dialogMode.value === "CREATE" &&
       (!definition.available || !canCreateConnection.value)) ||
     (dialogMode.value === "EDIT" &&
-      !editingConnection.value?.nextActions.includes("UPDATE"))
+      (!editingConnection.value ||
+        !canEditIntegrationConnection(editingConnection.value)))
   )
     return;
   formSubmitted.value = true;
@@ -1594,7 +1612,7 @@ onBeforeUnmount(() => {
         <template #actions>
           <div class="connection-details__actions">
             <button
-              v-if="detailsConnection.nextActions.includes('UPDATE')"
+              v-if="canEditIntegrationConnection(detailsConnection)"
               class="button"
               type="button"
               :disabled="!!commandRef"
@@ -1707,7 +1725,7 @@ onBeforeUnmount(() => {
         v-if="dialog && selectedDefinition"
         :title="
           dialogMode === 'EDIT'
-            ? `Изменить подключение «${form.name}»`
+            ? $t('integrations.editConnectionTitle', { name: form.name })
             : $t(
                 dialogMode === 'CREATE'
                   ? 'integrations.connectNamed'
@@ -1760,21 +1778,30 @@ onBeforeUnmount(() => {
                   : selectedDefinition.description
               }}
             </p>
-            <div class="manifest-summary__facts">
-              <span class="mono">{{ selectedDefinition.adapter }}</span>
-              <span
-                v-for="capability in dialogMode === 'CREDENTIAL' &&
-                credentialConnection
-                  ? credentialConnection.capabilities
-                  : selectedDefinition.capabilities"
-                :key="capability.key"
-              >
-                {{ capability.name }} ·
-                {{ $t("integrations.risk." + capability.risk) }}
-                · <code>{{ capability.resourceKind }}</code>
-                <strong v-if="capability.approvalRequired">Human Gate</strong>
-              </span>
-            </div>
+            <details class="manifest-summary__operations">
+              <summary>
+                {{ $t("integrations.capabilities") }} ·
+                {{ dialogCapabilities.length }}
+              </summary>
+              <div class="manifest-summary__facts">
+                <article
+                  v-for="capability in dialogCapabilities"
+                  :key="capability.key"
+                  class="manifest-summary__operation"
+                >
+                  <strong>{{ capability.name }}</strong>
+                  <div class="manifest-summary__operation-meta">
+                    <span>{{
+                      $t("integrations.risk." + capability.risk)
+                    }}</span>
+                    <code>{{ capability.resourceKind }}</code>
+                    <span class="manifest-summary__approval">{{
+                      connectionApprovalText(capability.approvalPolicy, locale)
+                    }}</span>
+                  </div>
+                </article>
+              </div>
+            </details>
           </section>
           <label v-if="dialogMode !== 'CREDENTIAL'" class="field field--wide">
             <span>{{ $t("common.name") }}</span>
@@ -1834,6 +1861,7 @@ onBeforeUnmount(() => {
           <IntegrationPublicConfigurationFields
             v-if="dialogMode !== 'CREDENTIAL' && configurationMode === 'FORM'"
             :fields="visibleConfigurationFields"
+            :definition-name="selectedDefinition.name"
             :values="form.configuration"
             :problems="configurationErrorMessages"
             :submitted="formSubmitted"
@@ -1841,7 +1869,7 @@ onBeforeUnmount(() => {
             @change="
               (key, value) =>
                 changeGitLabScopeField(
-                  selectedDefinition,
+                  configurationDefinition,
                   form.configuration,
                   key,
                   value,
@@ -1859,6 +1887,16 @@ onBeforeUnmount(() => {
             v-if="showsCredentialInput"
             :model-value="credentialValue"
             :credential-secret-key="selectedDefinition.credentialSecretKey"
+            :definition-name="selectedDefinition.name"
+            :authentication-scheme="
+              credentialConnection?.publicConfiguration.auth_scheme ??
+              form.configuration.auth_scheme
+            "
+            :localized="
+              boundCredentialDefinition
+                ? credentialConnection?.credentialLocalized
+                : selectedDefinition.credentialLocalized
+            "
             :multiline="usesMultilineSSHCredential(selectedDefinition.key)"
             :invalid="credentialRequired"
             :disabled="busy"
@@ -1873,8 +1911,7 @@ onBeforeUnmount(() => {
           >
             <strong>{{ $t("integrations.credentials") }}</strong>
             <p>
-              Учётные данные не изменяются вместе с публичной конфигурацией. Для
-              их ротации используйте отдельное действие подключения.
+              {{ $t("integrations.editCredentialHelp") }}
             </p>
           </section>
           <section v-else class="field field--wide card credential-boundary">
@@ -2017,7 +2054,17 @@ onBeforeUnmount(() => {
   margin: 0;
   color: var(--muted);
 }
-.manifest-summary__facts span {
+.manifest-summary__operations summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.manifest-summary__operations[open] .manifest-summary__facts {
+  margin-top: 8px;
+}
+.manifest-summary__operation {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
   padding: 4px 7px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -2025,8 +2072,21 @@ onBeforeUnmount(() => {
   background: var(--surface);
   font-size: 0.76rem;
 }
-.manifest-summary__facts strong {
-  color: var(--warning);
+.manifest-summary__operation-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.manifest-summary__operation-meta code {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.manifest-summary__approval {
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1px 5px;
 }
 .credential-boundary p {
   margin-bottom: 0;

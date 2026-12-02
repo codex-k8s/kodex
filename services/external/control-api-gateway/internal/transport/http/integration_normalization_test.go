@@ -42,6 +42,30 @@ func TestIntegrationPublicEnumsAndRiskPreserveAuthorityMeaning(t *testing.T) {
 	}
 }
 
+// TestIntegrationFieldDisplayTextsAreLiteral checks that generic enum normalization leaves
+// translated captions and their canonical option keys intact.
+// TestIntegrationFieldDisplayTextsAreLiteral проверяет, что общая нормализация перечислений
+// сохраняет переведённые подписи и их канонические ключи вариантов.
+func TestIntegrationFieldDisplayTextsAreLiteral(t *testing.T) {
+	const literal = "INTEGRATION_APPROVAL_POLICY_HUMAN_SCOPED"
+	projection, err := messageMap(&cp.IntegrationConfigurationField{
+		Key: "scope_kind", Label: "Scope", ValueType: "TEXT", AllowedValues: []string{literal},
+		Localized: map[string]*cp.IntegrationFieldDisplay{
+			"ru": {Label: "Область доступа", Help: literal, OptionLabels: map[string]string{literal: "Особый доступ"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	languages, _ := projection["localized"].(map[string]any)
+	ru, _ := languages["ru"].(map[string]any)
+	labels, _ := ru["optionLabels"].(map[string]any)
+	options, _ := projection["allowedValues"].([]any)
+	if len(options) != 1 || options[0] != literal || labels[literal] != "Особый доступ" || ru["help"] != literal {
+		t.Fatal("form's display text or canonical option was rewritten")
+	}
+}
+
 // TestIntegrationRejectsUnknownEnumsAndContradictoryRisk checks that unknown risk, approval,
 // resource kind or origin and conflicting typed/legacy risk return bad gateway.
 // TestIntegrationRejectsUnknownEnumsAndContradictoryRisk проверяет ответ bad gateway для

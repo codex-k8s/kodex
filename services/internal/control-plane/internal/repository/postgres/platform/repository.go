@@ -495,6 +495,7 @@ func integrationConfigurationFields(fields []integrationpackage.Field) []entity.
 		}
 		item := entity.IntegrationConfigurationField{
 			Key: field.Key, Label: label, Help: field.Help, ValueType: valueType, Format: field.Format,
+			Localized:     integrationpackage.CloneLocalizedFieldText(field.Localized),
 			AllowedValues: append([]string(nil), field.AllowedValues...), MaximumLength: int32(field.MaximumLength), Required: field.Required,
 		}
 		if field.Type == "INTEGER" {

@@ -276,6 +276,52 @@
       "pattern": "^[a-z][a-z0-9]*(?:[._\\-][a-z0-9]+)*$",
       "maxLength": 120
     },
+    "localizedFieldText": {
+      "type": "object",
+      "maxProperties": 12,
+      "propertyNames": {
+        "pattern": "^[a-z]{2}(?:-[a-z0-9]{2,8}){0,2}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^[^\\u0000\\r\\n]+$"
+          },
+          "help": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^[^\\u0000\\r\\n]+$"
+          },
+          "placeholder": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "pattern": "^[^\\u0000\\r\\n]+$"
+          },
+          "optionLabels": {
+            "type": "object",
+            "maxProperties": 32,
+            "propertyNames": {
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "pattern": "^[^\\u0000\\r\\n]+$"
+            }
+          }
+        }
+      }
+    },
     "field": {
       "type": "object",
       "additionalProperties": false,
@@ -297,6 +343,9 @@
           "type": "string",
           "maxLength": 500,
           "pattern": "^[^\\u0000\\r\\n]*$"
+        },
+        "localized": {
+          "$ref": "#/$defs/localizedFieldText"
         },
         "type": {
           "enum": [
@@ -391,6 +440,9 @@
       "properties": {
         "secretKey": {
           "$ref": "#/$defs/key"
+        },
+        "localized": {
+          "$ref": "#/$defs/localizedFieldText"
         },
         "kind": {
           "enum": [

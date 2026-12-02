@@ -2975,6 +2975,8 @@ const ru = {
     noCapabilities: "Доступных возможностей пока нет.",
     humanGate: "Решение человека",
     editSettings: "Изменить настройки",
+    editConnectionTitle: "Изменить подключение «{name}»",
+    editCredentialHelp: "Для замены реквизитов используйте отдельное действие в карточке подключения.",
     testConnection: "Проверить подключение",
     openapiTemplateNeedsBinding: "Требуется привязка определения",
     openapiTemplateNextStep:
@@ -8076,6 +8078,8 @@ const en = {
     noCapabilities: "No capabilities are available yet.",
     humanGate: "Human approval",
     editSettings: "Edit settings",
+    editConnectionTitle: "Edit connection “{name}”",
+    editCredentialHelp: "To replace credentials, use the separate action in the connection details.",
     testConnection: "Test connection",
     openapiTemplateNeedsBinding: "Definition binding required",
     openapiTemplateNextStep:

@@ -2459,6 +2459,7 @@ function validationProblemLabel(problem: string): string {
                   :fields="
                     connectionDefinition(operation)?.configurationFields ?? []
                   "
+                  :definition-name="connectionDefinition(operation)?.name"
                   :values="connectionInputs[operation.value.ref] ?? {}"
                   :problems="connectionErrorMessages(operation)"
                   submitted

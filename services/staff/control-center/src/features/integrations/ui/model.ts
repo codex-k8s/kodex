@@ -225,3 +225,12 @@ export function connectionAllows(
 ): boolean {
   return connection.nextActions.includes(action);
 }
+
+export function canEditIntegrationConnection(
+  connection: IntegrationConnection,
+): boolean {
+  return (
+    connectionAllows(connection, "EDIT") ||
+    connectionAllows(connection, "UPDATE")
+  );
+}

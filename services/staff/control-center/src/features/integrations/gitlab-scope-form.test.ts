@@ -14,6 +14,12 @@ const definition = {
     required: key === "base_url" || key === "scope_kind",
   })),
 } as IntegrationDefinition;
+it("до выбора области показывает только адрес и выбор области", () => {
+  expect(gitLabScopeForm(definition, {}).map((field) => field.key)).toEqual([
+    "base_url",
+    "scope_kind",
+  ]);
+});
 it("GROUP требует группу и оставляет подгруппы явным выбором", () => {
   const fields = gitLabScopeForm(definition, { scope_kind: "GROUP" });
   expect(fields.map((f) => f.key)).toEqual([

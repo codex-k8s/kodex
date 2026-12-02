@@ -15001,6 +15001,9 @@ type IntegrationConfigurationField struct {
 	Key           string    `json:"key"`
 	Label         string    `json:"label"`
 
+	// Localized Языковые теги в нижнем регистре. При отсутствии перевода используется английский текст, затем базовая подпись.
+	Localized *IntegrationLocalizedFieldText `json:"localized,omitempty"`
+
 	// Maximum Точная граница int64. Значение вне безопасного диапазона JSON integer передаётся десятичной строкой; consumer сравнивает через BigInt без преобразования строки в Number.
 	Maximum       *IntegrationIntegerBound `json:"maximum,omitempty"`
 	MaximumLength *int32                   `json:"maximumLength,omitempty"`
@@ -15018,12 +15021,16 @@ type IntegrationConfigurationFieldValueType string
 // IntegrationConnection defines model for IntegrationConnection.
 type IntegrationConnection struct {
 	// BrokerIdentity Безопасные metadata собственной или явно выбранной PROJECT_SHARED identity. Ref и revision не являются grant; Secret ref, UID, resourceVersion, content digest, kubeconfig и private key никогда не входят в это представление.
-	BrokerIdentity *IntegrationBrokerIdentityMetadata `json:"brokerIdentity,omitempty"`
-	Capabilities   []IntegrationCapability            `json:"capabilities"`
-	CreatedAt      *Timestamp                         `json:"createdAt,omitempty"`
+	BrokerIdentity      *IntegrationBrokerIdentityMetadata `json:"brokerIdentity,omitempty"`
+	Capabilities        []IntegrationCapability            `json:"capabilities"`
+	ConfigurationFields *[]IntegrationConfigurationField   `json:"configurationFields,omitempty"`
+	CreatedAt           *Timestamp                         `json:"createdAt,omitempty"`
 
 	// CredentialDelivery Только owner-derived metadata выбранного представления. Отсутствие поля означает UNKNOWN, не NONE и не разрешение выбрать TOKEN. BROKER_IDENTITY использует purpose-specific protected setup и не выдаёт generic Secret descriptor.
-	CredentialDelivery    *IntegrationCredentialDelivery        `json:"credentialDelivery,omitempty"`
+	CredentialDelivery *IntegrationCredentialDelivery `json:"credentialDelivery,omitempty"`
+
+	// CredentialLocalized Языковые теги в нижнем регистре. При отсутствии перевода используется английский текст, затем базовая подпись.
+	CredentialLocalized   *IntegrationLocalizedFieldText        `json:"credentialLocalized,omitempty"`
 	CredentialPolicy      IntegrationConnectionCredentialPolicy `json:"credentialPolicy"`
 	CredentialsConfigured bool                                  `json:"credentialsConfigured"`
 	CredentialsHint       string                                `json:"credentialsHint"`
@@ -15137,7 +15144,10 @@ type IntegrationDefinition struct {
 	ConnectionCount     int64                                 `json:"connectionCount"`
 
 	// CredentialDelivery Только owner-derived metadata выбранного представления. Отсутствие поля означает UNKNOWN, не NONE и не разрешение выбрать TOKEN. BROKER_IDENTITY использует purpose-specific protected setup и не выдаёт generic Secret descriptor.
-	CredentialDelivery     *IntegrationCredentialDelivery      `json:"credentialDelivery,omitempty"`
+	CredentialDelivery *IntegrationCredentialDelivery `json:"credentialDelivery,omitempty"`
+
+	// CredentialLocalized Языковые теги в нижнем регистре. При отсутствии перевода используется английский текст, затем базовая подпись.
+	CredentialLocalized    *IntegrationLocalizedFieldText      `json:"credentialLocalized,omitempty"`
 	CredentialSecretKey    *string                             `json:"credentialSecretKey,omitempty"`
 	DefinitionVersion      string                              `json:"definitionVersion"`
 	Description            string                              `json:"description"`
@@ -15224,6 +15234,14 @@ type IntegrationDefinitionGitSourceInputContentFormat string
 type IntegrationDefinitionShippedCopyInput struct {
 	Name    string                                 `json:"name"`
 	Shipped ShippedIntegrationDefinitionCopySource `json:"shipped"`
+}
+
+// IntegrationFieldDisplay defines model for IntegrationFieldDisplay.
+type IntegrationFieldDisplay struct {
+	Help         *string            `json:"help,omitempty"`
+	Label        *string            `json:"label,omitempty"`
+	OptionLabels *map[string]string `json:"optionLabels,omitempty"`
+	Placeholder  *string            `json:"placeholder,omitempty"`
 }
 
 // IntegrationGrant defines model for IntegrationGrant.
@@ -15404,6 +15422,9 @@ type IntegrationIntent struct {
 	Operation      string                   `json:"operation"`
 	ResourceScope  IntegrationResourceScope `json:"resourceScope"`
 }
+
+// IntegrationLocalizedFieldText Языковые теги в нижнем регистре. При отсутствии перевода используется английский текст, затем базовая подпись.
+type IntegrationLocalizedFieldText map[string]IntegrationFieldDisplay
 
 // IntegrationResourceScope defines model for IntegrationResourceScope.
 type IntegrationResourceScope struct {

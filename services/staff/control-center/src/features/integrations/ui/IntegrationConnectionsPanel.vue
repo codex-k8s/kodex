@@ -17,6 +17,7 @@ import { useI18n } from "vue-i18n";
 import { sharedSSHSetupContext } from "../ssh-identity-setup-context";
 import { canConfigureCredential } from "@/features/integrations/connection-setup";
 import {
+  canEditIntegrationConnection,
   connectionAllows,
   isUnboundOpenAPITemplate,
 } from "@/features/integrations/ui/model";
@@ -89,7 +90,7 @@ function canPrepareKubernetesMaterial(
     current?.kind === "BROKER_IDENTITY" &&
     current.brokerPurpose === "KUBERNETES_TARGET" &&
     connection.credentialPolicy === "PROJECT_SHARED" &&
-    connectionAllows(connection, "UPDATE") &&
+    canEditIntegrationConnection(connection) &&
     delivery?.kind === "BROKER_IDENTITY" &&
     delivery.brokerPurpose === "KUBERNETES_TARGET"
   );
@@ -447,7 +448,7 @@ function capabilityPreview(connection: IntegrationConnection): string {
                   /><PowerOff v-else :size="17" aria-hidden="true" />
                 </button>
                 <button
-                  v-if="connectionAllows(connection, 'UPDATE')"
+                  v-if="canEditIntegrationConnection(connection)"
                   class="icon-button"
                   type="button"
                   :disabled="busyRef === connection.ref"
