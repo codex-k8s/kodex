@@ -312,16 +312,30 @@ func runtimeEnvironmentTools(input []generated.RuntimeEnvironmentTool) []*contro
 }
 
 // runtimeEnvironmentPolicyInput maps resources, web rules and closed Kubernetes/volume/destination enums, enforcing optional workspace bounds1..1GiB and1..10000files. It returns no result on its checked failures; copied CPU/memory, web rules and other fields still require authoritative owner validation and network enforcement.
-// runtimeEnvironmentPolicyInput преобразует ресурсы, web rules и закрытые Kubernetes/volume/destination enum, проверяя необязательные пределы workspace1..1ГиБ и1..10000файлов. При своих отказах результат не выдаёт; скопированные CPU/memory, web rules и другие поля ещё требуют проверки владельца и сетевого исполнения.
+// runtimeEnvironmentPolicyInput maps the public policy to the owner RPC. For omitted quantities,
+// it sends their presence separately and supplies defaults in the legacy concrete message for
+// rolling upgrades. The owner still validates the effective policy before saving or publishing it.
+// runtimeEnvironmentPolicyInput преобразует публичную политику для RPC владельца. Отсутствие
+// количества передаётся отдельно, а прежнее сообщение содержит defaults для поэтапного обновления.
+// Владелец проверяет действующую политику перед сохранением или публикацией.
 func runtimeEnvironmentPolicyInput(input generated.RuntimeEnvironmentPolicyInput) (*controlplanev1.RuntimeEnvironmentPolicyInput, bool) {
 	if !input.KubernetesAccess.Valid() {
 		return nil, false
 	}
+	defaults := runtimecontract.DefaultRuntimeEnvironmentPolicyWithoutDigests().Resources
+	usingDefaults := false
+	value := func(amount *int64, fallback int64) int64 {
+		if amount != nil {
+			return *amount
+		}
+		usingDefaults = true
+		return fallback
+	}
 	result := &controlplanev1.RuntimeEnvironmentPolicyInput{ManagedWorkspace: input.ManagedWorkspace != nil && *input.ManagedWorkspace, Resources: &controlplanev1.RuntimeResourcePolicy{
-		CpuRequestMilli: input.Resources.CpuRequestMilli, CpuLimitMilli: input.Resources.CpuLimitMilli,
-		MemoryRequestMib: input.Resources.MemoryRequestMib, MemoryLimitMib: input.Resources.MemoryLimitMib,
-		EphemeralStorageRequestMib: input.Resources.EphemeralStorageRequestMib,
-		EphemeralStorageLimitMib:   input.Resources.EphemeralStorageLimitMib,
+		CpuRequestMilli: value(input.Resources.CpuRequestMilli, defaults.CPURequestMilli), CpuLimitMilli: value(input.Resources.CpuLimitMilli, defaults.CPULimitMilli),
+		MemoryRequestMib: value(input.Resources.MemoryRequestMib, defaults.MemoryRequestMiB), MemoryLimitMib: value(input.Resources.MemoryLimitMib, defaults.MemoryLimitMiB),
+		EphemeralStorageRequestMib: value(input.Resources.EphemeralStorageRequestMib, defaults.EphemeralStorageRequestMiB),
+		EphemeralStorageLimitMib:   value(input.Resources.EphemeralStorageLimitMib, defaults.EphemeralStorageLimitMiB),
 	}, KubernetesAccess: runtimeKubernetesAccessKind(string(input.KubernetesAccess)),
 		WebAccess: &controlplanev1.RuntimeWebAccess{Mode: runtimeWebAccessMode(string(input.WebAccess.Mode))}}
 	if limits := input.Resources.WorkspaceLimits; limits != nil {
@@ -329,6 +343,14 @@ func runtimeEnvironmentPolicyInput(input generated.RuntimeEnvironmentPolicyInput
 			return nil, false
 		}
 		result.Resources.WorkspaceLimits = &controlplanev1.RuntimeWorkspaceLimits{MaxBytes: limits.MaxBytes, MaxFiles: limits.MaxFiles}
+	}
+	if usingDefaults {
+		result.ResourceOverrides = &controlplanev1.RuntimeResourcePolicyInput{
+			CpuRequestMilli: input.Resources.CpuRequestMilli, CpuLimitMilli: input.Resources.CpuLimitMilli,
+			MemoryRequestMib: input.Resources.MemoryRequestMib, MemoryLimitMib: input.Resources.MemoryLimitMib,
+			EphemeralStorageRequestMib: input.Resources.EphemeralStorageRequestMib, EphemeralStorageLimitMib: input.Resources.EphemeralStorageLimitMib,
+			WorkspaceLimits: result.Resources.WorkspaceLimits,
+		}
 	}
 	for _, rule := range input.WebAccess.Rules {
 		methods := make([]string, 0, len(rule.HttpMethods))

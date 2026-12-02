@@ -1811,6 +1811,19 @@ export type RuntimeWorkspaceLimits = {
     maxFiles: number;
 };
 
+/**
+ * Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
+ */
+export type RuntimeResourcePolicyInput = {
+    workspaceLimits?: RuntimeWorkspaceLimits;
+    cpuRequestMilli?: number;
+    cpuLimitMilli?: number;
+    memoryRequestMib?: number;
+    memoryLimitMib?: number;
+    ephemeralStorageRequestMib?: number;
+    ephemeralStorageLimitMib?: number;
+};
+
 export type RuntimeVolumeInput = {
     name: string;
     kind: RuntimeVolumeKind;
@@ -1829,7 +1842,7 @@ export type RuntimeEnvironmentPolicyInput = {
      * Управляемые файлы, checkout и выбранные команды в изолированной рабочей копии OpenCode; отключено по умолчанию.
      */
     managedWorkspace?: boolean;
-    resources: RuntimeResourcePolicy;
+    resources: RuntimeResourcePolicyInput;
     volumes: Array<RuntimeVolumeInput>;
     networkDestinations: [
         RuntimeNetworkDestination,

@@ -18860,9 +18860,11 @@ type RuntimeEnvironmentPolicyInput struct {
 	// ManagedWorkspace Управляемые файлы, checkout и выбранные команды в изолированной рабочей копии OpenCode; отключено по умолчанию.
 	ManagedWorkspace    *bool                       `json:"managedWorkspace,omitempty"`
 	NetworkDestinations []RuntimeNetworkDestination `json:"networkDestinations"`
-	Resources           RuntimeResourcePolicy       `json:"resources"`
-	Volumes             []RuntimeVolumeInput        `json:"volumes"`
-	WebAccess           RuntimeWebAccess            `json:"webAccess"`
+
+	// Resources Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
+	Resources RuntimeResourcePolicyInput `json:"resources"`
+	Volumes   []RuntimeVolumeInput       `json:"volumes"`
+	WebAccess RuntimeWebAccess           `json:"webAccess"`
 }
 
 // RuntimeEnvironmentPublicationResult defines model for RuntimeEnvironmentPublicationResult.
@@ -18995,6 +18997,17 @@ type RuntimeResourcePolicy struct {
 	EphemeralStorageRequestMib int64                   `json:"ephemeralStorageRequestMib"`
 	MemoryLimitMib             int64                   `json:"memoryLimitMib"`
 	MemoryRequestMib           int64                   `json:"memoryRequestMib"`
+	WorkspaceLimits            *RuntimeWorkspaceLimits `json:"workspaceLimits,omitempty"`
+}
+
+// RuntimeResourcePolicyInput Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
+type RuntimeResourcePolicyInput struct {
+	CpuLimitMilli              *int64                  `json:"cpuLimitMilli,omitempty"`
+	CpuRequestMilli            *int64                  `json:"cpuRequestMilli,omitempty"`
+	EphemeralStorageLimitMib   *int64                  `json:"ephemeralStorageLimitMib,omitempty"`
+	EphemeralStorageRequestMib *int64                  `json:"ephemeralStorageRequestMib,omitempty"`
+	MemoryLimitMib             *int64                  `json:"memoryLimitMib,omitempty"`
+	MemoryRequestMib           *int64                  `json:"memoryRequestMib,omitempty"`
 	WorkspaceLimits            *RuntimeWorkspaceLimits `json:"workspaceLimits,omitempty"`
 }
 

@@ -71,6 +71,7 @@ import {
 } from "@/features/runtime/environment-capabilities";
 import {
   defaultRuntimeEnvironmentPolicy,
+  effectiveRuntimeResources,
   editableRuntimeEnvironmentPolicy,
   editableSecretBindings,
   normalizeRuntimeEnvironmentInput,
@@ -227,6 +228,10 @@ const localChanges = computed(
 );
 const reauthRestored = ref(false);
 const activeSection = ref<EditorSection>("GENERAL");
+const defaultPolicyDraft = () => ({
+  ...defaultRuntimeEnvironmentPolicy(),
+  resources: {},
+});
 const input = reactive<RuntimeEnvironmentInput>({
   name: "",
   description: "",
@@ -234,8 +239,11 @@ const input = reactive<RuntimeEnvironmentInput>({
   tools: [],
   values: [],
   secretBindings: [],
-  policy: defaultRuntimeEnvironmentPolicy(),
+  policy: defaultPolicyDraft(),
 });
+const effectiveResources = computed(() =>
+  effectiveRuntimeResources(input.policy.resources),
+);
 const nameFieldValue = environmentDisplayField(
   () => input.name,
   (value) => {
@@ -417,7 +425,7 @@ function applyServerDraft(draft: RuntimeEnvironmentDraft): void {
   serverDraft.value = draft;
   applyRestoredInput({
     ...draft.specification,
-    policy: draft.specification.policy ?? defaultRuntimeEnvironmentPolicy(),
+    policy: draft.specification.policy ?? defaultPolicyDraft(),
   });
   policySelected.value = !!draft.specification.policy;
   initialFingerprint.value = environmentDraftFingerprint(specification.value);
@@ -431,7 +439,7 @@ function resetInput(): void {
     tools: [],
     values: [],
     secretBindings: [],
-    policy: defaultRuntimeEnvironmentPolicy(),
+    policy: defaultPolicyDraft(),
   });
   policySelected.value = false;
   initialFingerprint.value = environmentDraftFingerprint(specification.value);
@@ -1908,13 +1916,16 @@ onBeforeUnmount(() => {
                     <div>
                       <dt>{{ $t("runtime.resources") }}</dt>
                       <dd>
-                        {{ input.policy.resources.cpuRequestMilli }}/{{
-                          input.policy.resources.cpuLimitMilli
-                        }}m CPU ·
-                        {{ input.policy.resources.memoryRequestMib }}/{{
-                          input.policy.resources.memoryLimitMib
+                        {{ effectiveResources.cpuRequestMilli }}/{{
+                          effectiveResources.cpuLimitMilli
+                        }}m CPU · {{ effectiveResources.memoryRequestMib }}/{{
+                          effectiveResources.memoryLimitMib
                         }}
-                        MiB
+                        MiB ·
+                        {{ $t("runtime.ephemeralStorageRequest") }}
+                        {{ effectiveResources.ephemeralStorageRequestMib }} ·
+                        {{ $t("runtime.ephemeralStorageLimit") }}
+                        {{ effectiveResources.ephemeralStorageLimitMib }}
                       </dd>
                     </div>
                     <div>

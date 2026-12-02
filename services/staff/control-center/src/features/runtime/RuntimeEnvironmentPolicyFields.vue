@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { Cpu, Network, Plus, Trash2 } from "@lucide/vue";
+import { computed, useId } from "vue";
 
 import {
   emptyRuntimeVolume,
   emptyRuntimeWebAccessRule,
+  effectiveRuntimeResources,
   mandatoryRuntimeNetworkDestinations,
   runtimeResourceBounds,
+  runtimeResourceProblems,
   runtimeWebMethodsForMode,
   runtimeVolumeBounds,
 } from "@/features/runtime/environment-form";
 import type {
   RuntimeEnvironmentPolicyInput,
-  RuntimeResourcePolicy,
   RuntimeVolumeInput,
   RuntimeWebAccessMode,
   RuntimeWebAccessRule,
@@ -23,12 +25,26 @@ const props = withDefaults(
     policy: RuntimeEnvironmentPolicyInput;
     disabled: boolean;
     managedWorkspaceAvailable?: boolean;
+    resourceDefaultsAvailable?: boolean;
   }>(),
-  { managedWorkspaceAvailable: true },
+  { managedWorkspaceAvailable: true, resourceDefaultsAvailable: true },
 );
 const emit = defineEmits<{
   "update:policy": [value: RuntimeEnvironmentPolicyInput];
 }>();
+const fieldPrefix = `runtime-policy-${useId()}`;
+const effectiveResources = computed(() =>
+  effectiveRuntimeResources(props.policy.resources),
+);
+const problemsByResource = computed(
+  () =>
+    new Map(
+      runtimeResourceProblems(props.policy.resources).map((problem) => [
+        problem.field,
+        problem.message,
+      ]),
+    ),
+);
 
 const resourceFields = [
   {
@@ -80,13 +96,20 @@ function changeManagedWorkspace(event: Event): void {
   emit("update:policy", { ...props.policy, managedWorkspace: target.checked });
 }
 
-function changeResource(key: keyof RuntimeResourcePolicy, event: Event): void {
+function changeResource(
+  key: keyof typeof runtimeResourceBounds,
+  event: Event,
+): void {
   if (props.disabled) return;
   const target = event.target;
   if (!(target instanceof HTMLInputElement)) return;
+  const value =
+    target.value === "" && props.resourceDefaultsAvailable
+      ? undefined
+      : Number(target.value);
   emit("update:policy", {
     ...props.policy,
-    resources: { ...props.policy.resources, [key]: Number(target.value) },
+    resources: { ...props.policy.resources, [key]: value },
   });
 }
 
@@ -230,27 +253,42 @@ function changeWebRule(index: number, event: Event): void {
 
 <template>
   <div class="runtime-policy-fields">
-    <section
-      v-if="managedWorkspaceAvailable || policy.managedWorkspace"
-      class="policy-group"
-    >
-      <label class="field">
-        <span>{{ $t("runtime.managedWorkspace") }}</span>
+    <section class="policy-group">
+      <label class="managed-workspace-option">
         <input
           type="checkbox"
           name="managed-workspace"
           :checked="policy.managedWorkspace ?? false"
-          :disabled="disabled"
+          :disabled="
+            disabled || (!managedWorkspaceAvailable && !policy.managedWorkspace)
+          "
+          :aria-describedby="`${fieldPrefix}-workspace-help`"
           @change="changeManagedWorkspace"
         />
-        <small>{{ $t("runtime.managedWorkspaceHelp") }}</small>
+        <span>{{ $t("runtime.managedWorkspaceEnable") }}</span>
       </label>
+      <div :id="`${fieldPrefix}-workspace-help`" class="managed-workspace-help">
+        <p>{{ $t("runtime.managedWorkspaceHelp") }}</p>
+        <small v-if="!policy.managedWorkspace">{{
+          $t("runtime.managedWorkspaceOff")
+        }}</small>
+        <small v-if="!managedWorkspaceAvailable">{{
+          $t("runtime.managedWorkspaceUnavailable")
+        }}</small>
+        <small v-else-if="disabled">{{
+          $t("runtime.managedWorkspaceReadOnly")
+        }}</small>
+      </div>
     </section>
     <section class="policy-group">
       <div class="section-header">
         <div>
           <h3>{{ $t("runtime.resources") }}</h3>
           <p>{{ $t("runtime.resourcesHelp") }}</p>
+          <p v-if="resourceDefaultsAvailable">
+            {{ $t("runtime.resourcePolicyRequired") }}
+          </p>
+          <p v-else>{{ $t("runtime.resourceExplicitRequired") }}</p>
         </div>
         <Cpu :size="20" aria-hidden="true" />
       </div>
@@ -260,14 +298,42 @@ function changeWebRule(index: number, event: Event): void {
           <input
             type="number"
             :name="`runtime-resource-${field.key}`"
-            :value="policy.resources[field.key]"
+            :value="policy.resources[field.key] ?? ''"
             :min="runtimeResourceBounds[field.key].min"
             :max="runtimeResourceBounds[field.key].max"
             :step="field.step"
             :disabled="disabled"
+            :required="!resourceDefaultsAvailable"
+            :placeholder="
+              resourceDefaultsAvailable
+                ? $t('runtime.resourceDefault', {
+                    value: effectiveResources[field.key],
+                  })
+                : undefined
+            "
+            :aria-invalid="
+              problemsByResource.has(`policy.resources.${field.key}`)
+            "
+            :aria-describedby="`${fieldPrefix}-${field.key}-help`"
             @input="changeResource(field.key, $event)"
           />
-          <small>{{ $t(field.range) }}</small>
+          <small :id="`${fieldPrefix}-${field.key}-help`">
+            {{ $t(field.range) }}
+            <span
+              v-if="problemsByResource.has(`policy.resources.${field.key}`)"
+              class="resource-problem"
+              >{{
+                $t(
+                  problemsByResource.get(`policy.resources.${field.key}`) ?? "",
+                )
+              }}</span
+            >
+            <span v-else>{{
+              $t("runtime.resourceEffective", {
+                value: effectiveResources[field.key],
+              })
+            }}</span>
+          </small>
         </label>
       </div>
     </section>
@@ -492,12 +558,44 @@ function changeWebRule(index: number, event: Event): void {
   padding-bottom: 0;
   border-bottom: 0;
 }
+.managed-workspace-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  cursor: pointer;
+}
+.managed-workspace-option input {
+  flex: none;
+  margin: 0;
+}
+.managed-workspace-help {
+  display: grid;
+  gap: 5px;
+  color: var(--text-secondary);
+}
+.managed-workspace-help p {
+  margin: 0;
+}
+.resource-grid small span {
+  display: block;
+  margin-top: 3px;
+}
+.resource-problem {
+  color: #722020;
+}
 .section-header {
   display: flex;
-  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 14px;
+}
+.section-header > div {
+  flex: 1;
+  min-width: 0;
+}
+.section-header > :is(svg, button) {
+  flex: none;
 }
 .section-header h3,
 .section-header p {

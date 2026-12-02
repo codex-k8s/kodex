@@ -132,6 +132,32 @@ describe("runtime environment re-auth draft", () => {
     ).toBeNull();
   });
 
+  it("сохраняет пустые ресурсы, явный request и лимиты рабочей области", () => {
+    const stateStorage = storage();
+    const form = environmentInput();
+    form.policy.resources = {
+      cpuRequestMilli: 750,
+      workspaceLimits: { maxBytes: 1024, maxFiles: 500 },
+    };
+    storeRuntimeEnvironmentPolicyDraft(
+      createRuntimeEnvironmentPolicyDraft({
+        form,
+        operation: "CREATE",
+        projectRef: "project_sales",
+        now: 1_000,
+      }),
+      stateStorage,
+    );
+
+    expect(
+      consumeRuntimeEnvironmentPolicyDraft(
+        stateStorage,
+        { operation: "CREATE", projectRef: "project_sales" },
+        1_000,
+      ).policy.resources,
+    ).toEqual(form.policy.resources);
+  });
+
   it("отклоняет протухший create draft", () => {
     const stateStorage = storage();
     storeRuntimeEnvironmentPolicyDraft(

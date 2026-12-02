@@ -12,6 +12,7 @@ import type { AppProblem } from "@/shared/api/problem";
 
 import {
   normalizeRuntimeEnvironmentInput,
+  runtimeResourceBounds,
   validateEnvironmentInput,
 } from "./environment-form";
 
@@ -121,6 +122,21 @@ function parseVolumes(value: unknown): RuntimeVolumeInput[] | undefined {
   return value as RuntimeVolumeInput[];
 }
 
+function validWorkspaceLimits(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    hasExactKeys(value, ["maxBytes", "maxFiles"]) &&
+    typeof value.maxBytes === "number" &&
+    Number.isSafeInteger(value.maxBytes) &&
+    value.maxBytes >= 1 &&
+    value.maxBytes <= 1_073_741_824 &&
+    typeof value.maxFiles === "number" &&
+    Number.isSafeInteger(value.maxFiles) &&
+    value.maxFiles >= 1 &&
+    value.maxFiles <= 100_000
+  );
+}
+
 function parsePolicy(
   value: unknown,
 ): RuntimeEnvironmentPolicyInput | undefined {
@@ -142,16 +158,12 @@ function parsePolicy(
     !isRecord(value.resources) ||
     !isRecord(value.webAccess) ||
     !Array.isArray(value.webAccess.rules) ||
-    !hasExactKeys(value.resources, [
-      "cpuLimitMilli",
-      "cpuRequestMilli",
-      "ephemeralStorageLimitMib",
-      "ephemeralStorageRequestMib",
-      "memoryLimitMib",
-      "memoryRequestMib",
-    ]) ||
-    !Object.values(value.resources).every(
-      (item) => typeof item === "number" && Number.isSafeInteger(item),
+    !Object.entries(value.resources).every(([key, item]) =>
+      key === "workspaceLimits"
+        ? validWorkspaceLimits(item)
+        : Object.hasOwn(runtimeResourceBounds, key) &&
+          typeof item === "number" &&
+          Number.isSafeInteger(item),
     )
   )
     return undefined;

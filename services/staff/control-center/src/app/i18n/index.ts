@@ -1935,22 +1935,35 @@ const ru = {
       "Effective policy должен вычисляться сервером в пределах полномочий пользователя и admission policy.",
     resources: "Запрошенные ресурсы и лимиты",
     resourcesHelp:
-      "Значения задаются целыми millicores и MiB в пределах admission policy платформы.",
+      "Укажите целые значения. Процессор измеряется в mCPU, память и временный диск в MiB.",
     managedWorkspace: "Рабочая копия и команды (OpenCode)",
     managedWorkspaceHelp:
-      "Для обычных сотрудников с OpenCode: файлы, разрешённые снимки репозиториев и выбранные команды без доступа к секретам. Ресурсы окружения общие для модели и команд.",
-    cpuRequest: "CPU request, millicores",
-    cpuLimit: "CPU limit, millicores",
+      "Сотрудник сможет работать с файлами рабочей области, получать разрешённые снимки репозиториев и выполнять выбранные команды. Доступные операции зависят от его полномочий.",
+    managedWorkspaceEnable: "Включить рабочую область для OpenCode",
+    managedWorkspaceOff:
+      "Управляемые операции с файлами, репозиториями и командами выключены.",
+    managedWorkspaceUnavailable:
+      "Эта рабочая область доступна только проектным сотрудникам с OpenCode.",
+    managedWorkspaceReadOnly:
+      "Для изменения нужны права редактирования и открытый черновик.",
+    resourceDefault: "По умолчанию {value}",
+    resourceEffective: "Для Pod применяется {value}",
+    resourcePolicyRequired:
+      "Для запуска Pod нужны запросы и лимиты. Пустое поле получает значение по умолчанию. Явное значение должно попадать в указанный диапазон.",
+    resourceExplicitRequired:
+      "Для плана помощника явно укажите каждый запрос и лимит.",
+    cpuRequest: "Запрос CPU, mCPU",
+    cpuLimit: "Лимит CPU, mCPU",
     cpuRequestRange: "От 100 до 8 000",
-    cpuLimitRange: "От request до 16 000",
-    memoryRequest: "Memory request, MiB",
-    memoryLimit: "Memory limit, MiB",
+    cpuLimitRange: "От запроса до 16 000",
+    memoryRequest: "Запрос памяти, MiB",
+    memoryLimit: "Лимит памяти, MiB",
     memoryRequestRange: "От 128 до 32 768 MiB",
-    memoryLimitRange: "От request до 65 536 MiB",
-    ephemeralStorageRequest: "Ephemeral storage request, MiB",
-    ephemeralStorageLimit: "Ephemeral storage limit, MiB",
+    memoryLimitRange: "От запроса до 65 536 MiB",
+    ephemeralStorageRequest: "Запрос временного диска, MiB",
+    ephemeralStorageLimit: "Лимит временного диска, MiB",
     ephemeralStorageRequestRange: "От 256 до 20 480 MiB",
-    ephemeralStorageLimitRange: "От request до 102 400 MiB",
+    ephemeralStorageLimitRange: "От запроса до 102 400 MiB",
     resourcesUnavailable:
       "Typed resource profile отсутствует в текущем RuntimeEnvironment API.",
     ephemeralVolumes: "Временные тома",
@@ -2074,22 +2087,22 @@ const ru = {
       toolUsageHintTooLong:
         "Подсказка инструмента не должна превышать 500 символов.",
       cpuRequestRange:
-        "CPU request должен быть целым числом от 100 до 8 000 millicores.",
+        "Введите целый запрос CPU от 100 до 8 000 mCPU.",
       cpuLimitRange:
-        "CPU limit должен быть целым числом от 100 до 16 000 millicores.",
-      cpuLimitBelowRequest: "CPU limit не может быть меньше CPU request.",
+        "Введите целый лимит CPU от 100 до 16 000 mCPU.",
+      cpuLimitBelowRequest: "Лимит CPU должен быть не меньше запроса.",
       memoryRequestRange:
-        "Memory request должен быть целым числом от 128 до 32 768 MiB.",
+        "Введите целый запрос памяти от 128 до 32 768 MiB.",
       memoryLimitRange:
-        "Memory limit должен быть целым числом от 128 до 65 536 MiB.",
+        "Введите целый лимит памяти от 128 до 65 536 MiB.",
       memoryLimitBelowRequest:
-        "Memory limit не может быть меньше memory request.",
+        "Лимит памяти должен быть не меньше запроса.",
       ephemeralStorageRequestRange:
-        "Ephemeral storage request должен быть целым числом от 256 до 20 480 MiB.",
+        "Введите целый запрос временного диска от 256 до 20 480 MiB.",
       ephemeralStorageLimitRange:
-        "Ephemeral storage limit должен быть целым числом от 256 до 102 400 MiB.",
+        "Введите целый лимит временного диска от 256 до 102 400 MiB.",
       ephemeralStorageLimitBelowRequest:
-        "Ephemeral storage limit не может быть меньше request.",
+        "Лимит временного диска должен быть не меньше запроса.",
       volumeLimit: "Допускается не более 16 временных томов.",
       volumeName: "Имя тома должно быть DNS-label длиной до 32 символов.",
       reservedVolumeName: "Это имя тома зарезервировано платформой.",
@@ -7126,7 +7139,19 @@ const en = {
       "Values use integer millicores and MiB within the platform admission policy.",
     managedWorkspace: "Managed workspace (OpenCode)",
     managedWorkspaceHelp:
-      "For ordinary OpenCode employees: files, authorized repository snapshots and selected commands isolated from secrets. The model and commands share the environment resource budget.",
+      "The employee can work with workspace files, retrieve authorized repository snapshots, and run selected commands. Available operations depend on their permissions.",
+    managedWorkspaceEnable: "Enable the workspace for OpenCode",
+    managedWorkspaceOff:
+      "Managed file, repository, and command operations are off.",
+    managedWorkspaceUnavailable:
+      "This workspace is available to project employees using OpenCode.",
+    managedWorkspaceReadOnly: "Editing requires edit access and an open draft.",
+    resourceDefault: "Default value is {value}",
+    resourceEffective: "The Pod uses {value}",
+    resourcePolicyRequired:
+      "The platform requires requests and limits for Pod admission. Blank fields use the platform default. An explicit value must be within the displayed range.",
+    resourceExplicitRequired:
+      "An assistant plan requires an explicit value for each request and limit.",
     cpuRequest: "CPU request, millicores",
     cpuLimit: "CPU limit, millicores",
     cpuRequestRange: "100 to 8,000",

@@ -11,7 +11,7 @@ import (
 // TestRuntimeWorkspaceLimitsHTTPMappingIsBoundedAndExplicit проверяет малые и репозиторные квоты, превышение границ и отсутствие без неявного назначения лимита.
 func TestRuntimeWorkspaceLimitsHTTPMappingIsBoundedAndExplicit(t *testing.T) {
 	input := generated.RuntimeEnvironmentPolicyInput{
-		Resources:        generated.RuntimeResourcePolicy{WorkspaceLimits: &generated.RuntimeWorkspaceLimits{MaxBytes: 4096, MaxFiles: 10}},
+		Resources:        generated.RuntimeResourcePolicyInput{WorkspaceLimits: &generated.RuntimeWorkspaceLimits{MaxBytes: 4096, MaxFiles: 10}},
 		KubernetesAccess: generated.RuntimeKubernetesAccessKindNONE,
 		WebAccess:        generated.RuntimeWebAccess{Mode: generated.RuntimeWebAccessModeNONE},
 	}

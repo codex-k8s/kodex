@@ -3,14 +3,41 @@ import { describe, expect, it } from "vitest";
 import {
   defaultRuntimeEnvironmentPolicy,
   editableRuntimeEnvironmentPolicy,
+  effectiveRuntimeResources,
   editableSecretBindings,
   emptySecretBinding,
   normalizeRuntimeEnvironmentInput,
   runtimeEnvironmentCollectionLimit,
+  runtimeResourceProblems,
   validateEnvironmentInput,
 } from "@/features/runtime/environment-form";
 
 describe("runtime environment form", () => {
+  it("показывает эффективные ресурсы, сохраняя пропуск и отклоняя явный ноль", () => {
+    expect(
+      effectiveRuntimeResources({
+        cpuRequestMilli: 1250,
+        ephemeralStorageLimitMib: 8192,
+      }),
+    ).toEqual({
+      cpuRequestMilli: 1250,
+      cpuLimitMilli: 2000,
+      memoryRequestMib: 4096,
+      memoryLimitMib: 4096,
+      ephemeralStorageRequestMib: 1024,
+      ephemeralStorageLimitMib: 8192,
+    });
+    expect(runtimeResourceProblems({})).toEqual([]);
+    expect(runtimeResourceProblems({ cpuRequestMilli: 0 })).toContainEqual({
+      field: "policy.resources.cpuRequestMilli",
+      message: "runtime.errors.cpuRequestRange",
+    });
+    expect(runtimeResourceProblems({ memoryLimitMib: 1000 })).toContainEqual({
+      field: "policy.resources.memoryLimitMib",
+      message: "runtime.errors.memoryLimitBelowRequest",
+    });
+  });
+
   it("сохраняет явный режим рабочей копии при нормализации и редактировании", () => {
     const policy = defaultRuntimeEnvironmentPolicy();
     expect(policy.managedWorkspace).toBeUndefined();

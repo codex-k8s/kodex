@@ -1,4 +1,5 @@
 import { runtimePolicyFixture } from "../../src/test-utils/runtime-policy-fixture";
+import { effectiveRuntimeResources } from "../../src/features/runtime/environment-form";
 import { expect, type Page } from "@playwright/test";
 import { verifiedInventoryFixture } from "../../src/test-utils/image-inventory-fixture";
 import {
@@ -102,12 +103,15 @@ export async function installEnvironmentFixture(
         reference: `registry.invalid/test@sha256:${digest}`,
         digest,
       },
-      policy: runtimePolicyFixture(policy.resources, {
-        resourcesDigest: digest,
-        volumesDigest: digest,
-        networkDigest: digest,
-        rbacDigest: digest,
-      }),
+      policy: runtimePolicyFixture(
+        effectiveRuntimeResources(policy.resources),
+        {
+          resourcesDigest: digest,
+          volumesDigest: digest,
+          networkDigest: digest,
+          rbacDigest: digest,
+        },
+      ),
     },
   };
   const recipe: RoleImageRecipeDetail = {

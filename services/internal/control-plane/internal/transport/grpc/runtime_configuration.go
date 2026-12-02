@@ -237,15 +237,18 @@ func (server *Server) PublishRuntimeEnvironmentVersion(ctx context.Context, requ
 	})
 }
 
-// domainRuntimeEnvironmentPolicy requires resources, preserves optional workspace limits and
-// copies volumes/network/web/Kubernetes settings through the canonical runtime policy validator.
-// domainRuntimeEnvironmentPolicy требует resources, сохраняет необязательные workspace limits и
-// передаёт volumes, network, web и Kubernetes настройки каноническому runtime policy validator.
+// domainRuntimeEnvironmentPolicy resolves optional quantities to platform defaults and preserves
+// workspace limits before passing the complete policy to the runtime validator.
+// domainRuntimeEnvironmentPolicy применяет значения платформы для отсутствующих количеств и
+// сохраняет лимиты рабочей области перед передачей полной политики на проверку.
 func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPolicyInput) (runtimecontract.RuntimeEnvironmentPolicy, error) {
-	if input == nil || input.GetResources() == nil {
+	resources := input.GetResources()
+	if overrides := input.GetResourceOverrides(); overrides != nil {
+		resources, _ = resolveEnvironmentResourceOverrides(overrides)
+	}
+	if resources == nil {
 		return runtimecontract.RuntimeEnvironmentPolicy{}, errs.ErrInvalid
 	}
-	resources := input.GetResources()
 	var workspaceLimits *runtimecontract.RuntimeWorkspaceLimits
 	if limits := resources.GetWorkspaceLimits(); limits != nil {
 		workspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{MaxBytes: limits.GetMaxBytes(), MaxFiles: limits.GetMaxFiles()}
@@ -275,6 +278,32 @@ func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPoli
 		}, Volumes: volumes, NetworkDestinations: destinations, WebAccess: webAccess,
 		KubernetesAccess: runtimepolicywire.KubernetesAccessKindFromProto(input.GetKubernetesAccess()),
 	})
+}
+
+// resolveEnvironmentResourceOverrides replaces only absent quantities with canonical platform
+// defaults. The recorded field names preserve omission in the editable draft.
+// resolveEnvironmentResourceOverrides подставляет канонические значения только для
+// отсутствующих количеств. Имена полей сохраняют отсутствие явно заданного значения в черновике.
+func resolveEnvironmentResourceOverrides(input *controlplanev1.RuntimeResourcePolicyInput) (*controlplanev1.RuntimeResourcePolicy, []string) {
+	defaults := runtimecontract.DefaultRuntimeEnvironmentPolicyWithoutDigests().Resources
+	var defaulted []string
+	resolve := func(field string, value *int64, fallback int64) int64 {
+		if value != nil {
+			return *value
+		}
+		defaulted = append(defaulted, field)
+		return fallback
+	}
+	resources := &controlplanev1.RuntimeResourcePolicy{
+		CpuRequestMilli:            resolve("cpuRequestMilli", input.CpuRequestMilli, defaults.CPURequestMilli),
+		CpuLimitMilli:              resolve("cpuLimitMilli", input.CpuLimitMilli, defaults.CPULimitMilli),
+		MemoryRequestMib:           resolve("memoryRequestMib", input.MemoryRequestMib, defaults.MemoryRequestMiB),
+		MemoryLimitMib:             resolve("memoryLimitMib", input.MemoryLimitMib, defaults.MemoryLimitMiB),
+		EphemeralStorageRequestMib: resolve("ephemeralStorageRequestMib", input.EphemeralStorageRequestMib, defaults.EphemeralStorageRequestMiB),
+		EphemeralStorageLimitMib:   resolve("ephemeralStorageLimitMib", input.EphemeralStorageLimitMib, defaults.EphemeralStorageLimitMiB),
+		WorkspaceLimits:            input.WorkspaceLimits,
+	}
+	return resources, defaulted
 }
 
 // domainRuntimeWebAccessMode maps only the closed web access modes to domain names and leaves

@@ -6497,6 +6497,17 @@ message RuntimeResourcePolicy {
   int64 ephemeral_storage_limit_mib = 6;
 }
 
+// Writable resource values preserve absence separately from an explicit zero.
+message RuntimeResourcePolicyInput {
+  optional int64 cpu_request_milli = 1;
+  optional int64 cpu_limit_milli = 2;
+  optional int64 memory_request_mib = 3;
+  optional int64 memory_limit_mib = 4;
+  optional int64 ephemeral_storage_request_mib = 5;
+  optional int64 ephemeral_storage_limit_mib = 6;
+  RuntimeWorkspaceLimits workspace_limits = 7;
+}
+
 message RuntimeWorkspaceLimits {
   int64 max_bytes = 1;
   int64 max_files = 2;
@@ -6522,6 +6533,7 @@ message RuntimeEnvironmentPolicyInput {
   RuntimeKubernetesAccessKind kubernetes_access = 4;
   RuntimeWebAccess web_access = 5;
   bool managed_workspace = 6;
+  RuntimeResourcePolicyInput resource_overrides = 7;
 }
 
 message RuntimeNetworkEgress {

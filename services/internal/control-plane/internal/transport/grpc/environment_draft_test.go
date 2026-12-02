@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -28,6 +29,50 @@ func TestEnvironmentDraftPolicyRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(spec.Policy, policy) {
 		t.Fatalf("policy changed through draft response: got %#v, want %#v", spec.Policy, policy)
+	}
+}
+
+// TestEnvironmentDraftResourceDefaultsRoundTrip exercises sparse owner input and persisted draft
+// readback while checking fully resolved Pod values and closed rejection of explicit zero.
+// TestEnvironmentDraftResourceDefaultsRoundTrip проверяет неполный вход владельца, чтение
+// сохранённого черновика, эффективные количества Pod и отказ при явном нуле.
+func TestEnvironmentDraftResourceDefaultsRoundTrip(t *testing.T) {
+	base := runtimecontract.DefaultRuntimeEnvironmentPolicy()
+	input := castEnvironmentDraft(&entity.RuntimeEnvironmentDraft{Specification: entity.RuntimeEnvironmentDraftSpecification{Policy: base}}).Specification
+	cpu, disk := int64(1200), int64(8192)
+	input.Policy.ResourceOverrides = &controlplanev1.RuntimeResourcePolicyInput{CpuRequestMilli: &cpu, EphemeralStorageLimitMib: &disk}
+	spec, err := domainEnvironmentDraftSpecification(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := base.Resources
+	expected.CPURequestMilli, expected.EphemeralStorageLimitMiB = cpu, disk
+	if spec.Policy.Resources != expected || len(spec.DefaultedResources) != 4 {
+		t.Fatal("runtime defaults did not preserve the explicit values and omissions")
+	}
+	stored, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored entity.RuntimeEnvironmentDraftSpecification
+	if err := json.Unmarshal(stored, &restored); err != nil {
+		t.Fatal(err)
+	}
+	view := castEnvironmentDraft(&entity.RuntimeEnvironmentDraft{Specification: restored}).GetSpecification().GetPolicy()
+	overrides := view.GetResourceOverrides()
+	if overrides == nil || overrides.CpuLimitMilli != nil || overrides.MemoryRequestMib != nil || overrides.GetCpuRequestMilli() != cpu || overrides.GetEphemeralStorageLimitMib() != disk || view.GetResources().GetMemoryLimitMib() != base.Resources.MemoryLimitMiB {
+		t.Fatal("draft wire response lost the explicit/omitted distinction")
+	}
+	zero := int64(0)
+	input.Policy.ResourceOverrides.CpuRequestMilli = &zero
+	if _, err := domainEnvironmentDraftSpecification(input); err == nil {
+		t.Fatal("explicit zero was accepted as an omitted request")
+	}
+	limit := int64(100)
+	input.Policy.ResourceOverrides.CpuRequestMilli = nil
+	input.Policy.ResourceOverrides.CpuLimitMilli = &limit
+	if _, err := domainEnvironmentDraftSpecification(input); err == nil {
+		t.Fatal("an explicit limit below the default request was accepted")
 	}
 }
 

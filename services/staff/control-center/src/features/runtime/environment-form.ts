@@ -2,6 +2,8 @@ import type {
   RuntimeEnvironmentInput,
   RuntimeEnvironmentPolicy,
   RuntimeEnvironmentPolicyInput,
+  RuntimeResourcePolicy,
+  RuntimeResourcePolicyInput,
   RuntimeNetworkDestination,
   RuntimeSecretBinding,
   RuntimeSecretDescriptor,
@@ -106,16 +108,41 @@ export function runtimeWebMethodsForMode(
   return [];
 }
 
-export function defaultRuntimeEnvironmentPolicy(): RuntimeEnvironmentPolicyInput {
+export const runtimeDefaultResources = {
+  cpuRequestMilli: 2000,
+  cpuLimitMilli: 2000,
+  memoryRequestMib: 4096,
+  memoryLimitMib: 4096,
+  ephemeralStorageRequestMib: 1024,
+  ephemeralStorageLimitMib: 4096,
+} as const satisfies RuntimeResourcePolicy;
+
+export function effectiveRuntimeResources(
+  input: RuntimeResourcePolicyInput,
+): RuntimeResourcePolicy {
   return {
-    resources: {
-      cpuRequestMilli: 2000,
-      cpuLimitMilli: 2000,
-      memoryRequestMib: 4096,
-      memoryLimitMib: 4096,
-      ephemeralStorageRequestMib: 1024,
-      ephemeralStorageLimitMib: 4096,
-    },
+    ...input,
+    cpuRequestMilli:
+      input.cpuRequestMilli ?? runtimeDefaultResources.cpuRequestMilli,
+    cpuLimitMilli: input.cpuLimitMilli ?? runtimeDefaultResources.cpuLimitMilli,
+    memoryRequestMib:
+      input.memoryRequestMib ?? runtimeDefaultResources.memoryRequestMib,
+    memoryLimitMib:
+      input.memoryLimitMib ?? runtimeDefaultResources.memoryLimitMib,
+    ephemeralStorageRequestMib:
+      input.ephemeralStorageRequestMib ??
+      runtimeDefaultResources.ephemeralStorageRequestMib,
+    ephemeralStorageLimitMib:
+      input.ephemeralStorageLimitMib ??
+      runtimeDefaultResources.ephemeralStorageLimitMib,
+  };
+}
+
+export function defaultRuntimeEnvironmentPolicy(): RuntimeEnvironmentPolicyInput & {
+  resources: RuntimeResourcePolicy;
+} {
+  return {
+    resources: { ...runtimeDefaultResources },
     volumes: [],
     networkDestinations: [...mandatoryRuntimeNetworkDestinations],
     webAccess: { mode: "NONE", rules: [] },
@@ -303,11 +330,11 @@ function validateCollectionLimit(
     problems.push({ field, message: "runtime.errors.collectionLimit" });
 }
 
-function validateRuntimePolicy(
-  policy: RuntimeEnvironmentPolicyInput,
-  problems: EnvironmentFormProblem[],
-): void {
-  const resources = policy.resources;
+export function runtimeResourceProblems(
+  input: RuntimeResourcePolicyInput,
+): EnvironmentFormProblem[] {
+  const resources = effectiveRuntimeResources(input);
+  const problems: EnvironmentFormProblem[] = [];
   validateIntegerRange(
     resources.cpuRequestMilli,
     runtimeResourceBounds.cpuRequestMilli,
@@ -365,7 +392,14 @@ function validateRuntimePolicy(
       field: "policy.resources.ephemeralStorageLimitMib",
       message: "runtime.errors.ephemeralStorageLimitBelowRequest",
     });
+  return problems;
+}
 
+function validateRuntimePolicy(
+  policy: RuntimeEnvironmentPolicyInput,
+  problems: EnvironmentFormProblem[],
+): void {
+  problems.push(...runtimeResourceProblems(policy.resources));
   if (policy.volumes.length > runtimeVolumeBounds.maxItems)
     problems.push({
       field: "policy.volumes",

@@ -14,7 +14,10 @@ import {
 import { createI18n } from "vue-i18n";
 import { captureSetupState } from "@/test-utils/setup-harness";
 import { verifiedImageTools } from "@/shared/lib/verified-image-tools";
-import { defaultRuntimeEnvironmentPolicy } from "@/features/runtime/environment-form";
+import {
+  defaultRuntimeEnvironmentPolicy,
+  effectiveRuntimeResources,
+} from "@/features/runtime/environment-form";
 import {
   verifiedInventoryFixture,
   unavailableInventoryFixture,
@@ -1075,7 +1078,7 @@ describe("восстановление точного образа сервер�
         values: [],
         secretDescriptors: [],
         policy: {
-          resources: state.input.policy.resources,
+          resources: effectiveRuntimeResources(state.input.policy.resources),
           volumes: [],
           network: {
             denyByDefault: true,
