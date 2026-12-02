@@ -407,22 +407,39 @@ func (server *Server) PreviewPromptTemplate(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	context, valid := promptContextInput(body.Context)
+	editor := body.EditorMode != nil && *body.EditorMode
+	full := body.IncludeFullMaterialization != nil && *body.IncludeFullMaterialization
+	if editor && (full || promptOptional(body.TargetKind) != "AGENT") {
+		writeLocalProblem(w, 400, "INVALID_REQUEST", false)
+		return
+	}
 	if !valid || !validPromptTemplateInput(body.Template, promptOptional(body.TargetKind), stringValue(body.TargetRef), stringValue(body.ExpectedContextDigest), context) {
 		writeLocalProblem(w, 400, "INVALID_REQUEST", false)
 		return
 	}
 	response, err := server.control.Query.PreviewPromptTemplate(r.Context(), &controlplanev1.PreviewPromptTemplateRequest{
 		Template: body.Template, TargetKind: promptOptional(body.TargetKind), TargetRef: stringValue(body.TargetRef), Context: context, ExpectedContextDigest: stringValue(body.ExpectedContextDigest),
-		IncludeFullMaterialization: body.IncludeFullMaterialization != nil && *body.IncludeFullMaterialization,
+		IncludeFullMaterialization: full, EditorMode: editor,
 	})
 	if err != nil {
 		writePromptProblem(w, err)
 		return
 	}
-	result, valid := promptPreviewView(response, body.IncludeFullMaterialization != nil && *body.IncludeFullMaterialization)
+	result, valid := promptPreviewView(response, full)
 	if !valid || !validPromptContextReadback(promptOptional(body.TargetKind), stringValue(body.TargetRef), stringValue(body.ExpectedContextDigest), response.GetContextPin()) || !validPromptSelectedPin(context, response.GetContextPin()) || response.GetRuntimeDiff() != nil && promptOptional(body.TargetKind) == "SESSION_CONTINUATION" && response.GetRuntimeDiff().GetSessionRef() != stringValue(body.TargetRef) {
 		writeLocalProblem(w, 502, "INVALID_UPSTREAM_RESPONSE", false)
 		return
+	}
+	editorPreview, examples := response.GetEditorPreview(), response.GetExampleVariables()
+	if (!editor && (editorPreview != "" || len(examples) != 0)) || len(editorPreview) > 256<<10 || len(examples) > 32 {
+		writeLocalProblem(w, 502, "INVALID_UPSTREAM_RESPONSE", false)
+		return
+	}
+	if editor {
+		result["editorPreview"] = editorPreview
+		if len(examples) > 0 {
+			result["exampleVariables"] = examples
+		}
 	}
 	writeJSON(w, http.StatusOK, result)
 }

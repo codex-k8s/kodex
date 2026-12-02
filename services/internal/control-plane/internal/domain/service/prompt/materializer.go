@@ -96,6 +96,8 @@ type Materialization struct {
 	TemplateRef, TemplateDigest                                                    string
 	EffectiveCapabilities                                                          []string
 	Diagnostics                                                                    []Diagnostic
+	EditorPreview                                                                  string
+	ExampleVariables                                                               []string
 }
 
 // FromSnapshot maps the immutable domain snapshot into the renderer shape without changing its

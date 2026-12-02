@@ -2428,6 +2428,10 @@ export type PromptTemplatePreviewInput = {
     context?: PromptPreviewContext;
     expectedContextDigest?: string;
     includeFullMaterialization?: boolean;
+    /**
+     * Safe instruction editor preview for a pinned Agent, with public values and labelled synthetic execution examples.
+     */
+    editorMode?: boolean;
 };
 
 export type PromptPreviewTargetKind = 'SYNTHETIC' | 'SESSION' | 'RUN' | 'AGENT' | 'WORKFLOW_STAGE' | 'SESSION_CONTINUATION';
@@ -2533,6 +2537,8 @@ export type PromptTemplateDependency = {
 
 export type PromptTemplatePreview = {
     dependencies?: Array<PromptTemplateDependency>;
+    editorPreview?: string;
+    exampleVariables?: Array<string>;
     safePreview: string;
     fullMaterializedPrompt?: string;
     diagnostics: Array<PromptTemplateDiagnostic>;

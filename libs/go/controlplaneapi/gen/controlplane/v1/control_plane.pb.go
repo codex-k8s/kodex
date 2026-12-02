@@ -66820,6 +66820,7 @@ type PreviewPromptTemplateRequest struct {
 	IncludeFullMaterialization bool                   `protobuf:"varint,4,opt,name=include_full_materialization,json=includeFullMaterialization,proto3" json:"include_full_materialization,omitempty"`
 	Context                    *PromptPreviewContext  `protobuf:"bytes,5,opt,name=context,proto3" json:"context,omitempty"`
 	ExpectedContextDigest      string                 `protobuf:"bytes,6,opt,name=expected_context_digest,json=expectedContextDigest,proto3" json:"expected_context_digest,omitempty"`
+	EditorMode                 bool                   `protobuf:"varint,7,opt,name=editor_mode,json=editorMode,proto3" json:"editor_mode,omitempty"`
 	unknownFields              protoimpl.UnknownFields
 	sizeCache                  protoimpl.SizeCache
 }
@@ -66894,6 +66895,13 @@ func (x *PreviewPromptTemplateRequest) GetExpectedContextDigest() string {
 		return x.ExpectedContextDigest
 	}
 	return ""
+}
+
+func (x *PreviewPromptTemplateRequest) GetEditorMode() bool {
+	if x != nil {
+		return x.EditorMode
+	}
+	return false
 }
 
 // Все ссылки разрешает owner; значения служат только выбором и OCC pin.
@@ -67408,6 +67416,8 @@ type PreviewPromptTemplateResponse struct {
 	Complete                bool                        `protobuf:"varint,15,opt,name=complete,proto3" json:"complete,omitempty"`
 	RuntimeDiff             *PromptRuntimeDiff          `protobuf:"bytes,16,opt,name=runtime_diff,json=runtimeDiff,proto3" json:"runtime_diff,omitempty"`
 	Dependencies            []*PromptTemplateDependency `protobuf:"bytes,17,rep,name=dependencies,proto3" json:"dependencies,omitempty"`
+	EditorPreview           string                      `protobuf:"bytes,18,opt,name=editor_preview,json=editorPreview,proto3" json:"editor_preview,omitempty"`
+	ExampleVariables        []string                    `protobuf:"bytes,19,rep,name=example_variables,json=exampleVariables,proto3" json:"example_variables,omitempty"`
 	unknownFields           protoimpl.UnknownFields
 	sizeCache               protoimpl.SizeCache
 }
@@ -67557,6 +67567,20 @@ func (x *PreviewPromptTemplateResponse) GetRuntimeDiff() *PromptRuntimeDiff {
 func (x *PreviewPromptTemplateResponse) GetDependencies() []*PromptTemplateDependency {
 	if x != nil {
 		return x.Dependencies
+	}
+	return nil
+}
+
+func (x *PreviewPromptTemplateResponse) GetEditorPreview() string {
+	if x != nil {
+		return x.EditorPreview
+	}
+	return ""
+}
+
+func (x *PreviewPromptTemplateResponse) GetExampleVariables() []string {
+	if x != nil {
+		return x.ExampleVariables
 	}
 	return nil
 }
@@ -98165,7 +98189,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x05valid\x18\x01 \x01(\bR\x05valid\x12K\n" +
 	"\vdiagnostics\x18\x02 \x03(\v2).controlplane.v1.PromptTemplateDiagnosticR\vdiagnostics\x12B\n" +
 	"\vcontext_pin\x18\x03 \x01(\v2!.controlplane.v1.PromptContextPinR\n" +
-	"contextPin\"\xb5\x02\n" +
+	"contextPin\"\xd6\x02\n" +
 	"\x1cPreviewPromptTemplateRequest\x12\x1a\n" +
 	"\btemplate\x18\x01 \x01(\tR\btemplate\x12\x1f\n" +
 	"\vtarget_kind\x18\x02 \x01(\tR\n" +
@@ -98174,7 +98198,9 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"target_ref\x18\x03 \x01(\tR\ttargetRef\x12@\n" +
 	"\x1cinclude_full_materialization\x18\x04 \x01(\bR\x1aincludeFullMaterialization\x12?\n" +
 	"\acontext\x18\x05 \x01(\v2%.controlplane.v1.PromptPreviewContextR\acontext\x126\n" +
-	"\x17expected_context_digest\x18\x06 \x01(\tR\x15expectedContextDigest\"\xf8\x02\n" +
+	"\x17expected_context_digest\x18\x06 \x01(\tR\x15expectedContextDigest\x12\x1f\n" +
+	"\veditor_mode\x18\a \x01(\bR\n" +
+	"editorMode\"\xf8\x02\n" +
 	"\x14PromptPreviewContext\x12\x1b\n" +
 	"\tagent_ref\x18\x01 \x01(\tR\bagentRef\x122\n" +
 	"\x15workflow_revision_ref\x18\x02 \x01(\tR\x13workflowRevisionRef\x12,\n" +
@@ -98220,7 +98246,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\vsensitivity\x18\x04 \x01(\tR\vsensitivity\x12\x1f\n" +
 	"\vtrust_scope\x18\x05 \x01(\tR\n" +
 	"trustScope\x12#\n" +
-	"\rsource_digest\x18\x06 \x01(\tR\fsourceDigest\"\xbf\a\n" +
+	"\rsource_digest\x18\x06 \x01(\tR\fsourceDigest\"\x93\b\n" +
 	"\x1dPreviewPromptTemplateResponse\x12!\n" +
 	"\fsafe_preview\x18\x01 \x01(\tR\vsafePreview\x128\n" +
 	"\x18full_materialized_prompt\x18\x02 \x01(\tR\x16fullMaterializedPrompt\x12K\n" +
@@ -98240,7 +98266,9 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"contextPin\x12\x1a\n" +
 	"\bcomplete\x18\x0f \x01(\bR\bcomplete\x12E\n" +
 	"\fruntime_diff\x18\x10 \x01(\v2\".controlplane.v1.PromptRuntimeDiffR\vruntimeDiff\x12M\n" +
-	"\fdependencies\x18\x11 \x03(\v2).controlplane.v1.PromptTemplateDependencyR\fdependencies\"s\n" +
+	"\fdependencies\x18\x11 \x03(\v2).controlplane.v1.PromptTemplateDependencyR\fdependencies\x12%\n" +
+	"\x0eeditor_preview\x18\x12 \x01(\tR\reditorPreview\x12+\n" +
+	"\x11example_variables\x18\x13 \x03(\tR\x10exampleVariables\"s\n" +
 	"\x17PromptRuntimeDescriptor\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x03R\aversion\x12\x16\n" +

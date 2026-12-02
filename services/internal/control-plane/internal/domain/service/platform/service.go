@@ -567,6 +567,21 @@ func (service *Service) PreviewPromptTemplate(ctx context.Context, p value.Princ
 // PreviewPromptTemplateWithContext resolves the principal, validates target/context shape and optional digest pin, loads or synthesizes the snapshot and materializes the chosen template. includeFull additionally requires exactly one allowed prompt.full.view decision and fresh interactive authentication; this method does not itself implement output redaction or call a model.
 // PreviewPromptTemplateWithContext разрешает субъекта, проверяет форму цели и контекста и необязательную привязку дайджеста, загружает либо создаёт снимок и материализует выбранный шаблон. includeFull дополнительно требует ровно одного разрешающего решения prompt.full.view и свежей интерактивной аутентификации; самостоятельного скрытия чувствительных значений результата или вызова модели здесь нет.
 func (service *Service) PreviewPromptTemplateWithContext(ctx context.Context, p value.Principal, template, targetKind, targetRef string, includeFull bool, previewContext query.PromptPreviewContext, expectedContextDigest string) (promptservice.Materialization, error) {
+	return service.previewPromptTemplate(ctx, p, template, targetKind, targetRef, includeFull, previewContext, expectedContextDigest, false)
+}
+
+// PreviewAgentInstructionEditor renders a current, authorized agent's draft with a closed set of example values.
+func (service *Service) PreviewAgentInstructionEditor(ctx context.Context, p value.Principal, template, targetRef string, previewContext query.PromptPreviewContext, expectedContextDigest string) (promptservice.Materialization, error) {
+	if strings.TrimSpace(template) == "" || previewContext.ExpectedAgentVersion < 1 ||
+		previewContext.AgentRef != "" || previewContext.WorkflowRevisionRef != "" ||
+		previewContext.WorkflowStageKey != "" || previewContext.ExpectedWorkflowVersion != 0 ||
+		previewContext.Task != "" || len(previewContext.Input) != 0 || previewContext.AttachmentSetRef != "" {
+		return promptservice.Materialization{}, errs.ErrInvalid
+	}
+	return service.previewPromptTemplate(ctx, p, template, promptservice.TargetAgent, targetRef, false, previewContext, expectedContextDigest, true)
+}
+
+func (service *Service) previewPromptTemplate(ctx context.Context, p value.Principal, template, targetKind, targetRef string, includeFull bool, previewContext query.PromptPreviewContext, expectedContextDigest string, editor bool) (promptservice.Materialization, error) {
 	p, err := service.principal(ctx, p)
 	if err != nil {
 		return promptservice.Materialization{}, err
@@ -631,6 +646,13 @@ func (service *Service) PreviewPromptTemplateWithContext(ctx context.Context, p 
 		snapshot.TemplateDigest = hex.EncodeToString(digest[:])
 		snapshot.TemplateRef = "preview_" + snapshot.TemplateDigest[:24]
 		snapshot.TemplateContent = template
+	}
+	if editor {
+		result, renderErr := promptservice.MaterializeEditorPreview(template, promptservice.FromSnapshot(snapshot))
+		if renderErr != nil {
+			return result, errs.ErrInvalid
+		}
+		return result, nil
 	}
 	materialized, err := promptservice.Materialize(template, promptservice.FromSnapshot(snapshot))
 	materialized.ContextPin = snapshot.ContextPin

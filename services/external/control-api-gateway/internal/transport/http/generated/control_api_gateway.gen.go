@@ -17335,7 +17335,9 @@ type PromptTemplatePreview struct {
 	ContextPin              *PromptContextPin           `json:"contextPin,omitempty"`
 	Dependencies            *[]PromptTemplateDependency `json:"dependencies,omitempty"`
 	Diagnostics             []PromptTemplateDiagnostic  `json:"diagnostics"`
+	EditorPreview           *string                     `json:"editorPreview,omitempty"`
 	EffectiveCapabilities   []string                    `json:"effectiveCapabilities"`
+	ExampleVariables        *[]string                   `json:"exampleVariables,omitempty"`
 	FullMaterializedPrompt  *string                     `json:"fullMaterializedPrompt,omitempty"`
 	Locale                  string                      `json:"locale"`
 	MaterializationDigest   string                      `json:"materializationDigest"`
@@ -17352,7 +17354,10 @@ type PromptTemplatePreview struct {
 
 // PromptTemplatePreviewInput defines model for PromptTemplatePreviewInput.
 type PromptTemplatePreviewInput struct {
-	Context                    *PromptPreviewContext    `json:"context,omitempty"`
+	Context *PromptPreviewContext `json:"context,omitempty"`
+
+	// EditorMode Safe instruction editor preview for a pinned Agent, with public values and labelled synthetic execution examples.
+	EditorMode                 *bool                    `json:"editorMode,omitempty"`
 	ExpectedContextDigest      *string                  `json:"expectedContextDigest,omitempty"`
 	IncludeFullMaterialization *bool                    `json:"includeFullMaterialization,omitempty"`
 	TargetKind                 *PromptPreviewTargetKind `json:"targetKind,omitempty"`

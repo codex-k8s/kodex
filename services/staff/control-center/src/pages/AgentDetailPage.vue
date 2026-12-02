@@ -1097,7 +1097,7 @@ onBeforeUnmount(() => {
               @validate="instructionAction('VALIDATE')"
               @publish="instructionAction('PUBLISH')"
             >
-              <template #history>
+              <template #binding>
                 <p v-if="agent.instructionBinding">
                   {{
                     $t(
@@ -1108,6 +1108,8 @@ onBeforeUnmount(() => {
                   }}
                   <code>{{ agent.instructionBinding.revisionRef }}</code>
                 </p>
+              </template>
+              <template #history>
                 <InstructionHistory
                   :versions="instructionHistory"
                   :current-ref="agent.instructionBinding?.revisionRef"

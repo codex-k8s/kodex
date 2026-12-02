@@ -327,10 +327,12 @@ for (const width of [1440, 390, 2900]) {
       }
       if (url.pathname === "/api/v1/prompt-templates/preview") {
         const preview: PromptTemplatePreview = {
-          safePreview:
+          safePreview: "[USER_TEMPLATE]",
+          editorPreview:
             "Материализованные инструкции для проверки прокрутки.\n\n".repeat(
               100,
             ),
+          exampleVariables: [],
           diagnostics: [],
           complete: true,
           templateRef: "template_synthetic",
@@ -443,13 +445,13 @@ for (const width of [1440, 390, 2900]) {
     await expect(editor).toContainText('model_reasoning_effort = "low"');
     await expect(editor).toContainText("prune = false");
     const compaction = page.getByRole("combobox", {
-      name: "Штатное автоматическое сжатие OpenCode",
+      name: "Автоматическое сжатие",
       exact: true,
     });
     await compaction.selectOption("true");
     await expect(editor).toContainText("auto_compaction = true");
     const window = page.getByRole("textbox", {
-      name: "Окно контекста OpenCode, токены",
+      name: "Окно контекста",
       exact: true,
     });
     await expect(window).toHaveAttribute("inputmode", "numeric");
@@ -475,7 +477,7 @@ for (const width of [1440, 390, 2900]) {
     await window.press("Tab");
     await expect(editor).toContainText("window_tokens = 16384");
     const cache = page.getByRole("combobox", {
-      name: "Намерение оптимизации inference cache",
+      name: "Подсказки для кеша",
       exact: true,
     });
     await cache.selectOption("NO_HINTS");
@@ -618,47 +620,39 @@ for (const width of [1440, 390, 2900]) {
           const editorElement = element.querySelector(
             ".instructions-panel__editor",
           );
-          const variablesElement = element.querySelector(
-            ".instructions-panel__variables",
+          const previewElement = element.querySelector(
+            ".instructions-panel__preview",
           );
-          if (!editorElement || !variablesElement)
+          if (!editorElement || !previewElement)
             throw new Error("Instruction editor geometry is unavailable");
           const editor = editorElement.getBoundingClientRect();
-          const variables = variablesElement.getBoundingClientRect();
-          const row = element.getBoundingClientRect();
+          const preview = previewElement.getBoundingClientRect();
           return {
             editorHeight: editor.height,
-            variablesHeight: variables.height,
-            bottom: row.bottom + scrollY,
+            previewHeight: preview.height,
           };
         });
-    const before = await geometry();
+    const preview = instructions.locator(".instructions-panel__preview");
+    await expect(preview.locator(".safe-markdown")).toBeVisible();
+    const dimensions = await geometry();
     expect(
-      Math.abs(before.editorHeight - before.variablesHeight),
+      Math.abs(dimensions.editorHeight - dimensions.previewHeight),
     ).toBeLessThanOrEqual(1);
-    expect(before.editorHeight).toBeLessThanOrEqual(680);
-    for (const label of ["Предпросмотр", "Проверка подстановки"]) {
-      await instructions
-        .getByRole("button", { name: label, exact: true })
-        .click();
-      const preview = instructions.locator(".instructions-panel__preview");
-      await expect(preview.locator(".safe-markdown")).toBeVisible();
-      const after = await geometry();
-      expect(Math.abs(after.bottom - before.bottom)).toBeLessThanOrEqual(1);
-      expect(after.editorHeight).toBe(before.editorHeight);
-      expect(after.variablesHeight).toBe(before.variablesHeight);
-      expect(
-        await preview.evaluate(
-          (element) => element.scrollHeight > element.clientHeight,
-        ),
-      ).toBe(true);
-      await preview.evaluate((element) => {
-        element.scrollTop = element.scrollHeight;
-      });
-      expect(
-        await preview.evaluate((element) => element.scrollTop),
-      ).toBeGreaterThan(0);
-    }
+    expect(dimensions.editorHeight).toBeLessThanOrEqual(680);
+    await expect(
+      instructions.getByRole("button", { name: "Предпросмотр", exact: true }),
+    ).toHaveCount(0);
+    expect(
+      await preview.evaluate(
+        (element) => element.scrollHeight > element.clientHeight,
+      ),
+    ).toBe(true);
+    await preview.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    expect(
+      await preview.evaluate((element) => element.scrollTop),
+    ).toBeGreaterThan(0);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,

@@ -162,7 +162,7 @@ useCursorInfiniteScroll({
         >
           <option value="ALL">{{ copy.allScopes }}</option>
           <option v-for="scope in scopes" :key="scope" :value="scope">
-            {{ scope }}
+            {{ t(`templateScope.${scope}`) }}
           </option>
         </select>
       </label>
@@ -212,11 +212,11 @@ useCursorInfiniteScroll({
           :key="group.scope"
           class="variable-catalog__group"
           role="group"
-          :aria-label="group.scope"
+          :aria-label="t(`templateScope.${group.scope}`)"
         >
           <h4>
             <Braces :size="14" aria-hidden="true" />
-            {{ group.scope }}
+            {{ t(`templateScope.${group.scope}`) }}
             <span>{{ group.items.length }}</span>
           </h4>
           <button

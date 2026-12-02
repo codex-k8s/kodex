@@ -7303,6 +7303,7 @@ message PreviewPromptTemplateRequest {
   bool include_full_materialization = 4;
   PromptPreviewContext context = 5;
   string expected_context_digest = 6;
+  bool editor_mode = 7;
 }
 
 // Все ссылки разрешает owner; значения служат только выбором и OCC pin.
@@ -7406,6 +7407,8 @@ message PreviewPromptTemplateResponse {
   bool complete = 15;
   PromptRuntimeDiff runtime_diff = 16;
   repeated PromptTemplateDependency dependencies = 17;
+  string editor_preview = 18;
+  repeated string example_variables = 19;
 }
 
 enum PromptRuntimeComponent {

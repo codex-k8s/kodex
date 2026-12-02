@@ -15905,6 +15905,10 @@ components:
         context: { $ref: "#/components/schemas/PromptPreviewContext" }
         expectedContextDigest: { type: string, pattern: "^[a-f0-9]{64}$" }
         includeFullMaterialization: { type: boolean, default: false }
+        editorMode:
+          type: boolean
+          default: false
+          description: Safe instruction editor preview for a pinned Agent, with public values and labelled synthetic execution examples.
     PromptPreviewTargetKind:
       type: string
       enum:
@@ -16146,6 +16150,12 @@ components:
           type: array
           maxItems: 512
           items: { $ref: "#/components/schemas/PromptTemplateDependency" }
+        editorPreview: { type: string, maxLength: 262144 }
+        exampleVariables:
+          type: array
+          maxItems: 32
+          uniqueItems: true
+          items: { type: string, minLength: 1, maxLength: 128 }
         safePreview: { type: string, maxLength: 262144 }
         fullMaterializedPrompt: { type: string, maxLength: 1048576 }
         diagnostics:

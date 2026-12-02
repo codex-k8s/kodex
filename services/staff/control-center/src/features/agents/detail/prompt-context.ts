@@ -143,6 +143,7 @@ export async function previewContextPrompt(
   template: string,
   signal: AbortSignal,
   full = false,
+  editor = false,
 ): Promise<PromptTemplatePreview> {
   const catalog = await readPromptVariables(
     target,
@@ -161,6 +162,7 @@ export async function previewContextPrompt(
           context: target.context,
           expectedContextDigest: catalog.contextPin.digest,
           includeFullMaterialization: full,
+          ...(editor ? { editorMode: true } : {}),
         },
         headers: { "X-CSRF-Token": csrfToken() },
         signal: requestSignal(signal),
@@ -175,6 +177,8 @@ export async function previewContextPrompt(
     throw new Error("Prompt preview context changed");
   if (!full && preview.fullMaterializedPrompt !== undefined)
     throw new Error("Unexpected full prompt disclosure");
+  if (editor !== (typeof preview.editorPreview === "string"))
+    throw new Error("Unexpected instruction preview projection");
   if (
     target.targetKind === "SESSION_CONTINUATION" &&
     (preview.runtimeDiff?.sessionRef !== target.targetRef ||
