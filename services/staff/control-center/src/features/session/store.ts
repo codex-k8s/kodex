@@ -79,6 +79,7 @@ export type SessionPhase =
   | "checking"
   | "authenticated"
   | "unauthenticated"
+  | "access-pending"
   | "forbidden"
   | "error";
 
@@ -749,7 +750,12 @@ export const useSessionStore = defineStore("session", () => {
           : asProblem(error);
       if (current === generation) {
         problem.value = normalized;
-        phase.value = "error";
+        const accessPending =
+          normalized.status === 403 &&
+          normalized.code === "OIDC_ACCESS_PENDING";
+        if (accessPending)
+          window.sessionStorage.removeItem(authorizationStateKey);
+        phase.value = accessPending ? "access-pending" : "error";
       }
       throw error instanceof AuthorizationCallbackError ? normalized : error;
     }

@@ -146,6 +146,14 @@ const selectedRoleOption = computed<AsyncEntityOption | undefined>(() =>
 const selectedPermission = computed(() =>
   props.permissions.find((permission) => permission.key === form.permissionKey),
 );
+const applicablePermissions = computed(() => {
+  const { kind, resourceKind } = form.scope;
+  const targetKind =
+    kind === "ORGANIZATION" || kind === "PROJECT" ? kind : resourceKind;
+  return props.permissions.filter((permission) =>
+    permission.resourceKinds.includes(targetKind),
+  );
+});
 function permissionName(key: string): string {
   const name = permissionMessage(permissionMessages.value, key, "name");
   return name === key ? i18n.t("access.roleEditor.unknownPermission") : name;
@@ -162,8 +170,10 @@ const valid = computed(
   () =>
     Boolean(form.subjectRef) &&
     (mode.value === "QUERY"
-      ? props.permissions.length > 0 && props.permissions.length <= 100
-      : Boolean(form.permissionKey)) &&
+      ? applicablePermissions.value.length > 0
+      : applicablePermissions.value.some(
+          (permission) => permission.key === form.permissionKey,
+        )) &&
     validScope(form.scope) &&
     (mode.value !== "SIMULATE" || Boolean(selectedRole.value)),
 );
@@ -183,7 +193,9 @@ function submit(): void {
   if (mode.value === "QUERY") {
     emit("query", {
       subjectRef: form.subjectRef,
-      permissionKeys: props.permissions.map((permission) => permission.key),
+      permissionKeys: applicablePermissions.value.map(
+        (permission) => permission.key,
+      ),
       target,
     });
     return;
@@ -242,6 +254,10 @@ function loadRoles(
 }
 
 watch(mode, () => emit("clear"));
+watch(applicablePermissions, (permissions) => {
+  if (!permissions.some((permission) => permission.key === form.permissionKey))
+    form.permissionKey = "";
+});
 watch(
   () => [
     form.subjectRef,
@@ -312,6 +328,14 @@ watch(
             @update:model-value="form.subjectRef = selection($event)"
           />
         </div>
+        <AccessScopeEditor
+          v-model="form.scope"
+          :projects="projects"
+          :agents="agents"
+          :workflows="workflows"
+          :integrations="integrations"
+          @load-project-resources="emit('load-project-resources', $event)"
+        />
         <label v-if="mode !== 'QUERY'" class="field">
           <span>{{ $t("access.effective.permission") }}</span>
           <select
@@ -323,7 +347,7 @@ watch(
               {{ $t("access.effective.choosePermission") }}
             </option>
             <option
-              v-for="permission in permissions"
+              v-for="permission in applicablePermissions"
               :key="permission.key"
               :value="permission.key"
             >
@@ -335,7 +359,9 @@ watch(
         </label>
         <p v-else class="query-hint">
           {{
-            $t("access.effective.queryAllHint", { count: permissions.length })
+            $t("access.effective.queryAllHint", {
+              count: applicablePermissions.length,
+            })
           }}
         </p>
         <div v-if="mode === 'SIMULATE'" class="field">
@@ -356,17 +382,6 @@ watch(
             @update:model-value="form.roleRef = selection($event)"
           />
         </div>
-        <AccessScopeEditor
-          v-model="form.scope"
-          :projects="projects"
-          :agents="agents"
-          :workflows="workflows"
-          :integrations="integrations"
-          :allowed-scopes="selectedPermission?.allowedScopes"
-          :allowed-resource-kinds="selectedPermission?.resourceKinds"
-          :show-contract-boundary="mode !== 'QUERY'"
-          @load-project-resources="emit('load-project-resources', $event)"
-        />
         <ProblemNotice v-if="problem" :problem="problem" compact />
         <button
           class="button button--primary"

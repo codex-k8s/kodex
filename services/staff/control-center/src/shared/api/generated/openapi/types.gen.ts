@@ -257,7 +257,7 @@ export type AccessBindingPage = {
 };
 
 export type AccessExplanationStep = {
-    code: 'DIRECT_BINDING' | 'OIDC_GROUP_BINDING' | 'SERVICE_BINDING' | 'ROLE_PERMISSION' | 'SCOPE_MATCH' | 'CONDITION_MATCH' | 'NO_ALLOW_BINDING';
+    code: 'DIRECT_BINDING' | 'OIDC_GROUP_BINDING' | 'SERVICE_BINDING' | 'ROLE_PERMISSION' | 'SCOPE_MATCH' | 'CONDITION_MATCH' | 'NO_ALLOW_BINDING' | 'PERMISSION_NOT_APPLICABLE';
     bindingRef?: OpaqueRef;
     roleRef?: OpaqueRef;
     roleVersionRef?: OpaqueRef;

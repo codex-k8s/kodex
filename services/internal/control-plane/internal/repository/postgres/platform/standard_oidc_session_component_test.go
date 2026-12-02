@@ -9,6 +9,11 @@ import (
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
+	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -33,6 +38,61 @@ func standardOIDCSessionFixture(t *testing.T) (*Repository, *pgxpool.Pool, platf
 		Issuer: policy.Issuer, Subject: policy.BootstrapSubjects[0], SessionID: "30000000-0000-4000-8000-000000000001",
 		TokenID: "40000000-0000-4000-8000-000000000001", AuthenticatedAt: now.Add(-time.Minute), IssuedAt: now,
 		ExpiresAt: now.Add(5 * time.Minute), DisplayName: "Synthetic owner", Groups: []string{"synthetic.readers"}}
+}
+
+// TestStandardOIDCFirstAccessComponent proves first login provisioning, assignment pickup, and distinct subsequent denials.
+// TestStandardOIDCFirstAccessComponent проверяет создание учётной записи, вход после назначения и отдельные последующие отказы.
+func TestStandardOIDCFirstAccessComponent(t *testing.T) {
+	repository, pool, configuredOwner := standardOIDCSessionFixture(t)
+	ctx := t.Context()
+	configuredOwner.Operation = platformrepo.StandardOIDCResolveOperation
+	ownerSession, err := repository.ResolveStandardOIDCIdentity(ctx, configuredOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := value.Principal{ActorID: ownerSession.ActorID, AuthorityTenant: ownerSession.OrganizationID, CredentialRevision: ownerSession.Revision,
+		CallerWorkload: configuredOwner.CallerWorkload, Permission: configuredOwner.Operation, CorrelationRef: "first-access-fixture"}
+	identity := configuredOwner
+	identity.Subject, identity.SessionID, identity.DisplayName = "20000000-0000-4000-8000-000000000022", "30000000-0000-4000-8000-000000000022", "First access synthetic user"
+	for range 2 {
+		binding, err := repository.ResolveStandardOIDCIdentity(ctx, identity)
+		if !errors.Is(err, errs.ErrOIDCAccessPending) || binding.Revision != 0 {
+			t.Fatalf("unassigned verified account did not remain pending without a session: %v", err)
+		}
+	}
+	service, err := platformservice.New(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subjects, _, err := service.ListAccessSubjects(ctx, owner, query.Filter{Query: identity.DisplayName, Page: query.Page{Size: 10}}, "USER")
+	if err != nil || len(subjects) != 1 || !subjects[0].Active {
+		t.Fatalf("pending account was not available for assignment: %v", err)
+	}
+	role := createRoleImageAccessRole(t, ctx, service, owner, "new-oidc-role", "First access viewer", []string{"organization.view"}, []string{"ORGANIZATION"})
+	binding := createRoleImageAccessBinding(t, ctx, service, owner, "new-oidc-binding", subjects[0].Ref, role.CurrentVersion.Ref, entity.AccessScope{Kind: "ORGANIZATION"})
+	active, err := repository.ResolveStandardOIDCIdentity(ctx, identity)
+	if err != nil || active.Revision == 0 || active.State != "ACTIVE" {
+		t.Fatalf("assignment did not enable the next verified login: %v", err)
+	}
+	if _, err := service.Execute(ctx, command.Command{Kind: command.RevokeAccessBinding, Principal: owner,
+		Mutation: value.Mutation{ExpectedVersion: &binding.Version, IdempotencyKey: "new-oidc-revoke-binding"}, Payload: command.AccessBindingInput{BindingRef: binding.Ref}}); err != nil {
+		t.Fatal(err)
+	}
+	identity.SessionID = "30000000-0000-4000-8000-000000000023"
+	if _, err := repository.ResolveStandardOIDCIdentity(ctx, identity); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("revoked account regained access or looked new: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE control_plane.subjects SET active=false WHERE id=$1::uuid`, active.ActorID); err != nil {
+		t.Fatal(err)
+	}
+	identity.SessionID = "30000000-0000-4000-8000-000000000024"
+	if _, err := repository.ResolveStandardOIDCIdentity(ctx, identity); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("disabled account regained access or looked new: %v", err)
+	}
+	identity.ExpiresAt = time.Now().Add(-time.Second)
+	if _, err := repository.ResolveStandardOIDCIdentity(ctx, identity); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("expired credential entered the pending flow: %v", err)
+	}
 }
 
 // TestStandardOIDCSessionComponent proves explicit bootstrap, durable replica rejoin, per-session revisions, identity isolation and irreversible revocation.

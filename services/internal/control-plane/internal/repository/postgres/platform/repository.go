@@ -908,7 +908,7 @@ func (repository *Repository) resolveProofIdentity(ctx context.Context, input pl
 		if err := repository.syncOIDCGroups(ctx, tx, authority.OrganizationID, authority.ActorID, input); err != nil {
 			return platformrepo.ProofAuthority{}, err
 		}
-		return repository.finishProofIdentityResolution(ctx, tx, input.ProjectRef, authority)
+		return repository.finishProofIdentityResolution(ctx, tx, input, authority, false)
 	}
 	// Впервые назначить владельца установки может только публичный gateway.
 	if trustedSTT || input.PlatformManagedOIDC {
@@ -923,7 +923,7 @@ func (repository *Repository) resolveProofIdentity(ctx context.Context, input pl
 	if err != nil {
 		return platformrepo.ProofAuthority{}, err
 	}
-	return repository.finishProofIdentityResolution(ctx, tx, input.ProjectRef, authority)
+	return repository.finishProofIdentityResolution(ctx, tx, input, authority, true)
 }
 
 // subjectHasProofAccess reads the active-binding eligibility predicate for one resolved
@@ -1115,10 +1115,11 @@ var _ platformrepo.Repository = (*Repository)(nil)
 // synchronization, делая commit перед успехом либо отказом в доступе и сохраняя приоритет conflict.
 // The caller owns rollback on query failure; this helper does not resolve actor or tenant identity.
 // Caller владеет rollback при query failure; helper не разрешает actor либо tenant identity.
-func (repository *Repository) finishProofIdentityResolution(ctx context.Context, tx pgx.Tx, projectRef string, authority platformrepo.ProofAuthority) (platformrepo.ProofAuthority, error) {
-	if projectRef != "" {
+func (repository *Repository) finishProofIdentityResolution(ctx context.Context, tx pgx.Tx, input platformrepo.ProofPrincipalInput, authority platformrepo.ProofAuthority, firstObservation bool) (platformrepo.ProofAuthority, error) {
+	legacyBootstrap := !input.PlatformManagedOIDC && input.CallerWorkload == "control-api-gateway" && input.Operation == "platform.query.bootstrap.get"
+	if input.ProjectRef != "" {
 		if err := tx.QueryRow(ctx, queryAuthorizeProjectMembership,
-			projectRef, authority.OrganizationID, authority.ActorID).Scan(&authority.ProjectID, &authority.ProjectVersion); errors.Is(err, pgx.ErrNoRows) {
+			input.ProjectRef, authority.OrganizationID, authority.ActorID).Scan(&authority.ProjectID, &authority.ProjectVersion); errors.Is(err, pgx.ErrNoRows) {
 			if commitErr := tx.Commit(ctx); commitErr != nil {
 				return platformrepo.ProofAuthority{}, errs.ErrConflict
 			}
@@ -1129,10 +1130,25 @@ func (repository *Repository) finishProofIdentityResolution(ctx context.Context,
 	} else if allowed, accessErr := repository.subjectHasProofAccess(ctx, tx, authority.OrganizationID, authority.ActorID); accessErr != nil {
 		return platformrepo.ProofAuthority{}, accessErr
 	} else if !allowed {
+		denial := errs.ErrForbidden
+		if legacyBootstrap {
+			pending, pendingErr := rememberProofFirstAccess(ctx, tx, authority, firstObservation)
+			if pendingErr != nil {
+				return platformrepo.ProofAuthority{}, pendingErr
+			}
+			if pending {
+				denial = errs.ErrOIDCAccessPending
+			}
+		}
 		if commitErr := tx.Commit(ctx); commitErr != nil {
 			return platformrepo.ProofAuthority{}, errs.ErrConflict
 		}
-		return platformrepo.ProofAuthority{}, errs.ErrForbidden
+		return platformrepo.ProofAuthority{}, denial
+	}
+	if legacyBootstrap {
+		if _, err := tx.Exec(ctx, queryProofClearFirstAccess, authority.OrganizationID, authority.ActorID); err != nil {
+			return platformrepo.ProofAuthority{}, errs.ErrUnavailable
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return platformrepo.ProofAuthority{}, errs.ErrConflict

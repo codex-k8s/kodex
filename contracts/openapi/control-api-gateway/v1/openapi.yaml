@@ -10642,6 +10642,7 @@ components:
                 SCOPE_MATCH,
                 CONDITION_MATCH,
                 NO_ALLOW_BINDING,
+                PERMISSION_NOT_APPLICABLE,
               ],
           }
         bindingRef: { $ref: "#/components/schemas/OpaqueRef" }

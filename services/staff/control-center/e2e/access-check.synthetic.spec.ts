@@ -1,0 +1,99 @@
+import { expect, test } from "@playwright/test";
+import { forwardSyntheticStaticRequest } from "./synthetic-runtime-route";
+
+test("effective access shows applicable permissions and the narrow creation control opens the role binding", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  let queries = 0;
+  const permissions = [
+    { key: "project.view", resourceKinds: ["PROJECT"], risk: "READ" },
+    { key: "project.manage", resourceKinds: ["PROJECT"], risk: "ADMIN" },
+    { key: "agent.launch", resourceKinds: ["AGENT"], risk: "WRITE" },
+  ];
+  await page.route("https://kodex.test/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname === "/e2e/fixtures/access-check.json") {
+      const actor = url.searchParams.get("actor") ?? "owner";
+      const foreign = url.searchParams.has("foreign");
+      await route.fulfill({
+        json: {
+          subject: {
+            ref: actor,
+            kind: "USER",
+            displayName: actor,
+            active: true,
+            oidcGroupRefs: [],
+          },
+          project: {
+            ref: foreign ? "prj_foreign" : "prj_owned",
+            name: foreign ? "Чужой проект" : "Свой проект",
+            purpose: "",
+          },
+          permissions,
+        },
+      });
+      return;
+    }
+    if (url.pathname === "/fixture/effective") {
+      queries++;
+      const input = request.postDataJSON();
+      expect(input.permissionKeys).toEqual(["project.view", "project.manage"]);
+      expect(input.target.kind).toBe("PROJECT");
+      const own = input.target.projectRef === "prj_owned";
+      await route.fulfill({
+        json: {
+          subject: {
+            ref: input.subjectRef,
+            kind: "USER",
+            displayName: input.subjectRef,
+            active: true,
+            oidcGroupRefs: [],
+          },
+          evaluatedAt: "2026-12-01T10:00:00Z",
+          items: input.permissionKeys.map((permissionKey: string) => {
+            const allowed =
+              own &&
+              (input.subjectRef === "owner" ||
+                (input.subjectRef === "viewer" &&
+                  permissionKey === "project.view"));
+            return {
+              permissionKey,
+              target: input.target,
+              decision: allowed ? "ALLOWED" : "DENIED",
+              explanation: [
+                {
+                  sourceKind: "USER",
+                  code: allowed ? "DIRECT_BINDING" : "NO_ALLOW_BINDING",
+                },
+              ],
+            };
+          }),
+        },
+      });
+      return;
+    }
+    await forwardSyntheticStaticRequest(route);
+  });
+  for (const [params, allowed] of [
+    ["actor=owner", 2],
+    ["actor=viewer", 1],
+    ["actor=revoked", 0],
+    ["actor=viewer&foreign", 0],
+  ] as const) {
+    await page.goto(`/e2e/fixtures/access-check.html?${params}`);
+    await page.getByRole("button", { name: "Проверить все действия" }).click();
+    await expect(page.locator(".effective-matrix__summary")).toContainText(
+      `Разрешено: ${allowed} · запрещено: ${2 - allowed}`,
+    );
+    await expect(page.locator(".effective-matrix__option")).toHaveCount(2);
+  }
+  const create = page.getByRole("button", { name: "Создать", exact: true });
+  await expect(create).toHaveCSS("white-space", "nowrap");
+  await create.click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByRole("dialog").locator("h2")).toContainText("привязк");
+  expect(queries).toBe(4);
+  await page.unrouteAll({ behavior: "wait" });
+});

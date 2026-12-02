@@ -191,7 +191,7 @@ func TestProofIdentityResolutionTailPreservesCommitAndAuthority(t *testing.T) {
 				}
 				return nil
 			})
-			got, err := (&Repository{}).finishProofIdentityResolution(ctx, tx, projectRef, original)
+			got, err := (&Repository{}).finishProofIdentityResolution(ctx, tx, platformrepo.ProofPrincipalInput{ProjectRef: projectRef}, original, false)
 			if !errors.Is(err, test.wantErr) || tx.queryCalls != 1 || tx.commitCalls != test.commits {
 				t.Fatal("proof resolution changed failure precedence or transaction order")
 			}

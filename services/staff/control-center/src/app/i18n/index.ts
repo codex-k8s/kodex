@@ -1261,6 +1261,10 @@ const ru = {
     skipToContent: "Перейти к содержимому",
   },
   auth: {
+    accessPendingTitle: "Учётная запись создана",
+    accessPendingDescription:
+      "Обратитесь к администратору, чтобы получить доступ.",
+    checkAccess: "Проверить доступ",
     title: "Вход в Kodex",
     description: "Войдите через настроенного провайдера организации.",
     checking: "Проверяем защищённую сессию…",
@@ -3726,6 +3730,8 @@ const ru = {
       AUDITOR: "Аудитор",
     },
     explanation: {
+      PERMISSION_NOT_APPLICABLE:
+        "Действие не применяется к выбранному типу ресурса",
       DIRECT_BINDING: "Найдена прямая привязка субъекта",
       OIDC_GROUP_BINDING: "Найдена привязка проверенной OIDC-группы",
       SERVICE_BINDING: "Найдена привязка служебного субъекта",
@@ -6460,6 +6466,9 @@ const en = {
     },
   },
   auth: {
+    accessPendingTitle: "Your account has been created",
+    accessPendingDescription: "Contact your administrator to get access.",
+    checkAccess: "Check access",
     title: "Sign in to Kodex",
     description:
       "Sign in with the identity provider configured for your organization.",
@@ -8785,6 +8794,8 @@ const en = {
       AUDITOR: "Auditor",
     },
     explanation: {
+      PERMISSION_NOT_APPLICABLE:
+        "This action does not apply to the selected resource type",
       DIRECT_BINDING: "A direct subject binding matched",
       OIDC_GROUP_BINDING: "A verified OIDC group binding matched",
       SERVICE_BINDING: "A service subject binding matched",

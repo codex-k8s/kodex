@@ -81,13 +81,14 @@ func (e AccessDecision) Valid() bool {
 
 // Defines values for AccessExplanationStepCode.
 const (
-	CONDITIONMATCH   AccessExplanationStepCode = "CONDITION_MATCH"
-	DIRECTBINDING    AccessExplanationStepCode = "DIRECT_BINDING"
-	NOALLOWBINDING   AccessExplanationStepCode = "NO_ALLOW_BINDING"
-	OIDCGROUPBINDING AccessExplanationStepCode = "OIDC_GROUP_BINDING"
-	ROLEPERMISSION   AccessExplanationStepCode = "ROLE_PERMISSION"
-	SCOPEMATCH       AccessExplanationStepCode = "SCOPE_MATCH"
-	SERVICEBINDING   AccessExplanationStepCode = "SERVICE_BINDING"
+	CONDITIONMATCH          AccessExplanationStepCode = "CONDITION_MATCH"
+	DIRECTBINDING           AccessExplanationStepCode = "DIRECT_BINDING"
+	NOALLOWBINDING          AccessExplanationStepCode = "NO_ALLOW_BINDING"
+	OIDCGROUPBINDING        AccessExplanationStepCode = "OIDC_GROUP_BINDING"
+	PERMISSIONNOTAPPLICABLE AccessExplanationStepCode = "PERMISSION_NOT_APPLICABLE"
+	ROLEPERMISSION          AccessExplanationStepCode = "ROLE_PERMISSION"
+	SCOPEMATCH              AccessExplanationStepCode = "SCOPE_MATCH"
+	SERVICEBINDING          AccessExplanationStepCode = "SERVICE_BINDING"
 )
 
 // Valid indicates whether the value is a known member of the AccessExplanationStepCode enum.
@@ -100,6 +101,8 @@ func (e AccessExplanationStepCode) Valid() bool {
 	case NOALLOWBINDING:
 		return true
 	case OIDCGROUPBINDING:
+		return true
+	case PERMISSIONNOTAPPLICABLE:
 		return true
 	case ROLEPERMISSION:
 		return true

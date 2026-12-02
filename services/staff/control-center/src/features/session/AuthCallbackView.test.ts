@@ -14,6 +14,7 @@ import { AppProblem } from "@/shared/api/problem";
 import AuthCallbackView from "./AuthCallbackView.vue";
 const session = vi.hoisted(() => ({
   problem: undefined as AppProblem | undefined,
+  phase: "checking",
   completeLogin: vi.fn(),
   beginLogin: vi.fn(),
 }));
@@ -68,10 +69,38 @@ beforeEach(() => {
   vi.clearAllMocks();
   i18n.global.locale.value = "ru";
   session.problem = undefined;
+  session.phase = "checking";
   session.beginLogin.mockResolvedValue(undefined);
   platform.loadBootstrap.mockResolvedValue(undefined);
 });
 describe("AuthCallbackView: новый вход после закрытого отказа", () => {
+  it("подтверждённая учётная запись без назначения открывает только приветствие", async () => {
+    session.phase = "access-pending";
+    session.completeLogin.mockRejectedValue(
+      new AppProblem({
+        status: 403,
+        code: "OIDC_ACCESS_PENDING",
+        kind: "forbidden",
+        retryable: false,
+      }),
+    );
+    const fixture = mount();
+    try {
+      await vi.waitFor(() =>
+        expect(fixture.state.problem.value?.code).toBe("OIDC_ACCESS_PENDING"),
+      );
+      const html = await fixture.render();
+      expect(html).toContain(i18n.global.t("auth.accessPendingTitle"));
+      expect(html).toContain(i18n.global.t("auth.accessPendingDescription"));
+      expect(html).toContain(i18n.global.t("auth.checkAccess"));
+      expect(html).not.toContain('role="alert"');
+      expect(platform.loadBootstrap).not.toHaveBeenCalled();
+      await fixture.state.restartLogin();
+      expect(session.beginLogin).toHaveBeenCalledOnce();
+    } finally {
+      fixture.unmount();
+    }
+  });
   it.each(["ru", "en"] as const)(
     "401 показывает явный вход без auto replay (%s)",
     async (locale) => {

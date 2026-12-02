@@ -5,8 +5,11 @@ import (
 	"net/http"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/oidcverifier"
 	"github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/security/boundary"
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -20,6 +23,11 @@ func (server *Server) GetBootstrapState(w http.ResponseWriter, r *http.Request) 
 	}
 	response, err := server.control.Query.GetBootstrapState(r.Context(), &controlplanev1.GetBootstrapStateRequest{})
 	if err != nil {
+		if status.Code(err) == codes.PermissionDenied && rpcErrorHasClosedReason(err, oidcverifier.AccessPendingReason) {
+			w.Header().Set("Cache-Control", "no-store")
+			writeLocalProblem(w, http.StatusForbidden, oidcverifier.AccessPendingReason, false)
+			return
+		}
 		writeRPCProblem(w, err)
 		return
 	}

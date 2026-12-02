@@ -86,6 +86,31 @@ func TestLoginRequiresBrowserBindingBeforeOneTimeExchange(t *testing.T) {
 	}
 }
 
+// TestLoginAccessPendingConsumesTheExchange checks the typed no-access result without issuing tokens or allowing code replay.
+// TestLoginAccessPendingConsumesTheExchange проверяет типизированный статус без выдачи токенов и повтора кода.
+func TestLoginAccessPendingConsumesTheExchange(t *testing.T) {
+	families, _, _ := familyFixture(t, refreshFunc(func(context.Context, string) (oidcverifier.BrowserTokens, error) {
+		return oidcverifier.BrowserTokens{}, nil
+	}))
+	provider := &loginProviderFixture{err: oidcverifier.ErrAccessPending}
+	logins, err := NewLogins(t.Context(), families.store, provider, families.keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, cookie, err := logins.Start(t.Context(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, binding, _ := strings.Cut(cookie, ".")
+	transaction, tokens, err := logins.Exchange(t.Context(), id, binding, provider.state, "fixture")
+	if !errors.Is(err, oidcverifier.ErrAccessPending) || transaction.FamilyID != "" || tokens.AccessToken != "" {
+		t.Fatalf("first login pending went through session creation: %v", err)
+	}
+	if _, _, err := logins.Exchange(t.Context(), id, binding, provider.state, "fixture"); !errors.Is(err, ErrReauthentication) || provider.calls != 1 {
+		t.Fatalf("pending login replayed the authorization code: %v", err)
+	}
+}
+
 // TestLoginUncertainOutcomeIsNotReplayedAfterRestart returns an uncertain callback result, reconstructs Logins over the same memory store and requires rejection without another exchange. It simulates restart semantics but proves no external store durability.
 // TestLoginUncertainOutcomeIsNotReplayedAfterRestart задаёт uncertain callback result, пересоздаёт Logins над тем же memory store и требует отказа без нового exchange. Моделируется restart semantics без доказательства external store durability.
 func TestLoginUncertainOutcomeIsNotReplayedAfterRestart(t *testing.T) {

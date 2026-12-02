@@ -9,6 +9,7 @@ import (
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/oidcverifier"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -138,6 +139,27 @@ func TestPlatformProviderBrowserEffectsAreSingleAttempt(t *testing.T) {
 	owner.failure = status.Error(codes.Unavailable, "SYNTHETIC_PRIVATE_DETAIL")
 	if _, err := provider.Refresh(t.Context(), "synthetic-refresh"); !errors.Is(err, oidcverifier.ErrExchangeUncertain) || !errors.Is(err, oidcverifier.ErrIdentityStateUnavailable) || native.refreshCalls != 1 || strings.Contains(err.Error(), "SYNTHETIC_PRIVATE_DETAIL") {
 		t.Fatal("rotated refresh was replayed or private transport detail escaped")
+	}
+}
+
+// TestPlatformProviderAccessPendingIsLoginOnly verifies the typed owner outcome after a native exchange without issuing application authority.
+// TestPlatformProviderAccessPendingIsLoginOnly проверяет типизированный статус после OIDC-обмена без выдачи полномочий приложения.
+func TestPlatformProviderAccessPendingIsLoginOnly(t *testing.T) {
+	provider, native, owner := providerFixture(t)
+	pending, err := status.New(codes.PermissionDenied, "fixture denial").WithDetails(&errdetails.ErrorInfo{Domain: "kodex.control-plane", Reason: oidcverifier.AccessPendingReason})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner.failure = pending.Err()
+	if tokens, err := provider.ExchangeCode(t.Context(), "fixture", "fixture", "fixture"); !errors.Is(err, oidcverifier.ErrAccessPending) || tokens.AccessToken != "" || native.codeCalls != 1 {
+		t.Fatalf("verified first login returned tokens or lost its pending status: %v", err)
+	}
+	if _, err := provider.VerifyToken(t.Context(), "fixture"); !errors.Is(err, oidcverifier.ErrGrantRejected) {
+		t.Fatalf("ordinary session verification changed denial class: %v", err)
+	}
+	owner.failure = status.Error(codes.PermissionDenied, oidcverifier.AccessPendingReason)
+	if _, err := provider.ExchangeCode(t.Context(), "fixture", "fixture", "fixture"); !errors.Is(err, oidcverifier.ErrGrantRejected) {
+		t.Fatalf("plain error text was accepted as an owner classification: %v", err)
 	}
 }
 

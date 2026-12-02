@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/codex-k8s/kodex/libs/go/eventing/browserstate"
+	"github.com/codex-k8s/kodex/libs/go/oidcverifier"
 	"github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/security/boundary"
 	"github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/security/session"
 	"github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
@@ -97,6 +98,16 @@ func (server *Server) CompleteOwnerAuthorization(w http.ResponseWriter, r *http.
 		return
 	}
 	claims, encoded, csrf, metadata, err := server.boundary.CompleteAuthorization(r.Context(), cookie.Value, body.State, body.Code)
+	if errors.Is(err, oidcverifier.ErrAccessPending) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeLocalProblem(w, http.StatusForbidden, oidcverifier.AccessPendingReason, false)
+		return
+	}
+	if errors.Is(err, oidcverifier.ErrIdentityStateUnavailable) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeLocalProblem(w, http.StatusServiceUnavailable, "UNAVAILABLE", false)
+		return
+	}
 	if err != nil {
 		writeSessionProblem(w, err)
 		return

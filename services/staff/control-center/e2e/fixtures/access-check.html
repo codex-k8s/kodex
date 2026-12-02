@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Проверка доступа</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { createApp, h, ref } from "vue";
+      import { i18n } from "../../src/app/i18n/index";
+      import BindingEditorDialog from "../../src/features/access/components/BindingEditorDialog.vue";
+      import BindingsPanel from "../../src/features/access/components/BindingsPanel.vue";
+      import EffectiveAccessPanel from "../../src/features/access/components/EffectiveAccessPanel.vue";
+      import "../../src/app/styles/base.css";
+
+      const fixture = await (
+        await fetch("/e2e/fixtures/access-check.json" + location.search)
+      ).json();
+      const props = {
+        projects: [fixture.project],
+        subjects: [fixture.subject],
+        permissions: fixture.permissions,
+        roles: [],
+        agents: [],
+        workflows: [],
+        integrations: [],
+      };
+      createApp({
+        setup() {
+          const effective = ref();
+          const creating = ref(false);
+          async function query(input) {
+            const response = await fetch("/fixture/effective", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(input),
+            });
+            effective.value = await response.json();
+          }
+          return () =>
+            h("main", [
+              h(EffectiveAccessPanel, {
+                ...props,
+                initialProjectRef: fixture.project.ref,
+                initialSubjectRef: fixture.subject.ref,
+                effective: effective.value,
+                onQuery: query,
+              }),
+              h(BindingsPanel, {
+                bindings: [],
+                projects: props.projects,
+                agentsByProject: {},
+                onCreate: () => {
+                  creating.value = true;
+                },
+              }),
+              creating.value
+                ? h(BindingEditorDialog, {
+                    ...props,
+                    onClose: () => {
+                      creating.value = false;
+                    },
+                  })
+                : null,
+            ]);
+        },
+      })
+        .use(i18n)
+        .mount("#app");
+    </script>
+  </body>
+</html>

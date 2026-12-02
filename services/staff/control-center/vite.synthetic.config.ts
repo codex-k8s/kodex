@@ -109,6 +109,9 @@ export default mergeConfig(base, {
         gateNavigation: fileURLToPath(
           new URL("./e2e/fixtures/gate-navigation.html", import.meta.url),
         ),
+        accessCheck: fileURLToPath(
+          new URL("./e2e/fixtures/access-check.html", import.meta.url),
+        ),
         sttCatalog: fileURLToPath(
           new URL("./e2e/fixtures/stt-catalog.html", import.meta.url),
         ),

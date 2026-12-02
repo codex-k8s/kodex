@@ -167,6 +167,9 @@ func (service *Service) Resolve(ctx context.Context, input Input) (value.Princip
 		if errors.Is(err, oidcverifier.ErrSigningKeysUnavailable) || errors.Is(err, errs.ErrUnavailable) {
 			return value.Principal{}, errs.ErrUnavailable
 		}
+		if errors.Is(err, errs.ErrOIDCAccessPending) {
+			return value.Principal{}, errs.ErrOIDCAccessPending
+		}
 		if errors.Is(err, errs.ErrForbidden) {
 			return value.Principal{}, errs.ErrForbidden
 		}

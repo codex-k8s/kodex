@@ -136,8 +136,8 @@ var (
 	// queryResolveClaimedOwnerSubject разрешает активного субъекта только при CLAIMED контракте владельца установки и совпадении ссылки организации и дайджеста внешнего субъекта.
 	//go:embed sql/proof_owner_resolve_claimed_subject.sql
 	queryResolveClaimedOwnerSubject string
-	// queryFindInstallationOwnerSubject finds an existing active subject by tenant and external-subject digest before a possible owner claim.
-	// queryFindInstallationOwnerSubject находит существующего активного субъекта по организации и дайджесту внешнего субъекта перед возможным притязанием на владение.
+	// queryFindInstallationOwnerSubject finds the subject and current active flag before a possible owner claim.
+	// queryFindInstallationOwnerSubject находит субъекта и признак активности перед возможным притязанием на владение.
 	//go:embed sql/proof_owner_find_subject.sql
 	queryFindInstallationOwnerSubject string
 	// queryCreateInstallationOwnerSubject creates an installation owner subject with verified-oidc-subject issuer and supplied masked profile; it does not claim ownership by insertion alone.
