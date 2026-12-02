@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ListChecks,
   PanelRightOpen,
+  Terminal,
   Sparkles,
 } from "@lucide/vue";
 import {
@@ -317,6 +318,22 @@ const selectedRun = computed(() => {
   )
     return undefined;
   return candidate;
+});
+const kubernetesOperationsTarget = computed(() => {
+  const node = selectedNode.value;
+  if (
+    !selectedRun.value ||
+    !node ||
+    !["ROOT_PROCESS", "AGENT_EXECUTION"].includes(node.type)
+  )
+    return undefined;
+  return {
+    name: "integrations",
+    query: {
+      kubernetesRunRef: selectedRun.value.ref,
+      kubernetesNodeRef: node.ref,
+    },
+  };
 });
 const futureNodeRefs = computed(() =>
   (sessionGraph.value?.nodes ?? [])
@@ -1053,6 +1070,15 @@ onBeforeUnmount(() => {
             >
               <PanelRightOpen :size="18" aria-hidden="true" />
             </button>
+            <RouterLink
+              v-if="kubernetesOperationsTarget"
+              class="icon-button"
+              :to="kubernetesOperationsTarget"
+              :aria-label="$t('kubernetesTool.title')"
+              :title="$t('kubernetesTool.title')"
+            >
+              <Terminal :size="18" aria-hidden="true" />
+            </RouterLink>
             <button
               ref="activityTrigger"
               class="icon-button"

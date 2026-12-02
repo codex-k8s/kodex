@@ -3006,6 +3006,10 @@ message ListRunEventsResponse {
   int64 current_sequence = 2;
   bool complete = 3;
 }
+// Явный выбор внешних каналов конкретного запуска. Пустой список оставляет только Control Center.
+message RunNotificationSelection {
+  repeated string channel_refs = 1;
+}
 message LaunchRunRequest {
   MutationContext mutation = 1;
   string project_ref = 2;
@@ -3018,6 +3022,7 @@ message LaunchRunRequest {
   string session_ref = 8;
   RunSource source = 9;
   string attachment_set_ref = 10;
+  RunNotificationSelection notification_selection = 11;
 }
 message LaunchRunResponse {
   Run run = 1;
@@ -3033,6 +3038,7 @@ message AddSessionTurnRequest {
   reserved "artifact_refs";
   string attachment_set_ref = 7;
   string expected_prompt_context_digest = 8;
+  RunNotificationSelection notification_selection = 9;
 }
 message AddSessionTurnResponse {
   Run run = 1;
@@ -10153,6 +10159,14 @@ message GetTelegramSubscriptionRequest {
 message GetTelegramSubscriptionResponse {
   TelegramSubscription subscription = 1;
   bool can_manage = 2;
+  repeated RunNotificationChannel launch_channels = 3;
+  bool launch_selection_supported = 4;
+}
+// Launch projection сообщает только безопасную ссылку и тип без координат подключения.
+message RunNotificationChannel {
+  string ref = 1;
+  string kind = 2;
+  string display_name = 3;
 }
 // Безопасное чтение статуса; private chat, credentials и template body отсутствуют.
 message InteractionDeliveryView {

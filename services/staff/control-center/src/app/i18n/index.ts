@@ -2368,9 +2368,14 @@ const ru = {
       initiatorAndSource: "Инициатор и источник",
       manualSource: "Control Center",
       initiatorHint: "Полномочия будут повторно проверены при запуске.",
-      externalChannel: "Дополнительно во внешний канал",
-      externalChannelUnavailable:
-        "В Проекте нет подключённого канала уведомлений. Он настраивается как необязательная интеграция.",
+      controlCenterAndChannels: "Control Center + {channels}",
+      controlCenterChannel: "Control Center",
+      telegramChannel: "Telegram",
+      extraChannels: "Дополнительные каналы",
+      selectExtraChannels: "Дополнительные каналы · выбрано {count}",
+      configureNotifications: "Настроить уведомления",
+      projectTelegramEnabled: "Действует подписка Telegram для проекта.",
+      projectNotificationSettings: "По настройкам проекта",
       taskPlaceholder: "Опишите результат, ограничения и критерии готовности",
       taskHint:
         "Задание получит выбранный ИИ-сотрудник или координатор Процесса.",
@@ -2977,8 +2982,10 @@ const ru = {
       "Проверка «{name}» выполняется. Результат появится после обновления сведений о подключении.",
     testFinished: "Проверка «{name}» завершена: {outcome}.",
     tabsLabel: "Разделы интеграций",
+    communicationProject: "Выберите проект",
     tabs: {
       CONNECTIONS: "Подключения",
+      COMMUNICATIONS: "Каналы связи",
       PERSONAL: "Мои подключения",
       CATALOG: "Каталог пакетов",
       GRANTS: "Разрешения",
@@ -7332,9 +7339,15 @@ const en = {
       initiatorAndSource: "Initiator and source",
       manualSource: "Control Center",
       initiatorHint: "Permissions are checked again when the run starts.",
-      externalChannel: "Also notify an external channel",
-      externalChannelUnavailable:
-        "This Project has no notification channel. It can be configured as an optional integration.",
+      controlCenterAndChannels: "Control Center + {channels}",
+      controlCenterChannel: "Control Center",
+      telegramChannel: "Telegram",
+      extraChannels: "Extra channels",
+      selectExtraChannels: "Extra channels · {count} selected",
+      configureNotifications: "Configure notifications",
+      projectTelegramEnabled:
+        "The project has an active Telegram subscription.",
+      projectNotificationSettings: "Per project settings",
       taskPlaceholder:
         "Describe the result, constraints, and completion criteria",
       taskHint:
@@ -7944,8 +7957,10 @@ const en = {
       "Checking “{name}”. The result will appear after refreshing the connection details.",
     testFinished: "Check of “{name}” finished: {outcome}.",
     tabsLabel: "Integration sections",
+    communicationProject: "Select a project",
     tabs: {
       CONNECTIONS: "Connections",
+      COMMUNICATIONS: "Communications",
       PERSONAL: "My connections",
       CATALOG: "Package catalog",
       GRANTS: "Grants",

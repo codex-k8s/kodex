@@ -2,6 +2,7 @@
 import {
   Clock3,
   KeyRound,
+  MessagesSquare,
   PackageOpen,
   PlugZap,
   ShieldCheck,
@@ -31,6 +32,7 @@ const tabs: Array<{
 }> = [
   { key: "CONNECTIONS", icon: PlugZap, count: "connections" },
   { key: "PERSONAL", icon: KeyRound, count: "unavailable" },
+  { key: "COMMUNICATIONS", icon: MessagesSquare, count: "unavailable" },
   { key: "CATALOG", icon: PackageOpen, count: "packages" },
   { key: "GRANTS", icon: ShieldCheck, count: "grants" },
   { key: "APPROVALS", icon: Clock3, count: "unavailable" },
@@ -65,7 +67,7 @@ const tabs: Array<{
         grantCount
       }}</span>
       <span
-        v-else-if="tab.key !== 'PERSONAL'"
+        v-else-if="tab.key === 'APPROVALS'"
         class="tab-count tab-count--locked"
         >—</span
       >

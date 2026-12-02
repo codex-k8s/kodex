@@ -8800,6 +8800,21 @@ func (e RunNodeType) Valid() bool {
 	}
 }
 
+// Defines values for RunNotificationChannelKind.
+const (
+	TELEGRAM RunNotificationChannelKind = "TELEGRAM"
+)
+
+// Valid indicates whether the value is a known member of the RunNotificationChannelKind enum.
+func (e RunNotificationChannelKind) Valid() bool {
+	switch e {
+	case TELEGRAM:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunSessionArchiveTaskKind.
 const (
 	RunSessionArchiveTaskKindDELETEPVC RunSessionArchiveTaskKind = "DELETE_PVC"
@@ -18561,14 +18576,15 @@ type RunGraph struct {
 
 // RunInput defines model for RunInput.
 type RunInput struct {
-	AttachmentSetRef *OpaqueRef              `json:"attachmentSetRef,omitempty"`
-	Input            *map[string]interface{} `json:"input,omitempty"`
-	ProjectRef       OpaqueRef               `json:"projectRef"`
-	SessionRef       *OpaqueRef              `json:"sessionRef,omitempty"`
-	TargetRef        OpaqueRef               `json:"targetRef"`
-	TargetType       RunInputTargetType      `json:"targetType"`
-	Task             string                  `json:"task"`
-	Title            *string                 `json:"title,omitempty"`
+	AttachmentSetRef      *OpaqueRef                `json:"attachmentSetRef,omitempty"`
+	Input                 *map[string]interface{}   `json:"input,omitempty"`
+	NotificationSelection *RunNotificationSelection `json:"notificationSelection,omitempty"`
+	ProjectRef            OpaqueRef                 `json:"projectRef"`
+	SessionRef            *OpaqueRef                `json:"sessionRef,omitempty"`
+	TargetRef             OpaqueRef                 `json:"targetRef"`
+	TargetType            RunInputTargetType        `json:"targetType"`
+	Task                  string                    `json:"task"`
+	Title                 *string                   `json:"title,omitempty"`
 }
 
 // RunInputTargetType defines model for RunInput.TargetType.
@@ -18619,6 +18635,21 @@ type RunNodeState string
 
 // RunNodeType defines model for RunNode.Type.
 type RunNodeType string
+
+// RunNotificationChannel defines model for RunNotificationChannel.
+type RunNotificationChannel struct {
+	DisplayName *string                    `json:"displayName,omitempty"`
+	Kind        RunNotificationChannelKind `json:"kind"`
+	Ref         OpaqueRef                  `json:"ref"`
+}
+
+// RunNotificationChannelKind defines model for RunNotificationChannel.Kind.
+type RunNotificationChannelKind string
+
+// RunNotificationSelection defines model for RunNotificationSelection.
+type RunNotificationSelection struct {
+	ChannelRefs []OpaqueRef `json:"channelRefs"`
+}
 
 // RunPage defines model for RunPage.
 type RunPage struct {
@@ -20063,8 +20094,9 @@ type TelegramSubscriptionInput struct {
 
 // TelegramSubscriptionReadback defines model for TelegramSubscriptionReadback.
 type TelegramSubscriptionReadback struct {
-	CanManage    bool                  `json:"canManage"`
-	Subscription *TelegramSubscription `json:"subscription,omitempty"`
+	CanManage      bool                      `json:"canManage"`
+	LaunchChannels *[]RunNotificationChannel `json:"launchChannels,omitempty"`
+	Subscription   *TelegramSubscription     `json:"subscription,omitempty"`
 }
 
 // TemplateVariable defines model for TemplateVariable.
@@ -20140,10 +20172,11 @@ type TrashedProjectPage struct {
 
 // TurnInput defines model for TurnInput.
 type TurnInput struct {
-	AttachmentSetRef *OpaqueRef `json:"attachmentSetRef,omitempty"`
-	NodeRef          *OpaqueRef `json:"nodeRef,omitempty"`
-	RunRef           OpaqueRef  `json:"runRef"`
-	Task             string     `json:"task"`
+	AttachmentSetRef      *OpaqueRef                `json:"attachmentSetRef,omitempty"`
+	NodeRef               *OpaqueRef                `json:"nodeRef,omitempty"`
+	NotificationSelection *RunNotificationSelection `json:"notificationSelection,omitempty"`
+	RunRef                OpaqueRef                 `json:"runRef"`
+	Task                  string                    `json:"task"`
 }
 
 // UserSummary defines model for UserSummary.

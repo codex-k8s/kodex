@@ -1896,14 +1896,14 @@ func (repository *Repository) agentsHaveCapabilities(ctx context.Context, tx pgx
 // launchRun передаёт обычный launch с отключённым finalized attachment snapshot reuse;
 // target/runtime/catalog/lineage checks остаются в общей специализированной реализации.
 func (repository *Repository) launchRun(ctx context.Context, tx pgx.Tx, scope scope, input command.Command) (commandOutcome, error) {
-	return repository.launchRunWithAttachmentPolicy(ctx, tx, scope, input, false)
+	return repository.launchRunWithAttachmentPolicy(ctx, tx, scope, input, false, nil)
 }
 
 // launchRunWithAttachmentPolicy pins the published workflow and materializes each step's own gate
 // flag; the coordinator's initial turn does not inherit an additional aggregate approval gate.
 // launchRunWithAttachmentPolicy закрепляет published workflow и флаг Gate каждого этапа;
 // начальный ход координатора не наследует дополнительное aggregate согласование.
-func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context, tx pgx.Tx, scope scope, input command.Command, reuseAttachmentSnapshot bool) (commandOutcome, error) {
+func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context, tx pgx.Tx, scope scope, input command.Command, reuseAttachmentSnapshot bool, inheritedNotifications []byte) (commandOutcome, error) {
 	payload, ok := input.Payload.(command.LaunchRunInput)
 	if !ok || payload.ProjectRef == "" || !runtimecontract.ValidAssistantTurnContent(payload.Task) || len([]rune(payload.Title)) > 240 || payload.Target.Ref == "" || !validBoundedRunInput(payload.Input) {
 		return commandOutcome{}, errs.ErrInvalid
@@ -1918,6 +1918,14 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 	}
 	if !contains([]string{"CONTROL_CENTER", "SYSTEM_ASSISTANT", "SCHEDULE", "INTEGRATION", "AGENT_DELEGATION", "MATTERMOST"}, source) {
 		return commandOutcome{}, errs.ErrInvalid
+	}
+	notificationChannels := inheritedNotifications
+	if payload.Notifications != nil {
+		var err error
+		notificationChannels, err = repository.launchNotificationChannels(ctx, tx, scope, payload.ProjectRef, source, payload.Notifications)
+		if err != nil {
+			return commandOutcome{}, err
+		}
 	}
 	var targetName string
 	var workflowSpec []byte
@@ -2036,20 +2044,21 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 	rawInput := asJSON(payload.Input)
 	var runID string
 	if err := tx.QueryRow(ctx, queryCommandsLaunchrunInsertRunsRefProjectIdTargetType, pgx.StrictNamedArgs{
-		"run_ref":             runRef,
-		"organization_id":     scope.organizationID,
-		"project_id":          projectID,
-		"session_id":          sessionID,
-		"workflow_version_id": workflowVersionID,
-		"target_type":         payload.Target.Type,
-		"target_ref":          payload.Target.Ref,
-		"source":              source,
-		"title":               title,
-		"title_source":        titleSource,
-		"task":                payload.Task,
-		"input":               rawInput,
-		"initiated_by":        scope.actorID,
-		"concurrency_limit":   runConcurrency,
+		"run_ref":               runRef,
+		"organization_id":       scope.organizationID,
+		"project_id":            projectID,
+		"session_id":            sessionID,
+		"workflow_version_id":   workflowVersionID,
+		"target_type":           payload.Target.Type,
+		"target_ref":            payload.Target.Ref,
+		"source":                source,
+		"title":                 title,
+		"title_source":          titleSource,
+		"task":                  payload.Task,
+		"input":                 rawInput,
+		"initiated_by":          scope.actorID,
+		"concurrency_limit":     runConcurrency,
+		"notification_channels": notificationChannels,
 	}).Scan(&runID); err != nil {
 		return commandOutcome{}, fmt.Errorf("insert launched run: %w", mapWriteError(err))
 	}
@@ -2865,7 +2874,7 @@ func (repository *Repository) addSessionTurn(ctx context.Context, tx pgx.Tx, sco
 	if err != nil {
 		return commandOutcome{}, err
 	}
-	launch := command.LaunchRunInput{ProjectRef: projectRef, Title: "i18n:SESSION_CONTINUATION", Task: payload.Task, SessionRef: payload.SessionRef, Source: "CONTROL_CENTER", Target: entity.RunTarget{Type: targetType, Ref: targetRef}, AttachmentSetRef: payload.AttachmentSetRef, AttachmentPurpose: "SESSION_TURN"}
+	launch := command.LaunchRunInput{ProjectRef: projectRef, Title: "i18n:SESSION_CONTINUATION", Task: payload.Task, SessionRef: payload.SessionRef, Source: "CONTROL_CENTER", Target: entity.RunTarget{Type: targetType, Ref: targetRef}, AttachmentSetRef: payload.AttachmentSetRef, AttachmentPurpose: "SESSION_TURN", Notifications: payload.Notifications}
 	nested := input
 	nested.Kind = command.LaunchRun
 	nested.Payload = launch
@@ -3107,7 +3116,11 @@ func (repository *Repository) changeRun(ctx context.Context, tx pgx.Tx, scope sc
 	if targetType == "SYSTEM_ASSISTANT" {
 		outcome, err = repository.retryAssistantRun(ctx, tx, scope, input, runID)
 	} else {
-		outcome, err = repository.launchRunWithAttachmentPolicy(ctx, tx, scope, nested, true)
+		var notificationChannels []byte
+		if err := tx.QueryRow(ctx, queryTelegramRetryNotifications, rootRunID, scope.organizationID).Scan(&notificationChannels); err != nil {
+			return commandOutcome{}, fmt.Errorf("read retry notification policy: %w", errs.ErrUnavailable)
+		}
+		outcome, err = repository.launchRunWithAttachmentPolicy(ctx, tx, scope, nested, true, notificationChannels)
 	}
 	if err != nil {
 		return commandOutcome{}, err

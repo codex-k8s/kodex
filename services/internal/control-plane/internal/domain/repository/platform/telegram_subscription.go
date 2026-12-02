@@ -33,6 +33,9 @@ type TelegramSubscriptionOwner interface {
 	// GetTelegramSubscription reads only current eligible project configuration; an absent subscription remains distinguishable from hidden project state.
 	// GetTelegramSubscription читает лишь текущую доступную project configuration; отсутствие подписки отличается от скрытого состояния проекта.
 	GetTelegramSubscription(context.Context, value.Principal, string) (*entity.TelegramSubscription, bool, error)
+	// TelegramLaunchChannel returns the eligible shared channel reference to a project member without revealing its configuration.
+	// TelegramLaunchChannel возвращает участнику проекта доступную ссылку общего канала без его конфигурации.
+	TelegramLaunchChannel(context.Context, value.Principal, string) (string, error)
 	// ListInteractionDeliveries applies the same project/run eligibility on every bounded page and excludes private transport metadata.
 	// ListInteractionDeliveries применяет одинаковую project/run eligibility каждой ограниченной страницы и исключает private transport metadata.
 	ListInteractionDeliveries(context.Context, value.Principal, query.Filter) ([]entity.InteractionDeliveryView, string, error)

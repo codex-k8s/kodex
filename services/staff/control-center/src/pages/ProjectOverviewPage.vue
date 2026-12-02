@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import TelegramNotifications from "@/features/telegram-notifications/TelegramNotifications.vue";
 import { useRoute } from "vue-router";
 
 import { usePlatformStore } from "@/features/platform/store";
@@ -114,8 +113,25 @@ function refresh(): void {
       :subtitle="project?.purpose ?? $t('project.subtitle')"
       :eyebrow="$t('app.project')"
     >
-      <template v-if="canCreateRun" #actions>
+      <template
+        v-if="
+          canCreateRun ||
+          (projectReady && project?.nextActions.includes('EDIT'))
+        "
+        #actions
+      >
         <RouterLink
+          v-if="projectReady && project?.nextActions.includes('EDIT')"
+          class="button"
+          :to="{
+            name: 'integrations',
+            query: { section: 'communications', projectRef },
+          }"
+        >
+          {{ $t("integrationsRedesign.tabs.COMMUNICATIONS") }}
+        </RouterLink>
+        <RouterLink
+          v-if="canCreateRun"
           class="button button--primary"
           :to="`/projects/${projectRef}/runs/new`"
         >
@@ -125,11 +141,6 @@ function refresh(): void {
 
       <div class="project-workboard">
         <div class="project-workboard__main">
-          <TelegramNotifications
-            v-if="projectReady && project?.nextActions.includes('EDIT')"
-            :key="projectRef"
-            :project-ref="projectRef"
-          />
           <WorkboardSection
             :title="$t('workboard.attention')"
             :count="attention.length"

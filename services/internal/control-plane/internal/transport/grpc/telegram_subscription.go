@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"errors"
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
@@ -54,11 +55,18 @@ func (server *Server) GetTelegramSubscription(ctx context.Context, request *cp.G
 	if err != nil {
 		return nil, err
 	}
-	result, canManage, err := server.service.GetTelegramSubscription(ctx, p, request.GetProjectRef())
+	channel, err := server.service.TelegramLaunchChannel(ctx, p, request.GetProjectRef())
 	if err != nil {
 		return nil, transportError(err)
 	}
-	response := &cp.GetTelegramSubscriptionResponse{CanManage: canManage}
+	result, canManage, err := server.service.GetTelegramSubscription(ctx, p, request.GetProjectRef())
+	if err != nil && !errors.Is(err, errs.ErrNotFound) && !errors.Is(err, errs.ErrForbidden) {
+		return nil, transportError(err)
+	}
+	response := &cp.GetTelegramSubscriptionResponse{CanManage: canManage, LaunchSelectionSupported: true}
+	if channel != "" {
+		response.LaunchChannels = []*cp.RunNotificationChannel{{Ref: channel, Kind: "TELEGRAM"}}
+	}
 	if result != nil {
 		response.Subscription = castTelegramSubscription(*result)
 	}

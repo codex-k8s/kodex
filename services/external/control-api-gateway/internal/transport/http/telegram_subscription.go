@@ -156,6 +156,33 @@ func (server *Server) GetTelegramSubscription(w http.ResponseWriter, r *http.Req
 		return
 	}
 	data := map[string]any{"canManage": response.GetCanManage()}
+	if response.GetLaunchSelectionSupported() {
+		channels := response.GetLaunchChannels()
+		if len(channels) > 8 {
+			writeLocalProblem(w, http.StatusBadGateway, telegramInvalidUpstream, false)
+			return
+		}
+		views := make([]map[string]string, 0, len(channels))
+		seen := make(map[string]bool, len(channels))
+		for _, channel := range channels {
+			if channel.GetKind() != "TELEGRAM" || !opaqueHTTPReference.MatchString(channel.GetRef()) || seen[channel.GetRef()] {
+				writeLocalProblem(w, http.StatusBadGateway, telegramInvalidUpstream, false)
+				return
+			}
+			seen[channel.GetRef()] = true
+			view := map[string]string{"kind": channel.GetKind(), "ref": channel.GetRef()}
+			if displayName := channel.GetDisplayName(); displayName != "" {
+				if len([]rune(displayName)) > 80 || strings.TrimSpace(displayName) != displayName {
+					writeLocalProblem(w, http.StatusBadGateway, telegramInvalidUpstream, false)
+					return
+				}
+				view["displayName"] = displayName
+			}
+			views = append(views, view)
+		}
+		data["launchChannels"] = views
+	}
+
 	if response.GetSubscription() != nil {
 		view, ok := telegramSubscriptionView(response.GetSubscription(), ref)
 		if !ok || view.CanManage != response.GetCanManage() {

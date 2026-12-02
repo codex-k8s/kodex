@@ -432,8 +432,17 @@ func (server *Server) CreateRun(w http.ResponseWriter, r *http.Request, p genera
 	}
 	input, _ := structpb.NewStruct(valueOrEmpty(body.Input))
 	m, _ := requireMutation(w, p.IdempotencyKey, "")
-	response, err := server.control.Command.LaunchRun(r.Context(), &controlplanev1.LaunchRunRequest{Mutation: m, ProjectRef: body.ProjectRef, Target: targetProto(string(body.TargetType), body.TargetRef), Title: stringValue(body.Title), Task: body.Task, Input: input, AttachmentSetRef: stringValue(body.AttachmentSetRef), SessionRef: stringValue(body.SessionRef), Source: controlplanev1.RunSource_RUN_SOURCE_CONTROL_CENTER})
+	response, err := server.control.Command.LaunchRun(r.Context(), &controlplanev1.LaunchRunRequest{Mutation: m, ProjectRef: body.ProjectRef, Target: targetProto(string(body.TargetType), body.TargetRef), Title: stringValue(body.Title), Task: body.Task, Input: input, AttachmentSetRef: stringValue(body.AttachmentSetRef), SessionRef: stringValue(body.SessionRef), Source: controlplanev1.RunSource_RUN_SOURCE_CONTROL_CENTER, NotificationSelection: runNotificationSelection(body.NotificationSelection)})
 	writeRPCResult(w, http.StatusCreated, response, err, "", "")
+}
+
+// runNotificationSelection maps an optional selection without confusing absence and an empty array.
+// runNotificationSelection преобразует optional выбор, сохраняя различие между отсутствием и пустым массивом.
+func runNotificationSelection(selection *generated.RunNotificationSelection) *controlplanev1.RunNotificationSelection {
+	if selection == nil {
+		return nil
+	}
+	return &controlplanev1.RunNotificationSelection{ChannelRefs: selection.ChannelRefs}
 }
 
 // valueOrEmpty returns a fresh empty map for an absent optional map, otherwise the original map without copying or validating its contents.
@@ -482,7 +491,7 @@ func (server *Server) AddSessionTurn(w http.ResponseWriter, r *http.Request, ses
 		return
 	}
 	m, _ := requireMutation(w, p.IdempotencyKey, "")
-	response, err := server.control.Command.AddSessionTurn(r.Context(), &controlplanev1.AddSessionTurnRequest{Mutation: m, SessionRef: sessionRef, RunRef: body.RunRef, NodeRef: stringValue(body.NodeRef), Task: body.Task, AttachmentSetRef: stringValue(body.AttachmentSetRef)})
+	response, err := server.control.Command.AddSessionTurn(r.Context(), &controlplanev1.AddSessionTurnRequest{Mutation: m, SessionRef: sessionRef, RunRef: body.RunRef, NodeRef: stringValue(body.NodeRef), Task: body.Task, AttachmentSetRef: stringValue(body.AttachmentSetRef), NotificationSelection: runNotificationSelection(body.NotificationSelection)})
 	writeRPCResult(w, http.StatusCreated, response, err, "", "")
 }
 

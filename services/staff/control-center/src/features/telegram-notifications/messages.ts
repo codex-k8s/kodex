@@ -1,3 +1,11 @@
+export const telegramSubscriptionStateMessages = {
+  ACTIVE: "telegramNotifications.active",
+  DISABLED: "telegramNotifications.disabled",
+  EXPIRED: "telegramNotifications.expired",
+  EXHAUSTED: "telegramNotifications.exhausted",
+  SCOPE_REVOKED: "telegramNotifications.revoked",
+} as const;
+
 export const telegramNotificationsMessages = {
   ru: {
     title: "Уведомления проекта в Telegram",

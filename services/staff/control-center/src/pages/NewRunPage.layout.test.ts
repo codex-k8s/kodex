@@ -42,8 +42,21 @@ describe("NewRunPage layout", () => {
     expect(template).toContain("runs.newRun.titleWillBeSuggested");
     expect(template).toContain("runs.newRun.initiatorAndSource");
     expect(template).toContain("runs.newRun.manualSource");
-    expect(template).toContain("runs.newRun.externalChannelUnavailable");
+
     expect(source).not.toContain("Boolean(form.title.trim())");
+  });
+
+  it("передаёт выбор каналов для нового запуска и продолжения", () => {
+    expect(source).toContain("readSubscription(ref, controller.signal)");
+    expect(
+      source.match(
+        /\.\.\.\(notificationSelection \? \{ notificationSelection \} : \{\}\)/g,
+      ),
+    ).toHaveLength(2);
+    expect(template).toContain("<NewRunNotificationChannels");
+    expect(template.match(/{{ notificationSummary }}/g)).toHaveLength(2);
+    expect(template).toContain("runs.newRun.configureNotifications");
+    expect(template).toContain('target="_blank"');
   });
 
   it("не подменяет отсутствие выбора файлов отсутствием файлов в Проекте", () => {

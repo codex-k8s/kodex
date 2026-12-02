@@ -8,11 +8,14 @@
   <body>
     <div id="app"></div>
     <script type="module">
-      import { createApp, h, ref } from "vue";
+      import { createApp, h } from "vue";
       import { i18n } from "../../src/app/i18n/index";
       import { loadRuntimeConfig } from "../../src/shared/config/runtime";
       import { configureApiClient } from "../../src/shared/api/client";
       import RunSessionDetailsDialog from "../../src/features/runs/RunSessionDetailsDialog.vue";
+      import KubernetesToolPanel from "../../src/features/runs/KubernetesToolPanel.vue";
+      import KubernetesCaptureHistoryPanel from "../../src/features/runs/KubernetesCaptureHistoryPanel.vue";
+      import KubernetesStreamInputPanel from "../../src/features/runs/KubernetesStreamInputPanel.vue";
       import { syntheticCatalogRun } from "./catalog-run";
       import "../../src/app/styles/base.css";
       await loadRuntimeConfig();
@@ -34,21 +37,23 @@
         createdAt: "2026-11-15T00:00:00Z",
         nextActions: [],
       };
-      const visible = ref(true);
+      const scope = { runRef: run.ref, nodeRef: node.ref };
+      const chat = new URLSearchParams(location.search).has("chat");
       createApp({
         render: () =>
-          visible.value
+          chat
             ? h(RunSessionDetailsDialog, {
                 run,
                 node,
                 nodes: [node],
                 events: [],
                 artifacts: [],
-                onClose: () => {
-                  visible.value = false;
-                },
               })
-            : h("p", "Сессия закрыта"),
+            : h("main", { class: "stack" }, [
+                h(KubernetesToolPanel, { ...scope, showCaptures: false }),
+                h(KubernetesCaptureHistoryPanel, scope),
+                h(KubernetesStreamInputPanel, scope),
+              ]),
       })
         .use(i18n)
         .mount("#app");

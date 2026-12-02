@@ -10061,6 +10061,28 @@ components:
       properties:
         subscription: { $ref: "#/components/schemas/TelegramSubscription" }
         canManage: { type: boolean }
+        launchChannels:
+          type: array
+          maxItems: 8
+          items: { $ref: "#/components/schemas/RunNotificationChannel" }
+    RunNotificationChannel:
+      type: object
+      additionalProperties: false
+      required: [ref, kind]
+      properties:
+        ref: { $ref: "#/components/schemas/OpaqueRef" }
+        kind: { type: string, enum: [TELEGRAM] }
+        displayName: { type: string, minLength: 1, maxLength: 80 }
+    RunNotificationSelection:
+      type: object
+      additionalProperties: false
+      required: [channelRefs]
+      properties:
+        channelRefs:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/OpaqueRef" }
     InteractionDeliveryPage:
       type: object
       additionalProperties: false
@@ -18693,6 +18715,7 @@ components:
         input: { type: object, maxProperties: 100, additionalProperties: true }
         attachmentSetRef: { $ref: "#/components/schemas/OpaqueRef" }
         sessionRef: { $ref: "#/components/schemas/OpaqueRef" }
+        notificationSelection: { $ref: "#/components/schemas/RunNotificationSelection" }
     RunCommand:
       type: object
       additionalProperties: false
@@ -18709,6 +18732,7 @@ components:
         nodeRef: { $ref: "#/components/schemas/OpaqueRef" }
         task: { type: string, minLength: 1, maxLength: 32768 }
         attachmentSetRef: { $ref: "#/components/schemas/OpaqueRef" }
+        notificationSelection: { $ref: "#/components/schemas/RunNotificationSelection" }
     RunPage:
       type: object
       additionalProperties: false
