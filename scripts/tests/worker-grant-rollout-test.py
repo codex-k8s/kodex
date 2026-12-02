@@ -15,7 +15,7 @@ def render(value):
 
 names = ["control-plane", "secret-broker", "email-bridge", "runtime-controller",
          "integration-gateway", "interaction-gateway", "automation-scheduler",
-         "session-archive", "role-image-builder"]
+         "session-archive", "role-image-builder", "artifact-retention"]
 for location in ("containers", "initContainers"):
     for name in names:
         item = {"kind": "Deployment", "metadata": {"name": name}, "spec": {

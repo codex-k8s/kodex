@@ -49,7 +49,7 @@ if [[ -n "$selected_workload" ]]; then
     [[ "$selected_workload" == control-plane-migrate || "$selected_workload" == control-plane-broker-bootstrap ]] ||
       fail 'migration workload selection requires control-plane-migrate or control-plane-broker-bootstrap'
   else
-    [[ "$stage" == core && "$selected_workload" =~ ^(control-plane|control-api-gateway|staff-control-center|egress-gateway|secret-broker|automation-scheduler|integration-gateway|integration-synthetic|email-bridge|stt-tts-service|clamav-db-updater|session-archive|artifact-retention)$ ]] ||
+    [[ "$stage" == core && "$selected_workload" =~ ^(control-plane|control-api-gateway|staff-control-center|egress-gateway|secret-broker|automation-scheduler|integration-gateway|interaction-gateway|integration-synthetic|email-bridge|stt-tts-service|clamav-db-updater|session-archive|artifact-retention)$ ]] ||
       fail 'workload selection requires an exact core deployment'
   fi
 fi
@@ -2571,11 +2571,12 @@ PY
           certificate/integration-synthetic-server --timeout=2m >/dev/null ||
           fail 'local integration fixture certificate is unavailable'
       fi
-      if [[ "$selected_workload" == integration-gateway ]]; then
-        apply_render integration-gateway-local-configuration '
-          select(.kind == "ConfigMap" and .metadata.name == "integration-gateway-runtime")
-        '
-      fi
+      case "$selected_workload" in
+        integration-gateway|interaction-gateway)
+          apply_render "$selected_workload-local-configuration" \
+            "select(.kind == \"ConfigMap\" and .metadata.name == \"$selected_workload-runtime\")"
+          ;;
+      esac
       if [[ "$selected_workload" == artifact-retention ]]; then
         apply_render artifact-retention-deployment '
           select(.kind == "Deployment" and .metadata.namespace == "kodex-system" and
@@ -2588,7 +2589,7 @@ PY
       else
       apply_render core-applications '
         select(.kind == "Deployment" and
-          (.metadata.name | test("^(control-plane|control-api-gateway|staff-control-center|egress-gateway|secret-broker|automation-scheduler|integration-gateway|integration-synthetic|email-bridge)$")))
+          (.metadata.name | test("^(control-plane|control-api-gateway|staff-control-center|egress-gateway|secret-broker|automation-scheduler|integration-gateway|interaction-gateway|integration-synthetic|email-bridge)$")))
       '
       fi
     fi
@@ -2601,7 +2602,7 @@ PY
         fail 'ClamAV egress gateway is unavailable'
     fi
     for workload in egress-gateway control-plane secret-broker control-api-gateway \
-      staff-control-center automation-scheduler integration-gateway integration-synthetic email-bridge stt-tts-service session-archive artifact-retention; do
+      staff-control-center automation-scheduler integration-gateway interaction-gateway integration-synthetic email-bridge stt-tts-service session-archive artifact-retention; do
       [[ "$workload" != stt-tts-service || "$selected_workload" == stt-tts-service ]] || continue
       [[ "$workload" != session-archive || "$selected_workload" == session-archive ]] || continue
       [[ "$workload" != artifact-retention || "$selected_workload" == artifact-retention ]] || continue

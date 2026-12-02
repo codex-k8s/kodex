@@ -15,10 +15,6 @@ yq -o=json -I=0 '.' "$render" | jq -s -e --arg profile "$profile" \
   all(.[] | select(.kind == "Deployment");
     .spec.template.metadata.annotations["kodex.dev/deployment-profile"] == $profile) and
   ([.[] | select(.kind == "Deployment" and .metadata.name == "interaction-gateway")] as $workloads |
-    if $profile == "web-only" then
-      $workloads == [] and $targets == [] and
-      all(.[]; .metadata.name != "interaction-gateway" and .metadata.name != "interaction-gateway-runtime")
-    else
       ($workloads | length) == 1 and
       ($targets | length) == 1 and $targets[0].role == "AUTHORIZATION_ISSUER" and
       $targets[0].startup_readback_required == true and
@@ -37,8 +33,7 @@ yq -o=json -I=0 '.' "$render" | jq -s -e --arg profile "$profile" \
           .name == "CONTROL_PLANE_INTERACTION_GRANT_TRUST_FILE")) and
       any(.[]; .kind == "NetworkPolicy" and .metadata.name == "control-plane-exact-runtime-paths" and
         any(.spec.ingress[]?.from[]?;
-          .podSelector.matchLabels["app.kubernetes.io/name"] == "interaction-gateway"))
-    end)
+          .podSelector.matchLabels["app.kubernetes.io/name"] == "interaction-gateway")))
 ' >/dev/null || {
   printf 'Local deployment profile render is incomplete or mismatched\n' >&2
   exit 1

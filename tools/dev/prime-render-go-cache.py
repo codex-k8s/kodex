@@ -20,8 +20,7 @@ def main():
     revision = source_state(source, process, clean=False)["revision"]
     cache = exact_path(sys.argv[2], exists=False)
     cache.mkdir(mode=0o755, parents=True, exist_ok=True)
-    modules = list(MODULES if sys.argv[3] == "web-with-mattermost" else MODULES[:-1])
-    result = prime(source, cache, modules, revision, process=process, clean=False, air=True)
+    result = prime(source, cache, list(MODULES), revision, process=process, clean=False, air=True)
     print(json.dumps({"airSHA256": result["airSHA256"]}))
 
 
