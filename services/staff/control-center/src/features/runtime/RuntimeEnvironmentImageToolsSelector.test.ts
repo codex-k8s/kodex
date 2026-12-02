@@ -175,7 +175,11 @@ describe("Состояния выбора собственного подтве�
           fallbackWarn: false,
           messages: {
             ru: {
-              runtime: { exactImage: "Точный образ" },
+              runtime: {
+                exactImage: "Точный образ",
+                directTools: "Программы для прямого вызова",
+                directToolsHelp: "Выбор сохраняет состав программ в образе",
+              },
               roleImages: { generationLabel: "Поколение {generation}" },
             },
           },
@@ -183,12 +187,12 @@ describe("Состояния выбора собственного подтве�
       );
       const html = await renderToString(app);
       if (exact) {
-        expect(html).toContain('class="image-tools-selector__pinned"');
+        expect(html).toContain("image-tools-selector__pinned");
         expect(html).toContain(image.promotedReference);
         expect(html).toContain(image.manifestDigest);
         expect(html).toContain('aria-label="Точный образ · Поколение 3"');
       } else {
-        expect(html).not.toContain('class="image-tools-selector__pinned"');
+        expect(html).not.toContain("image-tools-selector__pinned");
         expect(html).not.toContain(image.promotedReference);
       }
       expect(html).not.toContain('type="checkbox"');
@@ -552,8 +556,8 @@ describe("Состояния выбора собственного подтве�
             ru: {
               common: { loading: "Загрузка" },
               runtime: {
-                verifiedTools: "Проверенные программы",
-                verifiedToolsHelp: "Только подтверждённый состав",
+                directTools: "Программы для прямого вызова",
+                directToolsHelp: "Выбор сохраняет состав программ в образе",
                 selectedToolsCount: "Выбрано {selected} из {total}",
                 chooseImageFirst: "Выберите образ",
                 imageInventoryUnavailable: "Нет подтверждённого состава",

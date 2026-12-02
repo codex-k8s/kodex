@@ -10,6 +10,15 @@ import type {
   RuntimeWebAccessRule,
 } from "@/shared/api/generated/openapi/types.gen";
 
+export function toolDescriptionProblem(description: string) {
+  const trimmed = description.trim();
+  if (!trimmed || trimmed !== description)
+    return "runtime.errors.toolDescriptionRequired";
+  return description.length > 500
+    ? "runtime.errors.toolDescriptionTooLong"
+    : undefined;
+}
+
 const variableName = /^[A-Z_][A-Z0-9_]{0,126}$/;
 const toolCommand = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$/;
 const volumeName = /^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -216,18 +225,11 @@ export function validateEnvironmentInput(
         field: `tools.${String(index)}.command`,
         message: "runtime.errors.toolCommand",
       });
-    if (
-      !item.description.trim() ||
-      item.description.trim() !== item.description
-    )
+    const descriptionProblem = toolDescriptionProblem(item.description);
+    if (descriptionProblem)
       problems.push({
         field: `tools.${String(index)}.description`,
-        message: "runtime.errors.toolDescriptionRequired",
-      });
-    else if (item.description.length > 500)
-      problems.push({
-        field: `tools.${String(index)}.description`,
-        message: "runtime.errors.toolDescriptionTooLong",
+        message: descriptionProblem,
       });
     if (item.usageHint.length > 500)
       problems.push({

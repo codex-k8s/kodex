@@ -8,12 +8,19 @@ import Component from "./RuntimeEnvironmentToolsEditor.vue";
 function renderTools(
   disabled: boolean,
   locale = "ru",
-  availability: { inventoryAvailable?: boolean; loading?: boolean } = {},
+  availability: {
+    inventoryAvailable?: boolean;
+    loading?: boolean;
+    missingDescription?: number;
+  } = {},
 ) {
   const tools = Array.from({ length: 38 }, (_, index) => ({
     name: `Инструмент ${String(index)}`,
     command: `tool-${String(index)}`,
-    description: `Описание ${String(index)}`,
+    description:
+      index === availability.missingDescription
+        ? ""
+        : `Описание ${String(index)}`,
     usageHint: `Подсказка ${String(index)}`,
   }));
   const props = {
@@ -41,13 +48,14 @@ function renderTools(
             loading: "Загрузка",
           },
           runtime: {
-            verifiedTools: "Проверенные инструменты",
-            verifiedToolsHelp: "Проверенный каталог",
+            directTools: "Программы для прямого вызова",
+            directToolsHelp: "Состав программ в образе сохраняется",
             selectedToolsCount: "{selected} / {total}",
             toolDisplayName: "Название",
             toolCommand: "Команда",
             toolUsageHint: "Подсказка",
             imageInventoryUnavailable: "Каталог недоступен",
+            errors: { toolDescriptionRequired: "Добавьте описание" },
           },
         },
       },
@@ -78,7 +86,7 @@ it.each(["ru", "en"])(
     const rendered = await html;
     expect(rendered).toContain('role="region"');
     expect(rendered).toContain('tabindex="0"');
-    expect(rendered).toContain('aria-label="Проверенные инструменты"');
+    expect(rendered).toContain('aria-label="Программы для прямого вызова"');
     expect(rendered).toContain("38 / 38");
     const rows = [
       ...rendered.matchAll(/<article\b[^>]*>([\s\S]*?)<\/article>/g),
@@ -131,6 +139,25 @@ it("ограничивает высоту общего каталога, не о
     ),
   ).toBe(true);
   expect(source).toContain("(tool, index) in catalog");
+  expect(source).toMatch(/\.tool-option\s*\{[^}]*flex: none/);
+});
+
+it("привязывает ошибку к полю описания в своей раскрытой строке", async () => {
+  const { html } = renderTools(false, "ru", { missingDescription: 1 });
+  const rows = [
+    ...(await html).matchAll(/<article\b[^>]*>([\s\S]*?)<\/article>/g),
+  ];
+  const row = rows[1]?.[1] ?? "";
+  const errorId =
+    /<textarea\b[^>]*aria-invalid="true"[^>]*aria-describedby="([^"]+)"/.exec(
+      row,
+    )?.[1];
+  expect(errorId).toBeTruthy();
+  expect(row).toMatch(/<details\b[^>]*open/);
+  expect(row).toContain(`id="${errorId ?? ""}"`);
+  expect(row).toContain("Добавьте описание");
+  expect(rows[0]?.[1]).not.toContain("Добавьте описание");
+  expect(rows[2]?.[1]).not.toContain("Добавьте описание");
 });
 
 it("сворачивает заполненные метаданные, но показывает обязательное незаполненное описание", async () => {

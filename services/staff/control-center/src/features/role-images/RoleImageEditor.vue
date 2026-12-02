@@ -25,6 +25,7 @@ import {
 } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
+import { environmentImageRevision } from "@/features/runtime/environment-image-editor-link";
 
 import RoleImageDockerfileEditor from "@/features/role-images/RoleImageDockerfileEditor.vue";
 import RoleImageLineage from "./RoleImageLineage.vue";
@@ -86,6 +87,9 @@ const { t } = useI18n();
 const localizeServerMessage = useServerMessage();
 const router = useRouter();
 const route = useRoute();
+const linkedImageRevision = computed(() =>
+  environmentImageRevision(route.query, props.recipeRef),
+);
 const store = useRoleImagesStore();
 const platform = usePlatformStore();
 const fieldNamePrefix = `role-image-${useId()}`;
@@ -825,6 +829,25 @@ onBeforeUnmount(() => {
             {{ t("roleImages.promotion") }}
           </button>
         </div>
+      </section>
+
+      <section
+        v-if="recipe && linkedImageRevision"
+        class="panel linked-image-revision"
+      >
+        <strong>{{
+          t(
+            linkedImageRevision.pinned
+              ? "roleImages.environmentImageRevision"
+              : "roleImages.environmentImageSelection",
+          )
+        }}</strong>
+        <span>{{
+          t("roleImages.generationLabel", {
+            generation: linkedImageRevision.generation,
+          })
+        }}</span>
+        <code>{{ linkedImageRevision.artifactRef }}</code>
       </section>
 
       <RoleImageLineage
@@ -1581,6 +1604,16 @@ onBeforeUnmount(() => {
 .select-title-only:has(> select:disabled) > .select-title-only__title,
 .select-title-only:has(> select:disabled) > .select-title-only__arrow {
   opacity: 0.6;
+}
+.linked-image-revision {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  overflow-wrap: anywhere;
+}
+.linked-image-revision code {
+  min-width: 0;
 }
 .image-summary {
   display: grid;

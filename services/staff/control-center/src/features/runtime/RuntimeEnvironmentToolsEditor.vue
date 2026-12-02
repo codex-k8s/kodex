@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { reactive, useId, watch } from "vue";
+import { computed, reactive, useId, watch } from "vue";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import type {
   RoleImageArtifactTool,
   RuntimeEnvironmentTool,
 } from "@/shared/api/generated/openapi/types.gen";
+import { toolDescriptionProblem } from "./environment-form";
 
 const props = defineProps<{
   tools: RuntimeEnvironmentTool[];
@@ -16,6 +17,18 @@ const props = defineProps<{
 }>();
 const fieldPrefix = `environment-tools-${useId()}`;
 const expandedTools = reactive(new Map<string, boolean>());
+const selectedTools = computed(
+  () => new Map(props.tools.map((tool) => [tool.command, tool])),
+);
+const descriptionProblems = computed(
+  () =>
+    new Map(
+      props.tools.map((tool) => [
+        tool.command,
+        toolDescriptionProblem(tool.description),
+      ]),
+    ),
+);
 watch(
   () => props.tools,
   (tools) => {
@@ -24,7 +37,10 @@ watch(
       if (!names.has(name)) expandedTools.delete(name);
     for (const tool of tools)
       if (!expandedTools.has(tool.command))
-        expandedTools.set(tool.command, !tool.description.trim());
+        expandedTools.set(
+          tool.command,
+          Boolean(toolDescriptionProblem(tool.description)),
+        );
   },
   { immediate: true },
 );
@@ -33,7 +49,7 @@ const emit = defineEmits<{
 }>();
 
 function selected(command: string): RuntimeEnvironmentTool | undefined {
-  return props.tools.find((item) => item.command === command);
+  return selectedTools.value.get(command);
 }
 function toggleDetails(command: string, event: Event): void {
   const element = event.currentTarget;
@@ -63,21 +79,13 @@ function toggle(tool: RoleImageArtifactTool): void {
 function update(
   command: string,
   field: "name" | "description" | "usageHint",
-  event: Event,
+  value: string,
 ): void {
   if (props.disabled) return;
-  const target = event.target;
-  if (
-    !(
-      target instanceof HTMLInputElement ||
-      target instanceof HTMLTextAreaElement
-    )
-  )
-    return;
   emit(
     "update:tools",
     props.tools.map((tool) =>
-      tool.command === command ? { ...tool, [field]: target.value } : tool,
+      tool.command === command ? { ...tool, [field]: value } : tool,
     ),
   );
 }
@@ -87,8 +95,8 @@ function update(
   <div class="environment-tools-editor">
     <div class="tool-heading">
       <div>
-        <h3>{{ $t("runtime.verifiedTools") }}</h3>
-        <p>{{ $t("runtime.verifiedToolsHelp") }}</p>
+        <h3>{{ $t("runtime.directTools") }}</h3>
+        <p :id="`${fieldPrefix}-help`">{{ $t("runtime.directToolsHelp") }}</p>
       </div>
       <span class="tool-count">
         {{
@@ -115,7 +123,8 @@ function update(
       v-else-if="catalog.length"
       class="tool-catalog"
       role="region"
-      :aria-label="$t('runtime.verifiedTools')"
+      :aria-label="$t('runtime.directTools')"
+      :aria-describedby="`${fieldPrefix}-help`"
       tabindex="0"
     >
       <article
@@ -157,7 +166,13 @@ function update(
                 :name="`${fieldPrefix}-${index}-name`"
                 maxlength="160"
                 :disabled="disabled"
-                @input="update(tool.name, 'name', $event)"
+                @input="
+                  update(
+                    tool.name,
+                    'name',
+                    ($event.target as HTMLInputElement).value,
+                  )
+                "
               />
             </label>
             <label class="field">
@@ -169,25 +184,41 @@ function update(
                 readonly
               />
             </label>
-            <label class="field field--wide">
-              <span>{{ $t("common.description") }}</span>
+            <div class="field field--wide">
+              <label :for="`${fieldPrefix}-${index}-description`">{{
+                $t("common.description")
+              }}</label>
               <VoiceTextarea
                 class="tool-metadata-editor"
                 :disabled="disabled"
-                :value="selected(tool.name)?.description"
+                :model-value="selected(tool.name)?.description"
+                :id="`${fieldPrefix}-${index}-description`"
+                :aria-invalid="Boolean(descriptionProblems.get(tool.name))"
+                :aria-describedby="
+                  descriptionProblems.get(tool.name)
+                    ? `${fieldPrefix}-${index}-description-error`
+                    : undefined
+                "
                 maxlength="500"
                 required
-                @input="update(tool.name, 'description', $event)"
+                @update:model-value="update(tool.name, 'description', $event)"
               />
-            </label>
+              <small
+                v-if="descriptionProblems.get(tool.name)"
+                :id="`${fieldPrefix}-${index}-description-error`"
+                class="field-error"
+                >{{ $t(descriptionProblems.get(tool.name) ?? "") }}</small
+              >
+            </div>
             <label class="field field--wide">
               <span>{{ $t("runtime.toolUsageHint") }}</span>
               <VoiceTextarea
                 class="tool-metadata-editor"
                 :disabled="disabled"
-                :value="selected(tool.name)?.usageHint"
+                :model-value="selected(tool.name)?.usageHint"
+                :id="`${fieldPrefix}-${index}-usage-hint`"
                 maxlength="500"
-                @input="update(tool.name, 'usageHint', $event)"
+                @update:model-value="update(tool.name, 'usageHint', $event)"
               />
             </label>
           </div>
@@ -205,12 +236,14 @@ function update(
 </template>
 
 <style scoped>
-.environment-tools-editor,
-.tool-catalog {
+.environment-tools-editor {
   display: grid;
   gap: 10px;
+  min-width: 0;
 }
 .tool-catalog {
+  display: flex;
+  flex-direction: column;
   gap: 6px;
   max-height: 360px;
   overflow-y: auto;
@@ -234,14 +267,16 @@ function update(
   white-space: nowrap;
 }
 .tool-heading > span,
-.tool-option small {
+.tool-option > label small {
   color: var(--text-secondary);
   font-size: 0.8rem;
 }
 .tool-option {
   display: grid;
+  flex: none;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
+  min-width: 0;
   min-height: 48px;
   gap: 8px 12px;
   padding: 8px 10px;
@@ -276,6 +311,9 @@ function update(
 .tool-fields .field--wide {
   grid-column: 1 / -1;
 }
+.tool-fields .field {
+  min-width: 0;
+}
 .tool-details > summary {
   cursor: pointer;
   color: var(--text-secondary);
@@ -283,6 +321,8 @@ function update(
 }
 .tool-details[open] {
   grid-column: 1 / -1;
+}
+.tool-details {
   min-width: 0;
 }
 :deep(textarea.tool-metadata-editor) {

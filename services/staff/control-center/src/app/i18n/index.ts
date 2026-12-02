@@ -1893,7 +1893,10 @@ const ru = {
     versionDigest: "Хеш ревизии окружения",
     imageAndTools: "Образ и проверенные инструменты",
     imageAndToolsHelp:
-      "Окружение закрепляет точную опубликованную версию образа и разрешает только проверенные программы.",
+      "Закрепите опубликованную ревизию образа и выберите проверенные программы для прямого вызова через инструменты Kodex.",
+    directTools: "Программы для прямого вызова через инструменты Kodex",
+    directToolsHelp:
+      "Отметьте проверенные программы для прямого вызова. Kodex сверяет запрос с этим списком и правами сотрудника. Описания и подсказки войдут в его инструкции. Выбранные программы остаются установленными в образе.",
     exactImage: "Точная ревизия и хеш образа",
     choosePromotedImage: "Выберите собранный и promoted образ",
     loadingSelectedImage: "Загрузка выбранного образа…",
@@ -2245,6 +2248,10 @@ const ru = {
     },
   },
   roleImages: {
+    editImage: "Редактировать образ",
+    viewImage: "Просмотреть образ",
+    environmentImageRevision: "Ревизия образа в окружении",
+    environmentImageSelection: "Выбранная ревизия образа",
     sourceUnavailable:
       "Исходник недоступен с текущими правами. Сведения об образе и разрешённые действия доступны отдельно.",
     sourceHiddenAfterError:
@@ -6315,6 +6322,10 @@ const en = {
     skipToContent: "Skip to content",
   },
   roleImages: {
+    editImage: "Edit image",
+    viewImage: "View image",
+    environmentImageRevision: "Image revision from the environment",
+    environmentImageSelection: "Selected image revision",
     sourceUnavailable:
       "Source is unavailable with the current permissions. Image metadata and permitted actions remain available separately.",
     sourceHiddenAfterError:
@@ -7070,7 +7081,10 @@ const en = {
     versionDigest: "Environment revision digest",
     imageAndTools: "Image and verified tools",
     imageAndToolsHelp:
-      "The environment must pin an exact promoted image digest and allow only verified executables.",
+      "Pin a published image revision and select verified programs for direct use through Kodex tools.",
+    directTools: "Programs for direct use through Kodex tools",
+    directToolsHelp:
+      "Select verified programs for direct calls. Kodex checks each call against this list and the employee’s permissions. Descriptions and usage hints appear in their instructions. The programs stay installed in the image.",
     exactImage: "Exact image revision and digest",
     choosePromotedImage: "Choose a built and promoted image",
     loadingSelectedImage: "Loading the selected image…",

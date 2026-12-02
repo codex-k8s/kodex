@@ -2,6 +2,7 @@
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import EnvironmentImpactDialog from "@/features/runtime/EnvironmentImpactDialog.vue";
 import RuntimeEnvironmentFieldListsEditor from "@/features/runtime/RuntimeEnvironmentFieldListsEditor.vue";
+import RuntimeEnvironmentImageEditorLink from "@/features/runtime/RuntimeEnvironmentImageEditorLink.vue";
 import RuntimeEnvironmentToolsEditor from "@/features/runtime/RuntimeEnvironmentToolsEditor.vue";
 import { environmentDisplayField } from "@/features/runtime/environment-display-field";
 import {
@@ -251,6 +252,18 @@ const descriptionFieldValue = environmentDisplayField(
 );
 const selectedImage = ref<AsyncEntityOption>();
 const imageArtifact = ref<RoleImageArtifact>();
+const imageEditorTarget = computed(() => {
+  const image = current.value?.currentVersion.image;
+  if (image?.artifactRef === input.imageArtifactRef) return image;
+  const artifact = imageArtifact.value;
+  if (artifact?.ref === input.imageArtifactRef)
+    return {
+      artifactRef: artifact.ref,
+      recipeRef: artifact.recipeRef,
+      recipeGeneration: artifact.recipeGeneration,
+    };
+  return undefined;
+});
 const imageLoading = ref(false);
 const imageProblem = ref<AppProblem>();
 const imageBadgeLabel = computed(() =>
@@ -1639,6 +1652,15 @@ onBeforeUnmount(() => {
                       <p>{{ selectedImage.description }}</p>
                       <code>{{ input.imageArtifactRef }}</code>
                     </details>
+                    <RuntimeEnvironmentImageEditorLink
+                      v-if="imageEditorTarget"
+                      :resource-scope="{ kind: 'PROJECT', projectRef }"
+                      :image="imageEditorTarget"
+                      :pinned="
+                        imageEditorTarget.artifactRef ===
+                        current?.currentVersion.image.artifactRef
+                      "
+                    />
                   </div>
                 </article>
 

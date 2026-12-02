@@ -202,6 +202,30 @@ func TestUnknownCommandClosesLocalFileAdmission(t *testing.T) {
 	}
 }
 
+func TestPublishedWorkspaceProgramsGateDirectCalls(t *testing.T) {
+	handler, _ := handlerFixture(t)
+	handler.store.input.EnvironmentTools = []runtimecontract.RuntimeEnvironmentTool{
+		{Name: "Git", Command: "git", Description: "Inspect the test repository"},
+	}
+	var requests []ExecutorRequest
+	handler.execute = func(_ context.Context, request ExecutorRequest) (CommandResult, error) {
+		requests = append(requests, request)
+		return CommandResult{Status: "SUCCEEDED", Output: "git version 2.54.0\n"}, nil
+	}
+	checked := json.RawMessage(`{"command":"git","arguments":["--version"],"directory":"work","timeout_seconds":1}`)
+	result, err := handler.call(context.Background(), "workspace-program-selected", runtimecontract.WorkspaceToolExecute, checked)
+	if version, ok := result.(CommandResult); err != nil || !ok || version.Status != "SUCCEEDED" || version.Output != "git version 2.54.0\n" {
+		t.Fatalf("selected program result = %#v, %v", result, err)
+	}
+	rejected := json.RawMessage(`{"command":"jq","arguments":["--version"],"directory":"work","timeout_seconds":1}`)
+	if result, err := handler.call(context.Background(), "workspace-program-unselected", runtimecontract.WorkspaceToolExecute, rejected); !errors.Is(err, errExecutor) || result != nil {
+		t.Fatalf("unselected program result = %#v, %v", result, err)
+	}
+	if len(requests) != 1 || requests[0].Command != "git" || requests[0].Binding != handler.store.input.InputDigest {
+		t.Fatalf("executor requests = %#v", requests)
+	}
+}
+
 // TestMCPRequestCancellationStopsTheOwnCommand verifies the actual notification route cancels
 // the active request, never repeats its command, and closes file admission after uncertain I/O.
 // TestMCPRequestCancellationStopsTheOwnCommand проверяет, что actual notification route отменяет
