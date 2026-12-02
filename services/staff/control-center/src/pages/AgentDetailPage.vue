@@ -939,7 +939,7 @@ onBeforeUnmount(() => {
       </template>
 
       <AsyncState
-        :loading="platform.loading.agent"
+        :loading="platform.loading.agent && !agent"
         :problem="platform.problems.agent"
         @retry="load"
       >

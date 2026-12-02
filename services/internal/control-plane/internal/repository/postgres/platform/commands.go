@@ -2729,7 +2729,7 @@ func platformEventKind(eventName string) string {
 	switch eventName {
 	case "PROJECT_CHANGED":
 		return "PROJECT"
-	case "AGENT_CHANGED":
+	case "AGENT_CHANGED", "AGENT_RUNTIME_CHANGED":
 		return "AGENT"
 	case "RUNTIME_ENVIRONMENT_CHANGED":
 		return "RUNTIME_ENVIRONMENT"

@@ -775,6 +775,7 @@ components:
         [
           PROJECT_CHANGED,
           AGENT_CHANGED,
+          AGENT_RUNTIME_CHANGED,
           ARTIFACT_CHANGED,
           INSTRUCTIONS_PUBLISHED,
           WORKFLOW_CHANGED,

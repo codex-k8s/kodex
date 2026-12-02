@@ -974,7 +974,10 @@ onBeforeUnmount(reset);
         </div>
       </article>
 
-      <details class="overlay-panel panel" :open="!advancedCollapsed">
+      <component
+        :is="advancedCollapsed ? 'details' : 'section'"
+        class="overlay-panel panel"
+      >
         <summary v-if="advancedCollapsed" class="overlay-panel__toggle">
           {{ $t("common.advanced") }}
           <span>{{ copy.runtime.overlay }}</span>
@@ -1003,6 +1006,7 @@ onBeforeUnmount(reset);
         </div>
         <OverlayExecutionPreferences
           :content="overlayContent"
+          :published-content="view.publishedOverlay.content"
           :schema="view.overlaySchema"
           :disabled="!canEdit || busy"
           @update:content="updateOverlay"
@@ -1086,7 +1090,7 @@ onBeforeUnmount(reset);
             :min-lines="8"
           />
         </section>
-      </details>
+      </component>
     </div>
   </AsyncState>
 </template>

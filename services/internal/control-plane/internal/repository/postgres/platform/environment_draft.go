@@ -269,18 +269,18 @@ func (repository *Repository) validateEnvironmentDraft(ctx context.Context, tx p
 
 // environmentDraftOutcome builds the draft result and summary without database I/O. When
 // publication returned an environment, it changes the resource reference and aggregate version and
-// includes the existing AGENT_CHANGED event; event persistence and commit belong to the outer
+// includes the existing RUNTIME_ENVIRONMENT_CHANGED event; event persistence and commit belong to the outer
 // command processor.
 // environmentDraftOutcome собирает результат черновика и краткое описание без обращения к БД. Если
 // публикация вернула окружение, меняет ссылку ресурса и версию агрегата и включает существующее
-// событие AGENT_CHANGED; сохранение события и завершение транзакции выполняет внешний обработчик
+// событие RUNTIME_ENVIRONMENT_CHANGED; сохранение события и завершение транзакции выполняет внешний обработчик
 // команды.
 func environmentDraftOutcome(_ scope, draft entity.RuntimeEnvironmentDraft, environment *entity.RuntimeEnvironmentSet, projectID string) commandOutcome {
 	outcome := commandOutcome{result: command.Result{RuntimeEnvironmentDraft: &draft, RuntimeEnvironment: environment},
 		projectID: projectID, projectRef: draft.ProjectRef, resourceKind: "RUNTIME_ENVIRONMENT_DRAFT", resourceRef: draft.Ref,
 		summary: "i18n:RUNTIME_ENVIRONMENT_DRAFT_CHANGED"}
 	if environment != nil {
-		outcome.resourceKind, outcome.resourceRef, outcome.platformEvent = "RUNTIME_ENVIRONMENT", environment.Ref, "AGENT_CHANGED"
+		outcome.resourceKind, outcome.resourceRef, outcome.platformEvent = "RUNTIME_ENVIRONMENT", environment.Ref, "RUNTIME_ENVIRONMENT_CHANGED"
 		outcome.platformAggregateVersion = environment.Version
 	}
 	return outcome

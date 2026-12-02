@@ -223,6 +223,46 @@ const ru = {
     preferencesHelp:
       "Изменения входят в текущий черновик. Сохраните, проверьте и опубликуйте его. Обязательные ограничения маршрута проверяет сервер.",
     repairPreferences: "Сначала исправьте недопустимые поля TOML ниже.",
+    resetRoute: "Сбросить к настройке маршрута",
+    routeDefault: "По умолчанию для маршрута · {value}",
+    routeDefaultUnknown: "Значение не подтверждено",
+    publishedValue: "Опубликовано · {value}",
+    publishedInherited: "Опубликовано с наследованием · {value}",
+    tokenCount: "{value} токенов",
+    fields: {
+      compaction: {
+        label: "Автоматическое сжатие",
+        help: "При заполнении окна OpenCode заменяет часть раннего диалога кратким изложением, чтобы продолжить работу.",
+      },
+      prune: {
+        label: "Сокращение результатов инструментов",
+        help: "OpenCode сокращает старые результаты инструментов в контексте. Исходные записи остаются в истории и аудите.",
+      },
+      window: {
+        label: "Окно контекста",
+        help: "Целевое окно для автоматического сжатия, в токенах. Сброс применяет значение маршрута, указанное ниже.",
+      },
+      optimization: {
+        label: "Подсказки для кеша",
+        help: "Kodex может передавать маршруту подсказки для повторного использования. Провайдер может продолжать кеширование и без подсказок.",
+      },
+      reuseScope: {
+        label: "Область повторного использования",
+        help: "Укажите, где допустимо повторно использовать кеш. Маршрут должен подтверждать эту область.",
+      },
+      noReuse: {
+        label: "Запретить повторное использование",
+        help: "Запрещает повторно использовать кеш другого запроса. Для запрета хранения действует отдельная настройка.",
+      },
+      noStore: {
+        label: "Запретить сохранение кеша",
+        help: "Запрещает сохранять кеш для будущих запросов. Модель может использовать временный кеш во время текущего запроса.",
+      },
+      required: {
+        label: "Требовать выбранную оптимизацию",
+        help: "Если маршрут не подтверждает оптимизацию, запуск останавливается до отправки запроса. Запреты повторного использования и хранения обязательны всегда.",
+      },
+    },
     preferenceValues: {
       true: "Да",
       false: "Нет",
@@ -5216,6 +5256,46 @@ const en = {
     preferencesHelp:
       "Changes belong to the current draft. Save, validate and publish it. The server enforces mandatory route constraints.",
     repairPreferences: "Correct invalid TOML fields below first.",
+    resetRoute: "Reset to route setting",
+    routeDefault: "Route default · {value}",
+    routeDefaultUnknown: "Value unconfirmed",
+    publishedValue: "Published · {value}",
+    publishedInherited: "Published with inheritance · {value}",
+    tokenCount: "{value} tokens",
+    fields: {
+      compaction: {
+        label: "Automatic compaction",
+        help: "When the window fills, OpenCode summarizes earlier parts of the conversation so work can continue.",
+      },
+      prune: {
+        label: "Trimming tool results",
+        help: "OpenCode trims older tool results in context. The original records stay in history and audit.",
+      },
+      window: {
+        label: "Context window",
+        help: "Target window for automatic compaction, in tokens. Reset uses the route value below.",
+      },
+      optimization: {
+        label: "Cache hints",
+        help: "Kodex can send hints about reuse to the route. The provider may still cache requests without hints.",
+      },
+      reuseScope: {
+        label: "Reuse scope",
+        help: "Choose where cache reuse is permitted. The route must confirm that scope.",
+      },
+      noReuse: {
+        label: "Prohibit reuse",
+        help: "Prevents reusing the cache from another request. A separate setting controls storage.",
+      },
+      noStore: {
+        label: "Prohibit cache storage",
+        help: "Prevents storing cache for future requests. The model can use a temporary cache during the current request.",
+      },
+      required: {
+        label: "Require the selected optimization",
+        help: "If the route cannot confirm the optimization, the run stops before sending the request. Reuse and storage prohibitions are always mandatory.",
+      },
+    },
     preferenceValues: {
       true: "Yes",
       false: "No",

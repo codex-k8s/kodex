@@ -3,6 +3,7 @@ import { ChevronDown, X } from "@lucide/vue";
 import { computed, ref, useId, watch } from "vue";
 import type { ProviderAccountUsageContext } from "@/shared/api/generated/openapi/types.gen";
 import { hasCurrentUsage, usageContextKey } from "./usage";
+import { asProblem } from "@/shared/api/problem";
 import ProviderUsageDetails from "./ProviderUsageDetails.vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
@@ -44,6 +45,7 @@ const route = useRoute();
 const open = ref(false);
 const resolved = ref<Record<string, ProviderAccount>>({});
 const resolvingSelection = ref(false);
+const failedSelection = ref(new Set<string>());
 const freshness = ref(Date.now());
 const refreshGeneration = ref(0);
 const contextKey = computed(() => usageContextKey(props.usageContext));
@@ -76,7 +78,8 @@ const selectionEligible = computed(
   () =>
     props.modelValue.length > 0 &&
     selectedAccounts.value.every(
-      ({ account }) =>
+      ({ account, candidate }) =>
+        !failedSelection.value.has(candidate.accountRef) &&
         account !== undefined &&
         account.definitionKey === definitionKey.value &&
         current(account) &&
@@ -149,10 +152,16 @@ watch(
     context: contextKey.value,
     refresh: refreshGeneration.value,
   }),
-  async (selection, _previous, cleanup) => {
+  async (selection, previous, cleanup) => {
     const controller = new AbortController();
     cleanup(() => controller.abort());
-    resolved.value = {};
+    if (
+      selection.key !== previous?.key ||
+      selection.context !== previous?.context
+    ) {
+      resolved.value = {};
+      failedSelection.value = new Set();
+    }
     emit("submission-allowed-change", false);
     if (!selection.key || !selection.refs.length) {
       resolvingSelection.value = false;
@@ -177,14 +186,26 @@ watch(
     if (controller.signal.aborted || selection.context !== contextKey.value)
       return;
     const additions = { ...resolved.value };
-    for (const ref of selection.refs) Reflect.deleteProperty(additions, ref);
-    for (const result of results)
+    const failed = new Set<string>();
+    for (const [index, result] of results.entries()) {
       if (
         result.status === "fulfilled" &&
         Object.is(result.value.definitionKey, selection.key)
-      )
+      ) {
         additions[result.value.ref] = result.value;
+      } else {
+        const ref = selection.refs[index];
+        if (!ref) continue;
+        failed.add(ref);
+        if (result.status === "rejected") {
+          const problem = asProblem(result.reason);
+          if (["unauthorized", "forbidden", "not-found"].includes(problem.kind))
+            Reflect.deleteProperty(additions, ref);
+        }
+      }
+    }
     resolved.value = additions;
+    failedSelection.value = failed;
     freshness.value = Date.now();
     resolvingSelection.value = false;
   },
@@ -259,6 +280,7 @@ function choose(value: string | null | readonly string[]): void {
       const account = resolved.value[item.accountRef];
       return (
         !account ||
+        failedSelection.value.has(item.accountRef) ||
         !hasCurrentUsage(account, props.usageContext) ||
         account.usage?.eligibleForSelection !== true
       );
@@ -369,12 +391,23 @@ function changeWeight(accountRef: string, event: Event): void {
       {{ $t("providerUsage.refresh") }}
     </button>
     <p
-      v-if="
-        !resolvingSelection &&
-        selectedAccounts.some(({ account }) => account && !current(account))
-      "
+      v-if="selectedAccounts.length"
+      class="provider-selector__observation"
+      role="status"
     >
-      {{ $t("providerUsage.stale") }}
+      <span v-if="resolvingSelection">{{
+        $t("providerUsage.refreshingSelection")
+      }}</span>
+      <span v-else-if="failedSelection.size">{{
+        $t("providerUsage.refreshFailed")
+      }}</span>
+      <span
+        v-else-if="
+          selectedAccounts.some(({ account }) => account && !current(account))
+        "
+      >
+        {{ $t("providerUsage.stale") }}
+      </span>
     </p>
     <div v-if="selectedAccounts.length" class="provider-selector__selected">
       <article
@@ -386,7 +419,7 @@ function changeWeight(accountRef: string, event: Event): void {
           ><strong>{{
             item.account?.name ?? $t("providers.accountUnavailable")
           }}</strong
-          ><small>{{
+          ><small v-if="item.account?.externalAccountMasked || !item.account">{{
             item.account?.externalAccountMasked ||
             $t("providers.accountUnavailableHelp")
           }}</small></span
@@ -423,6 +456,12 @@ function changeWeight(accountRef: string, event: Event): void {
   </div>
 </template>
 <style scoped>
+.provider-selector__observation {
+  min-height: 1.4em;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
 .provider-selector {
   display: grid;
   gap: 10px;

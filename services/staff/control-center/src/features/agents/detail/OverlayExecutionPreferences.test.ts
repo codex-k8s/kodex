@@ -18,7 +18,7 @@ afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
 });
 function mount(content: string, disabled = false) {
-  const props = reactive({ content, schema, disabled });
+  const props = reactive({ content, publishedContent: "", schema, disabled });
   const changes: string[] = [];
   let state!: { change(key: string, event: Event): void };
   const renderer = createNoopRenderer();
@@ -78,12 +78,21 @@ it("не меняет readonly документ и не нормализует �
 });
 it("показывает семь настроек, наследование и предупреждение о гарантиях", async () => {
   const html = await renderToString(
-    createSSRApp(Component, { content: "", schema, disabled: true }).use(i18n),
+    createSSRApp(Component, {
+      content: "",
+      publishedContent: "",
+      schema,
+      disabled: true,
+    }).use(i18n),
   );
   expect(html.match(/<select\b/g) ?? []).toHaveLength(7);
   expect(html).toContain("disabled");
   expect(html).toContain("Из настройки маршрута");
-  expect(html).toContain("не доказывает отключение кеша");
+  expect(html).toContain(
+    "Провайдер может продолжать кеширование и без подсказок.",
+  );
+  expect(html).toContain("Опубликовано с наследованием");
+  expect(html).toContain("Сбросить к настройке маршрута");
   expect(html).not.toContain("web_search");
 });
 
@@ -102,7 +111,12 @@ it("окно показывает requested/inherit и не публикует i
   editor.change("context.window_tokens", "");
   expect(parse(editor.props.content)).toEqual({ context: {} });
   const html = await renderToString(
-    createSSRApp(Component, { content: "", schema, disabled: false }).use(i18n),
+    createSSRApp(Component, {
+      content: "",
+      publishedContent: "",
+      schema,
+      disabled: false,
+    }).use(i18n),
   );
   expect(html).toContain('type="text"');
   expect(html).toContain('data-minimum="2049"');

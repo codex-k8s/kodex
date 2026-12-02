@@ -20,6 +20,7 @@ const maximumPlatformFrameBytes = 65536
 var platformEventNames = map[string]string{
 	"PROJECT_CHANGED":                "PROJECT",
 	"AGENT_CHANGED":                  "AGENT",
+	"AGENT_RUNTIME_CHANGED":          "AGENT",
 	"ARTIFACT_CHANGED":               "ARTIFACT",
 	"INSTRUCTIONS_PUBLISHED":         "INSTRUCTIONS",
 	"WORKFLOW_CHANGED":               "WORKFLOW",
