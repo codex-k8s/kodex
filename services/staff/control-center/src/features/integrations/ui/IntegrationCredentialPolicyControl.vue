@@ -141,7 +141,7 @@ const {
 .credential-policy-control,
 .credential-policy-form {
   display: grid;
-  gap: var(--space-2);
+  gap: 8px;
 }
 .credential-policy-control > button {
   justify-self: start;

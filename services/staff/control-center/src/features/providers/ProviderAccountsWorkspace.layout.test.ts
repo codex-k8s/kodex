@@ -19,6 +19,11 @@ const lifecycle = readFileSync(
   "utf8",
 );
 
+const badgeStyles = readFileSync(
+  new URL("../../app/styles/base.css", import.meta.url),
+  "utf8",
+);
+
 describe("provider account layout", () => {
   it("сжимает предков таблицы до viewport и переносит мобильные действия под поиск", () => {
     expect(workspace).toMatch(
@@ -106,11 +111,11 @@ describe("provider account layout", () => {
   });
 
   it("переносит длинный статус внутри ячейки, сохраняя индикатор и локальный scroll таблицы", () => {
-    expect(workspace).toMatch(
-      /\.provider-account-row :deep\(\.status-badge\)\s*\{[^}]*max-width: 100%;[^}]*white-space: normal;/,
+    expect(badgeStyles).toMatch(
+      /\.status-badge\s*\{[^}]*max-width: 100%;[^}]*white-space: nowrap;/,
     );
-    expect(workspace).toMatch(
-      /\.provider-account-row :deep\(\.status-badge__dot\)\s*\{\s*flex-shrink: 0;/,
+    expect(badgeStyles).toMatch(
+      /\.status-badge--message\s*\{[^}]*background: transparent;[^}]*white-space: normal;[^}]*overflow-wrap: anywhere;/,
     );
     expect(workspace).toMatch(
       /\.provider-account-list\s*\{[^}]*min-width: 0;[^}]*overflow: auto;/,

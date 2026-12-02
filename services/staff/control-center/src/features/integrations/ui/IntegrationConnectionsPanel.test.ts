@@ -2,6 +2,7 @@ import { kubernetesIdentitySetupMessages } from "../kubernetes-identity-setup-me
 import { kubernetesResourceMaterialMessages } from "../kubernetes-resource-material-messages";
 import { renderToString } from "@vue/server-renderer";
 import { createI18n } from "vue-i18n";
+import { createMemoryHistory, createRouter } from "vue-router";
 import { createSSRApp, h } from "vue";
 import { describe, expect, it } from "vitest";
 
@@ -95,7 +96,11 @@ const messages = {
       edit: "Изменить",
       delete: "Удалить",
     },
+    personalConnections: { title: "Мои подключения" },
     integrations: {
+      credentialsReadyShort: "Настроено",
+      credentialsOptionalShort: "Не требуются",
+      personalCredentialLocation: "Настройте личные реквизиты в разделе",
       credentialsConfigured: "Учётные данные настроены",
       credentialsNotConfigured: "Учётные данные не настроены",
       configureCredential: "Настроить учётные данные",
@@ -153,11 +158,23 @@ async function renderPanel(
   app.use(
     createI18n({ legacy: false, locale: "ru", messages, missingWarn: false }),
   );
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      {
+        path: "/integrations",
+        name: "integrations",
+        component: { render: () => null },
+      },
+    ],
+  });
+  app.use(router);
+  await router.push("/integrations");
   return renderToString(app);
 }
 
 describe("IntegrationConnectionsPanel", () => {
-  it("показывает полный локализованный статус personal policy вместо служебного ключа", async () => {
+  it("показывает локализованную ссылку для настройки личных реквизитов", async () => {
     const html = await renderPanel(
       [
         {
@@ -169,8 +186,9 @@ describe("IntegrationConnectionsPanel", () => {
       ],
       true,
     );
-    expect(html).toContain(
-      "Каждый пользователь добавляет личный ключ в разделе «Мои подключения»",
+    expect(html).toContain("Настройте личные реквизиты в разделе");
+    expect(html).toMatch(
+      /href="\/integrations\?section=personal"[^>]*>Мои подключения/,
     );
     expect(html).not.toContain("i18n:INTEGRATION_CREDENTIAL_PERSONAL_REQUIRED");
     expect(html).not.toContain("Настроить учётные данные");
@@ -198,7 +216,8 @@ describe("IntegrationConnectionsPanel", () => {
     expect(html).toContain("Изменить");
     expect(html).toContain("Удалить");
     expect(html).not.toMatch(/<button[^>]*disabled/);
-    expect(html).toContain("Не требуются");
+    expect(html).toContain("Настроено");
+    expect(html).not.toContain("Не требуются");
     expect(html).not.toContain("Учётные данные настроены");
   });
 

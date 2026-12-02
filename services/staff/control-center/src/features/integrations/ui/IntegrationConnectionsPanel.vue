@@ -94,25 +94,38 @@ function canPrepareKubernetesMaterial(
     delivery.brokerPurpose === "KUBERNETES_TARGET"
   );
 }
+function usesPersonalCredential(connection: IntegrationConnection): boolean {
+  return (
+    !needsBinding(connection) &&
+    connection.definitionKey !== "email" &&
+    connection.credentialPolicy === "INITIATOR_REQUIRED" &&
+    readCredentialDelivery(connection.credentialDelivery)?.kind !== "NONE"
+  );
+}
+
+function credentialStatus(
+  connection: IntegrationConnection,
+): "READY" | "NOT_REQUIRED" | "NEEDS_ATTENTION" {
+  if (needsBinding(connection)) return "NEEDS_ATTENTION";
+  if (connection.definitionKey === "email")
+    return connection.state === "CONNECTED" ? "READY" : "NEEDS_ATTENTION";
+  if (readCredentialDelivery(connection.credentialDelivery)?.kind === "NONE")
+    return "NOT_REQUIRED";
+  return connection.credentialsConfigured ? "READY" : "NEEDS_ATTENTION";
+}
+
 function credentialLabel(connection: IntegrationConnection): string {
   if (needsBinding(connection))
-    return t("integrations.openapiTemplateNeedsBinding");
-  if (connection.definitionKey === "email")
-    return t(
-      connection.state === "CONNECTED"
-        ? "integrations.credentialsConfigured"
-        : "personalConnections.mailSetupNeeded",
-    );
-  const delivery = readCredentialDelivery(connection.credentialDelivery);
-  if (delivery?.kind === "NONE")
-    return t("integrations.credentialsNotRequired");
-  if (connection.credentialPolicy === "PROJECT_SHARED")
-    return t(
-      connection.credentialsConfigured
-        ? "integrations.credentialsConfigured"
-        : "integrations.credentialsNotConfigured",
-    );
-  return t("integrations.personalCredentialAction");
+    return t("integrations.openapiTemplateNextStep");
+  const status = credentialStatus(connection);
+  if (status === "READY") return t("integrations.credentialsReadyShort");
+  if (status === "NOT_REQUIRED")
+    return t("integrations.credentialsOptionalShort");
+  return t(
+    connection.definitionKey === "email"
+      ? "personalConnections.mailSetupNeeded"
+      : "integrations.credentialsNotConfigured",
+  );
 }
 function activeGrantCount(connection: IntegrationConnection): number {
   return connection.grants.filter((grant) => grant.enabled).length;
@@ -220,61 +233,77 @@ function capabilityPreview(connection: IntegrationConnection): string {
             </td>
             <td><StatusBadge :state="connection.state" /></td>
             <td>
-              <IntegrationCredentialPolicyControl
-                :connection="connection"
-                :definition="definition(connection)"
-                :blocked="!!busyRef"
-                @changed="emit('policy-changed')"
-              />
-              <details v-if="canPrepareKubernetesMaterial(connection)">
-                <summary>
-                  {{ t("kubernetesIdentitySetup.sharedTitle") }}
-                </summary>
-                <KubernetesIdentitySetupPanel
-                  :context="{
-                    connectionRef: connection.ref,
-                    connectionVersion: connection.version,
-                    expectedVersion: connection.version,
-                    policy: 'PROJECT_SHARED',
-                    requirements: connection.kubernetesSetupRequirements,
-                    available: true,
-                    enabled:
-                      connection.state !== 'DISABLED' &&
-                      connection.state !== 'DELETED',
-                  }"
-                  :disabled="!!busyRef || !!loading"
+              <div class="connection-credentials">
+                <IntegrationCredentialPolicyControl
+                  :connection="connection"
+                  :definition="definition(connection)"
+                  :blocked="!!busyRef"
                   @changed="emit('policy-changed')"
                 />
-              </details>
-              <details v-if="canPrepareKubernetesMaterial(connection)">
-                <summary>{{ t("kubernetesResourceMaterial.title") }}</summary>
-                <KubernetesResourceMaterialPanel
-                  :context="{
-                    connectionRef: connection.ref,
-                    connectionVersion: connection.version,
-                    expectedVersion: connection.version,
-                    policy: 'PROJECT_SHARED',
-                    available: true,
-                    enabled:
-                      connection.state !== 'DISABLED' &&
-                      connection.state !== 'DELETED',
-                  }"
-                  :disabled="!!busyRef || !!loading"
+                <details v-if="canPrepareKubernetesMaterial(connection)">
+                  <summary>
+                    {{ t("kubernetesIdentitySetup.sharedTitle") }}
+                  </summary>
+                  <KubernetesIdentitySetupPanel
+                    :context="{
+                      connectionRef: connection.ref,
+                      connectionVersion: connection.version,
+                      expectedVersion: connection.version,
+                      policy: 'PROJECT_SHARED',
+                      requirements: connection.kubernetesSetupRequirements,
+                      available: true,
+                      enabled:
+                        connection.state !== 'DISABLED' &&
+                        connection.state !== 'DELETED',
+                    }"
+                    :disabled="!!busyRef || !!loading"
+                    @changed="emit('policy-changed')"
+                  />
+                </details>
+                <details v-if="canPrepareKubernetesMaterial(connection)">
+                  <summary>{{ t("kubernetesResourceMaterial.title") }}</summary>
+                  <KubernetesResourceMaterialPanel
+                    :context="{
+                      connectionRef: connection.ref,
+                      connectionVersion: connection.version,
+                      expectedVersion: connection.version,
+                      policy: 'PROJECT_SHARED',
+                      available: true,
+                      enabled:
+                        connection.state !== 'DISABLED' &&
+                        connection.state !== 'DELETED',
+                    }"
+                    :disabled="!!busyRef || !!loading"
+                  />
+                </details>
+                <p
+                  v-if="usesPersonalCredential(connection)"
+                  class="connection-credentials__hint"
+                >
+                  <Info :size="16" aria-hidden="true" />
+                  <span>
+                    {{ t("integrations.personalCredentialLocation") }}
+                    <RouterLink
+                      :to="{
+                        name: 'integrations',
+                        query: { section: 'personal' },
+                      }"
+                    >
+                      {{ t("personalConnections.title") }}
+                    </RouterLink>
+                  </span>
+                </p>
+                <StatusBadge
+                  v-else
+                  :state="credentialStatus(connection)"
+                  :variant="
+                    credentialStatus(connection) === 'NEEDS_ATTENTION'
+                      ? 'message'
+                      : 'badge'
+                  "
+                  :label="credentialLabel(connection)"
                 />
-              </details>
-              <StatusBadge
-                :state="
-                  connection.credentialsConfigured && !needsBinding(connection)
-                    ? 'READY'
-                    : 'NEEDS_ATTENTION'
-                "
-                :label="credentialLabel(connection)"
-              />
-              <small
-                v-if="needsBinding(connection)"
-                :title="t('integrations.openapiTemplateNextStep')"
-                >{{ t("integrations.openapiTemplateNextStep") }}</small
-              >
+              </div>
             </td>
             <td>
               <span>{{
@@ -476,6 +505,25 @@ function capabilityPreview(connection: IntegrationConnection): string {
   display: grid;
   gap: 14px;
   min-width: 0;
+}
+.connection-credentials {
+  display: grid;
+  min-width: 0;
+  justify-items: start;
+  gap: 8px;
+}
+.connection-credentials__hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  line-height: 1.4;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.connection-credentials__hint > svg {
+  flex: 0 0 auto;
+  margin-top: 0.1em;
 }
 .panel-heading {
   display: flex;
