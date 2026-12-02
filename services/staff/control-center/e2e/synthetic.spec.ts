@@ -845,6 +845,7 @@ for (const { width, height, part, title, navigationOnly } of [
       if (!project) throw new Error("Missing synthetic project");
       let subscriptionReads = 0;
       let telegramActive = false;
+      let extraChannel = false;
       await page.route("**/api/v1/integration-connections**", (route) =>
         new URL(route.request().url()).searchParams.get("definitionKey") ===
         "telegram"
@@ -861,6 +862,20 @@ for (const { width, height, part, title, navigationOnly } of [
           await route.fulfill({
             json: {
               canManage: true,
+              launchChannels: telegramActive
+                ? [
+                    { ref: "tgs_navigation", kind: "TELEGRAM" },
+                    ...(extraChannel
+                      ? [
+                          {
+                            ref: "tgs_personal_fixture",
+                            kind: "TELEGRAM",
+                            displayName: "Личный Telegram",
+                          },
+                        ]
+                      : []),
+                  ]
+                : [],
               ...(telegramActive && {
                 subscription: {
                   ref: "tgs_navigation",
@@ -916,7 +931,7 @@ for (const { width, height, part, title, navigationOnly } of [
         "Только Control Center",
       );
       const channelLink = notifications.getByRole("link", {
-        name: "Выбрать канал проекта",
+        name: "Настроить уведомления",
       });
       await expect(channelLink).toHaveAttribute(
         "href",
@@ -929,30 +944,52 @@ for (const { width, height, part, title, navigationOnly } of [
       await task.fill("Черновик задачи");
       telegramActive = true;
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(notifications.getByRole("status")).toContainText(
-        "Control Center и Telegram",
-      );
+      const onlyControlCenter = notifications.getByRole("radio", {
+        name: "Только Control Center",
+      });
+      const withTelegram = notifications.getByRole("radio", {
+        name: "Control Center + Telegram",
+      });
+      await expect(onlyControlCenter).toBeChecked();
+      await withTelegram.check();
+      await expect(task).toHaveValue("Черновик задачи");
       await expect(
         page
           .getByRole("definition")
-          .filter({ hasText: "Control Center и Telegram" }),
+          .filter({ hasText: "Control Center + Telegram" }),
       ).toBeVisible();
-      await expect(task).toHaveValue("Черновик задачи");
+      await page.reload();
+      await expect(withTelegram).toBeChecked();
+
+      extraChannel = true;
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await notifications
+        .getByText("Дополнительные каналы · выбрано 1")
+        .click();
+      await expect(
+        notifications.getByRole("checkbox", { name: "Telegram", exact: true }),
+      ).toBeChecked();
+      await notifications
+        .getByRole("checkbox", { name: "Личный Telegram" })
+        .check();
+      await expect(
+        notifications.getByText("Дополнительные каналы · выбрано 2"),
+      ).toBeVisible();
 
       const launchOnlyProject = projects[1];
       if (!launchOnlyProject) throw new Error("Missing launch-only project");
       await page.route(
         `**/api/v1/projects/${launchOnlyProject.ref}/telegram-subscription`,
-        () => {
-          throw new Error(
-            "Project editor status must not load for a launch-only role",
-          );
-        },
+        (route) =>
+          route.fulfill({
+            json: {
+              canManage: false,
+              launchChannels: [{ ref: "tgs_navigation", kind: "TELEGRAM" }],
+            },
+          }),
       );
       await page.goto(`/projects/${launchOnlyProject.ref}/runs/new`);
-      await expect(notifications.getByRole("status")).toContainText(
-        "По настройкам проекта",
-      );
+      await expect(onlyControlCenter).toBeChecked();
       await expect(channelLink).toHaveCount(0);
 
       const kubernetesRun = syntheticCatalogRun(144, project.ref);

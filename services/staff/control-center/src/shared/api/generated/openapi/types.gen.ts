@@ -7,6 +7,17 @@ export type ClientOptions = {
 export type TelegramSubscriptionReadback = {
     subscription?: TelegramSubscription;
     canManage: boolean;
+    launchChannels?: Array<RunNotificationChannel>;
+};
+
+export type RunNotificationChannel = {
+    ref: OpaqueRef;
+    kind: 'TELEGRAM';
+    displayName?: string;
+};
+
+export type RunNotificationSelection = {
+    channelRefs: Array<OpaqueRef>;
 };
 
 export type InteractionDeliveryPage = {
@@ -3750,6 +3761,7 @@ export type RunInput = {
     };
     attachmentSetRef?: OpaqueRef;
     sessionRef?: OpaqueRef;
+    notificationSelection?: RunNotificationSelection;
 };
 
 export type RunCommand = {
@@ -3762,6 +3774,7 @@ export type TurnInput = {
     nodeRef?: OpaqueRef;
     task: string;
     attachmentSetRef?: OpaqueRef;
+    notificationSelection?: RunNotificationSelection;
 };
 
 export type RunPage = {

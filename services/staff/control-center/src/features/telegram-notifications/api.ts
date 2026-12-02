@@ -4,11 +4,31 @@ import {
   listInteractionDeliveries,
   listIntegrationConnections,
 } from "@/shared/api/generated/openapi/sdk.gen";
-import type { TelegramSubscriptionInput } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  RunNotificationChannel,
+  TelegramSubscriptionInput,
+} from "@/shared/api/generated/openapi/types.gen";
 import { requestSignal } from "@/shared/api/client";
 import { unwrap } from "@/shared/api/problem";
 import { mutate } from "@/shared/api/mutation";
 import { subscriptionView, deliveryView, type ConnectionChoice } from "./model";
+
+function isLaunchChannel(value: unknown): value is RunNotificationChannel {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "kind" in value &&
+    value.kind === "TELEGRAM" &&
+    "ref" in value &&
+    typeof value.ref === "string" &&
+    /^[A-Za-z0-9_-]{8,128}$/.test(value.ref) &&
+    (!("displayName" in value) ||
+      (typeof value.displayName === "string" &&
+        value.displayName.trim() === value.displayName &&
+        Boolean(value.displayName) &&
+        Array.from(value.displayName).length <= 80))
+  );
+}
 
 export async function readSubscription(
   projectRef: string,
@@ -28,7 +48,21 @@ export async function readSubscription(
       : subscriptionView(data.subscription, projectRef);
   if (subscription && subscription.canManage !== data.canManage)
     throw new Error("Telegram subscription eligibility changed");
-  return { subscription, canManage: data.canManage };
+  const launchChannels: unknown = data.launchChannels;
+  if (
+    launchChannels !== undefined &&
+    (!Array.isArray(launchChannels) ||
+      launchChannels.length > 8 ||
+      !launchChannels.every(isLaunchChannel) ||
+      new Set(launchChannels.map(({ ref }) => ref)).size !==
+        launchChannels.length)
+  )
+    throw new Error("Launch notification channels are invalid");
+  return {
+    subscription,
+    canManage: data.canManage,
+    ...(launchChannels === undefined ? {} : { launchChannels }),
+  };
 }
 
 // Одна попытка команды. Неоднозначная ошибка требует авторитетного чтения, а не продления срока повтором.

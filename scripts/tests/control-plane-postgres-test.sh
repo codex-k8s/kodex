@@ -265,6 +265,12 @@ if [[ "$test_pattern" == --shared-integration-health-development ]]; then
   owner_test='^TestSharedIntegrationHealthOwnerComponent$'
   test_pattern=--review-qa-upgrade
 fi
+if [[ "$test_pattern" == --run-notification-selection ]]; then
+  volume_owner=true
+  upgrade_test='^TestRunNotificationSelectionSchema$'
+  owner_test='^Test(RunNotificationSelectionComponent|TelegramSubscriptionOwnerComponent)$'
+  test_pattern=--review-qa-upgrade
+fi
 if [[ "$test_pattern" == --telegram-notifications-owner || "$test_pattern" == --telegram-notifications-owner-after-kubernetes ]]; then
   volume_owner=true
   upgrade_test='^TestTelegramNotificationsOwnerSeed$'

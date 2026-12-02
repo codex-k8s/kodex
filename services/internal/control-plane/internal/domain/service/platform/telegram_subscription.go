@@ -60,6 +60,19 @@ func (service *Service) GetTelegramSubscription(ctx context.Context, principal v
 	return owner.GetTelegramSubscription(ctx, resolved, projectRef)
 }
 
+// TelegramLaunchChannel resolves the checked principal before reading the bounded channel projection.
+// TelegramLaunchChannel разрешает проверенного инициатора до чтения ограниченной проекции канала.
+func (service *Service) TelegramLaunchChannel(ctx context.Context, principal value.Principal, projectRef string) (string, error) {
+	owner, resolved, err := service.telegramOwner(ctx, principal)
+	if err != nil {
+		return "", err
+	}
+	if projectRef == "" {
+		return "", errs.ErrInvalid
+	}
+	return owner.TelegramLaunchChannel(ctx, resolved, projectRef)
+}
+
 // ListInteractionDeliveries carries bounded page locators to the owner; each returned Run must remain eligible for this same principal.
 // ListInteractionDeliveries передаёт ограниченные page locators владельцу; каждый возвращённый Run должен оставаться доступным тому же principal.
 func (service *Service) ListInteractionDeliveries(ctx context.Context, principal value.Principal, filter query.Filter) ([]entity.InteractionDeliveryView, string, error) {

@@ -36,6 +36,12 @@ import NewRunFilePicker, {
 import NewRunSessionPicker, {
   type NewRunSessionPickerLabels,
 } from "@/features/new-run/components/NewRunSessionPicker.vue";
+import NewRunNotificationChannels from "@/features/new-run/components/NewRunNotificationChannels.vue";
+import {
+  notificationPreferenceKey,
+  readNotificationPreference,
+  saveNotificationPreference,
+} from "@/features/new-run/notification-preferences";
 import NewRunSessionPolicy from "@/features/new-run/components/NewRunSessionPolicy.vue";
 import { type NewRunTargetType } from "@/features/new-run/model";
 import { usePlatformStore } from "@/features/platform/store";
@@ -86,9 +92,13 @@ const currentUserName = computed(
 const canLaunch = computed(() =>
   project.value?.nextActions.includes("CREATE_RUN"),
 );
-const notificationProject = computed(() =>
-  project.value?.nextActions.includes("EDIT") ? projectRef.value : undefined,
-);
+const notificationOwner = computed(() => {
+  const user = platform.bootstrap?.currentUser.ref;
+  const organization = platform.bootstrap?.organizationRef;
+  if (!user || !organization || !canLaunch.value) return undefined;
+  return notificationPreferenceKey(organization, user, projectRef.value);
+});
+const preferredNotificationRefs = ref<string[]>([]);
 const notificationSubscription =
   ref<Awaited<ReturnType<typeof readSubscription>>>();
 const notificationStatus = ref<"LOADING" | "READY" | "UNAVAILABLE">("LOADING");
@@ -96,8 +106,8 @@ let notificationRequest: AbortController | undefined;
 
 async function refreshNotificationChannel(): Promise<void> {
   notificationRequest?.abort();
-  const ref = notificationProject.value;
-  if (!ref) return;
+  if (!notificationOwner.value) return;
+  const ref = projectRef.value;
   const controller = new AbortController();
   notificationRequest = controller;
   try {
@@ -107,14 +117,16 @@ async function refreshNotificationChannel(): Promise<void> {
     notificationStatus.value = "READY";
   } catch {
     if (controller.signal.aborted) return;
-    notificationSubscription.value = undefined;
     notificationStatus.value = "UNAVAILABLE";
   }
 }
 
 watch(
-  notificationProject,
-  () => {
+  notificationOwner,
+  (owner) => {
+    preferredNotificationRefs.value = owner
+      ? readNotificationPreference(owner)
+      : [];
     notificationSubscription.value = undefined;
     notificationStatus.value = "LOADING";
     void refreshNotificationChannel();
@@ -131,19 +143,56 @@ onScopeDispose(() => {
   window.removeEventListener("focus", onNotificationFocus);
 });
 
+const notificationChannels = computed(() =>
+  notificationSubscription.value?.launchChannels?.map((channel) => ({
+    ref: channel.ref,
+    label: channel.displayName ?? t("runs.newRun.telegramChannel"),
+  })),
+);
+const selectedNotificationRefs = computed(() =>
+  (notificationChannels.value ?? [])
+    .filter(({ ref }) => preferredNotificationRefs.value.includes(ref))
+    .map(({ ref }) => ref),
+);
+function selectNotificationChannels(refs: string[]): void {
+  if (!notificationOwner.value || !notificationChannels.value) return;
+  preferredNotificationRefs.value = notificationChannels.value
+    .filter(({ ref }) => refs.includes(ref))
+    .map(({ ref }) => ref);
+  saveNotificationPreference(
+    notificationOwner.value,
+    preferredNotificationRefs.value,
+  );
+}
 const notificationSummary = computed(() => {
-  if (!notificationProject.value)
-    return t("runs.newRun.projectNotificationSettings");
+  if (notificationChannels.value) {
+    const labels = notificationChannels.value
+      .filter(({ ref }) => selectedNotificationRefs.value.includes(ref))
+      .map(({ label }) => label);
+    return labels.length
+      ? t("runs.newRun.controlCenterAndChannels", {
+          channels: labels.join(", "),
+        })
+      : t("runs.controlCenterOnly");
+  }
   if (notificationStatus.value === "LOADING") return t("common.loading");
   if (notificationStatus.value === "UNAVAILABLE")
-    return t("runs.newRun.notificationReadUnavailable");
-  return notificationSubscription.value?.subscription?.state === "ACTIVE"
-    ? t("runs.newRun.controlCenterAndTelegram")
+    return t("runs.newRun.projectNotificationSettings");
+  if (!notificationSubscription.value?.canManage)
+    return t("runs.newRun.projectNotificationSettings");
+  return notificationSubscription.value.subscription?.state === "ACTIVE"
+    ? t("runs.newRun.controlCenterAndChannels", {
+        channels: t("runs.newRun.telegramChannel"),
+      })
     : t("runs.controlCenterOnly");
 });
 const notificationDetail = computed(() => {
-  if (notificationStatus.value !== "READY") return undefined;
-  const state = notificationSubscription.value?.subscription?.state;
+  if (
+    !notificationSubscription.value?.canManage ||
+    notificationChannels.value?.length
+  )
+    return undefined;
+  const state = notificationSubscription.value.subscription?.state;
   if (state === "ACTIVE") return t("runs.newRun.projectTelegramEnabled");
   return t(
     state
@@ -151,10 +200,11 @@ const notificationDetail = computed(() => {
       : "telegramNotifications.absent",
   );
 });
-const canChooseChannel = computed(
+const canManageNotifications = computed(
   () =>
-    notificationProject.value !== undefined &&
-    (notificationSubscription.value?.canManage ?? true),
+    notificationSubscription.value?.canManage ??
+    project.value?.nextActions.includes("EDIT") ??
+    false,
 );
 const busy = ref(false);
 const problem = ref<AppProblem>();
@@ -556,6 +606,9 @@ async function submit(): Promise<void> {
   busy.value = true;
   problem.value = undefined;
   try {
+    const notificationSelection = notificationChannels.value
+      ? { channelRefs: selectedNotificationRefs.value }
+      : undefined;
     const attachmentSetRef = await attachmentComposer.value?.finalize();
     const run =
       sessionMode.value === "CONTINUE" && selectedSession.value
@@ -563,6 +616,7 @@ async function submit(): Promise<void> {
             runRef: selectedSession.value.ref,
             task: form.task.trim(),
             ...(attachmentSetRef ? { attachmentSetRef } : {}),
+            ...(notificationSelection ? { notificationSelection } : {}),
           })
         : await platform.launch({
             projectRef: projectRef.value,
@@ -572,6 +626,7 @@ async function submit(): Promise<void> {
             task: form.task.trim(),
             ...(selectedWorkflow.value ? { input: workflowInput() } : {}),
             ...(attachmentSetRef ? { attachmentSetRef } : {}),
+            ...(notificationSelection ? { notificationSelection } : {}),
           });
     await router.push(runPath(run.ref, projectRef.value));
   } catch (error) {
@@ -906,7 +961,7 @@ watch(
             </section>
 
             <section
-              class="panel new-run-section"
+              class="panel new-run-section new-run-section--notifications"
               aria-labelledby="new-run-notifications-title"
             >
               <header class="section-heading">
@@ -914,34 +969,42 @@ watch(
                   {{ $t("runs.notifications") }}
                 </h2>
               </header>
-              <div class="new-run-notifications" role="status">
-                <strong>{{ notificationSummary }}</strong>
-                <small v-if="notificationDetail">{{
-                  notificationDetail
-                }}</small>
+              <div class="new-run-notifications">
+                <NewRunNotificationChannels
+                  v-if="notificationChannels?.length"
+                  :channels="notificationChannels"
+                  :model-value="selectedNotificationRefs"
+                  @update:model-value="selectNotificationChannels"
+                />
+                <div v-else class="new-run-notifications__status" role="status">
+                  <strong>{{ notificationSummary }}</strong>
+                  <small v-if="notificationDetail">{{
+                    notificationDetail
+                  }}</small>
+                </div>
+                <RouterLink
+                  v-if="canManageNotifications"
+                  :to="{
+                    name: 'integrations',
+                    query: { section: 'communications', projectRef },
+                  }"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  {{ $t("runs.newRun.configureNotifications") }}
+                </RouterLink>
+                <button
+                  v-if="
+                    notificationStatus === 'UNAVAILABLE' &&
+                    canManageNotifications
+                  "
+                  class="button"
+                  type="button"
+                  @click="refreshNotificationChannel"
+                >
+                  {{ $t("vfs.refresh") }}
+                </button>
               </div>
-              <RouterLink
-                v-if="canChooseChannel"
-                :to="{
-                  name: 'integrations',
-                  query: { section: 'communications', projectRef },
-                }"
-                class="button"
-                target="_blank"
-                rel="noopener"
-              >
-                {{ $t("runs.newRun.chooseNotificationChannel") }}
-              </RouterLink>
-              <button
-                v-if="
-                  notificationProject && notificationStatus === 'UNAVAILABLE'
-                "
-                class="button"
-                type="button"
-                @click="refreshNotificationChannel"
-              >
-                {{ $t("vfs.refresh") }}
-              </button>
             </section>
           </div>
 
@@ -1306,10 +1369,21 @@ watch(
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.new-run-section--notifications {
+  align-self: start;
+  gap: 8px;
+}
 .new-run-notifications {
   display: grid;
-  gap: 4px;
-  margin-bottom: 10px;
+  align-content: start;
+  gap: 8px;
+}
+.new-run-notifications__status {
+  display: grid;
+  gap: 3px;
+}
+.new-run-notifications > a {
+  justify-self: start;
 }
 .new-run-notifications small {
   color: var(--text-secondary);

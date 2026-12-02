@@ -1338,6 +1338,10 @@ type WorkflowInput struct {
 	Draft                                               *entity.WorkflowVersion
 }
 
+// RunNotificationSelection carries only proposed channel references. An empty selection suppresses external delivery.
+// RunNotificationSelection несёт только предложенные ссылки каналов. Пустой выбор исключает внешнюю доставку.
+type RunNotificationSelection struct{ ChannelRefs []string }
+
 // LaunchRunInput proposes exact project/target/session plus task/title/source, bounded attachment
 // context and structured input; actor/root ownership is assigned outside this payload.
 // LaunchRunInput предлагает точные проект, цель, сессию, задачу, название, источник, контекст вложений
@@ -1346,6 +1350,7 @@ type LaunchRunInput struct {
 	ProjectRef, Title, TitleSource, Task, SessionRef, Source, AttachmentSetRef, AttachmentPurpose string
 	Target                                                                                        entity.RunTarget
 	Input                                                                                         map[string]any
+	Notifications                                                                                 *RunNotificationSelection `json:",omitempty"`
 }
 
 // SessionTurnInput pins a new task/attachment set to exact session/run/node and expected
@@ -1355,6 +1360,7 @@ type LaunchRunInput struct {
 type SessionTurnInput struct {
 	SessionRef, RunRef, NodeRef, Task, AttachmentSetRef string
 	ExpectedPromptContextDigest                         string
+	Notifications                                       *RunNotificationSelection `json:",omitempty"`
 }
 
 // RunCommandInput supplies an exact run reference and human reason for specialized cancellation/retry

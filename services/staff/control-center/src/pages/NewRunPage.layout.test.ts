@@ -46,12 +46,16 @@ describe("NewRunPage layout", () => {
     expect(source).not.toContain("Boolean(form.title.trim())");
   });
 
-  it("показывает фактический канал проекта и ведёт к настройкам без потери черновика", () => {
+  it("передаёт выбор каналов для нового запуска и продолжения", () => {
     expect(source).toContain("readSubscription(ref, controller.signal)");
-    expect(source).toContain('subscription?.state === "ACTIVE"');
-    expect(template).not.toContain('name="new-run-notification"');
+    expect(
+      source.match(
+        /\.\.\.\(notificationSelection \? \{ notificationSelection \} : \{\}\)/g,
+      ),
+    ).toHaveLength(2);
+    expect(template).toContain("<NewRunNotificationChannels");
     expect(template.match(/{{ notificationSummary }}/g)).toHaveLength(2);
-    expect(template).toContain("runs.newRun.chooseNotificationChannel");
+    expect(template).toContain("runs.newRun.configureNotifications");
     expect(template).toContain('target="_blank"');
   });
 
