@@ -94,13 +94,10 @@ const submissionAllowed = computed(
       ({ account }) => account?.usage?.allowedToSubmit === true,
     ),
 );
-const eligibilityState = computed<ProviderAccountEligibilityState>(() =>
-  resolvingSelection.value
-    ? "CONNECTING"
-    : selectionEligible.value
-      ? "READY"
-      : "UNAVAILABLE",
-);
+const eligibilityState = computed<ProviderAccountEligibilityState>(() => {
+  if (selectionEligible.value) return "READY";
+  return resolvingSelection.value ? "CONNECTING" : "UNAVAILABLE";
+});
 const labels = computed(() => ({
   label: t("providers.selectorLabel"),
   searchPlaceholder: t("providers.searchPlaceholder"),
@@ -145,31 +142,28 @@ async function loadAccounts(
   };
 }
 watch(
-  () => ({
-    key: definitionKey.value,
-    refs: [...selectedRefs.value],
-    opened: open.value,
-    context: contextKey.value,
-    refresh: refreshGeneration.value,
-  }),
-  async (selection, previous, cleanup) => {
+  [
+    definitionKey,
+    () => selectedRefs.value.join("|"),
+    contextKey,
+    refreshGeneration,
+  ],
+  async ([key, , context], previous, cleanup) => {
+    const refs = [...selectedRefs.value];
     const controller = new AbortController();
     cleanup(() => controller.abort());
-    if (
-      selection.key !== previous?.key ||
-      selection.context !== previous?.context
-    ) {
+    if (key !== previous[0] || context !== previous[2]) {
       resolved.value = {};
       failedSelection.value = new Set();
     }
     emit("submission-allowed-change", false);
-    if (!selection.key || !selection.refs.length) {
+    if (!key || !refs.length) {
       resolvingSelection.value = false;
       return;
     }
     resolvingSelection.value = true;
     const results = await Promise.allSettled(
-      selection.refs.map(async (ref) => {
+      refs.map(async (ref) => {
         const account = await loadProviderAccount(
           ref,
           controller.signal,
@@ -183,18 +177,17 @@ watch(
         return account;
       }),
     );
-    if (controller.signal.aborted || selection.context !== contextKey.value)
-      return;
+    if (controller.signal.aborted || context !== contextKey.value) return;
     const additions = { ...resolved.value };
     const failed = new Set<string>();
     for (const [index, result] of results.entries()) {
       if (
         result.status === "fulfilled" &&
-        Object.is(result.value.definitionKey, selection.key)
+        Object.is(result.value.definitionKey, key)
       ) {
         additions[result.value.ref] = result.value;
       } else {
-        const ref = selection.refs[index];
+        const ref = refs[index];
         if (!ref) continue;
         failed.add(ref);
         if (result.status === "rejected") {
@@ -395,7 +388,7 @@ function changeWeight(accountRef: string, event: Event): void {
       class="provider-selector__observation"
       role="status"
     >
-      <span v-if="resolvingSelection">{{
+      <span v-if="resolvingSelection && !selectionEligible">{{
         $t("providerUsage.refreshingSelection")
       }}</span>
       <span v-else-if="failedSelection.size">{{

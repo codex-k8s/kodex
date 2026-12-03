@@ -48,10 +48,20 @@ func STTPolicyProjectionOperations() map[string]string {
 // KubernetesFileCleanupRepairOperation обозначает команду владельца для сверки исчерпанной очистки FILE.
 const KubernetesFileCleanupRepairOperation = "platform.integrations.kubernetes.file.cleanup.repair"
 
+// ReadBrandingOperation selects the authenticated organization branding read.
+// ReadBrandingOperation выбирает чтение оформления организации проверенного субъекта.
+const ReadBrandingOperation = "platform.query.branding.get"
+
+// UpdateBrandingOperation selects the versioned organization branding replacement.
+// UpdateBrandingOperation выбирает версионную замену оформления организации.
+const UpdateBrandingOperation = "platform.command.branding.update"
+
 // ControlAPIGatewayOperations returns the closed owner-facing operation-to-RPC map used by the control API gateway.
 // ControlAPIGatewayOperations возвращает закрытое соответствие операций владельца и RPC для control API gateway.
 func ControlAPIGatewayOperations() map[string]string {
 	return map[string]string{
+		ReadBrandingOperation:                                     controlplanev1.PlatformQueryService_GetBranding_FullMethodName,
+		UpdateBrandingOperation:                                   controlplanev1.PlatformCommandService_UpdateBranding_FullMethodName,
 		"platform.integrations.kubernetes.file.list":              controlplanev1.ManagedKubernetesFileService_ListManagedKubernetesFileInputs_FullMethodName,
 		"platform.integrations.kubernetes.file.get":               controlplanev1.ManagedKubernetesFileService_GetManagedKubernetesFileInput_FullMethodName,
 		"platform.integrations.ssh.setup.begin":                   controlplanev1.ManagedSSHIdentitySetupService_BeginSSHIdentitySetup_FullMethodName,

@@ -76,6 +76,7 @@ function categoryLabel(category: string): string {
           {{ t("integrationsRedesign.catalogTitle") }}
         </h2>
       </div>
+      <slot name="actions" />
       <span class="result-count">{{
         t("integrationsRedesign.packageCount", { count: packages.length })
       }}</span>

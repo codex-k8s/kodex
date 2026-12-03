@@ -576,6 +576,7 @@ type Repository interface {
 	// principal, without running bootstrap itself.
 	// GetBootstrapState читает установку, onboarding, исполнителя, роль и помощника для разрешённого
 	// principal, не выполняя bootstrap.
+	GetBranding(context.Context, value.Principal) (entity.Branding, error)
 	GetBootstrapState(context.Context, value.Principal) (BootstrapState, error)
 	// GetPlatformEventCursor returns the resolved organization reference and current platform sequence for
 	// realtime initialization, not an event publication or a tenant selector from payload.

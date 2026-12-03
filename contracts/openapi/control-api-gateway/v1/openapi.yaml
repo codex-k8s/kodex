@@ -7023,6 +7023,40 @@ paths:
                 { $ref: "#/components/schemas/AssistantPlanDecisionResponse" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /api/v1/branding:
+    get:
+      tags: [Administration]
+      operationId: getBranding
+      responses:
+        "200":
+          description: Название и логотип для текущего участника организации
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Branding" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [Administration]
+      operationId: updateBranding
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateBrandingRequest" }
+      responses:
+        "200":
+          description: Версия сохранённого оформления
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version]
+                properties:
+                  version: { type: integer, format: int64, minimum: 1 }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/administration:
     get:
       tags: [Administration]
@@ -24231,6 +24265,29 @@ components:
             maxItems: 20,
             items: { $ref: "#/components/schemas/Artifact" },
           }
+    Branding:
+      type: object
+      required: [version]
+      properties:
+        displayName: { type: string, maxLength: 80 }
+        logoPng:
+          type: string
+          format: byte
+          maxLength: 349528
+          description: Перекодированный PNG до 256 КиБ и до 256 × 256 пикселей
+        version: { type: integer, format: int64, minimum: 1 }
+        canEdit: { type: boolean }
+    UpdateBrandingRequest:
+      type: object
+      additionalProperties: false
+      description: Полная замена оформления. Пустое или пропущенное поле сбрасывает соответствующее переопределение.
+      properties:
+        displayName: { type: string, maxLength: 80 }
+        logoImage:
+          type: string
+          format: byte
+          maxLength: 349528
+          description: PNG или JPEG до 256 КиБ и до 256 × 256 пикселей
     AdministrationState:
       type: object
       additionalProperties: false

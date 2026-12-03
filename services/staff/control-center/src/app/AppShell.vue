@@ -45,6 +45,7 @@ import { resolveAssistantContext } from "@/features/assistant/context";
 import { useAssistantStore } from "@/features/assistant/store";
 import { useAccessStore } from "@/features/access/store";
 import { usePlatformStore } from "@/features/platform/store";
+import { brandingLogoSource } from "@/features/branding/model";
 import OnboardingReturn from "@/features/onboarding/components/OnboardingReturn.vue";
 import { useOnboardingStore } from "@/features/onboarding/store";
 import { useRealtimeStore } from "@/features/realtime/store";
@@ -88,6 +89,18 @@ const roleImages = useRoleImagesStore();
 const runtime = useRuntimeStore();
 const session = useSessionStore();
 synchronizeSessionBootstrap(session, platform);
+const brandName = computed(() => platform.branding?.displayName || "Kodex");
+const brandLogo = computed(() =>
+  brandingLogoSource(platform.branding?.logoPng),
+);
+watch(
+  () => platform.bootstrap?.organizationRef,
+  (organization, previous) => {
+    if (organization && organization !== previous) void platform.loadBranding();
+  },
+  { immediate: true },
+);
+
 useSpeechInput();
 const { locale, t } = useI18n();
 const serverMessage = useServerMessage();
@@ -588,14 +601,20 @@ onBeforeUnmount(() => {
       >
         <Menu :size="20" aria-hidden="true" />
       </button>
-      <RouterLink class="brand" to="/" aria-label="Kodex">
+      <RouterLink
+        class="brand"
+        to="/"
+        :aria-label="brandName"
+        :title="brandName"
+      >
         <span class="brand-mark" aria-hidden="true">
-          <img src="/logo.png" alt="" /> </span
-        ><span>Kodex</span>
+          <img :src="brandLogo" alt="" />
+        </span>
+        <span class="brand-name">{{ brandName }}</span>
       </RouterLink>
       <div class="topbar-project-picker">
         <ProjectPicker
-          :key="route.fullPath"
+          :key="projectRef"
           :project="project"
           @select="changeProject"
         />

@@ -47,6 +47,7 @@ import {
   getArtifact,
   getArtifactImpact,
   getBootstrapState,
+  getBranding,
   getIntegrationConnection,
   getOverview,
   getProject,
@@ -81,6 +82,7 @@ import {
   removeProjectMembership,
   removePlatformMembership,
   updateAgent,
+  updateBranding,
   updateIntegrationConnection,
   updateProject,
   updateRoleImageRecipe,
@@ -100,6 +102,7 @@ import type {
   AssistantConversation,
   AuditEvent,
   BootstrapState,
+  Branding,
   GateResolution,
   IntegrationConnection,
   IntegrationConnectionCommand,
@@ -139,6 +142,7 @@ import type {
   SearchResultPage,
   SystemAssistant,
   TurnInput,
+  UpdateBrandingRequest,
   UserSummary,
   Workflow,
   WorkflowCommand,
@@ -222,6 +226,7 @@ type QueryKey =
   | "members"
   | "memberCandidates"
   | "administration"
+  | "branding"
   | "audit"
   | "auditMore";
 
@@ -258,6 +263,7 @@ export const usePlatformStore = defineStore("platform", () => {
   const bootstrap = ref<BootstrapState>();
   const overview = ref<Overview>();
   const administration = ref<AdministrationState>();
+  const branding = ref<Branding>();
   const capabilities = ref<PlatformCapability[]>([]);
   const runtimes = reactive<Record<string, RuntimeSelection>>({});
   const searchResults = ref<SearchResult[]>([]);
@@ -1604,6 +1610,52 @@ export const usePlatformStore = defineStore("platform", () => {
     );
     memberships[result.data.ref] = result.data;
     return result.data;
+  }
+
+  async function readBranding(signal: AbortSignal): Promise<Branding> {
+    const { data } = await unwrap(getBranding({ signal, cache: "no-store" }));
+    if (!Number.isSafeInteger(data.version) || data.version < 1)
+      throw new Error("Branding version is invalid");
+    return data;
+  }
+
+  function applyBranding(value: Branding): void {
+    if (!branding.value || value.version >= branding.value.version)
+      setSnapshotValue(branding, value);
+  }
+
+  async function loadBranding(): Promise<void> {
+    if (loading.branding) return;
+    await query("branding", () => readBranding(requestSignal()), applyBranding);
+  }
+
+  async function saveBranding(
+    body: UpdateBrandingRequest,
+    version: number,
+    key: string,
+  ): Promise<Branding> {
+    const signal = ownerRequestSignal();
+    const { data: receipt } = await mutateWithRetry(
+      (headers) =>
+        updateBranding({
+          headers: versionedHeaders(headers),
+          body,
+          signal: requestSignal(signal),
+        }),
+      version,
+      key,
+    );
+    assertOwnerRequest(signal);
+    const current = await readBranding(requestSignal(signal));
+    assertOwnerRequest(signal);
+    if (
+      !Number.isSafeInteger(receipt.version) ||
+      receipt.version <= version ||
+      current.version < receipt.version
+    )
+      throw new Error("Branding readback does not match the saved version");
+    applyBranding(current);
+    return current;
   }
 
   async function loadAdministration(): Promise<void> {
@@ -3241,6 +3293,7 @@ export const usePlatformStore = defineStore("platform", () => {
     bootstrap.value = undefined;
     overview.value = undefined;
     administration.value = undefined;
+    branding.value = undefined;
     capabilities.value = [];
     searchResults.value = [];
     searchNextPageToken.value = undefined;
@@ -3282,6 +3335,7 @@ export const usePlatformStore = defineStore("platform", () => {
     bootstrap,
     overview,
     administration,
+    branding,
     capabilities,
     runtimes,
     searchResults,
@@ -3391,6 +3445,8 @@ export const usePlatformStore = defineStore("platform", () => {
     savePlatformMembership,
     revokePlatformMembership,
     loadAdministration,
+    loadBranding,
+    saveBranding,
     loadAudit,
     loadMoreAudit,
     loadCapabilities,

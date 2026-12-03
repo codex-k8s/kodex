@@ -5970,6 +5970,27 @@ export type Overview = {
     recentArtifacts: Array<Artifact>;
 };
 
+export type Branding = {
+    displayName?: string;
+    /**
+     * Перекодированный PNG до 256 КиБ и до 256 × 256 пикселей
+     */
+    logoPng?: string;
+    version: number;
+    canEdit?: boolean;
+};
+
+/**
+ * Полная замена оформления. Пустое или пропущенное поле сбрасывает соответствующее переопределение.
+ */
+export type UpdateBrandingRequest = {
+    displayName?: string;
+    /**
+     * PNG или JPEG до 256 КиБ и до 256 × 256 пикселей
+     */
+    logoImage?: string;
+};
+
 export type AdministrationState = {
     profile: 'WEB_ONLY' | 'WEB_WITH_OPTIONAL_ADAPTERS';
     coreReady: boolean;
@@ -15501,6 +15522,63 @@ export type RejectAssistantPlanResponses = {
 };
 
 export type RejectAssistantPlanResponse = RejectAssistantPlanResponses[keyof RejectAssistantPlanResponses];
+
+export type GetBrandingData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/branding';
+};
+
+export type GetBrandingErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type GetBrandingError = GetBrandingErrors[keyof GetBrandingErrors];
+
+export type GetBrandingResponses = {
+    /**
+     * Название и логотип для текущего участника организации
+     */
+    200: Branding;
+};
+
+export type GetBrandingResponse = GetBrandingResponses[keyof GetBrandingResponses];
+
+export type UpdateBrandingData = {
+    body: UpdateBrandingRequest;
+    headers: {
+        'X-CSRF-Token': string;
+        'Idempotency-Key': string;
+        'If-Match': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/branding';
+};
+
+export type UpdateBrandingErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type UpdateBrandingError = UpdateBrandingErrors[keyof UpdateBrandingErrors];
+
+export type UpdateBrandingResponses = {
+    /**
+     * Версия сохранённого оформления
+     */
+    200: {
+        version: number;
+    };
+};
+
+export type UpdateBrandingResponse = UpdateBrandingResponses[keyof UpdateBrandingResponses];
 
 export type GetAdministrationData = {
     body?: never;

@@ -152,7 +152,7 @@
     "field": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["key", "type", "required"],
+      "required": ["key", "type"],
       "properties": {
         "key": { "$ref": "#/$defs/key" },
         "label": { "type": "string", "maxLength": 120, "pattern": "^[^\\u0000\\r\\n]*$" },
@@ -171,7 +171,7 @@
             "PUBLIC_IP"
           ]
         },
-        "required": { "type": "boolean" },
+        "required": { "type": "boolean", "default": false },
         "maximumLength": { "type": "integer", "minimum": 1, "maximum": 349528 },
         "allowEmpty": {
           "type": "boolean",

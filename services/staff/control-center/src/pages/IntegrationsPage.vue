@@ -932,6 +932,51 @@ watch([dialog, githubCreate], ([open, github], _previous, onCleanup) => {
     }
   })();
 });
+const canManageDefinitions = ref(false);
+watch(
+  [
+    activeSection,
+    () => platform.bootstrap?.organizationRef,
+    () => platform.bootstrap?.platformRole,
+  ],
+  ([section, organizationRef], _previous, onCleanup) => {
+    if (section !== "CATALOG" || !organizationRef) {
+      canManageDefinitions.value = false;
+      return;
+    }
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    void (async () => {
+      try {
+        const { data } = await unwrap(
+          queryEffectiveAccess({
+            body: {
+              target: {
+                kind: "ORGANIZATION",
+                resourceKind: "ORGANIZATION",
+                resourceRef: organizationRef,
+              },
+              permissionKeys: ["organization.manage"],
+            },
+            headers: { "X-CSRF-Token": csrfToken() },
+            signal: requestSignal(controller.signal),
+          }),
+        );
+        if (controller.signal.aborted) return;
+        const [decision] = data.items;
+        canManageDefinitions.value =
+          data.items.length === 1 &&
+          decision?.permissionKey === "organization.manage" &&
+          decision.target.kind === "ORGANIZATION" &&
+          decision.target.resourceRef === organizationRef &&
+          decision.decision === "ALLOWED";
+      } catch {
+        if (!controller.signal.aborted) canManageDefinitions.value = false;
+      }
+    })();
+  },
+  { immediate: true },
+);
 function changeGitHubMode(
   mode: IntegrationConnection["credentialPolicy"],
 ): void {
@@ -1897,7 +1942,32 @@ onBeforeUnmount(() => {
                     },
                   })
               "
-            />
+            >
+              <template #actions>
+                <RouterLink
+                  v-if="canManageDefinitions"
+                  class="button"
+                  :to="{
+                    name: 'configuration-catalog',
+                    params: { kind: 'INTEGRATION_DEFINITION' },
+                  }"
+                >
+                  {{ $t("integrationsRedesign.customIntegrationCatalog") }}
+                </RouterLink>
+                <RouterLink
+                  v-if="canManageDefinitions"
+                  class="button button--primary"
+                  :to="{
+                    name: 'configuration-catalog',
+                    params: { kind: 'INTEGRATION_DEFINITION' },
+                    query: { assistantImportOpen: '1' },
+                  }"
+                >
+                  <Plus :size="16" aria-hidden="true" />
+                  {{ $t("integrationsRedesign.addCustomIntegration") }}
+                </RouterLink>
+              </template>
+            </IntegrationCatalogPanel>
           </div>
 
           <IntegrationGrantsPanel

@@ -123,6 +123,7 @@ const (
 	PlatformQueryService_GetRuntimeEnvironmentImpact_FullMethodName                   = "/controlplane.v1.PlatformQueryService/GetRuntimeEnvironmentImpact"
 	PlatformQueryService_GetRuntimeSecretImpact_FullMethodName                        = "/controlplane.v1.PlatformQueryService/GetRuntimeSecretImpact"
 	PlatformQueryService_ListInteractionIdentities_FullMethodName                     = "/controlplane.v1.PlatformQueryService/ListInteractionIdentities"
+	PlatformQueryService_GetBranding_FullMethodName                                   = "/controlplane.v1.PlatformQueryService/GetBranding"
 )
 
 // PlatformQueryServiceClient is the client API for PlatformQueryService service.
@@ -238,6 +239,7 @@ type PlatformQueryServiceClient interface {
 	GetRuntimeEnvironmentImpact(ctx context.Context, in *GetRuntimeEnvironmentImpactRequest, opts ...grpc.CallOption) (*GetRuntimeEnvironmentImpactResponse, error)
 	GetRuntimeSecretImpact(ctx context.Context, in *GetRuntimeSecretImpactRequest, opts ...grpc.CallOption) (*GetRuntimeSecretImpactResponse, error)
 	ListInteractionIdentities(ctx context.Context, in *ListInteractionIdentitiesRequest, opts ...grpc.CallOption) (*ListInteractionIdentitiesResponse, error)
+	GetBranding(ctx context.Context, in *GetBrandingRequest, opts ...grpc.CallOption) (*GetBrandingResponse, error)
 }
 
 type platformQueryServiceClient struct {
@@ -1288,6 +1290,16 @@ func (c *platformQueryServiceClient) ListInteractionIdentities(ctx context.Conte
 	return out, nil
 }
 
+func (c *platformQueryServiceClient) GetBranding(ctx context.Context, in *GetBrandingRequest, opts ...grpc.CallOption) (*GetBrandingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetBrandingResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_GetBranding_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PlatformQueryServiceServer is the server API for PlatformQueryService service.
 // All implementations must embed UnimplementedPlatformQueryServiceServer
 // for forward compatibility.
@@ -1401,6 +1413,7 @@ type PlatformQueryServiceServer interface {
 	GetRuntimeEnvironmentImpact(context.Context, *GetRuntimeEnvironmentImpactRequest) (*GetRuntimeEnvironmentImpactResponse, error)
 	GetRuntimeSecretImpact(context.Context, *GetRuntimeSecretImpactRequest) (*GetRuntimeSecretImpactResponse, error)
 	ListInteractionIdentities(context.Context, *ListInteractionIdentitiesRequest) (*ListInteractionIdentitiesResponse, error)
+	GetBranding(context.Context, *GetBrandingRequest) (*GetBrandingResponse, error)
 	mustEmbedUnimplementedPlatformQueryServiceServer()
 }
 
@@ -1722,6 +1735,9 @@ func (UnimplementedPlatformQueryServiceServer) GetRuntimeSecretImpact(context.Co
 }
 func (UnimplementedPlatformQueryServiceServer) ListInteractionIdentities(context.Context, *ListInteractionIdentitiesRequest) (*ListInteractionIdentitiesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListInteractionIdentities not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) GetBranding(context.Context, *GetBrandingRequest) (*GetBrandingResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetBranding not implemented")
 }
 func (UnimplementedPlatformQueryServiceServer) mustEmbedUnimplementedPlatformQueryServiceServer() {}
 func (UnimplementedPlatformQueryServiceServer) testEmbeddedByValue()                              {}
@@ -3616,6 +3632,24 @@ func _PlatformQueryService_ListInteractionIdentities_Handler(srv interface{}, ct
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformQueryService_GetBranding_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetBrandingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).GetBranding(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_GetBranding_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).GetBranding(ctx, req.(*GetBrandingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PlatformQueryService_ServiceDesc is the grpc.ServiceDesc for PlatformQueryService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -4039,6 +4073,10 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "ListInteractionIdentities",
 			Handler:    _PlatformQueryService_ListInteractionIdentities_Handler,
 		},
+		{
+			MethodName: "GetBranding",
+			Handler:    _PlatformQueryService_GetBranding_Handler,
+		},
 	},
 	Streams:  []grpc.StreamDesc{},
 	Metadata: "controlplane/v1/control_plane.proto",
@@ -4222,6 +4260,7 @@ const (
 	PlatformCommandService_ApproveManagedConfigurationGitWriteBack_FullMethodName   = "/controlplane.v1.PlatformCommandService/ApproveManagedConfigurationGitWriteBack"
 	PlatformCommandService_RejectManagedConfigurationGitWriteBack_FullMethodName    = "/controlplane.v1.PlatformCommandService/RejectManagedConfigurationGitWriteBack"
 	PlatformCommandService_CancelManagedConfigurationGitWriteBack_FullMethodName    = "/controlplane.v1.PlatformCommandService/CancelManagedConfigurationGitWriteBack"
+	PlatformCommandService_UpdateBranding_FullMethodName                            = "/controlplane.v1.PlatformCommandService/UpdateBranding"
 )
 
 // PlatformCommandServiceClient is the client API for PlatformCommandService service.
@@ -4412,6 +4451,7 @@ type PlatformCommandServiceClient interface {
 	ApproveManagedConfigurationGitWriteBack(ctx context.Context, in *ApproveManagedConfigurationGitWriteBackRequest, opts ...grpc.CallOption) (*ApproveManagedConfigurationGitWriteBackResponse, error)
 	RejectManagedConfigurationGitWriteBack(ctx context.Context, in *RejectManagedConfigurationGitWriteBackRequest, opts ...grpc.CallOption) (*RejectManagedConfigurationGitWriteBackResponse, error)
 	CancelManagedConfigurationGitWriteBack(ctx context.Context, in *CancelManagedConfigurationGitWriteBackRequest, opts ...grpc.CallOption) (*CancelManagedConfigurationGitWriteBackResponse, error)
+	UpdateBranding(ctx context.Context, in *UpdateBrandingRequest, opts ...grpc.CallOption) (*UpdateBrandingResponse, error)
 }
 
 type platformCommandServiceClient struct {
@@ -6219,6 +6259,16 @@ func (c *platformCommandServiceClient) CancelManagedConfigurationGitWriteBack(ct
 	return out, nil
 }
 
+func (c *platformCommandServiceClient) UpdateBranding(ctx context.Context, in *UpdateBrandingRequest, opts ...grpc.CallOption) (*UpdateBrandingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateBrandingResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_UpdateBranding_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PlatformCommandServiceServer is the server API for PlatformCommandService service.
 // All implementations must embed UnimplementedPlatformCommandServiceServer
 // for forward compatibility.
@@ -6407,6 +6457,7 @@ type PlatformCommandServiceServer interface {
 	ApproveManagedConfigurationGitWriteBack(context.Context, *ApproveManagedConfigurationGitWriteBackRequest) (*ApproveManagedConfigurationGitWriteBackResponse, error)
 	RejectManagedConfigurationGitWriteBack(context.Context, *RejectManagedConfigurationGitWriteBackRequest) (*RejectManagedConfigurationGitWriteBackResponse, error)
 	CancelManagedConfigurationGitWriteBack(context.Context, *CancelManagedConfigurationGitWriteBackRequest) (*CancelManagedConfigurationGitWriteBackResponse, error)
+	UpdateBranding(context.Context, *UpdateBrandingRequest) (*UpdateBrandingResponse, error)
 	mustEmbedUnimplementedPlatformCommandServiceServer()
 }
 
@@ -6947,6 +6998,9 @@ func (UnimplementedPlatformCommandServiceServer) RejectManagedConfigurationGitWr
 }
 func (UnimplementedPlatformCommandServiceServer) CancelManagedConfigurationGitWriteBack(context.Context, *CancelManagedConfigurationGitWriteBackRequest) (*CancelManagedConfigurationGitWriteBackResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CancelManagedConfigurationGitWriteBack not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) UpdateBranding(context.Context, *UpdateBrandingRequest) (*UpdateBrandingResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateBranding not implemented")
 }
 func (UnimplementedPlatformCommandServiceServer) mustEmbedUnimplementedPlatformCommandServiceServer() {
 }
@@ -10109,6 +10163,24 @@ func _PlatformCommandService_CancelManagedConfigurationGitWriteBack_Handler(srv 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformCommandService_UpdateBranding_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateBrandingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).UpdateBranding(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_UpdateBranding_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).UpdateBranding(ctx, req.(*UpdateBrandingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PlatformCommandService_ServiceDesc is the grpc.ServiceDesc for PlatformCommandService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -10803,6 +10875,10 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CancelManagedConfigurationGitWriteBack",
 			Handler:    _PlatformCommandService_CancelManagedConfigurationGitWriteBack_Handler,
+		},
+		{
+			MethodName: "UpdateBranding",
+			Handler:    _PlatformCommandService_UpdateBranding_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
