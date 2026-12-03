@@ -212,6 +212,46 @@ for (const width of [390, 2900]) {
     for (const targetType of ["AGENT", "WORKFLOW"] as const) {
       saved = savedSchedule(targetType);
       await page.goto("/e2e/fixtures/automation-preview.html");
+      const editor = page.getByRole("dialog", {
+        name: "Изменить автоматизацию",
+      });
+      const discard = page.getByRole("dialog", {
+        name: "Несохранённые изменения",
+      });
+      const reopen = page.getByRole("button", {
+        name: "Изменить автоматизацию",
+      });
+      await editor.getByRole("textbox", { name: "Название" }).focus();
+      await page.keyboard.press("Escape");
+      await expect(editor).toHaveCount(0);
+      await expect(discard).toHaveCount(0);
+      await reopen.click();
+
+      await editor
+        .getByRole("textbox", { name: "Название" })
+        .fill("Локальный черновик");
+      await editor
+        .getByLabel("Задача", { exact: true })
+        .fill("Введённая задача");
+      await page.keyboard.press("Escape");
+      await discard
+        .getByRole("button", { name: "Продолжить редактирование" })
+        .click();
+      await expect(
+        editor.getByRole("textbox", { name: "Название" }),
+      ).toHaveValue("Локальный черновик");
+      await expect(editor.getByLabel("Задача", { exact: true })).toHaveValue(
+        "Введённая задача",
+      );
+
+      await editor.getByRole("button", { name: "Отмена", exact: true }).click();
+      await discard
+        .getByRole("button", { name: "Закрыть без сохранения" })
+        .click();
+      await expect(editor).toHaveCount(0);
+      await expect(page.locator("#submitted")).toHaveText("");
+      await reopen.click();
+
       await expect(page.getByLabel("Задача", { exact: true })).toHaveValue(
         "Сохранённая задача",
       );
