@@ -1,7 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, useId } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { KeyRound, RefreshCw, Search } from "@lucide/vue";
+import {
+  KeyRound,
+  Mail,
+  PackageOpen,
+  Plus,
+  RefreshCw,
+  Search,
+} from "@lucide/vue";
 import {
   personalConnectionAllows,
   usePersonalConnections,
@@ -15,12 +22,56 @@ import KubernetesResourceMaterialPanel from "./KubernetesResourceMaterialPanel.v
 import KubernetesIdentitySetupPanel from "./KubernetesIdentitySetupPanel.vue";
 import { isPersonalKubernetesSetup } from "../kubernetes-identity-setup-api";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import ModalDialog from "@/shared/ui/ModalDialog.vue";
+import PersonalEmailConnectionsPanel from "./PersonalEmailConnectionsPanel.vue";
+import { usePersonalEmailConnections } from "../personal-email-connections";
+import type { IntegrationDefinition } from "@/shared/api/generated/openapi/types.gen";
+import { githubSetupText } from "../github-setup-text";
 
-const { t } = useI18n();
+const props = defineProps<{
+  includeMail?: boolean;
+  definitions?: Readonly<Record<string, IntegrationDefinition>>;
+  setupConnectionRef?: string;
+  embeddedModel?: ReturnType<typeof usePersonalConnections>;
+  focusedConnectionRef?: string;
+}>();
+const { t, locale } = useI18n();
+const setupText = computed(() => githubSetupText(locale.value));
 const prefix = useId();
-const model = usePersonalConnections();
+const model =
+  props.embeddedModel ??
+  usePersonalConnections(undefined, props.setupConnectionRef);
+const mailbox =
+  props.includeMail && !props.setupConnectionRef
+    ? usePersonalEmailConnections()
+    : undefined;
+const addView = ref<"TYPE" | "EMAIL">();
+const mailboxItems = computed(
+  () =>
+    mailbox?.items.value.filter(
+      (item) => item.ownership.policy === "INITIATOR_REQUIRED",
+    ) ?? [],
+);
+const mailboxProblem = computed(() => mailbox?.problem.value);
+const mailboxLoading = computed(() => mailbox?.loading.value ?? false);
+const mailboxBusy = computed(() => mailbox?.busy.value ?? false);
+const pendingMailbox = computed(() => Boolean(mailbox?.pending.value));
+const loadingAny = computed(() => loading.value || mailboxLoading.value);
+const canLoadMore = computed(() =>
+  Boolean(nextPageToken.value || mailbox?.nextPageToken.value),
+);
+function loadAll(more = false): void {
+  if (mailbox && !more) mailbox.query.value = query.value;
+  void model.load(more);
+  void mailbox?.load(more);
+}
+function suspend(): void {
+  model.suspend();
+  mailbox?.suspend();
+}
 const {
   items,
+  setupConnection,
   query,
   nextPageToken,
   loading,
@@ -33,37 +84,131 @@ const {
   unavailable,
 } = model;
 const entries = computed(() =>
-  items.value.map((connection) => ({
-    connection,
-    sshContext: personalSSHSetupContext(connection),
-  })),
+  items.value
+    .filter(
+      (connection) =>
+        (!props.focusedConnectionRef ||
+          connection.connectionRef === props.focusedConnectionRef) &&
+        !mailboxItems.value.some(
+          (item) => item.ownership.connectionRef === connection.connectionRef,
+        ) &&
+        (connection.policy === "INITIATOR_REQUIRED" ||
+          Boolean(connection.credential)),
+    )
+    .map((connection) => ({
+      connection,
+      sshContext: personalSSHSetupContext(connection),
+    })),
+);
+const setupCredential = computed(() =>
+  props.setupConnectionRef
+    ? entries.value[0]?.connection.credential
+    : undefined,
+);
+const setupScopeConfirmed = ref(false);
+const pendingScopeVersion = ref<number>();
+watch(
+  () => setupCredential.value?.bindingRef,
+  () => {
+    setupScopeConfirmed.value = false;
+  },
+);
+const setupPhase = computed(() => {
+  const credential = setupCredential.value;
+  if (!credential?.credentialConfigured || credential.state === "REVOKED")
+    return setupText.value.token;
+  if (credential.state !== "READY") return setupText.value.test;
+  if (
+    pendingScopeVersion.value !== undefined &&
+    credential.connectionVersion <= pendingScopeVersion.value
+  )
+    return setupText.value.test;
+  if (setupScopeConfirmed.value || setupConnection.value)
+    return setupText.value.ready;
+  return setupText.value.repositories;
+});
+let setupPollAttempts = 0;
+watch(
+  [() => setupCredential.value?.state, loading, busyRef],
+  ([state, isLoading, active], previous, onCleanup) => {
+    if (state !== "CHECKING") {
+      setupPollAttempts = 0;
+      return;
+    }
+    if (previous[0] !== state) setupPollAttempts = 0;
+    if (isLoading || active || setupPollAttempts >= 35) return;
+    const timer = setTimeout(() => {
+      setupPollAttempts++;
+      void model.load();
+    }, 1000);
+    onCleanup(() => clearTimeout(timer));
+  },
 );
 onMounted(() => {
-  window.addEventListener("pagehide", model.suspend);
-  void model.load();
+  if (props.embeddedModel) return;
+  window.addEventListener("pagehide", suspend);
+  loadAll();
 });
-onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
+onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
 </script>
 
 <template>
-  <section class="personal-connections" :aria-labelledby="`${prefix}-title`">
-    <header class="personal-heading">
+  <section
+    class="personal-connections"
+    :aria-labelledby="embeddedModel ? undefined : `${prefix}-title`"
+  >
+    <header v-if="!embeddedModel" class="personal-heading">
       <div>
-        <h2 :id="`${prefix}-title`">{{ t("personalConnections.title") }}</h2>
-        <p class="muted">{{ t("personalConnections.description") }}</p>
+        <h2 :id="`${prefix}-title`">
+          {{
+            setupConnectionRef
+              ? setupText.continue
+              : t("personalConnections.title")
+          }}
+        </h2>
+        <p v-if="!setupConnectionRef" class="muted">
+          {{ t("personalConnections.description") }}
+        </p>
       </div>
-      <button
-        class="button"
-        type="button"
-        :disabled="!!busyRef || loading || unavailable"
-        @click="model.load()"
-      >
-        <RefreshCw :size="16" aria-hidden="true" />{{
-          t("personalConnections.refresh")
-        }}
-      </button>
+      <div class="personal-actions">
+        <RouterLink
+          v-if="setupConnectionRef"
+          class="button"
+          :to="{ path: '/integrations', query: { connections: 'mine' } }"
+        >
+          {{ setupText.allConnections }}
+        </RouterLink>
+        <button
+          class="button"
+          type="button"
+          :disabled="!!busyRef || mailboxBusy || loadingAny || unavailable"
+          @click="loadAll()"
+        >
+          <RefreshCw :size="16" aria-hidden="true" />{{
+            t("personalConnections.refresh")
+          }}
+        </button>
+        <button
+          v-if="mailbox"
+          class="button button--primary"
+          type="button"
+          @click="addView = pendingMailbox ? 'EMAIL' : 'TYPE'"
+        >
+          <Plus :size="16" aria-hidden="true" />{{
+            t(
+              pendingMailbox
+                ? "personalConnections.resumeEmail"
+                : "personalConnections.addConnection",
+            )
+          }}
+        </button>
+      </div>
     </header>
-    <form class="personal-search" @submit.prevent="model.load()">
+    <form
+      v-if="!setupConnectionRef && !embeddedModel"
+      class="personal-search"
+      @submit.prevent="loadAll()"
+    >
       <label :for="`${prefix}-search`">{{
         t("personalConnections.search")
       }}</label>
@@ -72,12 +217,12 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
         v-model="query"
         type="search"
         maxlength="200"
-        :disabled="!!busyRef || unavailable"
+        :disabled="!!busyRef || mailboxBusy || unavailable"
       />
       <button
         class="button"
         type="submit"
-        :disabled="!!busyRef || loading || unavailable"
+        :disabled="!!busyRef || mailboxBusy || loadingAny || unavailable"
       >
         <Search :size="16" aria-hidden="true" />{{
           t("personalConnections.find")
@@ -85,33 +230,116 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
       </button>
     </form>
     <ProblemNotice v-if="problem" :problem="problem" />
+    <ProblemNotice
+      v-if="mailboxProblem && addView !== 'EMAIL'"
+      :problem="mailboxProblem"
+    />
     <p v-if="requiresRefresh" role="alert">
       {{ t("personalConnections.refreshRequired") }}
     </p>
+    <button
+      v-if="requiresRefresh && embeddedModel"
+      type="button"
+      class="button"
+      :disabled="loading || !!busyRef"
+      @click="loadAll()"
+    >
+      {{ t("personalConnections.refresh") }}
+    </button>
     <p v-if="success" role="status">
       {{ t(`personalConnections.success.${success}`) }}
     </p>
-    <p v-if="loading" role="status">{{ t("personalConnections.loading") }}</p>
-    <p v-if="!loading && !problem && !items.length">
+    <p v-if="loadingAny" role="status">
+      {{ t("personalConnections.loading") }}
+    </p>
+    <p
+      v-if="
+        !loadingAny &&
+        !problem &&
+        !mailboxProblem &&
+        !entries.length &&
+        !mailboxItems.length
+      "
+    >
       {{ t("personalConnections.empty") }}
     </p>
 
     <article
-      v-for="{ connection, sshContext } in entries"
-      :key="connection.connectionRef"
+      v-for="item in mailboxItems"
+      :key="`mail:${item.ownership.connectionRef}`"
       class="card personal-connection"
-      :data-connection-ref="connection.connectionRef"
     >
       <header class="personal-heading">
-        <h3>{{ connection.name }}</h3>
-        <span>{{ t(`personalConnections.policy.${connection.policy}`) }}</span>
+        <h3>{{ item.name }}</h3>
+        <span>{{ t("personalConnections.mailType") }}</span>
       </header>
       <p>
         {{
           t(
-            `personalConnections.states.${connection.credential?.state ?? "NOT_CONFIGURED"}`,
+            item.available
+              ? "states.READY"
+              : `personalEmail.states.${item.ownership.state}`,
           )
         }}
+      </p>
+      <p
+        v-if="!item.available && item.ownership.state !== 'REVOKED'"
+        class="muted"
+      >
+        {{
+          t(
+            item.ownership.ownerEligible ||
+              item.ownership.state === "UNCONFIGURED"
+              ? "personalConnections.mailSetupNeeded"
+              : "personalEmail.ownerUnavailable",
+          )
+        }}
+      </p>
+      <RouterLink
+        class="button"
+        :to="{
+          name: 'integrations',
+          query: {
+            connections: 'mine',
+            connectionRef: item.ownership.connectionRef,
+          },
+        }"
+        >{{ t("personalEmail.open") }}</RouterLink
+      >
+    </article>
+    <article
+      v-for="{ connection, sshContext } in entries"
+      :key="connection.connectionRef"
+      :class="{ 'card personal-connection': !embeddedModel }"
+      :data-connection-ref="connection.connectionRef"
+    >
+      <header v-if="!embeddedModel" class="personal-heading">
+        <h3>{{ connection.name }}</h3>
+        <span>{{
+          props.definitions?.[connection.definitionKey]?.name ??
+          connection.definitionKey
+        }}</span>
+      </header>
+      <p
+        v-if="
+          setupConnectionRef ||
+          connection.policy === 'INITIATOR_REQUIRED' ||
+          connection.credential
+        "
+      >
+        {{
+          setupConnectionRef
+            ? setupPhase
+            : t(
+                `personalConnections.states.${connection.credential?.state ?? "NOT_CONFIGURED"}`,
+              )
+        }}
+      </p>
+      <p
+        v-if="setupConnectionRef && connection.credential?.state === 'INVALID'"
+        class="muted"
+      >
+        {{ setupText.credentialError }}
       </p>
       <p v-if="!connection.available || !connection.enabled" class="muted">
         {{ t("personalConnections.unavailable") }}
@@ -167,12 +395,18 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
         v-if="
           connection.definitionKey === 'github' &&
           connection.policy === 'INITIATOR_REQUIRED' &&
-          connection.credential?.verifiedCapabilityKeys.includes(
+          (pendingScopeVersion === undefined ||
+            connection.connectionVersion > pendingScopeVersion) &&
+          connection.credential?.state === 'READY' &&
+          connection.credential.verifiedCapabilityKeys.includes(
             'github.identity.read',
           )
         "
         :connection="connection"
+        :configured-connection="setupConnection"
         @changed="model.load()"
+        @confirmed="setupScopeConfirmed = true"
+        @scope-updated="pendingScopeVersion = connection.connectionVersion"
       />
       <KubernetesIdentitySetupPanel
         v-if="isPersonalKubernetesSetup(connection)"
@@ -344,14 +578,53 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
       </form>
     </article>
     <button
-      v-if="nextPageToken"
+      v-if="canLoadMore && !embeddedModel"
       class="button"
       type="button"
-      :disabled="loading || !!busyRef || requiresRefresh || unavailable"
-      @click="model.load(true)"
+      :disabled="
+        loadingAny || !!busyRef || mailboxBusy || requiresRefresh || unavailable
+      "
+      @click="loadAll(true)"
     >
       {{ t("personalConnections.more") }}
     </button>
+    <ModalDialog
+      v-if="addView && mailbox"
+      :title="
+        t(
+          addView === 'TYPE'
+            ? 'personalConnections.addConnection'
+            : 'personalEmail.title',
+        )
+      "
+      :busy="mailboxBusy"
+      size="sm"
+      @close="addView = undefined"
+    >
+      <div v-if="addView === 'TYPE'" class="stack">
+        <p>{{ t("personalConnections.chooseType") }}</p>
+        <div class="personal-actions">
+          <button class="button" type="button" @click="addView = 'EMAIL'">
+            <Mail :size="16" aria-hidden="true" />{{
+              t("personalConnections.mailType")
+            }}
+          </button>
+          <RouterLink
+            class="button"
+            :to="{ name: 'integrations', query: { section: 'catalog' } }"
+          >
+            <PackageOpen :size="16" aria-hidden="true" />{{
+              t("personalConnections.integrationCatalog")
+            }}
+          </RouterLink>
+        </div>
+      </div>
+      <PersonalEmailConnectionsPanel
+        v-else
+        :model="mailbox"
+        @open="addView = undefined"
+      />
+    </ModalDialog>
   </section>
 </template>
 
@@ -377,7 +650,7 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
 }
 .personal-search input {
   flex: 1;
-  min-width: 180px;
+  min-width: min(180px, 100%);
 }
 .personal-connection {
   padding: 20px;

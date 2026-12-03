@@ -97,7 +97,7 @@ func TestPrepareClosedInputRejectionReasons(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			executor, input := rejectionFixture(t)
 			test.change(executor, input)
-			prepared, diagnostic, err := executor.Prepare(t.Context(), input, func() error {
+			prepared, diagnostic, err := executor.Prepare(t.Context(), input, func(string) error {
 				t.Fatal("rejected input reached context report")
 				return nil
 			})

@@ -51,14 +51,47 @@ async function setup(
   page: Page,
   locale: "ru" | "en",
   width = 1440,
+  attachmentCheck = false,
 ): Promise<AssistantConcurrencyNetwork> {
   await page.setViewportSize({ width, height: 1000 });
   const network = new AssistantConcurrencyNetwork();
+  if (attachmentCheck) {
+    for (const conversation of network.values.values()) {
+      for (const turn of conversation.turns) {
+        delete turn.runRef;
+        delete turn.runVersion;
+        turn.state = "COMPLETED";
+      }
+    }
+  }
   await network.install(page);
-  await page.goto(`/e2e/fixtures/assistant-concurrency.html?locale=${locale}`);
+  await page.goto(
+    `/e2e/fixtures/assistant-concurrency.html?locale=${locale}${attachmentCheck ? "&attachmentCheck=1" : ""}`,
+  );
   await open(page);
   return network;
 }
+
+test("Помощник обновляет доступ к вложениям по WebSocket", async ({ page }) => {
+  const errors = collectErrors(page);
+  const network = await setup(page, "ru", 1440, true);
+  const workspace = page.locator("#assistant-workspace");
+  const attachments = workspace.locator(".attachment-composer");
+  const composer = workspace.locator(".assistant-composer textarea");
+  await expect.poll(() => network.attachmentCapabilityReads).toBeGreaterThan(0);
+  await expect(attachments).toHaveCount(0);
+  await composer.fill("Текст остаётся в черновике");
+
+  network.fileCapability = true;
+  network.publish();
+  await expect(attachments).toBeVisible();
+  network.fileCapability = false;
+  network.publish();
+  await expect(attachments).toHaveCount(0);
+  await expect(composer).toHaveValue("Текст остаётся в черновике");
+  expect(network.unexpected).toEqual([]);
+  expect(errors).toEqual([]);
+});
 
 for (const locale of ["ru", "en"] as const) {
   test(`2 → 10 активных, 11-й в очереди: draft/queue/interrupt/Stop/delete изолированы ${locale}`, async ({

@@ -397,6 +397,22 @@ func TestEnvironmentDraftPolicyKeepsTypedResourceAndNetworkSettings(t *testing.T
 		!roundTripOK || !proto.Equal(input, roundTrip) {
 		t.Fatal("draft policy was not preserved by typed round trip")
 	}
+	view.Resources.CpuLimitMilli = nil
+	view.Resources.MemoryRequestMib = nil
+	defaulted, ok := runtimeEnvironmentPolicyInput(*view)
+	if !ok || defaulted.GetResourceOverrides() == nil || defaulted.GetResourceOverrides().CpuLimitMilli != nil || defaulted.GetResourceOverrides().MemoryRequestMib != nil || defaulted.GetResources().GetCpuRequestMilli() != 1000 || defaulted.GetResources().GetCpuLimitMilli() != 2000 || defaulted.GetResources().GetMemoryRequestMib() != 4096 {
+		t.Fatal("HTTP omission did not retain markers and legacy effective resources")
+	}
+	defaultedView, ok := environmentDraftPolicyView(defaulted)
+	if !ok || defaultedView.Resources.CpuLimitMilli != nil || defaultedView.Resources.MemoryRequestMib != nil || defaultedView.Resources.CpuRequestMilli == nil {
+		t.Fatal("draft response filled explicitly omitted HTTP fields")
+	}
+	zero := int64(0)
+	view.Resources.MemoryRequestMib = &zero
+	explicitZero, ok := runtimeEnvironmentPolicyInput(*view)
+	if !ok || explicitZero.GetResourceOverrides().MemoryRequestMib == nil || explicitZero.GetResources().GetMemoryRequestMib() != 0 {
+		t.Fatal("HTTP explicit zero was converted to an omitted resource")
+	}
 	input.NetworkDestinations[0] = controlplanev1.RuntimeNetworkDestination(999)
 	if _, ok := environmentDraftPolicyView(input); ok {
 		t.Fatal("unknown network destination accepted")

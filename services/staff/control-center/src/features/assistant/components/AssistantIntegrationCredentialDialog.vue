@@ -132,6 +132,11 @@ onBeforeUnmount(() => {
       <IntegrationCredentialField
         :model-value="credentialValue"
         :credential-secret-key="definition.credentialSecretKey"
+        :definition-name="definition.name"
+        :authentication-scheme="connection.publicConfiguration.auth_scheme"
+        :localized="
+          connection.credentialLocalized ?? definition.credentialLocalized
+        "
         :invalid="invalid"
         :disabled="busy || attempted"
         @update:model-value="

@@ -1,14 +1,6 @@
 <script setup lang="ts">
-import {
-  Eye,
-  FilePenLine,
-  LoaderCircle,
-  RefreshCw,
-  Save,
-  ShieldCheck,
-  Sparkles,
-} from "@lucide/vue";
-import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue";
+import { LoaderCircle, Save, ShieldCheck } from "@lucide/vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { createTemplateVariableLoader } from "@/features/agents/detail/api";
@@ -17,7 +9,6 @@ import {
   previewContextPrompt,
   type PromptTarget,
 } from "./prompt-context";
-import PromptContextDetails from "./PromptContextDetails.vue";
 import CodeEditorSurface from "@/features/agents/detail/CodeEditorSurface.vue";
 import { agentDetailCopy } from "@/features/agents/detail/copy";
 import type {
@@ -30,7 +21,10 @@ import {
   type TemplateVariablePickerItem,
 } from "@/features/agents/detail/model";
 import TemplateVariableCatalog from "@/features/agents/detail/TemplateVariableCatalog.vue";
-import type { PromptTemplatePreview } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  PromptTemplateDiagnostic,
+  PromptTemplatePreview,
+} from "@/shared/api/generated/openapi/types.gen";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
@@ -50,7 +44,6 @@ const props = defineProps<{
   agentVersion?: number;
   runtimeRevisionRef?: string;
 }>();
-const fullPreviewField = `agent-instructions-full-preview-${useId()}`;
 const emit = defineEmits<{
   "update:modelValue": [value: string];
   save: [];
@@ -59,15 +52,12 @@ const emit = defineEmits<{
 }>();
 const { locale, t } = useI18n();
 const copy = computed(() => agentDetailCopy(locale.value));
-const mode = ref<"edit" | "preview" | "materialized">("edit");
 const editor = shallowRef<{
   insertAtCursor(value: string): void;
 }>();
 const materializedPreview = ref<PromptTemplatePreview>();
-const materializedTemplate = ref("");
 const materializedBusy = ref(false);
 const materializedProblem = ref<AppProblem>();
-const fullPreview = ref(false);
 const target = computed<PromptTarget | undefined>(() =>
   props.agentRef && props.agentVersion
     ? {
@@ -80,6 +70,7 @@ const target = computed<PromptTarget | undefined>(() =>
 );
 const contextKey = computed(() => JSON.stringify(target.value ?? {}));
 let materializedController: AbortController | undefined;
+let previewTimer: ReturnType<typeof setTimeout> | undefined;
 const usedVariables = computed(() =>
   extractTemplateVariables(props.modelValue),
 );
@@ -91,52 +82,55 @@ const loadVariables = computed(() =>
         runtimeRevisionRef: props.runtimeRevisionRef,
       }),
 );
-const materializedContent = computed(
+const diagnostics = computed(
   () =>
-    materializedPreview.value?.fullMaterializedPrompt ??
-    materializedPreview.value?.safePreview ??
-    "",
+    materializedProblem.value?.diagnostics ??
+    materializedPreview.value?.diagnostics ??
+    [],
 );
-const materializedStale = computed(
-  () =>
-    !materializedPreview.value ||
-    materializedTemplate.value !== props.modelValue,
-);
+
+const diagnosticLabels = {
+  PROMPT_TEMPLATE_VARIABLE_UNKNOWN: "agents.liveInstructionUnknownVariable",
+  PROMPT_TEMPLATE_SYNTAX_INVALID: "agents.liveInstructionSyntaxError",
+  PERMISSION_REQUIRED: "agents.liveInstructionPermissionRequired",
+  RUNTIME_CONTEXT_REQUIRED: "agents.liveInstructionRuntimeRequired",
+} as const;
+
+function diagnosticLabel(diagnostic: PromptTemplateDiagnostic): string {
+  const key =
+    diagnosticLabels[diagnostic.code as keyof typeof diagnosticLabels];
+  return key ? t(key) : diagnostic.message;
+}
 
 function insertVariable(item: TemplateVariablePickerItem): void {
   if (!props.canEdit || props.busy || item.disabled) return;
   editor.value?.insertAtCursor(templateVariableInsertion(item.variable));
 }
 
-function selectMode(value: "edit" | "preview" | "materialized"): void {
-  mode.value = value;
-  if (value === "materialized" && materializedStale.value)
-    void refreshMaterializedPreview();
-}
-
 async function refreshMaterializedPreview(): Promise<void> {
-  if (!props.modelValue.trim() || materializedBusy.value) return;
+  const selection = target.value;
+  const text = props.modelValue;
+  if (!selection || !text.trim()) return;
   materializedController?.abort();
   const controller = new AbortController();
-  const template = props.modelValue;
   materializedController = controller;
   materializedBusy.value = true;
   materializedProblem.value = undefined;
   try {
-    if (!target.value) throw new Error("Prompt target context is unavailable");
     const preview = await previewContextPrompt(
-      target.value,
-      template,
+      selection,
+      text,
       controller.signal,
-      fullPreview.value,
+      false,
+      true,
     );
-    if (controller.signal.aborted || materializedController !== controller)
-      return;
-    materializedPreview.value = preview;
-    materializedTemplate.value = template;
+    if (!controller.signal.aborted && materializedController === controller)
+      materializedPreview.value = preview;
   } catch (error) {
-    if (!controller.signal.aborted)
+    if (!controller.signal.aborted && materializedController === controller) {
+      materializedPreview.value = undefined;
       materializedProblem.value = asProblem(error);
+    }
   } finally {
     if (materializedController === controller) {
       materializedController = undefined;
@@ -169,28 +163,30 @@ const completeVariables: CodeEditorCompletionProvider = async (
     }));
 };
 
-function invalidatePreview(): void {
+function stopPreview(): void {
+  if (previewTimer !== undefined) clearTimeout(previewTimer);
+  previewTimer = undefined;
   materializedController?.abort();
   materializedController = undefined;
   materializedBusy.value = false;
-  materializedPreview.value = undefined;
-  materializedProblem.value = undefined;
 }
 watch(
-  () => [
-    props.modelValue,
-    props.projectRef,
-    props.agentRef,
-    props.runtimeRevisionRef,
-    props.agentVersion,
-    fullPreview.value,
-  ],
-  invalidatePreview,
-  {
-    flush: "sync",
+  [() => props.modelValue, contextKey],
+  ([text, context], [, previousContext]) => {
+    stopPreview();
+    materializedProblem.value = undefined;
+    if (context !== previousContext || !text.trim())
+      materializedPreview.value = undefined;
+    if (!target.value || !text.trim()) return;
+    materializedBusy.value = true;
+    previewTimer = setTimeout(() => {
+      previewTimer = undefined;
+      void refreshMaterializedPreview();
+    }, 350);
   },
+  { immediate: true, flush: "sync" },
 );
-onBeforeUnmount(invalidatePreview);
+onBeforeUnmount(stopPreview);
 </script>
 
 <template>
@@ -202,44 +198,9 @@ onBeforeUnmount(invalidatePreview);
       </div>
       <StatusBadge :state="dirty ? 'DRAFT' : state" />
     </div>
-    <div
-      class="instructions-panel__modes"
-      role="group"
-      :aria-label="$t('common.details')"
-    >
-      <button
-        class="instructions-panel__mode"
-        type="button"
-        :aria-pressed="mode === 'edit'"
-        @click="selectMode('edit')"
-      >
-        <FilePenLine :size="15" aria-hidden="true" />{{
-          copy.instructions.editor
-        }}
-      </button>
-      <button
-        class="instructions-panel__mode"
-        type="button"
-        :aria-pressed="mode === 'preview'"
-        @click="selectMode('preview')"
-      >
-        <Eye :size="15" aria-hidden="true" />{{ copy.instructions.preview }}
-      </button>
-      <button
-        class="instructions-panel__mode"
-        type="button"
-        :aria-pressed="mode === 'materialized'"
-        @click="selectMode('materialized')"
-      >
-        <Sparkles :size="15" aria-hidden="true" />
-        {{ copy.instructions.materializedPreview }}
-      </button>
-    </div>
-
     <div class="instructions-panel__workspace">
       <div class="instructions-panel__editor">
         <CodeEditorSurface
-          v-if="mode === 'edit'"
           ref="editor"
           :model-value="modelValue"
           language="markdown"
@@ -251,160 +212,129 @@ onBeforeUnmount(invalidatePreview);
           :completion-provider="completeVariables"
           @update:model-value="emit('update:modelValue', $event)"
         />
-        <section
-          v-else-if="mode === 'preview'"
-          class="instructions-panel__preview"
-          aria-live="polite"
-        >
-          <div class="instructions-panel__preview-bar">
-            <Eye :size="15" aria-hidden="true" />{{ copy.instructions.preview }}
-          </div>
-          <SafeMarkdown :content="modelValue" />
-        </section>
-        <section
-          v-else
-          class="instructions-panel__preview instructions-panel__preview--materialized"
-          aria-live="polite"
-          :aria-busy="materializedBusy"
-        >
-          <div class="instructions-panel__preview-bar">
-            <Sparkles :size="15" aria-hidden="true" />
-            <span>{{ copy.instructions.materializedPreview }}</span>
-            <StatusBadge
-              :state="
-                materializedStale || !materializedPreview?.complete
-                  ? 'DRAFT'
-                  : 'AVAILABLE'
-              "
-            />
-            <button
-              class="button"
-              type="button"
-              :disabled="materializedBusy || !modelValue.trim()"
-              @click="refreshMaterializedPreview"
-            >
-              <RefreshCw :size="15" aria-hidden="true" />
-              {{ copy.instructions.refreshPreview }}
-            </button>
-          </div>
-          <p class="instructions-panel__materialized-help">
-            {{ copy.instructions.materializedHelp }}
-          </p>
-          <label
-            ><input
-              v-model="fullPreview"
-              :id="fullPreviewField"
-              :name="fullPreviewField"
-              type="checkbox"
-              :disabled="materializedBusy"
-            />{{ t("promptContext.full") }}</label
-          >
-          <div
-            v-if="materializedBusy"
-            class="instructions-panel__materialized-state"
-            role="status"
-          >
-            <LoaderCircle class="spin" :size="18" aria-hidden="true" />
-            {{ $t("common.loading") }}
-          </div>
-          <ProblemNotice
-            v-else-if="materializedProblem"
-            :problem="materializedProblem"
-            compact
-          />
-          <SafeMarkdown
-            v-else-if="materializedContent && !materializedStale"
-            :content="materializedContent"
-          />
-          <p v-else class="instructions-panel__materialized-state">
-            {{ copy.instructions.materializedUnavailable }}
-          </p>
-          <PromptContextDetails
-            v-if="materializedPreview && !materializedStale"
-            :preview="materializedPreview"
-          />
-          <ul
-            v-if="materializedPreview?.diagnostics.length"
-            class="instructions-panel__materialized-diagnostics"
-          >
-            <li
-              v-for="diagnostic in materializedPreview.diagnostics"
-              :key="
-                diagnostic.code +
-                '-' +
-                diagnostic.line +
-                '-' +
-                diagnostic.column
-              "
-            >
-              <strong>{{ diagnostic.severity }}</strong>
-              {{ diagnostic.message }} · {{ diagnostic.line }}:{{
-                diagnostic.column
-              }}
-            </li>
-          </ul>
-        </section>
-
-        <div v-if="canEdit" class="instructions-panel__actions">
-          <button
-            class="button"
-            type="button"
-            :disabled="busy || !dirty || !modelValue.trim()"
-            @click="emit('save')"
-          >
-            <Save :size="16" aria-hidden="true" />{{
-              copy.instructions.saveDraft
-            }}
-          </button>
-          <button
-            v-if="canValidate"
-            class="button"
-            type="button"
-            :disabled="busy || dirty"
-            @click="emit('validate')"
-          >
-            <ShieldCheck :size="16" aria-hidden="true" />{{
-              $t("agents.validate")
-            }}
-          </button>
-          <button
-            v-if="canPublish"
-            class="button button--primary"
-            type="button"
-            :disabled="busy || dirty || state !== 'VALID'"
-            @click="emit('publish')"
-          >
-            {{ $t("agents.publish") }}
-          </button>
-        </div>
       </div>
-
-      <aside class="instructions-panel__variables">
-        <div class="instructions-panel__variables-head">
-          <h3>{{ copy.instructions.variables }}</h3>
-          <StatusBadge state="AVAILABLE" />
+      <section
+        class="instructions-panel__preview"
+        :aria-label="$t('agents.liveInstructionPreview')"
+        :aria-busy="materializedBusy"
+      >
+        <div class="instructions-panel__preview-bar">
+          <h3>{{ $t("agents.liveInstructionPreview") }}</h3>
+          <span
+            v-if="materializedBusy"
+            role="status"
+            class="instructions-panel__preview-loading"
+          >
+            <LoaderCircle class="spin" :size="14" aria-hidden="true" />
+            {{ $t("agents.liveInstructionUpdating") }}
+          </span>
         </div>
-        <p>{{ copy.instructions.variablesHelp }}</p>
-        <TemplateVariableCatalog
-          :load-items="loadVariables"
-          :context-key="contextKey"
-          :agent-ref="agentRef"
-          :runtime-revision-ref="runtimeRevisionRef"
-          :project-ref="projectRef"
-          :disabled="!canEdit || busy || mode !== 'edit'"
-          @select="insertVariable"
+        <p
+          v-if="materializedPreview?.exampleVariables?.length"
+          class="instructions-panel__examples"
+        >
+          {{ $t("agents.liveInstructionExamples") }}
+          <code
+            v-for="name in materializedPreview.exampleVariables"
+            :key="name"
+            >{{ name }}</code
+          >
+        </p>
+        <SafeMarkdown
+          v-if="materializedPreview?.editorPreview"
+          :content="materializedPreview.editorPreview"
         />
-        <div class="instructions-panel__used">
-          <strong>{{ copy.instructions.usedVariables }}</strong>
-          <div v-if="usedVariables.length" class="instructions-panel__tokens">
-            <code v-for="variable in usedVariables" :key="variable">{{
-              variable
-            }}</code>
-          </div>
-          <span v-else>{{ copy.instructions.noVariables }}</span>
-        </div>
-      </aside>
+        <p
+          v-else-if="!materializedBusy && !materializedProblem"
+          class="instructions-panel__empty"
+        >
+          {{ $t("agents.liveInstructionEmpty") }}
+        </p>
+        <ProblemNotice
+          v-if="materializedProblem && !diagnostics.length"
+          :problem="materializedProblem"
+          compact
+          @retry="refreshMaterializedPreview"
+        />
+        <ul
+          v-if="diagnostics.length"
+          class="instructions-panel__materialized-diagnostics"
+          role="alert"
+        >
+          <li
+            v-for="diagnostic in diagnostics"
+            :key="`${diagnostic.code}-${diagnostic.variableName ?? ''}-${diagnostic.line}-${diagnostic.column}`"
+          >
+            {{ diagnostic.variableName ? `${diagnostic.variableName} · ` : "" }}
+            {{ diagnosticLabel(diagnostic) }} · {{ diagnostic.line }}:{{
+              diagnostic.column
+            }}
+          </li>
+        </ul>
+      </section>
     </div>
+
+    <div class="instructions-panel__footer">
+      <slot name="binding" />
+      <div v-if="canEdit" class="instructions-panel__actions">
+        <button
+          class="button"
+          type="button"
+          :disabled="busy || !dirty || !modelValue.trim()"
+          @click="emit('save')"
+        >
+          <Save :size="16" aria-hidden="true" />{{
+            copy.instructions.saveDraft
+          }}
+        </button>
+        <button
+          v-if="canValidate"
+          class="button"
+          type="button"
+          :disabled="busy || dirty"
+          @click="emit('validate')"
+        >
+          <ShieldCheck :size="16" aria-hidden="true" />{{
+            $t("agents.validate")
+          }}
+        </button>
+        <button
+          v-if="canPublish"
+          class="button button--primary"
+          type="button"
+          :disabled="busy || dirty || state !== 'VALID'"
+          @click="emit('publish')"
+        >
+          {{ $t("agents.publish") }}
+        </button>
+      </div>
+    </div>
+
+    <aside class="instructions-panel__variables">
+      <div class="instructions-panel__variables-head">
+        <h3>{{ copy.instructions.variables }}</h3>
+        <StatusBadge state="AVAILABLE" />
+      </div>
+      <p>{{ copy.instructions.variablesHelp }}</p>
+      <TemplateVariableCatalog
+        :load-items="loadVariables"
+        :context-key="contextKey"
+        :agent-ref="agentRef"
+        :runtime-revision-ref="runtimeRevisionRef"
+        :project-ref="projectRef"
+        :disabled="!canEdit || busy"
+        @select="insertVariable"
+      />
+      <div class="instructions-panel__used">
+        <strong>{{ copy.instructions.usedVariables }}</strong>
+        <div v-if="usedVariables.length" class="instructions-panel__tokens">
+          <code v-for="variable in usedVariables" :key="variable">{{
+            variable
+          }}</code>
+        </div>
+        <span v-else>{{ copy.instructions.noVariables }}</span>
+      </div>
+    </aside>
 
     <section
       v-if="validationMessages.length"
@@ -446,46 +376,16 @@ onBeforeUnmount(invalidatePreview);
   color: var(--muted);
   font-size: 0.82rem;
 }
-.instructions-panel__modes {
-  display: inline-flex;
-  width: max-content;
-  max-width: 100%;
-  flex-wrap: wrap;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-}
-.instructions-panel__mode {
-  display: inline-flex;
-  min-height: 32px;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border: 0;
-  border-right: 1px solid var(--border);
-  color: var(--muted);
-  background: var(--surface);
-  cursor: pointer;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.instructions-panel__mode:last-child {
-  border-right: 0;
-}
-.instructions-panel__mode[aria-pressed="true"] {
-  color: var(--accent-strong);
-  background: var(--accent-soft);
-}
 .instructions-panel__workspace {
   --instructions-workspace-height: clamp(480px, 65vh, 680px);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(330px, 0.42fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   align-items: stretch;
 }
 .instructions-panel__editor {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
   height: var(--instructions-workspace-height);
@@ -505,7 +405,9 @@ onBeforeUnmount(invalidatePreview);
   overflow: auto;
 }
 .instructions-panel__preview {
+  min-width: 0;
   min-height: 0;
+  height: var(--instructions-workspace-height);
   overflow: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--border-strong);
@@ -523,30 +425,31 @@ onBeforeUnmount(invalidatePreview);
   color: var(--muted);
   font-size: 0.78rem;
 }
-.instructions-panel__preview-bar .status-badge {
+.instructions-panel__preview-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   margin-left: auto;
-}
-.instructions-panel__preview-bar .button {
-  min-height: 30px;
-  padding: 4px 8px;
 }
 .instructions-panel__preview :deep(.safe-markdown) {
   padding: 16px;
 }
-.instructions-panel__materialized-help {
-  padding: 12px 16px 0;
+.instructions-panel__examples,
+.instructions-panel__empty {
+  padding: 12px 16px;
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: 0.82rem;
 }
-.instructions-panel__materialized-state {
+.instructions-panel__examples code {
+  margin-inline-start: 0.55em;
+  overflow-wrap: anywhere;
+}
+.instructions-panel__footer {
   display: flex;
-  min-height: 280px;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
-  padding: 20px;
-  color: var(--muted);
-  text-align: center;
 }
 .instructions-panel__materialized-diagnostics {
   display: grid;
@@ -559,7 +462,6 @@ onBeforeUnmount(invalidatePreview);
 .instructions-panel__variables {
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
-  height: var(--instructions-workspace-height);
   min-height: 0;
   min-width: 0;
   gap: 12px;
@@ -573,7 +475,7 @@ onBeforeUnmount(invalidatePreview);
 }
 .instructions-panel__variables :deep(.variable-catalog__list) {
   min-height: 0;
-  max-height: none;
+  max-height: 320px;
 }
 .instructions-panel__variables h3 {
   font-size: 0.92rem;
@@ -660,7 +562,7 @@ onBeforeUnmount(invalidatePreview);
   justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
-  padding-top: 12px;
+  margin-left: auto;
 }
 .instructions-panel__validation {
   padding: 12px;

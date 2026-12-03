@@ -152,9 +152,7 @@ for (const width of [1440, 390]) {
         });
       });
       await page.goto("/e2e/fixtures/telegram-notifications.html");
-      await expect(
-        page.getByText("Подписка не настроена.", { exact: true }),
-      ).toBeVisible();
+      await page.getByText("История доставки", { exact: true }).click();
       await expect(
         page.getByText("Исход неизвестен", { exact: true }),
       ).toBeVisible();
@@ -164,14 +162,11 @@ for (const width of [1440, 390]) {
         ),
       ).toBeVisible();
       expect(writes).toHaveLength(0);
-      await page
-        .getByLabel("Сервисное подключение")
-        .selectOption(connection.ref);
-      await page.getByLabel("Новый срок, часов (1–168)").fill("48");
-      await page.getByLabel("Лимит уведомлений (1–10000)").fill("25");
-      await page
-        .getByRole("button", { name: "Разрешить на указанный срок" })
-        .click();
+      await page.getByRole("button", { name: "Сервисное подключение" }).click();
+      await page.getByRole("option", { name: connection.name }).click();
+      await page.getByLabel("Срок, часов (1–168)").fill("48");
+      await page.getByLabel("Лимит уведомлений (1–10 000)").fill("25");
+      await page.getByRole("button", { name: "Сохранить канал" }).click();
       await expect.poll(() => writes.length).toBe(1);
       expect(writes[0]).toEqual({
         input: {
@@ -188,7 +183,7 @@ for (const width of [1440, 390]) {
           page.getByText("Результат записи не подтверждён.", { exact: false }),
         ).toBeVisible();
         await expect(
-          page.getByRole("button", { name: "Разрешить на указанный срок" }),
+          page.getByRole("button", { name: "Сохранить канал" }),
         ).toBeDisabled();
         await page
           .getByRole("button", { name: "Прочитать состояние заново" })
@@ -228,3 +223,131 @@ for (const width of [1440, 390]) {
     });
   }
 }
+
+test("synthetic: channels create independent project and personal subscriptions without default limits", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await context.addCookies([
+    {
+      name: "__Host-kodex-csrf",
+      value: "c".repeat(43),
+      url: "https://kodex.test",
+      secure: true,
+      sameSite: "Strict",
+    },
+  ]);
+  const failures: string[] = [];
+  const project = {
+    ref: "prj_fixture01",
+    name: "Команда уведомлений",
+    lifecycle: "ACTIVE",
+    nextActions: ["EDIT"],
+    activeRunCount: 0,
+    pendingGateCount: 0,
+  };
+  const values = new Map<string, TelegramSubscription>();
+  const writes: TelegramSubscriptionInput[] = [];
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+    if (url.pathname === "/api/v1/projects")
+      return route.fulfill({ json: { items: [project] } });
+    if (url.pathname === `/api/v1/projects/${project.ref}`)
+      return route.fulfill({ json: project });
+    if (url.pathname === "/api/v1/integration-connections")
+      return route.fulfill({
+        json: { items: [connection], nextPageToken: "" },
+      });
+    const audience =
+      url.searchParams.get("audience") === "PERSONAL" ? "PERSONAL" : "PROJECT";
+    if (url.pathname.endsWith("/interaction-deliveries"))
+      return route.fulfill({ json: { items: [], audience } });
+    if (url.pathname.endsWith("/telegram-subscription")) {
+      if (route.request().method() === "GET")
+        return route.fulfill({
+          json: {
+            canManage: true,
+            audience,
+            subscription: values.get(audience),
+          },
+        });
+      const input = route.request().postDataJSON() as TelegramSubscriptionInput;
+      writes.push(input);
+      expect(route.request().headers()["if-match"]).toBeUndefined();
+      const receipt: TelegramSubscription = {
+        ...subscription(1, input.enabled),
+        ref: `tgs_fixture_${audience}`,
+        audience,
+        expiresAt: undefined,
+        maxEffects: undefined,
+      };
+      values.set(audience, receipt);
+      return route.fulfill({ json: receipt });
+    }
+    if (url.pathname.startsWith("/api/")) {
+      failures.push(`Unexpected request ${url.pathname}`);
+      return route.abort();
+    }
+    return route.fulfill({
+      response: await route.fetch({
+        url: `http://127.0.0.1:43122${url.pathname}${url.search}`,
+      }),
+    });
+  });
+  await page.goto("/e2e/fixtures/telegram-notifications.html?channels=1");
+  await expect(page.getByText("Каналы связи ещё не настроены.")).toBeVisible();
+  const gap = (selector: string) =>
+    page.locator(selector).evaluate((panel) => {
+      const header = panel.parentElement?.querySelector(".channels__header");
+      return (
+        panel.getBoundingClientRect().top -
+        (header?.getBoundingClientRect().bottom ?? Infinity)
+      );
+    });
+  expect(await gap(".channels__empty")).toBeGreaterThanOrEqual(12);
+  for (const audience of ["Все запуски проекта", "Только мои запуски"]) {
+    await page.getByRole("button", { name: "Добавить канал" }).click();
+    const dialog = page.getByRole("dialog", { name: "Добавить канал" });
+    await dialog.getByRole("button", { name: "Проект" }).click();
+    await page.getByRole("option", { name: /Команда уведомлений/ }).click();
+    const hours = dialog.getByRole("spinbutton", {
+      name: "Срок, часов (1–168)",
+    });
+    if (audience === "Только мои запуски") {
+      await hours.fill("48");
+      const height = await dialog.evaluate((element) => element.clientHeight);
+      await dialog.getByRole("radio", { name: audience }).check();
+      await expect(hours).toHaveValue("");
+      expect(await dialog.evaluate((element) => element.clientHeight)).toBe(
+        height,
+      );
+      await dialog.getByRole("radio", { name: "Все запуски проекта" }).check();
+      await expect(hours).toHaveValue("48");
+    }
+    await dialog.getByRole("radio", { name: audience }).check();
+    await dialog.getByRole("button", { name: "Сервисное подключение" }).click();
+    await page.getByRole("option", { name: connection.name }).click();
+    await expect(hours).toHaveValue("");
+    await expect(
+      dialog.getByRole("spinbutton", { name: "Лимит уведомлений (1–10 000)" }),
+    ).toHaveValue("");
+    await expect(dialog.locator("select")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Сохранить канал" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page.getByRole("row").filter({ hasText: audience }),
+    ).toBeVisible();
+    expect(await gap(".channels__table")).toBeGreaterThanOrEqual(12);
+  }
+  expect([...values.keys()]).toEqual(["PROJECT", "PERSONAL"]);
+  expect(writes).toEqual(
+    Array.from({ length: 2 }, () => ({
+      enabled: true,
+      connectionRef: connection.ref,
+      eventTypes: ["FINISHED", "FAILED", "HUMAN_GATE"],
+    })),
+  );
+  expect(failures).toEqual([]);
+});

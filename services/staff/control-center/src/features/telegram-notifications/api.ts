@@ -11,7 +11,12 @@ import type {
 import { requestSignal } from "@/shared/api/client";
 import { unwrap } from "@/shared/api/problem";
 import { mutate } from "@/shared/api/mutation";
-import { subscriptionView, deliveryView, type ConnectionChoice } from "./model";
+import {
+  subscriptionView,
+  deliveryView,
+  type ConnectionChoice,
+  type NotificationAudience,
+} from "./model";
 
 function isLaunchChannel(value: unknown): value is RunNotificationChannel {
   return (
@@ -33,19 +38,24 @@ function isLaunchChannel(value: unknown): value is RunNotificationChannel {
 export async function readSubscription(
   projectRef: string,
   signal: AbortSignal,
+  audience: NotificationAudience = "PROJECT",
 ) {
   const { data } = await unwrap(
     getTelegramSubscription({
       path: { projectRef },
+      ...(audience === "PERSONAL" && { query: { audience } }),
       signal: requestSignal(signal),
     }),
   );
-  if (typeof data.canManage !== "boolean")
+  if (
+    typeof data.canManage !== "boolean" ||
+    (data.audience ?? "PROJECT") !== audience
+  )
     throw new Error("Telegram subscription eligibility is invalid");
   const subscription =
     data.subscription === undefined
       ? undefined
-      : subscriptionView(data.subscription, projectRef);
+      : subscriptionView(data.subscription, projectRef, audience);
   if (subscription && subscription.canManage !== data.canManage)
     throw new Error("Telegram subscription eligibility changed");
   const launchChannels: unknown = data.launchChannels;
@@ -71,21 +81,27 @@ export async function saveSubscription(
   input: TelegramSubscriptionInput,
   version: number | undefined,
   signal: AbortSignal,
+  audience: NotificationAudience = "PROJECT",
 ) {
   const { data } = await mutate(
     (headers) =>
       configureTelegramSubscription({
         path: { projectRef },
+        ...(audience === "PERSONAL" && { query: { audience } }),
         headers: { ...headers },
         body: input,
         signal: requestSignal(signal),
       }),
     version,
   );
-  const subscription = subscriptionView(data, projectRef);
+  const subscription = subscriptionView(data, projectRef, audience);
   if (
     subscription.enabled !== input.enabled ||
-    (input.enabled && subscription.connectionRef !== input.connectionRef) ||
+    (input.enabled &&
+      (subscription.connectionRef !== input.connectionRef ||
+        (subscription.expiresAt !== undefined) !==
+          (input.durationSeconds !== undefined) ||
+        subscription.maxEffects !== input.maxEffects)) ||
     (version !== undefined && subscription.version !== version + 1)
   )
     throw new Error("Telegram subscription receipt is invalid");
@@ -96,15 +112,21 @@ export async function readDeliveries(
   projectRef: string,
   pageToken: string | undefined,
   signal: AbortSignal,
+  audience: NotificationAudience = "PROJECT",
 ) {
   const { data } = await unwrap(
     listInteractionDeliveries({
       path: { projectRef },
-      query: { pageSize: 20, pageToken },
+      query: {
+        pageSize: 20,
+        pageToken,
+        ...(audience === "PERSONAL" && { audience }),
+      },
       signal: requestSignal(signal),
     }),
   );
   if (
+    (data.audience ?? "PROJECT") !== audience ||
     !Array.isArray(data.items) ||
     data.items.length > 20 ||
     (data.nextPageToken !== undefined &&
@@ -121,10 +143,16 @@ export async function readDeliveries(
 export async function readConnections(
   pageToken: string | undefined,
   signal: AbortSignal,
+  query?: string,
 ) {
   const { data } = await unwrap(
     listIntegrationConnections({
-      query: { definitionKey: "telegram", pageSize: 20, pageToken },
+      query: {
+        definitionKey: "telegram",
+        pageSize: 20,
+        pageToken,
+        ...(query && { query }),
+      },
       signal: requestSignal(signal),
     }),
   );

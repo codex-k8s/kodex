@@ -158,6 +158,34 @@ func TestOwnerGateHTTPSResourceProjection(t *testing.T) {
 	}
 }
 
+// TestOwnerGateCurrentIntegrationScopes preserves typed GitHub and SSH scopes across HTTP reads.
+// TestOwnerGateCurrentIntegrationScopes сохраняет типизированные области GitHub и SSH на HTTP-чтении.
+func TestOwnerGateCurrentIntegrationScopes(t *testing.T) {
+	tests := []struct {
+		definition string
+		operation  string
+		kind       cp.IntegrationResourceKind
+		values     map[string]string
+	}{
+		{"github", "github.issue.create", cp.IntegrationResourceKind_INTEGRATION_RESOURCE_KIND_GITHUB_SCOPE, map[string]string{"scope_kind": "SELECTED", "repositories": `[{"id":42,"full_name":"example/demo"}]`}},
+		{"ssh-execute", "ssh.execute", cp.IntegrationResourceKind_INTEGRATION_RESOURCE_KIND_SSH_TARGET, map[string]string{"target_ref": "ssh_managed_fixture"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.definition, func(t *testing.T) {
+			for _, kind := range []string{"get", "list", "resolve"} {
+				gate := integrationGateFixture()
+				intent := gate.IntegrationIntent
+				intent.DefinitionKey, intent.CapabilityKey, intent.Operation = tt.definition, tt.operation, tt.operation
+				intent.ResourceScope.Kind, intent.ResourceScope.Values = tt.kind, tt.values
+				code, _ := gateProjectionResponse(t, kind, gate)
+				if code != 200 {
+					t.Fatalf("%s projection status: %d", kind, code)
+				}
+			}
+		})
+	}
+}
+
 // TestOwnerGateIntegrationRejectsMalformedProjectionOnEveryPath checks closed rejection of invalid
 // gate state, attachment pins, resource scope, effect identity, preview and decision consequences
 // on every route.

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { CircleCheck, CircleX, Info, TriangleAlert } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 
@@ -8,6 +9,7 @@ const props = defineProps<{
   state: string;
   label?: string;
   tone?: StatusBadgeTone;
+  variant?: "badge" | "message";
 }>();
 const translator = useI18n();
 const label = computed(() => {
@@ -65,14 +67,38 @@ const tone = computed(() => {
   if (props.state === "OUTCOME_CANCELLED") return "neutral";
   return "neutral";
 });
+const messageIcon = computed(
+  () =>
+    ({
+      success: CircleCheck,
+      danger: CircleX,
+      warning: TriangleAlert,
+      accent: Info,
+      neutral: Info,
+    })[tone.value],
+);
+const compactStatusLength = 28;
+const message = computed(() =>
+  props.variant
+    ? props.variant === "message"
+    : Array.from(label.value).length > compactStatusLength,
+);
 </script>
 
 <template>
   <span
     class="status-badge"
-    :class="`status-badge--${tone}`"
+    :class="[`status-badge--${tone}`, { 'status-badge--message': message }]"
     :data-state="state"
   >
-    <span class="status-badge__dot" aria-hidden="true" />{{ label }}
+    <component
+      :is="messageIcon"
+      v-if="message"
+      class="status-badge__icon"
+      :size="16"
+      aria-hidden="true"
+    />
+    <span v-else class="status-badge__dot" aria-hidden="true" />
+    <span class="status-badge__label">{{ label }}</span>
   </span>
 </template>

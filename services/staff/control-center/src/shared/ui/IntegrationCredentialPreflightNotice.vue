@@ -26,7 +26,7 @@ const titleId = `personal-preflight-${useId()}`;
     </ul>
     <RouterLink
       class="button"
-      :to="{ name: 'integrations', query: { section: 'personal' } }"
+      :to="{ name: 'integrations', query: { connections: 'mine' } }"
       target="_blank"
       rel="noopener"
       >{{ t("personalConnections.preflight.settings") }}</RouterLink

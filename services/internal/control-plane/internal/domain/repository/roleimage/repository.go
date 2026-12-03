@@ -65,8 +65,9 @@ type BuildLeaseInput struct {
 // BuildProgressInput добавляет этап и процент незавершённого прогресса к точной аренде сборки. Завершение оформляется отдельной операцией, а не значением прогресса сто.
 type BuildProgressInput struct {
 	BuildLeaseInput
-	Stage           string
-	ProgressPercent uint32
+	Stage               string
+	ProgressPercent     uint32
+	GeneratedDockerfile string `json:",omitempty"`
 }
 
 // BuildCompletionInput identifies the staging image and manifest, provenance and immutable-input digests under the existing build lease. It requests build completion, not admission or registry promotion.

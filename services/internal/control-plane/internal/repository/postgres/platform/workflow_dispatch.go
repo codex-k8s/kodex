@@ -260,7 +260,7 @@ func (repository *Repository) materializeServerWorkflowFirstAttemptTaskTx(ctx co
 	if err != nil {
 		return errs.ErrUnavailable
 	}
-	_, err = repository.emitRunEvent(ctx, tx, current, root.ProjectID, root.ID, nodeRef, "DELEGATION_CREATED", nodeRef, "", "", "", "i18n:CHILD_AGENT_STARTED", root.State, "QUEUED")
+	_, err = repository.emitRunEvent(ctx, tx, current, root.ProjectID, root.ID, nodeRef, "DELEGATION_CREATED", nodeRef, "", "", "", "i18n:WORKFLOW_STAGE_QUEUED", root.State, "QUEUED")
 	return err
 }
 
@@ -319,7 +319,7 @@ func admitServerWorkflowClaimTx(ctx context.Context, tx pgx.Tx, current scope, r
 	if root == nil {
 		return true, nil
 	}
-	if !contains([]string{"RUNNING", "WAITING_HUMAN"}, root.State) {
+	if !contains([]string{"QUEUED", "RUNNING", "WAITING_HUMAN"}, root.State) {
 		return false, nil
 	}
 	var active, running int64

@@ -10,7 +10,15 @@ import {
   Upload,
   X,
 } from "@lucide/vue";
-import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  useId,
+  watch,
+} from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
 
@@ -20,6 +28,7 @@ import {
   loadArtifactPage,
   mutateArtifactsSequentially,
   purgeArtifactItem,
+  readArtifactPreview,
   restoreArtifactItem,
   uploadArtifactItem,
   type ArtifactBulkReceipt,
@@ -27,6 +36,10 @@ import {
 } from "@/features/files/api";
 import FileLifecycleDialog from "@/features/files/FileLifecycleDialog.vue";
 import FilePreviewDialog from "@/features/files/FilePreviewDialog.vue";
+import {
+  documentPreviewKind,
+  maximumDocumentPreviewBytes,
+} from "./document-preview";
 import FileTypeIcon from "@/features/files/FileTypeIcon.vue";
 import ArtifactBindingTargets from "@/features/files/ArtifactBindingTargets.vue";
 import KubernetesCaptureOrigin from "@/features/files/KubernetesCaptureOrigin.vue";
@@ -114,8 +127,11 @@ const contentBusy = ref(false);
 const operationProblem = ref<AppProblem>();
 const validationMessage = ref("");
 const previewOpen = ref(false);
-const previewText = ref("");
+const previewText = ref<string>();
 const previewImage = ref("");
+const previewDocument = shallowRef<Blob>();
+const previewArtifact = shallowRef<Artifact>();
+let previewRequest: AbortController | undefined;
 const previewUnavailable = ref(false);
 const lifecycleDialog = ref<{
   action: ArtifactLifecycleAction;
@@ -1073,7 +1089,10 @@ async function changeBinding(
 }
 
 function clearPreview(): void {
-  previewText.value = "";
+  previewRequest?.abort();
+  previewRequest = undefined;
+  previewText.value = undefined;
+  previewDocument.value = undefined;
   previewUnavailable.value = false;
   if (previewImage.value) URL.revokeObjectURL(previewImage.value);
   previewImage.value = "";
@@ -1082,32 +1101,42 @@ function clearPreview(): void {
 async function openPreview(artifact: Artifact): Promise<void> {
   selectedRef.value = artifact.ref;
   clearPreview();
+  previewArtifact.value = artifact;
   previewOpen.value = true;
   operationProblem.value = undefined;
   if (!supportsInlinePreview(artifact)) {
     previewUnavailable.value = true;
     return;
   }
+  const request = new AbortController();
+  previewRequest = request;
   contentBusy.value = true;
   try {
-    const body = await platform.downloadArtifactContent(
-      artifact.ref,
-      "PREVIEW",
-    );
+    const body = await readArtifactPreview(artifact, request.signal);
+    if (request.signal.aborted) return;
     if (
       artifact.mediaType.startsWith("text/") ||
       artifact.mediaType === "application/json"
     ) {
       if (body.size > maximumTextPreviewBytes) previewUnavailable.value = true;
-      else previewText.value = await body.text();
+      else {
+        const text = await body.text();
+        if (!request.signal.aborted) previewText.value = text;
+      }
     } else if (artifact.mediaType.startsWith("image/")) {
       previewImage.value = URL.createObjectURL(body);
+    } else if (
+      documentPreviewKind(artifact.mediaType) &&
+      body.size <= maximumDocumentPreviewBytes
+    ) {
+      previewDocument.value = body;
     } else previewUnavailable.value = true;
   } catch (error) {
+    if (request.signal.aborted) return;
     operationProblem.value = asProblem(error);
     previewUnavailable.value = true;
   } finally {
-    contentBusy.value = false;
+    if (previewRequest === request) contentBusy.value = false;
   }
 }
 
@@ -1130,6 +1159,8 @@ async function download(artifact: Artifact): Promise<void> {
 function closePreview(): void {
   previewOpen.value = false;
   clearPreview();
+  previewArtifact.value = undefined;
+  contentBusy.value = false;
 }
 
 onMounted(() => {
@@ -1161,7 +1192,7 @@ onBeforeUnmount(() => {
       type="file"
       multiple
       :disabled="!canUpload || trashMode"
-      accept=".txt,.md,.markdown,.csv,.json,.pdf,.png,.jpg,.jpeg,.gif,.webp,.docx,.xlsx,.pptx"
+      accept=".txt,.md,.markdown,.csv,.json,.pdf,.png,.jpg,.jpeg,.gif,.webp,.doc,.docx,.xls,.xlsx,.pptx"
       :aria-label="$t('common.upload')"
       @change="upload"
     />
@@ -1820,14 +1851,15 @@ onBeforeUnmount(() => {
     </AsyncState>
 
     <FilePreviewDialog
-      v-if="previewOpen && selectedArtifact"
-      :artifact="selectedArtifact"
+      v-if="previewOpen && previewArtifact"
+      :artifact="previewArtifact"
       :image-url="previewImage"
+      :document-body="previewDocument"
       :labels="custom.preview"
       :delete-label="trashMode ? custom.restore : custom.delete"
       :lifecycle-action="trashMode ? 'RESTORE' : 'DELETE'"
       :lifecycle-available="
-        !lifecycleBlockLabel(selectedArtifact, trashMode ? 'RESTORE' : 'DELETE')
+        !lifecycleBlockLabel(previewArtifact, trashMode ? 'RESTORE' : 'DELETE')
       "
       :action-unavailable-label="custom.actionUnavailable"
       :loading="contentBusy"
@@ -1837,9 +1869,9 @@ onBeforeUnmount(() => {
       :format-date="formatDate"
       :source-label="sourceLabel"
       @close="closePreview"
-      @download="download(selectedArtifact)"
+      @download="download(previewArtifact)"
       @request-delete="
-        openLifecycleDialog(selectedArtifact, trashMode ? 'RESTORE' : 'DELETE');
+        openLifecycleDialog(previewArtifact, trashMode ? 'RESTORE' : 'DELETE');
         closePreview();
       "
     />

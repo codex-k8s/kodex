@@ -148,6 +148,12 @@ func (logins *Logins) Exchange(ctx context.Context, id, binding, state, code str
 	defer cancel()
 	tokens, err := logins.provider.ExchangeCode(effect, code, transaction.Verifier, transaction.Nonce)
 	if err != nil {
+		if transaction.Purpose == nil && errors.Is(err, oidcverifier.ErrAccessPending) {
+			return LoginTransaction{}, oidcverifier.BrowserTokens{}, oidcverifier.ErrAccessPending
+		}
+		if errors.Is(err, oidcverifier.ErrIdentityStateUnavailable) {
+			return LoginTransaction{}, oidcverifier.BrowserTokens{}, oidcverifier.ErrIdentityStateUnavailable
+		}
 		return LoginTransaction{}, oidcverifier.BrowserTokens{}, ErrReauthentication
 	}
 	// Persisted EXCHANGING survives process loss; an uncertain outcome or crash

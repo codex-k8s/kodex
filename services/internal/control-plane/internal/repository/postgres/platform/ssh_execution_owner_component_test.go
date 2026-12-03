@@ -17,7 +17,7 @@ import (
 
 // authenticateSSHExecutionFixture uses real setup, the existing personal/shared test claim and purpose health completion; its synthetic observation qualifies only owner persistence, not a live host.
 // authenticateSSHExecutionFixture использует real setup, existing personal/shared test claim и purpose health completion; synthetic observation проверяет лишь owner persistence, не live host.
-func authenticateSSHExecutionFixture(t *testing.T, f *sshSetupNativeFixture) entity.PersonalIntegrationCredential {
+func authenticateSSHExecutionFixture(t *testing.T, f *sshSetupNativeFixture, display ...managedssh.HealthTargetDisplay) entity.PersonalIntegrationCredential {
 	t.Helper()
 	expectedVersion := int64(0)
 	if f.shared {
@@ -29,12 +29,14 @@ func authenticateSSHExecutionFixture(t *testing.T, f *sshSetupNativeFixture) ent
 	if _, err := f.complete(admission, command.SSHIdentityUploadComplete{Identity: &locator}); err != nil {
 		t.Fatal("attach original SSH execution identity", err)
 	}
-	return testSSHExecutionFixtureHealth(t, f, "ssh-execution-health")
+	return testSSHExecutionFixtureHealth(t, f, "ssh-execution-health", display...)
 }
+
+var sshHealthFixtureTarget = managedssh.HealthTargetDisplay{Host: "192.0.2.10", Login: "kodex_fixture"}
 
 // testSSHExecutionFixtureHealth queues and completes a fresh public health test for the existing identity at the current Connection version; it never allocates replacement material or rewrites the earlier setup receipt.
 // testSSHExecutionFixtureHealth ставит и завершает fresh public health test существующей identity при current Connection version; replacement material не выделяется, прежний setup receipt не переписывается.
-func testSSHExecutionFixtureHealth(t *testing.T, f *sshSetupNativeFixture, key string) entity.PersonalIntegrationCredential {
+func testSSHExecutionFixtureHealth(t *testing.T, f *sshSetupNativeFixture, key string, display ...managedssh.HealthTargetDisplay) entity.PersonalIntegrationCredential {
 	t.Helper()
 	owner := f.transport
 	var binding entity.PersonalIntegrationCredential
@@ -98,11 +100,23 @@ func testSSHExecutionFixtureHealth(t *testing.T, f *sshSetupNativeFixture, key s
 		t.Fatal("begin original SSH identity health", err)
 	}
 	broker.Permission = "platform.runtime.ssh.health.complete"
-	receipt, err := f.repository.CompleteSSHIdentityHealthProbe(f.ctx, broker, command.SSHIdentityHealthComplete{Binding: health,
+	target := sshHealthFixtureTarget
+	if len(display) != 0 {
+		target = display[0]
+	}
+	completion := command.SSHIdentityHealthComplete{Binding: health,
 		AttemptRef: probe.AttemptRef, SnapshotDigest: probe.SnapshotDigest, Outcome: entity.PersonalIntegrationCredentialAuthenticated,
-		ObservedSubjectDigest: strings.Repeat("d", 64), QualifiedUntil: time.Now().UTC().Add(3 * time.Minute).Truncate(time.Microsecond)})
+		ObservedSubjectDigest: strings.Repeat("d", 64), QualifiedUntil: time.Now().UTC().Add(3 * time.Minute).Truncate(time.Microsecond), TargetDisplay: target}
+	receipt, err := f.repository.CompleteSSHIdentityHealthProbe(f.ctx, broker, completion)
 	if err != nil || !receipt.Applied {
 		t.Fatal("complete original SSH identity health", err)
+	}
+	if replay, err := f.repository.CompleteSSHIdentityHealthProbe(f.ctx, broker, completion); err != nil || replay != receipt {
+		t.Fatal("exact SSH health completion did not replay", err)
+	}
+	completion.TargetDisplay = managedssh.HealthTargetDisplay{Host: "192.0.2.11", Login: "different"}
+	if _, err := f.repository.CompleteSSHIdentityHealthProbe(f.ctx, broker, completion); !errors.Is(err, errs.ErrConflict) {
+		t.Fatal("changed SSH health display unexpectedly replayed", err)
 	}
 	if f.shared {
 		owner.Permission = "platform.query.integrations.get"

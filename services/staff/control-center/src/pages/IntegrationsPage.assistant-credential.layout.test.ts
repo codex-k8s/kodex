@@ -16,7 +16,7 @@ describe("IntegrationsPage assistant credential handoff", () => {
     expect(source).toContain("openCredential(connection, definition)");
     expect(source).toContain("credentialConnection.value = current");
     expect(source).toContain("credentialConnection.definitionVersion");
-    expect(source).toContain("credentialConnection.capabilities");
+    expect(source).toContain("credentialConnection.value?.capabilities");
     expect(source).toContain('dialogMode === "CREDENTIAL"');
   });
 

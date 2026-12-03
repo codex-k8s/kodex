@@ -132,7 +132,7 @@ func processPersonalCredentialTests(ctx context.Context, client cp.PersonalInteg
 	}
 	receipt, err := client.CompletePersonalIntegrationCredentialTest(ctx, &cp.CompletePersonalIntegrationCredentialTestRequest{
 		Mutation: &cp.MutationContext{IdempotencyKey: stableKey(claim.GetTestRef(), fmt.Sprintf("personal-complete:%d", lease.GetGeneration()))},
-		TestRef:  claim.GetTestRef(), LeaseRef: lease.GetRef(), Fence: lease.GetFence(), Generation: lease.GetGeneration(), Result: outcome, ConfirmedCapabilityKeys: observation.ConfirmedCapabilityKeys, DeniedCapabilityKeys: observation.DeniedCapabilityKeys, ObservedPermissionProfiles: profiles, ExpiresAt: expiry, GithubDiscovery: personalGitHubDiscoveryProto(observation.GitHubDiscovery)})
+		TestRef:  claim.GetTestRef(), LeaseRef: lease.GetRef(), Fence: lease.GetFence(), Generation: lease.GetGeneration(), Result: outcome, ConfirmedCapabilityKeys: observation.ConfirmedCapabilityKeys, DeniedCapabilityKeys: observation.DeniedCapabilityKeys, ObservedPermissionProfiles: profiles, ExpiresAt: expiry, GithubDiscovery: githubDiscoveryProto(observation.GitHubDiscovery)})
 	if err != nil {
 		return 1, err
 	}
@@ -144,9 +144,9 @@ func processPersonalCredentialTests(ctx context.Context, client cp.PersonalInteg
 	return 1, nil
 }
 
-// personalGitHubDiscoveryProto copies a validated safe page into the worker completion; no raw provider response or credential is serialized.
-// personalGitHubDiscoveryProto копирует проверенную безопасную страницу в worker completion без сериализации provider response либо credential.
-func personalGitHubDiscoveryProto(page *integrationpackage.GitHubDiscoveryPage) *cp.GitHubRepositoryDiscoveryPage {
+// githubDiscoveryProto copies a validated safe page into the worker completion; no raw provider response or credential is serialized.
+// githubDiscoveryProto копирует проверенную безопасную страницу в worker completion без сериализации provider response либо credential.
+func githubDiscoveryProto(page *integrationpackage.GitHubDiscoveryPage) *cp.GitHubRepositoryDiscoveryPage {
 	if page == nil || !page.Valid() {
 		return nil
 	}

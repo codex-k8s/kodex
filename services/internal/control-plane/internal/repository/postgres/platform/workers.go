@@ -1167,6 +1167,7 @@ func (repository *Repository) ClaimIntegrationConnectionTests(ctx context.Contex
 		credentialCreatedAt                                                        *time.Time
 		credentialKind, inputDigest                                                string
 		source                                                                     sharedHealthCredentialSnapshot
+		githubDiscoveryPage                                                        int
 	}
 	candidates := make([]candidate, 0, limit)
 	for rows.Next() {
@@ -1179,7 +1180,7 @@ func (repository *Repository) ClaimIntegrationConnectionTests(ctx context.Contex
 			&item.credential.ContentSHA256, &item.credentialCreatedAt,
 			&item.credentialKind, &item.inputDigest, &item.source.identityID, &item.source.tokenPresent,
 			&item.source.identity.Ref, &item.source.identity.Revision, &item.source.identity.Purpose, &item.source.identity.TargetRef, &item.source.createdAt,
-			&item.source.serviceRef, &item.source.serviceActive,
+			&item.source.serviceRef, &item.source.serviceActive, &item.githubDiscoveryPage,
 		); err != nil {
 			rows.Close()
 			return nil, errs.ErrUnavailable
@@ -1228,6 +1229,9 @@ func (repository *Repository) ClaimIntegrationConnectionTests(ctx context.Contex
 		}
 		claim["credentialDeliveryKind"] = string(source.delivery.Kind)
 		claim["inputDigest"] = item.inputDigest
+		if item.githubDiscoveryPage != 0 {
+			claim["githubDiscoveryPage"] = item.githubDiscoveryPage
+		}
 		switch source.delivery.Kind {
 		case integrationpackage.CredentialDeliveryToken:
 			attachIntegrationClaimCredential(claim, definition.RequiresConnectionCredential(), &item.credential, item.credentialCreatedAt)
@@ -1283,13 +1287,15 @@ func (repository *Repository) completeIntegrationConnectionTest(ctx context.Cont
 	var testID, connectionID, connectionRef, storedDigest, state, leaseRef string
 	var definitionKey, connectionState, purpose, definitionVersion, definitionDigest, credentialKind string
 	var connectionEnabled bool
-	var attempt int
+	var attempt, githubDiscoveryPage int
+	var inputConfiguration []byte
 	var createdAt time.Time
 	var generation int64
 	var expiresAt time.Time
 	err := tx.QueryRow(ctx, queryWorkersCompleteintegrationtestSelectIntegrationConnectionTestsOrganizationIdRef, scope.organizationID, payload.TestRef, input.Principal.CallerWorkload).Scan(
 		&testID, &connectionID, &connectionRef, &storedDigest, &generation, &state, &leaseRef, &expiresAt,
 		&attempt, &createdAt, &definitionKey, &connectionState, &connectionEnabled, &purpose, &definitionVersion, &definitionDigest, &credentialKind,
+		&githubDiscoveryPage, &inputConfiguration,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return commandOutcome{}, errs.ErrNotFound
@@ -1303,6 +1309,9 @@ func (repository *Repository) completeIntegrationConnectionTest(ctx context.Cont
 	digest := sha256.Sum256([]byte(payload.Fence))
 	if state != "CLAIMED" || leaseRef != payload.LeaseRef || generation != payload.Generation || storedDigest != hex.EncodeToString(digest[:]) || time.Now().After(expiresAt) {
 		return commandOutcome{}, errs.ErrForbidden
+	}
+	if err := completeSharedGitHubDiscovery(ctx, tx, &payload, testID, definitionKey, purpose, credentialKind, githubDiscoveryPage, inputConfiguration); err != nil {
+		return commandOutcome{}, err
 	}
 	// Повторяется только exact owner READ-test при задержке проекции credential
 	// либо прежней сетевой проекции OpenAPI, но не произвольный provider failure.

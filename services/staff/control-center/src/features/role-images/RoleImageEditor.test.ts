@@ -84,6 +84,7 @@ async function summary(
   failure?: RoleImageAdmissionFailure,
   history?: RoleImageBuild[],
   supporting = false,
+  programs?: RoleImageRecipe["declaredTools"],
 ): Promise<string> {
   const roles = supporting
     ? [
@@ -130,28 +131,40 @@ async function summary(
           },
         }
       : { projectRef: recipe.projectRef };
-  const editor = supporting
-    ? {
-        ...RoleImageEditor,
-        setup(props: object, context: SetupContext) {
-          const result = (
-            RoleImageEditor as unknown as {
-              setup: (
-                props: object,
-                context: SetupContext,
-              ) => {
-                roleDefinitionRef: { value: string };
-                environmentKey: { value: string };
+  const editor =
+    supporting || programs
+      ? {
+          ...RoleImageEditor,
+          setup(props: object, context: SetupContext) {
+            const result = (
+              RoleImageEditor as unknown as {
+                setup: (
+                  props: object,
+                  context: SetupContext,
+                ) => {
+                  roleDefinitionRef: { value: string };
+                  environmentKey: { value: string };
+                  programSelection: {
+                    value?: {
+                      generation: number;
+                      tools: RoleImageRecipe["declaredTools"];
+                    };
+                  };
+                };
+              }
+            ).setup(props, context);
+            // SSR не вызывает onMounted: задаём те же значения, что syncRecipe.
+            result.roleDefinitionRef.value = recipe.roleDefinitionRef ?? "";
+            result.environmentKey.value = recipe.environment.environmentKey;
+            if (programs)
+              result.programSelection.value = {
+                generation: recipe.generation,
+                tools: programs,
               };
-            }
-          ).setup(props, context);
-          // SSR не вызывает onMounted: задаём те же значения, что syncRecipe.
-          result.roleDefinitionRef.value = recipe.roleDefinitionRef;
-          result.environmentKey.value = recipe.environment.environmentKey;
-          return result;
-        },
-      }
-    : RoleImageEditor;
+            return result;
+          },
+        }
+      : RoleImageEditor;
   const app = createSSRApp({
     render: () =>
       h(editor as unknown as typeof RoleImageEditor, {
@@ -211,6 +224,47 @@ beforeEach(() => {
 });
 
 const disposers: Array<() => void> = [];
+
+describe("источник сборки и программы ревизии", () => {
+  it("подписывает исходный и сгенерированный Dockerfile отдельно", async () => {
+    const history = [
+      {
+        ...build,
+        sourceAvailable: true,
+        dockerfile: "FROM scratch\n# source\n",
+        generatedDockerfile: "FROM scratch AS trusted-runtime\n",
+      },
+    ];
+    const html = await summary(artifact(), true, undefined, history);
+    expect(html).toContain(i18n.global.t("roleImages.sourceTitle"));
+    expect(html).toContain(
+      i18n.global.t("roleImages.generatedBuildDockerfile"),
+    );
+  });
+
+  it.each([0, 1, 128])("показывает %i заявленных программ", async (count) => {
+    const tools = Array.from({ length: count }, (_, index) => ({
+      name: `tool-${String(index + 1)}`,
+      version: `1.0.${String(index + 1)}`,
+    }));
+    const html = await summary(
+      artifact(),
+      true,
+      undefined,
+      undefined,
+      false,
+      tools,
+    );
+    expect(html).toContain('role="dialog"');
+    if (count === 0) {
+      expect(html).toContain(i18n.global.t("roleImages.noDeclaredTools"));
+      return;
+    }
+    expect(html).toContain(i18n.global.t("roleImages.programVersion"));
+    expect(html).toContain(`tool-${String(count)}`);
+    expect(html.match(/<td[^>]*><code/g)).toHaveLength(count);
+  });
+});
 
 describe("редактор исходника перед раскрываемым отчётом", () => {
   it.each(["ORGANIZATION", "PROJECT"] as const)(
@@ -278,7 +332,7 @@ describe("названия выбранных роли и окружения б�
       );
       expect(html).toContain(i18n.global.t("roleImages.recommended"));
       expect(html).toMatch(/<select[^>]*name="[^"]*-role"[^>]*disabled/);
-      expect(html).toContain(`value="${recipe.roleDefinitionRef}"`);
+      expect(html).toContain(`value="${recipe.roleDefinitionRef ?? ""}"`);
       expect(html).toContain(`value="${recipe.environment.environmentKey}"`);
     },
   );

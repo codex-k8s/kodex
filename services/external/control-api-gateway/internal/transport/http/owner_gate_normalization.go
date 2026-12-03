@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"unicode/utf8"
 
+	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
+	"github.com/codex-k8s/kodex/libs/go/managedssh"
 	"github.com/codex-k8s/kodex/libs/go/sshcompose"
 )
 
@@ -110,7 +112,7 @@ func validateOwnerGateProjection(gate map[string]any) error {
 		return errOwnerGateShape
 	}
 	switch scope["kind"] {
-	case "SYNTHETIC_JOURNAL", "GITHUB_REPOSITORY", "MATTERMOST_CHANNEL", "GITLAB_PROJECT", "GITLAB_SCOPE", "JIRA_PROJECT", "CONFLUENCE_SPACE", "EMAIL_SENDER", "HTTPS_RESOURCE", "SSH_TARGET":
+	case "SYNTHETIC_JOURNAL", "GITHUB_REPOSITORY", "GITHUB_SCOPE", "MATTERMOST_CHANNEL", "GITLAB_PROJECT", "GITLAB_SCOPE", "JIRA_PROJECT", "CONFLUENCE_SPACE", "EMAIL_SENDER", "HTTPS_RESOURCE", "SSH_TARGET":
 	default:
 		return errOwnerGateShape
 	}
@@ -118,7 +120,7 @@ func validateOwnerGateProjection(gate map[string]any) error {
 	if !ok || len(values) > 9 || scope["kind"] != "SSH_TARGET" && len(values) > 8 {
 		return errOwnerGateShape
 	}
-	if scope["kind"] == "SSH_TARGET" {
+	if scope["kind"] == "SSH_TARGET" || scope["kind"] == "GITHUB_SCOPE" {
 		pins := make(map[string]string, len(values))
 		for key, value := range values {
 			text, valid := value.(string)
@@ -127,12 +129,38 @@ func validateOwnerGateProjection(gate map[string]any) error {
 			}
 			pins[key] = text
 		}
-		if _, err := sshcompose.TargetFromResourceScope(pins); err != nil {
-			return errOwnerGateShape
+		switch scope["kind"] {
+		case "GITHUB_SCOPE":
+			_, hasRepositories := pins["repositories"]
+			expectedFields := 1
+			if hasRepositories {
+				expectedFields++
+			}
+			if intent["definitionKey"] != "github" || len(pins) != expectedFields {
+				return errOwnerGateShape
+			}
+			if _, err := integrationpackage.ParseGitHubResourceScope(pins); err != nil {
+				return errOwnerGateShape
+			}
+		case "SSH_TARGET":
+			switch intent["definitionKey"] {
+			case integrationpackage.SSHManagedDefinitionKey, integrationpackage.SSHExecuteDefinitionKey:
+				if len(pins) != 1 || !managedssh.OwnerReference(pins["target_ref"]) {
+					return errOwnerGateShape
+				}
+			default:
+				if _, err := sshcompose.TargetFromResourceScope(pins); err != nil {
+					return errOwnerGateShape
+				}
+			}
 		}
 	}
-	for _, value := range values {
-		if !gateText(value, 0, 2048) {
+	for key, value := range values {
+		maximum := 2048
+		if scope["kind"] == "GITHUB_SCOPE" && key == "repositories" {
+			maximum = 32768
+		}
+		if !gateText(value, 0, maximum) {
 			return errOwnerGateShape
 		}
 	}

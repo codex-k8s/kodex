@@ -58,6 +58,12 @@ const dashboardProjects = computed(() =>
 const currentUserName = computed(
   () => platform.bootstrap?.currentUser.displayName,
 );
+const attentionReadScope = computed(() => {
+  const organizationRef = platform.bootstrap?.organizationRef;
+  const userRef = platform.bootstrap?.currentUser.ref;
+  if (organizationRef && userRef) return { organizationRef, userRef };
+  return undefined;
+});
 const pageTitle = computed(() =>
   currentUserName.value
     ? t("workboard.greeting", { name: currentUserName.value })
@@ -137,6 +143,7 @@ function chooseActionProject(value: unknown): void {
 
     <HomeAttentionCenter
       class="home-attention-section"
+      :read-scope="attentionReadScope"
       :gates="openGates"
       :gates-count="platform.overview?.pendingGateCount"
       :failed-runs="failedRuns"

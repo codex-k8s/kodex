@@ -16,8 +16,79 @@ import { ownerInvalidationSignal } from "@/shared/api/owner-lifetime";
 import { etag, mutate } from "@/shared/api/mutation";
 import { unwrap, asProblem, type AppProblem } from "@/shared/api/problem";
 import { isRecord } from "@/shared/lib/exact-object";
+import { canEditIntegrationConnection } from "./ui/model";
 
 const namePattern = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+export type GitHubRepositoryChoice = Pick<
+  GitHubDiscoveredRepository,
+  "id" | "fullName"
+>;
+export type GitHubScopeKind = "ALL_ACCESSIBLE" | "SELECTED";
+
+export function isScopedGitHubConnection(
+  connection: IntegrationConnection,
+): boolean {
+  return (
+    connection.definitionKey === "github" &&
+    (connection.publicConfiguration.scope_kind === "ALL_ACCESSIBLE" ||
+      connection.publicConfiguration.scope_kind === "SELECTED")
+  );
+}
+
+export function githubConfiguredScope(configuration: Record<string, unknown>) {
+  const kind: GitHubScopeKind =
+    configuration.scope_kind === "SELECTED" ? "SELECTED" : "ALL_ACCESSIBLE";
+  const repositories: GitHubRepositoryChoice[] = [];
+  if (kind === "SELECTED" && typeof configuration.repositories === "string") {
+    try {
+      const source: unknown = JSON.parse(configuration.repositories);
+      if (Array.isArray(source) && source.length <= 100) {
+        for (const repo of source) {
+          if (
+            isRecord(repo) &&
+            typeof repo.id === "number" &&
+            Number.isSafeInteger(repo.id) &&
+            repo.id > 0 &&
+            typeof repo.full_name === "string" &&
+            namePattern.test(repo.full_name)
+          )
+            repositories.push({ id: repo.id, fullName: repo.full_name });
+        }
+      }
+    } catch {
+      // The exact API still validates scope before accepting writes.
+    }
+  }
+  return { kind, repositories };
+}
+
+export function githubScopeConfiguration(
+  connection: IntegrationConnection,
+  kind: GitHubScopeKind,
+  repositories: GitHubRepositoryChoice[],
+): Record<string, unknown> {
+  const configuration: Record<string, unknown> = {
+    ...connection.publicConfiguration,
+    scope_kind: kind,
+  };
+  delete configuration.repositories;
+  if (kind === "SELECTED")
+    configuration.repositories = JSON.stringify(
+      [...repositories]
+        .sort((a, b) => a.id - b.id)
+        .map((repo) => ({ id: repo.id, full_name: repo.fullName })),
+    );
+  return configuration;
+}
+
+export function toggleGitHubRepository(
+  selected: GitHubRepositoryChoice[],
+  repository: GitHubRepositoryChoice,
+): GitHubRepositoryChoice[] {
+  if (selected.some((repo) => repo.id === repository.id))
+    return selected.filter((repo) => repo.id !== repository.id);
+  return selected.length < 100 ? [...selected, repository] : selected;
+}
 
 // Поля provider response не копируются в UI автоматически; повторные ID и неверная страница закрыто отклоняются.
 export function githubDiscoveryView(
@@ -87,13 +158,14 @@ export function githubDiscoveryView(
 export function useGitHubRepositoryScope(
   connection: Ref<PersonalIntegrationConnection>,
   changed: () => void,
+  configuration?: Ref<IntegrationConnection | undefined>,
+  scopeUpdated?: () => void,
 ) {
   const busy = ref(false);
   const problem = ref<AppProblem>();
   const page = ref<GitHubRepositoryDiscoveryPage>();
-  const selected = ref<GitHubDiscoveredRepository[]>([]);
-  const kind = ref<"ALL_ACCESSIBLE" | "SELECTED">("ALL_ACCESSIBLE");
-  const current = ref<IntegrationConnection>();
+  const selected = ref<GitHubRepositoryChoice[]>([]);
+  const kind = ref<GitHubScopeKind>("ALL_ACCESSIBLE");
   const saved = ref(false);
   const owner = ownerInvalidationSignal();
   let controller: AbortController | undefined;
@@ -106,7 +178,7 @@ export function useGitHubRepositoryScope(
     busy.value = false;
     page.value = undefined;
     selected.value = [];
-    current.value = undefined;
+    kind.value = "ALL_ACCESSIBLE";
     problem.value = undefined;
     saved.value = false;
   }
@@ -125,9 +197,18 @@ export function useGitHubRepositoryScope(
         connection.value.connectionRef,
         connection.value.connectionVersion,
         connection.value.credential?.state,
+        connection.value.credential?.bindingRef,
+        connection.value.credential?.bindingGeneration,
       ] as const,
     (value, previous) => {
-      if (previous && (value[0] !== previous[0] || value[1] !== previous[1]))
+      if (
+        previous &&
+        (value[0] !== previous[0] ||
+          value[1] !== previous[1] ||
+          value[3] !== previous[3] ||
+          value[4] !== previous[4] ||
+          (value[2] !== "READY" && previous[2] === "READY" && !busy.value))
+      )
         invalidate();
       if (!busy.value)
         page.value = connection.value.credential?.githubDiscovery
@@ -136,6 +217,23 @@ export function useGitHubRepositoryScope(
     },
     { immediate: true },
   );
+  if (configuration)
+    watch(
+      configuration,
+      (value, previous) => {
+        if (
+          !value ||
+          value.ref !== connection.value.connectionRef ||
+          value.version !== connection.value.connectionVersion ||
+          (value.ref === previous?.ref && value.version === previous.version)
+        )
+          return;
+        const scope = githubConfiguredScope(value.publicConfiguration);
+        kind.value = scope.kind;
+        selected.value = scope.repositories;
+      },
+      { immediate: true },
+    );
   function start() {
     controller?.abort();
     controller = new AbortController();
@@ -215,8 +313,12 @@ export function useGitHubRepositoryScope(
           !observed.githubDiscovery ||
           observed.bindingRef !== receipt.bindingRef ||
           observed.version !== receipt.version + 1
-        )
+        ) {
+          page.value = undefined;
+          selected.value = [];
+          changed();
           throw new Error("GitHub discovery is unavailable");
+        }
         const result = githubDiscoveryView(observed.githubDiscovery);
         if (result.page !== cursor)
           throw new Error("GitHub discovery cursor changed");
@@ -231,12 +333,8 @@ export function useGitHubRepositoryScope(
       if (active(operation.epoch)) busy.value = false;
     }
   }
-  function toggle(repo: GitHubDiscoveredRepository) {
-    const exists = selected.value.some((item) => item.id === repo.id);
-    if (exists)
-      selected.value = selected.value.filter((item) => item.id !== repo.id);
-    else if (selected.value.length < 100)
-      selected.value = [...selected.value, repo];
+  function toggle(repo: GitHubRepositoryChoice) {
+    selected.value = toggleGitHubRepository(selected.value, repo);
   }
   async function save() {
     if (
@@ -262,21 +360,23 @@ export function useGitHubRepositoryScope(
       if (
         existing.ref !== target.connectionRef ||
         existing.version !== target.connectionVersion ||
-        !existing.nextActions.includes("UPDATE")
+        !canEditIntegrationConnection(existing)
       )
         throw new Error("GitHub repository scope management is unavailable");
-      current.value = existing;
-      const publicConfiguration: Record<string, string> = {
-        ...existing.publicConfiguration,
-        scope_kind: kind.value,
-      };
-      delete publicConfiguration.repositories;
-      if (kind.value === "SELECTED")
-        publicConfiguration.repositories = JSON.stringify(
-          [...selected.value]
-            .sort((a, b) => a.id - b.id)
-            .map((repo) => ({ id: repo.id, full_name: repo.fullName })),
-        );
+      const publicConfiguration = githubScopeConfiguration(
+        existing,
+        kind.value,
+        selected.value,
+      );
+      if (
+        publicConfiguration.scope_kind ===
+          existing.publicConfiguration.scope_kind &&
+        publicConfiguration.repositories ===
+          existing.publicConfiguration.repositories
+      ) {
+        if (active(operation.epoch)) saved.value = true;
+        return;
+      }
       const updated = (
         await mutate(
           (headers) =>
@@ -297,7 +397,8 @@ export function useGitHubRepositoryScope(
       if (active(operation.epoch)) {
         page.value = undefined;
         selected.value = [];
-        saved.value = true;
+        if (scopeUpdated) scopeUpdated();
+        else saved.value = true;
         changed();
       }
     } catch (error) {

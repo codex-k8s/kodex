@@ -48,7 +48,13 @@ const {
 <template>
   <div class="credential-policy-control">
     <small>{{
-      t(`credentialPolicy.modes.${connection.credentialPolicy}`)
+      connection.definitionKey === "email"
+        ? t(
+            connection.credentialPolicy === "INITIATOR_REQUIRED"
+              ? "personalEmail.personal"
+              : "personalEmail.service",
+          )
+        : t(`credentialPolicy.modes.${connection.credentialPolicy}`)
     }}</small>
     <button
       v-if="credentialPolicySupported(connection, definition)"
@@ -102,7 +108,7 @@ const {
         </p>
         <a
           v-if="current?.credentialPolicy === 'INITIATOR_REQUIRED'"
-          href="/integrations?section=personal"
+          href="/integrations?connections=mine"
           >{{ t("credentialPolicy.myConnections") }}</a
         >
         <div class="dialog-actions">
@@ -135,7 +141,7 @@ const {
 .credential-policy-control,
 .credential-policy-form {
   display: grid;
-  gap: var(--space-2);
+  gap: 8px;
 }
 .credential-policy-control > button {
   justify-self: start;

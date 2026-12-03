@@ -415,11 +415,21 @@ func environmentDraftPolicyView(input *controlplanev1.RuntimeEnvironmentPolicyIn
 		return nil, false
 	}
 	managedWorkspace := input.GetManagedWorkspace()
-	result := &generated.RuntimeEnvironmentPolicyInput{ManagedWorkspace: &managedWorkspace, Resources: generated.RuntimeResourcePolicy{
-		CpuRequestMilli: resources.GetCpuRequestMilli(), CpuLimitMilli: resources.GetCpuLimitMilli(), MemoryRequestMib: resources.GetMemoryRequestMib(), MemoryLimitMib: resources.GetMemoryLimitMib(),
-		EphemeralStorageRequestMib: resources.GetEphemeralStorageRequestMib(), EphemeralStorageLimitMib: resources.GetEphemeralStorageLimitMib(),
+	result := &generated.RuntimeEnvironmentPolicyInput{ManagedWorkspace: &managedWorkspace, Resources: generated.RuntimeResourcePolicyInput{
+		CpuRequestMilli: &resources.CpuRequestMilli, CpuLimitMilli: &resources.CpuLimitMilli, MemoryRequestMib: &resources.MemoryRequestMib, MemoryLimitMib: &resources.MemoryLimitMib,
+		EphemeralStorageRequestMib: &resources.EphemeralStorageRequestMib, EphemeralStorageLimitMib: &resources.EphemeralStorageLimitMib,
 	}, Volumes: []generated.RuntimeVolumeInput{}, NetworkDestinations: []generated.RuntimeNetworkDestination{},
 		WebAccess: generated.RuntimeWebAccess{Mode: generated.RuntimeWebAccessMode("NONE"), Rules: []generated.RuntimeWebAccessRule{}}}
+	if overrides := input.GetResourceOverrides(); overrides != nil {
+		result.Resources = generated.RuntimeResourcePolicyInput{
+			CpuRequestMilli: overrides.CpuRequestMilli, CpuLimitMilli: overrides.CpuLimitMilli,
+			MemoryRequestMib: overrides.MemoryRequestMib, MemoryLimitMib: overrides.MemoryLimitMib,
+			EphemeralStorageRequestMib: overrides.EphemeralStorageRequestMib, EphemeralStorageLimitMib: overrides.EphemeralStorageLimitMib,
+		}
+	}
+	if limits := resources.GetWorkspaceLimits(); limits != nil {
+		result.Resources.WorkspaceLimits = &generated.RuntimeWorkspaceLimits{MaxBytes: limits.MaxBytes, MaxFiles: limits.MaxFiles}
+	}
 	switch input.GetKubernetesAccess() {
 	case controlplanev1.RuntimeKubernetesAccessKind_RUNTIME_KUBERNETES_ACCESS_KIND_NONE:
 		result.KubernetesAccess = generated.RuntimeKubernetesAccessKind(strings.TrimPrefix(input.GetKubernetesAccess().String(), "RUNTIME_KUBERNETES_ACCESS_KIND_"))

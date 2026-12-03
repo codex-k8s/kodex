@@ -28,7 +28,8 @@ func castTelegramDeliveryPin(snapshot integrationpackage.TelegramDeliverySnapsho
 func castTelegramSubscription(item entity.TelegramSubscription) *cp.TelegramSubscription {
 	return &cp.TelegramSubscription{Ref: item.Ref, ProjectRef: item.ProjectRef, ConnectionRef: item.ConnectionRef, Version: item.Version, Enabled: item.Enabled, State: item.State,
 		EventTypes: append([]string{}, item.EventTypes...), ScopeDigest: item.ScopeDigest, BotId: item.BotID, ChatDisplay: item.ChatDisplay, TopicDisplay: item.TopicDisplay,
-		ExpiresAt: timestamppb.New(item.ExpiresAt), MaxEffects: item.MaxEffects, UsedEffects: item.UsedEffects, UpdatedAt: timestamppb.New(item.UpdatedAt), CanManage: item.CanManage}
+		ExpiresAt: optionalTimestamp(item.ExpiresAt), MaxEffects: item.MaxEffects, UsedEffects: item.UsedEffects,
+		UpdatedAt: timestamppb.New(item.UpdatedAt), CanManage: item.CanManage, Personal: item.Personal}
 }
 
 // ConfigureTelegramSubscription binds the specialized owner command to the verified transport actor; project and connection values remain resource locators.
@@ -38,11 +39,14 @@ func (server *Server) ConfigureTelegramSubscription(ctx context.Context, request
 	if err != nil {
 		return nil, err
 	}
-	result, err := server.service.ConfigureTelegramSubscription(ctx, p, mutation(request.GetMutation()), port.TelegramSubscriptionConfigure{ProjectRef: request.GetProjectRef(), ConnectionRef: request.GetConnectionRef(), Enabled: request.GetEnabled(), EventTypes: request.GetEventTypes(), DurationSeconds: request.GetDurationSeconds(), MaxEffects: request.GetMaxEffects()})
+	result, err := server.service.ConfigureTelegramSubscription(ctx, p, mutation(request.GetMutation()), port.TelegramSubscriptionConfigure{
+		ProjectRef: request.GetProjectRef(), ConnectionRef: request.GetConnectionRef(), Enabled: request.GetEnabled(), Personal: request.GetPersonal(),
+		EventTypes: request.GetEventTypes(), DurationSeconds: request.GetDurationSeconds(), MaxEffects: request.GetMaxEffects(),
+	})
 	if err != nil {
 		return nil, transportError(err)
 	}
-	if result.Ref == "" || result.Version < 1 {
+	if result.Ref == "" || result.Version < 1 || result.Personal != request.GetPersonal() {
 		return nil, transportError(errs.ErrUnavailable)
 	}
 	return &cp.ConfigureTelegramSubscriptionResponse{Subscription: castTelegramSubscription(result)}, nil
@@ -55,19 +59,26 @@ func (server *Server) GetTelegramSubscription(ctx context.Context, request *cp.G
 	if err != nil {
 		return nil, err
 	}
-	channel, err := server.service.TelegramLaunchChannel(ctx, p, request.GetProjectRef())
-	if err != nil {
-		return nil, transportError(err)
+	personal := request.GetPersonal()
+	response := &cp.GetTelegramSubscriptionResponse{Personal: personal, LaunchSelectionSupported: !personal}
+	if !personal {
+		channel, err := server.service.TelegramLaunchChannel(ctx, p, request.GetProjectRef())
+		if err != nil {
+			return nil, transportError(err)
+		}
+		if channel != "" {
+			response.LaunchChannels = []*cp.RunNotificationChannel{{Ref: channel, Kind: "TELEGRAM"}}
+		}
 	}
-	result, canManage, err := server.service.GetTelegramSubscription(ctx, p, request.GetProjectRef())
+	result, canManage, err := server.service.GetTelegramSubscription(ctx, p, request.GetProjectRef(), personal)
 	if err != nil && !errors.Is(err, errs.ErrNotFound) && !errors.Is(err, errs.ErrForbidden) {
 		return nil, transportError(err)
 	}
-	response := &cp.GetTelegramSubscriptionResponse{CanManage: canManage, LaunchSelectionSupported: true}
-	if channel != "" {
-		response.LaunchChannels = []*cp.RunNotificationChannel{{Ref: channel, Kind: "TELEGRAM"}}
-	}
+	response.CanManage = canManage
 	if result != nil {
+		if result.Personal != personal {
+			return nil, transportError(errs.ErrUnavailable)
+		}
 		response.Subscription = castTelegramSubscription(*result)
 	}
 	return response, nil
@@ -80,11 +91,15 @@ func (server *Server) ListInteractionDeliveries(ctx context.Context, request *cp
 	if err != nil {
 		return nil, err
 	}
-	items, next, err := server.service.ListInteractionDeliveries(ctx, p, query.Filter{ProjectRef: request.GetProjectRef(), Page: page(request.GetPage())})
+	items, next, err := server.service.ListInteractionDeliveries(ctx, p, query.Filter{
+		ProjectRef: request.GetProjectRef(), Page: page(request.GetPage()), PersonalTelegram: request.GetPersonal(),
+	})
 	if err != nil {
 		return nil, transportError(err)
 	}
-	response := &cp.ListInteractionDeliveriesResponse{Items: []*cp.InteractionDeliveryView{}, Page: &cp.PageInfo{NextPageToken: next}}
+	response := &cp.ListInteractionDeliveriesResponse{
+		Items: []*cp.InteractionDeliveryView{}, Page: &cp.PageInfo{NextPageToken: next}, Personal: request.GetPersonal(),
+	}
 	for _, item := range items {
 		view := &cp.InteractionDeliveryView{Ref: item.Ref, Version: item.Version, ConnectionRef: item.ConnectionRef, RunRef: item.RunRef, GateRef: item.GateRef, EventType: item.EventType, State: item.State, Attempt: item.Attempt, Retryable: item.Retryable, SafeErrorCode: item.SafeErrorCode, CreatedAt: timestamppb.New(item.CreatedAt), AvailableAt: timestamppb.New(item.AvailableAt), ReceiptRef: item.ReceiptRef}
 		if item.CompletedAt != nil {

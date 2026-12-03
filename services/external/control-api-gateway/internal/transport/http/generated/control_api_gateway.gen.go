@@ -81,13 +81,14 @@ func (e AccessDecision) Valid() bool {
 
 // Defines values for AccessExplanationStepCode.
 const (
-	CONDITIONMATCH   AccessExplanationStepCode = "CONDITION_MATCH"
-	DIRECTBINDING    AccessExplanationStepCode = "DIRECT_BINDING"
-	NOALLOWBINDING   AccessExplanationStepCode = "NO_ALLOW_BINDING"
-	OIDCGROUPBINDING AccessExplanationStepCode = "OIDC_GROUP_BINDING"
-	ROLEPERMISSION   AccessExplanationStepCode = "ROLE_PERMISSION"
-	SCOPEMATCH       AccessExplanationStepCode = "SCOPE_MATCH"
-	SERVICEBINDING   AccessExplanationStepCode = "SERVICE_BINDING"
+	CONDITIONMATCH          AccessExplanationStepCode = "CONDITION_MATCH"
+	DIRECTBINDING           AccessExplanationStepCode = "DIRECT_BINDING"
+	NOALLOWBINDING          AccessExplanationStepCode = "NO_ALLOW_BINDING"
+	OIDCGROUPBINDING        AccessExplanationStepCode = "OIDC_GROUP_BINDING"
+	PERMISSIONNOTAPPLICABLE AccessExplanationStepCode = "PERMISSION_NOT_APPLICABLE"
+	ROLEPERMISSION          AccessExplanationStepCode = "ROLE_PERMISSION"
+	SCOPEMATCH              AccessExplanationStepCode = "SCOPE_MATCH"
+	SERVICEBINDING          AccessExplanationStepCode = "SERVICE_BINDING"
 )
 
 // Valid indicates whether the value is a known member of the AccessExplanationStepCode enum.
@@ -100,6 +101,8 @@ func (e AccessExplanationStepCode) Valid() bool {
 	case NOALLOWBINDING:
 		return true
 	case OIDCGROUPBINDING:
+		return true
+	case PERMISSIONNOTAPPLICABLE:
 		return true
 	case ROLEPERMISSION:
 		return true
@@ -2866,6 +2869,24 @@ func (e IntegrationConnectionCommandAction) Valid() bool {
 	case IntegrationConnectionCommandActionENABLE:
 		return true
 	case IntegrationConnectionCommandActionTEST:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for IntegrationConnectionInputCredentialPolicy.
+const (
+	IntegrationConnectionInputCredentialPolicyINITIATORREQUIRED IntegrationConnectionInputCredentialPolicy = "INITIATOR_REQUIRED"
+	IntegrationConnectionInputCredentialPolicyPROJECTSHARED     IntegrationConnectionInputCredentialPolicy = "PROJECT_SHARED"
+)
+
+// Valid indicates whether the value is a known member of the IntegrationConnectionInputCredentialPolicy enum.
+func (e IntegrationConnectionInputCredentialPolicy) Valid() bool {
+	switch e {
+	case IntegrationConnectionInputCredentialPolicyINITIATORREQUIRED:
+		return true
+	case IntegrationConnectionInputCredentialPolicyPROJECTSHARED:
 		return true
 	default:
 		return false
@@ -7128,22 +7149,22 @@ func (e ProviderAccountDeletionState) Valid() bool {
 
 // Defines values for ProviderAccountPolicyVersionMode.
 const (
-	FIXED     ProviderAccountPolicyVersionMode = "FIXED"
-	LEASTUSED ProviderAccountPolicyVersionMode = "LEAST_USED"
-	PERSONAL  ProviderAccountPolicyVersionMode = "PERSONAL"
-	WEIGHTED  ProviderAccountPolicyVersionMode = "WEIGHTED"
+	ProviderAccountPolicyVersionModeFIXED     ProviderAccountPolicyVersionMode = "FIXED"
+	ProviderAccountPolicyVersionModeLEASTUSED ProviderAccountPolicyVersionMode = "LEAST_USED"
+	ProviderAccountPolicyVersionModePERSONAL  ProviderAccountPolicyVersionMode = "PERSONAL"
+	ProviderAccountPolicyVersionModeWEIGHTED  ProviderAccountPolicyVersionMode = "WEIGHTED"
 )
 
 // Valid indicates whether the value is a known member of the ProviderAccountPolicyVersionMode enum.
 func (e ProviderAccountPolicyVersionMode) Valid() bool {
 	switch e {
-	case FIXED:
+	case ProviderAccountPolicyVersionModeFIXED:
 		return true
-	case LEASTUSED:
+	case ProviderAccountPolicyVersionModeLEASTUSED:
 		return true
-	case PERSONAL:
+	case ProviderAccountPolicyVersionModePERSONAL:
 		return true
-	case WEIGHTED:
+	case ProviderAccountPolicyVersionModeWEIGHTED:
 		return true
 	default:
 		return false
@@ -9480,16 +9501,16 @@ func (e RuntimeWebAccessRuleProtocol) Valid() bool {
 
 // Defines values for SSHIdentitySetupPolicy.
 const (
-	SSHIdentitySetupPolicyINITIATORREQUIRED SSHIdentitySetupPolicy = "INITIATOR_REQUIRED"
-	SSHIdentitySetupPolicyPROJECTSHARED     SSHIdentitySetupPolicy = "PROJECT_SHARED"
+	INITIATORREQUIRED SSHIdentitySetupPolicy = "INITIATOR_REQUIRED"
+	PROJECTSHARED     SSHIdentitySetupPolicy = "PROJECT_SHARED"
 )
 
 // Valid indicates whether the value is a known member of the SSHIdentitySetupPolicy enum.
 func (e SSHIdentitySetupPolicy) Valid() bool {
 	switch e {
-	case SSHIdentitySetupPolicyINITIATORREQUIRED:
+	case INITIATORREQUIRED:
 		return true
-	case SSHIdentitySetupPolicyPROJECTSHARED:
+	case PROJECTSHARED:
 		return true
 	default:
 		return false
@@ -10816,6 +10837,24 @@ func (e TelegramSubscriptionState) Valid() bool {
 	}
 }
 
+// Defines values for TelegramSubscriptionAudience.
+const (
+	TelegramSubscriptionAudiencePERSONAL TelegramSubscriptionAudience = "PERSONAL"
+	TelegramSubscriptionAudiencePROJECT  TelegramSubscriptionAudience = "PROJECT"
+)
+
+// Valid indicates whether the value is a known member of the TelegramSubscriptionAudience enum.
+func (e TelegramSubscriptionAudience) Valid() bool {
+	switch e {
+	case TelegramSubscriptionAudiencePERSONAL:
+		return true
+	case TelegramSubscriptionAudiencePROJECT:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TelegramSubscriptionDisableInputEnabled.
 const (
 	False TelegramSubscriptionDisableInputEnabled = false
@@ -11287,6 +11326,27 @@ func (e VFSNodeSelectionReason) Valid() bool {
 	case VFSNodeSelectionReasonLIFECYCLEBLOCKED:
 		return true
 	case VFSNodeSelectionReasonPERMISSIONREQUIRED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VFSUploadTargetKind.
+const (
+	VFSUploadTargetKindAGENT       VFSUploadTargetKind = "AGENT"
+	VFSUploadTargetKindENVIRONMENT VFSUploadTargetKind = "ENVIRONMENT"
+	VFSUploadTargetKindPROJECT     VFSUploadTargetKind = "PROJECT"
+)
+
+// Valid indicates whether the value is a known member of the VFSUploadTargetKind enum.
+func (e VFSUploadTargetKind) Valid() bool {
+	switch e {
+	case VFSUploadTargetKindAGENT:
+		return true
+	case VFSUploadTargetKindENVIRONMENT:
+		return true
+	case VFSUploadTargetKindPROJECT:
 		return true
 	default:
 		return false
@@ -12984,16 +13044,16 @@ func (e GetProviderAccountParamsUsagePurpose) Valid() bool {
 
 // Defines values for ListRunsParamsTargetType.
 const (
-	AGENT    ListRunsParamsTargetType = "AGENT"
-	WORKFLOW ListRunsParamsTargetType = "WORKFLOW"
+	ListRunsParamsTargetTypeAGENT    ListRunsParamsTargetType = "AGENT"
+	ListRunsParamsTargetTypeWORKFLOW ListRunsParamsTargetType = "WORKFLOW"
 )
 
 // Valid indicates whether the value is a known member of the ListRunsParamsTargetType enum.
 func (e ListRunsParamsTargetType) Valid() bool {
 	switch e {
-	case AGENT:
+	case ListRunsParamsTargetTypeAGENT:
 		return true
-	case WORKFLOW:
+	case ListRunsParamsTargetTypeWORKFLOW:
 		return true
 	default:
 		return false
@@ -13530,9 +13590,18 @@ type ArtifactSource string
 
 // ArtifactBindingInput defines model for ArtifactBindingInput.
 type ArtifactBindingInput struct {
-	AgentRef OpaqueRef `json:"agentRef"`
-	Enabled  bool      `json:"enabled"`
+	AgentRef      *OpaqueRef `json:"agentRef,omitempty"`
+	Enabled       bool       `json:"enabled"`
+	FolderPath    *string    `json:"folderPath,omitempty"`
+	TargetVersion *int64     `json:"targetVersion,omitempty"`
+	union         json.RawMessage
 }
+
+// ArtifactBindingInput0 defines model for .
+type ArtifactBindingInput0 = interface{}
+
+// ArtifactBindingInput1 defines model for .
+type ArtifactBindingInput1 = interface{}
 
 // ArtifactBindingTarget defines model for ArtifactBindingTarget.
 type ArtifactBindingTarget struct {
@@ -14968,6 +15037,9 @@ type IntegrationConfigurationField struct {
 	Key           string    `json:"key"`
 	Label         string    `json:"label"`
 
+	// Localized Языковые теги в нижнем регистре. При отсутствии перевода используется английский текст, затем базовая подпись.
+	Localized *IntegrationLocalizedFieldText `json:"localized,omitempty"`
+
 	// Maximum Точная граница int64. Значение вне безопасного диапазона JSON integer передаётся десятичной строкой; consumer сравнивает через BigInt без преобразования строки в Number.
 	Maximum       *IntegrationIntegerBound `json:"maximum,omitempty"`
 	MaximumLength *int32                   `json:"maximumLength,omitempty"`
@@ -14985,12 +15057,16 @@ type IntegrationConfigurationFieldValueType string
 // IntegrationConnection defines model for IntegrationConnection.
 type IntegrationConnection struct {
 	// BrokerIdentity Безопасные metadata собственной или явно выбранной PROJECT_SHARED identity. Ref и revision не являются grant; Secret ref, UID, resourceVersion, content digest, kubeconfig и private key никогда не входят в это представление.
-	BrokerIdentity *IntegrationBrokerIdentityMetadata `json:"brokerIdentity,omitempty"`
-	Capabilities   []IntegrationCapability            `json:"capabilities"`
-	CreatedAt      *Timestamp                         `json:"createdAt,omitempty"`
+	BrokerIdentity      *IntegrationBrokerIdentityMetadata `json:"brokerIdentity,omitempty"`
+	Capabilities        []IntegrationCapability            `json:"capabilities"`
+	ConfigurationFields *[]IntegrationConfigurationField   `json:"configurationFields,omitempty"`
+	CreatedAt           *Timestamp                         `json:"createdAt,omitempty"`
 
 	// CredentialDelivery Только owner-derived metadata выбранного представления. Отсутствие поля означает UNKNOWN, не NONE и не разрешение выбрать TOKEN. BROKER_IDENTITY использует purpose-specific protected setup и не выдаёт generic Secret descriptor.
-	CredentialDelivery    *IntegrationCredentialDelivery        `json:"credentialDelivery,omitempty"`
+	CredentialDelivery *IntegrationCredentialDelivery `json:"credentialDelivery,omitempty"`
+
+	// CredentialLocalized Языковые теги в нижнем регистре. При отсутствии перевода используется английский текст, затем базовая подпись.
+	CredentialLocalized   *IntegrationLocalizedFieldText        `json:"credentialLocalized,omitempty"`
 	CredentialPolicy      IntegrationConnectionCredentialPolicy `json:"credentialPolicy"`
 	CredentialsConfigured bool                                  `json:"credentialsConfigured"`
 	CredentialsHint       string                                `json:"credentialsHint"`
@@ -15000,6 +15076,7 @@ type IntegrationConnection struct {
 	DefinitionDigest               string                                     `json:"definitionDigest"`
 	DefinitionKey                  string                                     `json:"definitionKey"`
 	DefinitionVersion              string                                     `json:"definitionVersion"`
+	GithubDiscovery                *GitHubRepositoryDiscoveryPage             `json:"githubDiscovery,omitempty"`
 	Grants                         []IntegrationGrant                         `json:"grants"`
 
 	// KubernetesSetupRequirements Безопасные требования scoped подключения для локального экспорта до Begin. Отсутствие означает недоступность требований; эти метаданные не выдают доступ к target и не заменяют проверки владельца.
@@ -15023,7 +15100,8 @@ type IntegrationConnectionState string
 
 // IntegrationConnectionCommand defines model for IntegrationConnectionCommand.
 type IntegrationConnectionCommand struct {
-	Action IntegrationConnectionCommandAction `json:"action"`
+	Action              IntegrationConnectionCommandAction `json:"action"`
+	GithubDiscoveryPage *int                               `json:"githubDiscoveryPage,omitempty"`
 }
 
 // IntegrationConnectionCommandAction defines model for IntegrationConnectionCommand.Action.
@@ -15031,10 +15109,15 @@ type IntegrationConnectionCommandAction string
 
 // IntegrationConnectionInput defines model for IntegrationConnectionInput.
 type IntegrationConnectionInput struct {
-	DefinitionKey       string                  `json:"definitionKey"`
-	Name                string                  `json:"name"`
-	PublicConfiguration *map[string]interface{} `json:"publicConfiguration,omitempty"`
+	// CredentialPolicy An explicit initial GitHub credential mode. Omitting it retains the package default.
+	CredentialPolicy    *IntegrationConnectionInputCredentialPolicy `json:"credentialPolicy,omitempty"`
+	DefinitionKey       string                                      `json:"definitionKey"`
+	Name                string                                      `json:"name"`
+	PublicConfiguration *map[string]interface{}                     `json:"publicConfiguration,omitempty"`
 }
+
+// IntegrationConnectionInputCredentialPolicy An explicit initial GitHub credential mode. Omitting it retains the package default.
+type IntegrationConnectionInputCredentialPolicy string
 
 // IntegrationConnectionUpdateInput defines model for IntegrationConnectionUpdateInput.
 type IntegrationConnectionUpdateInput struct {
@@ -15104,7 +15187,10 @@ type IntegrationDefinition struct {
 	ConnectionCount     int64                                 `json:"connectionCount"`
 
 	// CredentialDelivery Только owner-derived metadata выбранного представления. Отсутствие поля означает UNKNOWN, не NONE и не разрешение выбрать TOKEN. BROKER_IDENTITY использует purpose-specific protected setup и не выдаёт generic Secret descriptor.
-	CredentialDelivery     *IntegrationCredentialDelivery      `json:"credentialDelivery,omitempty"`
+	CredentialDelivery *IntegrationCredentialDelivery `json:"credentialDelivery,omitempty"`
+
+	// CredentialLocalized Языковые теги в нижнем регистре. При отсутствии перевода используется английский текст, затем базовая подпись.
+	CredentialLocalized    *IntegrationLocalizedFieldText      `json:"credentialLocalized,omitempty"`
 	CredentialSecretKey    *string                             `json:"credentialSecretKey,omitempty"`
 	DefinitionVersion      string                              `json:"definitionVersion"`
 	Description            string                              `json:"description"`
@@ -15193,6 +15279,14 @@ type IntegrationDefinitionShippedCopyInput struct {
 	Shipped ShippedIntegrationDefinitionCopySource `json:"shipped"`
 }
 
+// IntegrationFieldDisplay defines model for IntegrationFieldDisplay.
+type IntegrationFieldDisplay struct {
+	Help         *string            `json:"help,omitempty"`
+	Label        *string            `json:"label,omitempty"`
+	OptionLabels *map[string]string `json:"optionLabels,omitempty"`
+	Placeholder  *string            `json:"placeholder,omitempty"`
+}
+
 // IntegrationGrant defines model for IntegrationGrant.
 type IntegrationGrant struct {
 	AgentRef           *OpaqueRef                     `json:"agentRef,omitempty"`
@@ -15249,6 +15343,9 @@ type IntegrationGrantCapabilityCandidate struct {
 	Grantable           bool                          `json:"grantable"`
 	Pins                IntegrationGrantCandidatePins `json:"pins"`
 	Reason              IntegrationCandidateReason    `json:"reason"`
+
+	// ResourceScope Канонические публичные параметры ресурса доступной операции. Namespace Kubernetes выбирается отдельно.
+	ResourceScope *map[string]string `json:"resourceScope,omitempty"`
 }
 
 // IntegrationGrantCapabilityCandidatePage defines model for IntegrationGrantCapabilityCandidatePage.
@@ -15372,6 +15469,9 @@ type IntegrationIntent struct {
 	ResourceScope  IntegrationResourceScope `json:"resourceScope"`
 }
 
+// IntegrationLocalizedFieldText Языковые теги в нижнем регистре. При отсутствии перевода используется английский текст, затем базовая подпись.
+type IntegrationLocalizedFieldText map[string]IntegrationFieldDisplay
+
 // IntegrationResourceScope defines model for IntegrationResourceScope.
 type IntegrationResourceScope struct {
 	Digest string                       `json:"digest"`
@@ -15384,8 +15484,9 @@ type IntegrationResourceScopeKind string
 
 // InteractionDeliveryPage defines model for InteractionDeliveryPage.
 type InteractionDeliveryPage struct {
-	Items         []InteractionDeliveryView `json:"items"`
-	NextPageToken *string                   `json:"nextPageToken,omitempty"`
+	Audience      *TelegramSubscriptionAudience `json:"audience,omitempty"`
+	Items         []InteractionDeliveryView     `json:"items"`
+	NextPageToken *string                       `json:"nextPageToken,omitempty"`
 }
 
 // InteractionDeliveryView defines model for InteractionDeliveryView.
@@ -17335,7 +17436,9 @@ type PromptTemplatePreview struct {
 	ContextPin              *PromptContextPin           `json:"contextPin,omitempty"`
 	Dependencies            *[]PromptTemplateDependency `json:"dependencies,omitempty"`
 	Diagnostics             []PromptTemplateDiagnostic  `json:"diagnostics"`
+	EditorPreview           *string                     `json:"editorPreview,omitempty"`
 	EffectiveCapabilities   []string                    `json:"effectiveCapabilities"`
+	ExampleVariables        *[]string                   `json:"exampleVariables,omitempty"`
 	FullMaterializedPrompt  *string                     `json:"fullMaterializedPrompt,omitempty"`
 	Locale                  string                      `json:"locale"`
 	MaterializationDigest   string                      `json:"materializationDigest"`
@@ -17352,7 +17455,10 @@ type PromptTemplatePreview struct {
 
 // PromptTemplatePreviewInput defines model for PromptTemplatePreviewInput.
 type PromptTemplatePreviewInput struct {
-	Context                    *PromptPreviewContext    `json:"context,omitempty"`
+	Context *PromptPreviewContext `json:"context,omitempty"`
+
+	// EditorMode Safe instruction editor preview for a pinned Agent, with public values and labelled synthetic execution examples.
+	EditorMode                 *bool                    `json:"editorMode,omitempty"`
 	ExpectedContextDigest      *string                  `json:"expectedContextDigest,omitempty"`
 	IncludeFullMaterialization *bool                    `json:"includeFullMaterialization,omitempty"`
 	TargetKind                 *PromptPreviewTargetKind `json:"targetKind,omitempty"`
@@ -18067,20 +18173,23 @@ type RoleImageArtifactTool struct {
 
 // RoleImageBuild defines model for RoleImageBuild.
 type RoleImageBuild struct {
-	Attempt                  int                      `json:"attempt"`
-	ConfigurationRevisionRef *OpaqueRef               `json:"configurationRevisionRef,omitempty"`
-	CreatedAt                Timestamp                `json:"createdAt"`
-	DiagnosticCode           *string                  `json:"diagnosticCode,omitempty"`
-	DiagnosticSummary        *string                  `json:"diagnosticSummary,omitempty"`
-	Dockerfile               *string                  `json:"dockerfile,omitempty"`
-	OrganizationRef          OpaqueRef                `json:"organizationRef"`
-	ProgressPercent          int                      `json:"progressPercent"`
-	ProjectRef               string                   `json:"projectRef"`
-	RecipeGeneration         int64                    `json:"recipeGeneration"`
-	RecipeRef                OpaqueRef                `json:"recipeRef"`
-	Ref                      OpaqueRef                `json:"ref"`
-	SafeErrorCode            *string                  `json:"safeErrorCode,omitempty"`
-	ScopeKind                RuntimeResourceScopeKind `json:"scopeKind"`
+	Attempt                  int        `json:"attempt"`
+	ConfigurationRevisionRef *OpaqueRef `json:"configurationRevisionRef,omitempty"`
+	CreatedAt                Timestamp  `json:"createdAt"`
+	DiagnosticCode           *string    `json:"diagnosticCode,omitempty"`
+	DiagnosticSummary        *string    `json:"diagnosticSummary,omitempty"`
+	Dockerfile               *string    `json:"dockerfile,omitempty"`
+
+	// GeneratedDockerfile Точный Dockerfile, сформированный сборщиком для этой попытки. Читается с тем же правом, что исходник.
+	GeneratedDockerfile *string                  `json:"generatedDockerfile,omitempty"`
+	OrganizationRef     OpaqueRef                `json:"organizationRef"`
+	ProgressPercent     int                      `json:"progressPercent"`
+	ProjectRef          string                   `json:"projectRef"`
+	RecipeGeneration    int64                    `json:"recipeGeneration"`
+	RecipeRef           OpaqueRef                `json:"recipeRef"`
+	Ref                 OpaqueRef                `json:"ref"`
+	SafeErrorCode       *string                  `json:"safeErrorCode,omitempty"`
+	ScopeKind           RuntimeResourceScopeKind `json:"scopeKind"`
 
 	// SourceAvailable Авторитетный допуск к исходному Dockerfile этой сборки; metadata не выдаёт право чтения исходника.
 	SourceAvailable bool                `json:"sourceAvailable"`
@@ -18231,10 +18340,11 @@ type RoleImageRebindResult struct {
 
 // RoleImageRecipe defines model for RoleImageRecipe.
 type RoleImageRecipe struct {
-	ActiveImageArtifactRef *OpaqueRef          `json:"activeImageArtifactRef,omitempty"`
-	CreatedAt              Timestamp           `json:"createdAt"`
-	Environment            RoleEnvironmentView `json:"environment"`
-	Generation             int64               `json:"generation"`
+	ActiveImageArtifactRef *OpaqueRef               `json:"activeImageArtifactRef,omitempty"`
+	CreatedAt              Timestamp                `json:"createdAt"`
+	DeclaredTools          *[]RoleImageArtifactTool `json:"declaredTools,omitempty"`
+	Environment            RoleEnvironmentView      `json:"environment"`
+	Generation             int64                    `json:"generation"`
 
 	// ManagedLineage Авторитетное происхождение рецепта; у SHIPPED baseline может отсутствовать managed revision. Отсутствие lineage не назначает UI право изменения.
 	ManagedLineage         *RoleImageManagedLineage `json:"managedLineage,omitempty"`
@@ -18245,7 +18355,7 @@ type RoleImageRecipe struct {
 	PromotedImageReady     bool                     `json:"promotedImageReady"`
 	PromotedImageReference *string                  `json:"promotedImageReference,omitempty"`
 	Ref                    OpaqueRef                `json:"ref"`
-	RoleDefinitionRef      OpaqueRef                `json:"roleDefinitionRef"`
+	RoleDefinitionRef      *OpaqueRef               `json:"roleDefinitionRef,omitempty"`
 	ScopeKind              RuntimeResourceScopeKind `json:"scopeKind"`
 
 	// SourceAvailable Авторитетный допуск к исходному тексту; false скрывает dockerfile и installationBlock, сохраняя metadata.
@@ -18285,7 +18395,7 @@ type RoleImageRecipeCopyInput struct {
 type RoleImageRecipeCreateInput struct {
 	Environment       RoleEnvironmentSelection `json:"environment"`
 	Name              string                   `json:"name"`
-	RoleDefinitionRef OpaqueRef                `json:"roleDefinitionRef"`
+	RoleDefinitionRef *OpaqueRef               `json:"roleDefinitionRef,omitempty"`
 }
 
 // RoleImageRecipeDetail defines model for RoleImageRecipeDetail.
@@ -18306,20 +18416,21 @@ type RoleImageRecipePage struct {
 
 // RoleImageRecipeRevision defines model for RoleImageRecipeRevision.
 type RoleImageRecipeRevision struct {
-	CreatedAt              Timestamp `json:"createdAt"`
-	ImageArtifactRef       OpaqueRef `json:"imageArtifactRef"`
-	ImmutableBuildSha256   string    `json:"immutableBuildSha256"`
-	ManifestDigest         string    `json:"manifestDigest"`
-	PromotedReference      *string   `json:"promotedReference,omitempty"`
-	PromotionReceiptSha256 string    `json:"promotionReceiptSha256"`
-	ProvenanceSha256       string    `json:"provenanceSha256"`
-	RecipeGeneration       int64     `json:"recipeGeneration"`
-	RecipeRef              OpaqueRef `json:"recipeRef"`
-	RecipeVersion          int64     `json:"recipeVersion"`
-	Ref                    OpaqueRef `json:"ref"`
-	Revision               int64     `json:"revision"`
-	SourceSha256           string    `json:"sourceSha256"`
-	SpecSha256             string    `json:"specSha256"`
+	CreatedAt              Timestamp                `json:"createdAt"`
+	DeclaredTools          *[]RoleImageArtifactTool `json:"declaredTools,omitempty"`
+	ImageArtifactRef       OpaqueRef                `json:"imageArtifactRef"`
+	ImmutableBuildSha256   string                   `json:"immutableBuildSha256"`
+	ManifestDigest         string                   `json:"manifestDigest"`
+	PromotedReference      *string                  `json:"promotedReference,omitempty"`
+	PromotionReceiptSha256 string                   `json:"promotionReceiptSha256"`
+	ProvenanceSha256       string                   `json:"provenanceSha256"`
+	RecipeGeneration       int64                    `json:"recipeGeneration"`
+	RecipeRef              OpaqueRef                `json:"recipeRef"`
+	RecipeVersion          int64                    `json:"recipeVersion"`
+	Ref                    OpaqueRef                `json:"ref"`
+	Revision               int64                    `json:"revision"`
+	SourceSha256           string                   `json:"sourceSha256"`
+	SpecSha256             string                   `json:"specSha256"`
 }
 
 // RoleImageRecipeRevisionPage defines model for RoleImageRecipeRevisionPage.
@@ -18855,9 +18966,11 @@ type RuntimeEnvironmentPolicyInput struct {
 	// ManagedWorkspace Управляемые файлы, checkout и выбранные команды в изолированной рабочей копии OpenCode; отключено по умолчанию.
 	ManagedWorkspace    *bool                       `json:"managedWorkspace,omitempty"`
 	NetworkDestinations []RuntimeNetworkDestination `json:"networkDestinations"`
-	Resources           RuntimeResourcePolicy       `json:"resources"`
-	Volumes             []RuntimeVolumeInput        `json:"volumes"`
-	WebAccess           RuntimeWebAccess            `json:"webAccess"`
+
+	// Resources Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
+	Resources RuntimeResourcePolicyInput `json:"resources"`
+	Volumes   []RuntimeVolumeInput       `json:"volumes"`
+	WebAccess RuntimeWebAccess           `json:"webAccess"`
 }
 
 // RuntimeEnvironmentPublicationResult defines model for RuntimeEnvironmentPublicationResult.
@@ -18990,6 +19103,17 @@ type RuntimeResourcePolicy struct {
 	EphemeralStorageRequestMib int64                   `json:"ephemeralStorageRequestMib"`
 	MemoryLimitMib             int64                   `json:"memoryLimitMib"`
 	MemoryRequestMib           int64                   `json:"memoryRequestMib"`
+	WorkspaceLimits            *RuntimeWorkspaceLimits `json:"workspaceLimits,omitempty"`
+}
+
+// RuntimeResourcePolicyInput Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
+type RuntimeResourcePolicyInput struct {
+	CpuLimitMilli              *int64                  `json:"cpuLimitMilli,omitempty"`
+	CpuRequestMilli            *int64                  `json:"cpuRequestMilli,omitempty"`
+	EphemeralStorageLimitMib   *int64                  `json:"ephemeralStorageLimitMib,omitempty"`
+	EphemeralStorageRequestMib *int64                  `json:"ephemeralStorageRequestMib,omitempty"`
+	MemoryLimitMib             *int64                  `json:"memoryLimitMib,omitempty"`
+	MemoryRequestMib           *int64                  `json:"memoryRequestMib,omitempty"`
 	WorkspaceLimits            *RuntimeWorkspaceLimits `json:"workspaceLimits,omitempty"`
 }
 
@@ -20040,14 +20164,15 @@ type SystemSTTSpecificationPermissionKey string
 
 // TelegramSubscription defines model for TelegramSubscription.
 type TelegramSubscription struct {
+	Audience      *TelegramSubscriptionAudience    `json:"audience,omitempty"`
 	BotId         int64                            `json:"botId"`
 	CanManage     bool                             `json:"canManage"`
 	ChatDisplay   string                           `json:"chatDisplay"`
 	ConnectionRef OpaqueRef                        `json:"connectionRef"`
 	Enabled       bool                             `json:"enabled"`
 	EventTypes    []TelegramSubscriptionEventTypes `json:"eventTypes"`
-	ExpiresAt     Timestamp                        `json:"expiresAt"`
-	MaxEffects    int                              `json:"maxEffects"`
+	ExpiresAt     *Timestamp                       `json:"expiresAt,omitempty"`
+	MaxEffects    *int                             `json:"maxEffects,omitempty"`
 	ProjectRef    OpaqueRef                        `json:"projectRef"`
 	Ref           OpaqueRef                        `json:"ref"`
 	ScopeDigest   string                           `json:"scopeDigest"`
@@ -20064,6 +20189,9 @@ type TelegramSubscriptionEventTypes string
 // TelegramSubscriptionState defines model for TelegramSubscription.State.
 type TelegramSubscriptionState string
 
+// TelegramSubscriptionAudience defines model for TelegramSubscriptionAudience.
+type TelegramSubscriptionAudience string
+
 // TelegramSubscriptionDisableInput defines model for TelegramSubscriptionDisableInput.
 type TelegramSubscriptionDisableInput struct {
 	Enabled TelegramSubscriptionDisableInputEnabled `json:"enabled"`
@@ -20074,11 +20202,15 @@ type TelegramSubscriptionDisableInputEnabled bool
 
 // TelegramSubscriptionEnableInput defines model for TelegramSubscriptionEnableInput.
 type TelegramSubscriptionEnableInput struct {
-	ConnectionRef   OpaqueRef                                   `json:"connectionRef"`
-	DurationSeconds int                                         `json:"durationSeconds"`
+	ConnectionRef OpaqueRef `json:"connectionRef"`
+
+	// DurationSeconds Отсутствие означает подписку без срока.
+	DurationSeconds *int                                        `json:"durationSeconds,omitempty"`
 	Enabled         TelegramSubscriptionEnableInputEnabled      `json:"enabled"`
 	EventTypes      []TelegramSubscriptionEnableInputEventTypes `json:"eventTypes"`
-	MaxEffects      int                                         `json:"maxEffects"`
+
+	// MaxEffects Отсутствие означает подписку без лимита доставок.
+	MaxEffects *int `json:"maxEffects,omitempty"`
 }
 
 // TelegramSubscriptionEnableInputEnabled defines model for TelegramSubscriptionEnableInput.Enabled.
@@ -20094,9 +20226,10 @@ type TelegramSubscriptionInput struct {
 
 // TelegramSubscriptionReadback defines model for TelegramSubscriptionReadback.
 type TelegramSubscriptionReadback struct {
-	CanManage      bool                      `json:"canManage"`
-	LaunchChannels *[]RunNotificationChannel `json:"launchChannels,omitempty"`
-	Subscription   *TelegramSubscription     `json:"subscription,omitempty"`
+	Audience       *TelegramSubscriptionAudience `json:"audience,omitempty"`
+	CanManage      bool                          `json:"canManage"`
+	LaunchChannels *[]RunNotificationChannel     `json:"launchChannels,omitempty"`
+	Subscription   *TelegramSubscription         `json:"subscription,omitempty"`
 }
 
 // TemplateVariable defines model for TemplateVariable.
@@ -20231,10 +20364,24 @@ type VFSNodeSelectionReason string
 
 // VFSNodePage defines model for VFSNodePage.
 type VFSNodePage struct {
-	Items         []VFSNode `json:"items"`
-	NextPageToken string    `json:"nextPageToken"`
-	Total         int64     `json:"total"`
+	Items         []VFSNode        `json:"items"`
+	NextPageToken string           `json:"nextPageToken"`
+	Total         int64            `json:"total"`
+	UploadTarget  *VFSUploadTarget `json:"uploadTarget,omitempty"`
 }
+
+// VFSUploadTarget defines model for VFSUploadTarget.
+type VFSUploadTarget struct {
+	Kind          VFSUploadTargetKind `json:"kind"`
+	Name          string              `json:"name"`
+	Path          string              `json:"path"`
+	ProjectRef    OpaqueRef           `json:"projectRef"`
+	TargetRef     OpaqueRef           `json:"targetRef"`
+	TargetVersion int64               `json:"targetVersion"`
+}
+
+// VFSUploadTargetKind defines model for VFSUploadTarget.Kind.
+type VFSUploadTargetKind string
 
 // Workflow defines model for Workflow.
 type Workflow struct {
@@ -22337,7 +22484,10 @@ type ListArtifactsParamsSourceKinds string
 
 // UploadArtifactParams defines parameters for UploadArtifact.
 type UploadArtifactParams struct {
-	RunRef         *OpaqueRef     `form:"runRef,omitempty" json:"runRef,omitempty"`
+	RunRef *OpaqueRef `form:"runRef,omitempty" json:"runRef,omitempty"`
+
+	// FolderPath Канонический путь папки сотрудника или окружения. Владелец проверяет область и скрывает содержимое от Runtime до назначения доступа.
+	FolderPath     *string        `form:"folderPath,omitempty" json:"folderPath,omitempty"`
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
 	XFileName      string         `json:"X-File-Name"`
@@ -22372,8 +22522,10 @@ type CreateAttachmentSetDraftParams struct {
 
 // ListInteractionDeliveriesParams defines parameters for ListInteractionDeliveries.
 type ListInteractionDeliveriesParams struct {
-	PageSize  *PageSize  `form:"pageSize,omitempty" json:"pageSize,omitempty"`
-	PageToken *PageToken `form:"pageToken,omitempty" json:"pageToken,omitempty"`
+	// Audience По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+	Audience  *TelegramSubscriptionAudience `form:"audience,omitempty" json:"audience,omitempty"`
+	PageSize  *PageSize                     `form:"pageSize,omitempty" json:"pageSize,omitempty"`
+	PageToken *PageToken                    `form:"pageToken,omitempty" json:"pageToken,omitempty"`
 }
 
 // ListProjectMembershipsParams defines parameters for ListProjectMemberships.
@@ -22583,11 +22735,19 @@ type TranscribeSpeechParams struct {
 	XAudioSize int64 `json:"X-Audio-Size"`
 }
 
+// GetTelegramSubscriptionParams defines parameters for GetTelegramSubscription.
+type GetTelegramSubscriptionParams struct {
+	// Audience По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+	Audience *TelegramSubscriptionAudience `form:"audience,omitempty" json:"audience,omitempty"`
+}
+
 // ConfigureTelegramSubscriptionParams defines parameters for ConfigureTelegramSubscription.
 type ConfigureTelegramSubscriptionParams struct {
-	IdempotencyKey IdempotencyKey   `json:"Idempotency-Key"`
-	IfMatch        *IfMatchOptional `json:"If-Match,omitempty"`
-	XCSRFToken     CsrfToken        `json:"X-CSRF-Token"`
+	// Audience По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+	Audience       *TelegramSubscriptionAudience `form:"audience,omitempty" json:"audience,omitempty"`
+	IdempotencyKey IdempotencyKey                `json:"Idempotency-Key"`
+	IfMatch        *IfMatchOptional              `json:"If-Match,omitempty"`
+	XCSRFToken     CsrfToken                     `json:"X-CSRF-Token"`
 }
 
 // ListTemplateVariablesParams defines parameters for ListTemplateVariables.
@@ -23980,6 +24140,142 @@ type UpdateWorkflowDraftJSONRequestBody = WorkflowInput
 
 // CommandWorkflowJSONRequestBody defines body for CommandWorkflow for application/json ContentType.
 type CommandWorkflowJSONRequestBody = WorkflowCommand
+
+// AsArtifactBindingInput0 returns the union data inside the ArtifactBindingInput as a ArtifactBindingInput0
+func (t ArtifactBindingInput) AsArtifactBindingInput0() (ArtifactBindingInput0, error) {
+	var body ArtifactBindingInput0
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromArtifactBindingInput0 overwrites any union data inside the ArtifactBindingInput as the provided ArtifactBindingInput0
+func (t *ArtifactBindingInput) FromArtifactBindingInput0(v ArtifactBindingInput0) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeArtifactBindingInput0 performs a merge with any union data inside the ArtifactBindingInput, using the provided ArtifactBindingInput0
+func (t *ArtifactBindingInput) MergeArtifactBindingInput0(v ArtifactBindingInput0) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsArtifactBindingInput1 returns the union data inside the ArtifactBindingInput as a ArtifactBindingInput1
+func (t ArtifactBindingInput) AsArtifactBindingInput1() (ArtifactBindingInput1, error) {
+	var body ArtifactBindingInput1
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromArtifactBindingInput1 overwrites any union data inside the ArtifactBindingInput as the provided ArtifactBindingInput1
+func (t *ArtifactBindingInput) FromArtifactBindingInput1(v ArtifactBindingInput1) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeArtifactBindingInput1 performs a merge with any union data inside the ArtifactBindingInput, using the provided ArtifactBindingInput1
+func (t *ArtifactBindingInput) MergeArtifactBindingInput1(v ArtifactBindingInput1) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t ArtifactBindingInput) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	if err != nil {
+		return nil, err
+	}
+	object := make(map[string]json.RawMessage)
+	if t.union != nil {
+		err = json.Unmarshal(b, &object)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if t.AgentRef != nil {
+		object["agentRef"], err = json.Marshal(t.AgentRef)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'agentRef': %w", err)
+		}
+	}
+
+	object["enabled"], err = json.Marshal(t.Enabled)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling 'enabled': %w", err)
+	}
+
+	if t.FolderPath != nil {
+		object["folderPath"], err = json.Marshal(t.FolderPath)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'folderPath': %w", err)
+		}
+	}
+
+	if t.TargetVersion != nil {
+		object["targetVersion"], err = json.Marshal(t.TargetVersion)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'targetVersion': %w", err)
+		}
+	}
+	b, err = json.Marshal(object)
+	return b, err
+}
+
+func (t *ArtifactBindingInput) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	if err != nil {
+		return err
+	}
+	object := make(map[string]json.RawMessage)
+	err = json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["agentRef"]; found {
+		err = json.Unmarshal(raw, &t.AgentRef)
+		if err != nil {
+			return fmt.Errorf("error reading 'agentRef': %w", err)
+		}
+	}
+
+	if raw, found := object["enabled"]; found {
+		err = json.Unmarshal(raw, &t.Enabled)
+		if err != nil {
+			return fmt.Errorf("error reading 'enabled': %w", err)
+		}
+	}
+
+	if raw, found := object["folderPath"]; found {
+		err = json.Unmarshal(raw, &t.FolderPath)
+		if err != nil {
+			return fmt.Errorf("error reading 'folderPath': %w", err)
+		}
+	}
+
+	if raw, found := object["targetVersion"]; found {
+		err = json.Unmarshal(raw, &t.TargetVersion)
+		if err != nil {
+			return fmt.Errorf("error reading 'targetVersion': %w", err)
+		}
+	}
+
+	return err
+}
 
 // AsAssistantRunPin0 returns the union data inside the AssistantRunPin as a AssistantRunPin0
 func (t AssistantRunPin) AsAssistantRunPin0() (AssistantRunPin0, error) {
@@ -26152,10 +26448,10 @@ type ServerInterface interface {
 
 	// (POST /api/v1/projects/{projectRef}/speech/transcriptions)
 	TranscribeSpeech(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params TranscribeSpeechParams)
-	// Прочитать ограниченную подписку Telegram выбранного проекта
+	// Прочитать подписку Telegram проекта или текущего пользователя для этого проекта
 	// (GET /api/v1/projects/{projectRef}/telegram-subscription)
-	GetTelegramSubscription(w http.ResponseWriter, r *http.Request, projectRef ProjectRef)
-	// Явно включить, заменить либо отключить ограниченную подписку проекта
+	GetTelegramSubscription(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params GetTelegramSubscriptionParams)
+	// Включить, заменить или отключить подписку Telegram выбранной аудитории
 	// (PUT /api/v1/projects/{projectRef}/telegram-subscription)
 	ConfigureTelegramSubscription(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params ConfigureTelegramSubscriptionParams)
 
@@ -45203,6 +45499,19 @@ func (siw *ServerInterfaceWrapper) UploadArtifact(w http.ResponseWriter, r *http
 		return
 	}
 
+	// ------------- Optional query parameter "folderPath" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "folderPath", r.URL.Query(), &params.FolderPath, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "folderPath"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "folderPath", Err: err})
+		}
+		return
+	}
+
 	headers := r.Header
 
 	// ------------- Required header parameter "Idempotency-Key" -------------
@@ -45593,6 +45902,19 @@ func (siw *ServerInterfaceWrapper) ListInteractionDeliveries(w http.ResponseWrit
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListInteractionDeliveriesParams
+
+	// ------------- Optional query parameter "audience" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "audience", r.URL.Query(), &params.Audience, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "audience"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "audience", Err: err})
+		}
+		return
+	}
 
 	// ------------- Optional query parameter "pageSize" -------------
 
@@ -48349,8 +48671,24 @@ func (siw *ServerInterfaceWrapper) GetTelegramSubscription(w http.ResponseWriter
 
 	r = r.WithContext(ctx)
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTelegramSubscriptionParams
+
+	// ------------- Optional query parameter "audience" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "audience", r.URL.Query(), &params.Audience, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "audience"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "audience", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetTelegramSubscription(w, r, projectRef)
+		siw.Handler.GetTelegramSubscription(w, r, projectRef, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -48383,6 +48721,19 @@ func (siw *ServerInterfaceWrapper) ConfigureTelegramSubscription(w http.Response
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ConfigureTelegramSubscriptionParams
+
+	// ------------- Optional query parameter "audience" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "audience", r.URL.Query(), &params.Audience, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "audience"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "audience", Err: err})
+		}
+		return
+	}
 
 	headers := r.Header
 

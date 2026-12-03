@@ -653,6 +653,41 @@ describe("platform store", () => {
     );
   });
 
+  it("сохраняет ссылки на одинаковые данные realtime и применяет изменения прав при той же версии", () => {
+    const store = usePlatformStore();
+    const scope = selectedProjectRef();
+    const snapshot = (
+      nextActions: IntegrationConnection["nextActions"] = ["EDIT"],
+    ) => ({
+      definitions: {
+        definitions: [integrationDefinition()],
+        coreReady: true,
+        nextActions: ["CREATE_CONNECTION"],
+        page: {},
+      },
+      connections: {
+        connections: [{ ...integrationConnection(1), nextActions }],
+        page: {},
+      },
+    });
+    store.applyPlatformSnapshot("INTEGRATION_CONNECTION", scope, snapshot());
+    const connection = store.connections.connection_github;
+    const definition = store.definitions.github;
+    const catalog = store.realtimeSnapshot("INTEGRATION_CONNECTION", scope);
+    const revision = store.integrationRealtimeRevision;
+    store.applyPlatformSnapshot("INTEGRATION_CONNECTION", scope, snapshot());
+    expect(store.connections.connection_github).toBe(connection);
+    expect(store.definitions.github).toBe(definition);
+    expect(store.realtimeSnapshot("INTEGRATION_CONNECTION", scope)).toBe(
+      catalog,
+    );
+    expect(store.integrationRealtimeRevision).toBe(revision);
+    store.applyPlatformSnapshot("INTEGRATION_CONNECTION", scope, snapshot([]));
+    expect(store.connections.connection_github?.nextActions).toEqual([]);
+    expect(store.definitions.github).toBe(definition);
+    expect(store.integrationRealtimeRevision).toBe(revision + 1);
+  });
+
   it("читает точный счётчик решений без материализации первой сотни", async () => {
     listOwnerGatesMock.mockResolvedValueOnce({
       data: { items: [ownerGate()], total: 17 },

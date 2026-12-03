@@ -2,7 +2,8 @@
 WITH candidates AS MATERIALIZED (
  SELECT subscription.id FROM control_plane.telegram_subscriptions subscription
  WHERE subscription.organization_id=$1::uuid AND subscription.enabled
-  AND (subscription.expires_at<=clock_timestamp() OR NOT control_plane.telegram_subscription_current(subscription.id))
+  AND ((subscription.expires_at IS NOT NULL AND subscription.expires_at<=clock_timestamp())
+   OR NOT control_plane.telegram_subscription_current(subscription.id))
  ORDER BY subscription.expires_at,subscription.id FOR UPDATE SKIP LOCKED LIMIT 100
 ), expired AS (
  UPDATE control_plane.telegram_subscriptions subscription

@@ -2,10 +2,12 @@ package platform
 
 import (
 	_ "embed"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/codex-k8s/kodex/libs/go/managedssh"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	port "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -22,10 +24,14 @@ var querySSHExecutionTestDependency string
 // TestSSHExecutionRevokeContinuationOwnerComponent revokes real personal authority after the original turn completes, retaining approval history and distinguishing unstarted cancellation from an uncertain attempted effect.
 // TestSSHExecutionRevokeContinuationOwnerComponent отзывает real personal authority после завершения original turn, сохраняя approval history и отличая unstarted cancellation от uncertain attempted effect.
 func TestSSHExecutionRevokeContinuationOwnerComponent(t *testing.T) {
-	for _, scenario := range []string{"open_gate", "approved_gate", "attempted", "grant_revoke_sibling"} {
+	for _, scenario := range []string{"open_gate", "approved_gate", "attempted", "grant_revoke_sibling", "legacy_health_preview"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newSSHSetupNativeFixture(t)
-			authenticateSSHExecutionFixture(t, f)
+			if scenario == "legacy_health_preview" {
+				authenticateSSHExecutionFixture(t, f, managedssh.HealthTargetDisplay{})
+			} else {
+				authenticateSSHExecutionFixture(t, f)
+			}
 			seedObservedCatalogFixture(t, f.ctx, f.repository)
 			execute := newComponentCommandExecutor(t, f.ctx, f.service, "ssh-revoke-native-")
 			project := execute(command.CreateProject, f.transport, "project", nil, command.ProjectInput{Name: "Disposable SSH revoke continuation", Language: "ru"}).Project
@@ -51,6 +57,42 @@ func TestSSHExecutionRevokeContinuationOwnerComponent(t *testing.T) {
 				t.Fatal("resolve original reviewed SSH invocation", err)
 			}
 			gateRef := stringMap(invocation, "gateRef")
+			viewer := f.transport
+			viewer.Permission = "platform.query.owner-gates.get"
+			gate, err := f.service.GetOwnerGate(f.ctx, viewer, gateRef)
+			if err != nil {
+				t.Fatal("read original SSH Gate", err)
+			}
+			if scenario == "legacy_health_preview" {
+				assertSSHGateTargetDisplay(t, gate, managedssh.HealthTargetDisplay{}, false)
+				_, err := f.service.Execute(f.ctx, command.Command{
+					Kind: command.ResolveOwnerGate, Principal: f.transport,
+					Mutation: value.Mutation{IdempotencyKey: "ssh-legacy-preview-approve", ExpectedVersion: &gate.Version},
+					Payload:  command.GateResolutionInput{GateRef: gateRef, Decision: "APPROVE"},
+				})
+				if !errors.Is(err, errs.ErrConflict) {
+					t.Fatal("missing SSH display did not fail closed", err)
+				}
+				execute(command.ResolveOwnerGate, f.transport, "legacy-reject", &gate.Version, command.GateResolutionInput{GateRef: gateRef, Decision: "REJECT"})
+				history, err := f.service.GetOwnerGate(f.ctx, viewer, gateRef)
+				if err != nil || history.State != "REJECTED" || history.IntegrationIntent == nil || history.IntegrationIntent.EffectPreview["operationLabel"] == "" {
+					t.Fatal("legacy SSH history lost the original operation", err)
+				}
+				assertSSHGateTargetDisplay(t, history, managedssh.HealthTargetDisplay{}, true)
+				return
+			}
+			assertSSHGateTargetDisplay(t, gate, sshHealthFixtureTarget, true)
+			if scenario == "open_gate" {
+				current, err := f.repository.resolveScope(f.ctx, f.owner)
+				if err != nil {
+					t.Fatal("resolve SSH event projection scope", err)
+				}
+				event := gate
+				if err := f.repository.projectGateIntent(f.ctx, f.pool, current, &event, false); err != nil {
+					t.Fatal("project SSH gate without a viewer", err)
+				}
+				assertSSHGateTargetDisplay(t, event, managedssh.HealthTargetDisplay{}, false)
+			}
 			var siblingRef string
 			if scenario == "grant_revoke_sibling" {
 				sibling, err := f.service.ResolveIntegrationInvocation(f.ctx, worker, map[string]string{"run_ref": run.Ref, "node_ref": stringMap(origin, "nodeRef"),
@@ -62,12 +104,6 @@ func TestSSHExecutionRevokeContinuationOwnerComponent(t *testing.T) {
 				siblingRef = stringMap(sibling, "gateRef")
 			}
 			if scenario == "approved_gate" || scenario == "attempted" {
-				owner := f.transport
-				owner.Permission = "platform.query.owner-gates.get"
-				gate, err := f.service.GetOwnerGate(f.ctx, owner, gateRef)
-				if err != nil {
-					t.Fatal("read original SSH Gate", err)
-				}
 				execute(command.ResolveOwnerGate, f.transport, "approve", &gate.Version, command.GateResolutionInput{GateRef: gateRef, Decision: "APPROVE"})
 			}
 			if scenario == "attempted" {
@@ -125,6 +161,11 @@ func TestSSHExecutionRevokeContinuationOwnerComponent(t *testing.T) {
 				}
 			}
 			read()
+			history, err := f.service.GetOwnerGate(f.ctx, viewer, gateRef)
+			if err != nil || history.State == "OPEN" {
+				t.Fatal("revocation lost the historical approver view", err)
+			}
+			assertSSHGateTargetDisplay(t, history, sshHealthFixtureTarget, true)
 			if nodeState != "SUCCEEDED" {
 				t.Fatal("revoke fixture did not complete the original turn")
 			}
@@ -160,5 +201,31 @@ func TestSSHExecutionRevokeContinuationOwnerComponent(t *testing.T) {
 				t.Fatal("SSH revoke continuation was not a fresh claim with the original closed outcome")
 			}
 		})
+	}
+}
+
+// assertSSHGateTargetDisplay checks only the bounded receiver view, not invocation or health permission.
+// assertSSHGateTargetDisplay проверяет только ограниченное представление получателя без прав на вызов или проверку.
+func assertSSHGateTargetDisplay(t *testing.T, gate entity.OwnerGate, expected managedssh.HealthTargetDisplay, approved bool) {
+	t.Helper()
+	if gate.IntegrationIntent == nil || gate.IntegrationIntent.EffectPreview["approvalAvailable"] != approved {
+		t.Fatal("SSH gate has incorrect preview approval availability")
+	}
+	fields, _ := gate.IntegrationIntent.EffectPreview["fields"].([]any)
+	seen := map[string]string{}
+	for _, entry := range fields {
+		item, _ := entry.(map[string]any)
+		key, _ := item["key"].(string)
+		if key != "ssh_host" && key != "ssh_login" {
+			continue
+		}
+		seen[key], _ = item["value"].(string)
+	}
+	want := 2
+	if gate.State != "OPEN" && expected == (managedssh.HealthTargetDisplay{}) {
+		want = 0
+	}
+	if len(seen) != want || seen["ssh_host"] != expected.Host || seen["ssh_login"] != expected.Login {
+		t.Fatal("SSH gate did not project the original allowlisted host and login")
 	}
 }

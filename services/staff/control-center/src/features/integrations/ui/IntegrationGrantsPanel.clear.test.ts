@@ -12,24 +12,48 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { captureSetupState } from "@/test-utils/setup-harness";
 import type {
   IntegrationConnection,
+  IntegrationGrant,
+  IntegrationGrantCapabilityCandidate,
+  IntegrationGrantCandidateContext,
+  IntegrationGrantCandidatePins,
+  IntegrationGrantConnectionCandidate,
   IntegrationGrantProjectCandidate,
   IntegrationGrantRecipientCandidate,
-  IntegrationGrantCapabilityCandidate,
   IntegrationCapability,
 } from "@/shared/api/generated/openapi/types.gen";
+import { AppProblem } from "@/shared/api/problem";
 
 const loaders = vi.hoisted(() => ({
   connections: vi.fn(),
   projects: vi.fn(),
   recipients: vi.fn(),
-  capabilities: vi.fn(),
+  capabilities: vi.fn<
+    (
+      context: IntegrationGrantCandidateContext,
+      pins: IntegrationGrantCandidatePins | undefined,
+    ) => Promise<{
+      items: IntegrationGrantCapabilityCandidate[];
+      pins?: IntegrationGrantCandidatePins;
+      total?: number;
+    }>
+  >(),
 }));
 vi.mock("@/features/integrations/grant-candidates", () => ({
   connectionCandidates: () => loaders.connections,
   projectCandidates: () => loaders.projects,
   recipientCandidates: () => loaders.recipients,
-  capabilityCandidates: () => loaders.capabilities,
+  capabilityCandidates:
+    (
+      context: IntegrationGrantCandidateContext,
+      pins: IntegrationGrantCandidatePins | undefined,
+    ) =>
+    () =>
+      loaders.capabilities(context, pins),
 }));
+vi.mock("@/shared/api/client", () => ({
+  requestSignal: () => new AbortController().signal,
+}));
+import type { IntegrationGrantSelection } from "@/features/integrations/grant-candidates";
 import IntegrationGrantsPanel from "./IntegrationGrantsPanel.vue";
 
 const connection: IntegrationConnection = {
@@ -46,9 +70,20 @@ const connection: IntegrationConnection = {
   nextActions: ["MANAGE_GRANTS"],
   definitionVersion: "2.3",
   definitionDigest: "a".repeat(64),
-  publicConfiguration: {},
+  publicConfiguration: { owner: "team", repository: "repo" },
 };
 const pins = { connectionVersion: 3, contextDigest: "b".repeat(64) };
+const connectionCandidate: IntegrationGrantConnectionCandidate = {
+  connectionRef: connection.ref,
+  name: connection.name,
+  definitionKey: connection.definitionKey,
+  providerName: "GitHub",
+  resourceScope: {},
+  grantable: true,
+  usable: false,
+  reason: "READY",
+  pins,
+};
 const project: IntegrationGrantProjectCandidate = {
   projectRef: "project",
   name: "Проект",
@@ -81,13 +116,29 @@ const capability: IntegrationGrantCapabilityCandidate = {
   grantable: true,
   reason: "READY",
   pins,
+  resourceScope: { owner: "team", repository: "repo" },
 };
 interface State {
   clearProject(): void;
   clearRecipient(): void;
   clearCapability(): void;
   changeConnection(value: null): void;
-  submit(): void;
+  changeRecipients(refs: string[]): void;
+  prepareReview(): Promise<void>;
+  issueGrants(): Promise<void>;
+  mayConfirm: Ref<boolean>;
+  mayRetry: Ref<boolean>;
+  review: Ref<
+    | {
+        recipients: {
+          candidate: IntegrationGrantRecipientCandidate;
+          status: string;
+        }[];
+        scope: Record<string, string>;
+      }
+    | undefined
+  >;
+  selection: Ref<IntegrationGrantSelection | undefined>;
   loadProjects(
     query: string,
     cursor: undefined,
@@ -168,18 +219,31 @@ beforeEach(() => {
 // Сохраняет живые watchers и имитирует controlled props настоящего родителя.
 // SSR capture не выполняет этот цикл обновления после первоначального render.
 async function controlledPanel() {
+  const readConnection = vi.fn(() => Promise.resolve(connection));
+  const writeGrant =
+    vi.fn<
+      (
+        input: IntegrationGrantSelection,
+        key: string,
+      ) => Promise<IntegrationConnection>
+    >();
   const props = reactive({
     grants: [],
     selectedConnection: { ...connection } as IntegrationConnection | undefined,
     projectRef: "",
-    targetKind: "AGENT" as const,
+    targetKind: "AGENT" as "AGENT" | "WORKFLOW",
     targetRef: "",
     capabilityKey: "",
     busy: false,
+    wizardOpen: true,
+    readConnection,
+    writeGrant,
   });
   const emit = vi.fn((name: string, value: unknown) => {
     if (name === "update:projectRef") props.projectRef = String(value);
     if (name === "update:targetRef") props.targetRef = String(value);
+    if (name === "update:targetKind")
+      props.targetKind = value as "AGENT" | "WORKFLOW";
     if (name === "update:capabilityKey") props.capabilityKey = String(value);
   });
   type ControlledProps = typeof props;
@@ -211,6 +275,7 @@ async function controlledPanel() {
   );
   app.use(createI18n({ legacy: false, locale: "ru", messages: { ru: {} } }));
   app.provide(ssrContextKey, {});
+  loaders.connections.mockResolvedValue({ items: [connectionCandidate] });
   app.mount({});
   loaders.projects.mockResolvedValue({ items: [project], pins, total: 1 });
   loaders.recipients.mockResolvedValue({ items: [recipient], pins, total: 1 });
@@ -228,7 +293,14 @@ async function controlledPanel() {
   state.chooseCapability({ ref: "read", title: "Чтение" });
   await nextTick();
   emit.mockClear();
-  return { props, state, emit, unmount: () => app.unmount() };
+  return {
+    props,
+    state,
+    emit,
+    readConnection,
+    writeGrant,
+    unmount: () => app.unmount(),
+  };
 }
 
 it("сохраняет весь выбор и pins при новом объекте той же версии подключения", async () => {
@@ -243,13 +315,9 @@ it("сохраняет весь выбор и pins при новом объек�
     expect(panel.state.recipientCandidate.value).toEqual(recipient);
     expect(panel.state.capabilityCandidate.value).toEqual(capability);
     expect(panel.emit).not.toHaveBeenCalled();
-    panel.state.submit();
-    expect(panel.emit).toHaveBeenCalledWith(
-      "save",
-      expect.objectContaining({
-        capabilityKey: "read",
-      }),
-    );
+    expect(panel.state.selection.value).toMatchObject({
+      capabilityKey: "read",
+    });
   } finally {
     panel.unmount();
   }
@@ -274,7 +342,7 @@ it.each(["version", "ref", "removed"] as const)(
       expect(panel.state.recipientCandidate.value).toBeUndefined();
       expect(panel.state.capabilityCandidate.value).toBeUndefined();
       panel.emit.mockClear();
-      panel.state.submit();
+      expect(panel.state.selection.value).toBeUndefined();
       expect(panel.emit).not.toHaveBeenCalled();
     } finally {
       panel.unmount();
@@ -290,15 +358,10 @@ it.each([
   "%s немедленно закрывает submit до обновления controlled props родителем",
   async (action) => {
     const { state, emit } = await panel();
-    state.submit();
-    expect(emit).toHaveBeenCalledWith(
-      "save",
-      expect.objectContaining({ capabilityKey: "read" }),
-    );
+    expect(state.selection.value).toMatchObject({ capabilityKey: "read" });
     emit.mockClear();
     state[action](null);
-    state.submit();
-    expect(emit.mock.calls.some(([name]) => name === "save")).toBe(false);
+    expect(state.selection.value).toBeUndefined();
     expect(state.capabilityCandidate.value).toBeUndefined();
     expect(state.selectedApprovalPolicy.value).toBeUndefined();
     expect(emit).toHaveBeenCalledWith("update:capabilityKey", "");
@@ -345,12 +408,11 @@ it("повторный выбор проекта с новой ревизией 
   await state.loadProjects("", undefined, new AbortController().signal);
   emit.mockClear();
   state.chooseProject({ ref: project.projectRef, title: project.name });
-  state.submit();
   expect(state.projectCandidate.value).toEqual(refreshed);
   expect(state.recipientCandidate.value).toBeUndefined();
   expect(state.capabilityCandidate.value).toBeUndefined();
   expect(state.recipientContextKey.value).not.toBe(previousContext);
-  expect(emit.mock.calls.some(([name]) => name === "save")).toBe(false);
+  expect(state.selection.value).toBeUndefined();
   expect(emit).toHaveBeenCalledWith("update:targetRef", "");
   expect(emit).toHaveBeenCalledWith("update:capabilityKey", "");
 });
@@ -363,11 +425,10 @@ it("повторный выбор получателя сбрасывает capa
   await state.loadRecipients("", undefined, new AbortController().signal);
   emit.mockClear();
   state.chooseRecipient({ ref: recipient.recipientRef, title: recipient.name });
-  state.submit();
   expect(state.recipientCandidate.value).toEqual(refreshed);
   expect(state.capabilityCandidate.value).toBeUndefined();
   expect(state.capabilityContextKey.value).not.toBe(previousContext);
-  expect(emit.mock.calls.some(([name]) => name === "save")).toBe(false);
+  expect(state.selection.value).toBeUndefined();
   expect(emit).toHaveBeenCalledWith("update:capabilityKey", "");
 });
 
@@ -445,30 +506,21 @@ it("явно выбирает catalog default и отправляет выбра
       allowedApprovalPolicies: ["NONE", "HUMAN_EACH_EFFECT", "HUMAN_SCOPED"],
     },
   };
-  const { state, emit } = await panel();
+  const { state } = await panel();
   loaders.capabilities.mockResolvedValue({ items: [candidate], total: 1 });
   await state.loadCapabilities("", undefined, new AbortController().signal);
   state.chooseCapability({ ref: "read", title: "Действие" });
   expect(state.selectedApprovalPolicy.value).toBe("HUMAN_EACH_EFFECT");
-  state.submit();
-  expect(emit).toHaveBeenCalledWith(
-    "save",
-    expect.objectContaining({ approvalPolicy: "HUMAN_EACH_EFFECT" }),
-  );
+  expect(state.selection.value).toMatchObject({
+    approvalPolicy: "HUMAN_EACH_EFFECT",
+  });
   state.changeApprovalPolicy("NONE");
-  emit.mockClear();
-  state.submit();
-  expect(emit).toHaveBeenCalledWith(
-    "save",
-    expect.objectContaining({ approvalPolicy: "NONE" }),
-  );
+  expect(state.selection.value).toMatchObject({ approvalPolicy: "NONE" });
   expect(state.availableApprovalPolicies.value).toEqual(
     candidate.capability.allowedApprovalPolicies,
   );
   state.changeApprovalPolicy("UNKNOWN");
-  emit.mockClear();
-  state.submit();
-  expect(emit.mock.calls.some(([name]) => name === "save")).toBe(false);
+  expect(state.selection.value).toBeUndefined();
 });
 
 it("не заменяет более недоступную current grant policy каталоговым default без выбора владельца", async () => {
@@ -504,24 +556,20 @@ it("не заменяет более недоступную current grant policy
       allowedApprovalPolicies: ["HUMAN_EACH_EFFECT"],
     },
   };
-  const { state, emit } = await panel(selectedConnection);
+  const { state } = await panel(selectedConnection);
   loaders.capabilities.mockResolvedValue({ items: [candidate], total: 1 });
   await state.loadCapabilities("", undefined, new AbortController().signal);
   state.chooseCapability({ ref: "read", title: "Действие" });
   expect(state.selectedApprovalPolicy.value).toBeUndefined();
-  emit.mockClear();
-  state.submit();
-  expect(emit.mock.calls.some(([name]) => name === "save")).toBe(false);
+  expect(state.selection.value).toBeUndefined();
   state.changeApprovalPolicy("HUMAN_EACH_EFFECT");
-  state.submit();
-  expect(emit).toHaveBeenCalledWith(
-    "save",
-    expect.objectContaining({ approvalPolicy: "HUMAN_EACH_EFFECT" }),
-  );
+  expect(state.selection.value).toMatchObject({
+    approvalPolicy: "HUMAN_EACH_EFFECT",
+  });
 });
 
 it("Human Scoped требует явную область и смена policy отзывает прежний выбор параметров", async () => {
-  const { state, emit } = await panel();
+  const { state } = await panel();
   state.capabilityCandidate.value = {
     ...capability,
     capability: {
@@ -537,28 +585,19 @@ it("Human Scoped требует явную область и смена policy �
     },
   };
   state.changeApprovalPolicy("HUMAN_SCOPED");
-  emit.mockClear();
-  state.submit();
-  expect(emit.mock.calls.some(([name]) => name === "save")).toBe(false);
+  expect(state.selection.value).toBeUndefined();
   state.approvalScopePaths.value = ["/ref"];
-  state.submit();
-  expect(emit).toHaveBeenCalledWith(
-    "save",
-    expect.objectContaining({
-      approvalPolicy: "HUMAN_SCOPED",
-      approvalScopePaths: ["/ref"],
-    }),
-  );
+  expect(state.selection.value).toMatchObject({
+    approvalPolicy: "HUMAN_SCOPED",
+    approvalScopePaths: ["/ref"],
+  });
   state.changeApprovalPolicy("HUMAN_EACH_EFFECT");
   expect(state.approvalScopePaths.value).toEqual([]);
-  emit.mockClear();
-  state.submit();
-  const saved = emit.mock.calls.find(([name]) => name === "save");
-  expect(saved?.[1]).not.toHaveProperty("approvalScopePaths");
+  expect(state.selection.value).not.toHaveProperty("approvalScopePaths");
 });
 
 it("Kubernetes требует явную namespace и очищает её при смене capability", async () => {
-  const { state, emit } = await panel({
+  const { state } = await panel({
     ...connection,
     definitionKey: "kubernetes-managed",
     publicConfiguration: { target_ref: "target_example" },
@@ -575,15 +614,225 @@ it("Kubernetes требует явную namespace и очищает её при
       resourceKind: "KUBERNETES_TARGET",
     },
   };
-  emit.mockClear();
-  state.submit();
-  expect(emit.mock.calls.some(([name]) => name === "save")).toBe(false);
+  expect(state.selection.value).toBeUndefined();
   state.kubernetesNamespace.value = "example";
-  state.submit();
-  expect(emit).toHaveBeenCalledWith(
-    "save",
-    expect.objectContaining({ kubernetesNamespace: "example" }),
-  );
+  expect(state.selection.value).toMatchObject({
+    kubernetesNamespace: "example",
+  });
   state.clearCapability();
   expect(state.kubernetesNamespace.value).toBe("");
+});
+
+function activeGrant(recipientRef: string): IntegrationGrant {
+  return {
+    ref: `grant-${recipientRef}`,
+    version: 1,
+    capabilityKey: "read",
+    agentRef: recipientRef,
+    targetName: recipientRef,
+    enabled: true,
+    risk: "READ",
+    approvalPolicy: "NONE",
+    resourceScope: {
+      kind: "GITHUB_REPOSITORY",
+      values: { owner: "team", repository: "repo" },
+      digest: "c".repeat(64),
+    },
+  };
+}
+
+it.each([false, true])(
+  "выдаёт каждому получателю отдельно и восстанавливает частичный результат без дубликата, сервер успел записать=%s",
+  async (committedBeforeTimeout) => {
+    const panel = await controlledPanel();
+    const { state, props, readConnection, writeGrant } = panel;
+    try {
+      const already = {
+        ...recipient,
+        recipientRef: "already",
+        name: "Действующее",
+      };
+      const delayed = { ...recipient, recipientRef: "delayed", name: "Сбой" };
+      const last = { ...recipient, recipientRef: "last", name: "Последний" };
+      let current = {
+        ...connection,
+        grants: [activeGrant(already.recipientRef)],
+      };
+      readConnection.mockImplementation(() => {
+        props.selectedConnection = current;
+        return Promise.resolve(current);
+      });
+      loaders.recipients.mockResolvedValue({
+        items: [delayed, last, already],
+        pins,
+        total: 3,
+      });
+      await state.loadRecipients(
+        "more",
+        undefined,
+        new AbortController().signal,
+      );
+      state.changeRecipients([
+        recipient.recipientRef,
+        delayed.recipientRef,
+        last.recipientRef,
+        already.recipientRef,
+      ]);
+      loaders.capabilities.mockImplementation((context, expected) => {
+        expect(expected?.connectionVersion).toBe(current.version);
+        const existing = current.grants.find(
+          (row) => row.agentRef === context.recipientRef,
+        );
+        return Promise.resolve({
+          items: [
+            {
+              ...capability,
+              ...(existing && {
+                currentGrantRef: existing.ref,
+                currentGrantVersion: existing.version,
+              }),
+            },
+          ],
+        });
+      });
+      let timedOut = false;
+      writeGrant.mockImplementation((input) => {
+        const timeout =
+          input.recipientRef === delayed.recipientRef && !timedOut;
+        if (timeout) timedOut = true;
+        if (!timeout || committedBeforeTimeout) {
+          const duplicate = current.grants.some(
+            (row) => row.agentRef === input.recipientRef,
+          );
+          expect(duplicate).toBe(false);
+          expect(input.connectionVersion).toBe(current.version);
+          current = {
+            ...current,
+            version: current.version + 1,
+            grants: [...current.grants, activeGrant(input.recipientRef)],
+          };
+          props.selectedConnection = current;
+        }
+        if (timeout)
+          return Promise.reject(
+            new AppProblem({
+              status: 504,
+              code: "UNAVAILABLE",
+              retryable: true,
+              kind: "unavailable",
+            }),
+          );
+        return Promise.resolve(current);
+      });
+      await state.prepareReview();
+      expect(state.review.value?.scope).toEqual({
+        owner: "team",
+        repository: "repo",
+      });
+      expect(state.review.value?.recipients.map((row) => row.status)).toEqual([
+        "pending",
+        "pending",
+        "pending",
+        "existing",
+      ]);
+      expect(state.mayConfirm.value).toBe(true);
+
+      await state.issueGrants();
+      expect(state.review.value?.recipients.map((row) => row.status)).toEqual([
+        "issued",
+        "unknown",
+        "issued",
+        "existing",
+      ]);
+      expect(state.mayRetry.value).toBe(true);
+      const originalDelayedAttempt = writeGrant.mock.calls[1];
+      expect(originalDelayedAttempt).toBeDefined();
+
+      if (!committedBeforeTimeout) {
+        // The last recipient moved connection OCC while the second outcome was unknown.
+        // A replay of the exact old key must determine that write did not happen first.
+        writeGrant.mockRejectedValueOnce(
+          new AppProblem({
+            status: 412,
+            code: "VERSION_OR_STATE_CONFLICT",
+            retryable: false,
+            kind: "conflict",
+          }),
+        );
+      }
+
+      await state.issueGrants();
+      if (!committedBeforeTimeout)
+        expect(writeGrant.mock.calls.at(-2)).toEqual(originalDelayedAttempt);
+      expect(state.review.value?.recipients.map((row) => row.status)).toEqual([
+        "issued",
+        "issued",
+        "issued",
+        "existing",
+      ]);
+      expect(state.mayRetry.value).toBe(false);
+      expect(current.grants).toHaveLength(4);
+      expect(new Set(current.grants.map((row) => row.agentRef)).size).toBe(4);
+      const writes = writeGrant.mock.calls.map(([input]) => input.recipientRef);
+      expect(writes).toEqual(
+        committedBeforeTimeout
+          ? [recipient.recipientRef, delayed.recipientRef, last.recipientRef]
+          : [
+              recipient.recipientRef,
+              delayed.recipientRef,
+              last.recipientRef,
+              delayed.recipientRef,
+              delayed.recipientRef,
+            ],
+      );
+      if (!committedBeforeTimeout)
+        expect(writeGrant.mock.calls.at(-1)?.[1]).not.toBe(
+          originalDelayedAttempt?.[1],
+        );
+    } finally {
+      panel.unmount();
+    }
+  },
+);
+
+it("показывает недопустимого получателя и не отправляет неподтверждённый пакет", async () => {
+  const { state, writeGrant, unmount } = await controlledPanel();
+  try {
+    const unavailable = { ...recipient, recipientRef: "unavailable" };
+    loaders.recipients.mockResolvedValue({
+      items: [unavailable],
+      pins,
+      total: 1,
+    });
+    await state.loadRecipients(
+      "unavailable",
+      undefined,
+      new AbortController().signal,
+    );
+    state.changeRecipients([recipient.recipientRef, unavailable.recipientRef]);
+    loaders.capabilities.mockImplementation(({ recipientRef }) =>
+      Promise.resolve({
+        items: [
+          recipientRef === unavailable.recipientRef
+            ? {
+                ...capability,
+                grantable: false,
+                reason: "RECIPIENT_UNAVAILABLE",
+                resourceScope: undefined,
+              }
+            : capability,
+        ],
+      }),
+    );
+    await state.prepareReview();
+    expect(state.review.value?.recipients.map((row) => row.status)).toEqual([
+      "pending",
+      "failed",
+    ]);
+    expect(state.mayConfirm.value).toBe(false);
+    await state.issueGrants();
+    expect(writeGrant).not.toHaveBeenCalled();
+  } finally {
+    unmount();
+  }
 });

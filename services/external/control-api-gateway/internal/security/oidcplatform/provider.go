@@ -14,6 +14,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
 	"github.com/codex-k8s/kodex/libs/go/oidcverifier"
 	"github.com/google/uuid"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -65,7 +66,7 @@ func (provider *Provider) ExchangeCode(ctx context.Context, code, verifier, nonc
 	if err != nil {
 		return oidcverifier.BrowserTokens{}, err
 	}
-	principal, err := provider.resolve(ctx, tokens.AccessToken, tokens.Identity, false)
+	principal, err := provider.resolve(ctx, tokens.AccessToken, tokens.Identity, loginSession)
 	if err != nil {
 		return oidcverifier.BrowserTokens{}, err
 	}
@@ -79,7 +80,7 @@ func (provider *Provider) Refresh(ctx context.Context, token string) (oidcverifi
 	if err != nil {
 		return oidcverifier.BrowserTokens{}, err
 	}
-	principal, err := provider.resolve(ctx, tokens.AccessToken, tokens.Identity, false)
+	principal, err := provider.resolve(ctx, tokens.AccessToken, tokens.Identity, currentSession)
 	if err != nil {
 		return oidcverifier.BrowserTokens{}, errors.Join(oidcverifier.ErrExchangeUncertain, err)
 	}
@@ -107,7 +108,7 @@ func (provider *Provider) VerifyToken(ctx context.Context, token string) (oidcve
 	if err != nil {
 		return oidcverifier.Principal{}, err
 	}
-	return provider.resolve(ctx, token, identity, false)
+	return provider.resolve(ctx, token, identity, currentSession)
 }
 
 // VerifyClosureToken reads only the signed caller's existing tombstone for the exact logout path; it does not create session or application eligibility.
@@ -117,12 +118,20 @@ func (provider *Provider) VerifyClosureToken(ctx context.Context, token string) 
 	if err != nil {
 		return oidcverifier.Principal{}, err
 	}
-	return provider.resolve(ctx, token, identity, true)
+	return provider.resolve(ctx, token, identity, closureSession)
 }
+
+type sessionResolution uint8
+
+const (
+	currentSession sessionResolution = iota
+	loginSession
+	closureSession
+)
 
 // resolve sends an empty owner request with the real credential on the protected context and validates the response against independently checked identity.
 // resolve отправляет пустой owner request с real credential в protected context и сверяет response с independently checked identity.
-func (provider *Provider) resolve(ctx context.Context, token string, identity oidcverifier.VerifiedIdentity, closure bool) (oidcverifier.Principal, error) {
+func (provider *Provider) resolve(ctx context.Context, token string, identity oidcverifier.VerifiedIdentity, mode sessionResolution) (oidcverifier.Principal, error) {
 	bounded, cancel := context.WithTimeout(ctx, provider.timeout)
 	defer cancel()
 	bound, err := controlplaneclient.WithApplicationGrant(bounded, token)
@@ -130,6 +139,7 @@ func (provider *Provider) resolve(ctx context.Context, token string, identity oi
 		return oidcverifier.Principal{}, oidcverifier.ErrGrantRejected
 	}
 	var binding *cp.OIDCSessionBinding
+	closure := mode == closureSession
 	if closure {
 		response, err := provider.sessions.GetOIDCSessionClosure(bound, &cp.GetOIDCSessionClosureRequest{})
 		if err != nil {
@@ -139,11 +149,25 @@ func (provider *Provider) resolve(ctx context.Context, token string, identity oi
 	} else {
 		response, err := provider.sessions.ResolveOIDCSession(bound, &cp.ResolveOIDCSessionRequest{})
 		if err != nil {
+			if mode == loginSession && accessPending(err) {
+				return oidcverifier.Principal{}, oidcverifier.ErrAccessPending
+			}
 			return oidcverifier.Principal{}, ownerFailure(err)
 		}
 		binding = response.GetBinding()
 	}
 	return principalFromBinding(identity, binding, closure)
+}
+
+// accessPending accepts only the exact owner denial for the verified login path.
+// accessPending принимает лишь точный отказ владельца для проверенного входа.
+func accessPending(err error) bool {
+	result := status.Convert(err)
+	if result.Code() != codes.PermissionDenied || len(result.Details()) != 1 {
+		return false
+	}
+	detail, ok := result.Details()[0].(*errdetails.ErrorInfo)
+	return ok && detail.Domain == "kodex.control-plane" && detail.Reason == oidcverifier.AccessPendingReason && len(detail.Metadata) == 0
 }
 
 // RevokeIdentitySession sends one naturally idempotent empty self-revoke request and requires an exact revoked readback before family credentials are cleared.

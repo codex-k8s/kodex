@@ -13,6 +13,10 @@ const connectionsSource = readFileSync(
   ),
   "utf8",
 );
+const baseCSS = readFileSync(
+  new URL("../app/styles/base.css", import.meta.url),
+  "utf8",
+);
 const connectionsTemplate = connectionsSource.slice(
   connectionsSource.indexOf("<template>"),
   connectionsSource.indexOf("<style scoped>"),
@@ -20,19 +24,19 @@ const connectionsTemplate = connectionsSource.slice(
 
 describe("IntegrationsPage layout", () => {
   it("помечает неполный счётчик подключений при наличии курсора", () => {
-    expect(pageSource).toContain(':connections-has-more="!!connectionCursor"');
+    expect(pageSource).toContain(
+      ':connections-has-more="!!connectionCursor || personalHasMore"',
+    );
     expect(connectionsSource).toContain(
       '? "integrationsRedesign.connectionsLoadedCount"',
     );
-    expect(connectionsSource).toContain("{ count: connections.length }");
+    expect(connectionsSource).toContain("{ count: rows.length }");
   });
   it("показывает готовность core по авторитетному API-флагу", () => {
     expect(pageSource).toContain(
       ':core-ready="platform.integrationCoreReady === true"',
     );
-    expect(connectionsTemplate).toContain(
-      'v-if="coreReady && !connections.length && !search?.trim()"',
-    );
+    expect(connectionsTemplate).toMatch(/coreReady\s+&&\s+!rows\.length/);
     expect(connectionsTemplate).toContain('class="core-readiness"');
     expect(connectionsTemplate).toContain(
       't("integrations.noConnectionsTitle")',
@@ -42,7 +46,7 @@ describe("IntegrationsPage layout", () => {
 
   it("не связывает сообщение о готовности с пустотой списка", () => {
     const readiness = connectionsTemplate.indexOf('class="core-readiness"');
-    const populated = connectionsTemplate.indexOf('v-if="connections.length"');
+    const populated = connectionsTemplate.indexOf('v-if="rows.length"');
 
     expect(readiness).toBeGreaterThan(-1);
     expect(populated).toBeGreaterThan(readiness);
@@ -69,21 +73,20 @@ describe("IntegrationsPage layout", () => {
   });
 
   it("переносит полный статус учётных данных внутри своей ячейки без обрезки", () => {
-    const rule = pageSource.match(
-      /\.integration-page :deep\(\.connection-table td:nth-child\(4\) > \.status-badge\)\s*\{([^}]+)\}/,
-    )?.[1];
+    const rule = baseCSS.match(/\.status-badge--message\s*\{([^}]+)\}/)?.[1];
     expect(rule).toBeDefined();
-    expect(rule).toContain("box-sizing: border-box;");
-    expect(rule).toContain("max-width: 100%;");
+    expect(rule).toContain("min-width: 0;");
     expect(rule).toContain("white-space: normal;");
     expect(rule).toContain("overflow-wrap: anywhere;");
     expect(rule).not.toContain("overflow: hidden;");
     expect(rule).not.toContain("text-overflow: ellipsis;");
+    expect(connectionsSource).toContain("gap: 8px;");
+    expect(connectionsTemplate).toContain("? 'message'");
     expect(connectionsTemplate).toContain(
       ':label="credentialLabel(connection)"',
     );
     expect(connectionsSource).toContain(
-      "serverMessage(connection.credentialsHint)",
+      '"integrations.credentialsNotConfigured"',
     );
     expect(connectionsSource).toContain("grant.enabled");
   });

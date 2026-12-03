@@ -786,7 +786,7 @@ func (repository *Repository) changeRuntimeEnvironment(ctx context.Context, tx p
 		}
 		return commandOutcome{result: command.Result{RuntimeEnvironment: &environment}, projectID: projectID,
 			projectRef: payload.ProjectRef, resourceKind: "RUNTIME_ENVIRONMENT", resourceRef: environmentRef,
-			summary: "i18n:RUNTIME_ENVIRONMENT_CREATED", platformEvent: "AGENT_CHANGED"}, nil
+			summary: "i18n:RUNTIME_ENVIRONMENT_CREATED", platformEvent: "RUNTIME_ENVIRONMENT_CHANGED"}, nil
 	}
 	if payload.Ref == "" || input.Mutation.ExpectedVersion == nil {
 		return commandOutcome{}, errs.ErrInvalid
@@ -851,7 +851,7 @@ func (repository *Repository) changeRuntimeEnvironment(ctx context.Context, tx p
 	}
 	return commandOutcome{result: command.Result{RuntimeEnvironment: &environment}, projectID: projectID,
 		projectRef: projectRef, resourceKind: "RUNTIME_ENVIRONMENT", resourceRef: payload.Ref,
-		summary: "i18n:RUNTIME_ENVIRONMENT_PUBLISHED", platformEvent: "AGENT_CHANGED"}, nil
+		summary: "i18n:RUNTIME_ENVIRONMENT_PUBLISHED", platformEvent: "RUNTIME_ENVIRONMENT_CHANGED"}, nil
 }
 
 // resolveRuntimeEnvironmentImage resolves the project-scoped image/tool selection through the shared scoped resolver without inferring organization scope from a caller field.
@@ -1025,12 +1025,15 @@ func (repository *Repository) getRuntimeEnvironmentTx(ctx context.Context, tx pg
 	return item, nil
 }
 
-// runtimeConfigurationOutcome wraps the exact runtime configuration view with its agent/project coordinates, summary and AGENT_CHANGED event intent for the enclosing owner transaction; it emits nothing itself.
-// runtimeConfigurationOutcome оборачивает точный runtime configuration view с agent/project координатами, сводкой и намерением события AGENT_CHANGED для внешней транзакции владельца; самостоятельно ничего не публикует.
+// runtimeConfigurationOutcome routes a runtime save to the exact agent or system-assistant readback.
 func runtimeConfigurationOutcome(view entity.AgentRuntimeConfigurationView, agent lockedRuntimeAgent, summary string) commandOutcome {
+	event := "AGENT_RUNTIME_CHANGED"
+	if agent.projectRef == "" {
+		event = "SYSTEM_ASSISTANT_CHANGED"
+	}
 	return commandOutcome{result: command.Result{RuntimeConfiguration: &view}, projectID: agent.projectID,
 		projectRef: agent.projectRef, resourceKind: "AGENT_RUNTIME_CONFIGURATION", resourceRef: view.Configuration.AgentRef,
-		summary: summary, platformEvent: "AGENT_CHANGED"}
+		summary: summary, platformEvent: event, platformAggregateVersion: view.AgentVersion}
 }
 
 // validateEnvironmentPayload copies values and secret descriptors without reordering caller slices, maps them to the runtime contract and validates the full environment before JSON encoding. Only descriptors, never plaintext secret bytes, enter the stored secret projection.

@@ -85,6 +85,7 @@ type ArtifactReader interface {
 // требуют проверки.
 type ArtifactUpload struct {
 	ProjectRef, RunRef, FileName, MediaType, Digest string
+	FolderPath                                      string
 	ScanState, PreviewState                         string
 	SizeBytes                                       int64
 	Reader                                          ArtifactReader
@@ -621,6 +622,7 @@ type Repository interface {
 	// ListVFSNodes возвращает страницы и количества записей логической файловой системы под principal и
 	// фильтром без неограниченного обхода каталогов хоста.
 	ListVFSNodes(context.Context, value.Principal, query.Filter) ([]entity.VFSNode, int64, string, error)
+	GetVFSUploadTarget(context.Context, value.Principal, string, string) (*entity.VFSUploadTarget, error)
 	// SearchVFS searches the eligible logical file projection with total/cursor metadata; matching a path
 	// does not bypass file lifecycle or content-read checks.
 	// SearchVFS ищет в допустимой логической проекции файлов с количеством и курсором; совпадение пути

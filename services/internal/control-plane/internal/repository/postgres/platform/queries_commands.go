@@ -327,8 +327,8 @@ var (
 	// queryCommandsLaunchrunUpdateSessionsNextTurnNumberVersionUpdatedAt содержит увеличение next turn number, версии и времени разрешённой session; самостоятельным concurrent turn-allocation protocol не является.
 	//go:embed sql/commands_launchrun_update_sessions_next_turn_number_version_updated_at.sql
 	queryCommandsLaunchrunUpdateSessionsNextTurnNumberVersionUpdatedAt string
-	// queryCommandsLaunchrunInsertRunNodesRefRootRunIdType embeds the RUNNING ROOT_PROCESS presentation node with localized coordination role, turn/input pins and OPEN/CANCEL actions; execution readiness is not inferred from that presentation state.
-	// queryCommandsLaunchrunInsertRunNodesRefRootRunIdType содержит RUNNING ROOT_PROCESS presentation node с локализованной coordination role, turn/input pins и OPEN/CANCEL; presentation state не доказывает execution readiness.
+	// queryCommandsLaunchrunInsertRunNodesRefRootRunIdType inserts the ROOT_PROCESS with the caller's launch state, coordination role, turn and input pins, and OPEN/CANCEL actions.
+	// queryCommandsLaunchrunInsertRunNodesRefRootRunIdType создаёт ROOT_PROCESS с начальным состоянием вызывающего, ролью координации, привязками хода и ввода, действиями OPEN/CANCEL.
 	//go:embed sql/commands_launchrun_insert_run_nodes_ref_root_run_id_type.sql
 	queryCommandsLaunchrunInsertRunNodesRefRootRunIdType string
 	// queryCommandsLaunchrunUpdateRunNodesWorkflowStepKeyHumanGateAfter embeds attaching workflow-step and human-gate metadata to a resolved node ID; it does not create a Human Gate or approve a step.

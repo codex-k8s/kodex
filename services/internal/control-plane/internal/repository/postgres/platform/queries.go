@@ -2543,6 +2543,12 @@ func (repository *Repository) ListIntegrationDefinitions(ctx context.Context, pr
 		if err != nil {
 			return nil, "", nil, err
 		}
+		if current, registered := repository.integrationDefinitions[item.Key]; registered {
+			if exact, ok := integrationpackage.ResolveShippedRevision(current, item.DefinitionVersion, item.Digest); ok &&
+				exact.Spec.Credential != nil {
+				item.CredentialLocalized = integrationpackage.CloneLocalizedFieldText(exact.Spec.Credential.Localized)
+			}
+		}
 		if canCopy && item.Enabled && item.Origin == "SHIPPED" {
 			item.NextActions = []string{"COPY"}
 		}
@@ -2870,6 +2876,9 @@ func (repository *Repository) GetIntegrationConnection(ctx context.Context, prin
 		return entity.IntegrationConnection{}, err
 	}
 	if err := repository.attachIntegrationDefinitionBinding(ctx, tx, scope, &item); err != nil {
+		return entity.IntegrationConnection{}, err
+	}
+	if err := repository.readSharedGitHubDiscovery(ctx, tx, scope, &item); err != nil {
 		return entity.IntegrationConnection{}, err
 	}
 	if tx.Commit(ctx) != nil {

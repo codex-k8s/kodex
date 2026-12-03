@@ -9,8 +9,10 @@ import {
   ownerRequestSignal,
 } from "@/shared/api/owner-lifetime";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
+import { setSnapshotValue } from "@/shared/lib/snapshot-equality";
 import {
   enableProposal,
+  type NotificationAudience,
   type NotificationEvent,
   type ConnectionChoice,
 } from "./model";
@@ -22,12 +24,14 @@ export type TelegramNotificationsAPI = typeof api;
 export function useTelegramNotifications(
   project: () => string,
   port: TelegramNotificationsAPI = api,
+  audience: () => NotificationAudience = () => "PROJECT",
 ) {
   const subscription = ref<TelegramSubscription>();
   const baseline = ref<number>();
   const ready = ref(false);
   const canManage = ref(false);
   const busy = ref(false);
+  const saving = ref(false);
   const problem = ref<AppProblem>();
   const refreshRequired = ref(false);
   const saved = ref(false);
@@ -36,8 +40,8 @@ export function useTelegramNotifications(
   const deliveries = ref<InteractionDeliveryView[]>([]);
   const deliveryPage = ref<string>();
   const connectionRef = ref("");
-  const hours = ref(24);
-  const maxEffects = ref(100);
+  const hours = ref<number | "">("");
+  const maxEffects = ref<number | "">("");
   const events = ref<NotificationEvent[]>(["FINISHED", "FAILED", "HUMAN_GATE"]);
   const owner = ownerInvalidationSignal();
   let active = !owner.aborted;
@@ -83,6 +87,7 @@ export function useTelegramNotifications(
     ready.value = false;
     canManage.value = false;
     busy.value = false;
+    saving.value = false;
     problem.value = undefined;
     refreshRequired.value = false;
     saved.value = false;
@@ -91,8 +96,8 @@ export function useTelegramNotifications(
     connectionPage.value = undefined;
     deliveryPage.value = undefined;
     connectionRef.value = "";
-    hours.value = 24;
-    maxEffects.value = 100;
+    hours.value = "";
+    maxEffects.value = "";
     events.value = ["FINISHED", "FAILED", "HUMAN_GATE"];
   }
   function invalidate() {
@@ -105,17 +110,21 @@ export function useTelegramNotifications(
     invalidate();
   });
 
-  function begin() {
+  function begin(interactive = true) {
+    request?.abort();
     const controller = new AbortController();
     request = controller;
     const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
     const ticket = ++generation;
-    busy.value = true;
+    if (interactive) busy.value = true;
     return {
       signal,
       current: () => active && !signal.aborted && ticket === generation,
       finish: () => {
-        if (ticket === generation) busy.value = false;
+        if (ticket === generation) {
+          request = undefined;
+          if (interactive) busy.value = false;
+        }
       },
     };
   }
@@ -138,27 +147,37 @@ export function useTelegramNotifications(
     }
   }
   async function refresh(explicit = true) {
-    if (!active || busy.value || !project() || ownerRequestSignal().aborted)
+    if (
+      !active ||
+      busy.value ||
+      (!explicit && request) ||
+      !project() ||
+      ownerRequestSignal().aborted
+    )
       return;
     const scope = project();
-    const operation = begin();
+    const operation = begin(explicit);
     if (explicit) {
       problem.value = undefined;
       saved.value = false;
     }
     try {
-      const value = await port.readSubscription(scope, operation.signal);
+      const value = await port.readSubscription(
+        scope,
+        operation.signal,
+        audience(),
+      );
       if (!operation.current() || scope !== project()) return;
       const [history, choices] = await Promise.all([
-        port.readDeliveries(scope, undefined, operation.signal),
+        port.readDeliveries(scope, undefined, operation.signal, audience()),
         explicit && value.canManage
           ? port.readConnections(undefined, operation.signal)
           : Promise.resolve(undefined),
       ]);
       if (!operation.current() || scope !== project()) return;
-      subscription.value = value.subscription;
+      setSnapshotValue(subscription, value.subscription);
       canManage.value = value.canManage;
-      deliveries.value = history.items;
+      setSnapshotValue(deliveries, history.items);
       deliveryPage.value = history.nextPageToken;
       if (explicit) {
         baseline.value = value.subscription?.version;
@@ -166,9 +185,8 @@ export function useTelegramNotifications(
         events.value = value.subscription
           ? [...value.subscription.eventTypes]
           : ["FINISHED", "FAILED", "HUMAN_GATE"];
-        // Это предложение нового срока, а не оставшийся срок или автоматическое продление.
-        hours.value = 24;
-        maxEffects.value = value.subscription?.maxEffects ?? 100;
+        hours.value = "";
+        maxEffects.value = value.subscription?.maxEffects ?? "";
         connections.value = choices?.items ?? [];
         connectionPage.value = choices?.nextPageToken;
         refreshRequired.value = false;
@@ -202,6 +220,7 @@ export function useTelegramNotifications(
         )
       : { enabled: false };
     const operation = begin();
+    saving.value = true;
     refreshRequired.value = true;
     problem.value = undefined;
     saved.value = false;
@@ -211,6 +230,7 @@ export function useTelegramNotifications(
         input,
         baseline.value,
         operation.signal,
+        audience(),
       );
       if (!operation.current() || scope !== project()) return;
       subscription.value = value;
@@ -221,6 +241,7 @@ export function useTelegramNotifications(
     } catch (error) {
       if (operation.current()) failed(error);
     } finally {
+      if (operation.current()) saving.value = false;
       operation.finish();
     }
   }
@@ -253,7 +274,12 @@ export function useTelegramNotifications(
         connections.value = [...merged.values()].slice(0, 100);
         connectionPage.value = page.nextPageToken;
       } else {
-        const page = await port.readDeliveries(scope, token, operation.signal);
+        const page = await port.readDeliveries(
+          scope,
+          token,
+          operation.signal,
+          audience(),
+        );
         if (!operation.current() || scope !== project()) return;
         if (page.nextPageToken === token)
           throw new Error("Interaction delivery cursor did not advance");
@@ -270,8 +296,27 @@ export function useTelegramNotifications(
       operation.finish();
     }
   }
+  function chooseConnection(choice: ConnectionChoice) {
+    if (!mayWrite.value) return;
+    connections.value = [
+      ...connections.value.filter(({ ref }) => ref !== choice.ref),
+      choice,
+    ];
+    connectionRef.value = choice.ref;
+  }
+  async function loadConnectionOptions(
+    query: string,
+    cursor: string | undefined,
+    signal: AbortSignal,
+  ) {
+    const page = await port.readConnections(cursor, signal, query);
+    return {
+      items: page.items.map(({ ref, name }) => ({ ref, title: name })),
+      nextPageToken: page.nextPageToken,
+    };
+  }
   watch(
-    project,
+    [project, audience],
     () => {
       clear();
       if (active) void refresh();
@@ -283,6 +328,7 @@ export function useTelegramNotifications(
     ready,
     canManage,
     busy,
+    saving,
     problem,
     refreshRequired,
     saved,
@@ -300,5 +346,7 @@ export function useTelegramNotifications(
     refresh,
     save,
     more,
+    chooseConnection,
+    loadConnectionOptions,
   };
 }

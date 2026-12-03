@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useServerMessage } from "@/shared/ui/server-message";
-import { PackageOpen, RefreshCw } from "@lucide/vue";
+import { Plus, RefreshCw } from "@lucide/vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import {
@@ -20,8 +20,8 @@ import {
   prepareConnectionConfiguration,
   type PendingCredentialSetup,
 } from "@/features/integrations/connection-setup";
+import { readCredentialDelivery } from "@/features/integrations/credential-delivery";
 import { loadExactIntegrationDefinition } from "@/features/integrations/definition-lookup";
-import IntegrationApprovalPanel from "@/features/integrations/ui/IntegrationApprovalPanel.vue";
 import IntegrationCatalogPanel from "@/features/integrations/ui/IntegrationCatalogPanel.vue";
 import {
   gitLabScopeForm,
@@ -29,12 +29,22 @@ import {
 } from "@/features/integrations/gitlab-scope-form";
 import IntegrationPublicConfigurationFields from "@/features/integrations/ui/IntegrationPublicConfigurationFields.vue";
 import {
+  connectionApprovalText,
+  connectionConfigurationProblem,
+} from "@/features/integrations/connection-field-text";
+import {
   sharedSSHSetupContext,
   isSSHBrokerDefinition,
 } from "@/features/integrations/ssh-identity-setup-context";
 import SSHIdentitySetupPanel from "@/features/integrations/ui/SSHIdentitySetupPanel.vue";
 import IntegrationCredentialField from "@/features/integrations/ui/IntegrationCredentialField.vue";
 import { usesMultilineSSHCredential } from "@/features/integrations/credential-input";
+import { githubSetupText } from "@/features/integrations/github-setup-text";
+import {
+  githubConfiguredScope,
+  isScopedGitHubConnection,
+} from "@/features/integrations/github-repository-scope";
+import GitHubRepositoryScopeSelector from "@/features/integrations/ui/GitHubRepositoryScopeSelector.vue";
 import PersonalApprovalConsentsPanel from "@/features/integrations/ui/PersonalApprovalConsentsPanel.vue";
 import {
   githubScopeForm,
@@ -42,37 +52,50 @@ import {
 } from "@/features/integrations/github-scope-form";
 import PersonalConnectionsPanel from "@/features/integrations/ui/PersonalConnectionsPanel.vue";
 import PersonalEmailConnectionsPanel from "@/features/integrations/ui/PersonalEmailConnectionsPanel.vue";
+import { usePersonalConnections } from "@/features/integrations/personal-connections";
+import { usePersonalEmailConnections } from "@/features/integrations/personal-email-connections";
 import IntegrationConnectionsPanel from "@/features/integrations/ui/IntegrationConnectionsPanel.vue";
 import IntegrationGrantsPanel from "@/features/integrations/ui/IntegrationGrantsPanel.vue";
 import type { IntegrationGrantSelection } from "@/features/integrations/grant-candidates";
 import IntegrationSectionTabs from "@/features/integrations/ui/IntegrationSectionTabs.vue";
 import IntegrationKubernetesOperations from "@/features/integrations/ui/IntegrationKubernetesOperations.vue";
-import TelegramNotifications from "@/features/telegram-notifications/TelegramNotifications.vue";
+import CommunicationChannels from "@/features/telegram-notifications/CommunicationChannels.vue";
 import {
   buildIntegrationPackages,
+  canEditIntegrationConnection,
   flattenIntegrationGrants,
   integrationCategories,
+  integrationConnectionRows,
   isUnboundOpenAPITemplate,
   publicIntegrationConfiguration,
   type IntegrationGrantPresentation,
+  type IntegrationConnectionFilter,
   type IntegrationsSection,
 } from "@/features/integrations/ui/model";
 import { usePlatformStore } from "@/features/platform/store";
 import { asProblem, unwrap, type AppProblem } from "@/shared/api/problem";
 import {
+  changeIntegrationGrant,
+  getAgent,
+  getProject,
+  getWorkflow,
   listIntegrationDefinitions,
   listIntegrationConnections,
+  queryEffectiveAccess,
 } from "@/shared/api/generated/openapi/sdk.gen";
 import { requestSignal } from "@/shared/api/client";
+import { setSnapshotValue } from "@/shared/lib/snapshot-equality";
 import { selectedProjectRef } from "@/shared/project-context";
 import type {
   IntegrationConnection,
   IntegrationConfigurationField,
   IntegrationDefinition,
   EmailMailboxOwnership,
+  PersonalIntegrationConnection,
 } from "@/shared/api/generated/openapi/types.gen";
-import { idempotencyKey } from "@/shared/api/mutation";
+import { csrfToken, idempotencyKey, mutate } from "@/shared/api/mutation";
 import AsyncState from "@/shared/ui/AsyncState.vue";
+import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import InteractionIdentitiesPanel from "@/features/integrations/ui/InteractionIdentitiesPanel.vue";
@@ -92,11 +115,27 @@ import {
 } from "@/features/integrations/configuration-yaml";
 
 const serverMessage = useServerMessage();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const fieldPrefix = `integration-connection-${useId()}`;
 const platform = usePlatformStore();
 const route = useRoute();
 const router = useRouter();
+const githubText = computed(() => githubSetupText(locale.value));
+const githubPersonalSetupRef = computed(() => {
+  const ref = route.query.githubSetupRef;
+  return typeof ref === "string" && /^int_[A-Za-z0-9_-]{8,96}$/.test(ref)
+    ? ref
+    : undefined;
+});
+const githubMode =
+  ref<IntegrationConnection["credentialPolicy"]>("INITIATOR_REQUIRED");
+const githubSharedAllowed = ref(false);
+function githubPersonalSetupPath(connectionRef: string) {
+  return {
+    path: "/integrations",
+    query: { connections: "mine", githubSetupRef: connectionRef },
+  };
+}
 const connectionSearch = ref("");
 const connectionEntries = ref<IntegrationConnection[]>([]);
 const connectionListRoot = ref<HTMLElement>();
@@ -126,7 +165,7 @@ function applyConnectionSnapshot(): boolean {
   connectionController?.abort();
   connectionGeneration += 1;
   connectionCursors.clear();
-  connectionEntries.value = Object.values(platform.connections);
+  setSnapshotValue(connectionEntries, Object.values(platform.connections));
   connectionCursor.value = platform.integrationConnectionNextPageToken ?? "";
   connectionLoading.value = false;
   connectionProblem.value = undefined;
@@ -216,32 +255,99 @@ watch(
     integrationsLoaded.value = false;
   },
 );
-const sectionForQuery = (section: unknown) =>
-  section === "personal"
-    ? "PERSONAL"
-    : section === "communications"
-      ? "COMMUNICATIONS"
-      : "CONNECTIONS";
+const sectionForQuery = (section: unknown): IntegrationsSection => {
+  switch (section) {
+    case "communications":
+      return "COMMUNICATIONS";
+    case "catalog":
+      return "CATALOG";
+    case "grants":
+      return "GRANTS";
+    default:
+      return "CONNECTIONS";
+  }
+};
 const activeSection = ref<IntegrationsSection>(
   sectionForQuery(route.query.section),
 );
-const communicationsProjects = computed(() =>
-  platform.projectList.filter((project) =>
-    project.nextActions.includes("EDIT"),
-  ),
+const connectionFilter = computed<IntegrationConnectionFilter>(() => {
+  if (route.query.connections === "shared") return "SHARED";
+  if (
+    route.query.connections === "mine" ||
+    (route.query.connections === undefined &&
+      route.query.section === "personal")
+  )
+    return "MINE";
+  return "ALL";
+});
+const personal = usePersonalConnections();
+const mailboxes = usePersonalEmailConnections();
+const focusedPersonal = ref<PersonalIntegrationConnection>();
+const personalLoading = computed(
+  () => personal.loading.value || mailboxes.loading.value,
 );
-const communicationsProjectRef = computed({
-  get() {
-    const candidate = route.query.projectRef ?? selectedProjectRef();
-    return communicationsProjects.value.some(
-      (project) => project.ref === candidate,
-    )
-      ? String(candidate)
-      : "";
+const personalHasMore = computed(
+  () => !!(personal.nextPageToken.value || mailboxes.nextPageToken.value),
+);
+const createChoice = ref(false);
+const createFor = ref<"PERSONAL" | "ORGANIZATION">("PERSONAL");
+const createDefinition = ref<IntegrationDefinition>();
+const createLookup = ref<AbortController>();
+const createLookupProblem = ref<AppProblem>();
+
+function selectConnectionFilter(filter: IntegrationConnectionFilter): void {
+  void router.replace({
+    query: {
+      ...route.query,
+      section: undefined,
+      githubSetupRef: undefined,
+      connections: filter === "ALL" ? undefined : filter.toLowerCase(),
+    },
+  });
+}
+
+function loadPersonalDirectory(more = false): void {
+  const query = connectionSearch.value.trim();
+  if (personal.query.value !== query || mailboxes.query.value !== query) {
+    personal.query.value = query;
+    mailboxes.query.value = query;
+    personal.items.value = [];
+    mailboxes.items.value = [];
+    personal.nextPageToken.value = "";
+    mailboxes.nextPageToken.value = "";
+  }
+  void personal.load(more);
+  void mailboxes.load(more);
+}
+
+function loadDirectoryPage(): void {
+  if (connectionFilter.value !== "MINE") void loadConnections(true);
+  if (connectionFilter.value !== "SHARED") loadPersonalDirectory(true);
+}
+function refreshConnectionDirectory(): void {
+  if (connectionFilter.value !== "MINE") void loadConnections();
+  loadPersonalDirectory();
+}
+
+watch(
+  [activeSection, connectionSearch, githubPersonalSetupRef],
+  ([section, search, setup], _previous, onCleanup) => {
+    if (section !== "CONNECTIONS" || setup) return;
+    const timer = setTimeout(
+      () => loadPersonalDirectory(),
+      search.trim() !== personal.query.value ? 500 : 0,
+    );
+    onCleanup(() => clearTimeout(timer));
   },
-  set(projectRef: string) {
-    void router.replace({ query: { ...route.query, projectRef } });
-  },
+  { immediate: true },
+);
+function closePersonalSettings(): void {
+  personal.closeEditor();
+  focusedPersonal.value = undefined;
+}
+const communicationsProjectRef = computed(() => {
+  const candidate = route.query.projectRef ?? selectedProjectRef();
+  return typeof candidate === "string" && candidate ? candidate : undefined;
 });
 const kubernetesOperation = computed(() => {
   const { kubernetesRunRef: runRef, kubernetesNodeRef: nodeRef } = route.query;
@@ -281,7 +387,7 @@ function applyCatalogSnapshot(): boolean {
   catalogController?.abort();
   catalogGeneration += 1;
   catalogCursors.clear();
-  catalogDefinitions.value = Object.values(platform.definitions);
+  setSnapshotValue(catalogDefinitions, Object.values(platform.definitions));
   catalogNextPageToken.value = platform.integrationDefinitionNextPageToken;
   catalogLoading.value = false;
   catalogProblem.value = undefined;
@@ -488,14 +594,32 @@ const detailsDefinition = computed(() =>
     ? platform.definitions[detailsConnection.value.definitionKey]
     : undefined,
 );
-const detailsConfiguration = computed(() =>
-  detailsConnection.value
-    ? publicIntegrationConfiguration(
-        detailsConnection.value,
-        detailsDefinition.value,
-      )
-    : [],
+const detailsGitHubScoped = computed(() => {
+  const connection = detailsConnection.value;
+  return !!connection && isScopedGitHubConnection(connection);
+});
+const detailsGitHubScope = computed(() =>
+  detailsConnection.value && detailsGitHubScoped.value
+    ? githubConfiguredScope(detailsConnection.value.publicConfiguration)
+    : undefined,
 );
+const detailsConfiguration = computed(() => {
+  const connection = detailsConnection.value;
+  if (!connection) return [];
+  const entries = publicIntegrationConfiguration(
+    connection,
+    detailsDefinition.value,
+  );
+  return detailsGitHubScoped.value
+    ? entries
+        .filter(({ key }) => !["scope_kind", "repositories"].includes(key))
+        .map((entry) =>
+          entry.key === "service_identity"
+            ? { ...entry, label: githubText.value.serviceIdentity }
+            : entry,
+        )
+    : entries;
+});
 async function openDetailsAction(
   action: "EDIT" | "CREDENTIAL" | "GRANTS",
 ): Promise<void> {
@@ -522,10 +646,15 @@ watch(
       !/^[A-Za-z0-9_-]{8,128}$/.test(connectionRef) ||
       (invocationRef !== undefined &&
         (typeof invocationRef !== "string" ||
-          !/^[A-Za-z0-9_-]{8,128}$/.test(invocationRef))) ||
-      detailsConnection.value?.ref === connectionRef
-    )
+          !/^[A-Za-z0-9_-]{8,128}$/.test(invocationRef)))
+    ) {
+      detailsConnection.value = undefined;
+      detailsProblem.value = undefined;
       return;
+    }
+    if (detailsConnection.value?.ref === connectionRef) return;
+    detailsConnection.value = undefined;
+    detailsProblem.value = undefined;
     try {
       const connection = await platform.readConnection(connectionRef);
       if (current !== detailsGeneration) return;
@@ -559,6 +688,17 @@ async function refreshConnectionDetails(): Promise<void> {
   } finally {
     detailsLoading.value = false;
   }
+}
+function updateGitHubDetails(snapshot: IntegrationConnection): void {
+  const current = detailsConnection.value;
+  if (
+    !current ||
+    current.ref !== snapshot.ref ||
+    snapshot.version < current.version
+  )
+    return;
+  detailsConnection.value = snapshot;
+  platform.connections[snapshot.ref] = snapshot;
 }
 const deleteCandidate = ref<IntegrationConnection>();
 const busy = ref(false);
@@ -599,6 +739,8 @@ watch(
   refreshTestFeedback,
 );
 const grantConnectionRef = ref("");
+const wizardConnectionRef = ref("");
+const grantWizardOpen = ref(false);
 const formSubmitted = ref(false);
 const configurationMode = ref<"FORM" | "YAML">("FORM");
 const yamlContent = ref("");
@@ -607,7 +749,7 @@ const configurationDiff = ref(false);
 const originalConfigurationYaml = computed(() =>
   serializeConfigurationDocument(
     Object.fromEntries(
-      (selectedDefinition.value?.configurationFields ?? [])
+      configurationFields.value
         .filter((field) =>
           Object.hasOwn(
             editingConnection.value?.publicConfiguration ?? {},
@@ -630,14 +772,14 @@ function selectConfigurationMode(mode: "FORM" | "YAML"): void {
   if (mode === configurationMode.value || !selectedDefinition.value) return;
   if (mode === "YAML") {
     yamlContent.value = connectionDraftYaml(
-      selectedDefinition.value.configurationFields,
+      configurationFields.value,
       form.configuration,
     );
     configurationMode.value = mode;
     try {
       form.configuration = parseConnectionYaml(
         yamlContent.value,
-        selectedDefinition.value.configurationFields,
+        configurationFields.value,
       );
       yamlInvalid.value = false;
     } catch {
@@ -648,7 +790,7 @@ function selectConfigurationMode(mode: "FORM" | "YAML"): void {
   try {
     form.configuration = parseConnectionYaml(
       yamlContent.value,
-      selectedDefinition.value.configurationFields,
+      configurationFields.value,
     );
     yamlInvalid.value = false;
     configurationMode.value = mode;
@@ -662,10 +804,7 @@ function updateYaml(value: string): void {
   yamlContent.value = value;
   if (!selectedDefinition.value) return;
   try {
-    form.configuration = parseConnectionYaml(
-      value,
-      selectedDefinition.value.configurationFields,
-    );
+    form.configuration = parseConnectionYaml(value, configurationFields.value);
     yamlInvalid.value = false;
   } catch {
     yamlInvalid.value = true;
@@ -691,6 +830,14 @@ const connections = computed(() =>
     return receipt && receipt.version >= item.version ? receipt : item;
   }),
 );
+const directoryCount = computed(
+  () =>
+    integrationConnectionRows(
+      connections.value,
+      personal.items.value,
+      mailboxes.items.value,
+    ).length,
+);
 const canCreateConnection = computed(() =>
   platform.integrationDefinitionActions.includes("CREATE_CONNECTION"),
 );
@@ -704,18 +851,40 @@ const visiblePackages = computed(() =>
 const allGrants = computed(() => flattenIntegrationGrants(connections.value));
 const visibleGrants = computed(() =>
   grantConnectionRef.value
-    ? allGrants.value.filter(
-        (item) => item.connectionRef === grantConnectionRef.value,
-      )
+    ? grantFilterConnection.value
+      ? flattenIntegrationGrants([grantFilterConnection.value])
+      : []
     : allGrants.value,
+);
+const grantFilterConnection = computed(
+  () =>
+    platform.connections[grantConnectionRef.value] ??
+    connections.value.find((item) => item.ref === grantConnectionRef.value),
 );
 const selectedDefinition = computed(
   () =>
     (assistantCredentialDefinition.value?.key === form.definitionKey
       ? assistantCredentialDefinition.value
       : undefined) ??
+    (createDefinition.value?.key === form.definitionKey
+      ? createDefinition.value
+      : undefined) ??
     catalogDefinitions.value.find((item) => item.key === form.definitionKey) ??
     platform.definitions[form.definitionKey],
+);
+const configurationDefinition = computed(() => {
+  const definition = selectedDefinition.value;
+  const editing = editingConnection.value;
+  return definition && editing?.configurationFields
+    ? {
+        ...definition,
+        configurationFields: editing.configurationFields,
+        capabilities: editing.capabilities,
+      }
+    : definition;
+});
+const configurationFields = computed(
+  () => configurationDefinition.value?.configurationFields ?? [],
 );
 const boundCredentialDefinition = computed(
   () =>
@@ -725,6 +894,53 @@ const boundCredentialDefinition = computed(
     credentialConnection.value.definitionDigest !==
       selectedDefinition.value.digest,
 );
+const githubCreate = computed(
+  () =>
+    dialogMode.value === "CREATE" &&
+    isPersonalGitHubScope(selectedDefinition.value),
+);
+watch([dialog, githubCreate], ([open, github], _previous, onCleanup) => {
+  githubSharedAllowed.value = false;
+  if (!open || !github) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  const target = {
+    kind: "RESOURCE_KIND",
+    resourceKind: "INTEGRATION",
+  } as const;
+  void (async () => {
+    try {
+      const { data } = await unwrap(
+        queryEffectiveAccess({
+          body: { target, permissionKeys: ["integration.manage"] },
+          headers: { "X-CSRF-Token": csrfToken() },
+          signal: requestSignal(controller.signal),
+        }),
+      );
+      const [decision] = data.items;
+      if (!controller.signal.aborted)
+        githubSharedAllowed.value =
+          data.items.length === 1 &&
+          decision?.decision === "ALLOWED" &&
+          decision.permissionKey === "integration.manage" &&
+          decision.target.kind === target.kind &&
+          decision.target.resourceKind === target.resourceKind &&
+          !decision.target.projectRef &&
+          !decision.target.resourceRef;
+    } catch {
+      /* The personal mode remains available if service authority cannot be confirmed. */
+    }
+  })();
+});
+function changeGitHubMode(
+  mode: IntegrationConnection["credentialPolicy"],
+): void {
+  if (mode === "PROJECT_SHARED" && !githubSharedAllowed.value) return;
+  githubMode.value = mode;
+  credentialValue.value = "";
+  credentialRequired.value = false;
+  form.configuration.service_identity = "";
+}
 const requiresCredential = computed(() =>
   definitionRequiresCredential(selectedDefinition.value),
 );
@@ -733,18 +949,30 @@ const showsCredentialInput = computed(
     dialogMode.value === "CREDENTIAL" ||
     (dialogMode.value !== "EDIT" &&
       requiresCredential.value &&
-      !isPersonalGitHubScope(selectedDefinition.value)),
+      (!githubCreate.value || githubMode.value === "PROJECT_SHARED")),
 );
-const visibleConfigurationFields = computed(() =>
-  githubScopeForm(selectedDefinition.value).filter((field) =>
-    gitLabScopeForm(selectedDefinition.value, form.configuration).some(
-      (item) => item.key === field.key,
-    ),
-  ),
+const visibleConfigurationFields = computed(() => {
+  const definition = configurationDefinition.value;
+  const gitLabFields = gitLabScopeForm(definition, form.configuration);
+  if (gitLabFields !== definition?.configurationFields) return gitLabFields;
+  return githubScopeForm(
+    definition,
+    githubCreate.value
+      ? githubMode.value === "PROJECT_SHARED"
+      : editingConnection.value?.credentialPolicy === "PROJECT_SHARED",
+  );
+});
+const dialogCapabilities = computed(
+  () =>
+    (dialogMode.value === "CREDENTIAL"
+      ? credentialConnection.value?.capabilities
+      : editingConnection.value?.capabilities) ??
+    selectedDefinition.value?.capabilities ??
+    [],
 );
 const preparedConfiguration = computed(() =>
   prepareConnectionConfiguration(
-    (selectedDefinition.value?.configurationFields ?? []).map(
+    configurationFields.value.map(
       (field) =>
         visibleConfigurationFields.value.find(
           (item) => item.key === field.key,
@@ -770,8 +998,8 @@ const credentialProblemKey = computed(() => {
   }
 });
 const grantConnection = computed(() =>
-  grantConnectionRef.value
-    ? platform.connections[grantConnectionRef.value]
+  wizardConnectionRef.value
+    ? platform.connections[wizardConnectionRef.value]
     : undefined,
 );
 
@@ -780,34 +1008,30 @@ function selectSection(section: IntegrationsSection): void {
   void router.replace({
     query: {
       ...route.query,
-      section:
-        section === "PERSONAL"
-          ? "personal"
-          : section === "COMMUNICATIONS"
-            ? "communications"
-            : undefined,
+      section: section === "CONNECTIONS" ? undefined : section.toLowerCase(),
+      githubSetupRef: undefined,
     },
   });
 }
 watch(
   () => route.query.section,
   (section) => {
-    if (
-      section === "personal" ||
-      section === "communications" ||
-      activeSection.value === "PERSONAL" ||
-      activeSection.value === "COMMUNICATIONS"
-    )
-      activeSection.value = sectionForQuery(section);
+    activeSection.value = sectionForQuery(section);
   },
 );
 
-function openConnection(definitionKey: string): void {
+function openConnection(
+  definitionKey: string,
+  selected?: IntegrationDefinition,
+): void {
   const definition =
+    selected ??
     catalogDefinitions.value.find((item) => item.key === definitionKey) ??
     platform.definitions[definitionKey];
   if (!canCreateConnection.value || !definition?.available) return;
+  createDefinition.value = selected;
   dialogMode.value = "CREATE";
+  githubMode.value = "INITIATOR_REQUIRED";
   form.definitionKey = definition.key;
   form.name = definition.name;
   form.configuration = Object.fromEntries(
@@ -833,6 +1057,82 @@ function openConnection(definitionKey: string): void {
   dialog.value = true;
 }
 
+function openCreateChoice(): void {
+  createFor.value =
+    canCreateConnection.value && connectionFilter.value !== "MINE"
+      ? "ORGANIZATION"
+      : "PERSONAL";
+  createChoice.value = true;
+}
+
+function closeCreateChoice(): void {
+  if (mailboxes.busy.value) return;
+  createLookup.value?.abort();
+  createLookup.value = undefined;
+  createLookupProblem.value = undefined;
+  createChoice.value = false;
+}
+
+async function findCreationPackages(
+  query: string,
+  pageToken: string | undefined,
+  signal: AbortSignal,
+  pageSize = 20,
+) {
+  const { data } = await unwrap(
+    listIntegrationDefinitions({
+      query: { query, pageSize, pageToken },
+      signal: requestSignal(signal),
+    }),
+  );
+  return {
+    items: data.items.map((item) => ({
+      ref: item.key,
+      title: item.name,
+      ...(item.available
+        ? {}
+        : {
+            disabled: true,
+            disabledReason: t("integrationsRedesign.packageUnavailable"),
+          }),
+    })),
+    nextPageToken: data.nextPageToken || undefined,
+  };
+}
+
+async function chooseCreationPackage(
+  key: string | null | readonly string[],
+): Promise<void> {
+  if (
+    typeof key !== "string" ||
+    !canCreateConnection.value ||
+    createLookup.value
+  )
+    return;
+  const controller = new AbortController();
+  createLookup.value = controller;
+  createLookupProblem.value = undefined;
+  try {
+    const definition = await loadExactIntegrationDefinition(
+      key,
+      controller.signal,
+    );
+    if (
+      controller.signal.aborted ||
+      !createChoice.value ||
+      !definition.available
+    )
+      return;
+    closeCreateChoice();
+    openConnection(definition.key, definition);
+  } catch (error) {
+    if (!controller.signal.aborted)
+      createLookupProblem.value = asProblem(error);
+  } finally {
+    if (createLookup.value === controller) createLookup.value = undefined;
+  }
+}
+
 function closeConnectionDialog(force = false): void {
   if (busy.value && !force) return;
   dialog.value = false;
@@ -852,6 +1152,7 @@ function closeConnectionDialog(force = false): void {
   form.name = "";
   form.configuration = {};
   assistantCredentialDefinition.value = undefined;
+  createDefinition.value = undefined;
   if (route.query.assistantCredentialRef)
     void router.replace({
       query: { ...route.query, assistantCredentialRef: undefined },
@@ -871,24 +1172,23 @@ function editableConfigurationValue(
 }
 
 async function openEdit(connection: IntegrationConnection): Promise<void> {
-  if (!connection.nextActions.includes("UPDATE")) return;
+  if (!canEditIntegrationConnection(connection)) return;
   commandRef.value = connection.ref;
   problem.value = undefined;
   operationSuccess.value = "";
   try {
     const current = await platform.readConnection(connection.ref);
     const definition = platform.definitions[current.definitionKey];
-    if (!definition || !current.nextActions.includes("UPDATE")) return;
+    if (!definition || !canEditIntegrationConnection(current)) return;
     dialogMode.value = "EDIT";
     editingConnection.value = current;
     credentialConnection.value = undefined;
     form.definitionKey = current.definitionKey;
     form.name = current.name;
     form.configuration = Object.fromEntries(
-      definition.configurationFields.map((field) => [
-        field.key,
-        editableConfigurationValue(current, field),
-      ]),
+      (current.configurationFields ?? definition.configurationFields).map(
+        (field) => [field.key, editableConfigurationValue(current, field)],
+      ),
     );
     credentialValue.value = "";
     pendingCredential.value = undefined;
@@ -995,19 +1295,14 @@ watch(
 );
 
 function configurationProblem(field: IntegrationConfigurationField): string {
-  const code = preparedConfiguration.value.problems[field.key];
-  if (code === "REQUIRED") return "Заполните обязательное поле.";
-  if (code === "INVALID_HTTPS_URL")
-    return "Укажите полный URL с протоколом https://.";
-  if (code === "INVALID_RESOURCE_PATH")
-    return "Укажите абсолютный путь без параметров, фрагмента и перехода к родительскому каталогу.";
-  if (code === "INVALID_VALUE")
-    return "Значение не соответствует схеме подключения.";
-  return "";
+  return connectionConfigurationProblem(
+    preparedConfiguration.value.problems[field.key],
+    locale.value,
+  );
 }
 const configurationErrorMessages = computed(() =>
   Object.fromEntries(
-    (selectedDefinition.value?.configurationFields ?? []).map((field) => [
+    configurationFields.value.map((field) => [
       field.key,
       configurationProblem(field),
     ]),
@@ -1022,10 +1317,15 @@ async function submit(): Promise<void> {
     (dialogMode.value === "CREATE" &&
       (!definition.available || !canCreateConnection.value)) ||
     (dialogMode.value === "EDIT" &&
-      !editingConnection.value?.nextActions.includes("UPDATE"))
+      (!editingConnection.value ||
+        !canEditIntegrationConnection(editingConnection.value)))
   )
     return;
   formSubmitted.value = true;
+  const selectedGitHubMode = githubCreate.value ? githubMode.value : undefined;
+  if (selectedGitHubMode === "PROJECT_SHARED" && !githubSharedAllowed.value)
+    return;
+  const optionalSharedToken = selectedGitHubMode === "PROJECT_SHARED";
   if (
     dialogMode.value !== "CREDENTIAL" &&
     configurationMode.value === "YAML" &&
@@ -1037,7 +1337,11 @@ async function submit(): Promise<void> {
     Object.keys(preparedConfiguration.value.problems).length
   )
     return;
-  if (showsCredentialInput.value && !credentialValue.value.trim()) {
+  if (
+    showsCredentialInput.value &&
+    !optionalSharedToken &&
+    !credentialValue.value.trim()
+  ) {
     credentialRequired.value = true;
     return;
   }
@@ -1048,13 +1352,19 @@ async function submit(): Promise<void> {
   const oneTimeCredential = credentialValue.value;
   credentialValue.value = "";
   try {
-    const publicConfiguration = preparedConfiguration.value.value;
+    const publicConfiguration = { ...preparedConfiguration.value.value };
+    if (selectedGitHubMode) {
+      publicConfiguration.scope_kind = "ALL_ACCESSIBLE";
+      delete publicConfiguration.repositories;
+      if (selectedGitHubMode === "INITIATOR_REQUIRED")
+        delete publicConfiguration.service_identity;
+    }
     if (dialogMode.value === "EDIT" && editingConnection.value) {
       const updated = await platform.updateConnection(editingConnection.value, {
         name: form.name,
         publicConfiguration,
       });
-      activeSection.value = "CONNECTIONS";
+      selectSection("CONNECTIONS");
       operationSuccess.value = `Подключение «${updated.name}» изменено.`;
       closeConnectionDialog(true);
       return;
@@ -1064,12 +1374,17 @@ async function submit(): Promise<void> {
         connection: {
           definitionKey: form.definitionKey,
           name: form.name,
+          ...(selectedGitHubMode
+            ? { credentialPolicy: selectedGitHubMode }
+            : {}),
           ...(Object.keys(publicConfiguration).length
             ? { publicConfiguration }
             : {}),
         },
         credentialValue: oneTimeCredential,
-        requiresCredential: showsCredentialInput.value,
+        requiresCredential:
+          showsCredentialInput.value &&
+          (!optionalSharedToken || !!oneTimeCredential.trim()),
         ...(pendingCredential.value
           ? { pending: pendingCredential.value }
           : {}),
@@ -1093,9 +1408,21 @@ async function submit(): Promise<void> {
       problem.value = asProblem(outcome.error);
       return;
     }
-    activeSection.value = "CONNECTIONS";
+    if (
+      selectedGitHubMode &&
+      outcome.connection.credentialPolicy !== selectedGitHubMode
+    )
+      throw new Error("GitHub setup credential mode changed");
     operationSuccess.value = `Подключение «${outcome.connection.name}» сохранено.`;
     closeConnectionDialog(true);
+    loadPersonalDirectory();
+    if (isPersonalGitHubScope(definition)) {
+      activeSection.value = "CONNECTIONS";
+      await router.replace({
+        path: "/integrations",
+        query: { connectionRef: outcome.connection.ref },
+      });
+    } else selectSection("CONNECTIONS");
   } catch (error) {
     problem.value = asProblem(error);
   } finally {
@@ -1180,7 +1507,7 @@ async function command(
 let grantSelectionGeneration = 0;
 async function selectGrantConnection(connectionRef: string): Promise<void> {
   const generation = ++grantSelectionGeneration;
-  grantConnectionRef.value = connectionRef;
+  wizardConnectionRef.value = connectionRef;
   grant.capabilityKey = "";
   grant.projectRef = "";
   grant.targetKind = "AGENT";
@@ -1198,50 +1525,144 @@ async function selectGrantConnection(connectionRef: string): Promise<void> {
 
 function openGrants(connection: IntegrationConnection): void {
   if (!connection.nextActions.includes("MANAGE_GRANTS")) return;
-  activeSection.value = "GRANTS";
+  selectSection("GRANTS");
+  grantWizardOpen.value = true;
   void selectGrantConnection(connection.ref);
 }
 
-async function saveGrant(selection: IntegrationGrantSelection): Promise<void> {
-  const connection = grantConnection.value;
-  if (
-    !connection?.nextActions.includes("MANAGE_GRANTS") ||
-    !grant.targetRef ||
-    !grant.capabilityKey ||
-    selection.connectionRef !== connection.ref ||
-    selection.connectionVersion !== connection.version ||
-    selection.projectRef !== grant.projectRef ||
-    selection.recipientKind !== grant.targetKind ||
-    selection.recipientRef !== grant.targetRef ||
-    selection.capabilityKey !== grant.capabilityKey
-  )
-    return;
-  busy.value = true;
-  problem.value = undefined;
+function beginGrantWizard(): void {
+  void selectGrantConnection("");
+  grantWizardOpen.value = true;
+}
+
+function closeGrantWizard(): void {
+  grantWizardOpen.value = false;
+  void selectGrantConnection("");
+}
+
+async function loadGrantFilterConnections(
+  query: string,
+  cursor: string | undefined,
+  signal: AbortSignal,
+  pageSize = 40,
+) {
+  const { data } = await unwrap(
+    listIntegrationConnections({
+      query: { query: query.trim(), pageToken: cursor, pageSize },
+      signal: requestSignal(signal),
+    }),
+  );
+  return {
+    items: data.items.map(({ ref, name }) => ({ ref, title: name })),
+    nextPageToken: data.nextPageToken || undefined,
+  };
+}
+
+async function selectGrantFilter(connectionRef: string): Promise<void> {
+  grantConnectionRef.value = connectionRef;
+  if (!connectionRef) return;
+  connectionSearch.value = "";
   try {
-    await platform.changeConnectionGrant(connection, {
-      capabilityKey: grant.capabilityKey,
-      approvalPolicy: selection.approvalPolicy,
-      ...(grant.targetKind === "AGENT"
-        ? { agentRef: grant.targetRef }
-        : { workflowRef: grant.targetRef }),
-      enabled: true,
-      ...(selection.kubernetesNamespace
-        ? { kubernetesNamespace: selection.kubernetesNamespace }
-        : {}),
-      ...(selection.kubernetesGrantRef
-        ? { kubernetesGrantRef: selection.kubernetesGrantRef }
-        : {}),
-      ...(selection.approvalScopePaths
-        ? { approvalScopePaths: selection.approvalScopePaths }
-        : {}),
-    });
-    grant.targetRef = "";
+    await platform.readConnection(connectionRef);
   } catch (error) {
-    problem.value = asProblem(error);
-  } finally {
-    busy.value = false;
+    if (grantConnectionRef.value === connectionRef)
+      problem.value = asProblem(error);
   }
+}
+
+function searchGrantList(query: string): void {
+  grantConnectionRef.value = "";
+  connectionSearch.value = query;
+}
+
+async function saveGrant(
+  selection: IntegrationGrantSelection,
+  requestKey: string,
+): Promise<IntegrationConnection> {
+  if (
+    !grantWizardOpen.value ||
+    selection.connectionRef !== wizardConnectionRef.value ||
+    selection.projectRef !== grant.projectRef ||
+    selection.recipientKind !== grant.targetKind
+  )
+    throw new Error("Integration grant review is stale");
+  const { data: receipt } = await mutate(
+    (headers) =>
+      changeIntegrationGrant({
+        path: { connectionRef: selection.connectionRef },
+        headers: {
+          ...headers,
+          "If-Match": headers["If-Match"] ?? "",
+        },
+        signal: requestSignal(),
+        body: {
+          capabilityKey: selection.capabilityKey,
+          approvalPolicy: selection.approvalPolicy,
+          ...(selection.recipientKind === "AGENT"
+            ? { agentRef: selection.recipientRef }
+            : { workflowRef: selection.recipientRef }),
+          enabled: true,
+          ...(selection.kubernetesNamespace
+            ? { kubernetesNamespace: selection.kubernetesNamespace }
+            : {}),
+          ...(selection.kubernetesGrantRef
+            ? { kubernetesGrantRef: selection.kubernetesGrantRef }
+            : {}),
+          ...(selection.approvalScopePaths
+            ? { approvalScopePaths: selection.approvalScopePaths }
+            : {}),
+        },
+      }),
+    selection.connectionVersion,
+    requestKey,
+  );
+  if (
+    receipt.ref !== selection.connectionRef ||
+    !Number.isSafeInteger(receipt.version) ||
+    receipt.version !== selection.connectionVersion + 1
+  )
+    throw new Error(
+      "Integration grant receipt does not match the reviewed connection",
+    );
+  const cached = platform.connections[receipt.ref];
+  if (!cached || cached.version <= receipt.version) {
+    platform.connections[receipt.ref] = receipt;
+    if (
+      !connectionSearch.value.trim() &&
+      !connectionEntries.value.some((entry) => entry.ref === receipt.ref)
+    )
+      connectionEntries.value = [receipt, ...connectionEntries.value];
+  }
+  return receipt;
+}
+
+async function grantProjectName(
+  item: IntegrationGrantPresentation,
+): Promise<string | undefined> {
+  const { agentRef, workflowRef } = item.grant;
+  const recipient = agentRef
+    ? (platform.agents[agentRef] ??
+      (await unwrap(getAgent({ path: { agentRef }, signal: requestSignal() })))
+        .data)
+    : workflowRef
+      ? (platform.workflows[workflowRef] ??
+        (
+          await unwrap(
+            getWorkflow({ path: { workflowRef }, signal: requestSignal() }),
+          )
+        ).data)
+      : undefined;
+  if (!recipient?.projectRef || recipient.ref !== (agentRef ?? workflowRef))
+    return undefined;
+  const { projectRef } = recipient;
+  const project =
+    platform.projects[projectRef] ??
+    (
+      await unwrap(
+        getProject({ path: { projectRef }, signal: requestSignal() }),
+      )
+    ).data;
+  return project.ref === projectRef ? project.name : undefined;
 }
 
 async function revokeGrant(item: IntegrationGrantPresentation): Promise<void> {
@@ -1283,9 +1704,17 @@ async function reloadIntegrationWorkspace(): Promise<void> {
 onMounted(() => {
   applyConnectionSnapshot();
   if (activeSection.value === "CATALOG") applyCatalogSnapshot();
+  window.addEventListener("pagehide", suspendDirectory);
 });
 
+function suspendDirectory(): void {
+  personal.suspend();
+  mailboxes.suspend();
+}
+
 onBeforeUnmount(() => {
+  window.removeEventListener("pagehide", suspendDirectory);
+  createLookup.value?.abort();
   detailsGeneration++;
   connectionActive = false;
   connectionGeneration += 1;
@@ -1307,18 +1736,6 @@ onBeforeUnmount(() => {
       :title="$t('integrations.title')"
       :subtitle="$t('integrations.subtitle')"
     >
-      <template #actions>
-        <button
-          v-if="activeSection === 'CONNECTIONS'"
-          class="button"
-          type="button"
-          @click="activeSection = 'CATALOG'"
-        >
-          <PackageOpen :size="16" aria-hidden="true" />
-          {{ $t("integrationsRedesign.tabs.CATALOG") }}
-        </button>
-      </template>
-
       <div class="integration-page">
         <ProblemNotice
           v-if="detailsProblem && !detailsConnection"
@@ -1326,8 +1743,8 @@ onBeforeUnmount(() => {
         />
         <IntegrationSectionTabs
           :active="activeSection"
-          :connection-count="connections.length"
-          :connections-has-more="!!connectionCursor"
+          :connection-count="directoryCount"
+          :connections-has-more="!!connectionCursor || personalHasMore"
           :package-count="packages.length"
           :grant-count="allGrants.length"
           @select="selectSection"
@@ -1346,18 +1763,30 @@ onBeforeUnmount(() => {
           {{ operationSuccess }}
         </div>
 
+        <PersonalApprovalConsentsPanel v-if="activeSection === 'GRANTS'" />
+
         <AsyncState
           v-if="
             activeSection === 'CONNECTIONS' ||
             activeSection === 'CATALOG' ||
             activeSection === 'GRANTS'
           "
-          :loading="platform.loading.integrations"
-          :problem="platform.problems.integrations"
+          :loading="
+            activeSection !== 'CONNECTIONS' && platform.loading.integrations
+          "
+          :problem="
+            activeSection === 'CONNECTIONS'
+              ? undefined
+              : platform.problems.integrations
+          "
           @retry="reloadIntegrationWorkspace"
         >
           <ProblemNotice
-            v-if="connectionProblem && activeSection === 'CONNECTIONS'"
+            v-if="
+              connectionProblem &&
+              activeSection === 'CONNECTIONS' &&
+              connectionFilter !== 'MINE'
+            "
             :problem="connectionProblem"
             @retry="reloadIntegrationWorkspace"
           />
@@ -1366,7 +1795,27 @@ onBeforeUnmount(() => {
             :key="JSON.stringify(kubernetesOperation)"
             v-bind="kubernetesOperation"
           />
-          <div v-if="activeSection === 'CONNECTIONS'" ref="connectionListRoot">
+          <PersonalConnectionsPanel
+            v-if="activeSection === 'CONNECTIONS' && githubPersonalSetupRef"
+            :key="githubPersonalSetupRef"
+            :definitions="platform.definitions"
+            :setup-connection-ref="githubPersonalSetupRef"
+          />
+          <div
+            v-else-if="activeSection === 'CONNECTIONS'"
+            ref="connectionListRoot"
+            class="connection-directory"
+          >
+            <ProblemNotice
+              v-if="connectionFilter !== 'SHARED' && personal.problem.value"
+              :problem="personal.problem.value"
+              @retry="loadPersonalDirectory()"
+            />
+            <ProblemNotice
+              v-if="connectionFilter !== 'SHARED' && mailboxes.problem.value"
+              :problem="mailboxes.problem.value"
+              @retry="loadPersonalDirectory()"
+            />
             <IntegrationConnectionsPanel
               :connections="connections"
               :definitions="platform.definitions"
@@ -1374,10 +1823,21 @@ onBeforeUnmount(() => {
               :busy-ref="commandRef"
               :busy-action="commandAction"
               :search="connectionSearch"
-              :loading="connectionLoading"
-              :has-more="!!connectionCursor"
+              :filter="connectionFilter"
+              :personal="personal.items.value"
+              :mailboxes="mailboxes.items.value"
+              :loading="
+                (connectionFilter !== 'MINE' &&
+                  (connectionLoading || platform.loading.integrations)) ||
+                (connectionFilter !== 'SHARED' && personalLoading)
+              "
+              :has-more="
+                (connectionFilter !== 'MINE' && !!connectionCursor) ||
+                (connectionFilter !== 'SHARED' && personalHasMore)
+              "
               @update:search="connectionSearch = $event"
-              @more="loadConnections(true)"
+              @update:filter="selectConnectionFilter"
+              @more="loadDirectoryPage"
               @command="command"
               @policy-changed="loadConnections()"
               @credential="openCredential"
@@ -1385,7 +1845,32 @@ onBeforeUnmount(() => {
               @delete="openDelete"
               @grants="openGrants"
               @details="openConnectionDetails"
-            />
+              @personal-settings="focusedPersonal = $event"
+            >
+              <template #actions>
+                <div class="connection-directory-actions">
+                  <button
+                    type="button"
+                    class="icon-button"
+                    :disabled="connectionLoading || personalLoading"
+                    :aria-label="$t('personalConnections.refresh')"
+                    :title="$t('personalConnections.refresh')"
+                    @click="refreshConnectionDirectory"
+                  >
+                    <RefreshCw :size="16" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    class="button button--primary"
+                    aria-haspopup="dialog"
+                    @click="openCreateChoice"
+                  >
+                    <Plus :size="16" aria-hidden="true" />
+                    {{ $t("personalConnections.addConnection") }}
+                  </button>
+                </div>
+              </template>
+            </IntegrationConnectionsPanel>
           </div>
 
           <div v-else-if="activeSection === 'CATALOG'" ref="catalogListRoot">
@@ -1418,6 +1903,13 @@ onBeforeUnmount(() => {
           <IntegrationGrantsPanel
             v-else
             :grants="visibleGrants"
+            :filter-connection="grantFilterConnection"
+            :filter-connection-ref="grantConnectionRef"
+            :load-filter-connections="loadGrantFilterConnections"
+            :wizard-open="grantWizardOpen"
+            :read-connection="platform.readConnection"
+            :write-grant="saveGrant"
+            :project-name="grantProjectName"
             :selected-connection="grantConnection"
             :project-ref="grant.projectRef"
             :target-kind="grant.targetKind"
@@ -1426,46 +1918,93 @@ onBeforeUnmount(() => {
             :busy="busy"
             :search="connectionSearch"
             :loading="connectionLoading"
-            :has-more="!!connectionCursor"
+            :has-more="!grantConnectionRef && !!connectionCursor"
+            @open-wizard="beginGrantWizard"
+            @close-wizard="closeGrantWizard"
+            @filter-connection="selectGrantFilter"
             @select-connection="selectGrantConnection"
-            @update:search="connectionSearch = $event"
+            @update:search="searchGrantList"
             @more="loadConnections(true)"
             @update:project-ref="grant.projectRef = $event"
             @update:target-kind="grant.targetKind = $event"
             @update:target-ref="grant.targetRef = $event"
             @update:capability-key="grant.capabilityKey = $event"
-            @save="saveGrant"
             @revoke="revokeGrant"
           />
         </AsyncState>
 
-        <section v-else-if="activeSection === 'COMMUNICATIONS'" class="stack">
-          <label>
-            {{ $t("app.project") }}
-            <select v-model="communicationsProjectRef">
-              <option value="">
-                {{ $t("integrationsRedesign.communicationProject") }}
-              </option>
-              <option
-                v-for="project in communicationsProjects"
-                :key="project.ref"
-                :value="project.ref"
-              >
-                {{ project.name }}
-              </option>
-            </select>
-          </label>
-          <TelegramNotifications
-            v-if="communicationsProjectRef"
-            :key="communicationsProjectRef"
-            :project-ref="communicationsProjectRef"
-          />
-        </section>
-        <div v-else-if="activeSection === 'PERSONAL'" class="stack">
-          <PersonalConnectionsPanel /><PersonalEmailConnectionsPanel /><PersonalApprovalConsentsPanel />
-        </div>
-        <IntegrationApprovalPanel v-else />
+        <CommunicationChannels
+          v-else-if="activeSection === 'COMMUNICATIONS'"
+          :initial-project-ref="communicationsProjectRef"
+        />
       </div>
+
+      <ModalDialog
+        v-if="focusedPersonal"
+        :title="focusedPersonal.name"
+        :busy="!!personal.busyRef.value"
+        @close="closePersonalSettings"
+      >
+        <PersonalConnectionsPanel
+          :definitions="platform.definitions"
+          :embedded-model="personal"
+          :focused-connection-ref="focusedPersonal.connectionRef"
+        />
+      </ModalDialog>
+
+      <ModalDialog
+        v-if="createChoice"
+        :title="$t('personalConnections.addConnection')"
+        :busy="mailboxes.busy.value"
+        @close="closeCreateChoice"
+      >
+        <div class="connection-directory">
+          <fieldset
+            v-if="canCreateConnection"
+            class="connection-create-scope"
+            :disabled="mailboxes.busy.value || !!createLookup"
+          >
+            <legend>{{ $t("integrationsRedesign.connectionAudience") }}</legend>
+            <label>
+              <input v-model="createFor" type="radio" value="PERSONAL" />
+              {{ $t("integrationsRedesign.forYourself") }}
+            </label>
+            <label>
+              <input v-model="createFor" type="radio" value="ORGANIZATION" />
+              {{ $t("integrationsRedesign.forOrganization") }}
+            </label>
+          </fieldset>
+          <div
+            v-if="createFor === 'ORGANIZATION' && canCreateConnection"
+            class="field"
+          >
+            <span>{{ $t("integrationsRedesign.table.package") }}</span>
+            <AsyncEntityPicker
+              :load-page="findCreationPackages"
+              :trigger-label="$t('integrationsRedesign.table.package')"
+              :placeholder="$t('integrationsRedesign.selectPackage')"
+              :search-placeholder="$t('integrationsRedesign.searchPackages')"
+              :disabled="!!createLookup"
+              :clearable="false"
+              @update:model-value="chooseCreationPackage"
+            />
+            <ProblemNotice
+              v-if="createLookupProblem"
+              :problem="createLookupProblem"
+            />
+          </div>
+          <template v-else>
+            <div class="field">
+              <span>{{ $t("integrationsRedesign.table.package") }}</span>
+              <strong>{{ $t("personalConnections.mailType") }}</strong>
+            </div>
+            <PersonalEmailConnectionsPanel
+              :model="mailboxes"
+              @open="closeCreateChoice"
+            />
+          </template>
+        </div>
+      </ModalDialog>
 
       <ModalDialog
         v-if="detailsConnection"
@@ -1503,13 +2042,50 @@ onBeforeUnmount(() => {
         <div class="connection-details">
           <section class="connection-details__section">
             <h3>{{ $t("integrations.detailsCredentialsTitle") }}</h3>
+            <template v-if="detailsGitHubScoped">
+              <p>
+                <strong>{{
+                  detailsConnection.credentialPolicy === "PROJECT_SHARED"
+                    ? githubText.shared
+                    : githubText.personal
+                }}</strong>
+              </p>
+              <p
+                v-if="
+                  detailsConnection.credentialPolicy === 'INITIATOR_REQUIRED' &&
+                  detailsGitHubScope
+                "
+              >
+                {{ githubText.currentScope }}
+                {{
+                  detailsGitHubScope.kind === "ALL_ACCESSIBLE"
+                    ? githubText.allRepositories
+                    : detailsGitHubScope.repositories
+                        .map(({ fullName }) => fullName)
+                        .join(", ")
+                }}
+              </p>
+            </template>
             <p>
               {{
                 isUnboundOpenAPITemplate(detailsConnection, detailsDefinition)
                   ? $t("integrations.openapiTemplateNextStep")
-                  : detailsConnection.credentialsConfigured
-                    ? $t("integrations.credentialsConfigured")
-                    : $t("integrations.credentialsNotConfigured")
+                  : detailsConnection.definitionKey === "email"
+                    ? $t(
+                        detailsConnection.state === "CONNECTED"
+                          ? "integrations.credentialsConfigured"
+                          : "personalConnections.mailSetupNeeded",
+                      )
+                    : readCredentialDelivery(
+                          detailsConnection.credentialDelivery,
+                        )?.kind === "NONE"
+                      ? $t("integrations.credentialsNotRequired")
+                      : detailsConnection.credentialPolicy ===
+                          "INITIATOR_REQUIRED"
+                        ? $t("integrations.personalCredentialAction")
+                        : detailsConnection.credentialsConfigured
+                          ? $t("integrations.credentialsConfigured")
+                          : $t("integrations.credentialsNotConfigured")
               }}
             </p>
             <p v-if="detailsConnection.lastTestOutcome">
@@ -1519,6 +2095,15 @@ onBeforeUnmount(() => {
             <p v-if="detailsConnection.lastTestedAt">
               {{ new Date(detailsConnection.lastTestedAt).toLocaleString() }}
             </p>
+            <GitHubRepositoryScopeSelector
+              v-if="
+                detailsGitHubScoped &&
+                detailsConnection.credentialPolicy === 'PROJECT_SHARED'
+              "
+              :key="detailsConnection.ref"
+              :shared-connection="detailsConnection"
+              @snapshot="updateGitHubDetails"
+            />
           </section>
           <section
             v-if="detailsConfiguration.length"
@@ -1580,8 +2165,17 @@ onBeforeUnmount(() => {
         </div>
         <template #actions>
           <div class="connection-details__actions">
+            <RouterLink
+              v-if="
+                detailsGitHubScoped &&
+                detailsConnection.credentialPolicy === 'INITIATOR_REQUIRED'
+              "
+              class="button button--primary"
+              :to="githubPersonalSetupPath(detailsConnection.ref)"
+              >{{ githubText.continue }}</RouterLink
+            >
             <button
-              v-if="detailsConnection.nextActions.includes('UPDATE')"
+              v-if="canEditIntegrationConnection(detailsConnection)"
               class="button"
               type="button"
               :disabled="!!commandRef"
@@ -1601,7 +2195,10 @@ onBeforeUnmount(() => {
               {{ $t("integrations.configureCredential") }}
             </button>
             <button
-              v-if="detailsConnection.nextActions.includes('TEST')"
+              v-if="
+                !detailsGitHubScoped &&
+                detailsConnection.nextActions.includes('TEST')
+              "
               class="button button--primary"
               type="button"
               :disabled="!!commandRef"
@@ -1694,7 +2291,7 @@ onBeforeUnmount(() => {
         v-if="dialog && selectedDefinition"
         :title="
           dialogMode === 'EDIT'
-            ? `Изменить подключение «${form.name}»`
+            ? $t('integrations.editConnectionTitle', { name: form.name })
             : $t(
                 dialogMode === 'CREATE'
                   ? 'integrations.connectNamed'
@@ -1725,6 +2322,36 @@ onBeforeUnmount(() => {
           :inert="busy"
           @submit.prevent="submit"
         >
+          <fieldset
+            v-if="githubCreate"
+            class="field field--wide github-setup-mode"
+          >
+            <legend>{{ githubText.mode }}</legend>
+            <label>
+              <input
+                type="radio"
+                :name="`${fieldPrefix}-github-mode`"
+                :checked="githubMode === 'INITIATOR_REQUIRED'"
+                @change="changeGitHubMode('INITIATOR_REQUIRED')"
+              />
+              <span
+                ><strong>{{ githubText.personal }}</strong
+                ><small>{{ githubText.personalHelp }}</small></span
+              >
+            </label>
+            <label v-if="githubSharedAllowed">
+              <input
+                type="radio"
+                :name="`${fieldPrefix}-github-mode`"
+                :checked="githubMode === 'PROJECT_SHARED'"
+                @change="changeGitHubMode('PROJECT_SHARED')"
+              />
+              <span
+                ><strong>{{ githubText.shared }}</strong
+                ><small>{{ githubText.sharedHelp }}</small></span
+              >
+            </label>
+          </fieldset>
           <section class="field field--wide manifest-summary">
             <div>
               <strong>{{
@@ -1747,21 +2374,30 @@ onBeforeUnmount(() => {
                   : selectedDefinition.description
               }}
             </p>
-            <div class="manifest-summary__facts">
-              <span class="mono">{{ selectedDefinition.adapter }}</span>
-              <span
-                v-for="capability in dialogMode === 'CREDENTIAL' &&
-                credentialConnection
-                  ? credentialConnection.capabilities
-                  : selectedDefinition.capabilities"
-                :key="capability.key"
-              >
-                {{ capability.name }} ·
-                {{ $t("integrations.risk." + capability.risk) }}
-                · <code>{{ capability.resourceKind }}</code>
-                <strong v-if="capability.approvalRequired">Human Gate</strong>
-              </span>
-            </div>
+            <details class="manifest-summary__operations">
+              <summary>
+                {{ $t("integrations.capabilities") }} ·
+                {{ dialogCapabilities.length }}
+              </summary>
+              <div class="manifest-summary__facts">
+                <article
+                  v-for="capability in dialogCapabilities"
+                  :key="capability.key"
+                  class="manifest-summary__operation"
+                >
+                  <strong>{{ capability.name }}</strong>
+                  <div class="manifest-summary__operation-meta">
+                    <span>{{
+                      $t("integrations.risk." + capability.risk)
+                    }}</span>
+                    <code>{{ capability.resourceKind }}</code>
+                    <span class="manifest-summary__approval">{{
+                      connectionApprovalText(capability.approvalPolicy, locale)
+                    }}</span>
+                  </div>
+                </article>
+              </div>
+            </details>
           </section>
           <label v-if="dialogMode !== 'CREDENTIAL'" class="field field--wide">
             <span>{{ $t("common.name") }}</span>
@@ -1821,6 +2457,7 @@ onBeforeUnmount(() => {
           <IntegrationPublicConfigurationFields
             v-if="dialogMode !== 'CREDENTIAL' && configurationMode === 'FORM'"
             :fields="visibleConfigurationFields"
+            :definition-name="selectedDefinition.name"
             :values="form.configuration"
             :problems="configurationErrorMessages"
             :submitted="formSubmitted"
@@ -1828,7 +2465,7 @@ onBeforeUnmount(() => {
             @change="
               (key, value) =>
                 changeGitLabScopeField(
-                  selectedDefinition,
+                  configurationDefinition,
                   form.configuration,
                   key,
                   value,
@@ -1845,7 +2482,18 @@ onBeforeUnmount(() => {
           <IntegrationCredentialField
             v-if="showsCredentialInput"
             :model-value="credentialValue"
+            :optional="githubCreate && githubMode === 'PROJECT_SHARED'"
             :credential-secret-key="selectedDefinition.credentialSecretKey"
+            :definition-name="selectedDefinition.name"
+            :authentication-scheme="
+              credentialConnection?.publicConfiguration.auth_scheme ??
+              form.configuration.auth_scheme
+            "
+            :localized="
+              boundCredentialDefinition
+                ? credentialConnection?.credentialLocalized
+                : selectedDefinition.credentialLocalized
+            "
             :multiline="usesMultilineSSHCredential(selectedDefinition.key)"
             :invalid="credentialRequired"
             :disabled="busy"
@@ -1860,9 +2508,15 @@ onBeforeUnmount(() => {
           >
             <strong>{{ $t("integrations.credentials") }}</strong>
             <p>
-              Учётные данные не изменяются вместе с публичной конфигурацией. Для
-              их ротации используйте отдельное действие подключения.
+              {{ $t("integrations.editCredentialHelp") }}
             </p>
+          </section>
+          <section
+            v-else-if="githubCreate"
+            class="field field--wide card credential-boundary"
+          >
+            <strong>{{ githubText.token }}</strong>
+            <p>{{ githubText.personalHelp }}</p>
           </section>
           <section v-else class="field field--wide card credential-boundary">
             <strong>{{ $t("integrations.credentials") }}</strong>
@@ -1963,19 +2617,33 @@ onBeforeUnmount(() => {
 .integration-page {
   min-width: 0;
 }
+.connection-directory {
+  display: grid;
+  gap: 16px;
+}
+.connection-directory-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.connection-create-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0;
+  padding: 8px 0 0;
+  border: 0;
+}
+.connection-create-scope legend {
+  font-weight: 600;
+}
+.connection-create-scope label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
 .integration-page > :deep(.problem-notice) {
   margin-bottom: 14px;
-}
-.integration-page :deep(.connection-table td:nth-child(4) > .status-badge) {
-  box-sizing: border-box;
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.35;
-}
-.integration-page
-  :deep(.connection-table td:nth-child(4) > .status-badge .status-badge__dot) {
-  flex-shrink: 0;
 }
 .operation-success {
   margin-bottom: 14px;
@@ -1991,6 +2659,25 @@ onBeforeUnmount(() => {
   margin: 0;
   border-radius: 8px;
   background: var(--panel);
+}
+.github-setup-mode {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.github-setup-mode label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+.github-setup-mode label span {
+  display: grid;
+  gap: 3px;
+}
+.github-setup-mode small {
+  color: var(--text-secondary);
 }
 .manifest-summary {
   display: grid;
@@ -2015,7 +2702,17 @@ onBeforeUnmount(() => {
   margin: 0;
   color: var(--muted);
 }
-.manifest-summary__facts span {
+.manifest-summary__operations summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.manifest-summary__operations[open] .manifest-summary__facts {
+  margin-top: 8px;
+}
+.manifest-summary__operation {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
   padding: 4px 7px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -2023,8 +2720,21 @@ onBeforeUnmount(() => {
   background: var(--surface);
   font-size: 0.76rem;
 }
-.manifest-summary__facts strong {
-  color: var(--warning);
+.manifest-summary__operation-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.manifest-summary__operation-meta code {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.manifest-summary__approval {
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1px 5px;
 }
 .credential-boundary p {
   margin-bottom: 0;

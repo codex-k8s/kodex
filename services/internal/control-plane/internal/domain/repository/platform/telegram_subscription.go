@@ -8,11 +8,12 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
 
-// TelegramSubscriptionConfigure carries owner proposals only; the project/connection boundary, bot/chat/topic and grant identity are resolved by CP.
-// TelegramSubscriptionConfigure содержит лишь owner proposals; границы project/connection, bot/chat/topic и grant identity разрешает CP.
+// TelegramSubscriptionConfigure proposes an audience and limits. Zero duration or effects omits that limit, and the owner resolves personal identity and destination.
+// TelegramSubscriptionConfigure задаёт область и пределы. Нулевая длительность либо число отправок пропускает этот предел, а владелец определяет пользователя и получателя.
 type TelegramSubscriptionConfigure struct {
 	ProjectRef, ConnectionRef   string
 	Enabled                     bool
+	Personal                    bool `json:",omitempty"`
 	EventTypes                  []string
 	DurationSeconds, MaxEffects int32
 }
@@ -30,9 +31,9 @@ type TelegramSubscriptionOwner interface {
 	// ConfigureTelegramSubscription commits exact project configuration and its internal grant after current authority, receipt and OCC checks; it does not approve a Human Gate.
 	// ConfigureTelegramSubscription фиксирует exact project configuration и internal grant после текущих authority, receipt и OCC checks, не одобряя Human Gate.
 	ConfigureTelegramSubscription(context.Context, value.Principal, value.Mutation, TelegramSubscriptionConfigure) (entity.TelegramSubscription, error)
-	// GetTelegramSubscription reads only current eligible project configuration; an absent subscription remains distinguishable from hidden project state.
-	// GetTelegramSubscription читает лишь текущую доступную project configuration; отсутствие подписки отличается от скрытого состояния проекта.
-	GetTelegramSubscription(context.Context, value.Principal, string) (*entity.TelegramSubscription, bool, error)
+	// GetTelegramSubscription reads eligible shared configuration or the authenticated actor's own configuration. Absence differs from denied access.
+	// GetTelegramSubscription читает доступную общую либо собственную настройку пользователя. Отсутствие отличается от отказа в доступе.
+	GetTelegramSubscription(context.Context, value.Principal, string, ...bool) (*entity.TelegramSubscription, bool, error)
 	// TelegramLaunchChannel returns the eligible shared channel reference to a project member without revealing its configuration.
 	// TelegramLaunchChannel возвращает участнику проекта доступную ссылку общего канала без его конфигурации.
 	TelegramLaunchChannel(context.Context, value.Principal, string) (string, error)

@@ -137,10 +137,39 @@ func TestWorkflowMetadataDraftComponent(t *testing.T) {
 	if counts("create") != [5]int64{1, 1, 1, 1, 0} {
 		t.Fatal("failed replay changed workflow owner state")
 	}
+	persisted := created
+	for _, mode := range []string{"MANAGER_DRIVEN", "SERVER_DAG_V1"} {
+		draft := *persisted.Draft
+		draft.ExecutionMode = mode
+		draft.Name = "Изменённый процесс " + mode
+		draft.Purpose = "Назначение сохранено до добавления этапов"
+		input := command.WorkflowInput{Ref: persisted.Ref, Draft: &draft}
+		saved := execute(command.UpdateWorkflow, "edit-metadata-"+mode, &persisted.Version, input).Workflow
+		if saved == nil || saved.State != "DRAFT" || saved.Version != persisted.Version+1 || saved.Draft == nil || len(saved.Draft.Steps) != 0 || saved.Published != nil || !contains(saved.NextActions, "EDIT") || saved.Name != draft.Name || saved.Purpose != draft.Purpose {
+			t.Fatal("metadata edit did not commit a new empty draft version")
+		}
+		if _, err := mutate(owner, command.UpdateWorkflow, "stale-metadata-"+mode, &persisted.Version, input); !errors.Is(err, errs.ErrVersionMismatch) {
+			t.Fatal("stale workflow metadata version was accepted")
+		}
+		invalid := draft
+		invalid.Name = " "
+		if _, err := mutate(owner, command.UpdateWorkflow, "invalid-metadata-"+mode, &saved.Version, command.WorkflowInput{Ref: saved.Ref, Draft: &invalid}); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatal("invalid workflow metadata was accepted")
+		}
+		read, err := service.GetWorkflow(ctx, owner, saved.Ref)
+		if err != nil || read.Draft == nil || read.Draft.ExecutionMode != mode || read.State != "DRAFT" || read.Version != saved.Version || read.Name != draft.Name || read.Purpose != draft.Purpose || read.LaunchReadiness == nil || read.LaunchReadiness.AllowedToSubmit {
+			t.Fatal("metadata edit readback changed fields or admitted an empty workflow")
+		}
+		if _, err := mutate(owner, command.ValidateWorkflow, "validate-empty-"+mode, &saved.Version, command.WorkflowInput{Ref: saved.Ref}); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatal("empty workflow passed executable validation")
+		}
+		persisted = saved
+	}
 	// Обычный editor добавляет настоящий этап; update/validate/publish сохраняют прежние проверки.
-	draft := *created.Draft
+	draft := *persisted.Draft
+	draft.ExecutionMode = "MANAGER_DRIVEN"
 	draft.Steps = []entity.WorkflowStep{{Key: "answer", Position: 1, Name: "Подготовить ответ", AgentRef: coordinator.Ref, Instructions: "Подготовить короткий ответ владельцу.", ExpectedResult: "Проверенный ответ", TimeoutSeconds: 60}}
-	updated := execute(command.UpdateWorkflow, "edit", &created.Version, command.WorkflowInput{Ref: created.Ref, Draft: &draft}).Workflow
+	updated := execute(command.UpdateWorkflow, "edit", &persisted.Version, command.WorkflowInput{Ref: persisted.Ref, Draft: &draft}).Workflow
 	validated := execute(command.ValidateWorkflow, "validate-complete", &updated.Version, command.WorkflowInput{Ref: created.Ref}).Workflow
 	published := execute(command.PublishWorkflow, "publish-complete", &validated.Version, command.WorkflowInput{Ref: created.Ref}).Workflow
 	if published.Published == nil || len(published.Published.Steps) != 1 || !validWorkflowVersion(*published.Published) {

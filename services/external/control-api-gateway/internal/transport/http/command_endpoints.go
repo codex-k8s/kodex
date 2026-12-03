@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
@@ -358,6 +359,20 @@ func validWorkflowGateTimeouts(body generated.WorkflowInput) bool {
 	return true
 }
 
+// workflowMetadataProblem returns a closed public field code after checking the editable title
+// and purpose against their HTTP text bounds. Request text is never included in the error.
+// workflowMetadataProblem возвращает закрытый публичный код поля после проверки диапазонов
+// названия и назначения. Текст запроса не попадает в ошибку.
+func workflowMetadataProblem(body generated.WorkflowInput) string {
+	if strings.TrimSpace(body.Name) == "" || utf8.RuneCountInString(body.Name) > 160 || strings.ContainsRune(body.Name, 0) {
+		return "WORKFLOW_NAME_INVALID"
+	}
+	if strings.TrimSpace(body.Purpose) == "" || utf8.RuneCountInString(body.Purpose) > 1000 || strings.ContainsRune(body.Purpose, 0) {
+		return "WORKFLOW_PURPOSE_INVALID"
+	}
+	return ""
+}
+
 // CreateWorkflow binds project context and creates owner workflow metadata, attaching a mapped draft only when a nonempty step list is present. An input-fields-only body does not create Draft here; publication is a separate command.
 // CreateWorkflow привязывает проект и создаёт metadata процесса владельца, прикладывая draft только при непустых шагах. Одни input fields Draft здесь не создают; публикация выполняется отдельно.
 func (server *Server) CreateWorkflow(w http.ResponseWriter, r *http.Request, projectRef generated.ProjectRef, p generated.CreateWorkflowParams) {
@@ -389,11 +404,12 @@ func (server *Server) UpdateWorkflowDraft(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if !validWorkflowGateTimeouts(body) {
-		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
+	if code := workflowMetadataProblem(body); code != "" {
+		writeLocalProblem(w, http.StatusBadRequest, code, false)
 		return
 	}
-	if !ok {
+	if !validWorkflowGateTimeouts(body) {
+		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
 		return
 	}
 	response, err := server.control.Command.UpdateWorkflowDraft(r.Context(), &controlplanev1.UpdateWorkflowDraftRequest{Mutation: m, WorkflowRef: ref, Draft: workflowDraft(body)})
@@ -595,7 +611,7 @@ func (server *Server) CreateIntegrationConnection(w http.ResponseWriter, r *http
 	public, _ := structpb.NewStruct(config)
 	response, err := server.control.Command.CreateIntegrationConnection(r.Context(), &controlplanev1.CreateIntegrationConnectionRequest{
 		Mutation: m, DefinitionKey: body.DefinitionKey, Name: body.Name,
-		PublicConfiguration: public,
+		PublicConfiguration: public, CredentialPolicy: stringValue(body.CredentialPolicy),
 	})
 	writeRPCResult(w, http.StatusCreated, response, err, "connection", "")
 }
@@ -625,8 +641,16 @@ func (server *Server) CommandIntegrationConnection(w http.ResponseWriter, r *htt
 	}
 	var response proto.Message
 	var err error
+	var githubDiscoveryPage int32
+	if body.GithubDiscoveryPage != nil {
+		if body.Action != generated.IntegrationConnectionCommandActionTEST || *body.GithubDiscoveryPage < 1 || *body.GithubDiscoveryPage > 10000 {
+			writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
+			return
+		}
+		githubDiscoveryPage = int32(*body.GithubDiscoveryPage)
+	}
 	if body.Action == generated.IntegrationConnectionCommandActionTEST {
-		response, err = server.control.Command.TestIntegrationConnection(r.Context(), &controlplanev1.TestIntegrationConnectionRequest{Mutation: m, ConnectionRef: ref})
+		response, err = server.control.Command.TestIntegrationConnection(r.Context(), &controlplanev1.TestIntegrationConnectionRequest{Mutation: m, ConnectionRef: ref, GithubDiscoveryPage: githubDiscoveryPage})
 	} else if body.Action == generated.IntegrationConnectionCommandActionENABLE || body.Action == generated.IntegrationConnectionCommandActionDISABLE {
 		response, err = server.control.Command.SetIntegrationConnectionEnabled(r.Context(), &controlplanev1.SetIntegrationConnectionEnabledRequest{Mutation: m, ConnectionRef: ref, Enabled: body.Action == generated.IntegrationConnectionCommandActionENABLE})
 	} else {
@@ -663,7 +687,20 @@ func (server *Server) ChangeArtifactBinding(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	response, err := server.control.Command.ChangeArtifactBinding(r.Context(), &controlplanev1.ChangeArtifactBindingRequest{Mutation: m, ArtifactRef: ref, AgentRef: body.AgentRef, Enabled: body.Enabled})
+	agentRef := stringValue(body.AgentRef)
+	folderPath := stringValue(body.FolderPath)
+	var targetVersion int64
+	if body.TargetVersion != nil {
+		targetVersion = *body.TargetVersion
+	}
+	legacy := body.AgentRef != nil && agentRef != "" && body.FolderPath == nil && body.TargetVersion == nil
+	folder := body.AgentRef == nil && body.FolderPath != nil && validVFSPath(folderPath) &&
+		body.TargetVersion != nil && targetVersion >= 1 && targetVersion <= maximumSafeJSONInteger
+	if !legacy && !folder {
+		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
+		return
+	}
+	response, err := server.control.Command.ChangeArtifactBinding(r.Context(), &controlplanev1.ChangeArtifactBindingRequest{Mutation: m, ArtifactRef: ref, AgentRef: agentRef, Enabled: body.Enabled, FolderPath: folderPath, TargetVersion: targetVersion})
 	writeRPCResult(w, http.StatusOK, response, err, "artifact", "")
 }
 
@@ -739,9 +776,15 @@ func (server *Server) UploadArtifact(w http.ResponseWriter, r *http.Request, pro
 	if !ok {
 		return
 	}
+	folderPath := stringValue(p.FolderPath)
+	if p.FolderPath != nil && (!validVFSPath(folderPath) || p.RunRef != nil) {
+		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
+		return
+	}
 	server.uploadArtifact(w, r, artifactUploadRequest{
 		projectRef:     projectRef,
 		runRef:         stringValue(p.RunRef),
+		folderPath:     folderPath,
 		fileName:       p.XFileName,
 		idempotencyKey: p.IdempotencyKey,
 	})
@@ -761,6 +804,7 @@ func (server *Server) UploadOrganizationArtifact(w http.ResponseWriter, r *http.
 type artifactUploadRequest struct {
 	projectRef     string
 	runRef         string
+	folderPath     string
 	fileName       string
 	idempotencyKey string
 }
@@ -806,7 +850,7 @@ func (server *Server) uploadArtifact(w http.ResponseWriter, r *http.Request, upl
 		writeRPCProblem(w, err)
 		return
 	}
-	if err = stream.Send(&controlplanev1.UploadArtifactRequest{Part: &controlplanev1.UploadArtifactRequest_Metadata{Metadata: &controlplanev1.UploadArtifactMetadata{Mutation: m, ProjectRef: upload.projectRef, RunRef: upload.runRef, FileName: upload.fileName, MediaType: r.Header.Get("Content-Type"), SizeBytes: r.ContentLength}}}); err != nil {
+	if err = stream.Send(&controlplanev1.UploadArtifactRequest{Part: &controlplanev1.UploadArtifactRequest_Metadata{Metadata: &controlplanev1.UploadArtifactMetadata{Mutation: m, ProjectRef: upload.projectRef, RunRef: upload.runRef, FolderPath: upload.folderPath, FileName: upload.fileName, MediaType: r.Header.Get("Content-Type"), SizeBytes: r.ContentLength}}}); err != nil {
 		writeRPCProblem(w, err)
 		return
 	}

@@ -74,7 +74,7 @@ func ValidateExecutableRevision(candidate, shipped Package) error {
 func validateManagedAdapterRevision(candidate, shipped Package) error {
 	c, s := candidate.Spec, shipped.Spec
 	if c.Adapter != s.Adapter || c.AdapterOwner != s.AdapterOwner || c.ExecutionRoute != s.ExecutionRoute ||
-		c.Readiness != s.Readiness || !reflect.DeepEqual(c.Credential, s.Credential) ||
+		c.Readiness != s.Readiness || !sameCredentialContract(c.Credential, s.Credential) ||
 		!narrowNetworkDestinations(c.NetworkDestinations, s.NetworkDestinations) || !narrowFields(c.ConfigurationFields, s.ConfigurationFields) ||
 		c.HealthCheck.Operation != s.HealthCheck.Operation || c.HealthCheck.TimeoutSeconds > s.HealthCheck.TimeoutSeconds ||
 		c.HealthCheck.MaxAttempts > s.HealthCheck.MaxAttempts {
@@ -106,7 +106,7 @@ func validateManagedAdapterRevision(candidate, shipped Package) error {
 func validateOpenAPIManagedRevision(candidate, baseline Package) error {
 	c, s := candidate.Spec, baseline.Spec
 	if c.Adapter != s.Adapter || c.AdapterOwner != s.AdapterOwner || c.ExecutionRoute != s.ExecutionRoute ||
-		c.Readiness != s.Readiness || !reflect.DeepEqual(c.ConfigurationFields, s.ConfigurationFields) ||
+		c.Readiness != s.Readiness || !sameOpenAPIConfigurationFields(c.ConfigurationFields, s.ConfigurationFields) ||
 		!reflect.DeepEqual(c.NetworkDestinations, s.NetworkDestinations) ||
 		c.HealthCheck.TimeoutSeconds > s.HealthCheck.TimeoutSeconds || c.HealthCheck.MaxAttempts > s.HealthCheck.MaxAttempts {
 		return errExecutableRevision
@@ -121,6 +121,31 @@ func validateOpenAPIManagedRevision(candidate, baseline Package) error {
 		}
 	}
 	return nil
+}
+
+// sameCredentialContract compares the exact execution fields independently of labels shown in a form.
+// sameCredentialContract сравнивает точные поля исполнения независимо от подписей в форме.
+func sameCredentialContract(first, second *Credential) bool {
+	if first == nil || second == nil {
+		return first == nil && second == nil
+	}
+	return first.Kind == second.Kind && first.SecretKey == second.SecretKey && first.BrokerPurpose == second.BrokerPurpose
+}
+
+// sameOpenAPIConfigurationFields allows localized form copy while all field constraints stay exact.
+// sameOpenAPIConfigurationFields допускает локализованные тексты при неизменных ограничениях полей.
+func sameOpenAPIConfigurationFields(first, second []Field) bool {
+	if len(first) != len(second) || (first == nil) != (second == nil) {
+		return false
+	}
+	for index, left := range first {
+		right := second[index]
+		left.Localized, right.Localized = nil, nil
+		if !reflect.DeepEqual(left, right) {
+			return false
+		}
+	}
+	return true
 }
 
 // canonicalPackage verifies that a valid, size-bounded package hashes to its declared canonical digest.

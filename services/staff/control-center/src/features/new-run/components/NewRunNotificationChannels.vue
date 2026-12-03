@@ -5,6 +5,8 @@ import { useI18n } from "vue-i18n";
 const props = defineProps<{
   channels: { ref: string; label: string }[];
   modelValue: string[];
+  base: string;
+  baseOnly: string;
 }>();
 const emit = defineEmits<{ "update:modelValue": [refs: string[]] }>();
 const { t } = useI18n();
@@ -30,7 +32,7 @@ function toggle(ref: string, checked: boolean): void {
         :checked="modelValue.length === 0"
         @change="emit('update:modelValue', [])"
       />
-      {{ t("runs.controlCenterOnly") }}
+      {{ baseOnly }}
     </label>
     <label class="channels__option">
       <input
@@ -41,13 +43,14 @@ function toggle(ref: string, checked: boolean): void {
       />
       {{
         t("runs.newRun.controlCenterAndChannels", {
+          base,
           channels: channels[0].label,
         })
       }}
     </label>
   </fieldset>
   <div v-else-if="channels.length > 1" class="channels">
-    <strong>{{ t("runs.newRun.controlCenterChannel") }}</strong>
+    <strong>{{ base }}</strong>
     <details class="channels__select">
       <summary>
         {{ t("runs.newRun.selectExtraChannels", { count: modelValue.length }) }}

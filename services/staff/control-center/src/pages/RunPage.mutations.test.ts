@@ -1,14 +1,31 @@
 import { createPinia, setActivePinia } from "pinia";
-import type { Ref } from "vue";
+import {
+  defineComponent,
+  ssrContextKey,
+  type Ref,
+  type SetupContext,
+} from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { createI18n } from "vue-i18n";
 import { usePlatformStore } from "@/features/platform/store";
-import { captureSetupState } from "@/test-utils/setup-harness";
+import { useRealtimeStore } from "@/features/realtime/store";
+import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 import type { OwnerGate, Run } from "@/shared/api/generated/openapi/types.gen";
 import RunPage from "./RunPage.vue";
 
-afterEach(() => vi.unstubAllGlobals());
+const { loadAttachmentEligibility } = vi.hoisted(() => ({
+  loadAttachmentEligibility: vi.fn(),
+}));
+vi.mock("@/features/new-run/attachment-eligibility", () => ({
+  loadAttachmentEligibility,
+}));
+
+const disposers: Array<() => void> = [];
+afterEach(() => {
+  for (const dispose of disposers.splice(0)) dispose();
+  vi.unstubAllGlobals();
+});
 async function page() {
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
@@ -19,15 +36,22 @@ async function page() {
   const pinia = createPinia();
   setActivePinia(pinia);
   const platform = usePlatformStore();
-  platform.bootstrap = { organizationRef: "org_synthetic" } as NonNullable<
-    typeof platform.bootstrap
-  >;
+  platform.bootstrap = {
+    organizationRef: "org_synthetic",
+    currentUser: { ref: "usr_synthetic", displayName: "Owner" },
+  } as NonNullable<typeof platform.bootstrap>;
   const run = {
     ref: "run_one",
     rootRunRef: "run_one",
     projectRef: "project_one",
     sessionRef: "session_one",
     version: 1,
+    target: {
+      type: "AGENT",
+      ref: "agent_one",
+      displayName: "Agent",
+      version: 1,
+    },
     state: "SUCCEEDED",
     nextActions: ["ADD_TURN"],
   } as Run;
@@ -39,22 +63,15 @@ async function page() {
   await router.push("/runs/run_one");
   const send = vi.spyOn(platform, "continueSession").mockResolvedValue(run);
   const loadRun = vi.spyOn(platform, "loadRun").mockResolvedValue();
+  loadAttachmentEligibility
+    .mockReset()
+    .mockResolvedValue({ eligible: true, runVersion: 1 });
   vi.spyOn(platform, "loadGates").mockResolvedValue();
   vi.spyOn(platform, "loadArtifacts").mockResolvedValue();
-  const state = (await captureSetupState(RunPage, (app) => {
-    app.use(pinia);
-    app.use(router);
-    app.use(
-      createI18n({
-        legacy: false,
-        locale: "ru",
-        missingWarn: false,
-        fallbackWarn: false,
-      }),
-    );
-  })) as unknown as {
+  interface SetupState {
     turn: Ref<string>;
     busy: Ref<boolean>;
+    canAttachToTurn: Ref<boolean>;
     turnAttachmentComposer: Ref<
       { finalize(): Promise<string>; clear(): void } | undefined
     >;
@@ -66,8 +83,43 @@ async function page() {
     >;
     decide(gate: OwnerGate, decision: "APPROVE"): Promise<void>;
     openActivity(nodeRef?: string): void;
+  }
+  let state!: SetupState;
+  const page = RunPage as unknown as {
+    setup(props: object, context: SetupContext): SetupState;
   };
-  return { state, router, send, loadRun, platform };
+  const application = createNoopRenderer().createApp(
+    defineComponent({
+      setup(props, context) {
+        state = page.setup(props, context);
+        return () => null;
+      },
+    }),
+  );
+  const realtime = useRealtimeStore(pinia);
+  vi.spyOn(realtime, "openRun").mockImplementation(() => {});
+  application.provide(ssrContextKey, { modules: new Set<string>() });
+  application
+    .use(pinia)
+    .use(router)
+    .use(
+      createI18n({
+        legacy: false,
+        locale: "ru",
+        missingWarn: false,
+        fallbackWarn: false,
+      }),
+    );
+  application.mount({});
+  disposers.push(() => application.unmount());
+  return {
+    state,
+    router,
+    send,
+    loadRun,
+    platform,
+    realtime,
+  };
 }
 
 it("обновляет авторитетные nextActions при открытии хода работы", async () => {
@@ -80,6 +132,8 @@ it("обновляет авторитетные nextActions при открыт�
 
 it("фиксирует текст до ожидания вложений и отклоняет повторный submit", async () => {
   const { state, send } = await page();
+  state.openActivity();
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
   let finish!: (value: string) => void;
   state.turnAttachmentComposer.value = {
     finalize: () =>
@@ -97,7 +151,6 @@ it("фиксирует текст до ожидания вложений и от
   expect(send).toHaveBeenCalledOnce();
   expect(send).toHaveBeenCalledWith("session_one", {
     runRef: "run_one",
-    nodeRef: undefined,
     task: "Первый текст",
     attachmentSetRef: "attachments_one",
   });
@@ -105,6 +158,8 @@ it("фиксирует текст до ожидания вложений и от
 
 it("не отправляет continuation после смены Run во время finalize", async () => {
   const { state, router, send } = await page();
+  state.openActivity();
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
   let finish!: (value: string) => void;
   state.turnAttachmentComposer.value = {
     finalize: () =>
@@ -121,6 +176,29 @@ it("не отправляет continuation после смены Run во вре
   await saving;
   expect(send).not.toHaveBeenCalled();
   expect(state.turn.value).toBe("Новый контекст");
+});
+
+it("после отзыва права сбрасывает вложения и оставляет отправку текста", async () => {
+  const { state, send, realtime } = await page();
+  state.openActivity();
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+  const clear = vi.fn();
+  const finalize = vi.fn();
+  state.turnAttachmentComposer.value = { clear, finalize };
+  state.turn.value = "Текст после отзыва";
+  loadAttachmentEligibility.mockResolvedValue({
+    eligible: false,
+    runVersion: 1,
+  });
+  realtime.platformSequence++;
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(false));
+  expect(clear).toHaveBeenCalledOnce();
+  await state.continueRun();
+  expect(finalize).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledWith("session_one", {
+    runRef: "run_one",
+    task: "Текст после отзыва",
+  });
 });
 
 it("сохраняет исходные version/comment решения при ожидании вложений", async () => {

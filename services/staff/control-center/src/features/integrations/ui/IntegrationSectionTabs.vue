@@ -1,12 +1,5 @@
 <script setup lang="ts">
-import {
-  Clock3,
-  KeyRound,
-  MessagesSquare,
-  PackageOpen,
-  PlugZap,
-  ShieldCheck,
-} from "@lucide/vue";
+import { MessagesSquare, PackageOpen, PlugZap, ShieldCheck } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 
 import type { IntegrationsSection } from "@/features/integrations/ui/model";
@@ -31,11 +24,9 @@ const tabs: Array<{
   count: "connections" | "packages" | "grants" | "unavailable";
 }> = [
   { key: "CONNECTIONS", icon: PlugZap, count: "connections" },
-  { key: "PERSONAL", icon: KeyRound, count: "unavailable" },
   { key: "COMMUNICATIONS", icon: MessagesSquare, count: "unavailable" },
   { key: "CATALOG", icon: PackageOpen, count: "packages" },
   { key: "GRANTS", icon: ShieldCheck, count: "grants" },
-  { key: "APPROVALS", icon: Clock3, count: "unavailable" },
 ];
 </script>
 
@@ -66,11 +57,6 @@ const tabs: Array<{
       <span v-else-if="tab.count === 'grants'" class="tab-count">{{
         grantCount
       }}</span>
-      <span
-        v-else-if="tab.key === 'APPROVALS'"
-        class="tab-count tab-count--locked"
-        >—</span
-      >
     </button>
   </nav>
 </template>

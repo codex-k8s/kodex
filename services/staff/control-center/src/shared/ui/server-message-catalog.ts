@@ -35,6 +35,8 @@ export const serverTokenTranslations = {
     "Назначены новые попытки доработки и зависимых проверок",
     "Fresh rework and dependent-check attempts have been scheduled",
   ],
+  WORKFLOW_EXECUTION_STARTED: ["Процесс запущен", "Workflow started"],
+  WORKFLOW_STAGE_QUEUED: ["Этап поставлен в очередь", "Workflow stage queued"],
   WORKFLOW_GATE_SUPERSEDED: [
     "Прежнее согласование утратило актуальность после одобренной доработки",
     "Previous result approval was superseded by approved rework",

@@ -69,7 +69,11 @@ func (client Client) probeIdentity(ctx context.Context, target Target, privateKe
 	if err != nil {
 		return HealthObservation{}, ErrRejected
 	}
-	return HealthObservation{ObservedSubjectDigest: digest, QualifiedUntil: time.Unix(profile.ValidUntil, 0).UTC()}, nil
+	return HealthObservation{
+		ObservedSubjectDigest: digest,
+		QualifiedUntil:        time.Unix(profile.ValidUntil, 0).UTC(),
+		TargetDisplay:         managedssh.HealthTargetDisplay{Host: profile.Address, Login: profile.User},
+	}, nil
 }
 
 // IdentityHealthProber composes the existing transport with deployment-pinned qualification; product configuration cannot replace the operator artifact.

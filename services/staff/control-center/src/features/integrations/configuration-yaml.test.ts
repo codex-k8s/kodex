@@ -84,7 +84,7 @@ describe("публичная конфигурация подключения", (
     expect(source).toContain("host: ''");
     expect(source).toContain("port: ''");
     expect(source).toContain("enabled: false");
-    expect(source).toContain("folders: []");
+    expect(source).not.toContain("folders:");
     expect(() => parseConnectionYaml(source, fields)).toThrow();
   });
   it("закрыто отклоняет неизвестные поля и ошибочные типы без утечки исходного значения", () => {
@@ -104,6 +104,17 @@ describe("публичная конфигурация подключения", (
     expect(() =>
       parseConnectionYaml(`${source}\npassword: test-only-private`, fields),
     ).toThrow("Unknown or protected connection configuration field");
+  });
+  it("оставляет пустые необязательные поля вне YAML и сохраняет канонический false", () => {
+    const schema = fields.map((field) =>
+      field.key === "enabled" ? { ...field, required: false } : field,
+    );
+    const unselected = connectionDraftYaml(schema, { ...values, enabled: "" });
+    expect(parseConnectionYaml(unselected, schema)).not.toHaveProperty(
+      "enabled",
+    );
+    const explicit = connectionDraftYaml(schema, values);
+    expect(parseConnectionYaml(explicit, schema).enabled).toBe("false");
   });
   it("проверяет limits, enum и HTTPS origin без userinfo", () => {
     for (const change of [

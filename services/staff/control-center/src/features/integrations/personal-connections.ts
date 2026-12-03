@@ -6,6 +6,7 @@ import {
   personalCredentialMetadataRefreshRequired,
 } from "./credential-delivery";
 import type {
+  IntegrationConnection,
   PersonalIntegrationConnection,
   PersonalIntegrationCredential,
 } from "@/shared/api/generated/openapi/types.gen";
@@ -63,8 +64,12 @@ export function personalConnectionAllows(
 
 // Локальный сценарий живёт ровно в текущем owner context. Ключ не попадает в
 // Pinia, URL, storage либо recovery metadata; после ошибки нужен свежий readback.
-export function usePersonalConnections(port: PersonalConnectionsAPI = api) {
+export function usePersonalConnections(
+  port: PersonalConnectionsAPI = api,
+  setupConnectionRef?: string,
+) {
   const items = ref<PersonalIntegrationConnection[]>([]);
+  const setupConnection = ref<IntegrationConnection>();
   const query = ref("");
   const nextPageToken = ref("");
   const loading = ref(false);
@@ -101,6 +106,7 @@ export function usePersonalConnections(port: PersonalConnectionsAPI = api) {
     controller?.abort();
     closeEditor();
     items.value = [];
+    setupConnection.value = undefined;
     nextPageToken.value = "";
     problem.value = undefined;
     busyRef.value = "";
@@ -139,11 +145,19 @@ export function usePersonalConnections(port: PersonalConnectionsAPI = api) {
     problem.value = undefined;
     success.value = undefined;
     try {
-      const page = await port.loadPersonalConnections(
-        query.value.trim(),
-        token,
-        operation.signal,
-      );
+      const setup = setupConnectionRef
+        ? await api.loadPersonalGitHubSetup(
+            setupConnectionRef,
+            operation.signal,
+          )
+        : undefined;
+      const page =
+        setup ??
+        (await port.loadPersonalConnections(
+          query.value.trim(),
+          token,
+          operation.signal,
+        ));
       if (!current(operation.epoch)) return;
       const entries = more ? [...items.value, ...page.items] : page.items;
       if (
@@ -157,10 +171,17 @@ export function usePersonalConnections(port: PersonalConnectionsAPI = api) {
       if (!more) cursors.clear();
       if (token) cursors.add(token);
       items.value = entries;
+      setupConnection.value = setup?.connection;
       nextPageToken.value = page.nextPageToken;
       requiresRefresh.value = false;
     } catch (error) {
-      if (current(operation.epoch)) problem.value = asProblem(error);
+      if (current(operation.epoch)) {
+        if (setupConnectionRef) {
+          items.value = [];
+          setupConnection.value = undefined;
+        }
+        problem.value = asProblem(error);
+      }
     } finally {
       if (current(operation.epoch)) loading.value = false;
     }
@@ -273,6 +294,7 @@ export function usePersonalConnections(port: PersonalConnectionsAPI = api) {
   }
   return {
     items,
+    setupConnection,
     query,
     nextPageToken,
     loading,

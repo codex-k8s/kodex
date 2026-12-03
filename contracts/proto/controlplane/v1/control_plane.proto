@@ -1772,6 +1772,13 @@ enum IntegrationApprovalScopeLifetime {
   INTEGRATION_APPROVAL_SCOPE_LIFETIME_INITIATOR_RESOURCE = 2;
 }
 
+message IntegrationFieldDisplay {
+  string label = 1;
+  string help = 2;
+  string placeholder = 3;
+  map<string, string> option_labels = 4;
+}
+
 message IntegrationConfigurationField {
   string key = 1;
   string label = 2;
@@ -1786,6 +1793,7 @@ message IntegrationConfigurationField {
   bool has_minimum = 11;
   bool has_maximum = 12;
   int32 maximum_length = 13;
+  map<string, IntegrationFieldDisplay> localized = 14;
 }
 
 message IntegrationDefinition {
@@ -1812,6 +1820,7 @@ message IntegrationDefinition {
   int64 healthy_connection_count = 21;
   IntegrationCredentialDeliveryKind credential_delivery_kind = 22;
   IntegrationBrokerIdentityPurpose broker_identity_purpose = 23;
+  map<string, IntegrationFieldDisplay> credential_localized = 24;
 }
 
 // IntegrationResourceScope содержит только server-derived exact resource values.
@@ -1886,6 +1895,10 @@ message IntegrationConnection {
   string broker_identity_ref = 23;
   int64 broker_identity_revision = 24;
   KubernetesIdentitySetupRequirements kubernetes_setup_requirements = 25;
+  map<string, IntegrationFieldDisplay> credential_localized = 26;
+  repeated IntegrationConfigurationField configuration_fields = 27;
+  // Последняя текущая страница discovery для администратора, запросившего проверку.
+  GitHubRepositoryDiscoveryPage github_discovery = 28;
 }
 
 // Безопасные pins текущей связи; не являются grant на чтение или изменение.
@@ -2564,10 +2577,19 @@ message ListVFSNodesRequest {
   string lifecycle_state = 5;
   repeated VFSNodeKind kinds = 6;
 }
+message VFSUploadTarget {
+  string path = 1;
+  string project_ref = 2;
+  string kind = 3;
+  string name = 4;
+  int64 target_version = 5;
+  string target_ref = 6;
+}
 message ListVFSNodesResponse {
   repeated VFSNode nodes = 1;
   int64 total = 2;
   PageInfo page = 3;
+  VFSUploadTarget upload_target = 4;
 }
 message SearchVFSRequest {
   string project_ref = 1;
@@ -3185,6 +3207,7 @@ message UploadArtifactMetadata {
   string file_name = 4;
   string media_type = 5;
   int64 size_bytes = 6;
+  string folder_path = 7;
 }
 message UploadArtifactCommit {
   int64 size_bytes = 1;
@@ -3248,6 +3271,8 @@ message ChangeArtifactBindingRequest {
   string artifact_ref = 2;
   string agent_ref = 3;
   bool enabled = 4;
+  string folder_path = 5;
+  int64 target_version = 6;
 }
 message ChangeArtifactBindingResponse {
   Artifact artifact = 1;
@@ -3433,6 +3458,8 @@ message IntegrationGrantCapabilityCandidate {
   string current_grant_ref = 4;
   int64 current_grant_version = 5;
   IntegrationGrantCandidatePins pins = 6;
+  // Canonical public resource values for grantable candidates. A Kubernetes namespace is selected separately.
+  map<string, string> resource_scope = 7;
 }
 message ListIntegrationGrantConnectionCandidatesRequest {
   IntegrationCandidatePurpose purpose = 1;
@@ -3500,6 +3527,7 @@ message CreateIntegrationConnectionRequest {
   reserved 4;
   google.protobuf.Struct public_configuration = 5;
   reserved 6;
+  string credential_policy = 7;
 }
 message CreateIntegrationConnectionResponse {
   IntegrationConnection connection = 1;
@@ -3531,6 +3559,7 @@ message ConfigureIntegrationConnectionCredentialResponse {
 message TestIntegrationConnectionRequest {
   MutationContext mutation = 1;
   string connection_ref = 2;
+  int32 github_discovery_page = 3;
 }
 message TestIntegrationConnectionResponse {
   IntegrationConnection connection = 1;
@@ -5061,6 +5090,8 @@ message CompleteIntegrationConnectionTestRequest {
   bool success = 6;
   string result_summary = 7;
   string safe_error_code = 8;
+  GitHubRepositoryDiscoveryPage github_discovery = 9;
+  string github_selection_digest = 10;
 }
 message CompleteIntegrationConnectionTestResponse {
   IntegrationConnection connection = 1;
@@ -6497,6 +6528,17 @@ message RuntimeResourcePolicy {
   int64 ephemeral_storage_limit_mib = 6;
 }
 
+// Writable resource values preserve absence separately from an explicit zero.
+message RuntimeResourcePolicyInput {
+  optional int64 cpu_request_milli = 1;
+  optional int64 cpu_limit_milli = 2;
+  optional int64 memory_request_mib = 3;
+  optional int64 memory_limit_mib = 4;
+  optional int64 ephemeral_storage_request_mib = 5;
+  optional int64 ephemeral_storage_limit_mib = 6;
+  RuntimeWorkspaceLimits workspace_limits = 7;
+}
+
 message RuntimeWorkspaceLimits {
   int64 max_bytes = 1;
   int64 max_files = 2;
@@ -6522,6 +6564,7 @@ message RuntimeEnvironmentPolicyInput {
   RuntimeKubernetesAccessKind kubernetes_access = 4;
   RuntimeWebAccess web_access = 5;
   bool managed_workspace = 6;
+  RuntimeResourcePolicyInput resource_overrides = 7;
 }
 
 message RuntimeNetworkEgress {
@@ -6779,6 +6822,11 @@ message ProviderModelCatalogStatus {
   ProviderModelCatalogFailure failure = 5;
 }
 
+message RoleImageDeclaredProgram {
+  string name = 1;
+  string version = 2;
+}
+
 message RoleImageRecipeRevision {
   string ref = 1;
   string recipe_ref = 2;
@@ -6794,6 +6842,7 @@ message RoleImageRecipeRevision {
   string promoted_reference = 12;
   string promotion_receipt_sha256 = 13;
   google.protobuf.Timestamp created_at = 14;
+  repeated RoleImageDeclaredProgram declared_tools = 15;
 }
 message ListRoleImageRecipeRevisionsRequest {
   string recipe_ref = 1;
@@ -7303,6 +7352,7 @@ message PreviewPromptTemplateRequest {
   bool include_full_materialization = 4;
   PromptPreviewContext context = 5;
   string expected_context_digest = 6;
+  bool editor_mode = 7;
 }
 
 // Все ссылки разрешает owner; значения служат только выбором и OCC pin.
@@ -7406,6 +7456,8 @@ message PreviewPromptTemplateResponse {
   bool complete = 15;
   PromptRuntimeDiff runtime_diff = 16;
   repeated PromptTemplateDependency dependencies = 17;
+  string editor_preview = 18;
+  repeated string example_variables = 19;
 }
 
 enum PromptRuntimeComponent {
@@ -10122,7 +10174,7 @@ message ListModelDiscoveryResponse {
   string group_by = 5;
 }
 
-// Настройка принадлежит проекту; scope и authority назначаются owner command.
+// Проектная или личная подписка в проекте; scope и authority назначает владелец.
 message TelegramSubscription {
   string ref = 1;
   string project_ref = 2;
@@ -10140,6 +10192,7 @@ message TelegramSubscription {
   int32 used_effects = 14;
   google.protobuf.Timestamp updated_at = 15;
   bool can_manage = 16;
+  bool personal = 17;
 }
 message ConfigureTelegramSubscriptionRequest {
   MutationContext mutation = 1;
@@ -10149,18 +10202,21 @@ message ConfigureTelegramSubscriptionRequest {
   repeated string event_types = 5;
   int32 duration_seconds = 6;
   int32 max_effects = 7;
+  bool personal = 8;
 }
 message ConfigureTelegramSubscriptionResponse {
   TelegramSubscription subscription = 1;
 }
 message GetTelegramSubscriptionRequest {
   string project_ref = 1;
+  bool personal = 2;
 }
 message GetTelegramSubscriptionResponse {
   TelegramSubscription subscription = 1;
   bool can_manage = 2;
   repeated RunNotificationChannel launch_channels = 3;
   bool launch_selection_supported = 4;
+  bool personal = 5;
 }
 // Launch projection сообщает только безопасную ссылку и тип без координат подключения.
 message RunNotificationChannel {
@@ -10188,10 +10244,12 @@ message InteractionDeliveryView {
 message ListInteractionDeliveriesRequest {
   string project_ref = 1;
   PageRequest page = 2;
+  bool personal = 3;
 }
 message ListInteractionDeliveriesResponse {
   repeated InteractionDeliveryView items = 1;
   PageInfo page = 2;
+  bool personal = 3;
 }
 // Приватный неизменяемый snapshot владельца, не browser DTO и не grant из payload.
 message TelegramDeliveryPin {

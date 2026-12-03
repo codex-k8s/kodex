@@ -419,7 +419,8 @@ func (repository *Repository) changeConnection(ctx context.Context, tx pgx.Tx, s
 		return repository.changeIntegrationGrant(ctx, tx, scope, input)
 	}
 	payload, ok := input.Payload.(command.ConnectionInput)
-	if !ok {
+	if !ok || payload.GitHubDiscoveryPage < 0 || payload.GitHubDiscoveryPage > 10000 ||
+		payload.GitHubDiscoveryPage != 0 && input.Kind != command.TestConnection {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	if input.Kind == command.CreateConnection {
@@ -466,6 +467,27 @@ func (repository *Repository) changeConnection(ctx context.Context, tx pgx.Tx, s
 		// Новые typed personal integrations начинают с ключа инициатора; shared service identity требует отдельной owner policy команды после disable/drain.
 		if githubScopedDefinition(definition) || definition.Spec.Adapter == string(integrationpackage.AdapterSentry) || definition.Spec.Adapter == string(integrationpackage.AdapterObservability) || definition.Spec.Adapter == string(integrationpackage.AdapterSSHTarget) || definition.Spec.Adapter == string(integrationpackage.AdapterEmailHTTPS) {
 			credentialPolicy = entity.IntegrationCredentialInitiatorRequired
+		}
+		if payload.CredentialPolicy != "" {
+			if !githubScopedDefinition(definition) {
+				return commandOutcome{}, errs.ErrInvalid
+			}
+			switch payload.CredentialPolicy {
+			case entity.IntegrationCredentialInitiatorRequired:
+				if configuration["service_identity"] != "" {
+					return commandOutcome{}, errs.ErrInvalid
+				}
+			case entity.IntegrationCredentialProjectShared:
+				if configuration["service_identity"] == "" {
+					return commandOutcome{}, errs.ErrInvalid
+				}
+				if err := repository.requireAccess(ctx, tx, scope, "integration.manage", entity.AccessScope{Kind: "RESOURCE_KIND", ResourceKind: "INTEGRATION"}); err != nil {
+					return commandOutcome{}, err
+				}
+				credentialPolicy = payload.CredentialPolicy
+			default:
+				return commandOutcome{}, errs.ErrInvalid
+			}
 		}
 		err := tx.QueryRow(ctx, queryConfigurationChangeconnectionInsertIntegrationConnectionsRefDefinitionKeyState,
 			ref, scope.organizationID, payload.Name, maskedCredentials, asJSON(configuration), scope.actorID,
@@ -605,6 +627,11 @@ func (repository *Repository) changeConnection(ctx context.Context, tx pgx.Tx, s
 		if err != nil {
 			return commandOutcome{}, err
 		}
+		if payload.GitHubDiscoveryPage != 0 {
+			if err := repository.authorizeSharedGitHubDiscovery(ctx, tx, scope, payload.Ref, definition, healthSource); err != nil {
+				return commandOutcome{}, err
+			}
+		}
 		var connectionID string
 		err = tx.QueryRow(ctx, queryConfigurationChangeconnectionUpdateIntegrationConnectionsStateLastTestSummaryVersion, scope.organizationID, payload.Ref, *input.Mutation.ExpectedVersion).Scan(&connectionID, &item.Ref, &item.DefinitionKey, &item.Name, &item.State, &item.MaskedCredentialsState, &item.LastTestSummary, &item.Enabled, &item.Version, &item.LastTestedAt, &item.CreatedAt, &item.UpdatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -617,8 +644,14 @@ func (repository *Repository) changeConnection(ctx context.Context, tx pgx.Tx, s
 			return commandOutcome{}, err
 		}
 		testRef, _ := newRef("tst")
-		if _, err := tx.Exec(ctx, queryConfigurationChangeconnectionInsertIntegrationConnectionTestsRefConnectionIdCreatedBy, testRef, scope.organizationID, connectionID, scope.actorID, string(healthSource.delivery.Kind), healthSource.delivery.BrokerPurpose, healthSource.identityID); err != nil {
+		var testID string
+		if err := tx.QueryRow(ctx, queryConfigurationChangeconnectionInsertIntegrationConnectionTestsRefConnectionIdCreatedBy, testRef, scope.organizationID, connectionID, scope.actorID, string(healthSource.delivery.Kind), healthSource.delivery.BrokerPurpose, healthSource.identityID).Scan(&testID); err != nil {
 			return commandOutcome{}, mapWriteError(err)
+		}
+		if payload.GitHubDiscoveryPage != 0 {
+			if _, err := tx.Exec(ctx, querySharedGitHubDiscoveryRequest, pgx.StrictNamedArgs{"test_id": testID, "page": payload.GitHubDiscoveryPage}); err != nil {
+				return commandOutcome{}, mapWriteError(err)
+			}
 		}
 	} else {
 		state := "DISABLED"
@@ -751,7 +784,12 @@ func (repository *Repository) updateIntegrationConnection(
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	if githubScopedDefinition(definition) {
-		if err := repository.validatePersonalGitHubScopeSelection(ctx, tx, current, payload.Ref, configuration); err != nil {
+		if locked.credentialPolicy == entity.IntegrationCredentialProjectShared {
+			err = validateSharedGitHubScopeSelection(ctx, tx, current, locked, payload.Ref, configuration)
+		} else {
+			err = repository.validatePersonalGitHubScopeSelection(ctx, tx, current, payload.Ref, configuration)
+		}
+		if err != nil {
 			return commandOutcome{}, err
 		}
 	}

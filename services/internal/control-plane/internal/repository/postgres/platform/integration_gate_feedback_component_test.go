@@ -30,6 +30,12 @@ import (
 //go:embed testdata/sql/integration_gate_feedback_snapshot.sql
 var integrationGateFeedbackSnapshotQuery string
 
+// integrationGateFeedbackWaitingInputFixture changes one waiting synthetic invocation's input.
+// integrationGateFeedbackWaitingInputFixture меняет ввод одного ожидающего тестового вызова.
+//
+//go:embed testdata/sql/integration_gate_feedback_waiting_input.sql
+var integrationGateFeedbackWaitingInputFixture string
+
 // integrationPendingConnectionFixture changes only the named synthetic Connection;
 // retaining the same owner models health metadata drift without configuration drift.
 // integrationPendingConnectionFixture меняет лишь названное synthetic Connection;
@@ -222,6 +228,30 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 			}
 			if err := mutate(foreign, "feedback-foreign-"+decision, gate.Version); !errors.Is(err, errs.ErrNotFound) {
 				t.Fatalf("foreign decision escaped project boundary: %v", err)
+			}
+			if decision == "APPROVE" {
+				// Имитируем сохранённое ранее намерение без обязательного параметра только в disposable fixture.
+				missing := maps.Clone(bounded)
+				delete(missing, "pull_request_number")
+				setInput := func(values map[string]any) {
+					t.Helper()
+					raw := asJSON(values)
+					digest := sha256.Sum256(raw)
+					tag, err := pool.Exec(ctx, integrationGateFeedbackWaitingInputFixture,
+						stringMap(invocation, "invocationRef"), raw, hex.EncodeToString(digest[:]))
+					if err != nil || tag.RowsAffected() != 1 {
+						t.Fatalf("update waiting fixture input: %v", err)
+					}
+				}
+				setInput(missing)
+				previewGate, err := service.GetOwnerGate(ctx, owner, gate.Ref)
+				if err != nil || previewGate.IntegrationIntent == nil || previewGate.IntegrationIntent.EffectPreview["approvalAvailable"] != false {
+					t.Fatalf("missing required input did not block the preview: %v", err)
+				}
+				if err := mutate(owner, "feedback-required-preview-missing", gate.Version); !errors.Is(err, errs.ErrConflict) {
+					t.Fatalf("command approved without a required preview: %v", err)
+				}
+				setInput(bounded)
 			}
 			if decision == "TERMINAL" {
 				fresh, err := service.GetRun(ctx, owner, run.Ref)

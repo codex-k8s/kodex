@@ -73,6 +73,7 @@ export function connectionDraftYaml(
   for (const field of fields) {
     const raw = values[field.key] ?? "";
     const normalized = raw.trim();
+    if (!field.required && !normalized) continue;
     switch (field.valueType) {
       case "BOOLEAN":
         document[field.key] =

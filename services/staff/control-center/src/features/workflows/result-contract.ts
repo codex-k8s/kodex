@@ -205,10 +205,11 @@ export function validWorkflowDAG(
   keyField: "ref" | "key",
   reworkPolicy: unknown = "",
   profile?: unknown,
+  allowEmpty = false,
 ): boolean {
   if (
     !Array.isArray(steps) ||
-    steps.length < 1 ||
+    (!allowEmpty && steps.length < 1) ||
     steps.length > 12 ||
     typeof concurrency !== "number" ||
     !Number.isInteger(concurrency) ||

@@ -61,6 +61,8 @@ function messages() {
       runtimeProgress: {
         workloadScheduled: "Задание передано исполнителю",
       },
+      activityAll: "Ход работы всего запуска",
+      activityForNode: "Ход работы · {name}",
       activity: "Ход работы",
       context: "Контекст узла",
       workspaceTools: "Инструменты запуска",
@@ -237,7 +239,7 @@ describe("RunPage runtime presentation", () => {
       /:deep\(\.graph-toolbar\)\s*\{[^}]*display: grid;[^}]*grid-template-columns: repeat\(6, minmax\(0, 1fr\)\);[^}]*grid-template-rows: 44px 16px;[^}]*gap: 4px 2px/,
     );
     expect(mobile).toMatch(
-      /:deep\(\.graph-view-switch\)\s*\{[^}]*grid-column: 1 \/ span 2;[^}]*grid-row: 1/,
+      /:deep\(\.graph-toolbar__activity\)\s*\{[^}]*grid-column: 1 \/ span 2;[^}]*grid-row: 1/,
     );
     expect(mobile).toMatch(
       /:deep\(\.graph-toolbar > \.icon-button\)\s*\{[^}]*grid-row: 1/,
@@ -271,10 +273,7 @@ describe("RunPage runtime presentation", () => {
       expect(cellWidth * 2 + 2).toBeGreaterThanOrEqual(2 * 44 + 5);
     }
     expect(mobile).toMatch(
-      /\.run-workspace-toolbar,[\s\S]*?\.run-workspace--activity \.run-workspace-toolbar\s*\{[^}]*top: 8px;[^}]*left: 8px;[^}]*transform: none/,
-    );
-    expect(source).toMatch(
-      /@media \(min-width: 761px\)[\s\S]*?\.run-workspace--activity \.run-workspace-toolbar\s*\{\s*top: 70px/,
+      /\.run-workspace-toolbar\s*\{[^}]*top: 8px;[^}]*left: 8px;[^}]*transform: none/,
     );
   });
 
@@ -304,7 +303,6 @@ describe("RunPage runtime presentation", () => {
     const routeProjectRef = { value: undefined as string | undefined };
     const graph = { value: { runRef: "run_fixture", sequence: 13 } };
     const activityOpen = { value: false };
-    const nodeDetailsOpen = { value: false };
     const transcriptReadProblem = { value: undefined as unknown };
     const loadRunTranscript = vi.fn(
       (ref: string, signal: AbortSignal) =>
@@ -332,7 +330,6 @@ describe("RunPage runtime presentation", () => {
       graph,
       platform,
       activityOpen,
-      nodeDetailsOpen,
       transcriptReadProblem,
       ownerRequestSignal: () => owner.signal,
       AbortController,
@@ -347,7 +344,6 @@ describe("RunPage runtime presentation", () => {
       platform,
       history,
       activityOpen,
-      nodeDetailsOpen,
       owner,
       pending,
       loadRunTranscript,
@@ -361,7 +357,7 @@ describe("RunPage runtime presentation", () => {
     state.api.refreshTranscriptHistory();
     expect(state.loadRunTranscript).not.toHaveBeenCalled();
     state.history.run_fixture = 2;
-    state.nodeDetailsOpen.value = true;
+    state.activityOpen.value = true;
     state.api.refreshTranscriptHistory();
     expect(state.loadRunTranscript).toHaveBeenCalledTimes(1);
     expect(state.pending[0]?.ref).toBe("run_fixture");
@@ -369,7 +365,7 @@ describe("RunPage runtime presentation", () => {
     state.pending[0]?.resolve();
     await vi.waitFor(() => state.api.refreshTranscriptHistory());
     expect(state.loadRunTranscript).toHaveBeenCalledTimes(1);
-    expect(state.source).toContain(':history-problem="transcriptProblem"');
+    expect(state.source).toContain(':problem="transcriptProblem"');
     expect(state.source).toContain("closeTranscriptRead();");
   });
 
@@ -377,7 +373,7 @@ describe("RunPage runtime presentation", () => {
     const state = transcriptReader();
     state.run.value = { ...state.run.value, ref: "run_child" };
     delete state.platform.runs.run_fixture;
-    state.nodeDetailsOpen.value = true;
+    state.activityOpen.value = true;
     state.api.refreshTranscriptHistory();
 
     expect(state.platform.loadGraphRunMetadata).toHaveBeenCalledWith(
@@ -503,6 +499,8 @@ describe("RunPage runtime presentation", () => {
         mutationGeneration: 1,
         routeProjectRef: { value: "prj_fixture" },
         turnAttachmentComposer: { value: { finalize, clear } },
+        canAttachToTurn: { value: true },
+        turnAttachmentScopeKey: { value: "fixture-scope" },
         selectedNode: { value: undefined },
         problem: { value: undefined },
         mutationCurrent: () => true,
@@ -534,7 +532,7 @@ describe("RunPage runtime presentation", () => {
         },
       ],
     });
-    await router.push("/runs/run_public_example");
+    await router.push("/runs/run_public_example?nodeRef=nod_public_example");
     await router.isReady();
 
     const platform = usePlatformStore(pinia);
@@ -657,10 +655,11 @@ describe("RunPage runtime presentation", () => {
     expect(html).toContain("Завершён");
     expect(html).toContain("status-badge--success");
     expect(html).toContain("Требует внимания");
-    expect(html).toContain("Координатор запуска");
+    expect(html).toContain("Аналитик");
     expect(html).toContain("История событий временно недоступна");
     expect(html).toContain("Граф выполнения");
     expect(html).toContain("run-page-body");
+    expect(html).toContain("Ход работы · Аналитик");
     expect(html).toContain("run-workspace");
     expect(html).toContain("run-canvas-summary");
     expect(html).toContain("run-canvas-summary__heading");

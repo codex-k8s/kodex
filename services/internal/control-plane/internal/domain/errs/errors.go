@@ -31,6 +31,9 @@ var (
 	// ErrFreshAuthenticationRequired identifies an operation requiring fresh authentication rather than accepting the age of the existing session.
 	// ErrFreshAuthenticationRequired обозначает операцию, требующую свежей аутентификации вместо принятия возраста существующей сессии.
 	ErrFreshAuthenticationRequired = errors.New("fresh authentication required")
+	// ErrOIDCAccessPending identifies a verified first-time account awaiting an application assignment.
+	// ErrOIDCAccessPending обозначает подтверждённую учётную запись в ожидании назначения.
+	ErrOIDCAccessPending = errors.New("OIDC account awaits access assignment")
 	// ErrForbidden classifies denied authority for an operation; wrapping must preserve its identity without exposing private policy diagnostics.
 	// ErrForbidden классифицирует отказ в полномочии на операцию; обёртка должна сохранять идентичность ошибки, не раскрывая закрытую диагностику политики.
 	ErrForbidden = errors.New("forbidden")

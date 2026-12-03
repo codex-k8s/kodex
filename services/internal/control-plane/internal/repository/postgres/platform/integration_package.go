@@ -103,6 +103,11 @@ func (repository *Repository) projectConnectionPackage(ctx context.Context, quer
 			item.MaskedCredentialsState = "NOT_CONFIGURED"
 		}
 		item.CredentialDelivery, err = repository.credentialDeliveryForExactPackageSnapshot(item.DefinitionKey, item.DefinitionVersion, item.DefinitionDigest, "", "")
+		if current, ok := repository.integrationDefinitions[item.DefinitionKey]; ok {
+			if exact, ok := integrationpackage.ResolveShippedRevision(current, item.DefinitionVersion, item.DefinitionDigest); ok {
+				projectConnectionFieldText(item, exact)
+			}
+		}
 		return err
 	}
 	if err != nil || (format != "JSON" && format != "YAML") {
@@ -117,6 +122,7 @@ func (repository *Repository) projectConnectionPackage(ctx context.Context, quer
 		return err
 	}
 	item.DefinitionName = definition.Spec.Name
+	projectConnectionFieldText(item, definition)
 	item.CredentialSecretKey = ""
 	if definition.RequiresConnectionCredential() {
 		item.CredentialSecretKey = definition.Spec.Credential.SecretKey
@@ -133,6 +139,15 @@ func (repository *Repository) projectConnectionPackage(ctx context.Context, quer
 		}
 	}
 	return nil
+}
+
+// projectConnectionFieldText preserves the field schema and text of the exact bound package.
+// projectConnectionFieldText сохраняет схему и тексты полей точного привязанного пакета.
+func projectConnectionFieldText(item *entity.IntegrationConnection, definition integrationpackage.Package) {
+	item.ConfigurationFields = integrationConfigurationFields(definition.Spec.ConfigurationFields)
+	if credential := definition.Spec.Credential; credential != nil {
+		item.CredentialLocalized = integrationpackage.CloneLocalizedFieldText(credential.Localized)
+	}
 }
 
 // integrationPackage uses a compatible shipped revision except the nonexecutable openapi-mcp

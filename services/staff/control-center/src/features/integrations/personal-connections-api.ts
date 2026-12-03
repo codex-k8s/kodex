@@ -10,6 +10,7 @@ import { isRecord } from "@/shared/lib/exact-object";
 import {
   configurePersonalIntegrationCredential,
   createPersonalIntegrationCredential,
+  getIntegrationConnection,
   listPersonalIntegrationConnections,
   revokePersonalIntegrationCredential,
   testPersonalIntegrationCredential,
@@ -31,6 +32,49 @@ const states = new Set([
   "REVOKED",
   "EXPIRED",
 ]);
+
+export async function loadPersonalGitHubSetup(
+  connectionRef: string,
+  signal: AbortSignal,
+) {
+  if (!/^int_[A-Za-z0-9_-]{8,96}$/.test(connectionRef))
+    throw new Error("GitHub setup connection reference is invalid");
+  const { data: connection } = await unwrap(
+    getIntegrationConnection({
+      path: { connectionRef },
+      signal: requestSignal(signal),
+    }),
+  );
+  if (
+    connection.ref !== connectionRef ||
+    connection.definitionKey !== "github" ||
+    connection.credentialPolicy !== "INITIATOR_REQUIRED" ||
+    connection.state === "DELETED"
+  )
+    throw new Error("GitHub personal setup does not match the connection");
+  const seen = new Set<string>();
+  let token: string | undefined;
+  do {
+    signal.throwIfAborted();
+    const page = await loadPersonalConnections(connection.name, token, signal);
+    const item = page.items.find(
+      (candidate) => candidate.connectionRef === connectionRef,
+    );
+    if (item) {
+      if (
+        item.definitionKey !== "github" ||
+        item.policy !== "INITIATOR_REQUIRED" ||
+        item.connectionVersion !== connection.version
+      )
+        throw new Error("GitHub personal connection scope changed");
+      return { items: [item], nextPageToken: "", connection };
+    }
+    token = page.nextPageToken || undefined;
+    if (token && seen.has(token)) break;
+    if (token) seen.add(token);
+  } while (token);
+  throw new Error("The personal GitHub connection is unavailable");
+}
 
 // Повторное значение и owner/Secret metadata не входят в сохраняемую UI-проекцию.
 export function personalCredentialView(

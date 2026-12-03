@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/libs/go/sshcompose"
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
 	"google.golang.org/protobuf/proto"
@@ -366,6 +367,12 @@ func candidatePageView(v candidatePage, c *cp.IntegrationGrantCandidateContext, 
 				return nil, false
 			}
 			item := map[string]any{"capability": capability}
+			if len(i.ResourceScope) != 0 {
+				if !validGrantCandidateResourceScope(i) {
+					return nil, false
+				}
+				item["resourceScope"] = i.ResourceScope
+			}
 			if i.CurrentGrantRef != "" {
 				item["currentGrantRef"] = i.CurrentGrantRef
 				item["currentGrantVersion"] = i.CurrentGrantVersion
@@ -387,6 +394,31 @@ func candidatePageView(v candidatePage, c *cp.IntegrationGrantCandidateContext, 
 		result["nextPageToken"] = next
 	}
 	return result, true
+}
+
+// validGrantCandidateResourceScope bounds the owner's public scope and validates special managed targets.
+// validGrantCandidateResourceScope ограничивает публичную область владельца и проверяет управляемые цели.
+func validGrantCandidateResourceScope(item *cp.IntegrationGrantCapabilityCandidate) bool {
+	values := item.ResourceScope
+	if !item.Grantable || len(values) > 9 {
+		return false
+	}
+	for key, value := range values {
+		if !validSearchText(key, 1, 120) || !validSearchText(value, 1, 349528) {
+			return false
+		}
+	}
+	if item.Capability.ResourceKind == cp.IntegrationResourceKind_INTEGRATION_RESOURCE_KIND_KUBERNETES_TARGET {
+		return len(values) == 1 && integrationpackage.ValidateKubernetesCandidateScope(item.Capability.Operation, values) == nil
+	}
+	if len(values) == 9 {
+		if item.Capability.ResourceKind != cp.IntegrationResourceKind_INTEGRATION_RESOURCE_KIND_SSH_TARGET {
+			return false
+		}
+		_, err := sshcompose.TargetFromResourceScope(values)
+		return err == nil
+	}
+	return true
 }
 
 // candidateCapabilityView validates bounded capability metadata and a closed set of input-field types, then maps the protobuf while preserving literal description/labels/help and explicit empty fields. Risk/approval/resource enums must appear in the mapping; the result describes a capability and cannot execute it.

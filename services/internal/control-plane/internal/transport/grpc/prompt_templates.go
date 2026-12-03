@@ -51,8 +51,16 @@ func (server *Server) PreviewPromptTemplate(ctx context.Context, request *contro
 		return nil, err
 	}
 	previewContext := castPromptPreviewContext(request.GetContext())
-	result, err := server.service.PreviewPromptTemplateWithContext(ctx, p, request.GetTemplate(), request.GetTargetKind(),
-		request.GetTargetRef(), request.GetIncludeFullMaterialization(), previewContext, request.GetExpectedContextDigest())
+	var result promptservice.Materialization
+	if request.GetEditorMode() {
+		if request.GetTargetKind() != promptservice.TargetAgent || request.GetIncludeFullMaterialization() {
+			return nil, transportError(errs.ErrInvalid)
+		}
+		result, err = server.service.PreviewAgentInstructionEditor(ctx, p, request.GetTemplate(), request.GetTargetRef(), previewContext, request.GetExpectedContextDigest())
+	} else {
+		result, err = server.service.PreviewPromptTemplateWithContext(ctx, p, request.GetTemplate(), request.GetTargetKind(),
+			request.GetTargetRef(), request.GetIncludeFullMaterialization(), previewContext, request.GetExpectedContextDigest())
+	}
 	if err != nil {
 		if errors.Is(err, errs.ErrInvalid) && len(result.Diagnostics) > 0 {
 			return nil, promptTemplateError(result.Diagnostics)
@@ -109,7 +117,8 @@ func castPromptMaterialization(result promptservice.Materialization, full bool) 
 	response := &controlplanev1.PreviewPromptTemplateResponse{SafePreview: promptservice.SafePreview(result.SafePrompt),
 		Complete:    result.Complete,
 		TemplateRef: result.TemplateRef, TemplateDigest: result.TemplateDigest,
-		MaterializationDigest: result.Digest, EffectiveCapabilities: result.EffectiveCapabilities}
+		MaterializationDigest: result.Digest, EffectiveCapabilities: result.EffectiveCapabilities,
+		EditorPreview: result.EditorPreview, ExampleVariables: result.ExampleVariables}
 	if full {
 		response.FullMaterializedPrompt = result.Prompt
 	}

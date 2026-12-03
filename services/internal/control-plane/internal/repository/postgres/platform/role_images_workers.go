@@ -195,7 +195,7 @@ func (repository *Repository) claimBuild(ctx context.Context, principal value.Pr
 		principal.CredentialRevision, expiresAt)
 	build, err := scanBuild(tx.QueryRow(ctx, queryRoleImagesClaimBuild,
 		current.organizationID, buildID, version, attempt, principal.CallerWorkload,
-		principal.CredentialRevision, fence, tokenDigest(token), expiresAt))
+		principal.CredentialRevision, fence, tokenDigest(token), expiresAt), false)
 	if err != nil {
 		return entity.ImageBuildClaim{}, mapRoleImageWriteError(err)
 	}
@@ -432,7 +432,7 @@ func (repository *Repository) reportBuildProgress(ctx context.Context, input rol
 		return entity.ImageBuild{}, err
 	}
 	if err := tx.QueryRow(ctx, queryRoleImagesProgressBuild, current.organizationID, locked.ID,
-		locked.Build.Version, input.Stage, input.ProgressPercent).Scan(&locked.Build.Version,
+		locked.Build.Version, input.Stage, input.ProgressPercent, input.GeneratedDockerfile).Scan(&locked.Build.Version,
 		&locked.Build.Stage, &locked.Build.ProgressPercent, &locked.Build.UpdatedAt); err != nil {
 		return entity.ImageBuild{}, mapRoleImageWriteError(err)
 	}

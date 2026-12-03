@@ -100,25 +100,27 @@ type Spec struct {
 // Credential описывает ровно один generic secret key либо private broker purpose без values.
 // У broker identity нет generic Secret key; token reader не может её доставлять.
 type Credential struct {
-	SecretKey     string `yaml:"secretKey,omitempty" json:"secretKey,omitempty"`
-	Kind          string `yaml:"kind" json:"kind"`
-	BrokerPurpose string `yaml:"brokerPurpose,omitempty" json:"brokerPurpose,omitempty"`
+	SecretKey     string               `yaml:"secretKey,omitempty" json:"secretKey,omitempty"`
+	Kind          string               `yaml:"kind" json:"kind"`
+	BrokerPurpose string               `yaml:"brokerPurpose,omitempty" json:"brokerPurpose,omitempty"`
+	Localized     map[string]FieldText `yaml:"localized,omitempty" json:"localized,omitempty"`
 }
 
 // Field constrains one named scalar configuration, input or output value before adapter use.
 // Field ограничивает именованное скалярное значение конфигурации, ввода или вывода до вызова адаптера.
 type Field struct {
-	Key           string   `yaml:"key" json:"key"`
-	Label         string   `yaml:"label,omitempty" json:"label,omitempty"`
-	Help          string   `yaml:"help,omitempty" json:"help,omitempty"`
-	Type          string   `yaml:"type" json:"type"`
-	Format        string   `yaml:"format,omitempty" json:"format,omitempty"`
-	Required      bool     `yaml:"required" json:"required"`
-	MaximumLength int      `yaml:"maximumLength,omitempty" json:"maximumLength,omitempty"`
-	AllowEmpty    bool     `yaml:"allowEmpty,omitempty" json:"allowEmpty,omitempty"`
-	Minimum       int64    `yaml:"minimum,omitempty" json:"minimum,omitempty"`
-	Maximum       int64    `yaml:"maximum,omitempty" json:"maximum,omitempty"`
-	AllowedValues []string `yaml:"allowedValues,omitempty" json:"allowedValues,omitempty"`
+	Key           string               `yaml:"key" json:"key"`
+	Label         string               `yaml:"label,omitempty" json:"label,omitempty"`
+	Help          string               `yaml:"help,omitempty" json:"help,omitempty"`
+	Localized     map[string]FieldText `yaml:"localized,omitempty" json:"localized,omitempty"`
+	Type          string               `yaml:"type" json:"type"`
+	Format        string               `yaml:"format,omitempty" json:"format,omitempty"`
+	Required      bool                 `yaml:"required" json:"required"`
+	MaximumLength int                  `yaml:"maximumLength,omitempty" json:"maximumLength,omitempty"`
+	AllowEmpty    bool                 `yaml:"allowEmpty,omitempty" json:"allowEmpty,omitempty"`
+	Minimum       int64                `yaml:"minimum,omitempty" json:"minimum,omitempty"`
+	Maximum       int64                `yaml:"maximum,omitempty" json:"maximum,omitempty"`
+	AllowedValues []string             `yaml:"allowedValues,omitempty" json:"allowedValues,omitempty"`
 }
 
 // NetworkDestination pins a static host or validated configuration field to one port and TLS mode.
@@ -159,6 +161,7 @@ type Capability struct {
 	AllowedApprovalPolicies []string               `yaml:"allowedApprovalPolicies" json:"allowedApprovalPolicies"`
 	ResourceScope           ResourceScope          `yaml:"resourceScope" json:"resourceScope"`
 	ApprovalScope           *ApprovalScopeContract `yaml:"approvalScope,omitempty" json:"approvalScope,omitempty"`
+	PreviewFields           []EffectPreviewField   `yaml:"previewFields,omitempty" json:"previewFields,omitempty"`
 	InputFields             []Field                `yaml:"inputFields" json:"inputFields"`
 	OutputFields            []Field                `yaml:"outputFields" json:"outputFields"`
 	Execution               Execution              `yaml:"execution" json:"execution"`
@@ -807,6 +810,10 @@ func validate(result *Package) error {
 	if !validConnectionCredential(result.Spec.Adapter, result.Spec.Credential) {
 		return errors.New("integration package credential is invalid")
 	}
+	if credential := result.Spec.Credential; credential != nil && len(credential.Localized) > 0 &&
+		(credential.SecretKey == "" || !validLocalizedFieldText(credential.Localized, nil)) {
+		return errors.New("integration package credential localization is invalid")
+	}
 	configurationKeys, err := validateFields(result.Spec.ConfigurationFields)
 	if err != nil {
 		return err
@@ -901,6 +908,11 @@ func validate(result *Package) error {
 		} else if capability.OpenAPI != nil || capability.Execution.Idempotency == string(IdempotencyOneAttempt) && result.Spec.Adapter != string(AdapterKubernetes) && !(result.Spec.Adapter == string(AdapterSSHTarget) && result.Metadata.Key == SSHExecuteDefinitionKey && capability.Operation == "ssh.execute") {
 			return errors.New("integration capability exceeds adapter contract")
 		}
+		if len(capability.PreviewFields) > 0 {
+			if _, err := capability.EffectPreviewInputs(); err != nil {
+				return err
+			}
+		}
 		if _, exists := capabilityOperations[capability.Operation]; exists {
 			return errors.New("integration package operation is duplicated")
 		}
@@ -962,6 +974,12 @@ func validateFields(fields []Field) (map[string]struct{}, error) {
 				return nil, errors.New("integration package allowed field value is duplicated")
 			}
 			seenValues[allowed] = struct{}{}
+		}
+		if field.Type == "BOOLEAN" {
+			seenValues["true"], seenValues["false"] = struct{}{}, struct{}{}
+		}
+		if !validLocalizedFieldText(field.Localized, seenValues) {
+			return nil, errors.New("integration package field localization is invalid")
 		}
 		if _, exists := keys[field.Key]; exists {
 			return nil, errors.New("integration package field key is duplicated")

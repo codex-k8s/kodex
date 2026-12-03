@@ -19,7 +19,7 @@ import { usePlatformStore } from "@/features/platform/store";
 import type { BootstrapState } from "@/shared/api/generated/openapi/types.gen";
 import { imageAdmissionFailureFixture } from "@/test-utils/image-admission-failure-fixture";
 
-const recipe: RoleImageRecipe = {
+const recipe = {
   scopeKind: "PROJECT",
   organizationRef: "org_synthetic",
   sourceAvailable: true,
@@ -35,7 +35,7 @@ const recipe: RoleImageRecipe = {
   nextActions: ["OPEN"],
   createdAt: "2026-09-05T00:00:00Z",
   updatedAt: "2026-09-05T00:00:00Z",
-};
+} satisfies RoleImageRecipe;
 describe("role image catalog store", () => {
   beforeEach(() => {
     setActivePinia(createPinia());

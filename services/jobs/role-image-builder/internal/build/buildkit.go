@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract/roleimagebuild"
 	controlclient "github.com/codex-k8s/kodex/services/jobs/role-image-builder/internal/clients/controlplane"
 )
 
@@ -220,9 +221,10 @@ func buildKitReadinessOutput(directory string) string {
 func (executor *Executor) Prepare(
 	ctx context.Context,
 	input *controlplanev1.RoleImageBuildInput,
-	beforeContextValidation func() error,
+	beforeContextValidation func(string) error,
 ) (*Prepared, string, error) {
 	reason := ""
+	source, sourceErr := roleimagebuild.ParseSource(input.GetDockerfile(), input.GetBaseImageReference()+"@"+input.GetBaseImageDigest())
 	switch {
 	case !validBuildOwner(input):
 		reason = inputReasonOwnerScope
@@ -244,7 +246,7 @@ func (executor *Executor) Prepare(
 		reason = inputReasonRuntimeContract
 	case !strings.HasPrefix(input.GetContextRef(), "oci://"):
 		reason = inputReasonContextRef
-	case strings.ContainsAny(input.GetInstallationBlock(), "\x00\r") || !validOwnerDockerfile(input):
+	case strings.ContainsAny(input.GetInstallationBlock(), "\x00\r") || sourceErr != nil:
 		reason = inputReasonOwnerDockerfile
 	}
 	if reason != "" {
@@ -263,7 +265,14 @@ func (executor *Executor) Prepare(
 			_ = os.RemoveAll(root)
 		}
 	}()
-	diagnostic, err := executor.materializer.Materialize(ctx, root, input, beforeContextValidation)
+	rendered := dockerfile(input, source, executor.config.FrontendRepository, executor.config.TrustedRoleBaseRepository, executor.config.TrustedRoleBaseDigest)
+	report := func() error {
+		if beforeContextValidation == nil {
+			return nil
+		}
+		return beforeContextValidation(string(rendered))
+	}
+	diagnostic, err := executor.materializer.Materialize(ctx, root, input, report)
 	if err != nil {
 		return nil, diagnostic, err
 	}
@@ -273,10 +282,7 @@ func (executor *Executor) Prepare(
 	if err := os.MkdirAll(prepared.dockerfile, 0o700); err != nil {
 		return nil, "ARCHIVE_REJECTED", ErrInvalidContext
 	}
-	if err := os.WriteFile(filepath.Join(prepared.dockerfile, "Dockerfile"), dockerfile(
-		input, executor.config.FrontendRepository, executor.config.TrustedRoleBaseRepository,
-		executor.config.TrustedRoleBaseDigest,
-	), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(prepared.dockerfile, "Dockerfile"), rendered, 0o600); err != nil {
 		return nil, "ARCHIVE_REJECTED", ErrInvalidContext
 	}
 	if err := os.MkdirAll(prepared.installation, 0o700); err != nil {
@@ -471,85 +477,29 @@ func ownerReference(value, prefix string) bool {
 
 // dockerfile wraps previously validated owner source with pinned runtime restoration and a no-network inventory stage.
 // The inventory reads the finalized rootfs through a read-only mount; only its manifest is copied into the final image.
-// Rendering does not execute the instructions or grant admission, and must follow validOwnerDockerfile validation.
+// Rendering does not execute the instructions or grant admission and takes validated owner source.
 // dockerfile оборачивает ранее проверенный исходник владельца восстановлением закреплённого runtime и этапом инвентаризации без сети.
 // Инвентаризация читает итоговую файловую систему через монтирование только для чтения; в финальный образ копируется лишь её манифест.
-// Формирование текста не исполняет инструкции и не выдаёт допуск; до него требуется проверка validOwnerDockerfile.
+// Формирование текста не исполняет инструкции и не выдаёт допуск. На вход подаётся проверенный исходник.
 func dockerfile(
 	input *controlplanev1.RoleImageBuildInput,
+	source roleimagebuild.Source,
 	frontendRepository, trustedRuntimeRepository, trustedRuntimeDigest string,
 ) []byte {
 	mounts := []string{
 		"--mount=type=bind,target=/workspace/source,readonly",
 		"--mount=type=bind,from=kodex-install,source=install.sh,target=/run/kodex/install.sh,readonly",
 	}
-	return []byte(fmt.Sprintf("# syntax=%s@sha256:%s\nFROM %s@%s AS trusted-runtime\n%s\nUSER root\nRUN %s /bin/sh /run/kodex/install.sh\nCOPY --from=trusted-runtime /usr/local/bin/kodex-init /usr/local/bin/kodex-init\nCOPY --from=trusted-runtime /usr/local/bin/kodex-agent-runner /usr/local/bin/kodex-agent-runner\nUSER 10001:10001\nENTRYPOINT [\"/usr/local/bin/kodex-init\",\"entrypoint\",\"/usr/local/bin/kodex-agent-runner\"]\nCMD [\"runtime-session\"]\nLABEL kodex.dev/spec-sha256=%q kodex.dev/runtime-contract-sha256=%q\nFROM kodex-final-rootfs AS kodex-tool-probe\nUSER root\nRUN --network=none --mount=type=bind,from=kodex-final-rootfs,source=/,target=/image,readonly [\"/usr/local/bin/kodex-agent-runner\",\"image-tool-inventory\",%q,%q,%q]\nFROM kodex-final-rootfs\nCOPY --from=kodex-tool-probe /tmp/kodex-tool-inventory.json /usr/share/kodex/tool-inventory.json\n",
-		frontendRepository, input.GetFrontendSha256(), trustedRuntimeRepository, trustedRuntimeDigest,
-		finalRootStage(input.GetDockerfile()), strings.Join(mounts, " "), input.GetSpecSha256(),
+	ownerStage, rootfsAlias, multiStage := source.FinalStage()
+	trustedStage := fmt.Sprintf("FROM %s@%s AS trusted-runtime\n", trustedRuntimeRepository, trustedRuntimeDigest)
+	stages := trustedStage + strings.TrimSpace(ownerStage)
+	if multiStage {
+		// В многостадийном Dockerfile COPY --from использует исходные номера стадий владельца.
+		stages = ownerStage + "\n" + trustedStage
+	}
+	return []byte(fmt.Sprintf("# syntax=%s@sha256:%s\n%s\nFROM %s AS kodex-final-rootfs\nUSER root\nRUN %s /bin/sh /run/kodex/install.sh\nCOPY --from=trusted-runtime /usr/local/bin/kodex-init /usr/local/bin/kodex-init\nCOPY --from=trusted-runtime /usr/local/bin/kodex-agent-runner /usr/local/bin/kodex-agent-runner\nUSER 10001:10001\nENTRYPOINT [\"/usr/local/bin/kodex-init\",\"entrypoint\",\"/usr/local/bin/kodex-agent-runner\"]\nCMD [\"runtime-session\"]\nLABEL kodex.dev/spec-sha256=%q kodex.dev/runtime-contract-sha256=%q\nFROM kodex-final-rootfs AS kodex-tool-probe\nUSER root\nRUN --network=none --mount=type=bind,from=kodex-final-rootfs,source=/,target=/image,readonly [\"/usr/local/bin/kodex-agent-runner\",\"image-tool-inventory\",%q,%q,%q]\nFROM kodex-final-rootfs\nCOPY --from=kodex-tool-probe /tmp/kodex-tool-inventory.json /usr/share/kodex/tool-inventory.json\n",
+		frontendRepository, input.GetFrontendSha256(), stages, rootfsAlias, strings.Join(mounts, " "), input.GetSpecSha256(),
 		input.GetRoleRuntimeContractSha256(), input.GetSpecSha256(), input.GetImmutableBuildSha256(), input.GetRoleRuntimeContractSha256()))
-}
-
-// finalRootStage retains the first FROM alias or assigns one, then appends the canonical finalized-rootfs stage.
-// It assumes the caller already enforced the single-stage owner Dockerfile constraints and is not a general parser.
-// finalRootStage сохраняет псевдоним первого FROM либо назначает его, затем добавляет канонический этап итоговой файловой системы.
-// Предполагается предварительная проверка ограничений одноэтапного Dockerfile владельца; это не универсальный парсер.
-func finalRootStage(source string) string {
-	lines := strings.Split(strings.TrimSpace(source), "\n")
-	alias := "kodex-user-rootfs"
-	for index, line := range lines {
-		fields := strings.Fields(strings.TrimSpace(line))
-		if len(fields) >= 2 && strings.EqualFold(fields[0], "FROM") {
-			if len(fields) == 4 {
-				alias = fields[3]
-			} else {
-				lines[index] = "FROM " + fields[1] + " AS " + alias
-			}
-			break
-		}
-	}
-	return strings.Join(lines, "\n") + "\nFROM " + alias + " AS kodex-final-rootfs"
-}
-
-// validOwnerDockerfile bounds source to 256 KiB, rejects syntax overrides and requires one exact pinned FROM.
-// Instructions before FROM and reserved aliases are rejected; later instructions are not generally sandboxed here.
-// validOwnerDockerfile ограничивает исходник 256 КиБ, отклоняет переопределение синтаксиса и требует один точно закреплённый FROM.
-// Инструкции до FROM и зарезервированные псевдонимы отклоняются; общей изоляции последующих инструкций здесь нет.
-func validOwnerDockerfile(input *controlplanev1.RoleImageBuildInput) bool {
-	dockerfile := input.GetDockerfile()
-	if dockerfile == "" || len(dockerfile) > 256<<10 || strings.ContainsAny(dockerfile, "\x00\r") {
-		return false
-	}
-	expectedBase := input.GetBaseImageReference() + "@" + input.GetBaseImageDigest()
-	foundFrom := false
-	for _, rawLine := range strings.Split(dockerfile, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if line == "" {
-			continue
-		}
-		lower := strings.ToLower(line)
-		if strings.HasPrefix(lower, "# syntax=") || strings.HasPrefix(lower, "#syntax=") {
-			return false
-		}
-		if strings.HasPrefix(line, "#") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) > 0 && strings.EqualFold(fields[0], "FROM") {
-			if foundFrom || len(fields) != 2 && len(fields) != 4 || fields[1] != expectedBase ||
-				len(fields) == 4 && !strings.EqualFold(fields[2], "AS") || strings.HasSuffix(line, "\\") {
-				return false
-			}
-			foundFrom = true
-			if len(fields) == 4 && (strings.HasPrefix(strings.ToLower(fields[3]), "kodex-") || strings.EqualFold(fields[3], "trusted-runtime")) {
-				return false
-			}
-			continue
-		}
-		if !foundFrom {
-			return false
-		}
-	}
-	return foundFrom
 }
 
 // installationScript renders manager-specific local package installs, tool copies and the owner's installation block.

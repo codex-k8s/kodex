@@ -247,9 +247,7 @@ export async function loadRoleImageRevisionPage(
 
 export async function createRoleImage(
   scope: RoleImageResourceScope,
-  input: Omit<RoleImageRecipeCreateInput, "roleDefinitionRef"> & {
-    roleDefinitionRef?: string;
-  },
+  input: RoleImageRecipeCreateInput,
 ): Promise<RoleImageRecipe> {
   const owner = runtimeResourceOwnerBoundary(scope);
   const resolved = roleImageRuntimeScope(scope);
@@ -270,20 +268,14 @@ export async function createRoleImage(
       ).data,
       (value) => [value],
     );
-  if (!input.roleDefinitionRef)
-    throw new Error("Project role definition is required");
   const projectRef = resolved.projectRef;
-  const body: RoleImageRecipeCreateInput = {
-    ...input,
-    roleDefinitionRef: input.roleDefinitionRef,
-  };
   return checkedRoleImageReadback(
     owner,
     (
       await mutate((headers) =>
         createRoleImageRecipe({
           path: { projectRef },
-          body,
+          body: input,
           headers: {
             "Idempotency-Key": headers["Idempotency-Key"],
             "X-CSRF-Token": headers["X-CSRF-Token"],

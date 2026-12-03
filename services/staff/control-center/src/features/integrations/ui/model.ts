@@ -3,16 +3,50 @@ import type {
   IntegrationDefinition,
   IntegrationGrant,
   IntegrationCapability,
+  MyEmailMailbox,
   NextAction,
+  PersonalIntegrationConnection,
 } from "@/shared/api/generated/openapi/types.gen";
 
 export type IntegrationsSection =
   | "CONNECTIONS"
-  | "PERSONAL"
   | "COMMUNICATIONS"
   | "CATALOG"
-  | "GRANTS"
-  | "APPROVALS";
+  | "GRANTS";
+
+export type IntegrationConnectionFilter = "ALL" | "SHARED" | "MINE";
+
+interface ConnectionRow {
+  ref: string;
+  shared?: IntegrationConnection;
+  personal?: PersonalIntegrationConnection;
+  mailbox?: MyEmailMailbox;
+}
+
+export function integrationConnectionRows(
+  shared: readonly IntegrationConnection[],
+  personal: readonly PersonalIntegrationConnection[],
+  mailboxes: readonly MyEmailMailbox[],
+): ConnectionRow[] {
+  const rows = new Map<string, ConnectionRow>();
+  for (const connection of shared)
+    rows.set(connection.ref, { ref: connection.ref, shared: connection });
+  for (const connection of personal) {
+    if (
+      connection.definitionKey === "email" ||
+      (connection.policy !== "INITIATOR_REQUIRED" && !connection.credential)
+    )
+      continue;
+    const ref = connection.connectionRef;
+    rows.set(ref, { ...rows.get(ref), ref, personal: connection });
+  }
+  for (const mailbox of mailboxes) {
+    if (mailbox.ownership.policy !== "INITIATOR_REQUIRED") continue;
+    const ref = mailbox.ownership.connectionRef;
+    rows.set(ref, { ...rows.get(ref), ref, mailbox });
+  }
+  return [...rows.values()];
+}
 
 const approvalPolicies: readonly IntegrationCapability["approvalPolicy"][] = [
   "NONE",
@@ -225,4 +259,13 @@ export function connectionAllows(
   action: NextAction,
 ): boolean {
   return connection.nextActions.includes(action);
+}
+
+export function canEditIntegrationConnection(
+  connection: IntegrationConnection,
+): boolean {
+  return (
+    connectionAllows(connection, "EDIT") ||
+    connectionAllows(connection, "UPDATE")
+  );
 }

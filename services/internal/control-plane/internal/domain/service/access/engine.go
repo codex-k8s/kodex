@@ -240,8 +240,12 @@ func ValidateConditions(conditions entity.AccessConditions, now time.Time) error
 func Evaluate(subject entity.AccessSubject, permissionKey string, target entity.AccessScope, ownerSubjectRef string, bindings []entity.AccessBinding, at time.Time) entity.EffectiveAccessDecision {
 	decision := entity.EffectiveAccessDecision{PermissionKey: permissionKey, Target: target}
 	definition, known := Permission(permissionKey)
-	if !known || ValidateScope(target) != nil || !contains(definition.ResourceKinds, target.ResourceKind) {
+	if !known || ValidateScope(target) != nil {
 		decision.Explanation = []entity.AccessExplanationStep{{Code: "NO_ALLOW_BINDING", SourceKind: subject.Kind}}
+		return decision
+	}
+	if !contains(definition.ResourceKinds, target.ResourceKind) {
+		decision.Explanation = []entity.AccessExplanationStep{{Code: "PERMISSION_NOT_APPLICABLE", SourceKind: subject.Kind}}
 		return decision
 	}
 	for _, binding := range bindings {

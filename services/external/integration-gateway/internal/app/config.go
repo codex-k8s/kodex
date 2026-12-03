@@ -94,7 +94,7 @@ func loadConfig() (Config, error) {
 // The optional local OpenAPI route requires the trusted-cluster profile, its exact HTTPS host and a normalized absolute CA path.
 // RU: Необязательный локальный OpenAPI-маршрут требует trusted-cluster профиля, точного HTTPS-хоста и нормализованного абсолютного пути CA.
 func (config Config) validate() error {
-	if config.SSHInvocationCapacity > 4 {
+	if config.SSHInvocationCapacity > 4 || (config.RPCProfile == transportprofile.TrustedCluster && config.SSHInvocationCapacity != 0) {
 		return errors.New("SSH invocation capacity is invalid")
 	}
 	if err := integration.ValidateObservabilityQualificationConfiguration(config.ObservabilityQualificationFile, config.ObservabilityQualificationSHA256); err != nil {

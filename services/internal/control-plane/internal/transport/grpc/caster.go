@@ -7,6 +7,7 @@ import (
 	"time"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	repository "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -535,7 +536,8 @@ func integrationResourceKind(value string) controlplanev1.IntegrationResourceKin
 // castIntegrationField отображает ограничения поля ввода и копирует допустимые значения, сохраняя признаки наличия нулевых минимума и максимума вместо смешения нуля с отсутствием.
 func castIntegrationField(value entity.IntegrationConfigurationField) *controlplanev1.IntegrationConfigurationField {
 	result := &controlplanev1.IntegrationConfigurationField{Key: value.Key, Label: value.Label, Help: value.Help, ValueType: value.ValueType, Required: value.Required, Placeholder: value.Placeholder,
-		Format: value.Format, AllowedValues: append([]string(nil), value.AllowedValues...), MaximumLength: value.MaximumLength}
+		Format: value.Format, AllowedValues: append([]string(nil), value.AllowedValues...), MaximumLength: value.MaximumLength,
+		Localized: castIntegrationFieldText(value.Localized)}
 	if value.Minimum != nil {
 		result.Minimum = *value.Minimum
 		result.HasMinimum = true
@@ -543,6 +545,26 @@ func castIntegrationField(value entity.IntegrationConfigurationField) *controlpl
 	if value.Maximum != nil {
 		result.Maximum = *value.Maximum
 		result.HasMaximum = true
+	}
+	return result
+}
+
+// castIntegrationFieldText copies plain display metadata into a fresh protobuf map.
+// castIntegrationFieldText копирует простые метаданные оформления в новый protobuf map.
+func castIntegrationFieldText(values map[string]integrationpackage.FieldText) map[string]*controlplanev1.IntegrationFieldDisplay {
+	if len(values) == 0 {
+		return nil
+	}
+	result := make(map[string]*controlplanev1.IntegrationFieldDisplay, len(values))
+	for language, value := range values {
+		copy := &controlplanev1.IntegrationFieldDisplay{Label: value.Label, Help: value.Help, Placeholder: value.Placeholder}
+		if len(value.OptionLabels) > 0 {
+			copy.OptionLabels = make(map[string]string, len(value.OptionLabels))
+			for key, label := range value.OptionLabels {
+				copy.OptionLabels[key] = label
+			}
+		}
+		result[language] = copy
 	}
 	return result
 }
@@ -852,7 +874,8 @@ func castDefinition(value entity.IntegrationDefinition) *controlplanev1.Integrat
 	kind, purpose := castCredentialDelivery(value.CredentialDelivery)
 	result := &controlplanev1.IntegrationDefinition{
 		CredentialDeliveryKind: kind, BrokerIdentityPurpose: purpose,
-		Version: value.Version, NextActions: append([]string{}, value.NextActions...),
+		CredentialLocalized: castIntegrationFieldText(value.CredentialLocalized),
+		Version:             value.Version, NextActions: append([]string{}, value.NextActions...),
 		Key: value.Key, Name: value.Name, Description: value.Description, Category: value.Category, BuiltIn: true, Available: value.Enabled,
 		SchemaVersion: value.SchemaVersion, DefinitionVersion: value.DefinitionVersion,
 		Origin: controlplanev1.IntegrationDefinitionOrigin_INTEGRATION_DEFINITION_ORIGIN_SHIPPED,
@@ -903,13 +926,18 @@ func castConnection(value entity.IntegrationConnection) *controlplanev1.Integrat
 	}
 	result := &controlplanev1.IntegrationConnection{
 		CredentialDeliveryKind: kind, BrokerIdentityPurpose: purpose,
-		CredentialPolicy: controlplanev1.IntegrationCredentialPolicy(controlplanev1.IntegrationCredentialPolicy_value["INTEGRATION_CREDENTIAL_POLICY_"+string(value.CredentialPolicy)]),
-		Ref:              value.Ref, Version: value.Version, DefinitionKey: value.DefinitionKey, Name: value.Name,
+		GithubDiscovery:     castGitHubDiscovery(value.GitHubDiscovery),
+		CredentialLocalized: castIntegrationFieldText(value.CredentialLocalized),
+		CredentialPolicy:    controlplanev1.IntegrationCredentialPolicy(controlplanev1.IntegrationCredentialPolicy_value["INTEGRATION_CREDENTIAL_POLICY_"+string(value.CredentialPolicy)]),
+		Ref:                 value.Ref, Version: value.Version, DefinitionKey: value.DefinitionKey, Name: value.Name,
 		DefinitionVersion: value.DefinitionVersion, DefinitionDigest: value.DefinitionDigest,
 		State: connectionState(value.State), CredentialsConfigured: value.MaskedCredentialsState == "CONFIGURED",
 		CredentialsHint: credentialsHint, LastTestedAt: optionalTimestamp(value.LastTestedAt), LastTestOutcome: value.LastTestSummary,
 		PublicConfiguration: structure(value.PublicConfiguration), NextActions: nextActions(value.NextActions),
 		CreatedAt: timestamp(value.CreatedAt), UpdatedAt: timestamp(value.UpdatedAt),
+	}
+	for _, field := range value.ConfigurationFields {
+		result.ConfigurationFields = append(result.ConfigurationFields, castIntegrationField(field))
 	}
 	if value.KubernetesSetupRequirements != nil {
 		target, known := value.PublicConfiguration["target_ref"].(string)

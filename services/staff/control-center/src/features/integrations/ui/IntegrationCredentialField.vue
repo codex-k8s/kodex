@@ -1,9 +1,16 @@
 <script setup lang="ts">
-import { useId } from "vue";
+import { computed, useId } from "vue";
+import { useI18n } from "vue-i18n";
+import { connectionCredentialText } from "@/features/integrations/connection-field-text";
+import type { IntegrationLocalizedFieldText } from "@/shared/api/generated/openapi/types.gen";
 
-defineProps<{
+const props = defineProps<{
   modelValue: string;
+  optional?: boolean;
   credentialSecretKey?: string;
+  definitionName?: string;
+  localized?: IntegrationLocalizedFieldText;
+  authenticationScheme?: unknown;
   invalid?: boolean;
   disabled?: boolean;
   multiline?: boolean;
@@ -11,26 +18,54 @@ defineProps<{
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 const fieldPrefix = `integration-credential-${useId()}`;
 const helpId = `${fieldPrefix}-help`;
+const { t, locale } = useI18n();
+const presented = computed(() =>
+  connectionCredentialText(
+    props.credentialSecretKey,
+    locale.value,
+    props.definitionName,
+    props.localized,
+    typeof props.authenticationScheme === "string"
+      ? props.authenticationScheme
+      : undefined,
+  ),
+);
+const label = computed(
+  () =>
+    presented.value.label ??
+    t(
+      props.multiline
+        ? "integrations.sshPrivateKeyValue"
+        : "integrations.credentialValue",
+    ),
+);
+const help = computed(
+  () =>
+    presented.value.help ??
+    t(
+      props.multiline
+        ? "integrations.sshPrivateKeyHelp"
+        : "integrations.credentialValueHelp",
+    ),
+);
 </script>
 
 <template>
   <label class="field field--wide card credential-boundary">
-    <strong>{{ $t("integrations.credentials") }}</strong>
-    <code v-if="credentialSecretKey">{{ credentialSecretKey }}</code>
-    <span>{{
-      $t(
-        multiline
-          ? "integrations.sshPrivateKeyValue"
-          : "integrations.credentialValue",
-      )
-    }}</span>
+    <span class="credential-field__heading">
+      <strong>{{ label }}</strong>
+      <code v-if="credentialSecretKey" aria-hidden="true">{{
+        credentialSecretKey
+      }}</code>
+    </span>
     <textarea
       v-if="multiline"
       :id="fieldPrefix"
       :name="fieldPrefix"
       :value="modelValue"
+      :placeholder="presented.placeholder"
       rows="7"
-      required
+      :required="!optional"
       maxlength="16384"
       autocomplete="off"
       autocapitalize="none"
@@ -47,8 +82,9 @@ const helpId = `${fieldPrefix}-help`;
       :id="fieldPrefix"
       :name="fieldPrefix"
       :value="modelValue"
+      :placeholder="presented.placeholder"
       type="password"
-      required
+      :required="!optional"
       maxlength="16384"
       autocomplete="new-password"
       autocapitalize="none"
@@ -60,13 +96,7 @@ const helpId = `${fieldPrefix}-help`;
         emit('update:modelValue', ($event.target as HTMLInputElement).value)
       "
     />
-    <small :id="helpId">{{
-      $t(
-        multiline
-          ? "integrations.sshPrivateKeyHelp"
-          : "integrations.credentialValueHelp",
-      )
-    }}</small>
+    <small :id="helpId">{{ help }}</small>
     <small v-if="invalid" class="field-error">
       {{ $t("integrations.credentialRequired") }}
     </small>
@@ -80,5 +110,17 @@ const helpId = `${fieldPrefix}-help`;
   margin: 0;
   border-radius: 8px;
   background: var(--panel);
+}
+.credential-field__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.credential-field__heading code {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
 }
 </style>

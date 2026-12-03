@@ -16,12 +16,14 @@ import (
 func TestNativeInventoryProbePreservesIndependentImmutablePins(t *testing.T) {
 	input := &controlplanev1.RoleImageBuildInput{
 		Dockerfile:                "FROM registry.invalid/owner@sha256:" + strings.Repeat("a", 64),
+		BaseImageReference:        "registry.invalid/owner",
+		BaseImageDigest:           "sha256:" + strings.Repeat("a", 64),
 		SpecSha256:                strings.Repeat("b", 64),
 		ImmutableBuildSha256:      strings.Repeat("c", 64),
 		RoleRuntimeContractSha256: strings.Repeat("d", 64),
 		FrontendSha256:            strings.Repeat("e", 64),
 	}
-	text := string(dockerfile(input, "registry.invalid/frontend", "registry.invalid/trusted", "sha256:"+strings.Repeat("f", 64)))
+	text := string(renderDockerfileForTest(t, input, "registry.invalid/frontend", "registry.invalid/trusted", "sha256:"+strings.Repeat("f", 64)))
 	stage := strings.Split(text, "FROM kodex-final-rootfs AS kodex-tool-probe\n")
 	if len(stage) != 2 {
 		t.Fatal("native inventory stage must be unique")
@@ -52,8 +54,8 @@ func TestNativeInventoryProbePreservesIndependentImmutablePins(t *testing.T) {
 // TestNativeInventoryOutputCopiesOnlyManifestIntoFinalizedRootfs закрепляет финальный этап и единственное копирование манифеста инвентаризации.
 // Проверяется точный сформированный суффикс, а не успешность удалённой сборки.
 func TestNativeInventoryOutputCopiesOnlyManifestIntoFinalizedRootfs(t *testing.T) {
-	input := &controlplanev1.RoleImageBuildInput{Dockerfile: "FROM registry.invalid/owner@sha256:" + strings.Repeat("a", 64)}
-	text := string(dockerfile(input, "registry.invalid/frontend", "registry.invalid/trusted", "sha256:"+strings.Repeat("b", 64)))
+	input := &controlplanev1.RoleImageBuildInput{Dockerfile: "FROM registry.invalid/owner@sha256:" + strings.Repeat("a", 64), BaseImageReference: "registry.invalid/owner", BaseImageDigest: "sha256:" + strings.Repeat("a", 64)}
+	text := string(renderDockerfileForTest(t, input, "registry.invalid/frontend", "registry.invalid/trusted", "sha256:"+strings.Repeat("b", 64)))
 	stage := strings.Split(text, "FROM kodex-final-rootfs AS kodex-tool-probe\n")
 	if len(stage) != 2 {
 		t.Fatal("native inventory stage must be unique")
@@ -78,13 +80,28 @@ func TestNativeInventoryStageUsesExactOwnerAliasOrAssignedAlias(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			input := &controlplanev1.RoleImageBuildInput{Dockerfile: test.source, BaseImageReference: "registry.invalid/owner", BaseImageDigest: "sha256:" + strings.Repeat("a", 64)}
-			if !validOwnerDockerfile(input) {
-				t.Fatal("canonical owner Dockerfile was rejected")
-			}
-			text := string(dockerfile(input, "registry.invalid/frontend", "registry.invalid/trusted", "sha256:"+strings.Repeat("b", 64)))
+			text := string(renderDockerfileForTest(t, input, "registry.invalid/frontend", "registry.invalid/trusted", "sha256:"+strings.Repeat("b", 64)))
 			if !strings.Contains(text, "FROM "+test.alias+" AS kodex-final-rootfs\n") {
 				t.Fatal("inventory source differs from the exact finalized owner rootfs")
 			}
 		})
+	}
+}
+
+// TestMultiStageDockerfilePreservesOwnerOrder checks numeric COPY stage identity and confirms the
+// trusted restoration wraps the last owner stage with its distinct alias.
+// TestMultiStageDockerfilePreservesOwnerOrder проверяет номера стадий COPY и подтверждает, что
+// защищённое завершение оборачивает последнюю стадию владельца с её отдельным именем.
+func TestMultiStageDockerfilePreservesOwnerOrder(t *testing.T) {
+	pin := "sha256:" + strings.Repeat("a", 64)
+	base := "registry.invalid/owner"
+	source := "# owner recipe\nFROM " + base + "@" + pin + " AS build\nRUN printf hello >/tmp/file\n" +
+		"FROM " + base + "@" + pin + " AS result\nCOPY --from=0 /tmp/file /tmp/result\n"
+	input := &controlplanev1.RoleImageBuildInput{Dockerfile: source, BaseImageReference: base, BaseImageDigest: pin}
+	text := string(renderDockerfileForTest(t, input, "registry.invalid/frontend", "registry.invalid/trusted", "sha256:"+strings.Repeat("b", 64)))
+	if !strings.HasPrefix(text[strings.IndexByte(text, '\n')+1:], source) ||
+		!strings.Contains(text, "\nFROM result AS kodex-final-rootfs\n") ||
+		strings.Index(text, " AS trusted-runtime\n") < strings.Index(text, "COPY --from=0") {
+		t.Fatal("platform stages changed the saved Dockerfile's order or final rootfs")
 	}
 }

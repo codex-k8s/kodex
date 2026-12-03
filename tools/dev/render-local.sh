@@ -915,13 +915,11 @@ patch_go_container Deployment runtime-controller platform-worker-grant-agent ser
 patch_go_container Deployment integration-gateway integration-gateway services/external/integration-gateway ./cmd/integration-gateway
 patch_go_container Deployment integration-gateway internal-rpc-authority-issuer services/internal/internal-rpc-authority ./cmd/internal-rpc-authority-issuer
 patch_go_container Deployment integration-gateway platform-worker-grant-agent services/internal/internal-rpc-authority ./cmd/internal-rpc-authority-platform-worker-grant-agent
-if [[ "$deployment_profile" == web-with-mattermost ]]; then
-  patch_go_container Deployment interaction-gateway interaction-gateway services/external/interaction-gateway ./cmd/interaction-gateway
-  patch_go_container Deployment interaction-gateway internal-rpc-authority-issuer services/internal/internal-rpc-authority ./cmd/internal-rpc-authority-issuer
-  patch_go_container Deployment interaction-gateway platform-worker-grant-agent services/internal/internal-rpc-authority ./cmd/internal-rpc-authority-platform-worker-grant-agent
-  patch_go_init_container interaction-gateway internal-rpc-authority-socket-init \
-    services/internal/internal-rpc-authority ./cmd/internal-rpc-authority-socket-init
-fi
+patch_go_container Deployment interaction-gateway interaction-gateway services/external/interaction-gateway ./cmd/interaction-gateway
+patch_go_container Deployment interaction-gateway internal-rpc-authority-issuer services/internal/internal-rpc-authority ./cmd/internal-rpc-authority-issuer
+patch_go_container Deployment interaction-gateway platform-worker-grant-agent services/internal/internal-rpc-authority ./cmd/internal-rpc-authority-platform-worker-grant-agent
+patch_go_init_container interaction-gateway internal-rpc-authority-socket-init \
+  services/internal/internal-rpc-authority ./cmd/internal-rpc-authority-socket-init
 patch_go_container Deployment integration-synthetic integration-synthetic services/external/integration-gateway ./cmd/integration-synthetic
 patch_go_container Deployment automation-scheduler automation-scheduler services/jobs/automation-scheduler ./cmd/automation-scheduler
 patch_go_container Deployment artifact-retention artifact-retention services/jobs/artifact-retention ./cmd/artifact-retention

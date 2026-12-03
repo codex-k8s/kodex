@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import type { PresentedRunEvent } from "../../src/features/runs/run-activity";
+import RunActivityDrawer from "../../src/features/runs/RunActivityDrawer.vue";
 import RunGraphCanvas from "../../src/features/runs/RunGraphCanvas.vue";
+import { projectRunSessionGraph } from "../../src/features/runs/run-session-graph";
+import ModalDialog from "../../src/shared/ui/ModalDialog.vue";
 import type {
+  Run,
   RunNode,
   RunEdge,
 } from "../../src/shared/api/generated/openapi/types.gen";
@@ -75,6 +80,134 @@ for (let phase = 1; phase <= (large ? 20 : 2); phase++) {
   link(previous.ref, next.ref, "CONTINUES");
   previous = next;
 }
+previous.state = "QUEUED";
+delete previous.startedAt;
+delete previous.finishedAt;
+const sessionGraph = computed(() =>
+  projectRunSessionGraph({
+    runRef: "run_example",
+    revision: 1,
+    sequence: 62,
+    nodes: nodes.value,
+    edges: edges.value,
+  }),
+);
+const workDialog = ref<RunNode | "all">();
+const run: Run = {
+  ref: "run_example",
+  rootRunRef: "run_example",
+  sessionRef: "ses_example",
+  projectRef: "prj_example",
+  version: 1,
+  attempt: 1,
+  graphRevision: 1,
+  lastEventSequence: 62,
+  createdAt: "2026-01-01T00:00:00Z",
+  state: "RUNNING",
+  source: "CONTROL_CENTER",
+  initiator: { ref: "usr_example", displayName: "Владелец" },
+  target: {
+    type: "AGENT",
+    ref: "agent_coordinator",
+    displayName: "Координатор",
+    version: 1,
+  },
+  title: "Синтетический запуск",
+  titleSource: "USER_EDITED",
+  activitySummary: "",
+  usage: {
+    totalTokens: 0,
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    cacheWriteInputTokens: 0,
+    modelContextWindow: 0,
+    outputTokens: 0,
+    reasoningOutputTokens: 0,
+  },
+  artifactRefs: [],
+  gateRefs: [],
+  nextActions: [],
+};
+const entries = ref<PresentedRunEvent[]>(
+  Array.from({ length: 60 }, (_, index) => {
+    const nodeRef = index % 2 === 0 ? "coordinator_0" : "child_1_0";
+    return {
+      ref: `event_${index}`,
+      runRef: run.ref,
+      nodeRef,
+      sequence: index + 1,
+      type: "TURN_PROGRESS",
+      summary: "",
+      displaySummary: "",
+      execution: {
+        runRef: run.ref,
+        nodeRef,
+        sessionRef: run.sessionRef,
+        turnRef: `turn_${nodeRef}`,
+        turnNumber: 1,
+        attempt: 1,
+      },
+      message: {
+        ref: `message_${index}`,
+        phase: "COMMENTARY",
+        source: { origin: "ORDINARY" },
+        revision: 1,
+        text: `Запись ${String(index + 1).padStart(2, "0")}`,
+      },
+      graphRevision: 1,
+      occurredAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+      run: {
+        ref: run.ref,
+        version: 1,
+        state: run.state,
+        graphRevision: 1,
+        lastEventSequence: index + 1,
+        artifactRefs: [],
+        gateRefs: [],
+        usage: run.usage,
+        nextActions: [],
+      },
+    };
+  }),
+);
+const baseToolEvent = entries.value.at(-2);
+if (baseToolEvent) {
+  const toolEvent: PresentedRunEvent = {
+    ...baseToolEvent,
+    ref: "evt_tool_start",
+    sequence: 61,
+    occurredAt: "2026-01-01T00:02:00Z",
+    type: "TOOL_CALL_RECORDED",
+    message: undefined,
+    toolCall: {
+      ref: "call_example",
+      tool: "catalog.lookup",
+      safeParameters: { query: "report", credential: "PARAMETER_CANARY" },
+      state: "RUNNING",
+      revision: 1,
+      durationMs: 0,
+      safeResult: "RUNNING",
+      auditRef: "aud_example",
+    },
+  };
+  entries.value.push(toolEvent, {
+    ...toolEvent,
+    ref: "evt_tool_end",
+    sequence: 62,
+    occurredAt: "2026-01-01T00:02:01Z",
+    toolCall: {
+      ...toolEvent.toolCall!,
+      state: "SUCCEEDED",
+      revision: 2,
+      durationMs: 20,
+      safeResult: JSON.stringify({
+        matches: 3,
+        detail: "a".repeat(1840) + "OMITTED_TAIL",
+        token: "RESULT_CANARY",
+      }),
+    },
+  });
+}
 const active = computed(() =>
   nodes.value.filter((n) => n.state === "RUNNING").map((n) => n.ref),
 );
@@ -96,14 +229,34 @@ function advance() {
       ><output data-testid="selection">{{ selectedRef }}</output>
     </header>
     <RunGraphCanvas
-      :nodes="nodes"
-      :edges="edges"
+      :nodes="sessionGraph.nodes"
+      :edges="sessionGraph.edges"
       :selected-ref="selectedRef"
       :active-node-refs="active"
       compact
       @select="selectedRef = $event.ref"
-      @details="selectedRef = $event.ref"
+      @activity="workDialog = 'all'"
+      @details="workDialog = $event"
     />
+    <ModalDialog
+      v-if="workDialog"
+      :title="
+        workDialog === 'all'
+          ? $t('runs.activityAll')
+          : $t('runs.activityForNode', { name: workDialog.displayName })
+      "
+      size="xl"
+      @close="workDialog = undefined"
+    >
+      <RunActivityDrawer
+        open
+        :run="run"
+        :nodes="nodes"
+        :artifacts="[]"
+        :events="entries"
+        :initial-node-ref="workDialog === 'all' ? undefined : workDialog.ref"
+      />
+    </ModalDialog>
   </main>
 </template>
 <style scoped>

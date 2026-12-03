@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { effectScope, nextTick, ref } from "vue";
 import type {
+  IntegrationConnection,
   PersonalIntegrationConnection,
   PersonalIntegrationCredential,
 } from "@/shared/api/generated/openapi/types.gen";
@@ -27,6 +28,7 @@ vi.mock("@/shared/api/client", () => ({
   requestSignal: (signal: AbortSignal) => signal,
 }));
 import { useGitHubRepositoryScope } from "./github-repository-scope";
+import { useGitHubSharedRepositoryScope } from "./github-shared-repository-scope";
 import { resetOwnerRequests } from "@/shared/api/owner-lifetime";
 
 function required<T>(value: T | undefined): T {
@@ -173,6 +175,68 @@ describe("GitHub scope: пользовательский lifecycle", () => {
     current.value = { ...current.value, connectionVersion: 8 };
     await nextTick();
     expect(model.selected.value).toEqual([]);
+    scope.stop();
+  });
+  it("удаляет локальный выбор при ротации личного ключа", async () => {
+    const scope = effectScope();
+    const current = ref(connection());
+    const model = required(
+      scope.run(() => useGitHubRepositoryScope(current, vi.fn())),
+    );
+    model.toggle(required(discovered.items[0]));
+    const old = required(current.value.credential);
+    current.value.credential = {
+      ...old,
+      state: "CHECK_REQUIRED",
+      bindingGeneration: 2,
+    };
+    await nextTick();
+    expect(model.selected.value).toEqual([]);
+    expect(model.page.value).toBeUndefined();
+    scope.stop();
+  });
+  it("удаляет результаты общей проверки при отзыве управления без смены версии", async () => {
+    const scope = effectScope();
+    const current = ref<IntegrationConnection>({
+      ref: "int_fixture_shared",
+      version: 7,
+      definitionKey: "github",
+      definitionVersion: "6.5.0",
+      definitionDigest: "sha256:fixture",
+      credentialPolicy: "PROJECT_SHARED",
+      name: "Service GitHub",
+      state: "CONNECTED",
+      credentialsConfigured: true,
+      credentialsHint: "",
+      capabilities: [],
+      grants: [],
+      nextActions: ["TEST", "EDIT"],
+      publicConfiguration: { scope_kind: "ALL_ACCESSIBLE" },
+      githubDiscovery: discovered,
+    });
+    const model = required(
+      scope.run(() => useGitHubSharedRepositoryScope(current, vi.fn())),
+    );
+    expect(model.page.value).toEqual(discovered);
+    expect(model.canDiscover.value).toBe(true);
+    current.value = {
+      ...current.value,
+      nextActions: [],
+      githubDiscovery: undefined,
+    };
+    await nextTick();
+    expect(model.page.value).toBeUndefined();
+    expect(model.canDiscover.value).toBe(false);
+    expect(model.canSave.value).toBe(false);
+    current.value = {
+      ...current.value,
+      nextActions: ["TEST", "EDIT"],
+      githubDiscovery: discovered,
+    };
+    await nextTick();
+    resetOwnerRequests();
+    expect(model.page.value).toBeUndefined();
+    expect(model.canDiscover.value).toBe(false);
     scope.stop();
   });
 });

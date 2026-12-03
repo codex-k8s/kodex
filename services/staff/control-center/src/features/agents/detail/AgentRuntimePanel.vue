@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { Save, ShieldCheck } from "@lucide/vue";
+import { KeyRound, Save, ShieldCheck } from "@lucide/vue";
 import { computed, onBeforeUnmount, reactive, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRoute } from "vue-router";
+import { usePlatformStore } from "@/features/platform/store";
 
 import CodeEditorSurface from "@/features/agents/detail/CodeEditorSurface.vue";
 import AgentAlternativeModelAccount from "./AgentAlternativeModelAccount.vue";
@@ -77,6 +79,11 @@ const emit = defineEmits<{
 }>();
 
 const { locale, t } = useI18n();
+const route = useRoute();
+const platform = usePlatformStore();
+const managesSharedAccounts = computed(() =>
+  ["OWNER", "ADMINISTRATOR"].includes(platform.bootstrap?.platformRole ?? ""),
+);
 const serverMessage = useServerMessage();
 const copy = computed(() => agentDetailCopy(locale.value));
 const view = ref<AgentRuntimeConfigurationView>();
@@ -833,12 +840,22 @@ onBeforeUnmount(reset);
             <dd>{{ form.providerAccounts.length }}</dd>
           </div>
         </dl>
-        <p v-if="personalPolicy">
-          {{ $t("runtime.personalAccountHelp") }}
-          <RouterLink :to="{ name: 'personal-provider-accounts' }">
+        <section
+          v-if="personalPolicy"
+          class="runtime-panel__account-capability"
+        >
+          <p>{{ $t("runtime.personalAccountHelp") }}</p>
+          <RouterLink
+            class="button"
+            :to="{
+              name: 'personal-provider-accounts',
+              query: { returnTo: route.fullPath },
+            }"
+          >
+            <KeyRound :size="16" aria-hidden="true" />
             {{ $t("providers.personalTitle") }}
           </RouterLink>
-        </p>
+        </section>
         <section v-else class="runtime-panel__account-capability">
           <div class="runtime-panel__account-heading">
             <div>
@@ -862,6 +879,20 @@ onBeforeUnmount(reset);
               }}</span
             >
           </div>
+          <RouterLink
+            v-if="managesSharedAccounts"
+            class="button"
+            :to="{
+              name: 'provider-accounts',
+              query: { returnTo: route.fullPath },
+            }"
+          >
+            <KeyRound :size="16" aria-hidden="true" />
+            {{ $t("providers.title") }}
+          </RouterLink>
+          <p v-else-if="!runtimeAccountReady">
+            {{ $t("runtime.askForModelAccount") }}
+          </p>
           <ProviderAccountSelector
             v-model="form.providerAccounts"
             :definition-key="selectedProvider"
@@ -943,7 +974,10 @@ onBeforeUnmount(reset);
         </div>
       </article>
 
-      <details class="overlay-panel panel" :open="!advancedCollapsed">
+      <component
+        :is="advancedCollapsed ? 'details' : 'section'"
+        class="overlay-panel panel"
+      >
         <summary v-if="advancedCollapsed" class="overlay-panel__toggle">
           {{ $t("common.advanced") }}
           <span>{{ copy.runtime.overlay }}</span>
@@ -972,6 +1006,7 @@ onBeforeUnmount(reset);
         </div>
         <OverlayExecutionPreferences
           :content="overlayContent"
+          :published-content="view.publishedOverlay.content"
           :schema="view.overlaySchema"
           :disabled="!canEdit || busy"
           @update:content="updateOverlay"
@@ -1055,7 +1090,7 @@ onBeforeUnmount(reset);
             :min-lines="8"
           />
         </section>
-      </details>
+      </component>
     </div>
   </AsyncState>
 </template>

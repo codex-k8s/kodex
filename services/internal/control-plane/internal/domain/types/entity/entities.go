@@ -1245,17 +1245,18 @@ type IntegrationCapability struct {
 // строковыми пределами и вариантами значений; указатели отличают отсутствие предела от явного нуля,
 // сами ввод не проверяя.
 type IntegrationConfigurationField struct {
-	Key           string   `json:"key"`
-	Label         string   `json:"label"`
-	Help          string   `json:"help"`
-	ValueType     string   `json:"valueType"`
-	Placeholder   string   `json:"placeholder,omitempty"`
-	Format        string   `json:"format,omitempty"`
-	AllowedValues []string `json:"allowedValues,omitempty"`
-	Minimum       *int64   `json:"minimum,omitempty"`
-	Maximum       *int64   `json:"maximum,omitempty"`
-	MaximumLength int32    `json:"maximumLength,omitempty"`
-	Required      bool     `json:"required"`
+	Key           string                                  `json:"key"`
+	Label         string                                  `json:"label"`
+	Help          string                                  `json:"help"`
+	Localized     map[string]integrationpackage.FieldText `json:"localized,omitempty"`
+	ValueType     string                                  `json:"valueType"`
+	Placeholder   string                                  `json:"placeholder,omitempty"`
+	Format        string                                  `json:"format,omitempty"`
+	AllowedValues []string                                `json:"allowedValues,omitempty"`
+	Minimum       *int64                                  `json:"minimum,omitempty"`
+	Maximum       *int64                                  `json:"maximum,omitempty"`
+	MaximumLength int32                                   `json:"maximumLength,omitempty"`
+	Required      bool                                    `json:"required"`
 }
 
 // IntegrationDefinition groups catalog identity/version/origin/digest, adapter
@@ -1266,6 +1267,7 @@ type IntegrationConfigurationField struct {
 // имя поля, не содержимое секрета или право его загрузки.
 type IntegrationDefinition struct {
 	CredentialDelivery                                                 integrationpackage.CredentialDelivery
+	CredentialLocalized                                                map[string]integrationpackage.FieldText
 	NextActions                                                        []string
 	Version, ConnectionCount, HealthyConnectionCount                   int64
 	Key, Name, Description, Category, SchemaVersion, DefinitionVersion string
@@ -1322,8 +1324,11 @@ type IntegrationGrant struct {
 // сами произвольные вложенные значения автоматически не скрывают.
 type IntegrationConnection struct {
 	KubernetesSetupRequirements                                             *KubernetesIdentitySetupRequirements
+	GitHubDiscovery                                                         *integrationpackage.GitHubDiscoveryPage `json:",omitempty"`
 	CredentialDelivery                                                      integrationpackage.CredentialDelivery
-	BrokerIdentity                                                          *IntegrationBrokerIdentityRevision `json:"-"`
+	CredentialLocalized                                                     map[string]integrationpackage.FieldText `json:",omitempty"`
+	ConfigurationFields                                                     []IntegrationConfigurationField         `json:",omitempty"`
+	BrokerIdentity                                                          *IntegrationBrokerIdentityRevision      `json:"-"`
 	CredentialPolicy                                                        IntegrationCredentialPolicy
 	TestRequiresApproval                                                    bool
 	Ref, DefinitionKey, DefinitionName, Name, State, MaskedCredentialsState string

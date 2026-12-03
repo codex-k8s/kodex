@@ -44,7 +44,7 @@ func (repository *Repository) ListInteractionDeliveries(ctx context.Context, p v
 		return nil, "", err
 	}
 	rows, err := tx.Query(ctx, queryTelegramListDeliveries, pgx.StrictNamedArgs{"organization_id": current.organizationID,
-		"actor_id": current.actorID, "project_id": projectID, "after": after, "limit": filter.Page.Size + 1})
+		"actor_id": current.actorID, "project_id": projectID, "personal": filter.PersonalTelegram, "after": after, "limit": filter.Page.Size + 1})
 	if err != nil {
 		return nil, "", errs.ErrUnavailable
 	}

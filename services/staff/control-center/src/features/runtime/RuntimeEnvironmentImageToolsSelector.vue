@@ -12,6 +12,7 @@ import type { AsyncEntityOption } from "@/shared/ui/async-entity-picker";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
 import RuntimeEnvironmentToolsEditor from "./RuntimeEnvironmentToolsEditor.vue";
+import RuntimeEnvironmentImageEditorLink from "./RuntimeEnvironmentImageEditorLink.vue";
 import {
   verifiedImageInventoryAvailable,
   verifiedImageTools,
@@ -52,6 +53,17 @@ const pinnedImage = computed(() =>
     ? props.currentImage
     : undefined,
 );
+const imageEditorTarget = computed(() => {
+  if (pinnedImage.value) return pinnedImage.value;
+  const value = artifact.value;
+  if (value?.ref === props.imageArtifactRef)
+    return {
+      artifactRef: value.ref,
+      recipeRef: value.recipeRef,
+      recipeGeneration: value.recipeGeneration,
+    };
+  return undefined;
+});
 const localizedSelected = computed(() =>
   selected.value
     ? { ...selected.value, title: localizeServerMessage(selected.value.title) }
@@ -224,14 +236,23 @@ async function loadPage(
         @select="select"
       />
     </div>
-    <div
-      v-if="pinnedImage && !artifact && !loading"
-      class="image-tools-selector__pinned"
+    <article
+      v-if="imageEditorTarget"
+      class="panel image-tools-selector__pinned"
     >
-      <span>{{ $t("runtime.exactImage") }}</span>
-      <code>{{ pinnedImage.reference }}</code>
-      <small>{{ pinnedImage.digest }}</small>
-    </div>
+      <span>{{
+        $t("roleImages.generationLabel", {
+          generation: imageEditorTarget.recipeGeneration,
+        })
+      }}</span>
+      <code>{{ pinnedImage?.reference ?? artifact?.promotedReference }}</code>
+      <small>{{ pinnedImage?.digest ?? artifact?.manifestDigest }}</small>
+      <RuntimeEnvironmentImageEditorLink
+        :resource-scope="resourceScope"
+        :image="imageEditorTarget"
+        :pinned="Boolean(pinnedImage)"
+      />
+    </article>
     <ProblemNotice v-if="problem" :problem="problem" compact />
     <RuntimeEnvironmentToolsEditor
       :tools="tools"

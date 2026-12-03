@@ -31,6 +31,7 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { readWithRetry } from "@/shared/api/read-retry";
+import { setSnapshotValue } from "@/shared/lib/snapshot-equality";
 
 export type AccessLoadKey =
   | "permissions"
@@ -152,16 +153,16 @@ export const useAccessStore = defineStore("access", () => {
     bindingNextPageToken?: string;
     projectMemberships: Membership[];
   }): void {
-    permissions.value = input.permissions;
-    subjects.value = input.subjects;
+    setSnapshotValue(permissions, input.permissions);
+    setSnapshotValue(subjects, input.subjects);
     subjectNextPageToken.value = input.subjectNextPageToken;
-    groups.value = input.groups;
+    setSnapshotValue(groups, input.groups);
     groupNextPageToken.value = input.groupNextPageToken;
-    roles.value = input.roles;
+    setSnapshotValue(roles, input.roles);
     roleNextPageToken.value = input.roleNextPageToken;
-    bindings.value = input.bindings;
+    setSnapshotValue(bindings, input.bindings);
     bindingNextPageToken.value = input.bindingNextPageToken;
-    projectMemberships.value = input.projectMemberships;
+    setSnapshotValue(projectMemberships, input.projectMemberships);
     realtimeScopeKey.value = input.scopeProjectRef ?? "";
     for (const key of [
       "permissions",
@@ -182,10 +183,13 @@ export const useAccessStore = defineStore("access", () => {
     platformMemberships: Membership[];
     platformMembershipActions: NextAction[];
   }): void {
-    projects.value = input.projects;
-    integrations.value = input.integrations;
-    platformMemberships.value = input.platformMemberships;
-    platformMembershipActions.value = input.platformMembershipActions;
+    setSnapshotValue(projects, input.projects);
+    setSnapshotValue(integrations, input.integrations);
+    setSnapshotValue(platformMemberships, input.platformMemberships);
+    setSnapshotValue(
+      platformMembershipActions,
+      input.platformMembershipActions,
+    );
     for (const key of [
       "projects",
       "integrations",

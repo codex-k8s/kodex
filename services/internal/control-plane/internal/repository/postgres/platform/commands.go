@@ -1440,7 +1440,7 @@ func (repository *Repository) changeWorkflow(ctx context.Context, tx pgx.Tx, sco
 			return commandOutcome{}, errs.ErrInvalid
 		}
 		normalizeWorkflowDraftIdentity(payload.Ref, payload.Draft)
-		if !validWorkflowVersion(*payload.Draft) {
+		if workflowDefinitionInvalidField(*payload.Draft, false) != "" {
 			return commandOutcome{}, errs.ErrInvalid
 		}
 		tag, err := tx.Exec(ctx, queryCommandsChangeworkflowUpdateWorkflowsDraftSpecStateVersion, workflowID, payload.Draft.Name, payload.Draft.Purpose, payload.Draft.CoordinatorAgentRef, asJSON(payload.Draft))
@@ -1554,6 +1554,14 @@ const (
 // workflowVersionInvalidField проверяет явный профиль исполнения до общей семантики процесса,
 // возвращая только закрытый код поля без текста модели либо индексов этапов.
 func workflowVersionInvalidField(version entity.WorkflowVersion) string {
+	return workflowDefinitionInvalidField(version, true)
+}
+
+// workflowDefinitionInvalidField applies the same draft bounds and mode invariants on save and
+// execution validation. Only the executable path requires at least one step.
+// workflowDefinitionInvalidField применяет одни ограничения и инварианты режима при сохранении
+// и проверке исполнения. Хотя бы один этап обязателен для проверки исполнения.
+func workflowDefinitionInvalidField(version entity.WorkflowVersion, requireSteps bool) string {
 	if version.ExecutionMode != workflowservice.ServerDAGV1 && version.ResultEvidenceProfile != "" || version.ReworkPolicy != "" && (version.ExecutionMode != workflowservice.ServerDAGV1 || version.ReworkPolicy != workflowservice.OwnerApprovedUpstreamV1) {
 		return workflowInvalidInvariants
 	}
@@ -1561,7 +1569,7 @@ func workflowVersionInvalidField(version entity.WorkflowVersion) string {
 		return workflowInvalidInvariants
 	}
 	if version.ExecutionMode == workflowservice.ServerDAGV1 {
-		if !workflowservice.ValidServerVersion(version) {
+		if !workflowservice.ValidServerDraft(version) || (requireSteps && len(version.Steps) == 0) {
 			if workflowservice.ServerTextBytes(version) > workflowservice.MaximumServerTextBytes {
 				return workflowInvalidTextBudget
 			}
@@ -1574,7 +1582,10 @@ func workflowVersionInvalidField(version entity.WorkflowVersion) string {
 			}
 		}
 	}
-	if field := workflowVersionStructureInvalidField(version); field != "" {
+	if requireSteps && len(version.Steps) == 0 {
+		return workflowInvalidInvariants
+	}
+	if field := workflowDraftStructureInvalidField(version); field != "" {
 		return field
 	}
 	// Mutation rejects duplicate requirements; historical readers retain their prior shape rules.
@@ -1610,9 +1621,9 @@ func workflowVersionStructureInvalidField(version entity.WorkflowVersion) string
 }
 
 // workflowDraftStructureInvalidField checks all existing field/step bounds while permitting no steps.
-// Only DRAFT/ARCHIVED readers may omit the strict wrapper's nonempty guard; execution retains it.
+// Draft saves and DRAFT/ARCHIVED readers may omit the nonempty guard; execution retains it.
 // workflowDraftStructureInvalidField проверяет все прежние bounds полей/этапов, допуская их отсутствие.
-// Только DRAFT/ARCHIVED reader может не применять guard непустоты strict wrapper; execution сохраняет его.
+// Сохранение черновика и чтение DRAFT/ARCHIVED допускают отсутствие этапов; исполнение требует этап.
 func workflowDraftStructureInvalidField(version entity.WorkflowVersion) string {
 	// maxLength считается в Unicode-символах, общий бюджет ниже остаётся байтовым.
 	if !validWorkflowText(version.Name, 160) || !validWorkflowText(version.Purpose, 2000) || !validWorkflowText(version.CompletionCriteria, 2000) || !utf8.ValidString(version.Instructions) {
@@ -2085,7 +2096,11 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 	}
 	rootNodeRef, _ := newRef("nod")
 	var rootNodeID string
-	if err := tx.QueryRow(ctx, queryCommandsLaunchrunInsertRunNodesRefRootRunIdType, rootNodeRef, scope.organizationID, runID, title, turnID, truncate(payload.Task, 500)).Scan(&rootNodeID); err != nil {
+	initialState := "RUNNING"
+	if payload.Target.Type == "WORKFLOW" {
+		initialState = "QUEUED"
+	}
+	if err := tx.QueryRow(ctx, queryCommandsLaunchrunInsertRunNodesRefRootRunIdType, rootNodeRef, scope.organizationID, runID, title, turnID, truncate(payload.Task, 500), initialState).Scan(&rootNodeID); err != nil {
 		return commandOutcome{}, fmt.Errorf("insert root process node: %w", errs.ErrUnavailable)
 	}
 	if payload.Target.Type == "AGENT" {
@@ -2108,10 +2123,12 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 			return commandOutcome{}, err
 		}
 	}
-	if _, err := tx.Exec(ctx, queryCommandsLaunchrunUpdateRunsStateStartedAtVersion, runID); err != nil {
-		return commandOutcome{}, fmt.Errorf("start launched run: %w", errs.ErrUnavailable)
+	if initialState == "RUNNING" {
+		if _, err := tx.Exec(ctx, queryCommandsLaunchrunUpdateRunsStateStartedAtVersion, runID); err != nil {
+			return commandOutcome{}, fmt.Errorf("start launched run: %w", errs.ErrUnavailable)
+		}
 	}
-	if _, err := repository.emitRunEvent(ctx, tx, scope, projectID, runID, runRef, "RUN_CREATED", rootNodeRef, "", "", "", "i18n:RUN_CREATED", "RUNNING", "RUNNING"); err != nil {
+	if _, err := repository.emitRunEvent(ctx, tx, scope, projectID, runID, runRef, "RUN_CREATED", rootNodeRef, "", "", "", "i18n:RUN_CREATED", initialState, initialState); err != nil {
 		return commandOutcome{}, fmt.Errorf("emit launched run event: %w", err)
 	}
 	if workflowVersion.ExecutionMode == workflowservice.ServerDAGV1 {
@@ -2712,7 +2729,7 @@ func platformEventKind(eventName string) string {
 	switch eventName {
 	case "PROJECT_CHANGED":
 		return "PROJECT"
-	case "AGENT_CHANGED":
+	case "AGENT_CHANGED", "AGENT_RUNTIME_CHANGED":
 		return "AGENT"
 	case "RUNTIME_ENVIRONMENT_CHANGED":
 		return "RUNTIME_ENVIRONMENT"
@@ -3230,6 +3247,13 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 	}
 	if integrationInvocationID != "" {
 		if payload.Decision == "APPROVE" {
+			gate := entity.OwnerGate{Ref: payload.GateRef, ProjectRef: projectRef, State: "OPEN", AllowedDecisions: allowed}
+			if err := repository.projectGateIntent(ctx, tx, scope, &gate, true); err != nil {
+				return commandOutcome{}, err
+			}
+			if gate.IntegrationIntent == nil || gate.IntegrationIntent.EffectPreview["approvalAvailable"] != true {
+				return commandOutcome{}, errs.ErrConflict
+			}
 			if err := repository.requireEmailGateMailboxTx(ctx, tx, scope, integrationInvocationID); err != nil {
 				return commandOutcome{}, err
 			}

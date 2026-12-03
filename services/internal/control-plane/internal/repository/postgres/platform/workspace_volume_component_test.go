@@ -32,6 +32,7 @@ func claimPreparedWorkspaceComponent(t *testing.T, ctx context.Context, reposito
 		if len(pending.RuntimeItems) != 0 {
 			t.Fatal("model execution was admitted before physical preparation")
 		}
+		assertWorkflowClockUnset(t, ctx, repository.pool, runRef)
 		if !t.Run("profile-off-retains-"+stage.key, func(t *testing.T) {
 			previous := repository.roleImages.WorkspaceStorageProfile
 			repository.roleImages.WorkspaceStorageProfile = ""

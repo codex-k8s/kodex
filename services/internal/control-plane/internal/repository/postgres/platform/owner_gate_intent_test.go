@@ -11,23 +11,6 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 )
 
-// TestTerminalOwnerGateHistoryIsClosed accepts only the explicit terminal gate states and rejects
-// open, unknown, differently cased or unrelated states.
-// TestTerminalOwnerGateHistoryIsClosed принимает только явные завершённые состояния подтверждения
-// и отклоняет открытые, неизвестные, иначе записанные и посторонние состояния.
-func TestTerminalOwnerGateHistoryIsClosed(t *testing.T) {
-	for _, state := range []string{"APPROVED", "REJECTED", "CHANGES_REQUESTED", "CANCELLED", "EXPIRED"} {
-		if !terminalOwnerGateHistory(state) {
-			t.Fatalf("terminal state rejected: %s", state)
-		}
-	}
-	for _, state := range []string{"", "OPEN", "UNKNOWN", "FAILED", "approved"} {
-		if terminalOwnerGateHistory(state) {
-			t.Fatalf("non-terminal or unknown state accepted: %s", state)
-		}
-	}
-}
-
 // TestIntegrationGatePreviewBoundsAndOpaqueFields checks bounded valid UTF-8 previews,
 // opaque-field suppression, exact input digest and closed unknown-operation previews.
 // TestIntegrationGatePreviewBoundsAndOpaqueFields проверяет ограниченный корректный UTF-8
@@ -38,10 +21,10 @@ func TestIntegrationGatePreviewBoundsAndOpaqueFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := map[string]any{"to": "resolver@example.invalid", "subject": "Проверить", "body_text": strings.Repeat("я", 5000), "attachments": "PRIVATE_ATTACHMENT_BYTES", "headers": "PRIVATE_HEADERS", "credential": "PRIVATE_CREDENTIAL"}
+	input := map[string]any{"to": "resolver@example.invalid", "subject": "Проверить", "body_text": strings.Repeat("я", gatePreviewImportantFieldBytes/2+1), "attachments": "PRIVATE_ATTACHMENT_BYTES", "headers": "PRIVATE_HEADERS", "credential": "PRIVATE_CREDENTIAL"}
 	raw, _ := json.Marshal(input)
 	sum := sha256.Sum256(raw)
-	preview, err := integrationGatePreview(definitions, "email", "email.message.send", "email.message.send", raw, hex.EncodeToString(sum[:]))
+	preview, err := integrationGatePreview(definitions["email"], "email.message.send", "email.message.send", raw, hex.EncodeToString(sum[:]))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +44,7 @@ func TestIntegrationGatePreviewBoundsAndOpaqueFields(t *testing.T) {
 		if field["key"] == "body_text" {
 			text := field["value"].(string)
 			foundBody = true
-			if len(text) > gatePreviewFieldBytes || !utf8.ValidString(text) || field["truncated"] != true {
+			if len(text) > gatePreviewImportantFieldBytes || !utf8.ValidString(text) || field["truncated"] != true {
 				t.Fatal("invalid bounded text")
 			}
 		}
@@ -72,10 +55,10 @@ func TestIntegrationGatePreviewBoundsAndOpaqueFields(t *testing.T) {
 	if !foundBody || !foundRecipient {
 		t.Fatal("approval content missing")
 	}
-	if _, err := integrationGatePreview(definitions, "email", "email.message.send", "email.message.send", raw, strings.Repeat("0", 64)); err == nil {
+	if _, err := integrationGatePreview(definitions["email"], "email.message.send", "email.message.send", raw, strings.Repeat("0", 64)); err == nil {
 		t.Fatal("input digest mismatch accepted")
 	}
-	unknown, err := integrationGatePreview(definitions, "email", "email.message.send", "unknown.operation", raw, hex.EncodeToString(sum[:]))
+	unknown, err := integrationGatePreview(definitions["email"], "email.message.send", "unknown.operation", raw, hex.EncodeToString(sum[:]))
 	if err != nil || len(unknown["fields"].([]any)) != 0 || unknown["contentComplete"] != false {
 		t.Fatal("unknown operation expanded preview")
 	}
@@ -132,19 +115,19 @@ func TestGitHubIssueCommentGatePreviewUsesShippedBounds(t *testing.T) {
 	for _, large := range []bool{false, true} {
 		body := "Проверка безопасного комментария"
 		if large {
-			body = strings.Repeat("я", gatePreviewFieldBytes)
+			body = strings.Repeat("я", gatePreviewImportantFieldBytes/2+1)
 		}
-		raw, err := json.Marshal(map[string]any{"issue_number": 1797, "body": body})
+		raw, err := json.Marshal(map[string]any{"repository_full_name": "example/demo", "repository_id": 42, "issue_number": 1797, "body": body})
 		if err != nil {
 			t.Fatal(err)
 		}
 		sum := sha256.Sum256(raw)
-		preview, err := integrationGatePreview(definitions, "github", "github.issue.comment.create", "github.issue.comment.create", raw, hex.EncodeToString(sum[:]))
-		if err != nil || preview["contentComplete"] != !large {
+		preview, err := integrationGatePreview(definitions["github"], "github.issue.comment.create", "github.issue.comment.create", raw, hex.EncodeToString(sum[:]))
+		if err != nil || preview["contentComplete"] != !large || preview["approvalAvailable"] != !large {
 			t.Fatal("comment completeness changed", err)
 		}
 		fields, ok := preview["fields"].([]any)
-		if !ok || len(fields) != 2 {
+		if !ok || len(fields) != 4 {
 			t.Fatal("comment preview lost safe fields")
 		}
 		for _, item := range fields {
@@ -159,12 +142,44 @@ func TestGitHubIssueCommentGatePreviewUsesShippedBounds(t *testing.T) {
 				}
 			case "body":
 				text, ok := field["value"].(string)
-				if !ok || !utf8.ValidString(text) || len(text) > gatePreviewFieldBytes || field["truncated"] != large || !strings.HasPrefix(body, text) {
+				if !ok || !utf8.ValidString(text) || len(text) > gatePreviewImportantFieldBytes || field["truncated"] != large || !strings.HasPrefix(body, text) {
 					t.Fatal("comment preview bypassed bounded UTF-8 text")
 				}
+			case "repository_full_name", "repository_id":
 			default:
 				t.Fatal("comment preview added an unknown field")
 			}
+		}
+	}
+}
+
+// TestGitHubIssueCreateGatePreview checks readable Markdown and a missing mandatory value against the pinned package.
+// TestGitHubIssueCreateGatePreview проверяет Markdown и отсутствие обязательного поля по закреплённому пакету.
+func TestGitHubIssueCreateGatePreview(t *testing.T) {
+	definitions, err := integrationpackage.LoadShipped()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const operation = "github.issue.create"
+	body := "# Verification\n" + strings.Repeat("Visible line.\n", 500)
+	for _, withTitle := range []bool{false, true} {
+		input := map[string]any{"repository_full_name": "example/demo", "repository_id": 42, "body": body}
+		if withTitle {
+			input["title"] = "Example issue"
+		}
+		raw, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(raw)
+		preview, err := integrationGatePreview(definitions["github"], operation, operation, raw, hex.EncodeToString(sum[:]))
+		if err != nil || preview["approvalAvailable"] != withTitle || preview["operationLabel"] == "" || preview["summary"] == "" {
+			t.Fatalf("unexpected approval availability or absent operation summary: %v", err)
+		}
+		fields := preview["fields"].([]any)
+		last := fields[len(fields)-1].(map[string]any)
+		if last["key"] != "body" || last["format"] != "MARKDOWN" || last["important"] != true || last["value"] != body || last["truncated"] != false {
+			t.Fatal("exact Markdown body was not projected in package order")
 		}
 	}
 }

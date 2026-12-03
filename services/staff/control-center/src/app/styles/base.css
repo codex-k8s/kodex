@@ -1175,6 +1175,7 @@ time,
   text-decoration: underline;
 }
 .status-badge__dot {
+  flex: 0 0 7px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -1195,6 +1196,24 @@ time,
 .status-badge--accent {
   color: var(--accent-strong);
   background: var(--accent-soft);
+}
+.status-badge--message {
+  min-width: 0;
+  align-items: flex-start;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+.status-badge__icon {
+  flex: 0 0 auto;
+  margin-top: 0.1em;
+}
+.status-badge--message .status-badge__label {
+  min-width: 0;
 }
 .empty-state {
   display: grid;

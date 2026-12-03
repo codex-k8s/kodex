@@ -56,6 +56,20 @@ WITH projects AS (
       AND artifact.lifecycle_state=@lifecycle_state AND artifact.scan_state IN ('CLEAN','NOT_SCANNED')
       AND control_plane.catalog_resource_visible(@organization_id::uuid,@actor_id::uuid,'agent.view','AGENT',
           agent.id,agent.project_id,agent.created_by,jsonb_build_object('PROJECT',agent.project_id::text),@evaluated_at,false)
+), environment_files AS (
+    SELECT environment.ref AS environment_ref, project.ref AS project_ref,
+           artifact.ref AS artifact_ref, artifact.file_name, artifact.size_bytes, artifact.digest,
+           artifact.created_at, artifact.revision AS artifact_revision
+    FROM control_plane.artifact_bindings binding
+    JOIN control_plane.runtime_environment_versions revision ON revision.id=binding.environment_version_id
+    JOIN control_plane.runtime_environment_sets environment ON environment.id=revision.environment_set_id
+      AND environment.ref=binding.target_ref AND environment.organization_id=revision.organization_id
+    JOIN projects project ON project.id=environment.project_id
+    JOIN control_plane.artifact_history artifact ON artifact.id=binding.artifact_id AND artifact.revision_id=binding.revision_id
+      AND artifact.organization_id=environment.organization_id AND artifact.project_id=project.id
+    WHERE binding.target_kind='ENVIRONMENT_KNOWLEDGE' AND environment.organization_id=@organization_id::uuid
+      AND environment.state<>'DELETED' AND artifact.lifecycle_state=@lifecycle_state
+      AND artifact.scan_state IN ('CLEAN','NOT_SCANNED')
 ), nodes AS (
     SELECT 'context-binding:' || binding.ref AS ref,
            '/projects/' || binding.project_ref || '/agents/' || binding.agent_ref || '/' || binding.folder || '/' || binding.ref AS path,
@@ -76,12 +90,28 @@ WITH projects AS (
            file.file_name,'INPUT',false,file.project_ref,file.artifact_ref,'',file.size_bytes,file.digest,file.created_at,'ARTIFACT',file.artifact_ref,file.artifact_revision
     FROM knowledge_files file
     UNION ALL
-    SELECT 'dir:'||file.agent_ref||':'||directory.name,
-           '/projects/'||file.project_ref||'/agents/'||file.agent_ref||'/'||directory.name,
-           '/projects/'||file.project_ref||'/agents/'||file.agent_ref||CASE WHEN directory.name='workspace' THEN '' ELSE '/workspace' END,
-           CASE WHEN directory.name='workspace' THEN 'workspace' ELSE 'inputs' END,'DIRECTORY',true,file.project_ref,'','',0,'',max(file.created_at),'AGENT',file.agent_ref,0::bigint
-    FROM knowledge_files file CROSS JOIN (VALUES ('workspace'),('workspace/inputs')) directory(name)
-    GROUP BY file.project_ref,file.agent_ref,directory.name
+    SELECT 'dir:'||agent.ref||':'||directory.name,
+           '/projects/'||project.ref||'/agents/'||agent.ref||'/'||directory.name,
+           '/projects/'||project.ref||'/agents/'||agent.ref||CASE WHEN directory.name='workspace' THEN '' ELSE '/workspace' END,
+           CASE WHEN directory.name='workspace' THEN 'workspace' ELSE 'inputs' END,'DIRECTORY',true,project.ref,'','',0,'',agent.updated_at,'AGENT',agent.ref,0::bigint
+    FROM control_plane.agents agent JOIN projects project ON project.id=agent.project_id
+    CROSS JOIN (VALUES ('workspace'),('workspace/inputs')) directory(name)
+    WHERE agent.system_key IS NULL AND agent.state<>'ARCHIVED' AND @lifecycle_state='ACTIVE'
+    UNION ALL
+    SELECT 'dir:'||environment.ref||':'||directory.name,
+           '/projects/'||project.ref||'/environments/'||environment.ref||'/'||directory.name,
+           '/projects/'||project.ref||'/environments/'||environment.ref||CASE WHEN directory.name='workspace' THEN '' ELSE '/workspace' END,
+           CASE WHEN directory.name='workspace' THEN 'workspace' ELSE 'inputs' END,'DIRECTORY',true,project.ref,'','',0,'',version.created_at,'PROJECT',project.ref,0::bigint
+    FROM control_plane.runtime_environment_sets environment JOIN projects project ON project.id=environment.project_id
+    JOIN control_plane.runtime_environment_versions version ON version.id=environment.current_version_id
+    CROSS JOIN (VALUES ('workspace'),('workspace/inputs')) directory(name)
+    WHERE environment.state<>'DELETED' AND @lifecycle_state='ACTIVE'
+    UNION ALL
+    SELECT 'environment-input:'||file.environment_ref||':'||file.artifact_ref,
+           '/projects/'||file.project_ref||'/environments/'||file.environment_ref||'/workspace/inputs/'||file.artifact_ref,
+           '/projects/'||file.project_ref||'/environments/'||file.environment_ref||'/workspace/inputs',
+           file.file_name,'INPUT',false,file.project_ref,file.artifact_ref,'',file.size_bytes,file.digest,file.created_at,'ARTIFACT',file.artifact_ref,file.artifact_revision
+    FROM environment_files file
     UNION ALL
     SELECT 'project:' || project.ref AS ref, '/projects/' || project.ref AS path,
            '/projects' AS parent_path, project.name AS name, 'PROJECT' AS kind, true AS directory,
@@ -342,7 +372,12 @@ WITH projects AS (
 ), applicable AS MATERIALIZED (
     SELECT * FROM enriched candidate
     WHERE (candidate.directory AND candidate.resource_kind='' OR candidate.lifecycle_state=CASE WHEN @lifecycle_state='DELETED' AND candidate.resource_kind IN ('SKILL_BUNDLE','MEMORY_RECORD') THEN 'ARCHIVED' ELSE @lifecycle_state END)
-      AND (candidate.kind <> 'DIRECTORY' OR EXISTS (
+      AND (candidate.kind <> 'DIRECTORY' OR (
+          @lifecycle_state='ACTIVE' AND (
+            candidate.path='/projects/'||candidate.project_ref||'/files'
+            OR candidate.path ~ ('^/projects/'||candidate.project_ref||'/(agents|environments)/[A-Za-z0-9_-]+/workspace(/inputs)?$')
+          )
+      ) OR EXISTS (
           SELECT 1 FROM enriched child WHERE child.kind<>'DIRECTORY' AND starts_with(child.path,candidate.path||'/')
             AND (child.directory AND child.resource_kind='' OR child.lifecycle_state=CASE WHEN @lifecycle_state='DELETED' AND child.resource_kind IN ('SKILL_BUNDLE','MEMORY_RECORD') THEN 'ARCHIVED' ELSE @lifecycle_state END)
       ))

@@ -43,6 +43,44 @@ func TestFieldDisplayMetadataUsesUnicodeBounds(t *testing.T) {
 	}
 }
 
+// TestLocalizedFieldsPreserveExactOptions checks authored labels for canonical string and boolean
+// values while rejecting unknown choices, empty labels and invalid language tags.
+// TestLocalizedFieldsPreserveExactOptions проверяет подписи строковых и логических значений и
+// отклоняет неизвестные варианты, пустые подписи и недопустимые языковые теги.
+func TestLocalizedFieldsPreserveExactOptions(t *testing.T) {
+	field := Field{Key: "scope_kind", Type: "STRING", Format: "IDENTIFIER", MaximumLength: 32, AllowedValues: []string{"PROJECT", "GROUP"},
+		Localized: map[string]FieldText{
+			"ru":    {Label: "Область доступа", OptionLabels: map[string]string{"PROJECT": "Проект"}},
+			"pt-br": {Label: "Escopo de acesso"},
+		}}
+	if _, err := validateFields([]Field{field}); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []map[string]FieldText{
+		{"EN": {Label: "Access scope"}},
+		{"ru": {}},
+		{"ru": {Help: "bad\nline"}},
+		{"ru": {OptionLabels: map[string]string{"INSTANCE": "Вся инсталляция"}}},
+	} {
+		bad := field
+		bad.Localized = invalid
+		if _, err := validateFields([]Field{bad}); err == nil {
+			t.Fatal("invalid field localization was admitted")
+		}
+	}
+	boolean := Field{Key: "enabled", Type: "BOOLEAN", Localized: map[string]FieldText{
+		"en": {OptionLabels: map[string]string{"true": "Yes", "false": "No"}},
+	}}
+	if _, err := validateFields([]Field{boolean}); err != nil {
+		t.Fatal(err)
+	}
+	if !sameOpenAPIConfigurationFields([]Field{field}, []Field{{
+		Key: field.Key, Type: field.Type, Format: field.Format, MaximumLength: field.MaximumLength, AllowedValues: field.AllowedValues,
+	}}) {
+		t.Fatal("localized display text changed an exact execution-field comparison")
+	}
+}
+
 // TestPackageDisplayMetadataUsesUnicodeBounds covers analogous package/capability captions without widening execution keys, approvals or input/output byte budgets.
 // TestPackageDisplayMetadataUsesUnicodeBounds проверяет аналогичные package/capability captions без расширения execution keys, approvals либо input/output byte budgets.
 func TestPackageDisplayMetadataUsesUnicodeBounds(t *testing.T) {

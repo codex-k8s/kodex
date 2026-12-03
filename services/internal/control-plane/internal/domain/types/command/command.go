@@ -9,6 +9,7 @@ package command
 import (
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
@@ -1392,8 +1393,9 @@ type IntegrationApprovalSelection struct {
 // ArtifactBindingInput выбирает точные связь артефакта и агента и активность, оставляя ревизию,
 // lifecycle и допустимость чтения владельцу.
 type ArtifactBindingInput struct {
-	ArtifactRef, AgentRef string
-	Enabled               bool
+	ArtifactRef, AgentRef, FolderPath string
+	TargetVersion                     int64
+	Enabled                           bool
 }
 
 // ArtifactLifecycleInput binds an artifact lifecycle request to the exact impact digest rather than
@@ -1459,6 +1461,8 @@ type ConnectionInput struct {
 	Ref, DefinitionKey, Name, MaterializationRef string
 	PublicConfiguration                          map[string]any
 	CredentialRevision                           *entity.IntegrationCredentialRevision
+	CredentialPolicy                             entity.IntegrationCredentialPolicy `json:"credentialPolicy,omitempty"`
+	GitHubDiscoveryPage                          int32                              `json:",omitempty"`
 	Enabled                                      bool
 }
 
@@ -1814,6 +1818,8 @@ type IntegrationInvocationInput struct {
 // решения человека.
 type IntegrationConnectionTestInput struct {
 	TestRef, LeaseRef, Fence, ResultSummary, SafeErrorCode string
+	GitHubDiscovery                                        *integrationpackage.GitHubDiscoveryPage `json:",omitempty"`
+	GitHubSelectionDigest                                  string                                  `json:",omitempty"`
 	Generation                                             int64
 	Success                                                bool
 }

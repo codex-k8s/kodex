@@ -134,8 +134,8 @@ describe("каталог образов ИИ-сотрудников", () => {
     expect(lineage).not.toContain("{{ lineage?.managedBy ??");
   });
 
-  it("до выбора роли показывает действие, а не ошибку недоступности", () => {
-    expect(editor).toContain('if (!ref) return t("roleImages.chooseRole")');
+  it("по умолчанию позволяет создать образ для разных ролей", () => {
+    expect(editor).toContain('if (!ref) return t("roleImages.reusableImage")');
     expect(editor).toContain('t("roleImages.unknownRole")');
   });
 

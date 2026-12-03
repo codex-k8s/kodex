@@ -12,17 +12,13 @@ import {
   ChevronDown,
   Focus,
   History,
-  ListTree,
   Maximize2,
   Minus,
   Network,
-  PlugZap,
   Plus,
-  UserRoundCheck,
   Workflow,
 } from "@lucide/vue";
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
-import type { Component } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import "@vue-flow/core/dist/style.css";
@@ -38,7 +34,6 @@ import {
   runGraphFitViewOptions,
   runGraphFitTransform,
   runGraphInitialFitOptions,
-  runGraphRetryAttempts,
   runGraphContinuationTurns,
   runGraphMaximumZoom,
   runGraphMinimumZoom,
@@ -48,10 +43,7 @@ import {
   layoutRunGraph,
   runGraphContentBounds,
 } from "@/features/runs/run-graph-layout";
-import {
-  runGraphDefaultViewMode,
-  runGraphViewportCommand,
-} from "@/features/runs/run-graph-viewport";
+import { runGraphViewportCommand } from "@/features/runs/run-graph-viewport";
 import type {
   RunEdge,
   RunNode,
@@ -81,12 +73,11 @@ const props = withDefaults(
 const emit = defineEmits<{
   select: [node: RunNode];
   details: [node: RunNode];
+  activity: [];
 }>();
 const { t } = useI18n();
 
 const flowId = "run-session-graph";
-const viewMode = ref<"graph" | "outline">("graph");
-const explicitViewMode = ref(false);
 const legendExpanded = ref(false);
 const historyExpanded = ref(false);
 const historyRoots = computed(() =>
@@ -107,7 +98,6 @@ const visibleGraph = computed(() => {
     ),
   };
 });
-const outline = ref<HTMLElement>();
 const userAdjustedView = ref(false);
 const programmaticViewportChange = ref(false);
 let fitGeneration = 0;
@@ -144,9 +134,6 @@ const legendStates = computed(() =>
 );
 const layout = computed(() =>
   layoutRunGraph(visibleGraph.value.nodes, visibleGraph.value.edges),
-);
-const retryAttempts = computed(() =>
-  runGraphRetryAttempts(props.nodes, props.edges),
 );
 const continuationTurns = computed(() =>
   runGraphContinuationTurns(props.nodes, props.edges),
@@ -205,73 +192,6 @@ const graphSignature = computed(() => {
     .join("\u0000");
   return `${nodeSignature}\u0002${edgeSignature}`;
 });
-const outlineItems = computed(() => {
-  const hierarchyEdges = props.edges.filter(
-    (edge) =>
-      edge.type !== "CALLBACK_TO" &&
-      edge.type !== "RETRY_OF" &&
-      nodeByRef.value.has(edge.sourceNodeRef) &&
-      nodeByRef.value.has(edge.targetNodeRef),
-  );
-  const outgoing = new Map<string, RunEdge[]>();
-  const indegree = new Map(props.nodes.map((node) => [node.ref, 0]));
-  const depth = new Map(props.nodes.map((node) => [node.ref, 0]));
-
-  for (const edge of hierarchyEdges) {
-    outgoing.set(edge.sourceNodeRef, [
-      ...(outgoing.get(edge.sourceNodeRef) ?? []),
-      edge,
-    ]);
-    indegree.set(
-      edge.targetNodeRef,
-      (indegree.get(edge.targetNodeRef) ?? 0) + 1,
-    );
-  }
-
-  const queue = props.nodes
-    .filter((node) => indegree.get(node.ref) === 0)
-    .sort(compareNodes);
-  for (let index = 0; index < queue.length; index += 1) {
-    const source = queue[index];
-    if (!source) continue;
-    for (const edge of outgoing.get(source.ref) ?? []) {
-      depth.set(
-        edge.targetNodeRef,
-        Math.max(
-          depth.get(edge.targetNodeRef) ?? 0,
-          (depth.get(source.ref) ?? 0) + 1,
-        ),
-      );
-      const remaining = (indegree.get(edge.targetNodeRef) ?? 1) - 1;
-      indegree.set(edge.targetNodeRef, remaining);
-      if (remaining === 0) {
-        const target = nodeByRef.value.get(edge.targetNodeRef);
-        if (target) queue.push(target);
-      }
-    }
-  }
-
-  const incoming = new Map<string, RunEdge[]>();
-  for (const edge of props.edges) {
-    if (
-      !nodeByRef.value.has(edge.sourceNodeRef) ||
-      !nodeByRef.value.has(edge.targetNodeRef)
-    ) {
-      continue;
-    }
-    incoming.set(edge.targetNodeRef, [
-      ...(incoming.get(edge.targetNodeRef) ?? []),
-      edge,
-    ]);
-  }
-
-  return [...props.nodes].sort(compareNodes).map((node) => ({
-    node,
-    depth: Math.min(depth.get(node.ref) ?? 0, 4),
-    incoming: incoming.get(node.ref) ?? [],
-  }));
-});
-
 onInit(() => {
   void fit(false);
 });
@@ -280,7 +200,7 @@ watch(
   ([root], [previousRoot]) => {
     // Новый дочерний запуск не отменяет ручной выбор viewport.
     if (root !== previousRoot) userAdjustedView.value = false;
-    if (!userAdjustedView.value && viewMode.value === "graph") {
+    if (!userAdjustedView.value) {
       void nextTick(() => fit(false));
     }
   },
@@ -288,7 +208,7 @@ watch(
 watch(
   [() => dimensions.value.width, () => dimensions.value.height],
   async ([width, height], [previousWidth, previousHeight]) => {
-    if (!width || !height || viewMode.value !== "graph") return;
+    if (!width || !height) return;
     const viewportResized = previousWidth > 0 && previousHeight > 0;
     if (
       viewportResized &&
@@ -360,28 +280,6 @@ async function changeZoom(direction: "in" | "out"): Promise<void> {
   if (direction === "in") await zoomIn({ duration: 120 });
   else await zoomOut({ duration: 120 });
 }
-
-function setViewMode(mode: "graph" | "outline"): void {
-  explicitViewMode.value = true;
-  viewMode.value = mode;
-  if (mode === "graph" && !userAdjustedView.value) {
-    void nextTick(() => fit(false));
-  }
-}
-
-function updateDefaultViewMode(): void {
-  if (explicitViewMode.value) return;
-  viewMode.value = runGraphDefaultViewMode(window.innerWidth);
-  if (viewMode.value === "graph" && !userAdjustedView.value) {
-    void nextTick(() => fit(false));
-  }
-}
-
-onMounted(() => {
-  updateDefaultViewMode();
-  window.addEventListener("resize", updateDefaultViewMode);
-});
-onUnmounted(() => window.removeEventListener("resize", updateDefaultViewMode));
 
 function handleNodeClick(event: NodeMouseEvent): void {
   emit("select", domainNode(event.node));
@@ -475,31 +373,6 @@ function edgeAccessibleLabel(edge: RunEdge): string {
   return [source, edgeDisplayLabel(edge), target].filter(Boolean).join(" → ");
 }
 
-function nodeIcon(type: RunNode["type"]): Component {
-  switch (type) {
-    case "ROOT_PROCESS":
-      return Workflow;
-    case "HUMAN_GATE":
-      return UserRoundCheck;
-    case "EXTERNAL_ACTION":
-      return PlugZap;
-    case "AGENT_EXECUTION":
-      return Bot;
-  }
-}
-
-function isFutureNode(node: RunNode): boolean {
-  return (
-    futureRefs.value.has(node.ref) ||
-    node.planned === true ||
-    node.state === "PLANNED"
-  );
-}
-
-function isActiveNode(node: RunNode): boolean {
-  return activeRefs.value.has(node.ref);
-}
-
 function nodeAccessibleLabel(node: RunNode, retryAttempt?: number): string {
   return [
     retryAttempt
@@ -532,26 +405,6 @@ const agentLegendLabels = computed(() => [
   ),
 ]);
 
-function moveOutlineFocus(event: KeyboardEvent): void {
-  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-  const items = Array.from(
-    outline.value?.querySelectorAll<HTMLButtonElement>("[role='treeitem']") ??
-      [],
-  );
-  if (!items.length) return;
-  const currentIndex = items.indexOf(event.currentTarget as HTMLButtonElement);
-  const targetIndex =
-    event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? items.length - 1
-        : event.key === "ArrowDown"
-          ? Math.min(items.length - 1, currentIndex + 1)
-          : Math.max(0, currentIndex - 1);
-  event.preventDefault();
-  items[targetIndex]?.focus();
-}
-
 function miniMapNodeColor(node: GraphNode): string {
   const data = node.data as RunGraphNodeData;
   if (data.selected) return "var(--accent)";
@@ -571,52 +424,28 @@ function miniMapNodeColor(node: GraphNode): string {
       return "var(--border-strong)";
   }
 }
-
-function compareNodes(left: RunNode, right: RunNode): number {
-  return (
-    left.createdAt.localeCompare(right.createdAt) ||
-    left.ref.localeCompare(right.ref)
-  );
-}
 </script>
 
 <template>
-  <section
-    class="graph-canvas-shell"
-    :class="{ 'graph-canvas-shell--outline': viewMode === 'outline' }"
-    @keydown.capture="handleViewportKeydown"
-  >
+  <section class="graph-canvas-shell" @keydown.capture="handleViewportKeydown">
     <div
       class="graph-toolbar"
       role="toolbar"
       :aria-label="$t('runs.graphControls')"
     >
-      <div class="graph-view-switch" role="group">
-        <button
-          class="icon-button"
-          type="button"
-          :aria-label="$t('runs.graph')"
-          :title="$t('runs.graph')"
-          :aria-pressed="viewMode === 'graph'"
-          @click="setViewMode('graph')"
-        >
-          <Network :size="18" aria-hidden="true" />
-        </button>
-        <button
-          class="icon-button"
-          type="button"
-          :aria-label="$t('runs.nodeList')"
-          :title="$t('runs.nodeList')"
-          :aria-pressed="viewMode === 'outline'"
-          @click="setViewMode('outline')"
-        >
-          <ListTree :size="18" aria-hidden="true" />
-        </button>
-      </div>
       <span class="graph-toolbar__count">
         {{ $t("runs.graphNodes", { count: nodes.length }) }} ·
         {{ $t("runs.graphEdges", { count: edges.length }) }}
       </span>
+      <button
+        class="button button--ghost graph-toolbar__activity"
+        type="button"
+        aria-haspopup="dialog"
+        @click="emit('activity')"
+      >
+        <History :size="17" aria-hidden="true" />
+        {{ $t("runs.activityAll") }}
+      </button>
       <button
         v-if="historyRoots.size"
         class="icon-button"
@@ -624,7 +453,6 @@ function compareNodes(left: RunNode, right: RunNode): number {
         :aria-label="$t('runs.graphRunHistory', { count: historyRoots.size })"
         :title="$t('runs.graphRunHistory', { count: historyRoots.size })"
         :aria-pressed="historyExpanded"
-        :disabled="viewMode !== 'graph'"
         @click="
           historyExpanded = !historyExpanded;
           fit(true);
@@ -638,7 +466,6 @@ function compareNodes(left: RunNode, right: RunNode): number {
         type="button"
         :aria-label="$t('runs.focusCurrentWork')"
         :title="$t('runs.focusCurrentWork')"
-        :disabled="viewMode !== 'graph'"
         @click="fit(true, true)"
       >
         <Focus :size="17" aria-hidden="true" />
@@ -648,7 +475,6 @@ function compareNodes(left: RunNode, right: RunNode): number {
         type="button"
         :aria-label="$t('runs.zoomOut')"
         :title="$t('runs.zoomOut')"
-        :disabled="viewMode !== 'graph'"
         @click="changeZoom('out')"
       >
         <Minus :size="18" aria-hidden="true" />
@@ -658,7 +484,6 @@ function compareNodes(left: RunNode, right: RunNode): number {
         type="button"
         :aria-label="$t('runs.zoomIn')"
         :title="$t('runs.zoomIn')"
-        :disabled="viewMode !== 'graph'"
         @click="changeZoom('in')"
       >
         <Plus :size="18" aria-hidden="true" />
@@ -668,7 +493,6 @@ function compareNodes(left: RunNode, right: RunNode): number {
         type="button"
         :aria-label="$t('runs.fitGraph')"
         :title="$t('runs.fitGraph')"
-        :disabled="viewMode !== 'graph'"
         @click="fit(true)"
       >
         <Maximize2 :size="17" aria-hidden="true" />
@@ -676,7 +500,6 @@ function compareNodes(left: RunNode, right: RunNode): number {
     </div>
 
     <div
-      v-show="viewMode === 'graph'"
       class="graph-viewport"
       role="region"
       :aria-label="$t('runs.graph')"
@@ -712,7 +535,7 @@ function compareNodes(left: RunNode, right: RunNode): number {
         @viewport-change-start="markUserAdjusted"
       >
         <template #node-runNode="nodeProps">
-          <RunGraphNode v-bind="nodeProps" @select="emit('select', $event)" />
+          <RunGraphNode v-bind="nodeProps" @details="emit('details', $event)" />
         </template>
         <template #edge-runEdge="edgeProps">
           <RunGraphEdge v-bind="edgeProps" />
@@ -734,80 +557,8 @@ function compareNodes(left: RunNode, right: RunNode): number {
       </div>
     </div>
 
-    <div
-      v-show="viewMode === 'outline'"
-      ref="outline"
-      class="graph-outline"
-      role="tree"
-      :aria-label="$t('runs.connections')"
-    >
-      <button
-        v-for="item in outlineItems"
-        :key="item.node.ref"
-        type="button"
-        role="treeitem"
-        class="graph-outline-node"
-        :style="{ '--tree-depth': item.depth }"
-        :aria-level="item.depth + 1"
-        :aria-selected="item.node.ref === selectedRef"
-        :class="{
-          'graph-outline-node--selected': item.node.ref === selectedRef,
-          'graph-outline-node--future': isFutureNode(item.node),
-          'graph-outline-node--active': isActiveNode(item.node),
-        }"
-        @keydown="moveOutlineFocus"
-        @click="emit('select', item.node)"
-        @dblclick="emit('details', item.node)"
-      >
-        <span class="graph-outline-node__body">
-          <span class="graph-outline-node__heading">
-            <component
-              :is="nodeIcon(item.node.type)"
-              :size="17"
-              aria-hidden="true"
-            />
-            <strong
-              >{{ item.node.displayName
-              }}<template v-if="continuationTurns.has(item.node.ref)">
-                ·
-                {{
-                  $t("runs.graphEmployeeTurn", {
-                    turn: continuationTurns.get(item.node.ref),
-                  })
-                }}</template
-              ></strong
-            >
-          </span>
-          <small>
-            {{
-              retryAttempts.get(item.node.ref)
-                ? $t("runs.graphRunAttempt", {
-                    attempt: retryAttempts.get(item.node.ref),
-                  })
-                : nodeKindLabel(item.node)
-            }}
-            <template v-if="item.node.role">
-              · {{ nodeRoleLabel(item.node) }}</template
-            >
-          </small>
-          <small v-if="item.node.progressSummary || item.node.inputSummary">
-            {{ item.node.progressSummary || item.node.inputSummary }}
-          </small>
-          <span
-            v-for="edge in item.incoming"
-            :key="edge.ref"
-            class="graph-outline-node__connection"
-          >
-            <span aria-hidden="true">→</span>
-            {{ edgeAccessibleLabel(edge) }}
-          </span>
-        </span>
-        <StatusBadge :state="item.node.state" />
-      </button>
-    </div>
-
     <aside
-      v-if="nodes.length && viewMode === 'graph'"
+      v-if="nodes.length"
       class="graph-legend"
       :aria-label="$t('runs.connections')"
     >
@@ -897,11 +648,6 @@ function compareNodes(left: RunNode, right: RunNode): number {
   box-shadow: 0 8px 24px rgba(16, 22, 30, 0.1);
   backdrop-filter: blur(8px);
 }
-.graph-view-switch {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
 .graph-toolbar__separator {
   width: 1px;
   height: 24px;
@@ -983,84 +729,6 @@ function compareNodes(left: RunNode, right: RunNode): number {
   bottom: 82px;
   width: 152px;
   height: 104px;
-}
-.graph-outline {
-  position: absolute;
-  inset: 0;
-  top: max(144px, calc(var(--run-outline-summary-bottom, 0px) + 12px));
-  display: grid;
-  align-content: start;
-  grid-auto-rows: max-content;
-  min-width: 0;
-  min-height: 0;
-  gap: 8px;
-  padding: 14px;
-  scroll-padding-top: 14px;
-  overflow: auto;
-  background: var(--canvas);
-}
-.graph-outline-node {
-  display: grid;
-  width: calc(100% - min(calc(var(--tree-depth) * 18px), 72px));
-  height: auto;
-  min-width: 0;
-  min-height: 72px;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  margin-inline-start: min(calc(var(--tree-depth) * 18px), 72px);
-  padding: 10px 12px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-inline-start: 4px solid var(--border-strong);
-  border-radius: 8px;
-  background: var(--surface);
-  color: inherit;
-  text-align: start;
-}
-.graph-outline-node--future {
-  border-style: dashed;
-  opacity: 0.7;
-}
-.graph-outline-node--active {
-  border-inline-start-color: var(--accent);
-}
-.graph-outline-node__body,
-.graph-outline-node__heading {
-  display: grid;
-  min-width: 0;
-}
-.graph-outline-node__body {
-  gap: 4px;
-}
-.graph-outline-node__heading {
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 7px;
-}
-.graph-outline-node strong,
-.graph-outline-node small,
-.graph-outline-node__connection {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.graph-outline-node small,
-.graph-outline-node__connection {
-  color: var(--muted);
-  font-size: 0.78rem;
-}
-.graph-outline-node__connection {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-}
-.graph-outline-node--selected {
-  border-color: var(--accent);
-  border-inline-start-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent);
-  opacity: 1;
 }
 .graph-legend {
   position: absolute;
@@ -1144,9 +812,6 @@ function compareNodes(left: RunNode, right: RunNode): number {
     min-height: 40px;
     padding: 4px;
   }
-  .graph-view-switch {
-    flex: 0 0 auto;
-  }
   .graph-toolbar__count {
     flex: 1 1 auto;
     min-width: 0;
@@ -1159,10 +824,6 @@ function compareNodes(left: RunNode, right: RunNode): number {
     bottom: 8px;
     width: 124px;
     height: 82px;
-  }
-  .graph-outline-node {
-    width: calc(100% - min(calc(var(--tree-depth) * 12px), 36px));
-    margin-inline-start: min(calc(var(--tree-depth) * 12px), 36px);
   }
   .graph-legend {
     right: 140px;

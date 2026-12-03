@@ -3,6 +3,7 @@ import * as api from "@/shared/api/kubernetes-capture";
 import type { KubernetesCaptureStatus } from "@/shared/api/generated/openapi/types.gen";
 import { ownerInvalidationSignal } from "@/shared/api/owner-lifetime";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
+import { setSnapshotValue } from "@/shared/lib/snapshot-equality";
 
 // Только current original-owner history; любой denied/stale ответ очищает прежнюю проекцию.
 export function useKubernetesCaptureHistory(
@@ -41,14 +42,16 @@ export function useKubernetesCaptureHistory(
     owner.removeEventListener("abort", close);
     close();
   });
-  async function refresh(token = "") {
+  async function refresh(token = "", background = false) {
     if (disposed || owner.aborted) return;
     cancel();
     const id = generation,
       selected = { ...context.value };
     controller = new AbortController();
-    busy.value = true;
-    problem.value = undefined;
+    if (!background) {
+      busy.value = true;
+      problem.value = undefined;
+    }
     try {
       const page = await port.listKubernetesCaptures(
         selected,
@@ -56,19 +59,20 @@ export function useKubernetesCaptureHistory(
         token,
       );
       if (current(id)) {
-        items.value = page.items;
+        setSnapshotValue(items, page.items);
         nextPageToken.value = page.nextPageToken;
+        problem.value = undefined;
       }
     } catch (error) {
       if (current(id)) {
-        items.value = [];
+        setSnapshotValue(items, []);
         nextPageToken.value = "";
         problem.value = asProblem(error);
       }
     } finally {
       if (current(id)) {
         busy.value = false;
-        if (!token) timer = setTimeout(() => void refresh(), 5000);
+        if (!token) timer = setTimeout(() => void refresh("", true), 5000);
       }
     }
   }

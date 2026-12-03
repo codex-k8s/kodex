@@ -3,6 +3,10 @@ import type { IntegrationIntent } from "@/shared/api/generated/openapi/types.gen
 export interface IntegrationEffectField {
   key: string;
   value?: string | number | boolean;
+  label?: string;
+  format?: "SHORT_TEXT" | "MULTILINE" | "MARKDOWN" | "CODE" | "STRUCTURED";
+  important?: boolean;
+  missing?: boolean;
   hidden: boolean;
   truncated: boolean;
 }
@@ -10,14 +14,34 @@ export interface IntegrationEffectField {
 // Совпадают с bounded scalar projection владельца OwnerGate; raw input не читается.
 const fieldBytes = 4096;
 const contentBytes = 16384;
+const importantBytes = 65536;
 const fieldCount = 64;
 const privateField =
-  /credential|password|token|header|secret|authorization|cookie|attachments|content_base64|workflow_inputs/i;
+  /credential|password|token|header|secret|authorization|cookie|attachment|base64|workflow_inputs/i;
 const fieldKey = /^[A-Za-z][A-Za-z0-9_]{0,127}$/;
 const encoder = new TextEncoder();
 
 function record(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function displayText(value: unknown, maximum: number): string | undefined {
+  return typeof value === "string" && value.trim() && value.length <= maximum
+    ? value
+    : undefined;
+}
+
+function previewFormat(value: unknown): IntegrationEffectField["format"] {
+  switch (value) {
+    case "SHORT_TEXT":
+    case "MULTILINE":
+    case "MARKDOWN":
+    case "CODE":
+    case "STRUCTURED":
+      return value;
+    default:
+      return undefined;
+  }
 }
 
 function boundedText(
@@ -44,7 +68,10 @@ export function integrationEffectPreview(
   const supplied = Array.isArray(preview?.fields) ? preview.fields : [];
   let complete =
     preview?.contentComplete === true && Array.isArray(preview.fields);
+  let approvable =
+    preview?.approvalAvailable === true && Array.isArray(preview.fields);
   let remaining = contentBytes;
+  let importantRemaining = importantBytes;
   const seen = new Set<string>();
   const bounded = supplied.slice(0, fieldCount);
   const duplicateKeys = new Set<string>();
@@ -54,14 +81,14 @@ export function integrationEffectPreview(
     seen.add(candidate.key);
   }
   seen.clear();
-  if (supplied.length > fieldCount) complete = false;
+  if (supplied.length > fieldCount) complete = approvable = false;
   for (const candidate of bounded) {
     if (
       !record(candidate) ||
       typeof candidate.key !== "string" ||
       !fieldKey.test(candidate.key)
     ) {
-      complete = false;
+      complete = approvable = false;
       continue;
     }
     if (seen.has(candidate.key)) continue;
@@ -71,18 +98,27 @@ export function integrationEffectPreview(
       hidden: true,
       truncated: false,
     };
+    const format = previewFormat(candidate.format);
+    const label = displayText(candidate.label, 120);
+    if (format) field.format = format;
+    if (label) field.label = label;
+    if (candidate.important === true) field.important = true;
+    if (candidate.missing === true) field.missing = true;
+    const required = candidate.required === true;
     if (
       candidate.opaque === false &&
+      !field.missing &&
       !privateField.test(candidate.key) &&
       !duplicateKeys.has(candidate.key)
     ) {
       if (candidate.type === "STRING" && typeof candidate.value === "string") {
         const text = boundedText(
           candidate.value,
-          Math.min(fieldBytes, remaining),
+          required ? importantRemaining : Math.min(fieldBytes, remaining),
         );
         field.value = text.value;
-        remaining -= text.bytes;
+        if (required) importantRemaining -= text.bytes;
+        else remaining -= text.bytes;
         field.hidden = false;
         field.truncated = candidate.truncated !== false || text.truncated;
       } else if (
@@ -103,7 +139,11 @@ export function integrationEffectPreview(
           candidate.truncated !== undefined && candidate.truncated !== false;
       }
     }
-    if (field.hidden || field.truncated) complete = false;
+    if (field.hidden || field.truncated) {
+      complete = false;
+      if (required || field.important || duplicateKeys.has(field.key))
+        approvable = false;
+    }
     fields.push(field);
   }
   const scope = intent?.resourceScope;
@@ -140,6 +180,14 @@ export function integrationEffectPreview(
       ? selectedName
       : undefined;
   const repositoryName = fixedRepositoryName ?? scopedRepositoryName;
+  const operationLabel = displayText(preview?.operationLabel, 120);
+  const summary = displayText(preview?.summary, 500);
+  const sshTarget = nativeSSHIntent(intent)
+    ? observedSSHAddress(fields)
+    : undefined;
+  if (nativeSSHIntent(intent) && !sshTarget) approvable = false;
+  const targetLabel =
+    repositoryName ?? sshTarget ?? integrationTargetLabel(intent, fields);
   const issue = fields.find(
     (field) =>
       field.key === "issue_number" && !field.hidden && !field.truncated,
@@ -174,5 +222,102 @@ export function integrationEffectPreview(
   )
     technical.approvalPolicy = preview.approvalPolicy;
   // fields и неизвестные preview keys не возвращаются в raw technical fallback.
-  return { fields, complete, repositoryName, commentIssue, technical };
+  return {
+    fields,
+    complete,
+    approvable,
+    operationLabel,
+    summary,
+    targetLabel,
+    repositoryName,
+    commentIssue,
+    technical,
+  };
+}
+
+function nativeSSHIntent(intent: IntegrationIntent | undefined): boolean {
+  return (
+    intent?.resourceScope.kind === "SSH_TARGET" &&
+    (intent.definitionKey === "ssh-managed" ||
+      intent.definitionKey === "ssh-execute")
+  );
+}
+
+function observedSSHAddress(
+  fields: IntegrationEffectField[],
+): string | undefined {
+  const value = (key: string) =>
+    fields.find(
+      (field) =>
+        field.key === key &&
+        field.format === "SHORT_TEXT" &&
+        !field.hidden &&
+        !field.truncated,
+    )?.value;
+  const host = value("ssh_host"),
+    login = value("ssh_login");
+  if (
+    typeof host !== "string" ||
+    !/^[0-9a-f:.]{1,45}$/.test(host) ||
+    !/[.:]/.test(host) ||
+    typeof login !== "string" ||
+    !/^[a-z_][a-z0-9_-]{0,31}$/.test(login) ||
+    login === "root"
+  )
+    return undefined;
+  return `${login}@${host.includes(":") ? `[${host}]` : host}`;
+}
+
+function integrationTargetLabel(
+  intent: IntegrationIntent | undefined,
+  fields: IntegrationEffectField[],
+): string | undefined {
+  const values = intent?.resourceScope.values;
+  if (!values) return undefined;
+  const address = displayText(values.address, 256);
+  const user = displayText(values.user, 96);
+  if (intent.resourceScope.kind === "SSH_TARGET" && address && user)
+    return `${user}@${address}`;
+  const parts = ["resource", "path"].flatMap((key) => {
+    const field = fields.find(
+      (field) => field.key === key && !field.hidden && !field.truncated,
+    );
+    const value = displayText(field?.value, 1024);
+    return value ? [value] : [];
+  });
+  if (intent.resourceScope.kind === "SSH_TARGET") {
+    const targetRef = displayText(values.target_ref, 96);
+    return [intent.connectionName, targetRef, ...parts]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  return (
+    [
+      values.project_path,
+      values.group_path,
+      values.project_key,
+      values.space_key,
+      values.channel,
+      values.mailbox_id,
+      values.journal,
+      values.base_url,
+    ]
+      .map((value) => displayText(value, 2048))
+      .find(Boolean) ?? displayText(intent.connectionName, 160)
+  );
+}
+
+export function canApproveIntegrationPreview(
+  intent: IntegrationIntent | undefined,
+): boolean {
+  if (!intent) return true;
+  const preview = integrationEffectPreview(intent);
+  if (
+    nativeSSHIntent(intent) ||
+    typeof intent.effectPreview.approvalAvailable === "boolean"
+  )
+    return preview.approvable;
+  return (
+    preview.complete || intent.operation === "github.repository.bundle.publish"
+  );
 }

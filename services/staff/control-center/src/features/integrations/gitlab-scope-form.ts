@@ -12,8 +12,6 @@ export function gitLabScopeForm(
   if (!definition?.capabilities.some((c) => c.resourceKind === "GITLAB_SCOPE"))
     return fields;
   const kind = values.scope_kind;
-  if (kind !== "PROJECT" && kind !== "GROUP" && kind !== "INSTANCE")
-    return fields;
   return fields
     .filter((field) => field.key !== "project_path" || kind === "PROJECT")
     .filter(

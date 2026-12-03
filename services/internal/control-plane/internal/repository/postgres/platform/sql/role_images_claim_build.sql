@@ -1,6 +1,7 @@
 -- name: role_images_claim_build :one
 UPDATE control_plane.image_builds
 SET attempt = $4,
+    generated_dockerfile = CASE WHEN attempt <> $4 THEN '' ELSE generated_dockerfile END,
     stage = 'MATERIALIZATION',
     progress_percent = 0,
     claimant_workload = $5,

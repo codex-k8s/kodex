@@ -260,8 +260,11 @@ describe("files model", () => {
     ).toBeUndefined();
   });
 
-  it("не обещает inline preview для PDF без rendered-preview API", () => {
-    expect(supportsInlinePreview(artifact())).toBe(false);
+  it("показывает inline preview только для допущенных ревизий", () => {
+    expect(supportsInlinePreview(artifact())).toBe(true);
+    expect(supportsInlinePreview(artifact({ previewAvailable: false }))).toBe(
+      false,
+    );
     expect(
       supportsInlinePreview(
         artifact({ fileName: "notes.txt", mediaType: "text/plain" }),

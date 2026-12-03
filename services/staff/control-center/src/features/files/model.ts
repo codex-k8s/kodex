@@ -1,3 +1,4 @@
+import { documentPreviewKind } from "./document-preview";
 import type {
   Artifact,
   ArtifactImpact,
@@ -281,6 +282,7 @@ export function supportsInlinePreview(artifact: Artifact): boolean {
     artifact.previewAvailable &&
     (artifact.mediaType.startsWith("text/") ||
       artifact.mediaType === "application/json" ||
-      artifact.mediaType.startsWith("image/"))
+      artifact.mediaType.startsWith("image/") ||
+      documentPreviewKind(artifact.mediaType) !== undefined)
   );
 }

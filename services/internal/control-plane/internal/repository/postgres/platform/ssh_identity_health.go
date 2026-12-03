@@ -318,8 +318,9 @@ func (repository *Repository) CompleteSSHIdentityHealthProbe(ctx context.Context
 	var expires time.Time
 	var qualified *time.Time
 	var applied bool
+	var display managedssh.HealthTargetDisplay
 	personalID, sharedID := jobIDs(job)
-	err = tx.QueryRow(ctx, querySSHHealthRead, pgx.StrictNamedArgs{"organization_id": current.organizationID, "attempt_ref": input.AttemptRef, "connection_ref": job.connectionRef, "personal_id": personalID, "shared_id": sharedID}).Scan(&id, &digest, &inputDigest, &lease, &fence, &instance, &generation, &expires, &outcome, &subject, &qualified, &state, &applied)
+	err = tx.QueryRow(ctx, querySSHHealthRead, pgx.StrictNamedArgs{"organization_id": current.organizationID, "attempt_ref": input.AttemptRef, "connection_ref": job.connectionRef, "personal_id": personalID, "shared_id": sharedID}).Scan(&id, &digest, &inputDigest, &lease, &fence, &instance, &generation, &expires, &outcome, &subject, &qualified, &state, &applied, &display.Host, &display.Login)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, errs.ErrForbidden
 	}
@@ -331,7 +332,7 @@ func (repository *Repository) CompleteSSHIdentityHealthProbe(ctx context.Context
 	}
 	if outcome != "" {
 		sameTime := qualified == nil && input.QualifiedUntil.IsZero() || qualified != nil && qualified.Equal(input.QualifiedUntil)
-		if outcome != string(input.Outcome) || subject != input.ObservedSubjectDigest || !sameTime {
+		if outcome != string(input.Outcome) || subject != input.ObservedSubjectDigest || !sameTime || display != input.TargetDisplay {
 			return result, errs.ErrConflict
 		}
 		if tx.Commit(ctx) != nil {
@@ -444,7 +445,11 @@ func (repository *Repository) CompleteSSHIdentityHealthProbe(ctx context.Context
 		date := input.QualifiedUntil.UTC()
 		qualifiedUntil = &date
 	}
-	tag, err := tx.Exec(ctx, querySSHHealthComplete, pgx.StrictNamedArgs{"id": id, "outcome": string(input.Outcome), "subject_digest": input.ObservedSubjectDigest, "qualified_until": qualifiedUntil, "state": result.State, "applied": result.Applied})
+	tag, err := tx.Exec(ctx, querySSHHealthComplete, pgx.StrictNamedArgs{
+		"id": id, "outcome": string(input.Outcome), "subject_digest": input.ObservedSubjectDigest,
+		"qualified_until": qualifiedUntil, "state": result.State, "applied": result.Applied,
+		"target_host": input.TargetDisplay.Host, "target_login": input.TargetDisplay.Login,
+	})
 	if err != nil {
 		return result, errs.ErrUnavailable
 	}
@@ -474,9 +479,10 @@ func validSSHHealthOwnerCompletion(input command.SSHIdentityHealthComplete) bool
 	}
 	switch input.Outcome {
 	case entity.PersonalIntegrationCredentialAuthenticated:
-		return managedssh.Digest(input.ObservedSubjectDigest) && !input.QualifiedUntil.IsZero() && input.QualifiedUntil.Nanosecond()%1000 == 0
+		return managedssh.Digest(input.ObservedSubjectDigest) && !input.QualifiedUntil.IsZero() && input.QualifiedUntil.Nanosecond()%1000 == 0 &&
+			(input.TargetDisplay == (managedssh.HealthTargetDisplay{}) || input.TargetDisplay.Valid())
 	case entity.PersonalIntegrationCredentialAuthenticationRejected, entity.PersonalIntegrationCredentialVerificationUnavailable:
-		return input.ObservedSubjectDigest == "" && input.QualifiedUntil.IsZero()
+		return input.ObservedSubjectDigest == "" && input.QualifiedUntil.IsZero() && input.TargetDisplay == (managedssh.HealthTargetDisplay{})
 	default:
 		return false
 	}

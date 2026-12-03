@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Синтетическая проверка файлов</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { createApp } from "vue";
+      import { createMemoryHistory, createRouter } from "vue-router";
+      import { i18n } from "../../src/app/i18n/index";
+      import "../../src/app/styles/base.css";
+      import { configureApiClient } from "../../src/shared/api/client";
+      import { loadRuntimeConfig } from "../../src/shared/config/runtime";
+      import FilesVfsFixture from "./FilesVfsFixture.vue";
+      await loadRuntimeConfig();
+      configureApiClient();
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: "/", component: FilesVfsFixture }],
+      });
+      await router.push("/");
+      createApp(FilesVfsFixture).use(router).use(i18n).mount("#app");
+    </script>
+  </body>
+</html>

@@ -71,7 +71,11 @@ func (server *Server) CompleteSSHIdentityHealthProbe(ctx context.Context, reques
 		return nil, status.Error(codes.InvalidArgument, sshHealthRequestInvalid)
 	}
 	outcome := strings.TrimPrefix(request.Outcome.String(), "MANAGED_SSH_HEALTH_OUTCOME_")
-	input := command.SSHIdentityHealthComplete{Binding: binding, AttemptRef: request.AttemptRef, SnapshotDigest: request.SnapshotDigest, Outcome: entity.PersonalIntegrationCredentialTestOutcome(outcome), ObservedSubjectDigest: request.ObservedSubjectDigest}
+	input := command.SSHIdentityHealthComplete{
+		Binding: binding, AttemptRef: request.AttemptRef, SnapshotDigest: request.SnapshotDigest,
+		Outcome: entity.PersonalIntegrationCredentialTestOutcome(outcome), ObservedSubjectDigest: request.ObservedSubjectDigest,
+		TargetDisplay: managedssh.HealthTargetDisplay{Host: request.TargetHost, Login: request.TargetLogin},
+	}
 	if request.QualifiedUntil != nil {
 		if request.QualifiedUntil.CheckValid() != nil || len(request.QualifiedUntil.ProtoReflect().GetUnknown()) != 0 {
 			return nil, status.Error(codes.InvalidArgument, sshHealthRequestInvalid)

@@ -14,6 +14,7 @@ import (
 
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/opaqueref"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract/roleimagebuild"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	repository "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/roleimage"
@@ -135,7 +136,7 @@ func New(repo repository.Repository, catalog *Catalog) (*Service, error) {
 // ValidateManagedRecipe Validates project/role reference syntax, display name and the complete recipe specification for managed UI/Git input. Resource existence and ownership are not established by this metadata check.
 // ValidateManagedRecipe Проверяет синтаксис ссылок проекта и роли, название и полную спецификацию рецепта для managed UI/Git input. Эта проверка метаданных не устанавливает существование ресурса или владение им.
 func ValidateManagedRecipe(projectRef, roleRef, name string, input entity.RoleImageRecipeInput) error {
-	if !validRef(projectRef, "prj") || !validRef(roleRef, "role") || !validDisplayName(name) || validateRecipe(input) != nil {
+	if !validRef(projectRef, "prj") || roleRef != "" && !validRef(roleRef, "role") || !validDisplayName(name) || validateRecipe(input) != nil {
 		return errs.ErrInvalid
 	}
 	return nil
@@ -263,7 +264,7 @@ func (service *Service) manage(ctx context.Context, input repository.ManageInput
 	input.Action = strings.ToUpper(strings.TrimSpace(input.Action))
 	input.ScopeKind = scopeKind
 	validProject := validRef(input.ProjectRef, "prj")
-	validRole := validRef(input.RoleDefinitionRef, "role")
+	validRole := input.RoleDefinitionRef == "" || validRef(input.RoleDefinitionRef, "role")
 	if scopeKind == "ORGANIZATION" {
 		if input.ProjectRef != "" || input.RoleDefinitionRef != "" {
 			return repository.ManageResult{}, errs.ErrInvalid
@@ -271,6 +272,9 @@ func (service *Service) manage(ctx context.Context, input repository.ManageInput
 		validProject, validRole = true, true
 	}
 	if input.Action == "CREATE" || input.Action == "UPDATE" {
+		if input.Action == "UPDATE" && input.Environment.Dockerfile == "" {
+			return repository.ManageResult{}, errs.ErrInvalid
+		}
 		input.Recipe, err = service.catalog.Resolve(input.Environment)
 		if err != nil {
 			return repository.ManageResult{}, err
@@ -381,6 +385,11 @@ func (service *Service) ReportBuildProgress(ctx context.Context, input repositor
 	if err := validateBuildLease(input.BuildLeaseInput, permissionProgressBuild); err != nil ||
 		!progressStage(input.Stage) || input.ProgressPercent > 99 {
 		return entity.ImageBuild{}, firstError(err, errs.ErrInvalid)
+	}
+	if source := input.GeneratedDockerfile; source != "" &&
+		(input.Stage != "CONTEXT_VALIDATION" || len(source) > roleimagebuild.MaximumGeneratedBytes ||
+			!utf8.ValidString(source) || strings.ContainsAny(source, "\x00\r") || !strings.HasPrefix(source, "# syntax=")) {
+		return entity.ImageBuild{}, errs.ErrInvalid
 	}
 	return service.repository.ReportBuildProgress(ctx, input)
 }
@@ -649,40 +658,12 @@ func validateRecipe(input entity.RoleImageRecipeInput) error {
 	return nil
 }
 
-// validateDockerfile Rejects empty, oversized or malformed text and syntax directives, requires one exact digest-pinned FROM, and rejects instructions preceding it. This line-oriented guard is not a complete Dockerfile parser or a substitute for build admission.
-// validateDockerfile Отклоняет пустой, чрезмерный или некорректный текст и директивы syntax, требует один FROM с точным digest и запрещает инструкции перед ним. Построчная проверка не является полным парсером Dockerfile или заменой допуска сборки.
+// validateDockerfile applies the same pinned stage rules as the worker and converts invalid
+// source into the recipe input error without exposing parser diagnostics.
+// validateDockerfile применяет те же правила закреплённых стадий, что и сборщик, и возвращает
+// ошибку входа рецепта без раскрытия диагностик парсера.
 func validateDockerfile(input, baseReference, baseDigest string) error {
-	if input == "" || !utf8.ValidString(input) || len(input) > 256<<10 || strings.ContainsAny(input, "\x00\r") {
-		return errs.ErrInvalid
-	}
-	expectedBase := baseReference + "@" + baseDigest
-	foundFrom := false
-	for _, rawLine := range strings.Split(input, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if line == "" {
-			continue
-		}
-		lower := strings.ToLower(line)
-		if strings.HasPrefix(lower, "# syntax=") || strings.HasPrefix(lower, "#syntax=") {
-			return errs.ErrInvalid
-		}
-		if strings.HasPrefix(line, "#") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) > 0 && strings.EqualFold(fields[0], "FROM") {
-			if foundFrom || len(fields) != 2 && len(fields) != 4 || fields[1] != expectedBase ||
-				len(fields) == 4 && !strings.EqualFold(fields[2], "AS") || strings.HasSuffix(line, "\\") {
-				return errs.ErrInvalid
-			}
-			foundFrom = true
-			continue
-		}
-		if !foundFrom {
-			return errs.ErrInvalid
-		}
-	}
-	if !foundFrom {
+	if _, err := roleimagebuild.ParseSource(input, baseReference+"@"+baseDigest); err != nil {
 		return errs.ErrInvalid
 	}
 	return nil

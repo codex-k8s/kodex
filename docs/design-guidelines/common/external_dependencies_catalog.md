@@ -86,7 +86,7 @@ promoted system role image и always-hot runtime contract.
 | `cosign` | `v3.1.3` | owner-side generation of image-signing material and runtime OCI verification |
 | `syft` | `v1.51.0` | формирование SBOM при admission role image |
 | `grype` | `v0.117.0` | полный vulnerability report и policy `fix-available-high-or-critical/v1` при admission role image |
-| Grype vulnerability database | `v6.1.10`, built `2026-11-02T06:26:52Z`, `sha256:68063965a3a023acd330a65a0740976c81f8e13902824134b447deee97a0d838` | закреплённая offline-база admission; runtime-обновление запрещено, допустимый возраст ограничен 720 часами |
+| Grype vulnerability database | `v6.1.10`, built `2026-12-02T06:27:14Z`, `sha256:a9fa80d51dad02ae5848335942f20fb336eda603972a6af8d81ab5959f96a8db` | закреплённая offline-база admission; runtime-обновление запрещено, допустимый возраст ограничен 720 часами |
 | `regctl` | `v0.11.5` | OCI readback, evidence artifacts и promotion role image |
 | Kubernetes Secrets | Kubernetes API + encryption at rest | exact RBAC и workload-bound delivery без значений в manifests |
 | Keycloak/OIDC provider | environment contract | browser identity; конкретный public domain задаёт deploy owner |

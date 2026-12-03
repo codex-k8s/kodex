@@ -90,6 +90,10 @@ IDEMPOTENCY_CONFLICT:
   other: Этот ключ запроса уже использован для другой операции
 VERSION_OR_STATE_CONFLICT:
   other: Объект изменился; проверьте актуальную версию и повторите действие
+WORKFLOW_NAME_INVALID:
+  other: Введите название процесса длиной от 1 до 160 символов.
+WORKFLOW_PURPOSE_INVALID:
+  other: Введите назначение процесса длиной от 1 до 1 000 символов.
 STATE_CONFLICT:
   other: Действие недоступно в текущем состоянии
 LEGACY_REWORK_SCOPE_UNSUPPORTED:
@@ -1104,6 +1108,10 @@ RUNTIME_INIT_CONTEXT_FILES_FILESYSTEM_IO_FAILED:
   other: Не удалось подготовить навыки и память выполнения. Не удалось выполнить операцию с рабочими файлами.
 WORKFLOW_REWORK_QUEUED:
   other: Назначены новые попытки доработки и зависимых проверок
+WORKFLOW_EXECUTION_STARTED:
+  other: Процесс запущен
+WORKFLOW_STAGE_QUEUED:
+  other: Этап поставлен в очередь
 WORKFLOW_GATE_SUPERSEDED:
   other: Прежнее согласование утратило актуальность после одобренной доработки
 

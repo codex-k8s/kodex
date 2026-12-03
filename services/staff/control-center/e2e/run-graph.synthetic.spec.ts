@@ -31,7 +31,7 @@ for (const large of [false, true]) {
         toolbarBounds.x >= 0 &&
         toolbarBounds.x + toolbarBounds.width <= 1440,
     ).toBe(true);
-    const expectedNodes = large ? 102 : 6;
+    const expectedNodes = large ? 101 : 5;
     await expect(page.locator(".run-node")).toHaveCount(expectedNodes);
     await expect(
       page.locator('[data-node-ref="coordinator_0"] .run-node__turn'),
@@ -49,35 +49,94 @@ for (const large of [false, true]) {
           ),
         ),
     ).toBe(true);
-    const history = page.getByRole("button", {
-      name: "История запусков (1)",
-      exact: true,
-    });
-    await expect(history).toHaveAttribute("aria-pressed", "false");
-    await history.click();
-    await expect(page.locator(".run-node")).toHaveCount(expectedNodes + 1);
-    await history.click();
-    await expect(page.locator(".run-node")).toHaveCount(expectedNodes);
+    await expect(page.locator('[data-node-type="ROOT_PROCESS"]')).toHaveCount(
+      0,
+    );
+    await expect(
+      page.getByRole("button", { name: "Список узлов" }),
+    ).toHaveCount(0);
     await page.screenshot({
       path: testInfo.outputPath("run-graph-overview.png"),
     });
-    await page
-      .getByRole("button", { name: "Список узлов", exact: true })
-      .click();
-    await expect(page.getByRole("treeitem")).toHaveCount(expectedNodes + 1);
-    const last = page.getByRole("treeitem").last();
-    await last.focus();
-    await page.keyboard.press("Home");
-    await expect(page.getByRole("treeitem").first()).toBeFocused();
-    await page.keyboard.press("End");
-    await expect(last).toBeFocused();
-    await last.click();
-    await expect(page.getByTestId("selection")).toHaveText(
-      large ? "coordinator_20" : "coordinator_2",
-    );
-    await page
-      .getByRole("button", { name: "Граф выполнения", exact: true })
-      .click();
+    if (!large) {
+      const queued = page.locator('.run-node[data-node-ref="coordinator_2"]');
+      await queued.focus();
+      await queued.press("Enter");
+      const nodeDialog = page.getByRole("dialog", {
+        name: "Ход работы · Координатор",
+      });
+      await expect(
+        nodeDialog.getByText("Этот узел ещё не начал работу."),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(queued).toBeFocused();
+      const first = page.locator('.run-node[data-node-ref="coordinator_0"]');
+      await first.dblclick();
+      await expect(
+        nodeDialog.getByText("Запись 01", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        nodeDialog.getByText("Запись 02", { exact: true }),
+      ).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await page
+        .getByRole("button", { name: "Ход работы всего запуска" })
+        .click();
+      const dialog = page.getByRole("dialog", {
+        name: "Ход работы всего запуска",
+      });
+      await expect(dialog.getByText("Запись 01", { exact: true })).toHaveCount(
+        0,
+      );
+      const earlier = dialog.getByRole("button", {
+        name: "Показать более ранние записи",
+      });
+      await earlier.scrollIntoViewIfNeeded();
+      const retained = dialog.locator(".run-activity-item").first();
+      const retainedText = await retained.textContent();
+      expect(retainedText).toBeTruthy();
+      const anchor = dialog.locator(".run-activity-item").filter({
+        hasText: retainedText ?? "",
+      });
+      const before = await anchor.boundingBox();
+      await earlier.click();
+      const after = await anchor.boundingBox();
+      expect(before).not.toBeNull();
+      expect(after).not.toBeNull();
+      expect(Math.abs((after?.y ?? 0) - (before?.y ?? 0))).toBeLessThan(5);
+      await expect(
+        dialog.getByText("Запись 01", { exact: true }),
+      ).toBeVisible();
+      const timestamps = await dialog
+        .locator(".run-activity-item time")
+        .evaluateAll((entries) =>
+          entries.map((entry) => entry.getAttribute("datetime")),
+        );
+      expect(timestamps).toEqual([...timestamps].sort());
+      await expect(
+        dialog.getByText("catalog.lookup", { exact: true }),
+      ).toHaveCount(1);
+      await dialog
+        .locator('summary[aria-label="Подробности: catalog.lookup"]')
+        .click();
+      await expect(dialog.locator(".run-tool-code")).toHaveCount(2);
+      await expect(dialog.locator(".run-tool-code").first()).toContainText(
+        '"query": "report"',
+      );
+      await expect(dialog.locator(".run-tool-code").last()).toContainText(
+        '"matches": 3',
+      );
+      await expect(
+        dialog.getByText("Показана только часть ответа."),
+      ).toBeVisible();
+      await expect(dialog).not.toContainText(
+        /PARAMETER_CANARY|RESULT_CANARY|OMITTED_TAIL/,
+      );
+      await page.screenshot({
+        path: testInfo.outputPath("run-activity-tools.png"),
+      });
+      await page.keyboard.press("Escape");
+    }
     await page.getByRole("button", { name: "Добавить активную ветку" }).click();
     await expect(page.locator(".run-node--active")).toHaveCount(1);
     await expect(page.getByTestId("selection")).toHaveText("live_child");

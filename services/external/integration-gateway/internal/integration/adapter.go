@@ -77,6 +77,7 @@ type CredentialRevision struct {
 // Закрытый healthCheck задают только Test либо registered personal READ probes; переданные
 // identifiers/digests сверяются с executable package и не считаются полномочиями.
 type Request struct {
+	sharedGitHubHealth                                                *GitHubSharedConnectionTestObservation
 	healthCheck                                                       bool
 	permissionEffect                                                  *permissionEffectObservation
 	PersonalCredentialAdmission                                       bool

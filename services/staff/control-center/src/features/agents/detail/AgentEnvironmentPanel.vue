@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Layers3, Save, Search } from "@lucide/vue";
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { agentDetailCopy } from "@/features/agents/detail/copy";
@@ -9,6 +9,7 @@ import type { ApplyBoundary } from "@/features/agents/detail/model";
 import {
   bindRuntimeEnvironment,
   loadAgentRuntime,
+  loadRuntimeEnvironment,
   searchRuntimeEnvironments,
 } from "@/features/agents/detail/runtime-api";
 import type { RuntimeEnvironmentSet } from "@/shared/api/generated/openapi/types.gen";
@@ -46,10 +47,14 @@ const selectedCandidate = ref<EnvironmentPickerOption>();
 const busy = ref(false);
 const loading = ref(false);
 const problem = ref<AppProblem>();
+const currentEnvironmentLink = ref<ReturnType<typeof environmentLink>>();
+let request: AbortController | undefined;
+
 const dirty = computed(() => {
   const current = view.value;
   const candidate = selectedCandidate.value;
   return Boolean(
+    props.canEdit &&
     current &&
     candidate?.ref === selectedEnvironment.value &&
     needsEnvironmentBinding(
@@ -61,6 +66,27 @@ const dirty = computed(() => {
     ),
   );
 });
+
+function environmentLink(environment: RuntimeEnvironmentSet) {
+  const projectRef = props.projectRef;
+  if (
+    !projectRef ||
+    environment.scopeKind !== "PROJECT" ||
+    environment.projectRef !== projectRef ||
+    environment.organizationRef !== view.value?.environment.organizationRef ||
+    !environment.nextActions.includes("OPEN")
+  )
+    return undefined;
+  return {
+    to: {
+      name: "runtime-environment",
+      params: { projectRef, environmentRef: environment.ref },
+    },
+    label: environment.nextActions.includes("UPDATE")
+      ? "runtime.editEnvironment"
+      : "runtime.viewEnvironment",
+  } as const;
+}
 
 function notify(state: "APPLIED" | "DRAFT" | "RUNNING" | "FAILED"): void {
   emit("apply-state", state, copy.value.environment.catalog, "next-turn");
@@ -83,11 +109,9 @@ function environmentOption(
     ]
       .filter(Boolean)
       .join(" · "),
-    meta: value.ready ? value.state : copy.value.runtime.unavailableSelection,
-    disabled: !value.ready,
-    disabledReason: value.readinessBlockers
-      .map((code) => environmentReadinessMessage(code, t))
-      .join(" · "),
+    meta: value.ready
+      ? t(`states.${value.state}`)
+      : t("runtime.environmentCannotBind"),
     environment: value,
   };
 }
@@ -101,30 +125,72 @@ const selectedOption = computed<EnvironmentPickerOption | undefined>(() => {
     : undefined;
 });
 
-function sync(): void {
-  if (!view.value) return;
-  selectedEnvironment.value = view.value.environment.ref;
-  selectedCandidate.value = environmentOption(view.value.environment);
+const candidateEnvironmentLink = computed(() => {
+  const environment = selectedOption.value?.environment;
+  return environment && environment.ref !== view.value?.environment.ref
+    ? environmentLink(environment)
+    : undefined;
+});
+
+async function loadCurrentEnvironmentLink(controller: AbortController) {
+  currentEnvironmentLink.value = undefined;
+  const current = view.value;
+  if (!props.projectRef || !current) return;
+  // Карточка показывает закреплённую ревизию, права на переход читаются отдельно.
+  const environmentRef = current.environmentBinding.environmentRef;
+  try {
+    const environment = await loadRuntimeEnvironment(
+      environmentRef,
+      controller.signal,
+    );
+    if (
+      request === controller &&
+      view.value === current &&
+      environment.ref === environmentRef &&
+      current.environment.ref === environmentRef
+    )
+      currentEnvironmentLink.value = environmentLink(environment);
+  } catch {
+    // Недоступное окружение не скрывает закреплённую ревизию агента.
+  }
+}
+
+function sync(controller: AbortController): void {
+  const current = view.value;
+  if (!current) return;
+  selectedEnvironment.value = current.environment.ref;
+  selectedCandidate.value = environmentOption(current.environment);
   notify("APPLIED");
+  void loadCurrentEnvironmentLink(controller);
 }
 
 async function load(): Promise<void> {
+  request?.abort();
+  const controller = new AbortController();
+  request = controller;
+  view.value = undefined;
+  selectedEnvironment.value = "";
+  selectedCandidate.value = undefined;
+  currentEnvironmentLink.value = undefined;
+  busy.value = false;
   loading.value = true;
   problem.value = undefined;
   try {
-    view.value = await loadAgentRuntime(props.agentRef);
-    sync();
+    const next = await loadAgentRuntime(props.agentRef, controller.signal);
+    if (request !== controller) return;
+    view.value = next;
+    sync(controller);
   } catch (error) {
-    problem.value = asProblem(error);
+    if (request === controller) problem.value = asProblem(error);
   } finally {
-    loading.value = false;
+    if (request === controller) loading.value = false;
   }
 }
 
 async function loadEnvironmentPage(
   query: string,
   cursor?: string,
-  _signal?: AbortSignal,
+  signal?: AbortSignal,
   pageSize = 30,
 ): Promise<AsyncEntityOptionPage> {
   const page = await searchRuntimeEnvironments(
@@ -132,6 +198,7 @@ async function loadEnvironmentPage(
     query,
     cursor,
     pageSize,
+    signal,
   );
   return {
     items: page.items.map(environmentOption),
@@ -152,26 +219,36 @@ function selectOption(value: EnvironmentPickerOption): void {
 
 async function bind(): Promise<void> {
   const current = view.value;
-  if (!current || !props.canEdit || !dirty.value) return;
+  const controller = request;
+  if (!current || !controller || busy.value || !dirty.value) return;
   busy.value = true;
   problem.value = undefined;
   notify("RUNNING");
   try {
-    view.value = await bindRuntimeEnvironment(
+    const next = await bindRuntimeEnvironment(
       props.agentRef,
       selectedEnvironment.value,
       current.agentVersion,
     );
-    sync();
+    if (request !== controller) return;
+    view.value = next;
+    sync(controller);
   } catch (error) {
+    if (request !== controller) return;
     problem.value = asProblem(error);
     notify("FAILED");
   } finally {
-    busy.value = false;
+    if (request === controller) busy.value = false;
   }
 }
 
-onMounted(() => void load());
+watch([() => props.agentRef, () => props.projectRef], load, {
+  immediate: true,
+});
+onBeforeUnmount(() => {
+  request?.abort();
+  request = undefined;
+});
 </script>
 
 <template>
@@ -194,6 +271,13 @@ onMounted(() => void load());
             <code>{{ view.environment.ref }}</code>
           </div>
         </div>
+        <RouterLink
+          v-if="currentEnvironmentLink"
+          class="button environment-editor-link"
+          :to="currentEnvironmentLink.to"
+        >
+          {{ t(currentEnvironmentLink.label) }}
+        </RouterLink>
         <div
           v-if="view.environment.readinessBlockers.length"
           class="environment-current__blockers"
@@ -275,41 +359,44 @@ onMounted(() => void load());
           :load-page="loadEnvironmentPage"
           :placeholder="copy.environment.choose"
           :search-placeholder="copy.environment.choose"
-          :disabled="!canEdit || busy"
+          :disabled="busy"
           @update:model-value="select"
           @select="selectOption"
         />
         <section
-          v-if="selectedCandidate"
+          v-if="selectedOption"
           class="environment-candidate"
           aria-live="polite"
         >
           <div class="environment-candidate__head">
             <div>
               <span>{{ copy.environment.selectedPreview }}</span>
-              <strong>{{ selectedCandidate.environment.name }}</strong>
+              <strong>{{ selectedOption.environment.name }}</strong>
             </div>
             <StatusBadge
               :state="
-                selectedCandidate.environment.ready ? 'READY' : 'UNAVAILABLE'
+                selectedOption.environment.ready ? 'READY' : 'UNAVAILABLE'
+              "
+              :label="
+                selectedOption.environment.ready
+                  ? undefined
+                  : t('runtime.environmentCannotBind')
               "
             />
           </div>
-          <p>{{ selectedCandidate.environment.description }}</p>
+          <p>{{ selectedOption.environment.description }}</p>
           <dl>
             <div>
               <dt>{{ copy.environment.image }}</dt>
               <dd>
-                {{
-                  selectedCandidate.environment.currentVersion.image.reference
-                }}
+                {{ selectedOption.environment.currentVersion.image.reference }}
               </dd>
             </div>
             <div>
               <dt>{{ copy.environment.tools }}</dt>
               <dd>
                 {{
-                  selectedCandidate.environment.currentVersion.tools
+                  selectedOption.environment.currentVersion.tools
                     .map((tool) => tool.name)
                     .join(", ") || copy.environment.noTools
                 }}
@@ -317,20 +404,26 @@ onMounted(() => void load());
             </div>
           </dl>
           <div
-            v-if="selectedCandidate.environment.readinessBlockers.length"
+            v-if="selectedOption.environment.readinessBlockers.length"
             class="environment-candidate__blockers"
           >
             <strong>{{ copy.environment.readinessBlockers }}</strong>
             <ul>
               <li
-                v-for="blocker in selectedCandidate.environment
-                  .readinessBlockers"
+                v-for="blocker in selectedOption.environment.readinessBlockers"
                 :key="blocker"
               >
                 {{ environmentReadinessMessage(blocker, t) }}
               </li>
             </ul>
           </div>
+          <RouterLink
+            v-if="candidateEnvironmentLink"
+            class="button environment-editor-link"
+            :to="candidateEnvironmentLink.to"
+          >
+            {{ t(candidateEnvironmentLink.label) }}
+          </RouterLink>
         </section>
         <div class="environment-catalog__selection">
           <div>
@@ -340,7 +433,7 @@ onMounted(() => void load());
           <button
             class="button button--primary"
             type="button"
-            :disabled="!canEdit || busy || !dirty"
+            :disabled="busy || !dirty"
             @click="bind"
           >
             <Save :size="16" aria-hidden="true" />{{
@@ -360,12 +453,16 @@ onMounted(() => void load());
   display: grid;
   grid-template-columns: minmax(300px, 0.75fr) minmax(0, 1.25fr);
   gap: 16px;
-  align-items: start;
 }
 .environment-current,
 .environment-catalog {
   display: grid;
+  min-width: 0;
+  align-content: start;
   gap: 14px;
+}
+.environment-editor-link {
+  justify-self: start;
 }
 .environment-current__head,
 .environment-catalog__head {
@@ -504,11 +601,10 @@ onMounted(() => void load());
 }
 .environment-tools li code {
   min-width: 0;
-  overflow: hidden;
   color: var(--accent-strong);
   font-size: 0.7rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-align: right;
 }
 .environment-tools li p,
 .environment-tools li small {
@@ -595,7 +691,7 @@ onMounted(() => void load());
 }
 @media (max-width: 900px) {
   .environment-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 640px) {

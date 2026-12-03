@@ -1,26 +1,74 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
-import type { ConfigOverlaySchema } from "@/shared/api/generated/openapi/types.gen";
+import { useI18n } from "vue-i18n";
+import type {
+  ConfigOverlayField,
+  ConfigOverlaySchema,
+} from "@/shared/api/generated/openapi/types.gen";
 import { changeOverlayPreference, overlayPreference } from "./overlay-editor";
 
 const props = defineProps<{
   content: string;
+  publishedContent: string;
   schema: ConfigOverlaySchema;
   disabled: boolean;
 }>();
 const emit = defineEmits<{ "update:content": [value: string] }>();
 const prefix = useId();
-const invalid = ref(false);
-const fields = computed(() =>
-  props.schema.fields.filter(
-    (field) =>
-      field.key.startsWith("context.") || field.key.startsWith("cache."),
-  ),
+const { t } = useI18n();
+const invalid = ref<string>();
+const copy: Readonly<Record<string, string>> = {
+  "context.auto_compaction": "compaction",
+  "context.prune": "prune",
+  "context.window_tokens": "window",
+  "cache.optimization": "optimization",
+  "cache.reuse_scope": "reuseScope",
+  "cache.no_reuse": "noReuse",
+  "cache.no_store": "noStore",
+  "cache.required": "required",
+};
+const preferences = computed(() =>
+  props.schema.fields
+    .filter(
+      (field) =>
+        field.key.startsWith("context.") || field.key.startsWith("cache."),
+    )
+    .map((field) => ({
+      field,
+      draft: overlayPreference(props.content, props.schema, field.key),
+      published: overlayPreference(
+        props.publishedContent,
+        props.schema,
+        field.key,
+      ),
+    })),
 );
+
+function description(
+  field: ConfigOverlayField,
+  part: "label" | "help",
+): string {
+  const name = copy[field.key];
+  if (name) return t(`runtimeOverlay.fields.${name}.${part}`);
+  return part === "label" ? field.description : field.hover;
+}
+
+function displayValue(
+  field: ConfigOverlayField,
+  value: string | undefined,
+): string {
+  if (value === undefined) return t("runtimeOverlay.repairPreferences");
+  const effective = value || field.defaultValue;
+  if (!effective) return t("runtimeOverlay.routeDefaultUnknown");
+  return field.valueType === "integer"
+    ? t("runtimeOverlay.tokenCount", { value: effective })
+    : t(`runtimeOverlay.preferenceValues.${effective}`);
+}
+
 watch(
   () => [props.content, props.schema],
   () => {
-    invalid.value = false;
+    invalid.value = undefined;
   },
 );
 function change(key: string, event: Event) {
@@ -30,7 +78,7 @@ function change(key: string, event: Event) {
       "integer" &&
     input.validity.badInput
   ) {
-    invalid.value = true;
+    invalid.value = key;
     return;
   }
   setPreference(
@@ -47,29 +95,34 @@ function setPreference(key: string, requested: string) {
       key,
       requested,
     );
-    invalid.value = false;
+    invalid.value = undefined;
     emit("update:content", value);
   } catch {
-    invalid.value = true;
+    invalid.value = key;
   }
 }
 </script>
 
 <template>
   <fieldset
-    v-if="fields.length"
+    v-if="preferences.length"
     class="execution-preferences"
     :disabled="disabled"
   >
     <legend>{{ $t("runtimeOverlay.executionPreferences") }}</legend>
     <p>{{ $t("runtimeOverlay.preferencesHelp") }}</p>
     <div
-      v-for="field in fields"
+      v-for="{ field, draft, published } in preferences"
       :key="field.key"
       class="execution-preferences__field"
     >
-      <label :for="`${prefix}-${field.key}`">{{ field.description }}</label>
-      <template v-if="field.valueType === 'integer'">
+      <label :for="`${prefix}-${field.key}`">{{
+        description(field, "label")
+      }}</label>
+      <div
+        v-if="field.valueType === 'integer'"
+        class="execution-preferences__reset"
+      >
         <input
           :id="`${prefix}-${field.key}`"
           type="text"
@@ -77,48 +130,31 @@ function setPreference(key: string, requested: string) {
           pattern="[0-9]*"
           :data-minimum="field.minimum"
           :data-maximum="field.maximum"
-          :aria-invalid="invalid"
+          :aria-invalid="invalid === field.key"
           :placeholder="field.defaultValue"
-          :value="overlayPreference(content, schema, field.key) ?? ''"
+          :value="draft ?? ''"
           :aria-describedby="`${prefix}-${field.key}-help`"
           @change="change(field.key, $event)"
         />
         <button
           type="button"
           class="button"
+          :disabled="draft === ''"
           @click="setPreference(field.key, '')"
         >
-          {{ $t("runtimeOverlay.inheritRoute") }}
+          {{ $t("runtimeOverlay.resetRoute") }}
         </button>
-        <small
-          v-if="overlayPreference(content, schema, field.key) !== undefined"
-          >{{
-            $t("runtimeOverlay.windowBudget", {
-              effective:
-                overlayPreference(content, schema, field.key) ||
-                field.defaultValue,
-              catalog: field.defaultValue,
-              minimum: field.minimum,
-            })
-          }}</small
-        >
-        <small v-else role="alert">{{
-          $t("runtimeOverlay.repairPreferences")
-        }}</small>
-      </template>
+      </div>
       <select
         v-else
         :id="`${prefix}-${field.key}`"
-        :value="overlayPreference(content, schema, field.key) ?? '__invalid__'"
+        :value="draft ?? '__invalid__'"
+        :aria-invalid="invalid === field.key"
         :aria-describedby="`${prefix}-${field.key}-help`"
         @change="change(field.key, $event)"
       >
         <option value="">{{ $t("runtimeOverlay.inheritRoute") }}</option>
-        <option
-          v-if="overlayPreference(content, schema, field.key) === undefined"
-          value="__invalid__"
-          disabled
-        >
+        <option v-if="draft === undefined" value="__invalid__" disabled>
           {{ $t("runtimeOverlay.repairPreferences") }}
         </option>
         <option
@@ -129,11 +165,42 @@ function setPreference(key: string, requested: string) {
           {{ $t(`runtimeOverlay.preferenceValues.${value}`) }}
         </option>
       </select>
-      <small :id="`${prefix}-${field.key}-help`">{{ field.hover }}</small>
+      <small :id="`${prefix}-${field.key}-help`">{{
+        description(field, "help")
+      }}</small>
+      <small
+        v-if="
+          field.valueType === 'integer' &&
+          field.defaultValue &&
+          draft !== undefined
+        "
+        >{{
+          $t("runtimeOverlay.windowBudget", {
+            effective: draft || field.defaultValue,
+            catalog: field.defaultValue,
+            minimum: field.minimum,
+          })
+        }}</small
+      >
+      <div class="execution-preferences__values">
+        <small>{{
+          $t("runtimeOverlay.routeDefault", { value: displayValue(field, "") })
+        }}</small>
+        <small>{{
+          $t(
+            published === ""
+              ? "runtimeOverlay.publishedInherited"
+              : "runtimeOverlay.publishedValue",
+            {
+              value: displayValue(field, published),
+            },
+          )
+        }}</small>
+      </div>
+      <small v-if="invalid === field.key || draft === undefined" role="alert">
+        {{ $t("runtimeOverlay.repairPreferences") }}
+      </small>
     </div>
-    <p v-if="invalid" role="alert">
-      {{ $t("runtimeOverlay.repairPreferences") }}
-    </p>
   </fieldset>
 </template>
 
@@ -149,6 +216,20 @@ function setPreference(key: string, requested: string) {
 .execution-preferences__field {
   display: grid;
   gap: 0.35rem;
+}
+.execution-preferences__reset,
+.execution-preferences__values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.execution-preferences__reset input {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+.execution-preferences__values {
+  color: var(--muted);
 }
 .execution-preferences select,
 .execution-preferences input {

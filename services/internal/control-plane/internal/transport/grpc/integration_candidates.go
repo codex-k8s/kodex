@@ -163,7 +163,11 @@ func (server *Server) ListIntegrationGrantCapabilityCandidates(ctx context.Conte
 			if err != nil {
 				return nil, err
 			}
-			response.Items = append(response.Items, &controlplanev1.IntegrationGrantCapabilityCandidate{Capability: castIntegrationCapability(item.Capability), Grantable: item.Grantable, CurrentGrantRef: item.CurrentGrantRef, CurrentGrantVersion: item.CurrentGrantVersion, Reason: reason, Pins: castIntegrationCandidatePins(item.Pins)})
+			response.Items = append(response.Items, &controlplanev1.IntegrationGrantCapabilityCandidate{
+				Capability: castIntegrationCapability(item.Capability), Grantable: item.Grantable, Reason: reason,
+				CurrentGrantRef: item.CurrentGrantRef, CurrentGrantVersion: item.CurrentGrantVersion,
+				Pins: castIntegrationCandidatePins(item.Pins), ResourceScope: item.ResourceScope,
+			})
 		}
 		return response, nil
 

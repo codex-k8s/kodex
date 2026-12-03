@@ -104,7 +104,10 @@ describe("Полная форма настройки помощника", () => 
       '<details class="panel assistant-environment-settings__advanced">',
     );
     expect(panel).toContain("RuntimeEnvironmentImageToolsSelector");
-    expect(runtime).toContain(':open="!advancedCollapsed"');
+    expect(runtime).toContain(
+      `:is="advancedCollapsed ? 'details' : 'section'"`,
+    );
+    expect(runtime).toContain('<summary v-if="advancedCollapsed"');
     expect(runtime).toContain("runtime-layout--compact");
   });
 });

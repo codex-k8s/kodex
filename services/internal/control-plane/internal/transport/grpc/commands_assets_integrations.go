@@ -11,6 +11,7 @@ import (
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	repository "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -282,7 +283,7 @@ func (server *Server) uploadArtifact(stream artifactUploadServer, fullMethod str
 	artifact, err := server.service.UploadArtifact(stream.Context(), p, mutation(metadata.GetMutation()), repository.ArtifactUpload{
 		ProjectRef: metadata.GetProjectRef(), RunRef: metadata.GetRunRef(), FileName: metadata.GetFileName(),
 		MediaType: metadata.GetMediaType(), SizeBytes: metadata.GetSizeBytes(), Digest: "sha256:" + upload.sha256,
-		Reader: upload.file,
+		FolderPath: metadata.GetFolderPath(), Reader: upload.file,
 	})
 	if err != nil {
 		return transportError(err)
@@ -296,7 +297,8 @@ func (server *Server) uploadArtifact(stream artifactUploadServer, fullMethod str
 // смешивать идентификаторы проектной и организационной загрузки.
 func validateArtifactUploadScope(metadata *controlplanev1.UploadArtifactMetadata, projectRequired bool) error {
 	if metadata == nil || projectRequired && metadata.GetProjectRef() == "" ||
-		!projectRequired && (metadata.GetProjectRef() != "" || metadata.GetRunRef() != "") {
+		!projectRequired && (metadata.GetProjectRef() != "" || metadata.GetRunRef() != "" || metadata.GetFolderPath() != "") ||
+		len(metadata.GetFolderPath()) > 1000 || metadata.GetFolderPath() != "" && metadata.GetRunRef() != "" {
 		return status.Error(codes.InvalidArgument, "artifact upload scope is invalid")
 	}
 	return nil
@@ -503,7 +505,7 @@ func (server *Server) downloadArtifact(request *controlplanev1.DownloadArtifactR
 // ChangeArtifactBinding применяет связь сотрудника с артефактом через
 // версионируемую доменную команду и возвращает изменённый снимок артефакта.
 func (server *Server) ChangeArtifactBinding(ctx context.Context, request *controlplanev1.ChangeArtifactBindingRequest) (*controlplanev1.ChangeArtifactBindingResponse, error) {
-	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_ChangeArtifactBinding_FullMethodName, command.ChangeArtifactBinding, request.GetMutation(), command.ArtifactBindingInput{ArtifactRef: request.GetArtifactRef(), AgentRef: request.GetAgentRef(), Enabled: request.GetEnabled()}, func(result command.Result) *controlplanev1.ChangeArtifactBindingResponse {
+	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_ChangeArtifactBinding_FullMethodName, command.ChangeArtifactBinding, request.GetMutation(), command.ArtifactBindingInput{ArtifactRef: request.GetArtifactRef(), AgentRef: request.GetAgentRef(), Enabled: request.GetEnabled(), FolderPath: request.GetFolderPath(), TargetVersion: request.GetTargetVersion()}, func(result command.Result) *controlplanev1.ChangeArtifactBindingResponse {
 		return &controlplanev1.ChangeArtifactBindingResponse{Artifact: castArtifact(*result.Artifact)}
 	})
 }
@@ -601,7 +603,8 @@ func (server *Server) DeleteSchedule(ctx context.Context, request *controlplanev
 // CreateIntegrationConnection создаёт включённое подключение только из
 // публичной конфигурации; реквизиты задаются отдельным защищённым RPC.
 func (server *Server) CreateIntegrationConnection(ctx context.Context, request *controlplanev1.CreateIntegrationConnectionRequest) (*controlplanev1.CreateIntegrationConnectionResponse, error) {
-	payload := command.ConnectionInput{DefinitionKey: request.GetDefinitionKey(), Name: request.GetName(), PublicConfiguration: asMap(request.GetPublicConfiguration()), Enabled: true}
+	payload := command.ConnectionInput{DefinitionKey: request.GetDefinitionKey(), Name: request.GetName(), PublicConfiguration: asMap(request.GetPublicConfiguration()),
+		CredentialPolicy: entity.IntegrationCredentialPolicy(request.GetCredentialPolicy()), Enabled: true}
 	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_CreateIntegrationConnection_FullMethodName, command.CreateConnection, request.GetMutation(), payload, func(result command.Result) *controlplanev1.CreateIntegrationConnectionResponse {
 		return &controlplanev1.CreateIntegrationConnectionResponse{Connection: castConnection(*result.Connection)}
 	})
@@ -649,7 +652,7 @@ func (server *Server) ConfigureIntegrationConnectionCredential(ctx context.Conte
 // TestIntegrationConnection запрашивает проверку подключения доменной командой
 // и возвращает записанное ею состояние подключения.
 func (server *Server) TestIntegrationConnection(ctx context.Context, request *controlplanev1.TestIntegrationConnectionRequest) (*controlplanev1.TestIntegrationConnectionResponse, error) {
-	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_TestIntegrationConnection_FullMethodName, command.TestConnection, request.GetMutation(), command.ConnectionInput{Ref: request.GetConnectionRef()}, func(result command.Result) *controlplanev1.TestIntegrationConnectionResponse {
+	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_TestIntegrationConnection_FullMethodName, command.TestConnection, request.GetMutation(), command.ConnectionInput{Ref: request.GetConnectionRef(), GitHubDiscoveryPage: request.GetGithubDiscoveryPage()}, func(result command.Result) *controlplanev1.TestIntegrationConnectionResponse {
 		return &controlplanev1.TestIntegrationConnectionResponse{Connection: castConnection(*result.Connection)}
 	})
 }

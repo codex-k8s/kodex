@@ -141,6 +141,9 @@ func domainEnvironmentDraftSpecification(input *controlplanev1.RuntimeEnvironmen
 			return result, err
 		}
 		result.Policy = policy
+		if overrides := input.GetPolicy().GetResourceOverrides(); overrides != nil {
+			_, result.DefaultedResources = resolveEnvironmentResourceOverrides(overrides)
+		}
 	}
 	return result, nil
 }
@@ -158,6 +161,24 @@ func castEnvironmentDraft(input *entity.RuntimeEnvironmentDraft) *controlplanev1
 	if !reflect.DeepEqual(spec.Policy, runtimecontract.RuntimeEnvironmentPolicy{}) {
 		policy := castRuntimeEnvironmentPolicy(spec.Policy)
 		specification.Policy = &controlplanev1.RuntimeEnvironmentPolicyInput{ManagedWorkspace: policy.ManagedWorkspace, Resources: policy.Resources, KubernetesAccess: policy.KubernetesAccess.Kind, WebAccess: policy.Network.WebAccess}
+		if len(spec.DefaultedResources) > 0 {
+			resources := policy.Resources
+			present := func(field string, value *int64) *int64 {
+				if slices.Contains(spec.DefaultedResources, field) {
+					return nil
+				}
+				return value
+			}
+			specification.Policy.ResourceOverrides = &controlplanev1.RuntimeResourcePolicyInput{
+				CpuRequestMilli:            present("cpuRequestMilli", &resources.CpuRequestMilli),
+				CpuLimitMilli:              present("cpuLimitMilli", &resources.CpuLimitMilli),
+				MemoryRequestMib:           present("memoryRequestMib", &resources.MemoryRequestMib),
+				MemoryLimitMib:             present("memoryLimitMib", &resources.MemoryLimitMib),
+				EphemeralStorageRequestMib: present("ephemeralStorageRequestMib", &resources.EphemeralStorageRequestMib),
+				EphemeralStorageLimitMib:   present("ephemeralStorageLimitMib", &resources.EphemeralStorageLimitMib),
+				WorkspaceLimits:            resources.WorkspaceLimits,
+			}
+		}
 		for _, volume := range policy.Volumes {
 			specification.Policy.Volumes = append(specification.Policy.Volumes, &controlplanev1.RuntimeVolumeInput{Name: volume.Name, Kind: volume.Kind, SizeMib: volume.SizeMib})
 		}

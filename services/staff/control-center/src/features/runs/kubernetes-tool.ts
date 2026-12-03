@@ -4,6 +4,7 @@ import type { KubernetesToolView } from "@/shared/api/generated/openapi/types.ge
 import { ownerInvalidationSignal } from "@/shared/api/owner-lifetime";
 import { idempotencyKey } from "@/shared/api/mutation";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
+import { setSnapshotValue } from "@/shared/lib/snapshot-equality";
 export type KubernetesToolAPI = Pick<
   typeof api,
   "listKubernetesTools" | "readKubernetesTool" | "stopKubernetesTool"
@@ -52,26 +53,29 @@ export function useKubernetesTools(
   });
   function schedule() {
     if (!disposed && !owner.aborted)
-      timer = setTimeout(() => void refresh(), 5000);
+      timer = setTimeout(() => void refresh("", true), 5000);
   }
-  async function refresh(token = "") {
+  async function refresh(token = "", background = false) {
     if (disposed || owner.aborted || writing.value) return;
     cancel();
     const id = generation,
       selected = { ...context.value };
     controller = new AbortController();
     const signal = controller.signal;
-    busy.value = true;
-    problem.value = undefined;
+    if (!background) {
+      busy.value = true;
+      problem.value = undefined;
+    }
     try {
       const page = await port.listKubernetesTools(selected, signal, token);
       if (!current(id)) return;
-      items.value = page.items;
+      setSnapshotValue(items, page.items);
       nextPageToken.value = page.nextPageToken;
+      problem.value = undefined;
       uncertain.value = false;
     } catch (error) {
       if (current(id)) {
-        items.value = [];
+        setSnapshotValue(items, []);
         nextPageToken.value = "";
         problem.value = asProblem(error);
       }

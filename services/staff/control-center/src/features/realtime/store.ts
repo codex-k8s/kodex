@@ -537,6 +537,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
           kind,
           envelope.projectRef,
           envelope.snapshot,
+          envelope.mode === "DELTA",
         );
       } else {
         platform.applyPlatformSnapshot(
@@ -550,6 +551,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
         if (
           envelope.mode === "DELTA" &&
           (envelope.eventName === "AGENT_CHANGED" ||
+            envelope.eventName === "AGENT_RUNTIME_CHANGED" ||
             envelope.eventName === "INSTRUCTIONS_PUBLISHED")
         )
           void useAssistantStore().invalidateProjectAssistantFromRealtime(

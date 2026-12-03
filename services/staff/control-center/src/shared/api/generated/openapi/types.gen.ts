@@ -4,7 +4,10 @@ export type ClientOptions = {
     baseUrl: 'https://kodex.example.com' | (string & {});
 };
 
+export type TelegramSubscriptionAudience = 'PROJECT' | 'PERSONAL';
+
 export type TelegramSubscriptionReadback = {
+    audience?: TelegramSubscriptionAudience;
     subscription?: TelegramSubscription;
     canManage: boolean;
     launchChannels?: Array<RunNotificationChannel>;
@@ -21,6 +24,7 @@ export type RunNotificationSelection = {
 };
 
 export type InteractionDeliveryPage = {
+    audience?: TelegramSubscriptionAudience;
     items: Array<InteractionDeliveryView>;
     nextPageToken?: string;
 };
@@ -31,8 +35,14 @@ export type TelegramSubscriptionEnableInput = {
     enabled: true;
     connectionRef: OpaqueRef;
     eventTypes: Array<'FINISHED' | 'FAILED' | 'HUMAN_GATE'>;
-    durationSeconds: number;
-    maxEffects: number;
+    /**
+     * Отсутствие означает подписку без срока.
+     */
+    durationSeconds?: number;
+    /**
+     * Отсутствие означает подписку без лимита доставок.
+     */
+    maxEffects?: number;
 };
 
 export type TelegramSubscriptionDisableInput = {
@@ -40,6 +50,7 @@ export type TelegramSubscriptionDisableInput = {
 };
 
 export type TelegramSubscription = {
+    audience?: TelegramSubscriptionAudience;
     ref: OpaqueRef;
     projectRef: OpaqueRef;
     connectionRef: OpaqueRef;
@@ -51,8 +62,8 @@ export type TelegramSubscription = {
     botId: number;
     chatDisplay: string;
     topicDisplay: string;
-    expiresAt: Timestamp;
-    maxEffects: number;
+    expiresAt?: Timestamp;
+    maxEffects?: number;
     usedEffects: number;
     updatedAt: Timestamp;
     canManage: boolean;
@@ -257,7 +268,7 @@ export type AccessBindingPage = {
 };
 
 export type AccessExplanationStep = {
-    code: 'DIRECT_BINDING' | 'OIDC_GROUP_BINDING' | 'SERVICE_BINDING' | 'ROLE_PERMISSION' | 'SCOPE_MATCH' | 'CONDITION_MATCH' | 'NO_ALLOW_BINDING';
+    code: 'DIRECT_BINDING' | 'OIDC_GROUP_BINDING' | 'SERVICE_BINDING' | 'ROLE_PERMISSION' | 'SCOPE_MATCH' | 'CONDITION_MATCH' | 'NO_ALLOW_BINDING' | 'PERMISSION_NOT_APPLICABLE';
     bindingRef?: OpaqueRef;
     roleRef?: OpaqueRef;
     roleVersionRef?: OpaqueRef;
@@ -1462,6 +1473,16 @@ export type VfsNodePage = {
     items: Array<VfsNode>;
     total: number;
     nextPageToken: string;
+    uploadTarget?: VfsUploadTarget;
+};
+
+export type VfsUploadTarget = {
+    path: string;
+    projectRef: OpaqueRef;
+    kind: 'PROJECT' | 'AGENT' | 'ENVIRONMENT';
+    name: string;
+    targetVersion: number;
+    targetRef: OpaqueRef;
 };
 
 export type SchedulePage = {
@@ -1811,6 +1832,19 @@ export type RuntimeWorkspaceLimits = {
     maxFiles: number;
 };
 
+/**
+ * Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
+ */
+export type RuntimeResourcePolicyInput = {
+    workspaceLimits?: RuntimeWorkspaceLimits;
+    cpuRequestMilli?: number;
+    cpuLimitMilli?: number;
+    memoryRequestMib?: number;
+    memoryLimitMib?: number;
+    ephemeralStorageRequestMib?: number;
+    ephemeralStorageLimitMib?: number;
+};
+
 export type RuntimeVolumeInput = {
     name: string;
     kind: RuntimeVolumeKind;
@@ -1829,7 +1863,7 @@ export type RuntimeEnvironmentPolicyInput = {
      * Управляемые файлы, checkout и выбранные команды в изолированной рабочей копии OpenCode; отключено по умолчанию.
      */
     managedWorkspace?: boolean;
-    resources: RuntimeResourcePolicy;
+    resources: RuntimeResourcePolicyInput;
     volumes: Array<RuntimeVolumeInput>;
     networkDestinations: [
         RuntimeNetworkDestination,
@@ -2428,6 +2462,10 @@ export type PromptTemplatePreviewInput = {
     context?: PromptPreviewContext;
     expectedContextDigest?: string;
     includeFullMaterialization?: boolean;
+    /**
+     * Safe instruction editor preview for a pinned Agent, with public values and labelled synthetic execution examples.
+     */
+    editorMode?: boolean;
 };
 
 export type PromptPreviewTargetKind = 'SYNTHETIC' | 'SESSION' | 'RUN' | 'AGENT' | 'WORKFLOW_STAGE' | 'SESSION_CONTINUATION';
@@ -2533,6 +2571,8 @@ export type PromptTemplateDependency = {
 
 export type PromptTemplatePreview = {
     dependencies?: Array<PromptTemplateDependency>;
+    editorPreview?: string;
+    exampleVariables?: Array<string>;
     safePreview: string;
     fullMaterializedPrompt?: string;
     diagnostics: Array<PromptTemplateDiagnostic>;
@@ -2591,10 +2631,11 @@ export type RoleImageRecipe = {
     ref: OpaqueRef;
     version: number;
     projectRef: string;
-    roleDefinitionRef: OpaqueRef;
+    roleDefinitionRef?: OpaqueRef;
     name: string;
     state: 'ACTIVE' | 'ARCHIVED';
     environment: RoleEnvironmentView;
+    declaredTools?: Array<RoleImageArtifactTool>;
     /**
      * Авторитетный допуск к исходному тексту; false скрывает dockerfile и installationBlock, сохраняя metadata.
      */
@@ -2644,6 +2685,10 @@ export type RoleImageBuild = {
      */
     sourceAvailable: boolean;
     dockerfile?: string;
+    /**
+     * Точный Dockerfile, сформированный сборщиком для этой попытки. Читается с тем же правом, что исходник.
+     */
+    generatedDockerfile?: string;
     attempt: number;
     stage: 'QUEUED' | 'MATERIALIZATION' | 'CONTEXT_VALIDATION' | 'BASE_PULL' | 'SOLVING' | 'INSTALLATION' | 'TRUSTED_RUNTIME_FINALIZATION' | 'STAGING_PUSH' | 'PROVENANCE' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'EXPIRED' | 'DEAD_LETTER';
     progressPercent: number;
@@ -2655,7 +2700,7 @@ export type RoleImageBuild = {
 };
 
 export type RoleImageRecipeCreateInput = {
-    roleDefinitionRef: OpaqueRef;
+    roleDefinitionRef?: OpaqueRef;
     name: string;
     environment: RoleEnvironmentSelection;
 };
@@ -3157,6 +3202,7 @@ export type RoleImageRecipeRevision = {
     manifestDigest: string;
     promotedReference?: string;
     promotionReceiptSha256: string;
+    declaredTools?: Array<RoleImageArtifactTool>;
     createdAt: Timestamp;
 };
 
@@ -4116,8 +4162,10 @@ export type ArtifactRevisionPage = {
     nextPageToken?: string;
 };
 
-export type ArtifactBindingInput = {
-    agentRef: OpaqueRef;
+export type ArtifactBindingInput = unknown & {
+    agentRef?: OpaqueRef;
+    folderPath?: string;
+    targetVersion?: number;
     enabled: boolean;
 };
 
@@ -4699,6 +4747,12 @@ export type IntegrationGrantCapabilityCandidate = {
     currentGrantRef?: OpaqueRef;
     currentGrantVersion?: number;
     pins: IntegrationGrantCandidatePins;
+    /**
+     * Канонические публичные параметры ресурса доступной операции. Namespace Kubernetes выбирается отдельно.
+     */
+    resourceScope?: {
+        [key: string]: string;
+    };
 };
 
 export type IntegrationGrantCapabilityCandidatePage = {
@@ -4742,10 +4796,27 @@ export type IntegrationCapability = {
  */
 export type IntegrationIntegerBound = number | string;
 
+export type IntegrationFieldDisplay = {
+    label?: string;
+    help?: string;
+    placeholder?: string;
+    optionLabels?: {
+        [key: string]: string;
+    };
+};
+
+/**
+ * Языковые теги в нижнем регистре. При отсутствии перевода используется английский текст, затем базовая подпись.
+ */
+export type IntegrationLocalizedFieldText = {
+    [key: string]: IntegrationFieldDisplay;
+};
+
 export type IntegrationConfigurationField = {
     key: string;
     label: string;
     help: string;
+    localized?: IntegrationLocalizedFieldText;
     valueType: 'TEXT' | 'URL' | 'STRING_LIST' | 'INTEGER' | 'BOOLEAN';
     required: boolean;
     placeholder?: string;
@@ -4780,6 +4851,7 @@ export type IntegrationDefinition = {
     executionRoute: 'MANAGED_MCP' | 'INTERACTION';
     adapterReadiness: 'READY' | 'NOT_READY';
     credentialSecretKey?: string;
+    credentialLocalized?: IntegrationLocalizedFieldText;
     connectionCount: number;
     healthyConnectionCount: number;
 };
@@ -5637,8 +5709,11 @@ export type IntegrationGrant = {
 };
 
 export type IntegrationConnection = {
+    githubDiscovery?: GitHubRepositoryDiscoveryPage;
     kubernetesSetupRequirements?: KubernetesIdentitySetupRequirements;
     credentialDelivery?: IntegrationCredentialDelivery;
+    credentialLocalized?: IntegrationLocalizedFieldText;
+    configurationFields?: Array<IntegrationConfigurationField>;
     brokerIdentity?: IntegrationBrokerIdentityMetadata;
     ref: OpaqueRef;
     version: number;
@@ -5678,6 +5753,10 @@ export type IntegrationDefinitionConfigurationBinding = {
 export type IntegrationConnectionInput = {
     definitionKey: string;
     name: string;
+    /**
+     * An explicit initial GitHub credential mode. Omitting it retains the package default.
+     */
+    credentialPolicy?: 'INITIATOR_REQUIRED' | 'PROJECT_SHARED';
     publicConfiguration?: {
         [key: string]: unknown;
     };
@@ -5692,6 +5771,7 @@ export type IntegrationConnectionUpdateInput = {
 
 export type IntegrationConnectionCommand = {
     action: 'TEST' | 'ENABLE' | 'DISABLE';
+    githubDiscoveryPage?: number;
 };
 
 export type IntegrationGrantInput = {
@@ -6084,6 +6164,11 @@ export type OverviewWritable = {
     pendingGates: Array<OwnerGate>;
     recentArtifacts: Array<Artifact>;
 };
+
+/**
+ * По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+ */
+export type TelegramSubscriptionAudience2 = TelegramSubscriptionAudience;
 
 /**
  * CONFIGURE оценивает выбранные profile/provider/model; LAUNCH использует сохранённый owner snapshot. Purpose не назначает полномочия.
@@ -12769,6 +12854,10 @@ export type UploadArtifactData = {
     };
     query?: {
         runRef?: OpaqueRef;
+        /**
+         * Канонический путь папки сотрудника или окружения. Владелец проверяет область и скрывает содержимое от Runtime до назначения доступа.
+         */
+        folderPath?: string;
     };
     url: '/api/v1/projects/{projectRef}/artifacts';
 };
@@ -18295,7 +18384,12 @@ export type GetTelegramSubscriptionData = {
     path: {
         projectRef: OpaqueRef;
     };
-    query?: never;
+    query?: {
+        /**
+         * По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+         */
+        audience?: TelegramSubscriptionAudience;
+    };
     url: '/api/v1/projects/{projectRef}/telegram-subscription';
 };
 
@@ -18327,7 +18421,12 @@ export type ConfigureTelegramSubscriptionData = {
     path: {
         projectRef: OpaqueRef;
     };
-    query?: never;
+    query?: {
+        /**
+         * По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+         */
+        audience?: TelegramSubscriptionAudience;
+    };
     url: '/api/v1/projects/{projectRef}/telegram-subscription';
 };
 
@@ -18355,6 +18454,10 @@ export type ListInteractionDeliveriesData = {
         projectRef: OpaqueRef;
     };
     query?: {
+        /**
+         * По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+         */
+        audience?: TelegramSubscriptionAudience;
         pageSize?: number;
         pageToken?: string;
     };

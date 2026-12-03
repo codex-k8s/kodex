@@ -141,11 +141,12 @@ function isDirect(binding: AccessBinding): boolean {
           <option value="ALL">{{ $t("common.all") }}</option>
         </select>
         <button
-          class="button button--primary"
+          class="button button--primary bindings-create"
           type="button"
+          :title="$t('access.bindingsWorkspace.create')"
           @click="emit('create')"
         >
-          {{ $t("access.bindingsWorkspace.create") }}
+          {{ $t("common.create") }}
         </button>
       </div>
     </header>
@@ -312,6 +313,10 @@ function isDirect(binding: AccessBinding): boolean {
 }
 .bindings-actions select {
   min-width: 140px;
+}
+.bindings-create {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .bindings-search {
   width: min(340px, 28vw);

@@ -1063,6 +1063,11 @@ func normalize(value any) {
 			if key == "integrationIntent" || key == "decisionConsequences" {
 				continue
 			}
+			// Connection form labels, options and values are literal package data.
+			// Подписи, варианты и значения полей подключения — буквальные данные пакета.
+			if key == "localized" || key == "credentialLocalized" || key == "allowedValues" || key == "publicConfiguration" {
+				continue
+			}
 			// Context names and references are literal owner data, not enums.
 			// Имена и ссылки контекста — literal data владельца, а не enum.
 			_, contextRoute := current["route"]

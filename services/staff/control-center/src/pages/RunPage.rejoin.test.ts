@@ -25,6 +25,8 @@ const api = vi.hoisted(() => ({
 }));
 const streams = vi.hoisted(() => ({
   state: {},
+  platformState: { state: "live" },
+  platformSequence: 0,
   openRun: vi.fn(),
   closeRun: vi.fn(),
 }));

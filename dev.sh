@@ -943,6 +943,12 @@ bash "$repository_root/tools/dev/prepare-local-integration-fixture.sh" \
 record_source_provenance_evidence "$state_directory/source-provenance-up.json" up
 if [[ "$security_profile" == trusted-cluster ]]; then
   for stage in data network migrate supply-chain core; do
+    if [[ "$stage" == supply-chain ]]; then
+      "$repository_root/tools/dev/deploy-local.sh" --context "$context" --mode apply \
+        --render "$state_directory/render.yaml" --state-directory "$state_directory" \
+        --tls-mode "$tls_mode" --security-profile "$security_profile" --stage core \
+        --workload clamav-db-updater
+    fi
     "$repository_root/tools/dev/deploy-local.sh" --context "$context" --mode apply \
       --render "$state_directory/render.yaml" --state-directory "$state_directory" \
       --tls-mode "$tls_mode" --security-profile "$security_profile" --stage "$stage"

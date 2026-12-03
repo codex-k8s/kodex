@@ -28,6 +28,7 @@ func (row gateCompletionRow) Scan(dest ...any) error { return row(dest...) }
 type gateCompletionReader struct {
 	t              *testing.T
 	mode           string
+	definition     integrationpackage.Package
 	version        entity.WorkflowVersion
 	anchors        []serverWorkflowAnchor
 	originReads    int
@@ -78,6 +79,7 @@ func (reader *gateCompletionReader) QueryRow(_ context.Context, query string, ar
 				*dest[7].(*string), *dest[8].(*string), *dest[10].(*string) = "synthetic.journal.write", "synthetic.journal.write", "SYNTHETIC_JOURNAL"
 				*dest[11].(*[]byte), *dest[13].(*[]byte), *dest[14].(*string) = []byte(`{"journal":"fixture"}`), input, hex.EncodeToString(sum[:])
 				*dest[15].(*string), *dest[16].(*string) = "WRITE", "HUMAN_EACH_EFFECT"
+				*dest[17].(*string), *dest[18].(*string) = reader.definition.Metadata.Version, reader.definition.Digest
 			}
 		case query == queryKubernetesGateConsumerOrigin:
 			if len(args) != 1 || !reflect.DeepEqual(args[0], pgx.StrictNamedArgs{"organization_id": "tenant", "gate_ref": "gat_fixture"}) || len(dest) != 2 {
@@ -173,7 +175,7 @@ func TestOwnerGateCompletionProjectionUsesSemanticState(t *testing.T) {
 			version := *created.Draft
 			last := len(version.Steps) - 1
 			version.Steps[last].HumanGateAfter, version.Steps[last].GateDecisions = true, []string{"APPROVE", "REJECT", "CANCEL"}
-			reader := &gateCompletionReader{t: t, mode: mode, version: version, legacyComplete: true, exception: "null"}
+			reader := &gateCompletionReader{t: t, mode: mode, definition: definitions["synthetic"], version: version, legacyComplete: true, exception: "null"}
 			for i, step := range version.Steps {
 				id, producer := "anchor-"+step.Key, "producer-"+step.Key
 				reader.anchors = append(reader.anchors, serverWorkflowAnchor{ID: id, Key: step.Key, AssignedAttempt: 1, LatestAttempt: 1,

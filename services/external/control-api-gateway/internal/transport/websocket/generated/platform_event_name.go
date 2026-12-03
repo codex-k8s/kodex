@@ -7,6 +7,7 @@ type PlatformEventName string
 const (
 	PlatformEventNameProjectChanged               PlatformEventName = "PROJECT_CHANGED"
 	PlatformEventNameAgentChanged                 PlatformEventName = "AGENT_CHANGED"
+	PlatformEventNameAgentRuntimeChanged          PlatformEventName = "AGENT_RUNTIME_CHANGED"
 	PlatformEventNameArtifactChanged              PlatformEventName = "ARTIFACT_CHANGED"
 	PlatformEventNameInstructionsPublished        PlatformEventName = "INSTRUCTIONS_PUBLISHED"
 	PlatformEventNameWorkflowChanged              PlatformEventName = "WORKFLOW_CHANGED"

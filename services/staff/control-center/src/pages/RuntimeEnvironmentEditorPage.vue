@@ -2,6 +2,7 @@
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import EnvironmentImpactDialog from "@/features/runtime/EnvironmentImpactDialog.vue";
 import RuntimeEnvironmentFieldListsEditor from "@/features/runtime/RuntimeEnvironmentFieldListsEditor.vue";
+import RuntimeEnvironmentImageEditorLink from "@/features/runtime/RuntimeEnvironmentImageEditorLink.vue";
 import RuntimeEnvironmentToolsEditor from "@/features/runtime/RuntimeEnvironmentToolsEditor.vue";
 import { environmentDisplayField } from "@/features/runtime/environment-display-field";
 import {
@@ -70,6 +71,7 @@ import {
 } from "@/features/runtime/environment-capabilities";
 import {
   defaultRuntimeEnvironmentPolicy,
+  effectiveRuntimeResources,
   editableRuntimeEnvironmentPolicy,
   editableSecretBindings,
   normalizeRuntimeEnvironmentInput,
@@ -226,6 +228,10 @@ const localChanges = computed(
 );
 const reauthRestored = ref(false);
 const activeSection = ref<EditorSection>("GENERAL");
+const defaultPolicyDraft = () => ({
+  ...defaultRuntimeEnvironmentPolicy(),
+  resources: {},
+});
 const input = reactive<RuntimeEnvironmentInput>({
   name: "",
   description: "",
@@ -233,8 +239,11 @@ const input = reactive<RuntimeEnvironmentInput>({
   tools: [],
   values: [],
   secretBindings: [],
-  policy: defaultRuntimeEnvironmentPolicy(),
+  policy: defaultPolicyDraft(),
 });
+const effectiveResources = computed(() =>
+  effectiveRuntimeResources(input.policy.resources),
+);
 const nameFieldValue = environmentDisplayField(
   () => input.name,
   (value) => {
@@ -251,6 +260,18 @@ const descriptionFieldValue = environmentDisplayField(
 );
 const selectedImage = ref<AsyncEntityOption>();
 const imageArtifact = ref<RoleImageArtifact>();
+const imageEditorTarget = computed(() => {
+  const image = current.value?.currentVersion.image;
+  if (image?.artifactRef === input.imageArtifactRef) return image;
+  const artifact = imageArtifact.value;
+  if (artifact?.ref === input.imageArtifactRef)
+    return {
+      artifactRef: artifact.ref,
+      recipeRef: artifact.recipeRef,
+      recipeGeneration: artifact.recipeGeneration,
+    };
+  return undefined;
+});
 const imageLoading = ref(false);
 const imageProblem = ref<AppProblem>();
 const imageBadgeLabel = computed(() =>
@@ -404,7 +425,7 @@ function applyServerDraft(draft: RuntimeEnvironmentDraft): void {
   serverDraft.value = draft;
   applyRestoredInput({
     ...draft.specification,
-    policy: draft.specification.policy ?? defaultRuntimeEnvironmentPolicy(),
+    policy: draft.specification.policy ?? defaultPolicyDraft(),
   });
   policySelected.value = !!draft.specification.policy;
   initialFingerprint.value = environmentDraftFingerprint(specification.value);
@@ -418,7 +439,7 @@ function resetInput(): void {
     tools: [],
     values: [],
     secretBindings: [],
-    policy: defaultRuntimeEnvironmentPolicy(),
+    policy: defaultPolicyDraft(),
   });
   policySelected.value = false;
   initialFingerprint.value = environmentDraftFingerprint(specification.value);
@@ -1639,6 +1660,15 @@ onBeforeUnmount(() => {
                       <p>{{ selectedImage.description }}</p>
                       <code>{{ input.imageArtifactRef }}</code>
                     </details>
+                    <RuntimeEnvironmentImageEditorLink
+                      v-if="imageEditorTarget"
+                      :resource-scope="{ kind: 'PROJECT', projectRef }"
+                      :image="imageEditorTarget"
+                      :pinned="
+                        imageEditorTarget.artifactRef ===
+                        current?.currentVersion.image.artifactRef
+                      "
+                    />
                   </div>
                 </article>
 
@@ -1886,13 +1916,16 @@ onBeforeUnmount(() => {
                     <div>
                       <dt>{{ $t("runtime.resources") }}</dt>
                       <dd>
-                        {{ input.policy.resources.cpuRequestMilli }}/{{
-                          input.policy.resources.cpuLimitMilli
-                        }}m CPU ·
-                        {{ input.policy.resources.memoryRequestMib }}/{{
-                          input.policy.resources.memoryLimitMib
+                        {{ effectiveResources.cpuRequestMilli }}/{{
+                          effectiveResources.cpuLimitMilli
+                        }}m CPU · {{ effectiveResources.memoryRequestMib }}/{{
+                          effectiveResources.memoryLimitMib
                         }}
-                        MiB
+                        MiB ·
+                        {{ $t("runtime.ephemeralStorageRequest") }}
+                        {{ effectiveResources.ephemeralStorageRequestMib }} ·
+                        {{ $t("runtime.ephemeralStorageLimit") }}
+                        {{ effectiveResources.ephemeralStorageLimitMib }}
                       </dd>
                     </div>
                     <div>

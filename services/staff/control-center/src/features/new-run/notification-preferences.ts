@@ -9,10 +9,12 @@ export function notificationPreferenceKey(
 }
 
 // Сохранённые ссылки служат подсказкой формы. Сервер повторно разрешает каналы перед запуском.
-export function readNotificationPreference(key: string): string[] {
+export function readNotificationPreference(key: string): string[] | undefined {
   try {
-    const value: unknown = JSON.parse(window.localStorage.getItem(key) ?? "[]");
-    if (!Array.isArray(value) || value.length > 8) return [];
+    const stored = window.localStorage.getItem(key);
+    if (stored === null) return undefined;
+    const value: unknown = JSON.parse(stored);
+    if (!Array.isArray(value) || value.length > 8) return undefined;
     return [
       ...new Set(
         value.filter(
@@ -22,7 +24,7 @@ export function readNotificationPreference(key: string): string[] {
       ),
     ];
   } catch {
-    return [];
+    return undefined;
   }
 }
 

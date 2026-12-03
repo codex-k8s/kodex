@@ -39,6 +39,7 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import { mutate, type MutationHeaders } from "@/shared/api/mutation";
 import { AppProblem, asProblem, unwrap } from "@/shared/api/problem";
+import { sameSnapshotValue } from "@/shared/lib/snapshot-equality";
 import type {
   AsyncEntityOption,
   AsyncEntityOptionPage,
@@ -189,7 +190,10 @@ export const useRuntimeStore = defineStore("runtime-configuration", () => {
       if (projectRef && value.projectRef !== projectRef)
         throw new Error("Runtime environment snapshot scope changed");
       const current = environments[value.ref];
-      if (!current || current.version <= value.version)
+      if (
+        (!current || current.version <= value.version) &&
+        !sameSnapshotValue(current, value)
+      )
         environments[value.ref] = value;
     }
   }

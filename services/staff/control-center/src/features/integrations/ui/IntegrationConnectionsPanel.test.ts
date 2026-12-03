@@ -2,6 +2,7 @@ import { kubernetesIdentitySetupMessages } from "../kubernetes-identity-setup-me
 import { kubernetesResourceMaterialMessages } from "../kubernetes-resource-material-messages";
 import { renderToString } from "@vue/server-renderer";
 import { createI18n } from "vue-i18n";
+import { createMemoryHistory, createRouter } from "vue-router";
 import { createSSRApp, h } from "vue";
 import { describe, expect, it } from "vitest";
 
@@ -9,7 +10,10 @@ import IntegrationConnectionsPanel from "@/features/integrations/ui/IntegrationC
 import type {
   IntegrationConnection,
   IntegrationDefinition,
+  MyEmailMailbox,
+  PersonalIntegrationConnection,
 } from "@/shared/api/generated/openapi/types.gen";
+import type { IntegrationConnectionFilter } from "./model";
 
 const definition: IntegrationDefinition = {
   key: "synthetic",
@@ -95,7 +99,11 @@ const messages = {
       edit: "Изменить",
       delete: "Удалить",
     },
+    personalConnections: { title: "Мои подключения" },
     integrations: {
+      credentialsReadyShort: "Настроено",
+      credentialsOptionalShort: "Не требуются",
+      personalCredentialLocation: "Настройте личные реквизиты в разделе",
       credentialsConfigured: "Учётные данные настроены",
       credentialsNotConfigured: "Учётные данные не настроены",
       configureCredential: "Настроить учётные данные",
@@ -108,6 +116,7 @@ const messages = {
       risk: { WRITE: "изменение" },
     },
     integrationsRedesign: {
+      connectionFilters: { ALL: "Все", SHARED: "Общие", MINE: "Мои" },
       connectionsTitle: "Рабочие подключения",
       connectionsDescription: "Описание",
       connectionCount: "Подключений: {count}",
@@ -138,6 +147,11 @@ async function renderPanel(
   hasMore = false,
   search = "",
   currentDefinition = definition,
+  directory?: {
+    filter: IntegrationConnectionFilter;
+    personal: PersonalIntegrationConnection[];
+    mailboxes: MyEmailMailbox[];
+  },
 ): Promise<string> {
   const app = createSSRApp({
     render: () =>
@@ -148,16 +162,77 @@ async function renderPanel(
         busyRef: "",
         hasMore,
         search,
+        ...directory,
       }),
   });
   app.use(
     createI18n({ legacy: false, locale: "ru", messages, missingWarn: false }),
   );
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      {
+        path: "/integrations",
+        name: "integrations",
+        component: { render: () => null },
+      },
+    ],
+  });
+  app.use(router);
+  await router.push("/integrations");
   return renderToString(app);
 }
 
 describe("IntegrationConnectionsPanel", () => {
-  it("показывает полный локализованный статус personal policy вместо служебного ключа", async () => {
+  it("объединяет личный ящик и его рабочее подключение в одной строке", async () => {
+    const mailbox: MyEmailMailbox = {
+      name: "Проверочный почтовый ящик",
+      enabled: true,
+      available: false,
+      ownership: {
+        connectionRef: "int_mailbox_test",
+        connectionVersion: 3,
+        deliveryKind: "MAILBOX_CONFIGURATION",
+        policy: "INITIATOR_REQUIRED",
+        state: "UNCONFIGURED",
+        ownerEligible: false,
+        generation: 0,
+      },
+    };
+    const items: IntegrationConnection[] = [
+      connection,
+      {
+        ...connection,
+        ref: mailbox.ownership.connectionRef,
+        name: mailbox.name,
+        definitionKey: "email",
+        credentialPolicy: "INITIATOR_REQUIRED",
+      },
+    ];
+    const catalog = { personal: [], mailboxes: [mailbox] };
+    const all = await renderPanel(items, true, false, "", definition, {
+      ...catalog,
+      filter: "ALL",
+    });
+    expect(all.match(/class="connection-row"/g)).toHaveLength(2);
+    expect(all).toContain("connectionRef=int_mailbox_test");
+    const mine = await renderPanel(items, true, false, "", definition, {
+      ...catalog,
+      filter: "MINE",
+    });
+    expect(mine.match(/class="connection-row"/g)).toHaveLength(1);
+    expect(mine).toContain(mailbox.name);
+    expect(mine).not.toContain(connection.name);
+    const shared = await renderPanel(items, true, false, "", definition, {
+      ...catalog,
+      filter: "SHARED",
+    });
+    expect(shared.match(/class="connection-row"/g)).toHaveLength(1);
+    expect(shared).toContain(connection.name);
+    expect(shared).not.toContain(mailbox.name);
+  });
+
+  it("показывает локализованную ссылку для настройки личных реквизитов", async () => {
     const html = await renderPanel(
       [
         {
@@ -169,9 +244,8 @@ describe("IntegrationConnectionsPanel", () => {
       ],
       true,
     );
-    expect(html).toContain(
-      "Каждый пользователь добавляет личный ключ в разделе «Мои подключения»",
-    );
+    expect(html).toContain("Настройте личные реквизиты в разделе");
+    expect(html).toMatch(/href="\/integrations\?connections=mine"[^>]*>Мои/);
     expect(html).not.toContain("i18n:INTEGRATION_CREDENTIAL_PERSONAL_REQUIRED");
     expect(html).not.toContain("Настроить учётные данные");
   });
@@ -198,7 +272,8 @@ describe("IntegrationConnectionsPanel", () => {
     expect(html).toContain("Изменить");
     expect(html).toContain("Удалить");
     expect(html).not.toMatch(/<button[^>]*disabled/);
-    expect(html).toContain("Не требуются");
+    expect(html).toContain("Настроено");
+    expect(html).not.toContain("Не требуются");
     expect(html).not.toContain("Учётные данные настроены");
   });
 

@@ -117,7 +117,9 @@ import type {
   AssistantScope,
   AssistantTurn,
 } from "@/shared/api/generated/openapi/types.gen";
-import { AppProblem } from "@/shared/api/problem";
+import { getAgent } from "@/shared/api/generated/openapi/sdk.gen";
+import { requestSignal } from "@/shared/api/client";
+import { AppProblem, unwrap } from "@/shared/api/problem";
 import {
   focusableElements,
   trappedFocusTarget,
@@ -406,7 +408,7 @@ const projectAssistantCanRun = computed(() =>
 const openPlanRef = ref<string>();
 const activeView = ref<"CHAT" | "ACTIVITY">("CHAT");
 const attachmentComposer = ref<AttachmentComposerHandle>();
-const attachmentState = ref<AttachmentComposerState>({
+const emptyAttachments: AttachmentComposerState = {
   count: 0,
   uploadedCount: 0,
   totalBytes: 0,
@@ -414,7 +416,98 @@ const attachmentState = ref<AttachmentComposerState>({
   hasErrors: false,
   overLimit: false,
   ready: true,
+};
+const attachmentState = ref(emptyAttachments);
+const artifactCapability = "platform.artifact.manage";
+const systemAttachmentOwner = computed(() => {
+  const identity = platform.bootstrap;
+  const assistant = store.assistant;
+  if (
+    !open.value ||
+    store.assistantScope !== "SYSTEM" ||
+    !identity ||
+    !assistant
+  )
+    return "";
+  return JSON.stringify([
+    identity.organizationRef,
+    identity.currentUser.ref,
+    props.projectRef,
+    assistant.ref,
+    assistant.version,
+  ]);
 });
+const eligibleSystemAttachmentOwner = ref("");
+watch(
+  [systemAttachmentOwner, () => realtime.platformSequence, () => props.live],
+  async ([owner, , live], _, onCleanup) => {
+    const ref = store.assistant?.ref;
+    if (!owner || !live || !ref) {
+      eligibleSystemAttachmentOwner.value = "";
+      return;
+    }
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    let eligible = false;
+    try {
+      const { data: agent } = await unwrap(
+        getAgent({
+          path: { agentRef: ref },
+          signal: requestSignal(controller.signal),
+        }),
+      );
+      eligible =
+        agent.ref === ref &&
+        agent.system &&
+        agent.enabled &&
+        agent.capabilities.some(
+          (capability) => capability.key === artifactCapability,
+        );
+    } catch {
+      // Текст остаётся доступен, пока право работы с файлами не подтверждено.
+    }
+    if (!controller.signal.aborted)
+      eligibleSystemAttachmentOwner.value = eligible ? owner : "";
+  },
+  { immediate: true },
+);
+const assistantAttachmentOwner = computed(() => {
+  if (!open.value || !props.live) return "";
+  if (store.assistantScope === "SYSTEM")
+    return systemAttachmentOwner.value === eligibleSystemAttachmentOwner.value
+      ? systemAttachmentOwner.value
+      : "";
+  const profile = store.projectAssistant;
+  const agent = store.projectAssistantAgent;
+  const identity = platform.bootstrap;
+  return identity &&
+    props.projectRef &&
+    store.projectRef === props.projectRef &&
+    profile?.projectRef === props.projectRef &&
+    profile.state === "ACTIVE" &&
+    agent?.ref === profile.agentRef &&
+    agent.projectRef === profile.projectRef &&
+    projectAssistantCanRun.value &&
+    agent.capabilities.some(
+      (capability) => capability.key === artifactCapability,
+    )
+    ? JSON.stringify([
+        identity.organizationRef,
+        identity.currentUser.ref,
+        profile.projectRef,
+        profile.ref,
+        agent.ref,
+      ])
+    : "";
+});
+watch(
+  assistantAttachmentOwner,
+  () => {
+    attachmentComposer.value?.clear();
+    attachmentState.value = emptyAttachments;
+  },
+  { flush: "sync" },
+);
 const panel = ref<HTMLElement>();
 const planDialog = ref<HTMLElement>();
 const formSlot = ref<HTMLElement>();
@@ -1130,8 +1223,13 @@ async function send(
   const value = draft.trim();
   const readyToSend = () => canSend.value;
   if (!value || !readyToSend()) return;
-  const attachmentSetRef = await attachmentComposer.value?.finalize();
+  const attachmentOwner = assistantAttachmentOwner.value;
+  const attachmentSetRef = attachmentOwner
+    ? await attachmentComposer.value?.finalize()
+    : undefined;
   if (!isCurrent() || !readyToSend() || message.value !== draft) return;
+  if (attachmentSetRef && attachmentOwner !== assistantAttachmentOwner.value)
+    return;
   if (
     !(await handleStoreMutation(() =>
       store.send(value, attachmentSetRef, deliveryMode),
@@ -2613,6 +2711,7 @@ onBeforeUnmount(() => {
                 {{ $t("runs.newMessages") }}
               </button>
               <AttachmentComposer
+                v-if="assistantAttachmentOwner"
                 ref="attachmentComposer"
                 compact
                 purpose="ASSISTANT_MESSAGE"

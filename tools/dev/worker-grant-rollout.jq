@@ -10,7 +10,7 @@ def known_worker:
   .metadata.name as $name |
   ["control-plane", "secret-broker", "email-bridge", "runtime-controller",
    "integration-gateway", "interaction-gateway", "automation-scheduler",
-   "session-archive", "role-image-builder"] | index($name) != null;
+   "session-archive", "role-image-builder", "artifact-retention"] | index($name) != null;
 map(if grant_deployment then
   if known_worker then
     .spec.replicas = 1 | .spec.strategy = {type:"Recreate"}

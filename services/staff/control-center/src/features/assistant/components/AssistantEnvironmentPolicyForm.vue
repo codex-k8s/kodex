@@ -233,6 +233,7 @@ function update(value: RuntimeEnvironmentPolicyInput): void {
       <RuntimeEnvironmentPolicyFields
         :policy="policy ?? defaultRuntimeEnvironmentPolicy()"
         :disabled="disabled || !policy"
+        :resource-defaults-available="false"
         @update:policy="update"
       />
     </component>

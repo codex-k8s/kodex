@@ -23,16 +23,18 @@ describe("предпочтения каналов уведомлений", () =>
       readNotificationPreference(
         notificationPreferenceKey("org_fixture", "usr_two", "prj_one"),
       ),
-    ).toEqual([]);
+    ).toBeUndefined();
     expect(
       readNotificationPreference(
         notificationPreferenceKey("org_fixture", "usr_one", "prj_two"),
       ),
-    ).toEqual([]);
+    ).toBeUndefined();
     expect(
       readNotificationPreference(
         notificationPreferenceKey("org_other", "usr_one", "prj_one"),
       ),
-    ).toEqual([]);
+    ).toBeUndefined();
+    saveNotificationPreference(key, []);
+    expect(readNotificationPreference(key)).toEqual([]);
   });
 });

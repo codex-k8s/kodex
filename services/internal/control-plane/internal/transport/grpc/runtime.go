@@ -891,7 +891,12 @@ func (server *Server) ClaimIntegrationConnectionTests(ctx context.Context, reque
 // CompleteIntegrationConnectionTest передаёт исход проверки и точные привязки lease отдельной
 // команде завершения и возвращает полученное подключение.
 func (server *Server) CompleteIntegrationConnectionTest(ctx context.Context, request *controlplanev1.CompleteIntegrationConnectionTestRequest) (*controlplanev1.CompleteIntegrationConnectionTestResponse, error) {
-	payload := command.IntegrationConnectionTestInput{TestRef: request.GetTestRef(), LeaseRef: request.GetLeaseRef(), Fence: request.GetFence(), Generation: request.GetGeneration(), Success: request.GetSuccess(), ResultSummary: request.GetResultSummary(), SafeErrorCode: request.GetSafeErrorCode()}
+	discovery, valid := parseGitHubDiscovery(request.GetGithubDiscovery())
+	if !valid {
+		return nil, transportError(errs.ErrInvalid)
+	}
+	payload := command.IntegrationConnectionTestInput{TestRef: request.GetTestRef(), LeaseRef: request.GetLeaseRef(), Fence: request.GetFence(), Generation: request.GetGeneration(), Success: request.GetSuccess(), ResultSummary: request.GetResultSummary(), SafeErrorCode: request.GetSafeErrorCode(),
+		GitHubDiscovery: discovery, GitHubSelectionDigest: request.GetGithubSelectionDigest()}
 	return executeResponse(ctx, server.service, controlplanev1.RuntimeWorkService_CompleteIntegrationConnectionTest_FullMethodName, command.CompleteConnectionTest, request.GetMutation(), payload, func(result command.Result) *controlplanev1.CompleteIntegrationConnectionTestResponse {
 		return &controlplanev1.CompleteIntegrationConnectionTestResponse{Connection: castConnection(*result.Connection)}
 	})

@@ -88,6 +88,7 @@ func projectRoleImageSource(recipe *entity.RoleImageRecipe, builds []entity.Imag
 		recipe.Input.InstallationBlock = ""
 		for index := range builds {
 			builds[index].Dockerfile = ""
+			builds[index].GeneratedDockerfile = ""
 		}
 	}
 	if !canRead || !canEdit {
@@ -237,6 +238,7 @@ func (repository *Repository) projectRoleImageManageSource(ctx context.Context, 
 		result.Build.SourceAvailable = canRead
 		if !canRead {
 			result.Build.Dockerfile = ""
+			result.Build.GeneratedDockerfile = ""
 		}
 	}
 	return nil

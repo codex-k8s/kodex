@@ -62,7 +62,34 @@ func (server *Server) ListVFSNodes(w http.ResponseWriter, r *http.Request, p gen
 		writeLocalProblem(w, http.StatusBadGateway, "INVALID_UPSTREAM_RESPONSE", false)
 		return
 	}
-	writeVFSPage(w, response.GetNodes(), response.GetTotal(), response.GetPage().GetNextPageToken())
+	var uploadTarget *generated.VFSUploadTarget
+	if target := response.GetUploadTarget(); target != nil {
+		if target.GetPath() != path || !validSearchText(target.GetName(), 1, 1000) ||
+			!validSearchText(target.GetProjectRef(), 8, 96) || !validSearchText(target.GetTargetRef(), 8, 96) ||
+			target.GetTargetVersion() < 1 || target.GetTargetVersion() > maximumSafeJSONInteger ||
+			(p.ProjectRef != nil && target.GetProjectRef() != *p.ProjectRef) ||
+			!validVFSUploadTargetPath(target.GetKind(), path, target.GetProjectRef(), target.GetTargetRef()) {
+			writeLocalProblem(w, http.StatusBadGateway, "INVALID_UPSTREAM_RESPONSE", false)
+			return
+		}
+		uploadTarget = &generated.VFSUploadTarget{Path: path, ProjectRef: target.GetProjectRef(), Kind: generated.VFSUploadTargetKind(target.GetKind()),
+			Name: target.GetName(), TargetRef: target.GetTargetRef(), TargetVersion: target.GetTargetVersion()}
+	}
+	writeVFSPage(w, response.GetNodes(), response.GetTotal(), response.GetPage().GetNextPageToken(), uploadTarget)
+}
+
+func validVFSUploadTargetPath(kind, path, project, target string) bool {
+	prefix := "/projects/" + project
+	switch kind {
+	case "PROJECT":
+		return target == project && path == prefix+"/files"
+	case "AGENT":
+		return path == prefix+"/agents/"+target+"/workspace/inputs"
+	case "ENVIRONMENT":
+		return path == prefix+"/environments/"+target+"/workspace/inputs"
+	default:
+		return false
+	}
 }
 
 // SearchVFS requires at least two nonpadding query runes and valid optional path/kind/lifecycle
@@ -100,7 +127,7 @@ func (server *Server) SearchVFS(w http.ResponseWriter, r *http.Request, p genera
 		writeLocalProblem(w, http.StatusBadGateway, "INVALID_UPSTREAM_RESPONSE", false)
 		return
 	}
-	writeVFSPage(w, response.GetNodes(), response.GetTotal(), response.GetPage().GetNextPageToken())
+	writeVFSPage(w, response.GetNodes(), response.GetTotal(), response.GetPage().GetNextPageToken(), nil)
 }
 
 // vfsProjectPage checks the requested result-count bound and that every present node belongs to
@@ -137,12 +164,12 @@ func validVFSPath(value string) bool {
 // writeVFSPage проверяет total/cursor, path/text/size/kind каждого узла, публичный descriptor и
 // optional время до JSON. Неверный узел отклоняет всю страницу владельца; gateway не читает байты
 // по виртуальному пути.
-func writeVFSPage(w http.ResponseWriter, nodes []*controlplanev1.VFSNode, total int64, next string) {
+func writeVFSPage(w http.ResponseWriter, nodes []*controlplanev1.VFSNode, total int64, next string, uploadTarget *generated.VFSUploadTarget) {
 	if len(nodes) > 100 || total < int64(len(nodes)) || total > maximumSafeJSONInteger || len(next) > 2048 || !utf8.ValidString(next) {
 		writeLocalProblem(w, http.StatusBadGateway, "INVALID_UPSTREAM_RESPONSE", false)
 		return
 	}
-	result := generated.VFSNodePage{Items: make([]generated.VFSNode, 0, len(nodes)), Total: total, NextPageToken: next}
+	result := generated.VFSNodePage{Items: make([]generated.VFSNode, 0, len(nodes)), Total: total, NextPageToken: next, UploadTarget: uploadTarget}
 	for _, node := range nodes {
 		if node == nil || node.GetRef() == "" || len(node.GetRef()) > 1000 || !validVFSPath(node.GetPath()) ||
 			!utf8.ValidString(node.GetRef()) || !validSearchText(node.GetName(), 0, 1000) ||

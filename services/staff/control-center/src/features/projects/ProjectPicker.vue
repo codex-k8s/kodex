@@ -7,11 +7,15 @@ import type { Project } from "@/shared/api/generated/openapi/types.gen";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import type { AsyncEntityOptionPage } from "@/shared/ui/async-entity-picker";
 
-const props = defineProps<{
-  project?: Project;
-  placeholder?: string;
-  clearable?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    project?: Project;
+    placeholder?: string;
+    clearable?: boolean;
+    includeAll?: boolean;
+  }>(),
+  { includeAll: true },
+);
 const emit = defineEmits<{ select: [ref: string] }>();
 const { t } = useI18n();
 const platform = usePlatformStore();
@@ -36,17 +40,22 @@ async function loadPage(
   if (!query.trim() && !cursor && snapshot) {
     return {
       items: [
-        { ref: "__all_projects__", title: t("app.allProjects") },
+        ...(props.includeAll
+          ? [{ ref: "__all_projects__", title: t("app.allProjects") }]
+          : []),
         ...platform.projectList.map(option),
       ],
       nextPageToken: snapshot.nextPageToken,
-      total: snapshot.total === undefined ? undefined : snapshot.total + 1,
+      total:
+        snapshot.total === undefined
+          ? undefined
+          : snapshot.total + Number(props.includeAll),
     };
   }
   const page = await searchProjects(query, cursor, signal, pageSize);
   return {
     items: [
-      ...(!cursor && !query
+      ...(props.includeAll && !cursor && !query
         ? [{ ref: "__all_projects__", title: t("app.allProjects") }]
         : []),
       ...page.items.map(option),

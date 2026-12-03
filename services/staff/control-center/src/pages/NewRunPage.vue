@@ -98,9 +98,10 @@ const notificationOwner = computed(() => {
   if (!user || !organization || !canLaunch.value) return undefined;
   return notificationPreferenceKey(organization, user, projectRef.value);
 });
-const preferredNotificationRefs = ref<string[]>([]);
+const preferredNotificationRefs = ref<string[]>();
 const notificationSubscription =
   ref<Awaited<ReturnType<typeof readSubscription>>>();
+const personalNotifications = ref(false);
 const notificationStatus = ref<"LOADING" | "READY" | "UNAVAILABLE">("LOADING");
 let notificationRequest: AbortController | undefined;
 
@@ -110,6 +111,14 @@ async function refreshNotificationChannel(): Promise<void> {
   const ref = projectRef.value;
   const controller = new AbortController();
   notificationRequest = controller;
+  void readSubscription(ref, controller.signal, "PERSONAL")
+    .then(({ subscription }) => {
+      if (!controller.signal.aborted)
+        personalNotifications.value = subscription?.state === "ACTIVE";
+    })
+    .catch(() => {
+      if (!controller.signal.aborted) personalNotifications.value = false;
+    });
   try {
     const result = await readSubscription(ref, controller.signal);
     if (controller.signal.aborted) return;
@@ -126,8 +135,9 @@ watch(
   (owner) => {
     preferredNotificationRefs.value = owner
       ? readNotificationPreference(owner)
-      : [];
+      : undefined;
     notificationSubscription.value = undefined;
+    personalNotifications.value = false;
     notificationStatus.value = "LOADING";
     void refreshNotificationChannel();
   },
@@ -151,7 +161,11 @@ const notificationChannels = computed(() =>
 );
 const selectedNotificationRefs = computed(() =>
   (notificationChannels.value ?? [])
-    .filter(({ ref }) => preferredNotificationRefs.value.includes(ref))
+    .filter(
+      ({ ref }) =>
+        !preferredNotificationRefs.value ||
+        preferredNotificationRefs.value.includes(ref),
+    )
     .map(({ ref }) => ref),
 );
 function selectNotificationChannels(refs: string[]): void {
@@ -164,6 +178,18 @@ function selectNotificationChannels(refs: string[]): void {
     preferredNotificationRefs.value,
   );
 }
+const notificationBase = computed(() =>
+  t(
+    personalNotifications.value
+      ? "runs.newRun.controlCenterAndPersonal"
+      : "runs.newRun.controlCenterChannel",
+  ),
+);
+const notificationBaseOnly = computed(() =>
+  personalNotifications.value
+    ? notificationBase.value
+    : t("runs.controlCenterOnly"),
+);
 const notificationSummary = computed(() => {
   if (notificationChannels.value) {
     const labels = notificationChannels.value
@@ -172,8 +198,9 @@ const notificationSummary = computed(() => {
     return labels.length
       ? t("runs.newRun.controlCenterAndChannels", {
           channels: labels.join(", "),
+          base: notificationBase.value,
         })
-      : t("runs.controlCenterOnly");
+      : notificationBaseOnly.value;
   }
   if (notificationStatus.value === "LOADING") return t("common.loading");
   if (notificationStatus.value === "UNAVAILABLE")
@@ -183,8 +210,9 @@ const notificationSummary = computed(() => {
   return notificationSubscription.value.subscription?.state === "ACTIVE"
     ? t("runs.newRun.controlCenterAndChannels", {
         channels: t("runs.newRun.telegramChannel"),
+        base: notificationBase.value,
       })
-    : t("runs.controlCenterOnly");
+    : notificationBaseOnly.value;
 });
 const notificationDetail = computed(() => {
   if (
@@ -974,6 +1002,8 @@ watch(
                   v-if="notificationChannels?.length"
                   :channels="notificationChannels"
                   :model-value="selectedNotificationRefs"
+                  :base="notificationBase"
+                  :base-only="notificationBaseOnly"
                   @update:model-value="selectNotificationChannels"
                 />
                 <div v-else class="new-run-notifications__status" role="status">
@@ -983,7 +1013,7 @@ watch(
                   }}</small>
                 </div>
                 <RouterLink
-                  v-if="canManageNotifications"
+                  v-if="canLaunch"
                   :to="{
                     name: 'integrations',
                     query: { section: 'communications', projectRef },

@@ -2,12 +2,38 @@ package platform
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/jackc/pgx/v5"
 )
+
+//go:embed sql/proof_remember_first_access.sql
+var queryProofRememberFirstAccess string
+
+//go:embed sql/proof_clear_first_access.sql
+var queryProofClearFirstAccess string
+
+func rememberProofFirstAccess(ctx context.Context, tx pgx.Tx, authority platformrepo.ProofAuthority, firstObservation bool) (bool, error) {
+	var unassigned bool
+	if err := tx.QueryRow(ctx, queryStandardOIDCSubjectUnassigned, authority.OrganizationID, authority.ActorID).Scan(&unassigned); err != nil {
+		return false, errs.ErrUnavailable
+	}
+	if !unassigned {
+		return false, nil
+	}
+	var pending bool
+	err := tx.QueryRow(ctx, queryProofRememberFirstAccess, authority.OrganizationID, authority.ActorID, firstObservation).Scan(&pending)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errs.ErrUnavailable
+	}
+	return pending, nil
+}
 
 // resolveHumanIdentityTx preserves the locked installation-owner claim, subject creation/profile and group synchronization inside its caller transaction.
 // The caller owns admitted workload checks, eligibility completion, commit and rollback; this helper neither commits nor allocates session revisions.
@@ -27,7 +53,8 @@ func (repository *Repository) resolveHumanIdentityTx(ctx context.Context, tx pgx
 	if claimState == "PENDING_CLAIM" && !input.OwnerClaim {
 		return platformrepo.ProofAuthority{}, errs.ErrForbidden
 	}
-	err := tx.QueryRow(ctx, queryFindInstallationOwnerSubject, authority.OrganizationID, actorDigest).Scan(&authority.ActorID)
+	var active bool
+	err := tx.QueryRow(ctx, queryFindInstallationOwnerSubject, authority.OrganizationID, actorDigest).Scan(&authority.ActorID, &active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		actorRef, refErr := newRef("usr")
 		if refErr != nil {
@@ -55,6 +82,8 @@ func (repository *Repository) resolveHumanIdentityTx(ctx context.Context, tx pgx
 		}
 	} else if err != nil {
 		return platformrepo.ProofAuthority{}, humanIdentityDatabaseError(input, err)
+	} else if !active {
+		return platformrepo.ProofAuthority{}, errs.ErrForbidden
 	}
 	if _, err := tx.Exec(ctx, queryUpdateOIDCSubjectProfile, authority.OrganizationID, authority.ActorID, displayName, input.ExternalEmailHint); err != nil {
 		return platformrepo.ProofAuthority{}, humanIdentityDatabaseError(input, err)

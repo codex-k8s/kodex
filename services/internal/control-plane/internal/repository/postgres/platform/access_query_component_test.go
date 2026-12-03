@@ -17,6 +17,7 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+	"github.com/jackc/pgx/v5"
 )
 
 // testPublicAccessQueryScopes checks public access scopes, nonpersistent simulation, and tenant
@@ -31,6 +32,38 @@ func testPublicAccessQueryScopes(t *testing.T, ctx context.Context, repository *
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("first proof browser access remains pending until assigned", func(t *testing.T) {
+		identity := ownerInput
+		identity.ExternalActorID = "20000000-0000-4000-8000-000000009331"
+		identity.ExternalDisplayName = "First proof browser login"
+		identity.Operation = "platform.query.bootstrap.get"
+		for range 2 {
+			if _, err := repository.ResolveProofAuthority(ctx, identity); !errors.Is(err, domainerrs.ErrOIDCAccessPending) {
+				t.Fatalf("unassigned bootstrap = %v", err)
+			}
+		}
+		other := identity
+		other.Operation = "platform.query.bootstrap"
+		if _, err := repository.ResolveProofAuthority(ctx, other); !errors.Is(err, domainerrs.ErrForbidden) {
+			t.Fatalf("non-bootstrap access = %v", err)
+		}
+		subjects, _, err := service.ListAccessSubjects(ctx, owner, query.Filter{Query: identity.ExternalDisplayName, Page: query.Page{Size: 10}}, "USER")
+		if err != nil || len(subjects) != 1 {
+			t.Fatalf("pending subject = %v", err)
+		}
+		role := createRoleImageAccessRole(t, ctx, service, owner, "proof-first-access-role", "First proof access", []string{"organization.view"}, []string{"ORGANIZATION"})
+		binding := createRoleImageAccessBinding(t, ctx, service, owner, "proof-first-access-binding", subjects[0].Ref, role.CurrentVersion.Ref, entity.AccessScope{Kind: "ORGANIZATION"})
+		if _, err := repository.ResolveProofAuthority(ctx, identity); err != nil {
+			t.Fatalf("assigned bootstrap = %v", err)
+		}
+		if _, err := service.Execute(ctx, command.Command{Kind: command.RevokeAccessBinding, Principal: owner,
+			Mutation: value.Mutation{ExpectedVersion: &binding.Version, IdempotencyKey: "proof-first-access-revoke"}, Payload: command.AccessBindingInput{BindingRef: binding.Ref}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repository.ResolveProofAuthority(ctx, identity); !errors.Is(err, domainerrs.ErrForbidden) {
+			t.Fatalf("revoked bootstrap = %v", err)
+		}
+	})
 	t.Run("enabled catalog row projections", func(t *testing.T) {
 		capabilities, err := service.ListCapabilities(ctx, owner)
 		if err != nil || len(capabilities) == 0 || capabilities[0].Key == "" || capabilities[0].Name == "" {
@@ -86,8 +119,49 @@ func testPublicAccessQueryScopes(t *testing.T, ctx context.Context, repository *
 		t.Fatalf("resolve query viewer: %v", err)
 	}
 	viewerRole := createRoleImageAccessRole(t, ctx, service, owner, "query-viewer-role", "Query viewer", []string{"project.view"}, []string{"PROJECT"})
-	createRoleImageAccessBinding(t, ctx, service, owner, "query-viewer-binding", subjects[0].Ref, viewerRole.CurrentVersion.Ref, entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref})
+	viewerBinding := createRoleImageAccessBinding(t, ctx, service, owner, "query-viewer-binding", subjects[0].Ref, viewerRole.CurrentVersion.Ref, entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref})
 	viewer := resolvedTestPrincipal(t, ctx, repository, candidateInput, "control-api-gateway")
+	t.Run("owner command and applicable matrix agree", func(t *testing.T) {
+		target := entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref}
+		permissions := []string{"project.view", "project.manage", "agent.launch"}
+		matrix, err := service.QueryEffectiveAccess(ctx, owner, "", target, permissions, time.Time{})
+		if err != nil || len(matrix.Decisions) != len(permissions) || !matrix.Decisions[0].Allowed || !matrix.Decisions[1].Allowed ||
+			matrix.Decisions[2].Allowed || matrix.Decisions[2].Explanation[0].Code != "PERMISSION_NOT_APPLICABLE" {
+			t.Fatalf("owner matrix lost its allowed project permissions or applicability: %v", err)
+		}
+		limited, err := service.QueryEffectiveAccess(ctx, viewer, "", target, permissions, time.Time{})
+		if err != nil || len(limited.Decisions) != len(permissions) || !limited.Decisions[0].Allowed || limited.Decisions[1].Allowed ||
+			limited.Decisions[1].Explanation[0].Code != "NO_ALLOW_BINDING" {
+			t.Fatalf("limited viewer inherited project management: %v", err)
+		}
+		explanation, err := service.QueryEffectiveAccess(ctx, owner, "", target, []string{"agent.launch"}, time.Time{})
+		if err != nil || len(explanation.Decisions) != 1 || !reflect.DeepEqual(explanation.Decisions[0], matrix.Decisions[2]) {
+			t.Fatalf("single-action explanation disagreed with the matrix: %v", err)
+		}
+		agentTarget := entity.AccessScope{Kind: "RESOURCE_KIND", ProjectRef: project.Ref, ResourceKind: "AGENT"}
+		for _, entry := range []struct {
+			principal value.Principal
+			subject   string
+		}{{owner, ""}, {viewer, subjects[0].Ref}} {
+			agentMatrix, err := service.QueryEffectiveAccess(ctx, owner, entry.subject, agentTarget, []string{"agent.manage"}, time.Time{})
+			if err != nil || len(agentMatrix.Decisions) != 1 {
+				t.Fatalf("read agent permissions: %v", err)
+			}
+			principal, err := repository.ResolvePrincipal(ctx, entry.principal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scope, tx, err := repository.beginScopedTransaction(ctx, principal, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+			if err != nil {
+				t.Fatal(err)
+			}
+			admission := repository.authorizeCommand(ctx, tx, scope, command.Command{Kind: command.CreateAgent, Principal: principal, Payload: command.AgentInput{ProjectRef: project.Ref}})
+			_ = tx.Rollback(ctx)
+			if agentMatrix.Decisions[0].Allowed != (admission == nil) {
+				t.Fatalf("agent matrix and command gate disagree: %v", admission)
+			}
+		}
+	})
 	read := func(principal value.Principal, body string) (entity.EffectiveAccess, error) {
 		var request struct {
 			SubjectRef     string
@@ -219,4 +293,15 @@ func testPublicAccessQueryScopes(t *testing.T, ctx context.Context, repository *
 			}
 		})
 	}
+	t.Run("revoked and foreign subjects", func(t *testing.T) {
+		if _, err := service.Execute(ctx, command.Command{Kind: command.RevokeAccessBinding, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "query-viewer-revoke", ExpectedVersion: &viewerBinding.Version}, Payload: command.AccessBindingInput{BindingRef: viewerBinding.Ref}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range []entity.Project{project, hidden} {
+			matrix, err := service.QueryEffectiveAccess(ctx, owner, subjects[0].Ref, entity.AccessScope{Kind: "PROJECT", ProjectRef: target.Ref}, []string{"project.view"}, time.Time{})
+			if err != nil || len(matrix.Decisions) != 1 || matrix.Decisions[0].Allowed {
+				t.Fatalf("revoked or foreign project visibility was granted: %v", err)
+			}
+		}
+	})
 }

@@ -208,6 +208,20 @@ func (repository *Repository) authorizeFileBindingTarget(ctx context.Context, tx
 	if err != nil {
 		return err
 	}
+	var folder string
+	if err := tx.QueryRow(ctx, queryVFSArtifactFolder, pgx.StrictNamedArgs{"artifact_id": artifact.ID}).Scan(&folder); err != nil {
+		return errs.ErrUnavailable
+	}
+	if payload.FolderPath != folder && (folder != "" || payload.Enabled) {
+		return errs.ErrNotFound
+	}
+	if payload.FolderPath != "" {
+		_, err := repository.vfsBindingTarget(ctx, tx, current, payload, artifact.ProjectID, false)
+		return err
+	}
+	if payload.AgentRef == "" || payload.TargetVersion != 0 {
+		return errs.ErrInvalid
+	}
 	items, err := repository.readFileBindingAgents(ctx, tx, current, artifact, payload.AgentRef, "", "")
 	if err != nil {
 		return err

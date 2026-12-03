@@ -14,6 +14,7 @@ import type {
   Workflow,
   WorkflowInput,
 } from "@/shared/api/generated/openapi/types.gen";
+import { AppProblem } from "@/shared/api/problem";
 
 vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
 vi.mock("vue-router", () => ({
@@ -104,6 +105,7 @@ const disposers: Array<() => void> = [];
 afterEach(() => {
   resolveConfirmation(false);
   disposers.splice(0).forEach((dispose) => dispose());
+  store.workflows[workflow.ref] = workflow;
 });
 function mount() {
   let state!: {
@@ -114,6 +116,7 @@ function mount() {
     validCompletionText: Ref<boolean>;
     validDAG: Ref<boolean>;
     dirty: Ref<boolean>;
+    problem: Ref<AppProblem | undefined>;
     save: () => Promise<void>;
   };
   const renderer = createNoopRenderer();
@@ -194,6 +197,56 @@ it("не сохраняет серверный процесс без обяза�
   await state.save();
   expect(store.saveWorkflow).not.toHaveBeenCalled();
   expect(JSON.stringify(state.form)).toBe(before);
+});
+
+it("сохраняет название и назначение пустого черновика с его текущей версией", async () => {
+  const empty = { ...workflow, steps: [], version: 3 };
+  store.workflows[workflow.ref] = empty;
+  const state = mount();
+  await vi.waitFor(() => expect(state.form.name).toBe(empty.name));
+  state.form.name = "Новое название";
+  state.form.purpose = "Новое назначение";
+  state.form.executionMode = "SERVER_DAG_V1";
+  expect(state.validDAG.value).toBe(true);
+  await state.save();
+  expect(store.saveWorkflow).toHaveBeenCalledWith(
+    empty.projectRef,
+    expect.objectContaining({
+      name: "Новое название",
+      purpose: "Новое назначение",
+      executionMode: "SERVER_DAG_V1",
+      steps: [],
+    }),
+    empty,
+  );
+});
+
+it("показывает неверное поле и сохраняет введённые данные для повторной попытки", async () => {
+  const state = mount();
+  await vi.waitFor(() => expect(state.form.name).toBe(workflow.name));
+  state.form.name = "";
+  state.form.purpose = "Текст остаётся в форме";
+  await state.save();
+  expect(state.problem.value?.code).toBe("WORKFLOW_NAME_INVALID");
+  expect(store.saveWorkflow).not.toHaveBeenCalled();
+
+  state.form.name = "Исправленное название";
+  store.saveWorkflow.mockRejectedValueOnce(
+    new AppProblem({
+      status: 503,
+      code: "UNAVAILABLE",
+      retryable: true,
+      kind: "unavailable",
+    }),
+  );
+  await state.save();
+  expect(state.problem.value?.code).toBe("UNAVAILABLE");
+  expect(state.form.purpose).toBe("Текст остаётся в форме");
+  expect(state.form.name).toBe("Исправленное название");
+  expect(state.dirty.value).toBe(true);
+  await state.save();
+  expect(store.saveWorkflow).toHaveBeenCalledTimes(2);
+  expect(state.problem.value).toBeUndefined();
 });
 
 it("связывает кнопку сохранения с ограничениями текста и графа", () => {

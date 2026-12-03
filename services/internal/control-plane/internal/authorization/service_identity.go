@@ -6,10 +6,13 @@ import (
 	"encoding/hex"
 	"errors"
 
+	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/serviceidentity"
+	"github.com/codex-k8s/kodex/libs/go/oidcverifier"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/rpcprincipal"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -108,6 +111,14 @@ func ServiceIdentityUnary(authorizer AdmissionAuthorizer, resolver *rpcprincipal
 			}
 			if errors.Is(err, errs.ErrUnauthorized) {
 				return nil, status.Error(codes.Unauthenticated, "RPC user credential rejected")
+			}
+			if errors.Is(err, errs.ErrOIDCAccessPending) && (info.FullMethod == cp.OIDCSessionService_ResolveOIDCSession_FullMethodName ||
+				info.FullMethod == cp.PlatformQueryService_GetBootstrapState_FullMethodName) {
+				base := status.New(codes.PermissionDenied, "account awaits access assignment")
+				if detailed, detailErr := base.WithDetails(&errdetails.ErrorInfo{Domain: "kodex.control-plane", Reason: oidcverifier.AccessPendingReason}); detailErr == nil {
+					return nil, detailed.Err()
+				}
+				return nil, base.Err()
 			}
 			return nil, status.Error(codes.PermissionDenied, "RPC domain authority rejected")
 		}

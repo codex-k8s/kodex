@@ -93,6 +93,8 @@ export class AssistantConcurrencyNetwork {
   readonly unexpected: string[] = [];
   readonly connections: Connection[] = [];
   reads = 0;
+  attachmentCapabilityReads = 0;
+  fileCapability = false;
   sequence = 1;
   epoch = 1;
   constructor() {
@@ -294,6 +296,20 @@ export class AssistantConcurrencyNetwork {
       }
       if (url.pathname === "/api/v1/system-assistant")
         return route.fulfill({ json: assistant });
+      if (url.pathname === `/api/v1/agents/${assistant.ref}`) {
+        expect(request.method()).toBe("GET");
+        this.attachmentCapabilityReads++;
+        return route.fulfill({
+          json: {
+            ref: assistant.ref,
+            system: true,
+            enabled: true,
+            capabilities: this.fileCapability
+              ? [{ key: "platform.artifact.manage" }]
+              : [],
+          },
+        });
+      }
       if (
         url.pathname === "/api/v1/assistant-conversations" &&
         request.method() === "GET"

@@ -150,8 +150,6 @@ beforeEach(() => {
 });
 
 interface CanvasState {
-  viewMode: Ref<"graph" | "outline">;
-  setViewMode(mode: "graph" | "outline"): void;
   userAdjustedView: Ref<boolean>;
   minimumZoom: Ref<number>;
   markUserAdjusted(): void;
@@ -245,6 +243,7 @@ async function render(
           common: { unknownStatus: "Статус недоступен", details: "Подробнее" },
           runs: {
             graph: "Граф выполнения",
+            activityAll: "Ход работы всего запуска",
             graphControls: "Управление графом",
             connections: "Связи графа",
             nodeList: "Список узлов",
@@ -287,35 +286,6 @@ async function render(
 }
 
 describe("RunGraphCanvas", () => {
-  it("мобильная ширина открывает список и resize меняет только невыбранный режим", () => {
-    browserWindow.innerWidth = 390;
-    const state = mountCanvas();
-    expect(state.viewMode.value).toBe("outline");
-
-    browserWindow.innerWidth = 1280;
-    browserWindow.dispatchEvent(new Event("resize"));
-    expect(state.viewMode.value).toBe("graph");
-
-    browserWindow.innerWidth = 390;
-    browserWindow.dispatchEvent(new Event("resize"));
-    expect(state.viewMode.value).toBe("outline");
-  });
-
-  it.each(["graph", "outline"] as const)(
-    "явный выбор %s сохраняется при desktop/mobile resize",
-    (mode) => {
-      browserWindow.innerWidth = mode === "graph" ? 390 : 1280;
-      const state = mountCanvas();
-      state.setViewMode(mode);
-
-      for (const width of [1280, 390]) {
-        browserWindow.innerWidth = width;
-        browserWindow.dispatchEvent(new Event("resize"));
-        expect(state.viewMode.value).toBe(mode);
-      }
-    },
-  );
-
   it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
     "не применяет fit до валидного размера canvas %s",
     async (height) => {
@@ -635,22 +605,17 @@ describe("RunGraphCanvas", () => {
     expect(mobile).toMatch(
       /\.graph-toolbar__count\s*\{[^}]*overflow-wrap: anywhere/,
     );
-    expect(mobile).toMatch(/\.graph-view-switch\s*\{[^}]*flex: 0 0 auto/);
   });
 
-  it("держит контролы вне полотна и предоставляет доступное дерево", async () => {
+  it("держит контролы вне полотна и открывает общий ход работы", async () => {
     const html = await render();
 
     expect(html.indexOf("graph-toolbar")).toBeLessThan(
       html.indexOf("graph-viewport"),
     );
     expect(html).toContain('role="toolbar"');
-    expect(html).toContain('aria-label="Список узлов"');
-    expect(html).toContain('title="Список узлов"');
-    expect(html).toContain('role="tree"');
-    expect(html).toContain('aria-level="1"');
-    expect(html).toContain('aria-level="2"');
-    expect(html).toContain('aria-selected="true"');
+    expect(html).toContain('aria-haspopup="dialog"');
+    expect(html).not.toContain('role="tree"');
     expect(html).toContain('class="graph-toolbar"');
     expect(html).toContain('aria-label="Уменьшить масштаб"');
     expect(html).toContain('aria-label="Увеличить масштаб"');
@@ -666,9 +631,7 @@ describe("RunGraphCanvas", () => {
   it("убирает подписи с рёбер и объясняет связи в легенде", async () => {
     const html = await render();
 
-    expect(html).toContain("Подготовка отчёта");
     expect(html).toContain("Делегирование ИИ-сотрудника");
-    expect(html).toContain("Аналитик продаж с подробным понятным названием");
     expect(html).toContain("graph-legend");
     expect(html).toContain("Узлы: 2");
     expect(html).toContain("Связи: 1");
@@ -686,7 +649,6 @@ describe("RunGraphCanvas", () => {
     expect(html).toContain('id="run-graph-legend-details"');
     expect(html).not.toContain("graph-legend__details--expanded");
     expect(html).toContain("Делегирование ИИ-сотрудника");
-    expect(html).toContain("Подготовка отчёта");
   });
   it("легенда различает доказанного помощника, сотрудника и неизвестную сессию", async () => {
     const assistant = await render({ node_agent: "ASSISTANT" });

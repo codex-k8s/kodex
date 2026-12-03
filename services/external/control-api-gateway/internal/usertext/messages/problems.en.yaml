@@ -90,6 +90,10 @@ IDEMPOTENCY_CONFLICT:
   other: A different operation already uses this request key
 VERSION_OR_STATE_CONFLICT:
   other: The resource changed; review the latest version and try again
+WORKFLOW_NAME_INVALID:
+  other: Enter a workflow name between 1 and 160 characters.
+WORKFLOW_PURPOSE_INVALID:
+  other: Enter a workflow purpose between 1 and 1,000 characters.
 LEGACY_REWORK_SCOPE_UNSUPPORTED:
   other: Rework supports artifacts and at most one unfinished read at a time. Wait for the read result; external writes, delegation and workflow launches are unsupported. Use a SERVER workflow or cancel this run.
 LEGACY_REWORK_WRITE_REQUIRES_RECONCILIATION:
@@ -1104,6 +1108,10 @@ RUNTIME_INIT_CONTEXT_FILES_FILESYSTEM_IO_FAILED:
   other: Execution skill and memory preparation failed. A workspace file operation failed.
 WORKFLOW_REWORK_QUEUED:
   other: Fresh rework and dependent-check attempts have been scheduled
+WORKFLOW_EXECUTION_STARTED:
+  other: Workflow started
+WORKFLOW_STAGE_QUEUED:
+  other: Workflow stage queued
 WORKFLOW_GATE_SUPERSEDED:
   other: Previous result approval was superseded by approved rework
 

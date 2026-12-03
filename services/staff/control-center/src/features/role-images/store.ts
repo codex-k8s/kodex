@@ -446,9 +446,7 @@ export const useRoleImagesStore = defineStore("role-images", () => {
 
   async function create(
     projectRef: RoleImageResourceScope,
-    input: Omit<RoleImageRecipeCreateInput, "roleDefinitionRef"> & {
-      roleDefinitionRef?: string;
-    },
+    input: RoleImageRecipeCreateInput,
   ): Promise<RoleImageRecipe> {
     mutating.value = true;
     problem.value = undefined;

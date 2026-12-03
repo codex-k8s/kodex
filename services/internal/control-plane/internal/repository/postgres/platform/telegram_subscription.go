@@ -73,12 +73,12 @@ func telegramProjectOwnerTx(ctx context.Context, tx pgx.Tx, current scope, proje
 
 // readTelegramSubscriptionTx locks the exact project subscription and returns only masked coordinates to its safe view.
 // readTelegramSubscriptionTx блокирует точную подписку проекта и возвращает в безопасном представлении только маскированные координаты.
-func readTelegramSubscriptionTx(ctx context.Context, tx pgx.Tx, current scope, projectID, projectRef string) (telegramSubscriptionRow, error) {
+func readTelegramSubscriptionTx(ctx context.Context, tx pgx.Tx, current scope, projectID, projectRef, subjectID string) (telegramSubscriptionRow, error) {
 	var row telegramSubscriptionRow
 	var raw []byte
 	var now time.Time
 	var currentEligible bool
-	err := tx.QueryRow(ctx, queryTelegramSubscriptionLock, current.organizationID, projectID).Scan(&row.id, &row.view.Ref,
+	err := tx.QueryRow(ctx, queryTelegramSubscriptionLock, current.organizationID, projectID, subjectID).Scan(&row.id, &row.view.Ref,
 		&row.view.Version, &row.view.ConnectionRef, &row.view.Enabled, &row.view.EventTypes, &row.view.ScopeDigest, &raw,
 		&row.view.ExpiresAt, &row.view.MaxEffects, &row.view.UsedEffects, &row.view.UpdatedAt, &row.grantID, &now, &currentEligible)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -92,6 +92,7 @@ func readTelegramSubscriptionTx(ctx context.Context, tx pgx.Tx, current scope, p
 		return row, errs.ErrUnavailable
 	}
 	row.view.ProjectRef = projectRef
+	row.view.Personal = subjectID != ""
 	row.view.BotID = configuration.BotID
 	chat := strconv.FormatInt(configuration.ChatID, 10)
 	if len(chat) > 4 {
@@ -100,16 +101,30 @@ func readTelegramSubscriptionTx(ctx context.Context, tx pgx.Tx, current scope, p
 	row.view.ChatDisplay = "…" + chat
 	row.view.TopicDisplay = row.configuration["topic"]
 	row.view.State = "ACTIVE"
-	if !row.view.ExpiresAt.After(now) {
+	if row.view.ExpiresAt != nil && !row.view.ExpiresAt.After(now) {
 		row.view.State = "EXPIRED"
 	} else if !row.view.Enabled {
 		row.view.State = "DISABLED"
-	} else if row.view.UsedEffects >= row.view.MaxEffects {
+	} else if row.view.MaxEffects > 0 && row.view.UsedEffects >= row.view.MaxEffects {
 		row.view.State = "EXHAUSTED"
 	} else if !currentEligible {
 		row.view.State = "SCOPE_REVOKED"
 	}
 	return row, nil
+}
+
+// telegramSubscriptionOwnerTx derives the personal subject from the authenticated actor and checks the corresponding project permission.
+// telegramSubscriptionOwnerTx выводит владельца личной подписки из проверенного пользователя и проверяет соответствующее право проекта.
+func telegramSubscriptionOwnerTx(ctx context.Context, tx pgx.Tx, current scope, projectRef string, personal bool) (projectID, subjectID string, err error) {
+	permission := "project.manage"
+	if personal {
+		if current.role == "SYSTEM" || current.actorID == "" {
+			return "", "", errs.ErrForbidden
+		}
+		permission, subjectID = "project.view", current.actorID
+	}
+	projectID, err = telegramProjectOwnerTx(ctx, tx, current, projectRef, permission)
+	return projectID, subjectID, err
 }
 
 // authorizeTelegramSubscriptionTx checks both project management and exact connection management before an idempotency receipt can be replayed.
@@ -119,13 +134,13 @@ func (repository *Repository) authorizeTelegramSubscriptionTx(ctx context.Contex
 	if !ok || input.Principal.CallerWorkload != "control-api-gateway" || input.Principal.Permission != "platform.command.telegram-subscription.configure" {
 		return errs.ErrForbidden
 	}
-	projectID, err := telegramProjectOwnerTx(ctx, tx, current, payload.ProjectRef, "project.manage")
+	projectID, subjectID, err := telegramSubscriptionOwnerTx(ctx, tx, current, payload.ProjectRef, payload.Personal)
 	if err != nil {
 		return err
 	}
 	connectionRef := payload.ConnectionRef
 	if !payload.Enabled {
-		row, readErr := readTelegramSubscriptionTx(ctx, tx, current, projectID, payload.ProjectRef)
+		row, readErr := readTelegramSubscriptionTx(ctx, tx, current, projectID, payload.ProjectRef, subjectID)
 		if readErr != nil {
 			return readErr
 		}
@@ -162,11 +177,11 @@ func (repository *Repository) configureTelegramSubscriptionTx(ctx context.Contex
 	if payload.Enabled && integrationpackage.ValidateTelegramPublicOrigin(repository.interactionPublicOrigin) != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
-	projectID, err := telegramProjectOwnerTx(ctx, tx, current, payload.ProjectRef, "project.manage")
+	projectID, subjectID, err := telegramSubscriptionOwnerTx(ctx, tx, current, payload.ProjectRef, payload.Personal)
 	if err != nil {
 		return commandOutcome{}, err
 	}
-	before, readErr := readTelegramSubscriptionTx(ctx, tx, current, projectID, payload.ProjectRef)
+	before, readErr := readTelegramSubscriptionTx(ctx, tx, current, projectID, payload.ProjectRef, subjectID)
 	if readErr != nil && !errors.Is(readErr, errs.ErrNotFound) {
 		return commandOutcome{}, readErr
 	}
@@ -221,16 +236,21 @@ func (repository *Repository) configureTelegramSubscriptionTx(ctx context.Contex
 				return commandOutcome{}, errs.ErrUnavailable
 			}
 		}
-		scopeRaw := asJSON(map[string]any{"project_ref": payload.ProjectRef, "subscription_ref": ref, "subscription_version": version,
+		resourceScope := map[string]any{"project_ref": payload.ProjectRef, "subscription_ref": ref, "subscription_version": version,
 			"connection_ref": payload.ConnectionRef, "connection_version": connection.version, "credential_revision_id": credentialID,
 			"definition_version": connection.definitionVersion, "definition_digest": connection.definitionDigest, "configuration": configuration,
-			"events": payload.EventTypes, "duration_seconds": payload.DurationSeconds, "max_effects": payload.MaxEffects, "approved_by": current.actorID})
+			"events": payload.EventTypes, "duration_seconds": payload.DurationSeconds, "max_effects": payload.MaxEffects, "approved_by": current.actorID}
+		if subjectID != "" {
+			resourceScope["personal_subject_id"] = subjectID
+		}
+		scopeRaw := asJSON(resourceScope)
 		digest := interactionDigest("telegram-subscription/v1", string(scopeRaw))
 		var id, assignedRef string
 		err = tx.QueryRow(ctx, queryTelegramSubscriptionUpsert, pgx.StrictNamedArgs{"ref": ref, "organization_id": current.organizationID,
 			"project_id": projectID, "connection_id": connection.id, "connection_version": connection.version, "credential_revision_id": credentialID,
 			"definition_version": connection.definitionVersion, "definition_digest": connection.definitionDigest, "configuration": asJSON(configuration),
-			"events": payload.EventTypes, "scope_digest": digest, "actor_id": current.actorID, "duration_seconds": payload.DurationSeconds, "max_effects": payload.MaxEffects}).Scan(&id, &assignedRef)
+			"events": payload.EventTypes, "scope_digest": digest, "actor_id": current.actorID, "personal_subject_id": subjectID,
+			"duration_seconds": payload.DurationSeconds, "max_effects": payload.MaxEffects}).Scan(&id, &assignedRef)
 		if err != nil {
 			return commandOutcome{}, mapWriteError(err)
 		}
@@ -251,7 +271,7 @@ func (repository *Repository) configureTelegramSubscriptionTx(ctx context.Contex
 			return commandOutcome{}, errs.ErrUnavailable
 		}
 	}
-	after, err := readTelegramSubscriptionTx(ctx, tx, current, projectID, payload.ProjectRef)
+	after, err := readTelegramSubscriptionTx(ctx, tx, current, projectID, payload.ProjectRef, subjectID)
 	if err != nil {
 		return commandOutcome{}, err
 	}
@@ -272,7 +292,7 @@ func (repository *Repository) ConfigureInteractionPublicOrigin(origin string) er
 
 // GetTelegramSubscription rechecks current project management eligibility and returns the authoritative safe state without changing expiry or consent.
 // GetTelegramSubscription повторно проверяет текущее управление проектом и возвращает безопасное авторитетное состояние без изменения срока либо согласия.
-func (repository *Repository) GetTelegramSubscription(ctx context.Context, p value.Principal, projectRef string) (*entity.TelegramSubscription, bool, error) {
+func (repository *Repository) GetTelegramSubscription(ctx context.Context, p value.Principal, projectRef string, personal ...bool) (*entity.TelegramSubscription, bool, error) {
 	if p.CallerWorkload != "control-api-gateway" || p.Permission != "platform.query.telegram-subscription.get" {
 		return nil, false, errs.ErrForbidden
 	}
@@ -281,11 +301,11 @@ func (repository *Repository) GetTelegramSubscription(ctx context.Context, p val
 		return nil, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	projectID, err := telegramProjectOwnerTx(ctx, tx, current, projectRef, "project.manage")
+	projectID, subjectID, err := telegramSubscriptionOwnerTx(ctx, tx, current, projectRef, len(personal) == 1 && personal[0])
 	if err != nil {
 		return nil, false, err
 	}
-	row, err := readTelegramSubscriptionTx(ctx, tx, current, projectID, projectRef)
+	row, err := readTelegramSubscriptionTx(ctx, tx, current, projectID, projectRef, subjectID)
 	if errors.Is(err, errs.ErrNotFound) {
 		return nil, true, nil
 	}

@@ -4991,6 +4991,11 @@ paths:
           in: query
           required: false
           schema: { $ref: "#/components/schemas/OpaqueRef" }
+        - name: folderPath
+          in: query
+          description: Канонический путь папки сотрудника или окружения. Владелец проверяет область и скрывает содержимое от Runtime до назначения доступа.
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 1000 }
       requestBody:
         required: true
         description: Поток одного файла размером до 512 MiB; gateway и control-plane сверяют Content-Length и SHA-256 без полной буферизации тела.
@@ -9539,9 +9544,10 @@ paths:
     get:
       tags: [Integrations]
       operationId: getTelegramSubscription
-      summary: Прочитать ограниченную подписку Telegram выбранного проекта
+      summary: Прочитать подписку Telegram проекта или текущего пользователя для этого проекта
       parameters:
         - { $ref: "#/components/parameters/ProjectRef" }
+        - { $ref: "#/components/parameters/TelegramSubscriptionAudience" }
       responses:
         "200":
           description: Текущая авторитетная подписка либо отсутствие настройки; токен и private descriptor не выдаются
@@ -9553,10 +9559,11 @@ paths:
     put:
       tags: [Integrations]
       operationId: configureTelegramSubscription
-      summary: Явно включить, заменить либо отключить ограниченную подписку проекта
-      description: Первый enable не принимает If-Match. Изменение существующей подписки требует её точной версии. Срок не продлевается повтором Idempotency-Key. Actor, scope digest, bot/chat/topic и grant назначает владелец по текущему подключению.
+      summary: Включить, заменить или отключить подписку Telegram выбранной аудитории
+      description: Первый enable не принимает If-Match. Изменение существующей подписки требует её точной версии. Срок не продлевается повтором Idempotency-Key. Для PERSONAL используется только текущий авторизованный пользователь. Actor, scope digest, bot/chat/topic и grant назначает владелец по текущему подключению.
       parameters:
         - { $ref: "#/components/parameters/ProjectRef" }
+        - { $ref: "#/components/parameters/TelegramSubscriptionAudience" }
         - { $ref: "#/components/parameters/IdempotencyKey" }
         - { $ref: "#/components/parameters/IfMatchOptional" }
         - { $ref: "#/components/parameters/CsrfToken" }
@@ -9581,6 +9588,7 @@ paths:
       summary: Прочитать безопасную историю доступных доставок проекта
       parameters:
         - { $ref: "#/components/parameters/ProjectRef" }
+        - { $ref: "#/components/parameters/TelegramSubscriptionAudience" }
         - { $ref: "#/components/parameters/PageSize" }
         - { $ref: "#/components/parameters/PageToken" }
       responses:
@@ -9606,6 +9614,12 @@ components:
       description: Версия авторитетного агрегата
       schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
   parameters:
+    TelegramSubscriptionAudience:
+      name: audience
+      in: query
+      required: false
+      description: По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+      schema: { $ref: "#/components/schemas/TelegramSubscriptionAudience" }
     ProviderUsagePurpose:
       name: usagePurpose
       in: query
@@ -10054,11 +10068,15 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
   schemas:
+    TelegramSubscriptionAudience:
+      type: string
+      enum: [PROJECT, PERSONAL]
     TelegramSubscriptionReadback:
       type: object
       additionalProperties: false
       required: [canManage]
       properties:
+        audience: { $ref: "#/components/schemas/TelegramSubscriptionAudience" }
         subscription: { $ref: "#/components/schemas/TelegramSubscription" }
         canManage: { type: boolean }
         launchChannels:
@@ -10088,6 +10106,7 @@ components:
       additionalProperties: false
       required: [items]
       properties:
+        audience: { $ref: "#/components/schemas/TelegramSubscriptionAudience" }
         items:
           {
             type: array,
@@ -10102,8 +10121,7 @@ components:
     TelegramSubscriptionEnableInput:
       type: object
       additionalProperties: false
-      required:
-        [enabled, connectionRef, eventTypes, durationSeconds, maxEffects]
+      required: [enabled, connectionRef, eventTypes]
       properties:
         enabled: { type: boolean, enum: [true] }
         connectionRef: { $ref: "#/components/schemas/OpaqueRef" }
@@ -10113,8 +10131,16 @@ components:
           maxItems: 3
           uniqueItems: true
           items: { type: string, enum: [FINISHED, FAILED, HUMAN_GATE] }
-        durationSeconds: { type: integer, minimum: 60, maximum: 604800 }
-        maxEffects: { type: integer, minimum: 1, maximum: 10000 }
+        durationSeconds:
+          type: integer
+          minimum: 60
+          maximum: 604800
+          description: Отсутствие означает подписку без срока.
+        maxEffects:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          description: Отсутствие означает подписку без лимита доставок.
     TelegramSubscriptionDisableInput:
       type: object
       additionalProperties: false
@@ -10137,13 +10163,12 @@ components:
           botId,
           chatDisplay,
           topicDisplay,
-          expiresAt,
-          maxEffects,
           usedEffects,
           updatedAt,
           canManage,
         ]
       properties:
+        audience: { $ref: "#/components/schemas/TelegramSubscriptionAudience" }
         ref: { $ref: "#/components/schemas/OpaqueRef" }
         projectRef: { $ref: "#/components/schemas/OpaqueRef" }
         connectionRef: { $ref: "#/components/schemas/OpaqueRef" }
@@ -10180,7 +10205,7 @@ components:
         topicDisplay: { type: string, minLength: 1, maxLength: 10 }
         expiresAt: { $ref: "#/components/schemas/Timestamp" }
         maxEffects: { type: integer, minimum: 1, maximum: 10000 }
-        usedEffects: { type: integer, minimum: 0, maximum: 10000 }
+        usedEffects: { type: integer, minimum: 0, maximum: 2147483647 }
         updatedAt: { $ref: "#/components/schemas/Timestamp" }
         canManage: { type: boolean }
     InteractionDeliveryView:
@@ -10642,6 +10667,7 @@ components:
                 SCOPE_MATCH,
                 CONDITION_MATCH,
                 NO_ALLOW_BINDING,
+                PERMISSION_NOT_APPLICABLE,
               ],
           }
         bindingRef: { $ref: "#/components/schemas/OpaqueRef" }
@@ -13563,6 +13589,18 @@ components:
             maximum: 9007199254740991,
           }
         nextPageToken: { type: string, maxLength: 2048 }
+        uploadTarget: { $ref: "#/components/schemas/VFSUploadTarget" }
+    VFSUploadTarget:
+      type: object
+      additionalProperties: false
+      required: [path, projectRef, kind, name, targetVersion, targetRef]
+      properties:
+        path: { type: string, maxLength: 1000 }
+        projectRef: { $ref: "#/components/schemas/OpaqueRef" }
+        kind: { type: string, enum: [PROJECT, AGENT, ENVIRONMENT] }
+        name: { type: string, minLength: 1 }
+        targetVersion: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        targetRef: { $ref: "#/components/schemas/OpaqueRef" }
     SchedulePage:
       type: object
       additionalProperties: false
@@ -14325,6 +14363,24 @@ components:
         maxBytes:
           { type: integer, format: int64, minimum: 1, maximum: 1073741824 }
         maxFiles: { type: integer, format: int64, minimum: 1, maximum: 100000 }
+    RuntimeResourcePolicyInput:
+      type: object
+      additionalProperties: false
+      description: Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
+      properties:
+        workspaceLimits: { $ref: "#/components/schemas/RuntimeWorkspaceLimits" }
+        cpuRequestMilli:
+          { type: integer, format: int64, minimum: 100, maximum: 8000 }
+        cpuLimitMilli:
+          { type: integer, format: int64, minimum: 100, maximum: 16000 }
+        memoryRequestMib:
+          { type: integer, format: int64, minimum: 128, maximum: 32768 }
+        memoryLimitMib:
+          { type: integer, format: int64, minimum: 128, maximum: 65536 }
+        ephemeralStorageRequestMib:
+          { type: integer, format: int64, minimum: 256, maximum: 20480 }
+        ephemeralStorageLimitMib:
+          { type: integer, format: int64, minimum: 256, maximum: 102400 }
     RuntimeVolumeInput:
       type: object
       additionalProperties: false
@@ -14356,7 +14412,7 @@ components:
           type: boolean
           default: false
           description: Управляемые файлы, checkout и выбранные команды в изолированной рабочей копии OpenCode; отключено по умолчанию.
-        resources: { $ref: "#/components/schemas/RuntimeResourcePolicy" }
+        resources: { $ref: "#/components/schemas/RuntimeResourcePolicyInput" }
         volumes:
           {
             type: array,
@@ -15905,6 +15961,10 @@ components:
         context: { $ref: "#/components/schemas/PromptPreviewContext" }
         expectedContextDigest: { type: string, pattern: "^[a-f0-9]{64}$" }
         includeFullMaterialization: { type: boolean, default: false }
+        editorMode:
+          type: boolean
+          default: false
+          description: Safe instruction editor preview for a pinned Agent, with public values and labelled synthetic execution examples.
     PromptPreviewTargetKind:
       type: string
       enum:
@@ -16146,6 +16206,12 @@ components:
           type: array
           maxItems: 512
           items: { $ref: "#/components/schemas/PromptTemplateDependency" }
+        editorPreview: { type: string, maxLength: 262144 }
+        exampleVariables:
+          type: array
+          maxItems: 32
+          uniqueItems: true
+          items: { type: string, minLength: 1, maxLength: 128 }
         safePreview: { type: string, maxLength: 262144 }
         fullMaterializedPrompt: { type: string, maxLength: 1048576 }
         diagnostics:
@@ -16272,7 +16338,6 @@ components:
           ref,
           version,
           projectRef,
-          roleDefinitionRef,
           name,
           state,
           environment,
@@ -16293,6 +16358,10 @@ components:
         name: { type: string, minLength: 1, maxLength: 160 }
         state: { type: string, enum: [ACTIVE, ARCHIVED] }
         environment: { $ref: "#/components/schemas/RoleEnvironmentView" }
+        declaredTools:
+          type: array
+          maxItems: 128
+          items: { $ref: "#/components/schemas/RoleImageArtifactTool" }
         sourceAvailable:
           type: boolean
           description: Авторитетный допуск к исходному тексту; false скрывает dockerfile и installationBlock, сохраняя metadata.
@@ -16375,6 +16444,11 @@ components:
           type: boolean
           description: Авторитетный допуск к исходному Dockerfile этой сборки; metadata не выдаёт право чтения исходника.
         dockerfile: { type: string, minLength: 1, maxLength: 262144 }
+        generatedDockerfile:
+          type: string
+          minLength: 1
+          maxLength: 270336
+          description: Точный Dockerfile, сформированный сборщиком для этой попытки. Читается с тем же правом, что исходник.
         attempt: { type: integer, minimum: 1 }
         stage:
           {
@@ -16406,7 +16480,7 @@ components:
     RoleImageRecipeCreateInput:
       type: object
       additionalProperties: false
-      required: [roleDefinitionRef, name, environment]
+      required: [name, environment]
       properties:
         roleDefinitionRef: { $ref: "#/components/schemas/OpaqueRef" }
         name: { type: string, minLength: 1, maxLength: 160 }
@@ -17392,6 +17466,10 @@ components:
         manifestDigest: { type: string, pattern: "^sha256:[a-f0-9]{64}$" }
         promotedReference: { type: string, maxLength: 1000 }
         promotionReceiptSha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        declaredTools:
+          type: array
+          maxItems: 128
+          items: { $ref: "#/components/schemas/RoleImageArtifactTool" }
         createdAt: { $ref: "#/components/schemas/Timestamp" }
     RoleImageRecipeRevisionPage:
       type: object
@@ -19585,9 +19663,16 @@ components:
     ArtifactBindingInput:
       type: object
       additionalProperties: false
-      required: [agentRef, enabled]
+      required: [enabled]
+      oneOf:
+        - required: [agentRef]
+          not: { anyOf: [{ required: [folderPath] }, { required: [targetVersion] }] }
+        - required: [folderPath, targetVersion]
+          not: { required: [agentRef] }
       properties:
         agentRef: { $ref: "#/components/schemas/OpaqueRef" }
+        folderPath: { type: string, minLength: 1, maxLength: 1000 }
+        targetVersion: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
         enabled: { type: boolean }
     ArtifactPage:
       type: object
@@ -20929,6 +21014,12 @@ components:
             maximum: 9007199254740991,
           }
         pins: { $ref: "#/components/schemas/IntegrationGrantCandidatePins" }
+        resourceScope:
+          description: Канонические публичные параметры ресурса доступной операции. Namespace Kubernetes выбирается отдельно.
+          type: object
+          minProperties: 1
+          maxProperties: 9
+          additionalProperties: { type: string, minLength: 1, maxLength: 349528 }
     IntegrationGrantCapabilityCandidatePage:
       type: object
       additionalProperties: false
@@ -21054,6 +21145,22 @@ components:
             maximum: 9007199254740991,
           }
         - { type: string, pattern: "^(0|-?[1-9][0-9]{0,18})$", maxLength: 20 }
+    IntegrationFieldDisplay:
+      type: object
+      additionalProperties: false
+      properties:
+        label: { type: string, minLength: 1, maxLength: 120 }
+        help: { type: string, minLength: 1, maxLength: 500 }
+        placeholder: { type: string, minLength: 1, maxLength: 300 }
+        optionLabels:
+          type: object
+          maxProperties: 32
+          additionalProperties: { type: string, minLength: 1, maxLength: 120 }
+    IntegrationLocalizedFieldText:
+      type: object
+      maxProperties: 12
+      description: Языковые теги в нижнем регистре. При отсутствии перевода используется английский текст, затем базовая подпись.
+      additionalProperties: { $ref: "#/components/schemas/IntegrationFieldDisplay" }
     IntegrationConfigurationField:
       type: object
       additionalProperties: false
@@ -21062,6 +21169,7 @@ components:
         key: { type: string, pattern: "^[a-z][a-z0-9_]{0,63}$" }
         label: { type: string, maxLength: 160 }
         help: { type: string, maxLength: 500 }
+        localized: { $ref: "#/components/schemas/IntegrationLocalizedFieldText" }
         valueType:
           { type: string, enum: [TEXT, URL, STRING_LIST, INTEGER, BOOLEAN] }
         required: { type: boolean }
@@ -21177,6 +21285,7 @@ components:
         executionRoute: { type: string, enum: [MANAGED_MCP, INTERACTION] }
         adapterReadiness: { type: string, enum: [READY, NOT_READY] }
         credentialSecretKey: { type: string, maxLength: 120 }
+        credentialLocalized: { $ref: "#/components/schemas/IntegrationLocalizedFieldText" }
         connectionCount:
           {
             type: integer,
@@ -23562,10 +23671,16 @@ components:
           credentialPolicy,
         ]
       properties:
+        githubDiscovery: { $ref: "#/components/schemas/GitHubRepositoryDiscoveryPage" }
         kubernetesSetupRequirements:
           { $ref: "#/components/schemas/KubernetesIdentitySetupRequirements" }
         credentialDelivery:
           { $ref: "#/components/schemas/IntegrationCredentialDelivery" }
+        credentialLocalized: { $ref: "#/components/schemas/IntegrationLocalizedFieldText" }
+        configurationFields:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/IntegrationConfigurationField" }
         brokerIdentity:
           { $ref: "#/components/schemas/IntegrationBrokerIdentityMetadata" }
         ref: { $ref: "#/components/schemas/OpaqueRef" }
@@ -23631,6 +23746,10 @@ components:
       properties:
         definitionKey: { type: string, minLength: 1, maxLength: 100 }
         name: { type: string, minLength: 1, maxLength: 160 }
+        credentialPolicy:
+          type: string
+          enum: [INITIATOR_REQUIRED, PROJECT_SHARED]
+          description: An explicit initial GitHub credential mode. Omitting it retains the package default.
         publicConfiguration:
           { type: object, maxProperties: 50, additionalProperties: true }
     IntegrationConnectionUpdateInput:
@@ -23645,7 +23764,9 @@ components:
       type: object
       additionalProperties: false
       required: [action]
-      properties: { action: { type: string, enum: [TEST, ENABLE, DISABLE] } }
+      properties:
+        action: { type: string, enum: [TEST, ENABLE, DISABLE] }
+        githubDiscoveryPage: { type: integer, minimum: 1, maximum: 10000 }
     IntegrationGrantInput:
       type: object
       additionalProperties: false

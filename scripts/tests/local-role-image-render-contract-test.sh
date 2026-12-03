@@ -244,17 +244,15 @@ if "$source_root/tools/dev/verify-local-profile-render.sh" "$render" "$opposite_
   fail 'profile verifier accepted a render from another profile'
 fi
 profile_negative="$temporary_directory/profile-negative.yaml"
-if [[ "$deployment_profile" == web-with-mattermost ]]; then
-  for mutation in \
-    'select(.kind != "Deployment" or .metadata.name != "interaction-gateway")' \
-    '(select(.kind == "Deployment" and .metadata.name == "interaction-gateway") | .spec.template.spec.containers) |= map(select(.name != "platform-worker-grant-agent"))' \
-    '(select(.kind == "ConfigMap" and .metadata.name == "internal-rpc-authority-publisher-target-registry") | .data."key-delivery-targets.yaml") |= (from_yaml | .targets |= map(select(.workload_id != "interaction-gateway")) | to_yaml)'; do
-    yq "$mutation" "$render" >"$profile_negative"
-    if "$source_root/tools/dev/verify-local-profile-render.sh" "$profile_negative" "$deployment_profile" >/dev/null 2>&1; then
-      fail "profile verifier accepted missing Mattermost material: $mutation"
-    fi
-  done
-fi
+for mutation in \
+  'select(.kind != "Deployment" or .metadata.name != "interaction-gateway")' \
+  '(select(.kind == "Deployment" and .metadata.name == "interaction-gateway") | .spec.template.spec.containers) |= map(select(.name != "platform-worker-grant-agent"))' \
+  '(select(.kind == "ConfigMap" and .metadata.name == "internal-rpc-authority-publisher-target-registry") | .data."key-delivery-targets.yaml") |= (from_yaml | .targets |= map(select(.workload_id != "interaction-gateway")) | to_yaml)'; do
+  yq "$mutation" "$render" >"$profile_negative"
+  if "$source_root/tools/dev/verify-local-profile-render.sh" "$profile_negative" "$deployment_profile" >/dev/null 2>&1; then
+    fail "profile verifier accepted missing interaction gateway material: $mutation"
+  fi
+done
 "$source_root/tools/dev/verify-local-stt-render.sh" "$render" "$stt_image"
 stt_negative="$temporary_directory/stt-negative.yaml"
 for mutation in \
@@ -286,11 +284,11 @@ done
 
 bash "$source_root/scripts/tests/local-email-render-contract-test.sh" "$render"
 
-yq -o=json -I=0 '.' "$render" | jq -s -e --arg profile "$deployment_profile" '
+yq -o=json -I=0 '.' "$render" | jq -s -e '
   . as $resources |
-  (["control-plane", "secret-broker", "email-bridge", "runtime-controller",
-    "integration-gateway", "automation-scheduler", "session-archive", "role-image-builder"] +
-    (if $profile == "web-with-mattermost" then ["interaction-gateway"] else [] end)) as $workers |
+  ["control-plane", "secret-broker", "email-bridge", "runtime-controller",
+    "integration-gateway", "interaction-gateway", "automation-scheduler",
+    "artifact-retention", "session-archive", "role-image-builder"] as $workers |
   all($workers[]; . as $name |
     any($resources[]; .kind == "Deployment" and .metadata.name == $name and
       .spec.replicas == 1 and .spec.strategy == {type:"Recreate"} and

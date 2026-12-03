@@ -3,6 +3,8 @@ import { Download, RotateCcw, Search, ShieldCheck, Trash2 } from "@lucide/vue";
 import { computed, ref, useId, watch } from "vue";
 
 import FileTypeIcon from "@/features/files/FileTypeIcon.vue";
+import DocumentPreview from "./DocumentPreview.vue";
+import { documentPreviewKind } from "./document-preview";
 import type { FilePreviewLabels } from "@/features/files/model";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
@@ -12,6 +14,7 @@ const props = defineProps<{
   artifact: Artifact;
   actionUnavailableLabel: string;
   imageUrl?: string;
+  documentBody?: Blob;
   labels: FilePreviewLabels;
   deleteLabel: string;
   lifecycleAction?: "DELETE" | "RESTORE";
@@ -31,9 +34,12 @@ const emit = defineEmits<{
 const find = ref("");
 const zoom = ref(100);
 const fieldPrefix = `file-preview-${useId()}`;
+const previewKind = computed(() =>
+  documentPreviewKind(props.artifact.mediaType),
+);
 
 watch(
-  () => props.artifact.ref,
+  () => props.artifact.currentRevisionRef,
   () => {
     find.value = "";
     zoom.value = 100;
@@ -67,12 +73,7 @@ const textChunks = computed(() => {
 </script>
 
 <template>
-  <ModalDialog
-    :title="artifact.fileName"
-    :busy="loading"
-    size="full"
-    @close="emit('close')"
-  >
+  <ModalDialog :title="artifact.fileName" size="full" @close="emit('close')">
     <div class="file-preview-dialog">
       <section class="file-preview-dialog__viewer">
         <header class="file-preview-dialog__toolbar">
@@ -105,11 +106,26 @@ const textChunks = computed(() => {
             <output>{{ zoom }}%</output>
           </label>
         </header>
-        <div class="file-preview-dialog__content">
+        <div
+          class="file-preview-dialog__content"
+          :class="{
+            'file-preview-dialog__content--document':
+              documentBody && previewKind,
+          }"
+        >
           <span v-if="loading" class="file-preview-dialog__state" role="status">
             {{ labels.loading }}
           </span>
-          <pre v-else-if="previewText" tabindex="0"><template
+          <DocumentPreview
+            v-else-if="documentBody && previewKind"
+            :key="artifact.currentRevisionRef"
+            :kind="previewKind"
+            :body="documentBody"
+          />
+          <pre
+            v-else-if="previewText !== undefined && !unavailable"
+            tabindex="0"
+          ><template
               v-for="(chunk, index) in textChunks"
               :key="index"
             ><mark v-if="chunk.match">{{ chunk.value }}</mark><template v-else>{{ chunk.value }}</template></template></pre>
@@ -172,12 +188,7 @@ const textChunks = computed(() => {
         <Trash2 v-else :size="16" aria-hidden="true" />
         {{ deleteLabel }}
       </button>
-      <button
-        class="button"
-        type="button"
-        :disabled="loading"
-        @click="emit('close')"
-      >
+      <button class="button" type="button" @click="emit('close')">
         {{ labels.close }}
       </button>
       <button
@@ -204,12 +215,13 @@ const textChunks = computed(() => {
   grid-template-columns: minmax(0, 1fr) minmax(220px, 260px);
   width: 100%;
   max-width: 100%;
-  height: min(78vh, 820px);
+  height: 100%;
   min-height: 0;
   overflow: hidden;
 }
 .file-preview-dialog__viewer {
   display: flex;
+  min-height: 0;
   min-width: 0;
   flex-direction: column;
   border-right: 1px solid var(--border);
@@ -217,6 +229,7 @@ const textChunks = computed(() => {
 }
 .file-preview-dialog__toolbar {
   display: flex;
+  flex: 0 0 auto;
   min-height: 48px;
   align-items: center;
   gap: 12px;
@@ -269,8 +282,13 @@ const textChunks = computed(() => {
   flex: 1;
   align-items: stretch;
   justify-content: center;
-  overflow: hidden auto;
+  overflow: auto;
   padding: 20px;
+}
+.file-preview-dialog__content--document {
+  display: flex;
+  overflow: hidden;
+  padding: 0;
 }
 .file-preview-dialog__content pre {
   width: min(720px, 100%);

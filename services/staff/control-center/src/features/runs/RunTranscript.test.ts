@@ -657,7 +657,7 @@ describe("RunTranscript: названия native инструментов", () =
     );
     expect(html).toContain("FUTURE_SCOPE");
     expect(html).toContain("FUTURE_ACTION");
-    expect(html).toContain("Future");
+    expect(html).toContain("&quot;future&quot;");
     expect(html).toContain("Безопасный результат");
     expect(html).toContain("Проверены 3 файла");
     expect(html).toContain("run-transcript__preview");

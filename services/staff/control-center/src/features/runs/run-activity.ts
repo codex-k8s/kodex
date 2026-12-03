@@ -24,6 +24,7 @@ export interface RunActivityItem {
   summary?: string;
   progress?: string;
   nodeRef?: string;
+  contextLabel?: string;
   occurredAt: string;
   sequence?: number;
   state?: RunEvent["nodeState"] | RunEvent["runState"];

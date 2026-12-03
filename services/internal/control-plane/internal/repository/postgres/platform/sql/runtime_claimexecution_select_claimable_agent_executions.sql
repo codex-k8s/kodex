@@ -126,10 +126,9 @@ SELECT n.id::text,
        END,
        CASE WHEN 'platform.artifact.manage'=ANY(a.capabilities) THEN
        COALESCE((SELECT array_agg(knowledge_artifact.ref ORDER BY knowledge_binding.created_at)
-                 FROM control_plane.artifact_bindings knowledge_binding
+                 FROM control_plane.agent_knowledge_bindings knowledge_binding
                  JOIN control_plane.artifact_history knowledge_artifact ON knowledge_artifact.id=knowledge_binding.artifact_id AND knowledge_artifact.revision_id=knowledge_binding.revision_id
-                 WHERE knowledge_binding.target_kind='KNOWLEDGE'
-                   AND knowledge_binding.target_ref=a.ref
+                 WHERE knowledge_binding.agent_ref=a.ref
                    AND knowledge_artifact.organization_id=r.organization_id
                    AND knowledge_artifact.project_id=r.project_id
                    AND knowledge_artifact.scan_state IN ('CLEAN','NOT_SCANNED')
@@ -382,11 +381,10 @@ SELECT n.id::text,
                           ''::text AS attachment_set_ref,
                           'PROJECT_KNOWLEDGE'::text AS attachment_purpose,
                           'PROJECT_BINDING'::text AS provenance
-                   FROM control_plane.artifact_bindings AS knowledge_binding
+                   FROM control_plane.agent_knowledge_bindings AS knowledge_binding
                    JOIN control_plane.artifact_history AS knowledge_artifact ON knowledge_artifact.id = knowledge_binding.artifact_id AND knowledge_artifact.revision_id=knowledge_binding.revision_id
                    JOIN control_plane.artifact_revision_content AS knowledge_content ON knowledge_content.revision_id = knowledge_artifact.revision_id
-                   WHERE knowledge_binding.target_kind = 'KNOWLEDGE'
-                     AND knowledge_binding.target_ref = a.ref
+                   WHERE knowledge_binding.agent_ref = a.ref
                      AND knowledge_artifact.organization_id = r.organization_id
                      AND knowledge_artifact.project_id = r.project_id
                      AND knowledge_artifact.scan_state IN ('CLEAN','NOT_SCANNED')

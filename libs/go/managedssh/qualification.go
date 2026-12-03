@@ -164,8 +164,7 @@ func sameQualifiedInstallation(first, second TargetQualification) bool {
 // Validate checks exact immutable coordinates, a non-root observed identity and at most 24 hours of operator evidence; it never treats syntax or hashes as proof that the operator actually performed the readback.
 // Validate проверяет exact immutable coordinates, non-root observed identity и не более24 часов operator evidence; синтаксис либо hashes не доказывают фактическое выполнение readback оператором.
 func (qualification TargetQualification) Validate(now int64) error {
-	address, err := netip.ParseAddr(qualification.Address)
-	if err != nil || address.String() != qualification.Address || address.Is4In6() || address.Zone() != "" || !address.IsGlobalUnicast() || address.IsLoopback() || address.IsLinkLocalUnicast() || qualification.Port == 0 || !OwnerReference(qualification.TargetRef) || !qualificationUser(qualification.User) ||
+	if !qualificationAddress(qualification.Address) || qualification.Port == 0 || !OwnerReference(qualification.TargetRef) || !qualificationUser(qualification.User) ||
 		qualification.UID == 0 || qualification.GID == 0 || len(qualification.Groups) > 32 || qualification.Groups == nil || !qualification.HostKeyAlgorithm.Valid() ||
 		qualification.QualifiedAt <= 0 || qualification.QualifiedAt > now+30 || qualification.ValidUntil <= now || qualification.ValidUntil <= qualification.QualifiedAt || qualification.ValidUntil-qualification.QualifiedAt > 86400 {
 		return ErrProtocol
@@ -196,6 +195,14 @@ func (qualification TargetQualification) Validate(now int64) error {
 		return ErrProtocol
 	}
 	return nil
+}
+
+// qualificationAddress accepts a canonical unicast address that can appear in the operator profile.
+// qualificationAddress принимает канонический одноадресный IP, допустимый в профиле оператора.
+func qualificationAddress(value string) bool {
+	address, err := netip.ParseAddr(value)
+	return err == nil && address.String() == value && !address.Is4In6() && address.Zone() == "" &&
+		address.IsGlobalUnicast() && !address.IsLoopback() && !address.IsLinkLocalUnicast()
 }
 
 // OwnerReference accepts the common broker-identity owner's bounded opaque metadata syntax without treating an identifier supplied by a caller as proof of ownership.

@@ -17,6 +17,7 @@ type RuntimeEnvironmentDraftSpecification struct {
 	SecretBindings                      []RuntimeSecretBinding
 	Tools                               []RuntimeEnvironmentTool
 	Policy                              runtimecontract.RuntimeEnvironmentPolicy
+	DefaultedResources                  []string `json:",omitempty"`
 }
 
 // RuntimeEnvironmentDraft presents the scoped editable draft with base revision, expected environment

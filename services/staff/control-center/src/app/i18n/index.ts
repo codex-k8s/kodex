@@ -71,6 +71,12 @@ const ru = {
     myConnections: "Открыть «Мои подключения»",
   },
   personalConnections: {
+    addConnection: "Добавить подключение",
+    resumeEmail: "Продолжить настройку почты",
+    chooseType: "Выберите, что хотите подключить.",
+    mailType: "Почта",
+    mailSetupNeeded: "Укажите настройки и проверьте доступ к почтовому ящику.",
+    integrationCatalog: "Каталог интеграций",
     metadataUnknown:
       "Тип личных реквизитов не подтверждён. Обновите данные перед настройкой или проверкой подключения.",
     brokerManaged:
@@ -120,7 +126,7 @@ const ru = {
     },
     title: "Мои подключения",
     description:
-      "Ваши личные ключи внешних систем. Они используются только от вашего имени; вход в платформу не предоставляет права во внешних системах.",
+      "Подключения к внешним системам и почтовым ящикам, которые работают от вашего имени.",
     refresh: "Обновить",
     search: "Найти подключение",
     find: "Найти",
@@ -217,6 +223,46 @@ const ru = {
     preferencesHelp:
       "Изменения входят в текущий черновик. Сохраните, проверьте и опубликуйте его. Обязательные ограничения маршрута проверяет сервер.",
     repairPreferences: "Сначала исправьте недопустимые поля TOML ниже.",
+    resetRoute: "Сбросить к настройке маршрута",
+    routeDefault: "По умолчанию для маршрута · {value}",
+    routeDefaultUnknown: "Значение не подтверждено",
+    publishedValue: "Опубликовано · {value}",
+    publishedInherited: "Опубликовано с наследованием · {value}",
+    tokenCount: "{value} токенов",
+    fields: {
+      compaction: {
+        label: "Автоматическое сжатие",
+        help: "При заполнении окна OpenCode заменяет часть раннего диалога кратким изложением, чтобы продолжить работу.",
+      },
+      prune: {
+        label: "Сокращение результатов инструментов",
+        help: "OpenCode сокращает старые результаты инструментов в контексте. Исходные записи остаются в истории и аудите.",
+      },
+      window: {
+        label: "Окно контекста",
+        help: "Целевое окно для автоматического сжатия, в токенах. Сброс применяет значение маршрута, указанное ниже.",
+      },
+      optimization: {
+        label: "Подсказки для кеша",
+        help: "Kodex может передавать маршруту подсказки для повторного использования. Провайдер может продолжать кеширование и без подсказок.",
+      },
+      reuseScope: {
+        label: "Область повторного использования",
+        help: "Укажите, где допустимо повторно использовать кеш. Маршрут должен подтверждать эту область.",
+      },
+      noReuse: {
+        label: "Запретить повторное использование",
+        help: "Запрещает повторно использовать кеш другого запроса. Для запрета хранения действует отдельная настройка.",
+      },
+      noStore: {
+        label: "Запретить сохранение кеша",
+        help: "Запрещает сохранять кеш для будущих запросов. Модель может использовать временный кеш во время текущего запроса.",
+      },
+      required: {
+        label: "Требовать выбранную оптимизацию",
+        help: "Если маршрут не подтверждает оптимизацию, запуск останавливается до отправки запроса. Запреты повторного использования и хранения обязательны всегда.",
+      },
+    },
     preferenceValues: {
       true: "Да",
       false: "Нет",
@@ -417,6 +463,19 @@ const ru = {
       EXPIRED: "Срок хранения истёк",
       PURGED: "Удалённые",
     },
+  },
+  templateScope: {
+    AGENT: "ИИ-сотрудник",
+    AUTOMATION: "Автоматизация",
+    GATE: "Согласование",
+    INPUT: "Входные данные",
+    ORGANIZATION: "Организация",
+    PROJECT: "Проект",
+    RUN: "Запуск",
+    RUNTIME: "Среда выполнения",
+    SESSION: "Сессия",
+    USER: "Пользователь",
+    WORKFLOW: "Процесс",
   },
   templateAvailability: {
     REVISION_NOT_SAVED: "Будет назначена после сохранения",
@@ -802,6 +861,11 @@ const ru = {
     selectField: "Выбрать",
     packageFields: {
       label: "Подпись поля",
+      important: "Важное поле",
+      localized: "Переводы",
+      optionLabels: "Подписи вариантов",
+      placeholder: "Текст подсказки в поле",
+      previewFields: "Поля предпросмотра",
       brokerPurpose: "Назначение защищённого подключения",
       help: "Пояснение поля",
       apiVersion: "Версия API",
@@ -1202,6 +1266,10 @@ const ru = {
     skipToContent: "Перейти к содержимому",
   },
   auth: {
+    accessPendingTitle: "Учётная запись создана",
+    accessPendingDescription:
+      "Обратитесь к администратору, чтобы получить доступ.",
+    checkAccess: "Проверить доступ",
     title: "Вход в Kodex",
     description: "Войдите через настроенного провайдера организации.",
     checking: "Проверяем защищённую сессию…",
@@ -1382,6 +1450,13 @@ const ru = {
   },
   home: {
     failedRuns: "Запуски с ошибкой",
+    attentionTabs: "Уведомления",
+    attentionUnread: "Непрочитанные",
+    attentionRead: "Прочитанные",
+    attentionMarkRead: "Пометить прочитанным",
+    attentionEmptyRead: "Прочитанных уведомлений пока нет.",
+    attentionReadSaveFailed:
+      "Не удалось сохранить отметку о прочтении. Повторите попытку.",
     activeFilter: "Активные",
     terminalFilter: "Завершённые",
     stateFilter: "Состояние запусков",
@@ -1584,6 +1659,18 @@ const ru = {
     },
   },
   agents: {
+    liveInstructionPreview: "Предпросмотр подстановки",
+    liveInstructionUpdating: "Обновляем предпросмотр…",
+    liveInstructionExamples: "Синтетические примеры",
+    liveInstructionEmpty: "Результат подстановки появится здесь.",
+    liveInstructionUnknownVariable:
+      "Неизвестная переменная или выражение. Проверьте имя в каталоге.",
+    liveInstructionSyntaxError:
+      "Синтаксическая ошибка. Проверьте выражения в двойных фигурных скобках.",
+    liveInstructionPermissionRequired:
+      "Для просмотра значения нужны дополнительные права.",
+    liveInstructionRuntimeRequired:
+      "Значение доступно только в подходящем контексте запуска.",
     title: "ИИ-сотрудники",
     subtitle: "Роли, инструкции, возможности и доступ к знаниям",
     new: "Новый сотрудник",
@@ -1652,6 +1739,11 @@ const ru = {
   },
   runtime: {
     environmentNotActive: "Окружение не активно.",
+    askForModelAccount:
+      "Попросите администратора подключить общий аккаунт модели и предоставить доступ к нему.",
+    editEnvironment: "Редактировать окружение",
+    environmentCannotBind: "Пока нельзя привязать",
+    viewEnvironment: "Просмотреть окружение",
     environmentPublishedMissing: "Нет опубликованной версии окружения.",
     environmentPromotedMissing: "Нет допущенного образа для окружения.",
     environmentContractStale:
@@ -1814,7 +1906,10 @@ const ru = {
     versionDigest: "Хеш ревизии окружения",
     imageAndTools: "Образ и проверенные инструменты",
     imageAndToolsHelp:
-      "Окружение закрепляет точную опубликованную версию образа и разрешает только проверенные программы.",
+      "Закрепите опубликованную ревизию образа и выберите проверенные программы для прямого вызова через инструменты Kodex.",
+    directTools: "Программы для прямого вызова через инструменты Kodex",
+    directToolsHelp:
+      "Отметьте проверенные программы для прямого вызова. Kodex сверяет запрос с этим списком и правами сотрудника. Описания и подсказки войдут в его инструкции. Выбранные программы остаются установленными в образе.",
     exactImage: "Точная ревизия и хеш образа",
     choosePromotedImage: "Выберите собранный и promoted образ",
     loadingSelectedImage: "Загрузка выбранного образа…",
@@ -1853,22 +1948,35 @@ const ru = {
       "Effective policy должен вычисляться сервером в пределах полномочий пользователя и admission policy.",
     resources: "Запрошенные ресурсы и лимиты",
     resourcesHelp:
-      "Значения задаются целыми millicores и MiB в пределах admission policy платформы.",
+      "Укажите целые значения. Процессор измеряется в mCPU, память и временный диск в MiB.",
     managedWorkspace: "Рабочая копия и команды (OpenCode)",
     managedWorkspaceHelp:
-      "Для обычных сотрудников с OpenCode: файлы, разрешённые снимки репозиториев и выбранные команды без доступа к секретам. Ресурсы окружения общие для модели и команд.",
-    cpuRequest: "CPU request, millicores",
-    cpuLimit: "CPU limit, millicores",
+      "Сотрудник сможет работать с файлами рабочей области, получать разрешённые снимки репозиториев и выполнять выбранные команды. Доступные операции зависят от его полномочий.",
+    managedWorkspaceEnable: "Включить рабочую область для OpenCode",
+    managedWorkspaceOff:
+      "Управляемые операции с файлами, репозиториями и командами выключены.",
+    managedWorkspaceUnavailable:
+      "Эта рабочая область доступна только проектным сотрудникам с OpenCode.",
+    managedWorkspaceReadOnly:
+      "Для изменения нужны права редактирования и открытый черновик.",
+    resourceDefault: "По умолчанию {value}",
+    resourceEffective: "Для Pod применяется {value}",
+    resourcePolicyRequired:
+      "Для запуска Pod нужны запросы и лимиты. Пустое поле получает значение по умолчанию. Явное значение должно попадать в указанный диапазон.",
+    resourceExplicitRequired:
+      "Для плана помощника явно укажите каждый запрос и лимит.",
+    cpuRequest: "Запрос CPU, mCPU",
+    cpuLimit: "Лимит CPU, mCPU",
     cpuRequestRange: "От 100 до 8 000",
-    cpuLimitRange: "От request до 16 000",
-    memoryRequest: "Memory request, MiB",
-    memoryLimit: "Memory limit, MiB",
+    cpuLimitRange: "От запроса до 16 000",
+    memoryRequest: "Запрос памяти, MiB",
+    memoryLimit: "Лимит памяти, MiB",
     memoryRequestRange: "От 128 до 32 768 MiB",
-    memoryLimitRange: "От request до 65 536 MiB",
-    ephemeralStorageRequest: "Ephemeral storage request, MiB",
-    ephemeralStorageLimit: "Ephemeral storage limit, MiB",
+    memoryLimitRange: "От запроса до 65 536 MiB",
+    ephemeralStorageRequest: "Запрос временного диска, MiB",
+    ephemeralStorageLimit: "Лимит временного диска, MiB",
     ephemeralStorageRequestRange: "От 256 до 20 480 MiB",
-    ephemeralStorageLimitRange: "От request до 102 400 MiB",
+    ephemeralStorageLimitRange: "От запроса до 102 400 MiB",
     resourcesUnavailable:
       "Typed resource profile отсутствует в текущем RuntimeEnvironment API.",
     ephemeralVolumes: "Временные тома",
@@ -1991,23 +2099,18 @@ const ru = {
         "Описание инструмента не должно превышать 500 символов.",
       toolUsageHintTooLong:
         "Подсказка инструмента не должна превышать 500 символов.",
-      cpuRequestRange:
-        "CPU request должен быть целым числом от 100 до 8 000 millicores.",
-      cpuLimitRange:
-        "CPU limit должен быть целым числом от 100 до 16 000 millicores.",
-      cpuLimitBelowRequest: "CPU limit не может быть меньше CPU request.",
-      memoryRequestRange:
-        "Memory request должен быть целым числом от 128 до 32 768 MiB.",
-      memoryLimitRange:
-        "Memory limit должен быть целым числом от 128 до 65 536 MiB.",
-      memoryLimitBelowRequest:
-        "Memory limit не может быть меньше memory request.",
+      cpuRequestRange: "Введите целый запрос CPU от 100 до 8 000 mCPU.",
+      cpuLimitRange: "Введите целый лимит CPU от 100 до 16 000 mCPU.",
+      cpuLimitBelowRequest: "Лимит CPU должен быть не меньше запроса.",
+      memoryRequestRange: "Введите целый запрос памяти от 128 до 32 768 MiB.",
+      memoryLimitRange: "Введите целый лимит памяти от 128 до 65 536 MiB.",
+      memoryLimitBelowRequest: "Лимит памяти должен быть не меньше запроса.",
       ephemeralStorageRequestRange:
-        "Ephemeral storage request должен быть целым числом от 256 до 20 480 MiB.",
+        "Введите целый запрос временного диска от 256 до 20 480 MiB.",
       ephemeralStorageLimitRange:
-        "Ephemeral storage limit должен быть целым числом от 256 до 102 400 MiB.",
+        "Введите целый лимит временного диска от 256 до 102 400 MiB.",
       ephemeralStorageLimitBelowRequest:
-        "Ephemeral storage limit не может быть меньше request.",
+        "Лимит временного диска должен быть не меньше запроса.",
       volumeLimit: "Допускается не более 16 временных томов.",
       volumeName: "Имя тома должно быть DNS-label длиной до 32 символов.",
       reservedVolumeName: "Это имя тома зарезервировано платформой.",
@@ -2166,6 +2269,26 @@ const ru = {
     },
   },
   roleImages: {
+    buildBase: "База сборки",
+    buildBaseHelp:
+      "Выбор закреплённого базового образа и шаблона Dockerfile. Рабочее окружение сотрудника настраивается отдельно.",
+    chooseBuildBase: "Выберите базу сборки",
+    applyDockerfileTemplate: "Подставить шаблон Dockerfile",
+    applyDockerfileTemplateConfirm:
+      "Заменить текущий исходный текст шаблоном выбранной базы?",
+    generatedBuildDockerfile: "Сгенерированный Dockerfile сборки",
+    reusableImage: "Для разных ролей",
+    declaredToolsCount: "Заявлено программ · {count}",
+    noDeclaredTools: "Для этой ревизии программы не заявлены.",
+    programName: "Программа",
+    viewDeclaredTools: "Просмотреть",
+    programVersion: "Версия",
+    dockerfileBaseChanged:
+      "В Dockerfile должна быть указана новая закреплённая база. Измените FROM вручную или подставьте шаблон.",
+    editImage: "Редактировать образ",
+    viewImage: "Просмотреть образ",
+    environmentImageRevision: "Ревизия образа в окружении",
+    environmentImageSelection: "Выбранная ревизия образа",
     sourceUnavailable:
       "Исходник недоступен с текущими правами. Сведения об образе и разрешённые действия доступны отдельно.",
     sourceHiddenAfterError:
@@ -2349,6 +2472,12 @@ const ru = {
     publish: "Опубликовать Процесс",
   },
   runs: {
+    activityAll: "Ход работы всего запуска",
+    activityForNode: "Ход работы · {name}",
+    activityNotStarted: "Этот узел ещё не начал работу.",
+    activityOlder: "Показать более ранние записи",
+    toolResultUnavailable: "Ответ инструмента не сохранён.",
+    toolResultTruncated: "Показана только часть ответа.",
     title: "Запуски",
     search: "Найти по названию, заданию, цели или инициатору",
     createdAt: "Создан",
@@ -2368,8 +2497,9 @@ const ru = {
       initiatorAndSource: "Инициатор и источник",
       manualSource: "Control Center",
       initiatorHint: "Полномочия будут повторно проверены при запуске.",
-      controlCenterAndChannels: "Control Center + {channels}",
+      controlCenterAndChannels: "{base} + {channels}",
       controlCenterChannel: "Control Center",
+      controlCenterAndPersonal: "Control Center + личные уведомления",
       telegramChannel: "Telegram",
       extraChannels: "Дополнительные каналы",
       selectExtraChannels: "Дополнительные каналы · выбрано {count}",
@@ -2840,11 +2970,19 @@ const ru = {
       "Для этого подключения защищённые учётные данные не требуются.",
     credentialsConfigured: "Учётные данные настроены",
     credentialsNotConfigured: "Учётные данные не настроены",
+    credentialsReadyShort: "Настроено",
+    credentialsOptionalShort: "Не требуются",
+    personalCredentialLocation: "Настройте личные реквизиты в разделе",
+    personalCredentialAction:
+      "Проверьте личный ключ в разделе «Мои подключения».",
     detailsCredentialsTitle: "Учётные данные и проверка",
     publicConfiguration: "Публичные настройки",
     noCapabilities: "Доступных возможностей пока нет.",
     humanGate: "Решение человека",
     editSettings: "Изменить настройки",
+    editConnectionTitle: "Изменить подключение «{name}»",
+    editCredentialHelp:
+      "Для замены реквизитов используйте отдельное действие в карточке подключения.",
     testConnection: "Проверить подключение",
     openapiTemplateNeedsBinding: "Требуется привязка определения",
     openapiTemplateNextStep:
@@ -2986,10 +3124,8 @@ const ru = {
     tabs: {
       CONNECTIONS: "Подключения",
       COMMUNICATIONS: "Каналы связи",
-      PERSONAL: "Мои подключения",
       CATALOG: "Каталог пакетов",
       GRANTS: "Разрешения",
-      APPROVALS: "Ожидают решения",
     },
     catalogTitle: "Каталог пакетов",
     catalogDescription:
@@ -3035,7 +3171,17 @@ const ru = {
     zeroConnectionsReady:
       "Платформа полностью работоспособна без внешних подключений.",
     noConnectionsYet: "Подключений пока нет",
-    connectionsTitle: "Рабочие подключения",
+    connectionsTitle: "Подключения",
+    connectionFilter: "Фильтр подключений",
+    connectionFilters: { ALL: "Все", SHARED: "Общие", MINE: "Мои" },
+    connectionAudience: "Для кого подключение",
+    forYourself: "Для себя",
+    forOrganization: "Для организации",
+    personalMailbox: "Личный почтовый ящик",
+    personalSetupNeeded: "Требуется настройка",
+    personalSettings: "Личные настройки",
+    selectPackage: "Выберите пакет",
+    packageUnavailable: "Пакет недоступен",
     table: {
       name: "Название",
       package: "Пакет",
@@ -3077,6 +3223,24 @@ const ru = {
     noGrantsHint:
       "Выберите управляемое подключение, Проект, получателя и capability.",
     grantEditorTitle: "Выдать разрешение",
+    grantWizard: {
+      open: "Выдать разрешения",
+      back: "Назад",
+      connection: "Подключение",
+      recipients: "Проект и получатели",
+      scope: "Операция и область",
+      review: "Проверка и выдача",
+      details: "Параметры разрешения",
+      existing: "Уже действует",
+      issued: "Выдано",
+      failed: "Не выдано",
+      unknown: "Результат не подтверждён",
+      pending: "Готово к выдаче",
+      retry: "Повторить оставшиеся",
+      connectionChanged: "Подключение изменилось. Проверьте параметры заново.",
+      checkFailed: "Не удалось подтвердить разрешение для получателя.",
+      results: "Результаты выдачи",
+    },
     updateGrant: "Обновить разрешение",
     existingGrantHint:
       "Это разрешение уже действует. Повторное сохранение обновит его настройки.",
@@ -3088,10 +3252,6 @@ const ru = {
     chooseConnectionHint: "Выберите подключение с действием MANAGE_GRANTS.",
     resourceScopeUnavailable:
       "Resource scope, режим учётной записи, срок и Human Gate policy не представлены текущим API. Разрешение нельзя расширить локально.",
-    approvalsTitle: "Решения Human Gate",
-    decisionsEntry:
-      "Подтверждения интеграций доступны в общей очереди решений. В выбранном решении показаны подключение, операция, область ресурса и безопасное описание эффекта.",
-    openDecisions: "Открыть решения",
     approvalsDescription:
       "Неизменяемое намерение, effect preview, actor, root initiator и результат решения.",
     backendUnavailableShort: "backend недоступен",
@@ -3162,6 +3322,10 @@ const ru = {
     },
     technicalDetails: "Технические сведения",
     integrationOperation: "Операция",
+    integrationTarget: "Целевой ресурс",
+    integrationPreviewApprovalBlocked:
+      "Для одобрения не хватает обязательных сведений о действии.",
+    integrationMoreParameters: "Параметры действия",
     integrationCapability: "Возможность",
     integrationEffectKey: "Ключ эффекта",
     integrationParameters: "Параметры действия",
@@ -3182,6 +3346,8 @@ const ru = {
       tree_sha: "Git tree",
       bundle_sha256: "SHA-256 полного исходного кода",
       runtime_image: "Неизменяемый образ приложения",
+      ssh_host: "Хост SSH",
+      ssh_login: "Пользователь SSH",
     },
     comment: "Комментарий",
     commentPlaceholder: "Добавьте контекст для продолжения работы",
@@ -3627,6 +3793,8 @@ const ru = {
       AUDITOR: "Аудитор",
     },
     explanation: {
+      PERMISSION_NOT_APPLICABLE:
+        "Действие не применяется к выбранному типу ресурса",
       DIRECT_BINDING: "Найдена прямая привязка субъекта",
       OIDC_GROUP_BINDING: "Найдена привязка проверенной OIDC-группы",
       SERVICE_BINDING: "Найдена привязка служебного субъекта",
@@ -4982,6 +5150,10 @@ const ru = {
     KUBERNETES_STAGING_QUOTA_EXCEEDED:
       "Исчерпана квота временного хранилища Kubernetes. Дождитесь подтверждённой очистки или устраните её ошибку; повторная отправка данных не выполнена.",
     PROMPT_TEMPLATE_INVALID: "Исправьте ошибку шаблона.",
+    WORKFLOW_NAME_INVALID:
+      "Введите название процесса длиной от 1 до 160 символов.",
+    WORKFLOW_PURPOSE_INVALID:
+      "Введите назначение процесса длиной от 1 до 1 000 символов.",
     UNAVAILABLE: "Сервис временно недоступен. Core-состояние не потеряно.",
     CSRF_REJECTED: "Защитный контекст сессии устарел. Войдите снова.",
     CONTENT_LENGTH_REQUIRED:
@@ -5038,6 +5210,12 @@ const en = {
     myConnections: "Open My connections",
   },
   personalConnections: {
+    addConnection: "Add connection",
+    resumeEmail: "Resume email setup",
+    chooseType: "Choose what you want to connect.",
+    mailType: "Email",
+    mailSetupNeeded: "Enter the mailbox settings and verify access.",
+    integrationCatalog: "Integration catalog",
     metadataUnknown:
       "The personal credential type is unconfirmed. Refresh before configuring or testing the connection.",
     brokerManaged: "These credentials use separate protected connection setup.",
@@ -5088,7 +5266,7 @@ const en = {
     },
     title: "My connections",
     description:
-      "Your personal keys for external systems. Platform sign-in does not grant external permissions.",
+      "Connections to external systems and mailboxes that act on your behalf.",
     refresh: "Refresh",
     search: "Find a connection",
     find: "Find",
@@ -5188,6 +5366,46 @@ const en = {
     preferencesHelp:
       "Changes belong to the current draft. Save, validate and publish it. The server enforces mandatory route constraints.",
     repairPreferences: "Correct invalid TOML fields below first.",
+    resetRoute: "Reset to route setting",
+    routeDefault: "Route default · {value}",
+    routeDefaultUnknown: "Value unconfirmed",
+    publishedValue: "Published · {value}",
+    publishedInherited: "Published with inheritance · {value}",
+    tokenCount: "{value} tokens",
+    fields: {
+      compaction: {
+        label: "Automatic compaction",
+        help: "When the window fills, OpenCode summarizes earlier parts of the conversation so work can continue.",
+      },
+      prune: {
+        label: "Trimming tool results",
+        help: "OpenCode trims older tool results in context. The original records stay in history and audit.",
+      },
+      window: {
+        label: "Context window",
+        help: "Target window for automatic compaction, in tokens. Reset uses the route value below.",
+      },
+      optimization: {
+        label: "Cache hints",
+        help: "Kodex can send hints about reuse to the route. The provider may still cache requests without hints.",
+      },
+      reuseScope: {
+        label: "Reuse scope",
+        help: "Choose where cache reuse is permitted. The route must confirm that scope.",
+      },
+      noReuse: {
+        label: "Prohibit reuse",
+        help: "Prevents reusing the cache from another request. A separate setting controls storage.",
+      },
+      noStore: {
+        label: "Prohibit cache storage",
+        help: "Prevents storing cache for future requests. The model can use a temporary cache during the current request.",
+      },
+      required: {
+        label: "Require the selected optimization",
+        help: "If the route cannot confirm the optimization, the run stops before sending the request. Reuse and storage prohibitions are always mandatory.",
+      },
+    },
     preferenceValues: {
       true: "Yes",
       false: "No",
@@ -5707,6 +5925,11 @@ const en = {
     selectField: "Select",
     packageFields: {
       label: "Field label",
+      important: "Important field",
+      localized: "Translations",
+      optionLabels: "Option labels",
+      placeholder: "Field placeholder",
+      previewFields: "Preview fields",
       brokerPurpose: "Protected connection purpose",
       help: "Field help",
       apiVersion: "API version",
@@ -5798,6 +6021,19 @@ const en = {
       maximumAudioDurationMilliseconds: "Maximum duration, ms",
       providerTimeoutMilliseconds: "Provider timeout, ms",
     },
+  },
+  templateScope: {
+    AGENT: "AI employee",
+    AUTOMATION: "Automation",
+    GATE: "Approval",
+    INPUT: "Input",
+    ORGANIZATION: "Organization",
+    PROJECT: "Project",
+    RUN: "Run",
+    RUNTIME: "Runtime",
+    SESSION: "Session",
+    USER: "User",
+    WORKFLOW: "Workflow",
   },
   templateAvailability: {
     AVAILABLE: "Available",
@@ -6173,6 +6409,26 @@ const en = {
     skipToContent: "Skip to content",
   },
   roleImages: {
+    buildBase: "Build base",
+    buildBaseHelp:
+      "Selects the pinned base image and Dockerfile template. Each employee's environment is configured separately.",
+    chooseBuildBase: "Choose a build base",
+    applyDockerfileTemplate: "Use Dockerfile template",
+    applyDockerfileTemplateConfirm:
+      "Replace the current source with the template for the selected base?",
+    generatedBuildDockerfile: "Generated build Dockerfile",
+    reusableImage: "Reusable across roles",
+    declaredToolsCount: "Declared programs · {count}",
+    noDeclaredTools: "This revision declares no programs.",
+    programName: "Program",
+    viewDeclaredTools: "View",
+    programVersion: "Version",
+    dockerfileBaseChanged:
+      "Set the newly selected pinned base in the Dockerfile. Update FROM manually or apply the template.",
+    editImage: "Edit image",
+    viewImage: "View image",
+    environmentImageRevision: "Image revision from the environment",
+    environmentImageSelection: "Selected image revision",
     sourceUnavailable:
       "Source is unavailable with the current permissions. Image metadata and permitted actions remain available separately.",
     sourceHiddenAfterError:
@@ -6294,6 +6550,9 @@ const en = {
     },
   },
   auth: {
+    accessPendingTitle: "Your account has been created",
+    accessPendingDescription: "Contact your administrator to get access.",
+    checkAccess: "Check access",
     title: "Sign in to Kodex",
     description:
       "Sign in with the identity provider configured for your organization.",
@@ -6477,6 +6736,12 @@ const en = {
   home: {
     ...ru.home,
     failedRuns: "Failed runs",
+    attentionTabs: "Notifications",
+    attentionUnread: "Unread",
+    attentionRead: "Read",
+    attentionMarkRead: "Mark as read",
+    attentionEmptyRead: "No read notifications yet.",
+    attentionReadSaveFailed: "Could not save the read status. Try again.",
     activeFilter: "Active",
     terminalFilter: "Completed",
     stateFilter: "Run state",
@@ -6678,6 +6943,18 @@ const en = {
   },
   agents: {
     ...ru.agents,
+    liveInstructionPreview: "Rendered instructions",
+    liveInstructionUpdating: "Updating preview…",
+    liveInstructionExamples: "Synthetic examples",
+    liveInstructionEmpty: "The rendered instructions will appear here.",
+    liveInstructionUnknownVariable:
+      "Unknown variable or expression. Check its name in the catalog.",
+    liveInstructionSyntaxError:
+      "Syntax error. Check the expressions inside double braces.",
+    liveInstructionPermissionRequired:
+      "Viewing this value requires additional permission.",
+    liveInstructionRuntimeRequired:
+      "This value is available only in the matching runtime context.",
     title: "AI employees",
     subtitle: "Roles, instructions, capabilities and knowledge access",
     new: "New employee",
@@ -6747,6 +7024,11 @@ const en = {
   runtime: {
     ...ru.runtime,
     environmentNotActive: "The environment is not active.",
+    askForModelAccount:
+      "Ask an administrator to connect a shared model account and grant access to it.",
+    editEnvironment: "Edit environment",
+    environmentCannotBind: "Unavailable for binding",
+    viewEnvironment: "View environment",
     environmentPublishedMissing: "The environment has no published version.",
     environmentPromotedMissing: "The environment has no admitted image.",
     environmentContractStale:
@@ -6909,7 +7191,10 @@ const en = {
     versionDigest: "Environment revision digest",
     imageAndTools: "Image and verified tools",
     imageAndToolsHelp:
-      "The environment must pin an exact promoted image digest and allow only verified executables.",
+      "Pin a published image revision and select verified programs for direct use through Kodex tools.",
+    directTools: "Programs for direct use through Kodex tools",
+    directToolsHelp:
+      "Select verified programs for direct calls. Kodex checks each call against this list and the employee’s permissions. Descriptions and usage hints appear in their instructions. The programs stay installed in the image.",
     exactImage: "Exact image revision and digest",
     choosePromotedImage: "Choose a built and promoted image",
     loadingSelectedImage: "Loading the selected image…",
@@ -6951,7 +7236,19 @@ const en = {
       "Values use integer millicores and MiB within the platform admission policy.",
     managedWorkspace: "Managed workspace (OpenCode)",
     managedWorkspaceHelp:
-      "For ordinary OpenCode employees: files, authorized repository snapshots and selected commands isolated from secrets. The model and commands share the environment resource budget.",
+      "The employee can work with workspace files, retrieve authorized repository snapshots, and run selected commands. Available operations depend on their permissions.",
+    managedWorkspaceEnable: "Enable the workspace for OpenCode",
+    managedWorkspaceOff:
+      "Managed file, repository, and command operations are off.",
+    managedWorkspaceUnavailable:
+      "This workspace is available to project employees using OpenCode.",
+    managedWorkspaceReadOnly: "Editing requires edit access and an open draft.",
+    resourceDefault: "Default value is {value}",
+    resourceEffective: "The Pod uses {value}",
+    resourcePolicyRequired:
+      "The platform requires requests and limits for Pod admission. Blank fields use the platform default. An explicit value must be within the displayed range.",
+    resourceExplicitRequired:
+      "An assistant plan requires an explicit value for each request and limit.",
     cpuRequest: "CPU request, millicores",
     cpuLimit: "CPU limit, millicores",
     cpuRequestRange: "100 to 8,000",
@@ -7320,6 +7617,12 @@ const en = {
   },
   runs: {
     ...ru.runs,
+    activityAll: "Entire run activity",
+    activityForNode: "Activity · {name}",
+    activityNotStarted: "This node hasn’t started yet.",
+    activityOlder: "Show earlier entries",
+    toolResultUnavailable: "No tool response was saved.",
+    toolResultTruncated: "Only part of the tool response is shown.",
     search: "Find by name, task, target, or initiator",
     title: "Runs",
     createdAt: "Created",
@@ -7339,8 +7642,9 @@ const en = {
       initiatorAndSource: "Initiator and source",
       manualSource: "Control Center",
       initiatorHint: "Permissions are checked again when the run starts.",
-      controlCenterAndChannels: "Control Center + {channels}",
+      controlCenterAndChannels: "{base} + {channels}",
       controlCenterChannel: "Control Center",
+      controlCenterAndPersonal: "Control Center + personal notifications",
       telegramChannel: "Telegram",
       extraChannels: "Extra channels",
       selectExtraChannels: "Extra channels · {count} selected",
@@ -7814,11 +8118,18 @@ const en = {
       "This connection does not require protected credentials.",
     credentialsConfigured: "Credentials configured",
     credentialsNotConfigured: "Credentials not configured",
+    credentialsReadyShort: "Configured",
+    credentialsOptionalShort: "Not required",
+    personalCredentialLocation: "Manage personal credentials in",
+    personalCredentialAction: "Check your personal key in My connections.",
     detailsCredentialsTitle: "Credentials and connection check",
     publicConfiguration: "Public settings",
     noCapabilities: "No capabilities are available yet.",
     humanGate: "Human approval",
     editSettings: "Edit settings",
+    editConnectionTitle: "Edit connection “{name}”",
+    editCredentialHelp:
+      "To replace credentials, use the separate action in the connection details.",
     testConnection: "Test connection",
     openapiTemplateNeedsBinding: "Definition binding required",
     openapiTemplateNextStep:
@@ -7961,10 +8272,8 @@ const en = {
     tabs: {
       CONNECTIONS: "Connections",
       COMMUNICATIONS: "Communications",
-      PERSONAL: "My connections",
       CATALOG: "Package catalog",
       GRANTS: "Grants",
-      APPROVALS: "Pending decisions",
     },
     catalogTitle: "Package catalog",
     catalogDescription:
@@ -8010,7 +8319,17 @@ const en = {
     zeroConnectionsReady:
       "The platform remains fully operational without external connections.",
     noConnectionsYet: "No connections yet",
-    connectionsTitle: "Active connections",
+    connectionsTitle: "Connections",
+    connectionFilter: "Filter connections",
+    connectionFilters: { ALL: "All", SHARED: "Shared", MINE: "Mine" },
+    connectionAudience: "Who will use this connection?",
+    forYourself: "For myself",
+    forOrganization: "For the organization",
+    personalMailbox: "Personal mailbox",
+    personalSetupNeeded: "Setup required",
+    personalSettings: "Personal settings",
+    selectPackage: "Select a package",
+    packageUnavailable: "Package unavailable",
     table: {
       name: "Name",
       package: "Package",
@@ -8052,6 +8371,24 @@ const en = {
     noGrantsHint:
       "Choose a manageable connection, Project, recipient, and capability.",
     grantEditorTitle: "Issue a grant",
+    grantWizard: {
+      open: "Issue grants",
+      back: "Back",
+      connection: "Connection",
+      recipients: "Project and recipients",
+      scope: "Operation and scope",
+      review: "Review and issue",
+      details: "Grant details",
+      existing: "Already granted",
+      issued: "Issued",
+      failed: "Could not issue",
+      unknown: "Result unconfirmed",
+      pending: "Ready to issue",
+      retry: "Retry remaining",
+      connectionChanged: "The connection changed. Review the settings again.",
+      checkFailed: "Could not confirm the grant for this recipient.",
+      results: "Issuance results",
+    },
     updateGrant: "Update grant",
     existingGrantHint:
       "This grant is already active. Saving again updates its settings.",
@@ -8063,10 +8400,6 @@ const en = {
     chooseConnectionHint: "Choose a connection with the MANAGE_GRANTS action.",
     resourceScopeUnavailable:
       "Resource scope, credential mode, expiry, and Human Gate policy are not represented by the current API. The UI cannot widen the grant locally.",
-    approvalsTitle: "Human Gate decisions",
-    decisionsEntry:
-      "Integration approvals are available in Decisions. A selected decision shows its connection, operation, resource scope and safe effect preview.",
-    openDecisions: "Open Decisions",
     approvalsDescription:
       "Immutable intent, effect preview, actor, root initiator, and decision outcome.",
     backendUnavailableShort: "backend unavailable",
@@ -8137,6 +8470,10 @@ const en = {
     },
     technicalDetails: "Technical details",
     integrationOperation: "Operation",
+    integrationTarget: "Target resource",
+    integrationPreviewApprovalBlocked:
+      "Required details are missing. Approval is unavailable.",
+    integrationMoreParameters: "Action parameters",
     integrationCapability: "Capability",
     integrationEffectKey: "Effect key",
     integrationParameters: "Action parameters",
@@ -8157,6 +8494,8 @@ const en = {
       tree_sha: "Git tree",
       bundle_sha256: "Complete source SHA-256",
       runtime_image: "Immutable application image",
+      ssh_host: "SSH host",
+      ssh_login: "SSH login",
     },
     comment: "Comment",
     commentPlaceholder: "Add context for the next step",
@@ -8586,6 +8925,8 @@ const en = {
       AUDITOR: "Auditor",
     },
     explanation: {
+      PERMISSION_NOT_APPLICABLE:
+        "This action does not apply to the selected resource type",
       DIRECT_BINDING: "A direct subject binding matched",
       OIDC_GROUP_BINDING: "A verified OIDC group binding matched",
       SERVICE_BINDING: "A service subject binding matched",
@@ -9939,6 +10280,10 @@ const en = {
     KUBERNETES_STAGING_QUOTA_EXCEEDED:
       "Kubernetes staging storage quota is exhausted. Wait for confirmed cleanup or resolve its failure; no payload was resent.",
     PROMPT_TEMPLATE_INVALID: "Fix the template error.",
+    WORKFLOW_NAME_INVALID:
+      "Enter a workflow name between 1 and 160 characters.",
+    WORKFLOW_PURPOSE_INVALID:
+      "Enter a workflow purpose between 1 and 1,000 characters.",
     UNAVAILABLE: "The service is temporarily unavailable. Core state is safe.",
     CSRF_REJECTED: "Session protection context expired. Sign in again.",
     CONTENT_LENGTH_REQUIRED:

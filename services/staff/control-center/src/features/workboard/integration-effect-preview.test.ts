@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { IntegrationIntent } from "@/shared/api/generated/openapi/types.gen";
-import { integrationEffectPreview } from "./integration-effect-preview";
+import {
+  canApproveIntegrationPreview,
+  integrationEffectPreview,
+} from "./integration-effect-preview";
 
 const intent = (
   fields: unknown[],
@@ -187,6 +190,68 @@ describe("integrationEffectPreview", () => {
     ).toBe(16384);
   });
 
+  it("сохраняет полное важное содержимое и точный выбранный GitHub-репозиторий", () => {
+    const body = "Длинное безопасное описание.\n".repeat(300);
+    const value = intent(
+      [
+        {
+          key: "repository_full_name",
+          type: "STRING",
+          opaque: false,
+          value: "example/demo",
+          truncated: false,
+          required: true,
+        },
+        {
+          key: "repository_id",
+          type: "INTEGER",
+          opaque: false,
+          value: 42,
+          required: true,
+        },
+        {
+          key: "body",
+          type: "STRING",
+          opaque: false,
+          value: body,
+          truncated: false,
+          format: "MARKDOWN",
+          important: true,
+          required: true,
+        },
+        {
+          key: "attachment_base64",
+          type: "STRING",
+          opaque: true,
+          required: false,
+        },
+      ],
+      false,
+    );
+    value.resourceScope = {
+      kind: "GITHUB_SCOPE",
+      values: {
+        scope_kind: "SELECTED",
+        repositories: '[{"id":42,"full_name":"example/demo"}]',
+      },
+      digest: "a".repeat(64),
+    };
+    value.effectPreview.approvalAvailable = true;
+    const preview = integrationEffectPreview(value);
+    expect(preview.targetLabel).toBe("example/demo");
+    expect(preview.fields).toContainEqual({
+      key: "body",
+      value: body,
+      hidden: false,
+      truncated: false,
+      format: "MARKDOWN",
+      important: true,
+    });
+    expect(canApproveIntegrationPreview(value)).toBe(true);
+    value.effectPreview.approvalAvailable = false;
+    expect(canApproveIntegrationPreview(value)).toBe(false);
+  });
+
   it("не выбирает произвольного winner при дубликате одного typed key", () => {
     const preview = integrationEffectPreview(
       intent([
@@ -297,4 +362,56 @@ describe("точный GitHub scoped target в Human Gate", () => {
       expect(integrationEffectPreview(value).repositoryName).toBeUndefined();
     },
   );
+});
+
+describe("закреплённая SSH-цель в Human Gate", () => {
+  const field = (key: string, value: string) => ({
+    key,
+    value,
+    type: "STRING",
+    format: "SHORT_TEXT",
+    required: true,
+    opaque: false,
+    truncated: false,
+  });
+  const native = (fields: unknown[]) => {
+    const value = intent(fields);
+    value.connectionName = "Managed SSH";
+    value.definitionKey = "ssh-managed";
+    value.operation = value.capabilityKey = "ssh.service.restart";
+    value.resourceScope = {
+      kind: "SSH_TARGET",
+      values: { target_ref: "ssh_target_fixture" },
+      digest: "a".repeat(64),
+    };
+    value.effectPreview.approvalAvailable = true;
+    return value;
+  };
+  it("показывает буквальную цель IPv6 и логин из проверенного представления", () => {
+    const value = native([
+      field("ssh_host", "2001:db8::1"),
+      field("ssh_login", "ops_account"),
+    ]);
+    expect(integrationEffectPreview(value).targetLabel).toBe(
+      "ops_account@[2001:db8::1]",
+    );
+    expect(canApproveIntegrationPreview(value)).toBe(true);
+  });
+  it.each(
+    [
+      [],
+      [field("ssh_host", "192.0.2.10")],
+      [field("ssh_host", "192.0.2.10"), field("ssh_login", "root")],
+      [
+        field("ssh_host", "https://not-an-address.test"),
+        field("ssh_login", "ops"),
+      ],
+    ].map((fields) => [fields]),
+  )("закрывает одобрение без буквальной пары %j", (fields) => {
+    const value = native(fields);
+    expect(canApproveIntegrationPreview(value)).toBe(false);
+    expect(integrationEffectPreview(value).targetLabel).toBe(
+      "Managed SSH · ssh_target_fixture",
+    );
+  });
 });

@@ -1038,9 +1038,6 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			if err != nil {
 				return commandOutcome{}, errs.ErrConflict
 			}
-			if _, err := tx.Exec(ctx, queryRuntimeDeadlineStart, pgx.StrictNamedArgs{"organization_id": scope.organizationID, "run_id": candidate.runID, "root_run_id": candidate.rootRunID}); err != nil {
-				return commandOutcome{}, errs.ErrUnavailable
-			}
 			eligibilityStage = "workspace_volume"
 			workspaceBinding, workspaceReady, err := repository.prepareSessionWorkspaceTx(ctx, tx, scope, candidate)
 			if err != nil {
@@ -1048,6 +1045,11 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			}
 			if !workspaceReady {
 				return commandOutcome{}, nil
+			}
+			// Pending workspace preparation commits without a lease. Arm clocks only
+			// on the path that commits the revision and lease together.
+			if _, err := tx.Exec(ctx, queryRuntimeDeadlineStart, pgx.StrictNamedArgs{"organization_id": scope.organizationID, "run_id": candidate.runID, "root_run_id": candidate.rootRunID}); err != nil {
+				return commandOutcome{}, errs.ErrUnavailable
 			}
 			revisionRef, err := newRef("rrev")
 			if err != nil {
@@ -1218,8 +1220,15 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			}); err != nil {
 				return commandOutcome{}, err
 			}
-			if _, err := tx.Exec(ctx, queryRuntimeClaimexecutionUpdateRunNodesStateStartedAtVersion, nodeID); err != nil {
+			var startedRootNode string
+			if err := tx.QueryRow(ctx, queryRuntimeClaimexecutionUpdateRunNodesStateStartedAtVersion, nodeID).Scan(&startedRootNode); err != nil {
 				return commandOutcome{}, fmt.Errorf("start claimed execution node: %w", errs.ErrUnavailable)
+			}
+			if startedRootNode != "" {
+				if _, err := repository.emitRunEvent(ctx, tx, scope, projectID, rootRunID,
+					startedRootNode, "NODE_STATE_CHANGED", startedRootNode, "", "", "", "i18n:WORKFLOW_EXECUTION_STARTED", "RUNNING", "RUNNING"); err != nil {
+					return commandOutcome{}, fmt.Errorf("emit workflow root start: %w", err)
+				}
 			}
 			event, err := repository.emitRunEvent(ctx, tx, scope, projectID, rootRunID,
 				nodeRef, "TURN_STARTED", nodeRef, "", "", "", "i18n:RUN_TURN_STARTED", "RUNNING", "RUNNING")
@@ -2656,7 +2665,11 @@ func (repository *Repository) delegateExecution(ctx context.Context, tx pgx.Tx, 
 	if _, err := tx.Exec(ctx, queryRuntimeDelegateexecutionInsertCallbackEdge, callbackEdgeRef, scope.organizationID, lease["rootRunID"], nodeID, lease["nodeID"]); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
-	event, err := repository.emitRunEvent(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), childRef, "DELEGATION_CREATED", nodeRef, delegateEdgeRef, "", "", "i18n:CHILD_AGENT_STARTED", "RUNNING", "QUEUED")
+	queuedSummary := "i18n:CHILD_AGENT_STARTED"
+	if hasWorkflow {
+		queuedSummary = "i18n:WORKFLOW_STAGE_QUEUED"
+	}
+	event, err := repository.emitRunEvent(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), childRef, "DELEGATION_CREATED", nodeRef, delegateEdgeRef, "", "", queuedSummary, "RUNNING", "QUEUED")
 	if err != nil {
 		return commandOutcome{}, err
 	}

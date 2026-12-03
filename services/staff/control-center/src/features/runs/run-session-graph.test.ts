@@ -49,7 +49,7 @@ function edge(
 }
 
 describe("run session graph", () => {
-  it("оставляет на canvas только логические Session nodes", () => {
+  it("оставляет фактического сотрудника и убирает обёртку запуска", () => {
     const root = node("node_root", "ROOT_PROCESS");
     const agent = node("node_agent", "AGENT_EXECUTION", root.ref);
     const tool = node("node_tool", "EXTERNAL_ACTION", agent.ref);
@@ -68,18 +68,15 @@ describe("run session graph", () => {
 
     const projected = projectRunSessionGraph(graph);
 
-    expect(projected.nodes.map((item) => item.ref)).toEqual([
-      root.ref,
-      agent.ref,
-    ]);
-    expect(projected.edges.map((item) => item.ref)).toEqual(["edge_session"]);
+    expect(projected.nodes.map((item) => item.ref)).toEqual([agent.ref]);
+    expect(projected.edges).toEqual([]);
     expect(projected.sequence).toBe(graph.sequence);
     expect(projected.revision).toBe(graph.revision);
     expect(projected.nodes.every(isRunSessionNode)).toBe(true);
   });
 
   it("сворачивает служебный control-узел в связь между Session", () => {
-    const root = node("node_root", "ROOT_PROCESS");
+    const root = node("node_coordinator", "AGENT_EXECUTION");
     const tool = node("node_tool", "EXTERNAL_ACTION", root.ref);
     const agent = node("node_agent", "AGENT_EXECUTION", tool.ref);
     const graph: RunGraph = {
@@ -96,8 +93,8 @@ describe("run session graph", () => {
     const projected = projectRunSessionGraph(graph);
 
     expect(projected.nodes.map((item) => item.ref)).toEqual([
-      root.ref,
       agent.ref,
+      root.ref,
     ]);
     expect(projected.edges).toEqual([
       expect.objectContaining({
@@ -106,6 +103,43 @@ describe("run session graph", () => {
         targetNodeRef: agent.ref,
       }),
     ]);
+  });
+
+  it("сохраняет независимые ветви и реальные связи делегирования и возврата", () => {
+    const aggregate = node("aggregate", "ROOT_PROCESS");
+    const first = {
+      ...node("first", "AGENT_EXECUTION", aggregate.ref),
+      startedAt: "2026-08-30T08:01:00Z",
+    };
+    const second = node("second", "AGENT_EXECUTION", aggregate.ref);
+    const child = {
+      ...node("child", "AGENT_EXECUTION", first.ref),
+      runRef: "run_child",
+      startedAt: "2026-08-30T08:02:00Z",
+    };
+    const delegation = edge("delegation", first.ref, child.ref);
+    const callback = {
+      ...edge("callback", child.ref, first.ref),
+      type: "CALLBACK_TO" as const,
+    };
+    const graph = projectRunSessionGraph({
+      runRef: aggregate.runRef,
+      revision: 1,
+      sequence: 4,
+      nodes: [second, aggregate, child, first],
+      edges: [
+        edge("plan_first", aggregate.ref, first.ref),
+        edge("plan_second", aggregate.ref, second.ref),
+        delegation,
+        callback,
+      ],
+    });
+    expect(graph.nodes.map((entry) => entry.ref)).toEqual([
+      first.ref,
+      child.ref,
+      second.ref,
+    ]);
+    expect(graph.edges).toEqual([delegation, callback]);
   });
 
   it("привязывает tool и gate события к ближайшей родительской Session", () => {

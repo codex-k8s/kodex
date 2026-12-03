@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -14,6 +15,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
+
+// queryStandardOIDCSubjectUnassigned identifies a verified active subject without prior session or assignment records.
+// queryStandardOIDCSubjectUnassigned определяет проверенного активного субъекта без прежней сессии и назначений.
+//
+//go:embed sql/standard_oidc__subject_unassigned.sql
+var queryStandardOIDCSubjectUnassigned string
 
 // canonicalOIDCIdentifier accepts only nonzero canonical UUIDs already assigned by a trusted verifier or owner.
 // It neither normalizes attacker-selected authority nor interprets raw provider subject strings.
@@ -220,6 +227,15 @@ func (repository *Repository) resolveStandardOIDCIdentityOnce(ctx context.Contex
 		return result, errs.ErrForbidden
 	}
 	binding.ActorID = authority.ActorID
+	var allowed, pending bool
+	if err := tx.QueryRow(ctx, queryProofSubjectHasActiveBinding, organizationID, binding.ActorID).Scan(&allowed); err != nil {
+		return result, serializableTransactionError(err, errs.ErrUnavailable)
+	}
+	if !allowed && !found && input.Operation == platformrepo.StandardOIDCResolveOperation && input.CallerWorkload == "control-api-gateway" {
+		if err := tx.QueryRow(ctx, queryStandardOIDCSubjectUnassigned, organizationID, binding.ActorID).Scan(&pending); err != nil {
+			return result, serializableTransactionError(err, errs.ErrUnavailable)
+		}
+	}
 	// An unchanged or older signed issuance still rechecks current authority,
 	// but must not rewrite the session and contend with parallel revalidation.
 	// Равное или старое подписанное время выпуска повторно проверяет полномочия,
@@ -235,7 +251,7 @@ func (repository *Repository) resolveStandardOIDCIdentityOnce(ctx context.Contex
 			return result, errs.ErrForbidden
 		}
 		binding.LastIssuedAt = input.IssuedAt
-	} else if !found {
+	} else if !found && !pending {
 		_, err := tx.Exec(ctx, queryStandardOIDCSessionInsert, pgx.StrictNamedArgs{
 			"revision": binding.Revision, "organization_id": organizationID, "subject_id": binding.ActorID, "issuer": input.Issuer,
 			"external_subject": input.Subject, "session_id": input.SessionID, "authenticated_at": input.AuthenticatedAt,
@@ -245,12 +261,12 @@ func (repository *Repository) resolveStandardOIDCIdentityOnce(ctx context.Contex
 			return result, serializableTransactionError(err, errs.ErrUnavailable)
 		}
 	}
-	var allowed bool
-	if err := tx.QueryRow(ctx, queryProofSubjectHasActiveBinding, organizationID, binding.ActorID).Scan(&allowed); err != nil {
-		return result, serializableTransactionError(err, errs.ErrUnavailable)
-	}
 	if err := tx.Commit(ctx); err != nil {
 		return result, serializableTransactionError(err, errs.ErrUnavailable)
+	}
+	if pending {
+		// Профиль и группы сохранены для назначения роли. Сессия приложения не создаётся.
+		return result, errs.ErrOIDCAccessPending
 	}
 	if !allowed {
 		// Наблюдения сохраняются для настройки admin, но session authority и browser cookie не выдаются.

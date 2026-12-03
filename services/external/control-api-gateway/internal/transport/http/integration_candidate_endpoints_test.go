@@ -241,16 +241,33 @@ func TestIntegrationCandidateDependentRowsKeepSelectedPins(t *testing.T) {
 	c = ic
 	capability := &cp.IntegrationCapability{Key: "github.read", Name: "Read", Operation: "github.read", TypedRisk: cp.IntegrationRisk_INTEGRATION_RISK_READ, ApprovalPolicy: cp.IntegrationApprovalPolicy_INTEGRATION_APPROVAL_POLICY_NONE, ResourceKind: cp.IntegrationResourceKind_INTEGRATION_RESOURCE_KIND_GITHUB_REPOSITORY}
 	capability.InputFields = []*cp.IntegrationConfigurationField{{Key: "limit", ValueType: "INTEGER", HasMinimum: true, Minimum: 0}}
-	v := &cp.ListIntegrationGrantCapabilityCandidatesResponse{Context: c, Pins: fixtureCandidatePins(c), ContextDigest: strings.Repeat("a", 64), Total: 1, Items: []*cp.IntegrationGrantCapabilityCandidate{{Capability: capability, Grantable: true, Reason: cp.IntegrationCandidateReason_INTEGRATION_CANDIDATE_REASON_READY, CurrentGrantRef: "igr_fixture01", CurrentGrantVersion: 3, Pins: fixtureCandidatePins(c)}}}
+	scope := map[string]string{"owner": "example", "repository": "operations"}
+	v := &cp.ListIntegrationGrantCapabilityCandidatesResponse{Context: c, Pins: fixtureCandidatePins(c), ContextDigest: strings.Repeat("a", 64), Total: 1, Items: []*cp.IntegrationGrantCapabilityCandidate{{Capability: capability, Grantable: true, Reason: cp.IntegrationCandidateReason_INTEGRATION_CANDIDATE_REASON_READY, CurrentGrantRef: "igr_fixture01", CurrentGrantVersion: 3, Pins: fixtureCandidatePins(c), ResourceScope: scope}}}
 	result, ok := candidatePageView(v, c, "GRANT", 3, 100)
 	if !ok {
 		t.Fatal("valid capability rejected")
 	}
-	capView := result["items"].([]any)[0].(map[string]any)["capability"].(map[string]any)
+	item := result["items"].([]any)[0].(map[string]any)
+	capView := item["capability"].(map[string]any)
 	field := capView["inputFields"].([]any)[0].(map[string]any)
 	if capView["approvalRequired"] != false || field["minimum"] != float64(0) || field["label"] != "" || field["help"] != "" || field["required"] != false {
 		t.Fatal("capability constraints or required zero values lost")
 	}
+	if projected := item["resourceScope"].(map[string]string); projected["owner"] != "example" || projected["repository"] != "operations" {
+		t.Fatal("selected public resource scope lost")
+	}
+	v.Items[0].Grantable = false
+	v.Items[0].Reason = cp.IntegrationCandidateReason_INTEGRATION_CANDIDATE_REASON_RECIPIENT_UNAVAILABLE
+	if _, ok := candidatePageView(v, c, "GRANT", 3, 100); ok {
+		t.Fatal("resource scope accepted for a denied candidate")
+	}
+	v.Items[0].ResourceScope = nil
+	if result, ok := candidatePageView(v, c, "GRANT", 3, 100); !ok || result["items"].([]any)[0].(map[string]any)["resourceScope"] != nil {
+		t.Fatal("denied candidate must omit scope")
+	}
+	v.Items[0].Grantable = true
+	v.Items[0].Reason = cp.IntegrationCandidateReason_INTEGRATION_CANDIDATE_REASON_READY
+	v.Items[0].ResourceScope = scope
 	v.Items[0].CurrentGrantVersion = 0
 	if _, ok := candidatePageView(v, c, "GRANT", 3, 100); ok {
 		t.Fatal("unversioned current grant accepted")

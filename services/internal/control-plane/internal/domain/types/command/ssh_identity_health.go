@@ -13,4 +13,5 @@ type SSHIdentityHealthComplete struct {
 	AttemptRef, SnapshotDigest, ObservedSubjectDigest string
 	Outcome                                           entity.PersonalIntegrationCredentialTestOutcome
 	QualifiedUntil                                    time.Time
+	TargetDisplay                                     managedssh.HealthTargetDisplay
 }

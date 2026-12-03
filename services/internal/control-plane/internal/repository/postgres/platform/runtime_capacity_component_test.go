@@ -80,6 +80,23 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 		t.Fatal("later blocked run was left falsely running")
 	}
 	execute(command.CancelRun, owner, "cancel-peer", &peer.Version, command.RunCommandInput{RunRef: peer.Ref})
+	for _, shortage := range []struct {
+		name  string
+		limit func(*command.RuntimeNodeCapacity)
+	}{
+		{"cpu", func(node *command.RuntimeNodeCapacity) { node.CPU = 100 }},
+		{"temporary-disk", func(node *command.RuntimeNodeCapacity) { node.Ephemeral = 256 << 20 }},
+	} {
+		blocked := capacity(8 << 30)
+		shortage.limit(&blocked.Nodes[0])
+		if pending := execute(command.ClaimExecution, worker, "wait-"+shortage.name, nil, command.LeaseInput{WorkloadInstance: "synthetic-resource-worker", Limit: 1, SchedulingCapacity: blocked}); len(pending.RuntimeItems) != 0 {
+			t.Fatalf("temporary shortage of %s admitted the run", shortage.name)
+		}
+		queued, err := service.GetRun(ctx, owner, bigRun.Ref)
+		if err != nil || queued.State != "QUEUED" || queued.QueueReason != "WAITING_RESOURCES" || queued.StartedAt != nil {
+			t.Fatalf("temporary shortage of %s lost the queue projection", shortage.name)
+		}
+	}
 	events, _, _, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: bigRun.Ref, Limit: 100})
 	if err != nil {
 		t.Fatal(err)
@@ -124,6 +141,9 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 	items = claim("released-capacity", 8<<30)
 	if len(items) != 1 || stringMap(items[0], "runRef") != bigRun.Ref {
 		t.Fatal("released capacity did not admit original queued run")
+	}
+	if len(claim("capacity-already-admitted", 8<<30)) != 0 || pool.QueryRow(ctx, queryRuntimeClaimFixtureGraphCounts, bigRun.Ref).Scan(&leases, &turns, &revisions) != nil || leases != 1 || turns != 1 || revisions != 1 {
+		t.Fatal("released headroom admitted more than one revision or lease")
 	}
 	read, err = service.GetRun(ctx, owner, bigRun.Ref)
 	if err != nil || read.QueueReason != "" || read.State != "RUNNING" || read.StartedAt == nil {

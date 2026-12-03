@@ -68,9 +68,12 @@ func testRoleImagePromotionScenario(t *testing.T, ctx context.Context, repositor
 	agent := createLifecycleAgent(t, ctx, platform, owner, projectResult.Project.Ref,
 		"role-image-promotion-agent", "Role image promotion specialist")
 	catalog, recipeInput := promotionComponentCatalog(t)
+	base := recipeInput.BaseImageReference + "@" + recipeInput.BaseImageDigest
+	recipeInput.Dockerfile = "# исходник ревизии\nFROM " + base + " AS build\nRUN printf proof >/tmp/input\n" +
+		"FROM " + base + "\nCOPY --from=build /tmp/input /tmp/output\n"
 	created, err := repository.Manage(ctx, roleimagerepo.ManageInput{
 		Principal: resolvedOwner, Action: "CREATE", ProjectRef: projectResult.Project.Ref,
-		RoleDefinitionRef: agent.RoleDefinitionRef, Name: "Promotion image", Recipe: recipeInput,
+		Name: "Promotion image", Recipe: recipeInput,
 		Mutation: roleImageTestMutation("role-image-promotion-create", "CREATE", nil),
 	})
 	if err != nil || created.Build == nil {
@@ -288,6 +291,9 @@ WHERE ref = $1`, artifact.Ref); err != nil {
 		readback.ActiveImageArtifactRef != artifact.Ref || readback.PromotedImageReference != promotedReference {
 		t.Fatalf("promoted active image readback mismatch: recipe=%#v artifact=%#v err=%v",
 			readback, activeArtifact, err)
+	}
+	if readback.RoleDefinitionRef != "" || readback.Input.Dockerfile != recipeInput.Dockerfile {
+		t.Fatal("published reusable recipe changed its role scope or source")
 	}
 	var requestState, requestReceipt, revisionRef, revisionReceipt, revisionArtifact string
 	var revisionSpec, revisionProvenance, revisionSource, revisionBuild, revisionManifest, revisionPromoted string

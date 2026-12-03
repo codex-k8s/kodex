@@ -242,7 +242,7 @@ onBeforeUnmount(() => store.dispose());
           <thead>
             <tr>
               <th scope="col">{{ t("catalog.table.name") }}</th>
-              <th scope="col">{{ t("roleImages.environment") }}</th>
+              <th scope="col">{{ t("roleImages.buildBase") }}</th>
               <th scope="col">{{ t("common.status") }}</th>
               <th scope="col">{{ t("roleImages.promotion") }}</th>
               <th scope="col">{{ t("roleImages.generation") }}</th>
@@ -270,9 +270,11 @@ onBeforeUnmount(() => store.dispose());
                     <small>{{
                       organizationScope
                         ? t("assistant.settings.systemScope")
-                        : (store.roleDefinitionByRef.get(
-                            recipe.roleDefinitionRef,
-                          )?.label ?? t("roleImages.unknownRole"))
+                        : recipe.roleDefinitionRef
+                          ? (store.roleDefinitionByRef.get(
+                              recipe.roleDefinitionRef,
+                            )?.label ?? t("roleImages.unknownRole"))
+                          : t("roleImages.reusableImage")
                     }}</small>
                   </div>
                 </div>

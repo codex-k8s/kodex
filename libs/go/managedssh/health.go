@@ -16,6 +16,20 @@ type HealthAdmission struct {
 type HealthObservation struct {
 	ObservedSubjectDigest string
 	QualifiedUntil        time.Time
+	TargetDisplay         HealthTargetDisplay
+}
+
+// HealthTargetDisplay holds only the address and non-root account from an authenticated operator profile.
+// HealthTargetDisplay хранит только адрес и непривилегированную учётную запись из подтверждённого профиля оператора.
+type HealthTargetDisplay struct {
+	Host  string
+	Login string
+}
+
+// Valid validates the literal display values without consulting a network or credential.
+// Valid проверяет буквальные значения для показа без доступа к сети или учётным данным.
+func (display HealthTargetDisplay) Valid() bool {
+	return qualificationAddress(display.Host) && qualificationUser(display.Login)
 }
 
 // HealthReceipt acknowledges the original owner test only; a discarded fact cannot become credential or resource authority.

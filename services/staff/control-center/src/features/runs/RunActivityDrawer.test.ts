@@ -694,8 +694,7 @@ describe("RunActivityDrawer", () => {
       [node],
       [{ ...event, execution: undefined, message: undefined }],
     );
-    expect(html).toContain("Показать предыдущие служебные записи");
-    expect(html).not.toContain("Служебная история без точной привязки");
+    expect(html).not.toContain("Показать предыдущие служебные записи");
     expect(html).not.toContain('data-turn-ref="trn_example"');
     expect(html).not.toContain('data-phase="COMMENTARY"');
   });
@@ -731,10 +730,7 @@ describe("RunActivityDrawer", () => {
   it("разделяет сообщения инициатора и агента без выдуманного tool-call", async () => {
     const html = await render();
 
-    expect(html).toContain("run-activity-drawer__session-filter");
-    expect(html).toContain("Все сессии");
-    expect(html).toContain("Записей: 2");
-    expect(html).toContain("Аналитик продаж · Выполняется");
+    expect(html).not.toContain("run-activity-drawer__session-filter");
     expect(html).not.toContain("run-session-strip");
     expect(html).toContain("Аналитик продаж");
     expect(html).toContain("Владелец");
