@@ -10,6 +10,7 @@ usage() {
   printf '%s\n' \
     "Usage: $0 [--env-file <path>] [--components <comma-list|all>] [--non-interactive]" \
     'Components: host,cert-manager,identity,trust,management,registry,arc,secrets,platform' \
+    'Interactive installation: install.sh --portable-wizard --help' \
     'Local delivery: install.sh --portable-release --help' >&2
 }
 
@@ -18,6 +19,10 @@ repository_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 if [[ "${1:-}" == --portable-release ]]; then
   shift
   exec "$repository_root/tools/install/portable-release.sh" "$@"
+fi
+if [[ "${1:-}" == --portable-wizard ]]; then
+  shift
+  exec python3 -B "$repository_root/tools/install/portable_wizard.py" "$@"
 fi
 env_file="$repository_root/.kodex-env"
 components=""

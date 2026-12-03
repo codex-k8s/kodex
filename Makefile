@@ -63,6 +63,7 @@ test-native-integration-egress: check-go-toolchain
 	@bash scripts/tests/native-integration-egress-test.sh
 
 test-web-only-release:
+	@$(MAKE) --no-print-directory test-portable-wizard
 	@timeout 30s python3 -B tools/install/test_image_policy_inputs.py
 	@timeout 30s python3 -B tools/install/test_native_integration_egress.py
 	@timeout 30s python3 -B tools/install/test_observability_qualification.py
@@ -94,6 +95,10 @@ test-web-only-release:
 	@timeout 60s node --test tools/release/oidc-endpoint.test.mjs tools/release/authority-policy-environment.test.mjs
 	@python3 scripts/tests/pwa-public-assets-test.py
 	@./scripts/tests/web-only-release-test.sh
+
+.PHONY: test-portable-wizard
+test-portable-wizard:
+	@timeout 360s python3 -B tools/install/test_portable_wizard.py
 
 .PHONY: test-model-catalog-authority-delivery
 test-model-catalog-authority-delivery: check-go-toolchain

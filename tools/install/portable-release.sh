@@ -7,6 +7,8 @@ fail() { printf 'Portable release failed: %s\n' "$*" >&2; exit 1; }
 mode=""
 context=""
 kubeconfig=""
+expected_cluster_uid=""
+expected_installation_namespace=""
 migration_adoption_dossier=""
 migration_adoption=false
 kubeconfig_arguments=()
@@ -46,6 +48,8 @@ while (($#)); do
     --assistant-readback-transport) assistant_readback_transport="${2:-}"; shift 2 ;;
     --mode) mode="${2:-}"; shift 2 ;;
     --context) context="${2:-}"; shift 2 ;;
+    --expected-cluster-uid) expected_cluster_uid="${2:-}"; shift 2 ;;
+    --expected-installation-namespace) expected_installation_namespace="${2:-}"; shift 2 ;;
     --render) render="${2:-}"; shift 2 ;;
     --render-sha256) expected_sha="${2:-}"; shift 2 ;;
     --preimage-directory) preimage="${2:-}"; shift 2 ;;
@@ -72,6 +76,8 @@ while (($#)); do
     --help)
       printf '%s\n' '  [--kubeconfig <absolute-file> --migration-adoption-dossier <absolute-private-json>; migrated-schema adoption]'
       printf '%s\n' '  [--assistant-readback-transport api-proxy|port-forward; default api-proxy]'
+      printf '%s\n' '  [--expected-cluster-uid <kube-system UID>; checks the target before each phase]'
+      printf '%s\n' '  [--expected-installation-namespace <kodex-system UID|absent>; apply only]'
       printf '%s\n' 'Usage: portable-release.sh --mode plan|preflight|apply|upgrade|resume-authority-bootstrap|resume-authority-published|resume-workloads|readback --render <yaml> --render-sha256 <64-hex> [--context <exact-context>]' \
         '  [--oidc-ca-file <pem>] [--ingress-controller <name> --ingress-namespace <name>]' \
         '  [--preimage-directory <new-private-directory>; required for apply/upgrade]'
@@ -104,6 +110,11 @@ case "$artifact_antivirus_mode" in required|disabled) ;; *) fail 'Artifact antiv
 [[ "$expected_sha" =~ ^[a-f0-9]{64}$ ]] || fail 'exact render digest is required'
 [[ -f "$render" && ! -L "$render" ]] || fail 'regular render file is required'
 [[ "$mode" == plan || -n "$context" ]] || fail 'exact context is required'
+[[ -z "$expected_cluster_uid" || "$expected_cluster_uid" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || fail 'cluster UID is invalid'
+if [[ -n "$expected_installation_namespace" ]]; then
+  [[ "$mode" == apply && -n "$expected_cluster_uid" ]] || fail 'namespace guard requires apply and a cluster UID'
+  [[ "$expected_installation_namespace" == absent || "$expected_installation_namespace" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || fail 'installation namespace UID is invalid'
+fi
 if [[ -n "$kubeconfig" ]]; then
   [[ "$kubeconfig" == /* && -f "$kubeconfig" && ! -L "$kubeconfig" ]] || fail 'explicit kubeconfig must be an absolute regular file'
   export KUBECONFIG="$kubeconfig"
@@ -211,6 +222,22 @@ python3 "$root/tools/install/native_integration_egress.py" --check --render "$te
 python3 "$root/tools/install/observability_qualification.py" --check --render "$temporary/render.yaml"
 [[ "$mode" != plan ]] || exit 0
 [[ "$(kubectl config current-context)" == "$context" ]] || fail 'current Kubernetes context mismatch'
+verify_target_cluster() {
+  if [[ -n "$expected_cluster_uid" ]]; then
+    local actual
+    actual=$(kubectl --context "$context" --request-timeout=15s get namespace kube-system -o jsonpath='{.metadata.uid}') || fail 'cannot read cluster UID'
+    [[ "$actual" == "$expected_cluster_uid" ]] || fail 'Kubernetes cluster UID mismatch'
+  fi
+}
+verify_installation_namespace() {
+  if [[ -n "$expected_installation_namespace" ]]; then
+    local actual
+    actual=$(kubectl --context "$context" --request-timeout=15s get namespace kodex-system --ignore-not-found -o jsonpath='{.metadata.uid}') || fail 'cannot read installation namespace UID'
+    [[ "${actual:-absent}" == "$expected_installation_namespace" ]] || fail 'installation namespace UID mismatch'
+  fi
+}
+verify_target_cluster
+verify_installation_namespace
 timeout 60s python3 "$root/tools/install/portable_preflight.py" \
   --render "$temporary/render.yaml" --sha256 "$expected_sha" --context "$context" "${arguments[@]}"
 [[ "$mode" != preflight ]] || exit 0
@@ -227,6 +254,7 @@ if [[ "$mode" == resume-workloads ]]; then
     --render "$temporary/render.yaml" --context "$context" "${previous_arguments[@]}" --clamav-mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --clamav-storage-profile "$clamav_storage_profile" "${completion_arguments[@]}"
 fi
 if [[ "$mode" == apply || "$mode" == upgrade || "$mode" == resume-authority-bootstrap || "$mode" == resume-authority-published || "$mode" == resume-workloads ]]; then
+  verify_target_cluster
   [[ -n "$preimage" && "$preimage" == /* && ! -e "$preimage" ]] || fail 'new absolute preimage directory is required'
   mkdir -m 0700 -- "$preimage"
   cp -- "$temporary/render.yaml" "$preimage/candidate-render.yaml"
@@ -246,6 +274,7 @@ if [[ "$mode" == apply || "$mode" == upgrade || "$mode" == resume-authority-boot
   done
   timeout 180s python3 "$root/tools/install/portable_state.py" inventory \
     --context "$context" --render "$temporary/render.yaml" --inventory "$preimage/resource-inventory.json"
+  verify_installation_namespace
   if [[ "$mode" != apply ]] && ((${#completion_arguments[@]} == 0)); then
     python3 "$root/tools/install/bootstrap_completion.py" capture --render "$temporary/render.yaml" --context "$context" --output "$preimage/bootstrap-completion.json"
     completion_sha=$(sha256sum "$preimage/bootstrap-completion.json" | awk '{print $1}')
@@ -260,6 +289,8 @@ if [[ "$mode" == apply || "$mode" == upgrade || "$mode" == resume-authority-boot
   [[ "$mode" != resume-authority-published ]] || phases=(prepare-preflight preflight resume-authority-published)
   [[ "$mode" != resume-workloads ]] || phases=(prepare-preflight preflight resume-workloads)
   for phase in "${phases[@]}"; do
+    verify_target_cluster
+    if [[ "$phase" == prepare-preflight ]]; then verify_installation_namespace; fi
     phase_arguments=()
     [[ "$mode" != upgrade ]] || phase_arguments+=(--existing-email-projection-only)
     if [[ "$phase" == apply ]]; then phase_arguments=(--bootstrap-completion-output "$preimage/bootstrap-completion.json"); fi
@@ -275,6 +306,7 @@ fi
 if [[ "$migration_adoption" == true ]]; then
   verify_migration_adoption readback
 fi
+verify_target_cluster
 timeout 180s python3 "$root/tools/install/portable_state.py" readback \
   --context "$context" --render "$temporary/render.yaml" "${completion_arguments[@]}"
 "$root/tools/install/deploy-platform.sh" --context "$context" --mode readback \
