@@ -245,105 +245,110 @@ export async function globalSearch(
 export async function vfsRead(page: Page, pin: FixturePin, paginate = false) {
   if (pin.kind !== "VFS" || !pin.projectRef || !pin.path)
     throw new FixtureUnavailable("MISSING");
+  const scope = { projectRef: pin.projectRef, path: pin.path };
   const query = new URLSearchParams({
     vfsTrail: JSON.stringify([{ path: pin.path, name: "QA fixture" }]),
     vfsState: pin.lifecycleState ?? "ACTIVE",
     view: "vfs",
   });
-  const response = await observeActionResponse(
-    page,
-    (value) =>
-      exactRead(value, "/api/v1/vfs/nodes", {
-        projectRef: pin.projectRef ?? "",
-        path: pin.path ?? "",
-        pageToken: "",
-      }),
-    () =>
-      visit(
-        page,
-        `/projects/${String(pin.projectRef)}/files?${query.toString()}`,
-      ).then(() => undefined),
-  );
-  checkCondition("HTTP_STATUS", response.status(), 200);
-  const body = (await response.json()) as {
-    items: Array<{ ref: string; version: number; name: string }>;
-    total: number;
-    nextPageToken: string;
+  const pages = new Map<string, Response>();
+  const listener = (value: Response) => {
+    if (!exactRead(value, "/api/v1/vfs/nodes", scope)) return;
+    const cursor = new URL(value.url()).searchParams.get("pageToken");
+    if (cursor && !pages.has(cursor)) pages.set(cursor, value);
   };
-  if (
-    !Array.isArray(body.items) ||
-    !Number.isSafeInteger(body.total) ||
-    typeof body.nextPageToken !== "string"
-  )
-    throw new Error("Invalid VFS page");
-  const index = body.items.findIndex(
-    (item) => item.ref === pin.ref && item.version === pin.version,
-  );
-  if (index < 0) throw new FixtureUnavailable("NOT_FOUND");
-  const rows = page.locator(".vfs-row");
-  await expect(rows).toHaveCount(body.items.length);
-  await rows.nth(index).click();
-  await expect(page.locator(".vfs-inspector")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.locator(".vfs-inspector")).toHaveCount(0);
-  if (paginate) {
-    if (!body.nextPageToken) throw new FixtureUnavailable("EMPTY_PAGE");
-    const next = await observeActionResponse(
+  page.on("response", listener);
+  try {
+    const response = await observeActionResponse(
       page,
       (value) =>
-        exactRead(value, "/api/v1/vfs/nodes", {
-          pageToken: body.nextPageToken,
-          projectRef: pin.projectRef ?? "",
-          path: pin.path ?? "",
-        }),
-      () => page.locator(".vfs-list > button").click(),
+        exactRead(value, "/api/v1/vfs/nodes", { ...scope, pageToken: "" }),
+      () =>
+        visit(
+          page,
+          `/projects/${scope.projectRef}/files?${query.toString()}`,
+        ).then(() => undefined),
     );
-    checkCondition("HTTP_STATUS", next.status(), 200);
-    const nextBody = (await next.json()) as {
-      items: Array<{ ref: string }>;
+    checkCondition("HTTP_STATUS", response.status(), 200);
+    const body = (await response.json()) as {
+      items: Array<{ ref: string; version: number; name: string }>;
       total: number;
+      nextPageToken: string;
     };
     if (
-      !Array.isArray(nextBody.items) ||
-      nextBody.total !== body.total ||
-      nextBody.items.some((item) =>
-        body.items.some((old) => old.ref === item.ref),
-      )
+      !Array.isArray(body.items) ||
+      !Number.isSafeInteger(body.total) ||
+      typeof body.nextPageToken !== "string"
     )
-      throw new Error("Invalid VFS cursor continuity");
-    await expect(rows).toHaveCount(body.items.length + nextBody.items.length);
-  }
-  if (pin.query) {
-    const found = await observeActionResponse(
-      page,
-      (value) =>
-        exactRead(value, "/api/v1/vfs/search", {
-          query: pin.query ?? "",
-          projectRef: pin.projectRef ?? "",
-        }),
-      () => page.locator(".vfs-search input").fill(pin.query ?? ""),
+      throw new Error("Invalid VFS page");
+    const index = body.items.findIndex(
+      (item) => item.ref === pin.ref && item.version === pin.version,
     );
-    checkCondition("HTTP_STATUS", found.status(), 200);
-    const clear = await observeActionResponse(
-      page,
-      (value) =>
-        exactRead(value, "/api/v1/vfs/nodes", {
-          projectRef: pin.projectRef ?? "",
-          path: pin.path ?? "",
-          pageToken: "",
-        }),
-      () => page.locator(".vfs-search input").fill(""),
+    if (index < 0) throw new FixtureUnavailable("NOT_FOUND");
+    const rows = page.locator(".vfs-row");
+    await rows.nth(index).click();
+    const inspector = page.locator(".vfs-inspector");
+    await expect(inspector.getByRole("heading")).toHaveText(
+      body.items[index]!.name,
     );
-    checkCondition("HTTP_STATUS", clear.status(), 200);
+    await page.keyboard.press("Escape");
+    await expect(inspector).toHaveCount(0);
+    if (paginate) {
+      if (!body.nextPageToken) throw new FixtureUnavailable("EMPTY_PAGE");
+      const sentinel = page.locator(".vfs-sentinel");
+      if (!pages.has(body.nextPageToken) && (await sentinel.count()))
+        await sentinel.scrollIntoViewIfNeeded();
+      await expect.poll(() => pages.has(body.nextPageToken)).toBe(true);
+      const next = pages.get(body.nextPageToken)!;
+      checkCondition("HTTP_STATUS", next.status(), 200);
+      const nextBody = (await next.json()) as {
+        items: Array<{ ref: string; name: string }>;
+        total: number;
+      };
+      if (
+        !Array.isArray(nextBody.items) ||
+        nextBody.items.length === 0 ||
+        nextBody.total !== body.total ||
+        nextBody.items.some((item) =>
+          body.items.some((old) => old.ref === item.ref),
+        )
+      )
+        throw new Error("Invalid VFS cursor continuity");
+      for (const [offset, item] of nextBody.items.entries())
+        await expect(
+          rows.nth(body.items.length + offset).locator("strong"),
+        ).toHaveText(item.name);
+    }
+    if (pin.query) {
+      const found = await observeActionResponse(
+        page,
+        (value) =>
+          exactRead(value, "/api/v1/vfs/search", {
+            query: pin.query ?? "",
+            projectRef: scope.projectRef,
+          }),
+        () => page.locator(".vfs-search input").fill(pin.query ?? ""),
+      );
+      checkCondition("HTTP_STATUS", found.status(), 200);
+      const clear = await observeActionResponse(
+        page,
+        (value) =>
+          exactRead(value, "/api/v1/vfs/nodes", { ...scope, pageToken: "" }),
+        () => page.locator(".vfs-search input").fill(""),
+      );
+      checkCondition("HTTP_STATUS", clear.status(), 200);
+    }
+    return {
+      exactVfsPin: true,
+      selectionAndEscape: true,
+      pagination: paginate,
+      searched: !!pin.query,
+      total: body.total,
+      ...(await geometry(page)),
+    };
+  } finally {
+    page.off("response", listener);
   }
-  return {
-    exactVfsPin: true,
-    selectionAndEscape: true,
-    pagination: paginate,
-    searched: !!pin.query,
-    total: body.total,
-    ...(await geometry(page)),
-  };
 }
 
 export async function kanbanPages(page: Page, pin: FixturePin) {
@@ -354,106 +359,77 @@ export async function kanbanPages(page: Page, pin: FixturePin) {
     ["WAITING_HUMAN"],
     ["SUCCEEDED", "FAILED", "CANCELLED"],
   ];
-  const initial = new Map<
-    number,
-    { items: Array<{ ref: string; projectRef: string }>; nextPageToken: string }
-  >();
-  const reads: Array<{ lane: number; cursor: string }> = [],
-    pending = new Set<Promise<void>>();
-  const readState = { failed: false };
-  const assertReadState = () => {
-    if (readState.failed) throw new Error("Invalid Kanban response");
-  };
+  const pages = new Map<string, Response>();
+  const pageKey = (lane: number, cursor: string) => `${String(lane)}:${cursor}`;
   const listener = (response: Response) => {
     if (!exactRead(response, "/api/v1/runs", { projectRef: pin.ref })) return;
-    const url = new URL(response.url()),
-      requested = url.searchParams.getAll("states").sort().join(",");
+    const params = new URL(response.url()).searchParams;
+    const requested = params.getAll("states").sort().join(",");
     const lane = states.findIndex(
       (value) => [...value].sort().join(",") === requested,
     );
     if (lane < 0) return;
-    const cursor = url.searchParams.get("pageToken") ?? "";
-    reads.push({ lane, cursor });
-    const read = response.json().then((raw: unknown) => {
-      if (
-        !raw ||
-        typeof raw !== "object" ||
-        !Array.isArray((raw as { items?: unknown }).items)
-      )
-        throw new Error("Invalid Kanban page");
-      const body = raw as {
-        items: Array<{ ref: string; projectRef: string }>;
-        nextPageToken: string;
-      };
-      if (body.items.some((item) => item.projectRef !== pin.ref))
-        throw new Error("Kanban scope mismatch");
-      if (!cursor) initial.set(lane, body);
-    });
-    pending.add(read);
-    void read
-      .catch(() => {
-        readState.failed = true;
-      })
-      .finally(() => pending.delete(read));
+    const key = pageKey(lane, params.get("pageToken") ?? "");
+    if (!pages.has(key)) pages.set(key, response);
   };
   page.on("response", listener);
   try {
     await visit(page, `/projects/${pin.ref}/runs`);
-    await expect.poll(() => initial.size).toBe(4);
-    await Promise.all(pending);
-    assertReadState();
-    const lanes = page.locator(".runs-lane__body");
-    await expect(lanes).toHaveCount(4);
-    for (const lane of [0, 1, 2, 3]) {
-      const before = initial.get(lane);
-      if (!before?.items.length || !before.nextPageToken)
-        throw new FixtureUnavailable("EMPTY_PAGE");
-      const otherBefore = reads.filter((value) => value.lane !== lane).length;
-      const next = await observeActionResponse(
-        page,
-        (value) =>
-          exactRead(value, "/api/v1/runs", {
-            projectRef: pin.ref,
-            pageToken: before.nextPageToken,
-          }) &&
-          new URL(value.url()).searchParams
-            .getAll("states")
-            .sort()
-            .join(",") === [...(states[lane] ?? [])].sort().join(","),
-        () =>
-          lanes.nth(lane).evaluate((node) => {
-            node.scrollTop = node.scrollHeight;
-            node.dispatchEvent(new Event("scroll"));
-          }),
-      );
-      checkCondition("HTTP_STATUS", next.status(), 200);
-      const body = (await next.json()) as {
-        items: Array<{ ref: string; projectRef: string }>;
+    const groups = page.locator(".runs-board tbody");
+    await expect(groups).toHaveCount(states.length);
+    const readPage = async (lane: number, cursor: string) => {
+      const key = pageKey(lane, cursor);
+      if (!pages.has(key)) {
+        const sentinel = groups.nth(lane).locator(".runs-board__sentinel");
+        await expect
+          .poll(async () => pages.has(key) || (await sentinel.count()) > 0)
+          .toBe(true);
+        if (!pages.has(key)) await sentinel.scrollIntoViewIfNeeded();
+      }
+      await expect.poll(() => pages.has(key)).toBe(true);
+      const response = pages.get(key)!;
+      checkCondition("HTTP_STATUS", response.status(), 200);
+      const body = (await response.json()) as {
+        items: Array<{ ref: string; projectRef: string; state: string }>;
+        nextPageToken: string;
       };
       if (
         !Array.isArray(body.items) ||
         body.items.some(
           (item) =>
-            item.projectRef !== pin.ref ||
-            before.items.some((old) => old.ref === item.ref),
+            item.projectRef !== pin.ref || !states[lane]?.includes(item.state),
         )
       )
-        throw new Error("Kanban page continuity failed");
-      checkCondition(
-        "UI_ACTION",
-        reads.filter((value) => value.lane !== lane).length,
-        otherBefore,
-      );
+        throw new Error("Run catalog scope mismatch");
+      return body;
+    };
+    for (const [lane] of states.entries()) {
+      const first = await readPage(lane, "");
+      if (!first.items.length || !first.nextPageToken)
+        throw new FixtureUnavailable("EMPTY_PAGE");
+      const next = await readPage(lane, first.nextPageToken);
+      if (!next.items.length) throw new FixtureUnavailable("EMPTY_PAGE");
+      if (
+        next.items.some((item) =>
+          first.items.some((previous) => previous.ref === item.ref),
+        )
+      )
+        throw new Error("Run catalog page continuity failed");
+      for (const item of next.items) {
+        const href = `/projects/${encodeURIComponent(pin.ref)}/runs/${encodeURIComponent(item.ref)}`;
+        await expect(
+          groups
+            .nth(lane)
+            .locator(`.runs-board__identity a[href=${JSON.stringify(href)}]`),
+        ).toHaveCount(1);
+      }
     }
-    await Promise.all(pending);
-    assertReadState();
     return {
-      independentColumns: 4,
+      independentCursors: states.length,
       exactServerCursors: true,
       ...(await geometry(page)),
     };
   } finally {
     page.off("response", listener);
-    await Promise.allSettled(pending);
   }
 }

@@ -203,7 +203,7 @@ for (const width of [1440, 768, 390])
     const writes = await component(page, (path, params) => {
       if (path === "/api/v1/system-assistant")
         return {
-          ref: "assistant",
+          ref: "assistant_fixture",
           version: 1,
           name: "Kodex",
           system: true,
@@ -437,7 +437,7 @@ test("populated: actual VFS selection search and independent cursor keep exact p
   });
   expect(writes()).toBe(0);
 });
-test("populated: actual Kanban reads four independent server cursors", async ({
+test("populated: grouped runs read four independent server cursors", async ({
   page,
 }) => {
   const writes = await component(page, (path, params) => {
@@ -479,6 +479,6 @@ test("populated: actual Kanban reads four independent server cursors", async ({
       ref: project,
       version: 1,
     }),
-  ).toMatchObject({ independentColumns: 4, exactServerCursors: true });
+  ).toMatchObject({ independentCursors: 4, exactServerCursors: true });
   expect(writes()).toBe(0);
 });
