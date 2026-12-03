@@ -156,8 +156,10 @@
                 "onUpdate:capabilityKey": (value) => {
                   grant.capabilityKey = value;
                 },
-                onSave: (value) => {
+                readConnection: async () => connection.value,
+                writeGrant: async (value) => {
                   savedGrant.value = value;
+                  return connection.value;
                 },
               }),
               h(

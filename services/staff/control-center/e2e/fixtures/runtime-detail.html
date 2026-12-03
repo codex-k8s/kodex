@@ -24,7 +24,24 @@
       configureApiClient();
       const router = createRouter({
         history: createMemoryHistory(),
-        routes: [{ path: "/", component: RuntimeDetailFixture }],
+        routes: [
+          { path: "/", component: RuntimeDetailFixture },
+          {
+            path: "/administration/providers",
+            name: "provider-accounts",
+            component: { render: () => null },
+          },
+          {
+            path: "/me/model-accounts",
+            name: "personal-provider-accounts",
+            component: { render: () => null },
+          },
+          {
+            path: "/configurations/:kind",
+            name: "configuration-catalog",
+            component: { render: () => null },
+          },
+        ],
       });
       await router.push("/");
       await router.isReady();

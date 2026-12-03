@@ -220,6 +220,25 @@ test("synthetic: ROLE_IMAGE открывает редактор образа в 
       await route.fulfill({ json: newProject });
       return true;
     }
+    if (
+      url.pathname === "/api/v1/administration/access/effective-access/query"
+    ) {
+      const body = route.request().postDataJSON() as {
+        target: { kind: string; projectRef?: string };
+        permissionKeys: string[];
+      };
+      await route.fulfill({
+        json: {
+          items: body.permissionKeys.map((permissionKey) => ({
+            permissionKey,
+            decision: "ALLOWED",
+            target: body.target,
+          })),
+          total: body.permissionKeys.length,
+        },
+      });
+      return true;
+    }
     return false;
   });
   await page.goto("/configurations/ROLE_IMAGE/new");

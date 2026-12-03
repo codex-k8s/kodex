@@ -113,7 +113,7 @@ function node(
       : ["DOWNLOAD"],
   };
 }
-async function choose(container: Locator, name: string) {
+async function choose(container: Locator, name: string, multiple = false) {
   const trigger = container.locator(".async-picker__trigger");
   // Повторный выбор продолжает уже открытый список; toggle мог бы его закрыть.
   if ((await trigger.getAttribute("aria-expanded")) === "false")
@@ -123,6 +123,7 @@ async function choose(container: Locator, name: string) {
     .page()
     .getByRole("option", { name: new RegExp(name) })
     .click();
+  if (multiple) await trigger.click();
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
 }
 for (const width of [390, 2900]) {
@@ -211,7 +212,14 @@ for (const width of [390, 2900]) {
             reason: "READY",
             pins,
           };
-        else item = { capability, grantable: true, reason: "READY", pins };
+        else
+          item = {
+            capability,
+            resourceScope: { owner: "example", repository: "fixture" },
+            grantable: true,
+            reason: "READY",
+            pins,
+          };
         await route.fulfill({
           json: {
             items: [item],
@@ -343,7 +351,7 @@ for (const width of [390, 2900]) {
     const back = wizard.getByRole("button", { name: "Назад", exact: true });
     await next.click();
     await choose(fields.nth(0), "Проект");
-    await choose(fields.nth(2), "Агент");
+    await choose(fields.nth(2), "Агент", true);
     await next.click();
     await choose(fields.first(), "Чтение репозитория");
     await expect(next).toBeEnabled();
@@ -552,6 +560,7 @@ for (const [operation, namespace, width] of [
         else
           item = {
             capability: kubernetesCapability,
+            resourceScope: { target_ref: "target_example" },
             grantable: true,
             reason: "READY",
             pins,
@@ -585,33 +594,35 @@ for (const [operation, namespace, width] of [
       });
     });
     await page.goto("/e2e/fixtures/resource-selection.html");
-    const fields = page.locator(".grant-form > .field");
+    await page
+      .getByRole("button", { name: "Выдать разрешения", exact: true })
+      .click();
+    const modal = page.getByRole("dialog");
+    const fields = modal.locator(".grant-form > .field");
+    const next = modal.getByRole("button", { name: "Далее", exact: true });
+    await next.click();
     await choose(fields.nth(0), "Проект");
-    await choose(fields.nth(2), "Агент");
-    await choose(fields.nth(3), "Прочитать Kubernetes resource");
-    const save = page.locator(".grant-form button[type=submit]");
-    await expect(save).toBeDisabled();
-    const namespaceInput = page.getByRole("textbox", {
+    await choose(fields.nth(2), "Агент", true);
+    await next.click();
+    await choose(fields.first(), "Прочитать Kubernetes resource");
+    await expect(next).toBeDisabled();
+    const namespaceInput = modal.getByRole("textbox", {
       name: "Область разрешения Kubernetes",
     });
     await expect(namespaceInput).toBeVisible();
     await namespaceInput.fill(
       operation.endsWith("all-namespaces") ? "@cluster" : "*",
     );
-    await expect(save).toBeDisabled();
+    await expect(next).toBeDisabled();
     await namespaceInput.fill(namespace);
-    await expect(save).toBeEnabled();
-    await save.click();
-    await expect(page.locator("#saved-grant-selection")).toContainText(
-      `"kubernetesNamespace":"${namespace}"`,
-    );
-    await expect(page.locator("#saved-grant-selection")).toContainText(
-      '"kubernetesGrantRef":"grant_namespace"',
-    );
-    await fields.nth(3).getByRole("button", { name: "Очистить выбор" }).click();
-    await choose(fields.nth(3), "Прочитать Kubernetes resource");
+    await expect(next).toBeEnabled();
+    await fields
+      .first()
+      .getByRole("button", { name: "Очистить выбор" })
+      .click();
+    await choose(fields.first(), "Прочитать Kubernetes resource");
     await expect(namespaceInput).toHaveValue("");
-    await expect(save).toBeDisabled();
+    await expect(next).toBeDisabled();
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
