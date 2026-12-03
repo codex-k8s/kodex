@@ -89,16 +89,15 @@ const diagnostics = computed(
     [],
 );
 
-const diagnosticLabels = {
+const diagnosticLabels: Partial<Record<string, string>> = {
   PROMPT_TEMPLATE_VARIABLE_UNKNOWN: "agents.liveInstructionUnknownVariable",
   PROMPT_TEMPLATE_SYNTAX_INVALID: "agents.liveInstructionSyntaxError",
   PERMISSION_REQUIRED: "agents.liveInstructionPermissionRequired",
   RUNTIME_CONTEXT_REQUIRED: "agents.liveInstructionRuntimeRequired",
-} as const;
+};
 
 function diagnosticLabel(diagnostic: PromptTemplateDiagnostic): string {
-  const key =
-    diagnosticLabels[diagnostic.code as keyof typeof diagnosticLabels];
+  const key = diagnosticLabels[diagnostic.code];
   return key ? t(key) : diagnostic.message;
 }
 

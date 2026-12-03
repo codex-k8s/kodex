@@ -152,7 +152,7 @@ watch(
     const refs = [...selectedRefs.value];
     const controller = new AbortController();
     cleanup(() => controller.abort());
-    if (key !== previous?.[0] || context !== previous?.[2]) {
+    if (key !== previous[0] || context !== previous[2]) {
       resolved.value = {};
       failedSelection.value = new Set();
     }
