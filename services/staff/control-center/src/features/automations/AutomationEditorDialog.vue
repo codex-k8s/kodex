@@ -24,6 +24,7 @@ import type {
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import type { AsyncEntityOption } from "@/shared/ui/async-entity-picker";
+import { requestConfirmation } from "@/shared/ui/confirmation";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 
@@ -38,7 +39,7 @@ const emit = defineEmits<{
   close: [];
   submit: [input: ScheduleInput, current?: Schedule];
 }>();
-const { locale } = useI18n();
+const { locale, t } = useI18n();
 const fieldPrefix = `automation-editor-${useId()}`;
 const initial = props.schedule ? scheduleInput(props.schedule) : undefined;
 const baseInput = { ...(initial?.input ?? {}) };
@@ -68,6 +69,27 @@ const form = reactive({
     initial?.notificationPolicy ??
     ("CONTROL_CENTER_ONLY" as ScheduleInput["notificationPolicy"]),
 });
+const initialForm = JSON.stringify(form);
+let confirmingClose = false;
+
+async function close(): Promise<void> {
+  if (props.busy || confirmingClose) return;
+  if (JSON.stringify(form) === initialForm) {
+    emit("close");
+    return;
+  }
+  confirmingClose = true;
+  const confirmed = await requestConfirmation({
+    title: t("automations.unsavedChanges"),
+    message: t("automations.discardChanges"),
+    confirmLabel: t("automations.closeWithoutSaving"),
+    cancelLabel: t("automations.continueEditing"),
+    tone: "danger",
+  });
+  confirmingClose = false;
+  if (confirmed) emit("close");
+}
+
 const custom = computed(() =>
   locale.value.startsWith("en")
     ? {
@@ -227,6 +249,7 @@ watch(draftInput, () => emit("change"), { deep: true });
 function submit(): void {
   if (
     props.busy ||
+    confirmingClose ||
     previewBusy.value ||
     !preview.value ||
     previewProblem.value ||
@@ -248,7 +271,7 @@ function submit(): void {
     :title="schedule ? custom.editTitle : $t('automations.new')"
     :busy="busy"
     size="lg"
-    @close="emit('close')"
+    @close="close"
   >
     <form
       id="automation-editor-form"
@@ -490,12 +513,7 @@ function submit(): void {
       <ProblemNotice v-if="problem" :problem="problem" compact />
     </form>
     <template #actions>
-      <button
-        class="button"
-        type="button"
-        :disabled="busy"
-        @click="emit('close')"
-      >
+      <button class="button" type="button" :disabled="busy" @click="close">
         {{ $t("common.cancel") }}
       </button>
       <button

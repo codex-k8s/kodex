@@ -4,8 +4,8 @@ title: Опциональный профиль внешней инфрастру
 type: runbook
 status: approved
 owner: sre
-version: 1.6.11
-updated: 2026-11-14
+version: 1.7.0
+updated: 2026-12-03
 ---
 
 # Опциональный профиль внешней инфраструктуры
@@ -360,6 +360,73 @@ origin, ingress и Kubernetes API inputs, добавив `--deployment-profile`.
 External identity задаёт OIDC inputs из профиля; CLI workload selectors в этом
 режиме запрещены. Immutable runtime ConfigMap получает новое имя и ссылку,
 revision согласуется с readiness. Профиль и его digest сохраняются в render.
+
+### Терминальный мастер
+
+Подготовьте Kubernetes, выбранные IdP и ingress, хранилище, registry и exact
+render штатного выпуска. Запускайте мастер на рабочем месте оператора с
+доступом к целевому кластеру и приватным kubeconfig.
+
+```sh
+installation_state=$(mktemp -d)
+./install.sh --portable-wizard --state-directory "$installation_state"
+```
+
+1. Выберите встроенный Keycloak или внешний OIDC, затем HTTPS в кластере или
+   внешний HTTPS-прокси с HTTP/80. Укажите render, его SHA-256 из ведомости
+   поставки и контекст. Внешние варианты запрашивают только нужные им CA и
+   имена ресурсов ingress. Для собственного HTTPS укажите допустимые IPv4 и
+   IPv6 для публичного DNS. Выбор сверяется с профилем внутри render. Режимы
+   антивируса, хранения его базы и проекции политики берутся из render.
+2. Просмотрите профиль, UID кластера, SHA исходников и ведомости выпуска,
+   миграции, классы хранения и журнал образов. Проверки Kubernetes, внешнего
+   OIDC и доверия proxy выполняются до применения. Перед свежей установкой
+   штатный preflight также проверяет подготовленные Secrets, доступ к DNS и
+   HTTP-01 для собственного HTTPS, принадлежность ресурсов и server dry-run.
+   Выдача томов, доступ из Pod и вход требуют живой проверки.
+3. Введите точное имя проверенного контекста для запуска установки. Enter
+   завершает мастер с сохранённым планом. На существующей установке мастер
+   предлагает сверить фактическое состояние. Изменение установленной версии
+   выполняется штатным путём обновления конкретного release.
+
+Для CI и повторной проверки используйте те же фазы с сохранённым профилем.
+
+```sh
+./install.sh --portable-wizard --state-directory "$installation_state" \
+  --config "$installation_state/installation.json" --phase plan
+./install.sh --portable-wizard --state-directory "$installation_state" \
+  --config "$installation_state/installation.json" --phase preflight
+./install.sh --portable-wizard --state-directory "$installation_state" \
+  --config "$installation_state/installation.json" --phase apply
+./install.sh --portable-wizard --state-directory "$installation_state" \
+  --config "$installation_state/installation.json" --phase readback
+```
+
+Команда `preflight` нужна для нового каталога состояния. Если мастер уже
+закончил эту фазу, используйте его `preflight.json`. Перед apply мастер сверяет
+тот же профиль, UID кластера и namespace, kubeconfig, CA и классы хранения.
+Каждая рабочая фаза использует временный приватный снимок kubeconfig со
+ссылочными TLS-материалами и отдельно закреплённый CA внешнего OIDC. Снимок
+удаляется после команды и не входит в профиль или журнал. Ошибку ввода можно
+исправить в том же каталоге до получения успешной квитанции.
+
+После `preimage/apply-started.sha256` повтор сверяет exact readback. Если
+попытка остановилась до этой отметки, повторная команда сохраняет старый
+`preimage` отдельно и повторно запускает проверки перед записью. При частичном
+применении используйте сохранённые журналы и соответствующую стадию `resume-*`
+из инструкции ниже.
+
+`installation.json` можно перенести в новый приватный каталог и использовать
+с `--config`. Это несекретные параметры и пути оператора. На новом хосте
+укажите там новые пути к материалам из штатного защищённого хранилища и
+заново выполните `preflight`. Данные PostgreSQL, файлы и настройки платформы
+восстанавливаются по [проверке backup и restore](backup-controller.md).
+Сохранённый `preimage` содержит render и технические метаданные установки.
+Его применимость к возврату определяется совместимостью схемы и выпуском.
+
+Для мастера сверены официальные справочники
+[StorageClass](https://kubernetes.io/docs/concepts/storage/storage-classes/) и
+[Python subprocess](https://docs.python.org/3/library/subprocess.html).
 
 Локальный путь принимает уже полученный exact render:
 

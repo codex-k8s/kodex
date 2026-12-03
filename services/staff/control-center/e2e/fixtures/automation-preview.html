@@ -14,6 +14,7 @@
       import { loadRuntimeConfig } from "../../src/shared/config/runtime";
       import { configureApiClient } from "../../src/shared/api/client";
       import AutomationEditorDialog from "../../src/features/automations/AutomationEditorDialog.vue";
+      import ConfirmDialogHost from "../../src/shared/ui/ConfirmDialogHost.vue";
       import "../../src/app/styles/base.css";
       await loadRuntimeConfig();
       configureApiClient();
@@ -21,17 +22,26 @@
         await fetch("/api/v1/schedules/schedule_preview")
       ).json();
       const submitted = ref();
+      const editorOpen = ref(true);
       const app = createApp({
         setup() {
           return () =>
             h("main", [
-              h(AutomationEditorDialog, {
-                projectRef: schedule.projectRef,
-                schedule,
-                onSubmit: (input) => {
-                  submitted.value = input;
-                },
-              }),
+              editorOpen.value
+                ? h(AutomationEditorDialog, {
+                    projectRef: schedule.projectRef,
+                    schedule,
+                    onClose: () => (editorOpen.value = false),
+                    onSubmit: (input) => {
+                      submitted.value = input;
+                    },
+                  })
+                : h(
+                    "button",
+                    { onClick: () => (editorOpen.value = true) },
+                    "Изменить автоматизацию",
+                  ),
+              h(ConfirmDialogHost),
               h(
                 "output",
                 { id: "submitted", hidden: true },

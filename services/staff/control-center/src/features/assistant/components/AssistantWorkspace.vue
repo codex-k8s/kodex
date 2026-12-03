@@ -4035,13 +4035,15 @@ onBeforeUnmount(() => {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+@media (max-width: 900px) {
+  .assistant-fab {
+    right: 16px;
+    bottom: calc(var(--mobile-tabs-height) + 14px);
+  }
+}
 @media (max-width: 720px) {
   .assistant-setup-guide ol {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .assistant-fab {
-    right: 16px;
-    bottom: calc(76px + env(safe-area-inset-bottom));
   }
   .assistant-drawer {
     left: 0;

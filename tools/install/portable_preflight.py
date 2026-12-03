@@ -60,6 +60,35 @@ def verify_documents(profile, discovery, jwks):
                 and k.get("kid") and k.get("n") and k.get("e") for k in jwks["keys"]), "OIDC_SIGNING_KEYS_REQUIRED")
 
 
+def summarize_resources(resources):
+    claims = []
+    images = set()
+    for resource in resources:
+        kind = resource["kind"]
+        spec = resource.get("spec", {})
+        if kind == "PersistentVolumeClaim":
+            claims.append(spec)
+        if kind == "StatefulSet":
+            claims.extend(template["spec"] for template in spec.get("volumeClaimTemplates", []))
+        if kind == "Pod":
+            pod = spec
+        elif kind == "CronJob":
+            pod = spec["jobTemplate"]["spec"]["template"]["spec"]
+        elif kind in {"Deployment", "StatefulSet", "DaemonSet", "Job"}:
+            pod = spec["template"]["spec"]
+        else:
+            continue
+        images.update(container["image"] for field in ("containers", "initContainers") for container in pod.get(field, []))
+        for volume in pod.get("volumes", []):
+            if "ephemeral" in volume:
+                claims.append(volume["ephemeral"]["volumeClaimTemplate"]["spec"])
+
+    classes = sorted({claim["storageClassName"] for claim in claims if claim.get("storageClassName")})
+    return {"images": sorted(images), "storage": {"classes": classes,
+            "usesDefaultClass": any("storageClassName" not in claim for claim in claims),
+            "usesStaticVolumes": any(claim.get("storageClassName") == "" for claim in claims)}}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--render", required=True)
@@ -82,8 +111,12 @@ def main():
         image_policy_inputs.validate_render(resources)
         profile = read_render_profile(resources)
         if args.plan:
+            record = next(resource["data"] for resource in resources if resource["kind"] == "ConfigMap"
+                          and resource["metadata"]["name"] == "kodex-installation-profile")
             print(json.dumps({"status": "PLANNED", "renderSHA256": args.sha256,
-                              "identityMode": profile["identity"]["mode"], "publicTLSMode": profile["public_tls"]["mode"]}))
+                              "identityMode": profile["identity"]["mode"], "publicTLSMode": profile["public_tls"]["mode"],
+                              "sourceSHA": record["source.sha"], "releaseLockSHA256": record["release-lock.sha256"],
+                              "schemaHeads": json.loads(record["schema-heads.json"]), **summarize_resources(resources)}))
             return
         require(args.context, "EXACT_CONTEXT_REQUIRED")
         def kube(arguments):

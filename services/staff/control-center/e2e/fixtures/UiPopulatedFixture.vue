@@ -5,6 +5,10 @@ import CodeEditor from "../../src/shared/ui/CodeEditor.vue";
 import VfsBrowser from "../../src/features/files/VfsBrowser.vue";
 import RunsPage from "../../src/pages/RunsPage.vue";
 import AssistantWorkspace from "../../src/features/assistant/components/AssistantWorkspace.vue";
+import { usePlatformStore } from "../../src/features/platform/store";
+import { runLaneStates } from "../../src/features/workboard/run-board";
+import { selectProjectRef } from "../../src/shared/project-context";
+import { syntheticCatalogRun } from "./catalog-run";
 const route = useRoute();
 const source = ref("FROM scratch\n");
 const projectRef = computed(() =>
@@ -12,6 +16,23 @@ const projectRef = computed(() =>
     ? route.params.projectRef
     : undefined,
 );
+const runsProject = projectRef.value;
+if (runsProject && route.path.endsWith("/runs")) {
+  selectProjectRef(runsProject);
+  usePlatformStore().applyPlatformSnapshot("RUN", runsProject, {
+    catalog: {
+      runs: Object.values(runLaneStates).flatMap(([state], lane) =>
+        Array.from({ length: 20 }, (_, index) => ({
+          ...syntheticCatalogRun(lane * 100 + index, runsProject),
+          state,
+        })),
+      ),
+      page: { nextPageToken: "fixture_more" },
+      gates: [],
+      gatesPage: {},
+    },
+  });
+}
 const context = computed(() => ({
   route: route.path,
   entityKind: projectRef.value ? "PROJECT" : "HOME",

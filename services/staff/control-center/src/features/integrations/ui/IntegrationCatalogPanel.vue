@@ -653,6 +653,7 @@ function categoryLabel(category: string): string {
     align-items: stretch;
     flex-direction: column;
   }
+  .search-field,
   .category-field {
     flex-basis: auto;
   }

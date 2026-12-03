@@ -313,12 +313,18 @@ describe("integrations presentation model", () => {
       },
     });
 
-    expect(publicIntegrationConfiguration(source, sourceDefinition)).toEqual([
-      { key: "enabled", label: "enabled", value: "true" },
-      { key: "owner", label: "Владелец", value: "example-org" },
-    ]);
-    expect(
-      JSON.stringify(publicIntegrationConfiguration(source, sourceDefinition)),
-    ).not.toContain("must-not-render");
+    const entries = publicIntegrationConfiguration(source, sourceDefinition);
+    expect(entries).toHaveLength(2);
+    expect(entries).toContainEqual({
+      key: "enabled",
+      label: "enabled",
+      value: "true",
+    });
+    expect(entries).toContainEqual({
+      key: "owner",
+      label: "Владелец",
+      value: "example-org",
+    });
+    expect(JSON.stringify(entries)).not.toContain("must-not-render");
   });
 });
