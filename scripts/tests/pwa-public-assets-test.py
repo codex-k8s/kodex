@@ -118,6 +118,10 @@ def http_fixture(directory, resources):
     for asset in ASSETS:
         shutil.copyfile(PUBLIC / asset[1:], assets / asset[1:])
     (assets / "index.html").write_text("<html>Private fixture shell</html>")
+    worker = "/assets/fixture-pdf-worker.mjs"
+    worker_content = b"export const fixture = true;\n"
+    (assets / "assets").mkdir()
+    (assets / worker[1:]).write_bytes(worker_content)
     # Внешний OIDC/provider не вызывается. Только контракт /auth 202/401.
     proxy_cookie = "_kodex_control_center_oauth2"
     cookie_maps = []
@@ -260,6 +264,13 @@ def http_fixture(directory, resources):
         for path in ("/", "/config/runtime-config.json", "/api/v1/bootstrap"):
             assert request(path, True)[0] == 200, path
             count += 1
+        assert request(worker)[0] == 302, worker
+        status, headers, body = request(worker, True)
+        assert status == 200 and body == worker_content, worker
+        assert headers["Content-Type"].split(";")[0] == "application/javascript", worker
+        assert "immutable" in headers["Cache-Control"], worker
+        assert request("/assets/absent-pdf-worker.mjs", True)[0] == 404
+        count += 3
         for path in ASSETS:
             present = assets / path[1:]
             hidden = assets / (path[1:] + ".fixture-missing")
