@@ -686,7 +686,8 @@ function capabilityPreview(connection: IntegrationConnection): string {
   gap: 12px;
 }
 .connection-toolbar .connection-search {
-  flex: 1;
+  flex: 1 1 16rem;
+  min-width: 0;
 }
 .connection-toolbar .result-count {
   margin-inline-start: auto;

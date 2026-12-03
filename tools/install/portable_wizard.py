@@ -4,15 +4,21 @@ import argparse
 from contextlib import contextmanager
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
 
+import yaml
+
+import clamav_profile
+import image_policy_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
 FORMAT = "kodex.portable-wizard/v1"
@@ -29,7 +35,10 @@ OPTIONS = {
     "clamav_storage_profile": ("shared-rwx", "node-local-rwo"),
 }
 INGRESS = ("ingress_namespace", "ingress_deployment", "ingress_service")
-OPTIONAL = set(OPTIONS) | set(INGRESS) | {"oidc_ca_file"}
+TLS_IPS = {"tls_ipv4": (4, "KODEX_PUBLIC_TLS_ALLOWED_IPV4_ADDRESSES"),
+           "tls_ipv6": (6, "KODEX_PUBLIC_TLS_ALLOWED_IPV6_ADDRESSES")}
+FLAGS = set(OPTIONS) | set(INGRESS) | {"oidc_ca_file"}
+OPTIONAL = FLAGS | set(TLS_IPS)
 
 
 class Rejected(Exception):
@@ -84,6 +93,13 @@ def read_json(path):
     return json.loads(read_file(path, 256 * 1024, private=True), object_pairs_hook=unique_fields)
 
 
+def input_bytes(config, name, limit, *, private=False):
+    try:
+        return read_file(path_of(config[name]), limit, private=private)
+    except (OSError, Rejected):
+        raise Rejected(f"{name.upper()}_FILE_UNAVAILABLE") from None
+
+
 def write_json(path, value):
     require(not path.exists() and not path.is_symlink(), "RECEIPT_ALREADY_EXISTS")
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
@@ -106,6 +122,7 @@ def lock_directory(state):
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Rejected("WORK_DIRECTORY_IN_USE") from None
+        os.set_inheritable(descriptor, True)
         yield
     finally:
         os.close(descriptor)
@@ -128,16 +145,51 @@ def validate(config):
         require(re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", config[name]), "PROXY_RESOURCE_NAME_REJECTED")
     for name, options in OPTIONS.items():
         require(name not in config or config[name] in options, "PORTABLE_OPTION_REJECTED")
+    for name in config.keys() & TLS_IPS.keys():
+        require(config["tls"] == "managed", "MANAGED_TLS_ADDRESSES_ONLY")
+        try:
+            addresses = [ipaddress.ip_address(part) for part in config[name].split(",")]
+        except ValueError:
+            raise Rejected("PUBLIC_TLS_ADDRESS_LIST_REJECTED") from None
+        require(len(set(addresses)) == len(addresses) and
+                all(address.version == TLS_IPS[name][0] and "%" not in str(address) for address in addresses),
+                "PUBLIC_TLS_ADDRESS_LIST_REJECTED")
     return config
 
 
-def installer(config, mode, state, *, target=None):
+def render_options(config):
+    raw = input_bytes(config, "render", 32 * 1024 * 1024)
+    require(checksum(raw) == config["render_sha256"], "RENDER_DIGEST_MISMATCH")
+    try:
+        resources = [resource for resource in yaml.safe_load_all(raw) if resource is not None]
+        owner = clamav_profile.one(resources, 'Deployment', 'control-plane')
+        annotations = owner['metadata'].get('annotations', {})
+        main = next(container for container in owner['spec']['template']['spec']['containers']
+                    if container['name'] == 'control-plane')
+        observed = {
+            "clamav_mode": annotations.get(clamav_profile.ANNOTATION, "enabled"),
+            "clamav_storage_profile": annotations.get(clamav_profile.STORAGE_ANNOTATION, "shared-rwx"),
+            "artifact_antivirus_mode": next((row["value"] for row in main.get("env", [])
+                if row["name"] == "CONTROL_PLANE_ARTIFACT_ANTIVIRUS_MODE"), "required"),
+            "image_policy_inputs_mode": "versioned" if image_policy_inputs.validate_render(resources) else "direct",
+        }
+    except (yaml.YAMLError, clamav_profile.Rejected, StopIteration, KeyError, TypeError):
+        raise Rejected("RENDER_PROFILE_UNAVAILABLE") from None
+    result = dict(config)
+    for name, value in observed.items():
+        require(value in OPTIONS[name] and (name not in config or config[name] == value), "RENDER_OPTION_MISMATCH")
+        if value != OPTIONS[name][0] or name in config:
+            result[name] = value
+    return result
+
+
+def installation_command(config, mode, state, *, target):
     cmd = [str(ROOT / "install.sh"), "--portable-release", "--mode", mode,
            "--render", config["render"], "--render-sha256", config["render_sha256"]]
     if mode != "plan":
         cmd += ["--kubeconfig", config["kubeconfig"], "--context", config["context"],
                 "--expected-cluster-uid", target["clusterUID"]]
-    for name in sorted(config.keys() & OPTIONAL):
+    for name in sorted(config.keys() & FLAGS):
         cmd += ["--" + name.replace("_", "-"), config[name]]
     preimage = state / "preimage"
     if mode == "apply":
@@ -148,12 +200,31 @@ def installer(config, mode, state, *, target=None):
         digest = checksum(read_file(receipt, 4 * 1024 * 1024, private=True))
         cmd += ["--bootstrap-completion-receipt", str(receipt), "--bootstrap-completion-sha256", digest]
 
+    return cmd
+
+
+def invoke_installer(config, mode, state, *, target):
+    cmd = installation_command(config, mode, state, target=target)
+    variables = os.environ | {environment: config.get(name, "") for name, (_, environment) in TLS_IPS.items()}
     with tempfile.NamedTemporaryFile(prefix=mode + "-", suffix=".log", dir=state, delete=False) as log:
         print(f"{mode} → {log.name}", file=sys.stderr, flush=True)
-        result = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, check=False)
-        require(result.returncode == 0, mode.upper() + "_FAILED")
+        # Дочерняя установка удерживает блокировку каталога, даже если мастер был прерван.
+        with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=variables,
+                              close_fds=False, start_new_session=True) as process:
+            try:
+                result = process.wait()
+            except KeyboardInterrupt:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                    process.wait(timeout=15)
+                except ProcessLookupError:
+                    pass
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                raise
+        require(result == 0, mode.upper().replace("-", "_") + "_FAILED")
         log.seek(0)
-        if mode in {"plan", "preflight"}:
+        if mode in {"plan", "preflight", "preflight-install"}:
             keyword = "PLANNED" if mode == "plan" else "PREFLIGHT_PASSED"
             entries = []
             for line in log:
@@ -166,12 +237,52 @@ def installer(config, mode, state, *, target=None):
     return None
 
 
-def kubectl(config, *args):
+def installer(config, mode, state, *, target=None):
+    if mode == "plan":
+        return invoke_installer(config, mode, state, target=target)
+    with sealed_connection(config) as (pinned, fingerprints):
+        require(all(target[name] == value for name, value in fingerprints.items()), "CONNECTION_MATERIAL_CHANGED")
+        return invoke_installer(pinned, mode, state, target=target)
+
+
+def kubectl_bytes(config, *args):
     command = ["kubectl", "--kubeconfig", config["kubeconfig"], "--context", config["context"],
                "--request-timeout=12s", *args]
     result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=16, check=False)
-    require(result.returncode == 0, "KUBERNETES_READ_FAILED")
-    return json.loads(result.stdout) if result.stdout.strip() else None
+    require(result.returncode == 0, "KUBECONFIG_VIEW_FAILED" if args[0] == "config" else "KUBERNETES_READ_FAILED")
+    return result.stdout
+
+
+def kubectl(config, *args):
+    raw = kubectl_bytes(config, *args)
+    return json.loads(raw) if raw.strip() else None
+
+
+@contextmanager
+def sealed_connection(config):
+    kube_digest = checksum(input_bytes(config, "kubeconfig", 4 * 1024 * 1024, private=True))
+    # kubectl переносит referenced CA/client TLS в приватный снимок. Его stdout не попадает в журнал.
+    flattened = kubectl_bytes(config, "config", "view", "--minify", "--flatten", "--raw", "-o", "json")
+    require(len(flattened) <= 8 * 1024 * 1024, "KUBECONFIG_SNAPSHOT_REJECTED")
+    snapshot = json.loads(flattened)
+    require(snapshot.get("current-context") == config["context"] and len(snapshot.get("contexts", [])) == 1 and
+            snapshot["contexts"][0]["name"] == config["context"], "KUBECONFIG_CONTEXT_MISMATCH")
+    require(checksum(input_bytes(config, "kubeconfig", 4 * 1024 * 1024, private=True)) == kube_digest,
+            "CONNECTION_MATERIAL_CHANGED")
+    ca = input_bytes(config, "oidc_ca_file", 1024 * 1024) if "oidc_ca_file" in config else None
+    with tempfile.TemporaryDirectory(prefix="kodex-connection-") as temporary:
+        folder = Path(temporary)
+        kube = folder / "kubeconfig.json"
+        kube.touch(mode=0o600)
+        kube.write_bytes(flattened)
+        pinned = config | {"kubeconfig": str(kube)}
+        if ca is not None:
+            ca_file = folder / "oidc-ca.pem"
+            ca_file.touch(mode=0o600)
+            ca_file.write_bytes(ca)
+            pinned["oidc_ca_file"] = str(ca_file)
+        yield pinned, {"kubeconfigSHA256": kube_digest, "resolvedKubeconfigSHA256": checksum(flattened),
+                       "oidcCASHA256": checksum(ca) if ca is not None else None}
 
 
 def namespace_uid(config, name):
@@ -185,20 +296,17 @@ def namespace_uid(config, name):
 
 
 def target_state(config):
-    kubeconfig = read_file(path_of(config["kubeconfig"]), 4 * 1024 * 1024, private=True)
-    ca = None
-    if "oidc_ca_file" in config:
-        ca = checksum(read_file(path_of(config["oidc_ca_file"]), 1024 * 1024))
-    cluster = namespace_uid(config, "kube-system")
-    namespace = namespace_uid(config, "kodex-system")
-    installed = kubectl(config, "-n", "kodex-system", "get", "deployment", "control-plane",
-                        "--ignore-not-found", "-o", "json") if namespace is not None else None
-    return {"clusterUID": cluster, "namespaceUID": namespace, "hasControlPlane": installed is not None,
-            "kubeconfigSHA256": checksum(kubeconfig), "oidcCASHA256": ca}
+    with sealed_connection(config) as (pinned, fingerprints):
+        cluster = namespace_uid(pinned, "kube-system")
+        namespace = namespace_uid(pinned, "kodex-system")
+        existing = namespace is not None and any(
+            kubectl(pinned, "-n", "kodex-system", "get", resource, "--ignore-not-found", "-o", "json") is not None
+            for resource in ("deployment/control-plane", "configmap/kodex-installation-profile", "statefulset/kodex-postgresql"))
+    return fingerprints | {"clusterUID": cluster, "namespaceUID": namespace, "hasInstallation": existing}
 
 
 def plan(config, state):
-    require(checksum(read_file(path_of(config["render"]), 32 * 1024 * 1024)) == config["render_sha256"],
+    require(checksum(input_bytes(config, "render", 32 * 1024 * 1024)) == config["render_sha256"],
             "RENDER_DIGEST_MISMATCH")
     result = installer(config, "plan", state)
     require(result["identityMode"] == config["identity"] and result["publicTLSMode"] == config["tls"],
@@ -231,24 +339,45 @@ def check_storage(config, expected):
 def preflight(config, state):
     candidate = plan(config, state)
     target = target_state(config)
-    result = installer(config, "preflight", state, target=target)
+    fresh = not target["hasInstallation"]
+    require(not (fresh and config["tls"] == "managed" and not (config.keys() & TLS_IPS.keys())),
+            "MANAGED_TLS_PUBLIC_ADDRESSES_REQUIRED")
+    result = installer(config, "preflight-install" if fresh else "preflight", state, target=target)
+    result["installationDryRun"] = "PASS" if fresh else "EXISTING_INSTALLATION_READBACK_ONLY"
     result.update(check_storage(config, candidate["storage"]))
     require(target_state(config) == target, "TARGET_CHANGED_DURING_PREFLIGHT")
     return {"schema": PREFLIGHT_FORMAT, "configuration": config, "target": target, "plan": candidate,
             "preflight": result}
 
 
-def reconcile(config, state):
-    if (state / "preimage").exists():
-        return check_installed(config, state)
-    receipt = read_json(state / "preflight.json")
+def load_preflight(config, state):
+    filename = state / "preflight.json"
+    require(filename.is_file(), "PREFLIGHT_RECEIPT_REQUIRED")
+    receipt = read_json(filename)
     require(receipt["schema"] == PREFLIGHT_FORMAT and receipt["configuration"] == config,
             "PREFLIGHT_CONFIGURATION_MISMATCH")
+    return receipt
+
+
+def reconcile(config, state):
+    receipt = load_preflight(config, state)
+    preimage = state / "preimage"
+    if preimage.exists() or preimage.is_symlink():
+        private_directory(preimage)
+        marker = preimage / "apply-started.sha256"
+        if marker.exists() or marker.is_symlink():
+            require(read_file(marker, 128, private=True).decode().strip() == config["render_sha256"], "APPLY_INTENT_MISMATCH")
+            return check_installed(config, state)
     target = target_state(config)
     require(receipt["target"] == target, "PREFLIGHT_TARGET_MISMATCH")
-    require(not target["hasControlPlane"], "EXISTING_INSTALLATION_REQUIRES_READBACK_OR_UPGRADE")
+    require(not target["hasInstallation"] and receipt["preflight"]["installationDryRun"] == "PASS",
+            "EXISTING_INSTALLATION_REQUIRES_READBACK_OR_UPGRADE")
     current_storage = check_storage(config, receipt["plan"]["storage"])
     require(all(receipt["preflight"][key] == value for key, value in current_storage.items()), "PREFLIGHT_STORAGE_MISMATCH")
+    if preimage.exists():
+        # Заменять можно только попытку, завершившуюся до durable intent записи.
+        archived = Path(tempfile.mkdtemp(prefix="pre-apply-", dir=state))
+        preimage.rename(archived / "preimage")
     installer(config, "apply", state, target=target)
     return {"status": "APPLIED_AND_READ_BACK", "sourceSHA": receipt["plan"]["sourceSHA"],
             "schemaHeads": receipt["plan"]["schemaHeads"]}
@@ -258,9 +387,8 @@ def check_installed(config, state):
     candidate = plan(config, state)
     target = target_state(config)
     if (state / "preflight.json").exists():
-        receipt = read_json(state / "preflight.json")
-        require(receipt["schema"] == PREFLIGHT_FORMAT and receipt["configuration"] == config and
-                target["clusterUID"] == receipt["target"]["clusterUID"], "READBACK_TARGET_MISMATCH")
+        receipt = load_preflight(config, state)
+        require(target["clusterUID"] == receipt["target"]["clusterUID"], "READBACK_TARGET_MISMATCH")
     installer(config, "readback", state, target=target)
     return {"status": "READ_BACK", "sourceSHA": candidate["sourceSHA"], "schemaHeads": candidate["schemaHeads"]}
 
@@ -294,6 +422,11 @@ def collect():
     if tls == "external":
         config.update(zip(INGRESS, [ask("Namespace выделенного ingress"), ask("Имя ingress-контроллера"),
                                     ask("Имя ingress Service")], strict=True))
+    else:
+        print("Для новой установки перечислите допустимые публичные адреса входа через запятую.")
+        for field, (version, _) in TLS_IPS.items():
+            if addresses := ask(f"Публичные IPv{version} (Enter — пропустить)"):
+                config[field] = addresses
     return validate(config)
 
 
@@ -320,21 +453,22 @@ def show_receipt(receipt):
 
 
 def interactive(config, state):
-    config = collect() if config is None else config
     saved = state / "installation.json"
-    if not saved.exists():
-        write_json(saved, config)
-    else:
+    if config is None:
+        config = validate(read_json(saved)) if saved.exists() else collect()
+    config = render_options(config)
+    if saved.exists():
         require(read_json(saved) == config, "WORK_DIRECTORY_PROFILE_CHANGED")
     print("\n2/3  План и проверки без записи в кластер", flush=True)
     if (state / "preflight.json").exists():
-        receipt = read_json(state / "preflight.json")
-        require(receipt["configuration"] == config and receipt["schema"] == PREFLIGHT_FORMAT, "PREFLIGHT_CONFIGURATION_MISMATCH")
+        receipt = load_preflight(config, state)
     else:
         receipt = preflight(config, state)
         write_json(state / "preflight.json", receipt)
+    if not saved.exists():
+        write_json(saved, config)
     show_receipt(receipt)
-    if (state / "preimage").exists() or target_state(config)["hasControlPlane"]:
+    if (state / "preimage" / "apply-started.sha256").exists() or target_state(config)["hasInstallation"]:
         print("\n3/3  Проверка действующей установки")
         print("Для изменения установленной версии используйте её инструкцию обновления.")
         if ask("Enter — завершить, 1 — сверить фактическую установку") == "1":
@@ -356,6 +490,7 @@ def run(args, state):
         readline.set_auto_history(False)
         return interactive(config, state)
     require(config is not None, "CONFIGURATION_REQUIRED")
+    config = render_options(config)
     if args.phase == "preflight":
         require(not (state / "preflight.json").exists(), "PREFLIGHT_RECEIPT_ALREADY_EXISTS")
         result = preflight(config, state)
@@ -382,12 +517,28 @@ def main():
         return 0
     except Rejected as error:
         print(f"Portable wizard rejected: {error}", file=sys.stderr)
+        help_text = {
+            "RENDER_FILE_UNAVAILABLE": "Проверьте путь к render.yaml и права чтения файла.",
+            "RENDER_DIGEST_MISMATCH": "Сверьте SHA-256 с ведомостью поставки используемого render.",
+            "KUBECONFIG_FILE_UNAVAILABLE": "Укажите читаемый kubeconfig текущего пользователя с правами 0600.",
+            "OIDC_CA_FILE_UNAVAILABLE": "Укажите читаемый PEM-файл с CA внешнего OIDC.",
+            "KUBECONFIG_CONTEXT_MISMATCH": "Укажите активный контекст выбранного kubeconfig.",
+            "KUBECONFIG_VIEW_FAILED": "Проверьте контекст и пути к CA и клиентским сертификатам в kubeconfig.",
+            "KUBERNETES_READ_FAILED": "Проверьте доступ к API контекста и права оператора на чтение.",
+            "MANAGED_TLS_PUBLIC_ADDRESSES_REQUIRED": "Укажите IPv4 или IPv6, на которые указывает публичный DNS.",
+            "PREFLIGHT_INSTALL_FAILED": "Откройте показанный журнал проверки. После исправления повторите preflight.",
+            "PREFLIGHT_RECEIPT_REQUIRED": "Перед применением выполните preflight в этом же каталоге.",
+            "PREFLIGHT_TARGET_MISMATCH": "Сверьте целевой кластер. Для изменившейся цели создайте новый план.",
+            "WORK_DIRECTORY_PROFILE_CHANGED": "Укажите новый приватный каталог, чтобы проверить другой профиль.",
+        }.get(str(error))
+        if help_text:
+            print(help_text, file=sys.stderr)
         return 1
     except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
         print("Portable wizard rejected: INPUT_OR_DEPENDENCY_FAILED", file=sys.stderr)
         return 1
     except (EOFError, KeyboardInterrupt):
-        print("\nPortable wizard cancelled; inspect readback before retrying an interrupted apply", file=sys.stderr)
+        print("\nPortable wizard cancelled", file=sys.stderr)
         return 130
 
 

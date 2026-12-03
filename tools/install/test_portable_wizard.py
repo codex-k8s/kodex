@@ -17,8 +17,8 @@ from test_deployment_profile import BUNDLED, EXTERNAL
 
 NAMESPACE = "12345678-1000-4000-8000-0123456789ab"
 CLUSTER = "12345678-2000-4000-8000-0123456789ab"
-TARGET = {"clusterUID": CLUSTER, "namespaceUID": NAMESPACE, "hasControlPlane": False,
-          "kubeconfigSHA256": "a" * 64, "oidcCASHA256": None}
+TARGET = {"clusterUID": CLUSTER, "namespaceUID": NAMESPACE, "hasInstallation": False,
+          "kubeconfigSHA256": "a" * 64, "resolvedKubeconfigSHA256": "b" * 64, "oidcCASHA256": None}
 STORAGE = {"classes": [], "usesDefaultClass": False, "usesStaticVolumes": False}
 HEADS = {"control-plane": 1, "internal-rpc-authority": 2, "email-bridge": 3}
 
@@ -64,7 +64,7 @@ class WizardTest(unittest.TestCase):
     def saved_preflight(self, **overrides):
         receipt = {"schema": wizard.PREFLIGHT_FORMAT, "configuration": self.config, "target": TARGET,
                    "plan": self.candidate, "preflight": {"storageClasses": [], "defaultStorageClass": None, "storageClassUIDs": {},
-                                                         "volumeProvisioning": "NOT_RUN"}} | overrides
+                                                         "volumeProvisioning": "NOT_RUN", "installationDryRun": "PASS"}} | overrides
         wizard.write_json(self.state / "preflight.json", receipt)
         (self.state / "preflight.json").chmod(0o600)
 
@@ -109,7 +109,7 @@ class WizardTest(unittest.TestCase):
     def test_existing_installation_and_drift_do_not_reach_apply(self):
         self.saved_preflight()
         with patch.object(wizard, "installer") as call:
-            for delta in ({"clusterUID": "other"}, {"hasControlPlane": True}, {"kubeconfigSHA256": "changed"}):
+            for delta in ({"clusterUID": "other"}, {"hasInstallation": True}, {"kubeconfigSHA256": "changed"}):
                 with self.subTest(delta=delta), patch.object(wizard, "target_state", return_value=TARGET | delta):
                     with self.assertRaisesRegex(wizard.Rejected, "PREFLIGHT_TARGET_MISMATCH"):
                         wizard.reconcile(self.config, self.state)
@@ -117,12 +117,16 @@ class WizardTest(unittest.TestCase):
                 wizard.reconcile(self.config | {"context": "wrong"}, self.state)
         call.assert_not_called()
 
-    def test_apply_and_retry_only_check_native_readback(self):
+    def test_post_intent_retry_only_checks_native_readback(self):
         self.saved_preflight()
         def native(_, mode, state, *, target):
             self.assertEqual(target["clusterUID"], CLUSTER)
             if mode == "apply":
-                (state / "preimage").mkdir(mode=0o700)
+                preimage = state / "preimage"
+                preimage.mkdir(mode=0o700)
+                marker = preimage / "apply-started.sha256"
+                marker.touch(mode=0o600)
+                marker.write_text(self.config["render_sha256"] + "\n")
                 raise wizard.Rejected("APPLY_FAILED")
         with patch.object(wizard, "plan", return_value=self.candidate), patch.object(wizard, "target_state", return_value=TARGET), \
              patch.object(wizard, "installer", side_effect=native) as installer:
@@ -130,6 +134,53 @@ class WizardTest(unittest.TestCase):
                 wizard.reconcile(self.config, self.state)
             self.assertEqual(wizard.reconcile(self.config, self.state)["status"], "READ_BACK")
         self.assertEqual([call.args[1] for call in installer.call_args_list], ["apply", "readback"])
+
+    def test_pre_intent_retry_can_apply_with_preserved_evidence(self):
+        self.saved_preflight()
+        preimage = self.state / "preimage"
+        preimage.mkdir(mode=0o700)
+        (preimage / "failure.txt").write_text("synthetic inventory read failure")
+        with patch.object(wizard, "target_state", return_value=TARGET), patch.object(wizard, "installer") as installer:
+            self.assertEqual(wizard.reconcile(self.config, self.state)["status"], "APPLIED_AND_READ_BACK")
+        self.assertEqual([call.args[1] for call in installer.call_args_list], ["apply"])
+        self.assertFalse(preimage.exists())
+        self.assertEqual(len(list(self.state.glob("pre-apply-*/preimage/failure.txt"))), 1)
+
+    def test_preflight_dispatches_native_install_dry_run_and_rejects_missing_tls(self):
+        preflight = {"status": "PREFLIGHT_PASSED", "login": "NOT_RUN"}
+        with patch.object(wizard, "target_state", return_value=TARGET), patch.object(wizard, "plan", return_value=self.candidate), \
+             patch.object(wizard, "installer", return_value=preflight) as installer:
+            with self.assertRaisesRegex(wizard.Rejected, "MANAGED_TLS_PUBLIC_ADDRESSES_REQUIRED"):
+                wizard.preflight(self.config, self.state)
+            installer.assert_not_called()
+            result = wizard.preflight(self.config | {"tls_ipv4": "192.0.2.17"}, self.state)
+            self.assertEqual(result["preflight"]["installationDryRun"], "PASS")
+        self.assertEqual([call.args[1] for call in installer.call_args_list], ["preflight-install"])
+
+    def test_live_invocation_uses_private_snapshots_and_rejects_credential_drift(self):
+        raw = json.dumps({"current-context": "fixture", "contexts": [{"name": "fixture"}]}).encode()
+        kubeconfig = Path(self.config["kubeconfig"])
+        kubeconfig.touch(mode=0o600)
+        kubeconfig.write_bytes(b"first synthetic config")
+        ca = self.state / "ca.pem"
+        ca.write_bytes(b"first synthetic CA")
+        config = self.config | {"identity": "external", "oidc_ca_file": str(ca)}
+        target = TARGET | {"kubeconfigSHA256": wizard.checksum(kubeconfig.read_bytes()),
+                           "resolvedKubeconfigSHA256": wizard.checksum(raw), "oidcCASHA256": wizard.checksum(ca.read_bytes())}
+        copies = []
+        def verify(pinned, mode, state, *, target):
+            kubeconfig.write_bytes(b"different synthetic config")
+            ca.write_bytes(b"different synthetic CA")
+            copies.extend((Path(pinned["kubeconfig"]), Path(pinned["oidc_ca_file"])))
+            self.assertEqual(copies[0].read_bytes(), raw)
+            self.assertEqual(copies[1].read_bytes(), b"first synthetic CA")
+            self.assertEqual(copies[0].stat().st_mode & 0o777, 0o600)
+        with patch.object(wizard, "kubectl_bytes", return_value=raw), patch.object(wizard, "invoke_installer", side_effect=verify) as native:
+            wizard.installer(config, "apply", self.state, target=target)
+            with self.assertRaisesRegex(wizard.Rejected, "CONNECTION_MATERIAL_CHANGED"):
+                wizard.installer(config, "apply", self.state, target=target)
+        self.assertEqual(native.call_count, 1)
+        self.assertTrue(all(not path.exists() for path in copies))
 
     def test_plan_input_and_concurrent_operations_fail_closed(self):
         with self.assertRaisesRegex(wizard.Rejected, "CONFIGURATION_SCHEMA_REJECTED"):

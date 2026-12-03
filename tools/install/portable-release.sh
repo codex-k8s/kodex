@@ -78,7 +78,7 @@ while (($#)); do
       printf '%s\n' '  [--assistant-readback-transport api-proxy|port-forward; default api-proxy]'
       printf '%s\n' '  [--expected-cluster-uid <kube-system UID>; checks the target before each phase]'
       printf '%s\n' '  [--expected-installation-namespace <kodex-system UID|absent>; apply only]'
-      printf '%s\n' 'Usage: portable-release.sh --mode plan|preflight|apply|upgrade|resume-authority-bootstrap|resume-authority-published|resume-workloads|readback --render <yaml> --render-sha256 <64-hex> [--context <exact-context>]' \
+      printf '%s\n' 'Usage: portable-release.sh --mode plan|preflight|preflight-install|apply|upgrade|resume-authority-bootstrap|resume-authority-published|resume-workloads|readback --render <yaml> --render-sha256 <64-hex> [--context <exact-context>]' \
         '  [--oidc-ca-file <pem>] [--ingress-controller <name> --ingress-namespace <name>]' \
         '  [--preimage-directory <new-private-directory>; required for apply/upgrade]'
       printf '%s\n' '  [--previous-render <yaml> --previous-render-sha256 <64-hex> --buildkit-runtime-profile standard|nested-userns; resume-workloads only]'
@@ -97,7 +97,7 @@ while (($#)); do
     *) fail 'unsupported argument' ;;
   esac
 done
-case "$mode" in plan|preflight|apply|upgrade|resume-authority-bootstrap|resume-authority-published|resume-workloads|readback) ;; *) fail 'mode is invalid' ;; esac
+case "$mode" in plan|preflight|preflight-install|apply|upgrade|resume-authority-bootstrap|resume-authority-published|resume-workloads|readback) ;; *) fail 'mode is invalid' ;; esac
 case "$assistant_readback_transport" in api-proxy|port-forward) ;; *) fail 'assistant readback transport is invalid' ;; esac
 assistant_readback_arguments=(--assistant-readback-transport "$assistant_readback_transport")
 if [[ "$mode" == upgrade ]]; then
@@ -243,6 +243,16 @@ timeout 60s python3 "$root/tools/install/portable_preflight.py" \
 [[ "$mode" != preflight ]] || exit 0
 tls_mode=$(yq -r 'select(.kind == "ConfigMap" and .metadata.name == "kodex-installation-profile") | .data."profile.json"' "$temporary/render.yaml" | jq -r '.public_tls.mode')
 [[ "$tls_mode" != managed ]] || tls_mode=enabled
+if [[ "$mode" == preflight-install || ( "$mode" == apply && -n "$expected_installation_namespace" ) ]]; then
+  # Проверка TLS, inventory и admission до создания каталога preimage и любых записей.
+  timeout 180s python3 "$root/tools/install/portable_state.py" inventory \
+    --context "$context" --render "$temporary/render.yaml" --inventory "$temporary/preflight-inventory.json"
+  "$root/tools/install/deploy-platform.sh" --context "$context" --mode preflight \
+    --render "$temporary/render.yaml" --public-tls-mode "$tls_mode" \
+    --clamav-mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" \
+    --clamav-storage-profile "$clamav_storage_profile" "${arguments[@]}" "${kubeconfig_arguments[@]}"
+  [[ "$mode" != preflight-install ]] || exit 0
+fi
 if [[ "$mode" == resume-authority-bootstrap ]]; then
   timeout 180s python3 "$root/tools/install/authority_registry.py" preflight-resume --render "$temporary/render.yaml" --context "$context" "${completion_arguments[@]}"
 fi
@@ -291,6 +301,11 @@ if [[ "$mode" == apply || "$mode" == upgrade || "$mode" == resume-authority-boot
   for phase in "${phases[@]}"; do
     verify_target_cluster
     if [[ "$phase" == prepare-preflight ]]; then verify_installation_namespace; fi
+    if [[ "$phase" == apply && -n "$expected_installation_namespace" ]]; then
+      verify_installation_namespace
+      printf '%s\n' "$expected_sha" > "$preimage/apply-started.sha256"
+      sync -f -- "$preimage"
+    fi
     phase_arguments=()
     [[ "$mode" != upgrade ]] || phase_arguments+=(--existing-email-projection-only)
     if [[ "$phase" == apply ]]; then phase_arguments=(--bootstrap-completion-output "$preimage/bootstrap-completion.json"); fi
