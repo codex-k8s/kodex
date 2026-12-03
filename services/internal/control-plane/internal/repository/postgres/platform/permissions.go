@@ -25,6 +25,12 @@ import (
 // capability/grant enablement и retry/publication/binding действия проходят свежие проверки до
 // сохранения устаревших прав receipt replay.
 func (repository *Repository) authorizeCommand(ctx context.Context, tx pgx.Tx, current scope, input command.Command) error {
+	if input.Kind == command.UpdateBranding {
+		if input.Principal.CallerWorkload != "control-api-gateway" || input.Principal.Permission != "platform.command.branding.update" || current.authorityProjectID != "" {
+			return errs.ErrForbidden
+		}
+		return repository.requireAccess(ctx, tx, current, "organization.manage", organizationTarget(current.organizationRef))
+	}
 	if payload, ok := input.Payload.(command.ProviderAccountInput); ok {
 		if input.Kind == command.CreateProviderAccount {
 			if payload.Personal {

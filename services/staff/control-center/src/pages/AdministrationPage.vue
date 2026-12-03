@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BrandingPanel from "@/features/branding/BrandingPanel.vue";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import { computed, onMounted, ref } from "vue";
 
@@ -12,7 +13,6 @@ import AsyncState from "@/shared/ui/AsyncState.vue";
 import PageFrame from "@/shared/ui/PageFrame.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
-import EntityIcon from "@/shared/ui/EntityIcon.vue";
 
 const platform = usePlatformStore();
 const ownerInstructions = ref("");
@@ -24,12 +24,6 @@ const currentAssistant = computed(() =>
     ? latestAssistantSnapshot(state.value.assistant, platform.assistant)
     : undefined,
 );
-const environments = computed(() =>
-  Object.values(platform.roleEnvironments).sort((left, right) =>
-    left.key.localeCompare(right.key),
-  ),
-);
-
 async function load(): Promise<void> {
   await platform.loadAdministration();
   ownerInstructions.value = platform.assistant?.ownerInstructions ?? "";
@@ -75,12 +69,7 @@ onMounted(() => void load());
       <template v-if="state"
         ><nav class="configuration-links" :aria-label="$t('managed.title')">
           <RouterLink
-            v-for="kind in [
-              'PROMPT_TEMPLATE',
-              'ROLE_IMAGE',
-              'INTEGRATION_DEFINITION',
-              'SYSTEM_STT',
-            ]"
+            v-for="kind in ['ROLE_IMAGE', 'SYSTEM_STT']"
             :key="kind"
             class="button"
             :to="`/configurations/${kind}`"
@@ -88,12 +77,6 @@ onMounted(() => void load());
           >
         </nav>
         <div class="metric-grid">
-          <article class="metric-card">
-            <span>{{ $t("administration.profile") }}</span
-            ><strong class="metric-text">{{
-              $t(`administration.profiles.${state.profile}`)
-            }}</strong>
-          </article>
           <article class="metric-card">
             <span>{{ $t("administration.core") }}</span
             ><StatusBadge :state="state.coreReady ? 'READY' : 'FAILED'" />
@@ -116,6 +99,7 @@ onMounted(() => void load());
           </article>
         </div>
         <div class="administration-grid">
+          <BrandingPanel />
           <section class="panel">
             <h2>{{ $t("administration.ownerInstructions") }}</h2>
             <p>{{ $t("administration.corePromptProtected") }}</p>
@@ -131,59 +115,6 @@ onMounted(() => void load());
             >
               {{ $t("common.save") }}</button
             ><ProblemNotice v-if="problem" :problem="problem" compact />
-          </section>
-          <section class="panel environment-catalog">
-            <h2>{{ $t("roleEnvironments.catalogTitle") }}</h2>
-            <p>{{ $t("roleEnvironments.catalogDescription") }}</p>
-            <div class="administration-table-wrap">
-              <table
-                class="administration-table administration-table--environments"
-              >
-                <thead>
-                  <tr>
-                    <th scope="col">{{ $t("common.name") }}</th>
-                    <th scope="col">
-                      {{ $t("roleEnvironments.catalogSoftware") }}
-                    </th>
-                    <th scope="col">{{ $t("common.status") }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr
-                    v-for="environment in environments"
-                    :key="environment.key"
-                  >
-                    <td>
-                      <div class="administration-table__identity">
-                        <EntityIcon kind="ENVIRONMENT" /><span
-                          ><strong>{{ $t(environment.nameMessageKey) }}</strong
-                          ><small>{{
-                            $t(environment.descriptionMessageKey)
-                          }}</small></span
-                        >
-                      </div>
-                    </td>
-                    <td>
-                      {{
-                        environment.softwareMessageKeys
-                          .map((key) => $t(key))
-                          .join(" · ")
-                      }}
-                    </td>
-                    <td>
-                      <StatusBadge
-                        :state="environment.available ? 'READY' : 'UNAVAILABLE'"
-                      />
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <ProblemNotice
-              v-if="platform.problems.roleEnvironments"
-              :problem="platform.problems.roleEnvironments"
-              compact
-            />
           </section>
           <section class="panel">
             <h2>{{ $t("administration.incidents") }}</h2>
@@ -235,9 +166,6 @@ onMounted(() => void load());
 .panel :deep(textarea) {
   margin: 12px 0;
 }
-.metric-text {
-  font-size: 1.05rem;
-}
 .administration-table-wrap {
   min-width: 0;
   overflow-x: auto;
@@ -265,15 +193,6 @@ onMounted(() => void load());
 .administration-table tbody tr + tr {
   border-top: 1px solid var(--border);
 }
-.administration-table--environments th:first-child {
-  width: 39%;
-}
-.administration-table--environments th:nth-child(2) {
-  width: 45%;
-}
-.administration-table--environments th:last-child {
-  width: 16%;
-}
 .administration-table--incidents th:first-child {
   width: 40%;
 }
@@ -282,23 +201,6 @@ onMounted(() => void load());
 }
 .administration-table--incidents th:last-child {
   width: 18%;
-}
-.administration-table__identity {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-.administration-table__identity > span {
-  display: grid;
-  min-width: 0;
-  gap: 3px;
-}
-.administration-table__identity small {
-  color: var(--muted);
-}
-.environment-catalog {
-  grid-column: 1 / -1;
 }
 @media (max-width: 900px) {
   .administration-grid {

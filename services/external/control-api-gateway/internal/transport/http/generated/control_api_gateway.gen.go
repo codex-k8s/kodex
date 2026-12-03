@@ -14009,6 +14009,16 @@ type BootstrapState struct {
 // BootstrapStatePlatformRole defines model for BootstrapState.PlatformRole.
 type BootstrapStatePlatformRole string
 
+// Branding defines model for Branding.
+type Branding struct {
+	CanEdit     *bool   `json:"canEdit,omitempty"`
+	DisplayName *string `json:"displayName,omitempty"`
+
+	// LogoPng Перекодированный PNG до 256 КиБ и до 256 × 256 пикселей
+	LogoPng *[]byte `json:"logoPng,omitempty"`
+	Version int64   `json:"version"`
+}
+
 // ConfigOverlayDiagnostic defines model for ConfigOverlayDiagnostic.
 type ConfigOverlayDiagnostic struct {
 	Code ConfigOverlayDiagnosticCode `json:"code"`
@@ -20312,6 +20322,14 @@ type TurnInput struct {
 	Task                  string                    `json:"task"`
 }
 
+// UpdateBrandingRequest Полная замена оформления. Пустое или пропущенное поле сбрасывает соответствующее переопределение.
+type UpdateBrandingRequest struct {
+	DisplayName *string `json:"displayName,omitempty"`
+
+	// LogoImage PNG или JPEG до 256 КиБ и до 256 × 256 пикселей
+	LogoImage *[]byte `json:"logoImage,omitempty"`
+}
+
 // UserSummary defines model for UserSummary.
 type UserSummary struct {
 	DisplayName string    `json:"displayName"`
@@ -21527,6 +21545,13 @@ type ListAuditEventsParams struct {
 	Query            *Query                      `form:"query,omitempty" json:"query,omitempty"`
 	PageSize         *PageSize                   `form:"pageSize,omitempty" json:"pageSize,omitempty"`
 	PageToken        *PageToken                  `form:"pageToken,omitempty" json:"pageToken,omitempty"`
+}
+
+// UpdateBrandingParams defines parameters for UpdateBranding.
+type UpdateBrandingParams struct {
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
 }
 
 // ReconcileEmailEffectParams defines parameters for ReconcileEmailEffect.
@@ -23757,6 +23782,9 @@ type AddAttachmentSetItemsJSONRequestBody = AttachmentSetAddItemsInput
 // RemoveAttachmentSetItemsJSONRequestBody defines body for RemoveAttachmentSetItems for application/json ContentType.
 type RemoveAttachmentSetItemsJSONRequestBody = AttachmentSetRemoveItemsInput
 
+// UpdateBrandingJSONRequestBody defines body for UpdateBranding for application/json ContentType.
+type UpdateBrandingJSONRequestBody = UpdateBrandingRequest
+
 // ReconcileEmailEffectJSONRequestBody defines body for ReconcileEmailEffect for application/json ContentType.
 type ReconcileEmailEffectJSONRequestBody = EmailReconciliationInput
 
@@ -25941,6 +25969,12 @@ type ServerInterface interface {
 
 	// (GET /api/v1/bootstrap)
 	GetBootstrapState(w http.ResponseWriter, r *http.Request)
+
+	// (GET /api/v1/branding)
+	GetBranding(w http.ResponseWriter, r *http.Request)
+
+	// (PUT /api/v1/branding)
+	UpdateBranding(w http.ResponseWriter, r *http.Request, params UpdateBrandingParams)
 
 	// (POST /api/v1/email-effect-receipts/{receiptRef}/reconciliation)
 	ReconcileEmailEffect(w http.ResponseWriter, r *http.Request, receiptRef EmailEffectReceiptRef, params ReconcileEmailEffectParams)
@@ -33705,6 +33739,123 @@ func (siw *ServerInterfaceWrapper) GetBootstrapState(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBootstrapState(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBranding operation middleware
+func (siw *ServerInterfaceWrapper) GetBranding(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBranding(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateBranding operation middleware
+func (siw *ServerInterfaceWrapper) UpdateBranding(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateBrandingParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateBranding(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -60798,6 +60949,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/attachment-sets/{attachmentSetRef}/items/removals", wrapper.RemoveAttachmentSetItems)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/audit-events", wrapper.ListAuditEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/bootstrap", wrapper.GetBootstrapState)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/branding", wrapper.GetBranding)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/branding", wrapper.UpdateBranding)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/email-effect-receipts/{receiptRef}/reconciliation", wrapper.ReconcileEmailEffect)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/email-mailbox-configurations/{configurationRef}/revisions/{revisionRef}/binding", wrapper.BindEmailMailboxConfiguration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/email-mailbox-configurations/{configurationRef}/revisions/{revisionRef}/discard", wrapper.DiscardEmailMailboxDraft)

@@ -8,10 +8,12 @@ const source = readFileSync(
 );
 
 describe("Административные реестры", () => {
-  it("показывает окружения и инциденты таблицами, не заменяя сводку", () => {
-    expect(source).toContain("administration-table--environments");
+  it("показывает диагностику таблицей и оставляет оформление в администрировании", () => {
+    expect(source).not.toContain("administration-table--environments");
     expect(source).toContain("administration-table--incidents");
-    expect(source).toContain('<EntityIcon kind="ENVIRONMENT" />');
+    expect(source).toContain("<BrandingPanel />");
+    expect(source).not.toContain("administration.profile");
+    expect(source).not.toContain("INTEGRATION_DEFINITION");
     expect(source).toContain('class="metric-grid"');
     expect(source).not.toContain('class="entity-list"');
   });

@@ -196,7 +196,20 @@ onBeforeUnmount(stopPreview);
         <h2>{{ $t("agents.instructions") }}</h2>
         <p>{{ copy.instructions.markdown }}</p>
       </div>
-      <StatusBadge :state="dirty ? 'DRAFT' : state" />
+      <div class="instructions-panel__head-actions">
+        <RouterLink
+          v-if="canEdit && projectRef"
+          class="button"
+          :to="{
+            name: 'configuration-catalog',
+            params: { kind: 'PROMPT_TEMPLATE' },
+            query: { projectRef },
+          }"
+        >
+          {{ $t("agents.instructionTemplates") }}
+        </RouterLink>
+        <StatusBadge :state="dirty ? 'DRAFT' : state" />
+      </div>
     </div>
     <div class="instructions-panel__workspace">
       <div class="instructions-panel__editor">
@@ -369,6 +382,12 @@ onBeforeUnmount(stopPreview);
 .instructions-panel h3,
 .instructions-panel p {
   margin: 0;
+}
+.instructions-panel__head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 .instructions-panel__head p,
 .instructions-panel__variables > p {

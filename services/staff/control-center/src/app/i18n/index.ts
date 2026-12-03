@@ -1659,6 +1659,7 @@ const ru = {
     },
   },
   agents: {
+    instructionTemplates: "Шаблоны инструкций",
     liveInstructionPreview: "Предпросмотр подстановки",
     liveInstructionUpdating: "Обновляем предпросмотр…",
     liveInstructionExamples: "Синтетические примеры",
@@ -3128,6 +3129,8 @@ const ru = {
       GRANTS: "Разрешения",
     },
     catalogTitle: "Каталог пакетов",
+    customIntegrationCatalog: "Свои интеграции",
+    addCustomIntegration: "Добавить свою интеграцию",
     catalogDescription:
       "Типизированные возможности внешних систем. Подключайте только необходимые пакеты.",
     packageCount: "Пакетов: {count}",
@@ -4184,6 +4187,21 @@ const ru = {
         "Материализация credential или runtime ещё не готова.",
       UNKNOWN: "Конфигурация провайдера требует внимания администратора.",
     },
+  },
+  branding: {
+    title: "Оформление платформы",
+    description: "Название и логотип в шапке после входа.",
+    name: "Название",
+    nameHelp:
+      "До 80 символов в одну строку. Пустое поле возвращает название Kodex.",
+    logo: "Логотип",
+    logoHelp: "PNG или JPEG до 256 × 256 пикселей и до 256 КиБ.",
+    imageError:
+      "Выберите корректное изображение, которое укладывается в эти ограничения.",
+    removeLogo: "Убрать логотип",
+    reset: "Вернуть оформление Kodex",
+    saved: "Оформление обновлено.",
+    reload: "Загрузить сохранённое оформление",
   },
   administration: {
     title: "Администрирование",
@@ -6943,6 +6961,7 @@ const en = {
   },
   agents: {
     ...ru.agents,
+    instructionTemplates: "Instruction templates",
     liveInstructionPreview: "Rendered instructions",
     liveInstructionUpdating: "Updating preview…",
     liveInstructionExamples: "Synthetic examples",
@@ -8276,6 +8295,8 @@ const en = {
       GRANTS: "Grants",
     },
     catalogTitle: "Package catalog",
+    customIntegrationCatalog: "Custom integrations",
+    addCustomIntegration: "Add custom integration",
     catalogDescription:
       "Typed external-system capabilities. Connect only the packages you need.",
     packageCount: "Packages: {count}",
@@ -9318,6 +9339,19 @@ const en = {
         "Credential materialization or runtime is not ready.",
       UNKNOWN: "Provider configuration requires administrator attention.",
     },
+  },
+  branding: {
+    title: "Platform branding",
+    description: "The name and logo in the header after sign-in.",
+    name: "Name",
+    nameHelp: "Up to 80 characters on one line. Leave empty to use Kodex.",
+    logo: "Logo",
+    logoHelp: "PNG or JPEG, up to 256 × 256 pixels and 256 KiB.",
+    imageError: "Choose a valid image within these limits.",
+    removeLogo: "Remove logo",
+    reset: "Restore Kodex branding",
+    saved: "Branding updated.",
+    reload: "Load saved branding",
   },
   administration: {
     title: "Administration",

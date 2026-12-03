@@ -1,9 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { syntheticRuntimeConfig } from "./synthetic-runtime-route";
-import type {
-  ManagedConfigurationResult,
-  Project,
-} from "../src/shared/api/generated/openapi/types.gen";
+import type { Project } from "../src/shared/api/generated/openapi/types.gen";
 
 const oldProject = project("project_old", "Старый synthetic Проект");
 const newProject = project("project_new", "Новый synthetic Проект");
@@ -211,38 +208,9 @@ test("synthetic: смена Проекта отменяет pending loadProject 
   expect(failures).toEqual([]);
 });
 
-test("synthetic: ROLE_IMAGE выбирает Проект и создаёт draft в exact scope", async ({
+test("synthetic: ROLE_IMAGE открывает редактор образа в выбранном проекте", async ({
   page,
 }) => {
-  const accessTargets: unknown[] = [];
-  const createBodies: unknown[] = [];
-  const result: ManagedConfigurationResult = {
-    configuration: {
-      sourceEditable: true,
-      ref: "role_image_configuration",
-      version: 1,
-      kind: "ROLE_IMAGE",
-      projectRef: newProject.ref,
-      name: "Synthetic образ",
-      managedBy: "UI",
-      archived: false,
-      nextActions: [],
-      source: "UI",
-      sourceRevision: "",
-      updatedAt: "2026-09-09T00:00:00Z",
-    },
-    revision: {
-      sourceAvailable: true,
-      ref: "role_image_revision",
-      revision: 1,
-      state: "DRAFT",
-      contentFormat: "JSON",
-      content: '{"baseImage":"debian:stable"}',
-      digest: "a".repeat(64),
-      validationDiagnostics: [],
-      createdAt: "2026-09-09T00:00:00Z",
-    },
-  };
   const failures = await installBase(page, async (route, url) => {
     if (url.pathname === "/api/v1/projects") {
       await route.fulfill({ json: { items: [newProject], total: 1 } });
@@ -252,92 +220,13 @@ test("synthetic: ROLE_IMAGE выбирает Проект и создаёт draf
       await route.fulfill({ json: newProject });
       return true;
     }
-    if (
-      url.pathname === "/api/v1/administration/access/effective-access/query"
-    ) {
-      const body = route.request().postDataJSON() as {
-        target: { kind: string; projectRef?: string };
-        permissionKeys: string[];
-      };
-      accessTargets.push(body.target);
-      await route.fulfill({
-        json: {
-          items: body.permissionKeys.map((permissionKey) => ({
-            permissionKey,
-            decision: "ALLOWED",
-            target: body.target,
-          })),
-          total: body.permissionKeys.length,
-        },
-      });
-      return true;
-    }
-    if (url.pathname === "/api/v1/role-image-configurations/drafts") {
-      expect(route.request().method()).toBe("POST");
-      expect(route.request().headers()["x-csrf-token"]).toBe(csrf);
-      createBodies.push(route.request().postDataJSON());
-      await route.fulfill({
-        status: 201,
-        json: result,
-        headers: { ETag: '"1"' },
-      });
-      return true;
-    }
-    if (
-      url.pathname ===
-      `/api/v1/managed-configurations/${result.configuration.ref}/revisions`
-    ) {
-      await route.fulfill({
-        json: {
-          configuration: result.configuration,
-          items: [result.revision],
-          total: 1,
-        },
-      });
-      return true;
-    }
     return false;
   });
-
   await page.goto("/configurations/ROLE_IMAGE/new");
-  const save = page.getByRole("button", {
-    name: "Сохранить черновик",
-    exact: true,
-  });
-  await expect(save).toBeDisabled();
-  await expect(
-    page.getByText(
-      "Выберите проект. Шаблон промпта и конфигурация образа роли создаются только в выбранном проекте.",
-    ),
-  ).toBeVisible();
   await chooseProject(page, newProject);
-  await expect(page).toHaveURL(
-    new RegExp(`projectRef=${encodeURIComponent(newProject.ref)}$`),
-  );
-  await page.getByLabel("Название", { exact: true }).fill("Synthetic образ");
-  await page.getByRole("button", { name: "Источник", exact: true }).click();
-  await page
-    .getByLabel("Содержимое", { exact: true })
-    .fill('{"baseImage":"debian:stable"}');
-  await expect(save).toBeEnabled();
-  await save.click();
-  await expect.poll(() => createBodies.length).toBe(1);
-  expect(createBodies).toEqual([
-    {
-      projectRef: newProject.ref,
-      name: "Synthetic образ",
-      contentFormat: "JSON",
-      content: '{"baseImage":"debian:stable"}',
-    },
-  ]);
-  expect(accessTargets).toContainEqual({
-    kind: "PROJECT",
-    projectRef: newProject.ref,
-  });
-  await expect(page).toHaveURL(
-    new RegExp(
-      `/configurations/ROLE_IMAGE/${result.configuration.ref}\\?projectRef=${newProject.ref}$`,
-    ),
-  );
+  await expect(page).toHaveURL(`/projects/${newProject.ref}/role-images/new`);
+  await expect(
+    page.getByRole("heading", { name: "Редактор образа" }),
+  ).toBeVisible();
   expect(failures).toEqual([]);
 });

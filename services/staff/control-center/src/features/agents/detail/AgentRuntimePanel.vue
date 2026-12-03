@@ -14,6 +14,7 @@ import { agentDetailCopy } from "@/features/agents/detail/copy";
 import { ProviderAccountSelector } from "@/features/providers";
 import ProviderModelSelector from "@/features/providers/ProviderModelSelector.vue";
 import { orderedReasoningEfforts } from "@/features/providers/catalog-presentation";
+import { usageContextKey } from "@/features/providers/usage";
 import type { ModelSelection } from "@/features/providers/model-catalog";
 import {
   pinnedRuntimeInput,
@@ -302,7 +303,7 @@ const providerUsageContext = computed(() => ({
       : undefined,
 }));
 watch(
-  providerUsageContext,
+  () => usageContextKey(providerUsageContext.value),
   () => {
     providerSubmissionAllowed.value = false;
   },

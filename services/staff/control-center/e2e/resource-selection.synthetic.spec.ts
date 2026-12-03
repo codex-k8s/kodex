@@ -334,39 +334,43 @@ for (const width of [390, 2900]) {
       .getByRole("dialog")
       .getByRole("button", { name: "Закрыть", exact: true })
       .click();
-    const fields = page.locator(".grant-form > .field");
-    const fillGrant = async () => {
-      await choose(fields.nth(0), "Проект");
-      await choose(fields.nth(2), "Агент");
-      await choose(fields.nth(3), "Чтение репозитория");
-      await expect(
-        page.locator(".grant-form button[type=submit]"),
-      ).toBeEnabled();
-    };
-    await fillGrant();
-    for (const index of [3, 2, 0]) {
-      await fields
-        .nth(index)
-        .getByRole("button", { name: "Очистить выбор" })
-        .click();
-      await expect(
-        page.locator(".grant-form button[type=submit]"),
-      ).toBeDisabled();
-      await expect(page.locator("#grant-selection")).toContainText(
-        '"capabilityKey":""',
-      );
-      await fillGrant();
-    }
     await page
-      .locator(".connection-picker")
+      .getByRole("button", { name: "Выдать разрешения", exact: true })
+      .click();
+    const wizard = page.getByRole("dialog");
+    const fields = wizard.locator(".grant-form > .field");
+    const next = wizard.getByRole("button", { name: "Далее", exact: true });
+    const back = wizard.getByRole("button", { name: "Назад", exact: true });
+    await next.click();
+    await choose(fields.nth(0), "Проект");
+    await choose(fields.nth(2), "Агент");
+    await next.click();
+    await choose(fields.first(), "Чтение репозитория");
+    await expect(next).toBeEnabled();
+    await fields
+      .first()
       .getByRole("button", { name: "Очистить выбор" })
       .click();
+    await expect(next).toBeDisabled();
+    await expect(page.locator("#grant-selection")).toContainText(
+      '"capabilityKey":""',
+    );
+    await back.click();
+    await fields.nth(0).getByRole("button", { name: "Очистить выбор" }).click();
+    await expect(next).toBeDisabled();
     await expect(page.locator("#grant-selection")).toContainText(
       '"projectRef":""',
     );
-    await expect(
-      page.locator(".grant-form button[type=submit]"),
-    ).toBeDisabled();
+    await expect(page.locator("#grant-selection")).toContainText(
+      '"targetRef":""',
+    );
+    await back.click();
+    await fields
+      .first()
+      .getByRole("button", { name: "Очистить выбор" })
+      .click();
+    await expect(next).toBeDisabled();
+    await wizard.getByRole("button", { name: "Закрыть", exact: true }).click();
     await expect(
       page.getByRole("checkbox", { name: "Выбрать: Вход запуска" }),
     ).toBeDisabled();

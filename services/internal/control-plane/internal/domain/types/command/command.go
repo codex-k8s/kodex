@@ -1901,6 +1901,17 @@ type EmailMailboxInput struct {
 	Managed                   ManagedConfigurationInput
 }
 
+// UpdateBranding replaces the current organization's presentation through a versioned owner command.
+// UpdateBranding меняет оформление текущей организации специализированной командой с версией.
+const UpdateBranding Kind = "UPDATE_BRANDING"
+
+// BrandingInput carries replaceable display fields. Omitted values restore the Kodex defaults.
+// BrandingInput содержит заменяемые параметры оформления. Пропущенные значения восстанавливают оформление Kodex.
+type BrandingInput struct {
+	DisplayName string
+	LogoImage   []byte
+}
+
 // Result aggregates optional owner-command outputs, including replay receipts and internal runtime
 // values. It is not an exclusive union or a universally safe transport response: each boundary must
 // select its typed projection, and Duplicate does not authorize repeating an effect.
@@ -1909,6 +1920,7 @@ type EmailMailboxInput struct {
 // транспортный ответ: каждая граница выбирает типизированное представление, а Duplicate не разрешает
 // повторить эффект.
 type Result struct {
+	BrandingVersion                   int64 `json:"brandingVersion,omitempty"`
 	EmailMailboxOwnership             *entity.EmailMailboxOwnershipView
 	TelegramSubscription              *entity.TelegramSubscription
 	IntegrationApprovalConsent        *entity.IntegrationApprovalConsent `json:"integrationApprovalConsent,omitempty"`

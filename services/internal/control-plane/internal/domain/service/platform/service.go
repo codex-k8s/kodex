@@ -127,6 +127,16 @@ func (service *Service) principal(ctx context.Context, principal value.Principal
 	return resolved, nil
 }
 
+// GetBranding resolves current membership before reading the presentation settings for that organization.
+// GetBranding проверяет действующее членство перед чтением оформления соответствующей организации.
+func (service *Service) GetBranding(ctx context.Context, p value.Principal) (entity.Branding, error) {
+	p, err := service.principal(ctx, p)
+	if err != nil {
+		return entity.Branding{}, err
+	}
+	return service.repository.GetBranding(ctx, p)
+}
+
 // GetBootstrapState resolves the principal before reading installation/bootstrap progress; the repository owns visibility of the returned setup state.
 // GetBootstrapState разрешает субъекта перед чтением прогресса установки и bootstrap; видимость возвращаемого состояния настройки определяет репозиторий.
 func (service *Service) GetBootstrapState(ctx context.Context, p value.Principal) (repository.BootstrapState, error) {
@@ -1809,6 +1819,8 @@ func knownCommand(kind command.Kind) bool {
 		return true
 	case command.CreateRuntimeEnvironmentDraft, command.CreateOrganizationRuntimeEnvironmentDraft, command.SaveRuntimeEnvironmentDraft, command.ValidateRuntimeEnvironmentDraft,
 		command.PrepareEnvironmentDraftImpact, command.PublishRuntimeEnvironmentDraft, command.DiscardRuntimeEnvironmentDraft, command.RebindRuntimeEnvironment, command.RebindRuntimeSecret, command.BindInteractionIdentity, command.RevokeInteractionIdentity:
+		return true
+	case command.UpdateBranding:
 		return true
 	case command.CompleteOnboarding, command.CreateProject, command.CreateProjectFile, command.CreateProjectFileRevision, command.UpdateProject, command.TrashProject, command.RestoreProject, command.PurgeProject, command.ResolveProjectPurgeRecovery,
 		command.AddPlatformMembership, command.ChangePlatformMembership, command.RemovePlatformMembership,

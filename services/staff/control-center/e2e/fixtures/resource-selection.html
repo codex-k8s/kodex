@@ -47,6 +47,7 @@
       const session = ref(fixture.run.sessionRef);
       const sessionOpen = ref(false);
       const connection = ref(fixture.connection);
+      const grantWizardOpen = ref(false);
       const grant = reactive({
         projectRef: "",
         targetKind: "AGENT",
@@ -133,6 +134,13 @@
                 selectedConnection: connection.value,
                 grants: [],
                 busy: false,
+                wizardOpen: grantWizardOpen.value,
+                onOpenWizard: () => {
+                  grantWizardOpen.value = true;
+                },
+                onCloseWizard: () => {
+                  grantWizardOpen.value = false;
+                },
                 onSelectConnection: (value) => {
                   connection.value = value ? fixture.connection : undefined;
                 },

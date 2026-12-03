@@ -129,6 +129,7 @@ service PlatformQueryService {
   rpc GetRuntimeEnvironmentImpact(GetRuntimeEnvironmentImpactRequest) returns (GetRuntimeEnvironmentImpactResponse);
   rpc GetRuntimeSecretImpact(GetRuntimeSecretImpactRequest) returns (GetRuntimeSecretImpactResponse);
   rpc ListInteractionIdentities(ListInteractionIdentitiesRequest) returns (ListInteractionIdentitiesResponse);
+  rpc GetBranding(GetBrandingRequest) returns (GetBrandingResponse);
 }
 
 service PlatformCommandService {
@@ -316,6 +317,7 @@ service PlatformCommandService {
   rpc ApproveManagedConfigurationGitWriteBack(ApproveManagedConfigurationGitWriteBackRequest) returns (ApproveManagedConfigurationGitWriteBackResponse);
   rpc RejectManagedConfigurationGitWriteBack(RejectManagedConfigurationGitWriteBackRequest) returns (RejectManagedConfigurationGitWriteBackResponse);
   rpc CancelManagedConfigurationGitWriteBack(CancelManagedConfigurationGitWriteBackRequest) returns (CancelManagedConfigurationGitWriteBackResponse);
+  rpc UpdateBranding(UpdateBrandingRequest) returns (UpdateBrandingResponse);
 }
 
 // Только integration-gateway; proposal branch и PR имеют отдельные effect receipts.
@@ -10298,4 +10300,26 @@ message KubernetesIdentitySetupRequirements {
   string canonical_context = 3;
   int64 connection_version = 4;
   IntegrationCredentialPolicy credential_policy = 5;
+}
+
+// Branding содержит параметры оформления текущей организации. Пустые поля наследуют оформление Kodex.
+message Branding {
+  string display_name = 1;
+  bytes logo_png = 2;
+  int64 version = 3;
+  bool can_edit = 4;
+}
+
+message GetBrandingRequest {}
+message GetBrandingResponse {
+  Branding branding = 1;
+}
+
+message UpdateBrandingRequest {
+  MutationContext mutation = 1;
+  string display_name = 2;
+  bytes logo_image = 3;
+}
+message UpdateBrandingResponse {
+  int64 version = 1;
 }

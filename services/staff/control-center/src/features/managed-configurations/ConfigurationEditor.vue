@@ -1279,7 +1279,22 @@ watch(
     const current = configuration.value;
     if (!current) return;
     const summary = platform.managedConfigurations[current.ref];
-    if (!summary || summary.kind !== current.kind) return;
+    if (
+      !summary ||
+      summary.kind !== current.kind ||
+      summary.version < current.version
+    )
+      return;
+    if (busy.value || sourceBusy.value || dirty.value) {
+      // Версия черновика остаётся закреплённой. Новые права могут ограничить сохранение.
+      configuration.value = {
+        ...current,
+        nextActions: summary.nextActions,
+        sourceEditable: summary.sourceEditable,
+        archived: summary.archived,
+      };
+      return;
+    }
     const revisionChanged =
       summary.currentRevision?.ref !== current.currentRevision?.ref ||
       summary.currentRevision?.digest !== current.currentRevision?.digest;
@@ -1289,8 +1304,7 @@ watch(
       currentRevision: current.currentRevision,
     };
     name.value = summary.name;
-    if (revisionChanged && !dirty.value && !busy.value && !sourceBusy.value)
-      void load();
+    if (revisionChanged) void load();
   },
 );
 watch(

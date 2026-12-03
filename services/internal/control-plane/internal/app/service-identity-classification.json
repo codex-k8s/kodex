@@ -318,6 +318,19 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.command.branding.update",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "trusted_binding": {
+        "actor_mode": "USER_CREDENTIAL_REQUIRED",
+        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
+        "full_method": "/controlplane.v1.PlatformCommandService/UpdateBranding",
+        "operation_id": "platform.command.branding.update",
+        "permission": "platform.command.branding.update",
+        "project_required": false
+      },
+      "trusted_binding_sha256": "2014f5cd9bd4263602908631aa85e0f82e17a21c03cbab3bc465ac7c3585b3d3"
+    },
+    {
       "operation_id": "platform.command.config-overlays.create-draft",
       "source_binding_sha256": "7b7461d0983ac6033f3c9c826ad48c50fe62e2a6aa58523bf09ed7c46da98142",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
@@ -1576,6 +1589,19 @@
       "operation_id": "platform.query.bootstrap.get",
       "source_binding_sha256": "90499fdf1675cf0f03bb33798a734a8d9b9a9e19ea032aede5531430db8000ff",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.branding.get",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "trusted_binding": {
+        "actor_mode": "USER_CREDENTIAL_REQUIRED",
+        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
+        "full_method": "/controlplane.v1.PlatformQueryService/GetBranding",
+        "operation_id": "platform.query.branding.get",
+        "permission": "platform.query.branding.get",
+        "project_required": false
+      },
+      "trusted_binding_sha256": "c108fe3a2b5739d0ecb4caf87ba251e94d24cc1aee140d316854b72f6afa9f05"
     },
     {
       "operation_id": "platform.query.capabilities.list",

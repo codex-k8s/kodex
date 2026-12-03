@@ -382,4 +382,31 @@ node "$repository_root/tools/release/service-identity-policy.mjs" check \
   "$repository_root/services/internal/control-plane/internal/app/service-identity-policy.json" >/dev/null ||
   fail 'target-owned service identity policy is incomplete'
 
+branding_candidate="$temporary_directory/authority-policy-112.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen \
+    --output "$branding_candidate" --policy-revision 112 \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$candidate" '
+  ["platform.command.branding.update", "platform.query.branding.get"] as $operations |
+  .policy_revision == 112 and
+  ([.policy.operation_bindings[] | select(.operation_id as $id | $operations | index($id))] |
+    length == 2 and all(.[];
+      .caller_workload_id == "control-api-gateway" and
+      .target_workload_id == "control-plane" and
+      .authority_proof_producer_id == "control-plane.oidc" and
+      .authority_sources == ["OIDC_SESSION", "DOMAIN_STATE"] and
+      .permission == .operation_id and
+      .project_required == false and
+      .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"FORBIDDEN",attempt:"FORBIDDEN",
+        version:(if .operation_id == $operations[0] then "REQUIRED" else "FORBIDDEN" end),
+        idempotency:(if .operation_id == $operations[0] then "REQUIRED" else "FORBIDDEN" end)})) and
+  ((.policy_revision = 111 |
+     .policy.operation_bindings |= map(select(.operation_id as $id | $operations | index($id) | not)) |
+     .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. as $id | $operations | index($id) | not)))
+      == $predecessor[0])
+' "$branding_candidate" >/dev/null || fail 'branding policy changes a predecessor binding'
+
 printf 'Authority policy codegen tests passed\n'

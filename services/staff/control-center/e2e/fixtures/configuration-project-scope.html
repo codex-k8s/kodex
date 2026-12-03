@@ -9,6 +9,7 @@
     <div id="app"></div>
     <script type="module">
       import { createApp, h } from "vue";
+      import { createPinia } from "pinia";
       import { createRouter, createWebHistory, RouterView } from "vue-router";
       import { i18n } from "../../src/app/i18n/index";
       import { loadRuntimeConfig } from "../../src/shared/config/runtime";
@@ -22,6 +23,11 @@
         history: createWebHistory(),
         routes: [
           {
+            path: "/projects/:projectRef/role-images/new",
+            name: "role-image-new",
+            component: { render: () => h("h1", "Редактор образа") },
+          },
+          {
             path: "/configurations/:kind/:configurationRef",
             name: "configuration",
             component: ConfigurationPage,
@@ -29,6 +35,7 @@
         ],
       });
       createApp({ render: () => h(RouterView) })
+        .use(createPinia())
         .use(i18n)
         .use(router)
         .mount("#app");
