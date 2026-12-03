@@ -1,10 +1,26 @@
 <script setup lang="ts">
+import { computed, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import type { TelegramSubscription } from "@/shared/api/generated/openapi/types.gen";
+import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import { telegramSubscriptionStateMessages } from "./messages";
+import type { NotificationAudience } from "./model";
 import { useTelegramNotifications } from "./state";
 
-const props = defineProps<{ projectRef: string }>();
+const props = withDefaults(
+  defineProps<{
+    projectRef: string;
+    audience?: NotificationAudience;
+    active?: boolean;
+  }>(),
+  { audience: "PROJECT", active: true },
+);
+const emit = defineEmits<{
+  saved: [subscription: TelegramSubscription];
+  saving: [value: boolean];
+}>();
+const heading = useId();
 const { t, locale } = useI18n();
 function date(value: string) {
   return new Intl.DateTimeFormat(locale.value, {
@@ -17,6 +33,7 @@ const {
   ready,
   canManage,
   busy,
+  saving,
   problem,
   refreshRequired,
   saved,
@@ -34,7 +51,36 @@ const {
   refresh,
   save,
   more,
-} = useTelegramNotifications(() => props.projectRef);
+  chooseConnection,
+  loadConnectionOptions,
+} = useTelegramNotifications(
+  () => props.projectRef,
+  undefined,
+  () => props.audience,
+);
+
+const selectedConnection = computed(() => {
+  const match = connections.value.find(
+    ({ ref }) => ref === connectionRef.value,
+  );
+  if (match) return { ref: match.ref, title: match.name };
+  const current = subscription.value;
+  if (!current || current.connectionRef !== connectionRef.value)
+    return undefined;
+  return {
+    ref: current.connectionRef,
+    title: t("telegramNotifications.target", {
+      bot: current.botId,
+      chat: current.chatDisplay,
+      topic: current.topicDisplay,
+    }),
+  };
+});
+watch(saving, (value) => emit("saving", value));
+watch(saved, (value) => {
+  if (value && subscription.value) emit("saved", subscription.value);
+});
+
 const deliveryState = {
   WAITING_APPROVAL: "telegramNotifications.waiting",
   DUE: "telegramNotifications.due",
@@ -49,13 +95,10 @@ const deliveryState = {
 <template>
   <section
     class="telegram-notifications"
-    aria-labelledby="telegram-notifications-title"
+    :aria-labelledby="heading"
     :aria-busy="busy"
   >
-    <h2 id="telegram-notifications-title">
-      {{ t("telegramNotifications.title") }}
-    </h2>
-    <p>{{ t("telegramNotifications.description") }}</p>
+    <h3 :id="heading">{{ t("telegramNotifications.title") }}</h3>
     <ProblemNotice v-if="problem" :problem="problem" compact />
     <p v-if="busy && !ready" role="status">
       {{ t("telegramNotifications.loading") }}
@@ -79,39 +122,64 @@ const deliveryState = {
             })
           }}
         </p>
-        <p>
+        <p v-if="subscription.expiresAt">
           {{
-            t("telegramNotifications.expiry", {
+            t("telegramNotifications.expiryOnly", {
               expiry: date(subscription.expiresAt),
+            })
+          }}
+        </p>
+        <p v-if="subscription.maxEffects !== undefined">
+          {{
+            t("telegramNotifications.usage", {
               used: subscription.usedEffects,
               max: subscription.maxEffects,
             })
           }}
         </p>
+        <p
+          v-if="
+            !subscription.expiresAt && subscription.maxEffects === undefined
+          "
+        >
+          {{ t("telegramNotifications.unlimited") }}
+        </p>
       </div>
-      <p v-else>{{ t("telegramNotifications.absent") }}</p>
-      <p v-if="!canManage">{{ t("telegramNotifications.readonly") }}</p>
+      <p v-if="!canManage">
+        {{
+          t(
+            audience === "PERSONAL"
+              ? "telegramNotifications.personalReadonly"
+              : "telegramNotifications.readonly",
+          )
+        }}
+      </p>
       <form v-else @submit.prevent="save(true)">
-        <fieldset :disabled="!mayWrite">
-          <label>
-            {{ t("telegramNotifications.connection") }}
-            <select v-model="connectionRef" required>
-              <option value="" disabled>
-                {{ t("telegramNotifications.choose") }}
-              </option>
-              <option
-                v-for="connection in connections"
-                :key="connection.ref"
-                :value="connection.ref"
-              >
-                {{ connection.name }}
-              </option>
-            </select>
-          </label>
-          <p v-if="connections.length === 0">
-            {{ t("telegramNotifications.noConnections") }}
-          </p>
-          <fieldset>
+        <fieldset class="telegram-notifications__fields" :disabled="!mayWrite">
+          <div class="field telegram-notifications__connection">
+            <span>{{ t("telegramNotifications.connection") }}</span>
+            <AsyncEntityPicker
+              :model-value="connectionRef"
+              :selected="selectedConnection"
+              :load-page="loadConnectionOptions"
+              :context-key="`${projectRef}:${audience}`"
+              :trigger-label="t('telegramNotifications.connection')"
+              :placeholder="t('telegramNotifications.choose')"
+              :search-placeholder="t('integrationsRedesign.searchConnections')"
+              :clearable="false"
+              :disabled="!active || !mayWrite"
+              @select="
+                chooseConnection({ ref: $event.ref, name: $event.title })
+              "
+            />
+            <p v-if="!connections.length && !connectionPage" class="muted">
+              {{ t("telegramNotifications.noConnections") }}
+            </p>
+            <RouterLink to="/integrations?section=catalog">{{
+              t("telegramNotifications.setup")
+            }}</RouterLink>
+          </div>
+          <fieldset class="telegram-notifications__events">
             <legend>{{ t("telegramNotifications.events") }}</legend>
             <label
               ><input v-model="events" type="checkbox" value="FINISHED" />{{
@@ -129,98 +197,96 @@ const deliveryState = {
               }}</label
             >
           </fieldset>
-          <div class="telegram-notifications__limits">
-            <label
-              >{{ t("telegramNotifications.duration")
-              }}<input
-                v-model.number="hours"
-                type="number"
-                min="1"
-                max="168"
-                step="1"
-                required
-            /></label>
-            <label
-              >{{ t("telegramNotifications.limit")
-              }}<input
-                v-model.number="maxEffects"
-                type="number"
-                min="1"
-                max="10000"
-                step="1"
-                required
-            /></label>
+          <fieldset>
+            <legend>{{ t("telegramNotifications.limits") }}</legend>
+            <div class="telegram-notifications__limits">
+              <label class="field"
+                >{{ t("telegramNotifications.duration")
+                }}<input
+                  v-model.number="hours"
+                  type="number"
+                  :placeholder="t('telegramNotifications.noDuration')"
+                  min="1"
+                  max="168"
+                  step="1"
+              /></label>
+              <label class="field"
+                >{{ t("telegramNotifications.limit")
+                }}<input
+                  v-model.number="maxEffects"
+                  type="number"
+                  :placeholder="t('telegramNotifications.noLimit')"
+                  min="1"
+                  max="10000"
+                  step="1"
+              /></label>
+            </div>
+          </fieldset>
+          <div class="telegram-notifications__actions">
+            <button
+              class="button button--primary"
+              type="submit"
+              :disabled="!mayWrite || !valid"
+            >
+              {{
+                t(
+                  subscription
+                    ? "telegramNotifications.replace"
+                    : "telegramNotifications.enable",
+                )
+              }}
+            </button>
+            <button
+              v-if="subscription?.enabled"
+              class="button"
+              type="button"
+              :disabled="!mayWrite"
+              @click="save(false)"
+            >
+              {{ t("telegramNotifications.disable") }}
+            </button>
           </div>
-          <p>{{ t("telegramNotifications.scope") }}</p>
-          <button
-            class="button button--primary"
-            type="submit"
-            :disabled="!mayWrite || !valid"
-          >
-            {{
-              subscription
-                ? t("telegramNotifications.replace")
-                : t("telegramNotifications.enable")
-            }}
-          </button>
-          <button
-            v-if="subscription?.enabled"
-            class="button button--secondary"
-            type="button"
-            :disabled="!mayWrite"
-            @click="save(false)"
-          >
-            {{ t("telegramNotifications.disable") }}
-          </button>
         </fieldset>
       </form>
-      <button
-        v-if="canManage && connectionPage && connections.length < 100"
-        class="button button--secondary"
-        type="button"
-        :disabled="busy"
-        @click="more('connections')"
-      >
-        {{ t("telegramNotifications.moreConnections") }}
-      </button>
-      <RouterLink v-if="canManage" to="/integrations?definitionKey=telegram">{{
-        t("telegramNotifications.setup")
-      }}</RouterLink>
-      <p>{{ t("telegramNotifications.quiet") }}</p>
-      <h3>{{ t("telegramNotifications.history") }}</h3>
-      <p v-if="deliveries.length === 0">
-        {{ t("telegramNotifications.empty") }}
-      </p>
-      <ul v-else class="telegram-notifications__history">
-        <li v-for="delivery in deliveries" :key="delivery.ref">
-          <strong>{{ t(deliveryState[delivery.state]) }}</strong>
-          <span
-            >{{ date(delivery.createdAt) }} ·
-            {{
-              t("telegramNotifications.attempt", { attempt: delivery.attempt })
-            }}</span
-          >
-          <RouterLink :to="`/projects/${projectRef}/runs/${delivery.runRef}`">{{
-            t("telegramNotifications.run")
-          }}</RouterLink>
-          <p v-if="delivery.state === 'UNKNOWN_OUTCOME'">
-            {{ t("telegramNotifications.unknownHelp") }}
-          </p>
-        </li>
-      </ul>
-      <button
-        v-if="deliveryPage && deliveries.length < 100"
-        class="button button--secondary"
-        type="button"
-        :disabled="busy"
-        @click="more('deliveries')"
-      >
-        {{ t("telegramNotifications.more") }}
-      </button>
-      <p>{{ t("telegramNotifications.bounded") }}</p>
+      <details class="telegram-notifications__history">
+        <summary>{{ t("telegramNotifications.history") }}</summary>
+        <p v-if="deliveries.length === 0">
+          {{ t("telegramNotifications.empty") }}
+        </p>
+        <ul v-else>
+          <li v-for="delivery in deliveries" :key="delivery.ref">
+            <strong>{{ t(deliveryState[delivery.state]) }}</strong>
+            <span
+              >{{ date(delivery.createdAt) }} ·
+              {{
+                t("telegramNotifications.attempt", {
+                  attempt: delivery.attempt,
+                })
+              }}</span
+            >
+            <RouterLink
+              :to="`/projects/${projectRef}/runs/${delivery.runRef}`"
+              >{{ t("telegramNotifications.run") }}</RouterLink
+            >
+            <p v-if="delivery.state === 'UNKNOWN_OUTCOME'">
+              {{ t("telegramNotifications.unknownHelp") }}
+            </p>
+          </li>
+        </ul>
+        <button
+          v-if="deliveryPage && deliveries.length < 100"
+          class="button"
+          type="button"
+          :disabled="busy"
+          @click="more('deliveries')"
+        >
+          {{ t("telegramNotifications.more") }}
+        </button>
+      </details>
     </template>
     <button
-      class="button button--secondary"
+      v-if="problem || refreshRequired || stale"
+      class="button"
       type="button"
       :disabled="busy"
       @click="refresh()"
@@ -232,43 +298,74 @@ const deliveryState = {
 
 <style scoped>
 .telegram-notifications {
+  display: grid;
+  gap: 12px;
   min-width: 0;
-  padding: 1rem;
-  border: 1px solid var(--color-border, #ddd);
-  border-radius: 0.75rem;
-  overflow-wrap: anywhere;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
 }
-fieldset {
+.telegram-notifications__fields {
+  display: grid;
+  gap: 16px;
+}
+.telegram-notifications > .button {
+  justify-self: start;
+}
+.telegram-notifications h3,
+.telegram-notifications p {
+  margin: 0;
+}
+.telegram-notifications fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
   border: 0;
+}
+.telegram-notifications legend {
   padding: 0;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.telegram-notifications__connection :deep(.async-picker) {
+  width: 100%;
+}
+.telegram-notifications__connection a {
+  justify-self: start;
+}
+.telegram-notifications__events label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 4px;
+}
+.telegram-notifications__limits,
+.telegram-notifications__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.telegram-notifications__limits .field {
+  flex: 1 1 180px;
   min-width: 0;
 }
-label {
-  display: flex;
-  gap: 0.5rem;
-  margin-block: 0.5rem;
-  flex-wrap: wrap;
-  align-items: center;
+.telegram-notifications__status {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
 }
-select {
-  max-width: 100%;
+.telegram-notifications__history summary {
+  width: fit-content;
+  cursor: pointer;
+  font-weight: 600;
 }
-.telegram-notifications__limits {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1rem;
-}
-.telegram-notifications__history {
-  list-style: none;
-  padding: 0;
+.telegram-notifications__history p,
+.telegram-notifications__history ul {
+  margin-block: 8px;
 }
 .telegram-notifications__history li {
-  display: grid;
-  gap: 0.4rem;
-  padding-block: 0.75rem;
-  border-bottom: 1px solid var(--color-border, #ddd);
+  margin-block: 6px;
 }
-.button {
-  margin: 0.25rem 0.5rem 0.25rem 0;
+.telegram-notifications__history li span {
+  margin-inline: 8px;
 }
 </style>

@@ -9,6 +9,7 @@ afterEach(() => {
   scope?.stop();
   scope = undefined;
   resetOwnerRequests();
+  vi.useRealTimers();
 });
 function fixture(): KubernetesCapturePage {
   return {
@@ -37,6 +38,29 @@ function fixture(): KubernetesCapturePage {
   };
 }
 describe("original-root capture history lifecycle", () => {
+  it("оставляет интерфейс доступным во время фоновой проверки", async () => {
+    vi.useFakeTimers();
+    const context = ref({ runRef: "run_synthetic", nodeRef: "nod_synthetic" });
+    const page = fixture();
+    const port = { listKubernetesCaptures: vi.fn().mockResolvedValue(page) };
+    scope = effectScope();
+    const model = scope.run(() => useKubernetesCaptureHistory(context, port));
+    if (!model) throw new Error("History scope unavailable");
+    await vi.advanceTimersByTimeAsync(0);
+    const items = model.items.value;
+    let finish!: (value: KubernetesCapturePage) => void;
+    port.listKubernetesCaptures.mockReturnValueOnce(
+      new Promise<KubernetesCapturePage>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(port.listKubernetesCaptures).toHaveBeenCalledTimes(2);
+    expect(model.busy.value).toBe(false);
+    finish(structuredClone(page));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(model.items.value).toBe(items);
+  });
   it("removes captures and child repair contexts after current visibility is denied", async () => {
     const context = ref({ runRef: "run_synthetic", nodeRef: "nod_synthetic" });
     const port = {

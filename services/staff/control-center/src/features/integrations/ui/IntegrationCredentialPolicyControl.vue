@@ -108,7 +108,7 @@ const {
         </p>
         <a
           v-if="current?.credentialPolicy === 'INITIATOR_REQUIRED'"
-          href="/integrations?section=personal"
+          href="/integrations?connections=mine"
           >{{ t("credentialPolicy.myConnections") }}</a
         >
         <div class="dialog-actions">

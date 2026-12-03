@@ -32,11 +32,15 @@ const props = defineProps<{
   includeMail?: boolean;
   definitions?: Readonly<Record<string, IntegrationDefinition>>;
   setupConnectionRef?: string;
+  embeddedModel?: ReturnType<typeof usePersonalConnections>;
+  focusedConnectionRef?: string;
 }>();
 const { t, locale } = useI18n();
 const setupText = computed(() => githubSetupText(locale.value));
 const prefix = useId();
-const model = usePersonalConnections(undefined, props.setupConnectionRef);
+const model =
+  props.embeddedModel ??
+  usePersonalConnections(undefined, props.setupConnectionRef);
 const mailbox =
   props.includeMail && !props.setupConnectionRef
     ? usePersonalEmailConnections()
@@ -83,6 +87,8 @@ const entries = computed(() =>
   items.value
     .filter(
       (connection) =>
+        (!props.focusedConnectionRef ||
+          connection.connectionRef === props.focusedConnectionRef) &&
         !mailboxItems.value.some(
           (item) => item.ownership.connectionRef === connection.connectionRef,
         ) &&
@@ -129,7 +135,7 @@ watch(
       setupPollAttempts = 0;
       return;
     }
-    if (previous?.[0] !== state) setupPollAttempts = 0;
+    if (previous[0] !== state) setupPollAttempts = 0;
     if (isLoading || active || setupPollAttempts >= 35) return;
     const timer = setTimeout(() => {
       setupPollAttempts++;
@@ -139,6 +145,7 @@ watch(
   },
 );
 onMounted(() => {
+  if (props.embeddedModel) return;
   window.addEventListener("pagehide", suspend);
   loadAll();
 });
@@ -146,8 +153,11 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
 </script>
 
 <template>
-  <section class="personal-connections" :aria-labelledby="`${prefix}-title`">
-    <header class="personal-heading">
+  <section
+    class="personal-connections"
+    :aria-labelledby="embeddedModel ? undefined : `${prefix}-title`"
+  >
+    <header v-if="!embeddedModel" class="personal-heading">
       <div>
         <h2 :id="`${prefix}-title`">
           {{
@@ -164,7 +174,7 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
         <RouterLink
           v-if="setupConnectionRef"
           class="button"
-          :to="{ path: '/integrations', query: { section: 'personal' } }"
+          :to="{ path: '/integrations', query: { connections: 'mine' } }"
         >
           {{ setupText.allConnections }}
         </RouterLink>
@@ -195,7 +205,7 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
       </div>
     </header>
     <form
-      v-if="!setupConnectionRef"
+      v-if="!setupConnectionRef && !embeddedModel"
       class="personal-search"
       @submit.prevent="loadAll()"
     >
@@ -227,6 +237,15 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
     <p v-if="requiresRefresh" role="alert">
       {{ t("personalConnections.refreshRequired") }}
     </p>
+    <button
+      v-if="requiresRefresh && embeddedModel"
+      type="button"
+      class="button"
+      :disabled="loading || !!busyRef"
+      @click="loadAll()"
+    >
+      {{ t("personalConnections.refresh") }}
+    </button>
     <p v-if="success" role="status">
       {{ t(`personalConnections.success.${success}`) }}
     </p>
@@ -281,7 +300,7 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
         :to="{
           name: 'integrations',
           query: {
-            section: 'personal',
+            connections: 'mine',
             connectionRef: item.ownership.connectionRef,
           },
         }"
@@ -291,10 +310,10 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
     <article
       v-for="{ connection, sshContext } in entries"
       :key="connection.connectionRef"
-      class="card personal-connection"
+      :class="{ 'card personal-connection': !embeddedModel }"
       :data-connection-ref="connection.connectionRef"
     >
-      <header class="personal-heading">
+      <header v-if="!embeddedModel" class="personal-heading">
         <h3>{{ connection.name }}</h3>
         <span>{{
           props.definitions?.[connection.definitionKey]?.name ??
@@ -559,7 +578,7 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
       </form>
     </article>
     <button
-      v-if="canLoadMore"
+      v-if="canLoadMore && !embeddedModel"
       class="button"
       type="button"
       :disabled="

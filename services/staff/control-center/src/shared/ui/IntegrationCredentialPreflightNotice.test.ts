@@ -52,7 +52,7 @@ describe("preflight launch→настройки", () => {
     expect(html).toContain("GitLab для проверки");
     expect(html).toContain("Jira для проверки");
     expect(html).toContain("Доступ отозван; настройте подключение заново");
-    expect(html).toContain('href="/integrations?section=personal"');
+    expect(html).toContain('href="/integrations?connections=mine"');
     expect(html).toContain('target="_blank"');
     expect(html).not.toContain("button--secondary");
   });
@@ -105,7 +105,7 @@ describe("preflight launch→настройки", () => {
     expect(html).toContain("Настройте личное подключение");
     expect(html).toContain("Личная почта без generic ключа");
     expect(html).not.toContain("Добавьте личный ключ");
-    expect(html).toContain('href="/integrations?section=personal"');
+    expect(html).toContain('href="/integrations?connections=mine"');
     expect(html).toContain('target="_blank"');
     expect(html).toContain('rel="noopener"');
     expect(html).not.toContain("i18n:");

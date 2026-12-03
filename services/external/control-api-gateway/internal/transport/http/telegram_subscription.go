@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -21,6 +22,39 @@ const (
 	// telegramInvalidUpstream отвергает неверные safe projections вместо выдачи private owner messages.
 	telegramInvalidUpstream = "INVALID_UPSTREAM_RESPONSE"
 )
+
+// telegramAudience accepts one exact audience selector and the existing history pagination keys.
+// telegramAudience принимает один точный выбор аудитории и существующие ключи пагинации истории.
+func telegramAudience(r *http.Request, audience *generated.TelegramSubscriptionAudience, history bool) (generated.TelegramSubscriptionAudience, bool) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return "", false
+	}
+	for key, values := range query {
+		if len(values) != 1 || (key != "audience" && !(history && (key == "pageSize" || key == "pageToken"))) {
+			return "", false
+		}
+	}
+	if !query.Has("audience") && audience == nil {
+		return generated.TelegramSubscriptionAudiencePROJECT, true
+	}
+	if audience == nil || !audience.Valid() || string(*audience) != query.Get("audience") {
+		return "", false
+	}
+	return *audience, true
+}
+
+// telegramOptionalLimit distinguishes omission from a supplied null, zero or out-of-range value.
+// telegramOptionalLimit отличает пропущенное поле от переданного null, нуля или значения вне диапазона.
+func telegramOptionalLimit(fields map[string]json.RawMessage, key string, value *int, minimum, maximum int) (int32, bool) {
+	if _, present := fields[key]; !present {
+		return 0, true
+	}
+	if value == nil || *value < minimum || *value > maximum {
+		return 0, false
+	}
+	return int32(*value), true
+}
 
 // decodeTelegramSubscriptionInput requires an explicit boolean and one exact generated proposal shape; duplicate/case-aliased fields and caller authority are rejected before RPC.
 // decodeTelegramSubscriptionInput требует явный boolean и одну точную generated proposal shape; duplicate/case-alias fields и caller authority отклоняются до RPC.
@@ -52,8 +86,14 @@ func decodeTelegramSubscriptionInput(w http.ResponseWriter, r *http.Request) (*c
 		return &cp.ConfigureTelegramSubscriptionRequest{Enabled: false}, true
 	}
 	var input generated.TelegramSubscriptionEnableInput
-	if !bytes.Equal(enabled, []byte("true")) || len(fields) != 5 || internalrpcauth.DecodeStrictJSON(raw, &input) != nil ||
-		!opaqueHTTPReference.MatchString(input.ConnectionRef) || input.DurationSeconds < 60 || input.DurationSeconds > 604800 || input.MaxEffects < 1 || input.MaxEffects > 10000 {
+	if !bytes.Equal(enabled, []byte("true")) || internalrpcauth.DecodeStrictJSON(raw, &input) != nil ||
+		!opaqueHTTPReference.MatchString(input.ConnectionRef) {
+		writeLocalProblem(w, http.StatusBadRequest, telegramInvalidRequest, false)
+		return nil, false
+	}
+	duration, durationOK := telegramOptionalLimit(fields, "durationSeconds", input.DurationSeconds, 60, 604800)
+	maximum, maximumOK := telegramOptionalLimit(fields, "maxEffects", input.MaxEffects, 1, 10000)
+	if !durationOK || !maximumOK {
 		writeLocalProblem(w, http.StatusBadRequest, telegramInvalidRequest, false)
 		return nil, false
 	}
@@ -66,7 +106,7 @@ func decodeTelegramSubscriptionInput(w http.ResponseWriter, r *http.Request) (*c
 		return nil, false
 	}
 	return &cp.ConfigureTelegramSubscriptionRequest{Enabled: true, ConnectionRef: input.ConnectionRef, EventTypes: events,
-		DurationSeconds: int32(input.DurationSeconds), MaxEffects: int32(input.MaxEffects)}, true
+		DurationSeconds: duration, MaxEffects: maximum}, true
 }
 
 // telegramPublicEvents admits only a unique nonempty subset of fixed server notification templates; no arbitrary text or decision event is accepted.
@@ -87,17 +127,26 @@ func telegramPublicEvents(events []string) bool {
 
 // telegramSubscriptionView constructs a closed public DTO and validates every required scalar without allowing future private protobuf fields into a browser response.
 // telegramSubscriptionView создаёт закрытый public DTO и проверяет каждый required scalar, не пропуская будущие private protobuf fields в browser response.
-func telegramSubscriptionView(item *cp.TelegramSubscription, project string) (generated.TelegramSubscription, bool) {
+func telegramSubscriptionView(item *cp.TelegramSubscription, project string, audience generated.TelegramSubscriptionAudience) (generated.TelegramSubscription, bool) {
 	var view generated.TelegramSubscription
-	if item == nil || item.GetProjectRef() != project || !opaqueHTTPReference.MatchString(item.GetRef()) || !opaqueHTTPReference.MatchString(item.GetConnectionRef()) ||
+	if item == nil || item.GetProjectRef() != project || item.GetPersonal() != (audience == generated.TelegramSubscriptionAudiencePERSONAL) ||
+		!opaqueHTTPReference.MatchString(item.GetRef()) || !opaqueHTTPReference.MatchString(item.GetConnectionRef()) ||
 		!validManagedVersion(item.GetVersion()) || !validManagedDigest(item.GetScopeDigest()) || item.GetBotId() < 1 || item.GetBotId() > 4503599627370495 ||
-		!telegramPublicEvents(item.GetEventTypes()) || item.GetMaxEffects() < 1 || item.GetMaxEffects() > 10000 || item.GetUsedEffects() < 0 || item.GetUsedEffects() > item.GetMaxEffects() ||
-		item.GetExpiresAt() == nil || item.GetExpiresAt().CheckValid() != nil || item.GetExpiresAt().AsTime().IsZero() ||
+		!telegramPublicEvents(item.GetEventTypes()) || item.GetMaxEffects() < 0 || item.GetMaxEffects() > 10000 || item.GetUsedEffects() < 0 ||
+		item.GetMaxEffects() != 0 && item.GetUsedEffects() > item.GetMaxEffects() ||
 		item.GetUpdatedAt() == nil || item.GetUpdatedAt().CheckValid() != nil || item.GetUpdatedAt().AsTime().IsZero() {
 		return view, false
 	}
 	switch item.GetState() {
-	case "ACTIVE", "DISABLED", "EXPIRED", "EXHAUSTED", "SCOPE_REVOKED":
+	case "ACTIVE", "DISABLED", "SCOPE_REVOKED":
+	case "EXPIRED":
+		if item.GetExpiresAt() == nil {
+			return view, false
+		}
+	case "EXHAUSTED":
+		if item.GetMaxEffects() == 0 {
+			return view, false
+		}
 	default:
 		return view, false
 	}
@@ -119,10 +168,21 @@ func telegramSubscriptionView(item *cp.TelegramSubscription, project string) (ge
 	for _, event := range item.GetEventTypes() {
 		events = append(events, generated.TelegramSubscriptionEventTypes(event))
 	}
-	view = generated.TelegramSubscription{Ref: item.GetRef(), ProjectRef: project, ConnectionRef: item.GetConnectionRef(), Version: item.GetVersion(),
+	view = generated.TelegramSubscription{Audience: &audience, Ref: item.GetRef(), ProjectRef: project, ConnectionRef: item.GetConnectionRef(), Version: item.GetVersion(),
 		Enabled: item.GetEnabled(), State: generated.TelegramSubscriptionState(item.GetState()), EventTypes: events, ScopeDigest: item.GetScopeDigest(), BotId: item.GetBotId(),
-		ChatDisplay: item.GetChatDisplay(), TopicDisplay: item.GetTopicDisplay(), ExpiresAt: item.GetExpiresAt().AsTime(), UpdatedAt: item.GetUpdatedAt().AsTime(),
-		MaxEffects: int(item.GetMaxEffects()), UsedEffects: int(item.GetUsedEffects()), CanManage: item.GetCanManage()}
+		ChatDisplay: item.GetChatDisplay(), TopicDisplay: item.GetTopicDisplay(), UpdatedAt: item.GetUpdatedAt().AsTime(),
+		UsedEffects: int(item.GetUsedEffects()), CanManage: item.GetCanManage()}
+	if expiry := item.GetExpiresAt(); expiry != nil {
+		if expiry.CheckValid() != nil || expiry.AsTime().IsZero() {
+			return generated.TelegramSubscription{}, false
+		}
+		stamp := expiry.AsTime()
+		view.ExpiresAt = &stamp
+	}
+	if item.GetMaxEffects() != 0 {
+		maximum := int(item.GetMaxEffects())
+		view.MaxEffects = &maximum
+	}
 	return view, true
 }
 
@@ -137,25 +197,28 @@ func writeTelegramData(w http.ResponseWriter, data any) {
 
 // GetTelegramSubscription carries a checked project selector to the authoritative owner and preserves the explicit absent-configuration result.
 // GetTelegramSubscription передаёт проверенный project selector авторитетному владельцу и сохраняет явный результат отсутствующей настройки.
-func (server *Server) GetTelegramSubscription(w http.ResponseWriter, r *http.Request, ref generated.ProjectRef) {
-	if len(r.URL.Query()) != 0 {
+func (server *Server) GetTelegramSubscription(w http.ResponseWriter, r *http.Request, ref generated.ProjectRef, params generated.GetTelegramSubscriptionParams) {
+	audience, ok := telegramAudience(r, params.Audience, false)
+	if !ok {
 		writeLocalProblem(w, http.StatusBadRequest, telegramInvalidRequest, false)
 		return
 	}
-	r, ok := withProjectReference(w, r, ref)
+	r, ok = withProjectReference(w, r, ref)
 	if !ok {
 		return
 	}
-	response, err := server.control.Query.GetTelegramSubscription(r.Context(), &cp.GetTelegramSubscriptionRequest{ProjectRef: ref})
+	personal := audience == generated.TelegramSubscriptionAudiencePERSONAL
+	response, err := server.control.Query.GetTelegramSubscription(r.Context(), &cp.GetTelegramSubscriptionRequest{ProjectRef: ref, Personal: personal})
 	if err != nil {
 		writeRPCProblem(w, err)
 		return
 	}
-	if response == nil {
+	if response == nil || response.GetPersonal() != personal ||
+		personal && (response.GetLaunchSelectionSupported() || len(response.GetLaunchChannels()) != 0) {
 		writeLocalProblem(w, http.StatusBadGateway, telegramInvalidUpstream, false)
 		return
 	}
-	data := map[string]any{"canManage": response.GetCanManage()}
+	data := map[string]any{"audience": audience, "canManage": response.GetCanManage()}
 	if response.GetLaunchSelectionSupported() {
 		channels := response.GetLaunchChannels()
 		if len(channels) > 8 {
@@ -184,7 +247,7 @@ func (server *Server) GetTelegramSubscription(w http.ResponseWriter, r *http.Req
 	}
 
 	if response.GetSubscription() != nil {
-		view, ok := telegramSubscriptionView(response.GetSubscription(), ref)
+		view, ok := telegramSubscriptionView(response.GetSubscription(), ref, audience)
 		if !ok || view.CanManage != response.GetCanManage() {
 			writeLocalProblem(w, http.StatusBadGateway, telegramInvalidUpstream, false)
 			return
@@ -197,11 +260,12 @@ func (server *Server) GetTelegramSubscription(w http.ResponseWriter, r *http.Req
 // ConfigureTelegramSubscription submits one explicit bounded owner proposal with optional first-create OCC and no caller-selected authority or destination coordinates.
 // ConfigureTelegramSubscription передаёт один явный bounded owner proposal с optional first-create OCC и без выбранных caller authority либо destination coordinates.
 func (server *Server) ConfigureTelegramSubscription(w http.ResponseWriter, r *http.Request, ref generated.ProjectRef, params generated.ConfigureTelegramSubscriptionParams) {
-	if len(r.URL.Query()) != 0 || !httpIdempotencyKey.MatchString(params.IdempotencyKey) || len(r.Header.Values("Idempotency-Key")) != 1 || len(r.Header.Values("If-Match")) > 1 {
+	audience, ok := telegramAudience(r, params.Audience, false)
+	if !ok || !httpIdempotencyKey.MatchString(params.IdempotencyKey) || len(r.Header.Values("Idempotency-Key")) != 1 || len(r.Header.Values("If-Match")) > 1 {
 		writeLocalProblem(w, http.StatusBadRequest, telegramInvalidRequest, false)
 		return
 	}
-	r, ok := withProjectReference(w, r, ref)
+	r, ok = withProjectReference(w, r, ref)
 	if !ok {
 		return
 	}
@@ -221,13 +285,18 @@ func (server *Server) ConfigureTelegramSubscription(w http.ResponseWriter, r *ht
 	}
 	request.ProjectRef = ref
 	request.Mutation = mutation
+	request.Personal = audience == generated.TelegramSubscriptionAudiencePERSONAL
 	response, err := server.control.Command.ConfigureTelegramSubscription(r.Context(), request)
 	if err != nil {
 		writeRPCProblem(w, err)
 		return
 	}
-	view, ok := telegramSubscriptionView(response.GetSubscription(), ref)
-	if !ok || view.Enabled != request.GetEnabled() || request.GetEnabled() && view.ConnectionRef != request.GetConnectionRef() {
+	subscription := response.GetSubscription()
+	view, ok := telegramSubscriptionView(subscription, ref, audience)
+	if !ok || view.Enabled != request.GetEnabled() ||
+		request.GetEnabled() && (view.ConnectionRef != request.GetConnectionRef() ||
+			subscription.GetMaxEffects() != request.GetMaxEffects() ||
+			(view.ExpiresAt != nil) != (request.GetDurationSeconds() != 0)) {
 		writeLocalProblem(w, http.StatusBadGateway, telegramInvalidUpstream, false)
 		return
 	}
@@ -238,15 +307,14 @@ func (server *Server) ConfigureTelegramSubscription(w http.ResponseWriter, r *ht
 // ListInteractionDeliveries returns only bounded owner-filtered safe rows, retaining unknown outcomes as terminal history instead of offering a send retry action.
 // ListInteractionDeliveries возвращает лишь bounded owner-filtered safe rows, сохраняя unknown outcomes как terminal history без действия повторной отправки.
 func (server *Server) ListInteractionDeliveries(w http.ResponseWriter, r *http.Request, ref generated.ProjectRef, params generated.ListInteractionDeliveriesParams) {
-	r, ok := withProjectReference(w, r, ref)
+	audience, ok := telegramAudience(r, params.Audience, true)
 	if !ok {
+		writeLocalProblem(w, http.StatusBadRequest, telegramInvalidRequest, false)
 		return
 	}
-	for key, values := range r.URL.Query() {
-		if (key != "pageSize" && key != "pageToken") || len(values) != 1 {
-			writeLocalProblem(w, http.StatusBadRequest, telegramInvalidRequest, false)
-			return
-		}
+	r, ok = withProjectReference(w, r, ref)
+	if !ok {
+		return
 	}
 	limit := 50
 	if params.PageSize != nil {
@@ -256,12 +324,13 @@ func (server *Server) ListInteractionDeliveries(w http.ResponseWriter, r *http.R
 		writeLocalProblem(w, http.StatusBadRequest, telegramInvalidRequest, false)
 		return
 	}
-	response, err := server.control.Query.ListInteractionDeliveries(r.Context(), &cp.ListInteractionDeliveriesRequest{ProjectRef: ref, Page: page(params.PageSize, params.PageToken)})
+	personal := audience == generated.TelegramSubscriptionAudiencePERSONAL
+	response, err := server.control.Query.ListInteractionDeliveries(r.Context(), &cp.ListInteractionDeliveriesRequest{ProjectRef: ref, Page: page(params.PageSize, params.PageToken), Personal: personal})
 	if err != nil {
 		writeRPCProblem(w, err)
 		return
 	}
-	if response == nil || len(response.GetItems()) > limit || len(response.GetPage().GetNextPageToken()) > 512 {
+	if response == nil || response.GetPersonal() != personal || len(response.GetItems()) > limit || len(response.GetPage().GetNextPageToken()) > 512 {
 		writeLocalProblem(w, http.StatusBadGateway, telegramInvalidUpstream, false)
 		return
 	}
@@ -276,7 +345,7 @@ func (server *Server) ListInteractionDeliveries(w http.ResponseWriter, r *http.R
 		seen[view.Ref] = true
 		items = append(items, view)
 	}
-	data := map[string]any{"items": items}
+	data := map[string]any{"audience": audience, "items": items}
 	if next := response.GetPage().GetNextPageToken(); next != "" {
 		data["nextPageToken"] = next
 	}

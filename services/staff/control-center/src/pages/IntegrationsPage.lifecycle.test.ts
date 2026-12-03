@@ -1,4 +1,5 @@
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
+import { memoryStorage } from "@/test-utils/memory-storage";
 import { readFile } from "node:fs/promises";
 
 import { createPinia } from "pinia";
@@ -106,6 +107,7 @@ interface IntegrationsSetup {
 const unmounts: Array<() => void> = [];
 afterEach(() => {
   for (const unmount of unmounts.splice(0)) unmount();
+  vi.unstubAllGlobals();
 });
 function mountedPage(configure: (app: App) => void): IntegrationsSetup {
   let state: IntegrationsSetup | undefined;
@@ -132,6 +134,12 @@ function mountedPage(configure: (app: App) => void): IntegrationsSetup {
 
 describe("IntegrationsPage lifecycle", () => {
   beforeEach(() => {
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), {
+        sessionStorage: memoryStorage(),
+      }),
+    );
     resolveConfirmation(false);
     vi.clearAllMocks();
   });

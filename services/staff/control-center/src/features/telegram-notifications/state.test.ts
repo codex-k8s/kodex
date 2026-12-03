@@ -76,11 +76,11 @@ afterEach(() => {
 });
 
 describe("Подписка Telegram: owner lifecycle UI", () => {
-  it("предлагает 24 часа без автоматической записи; явный enable отправляет точную область, OCC и лимит один раз", async () => {
+  it("оставляет новый срок пустым и отправляет явно указанные границы только после сохранения", async () => {
     const { state, port } = fixture();
     await settle();
     expect(state.ready.value).toBe(true);
-    expect(state.hours.value).toBe(24);
+    expect(state.hours.value).toBe("");
     expect(port.saveSubscription).not.toHaveBeenCalled();
     state.hours.value = 72;
     state.maxEffects.value = 25;
@@ -120,7 +120,29 @@ describe("Подписка Telegram: owner lifecycle UI", () => {
     expect(port.saveSubscription).not.toHaveBeenCalled();
     await state.refresh();
     expect(state.stale.value).toBe(false);
-    expect(state.hours.value).toBe(24);
+    expect(state.hours.value).toBe("");
+  });
+  it("не блокирует готовую форму и не заменяет данные на таком же фоновом ответе", async () => {
+    const { state, port } = fixture();
+    await settle();
+    const before = state.subscription.value;
+    const pending =
+      deferred<
+        Awaited<ReturnType<TelegramNotificationsAPI["readSubscription"]>>
+      >();
+    port.readSubscription.mockReturnValueOnce(pending.promise);
+    state.events.value = ["FAILED"];
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(port.readSubscription).toHaveBeenCalledTimes(2);
+    expect(state.busy.value).toBe(false);
+    expect(state.mayWrite.value).toBe(true);
+    pending.resolve({
+      subscription: { ...current, eventTypes: [...current.eventTypes] },
+      canManage: true,
+    });
+    await settle();
+    expect(state.subscription.value).toBe(before);
+    expect(state.events.value).toEqual(["FAILED"]);
   });
   it("после UNKNOWN не повторяет mutation и не снимает блокировку от фонового чтения", async () => {
     const { state, port } = fixture();

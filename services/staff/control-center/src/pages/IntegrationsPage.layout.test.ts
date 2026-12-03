@@ -24,19 +24,19 @@ const connectionsTemplate = connectionsSource.slice(
 
 describe("IntegrationsPage layout", () => {
   it("помечает неполный счётчик подключений при наличии курсора", () => {
-    expect(pageSource).toContain(':connections-has-more="!!connectionCursor"');
+    expect(pageSource).toContain(
+      ':connections-has-more="!!connectionCursor || personalHasMore"',
+    );
     expect(connectionsSource).toContain(
       '? "integrationsRedesign.connectionsLoadedCount"',
     );
-    expect(connectionsSource).toContain("{ count: connections.length }");
+    expect(connectionsSource).toContain("{ count: rows.length }");
   });
   it("показывает готовность core по авторитетному API-флагу", () => {
     expect(pageSource).toContain(
       ':core-ready="platform.integrationCoreReady === true"',
     );
-    expect(connectionsTemplate).toContain(
-      'v-if="coreReady && !connections.length && !search?.trim()"',
-    );
+    expect(connectionsTemplate).toMatch(/coreReady\s+&&\s+!rows\.length/);
     expect(connectionsTemplate).toContain('class="core-readiness"');
     expect(connectionsTemplate).toContain(
       't("integrations.noConnectionsTitle")',
@@ -46,7 +46,7 @@ describe("IntegrationsPage layout", () => {
 
   it("не связывает сообщение о готовности с пустотой списка", () => {
     const readiness = connectionsTemplate.indexOf('class="core-readiness"');
-    const populated = connectionsTemplate.indexOf('v-if="connections.length"');
+    const populated = connectionsTemplate.indexOf('v-if="rows.length"');
 
     expect(readiness).toBeGreaterThan(-1);
     expect(populated).toBeGreaterThan(readiness);

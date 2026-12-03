@@ -239,7 +239,7 @@ func TestTelegramSubscriptionOwnerComponent(t *testing.T) {
 		t.Fatalf("configure exact subscription: %v", err)
 	}
 	replayed, err := service.ConfigureTelegramSubscription(ctx, owner, value.Mutation{IdempotencyKey: "telegram-subscription-enable"}, proposal)
-	if err != nil || replayed.Ref != subscription.Ref || !replayed.ExpiresAt.Equal(subscription.ExpiresAt) {
+	if err != nil || replayed.Ref != subscription.Ref || replayed.ExpiresAt == nil || subscription.ExpiresAt == nil || !replayed.ExpiresAt.Equal(*subscription.ExpiresAt) {
 		t.Fatal("receipt replay renewed or replaced subscription", err)
 	}
 	resolved, err := r.ResolvePrincipal(ctx, owner)

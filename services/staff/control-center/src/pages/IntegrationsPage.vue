@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useServerMessage } from "@/shared/ui/server-message";
-import { PackageOpen, RefreshCw } from "@lucide/vue";
+import { Plus, RefreshCw } from "@lucide/vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import {
@@ -51,20 +51,25 @@ import {
   isPersonalGitHubScope,
 } from "@/features/integrations/github-scope-form";
 import PersonalConnectionsPanel from "@/features/integrations/ui/PersonalConnectionsPanel.vue";
+import PersonalEmailConnectionsPanel from "@/features/integrations/ui/PersonalEmailConnectionsPanel.vue";
+import { usePersonalConnections } from "@/features/integrations/personal-connections";
+import { usePersonalEmailConnections } from "@/features/integrations/personal-email-connections";
 import IntegrationConnectionsPanel from "@/features/integrations/ui/IntegrationConnectionsPanel.vue";
 import IntegrationGrantsPanel from "@/features/integrations/ui/IntegrationGrantsPanel.vue";
 import type { IntegrationGrantSelection } from "@/features/integrations/grant-candidates";
 import IntegrationSectionTabs from "@/features/integrations/ui/IntegrationSectionTabs.vue";
 import IntegrationKubernetesOperations from "@/features/integrations/ui/IntegrationKubernetesOperations.vue";
-import TelegramNotifications from "@/features/telegram-notifications/TelegramNotifications.vue";
+import CommunicationChannels from "@/features/telegram-notifications/CommunicationChannels.vue";
 import {
   buildIntegrationPackages,
   canEditIntegrationConnection,
   flattenIntegrationGrants,
   integrationCategories,
+  integrationConnectionRows,
   isUnboundOpenAPITemplate,
   publicIntegrationConfiguration,
   type IntegrationGrantPresentation,
+  type IntegrationConnectionFilter,
   type IntegrationsSection,
 } from "@/features/integrations/ui/model";
 import { usePlatformStore } from "@/features/platform/store";
@@ -79,15 +84,18 @@ import {
   queryEffectiveAccess,
 } from "@/shared/api/generated/openapi/sdk.gen";
 import { requestSignal } from "@/shared/api/client";
+import { setSnapshotValue } from "@/shared/lib/snapshot-equality";
 import { selectedProjectRef } from "@/shared/project-context";
 import type {
   IntegrationConnection,
   IntegrationConfigurationField,
   IntegrationDefinition,
   EmailMailboxOwnership,
+  PersonalIntegrationConnection,
 } from "@/shared/api/generated/openapi/types.gen";
 import { csrfToken, idempotencyKey, mutate } from "@/shared/api/mutation";
 import AsyncState from "@/shared/ui/AsyncState.vue";
+import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import InteractionIdentitiesPanel from "@/features/integrations/ui/InteractionIdentitiesPanel.vue";
@@ -125,7 +133,7 @@ const githubSharedAllowed = ref(false);
 function githubPersonalSetupPath(connectionRef: string) {
   return {
     path: "/integrations",
-    query: { section: "personal", githubSetupRef: connectionRef },
+    query: { connections: "mine", githubSetupRef: connectionRef },
   };
 }
 const connectionSearch = ref("");
@@ -157,7 +165,7 @@ function applyConnectionSnapshot(): boolean {
   connectionController?.abort();
   connectionGeneration += 1;
   connectionCursors.clear();
-  connectionEntries.value = Object.values(platform.connections);
+  setSnapshotValue(connectionEntries, Object.values(platform.connections));
   connectionCursor.value = platform.integrationConnectionNextPageToken ?? "";
   connectionLoading.value = false;
   connectionProblem.value = undefined;
@@ -249,8 +257,6 @@ watch(
 );
 const sectionForQuery = (section: unknown): IntegrationsSection => {
   switch (section) {
-    case "personal":
-      return "PERSONAL";
     case "communications":
       return "COMMUNICATIONS";
     case "catalog":
@@ -264,23 +270,84 @@ const sectionForQuery = (section: unknown): IntegrationsSection => {
 const activeSection = ref<IntegrationsSection>(
   sectionForQuery(route.query.section),
 );
-const communicationsProjects = computed(() =>
-  platform.projectList.filter((project) =>
-    project.nextActions.includes("EDIT"),
-  ),
+const connectionFilter = computed<IntegrationConnectionFilter>(() => {
+  if (route.query.connections === "shared") return "SHARED";
+  if (
+    route.query.connections === "mine" ||
+    (route.query.connections === undefined &&
+      route.query.section === "personal")
+  )
+    return "MINE";
+  return "ALL";
+});
+const personal = usePersonalConnections();
+const mailboxes = usePersonalEmailConnections();
+const focusedPersonal = ref<PersonalIntegrationConnection>();
+const personalLoading = computed(
+  () => personal.loading.value || mailboxes.loading.value,
 );
-const communicationsProjectRef = computed({
-  get() {
-    const candidate = route.query.projectRef ?? selectedProjectRef();
-    return communicationsProjects.value.some(
-      (project) => project.ref === candidate,
-    )
-      ? String(candidate)
-      : "";
+const personalHasMore = computed(
+  () => !!(personal.nextPageToken.value || mailboxes.nextPageToken.value),
+);
+const createChoice = ref(false);
+const createFor = ref<"PERSONAL" | "ORGANIZATION">("PERSONAL");
+const createDefinition = ref<IntegrationDefinition>();
+const createLookup = ref<AbortController>();
+const createLookupProblem = ref<AppProblem>();
+
+function selectConnectionFilter(filter: IntegrationConnectionFilter): void {
+  void router.replace({
+    query: {
+      ...route.query,
+      section: undefined,
+      githubSetupRef: undefined,
+      connections: filter === "ALL" ? undefined : filter.toLowerCase(),
+    },
+  });
+}
+
+function loadPersonalDirectory(more = false): void {
+  const query = connectionSearch.value.trim();
+  if (personal.query.value !== query || mailboxes.query.value !== query) {
+    personal.query.value = query;
+    mailboxes.query.value = query;
+    personal.items.value = [];
+    mailboxes.items.value = [];
+    personal.nextPageToken.value = "";
+    mailboxes.nextPageToken.value = "";
+  }
+  void personal.load(more);
+  void mailboxes.load(more);
+}
+
+function loadDirectoryPage(): void {
+  if (connectionFilter.value !== "MINE") void loadConnections(true);
+  if (connectionFilter.value !== "SHARED") loadPersonalDirectory(true);
+}
+function refreshConnectionDirectory(): void {
+  if (connectionFilter.value !== "MINE") void loadConnections();
+  loadPersonalDirectory();
+}
+
+watch(
+  [activeSection, connectionSearch, githubPersonalSetupRef],
+  ([section, search, setup], _previous, onCleanup) => {
+    if (section !== "CONNECTIONS" || setup) return;
+    const timer = setTimeout(
+      () => loadPersonalDirectory(),
+      search.trim() !== personal.query.value ? 500 : 0,
+    );
+    onCleanup(() => clearTimeout(timer));
   },
-  set(projectRef: string) {
-    void router.replace({ query: { ...route.query, projectRef } });
-  },
+  { immediate: true },
+);
+function closePersonalSettings(): void {
+  personal.closeEditor();
+  focusedPersonal.value = undefined;
+}
+const communicationsProjectRef = computed(() => {
+  const candidate = route.query.projectRef ?? selectedProjectRef();
+  return typeof candidate === "string" && candidate ? candidate : undefined;
 });
 const kubernetesOperation = computed(() => {
   const { kubernetesRunRef: runRef, kubernetesNodeRef: nodeRef } = route.query;
@@ -320,7 +387,7 @@ function applyCatalogSnapshot(): boolean {
   catalogController?.abort();
   catalogGeneration += 1;
   catalogCursors.clear();
-  catalogDefinitions.value = Object.values(platform.definitions);
+  setSnapshotValue(catalogDefinitions, Object.values(platform.definitions));
   catalogNextPageToken.value = platform.integrationDefinitionNextPageToken;
   catalogLoading.value = false;
   catalogProblem.value = undefined;
@@ -763,6 +830,14 @@ const connections = computed(() =>
     return receipt && receipt.version >= item.version ? receipt : item;
   }),
 );
+const directoryCount = computed(
+  () =>
+    integrationConnectionRows(
+      connections.value,
+      personal.items.value,
+      mailboxes.items.value,
+    ).length,
+);
 const canCreateConnection = computed(() =>
   platform.integrationDefinitionActions.includes("CREATE_CONNECTION"),
 );
@@ -790,6 +865,9 @@ const selectedDefinition = computed(
   () =>
     (assistantCredentialDefinition.value?.key === form.definitionKey
       ? assistantCredentialDefinition.value
+      : undefined) ??
+    (createDefinition.value?.key === form.definitionKey
+      ? createDefinition.value
       : undefined) ??
     catalogDefinitions.value.find((item) => item.key === form.definitionKey) ??
     platform.definitions[form.definitionKey],
@@ -931,6 +1009,7 @@ function selectSection(section: IntegrationsSection): void {
     query: {
       ...route.query,
       section: section === "CONNECTIONS" ? undefined : section.toLowerCase(),
+      githubSetupRef: undefined,
     },
   });
 }
@@ -941,11 +1020,16 @@ watch(
   },
 );
 
-function openConnection(definitionKey: string): void {
+function openConnection(
+  definitionKey: string,
+  selected?: IntegrationDefinition,
+): void {
   const definition =
+    selected ??
     catalogDefinitions.value.find((item) => item.key === definitionKey) ??
     platform.definitions[definitionKey];
   if (!canCreateConnection.value || !definition?.available) return;
+  createDefinition.value = selected;
   dialogMode.value = "CREATE";
   githubMode.value = "INITIATOR_REQUIRED";
   form.definitionKey = definition.key;
@@ -973,6 +1057,82 @@ function openConnection(definitionKey: string): void {
   dialog.value = true;
 }
 
+function openCreateChoice(): void {
+  createFor.value =
+    canCreateConnection.value && connectionFilter.value !== "MINE"
+      ? "ORGANIZATION"
+      : "PERSONAL";
+  createChoice.value = true;
+}
+
+function closeCreateChoice(): void {
+  if (mailboxes.busy.value) return;
+  createLookup.value?.abort();
+  createLookup.value = undefined;
+  createLookupProblem.value = undefined;
+  createChoice.value = false;
+}
+
+async function findCreationPackages(
+  query: string,
+  pageToken: string | undefined,
+  signal: AbortSignal,
+  pageSize = 20,
+) {
+  const { data } = await unwrap(
+    listIntegrationDefinitions({
+      query: { query, pageSize, pageToken },
+      signal: requestSignal(signal),
+    }),
+  );
+  return {
+    items: data.items.map((item) => ({
+      ref: item.key,
+      title: item.name,
+      ...(item.available
+        ? {}
+        : {
+            disabled: true,
+            disabledReason: t("integrationsRedesign.packageUnavailable"),
+          }),
+    })),
+    nextPageToken: data.nextPageToken || undefined,
+  };
+}
+
+async function chooseCreationPackage(
+  key: string | null | readonly string[],
+): Promise<void> {
+  if (
+    typeof key !== "string" ||
+    !canCreateConnection.value ||
+    createLookup.value
+  )
+    return;
+  const controller = new AbortController();
+  createLookup.value = controller;
+  createLookupProblem.value = undefined;
+  try {
+    const definition = await loadExactIntegrationDefinition(
+      key,
+      controller.signal,
+    );
+    if (
+      controller.signal.aborted ||
+      !createChoice.value ||
+      !definition.available
+    )
+      return;
+    closeCreateChoice();
+    openConnection(definition.key, definition);
+  } catch (error) {
+    if (!controller.signal.aborted)
+      createLookupProblem.value = asProblem(error);
+  } finally {
+    if (createLookup.value === controller) createLookup.value = undefined;
+  }
+}
+
 function closeConnectionDialog(force = false): void {
   if (busy.value && !force) return;
   dialog.value = false;
@@ -992,6 +1152,7 @@ function closeConnectionDialog(force = false): void {
   form.name = "";
   form.configuration = {};
   assistantCredentialDefinition.value = undefined;
+  createDefinition.value = undefined;
   if (route.query.assistantCredentialRef)
     void router.replace({
       query: { ...route.query, assistantCredentialRef: undefined },
@@ -1254,6 +1415,7 @@ async function submit(): Promise<void> {
       throw new Error("GitHub setup credential mode changed");
     operationSuccess.value = `Подключение «${outcome.connection.name}» сохранено.`;
     closeConnectionDialog(true);
+    loadPersonalDirectory();
     if (isPersonalGitHubScope(definition)) {
       activeSection.value = "CONNECTIONS";
       await router.replace({
@@ -1542,9 +1704,17 @@ async function reloadIntegrationWorkspace(): Promise<void> {
 onMounted(() => {
   applyConnectionSnapshot();
   if (activeSection.value === "CATALOG") applyCatalogSnapshot();
+  window.addEventListener("pagehide", suspendDirectory);
 });
 
+function suspendDirectory(): void {
+  personal.suspend();
+  mailboxes.suspend();
+}
+
 onBeforeUnmount(() => {
+  window.removeEventListener("pagehide", suspendDirectory);
+  createLookup.value?.abort();
   detailsGeneration++;
   connectionActive = false;
   connectionGeneration += 1;
@@ -1566,18 +1736,6 @@ onBeforeUnmount(() => {
       :title="$t('integrations.title')"
       :subtitle="$t('integrations.subtitle')"
     >
-      <template #actions>
-        <button
-          v-if="activeSection === 'CONNECTIONS'"
-          class="button"
-          type="button"
-          @click="selectSection('CATALOG')"
-        >
-          <PackageOpen :size="16" aria-hidden="true" />
-          {{ $t("integrationsRedesign.tabs.CATALOG") }}
-        </button>
-      </template>
-
       <div class="integration-page">
         <ProblemNotice
           v-if="detailsProblem && !detailsConnection"
@@ -1585,8 +1743,8 @@ onBeforeUnmount(() => {
         />
         <IntegrationSectionTabs
           :active="activeSection"
-          :connection-count="connections.length"
-          :connections-has-more="!!connectionCursor"
+          :connection-count="directoryCount"
+          :connections-has-more="!!connectionCursor || personalHasMore"
           :package-count="packages.length"
           :grant-count="allGrants.length"
           @select="selectSection"
@@ -1613,12 +1771,22 @@ onBeforeUnmount(() => {
             activeSection === 'CATALOG' ||
             activeSection === 'GRANTS'
           "
-          :loading="platform.loading.integrations"
-          :problem="platform.problems.integrations"
+          :loading="
+            activeSection !== 'CONNECTIONS' && platform.loading.integrations
+          "
+          :problem="
+            activeSection === 'CONNECTIONS'
+              ? undefined
+              : platform.problems.integrations
+          "
           @retry="reloadIntegrationWorkspace"
         >
           <ProblemNotice
-            v-if="connectionProblem && activeSection === 'CONNECTIONS'"
+            v-if="
+              connectionProblem &&
+              activeSection === 'CONNECTIONS' &&
+              connectionFilter !== 'MINE'
+            "
             :problem="connectionProblem"
             @retry="reloadIntegrationWorkspace"
           />
@@ -1627,7 +1795,27 @@ onBeforeUnmount(() => {
             :key="JSON.stringify(kubernetesOperation)"
             v-bind="kubernetesOperation"
           />
-          <div v-if="activeSection === 'CONNECTIONS'" ref="connectionListRoot">
+          <PersonalConnectionsPanel
+            v-if="activeSection === 'CONNECTIONS' && githubPersonalSetupRef"
+            :key="githubPersonalSetupRef"
+            :definitions="platform.definitions"
+            :setup-connection-ref="githubPersonalSetupRef"
+          />
+          <div
+            v-else-if="activeSection === 'CONNECTIONS'"
+            ref="connectionListRoot"
+            class="connection-directory"
+          >
+            <ProblemNotice
+              v-if="connectionFilter !== 'SHARED' && personal.problem.value"
+              :problem="personal.problem.value"
+              @retry="loadPersonalDirectory()"
+            />
+            <ProblemNotice
+              v-if="connectionFilter !== 'SHARED' && mailboxes.problem.value"
+              :problem="mailboxes.problem.value"
+              @retry="loadPersonalDirectory()"
+            />
             <IntegrationConnectionsPanel
               :connections="connections"
               :definitions="platform.definitions"
@@ -1635,10 +1823,21 @@ onBeforeUnmount(() => {
               :busy-ref="commandRef"
               :busy-action="commandAction"
               :search="connectionSearch"
-              :loading="connectionLoading"
-              :has-more="!!connectionCursor"
+              :filter="connectionFilter"
+              :personal="personal.items.value"
+              :mailboxes="mailboxes.items.value"
+              :loading="
+                (connectionFilter !== 'MINE' &&
+                  (connectionLoading || platform.loading.integrations)) ||
+                (connectionFilter !== 'SHARED' && personalLoading)
+              "
+              :has-more="
+                (connectionFilter !== 'MINE' && !!connectionCursor) ||
+                (connectionFilter !== 'SHARED' && personalHasMore)
+              "
               @update:search="connectionSearch = $event"
-              @more="loadConnections(true)"
+              @update:filter="selectConnectionFilter"
+              @more="loadDirectoryPage"
               @command="command"
               @policy-changed="loadConnections()"
               @credential="openCredential"
@@ -1646,7 +1845,32 @@ onBeforeUnmount(() => {
               @delete="openDelete"
               @grants="openGrants"
               @details="openConnectionDetails"
-            />
+              @personal-settings="focusedPersonal = $event"
+            >
+              <template #actions>
+                <div class="connection-directory-actions">
+                  <button
+                    type="button"
+                    class="icon-button"
+                    :disabled="connectionLoading || personalLoading"
+                    :aria-label="$t('personalConnections.refresh')"
+                    :title="$t('personalConnections.refresh')"
+                    @click="refreshConnectionDirectory"
+                  >
+                    <RefreshCw :size="16" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    class="button button--primary"
+                    aria-haspopup="dialog"
+                    @click="openCreateChoice"
+                  >
+                    <Plus :size="16" aria-hidden="true" />
+                    {{ $t("personalConnections.addConnection") }}
+                  </button>
+                </div>
+              </template>
+            </IntegrationConnectionsPanel>
           </div>
 
           <div v-else-if="activeSection === 'CATALOG'" ref="catalogListRoot">
@@ -1709,37 +1933,78 @@ onBeforeUnmount(() => {
           />
         </AsyncState>
 
-        <section v-else-if="activeSection === 'COMMUNICATIONS'" class="stack">
-          <label>
-            {{ $t("app.project") }}
-            <select v-model="communicationsProjectRef">
-              <option value="">
-                {{ $t("integrationsRedesign.communicationProject") }}
-              </option>
-              <option
-                v-for="project in communicationsProjects"
-                :key="project.ref"
-                :value="project.ref"
-              >
-                {{ project.name }}
-              </option>
-            </select>
-          </label>
-          <TelegramNotifications
-            v-if="communicationsProjectRef"
-            :key="communicationsProjectRef"
-            :project-ref="communicationsProjectRef"
-          />
-        </section>
-        <div v-else-if="activeSection === 'PERSONAL'" class="stack">
-          <PersonalConnectionsPanel
-            :key="githubPersonalSetupRef ?? 'personal-connections'"
-            include-mail
-            :definitions="platform.definitions"
-            :setup-connection-ref="githubPersonalSetupRef"
-          />
-        </div>
+        <CommunicationChannels
+          v-else-if="activeSection === 'COMMUNICATIONS'"
+          :initial-project-ref="communicationsProjectRef"
+        />
       </div>
+
+      <ModalDialog
+        v-if="focusedPersonal"
+        :title="focusedPersonal.name"
+        :busy="!!personal.busyRef.value"
+        @close="closePersonalSettings"
+      >
+        <PersonalConnectionsPanel
+          :definitions="platform.definitions"
+          :embedded-model="personal"
+          :focused-connection-ref="focusedPersonal.connectionRef"
+        />
+      </ModalDialog>
+
+      <ModalDialog
+        v-if="createChoice"
+        :title="$t('personalConnections.addConnection')"
+        :busy="mailboxes.busy.value"
+        @close="closeCreateChoice"
+      >
+        <div class="connection-directory">
+          <fieldset
+            v-if="canCreateConnection"
+            class="connection-create-scope"
+            :disabled="mailboxes.busy.value || !!createLookup"
+          >
+            <legend>{{ $t("integrationsRedesign.connectionAudience") }}</legend>
+            <label>
+              <input v-model="createFor" type="radio" value="PERSONAL" />
+              {{ $t("integrationsRedesign.forYourself") }}
+            </label>
+            <label>
+              <input v-model="createFor" type="radio" value="ORGANIZATION" />
+              {{ $t("integrationsRedesign.forOrganization") }}
+            </label>
+          </fieldset>
+          <div
+            v-if="createFor === 'ORGANIZATION' && canCreateConnection"
+            class="field"
+          >
+            <span>{{ $t("integrationsRedesign.table.package") }}</span>
+            <AsyncEntityPicker
+              :load-page="findCreationPackages"
+              :trigger-label="$t('integrationsRedesign.table.package')"
+              :placeholder="$t('integrationsRedesign.selectPackage')"
+              :search-placeholder="$t('integrationsRedesign.searchPackages')"
+              :disabled="!!createLookup"
+              :clearable="false"
+              @update:model-value="chooseCreationPackage"
+            />
+            <ProblemNotice
+              v-if="createLookupProblem"
+              :problem="createLookupProblem"
+            />
+          </div>
+          <template v-else>
+            <div class="field">
+              <span>{{ $t("integrationsRedesign.table.package") }}</span>
+              <strong>{{ $t("personalConnections.mailType") }}</strong>
+            </div>
+            <PersonalEmailConnectionsPanel
+              :model="mailboxes"
+              @open="closeCreateChoice"
+            />
+          </template>
+        </div>
+      </ModalDialog>
 
       <ModalDialog
         v-if="detailsConnection"
@@ -2351,6 +2616,31 @@ onBeforeUnmount(() => {
 <style scoped>
 .integration-page {
   min-width: 0;
+}
+.connection-directory {
+  display: grid;
+  gap: 16px;
+}
+.connection-directory-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.connection-create-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0;
+  padding: 8px 0 0;
+  border: 0;
+}
+.connection-create-scope legend {
+  font-weight: 600;
+}
+.connection-create-scope label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 .integration-page > :deep(.problem-notice) {
   margin-bottom: 14px;

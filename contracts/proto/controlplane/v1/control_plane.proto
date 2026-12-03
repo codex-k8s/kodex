@@ -10174,7 +10174,7 @@ message ListModelDiscoveryResponse {
   string group_by = 5;
 }
 
-// Настройка принадлежит проекту; scope и authority назначаются owner command.
+// Проектная или личная подписка в проекте; scope и authority назначает владелец.
 message TelegramSubscription {
   string ref = 1;
   string project_ref = 2;
@@ -10192,6 +10192,7 @@ message TelegramSubscription {
   int32 used_effects = 14;
   google.protobuf.Timestamp updated_at = 15;
   bool can_manage = 16;
+  bool personal = 17;
 }
 message ConfigureTelegramSubscriptionRequest {
   MutationContext mutation = 1;
@@ -10201,18 +10202,21 @@ message ConfigureTelegramSubscriptionRequest {
   repeated string event_types = 5;
   int32 duration_seconds = 6;
   int32 max_effects = 7;
+  bool personal = 8;
 }
 message ConfigureTelegramSubscriptionResponse {
   TelegramSubscription subscription = 1;
 }
 message GetTelegramSubscriptionRequest {
   string project_ref = 1;
+  bool personal = 2;
 }
 message GetTelegramSubscriptionResponse {
   TelegramSubscription subscription = 1;
   bool can_manage = 2;
   repeated RunNotificationChannel launch_channels = 3;
   bool launch_selection_supported = 4;
+  bool personal = 5;
 }
 // Launch projection сообщает только безопасную ссылку и тип без координат подключения.
 message RunNotificationChannel {
@@ -10240,10 +10244,12 @@ message InteractionDeliveryView {
 message ListInteractionDeliveriesRequest {
   string project_ref = 1;
   PageRequest page = 2;
+  bool personal = 3;
 }
 message ListInteractionDeliveriesResponse {
   repeated InteractionDeliveryView items = 1;
   PageInfo page = 2;
+  bool personal = 3;
 }
 // Приватный неизменяемый snapshot владельца, не browser DTO и не grant из payload.
 message TelegramDeliveryPin {

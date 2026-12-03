@@ -92215,7 +92215,7 @@ func (x *ListModelDiscoveryResponse) GetGroupBy() string {
 	return ""
 }
 
-// Настройка принадлежит проекту; scope и authority назначаются owner command.
+// Проектная или личная подписка в проекте; scope и authority назначает владелец.
 type TelegramSubscription struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ref           string                 `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
@@ -92234,6 +92234,7 @@ type TelegramSubscription struct {
 	UsedEffects   int32                  `protobuf:"varint,14,opt,name=used_effects,json=usedEffects,proto3" json:"used_effects,omitempty"`
 	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	CanManage     bool                   `protobuf:"varint,16,opt,name=can_manage,json=canManage,proto3" json:"can_manage,omitempty"`
+	Personal      bool                   `protobuf:"varint,17,opt,name=personal,proto3" json:"personal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -92380,6 +92381,13 @@ func (x *TelegramSubscription) GetCanManage() bool {
 	return false
 }
 
+func (x *TelegramSubscription) GetPersonal() bool {
+	if x != nil {
+		return x.Personal
+	}
+	return false
+}
+
 type ConfigureTelegramSubscriptionRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Mutation        *MutationContext       `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
@@ -92389,6 +92397,7 @@ type ConfigureTelegramSubscriptionRequest struct {
 	EventTypes      []string               `protobuf:"bytes,5,rep,name=event_types,json=eventTypes,proto3" json:"event_types,omitempty"`
 	DurationSeconds int32                  `protobuf:"varint,6,opt,name=duration_seconds,json=durationSeconds,proto3" json:"duration_seconds,omitempty"`
 	MaxEffects      int32                  `protobuf:"varint,7,opt,name=max_effects,json=maxEffects,proto3" json:"max_effects,omitempty"`
+	Personal        bool                   `protobuf:"varint,8,opt,name=personal,proto3" json:"personal,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -92472,6 +92481,13 @@ func (x *ConfigureTelegramSubscriptionRequest) GetMaxEffects() int32 {
 	return 0
 }
 
+func (x *ConfigureTelegramSubscriptionRequest) GetPersonal() bool {
+	if x != nil {
+		return x.Personal
+	}
+	return false
+}
+
 type ConfigureTelegramSubscriptionResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Subscription  *TelegramSubscription  `protobuf:"bytes,1,opt,name=subscription,proto3" json:"subscription,omitempty"`
@@ -92519,6 +92535,7 @@ func (x *ConfigureTelegramSubscriptionResponse) GetSubscription() *TelegramSubsc
 type GetTelegramSubscriptionRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ProjectRef    string                 `protobuf:"bytes,1,opt,name=project_ref,json=projectRef,proto3" json:"project_ref,omitempty"`
+	Personal      bool                   `protobuf:"varint,2,opt,name=personal,proto3" json:"personal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -92560,12 +92577,20 @@ func (x *GetTelegramSubscriptionRequest) GetProjectRef() string {
 	return ""
 }
 
+func (x *GetTelegramSubscriptionRequest) GetPersonal() bool {
+	if x != nil {
+		return x.Personal
+	}
+	return false
+}
+
 type GetTelegramSubscriptionResponse struct {
 	state                    protoimpl.MessageState    `protogen:"open.v1"`
 	Subscription             *TelegramSubscription     `protobuf:"bytes,1,opt,name=subscription,proto3" json:"subscription,omitempty"`
 	CanManage                bool                      `protobuf:"varint,2,opt,name=can_manage,json=canManage,proto3" json:"can_manage,omitempty"`
 	LaunchChannels           []*RunNotificationChannel `protobuf:"bytes,3,rep,name=launch_channels,json=launchChannels,proto3" json:"launch_channels,omitempty"`
 	LaunchSelectionSupported bool                      `protobuf:"varint,4,opt,name=launch_selection_supported,json=launchSelectionSupported,proto3" json:"launch_selection_supported,omitempty"`
+	Personal                 bool                      `protobuf:"varint,5,opt,name=personal,proto3" json:"personal,omitempty"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -92624,6 +92649,13 @@ func (x *GetTelegramSubscriptionResponse) GetLaunchChannels() []*RunNotification
 func (x *GetTelegramSubscriptionResponse) GetLaunchSelectionSupported() bool {
 	if x != nil {
 		return x.LaunchSelectionSupported
+	}
+	return false
+}
+
+func (x *GetTelegramSubscriptionResponse) GetPersonal() bool {
+	if x != nil {
+		return x.Personal
 	}
 	return false
 }
@@ -92842,6 +92874,7 @@ type ListInteractionDeliveriesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ProjectRef    string                 `protobuf:"bytes,1,opt,name=project_ref,json=projectRef,proto3" json:"project_ref,omitempty"`
 	Page          *PageRequest           `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
+	Personal      bool                   `protobuf:"varint,3,opt,name=personal,proto3" json:"personal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -92890,10 +92923,18 @@ func (x *ListInteractionDeliveriesRequest) GetPage() *PageRequest {
 	return nil
 }
 
+func (x *ListInteractionDeliveriesRequest) GetPersonal() bool {
+	if x != nil {
+		return x.Personal
+	}
+	return false
+}
+
 type ListInteractionDeliveriesResponse struct {
 	state         protoimpl.MessageState     `protogen:"open.v1"`
 	Items         []*InteractionDeliveryView `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
 	Page          *PageInfo                  `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
+	Personal      bool                       `protobuf:"varint,3,opt,name=personal,proto3" json:"personal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -92940,6 +92981,13 @@ func (x *ListInteractionDeliveriesResponse) GetPage() *PageInfo {
 		return x.Page
 	}
 	return nil
+}
+
+func (x *ListInteractionDeliveriesResponse) GetPersonal() bool {
+	if x != nil {
+		return x.Personal
+	}
+	return false
 }
 
 // Приватный неизменяемый snapshot владельца, не browser DTO и не grant из payload.
@@ -100821,7 +100869,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x04page\x18\x02 \x01(\v2\x19.controlplane.v1.PageInfoR\x04page\x12=\n" +
 	"\x06source\x18\x03 \x01(\v2%.controlplane.v1.ModelDiscoverySourceR\x06source\x12\x14\n" +
 	"\x05total\x18\x04 \x01(\x03R\x05total\x12\x19\n" +
-	"\bgroup_by\x18\x05 \x01(\tR\agroupBy\"\xb6\x04\n" +
+	"\bgroup_by\x18\x05 \x01(\tR\agroupBy\"\xd2\x04\n" +
 	"\x14TelegramSubscription\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x1f\n" +
 	"\vproject_ref\x18\x02 \x01(\tR\n" +
@@ -100845,7 +100893,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\n" +
 	"updated_at\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12\x1d\n" +
 	"\n" +
-	"can_manage\x18\x10 \x01(\bR\tcanManage\"\xb3\x02\n" +
+	"can_manage\x18\x10 \x01(\bR\tcanManage\x12\x1a\n" +
+	"\bpersonal\x18\x11 \x01(\bR\bpersonal\"\xcf\x02\n" +
 	"$ConfigureTelegramSubscriptionRequest\x12<\n" +
 	"\bmutation\x18\x01 \x01(\v2 .controlplane.v1.MutationContextR\bmutation\x12\x1f\n" +
 	"\vproject_ref\x18\x02 \x01(\tR\n" +
@@ -100856,18 +100905,21 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"eventTypes\x12)\n" +
 	"\x10duration_seconds\x18\x06 \x01(\x05R\x0fdurationSeconds\x12\x1f\n" +
 	"\vmax_effects\x18\a \x01(\x05R\n" +
-	"maxEffects\"r\n" +
+	"maxEffects\x12\x1a\n" +
+	"\bpersonal\x18\b \x01(\bR\bpersonal\"r\n" +
 	"%ConfigureTelegramSubscriptionResponse\x12I\n" +
-	"\fsubscription\x18\x01 \x01(\v2%.controlplane.v1.TelegramSubscriptionR\fsubscription\"A\n" +
+	"\fsubscription\x18\x01 \x01(\v2%.controlplane.v1.TelegramSubscriptionR\fsubscription\"]\n" +
 	"\x1eGetTelegramSubscriptionRequest\x12\x1f\n" +
 	"\vproject_ref\x18\x01 \x01(\tR\n" +
-	"projectRef\"\x9b\x02\n" +
+	"projectRef\x12\x1a\n" +
+	"\bpersonal\x18\x02 \x01(\bR\bpersonal\"\xb7\x02\n" +
 	"\x1fGetTelegramSubscriptionResponse\x12I\n" +
 	"\fsubscription\x18\x01 \x01(\v2%.controlplane.v1.TelegramSubscriptionR\fsubscription\x12\x1d\n" +
 	"\n" +
 	"can_manage\x18\x02 \x01(\bR\tcanManage\x12P\n" +
 	"\x0flaunch_channels\x18\x03 \x03(\v2'.controlplane.v1.RunNotificationChannelR\x0elaunchChannels\x12<\n" +
-	"\x1alaunch_selection_supported\x18\x04 \x01(\bR\x18launchSelectionSupported\"a\n" +
+	"\x1alaunch_selection_supported\x18\x04 \x01(\bR\x18launchSelectionSupported\x12\x1a\n" +
+	"\bpersonal\x18\x05 \x01(\bR\bpersonal\"a\n" +
 	"\x16RunNotificationChannel\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12!\n" +
@@ -100890,14 +100942,16 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\favailable_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\vavailableAt\x12=\n" +
 	"\fcompleted_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\vcompletedAt\x12\x1f\n" +
 	"\vreceipt_ref\x18\x0e \x01(\tR\n" +
-	"receiptRef\"u\n" +
+	"receiptRef\"\x91\x01\n" +
 	" ListInteractionDeliveriesRequest\x12\x1f\n" +
 	"\vproject_ref\x18\x01 \x01(\tR\n" +
 	"projectRef\x120\n" +
-	"\x04page\x18\x02 \x01(\v2\x1c.controlplane.v1.PageRequestR\x04page\"\x92\x01\n" +
+	"\x04page\x18\x02 \x01(\v2\x1c.controlplane.v1.PageRequestR\x04page\x12\x1a\n" +
+	"\bpersonal\x18\x03 \x01(\bR\bpersonal\"\xae\x01\n" +
 	"!ListInteractionDeliveriesResponse\x12>\n" +
 	"\x05items\x18\x01 \x03(\v2(.controlplane.v1.InteractionDeliveryViewR\x05items\x12-\n" +
-	"\x04page\x18\x02 \x01(\v2\x19.controlplane.v1.PageInfoR\x04page\"\x96\x05\n" +
+	"\x04page\x18\x02 \x01(\v2\x19.controlplane.v1.PageInfoR\x04page\x12\x1a\n" +
+	"\bpersonal\x18\x03 \x01(\bR\bpersonal\"\x96\x05\n" +
 	"\x13TelegramDeliveryPin\x12)\n" +
 	"\x10subscription_ref\x18\x01 \x01(\tR\x0fsubscriptionRef\x121\n" +
 	"\x14subscription_version\x18\x02 \x01(\x03R\x13subscriptionVersion\x12!\n" +

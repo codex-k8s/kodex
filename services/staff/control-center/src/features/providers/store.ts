@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { KnownMutationRejection } from "@/shared/api/mutation-rejection";
+import { sameSnapshotValue } from "@/shared/lib/snapshot-equality";
 
 import {
   authorizeProviderApiKey,
@@ -53,6 +54,7 @@ interface ProvidersState {
 function defineProviderAccountsStore(id: string, personal: boolean) {
   const pollTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const pollGenerations = new Map<string, number>();
+  const automaticRefreshes = new Map<string, Promise<ProviderAccount>>();
   let loadGeneration = 0;
   let loadController: AbortController | undefined;
   return defineStore(id, {
@@ -80,12 +82,12 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
     actions: {
       applyUnavailableCatalog(): void {
         this.stopAllPolling();
-        this.accounts = [];
-        this.snapshotAccounts = [];
+        if (this.accounts.length) this.accounts = [];
+        if (this.snapshotAccounts.length) this.snapshotAccounts = [];
         this.accountsNextPageToken = "";
         this.snapshotAccountsNextPageToken = "";
-        this.pageNextActions = [];
-        this.snapshotNextActions = [];
+        if (this.pageNextActions.length) this.pageNextActions = [];
+        if (this.snapshotNextActions.length) this.snapshotNextActions = [];
         this.snapshotReady = false;
         this.catalogUnavailable = true;
       },
@@ -96,13 +98,35 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
         definitions?: ProviderDefinition[],
         definitionsNextPageToken = "",
       ): void {
+        const accountsChanged = !sameSnapshotValue(
+          this.snapshotAccounts,
+          accounts,
+        );
+        const actionsChanged = !sameSnapshotValue(
+          this.snapshotNextActions,
+          nextActions,
+        );
+        const definitionsChanged =
+          definitions !== undefined &&
+          !sameSnapshotValue(this.snapshotDefinitions, definitions);
+        if (
+          this.snapshotReady &&
+          !this.catalogUnavailable &&
+          !accountsChanged &&
+          !actionsChanged &&
+          !definitionsChanged &&
+          this.snapshotAccountsNextPageToken === nextPageToken &&
+          (definitions === undefined ||
+            this.snapshotDefinitionsNextPageToken === definitionsNextPageToken)
+        )
+          return;
         this.catalogUnavailable = false;
-        this.snapshotAccounts = accounts;
+        if (accountsChanged) this.snapshotAccounts = accounts;
         this.snapshotAccountsNextPageToken = nextPageToken;
-        this.snapshotNextActions = nextActions;
+        if (actionsChanged) this.snapshotNextActions = nextActions;
         this.snapshotReady = true;
         if (definitions) {
-          this.snapshotDefinitions = definitions;
+          if (definitionsChanged) this.snapshotDefinitions = definitions;
           this.snapshotDefinitionsNextPageToken = definitionsNextPageToken;
         }
         if (!this.query) this.restoreSnapshot();
@@ -110,10 +134,13 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
       },
       restoreSnapshot(): void {
         this.query = "";
-        this.accounts = [...this.snapshotAccounts];
+        if (!sameSnapshotValue(this.accounts, this.snapshotAccounts))
+          this.accounts = [...this.snapshotAccounts];
         this.accountsNextPageToken = this.snapshotAccountsNextPageToken;
-        this.pageNextActions = [...this.snapshotNextActions];
-        this.definitions = [...this.snapshotDefinitions];
+        if (!sameSnapshotValue(this.pageNextActions, this.snapshotNextActions))
+          this.pageNextActions = [...this.snapshotNextActions];
+        if (!sameSnapshotValue(this.definitions, this.snapshotDefinitions))
+          this.definitions = [...this.snapshotDefinitions];
         this.definitionsNextPageToken = this.snapshotDefinitionsNextPageToken;
         this.loading = false;
         this.problem = undefined;
@@ -295,7 +322,10 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
       },
       async refreshAuthorization(
         account: ProviderAccount,
+        background = false,
       ): Promise<ProviderAccount> {
+        const automatic = automaticRefreshes.get(account.ref);
+        if (automatic) return automatic;
         const pendingDeviceAuthorization =
           hasPendingDeviceAuthorization(account);
         if (
@@ -306,22 +336,31 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
           return account;
         }
         const generation = pollGenerations.get(account.ref) ?? 0;
-        const updated = await this.execute(account.ref, () =>
-          pendingDeviceAuthorization
-            ? pollDeviceAuthorization(account)
-            : startProviderLifecycle(
-                account,
-                { action: "VERIFY" },
-                window.sessionStorage,
-                requestSignal(),
-              ).then((result) => result.account),
+        const request = this.execute(
+          account.ref,
+          () =>
+            pendingDeviceAuthorization
+              ? pollDeviceAuthorization(account)
+              : startProviderLifecycle(
+                  account,
+                  { action: "VERIFY" },
+                  window.sessionStorage,
+                  requestSignal(),
+                ).then((result) => result.account),
+          background,
         );
-        if (generation === (pollGenerations.get(account.ref) ?? 0)) {
-          if (hasPendingDeviceAuthorization(updated))
-            this.schedulePoll(updated.ref);
-          else this.stopPolling(updated.ref);
+        if (background) automaticRefreshes.set(account.ref, request);
+        try {
+          const updated = await request;
+          if (generation === (pollGenerations.get(account.ref) ?? 0)) {
+            if (hasPendingDeviceAuthorization(updated))
+              this.schedulePoll(updated.ref);
+            else this.stopPolling(updated.ref);
+          }
+          return updated;
+        } finally {
+          if (background) automaticRefreshes.delete(account.ref);
         }
-        return updated;
       },
       async authorizeApiKey(
         account: ProviderAccount,
@@ -377,8 +416,10 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
         }
       },
       schedulePoll(accountRef: string, delayMs = devicePollDelayMs): void {
-        this.stopPolling(accountRef);
-        this.pollingRefs = [...new Set([...this.pollingRefs, accountRef])];
+        const timer = pollTimers.get(accountRef);
+        if (timer !== undefined) clearTimeout(timer);
+        if (!this.pollingRefs.includes(accountRef))
+          this.pollingRefs = [...this.pollingRefs, accountRef];
         pollTimers.set(
           accountRef,
           setTimeout(() => {
@@ -390,7 +431,11 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
               this.stopPolling(accountRef);
               return;
             }
-            void this.refreshAuthorization(account).catch(() => {
+            if (this.busyRefs.includes(accountRef)) {
+              this.schedulePoll(accountRef);
+              return;
+            }
+            void this.refreshAuthorization(account, true).catch(() => {
               this.stopPolling(accountRef);
             });
           }, delayMs),
@@ -404,7 +449,10 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
         const timer = pollTimers.get(accountRef);
         if (timer !== undefined) clearTimeout(timer);
         pollTimers.delete(accountRef);
-        this.pollingRefs = this.pollingRefs.filter((ref) => ref !== accountRef);
+        if (this.pollingRefs.includes(accountRef))
+          this.pollingRefs = this.pollingRefs.filter(
+            (ref) => ref !== accountRef,
+          );
       },
       stopAllPolling(): void {
         for (const accountRef of new Set([
@@ -416,14 +464,19 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
       async execute(
         busyRef: string,
         operation: () => Promise<ProviderAccount>,
+        background = false,
       ): Promise<ProviderAccount> {
-        if (this.busyRefs.includes(busyRef))
+        if (this.busyRefs.includes(busyRef) || automaticRefreshes.has(busyRef))
           throw new Error("Provider account mutation is already in progress");
-        this.busyRefs = [...new Set([...this.busyRefs, busyRef])];
-        this.problem = undefined;
+        if (!background) {
+          this.busyRefs = [...this.busyRefs, busyRef];
+          this.problem = undefined;
+        }
         try {
           const account = await operation();
-          this.accounts = upsertProviderAccount(this.accounts, account);
+          const accounts = upsertProviderAccount(this.accounts, account);
+          if (!sameSnapshotValue(this.accounts, accounts))
+            this.accounts = accounts;
           return account;
         } catch (error) {
           if (error instanceof KnownMutationRejection && error.status === 412) {
@@ -447,7 +500,8 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
           this.problem = asProblem(error);
           throw this.problem;
         } finally {
-          this.busyRefs = this.busyRefs.filter((ref) => ref !== busyRef);
+          if (!background)
+            this.busyRefs = this.busyRefs.filter((ref) => ref !== busyRef);
         }
       },
     },

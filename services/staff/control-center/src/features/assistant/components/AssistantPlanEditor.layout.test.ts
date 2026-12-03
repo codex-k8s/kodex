@@ -400,7 +400,8 @@ describe("AssistantPlanEditor layout", () => {
       "environmentToolsValidity.value[operation.value.ref] === true",
     );
     expect(manual).toContain("<RuntimeEnvironmentToolsEditor");
-    expect(editor).toContain("const target = event.target");
+    expect(editor).toContain('@toggle="toggleDetails(tool.name, $event)"');
+    expect(editor).toContain("expandedTools.set(command, element.open)");
   });
 
   it("открывает защищённую форму секрета и после применения плана", () => {

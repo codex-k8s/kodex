@@ -309,6 +309,37 @@ describe("providers store", () => {
     expect(store.accounts[0]?.state).toBe("AUTHORIZED");
   });
 
+  it("сохраняет элементы управления и совпадающий снимок при фоновом polling", async () => {
+    vi.useFakeTimers();
+    const pending = account({
+      state: "PENDING_AUTHORIZATION",
+      authorization: {
+        ref: "pauth_pending",
+        method: "DEVICE_CODE",
+        state: "PENDING",
+        expiresAt: "2099-08-30T08:10:00Z",
+      },
+    });
+    const response = deferred<ProviderAccount>();
+    api.pollDeviceAuthorization.mockReturnValue(response.promise);
+    const store = useProvidersStore();
+    store.accounts = [pending];
+    store.resumeDeviceAuthorizationPolling();
+    const accounts = store.accounts;
+    const polling = store.pollingRefs;
+
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(store.busyRefs).toEqual([]);
+    const manual = store.refreshAuthorization(pending);
+    response.resolve(structuredClone(pending));
+    await manual;
+
+    expect(api.pollDeviceAuthorization).toHaveBeenCalledTimes(1);
+    expect(store.accounts).toBe(accounts);
+    expect(store.pollingRefs).toBe(polling);
+    store.stopAllPolling();
+  });
+
   it("возобновляет polling после загрузки без UI action", async () => {
     vi.useFakeTimers();
     const pending = account({

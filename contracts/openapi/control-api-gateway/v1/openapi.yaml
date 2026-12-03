@@ -9544,9 +9544,10 @@ paths:
     get:
       tags: [Integrations]
       operationId: getTelegramSubscription
-      summary: Прочитать ограниченную подписку Telegram выбранного проекта
+      summary: Прочитать подписку Telegram проекта или текущего пользователя для этого проекта
       parameters:
         - { $ref: "#/components/parameters/ProjectRef" }
+        - { $ref: "#/components/parameters/TelegramSubscriptionAudience" }
       responses:
         "200":
           description: Текущая авторитетная подписка либо отсутствие настройки; токен и private descriptor не выдаются
@@ -9558,10 +9559,11 @@ paths:
     put:
       tags: [Integrations]
       operationId: configureTelegramSubscription
-      summary: Явно включить, заменить либо отключить ограниченную подписку проекта
-      description: Первый enable не принимает If-Match. Изменение существующей подписки требует её точной версии. Срок не продлевается повтором Idempotency-Key. Actor, scope digest, bot/chat/topic и grant назначает владелец по текущему подключению.
+      summary: Включить, заменить или отключить подписку Telegram выбранной аудитории
+      description: Первый enable не принимает If-Match. Изменение существующей подписки требует её точной версии. Срок не продлевается повтором Idempotency-Key. Для PERSONAL используется только текущий авторизованный пользователь. Actor, scope digest, bot/chat/topic и grant назначает владелец по текущему подключению.
       parameters:
         - { $ref: "#/components/parameters/ProjectRef" }
+        - { $ref: "#/components/parameters/TelegramSubscriptionAudience" }
         - { $ref: "#/components/parameters/IdempotencyKey" }
         - { $ref: "#/components/parameters/IfMatchOptional" }
         - { $ref: "#/components/parameters/CsrfToken" }
@@ -9586,6 +9588,7 @@ paths:
       summary: Прочитать безопасную историю доступных доставок проекта
       parameters:
         - { $ref: "#/components/parameters/ProjectRef" }
+        - { $ref: "#/components/parameters/TelegramSubscriptionAudience" }
         - { $ref: "#/components/parameters/PageSize" }
         - { $ref: "#/components/parameters/PageToken" }
       responses:
@@ -9611,6 +9614,12 @@ components:
       description: Версия авторитетного агрегата
       schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
   parameters:
+    TelegramSubscriptionAudience:
+      name: audience
+      in: query
+      required: false
+      description: По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+      schema: { $ref: "#/components/schemas/TelegramSubscriptionAudience" }
     ProviderUsagePurpose:
       name: usagePurpose
       in: query
@@ -10059,11 +10068,15 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
   schemas:
+    TelegramSubscriptionAudience:
+      type: string
+      enum: [PROJECT, PERSONAL]
     TelegramSubscriptionReadback:
       type: object
       additionalProperties: false
       required: [canManage]
       properties:
+        audience: { $ref: "#/components/schemas/TelegramSubscriptionAudience" }
         subscription: { $ref: "#/components/schemas/TelegramSubscription" }
         canManage: { type: boolean }
         launchChannels:
@@ -10093,6 +10106,7 @@ components:
       additionalProperties: false
       required: [items]
       properties:
+        audience: { $ref: "#/components/schemas/TelegramSubscriptionAudience" }
         items:
           {
             type: array,
@@ -10107,8 +10121,7 @@ components:
     TelegramSubscriptionEnableInput:
       type: object
       additionalProperties: false
-      required:
-        [enabled, connectionRef, eventTypes, durationSeconds, maxEffects]
+      required: [enabled, connectionRef, eventTypes]
       properties:
         enabled: { type: boolean, enum: [true] }
         connectionRef: { $ref: "#/components/schemas/OpaqueRef" }
@@ -10118,8 +10131,16 @@ components:
           maxItems: 3
           uniqueItems: true
           items: { type: string, enum: [FINISHED, FAILED, HUMAN_GATE] }
-        durationSeconds: { type: integer, minimum: 60, maximum: 604800 }
-        maxEffects: { type: integer, minimum: 1, maximum: 10000 }
+        durationSeconds:
+          type: integer
+          minimum: 60
+          maximum: 604800
+          description: Отсутствие означает подписку без срока.
+        maxEffects:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          description: Отсутствие означает подписку без лимита доставок.
     TelegramSubscriptionDisableInput:
       type: object
       additionalProperties: false
@@ -10142,13 +10163,12 @@ components:
           botId,
           chatDisplay,
           topicDisplay,
-          expiresAt,
-          maxEffects,
           usedEffects,
           updatedAt,
           canManage,
         ]
       properties:
+        audience: { $ref: "#/components/schemas/TelegramSubscriptionAudience" }
         ref: { $ref: "#/components/schemas/OpaqueRef" }
         projectRef: { $ref: "#/components/schemas/OpaqueRef" }
         connectionRef: { $ref: "#/components/schemas/OpaqueRef" }
@@ -10185,7 +10205,7 @@ components:
         topicDisplay: { type: string, minLength: 1, maxLength: 10 }
         expiresAt: { $ref: "#/components/schemas/Timestamp" }
         maxEffects: { type: integer, minimum: 1, maximum: 10000 }
-        usedEffects: { type: integer, minimum: 0, maximum: 10000 }
+        usedEffects: { type: integer, minimum: 0, maximum: 2147483647 }
         updatedAt: { $ref: "#/components/schemas/Timestamp" }
         canManage: { type: boolean }
     InteractionDeliveryView:

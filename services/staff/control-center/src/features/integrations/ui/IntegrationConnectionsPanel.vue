@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   Trash2,
 } from "@lucide/vue";
-import { ref, useId } from "vue";
+import { computed, ref, useId } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { sharedSSHSetupContext } from "../ssh-identity-setup-context";
@@ -20,11 +20,15 @@ import { isScopedGitHubConnection } from "@/features/integrations/github-reposit
 import {
   canEditIntegrationConnection,
   connectionAllows,
+  integrationConnectionRows,
   isUnboundOpenAPITemplate,
+  type IntegrationConnectionFilter,
 } from "@/features/integrations/ui/model";
 import type {
   IntegrationConnection,
   IntegrationDefinition,
+  MyEmailMailbox,
+  PersonalIntegrationConnection,
 } from "@/shared/api/generated/openapi/types.gen";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
@@ -34,6 +38,7 @@ import KubernetesResourceMaterialPanel from "./KubernetesResourceMaterialPanel.v
 import KubernetesIdentitySetupPanel from "./KubernetesIdentitySetupPanel.vue";
 import { readCredentialDelivery } from "../credential-delivery";
 import IntegrationCredentialPolicyControl from "./IntegrationCredentialPolicyControl.vue";
+import IntegrationPersonalCredential from "./IntegrationPersonalCredential.vue";
 
 const props = defineProps<{
   connections: readonly IntegrationConnection[];
@@ -44,6 +49,9 @@ const props = defineProps<{
   search?: string;
   loading?: boolean;
   hasMore?: boolean;
+  personal?: readonly PersonalIntegrationConnection[];
+  mailboxes?: readonly MyEmailMailbox[];
+  filter?: IntegrationConnectionFilter;
 }>();
 
 const emit = defineEmits<{
@@ -57,6 +65,8 @@ const emit = defineEmits<{
   grants: [connection: IntegrationConnection];
   details: [connection: IntegrationConnection];
   "update:search": [query: string];
+  "update:filter": [filter: IntegrationConnectionFilter];
+  personalSettings: [connection: PersonalIntegrationConnection];
   more: [];
   "policy-changed": [];
 }>();
@@ -64,6 +74,26 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const serverMessage = useServerMessage();
 const searchId = useId();
+const filters = ["ALL", "SHARED", "MINE"] as const;
+const rows = computed(() => {
+  const items = integrationConnectionRows(
+    props.connections,
+    props.personal ?? [],
+    props.mailboxes ?? [],
+  );
+  if (props.filter === "SHARED")
+    return items.filter(
+      ({ shared }) =>
+        shared &&
+        !(
+          shared.definitionKey === "email" &&
+          shared.credentialPolicy === "INITIATOR_REQUIRED"
+        ),
+    );
+  if (props.filter === "MINE")
+    return items.filter((item) => item.personal || item.mailbox);
+  return items;
+});
 const sentinel = ref<HTMLElement>();
 useCursorInfiniteScroll({
   sentinel,
@@ -146,32 +176,59 @@ function capabilityPreview(connection: IntegrationConnection): string {
       <h2 id="connections-title">
         {{ t("integrationsRedesign.connectionsTitle") }}
       </h2>
+      <slot name="actions" />
+    </header>
+    <div class="connection-toolbar">
+      <div
+        v-if="filter"
+        class="connection-filters"
+        role="group"
+        :aria-label="t('integrationsRedesign.connectionFilter')"
+      >
+        <button
+          v-for="choice in filters"
+          :key="choice"
+          type="button"
+          class="button"
+          :aria-pressed="filter === choice"
+          @click="emit('update:filter', choice)"
+        >
+          {{ t(`integrationsRedesign.connectionFilters.${choice}`) }}
+        </button>
+      </div>
+      <label class="connection-search" :for="searchId">
+        <Search :size="18" aria-hidden="true" />
+        <input
+          :id="searchId"
+          name="integration-connection-search"
+          type="search"
+          :value="search"
+          :aria-label="t('common.search')"
+          :placeholder="t('integrationsRedesign.searchConnections')"
+          maxlength="200"
+          @input="
+            emit('update:search', ($event.target as HTMLInputElement).value)
+          "
+        />
+      </label>
       <span class="result-count">{{
         t(
           hasMore
             ? "integrationsRedesign.connectionsLoadedCount"
             : "integrationsRedesign.connectionCount",
-          { count: connections.length },
+          { count: rows.length },
         )
       }}</span>
-    </header>
-    <label class="connection-search" :for="searchId">
-      <Search :size="18" aria-hidden="true" />
-      <input
-        :id="searchId"
-        name="integration-connection-search"
-        type="search"
-        :value="search"
-        :aria-label="t('common.search')"
-        :placeholder="t('integrationsRedesign.searchConnections')"
-        maxlength="500"
-        @input="
-          emit('update:search', ($event.target as HTMLInputElement).value)
-        "
-      />
-    </label>
+    </div>
     <div
-      v-if="coreReady && !connections.length && !search?.trim()"
+      v-if="
+        coreReady &&
+        !rows.length &&
+        !search?.trim() &&
+        !loading &&
+        !hasMore &&
+        (!filter || filter === 'ALL')
+      "
       class="core-readiness"
       role="status"
     >
@@ -181,11 +238,7 @@ function capabilityPreview(connection: IntegrationConnection): string {
         <p>{{ t("integrations.webOnlyReady") }}</p>
       </div>
     </div>
-    <div
-      v-if="connections.length"
-      class="connection-table-wrap"
-      :aria-busy="loading"
-    >
+    <div v-if="rows.length" class="connection-table-wrap" :aria-busy="loading">
       <table class="connection-table">
         <thead>
           <tr>
@@ -204,286 +257,358 @@ function capabilityPreview(connection: IntegrationConnection): string {
         </thead>
         <tbody>
           <tr
-            v-for="connection in connections"
-            :key="connection.ref"
+            v-for="{
+              ref,
+              shared: connection,
+              personal: personalConnection,
+              mailbox,
+            } in rows"
+            :key="ref"
             class="connection-row"
           >
-            <td>
-              <button
-                class="connection-name"
-                type="button"
-                :title="connection.name"
-                @click="emit('details', connection)"
-              >
-                <EntityIcon kind="INTEGRATION" />
-                <span>{{ connection.name }}</span>
-              </button>
-            </td>
-            <td>
-              <strong
-                class="connection-cell-text"
-                :title="
-                  definition(connection)?.name ?? connection.definitionKey
-                "
-                >{{
-                  definition(connection)?.name ?? connection.definitionKey
-                }}</strong
-              >
-              <small :title="connection.definitionDigest"
-                >v{{ connection.definitionVersion }}</small
-              >
-            </td>
-            <td><StatusBadge :state="connection.state" /></td>
-            <td>
-              <div class="connection-credentials">
-                <IntegrationCredentialPolicyControl
-                  :connection="connection"
-                  :definition="definition(connection)"
-                  :blocked="!!busyRef"
-                  @changed="emit('policy-changed')"
-                />
-                <details v-if="canPrepareKubernetesMaterial(connection)">
-                  <summary>
-                    {{ t("kubernetesIdentitySetup.sharedTitle") }}
-                  </summary>
-                  <KubernetesIdentitySetupPanel
-                    :context="{
-                      connectionRef: connection.ref,
-                      connectionVersion: connection.version,
-                      expectedVersion: connection.version,
-                      policy: 'PROJECT_SHARED',
-                      requirements: connection.kubernetesSetupRequirements,
-                      available: true,
-                      enabled:
-                        connection.state !== 'DISABLED' &&
-                        connection.state !== 'DELETED',
-                    }"
-                    :disabled="!!busyRef || !!loading"
-                    @changed="emit('policy-changed')"
-                  />
-                </details>
-                <details v-if="canPrepareKubernetesMaterial(connection)">
-                  <summary>{{ t("kubernetesResourceMaterial.title") }}</summary>
-                  <KubernetesResourceMaterialPanel
-                    :context="{
-                      connectionRef: connection.ref,
-                      connectionVersion: connection.version,
-                      expectedVersion: connection.version,
-                      policy: 'PROJECT_SHARED',
-                      available: true,
-                      enabled:
-                        connection.state !== 'DISABLED' &&
-                        connection.state !== 'DELETED',
-                    }"
-                    :disabled="!!busyRef || !!loading"
-                  />
-                </details>
-                <p
-                  v-if="usesPersonalCredential(connection)"
-                  class="connection-credentials__hint"
-                >
-                  <Info :size="16" aria-hidden="true" />
-                  <span>
-                    {{ t("integrations.personalCredentialLocation") }}
-                    <RouterLink
-                      :to="{
-                        name: 'integrations',
-                        query: {
-                          section: 'personal',
-                          ...(isScopedGitHubConnection(connection)
-                            ? { githubSetupRef: connection.ref }
-                            : {}),
-                        },
-                      }"
-                    >
-                      {{ t("personalConnections.title") }}
-                    </RouterLink>
-                  </span>
-                </p>
-                <StatusBadge
-                  v-else
-                  :state="credentialStatus(connection)"
-                  :variant="
-                    credentialStatus(connection) === 'NEEDS_ATTENTION'
-                      ? 'message'
-                      : 'badge'
-                  "
-                  :label="credentialLabel(connection)"
-                />
-              </div>
-            </td>
-            <td>
-              <span>{{
-                t("integrationsRedesign.table.grants", {
-                  count: activeGrantCount(connection),
-                })
-              }}</span>
-              <small :title="capabilityPreview(connection)">{{
-                t("integrationsRedesign.capabilityCount", {
-                  count: connection.capabilities.length,
-                })
-              }}</small>
-            </td>
-            <td>
-              <span
-                v-if="connection.lastTestOutcome"
-                class="connection-cell-text"
-                :title="serverMessage(connection.lastTestOutcome)"
-                >{{ serverMessage(connection.lastTestOutcome) }}</span
-              >
-              <span v-else>{{ t("common.noData") }}</span>
-              <time
-                v-if="connection.lastTestedAt"
-                :datetime="connection.lastTestedAt"
-                >{{ new Date(connection.lastTestedAt).toLocaleString() }}</time
-              >
-            </td>
-            <td>
-              <div
-                class="connection-actions"
-                role="group"
-                :aria-label="connection.name"
-              >
+            <template v-if="connection">
+              <td>
                 <button
-                  class="icon-button"
+                  class="connection-name"
                   type="button"
-                  :title="t('identity.details')"
-                  :aria-label="t('identity.details')"
+                  :title="connection.name"
                   @click="emit('details', connection)"
                 >
-                  <Info :size="17" aria-hidden="true" />
+                  <EntityIcon kind="INTEGRATION" />
+                  <span>{{ connection.name }}</span>
                 </button>
-                <button
-                  v-if="
-                    canConfigureCredential(
-                      definition(connection),
-                      connection,
-                    ) ||
-                    (definition(connection)?.available === true &&
-                      !!sharedSSHSetupContext(connection))
-                  "
-                  class="icon-button"
-                  type="button"
-                  :disabled="busyRef === connection.ref"
-                  :title="t('integrations.configureCredential')"
-                  :aria-label="t('integrations.configureCredential')"
-                  @click="emit('credential', connection)"
-                >
-                  <KeyRound :size="17" aria-hidden="true" />
-                </button>
-                <button
-                  v-if="connectionAllows(connection, 'TEST')"
-                  class="icon-button"
-                  type="button"
-                  :disabled="busyRef === connection.ref"
-                  :aria-busy="
-                    busyRef === connection.ref && busyAction === 'TEST'
-                  "
+              </td>
+              <td>
+                <strong
+                  class="connection-cell-text"
                   :title="
-                    busyRef === connection.ref && busyAction === 'TEST'
-                      ? t('integrationsRedesign.testingConnection')
-                      : t('common.test')
+                    definition(connection)?.name ?? connection.definitionKey
                   "
-                  :aria-label="t('common.test')"
-                  @click="emit('command', connection, 'TEST')"
+                  >{{
+                    definition(connection)?.name ?? connection.definitionKey
+                  }}</strong
                 >
-                  <LoaderCircle
-                    v-if="busyRef === connection.ref && busyAction === 'TEST'"
-                    class="spin"
-                    :size="17"
-                    aria-hidden="true"
-                  /><FlaskConical v-else :size="17" aria-hidden="true" />
-                </button>
-                <button
-                  v-if="connectionAllows(connection, 'MANAGE_GRANTS')"
-                  class="icon-button"
-                  type="button"
-                  :disabled="busyRef === connection.ref"
-                  :title="t('integrations.manageGrants')"
-                  :aria-label="t('integrations.manageGrants')"
-                  @click="emit('grants', connection)"
+                <small :title="connection.definitionDigest"
+                  >v{{ connection.definitionVersion }}</small
                 >
-                  <ShieldCheck :size="17" aria-hidden="true" />
-                </button>
-                <button
-                  v-if="connectionAllows(connection, 'ENABLE')"
-                  class="icon-button"
-                  type="button"
-                  :disabled="busyRef === connection.ref"
-                  :aria-busy="
-                    busyRef === connection.ref && busyAction === 'ENABLE'
-                  "
-                  :title="
-                    busyRef === connection.ref && busyAction === 'ENABLE'
-                      ? t('integrationsRedesign.enablingConnection')
-                      : t('common.enable')
-                  "
-                  :aria-label="t('common.enable')"
-                  @click="emit('command', connection, 'ENABLE')"
-                >
-                  <LoaderCircle
-                    v-if="busyRef === connection.ref && busyAction === 'ENABLE'"
-                    class="spin"
-                    :size="17"
-                    aria-hidden="true"
-                  /><Power v-else :size="17" aria-hidden="true" />
-                </button>
-                <button
-                  v-if="connectionAllows(connection, 'DISABLE')"
-                  class="icon-button icon-button--danger"
-                  type="button"
-                  :disabled="busyRef === connection.ref"
-                  :aria-busy="
-                    busyRef === connection.ref && busyAction === 'DISABLE'
-                  "
-                  :title="
-                    busyRef === connection.ref && busyAction === 'DISABLE'
-                      ? t('integrationsRedesign.disablingConnection')
-                      : t('common.disable')
-                  "
-                  :aria-label="t('common.disable')"
-                  @click="emit('command', connection, 'DISABLE')"
-                >
-                  <LoaderCircle
+              </td>
+              <td><StatusBadge :state="connection.state" /></td>
+              <td>
+                <div class="connection-credentials">
+                  <IntegrationCredentialPolicyControl
+                    v-if="!mailbox"
+                    :connection="connection"
+                    :definition="definition(connection)"
+                    :blocked="!!busyRef"
+                    @changed="emit('policy-changed')"
+                  />
+                  <details v-if="canPrepareKubernetesMaterial(connection)">
+                    <summary>
+                      {{ t("kubernetesIdentitySetup.sharedTitle") }}
+                    </summary>
+                    <KubernetesIdentitySetupPanel
+                      :context="{
+                        connectionRef: connection.ref,
+                        connectionVersion: connection.version,
+                        expectedVersion: connection.version,
+                        policy: 'PROJECT_SHARED',
+                        requirements: connection.kubernetesSetupRequirements,
+                        available: true,
+                        enabled:
+                          connection.state !== 'DISABLED' &&
+                          connection.state !== 'DELETED',
+                      }"
+                      :disabled="!!busyRef || !!loading"
+                      @changed="emit('policy-changed')"
+                    />
+                  </details>
+                  <details v-if="canPrepareKubernetesMaterial(connection)">
+                    <summary>
+                      {{ t("kubernetesResourceMaterial.title") }}
+                    </summary>
+                    <KubernetesResourceMaterialPanel
+                      :context="{
+                        connectionRef: connection.ref,
+                        connectionVersion: connection.version,
+                        expectedVersion: connection.version,
+                        policy: 'PROJECT_SHARED',
+                        available: true,
+                        enabled:
+                          connection.state !== 'DISABLED' &&
+                          connection.state !== 'DELETED',
+                      }"
+                      :disabled="!!busyRef || !!loading"
+                    />
+                  </details>
+                  <p
                     v-if="
+                      usesPersonalCredential(connection) && !personalConnection
+                    "
+                    class="connection-credentials__hint"
+                  >
+                    <Info :size="16" aria-hidden="true" />
+                    <span>
+                      {{ t("integrations.personalCredentialLocation") }}
+                      <RouterLink
+                        :to="{
+                          name: 'integrations',
+                          query: {
+                            connections: 'mine',
+                            ...(isScopedGitHubConnection(connection)
+                              ? { githubSetupRef: connection.ref }
+                              : {}),
+                          },
+                        }"
+                      >
+                        {{ t("integrationsRedesign.connectionFilters.MINE") }}
+                      </RouterLink>
+                    </span>
+                  </p>
+                  <StatusBadge
+                    v-else-if="!mailbox && !personalConnection"
+                    :state="credentialStatus(connection)"
+                    :variant="
+                      credentialStatus(connection) === 'NEEDS_ATTENTION'
+                        ? 'message'
+                        : 'badge'
+                    "
+                    :label="credentialLabel(connection)"
+                  />
+                  <IntegrationPersonalCredential
+                    v-if="mailbox || personalConnection"
+                    :mailbox="mailbox"
+                    :personal="personalConnection"
+                    @open="emit('personalSettings', $event)"
+                  />
+                </div>
+              </td>
+
+              <td>
+                <span>{{
+                  t("integrationsRedesign.table.grants", {
+                    count: activeGrantCount(connection),
+                  })
+                }}</span>
+                <small :title="capabilityPreview(connection)">{{
+                  t("integrationsRedesign.capabilityCount", {
+                    count: connection.capabilities.length,
+                  })
+                }}</small>
+              </td>
+              <td>
+                <span
+                  v-if="connection.lastTestOutcome"
+                  class="connection-cell-text"
+                  :title="serverMessage(connection.lastTestOutcome)"
+                  >{{ serverMessage(connection.lastTestOutcome) }}</span
+                >
+                <span v-else>{{ t("common.noData") }}</span>
+                <time
+                  v-if="connection.lastTestedAt"
+                  :datetime="connection.lastTestedAt"
+                  >{{
+                    new Date(connection.lastTestedAt).toLocaleString()
+                  }}</time
+                >
+              </td>
+              <td>
+                <div
+                  class="connection-actions"
+                  role="group"
+                  :aria-label="connection.name"
+                >
+                  <button
+                    class="icon-button"
+                    type="button"
+                    :title="t('identity.details')"
+                    :aria-label="t('identity.details')"
+                    @click="emit('details', connection)"
+                  >
+                    <Info :size="17" aria-hidden="true" />
+                  </button>
+                  <button
+                    v-if="
+                      canConfigureCredential(
+                        definition(connection),
+                        connection,
+                      ) ||
+                      (definition(connection)?.available === true &&
+                        !!sharedSSHSetupContext(connection))
+                    "
+                    class="icon-button"
+                    type="button"
+                    :disabled="busyRef === connection.ref"
+                    :title="t('integrations.configureCredential')"
+                    :aria-label="t('integrations.configureCredential')"
+                    @click="emit('credential', connection)"
+                  >
+                    <KeyRound :size="17" aria-hidden="true" />
+                  </button>
+                  <button
+                    v-if="connectionAllows(connection, 'TEST')"
+                    class="icon-button"
+                    type="button"
+                    :disabled="busyRef === connection.ref"
+                    :aria-busy="
+                      busyRef === connection.ref && busyAction === 'TEST'
+                    "
+                    :title="
+                      busyRef === connection.ref && busyAction === 'TEST'
+                        ? t('integrationsRedesign.testingConnection')
+                        : t('common.test')
+                    "
+                    :aria-label="t('common.test')"
+                    @click="emit('command', connection, 'TEST')"
+                  >
+                    <LoaderCircle
+                      v-if="busyRef === connection.ref && busyAction === 'TEST'"
+                      class="spin"
+                      :size="17"
+                      aria-hidden="true"
+                    /><FlaskConical v-else :size="17" aria-hidden="true" />
+                  </button>
+                  <button
+                    v-if="connectionAllows(connection, 'MANAGE_GRANTS')"
+                    class="icon-button"
+                    type="button"
+                    :disabled="busyRef === connection.ref"
+                    :title="t('integrations.manageGrants')"
+                    :aria-label="t('integrations.manageGrants')"
+                    @click="emit('grants', connection)"
+                  >
+                    <ShieldCheck :size="17" aria-hidden="true" />
+                  </button>
+                  <button
+                    v-if="connectionAllows(connection, 'ENABLE')"
+                    class="icon-button"
+                    type="button"
+                    :disabled="busyRef === connection.ref"
+                    :aria-busy="
+                      busyRef === connection.ref && busyAction === 'ENABLE'
+                    "
+                    :title="
+                      busyRef === connection.ref && busyAction === 'ENABLE'
+                        ? t('integrationsRedesign.enablingConnection')
+                        : t('common.enable')
+                    "
+                    :aria-label="t('common.enable')"
+                    @click="emit('command', connection, 'ENABLE')"
+                  >
+                    <LoaderCircle
+                      v-if="
+                        busyRef === connection.ref && busyAction === 'ENABLE'
+                      "
+                      class="spin"
+                      :size="17"
+                      aria-hidden="true"
+                    /><Power v-else :size="17" aria-hidden="true" />
+                  </button>
+                  <button
+                    v-if="connectionAllows(connection, 'DISABLE')"
+                    class="icon-button icon-button--danger"
+                    type="button"
+                    :disabled="busyRef === connection.ref"
+                    :aria-busy="
                       busyRef === connection.ref && busyAction === 'DISABLE'
                     "
-                    class="spin"
-                    :size="17"
-                    aria-hidden="true"
-                  /><PowerOff v-else :size="17" aria-hidden="true" />
-                </button>
-                <button
-                  v-if="canEditIntegrationConnection(connection)"
-                  class="icon-button"
-                  type="button"
-                  :disabled="busyRef === connection.ref"
-                  :title="t('common.edit')"
-                  :aria-label="t('common.edit')"
-                  @click="emit('edit', connection)"
-                >
-                  <Pencil :size="17" aria-hidden="true" />
-                </button>
-                <button
-                  v-if="connectionAllows(connection, 'DELETE')"
-                  class="icon-button icon-button--danger"
-                  type="button"
-                  :disabled="busyRef === connection.ref"
-                  :title="t('common.delete')"
-                  :aria-label="t('common.delete')"
-                  @click="emit('delete', connection)"
-                >
-                  <Trash2 :size="17" aria-hidden="true" />
-                </button>
-              </div>
-            </td>
+                    :title="
+                      busyRef === connection.ref && busyAction === 'DISABLE'
+                        ? t('integrationsRedesign.disablingConnection')
+                        : t('common.disable')
+                    "
+                    :aria-label="t('common.disable')"
+                    @click="emit('command', connection, 'DISABLE')"
+                  >
+                    <LoaderCircle
+                      v-if="
+                        busyRef === connection.ref && busyAction === 'DISABLE'
+                      "
+                      class="spin"
+                      :size="17"
+                      aria-hidden="true"
+                    /><PowerOff v-else :size="17" aria-hidden="true" />
+                  </button>
+                  <button
+                    v-if="canEditIntegrationConnection(connection)"
+                    class="icon-button"
+                    type="button"
+                    :disabled="busyRef === connection.ref"
+                    :title="t('common.edit')"
+                    :aria-label="t('common.edit')"
+                    @click="emit('edit', connection)"
+                  >
+                    <Pencil :size="17" aria-hidden="true" />
+                  </button>
+                  <button
+                    v-if="connectionAllows(connection, 'DELETE')"
+                    class="icon-button icon-button--danger"
+                    type="button"
+                    :disabled="busyRef === connection.ref"
+                    :title="t('common.delete')"
+                    :aria-label="t('common.delete')"
+                    @click="emit('delete', connection)"
+                  >
+                    <Trash2 :size="17" aria-hidden="true" />
+                  </button>
+                </div>
+              </td>
+            </template>
+            <template v-else>
+              <td>
+                <span class="connection-name connection-name--static">
+                  <EntityIcon kind="INTEGRATION" />
+                  <span>{{ mailbox?.name ?? personalConnection?.name }}</span>
+                </span>
+              </td>
+              <td>
+                <strong class="connection-cell-text">{{
+                  mailbox
+                    ? t("personalConnections.mailType")
+                    : (definitions[personalConnection?.definitionKey ?? ""]
+                        ?.name ?? personalConnection?.definitionKey)
+                }}</strong>
+              </td>
+              <td>
+                <StatusBadge
+                  :state="
+                    !(mailbox?.enabled ?? personalConnection?.enabled)
+                      ? 'DISABLED'
+                      : mailbox?.available ||
+                          personalConnection?.credential?.state === 'READY'
+                        ? 'CONNECTED'
+                        : 'NOT_CONNECTED'
+                  "
+                />
+              </td>
+              <td>
+                <IntegrationPersonalCredential
+                  :mailbox="mailbox"
+                  :personal="personalConnection"
+                  @open="emit('personalSettings', $event)"
+                />
+              </td>
+              <td>{{ t("integrationsRedesign.forYourself") }}</td>
+              <td>{{ t("common.noData") }}</td>
+              <td></td>
+            </template>
           </tr>
         </tbody>
       </table>
       <span ref="sentinel" class="connection-sentinel" aria-hidden="true" />
     </div>
     <p v-else-if="loading" role="status">{{ t("common.loading") }}</p>
-    <div v-else class="connection-empty">
+    <button
+      v-else-if="hasMore"
+      type="button"
+      class="button connection-more"
+      @click="emit('more')"
+    >
+      {{ t("personalConnections.more") }}
+    </button>
+    <div
+      v-else-if="!coreReady || search?.trim() || (filter && filter !== 'ALL')"
+      class="connection-empty"
+    >
       <PowerOff :size="28" aria-hidden="true" />
       <h3>
         {{
@@ -550,6 +675,30 @@ function capabilityPreview(connection: IntegrationConnection): string {
 .connection-empty p {
   color: var(--muted);
 }
+.connection-toolbar,
+.connection-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.connection-toolbar {
+  gap: 12px;
+}
+.connection-toolbar .connection-search {
+  flex: 1;
+}
+.connection-toolbar .result-count {
+  margin-inline-start: auto;
+}
+.connection-filters .button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.connection-more {
+  justify-self: start;
+}
 .connection-search {
   display: flex;
   align-items: center;
@@ -586,7 +735,7 @@ function capabilityPreview(connection: IntegrationConnection): string {
 }
 .connection-table {
   width: 100%;
-  min-width: 1350px;
+  min-width: 1060px;
   table-layout: fixed;
   border-collapse: collapse;
 }
@@ -602,25 +751,25 @@ function capabilityPreview(connection: IntegrationConnection): string {
   font-weight: 600;
 }
 .connection-table th:nth-child(1) {
-  width: 20%;
+  width: 19%;
 }
 .connection-table th:nth-child(2) {
-  width: 13%;
+  width: 12%;
 }
 .connection-table th:nth-child(3) {
-  width: 9%;
+  width: 12%;
 }
 .connection-table th:nth-child(4) {
-  width: 17%;
+  width: 19%;
 }
 .connection-table th:nth-child(5) {
   width: 10%;
 }
 .connection-table th:nth-child(6) {
-  width: 11%;
+  width: 10%;
 }
 .connection-table th:nth-child(7) {
-  width: 20%;
+  width: 18%;
 }
 .connection-row {
   height: 64px;
@@ -644,7 +793,10 @@ function capabilityPreview(connection: IntegrationConnection): string {
   text-align: left;
   cursor: pointer;
 }
-.connection-name:hover {
+.connection-name--static {
+  cursor: default;
+}
+.connection-name:not(.connection-name--static):hover {
   color: var(--accent-strong);
   text-decoration: underline;
 }
@@ -665,9 +817,14 @@ function capabilityPreview(connection: IntegrationConnection): string {
 }
 .connection-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 2px;
   white-space: nowrap;
+}
+.connection-table td:nth-child(3) :deep(.status-badge) {
+  max-width: 100%;
+  white-space: normal;
 }
 .connection-table__actions-heading {
   text-align: right !important;

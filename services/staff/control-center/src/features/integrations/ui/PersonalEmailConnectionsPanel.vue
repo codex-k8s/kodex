@@ -50,7 +50,7 @@ const {
         @click="emit('open')"
         :to="{
           name: 'integrations',
-          query: { section: 'personal', connectionRef: createdRef },
+          query: { connections: 'mine', connectionRef: createdRef },
         }"
         >{{ t("personalEmail.open") }}</RouterLink
       >

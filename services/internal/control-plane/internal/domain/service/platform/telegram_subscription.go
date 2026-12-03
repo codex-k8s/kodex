@@ -33,7 +33,8 @@ func (service *Service) ConfigureTelegramSubscription(ctx context.Context, princ
 	if input.ProjectRef == "" || len(mutation.IdempotencyKey) < 8 || len(mutation.IdempotencyKey) > 128 || mutation.ExpectedVersion != nil && *mutation.ExpectedVersion < 1 {
 		return entity.TelegramSubscription{}, errs.ErrInvalid
 	}
-	if input.Enabled && (input.ConnectionRef == "" || input.DurationSeconds < 60 || input.DurationSeconds > 604800 || input.MaxEffects < 1 || input.MaxEffects > 10000 || len(input.EventTypes) < 1 || len(input.EventTypes) > 3) {
+	if input.Enabled && (input.ConnectionRef == "" || input.DurationSeconds != 0 && (input.DurationSeconds < 60 || input.DurationSeconds > 604800) ||
+		input.MaxEffects < 0 || input.MaxEffects > 10000 || len(input.EventTypes) < 1 || len(input.EventTypes) > 3) {
 		return entity.TelegramSubscription{}, errs.ErrInvalid
 	}
 	if input.Enabled {
@@ -49,15 +50,15 @@ func (service *Service) ConfigureTelegramSubscription(ctx context.Context, princ
 
 // GetTelegramSubscription resolves project eligibility through its authoritative owner; GET cannot enable, extend or transfer a subscription.
 // GetTelegramSubscription разрешает project eligibility через авторитетного владельца; GET не включает, не продлевает и не передаёт подписку.
-func (service *Service) GetTelegramSubscription(ctx context.Context, principal value.Principal, projectRef string) (*entity.TelegramSubscription, bool, error) {
+func (service *Service) GetTelegramSubscription(ctx context.Context, principal value.Principal, projectRef string, personal ...bool) (*entity.TelegramSubscription, bool, error) {
 	owner, resolved, err := service.telegramOwner(ctx, principal)
 	if err != nil {
 		return nil, false, err
 	}
-	if projectRef == "" {
+	if projectRef == "" || len(personal) > 1 {
 		return nil, false, errs.ErrInvalid
 	}
-	return owner.GetTelegramSubscription(ctx, resolved, projectRef)
+	return owner.GetTelegramSubscription(ctx, resolved, projectRef, personal...)
 }
 
 // TelegramLaunchChannel resolves the checked principal before reading the bounded channel projection.

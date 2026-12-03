@@ -861,6 +861,11 @@ const ru = {
     selectField: "Выбрать",
     packageFields: {
       label: "Подпись поля",
+      important: "Важное поле",
+      localized: "Переводы",
+      optionLabels: "Подписи вариантов",
+      placeholder: "Текст подсказки в поле",
+      previewFields: "Поля предпросмотра",
       brokerPurpose: "Назначение защищённого подключения",
       help: "Пояснение поля",
       apiVersion: "Версия API",
@@ -1658,10 +1663,14 @@ const ru = {
     liveInstructionUpdating: "Обновляем предпросмотр…",
     liveInstructionExamples: "Синтетические примеры",
     liveInstructionEmpty: "Результат подстановки появится здесь.",
-    liveInstructionUnknownVariable: "Неизвестная переменная или выражение. Проверьте имя в каталоге.",
-    liveInstructionSyntaxError: "Синтаксическая ошибка. Проверьте выражения в двойных фигурных скобках.",
-    liveInstructionPermissionRequired: "Для просмотра значения нужны дополнительные права.",
-    liveInstructionRuntimeRequired: "Значение доступно только в подходящем контексте запуска.",
+    liveInstructionUnknownVariable:
+      "Неизвестная переменная или выражение. Проверьте имя в каталоге.",
+    liveInstructionSyntaxError:
+      "Синтаксическая ошибка. Проверьте выражения в двойных фигурных скобках.",
+    liveInstructionPermissionRequired:
+      "Для просмотра значения нужны дополнительные права.",
+    liveInstructionRuntimeRequired:
+      "Значение доступно только в подходящем контексте запуска.",
     title: "ИИ-сотрудники",
     subtitle: "Роли, инструкции, возможности и доступ к знаниям",
     new: "Новый сотрудник",
@@ -2090,17 +2099,12 @@ const ru = {
         "Описание инструмента не должно превышать 500 символов.",
       toolUsageHintTooLong:
         "Подсказка инструмента не должна превышать 500 символов.",
-      cpuRequestRange:
-        "Введите целый запрос CPU от 100 до 8 000 mCPU.",
-      cpuLimitRange:
-        "Введите целый лимит CPU от 100 до 16 000 mCPU.",
+      cpuRequestRange: "Введите целый запрос CPU от 100 до 8 000 mCPU.",
+      cpuLimitRange: "Введите целый лимит CPU от 100 до 16 000 mCPU.",
       cpuLimitBelowRequest: "Лимит CPU должен быть не меньше запроса.",
-      memoryRequestRange:
-        "Введите целый запрос памяти от 128 до 32 768 MiB.",
-      memoryLimitRange:
-        "Введите целый лимит памяти от 128 до 65 536 MiB.",
-      memoryLimitBelowRequest:
-        "Лимит памяти должен быть не меньше запроса.",
+      memoryRequestRange: "Введите целый запрос памяти от 128 до 32 768 MiB.",
+      memoryLimitRange: "Введите целый лимит памяти от 128 до 65 536 MiB.",
+      memoryLimitBelowRequest: "Лимит памяти должен быть не меньше запроса.",
       ephemeralStorageRequestRange:
         "Введите целый запрос временного диска от 256 до 20 480 MiB.",
       ephemeralStorageLimitRange:
@@ -2493,8 +2497,9 @@ const ru = {
       initiatorAndSource: "Инициатор и источник",
       manualSource: "Control Center",
       initiatorHint: "Полномочия будут повторно проверены при запуске.",
-      controlCenterAndChannels: "Control Center + {channels}",
+      controlCenterAndChannels: "{base} + {channels}",
       controlCenterChannel: "Control Center",
+      controlCenterAndPersonal: "Control Center + личные уведомления",
       telegramChannel: "Telegram",
       extraChannels: "Дополнительные каналы",
       selectExtraChannels: "Дополнительные каналы · выбрано {count}",
@@ -2976,7 +2981,8 @@ const ru = {
     humanGate: "Решение человека",
     editSettings: "Изменить настройки",
     editConnectionTitle: "Изменить подключение «{name}»",
-    editCredentialHelp: "Для замены реквизитов используйте отдельное действие в карточке подключения.",
+    editCredentialHelp:
+      "Для замены реквизитов используйте отдельное действие в карточке подключения.",
     testConnection: "Проверить подключение",
     openapiTemplateNeedsBinding: "Требуется привязка определения",
     openapiTemplateNextStep:
@@ -3118,7 +3124,6 @@ const ru = {
     tabs: {
       CONNECTIONS: "Подключения",
       COMMUNICATIONS: "Каналы связи",
-      PERSONAL: "Мои подключения",
       CATALOG: "Каталог пакетов",
       GRANTS: "Разрешения",
     },
@@ -3166,7 +3171,17 @@ const ru = {
     zeroConnectionsReady:
       "Платформа полностью работоспособна без внешних подключений.",
     noConnectionsYet: "Подключений пока нет",
-    connectionsTitle: "Рабочие подключения",
+    connectionsTitle: "Подключения",
+    connectionFilter: "Фильтр подключений",
+    connectionFilters: { ALL: "Все", SHARED: "Общие", MINE: "Мои" },
+    connectionAudience: "Для кого подключение",
+    forYourself: "Для себя",
+    forOrganization: "Для организации",
+    personalMailbox: "Личный почтовый ящик",
+    personalSetupNeeded: "Требуется настройка",
+    personalSettings: "Личные настройки",
+    selectPackage: "Выберите пакет",
+    packageUnavailable: "Пакет недоступен",
     table: {
       name: "Название",
       package: "Пакет",
@@ -5910,6 +5925,11 @@ const en = {
     selectField: "Select",
     packageFields: {
       label: "Field label",
+      important: "Important field",
+      localized: "Translations",
+      optionLabels: "Option labels",
+      placeholder: "Field placeholder",
+      previewFields: "Preview fields",
       brokerPurpose: "Protected connection purpose",
       help: "Field help",
       apiVersion: "API version",
@@ -6927,10 +6947,14 @@ const en = {
     liveInstructionUpdating: "Updating preview…",
     liveInstructionExamples: "Synthetic examples",
     liveInstructionEmpty: "The rendered instructions will appear here.",
-    liveInstructionUnknownVariable: "Unknown variable or expression. Check its name in the catalog.",
-    liveInstructionSyntaxError: "Syntax error. Check the expressions inside double braces.",
-    liveInstructionPermissionRequired: "Viewing this value requires additional permission.",
-    liveInstructionRuntimeRequired: "This value is available only in the matching runtime context.",
+    liveInstructionUnknownVariable:
+      "Unknown variable or expression. Check its name in the catalog.",
+    liveInstructionSyntaxError:
+      "Syntax error. Check the expressions inside double braces.",
+    liveInstructionPermissionRequired:
+      "Viewing this value requires additional permission.",
+    liveInstructionRuntimeRequired:
+      "This value is available only in the matching runtime context.",
     title: "AI employees",
     subtitle: "Roles, instructions, capabilities and knowledge access",
     new: "New employee",
@@ -7618,8 +7642,9 @@ const en = {
       initiatorAndSource: "Initiator and source",
       manualSource: "Control Center",
       initiatorHint: "Permissions are checked again when the run starts.",
-      controlCenterAndChannels: "Control Center + {channels}",
+      controlCenterAndChannels: "{base} + {channels}",
       controlCenterChannel: "Control Center",
+      controlCenterAndPersonal: "Control Center + personal notifications",
       telegramChannel: "Telegram",
       extraChannels: "Extra channels",
       selectExtraChannels: "Extra channels · {count} selected",
@@ -8103,7 +8128,8 @@ const en = {
     humanGate: "Human approval",
     editSettings: "Edit settings",
     editConnectionTitle: "Edit connection “{name}”",
-    editCredentialHelp: "To replace credentials, use the separate action in the connection details.",
+    editCredentialHelp:
+      "To replace credentials, use the separate action in the connection details.",
     testConnection: "Test connection",
     openapiTemplateNeedsBinding: "Definition binding required",
     openapiTemplateNextStep:
@@ -8246,7 +8272,6 @@ const en = {
     tabs: {
       CONNECTIONS: "Connections",
       COMMUNICATIONS: "Communications",
-      PERSONAL: "My connections",
       CATALOG: "Package catalog",
       GRANTS: "Grants",
     },
@@ -8294,7 +8319,17 @@ const en = {
     zeroConnectionsReady:
       "The platform remains fully operational without external connections.",
     noConnectionsYet: "No connections yet",
-    connectionsTitle: "Active connections",
+    connectionsTitle: "Connections",
+    connectionFilter: "Filter connections",
+    connectionFilters: { ALL: "All", SHARED: "Shared", MINE: "Mine" },
+    connectionAudience: "Who will use this connection?",
+    forYourself: "For myself",
+    forOrganization: "For the organization",
+    personalMailbox: "Personal mailbox",
+    personalSetupNeeded: "Setup required",
+    personalSettings: "Personal settings",
+    selectPackage: "Select a package",
+    packageUnavailable: "Package unavailable",
     table: {
       name: "Name",
       package: "Package",

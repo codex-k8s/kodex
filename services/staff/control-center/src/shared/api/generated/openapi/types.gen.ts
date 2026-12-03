@@ -4,7 +4,10 @@ export type ClientOptions = {
     baseUrl: 'https://kodex.example.com' | (string & {});
 };
 
+export type TelegramSubscriptionAudience = 'PROJECT' | 'PERSONAL';
+
 export type TelegramSubscriptionReadback = {
+    audience?: TelegramSubscriptionAudience;
     subscription?: TelegramSubscription;
     canManage: boolean;
     launchChannels?: Array<RunNotificationChannel>;
@@ -21,6 +24,7 @@ export type RunNotificationSelection = {
 };
 
 export type InteractionDeliveryPage = {
+    audience?: TelegramSubscriptionAudience;
     items: Array<InteractionDeliveryView>;
     nextPageToken?: string;
 };
@@ -31,8 +35,14 @@ export type TelegramSubscriptionEnableInput = {
     enabled: true;
     connectionRef: OpaqueRef;
     eventTypes: Array<'FINISHED' | 'FAILED' | 'HUMAN_GATE'>;
-    durationSeconds: number;
-    maxEffects: number;
+    /**
+     * Отсутствие означает подписку без срока.
+     */
+    durationSeconds?: number;
+    /**
+     * Отсутствие означает подписку без лимита доставок.
+     */
+    maxEffects?: number;
 };
 
 export type TelegramSubscriptionDisableInput = {
@@ -40,6 +50,7 @@ export type TelegramSubscriptionDisableInput = {
 };
 
 export type TelegramSubscription = {
+    audience?: TelegramSubscriptionAudience;
     ref: OpaqueRef;
     projectRef: OpaqueRef;
     connectionRef: OpaqueRef;
@@ -51,8 +62,8 @@ export type TelegramSubscription = {
     botId: number;
     chatDisplay: string;
     topicDisplay: string;
-    expiresAt: Timestamp;
-    maxEffects: number;
+    expiresAt?: Timestamp;
+    maxEffects?: number;
     usedEffects: number;
     updatedAt: Timestamp;
     canManage: boolean;
@@ -6153,6 +6164,11 @@ export type OverviewWritable = {
     pendingGates: Array<OwnerGate>;
     recentArtifacts: Array<Artifact>;
 };
+
+/**
+ * По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+ */
+export type TelegramSubscriptionAudience2 = TelegramSubscriptionAudience;
 
 /**
  * CONFIGURE оценивает выбранные profile/provider/model; LAUNCH использует сохранённый owner snapshot. Purpose не назначает полномочия.
@@ -18368,7 +18384,12 @@ export type GetTelegramSubscriptionData = {
     path: {
         projectRef: OpaqueRef;
     };
-    query?: never;
+    query?: {
+        /**
+         * По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+         */
+        audience?: TelegramSubscriptionAudience;
+    };
     url: '/api/v1/projects/{projectRef}/telegram-subscription';
 };
 
@@ -18400,7 +18421,12 @@ export type ConfigureTelegramSubscriptionData = {
     path: {
         projectRef: OpaqueRef;
     };
-    query?: never;
+    query?: {
+        /**
+         * По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+         */
+        audience?: TelegramSubscriptionAudience;
+    };
     url: '/api/v1/projects/{projectRef}/telegram-subscription';
 };
 
@@ -18428,6 +18454,10 @@ export type ListInteractionDeliveriesData = {
         projectRef: OpaqueRef;
     };
     query?: {
+        /**
+         * По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+         */
+        audience?: TelegramSubscriptionAudience;
         pageSize?: number;
         pageToken?: string;
     };

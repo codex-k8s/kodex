@@ -236,12 +236,14 @@ function categoryLabel(category: string): string {
                 </button>
                 <button
                   v-if="item.canConnect"
-                  class="button package-actions__connect"
+                  class="icon-button package-actions__connect"
                   type="button"
+                  aria-haspopup="dialog"
+                  :title="t('personalConnections.addConnection')"
+                  :aria-label="t('personalConnections.addConnection')"
                   @click="emit('connect', item.key)"
                 >
-                  <Plus :size="15" aria-hidden="true" />
-                  {{ t("personalConnections.addConnection") }}
+                  <Plus :size="17" aria-hidden="true" />
                 </button>
               </div>
 
@@ -456,9 +458,6 @@ function categoryLabel(category: string): string {
 .package-table th:nth-child(1) {
   width: 23%;
 }
-.package-table th:nth-child(2) {
-  width: 26%;
-}
 .package-table th:nth-child(3) {
   width: 16%;
 }
@@ -469,7 +468,7 @@ function categoryLabel(category: string): string {
   width: 15%;
 }
 .package-table th:nth-child(6) {
-  width: 8%;
+  width: 128px;
 }
 .package-row {
   height: 64px;
@@ -514,7 +513,6 @@ function categoryLabel(category: string): string {
 .package-actions {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 4px;
 }
@@ -522,7 +520,12 @@ function categoryLabel(category: string): string {
   text-align: right !important;
 }
 .package-actions__connect {
-  white-space: nowrap;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+.package-actions__connect:hover,
+.package-actions__connect:focus-visible {
+  background: color-mix(in srgb, var(--accent-soft), var(--accent-strong) 14%);
 }
 .approval-fact {
   display: inline-flex;

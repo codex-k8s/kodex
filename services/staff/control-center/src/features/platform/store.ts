@@ -180,6 +180,10 @@ import {
   sameAssistantRunPin,
 } from "@/features/runs/run-owner";
 import { selectedProjectRef, selectProjectRef } from "@/shared/project-context";
+import {
+  sameSnapshotValue,
+  setSnapshotValue,
+} from "@/shared/lib/snapshot-equality";
 
 export interface RealtimeCatalogSnapshot {
   scopeKey: string;
@@ -370,7 +374,8 @@ export const usePlatformStore = defineStore("platform", () => {
   function upsert<T extends { ref: string }>(
     target: Record<string, T>,
     values: T[],
-  ): void {
+  ): boolean {
+    let changed = false;
     for (const value of values) {
       const current = target[value.ref] as
         | (T & { version?: number })
@@ -382,29 +387,42 @@ export const usePlatformStore = defineStore("platform", () => {
         current.version > incoming.version
       )
         continue;
-      target[value.ref] = value;
+      if (!sameSnapshotValue(current, value)) {
+        target[value.ref] = value;
+        changed = true;
+      }
     }
+    return changed;
   }
 
   function replace<T extends { ref: string }>(
     target: Record<string, T>,
     values: T[],
-  ): void {
-    for (const ref of Object.keys(target)) Reflect.deleteProperty(target, ref);
-    upsert(target, values);
+  ): boolean {
+    return replaceByKey(target, values, (value) => value.ref);
   }
 
   function replaceScoped<T extends { ref: string }>(
     target: Record<string, T>,
     values: T[],
     belongsToScope: (value: T) => boolean,
-  ): void {
+  ): boolean {
+    let removed = false;
     const currentRefs = new Set(values.map((value) => value.ref));
     for (const [ref, value] of Object.entries(target)) {
-      if (belongsToScope(value) && !currentRefs.has(ref))
+      if (belongsToScope(value) && !currentRefs.has(ref)) {
         Reflect.deleteProperty(target, ref);
+        removed = true;
+      }
     }
-    upsert(target, values);
+    return upsert(target, values) || removed;
+  }
+
+  function mergeProjection<T extends object>(current: T, incoming: T): void {
+    for (const key of Object.keys(incoming) as (keyof T)[]) {
+      if (!sameSnapshotValue(current[key], incoming[key]))
+        current[key] = incoming[key];
+    }
   }
 
   function reconcileRuns(values: Run[]): void {
@@ -417,7 +435,7 @@ export const usePlatformStore = defineStore("platform", () => {
     for (const value of values) {
       const current = runs[value.ref];
       if (current && current.version <= value.version)
-        Object.assign(current, value, { queueReason: value.queueReason });
+        mergeProjection(current, { ...value, queueReason: value.queueReason });
       else if (!current) runs[value.ref] = value;
     }
   }
@@ -430,7 +448,7 @@ export const usePlatformStore = defineStore("platform", () => {
     for (const value of values) {
       const current = conversations[value.ref];
       if (current && current.version <= value.version)
-        Object.assign(current, value);
+        mergeProjection(current, value);
       else if (!current) conversations[value.ref] = value;
     }
   }
@@ -439,10 +457,31 @@ export const usePlatformStore = defineStore("platform", () => {
     target: Record<string, T>,
     values: T[],
     key: (value: T) => string,
-  ): void {
-    for (const current of Object.keys(target))
-      Reflect.deleteProperty(target, current);
-    for (const value of values) target[key(value)] = value;
+  ): boolean {
+    const previousKeys = Object.keys(target);
+    const entries = new Map(
+      values.map((value) => {
+        const id = key(value);
+        const current = target[id];
+        return [
+          id,
+          current !== undefined && sameSnapshotValue(current, value)
+            ? current
+            : value,
+        ] as const;
+      }),
+    );
+    const orderChanged = !sameSnapshotValue(previousKeys, [...entries.keys()]);
+    if (orderChanged) {
+      for (const id of previousKeys) Reflect.deleteProperty(target, id);
+    }
+    let changed = orderChanged;
+    for (const [id, value] of entries) {
+      if (target[id] === value) continue;
+      target[id] = value;
+      changed = true;
+    }
+    return changed;
   }
 
   function applyAuthenticatedBootstrap(value: BootstrapState): void {
@@ -452,8 +491,8 @@ export const usePlatformStore = defineStore("platform", () => {
       bootstrap.value.platformRole !== value.platformRole
     )
       clearOrganizationCatalogs();
-    bootstrap.value = value;
-    assistant.value = value.assistant;
+    setSnapshotValue(bootstrap, value);
+    setSnapshotValue(assistant, value.assistant);
   }
 
   async function loadBootstrap(): Promise<void> {
@@ -2343,11 +2382,12 @@ export const usePlatformStore = defineStore("platform", () => {
       assertRunOwner(run, bootstrap.value?.organizationRef);
     for (const gate of (value as Overview).pendingGates)
       assertGateScope(gate, bootstrap.value?.organizationRef);
-    overview.value = value as Overview;
-    upsert(runs, overview.value.activeRuns);
-    upsert(gates, overview.value.pendingGates);
-    upsert(artifacts, overview.value.recentArtifacts);
-    pendingGateCount.value = overview.value.pendingGateCount;
+    const incoming = value as Overview;
+    setSnapshotValue(overview, incoming);
+    upsert(runs, incoming.activeRuns);
+    upsert(gates, incoming.pendingGates);
+    upsert(artifacts, incoming.recentArtifacts);
+    pendingGateCount.value = incoming.pendingGateCount;
   }
 
   function applyBootstrapSnapshot(snapshot: Record<string, unknown>): void {
@@ -2359,7 +2399,7 @@ export const usePlatformStore = defineStore("platform", () => {
       bootstrap.value?.platformRole !== value.platformRole
     )
       clearOrganizationCatalogs();
-    bootstrap.value = value as BootstrapState;
+    setSnapshotValue(bootstrap, value as BootstrapState);
   }
 
   function clearOrganizationCatalogs(): void {
@@ -2422,7 +2462,11 @@ export const usePlatformStore = defineStore("platform", () => {
   function applySpeechAvailability(
     value: BootstrapState["speechTranscription"],
   ): void {
-    if (!bootstrap.value) return;
+    if (
+      !bootstrap.value ||
+      sameSnapshotValue(bootstrap.value.speechTranscription, value)
+    )
+      return;
     bootstrap.value = { ...bootstrap.value, speechTranscription: value };
   }
 
@@ -2430,6 +2474,7 @@ export const usePlatformStore = defineStore("platform", () => {
     kind: PlatformResourceKind,
     scopeProjectRef: string | undefined,
     snapshot: Record<string, unknown>,
+    invalidateDetails: boolean,
   ): void {
     if (scopeProjectRef !== selectedProjectRef())
       throw new Error("Realtime snapshot project scope changed");
@@ -2438,9 +2483,29 @@ export const usePlatformStore = defineStore("platform", () => {
         ? snapshotRecord(snapshot.catalog, "catalog")
         : undefined;
     switch (kind) {
-      case "PROJECT":
+      case "PROJECT": {
         if (!catalog) throw new Error("Project realtime catalog is missing");
-        replace(projects, snapshotArray<Project>(catalog, "projects"));
+        let projectValues = snapshotArray<Project>(catalog, "projects");
+        if ("selectedProject" in snapshot) {
+          const response = snapshotRecord(
+            snapshot.selectedProject,
+            "selectedProject",
+          );
+          const selected = snapshotRecord(
+            response.project,
+            "selectedProject.project",
+          ) as Project;
+          if (!scopeProjectRef || selected.ref !== scopeProjectRef)
+            throw new Error("Selected project realtime scope changed");
+          projectValues = projectValues.some(
+            (item) => item.ref === selected.ref,
+          )
+            ? projectValues.map((item) =>
+                item.ref === selected.ref ? selected : item,
+              )
+            : [...projectValues, selected];
+        }
+        replace(projects, projectValues);
         if (Array.isArray(catalog.trashedProjects)) {
           replace(
             trashedProjects,
@@ -2455,25 +2520,13 @@ export const usePlatformStore = defineStore("platform", () => {
           replace(trashedProjects, []);
           projectTrashNextPageToken.value = undefined;
         }
-        if ("selectedProject" in snapshot) {
-          const response = snapshotRecord(
-            snapshot.selectedProject,
-            "selectedProject",
-          );
-          const selected = snapshotRecord(
-            response.project,
-            "selectedProject.project",
-          ) as Project;
-          if (!scopeProjectRef || selected.ref !== scopeProjectRef)
-            throw new Error("Selected project realtime scope changed");
-          projects[selected.ref] = selected;
-        }
-        projectCollectionActions.value = snapshotStringArray(
-          catalog,
-          "nextActions",
+        setSnapshotValue(
+          projectCollectionActions,
+          snapshotStringArray(catalog, "nextActions"),
         );
         applyOverviewSnapshot(snapshot);
         return;
+      }
       case "AGENT":
       case "INSTRUCTIONS":
         if (!catalog) throw new Error("Agent realtime catalog is missing");
@@ -2506,19 +2559,22 @@ export const usePlatformStore = defineStore("platform", () => {
             if (scopeProjectRef && gate.projectRef !== scopeProjectRef)
               throw new Error("Owner gate realtime project scope changed");
           }
-          if (scopeProjectRef)
-            replaceScoped(
-              gates,
-              gateValues,
-              (gate) => gate.projectRef === scopeProjectRef,
-            );
-          else replace(gates, gateValues);
+          const changed = scopeProjectRef
+            ? replaceScoped(
+                gates,
+                gateValues,
+                (gate) => gate.projectRef === scopeProjectRef,
+              )
+            : replace(gates, gateValues);
           const gatePage = snapshotRecord(catalog.gatesPage, "gatesPage");
-          ownerGateNextPageToken.value =
+          const cursorChanged = setSnapshotValue(
+            ownerGateNextPageToken,
             typeof gatePage.nextPageToken === "string"
               ? gatePage.nextPageToken || undefined
-              : undefined;
-          gateCatalogRevision.value += 1;
+              : undefined,
+          );
+          if (changed || cursorChanged || invalidateDetails)
+            gateCatalogRevision.value += 1;
         }
         applyOverviewSnapshot(snapshot);
         return;
@@ -2556,22 +2612,25 @@ export const usePlatformStore = defineStore("platform", () => {
         const definitionValues = definitionResponse.definitions;
         if (!Array.isArray(definitionValues))
           throw new Error("Integration definitions snapshot is invalid");
-        replaceByKey(
+        const definitionsChanged = replaceByKey(
           definitions,
           definitionValues as IntegrationDefinition[],
           (item) => item.key,
         );
-        replace(
+        const connectionsChanged = replace(
           connections,
           snapshotArray<IntegrationConnection>(
             connectionResponse,
             "connections",
           ),
         );
-        integrationCoreReady.value = Boolean(definitionResponse.coreReady);
-        integrationDefinitionActions.value = snapshotStringArray(
-          definitionResponse,
-          "nextActions",
+        const readinessChanged = setSnapshotValue(
+          integrationCoreReady,
+          Boolean(definitionResponse.coreReady),
+        );
+        const actionsChanged = setSnapshotValue(
+          integrationDefinitionActions,
+          snapshotStringArray(definitionResponse, "nextActions"),
         );
         const definitionPage = snapshotRecord(
           definitionResponse.page,
@@ -2581,23 +2640,36 @@ export const usePlatformStore = defineStore("platform", () => {
           connectionResponse.page,
           "connections.page",
         );
-        integrationDefinitionNextPageToken.value =
+        const definitionCursorChanged = setSnapshotValue(
+          integrationDefinitionNextPageToken,
           typeof definitionPage.nextPageToken === "string"
             ? definitionPage.nextPageToken || undefined
-            : undefined;
-        integrationConnectionNextPageToken.value =
+            : undefined,
+        );
+        const connectionCursorChanged = setSnapshotValue(
+          integrationConnectionNextPageToken,
           typeof connectionPage.nextPageToken === "string"
             ? connectionPage.nextPageToken || undefined
-            : undefined;
-        integrationRealtimeRevision.value += 1;
+            : undefined,
+        );
+        if (
+          definitionsChanged ||
+          connectionsChanged ||
+          readinessChanged ||
+          actionsChanged ||
+          definitionCursorChanged ||
+          connectionCursorChanged ||
+          invalidateDetails
+        )
+          integrationRealtimeRevision.value += 1;
         return;
       }
       case "MEMBERSHIP":
         if (!catalog) throw new Error("Membership realtime catalog is missing");
         replace(memberships, snapshotArray<Membership>(catalog, "memberships"));
-        projectMembershipActions.value = snapshotStringArray(
-          catalog,
-          "nextActions",
+        setSnapshotValue(
+          projectMembershipActions,
+          snapshotStringArray(catalog, "nextActions"),
         );
         return;
       case "PLATFORM_MEMBERSHIP":
@@ -2607,9 +2679,9 @@ export const usePlatformStore = defineStore("platform", () => {
           platformMemberships,
           snapshotArray<Membership>(catalog, "memberships"),
         );
-        platformMembershipActions.value = snapshotStringArray(
-          catalog,
-          "nextActions",
+        setSnapshotValue(
+          platformMembershipActions,
+          snapshotStringArray(catalog, "nextActions"),
         );
         return;
       case "SYSTEM_ASSISTANT": {
@@ -2625,7 +2697,7 @@ export const usePlatformStore = defineStore("platform", () => {
           snapshot.conversations,
           "conversations",
         );
-        assistant.value = value as SystemAssistant;
+        setSnapshotValue(assistant, value as SystemAssistant);
         reconcileConversations(
           snapshotArray<AssistantConversation>(
             conversationResponse,
@@ -2818,16 +2890,24 @@ export const usePlatformStore = defineStore("platform", () => {
           snapshot.nextPageToken = projectedPage.nextPageToken || undefined;
       }
     }
-    realtimeCatalogSnapshots[realtimeCatalogKey(kind, scopeProjectRef)] =
-      snapshot;
+    const key = realtimeCatalogKey(kind, scopeProjectRef);
+    if (!sameSnapshotValue(realtimeCatalogSnapshots[key], snapshot))
+      realtimeCatalogSnapshots[key] = snapshot;
   }
 
   function applyPlatformSnapshot(
     kind: PlatformResourceKind,
     scopeProjectRef: string | undefined,
     snapshot: Record<string, unknown>,
+    invalidateDetails = false,
   ): void {
-    applyPlatformSnapshotValue(kind, scopeProjectRef, snapshot);
+    // Событие может менять детали ресурса за пределами проекции каталога.
+    applyPlatformSnapshotValue(
+      kind,
+      scopeProjectRef,
+      snapshot,
+      invalidateDetails,
+    );
     let response: Record<string, unknown> | undefined;
     if ("catalog" in snapshot)
       response = snapshotRecord(snapshot.catalog, "catalog");
@@ -2865,7 +2945,7 @@ export const usePlatformStore = defineStore("platform", () => {
     if (scopeProjectRef !== selectedProjectRef())
       throw new Error("Realtime availability project scope changed");
     const available = new Set(kinds);
-    realtimeAvailableKinds.value = [...available];
+    setSnapshotValue(realtimeAvailableKinds, [...available]);
     for (const key of Object.keys(realtimeCatalogSnapshots)) {
       const [kind, scope = ""] = key.split(":", 2);
       if (

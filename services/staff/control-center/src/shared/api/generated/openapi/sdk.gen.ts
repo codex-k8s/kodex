@@ -4883,7 +4883,7 @@ export const getSystemSttConfiguration = <ThrowOnError extends boolean = false>(
 });
 
 /**
- * Прочитать ограниченную подписку Telegram выбранного проекта
+ * Прочитать подписку Telegram проекта или текущего пользователя для этого проекта
  */
 export const getTelegramSubscription = <ThrowOnError extends boolean = false>(options: Options<GetTelegramSubscriptionData, ThrowOnError>): RequestResult<GetTelegramSubscriptionResponses, GetTelegramSubscriptionErrors, ThrowOnError> => (options.client ?? client).get<GetTelegramSubscriptionResponses, GetTelegramSubscriptionErrors, ThrowOnError>({
     security: [{
@@ -4896,9 +4896,9 @@ export const getTelegramSubscription = <ThrowOnError extends boolean = false>(op
 });
 
 /**
- * Явно включить, заменить либо отключить ограниченную подписку проекта
+ * Включить, заменить или отключить подписку Telegram выбранной аудитории
  *
- * Первый enable не принимает If-Match. Изменение существующей подписки требует её точной версии. Срок не продлевается повтором Idempotency-Key. Actor, scope digest, bot/chat/topic и grant назначает владелец по текущему подключению.
+ * Первый enable не принимает If-Match. Изменение существующей подписки требует её точной версии. Срок не продлевается повтором Idempotency-Key. Для PERSONAL используется только текущий авторизованный пользователь. Actor, scope digest, bot/chat/topic и grant назначает владелец по текущему подключению.
  */
 export const configureTelegramSubscription = <ThrowOnError extends boolean = false>(options: Options<ConfigureTelegramSubscriptionData, ThrowOnError>): RequestResult<ConfigureTelegramSubscriptionResponses, ConfigureTelegramSubscriptionErrors, ThrowOnError> => (options.client ?? client).put<ConfigureTelegramSubscriptionResponses, ConfigureTelegramSubscriptionErrors, ThrowOnError>({
     security: [{

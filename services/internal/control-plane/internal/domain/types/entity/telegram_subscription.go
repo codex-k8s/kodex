@@ -6,18 +6,19 @@ import "time"
 // TelegramDeliveryReceipt хранит лишь наблюдаемые точные bot/chat/topic/message coordinates; provider descriptions, tokens и URL отсутствуют.
 type TelegramDeliveryReceipt struct{ BotID, ChatID, TopicID, MessageID int64 }
 
-// TelegramSubscription is the safe project-owned configuration receipt; actual chat coordinates and credential descriptors remain private owner state.
-// TelegramSubscription — безопасная квитанция project-owned настройки; точные chat coordinates и credential descriptors остаются приватным owner state.
+// TelegramSubscription displays an authorized shared or personal configuration with masked recipient coordinates and optional limits.
+// TelegramSubscription отображает разрешённую общую или личную настройку с маскированными координатами получателя и необязательными пределами.
 type TelegramSubscription struct {
 	Ref, ProjectRef, ConnectionRef string
 	Version                        int64
 	Enabled                        bool
+	Personal                       bool `json:",omitempty"`
 	State                          string
 	EventTypes                     []string
 	ScopeDigest                    string
 	BotID                          int64
 	ChatDisplay, TopicDisplay      string
-	ExpiresAt                      time.Time
+	ExpiresAt                      *time.Time
 	MaxEffects, UsedEffects        int32
 	UpdatedAt                      time.Time
 	CanManage                      bool

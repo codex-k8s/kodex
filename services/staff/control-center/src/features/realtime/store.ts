@@ -537,6 +537,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
           kind,
           envelope.projectRef,
           envelope.snapshot,
+          envelope.mode === "DELTA",
         );
       } else {
         platform.applyPlatformSnapshot(

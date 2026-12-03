@@ -5,6 +5,7 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 
 export type NotificationEvent = TelegramSubscription["eventTypes"][number];
+export type NotificationAudience = "PROJECT" | "PERSONAL";
 export const notificationEvents: readonly NotificationEvent[] = [
   "FINISHED",
   "FAILED",
@@ -49,11 +50,13 @@ export function validEvents(value: unknown): value is NotificationEvent[] {
 export function subscriptionView(
   value: TelegramSubscription | null | undefined,
   project: string,
+  audience: NotificationAudience = "PROJECT",
 ): TelegramSubscription {
   if (
     !value ||
     !reference.test(value.ref) ||
     value.projectRef !== project ||
+    (value.audience ?? "PROJECT") !== audience ||
     !reference.test(value.connectionRef) ||
     !validVersion(value.version) ||
     typeof value.enabled !== "boolean" ||
@@ -66,19 +69,21 @@ export function subscriptionView(
     value.botId > 4503599627370495 ||
     !/^…-?[0-9]{1,8}$/.test(value.chatDisplay) ||
     !/^(NONE|[1-9][0-9]{0,9})$/.test(value.topicDisplay) ||
-    !timestamp(value.expiresAt) ||
+    (value.expiresAt !== undefined && !timestamp(value.expiresAt)) ||
     !timestamp(value.updatedAt) ||
-    !Number.isInteger(value.maxEffects) ||
-    value.maxEffects < 1 ||
-    value.maxEffects > 10000 ||
-    !Number.isInteger(value.usedEffects) ||
+    !Number.isSafeInteger(value.usedEffects) ||
     value.usedEffects < 0 ||
-    value.usedEffects > value.maxEffects
+    (value.maxEffects !== undefined &&
+      (!Number.isInteger(value.maxEffects) ||
+        value.maxEffects < 1 ||
+        value.maxEffects > 10000 ||
+        value.usedEffects > value.maxEffects))
   )
     throw new Error("Telegram subscription response is invalid");
   return {
     ref: value.ref,
     projectRef: value.projectRef,
+    ...(value.audience && { audience: value.audience }),
     connectionRef: value.connectionRef,
     version: value.version,
     enabled: value.enabled,
@@ -89,9 +94,9 @@ export function subscriptionView(
     botId: value.botId,
     chatDisplay: value.chatDisplay,
     topicDisplay: value.topicDisplay,
-    expiresAt: value.expiresAt,
+    ...(value.expiresAt && { expiresAt: value.expiresAt }),
     updatedAt: value.updatedAt,
-    maxEffects: value.maxEffects,
+    ...(value.maxEffects !== undefined && { maxEffects: value.maxEffects }),
     usedEffects: value.usedEffects,
   };
 }
@@ -141,25 +146,22 @@ export function deliveryView(
 export function enableProposal(
   connectionRef: string,
   events: NotificationEvent[],
-  hours: number,
-  maxEffects: number,
+  hours: number | "",
+  maxEffects: number | "",
 ): TelegramSubscriptionInput {
   if (
     !reference.test(connectionRef) ||
     !validEvents(events) ||
-    !Number.isInteger(hours) ||
-    hours < 1 ||
-    hours > 168 ||
-    !Number.isInteger(maxEffects) ||
-    maxEffects < 1 ||
-    maxEffects > 10000
+    (hours !== "" && (!Number.isInteger(hours) || hours < 1 || hours > 168)) ||
+    (maxEffects !== "" &&
+      (!Number.isInteger(maxEffects) || maxEffects < 1 || maxEffects > 10000))
   )
     throw new Error("Telegram subscription proposal is invalid");
   return {
     enabled: true,
     connectionRef,
     eventTypes: [...events],
-    durationSeconds: hours * 3600,
-    maxEffects,
+    ...(hours !== "" && { durationSeconds: hours * 3600 }),
+    ...(maxEffects !== "" && { maxEffects }),
   };
 }

@@ -1,6 +1,7 @@
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
+import { memoryStorage } from "@/test-utils/memory-storage";
 import { createPinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   defineComponent,
   nextTick,
@@ -42,10 +43,17 @@ interface State {
   applyConnectionSnapshot(): boolean;
 }
 const disposers: (() => void)[] = [];
-beforeEach(() => selectProjectRef(undefined));
+beforeEach(() => {
+  vi.stubGlobal(
+    "window",
+    Object.assign(new EventTarget(), { sessionStorage: memoryStorage() }),
+  );
+  selectProjectRef(undefined);
+});
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
   selectProjectRef(undefined);
+  vi.unstubAllGlobals();
 });
 
 function snapshot(

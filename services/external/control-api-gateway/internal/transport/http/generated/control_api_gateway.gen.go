@@ -7149,22 +7149,22 @@ func (e ProviderAccountDeletionState) Valid() bool {
 
 // Defines values for ProviderAccountPolicyVersionMode.
 const (
-	FIXED     ProviderAccountPolicyVersionMode = "FIXED"
-	LEASTUSED ProviderAccountPolicyVersionMode = "LEAST_USED"
-	PERSONAL  ProviderAccountPolicyVersionMode = "PERSONAL"
-	WEIGHTED  ProviderAccountPolicyVersionMode = "WEIGHTED"
+	ProviderAccountPolicyVersionModeFIXED     ProviderAccountPolicyVersionMode = "FIXED"
+	ProviderAccountPolicyVersionModeLEASTUSED ProviderAccountPolicyVersionMode = "LEAST_USED"
+	ProviderAccountPolicyVersionModePERSONAL  ProviderAccountPolicyVersionMode = "PERSONAL"
+	ProviderAccountPolicyVersionModeWEIGHTED  ProviderAccountPolicyVersionMode = "WEIGHTED"
 )
 
 // Valid indicates whether the value is a known member of the ProviderAccountPolicyVersionMode enum.
 func (e ProviderAccountPolicyVersionMode) Valid() bool {
 	switch e {
-	case FIXED:
+	case ProviderAccountPolicyVersionModeFIXED:
 		return true
-	case LEASTUSED:
+	case ProviderAccountPolicyVersionModeLEASTUSED:
 		return true
-	case PERSONAL:
+	case ProviderAccountPolicyVersionModePERSONAL:
 		return true
-	case WEIGHTED:
+	case ProviderAccountPolicyVersionModeWEIGHTED:
 		return true
 	default:
 		return false
@@ -10831,6 +10831,24 @@ func (e TelegramSubscriptionState) Valid() bool {
 	case TelegramSubscriptionStateEXPIRED:
 		return true
 	case TelegramSubscriptionStateSCOPEREVOKED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TelegramSubscriptionAudience.
+const (
+	TelegramSubscriptionAudiencePERSONAL TelegramSubscriptionAudience = "PERSONAL"
+	TelegramSubscriptionAudiencePROJECT  TelegramSubscriptionAudience = "PROJECT"
+)
+
+// Valid indicates whether the value is a known member of the TelegramSubscriptionAudience enum.
+func (e TelegramSubscriptionAudience) Valid() bool {
+	switch e {
+	case TelegramSubscriptionAudiencePERSONAL:
+		return true
+	case TelegramSubscriptionAudiencePROJECT:
 		return true
 	default:
 		return false
@@ -15466,8 +15484,9 @@ type IntegrationResourceScopeKind string
 
 // InteractionDeliveryPage defines model for InteractionDeliveryPage.
 type InteractionDeliveryPage struct {
-	Items         []InteractionDeliveryView `json:"items"`
-	NextPageToken *string                   `json:"nextPageToken,omitempty"`
+	Audience      *TelegramSubscriptionAudience `json:"audience,omitempty"`
+	Items         []InteractionDeliveryView     `json:"items"`
+	NextPageToken *string                       `json:"nextPageToken,omitempty"`
 }
 
 // InteractionDeliveryView defines model for InteractionDeliveryView.
@@ -20145,14 +20164,15 @@ type SystemSTTSpecificationPermissionKey string
 
 // TelegramSubscription defines model for TelegramSubscription.
 type TelegramSubscription struct {
+	Audience      *TelegramSubscriptionAudience    `json:"audience,omitempty"`
 	BotId         int64                            `json:"botId"`
 	CanManage     bool                             `json:"canManage"`
 	ChatDisplay   string                           `json:"chatDisplay"`
 	ConnectionRef OpaqueRef                        `json:"connectionRef"`
 	Enabled       bool                             `json:"enabled"`
 	EventTypes    []TelegramSubscriptionEventTypes `json:"eventTypes"`
-	ExpiresAt     Timestamp                        `json:"expiresAt"`
-	MaxEffects    int                              `json:"maxEffects"`
+	ExpiresAt     *Timestamp                       `json:"expiresAt,omitempty"`
+	MaxEffects    *int                             `json:"maxEffects,omitempty"`
 	ProjectRef    OpaqueRef                        `json:"projectRef"`
 	Ref           OpaqueRef                        `json:"ref"`
 	ScopeDigest   string                           `json:"scopeDigest"`
@@ -20169,6 +20189,9 @@ type TelegramSubscriptionEventTypes string
 // TelegramSubscriptionState defines model for TelegramSubscription.State.
 type TelegramSubscriptionState string
 
+// TelegramSubscriptionAudience defines model for TelegramSubscriptionAudience.
+type TelegramSubscriptionAudience string
+
 // TelegramSubscriptionDisableInput defines model for TelegramSubscriptionDisableInput.
 type TelegramSubscriptionDisableInput struct {
 	Enabled TelegramSubscriptionDisableInputEnabled `json:"enabled"`
@@ -20179,11 +20202,15 @@ type TelegramSubscriptionDisableInputEnabled bool
 
 // TelegramSubscriptionEnableInput defines model for TelegramSubscriptionEnableInput.
 type TelegramSubscriptionEnableInput struct {
-	ConnectionRef   OpaqueRef                                   `json:"connectionRef"`
-	DurationSeconds int                                         `json:"durationSeconds"`
+	ConnectionRef OpaqueRef `json:"connectionRef"`
+
+	// DurationSeconds Отсутствие означает подписку без срока.
+	DurationSeconds *int                                        `json:"durationSeconds,omitempty"`
 	Enabled         TelegramSubscriptionEnableInputEnabled      `json:"enabled"`
 	EventTypes      []TelegramSubscriptionEnableInputEventTypes `json:"eventTypes"`
-	MaxEffects      int                                         `json:"maxEffects"`
+
+	// MaxEffects Отсутствие означает подписку без лимита доставок.
+	MaxEffects *int `json:"maxEffects,omitempty"`
 }
 
 // TelegramSubscriptionEnableInputEnabled defines model for TelegramSubscriptionEnableInput.Enabled.
@@ -20199,9 +20226,10 @@ type TelegramSubscriptionInput struct {
 
 // TelegramSubscriptionReadback defines model for TelegramSubscriptionReadback.
 type TelegramSubscriptionReadback struct {
-	CanManage      bool                      `json:"canManage"`
-	LaunchChannels *[]RunNotificationChannel `json:"launchChannels,omitempty"`
-	Subscription   *TelegramSubscription     `json:"subscription,omitempty"`
+	Audience       *TelegramSubscriptionAudience `json:"audience,omitempty"`
+	CanManage      bool                          `json:"canManage"`
+	LaunchChannels *[]RunNotificationChannel     `json:"launchChannels,omitempty"`
+	Subscription   *TelegramSubscription         `json:"subscription,omitempty"`
 }
 
 // TemplateVariable defines model for TemplateVariable.
@@ -22494,8 +22522,10 @@ type CreateAttachmentSetDraftParams struct {
 
 // ListInteractionDeliveriesParams defines parameters for ListInteractionDeliveries.
 type ListInteractionDeliveriesParams struct {
-	PageSize  *PageSize  `form:"pageSize,omitempty" json:"pageSize,omitempty"`
-	PageToken *PageToken `form:"pageToken,omitempty" json:"pageToken,omitempty"`
+	// Audience По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+	Audience  *TelegramSubscriptionAudience `form:"audience,omitempty" json:"audience,omitempty"`
+	PageSize  *PageSize                     `form:"pageSize,omitempty" json:"pageSize,omitempty"`
+	PageToken *PageToken                    `form:"pageToken,omitempty" json:"pageToken,omitempty"`
 }
 
 // ListProjectMembershipsParams defines parameters for ListProjectMemberships.
@@ -22705,11 +22735,19 @@ type TranscribeSpeechParams struct {
 	XAudioSize int64 `json:"X-Audio-Size"`
 }
 
+// GetTelegramSubscriptionParams defines parameters for GetTelegramSubscription.
+type GetTelegramSubscriptionParams struct {
+	// Audience По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+	Audience *TelegramSubscriptionAudience `form:"audience,omitempty" json:"audience,omitempty"`
+}
+
 // ConfigureTelegramSubscriptionParams defines parameters for ConfigureTelegramSubscription.
 type ConfigureTelegramSubscriptionParams struct {
-	IdempotencyKey IdempotencyKey   `json:"Idempotency-Key"`
-	IfMatch        *IfMatchOptional `json:"If-Match,omitempty"`
-	XCSRFToken     CsrfToken        `json:"X-CSRF-Token"`
+	// Audience По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+	Audience       *TelegramSubscriptionAudience `form:"audience,omitempty" json:"audience,omitempty"`
+	IdempotencyKey IdempotencyKey                `json:"Idempotency-Key"`
+	IfMatch        *IfMatchOptional              `json:"If-Match,omitempty"`
+	XCSRFToken     CsrfToken                     `json:"X-CSRF-Token"`
 }
 
 // ListTemplateVariablesParams defines parameters for ListTemplateVariables.
@@ -26410,10 +26448,10 @@ type ServerInterface interface {
 
 	// (POST /api/v1/projects/{projectRef}/speech/transcriptions)
 	TranscribeSpeech(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params TranscribeSpeechParams)
-	// Прочитать ограниченную подписку Telegram выбранного проекта
+	// Прочитать подписку Telegram проекта или текущего пользователя для этого проекта
 	// (GET /api/v1/projects/{projectRef}/telegram-subscription)
-	GetTelegramSubscription(w http.ResponseWriter, r *http.Request, projectRef ProjectRef)
-	// Явно включить, заменить либо отключить ограниченную подписку проекта
+	GetTelegramSubscription(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params GetTelegramSubscriptionParams)
+	// Включить, заменить или отключить подписку Telegram выбранной аудитории
 	// (PUT /api/v1/projects/{projectRef}/telegram-subscription)
 	ConfigureTelegramSubscription(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params ConfigureTelegramSubscriptionParams)
 
@@ -45865,6 +45903,19 @@ func (siw *ServerInterfaceWrapper) ListInteractionDeliveries(w http.ResponseWrit
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListInteractionDeliveriesParams
 
+	// ------------- Optional query parameter "audience" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "audience", r.URL.Query(), &params.Audience, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "audience"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "audience", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "pageSize" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "pageSize", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
@@ -48620,8 +48671,24 @@ func (siw *ServerInterfaceWrapper) GetTelegramSubscription(w http.ResponseWriter
 
 	r = r.WithContext(ctx)
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTelegramSubscriptionParams
+
+	// ------------- Optional query parameter "audience" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "audience", r.URL.Query(), &params.Audience, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "audience"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "audience", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetTelegramSubscription(w, r, projectRef)
+		siw.Handler.GetTelegramSubscription(w, r, projectRef, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -48654,6 +48721,19 @@ func (siw *ServerInterfaceWrapper) ConfigureTelegramSubscription(w http.Response
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ConfigureTelegramSubscriptionParams
+
+	// ------------- Optional query parameter "audience" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "audience", r.URL.Query(), &params.Audience, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "audience"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "audience", Err: err})
+		}
+		return
+	}
 
 	headers := r.Header
 

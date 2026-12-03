@@ -9,12 +9,14 @@
     <div id="app"></div>
     <script type="module">
       import { createApp, h } from "vue";
+      import { createPinia } from "pinia";
       import { createRouter, createMemoryHistory } from "vue-router";
       import { i18n } from "../../src/app/i18n/index";
       import { configureApiClient } from "../../src/shared/api/client";
       import { resetOwnerRequests } from "../../src/shared/api/owner-lifetime";
       import { loadRuntimeConfig } from "../../src/shared/config/runtime";
       import TelegramNotifications from "../../src/features/telegram-notifications/TelegramNotifications.vue";
+      import CommunicationChannels from "../../src/features/telegram-notifications/CommunicationChannels.vue";
       import "../../src/app/styles/base.css";
       await loadRuntimeConfig();
       configureApiClient();
@@ -33,11 +35,14 @@
                 { type: "button", onClick: resetOwnerRequests },
                 "Сменить synthetic owner",
               ),
-              h(TelegramNotifications, { projectRef: "prj_fixture01" }),
+              new URLSearchParams(location.search).has("channels")
+                ? h(CommunicationChannels)
+                : h(TelegramNotifications, { projectRef: "prj_fixture01" }),
             ]);
         },
       })
         .use(i18n)
+        .use(createPinia())
         .use(router)
         .mount("#app");
     </script>
