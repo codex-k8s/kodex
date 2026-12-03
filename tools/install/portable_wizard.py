@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -267,6 +268,12 @@ def sealed_connection(config):
     snapshot = json.loads(flattened)
     require(snapshot.get("current-context") == config["context"] and len(snapshot.get("contexts", [])) == 1 and
             snapshot["contexts"][0]["name"] == config["context"], "KUBECONFIG_CONTEXT_MISMATCH")
+    clusters = snapshot.get("clusters", [])
+    require(len(clusters) == 1, "KUBECONFIG_SNAPSHOT_REJECTED")
+    cluster = clusters[0]["cluster"]
+    server = urlsplit(cluster["server"])
+    require(server.scheme == "https" and server.hostname and server.username is None and server.password is None and
+            not cluster.get("insecure-skip-tls-verify"), "KUBERNETES_TLS_REQUIRED")
     require(checksum(input_bytes(config, "kubeconfig", 4 * 1024 * 1024, private=True)) == kube_digest,
             "CONNECTION_MATERIAL_CHANGED")
     ca = input_bytes(config, "oidc_ca_file", 1024 * 1024) if "oidc_ca_file" in config else None
@@ -524,6 +531,7 @@ def main():
             "OIDC_CA_FILE_UNAVAILABLE": "Укажите читаемый PEM-файл с CA внешнего OIDC.",
             "KUBECONFIG_CONTEXT_MISMATCH": "Укажите активный контекст выбранного kubeconfig.",
             "KUBECONFIG_VIEW_FAILED": "Проверьте контекст и пути к CA и клиентским сертификатам в kubeconfig.",
+            "KUBERNETES_TLS_REQUIRED": "Используйте HTTPS для API Kubernetes с проверкой его сертификата.",
             "KUBERNETES_READ_FAILED": "Проверьте доступ к API контекста и права оператора на чтение.",
             "MANAGED_TLS_PUBLIC_ADDRESSES_REQUIRED": "Укажите IPv4 или IPv6, на которые указывает публичный DNS.",
             "PREFLIGHT_INSTALL_FAILED": "Откройте показанный журнал проверки. После исправления повторите preflight.",

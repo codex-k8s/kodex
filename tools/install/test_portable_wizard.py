@@ -158,7 +158,9 @@ class WizardTest(unittest.TestCase):
         self.assertEqual([call.args[1] for call in installer.call_args_list], ["preflight-install"])
 
     def test_live_invocation_uses_private_snapshots_and_rejects_credential_drift(self):
-        raw = json.dumps({"current-context": "fixture", "contexts": [{"name": "fixture"}]}).encode()
+        resolved = {"current-context": "fixture", "contexts": [{"name": "fixture"}],
+                    "clusters": [{"cluster": {"server": "https://cluster.example.invalid"}}]}
+        raw = json.dumps(resolved).encode()
         kubeconfig = Path(self.config["kubeconfig"])
         kubeconfig.touch(mode=0o600)
         kubeconfig.write_bytes(b"first synthetic config")
@@ -181,6 +183,10 @@ class WizardTest(unittest.TestCase):
                 wizard.installer(config, "apply", self.state, target=target)
         self.assertEqual(native.call_count, 1)
         self.assertTrue(all(not path.exists() for path in copies))
+        resolved["clusters"][0]["cluster"]["insecure-skip-tls-verify"] = True
+        with patch.object(wizard, "kubectl_bytes", return_value=json.dumps(resolved).encode()):
+            with self.assertRaisesRegex(wizard.Rejected, "KUBERNETES_TLS_REQUIRED"):
+                wizard.installer(config, "apply", self.state, target=target)
 
     def test_plan_input_and_concurrent_operations_fail_closed(self):
         with self.assertRaisesRegex(wizard.Rejected, "CONFIGURATION_SCHEMA_REJECTED"):
