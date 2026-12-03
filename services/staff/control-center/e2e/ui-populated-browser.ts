@@ -284,13 +284,12 @@ export async function vfsRead(page: Page, pin: FixturePin, paginate = false) {
     const index = body.items.findIndex(
       (item) => item.ref === pin.ref && item.version === pin.version,
     );
-    if (index < 0) throw new FixtureUnavailable("NOT_FOUND");
+    const pinned = body.items[index];
+    if (!pinned) throw new FixtureUnavailable("NOT_FOUND");
     const rows = page.locator(".vfs-row");
     await rows.nth(index).click();
     const inspector = page.locator(".vfs-inspector");
-    await expect(inspector.getByRole("heading")).toHaveText(
-      body.items[index]!.name,
-    );
+    await expect(inspector.getByRole("heading")).toHaveText(pinned.name);
     await page.keyboard.press("Escape");
     await expect(inspector).toHaveCount(0);
     if (paginate) {
@@ -299,7 +298,8 @@ export async function vfsRead(page: Page, pin: FixturePin, paginate = false) {
       if (!pages.has(body.nextPageToken) && (await sentinel.count()))
         await sentinel.scrollIntoViewIfNeeded();
       await expect.poll(() => pages.has(body.nextPageToken)).toBe(true);
-      const next = pages.get(body.nextPageToken)!;
+      const next = pages.get(body.nextPageToken);
+      if (!next) throw new FixtureUnavailable("EMPTY_PAGE");
       checkCondition("HTTP_STATUS", next.status(), 200);
       const nextBody = (await next.json()) as {
         items: Array<{ ref: string; name: string }>;
@@ -387,7 +387,8 @@ export async function kanbanPages(page: Page, pin: FixturePin) {
         if (!pages.has(key)) await sentinel.scrollIntoViewIfNeeded();
       }
       await expect.poll(() => pages.has(key)).toBe(true);
-      const response = pages.get(key)!;
+      const response = pages.get(key);
+      if (!response) throw new FixtureUnavailable("EMPTY_PAGE");
       checkCondition("HTTP_STATUS", response.status(), 200);
       const body = (await response.json()) as {
         items: Array<{ ref: string; projectRef: string; state: string }>;
