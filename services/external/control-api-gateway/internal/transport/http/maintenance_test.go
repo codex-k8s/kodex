@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -47,25 +48,31 @@ func TestMaintenancePublicProjection(t *testing.T) {
 		{Version: 1, ChangedAt: timestamppb.New(changedAt)},
 		{Enabled: true, Version: 2, ChangedAt: timestamppb.New(changedAt), ActiveRuns: &active, QueuedRuns: &queued},
 	} {
-		rpc, err := ProtoMap(&cp.GetAdministrationResponse{State: &cp.AdministrationState{
+		recorder := httptest.NewRecorder()
+		writeReadRPCResult(recorder, &cp.GetAdministrationResponse{State: &cp.AdministrationState{
 			Profile: "WEB_ONLY", CoreReady: true, Maintenance: state,
-		}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		encoded, err := json.Marshal(rpc["state"])
-		if err != nil {
-			t.Fatal(err)
+		}}, nil, "state", "")
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("administration returned HTTP %d", recorder.Code)
 		}
 		var public generated.AdministrationState
-		if err = json.Unmarshal(encoded, &public); err != nil {
+		if err := json.Unmarshal(recorder.Body.Bytes(), &public); err != nil {
+			t.Fatal(err)
+		}
+		var wire struct {
+			Maintenance map[string]json.RawMessage `json:"maintenance"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &wire); err != nil {
 			t.Fatal(err)
 		}
 		if state == nil {
-			if public.Maintenance != nil {
+			if public.Maintenance != nil || wire.Maintenance != nil {
 				t.Fatal("maintenance must be absent without the installation view")
 			}
 			continue
+		}
+		if value := wire.Maintenance["enabled"]; string(value) != strconv.FormatBool(state.Enabled) {
+			t.Fatalf("required maintenance flag lost or changed: %q", value)
 		}
 		view := public.Maintenance
 		if view == nil || view.Enabled != state.Enabled || view.Version != state.Version || !view.ChangedAt.Equal(changedAt) {
