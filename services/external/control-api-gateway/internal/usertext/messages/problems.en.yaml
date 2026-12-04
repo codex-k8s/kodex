@@ -212,6 +212,10 @@ PROVIDER_ACCOUNT_REVOKED:
   other: Model account access revoked
 PROVIDER_CREDENTIAL_REFRESH_COMMITTED:
   other: Refreshed model credentials activated
+INSTALLATION_MAINTENANCE:
+  other: New runs are paused during maintenance
+INSTALLATION_MAINTENANCE_CHANGED:
+  other: Maintenance mode changed
 INSTALLATION_OWNER_NAME:
   other: Installation owner
 OIDC_USER_NAME:
@@ -306,6 +310,10 @@ SCHEDULE_OCCURRENCE_MATERIALIZED:
   other: Scheduled run created
 SCHEDULE_OCCURRENCE_COMPLETED:
   other: Scheduled run completed
+TELEGRAM_PERSONAL_DESTINATION_CONFIGURED:
+  other: Personal Telegram bot verification started
+TELEGRAM_PERSONAL_DESTINATION_REVOKED:
+  other: Personal Telegram bot disabled
 TELEGRAM_SUBSCRIPTION_CONFIGURED:
   other: Telegram subscription configured
 TELEGRAM_DELIVERY_UPDATED:

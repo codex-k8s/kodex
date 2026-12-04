@@ -212,6 +212,10 @@ PROVIDER_ACCOUNT_REVOKED:
   other: Доступ учётной записи модели отозван
 PROVIDER_CREDENTIAL_REFRESH_COMMITTED:
   other: Обновлённые учётные данные модели применены
+INSTALLATION_MAINTENANCE:
+  other: Новые запуски приостановлены на время обслуживания
+INSTALLATION_MAINTENANCE_CHANGED:
+  other: Изменён режим обслуживания
 INSTALLATION_OWNER_NAME:
   other: Владелец установки
 OIDC_USER_NAME:
@@ -306,6 +310,10 @@ SCHEDULE_OCCURRENCE_MATERIALIZED:
   other: Запуск по расписанию создан
 SCHEDULE_OCCURRENCE_COMPLETED:
   other: Запуск по расписанию завершён
+TELEGRAM_PERSONAL_DESTINATION_CONFIGURED:
+  other: Начата проверка личного бота Telegram
+TELEGRAM_PERSONAL_DESTINATION_REVOKED:
+  other: Личный бот Telegram отключён
 TELEGRAM_SUBSCRIPTION_CONFIGURED:
   other: Подписка Telegram настроена
 TELEGRAM_DELIVERY_UPDATED:
