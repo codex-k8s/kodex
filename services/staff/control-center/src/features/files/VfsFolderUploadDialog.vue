@@ -24,9 +24,10 @@ const scopeLabel = computed(() => {
   if (props.target.kind === "AGENT")
     return ru.value ? `Сотрудник «${name}»` : `Agent “${name}”`;
   if (props.target.kind === "ENVIRONMENT") {
+    const version = String(props.target.targetVersion);
     return ru.value
-      ? `Сотрудники проекта, которым назначено окружение «${name}», версия ${props.target.targetVersion}`
-      : `Project agents assigned to “${name}”, version ${props.target.targetVersion}`;
+      ? `Сотрудники проекта, которым назначено окружение «${name}», версия ${version}`
+      : `Project agents assigned to “${name}”, version ${version}`;
   }
   return ru.value ? `Проект «${name}»` : `Project “${name}”`;
 });
@@ -44,6 +45,7 @@ interface UploadRow {
   problem?: AppProblem;
 }
 const rows = ref<UploadRow[]>([]);
+const uploadStatus = ref<HTMLUListElement>();
 const busy = ref(false);
 const targetVersion = ref(props.target.targetVersion);
 let request: AbortController | undefined;
@@ -80,6 +82,7 @@ async function upload(): Promise<void> {
   const { signal } = request;
   const target = { ...props.target, targetVersion: targetVersion.value };
   let anyUploaded = false;
+  uploadStatus.value?.focus({ preventScroll: true });
   busy.value = true;
   try {
     for (const row of rows.value) {
@@ -156,7 +159,12 @@ onBeforeUnmount(() => request?.abort());
           @change="selectFiles"
         />
       </label>
-      <ul v-if="rows.length" aria-live="polite">
+      <ul
+        v-if="rows.length"
+        ref="uploadStatus"
+        tabindex="-1"
+        aria-live="polite"
+      >
         <li v-for="(row, index) in rows" :key="index">
           <div class="vfs-folder-upload__status">
             <strong>{{ row.file.name }}</strong>

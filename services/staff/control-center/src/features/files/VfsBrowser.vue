@@ -8,7 +8,7 @@ import {
   Search,
   Upload,
 } from "@lucide/vue";
-import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import type {
@@ -235,6 +235,8 @@ const total = ref(0);
 const loading = ref(false);
 const uploadTarget = ref<VfsUploadTarget>();
 const uploadingTo = ref<{ target: VfsUploadTarget; name: string }>();
+const uploadButton = ref<HTMLButtonElement>();
+const searchInput = ref<HTMLInputElement>();
 const problem = ref<AppProblem>();
 let controller: AbortController | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -247,6 +249,23 @@ function openFolderUpload(): void {
     .map((folder) => folderLabel(folder.path, folder.name, target.projectRef))
     .join(" > ");
   uploadingTo.value = { target, name };
+}
+async function closeFolderUpload(): Promise<void> {
+  const projectRef = props.projectRef;
+  const folderPath = path.value;
+  uploadingTo.value = undefined;
+  await nextTick();
+  if (
+    projectRef !== props.projectRef ||
+    folderPath !== path.value ||
+    document.activeElement !== document.body
+  )
+    return;
+  const target =
+    uploadButton.value && !uploadButton.value.disabled
+      ? uploadButton.value
+      : searchInput.value;
+  target?.focus({ preventScroll: true });
 }
 async function revokeFolderAccess(): Promise<void> {
   const target = uploadTarget.value;
@@ -271,6 +290,7 @@ async function revokeFolderAccess(): Promise<void> {
   if (
     selected.value !== node ||
     uploadTarget.value !== target ||
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- Другое действие могло начаться во время подтверждения.
     actionBusy.value
   )
     return;
@@ -497,6 +517,7 @@ onBeforeUnmount(() => {
       </button>
       <label class="vfs-search"
         ><Search :size="18" aria-hidden="true" /><input
+          ref="searchInput"
           v-model="query"
           :id="`${fieldId}-query`"
           :name="`${fieldId}-query`"
@@ -543,6 +564,7 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="uploadTarget" class="vfs-upload-action">
       <button
+        ref="uploadButton"
         class="button button--primary"
         type="button"
         :disabled="loading || actionBusy"
@@ -754,7 +776,7 @@ onBeforeUnmount(() => {
       v-if="uploadingTo"
       :target="uploadingTo.target"
       :folder-name="uploadingTo.name"
-      @close="uploadingTo = undefined"
+      @close="closeFolderUpload"
       @uploaded="load()"
     />
   </section>
