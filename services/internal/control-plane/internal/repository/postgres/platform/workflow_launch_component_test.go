@@ -1406,6 +1406,14 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 				}
 				cancelled := read(parent.Ref)
 				retried := execute(command.RetryRun, owner, scenario+"-retry", command.RunCommandInput{RunRef: parent.Ref}, &cancelled.Version).Run
+				parked := execute(command.ClaimExecution, worker, scenario+"-retry-before-stop-proof", command.LeaseInput{WorkloadInstance: "workflow-launch-fixture", Limit: 1}, nil)
+				if len(parked.RuntimeItems) != 0 {
+					t.Fatal("retry replaced the original native writer before its stop proof")
+				}
+				stopped := complete(scenario+"-stopped-native-proof", origin, true)
+				if stopped.Run == nil || stopped.Run.State != "CANCELLED" || stopped.Runtime["nativeCheckpointRecorded"] != true {
+					t.Fatal("stop proof did not settle the original native writer")
+				}
 				retryChild := launch(scenario+"-retry-launch", claim(scenario+"-retry-claim", retried.Ref)).Run
 				if retryChild.Ref == child.Run.Ref || retried.Ref == parent.Ref {
 					t.Fatal("retry reused old required origin")
