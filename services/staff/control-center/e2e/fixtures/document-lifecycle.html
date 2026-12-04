@@ -27,6 +27,7 @@
       import {
         documentFetch,
         documentRequestSignal,
+        documentRequestsSuspended,
       } from "../../src/shared/api/document-lifetime";
       import "../../src/app/styles/base.css";
       configureApiClient();
@@ -78,7 +79,11 @@
         );
       }
       document.querySelector("#arm")?.addEventListener("click", () => {
-        setTimeout(reload, 300);
+        window.addEventListener(
+          documentRequestsSuspended,
+          () => queueMicrotask(reload),
+          { once: true },
+        );
         output("armed");
       });
       document.querySelector("#resume")?.addEventListener("click", reload);
