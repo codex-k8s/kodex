@@ -83,6 +83,20 @@ test("effective access shows applicable permissions and the narrow creation cont
     ["actor=viewer&foreign", 0],
   ] as const) {
     await page.goto(`/e2e/fixtures/access-check.html?${params}`);
+    if (params === "actor=owner") {
+      const subject = page.getByRole("button", {
+        name: "Субъект",
+        exact: true,
+      });
+      const prompt = "Выберите пользователя, группу или сервис";
+      await subject.focus();
+      await subject.press("Enter");
+      const search = page.getByRole("combobox", { name: prompt });
+      await expect(search).toHaveAttribute("placeholder", prompt);
+      await expect(search).toBeFocused();
+      await search.press("Escape");
+      await expect(subject).toBeFocused();
+    }
     await page.getByRole("button", { name: "Проверить все действия" }).click();
     await expect(page.locator(".effective-matrix__summary")).toContainText(
       `Разрешено: ${allowed} · запрещено: ${2 - allowed}`,
