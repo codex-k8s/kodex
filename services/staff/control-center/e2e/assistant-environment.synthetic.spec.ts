@@ -228,5 +228,20 @@ for (const width of [1440, 390])
         ),
         fullPage: true,
       });
+      if (embedded) {
+        const path = page.getByTestId("resource-route");
+        const editorLink = page
+          .locator(".runtime-resource-links")
+          .getByRole("link", { name: "Assistant environment", exact: true });
+        await expect(path).toHaveText("/");
+        await editorLink.click();
+        await expect(path).toHaveText("/");
+        await page
+          .getByRole("button", { name: "Разрешить переход к ресурсам" })
+          .click();
+        await editorLink.click();
+        await expect(path).toHaveText("/organization/assistant/environment");
+        await expect(editorLink).toHaveCount(0);
+      }
       expect(errors).toEqual([]);
     });
