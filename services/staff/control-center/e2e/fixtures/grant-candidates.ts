@@ -179,6 +179,7 @@ export async function checkGrantCandidates(
           items: [
             {
               capability,
+              resourceScope: { repository: "synthetic/repo" },
               grantable: true,
               reason: "READY",
               pins: finalPins,
@@ -237,26 +238,43 @@ export async function checkGrantCandidates(
   }));
   await page.goto("/integrations");
   await page.getByRole("tab", { name: /^Разрешения\s*0$/ }).click();
-  const panel = page.locator(".grant-panel");
-  await panel.getByRole("button", { name: "Подключение", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Выдать разрешения", exact: true })
+    .click();
+  const wizard = page.getByRole("dialog", { name: "Выдать разрешения" });
+  const next = wizard.getByRole("button", { name: "Далее", exact: true });
+  await wizard
+    .getByRole("button", { name: "Подключение", exact: true })
+    .click();
   await expect(
     page.getByRole("option", { name: /Недоступное подключение/ }),
   ).toBeDisabled();
   await page.getByRole("option", { name: /Каталог разрешений/ }).click();
-  await panel.getByRole("button", { name: "Проект", exact: true }).click();
+  await expect(next).toBeEnabled();
+  await next.click();
+  await wizard.getByRole("button", { name: "Проект", exact: true }).click();
   await page.getByRole("option", { name: /Проект для разрешения/ }).click();
-  await panel
-    .getByRole("button", { name: "Получатель разрешения", exact: true })
+  await wizard
+    .getByRole("button", { name: "ИИ-сотрудники", exact: true })
     .click();
   await expect(
     page.getByRole("option", { name: /Недоступный получатель/ }),
   ).toBeDisabled();
   await page.getByRole("option", { name: /Получатель разрешения/ }).click();
-  await panel.getByRole("button", { name: "Возможность", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(next).toBeEnabled();
+  await next.click();
+  await wizard.getByRole("button", { name: "Операция", exact: true }).click();
   await page.getByRole("option", { name: /Читать репозиторий/ }).click();
+  await expect(next).toBeEnabled();
+  await next.click();
+  const confirm = wizard.getByRole("button", {
+    name: "Подтвердить",
+    exact: true,
+  });
   if (invalidateConnections) {
-    // Второе подключение подтверждает обработку snapshot настоящим UI.
-    // Выбранное подключение передаётся новым объектом с прежними точными pins.
+    // Сервер возвращает тот же выбранный объект вместе с новым подключением.
+    // Мастер должен сохранить подтверждённые параметры и разрешить выдачу.
     invalidateConnections([
       structuredClone(connection),
       {
@@ -266,29 +284,18 @@ export async function checkGrantCandidates(
       },
     ]);
     await expect(
-      page.getByRole("tab", { name: /^Подключения\s*2$/ }),
+      page.getByRole("tab", { name: /^Подключения\s*2$/, includeHidden: true }),
     ).toBeVisible();
-    await expect(
-      panel.getByRole("button", { name: "Проект", exact: true }),
-    ).toContainText("Проект для разрешения");
-    await expect(
-      panel.getByRole("button", { name: "Получатель разрешения", exact: true }),
-    ).toContainText("Получатель разрешения");
-    await expect(
-      panel.getByRole("button", { name: "Возможность", exact: true }),
-    ).toContainText("Читать репозиторий");
-    await expect(
-      panel.getByRole("button", { name: "Выдать разрешение", exact: true }),
-    ).toBeEnabled();
+    await expect(wizard).toContainText("Проект для разрешения");
+    await expect(wizard).toContainText("Получатель разрешения");
+    await expect(wizard).toContainText("Читать репозиторий");
+    await expect(confirm).toBeEnabled();
     expect(grants).toBe(0);
   }
-  await panel
-    .getByRole("button", { name: "Выдать разрешение", exact: true })
-    .click();
+  await confirm.click();
   await expect.poll(() => grants).toBe(1);
-  await expect(
-    panel.getByRole("button", { name: "Выдать разрешение", exact: true }),
-  ).toBeDisabled();
+  await expect(wizard.getByText("Выдано", { exact: true })).toBeVisible();
+  await expect(confirm).toHaveCount(0);
   expect(new Set(reads)).toEqual(
     new Set(["connections", "projects", "recipients", "capabilities"]),
   );
