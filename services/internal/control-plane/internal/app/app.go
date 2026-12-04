@@ -105,6 +105,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	if err != nil {
 		return startupFailure(stageConstructPlatformRepository, err)
 	}
+	repository.ConfigureReleaseUpdateStatus(config.ReleaseUpdateStatusFile)
 	if config.KubernetesCaptureSpoolRoot != "" {
 		spoolDirectory, err := repository.ConfigureKubernetesCaptureSpool(startup, config.KubernetesCaptureSpoolRoot)
 		if err != nil {

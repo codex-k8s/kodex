@@ -151,6 +151,7 @@ type Config struct {
 	OIDCTLSServerName               string        `env:"CONTROL_PLANE_OIDC_TLS_SERVER_NAME"`
 	OIDCCAFile                      string        `env:"CONTROL_PLANE_OIDC_CA_FILE"`
 	OIDCRefreshInterval             time.Duration `env:"CONTROL_PLANE_OIDC_REFRESH_INTERVAL"`
+	ReleaseUpdateStatusFile         string        `env:"CONTROL_PLANE_RELEASE_UPDATE_STATUS_FILE"`
 	StartupTimeout                  time.Duration `env:"CONTROL_PLANE_STARTUP_TIMEOUT"`
 	ReadinessTimeout                time.Duration `env:"CONTROL_PLANE_READINESS_TIMEOUT"`
 	ReadinessInterval               time.Duration `env:"CONTROL_PLANE_READINESS_INTERVAL"`
@@ -256,6 +257,9 @@ func loadConfig() (Config, error) {
 // validate проверяет фиксированные границы RPC и идентичности, синтаксис путей, настройки хранилища/OIDC и бюджеты сервиса.
 // В обычном профиле RPC также проверяется каталог сокета полномочий; остальные указанные файлы и удалённые узлы не опрашиваются.
 func (config Config) validate() error {
+	if path := config.ReleaseUpdateStatusFile; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsAny(path, "\x00\r\n")) {
+		return errors.New("control-plane release update status file path is invalid")
+	}
 	if config.KubernetesCaptureSpoolRoot != "" && (!filepath.IsAbs(config.KubernetesCaptureSpoolRoot) || filepath.Clean(config.KubernetesCaptureSpoolRoot) != config.KubernetesCaptureSpoolRoot) {
 		return errors.New("control-plane Kubernetes capture spool path is invalid")
 	}

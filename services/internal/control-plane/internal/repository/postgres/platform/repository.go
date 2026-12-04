@@ -66,6 +66,7 @@ type Repository struct {
 	skillScanner                    skillpolicy.Scanner
 	artifactScanner                 artifactpolicy.Scanner
 	artifactAntivirusDisabled       bool
+	releaseUpdateStatusFile         string
 	integrationDefinitions          map[string]integrationpackage.Package
 	standardOIDCPolicy              *value.OIDCIdentityPolicy
 	roleImageCatalogResolver        func(entity.RoleEnvironmentSelection) (entity.RoleImageRecipeInput, error)

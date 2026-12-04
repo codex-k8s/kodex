@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReleaseUpdatePanel from "@/features/administration/ReleaseUpdatePanel.vue";
 import BrandingPanel from "@/features/branding/BrandingPanel.vue";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import { computed, onMounted, ref } from "vue";
@@ -99,6 +100,11 @@ onMounted(() => void load());
           </article>
         </div>
         <div class="administration-grid">
+          <ReleaseUpdatePanel
+            v-if="state.releaseUpdate"
+            class="administration-release-update"
+            :update="state.releaseUpdate"
+          />
           <BrandingPanel />
           <section class="panel">
             <h2>{{ $t("administration.ownerInstructions") }}</h2>
@@ -162,6 +168,9 @@ onMounted(() => void load());
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(300px, 0.8fr);
   gap: 16px;
+}
+.administration-release-update {
+  grid-column: 1 / -1;
 }
 .panel :deep(textarea) {
   margin: 12px 0;

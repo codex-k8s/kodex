@@ -2227,6 +2227,7 @@ message AdministrationState {
   repeated IntegrationDefinition optional_adapters = 6;
   repeated Incident incidents = 7;
   google.protobuf.Timestamp observed_at = 8;
+  ReleaseUpdateStatus release_update = 9;
 }
 
 message GetBootstrapStateRequest {}
@@ -10322,4 +10323,13 @@ message UpdateBrandingRequest {
 }
 message UpdateBrandingResponse {
   int64 version = 1;
+}
+
+// ReleaseUpdateStatus содержит безопасное наблюдение только для администратора организации.
+message ReleaseUpdateStatus {
+  string status = 1;
+  string channel = 2;
+  google.protobuf.Timestamp checked_at = 3;
+  string current_tag = 4;
+  string candidate_tag = 5;
 }

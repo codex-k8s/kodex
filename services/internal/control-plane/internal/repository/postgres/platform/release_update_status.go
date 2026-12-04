@@ -1,0 +1,144 @@
+package platform
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/codex-k8s/kodex/libs/go/securefile"
+	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	// releaseProjectionSchema identifies the bounded view delivered by the installation monitor.
+	// releaseProjectionSchema определяет ограниченную проекцию от проверяющей команды установки.
+	releaseProjectionSchema = "kodex.release-update-projection/v1"
+	// releaseProjectionMaxAge bounds the display lifetime independently of the monitor and kubelet.
+	// releaseProjectionMaxAge ограничивает время показа независимо от проверяющей команды и kubelet.
+	releaseProjectionMaxAge = 2 * time.Hour
+	// releaseProjectionMaxBytes bounds reading the optional Kubernetes projection.
+	// releaseProjectionMaxBytes ограничивает чтение необязательной проекции Kubernetes.
+	releaseProjectionMaxBytes = 2048
+	// releaseProjectionTimeFormat is the millisecond UTC encoding emitted by the monitor.
+	// releaseProjectionTimeFormat задаёт формат UTC с миллисекундами от проверяющей команды.
+	releaseProjectionTimeFormat = "2006-01-02T15:04:05.000Z"
+)
+
+// releaseProjectionTag matches the release naming rules with numeric components bounded to nine digits.
+// releaseProjectionTag проверяет формат релизного тега и ограничивает компоненты девятью цифрами.
+var releaseProjectionTag = regexp.MustCompile(`^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-rc\.[1-9][0-9]{0,8})?$`)
+
+// releaseProjection is the on-disk contract; request data cannot select or replace the file.
+// releaseProjection описывает контракт файла, который нельзя выбрать или заменить из запроса.
+type releaseProjection struct {
+	Schema       string `json:"schema"`
+	CheckedAt    string `json:"checkedAt"`
+	Status       string `json:"status"`
+	Channel      string `json:"channel"`
+	CurrentTag   string `json:"currentTag"`
+	CandidateTag string `json:"candidateTag"`
+}
+
+// ConfigureReleaseUpdateStatus selects the read-only projection before the repository starts serving requests.
+// ConfigureReleaseUpdateStatus задаёт путь проекции только для чтения до начала обработки запросов.
+func (repository *Repository) ConfigureReleaseUpdateStatus(path string) {
+	repository.releaseUpdateStatusFile = path
+}
+
+// administrationReleaseUpdate discloses the observation only to an active organization administrator.
+// It retains a finite access deadline through the file read and never exposes the projection to project-scoped callers.
+// administrationReleaseUpdate выдаёт наблюдение только действующему администратору организации.
+// Метод соблюдает срок доступа до конца чтения и закрывает проекцию для запросов из области проекта.
+func (repository *Repository) administrationReleaseUpdate(ctx context.Context, current scope) *platformrepo.ReleaseUpdate {
+	if current.authorityProjectID != "" {
+		return nil
+	}
+	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	deadline, err := repository.requireAccessUntil(ctx, tx, current, "organization.manage", organizationTarget(current.organizationRef))
+	if err != nil || tx.Commit(ctx) != nil {
+		return nil
+	}
+	status := readReleaseUpdateStatus(repository.releaseUpdateStatusFile)
+	if ctx.Err() != nil || (!deadline.IsZero() && !time.Now().Before(deadline)) {
+		return nil
+	}
+	return &status
+}
+
+// readReleaseUpdateStatus reads the current projection once and treats a missing optional mount as an initial check state.
+// readReleaseUpdateStatus один раз читает текущую проекцию, а отсутствие необязательного файла показывает как ожидание первой проверки.
+func readReleaseUpdateStatus(path string) platformrepo.ReleaseUpdate {
+	if path == "" {
+		return platformrepo.ReleaseUpdate{Status: "NOT_CHECKED"}
+	}
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return platformrepo.ReleaseUpdate{Status: "NOT_CHECKED"}
+	}
+	data, err := securefile.Read(path, releaseProjectionMaxBytes)
+	if err != nil {
+		return platformrepo.ReleaseUpdate{Status: "REPORT_UNAVAILABLE"}
+	}
+	return decodeReleaseUpdateStatus(data, time.Now())
+}
+
+// decodeReleaseUpdateStatus checks the complete projection before showing any tag.
+// An expired or future check retains its time and channel but drops the version claims.
+// decodeReleaseUpdateStatus проверяет всю проекцию до показа тега.
+// Для устаревшей проверки и проверки из будущего сохраняет время и канал без сведений о версиях.
+func decodeReleaseUpdateStatus(data []byte, now time.Time) platformrepo.ReleaseUpdate {
+	var report releaseProjection
+	if err := json.Unmarshal(data, &report); err != nil {
+		return platformrepo.ReleaseUpdate{Status: "REPORT_UNAVAILABLE"}
+	}
+	canonical, marshalErr := json.Marshal(report)
+	checkedAt, timeErr := time.Parse(releaseProjectionTimeFormat, report.CheckedAt)
+	if marshalErr != nil || timeErr != nil || checkedAt.Year() < 1 || !bytes.Equal(data, canonical) ||
+		report.Schema != releaseProjectionSchema || !validReleaseProjection(report) {
+		return platformrepo.ReleaseUpdate{Status: "REPORT_UNAVAILABLE"}
+	}
+	result := platformrepo.ReleaseUpdate{
+		Status: report.Status, Channel: report.Channel, CheckedAt: checkedAt,
+	}
+	age := now.Sub(checkedAt)
+	if age < 0 || age > releaseProjectionMaxAge {
+		result.Status = "STALE_CHECK"
+		return result
+	}
+	result.CurrentTag = report.CurrentTag
+	result.CandidateTag = report.CandidateTag
+	return result
+}
+
+// validReleaseProjection restricts the channel, tag syntax and field combinations to reported outcomes.
+// validReleaseProjection ограничивает канал, формат тегов и сочетания полей состояниями проверяющей команды.
+func validReleaseProjection(report releaseProjection) bool {
+	if (report.Channel != "stable" && report.Channel != "rc") ||
+		(report.CurrentTag != "" && !releaseProjectionTag.MatchString(report.CurrentTag)) ||
+		(report.CandidateTag != "" &&
+			(!releaseProjectionTag.MatchString(report.CandidateTag) ||
+				(report.Channel == "stable" && strings.Contains(report.CandidateTag, "-rc.")))) {
+		return false
+	}
+	switch report.Status {
+	case "CHECK_FAILED", "NO_RELEASE_TAGS":
+		return report.CandidateTag == ""
+	case "NO_NEWER_RELEASE":
+		return report.CurrentTag != "" && report.CandidateTag == ""
+	case "INSTALLED_VERSION_UNKNOWN":
+		return report.CurrentTag == "" && report.CandidateTag != ""
+	case "PROFILE_MISMATCH", "SCHEMA_CHANGE_REQUIRES_PLAN", "SAME_SCHEMA_CANDIDATE":
+		return report.CurrentTag != "" && report.CandidateTag != "" && report.CurrentTag != report.CandidateTag
+	default:
+		return false
+	}
+}

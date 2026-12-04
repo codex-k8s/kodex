@@ -4226,6 +4226,30 @@ const ru = {
     corePromptProtected:
       "Core prompt поставляется платформой и не может быть заменён.",
     noIncidents: "Активных инцидентов нет.",
+    releaseUpdate: {
+      title: "Обновления",
+      channel: "Канал",
+      channels: { stable: "Стабильный", rc: "С релиз-кандидатами" },
+      current: "Установленная версия",
+      candidate: "Найденная версия",
+      checkedAt: "Последняя проверка",
+      unknownVersion: "Не определена",
+      status: {
+        NOT_CHECKED: "Результата проверки пока нет.",
+        REPORT_UNAVAILABLE: "Результат проверки недоступен.",
+        CHECK_FAILED: "Не удалось проверить релизы.",
+        STALE_CHECK: "Нужен свежий результат проверки.",
+        NO_RELEASE_TAGS: "В выбранном канале пока нет релизов.",
+        NO_NEWER_RELEASE: "В выбранном канале нет более новой версии.",
+        INSTALLED_VERSION_UNKNOWN:
+          "Релиз проверен. Установленная версия неизвестна.",
+        PROFILE_MISMATCH:
+          "Найденный релиз предназначен для другого профиля установки.",
+        SCHEMA_CHANGE_REQUIRES_PLAN:
+          "Для обновления нужен план изменения схемы данных.",
+        SAME_SCHEMA_CANDIDATE: "Доступно обновление без смены схемы данных.",
+      },
+    },
     profiles: {
       WEB_ONLY: "Только web",
       WEB_WITH_OPTIONAL_ADAPTERS: "Web и необязательные адаптеры",
@@ -9383,6 +9407,31 @@ const en = {
     corePromptProtected:
       "The core prompt is shipped with the platform and cannot be replaced.",
     noIncidents: "No active incidents.",
+    releaseUpdate: {
+      title: "Updates",
+      channel: "Channel",
+      channels: { stable: "Stable", rc: "Including release candidates" },
+      current: "Installed version",
+      candidate: "Detected version",
+      checkedAt: "Last checked",
+      unknownVersion: "Unknown",
+      status: {
+        NOT_CHECKED: "No check result yet.",
+        REPORT_UNAVAILABLE: "The check result is unavailable.",
+        CHECK_FAILED: "Could not check for releases.",
+        STALE_CHECK: "A fresh check is needed.",
+        NO_RELEASE_TAGS: "No releases in the selected channel yet.",
+        NO_NEWER_RELEASE: "No newer version in the selected channel.",
+        INSTALLED_VERSION_UNKNOWN:
+          "Release verified. The installed version is unknown.",
+        PROFILE_MISMATCH:
+          "The detected release is for a different installation profile.",
+        SCHEMA_CHANGE_REQUIRES_PLAN:
+          "Updating requires a database schema change plan.",
+        SAME_SCHEMA_CANDIDATE:
+          "An update is available without a database schema change.",
+      },
+    },
     profiles: {
       WEB_ONLY: "Web only",
       WEB_WITH_OPTIONAL_ADAPTERS: "Web with optional adapters",
