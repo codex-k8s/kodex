@@ -5,13 +5,13 @@ import type {
   Schedule,
   ScheduleInput,
   SchedulePreview,
+  UserSummary,
 } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
 import PromptContextDetails from "@/features/agents/detail/PromptContextDetails.vue";
-import { usePlatformStore } from "@/features/platform/store";
 import { loadSchedulePreview } from "./api";
 import { scheduleInput } from "./model";
 import {
@@ -23,10 +23,10 @@ const props = defineProps<{
   projectRef: string;
   draft: ScheduleInput;
   schedule?: Schedule;
+  currentUser?: UserSummary;
   disabled?: boolean;
 }>();
 const { t, locale } = useI18n();
-const platform = usePlatformStore();
 const fieldNamePrefix = `automation-prompt-preview-${useId()}`;
 const serverMessage = useServerMessage();
 const mode = ref<"DRAFT" | "CURRENT_REVISION">("DRAFT");
@@ -37,7 +37,7 @@ const problem = ref<AppProblem>();
 const executionActor = computed(() => {
   const identity = preview.value?.materializationPin;
   if (!identity) return "";
-  const currentUser = platform.bootstrap?.currentUser;
+  const currentUser = props.currentUser;
   if (currentUser?.ref === identity.executionActorRef)
     return currentUser.displayName;
   return t(
