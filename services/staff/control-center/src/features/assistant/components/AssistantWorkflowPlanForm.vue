@@ -214,6 +214,18 @@ function agentOption(ref: unknown): AsyncEntityOption | undefined {
     ? { ref: agent.ref, title: agent.name, description: agent.purpose }
     : undefined;
 }
+function stepAgentTitle(value: unknown): string | undefined {
+  const ref = text(value);
+  if (!ref) return undefined;
+  return (
+    agentOption(ref)?.title ??
+    t(
+      agentReadback.value[ref] === undefined
+        ? "common.loading"
+        : "workflows.assignedAgentUnavailable",
+    )
+  );
+}
 async function loadAgents(
   query: string,
   pageToken: string | undefined,
@@ -849,15 +861,7 @@ watch(
           :key="text(step.key) || index"
           :number="index + 1"
           :name="text(step.name)"
-          :agent-title="
-            agentOption(step.agentRef)?.title ||
-            $t(
-              agentReadback[text(step.agentRef)] === undefined &&
-                text(step.agentRef)
-                ? 'common.loading'
-                : 'workflows.assignedAgentUnavailable',
-            )
-          "
+          :agent-title="stepAgentTitle(step.agentRef)"
           :parallel="step.parallel === true"
           :parallel-group="
             typeof step.parallelGroup === 'string' ||

@@ -4,7 +4,7 @@ const props = defineProps<{
   open: boolean;
   number: number;
   name: string;
-  agentTitle: string;
+  agentTitle?: string;
   parallel: boolean;
   parallelGroup?: string | number;
   humanGate: boolean;
@@ -32,7 +32,7 @@ watch(
       <strong class="workflow-step-disclosure__number">{{ number }}</strong>
       <span class="workflow-step-disclosure__heading">
         <strong>{{ name || $t("workflows.untitledStep") }}</strong>
-        <span>{{ agentTitle }}</span>
+        <span>{{ agentTitle ?? $t("workflows.stepAgentNotSelected") }}</span>
       </span>
       <span class="workflow-step-disclosure__tags">
         <span
