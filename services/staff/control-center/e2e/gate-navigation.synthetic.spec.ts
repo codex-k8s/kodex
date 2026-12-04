@@ -225,9 +225,14 @@ for (const width of [390, 1280, 2900]) {
       "title",
       "Решения, ожидающие ответа",
     );
-    await expect(page.locator(".decision-detail h2")).toHaveText(
-      "Изменить данные через «Подключение согласования»",
-    );
+    await expect(
+      page
+        .locator(".decision-detail")
+        .getByRole("heading", {
+          name: "Изменить данные через «Подключение согласования»",
+          exact: true,
+        }),
+    ).toBeVisible();
     expect(reads).toContain("gate_addressed");
     const intent = page.locator(".decision-integration-intent");
     const detail = page.locator(".decision-detail");
@@ -272,9 +277,14 @@ for (const width of [390, 1280, 2900]) {
         exact: true,
       })
       .click();
-    await expect(page.locator(".decision-detail h2")).toHaveText(
-      "Изменить данные через «Подключение адресованной истории»",
-    );
+    await expect(
+      page
+        .locator(".decision-detail")
+        .getByRole("heading", {
+          name: "Изменить данные через «Подключение адресованной истории»",
+          exact: true,
+        }),
+    ).toBeVisible();
     expect(reads.at(-1)).toBe("gate_history");
     await expect(intent).toContainText(`eff_${"d".repeat(32)}`);
     await expect(page.locator(".decision-detail")).toContainText("Одобрено");
@@ -317,9 +327,14 @@ for (const width of [390, 1280, 2900]) {
     await page
       .getByRole("button", { name: "Decisions awaiting your answer" })
       .click();
-    await expect(page.locator(".decision-detail h2")).toHaveText(
-      "Change data through “Подключение другого решения”",
-    );
+    await expect(
+      page
+        .locator(".decision-detail")
+        .getByRole("heading", {
+          name: "Change data through “Подключение другого решения”",
+          exact: true,
+        }),
+    ).toBeVisible();
     await expect(intent).toContainText(`eff_${"b".repeat(32)}`);
     expect(lists.at(-1)?.getAll("states")).toEqual(["OPEN"]);
     await page
