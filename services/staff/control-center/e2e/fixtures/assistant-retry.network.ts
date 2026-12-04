@@ -62,6 +62,13 @@ const agent: Agent = {
   nextActions: ["LAUNCH"],
   updatedAt: now,
 };
+const systemAgent: Agent = {
+  ...agent,
+  ref: systemAssistant.ref,
+  projectRef: undefined,
+  name: systemAssistant.name,
+  system: true,
+};
 interface Resume {
   type: string;
   requestRef: string;
@@ -93,6 +100,7 @@ export class AssistantRetryNetwork {
   readonly receipts = new Map<string, RunWorkspace>();
   sequence = 1;
   loseAcknowledgement = false;
+  systemAttachmentChecks = 0;
   constructor(readonly scope: AssistantScope) {
     for (let index = 1; index <= 10; index++) {
       const ref = `cnv_retry_${String(index).padStart(2, "0")}`;
@@ -444,6 +452,14 @@ export class AssistantRetryNetwork {
         return route.fulfill({ json: systemAssistant });
       if (url.pathname === `/api/v1/projects/${projectRef}/assistant`)
         return route.fulfill({ json: profile });
+      if (
+        this.scope === "SYSTEM" &&
+        request.method() === "GET" &&
+        url.pathname === `/api/v1/agents/${systemAgent.ref}`
+      ) {
+        this.systemAttachmentChecks += 1;
+        return route.fulfill({ json: systemAgent });
+      }
       if (url.pathname === `/api/v1/agents/${profile.agentRef}`)
         return route.fulfill({ json: agent });
       if (url.pathname === "/api/v1/assistant-conversations") {
