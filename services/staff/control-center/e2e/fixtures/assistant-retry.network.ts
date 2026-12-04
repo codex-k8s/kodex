@@ -62,7 +62,7 @@ const agent: Agent = {
   nextActions: ["LAUNCH"],
   updatedAt: now,
 };
-const systemAgent: Agent = {
+const systemAgent = {
   ...agent,
   ref: systemAssistant.ref,
   projectRef: undefined,
