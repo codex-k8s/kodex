@@ -837,7 +837,7 @@ const ru = {
       file: "Файл OpenAPI (до 128 КиБ)",
       source: "Контракт OpenAPI JSON или YAML",
       inspect: "Проверить контракт",
-      operations: "операций",
+      operationCount: "{title} · Операций: {count}",
       name: "Название интеграции",
       version: "Версия интеграции (major.minor.patch)",
       choose: "Разрешённые операции",
@@ -3604,12 +3604,15 @@ const ru = {
       showPermissions: "Полномочия и риск ({count})",
       systemImmutable: "Системная роль",
       permissionUnavailable:
-        "Недоступно: серверный реестр не подтвердил описание полномочия.",
+        "Полномочие закреплено в этой версии роли. Его описание сейчас недоступно.",
       archiveConfirm:
         "Архивировать роль «{name}»? Существующие version-pinned привязки останутся действовать до явного изменения.",
     },
     roleEditor: {
       createTitle: "Новая пользовательская роль",
+      searchPermissions: "Найти полномочие",
+      clearPermissionSearch: "Очистить поиск",
+      noMatchingPermissions: "Подходящие полномочия не найдены",
       unknownPermission: "Недоступное полномочие",
       unavailablePermissions: "В этой версии роли есть устаревшие полномочия",
       unavailablePermissionsHint:
@@ -3624,7 +3627,7 @@ const ru = {
         "Выберите только необходимые действия. Риск и смысл каждого полномочия заданы серверным реестром.",
       scopes: "Допустимые области",
       scopesHint:
-        "Binding сможет использовать только области, разрешённые одновременно всеми выбранными полномочиями.",
+        "Роль можно назначить только в областях, доступных для всех выбранных полномочий.",
       changeComment: "Причина изменения",
       changeCommentPlaceholder: "Что изменилось и зачем",
       create: "Создать роль v1",
@@ -3923,7 +3926,8 @@ const ru = {
       },
       "integration.manage": {
         name: "Управлять интеграциями",
-        description: "Создавать подключения и выдавать ограниченные grants.",
+        description:
+          "Создавать подключения и выдавать разрешения на их операции.",
       },
       "audit.view": {
         name: "Просматривать аудит",
@@ -5834,7 +5838,7 @@ const en = {
       file: "OpenAPI file (up to 128 KiB)",
       source: "OpenAPI JSON or YAML contract",
       inspect: "Inspect contract",
-      operations: "operations",
+      operationCount: "{title} · Operations: {count}",
       name: "Integration name",
       version: "Integration version (major.minor.patch)",
       choose: "Selected operations",
@@ -8811,7 +8815,7 @@ const en = {
       showPermissions: "Permissions and risk ({count})",
       systemImmutable: "System role",
       permissionUnavailable:
-        "Unavailable: the server registry did not confirm this permission definition.",
+        "This permission is pinned to this role version. Its description is currently unavailable.",
       archiveConfirm:
         "Archive role “{name}”? Existing version-pinned bindings remain active until explicitly changed.",
     },
@@ -8827,6 +8831,9 @@ const en = {
       descriptionPlaceholder:
         "Which actions and work scenarios this role permits",
       permissions: "Permissions",
+      searchPermissions: "Find a permission",
+      clearPermissionSearch: "Clear search",
+      noMatchingPermissions: "No matching permissions",
       permissionsHint:
         "Select only necessary actions. Risk and meaning come from the server registry.",
       scopes: "Allowed scopes",

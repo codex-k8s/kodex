@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
-import { computed, reactive, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { accessScopeKinds, roleInput } from "@/features/access/model";
@@ -32,6 +32,32 @@ const i18n = useI18n();
 const permissionMessages = computed(() =>
   i18n.tm("access.permissionsRegistry"),
 );
+
+const permissionQuery = ref("");
+const permissionSearch = ref<HTMLInputElement>();
+const visiblePermissions = computed(() => {
+  const tokens = permissionQuery.value
+    .trim()
+    .toLocaleLowerCase(i18n.locale.value)
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!tokens.length) return props.permissions;
+  return props.permissions.filter(({ key }) => {
+    const name = permissionMessage(permissionMessages.value, key, "name");
+    const description = permissionMessage(
+      permissionMessages.value,
+      key,
+      "description",
+    );
+    const text = `${name} ${description}`.toLocaleLowerCase(i18n.locale.value);
+    return tokens.every((token) => text.includes(token));
+  });
+});
+
+function clearPermissionQuery(): void {
+  permissionQuery.value = "";
+  permissionSearch.value?.focus();
+}
 
 const form = reactive({
   name: "",
@@ -75,6 +101,7 @@ function reset(): void {
   form.permissionKeys = [...(version?.permissionKeys ?? [])];
   form.allowedScopes = [...(version?.allowedScopes ?? [])];
   form.changeComment = "";
+  permissionQuery.value = "";
 }
 
 function togglePermission(key: string): void {
@@ -172,9 +199,20 @@ watch(() => props.role, reset, { immediate: true });
             </button>
           </div>
         </div>
-        <div class="permission-catalog">
+        <label class="field">
+          <span>{{ $t("access.roleEditor.searchPermissions") }}</span>
+          <input
+            ref="permissionSearch"
+            v-model="permissionQuery"
+            name="access-role-permissions-search"
+            type="search"
+            :disabled="busy"
+            @keydown.enter.prevent
+          />
+        </label>
+        <div v-if="visiblePermissions.length" class="permission-catalog">
           <label
-            v-for="permission in permissions"
+            v-for="permission in visiblePermissions"
             :key="permission.key"
             class="permission-option"
           >
@@ -203,6 +241,14 @@ watch(() => props.role, reset, { immediate: true });
               >{{ $t(`access.risk.${permission.risk}`) }}</span
             >
           </label>
+        </div>
+        <div v-else-if="permissionQuery.trim()" class="permission-search-empty">
+          <span role="status">{{
+            $t("access.roleEditor.noMatchingPermissions")
+          }}</span>
+          <button type="button" class="button" @click="clearPermissionQuery">
+            {{ $t("access.roleEditor.clearPermissionSearch") }}
+          </button>
         </div>
       </fieldset>
 
@@ -326,6 +372,12 @@ watch(() => props.role, reset, { immediate: true });
 }
 .role-fieldset legend {
   font-weight: 600;
+}
+.permission-search-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
 }
 .permission-catalog,
 .scope-options {
