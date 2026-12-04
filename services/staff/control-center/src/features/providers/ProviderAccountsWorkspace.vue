@@ -146,7 +146,7 @@ const accountListLoading = computed(
         !snapshotReady.value &&
         !store.catalogUnavailable &&
         !store.query &&
-        !problem.value)),
+        !problem?.value)),
 );
 const hasAuthorizedApiKeyAccount = computed(() =>
   accounts.value.some(
