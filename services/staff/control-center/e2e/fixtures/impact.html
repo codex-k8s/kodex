@@ -32,12 +32,16 @@
       });
       await router.push("/");
       const pinia = createPinia();
+      const parameters = new URLSearchParams(location.search);
       // Приложение передаёт готовый initial snapshot; isolated fixture воспроизводит
       // эту границу через mocked API до подключения workspace.
-      if (new URLSearchParams(location.search).get("kind") === "provider")
+      if (
+        parameters.get("kind") === "provider" &&
+        parameters.get("providerSnapshot") !== "pending"
+      )
         await useProvidersStore(pinia).load();
       createApp(RouterView).use(pinia).use(router).use(i18n).mount("#app");
-      if (new URLSearchParams(location.search).get("realtime") === "1")
+      if (parameters.get("realtime") === "1")
         useRealtimeStore(pinia).openPlatform();
     </script>
   </body>
