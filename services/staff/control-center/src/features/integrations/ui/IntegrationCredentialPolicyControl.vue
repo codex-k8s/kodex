@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { SlidersHorizontal } from "@lucide/vue";
 import { useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -46,104 +47,89 @@ const {
 </script>
 
 <template>
-  <div class="credential-policy-control">
-    <small>{{
-      connection.definitionKey === "email"
-        ? t(
-            connection.credentialPolicy === "INITIATOR_REQUIRED"
-              ? "personalEmail.personal"
-              : "personalEmail.service",
+  <button
+    v-if="credentialPolicySupported(connection, definition)"
+    class="icon-button"
+    type="button"
+    :disabled="props.blocked || busy"
+    :aria-label="t('credentialPolicy.choose')"
+    :title="t('credentialPolicy.choose')"
+    @click="model.open(connection)"
+  >
+    <SlidersHorizontal :size="17" aria-hidden="true" />
+  </button>
+  <ModalDialog
+    v-if="opened"
+    :title="t('credentialPolicy.title')"
+    :busy="busy"
+    size="sm"
+    @close="model.close()"
+  >
+    <form class="credential-policy-form" @submit.prevent="model.save()">
+      <p>{{ current?.name ?? connection.name }}</p>
+      <p>{{ t("credentialPolicy.description") }}</p>
+      <p v-if="!allowed && !busy && !requiresRefresh" role="status">
+        {{ t("credentialPolicy.idleRequired") }}
+      </p>
+      <p v-if="busy" role="status">{{ t("credentialPolicy.loading") }}</p>
+      <ProblemNotice v-if="problem" :problem="problem" />
+      <p v-if="requiresRefresh && !busy" role="alert">
+        {{ t("credentialPolicy.refreshRequired") }}
+      </p>
+      <p v-if="saved" role="status">{{ t("credentialPolicy.saved") }}</p>
+      <label :for="fieldId">{{ t("credentialPolicy.title") }}</label>
+      <select
+        :id="fieldId"
+        v-model="selection"
+        :disabled="!allowed || props.blocked"
+      >
+        <option value="PROJECT_SHARED">
+          {{ t("credentialPolicy.modes.PROJECT_SHARED") }}
+        </option>
+        <option value="INITIATOR_REQUIRED">
+          {{ t("credentialPolicy.modes.INITIATOR_REQUIRED") }}
+        </option>
+      </select>
+      <p>
+        {{
+          t(
+            selection === "INITIATOR_REQUIRED"
+              ? "credentialPolicy.personalHelp"
+              : "credentialPolicy.sharedHelp",
           )
-        : t(`credentialPolicy.modes.${connection.credentialPolicy}`)
-    }}</small>
-    <button
-      v-if="credentialPolicySupported(connection, definition)"
-      class="button button--small"
-      type="button"
-      :disabled="props.blocked || busy"
-      @click="model.open(connection)"
-    >
-      {{ t("credentialPolicy.choose") }}
-    </button>
-    <ModalDialog
-      v-if="opened"
-      :title="t('credentialPolicy.title')"
-      :busy="busy"
-      size="sm"
-      @close="model.close()"
-    >
-      <form class="credential-policy-form" @submit.prevent="model.save()">
-        <p>{{ current?.name ?? connection.name }}</p>
-        <p>{{ t("credentialPolicy.description") }}</p>
-        <p v-if="!allowed && !busy && !requiresRefresh" role="status">
-          {{ t("credentialPolicy.idleRequired") }}
-        </p>
-        <p v-if="busy" role="status">{{ t("credentialPolicy.loading") }}</p>
-        <ProblemNotice v-if="problem" :problem="problem" />
-        <p v-if="requiresRefresh && !busy" role="alert">
-          {{ t("credentialPolicy.refreshRequired") }}
-        </p>
-        <p v-if="saved" role="status">{{ t("credentialPolicy.saved") }}</p>
-        <label :for="fieldId">{{ t("credentialPolicy.title") }}</label>
-        <select
-          :id="fieldId"
-          v-model="selection"
-          :disabled="!allowed || props.blocked"
+        }}
+      </p>
+      <a
+        v-if="current?.credentialPolicy === 'INITIATOR_REQUIRED'"
+        href="/integrations?connections=mine"
+        >{{ t("credentialPolicy.myConnections") }}</a
+      >
+      <div class="dialog-actions">
+        <button
+          class="button"
+          type="button"
+          :disabled="busy"
+          @click="model.refresh()"
         >
-          <option value="PROJECT_SHARED">
-            {{ t("credentialPolicy.modes.PROJECT_SHARED") }}
-          </option>
-          <option value="INITIATOR_REQUIRED">
-            {{ t("credentialPolicy.modes.INITIATOR_REQUIRED") }}
-          </option>
-        </select>
-        <p>
-          {{
-            t(
-              selection === "INITIATOR_REQUIRED"
-                ? "credentialPolicy.personalHelp"
-                : "credentialPolicy.sharedHelp",
-            )
-          }}
-        </p>
-        <a
-          v-if="current?.credentialPolicy === 'INITIATOR_REQUIRED'"
-          href="/integrations?connections=mine"
-          >{{ t("credentialPolicy.myConnections") }}</a
+          {{ t("credentialPolicy.refresh") }}
+        </button>
+        <button
+          class="button button--primary"
+          type="submit"
+          :disabled="
+            !allowed || props.blocked || selection === current?.credentialPolicy
+          "
         >
-        <div class="dialog-actions">
-          <button
-            class="button"
-            type="button"
-            :disabled="busy"
-            @click="model.refresh()"
-          >
-            {{ t("credentialPolicy.refresh") }}
-          </button>
-          <button
-            class="button button--primary"
-            type="submit"
-            :disabled="
-              !allowed ||
-              props.blocked ||
-              selection === current?.credentialPolicy
-            "
-          >
-            {{ t("credentialPolicy.save") }}
-          </button>
-        </div>
-      </form>
-    </ModalDialog>
-  </div>
+          {{ t("credentialPolicy.save") }}
+        </button>
+      </div>
+    </form>
+  </ModalDialog>
 </template>
 
 <style scoped>
-.credential-policy-control,
 .credential-policy-form {
   display: grid;
   gap: 8px;
-}
-.credential-policy-control > button {
-  justify-self: start;
 }
 </style>

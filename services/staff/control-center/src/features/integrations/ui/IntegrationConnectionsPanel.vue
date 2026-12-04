@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  Box,
   FlaskConical,
   Info,
   KeyRound,
@@ -10,6 +11,7 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  UserRoundCog,
 } from "@lucide/vue";
 import { computed, ref, useId } from "vue";
 import { useI18n } from "vue-i18n";
@@ -31,6 +33,7 @@ import type {
   PersonalIntegrationConnection,
 } from "@/shared/api/generated/openapi/types.gen";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
+import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
@@ -135,6 +138,34 @@ function usesPersonalCredential(connection: IntegrationConnection): boolean {
   );
 }
 
+const kubernetesConnectionRef = ref("");
+const kubernetesIdentityPanel = ref<{ busy: boolean }>();
+const kubernetesMaterialPanel = ref<{ busy: boolean }>();
+const kubernetesBusy = computed(
+  () =>
+    kubernetesIdentityPanel.value?.busy ||
+    kubernetesMaterialPanel.value?.busy ||
+    false,
+);
+const kubernetesConnection = computed(() => {
+  const connection = rows.value.find(
+    ({ shared }) => shared?.ref === kubernetesConnectionRef.value,
+  )?.shared;
+  return connection && canPrepareKubernetesMaterial(connection)
+    ? connection
+    : undefined;
+});
+
+function credentialModeLabel(connection: IntegrationConnection): string {
+  if (connection.definitionKey === "email")
+    return t(
+      connection.credentialPolicy === "INITIATOR_REQUIRED"
+        ? "personalEmail.personal"
+        : "personalEmail.service",
+    );
+  return t(`credentialPolicy.modes.${connection.credentialPolicy}`);
+}
+
 function credentialStatus(
   connection: IntegrationConnection,
 ): "READY" | "NOT_REQUIRED" | "NEEDS_ATTENTION" {
@@ -156,7 +187,7 @@ function credentialLabel(connection: IntegrationConnection): string {
   return t(
     connection.definitionKey === "email"
       ? "personalConnections.mailSetupNeeded"
-      : "integrations.credentialsNotConfigured",
+      : "integrations.credentialsMissingShort",
   );
 }
 function activeGrantCount(connection: IntegrationConnection): number {
@@ -295,94 +326,28 @@ function capabilityPreview(connection: IntegrationConnection): string {
               <td><StatusBadge :state="connection.state" /></td>
               <td>
                 <div class="connection-credentials">
-                  <IntegrationCredentialPolicyControl
-                    v-if="!mailbox"
-                    :connection="connection"
-                    :definition="definition(connection)"
-                    :blocked="!!busyRef"
-                    @changed="emit('policy-changed')"
-                  />
-                  <details v-if="canPrepareKubernetesMaterial(connection)">
-                    <summary>
-                      {{ t("kubernetesIdentitySetup.sharedTitle") }}
-                    </summary>
-                    <KubernetesIdentitySetupPanel
-                      :context="{
-                        connectionRef: connection.ref,
-                        connectionVersion: connection.version,
-                        expectedVersion: connection.version,
-                        policy: 'PROJECT_SHARED',
-                        requirements: connection.kubernetesSetupRequirements,
-                        available: true,
-                        enabled:
-                          connection.state !== 'DISABLED' &&
-                          connection.state !== 'DELETED',
-                      }"
-                      :disabled="!!busyRef || !!loading"
-                      @changed="emit('policy-changed')"
-                    />
-                  </details>
-                  <details v-if="canPrepareKubernetesMaterial(connection)">
-                    <summary>
-                      {{ t("kubernetesResourceMaterial.title") }}
-                    </summary>
-                    <KubernetesResourceMaterialPanel
-                      :context="{
-                        connectionRef: connection.ref,
-                        connectionVersion: connection.version,
-                        expectedVersion: connection.version,
-                        policy: 'PROJECT_SHARED',
-                        available: true,
-                        enabled:
-                          connection.state !== 'DISABLED' &&
-                          connection.state !== 'DELETED',
-                      }"
-                      :disabled="!!busyRef || !!loading"
-                    />
-                  </details>
-                  <p
-                    v-if="
-                      usesPersonalCredential(connection) && !personalConnection
-                    "
-                    class="connection-credentials__hint"
-                  >
-                    <Info :size="16" aria-hidden="true" />
-                    <span>
-                      {{ t("integrations.personalCredentialLocation") }}
-                      <RouterLink
-                        :to="{
-                          name: 'integrations',
-                          query: {
-                            connections: 'mine',
-                            ...(isScopedGitHubConnection(connection)
-                              ? { githubSetupRef: connection.ref }
-                              : {}),
-                          },
-                        }"
-                      >
-                        {{ t("integrationsRedesign.connectionFilters.MINE") }}
-                      </RouterLink>
-                    </span>
-                  </p>
-                  <StatusBadge
-                    v-else-if="!mailbox && !personalConnection"
-                    :state="credentialStatus(connection)"
-                    :variant="
-                      credentialStatus(connection) === 'NEEDS_ATTENTION'
-                        ? 'message'
-                        : 'badge'
-                    "
-                    :label="credentialLabel(connection)"
-                  />
+                  <small>{{
+                    mailbox
+                      ? t("integrationsRedesign.personalMailbox")
+                      : credentialModeLabel(connection)
+                  }}</small>
                   <IntegrationPersonalCredential
                     v-if="mailbox || personalConnection"
                     :mailbox="mailbox"
                     :personal="personalConnection"
-                    @open="emit('personalSettings', $event)"
+                  />
+                  <StatusBadge
+                    v-else-if="usesPersonalCredential(connection)"
+                    state="NEEDS_ATTENTION"
+                    :label="t('integrations.credentialsMissingShort')"
+                  />
+                  <StatusBadge
+                    v-else
+                    :state="credentialStatus(connection)"
+                    :label="credentialLabel(connection)"
                   />
                 </div>
               </td>
-
               <td>
                 <span>{{
                   t("integrationsRedesign.table.grants", {
@@ -411,12 +376,120 @@ function capabilityPreview(connection: IntegrationConnection): string {
                   }}</time
                 >
               </td>
+            </template>
+            <template v-else>
               <td>
-                <div
-                  class="connection-actions"
-                  role="group"
-                  :aria-label="connection.name"
+                <span class="connection-name connection-name--static">
+                  <EntityIcon kind="INTEGRATION" />
+                  <span>{{ mailbox?.name ?? personalConnection?.name }}</span>
+                </span>
+              </td>
+              <td>
+                <strong class="connection-cell-text">{{
+                  mailbox
+                    ? t("personalConnections.mailType")
+                    : (definitions[personalConnection?.definitionKey ?? ""]
+                        ?.name ?? personalConnection?.definitionKey)
+                }}</strong>
+              </td>
+              <td>
+                <StatusBadge
+                  :state="
+                    !(mailbox?.enabled ?? personalConnection?.enabled)
+                      ? 'DISABLED'
+                      : mailbox?.available ||
+                          personalConnection?.credential?.state === 'READY'
+                        ? 'CONNECTED'
+                        : 'NOT_CONNECTED'
+                  "
+                />
+              </td>
+              <td>
+                <div class="connection-credentials">
+                  <small>{{
+                    t(
+                      mailbox
+                        ? "integrationsRedesign.personalMailbox"
+                        : "credentialPolicy.modes.INITIATOR_REQUIRED",
+                    )
+                  }}</small>
+                  <IntegrationPersonalCredential
+                    :mailbox="mailbox"
+                    :personal="personalConnection"
+                  />
+                </div>
+              </td>
+              <td>{{ t("integrationsRedesign.forYourself") }}</td>
+              <td>{{ t("common.noData") }}</td>
+            </template>
+            <td>
+              <div
+                class="connection-actions"
+                role="group"
+                :aria-label="
+                  connection?.name ?? mailbox?.name ?? personalConnection?.name
+                "
+              >
+                <RouterLink
+                  v-if="mailbox"
+                  class="icon-button"
+                  :aria-label="t('personalEmail.open')"
+                  :title="t('personalEmail.open')"
+                  :to="{
+                    name: 'integrations',
+                    query: {
+                      ...$route.query,
+                      connectionRef: mailbox.ownership.connectionRef,
+                    },
+                  }"
                 >
+                  <UserRoundCog :size="17" aria-hidden="true" />
+                </RouterLink>
+                <button
+                  v-else-if="personalConnection"
+                  class="icon-button"
+                  type="button"
+                  :title="t('integrationsRedesign.personalSettings')"
+                  :aria-label="t('integrationsRedesign.personalSettings')"
+                  @click="emit('personalSettings', personalConnection)"
+                >
+                  <UserRoundCog :size="17" aria-hidden="true" />
+                </button>
+                <RouterLink
+                  v-else-if="connection && usesPersonalCredential(connection)"
+                  class="icon-button"
+                  :title="t('integrationsRedesign.personalSettings')"
+                  :aria-label="t('integrationsRedesign.personalSettings')"
+                  :to="{
+                    name: 'integrations',
+                    query: {
+                      connections: 'mine',
+                      ...(isScopedGitHubConnection(connection)
+                        ? { githubSetupRef: connection.ref }
+                        : {}),
+                    },
+                  }"
+                >
+                  <UserRoundCog :size="17" aria-hidden="true" />
+                </RouterLink>
+                <template v-if="connection">
+                  <IntegrationCredentialPolicyControl
+                    v-if="!mailbox"
+                    :connection="connection"
+                    :definition="definition(connection)"
+                    :blocked="!!busyRef"
+                    @changed="emit('policy-changed')"
+                  />
+                  <button
+                    v-if="canPrepareKubernetesMaterial(connection)"
+                    class="icon-button"
+                    type="button"
+                    :aria-label="t('kubernetesIdentitySetup.sharedTitle')"
+                    :title="t('kubernetesIdentitySetup.sharedTitle')"
+                    @click="kubernetesConnectionRef = connection.ref"
+                  >
+                    <Box :size="17" aria-hidden="true" />
+                  </button>
                   <button
                     class="icon-button"
                     type="button"
@@ -550,47 +623,9 @@ function capabilityPreview(connection: IntegrationConnection): string {
                   >
                     <Trash2 :size="17" aria-hidden="true" />
                   </button>
-                </div>
-              </td>
-            </template>
-            <template v-else>
-              <td>
-                <span class="connection-name connection-name--static">
-                  <EntityIcon kind="INTEGRATION" />
-                  <span>{{ mailbox?.name ?? personalConnection?.name }}</span>
-                </span>
-              </td>
-              <td>
-                <strong class="connection-cell-text">{{
-                  mailbox
-                    ? t("personalConnections.mailType")
-                    : (definitions[personalConnection?.definitionKey ?? ""]
-                        ?.name ?? personalConnection?.definitionKey)
-                }}</strong>
-              </td>
-              <td>
-                <StatusBadge
-                  :state="
-                    !(mailbox?.enabled ?? personalConnection?.enabled)
-                      ? 'DISABLED'
-                      : mailbox?.available ||
-                          personalConnection?.credential?.state === 'READY'
-                        ? 'CONNECTED'
-                        : 'NOT_CONNECTED'
-                  "
-                />
-              </td>
-              <td>
-                <IntegrationPersonalCredential
-                  :mailbox="mailbox"
-                  :personal="personalConnection"
-                  @open="emit('personalSettings', $event)"
-                />
-              </td>
-              <td>{{ t("integrationsRedesign.forYourself") }}</td>
-              <td>{{ t("common.noData") }}</td>
-              <td></td>
-            </template>
+                </template>
+              </div>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -629,6 +664,66 @@ function capabilityPreview(connection: IntegrationConnection): string {
         }}
       </p>
     </div>
+    <ModalDialog
+      v-if="kubernetesConnection"
+      :title="t('kubernetesIdentitySetup.sharedTitle')"
+      :busy="kubernetesBusy"
+      size="lg"
+      @close="kubernetesConnectionRef = ''"
+    >
+      <div class="stack">
+        <details>
+          <summary>
+            {{ t("kubernetesIdentitySetup.sharedTitle") }}
+          </summary>
+          <KubernetesIdentitySetupPanel
+            ref="kubernetesIdentityPanel"
+            :context="{
+              connectionRef: kubernetesConnection.ref,
+              connectionVersion: kubernetesConnection.version,
+              expectedVersion: kubernetesConnection.version,
+              policy: 'PROJECT_SHARED',
+              requirements: kubernetesConnection.kubernetesSetupRequirements,
+              available: true,
+              enabled:
+                kubernetesConnection.state !== 'DISABLED' &&
+                kubernetesConnection.state !== 'DELETED',
+            }"
+            :disabled="!!busyRef || !!loading"
+            @changed="emit('policy-changed')"
+          />
+        </details>
+        <details>
+          <summary>
+            {{ t("kubernetesResourceMaterial.title") }}
+          </summary>
+          <KubernetesResourceMaterialPanel
+            ref="kubernetesMaterialPanel"
+            :context="{
+              connectionRef: kubernetesConnection.ref,
+              connectionVersion: kubernetesConnection.version,
+              expectedVersion: kubernetesConnection.version,
+              policy: 'PROJECT_SHARED',
+              available: true,
+              enabled:
+                kubernetesConnection.state !== 'DISABLED' &&
+                kubernetesConnection.state !== 'DELETED',
+            }"
+            :disabled="!!busyRef || !!loading"
+          />
+        </details>
+      </div>
+      <template #actions>
+        <button
+          class="button"
+          type="button"
+          :disabled="kubernetesBusy"
+          @click="kubernetesConnectionRef = ''"
+        >
+          {{ t("common.close") }}
+        </button>
+      </template>
+    </ModalDialog>
   </section>
 </template>
 
@@ -642,20 +737,11 @@ function capabilityPreview(connection: IntegrationConnection): string {
   display: grid;
   min-width: 0;
   justify-items: start;
-  gap: 8px;
+  gap: 4px;
 }
-.connection-credentials__hint {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
+.connection-credentials small {
   margin: 0;
-  line-height: 1.4;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.connection-credentials__hint > svg {
-  flex: 0 0 auto;
-  margin-top: 0.1em;
+  white-space: normal;
 }
 .panel-heading {
   display: flex;

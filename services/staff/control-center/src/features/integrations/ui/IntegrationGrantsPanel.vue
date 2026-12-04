@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   Bot,
+  Info,
   LockKeyhole,
   Plus,
   Search,
@@ -1210,26 +1211,31 @@ function goBack(): void {
                   <StatusBadge :state="item.enabled ? 'ENABLED' : 'REVOKED'" />
                 </td>
                 <td class="grant-actions">
-                  <button
-                    class="button grant-details-button"
-                    type="button"
-                    @click="openGrantDetails(item)"
-                  >
-                    {{ t("common.details") }}
-                  </button>
-                  <button
-                    v-if="
-                      item.enabled &&
-                      connectionAllows(item.connection, 'MANAGE_GRANTS')
-                    "
-                    class="button button--danger grant-revoke"
-                    type="button"
-                    :disabled="busy"
-                    @click="emit('revoke', item)"
-                  >
-                    <Trash2 :size="15" aria-hidden="true" />
-                    {{ t("integrations.revoke") }}
-                  </button>
+                  <div class="grant-action-buttons">
+                    <button
+                      class="icon-button grant-details-button"
+                      type="button"
+                      :title="t('common.details')"
+                      :aria-label="t('common.details')"
+                      @click="openGrantDetails(item)"
+                    >
+                      <Info :size="17" aria-hidden="true" />
+                    </button>
+                    <button
+                      v-if="
+                        item.enabled &&
+                        connectionAllows(item.connection, 'MANAGE_GRANTS')
+                      "
+                      class="icon-button grant-revoke"
+                      type="button"
+                      :disabled="busy"
+                      :title="t('integrations.revoke')"
+                      :aria-label="t('integrations.revoke')"
+                      @click="emit('revoke', item)"
+                    >
+                      <Trash2 :size="17" aria-hidden="true" />
+                    </button>
+                  </div>
                 </td>
               </tr>
             </tbody>
@@ -1874,19 +1880,19 @@ function goBack(): void {
   font-weight: 600;
 }
 .grant-table th:nth-child(1) {
-  width: calc((100% - 144px) * 0.36);
+  width: calc((100% - 96px) * 0.36);
 }
 .grant-table th:nth-child(2) {
-  width: calc((100% - 144px) * 0.28);
+  width: calc((100% - 96px) * 0.28);
 }
 .grant-table th:nth-child(3) {
-  width: calc((100% - 144px) * 0.22);
+  width: calc((100% - 96px) * 0.22);
 }
 .grant-table th:nth-child(4) {
-  width: calc((100% - 144px) * 0.14);
+  width: calc((100% - 96px) * 0.14);
 }
 .grant-table th:nth-child(5) {
-  width: 144px;
+  width: 96px;
 }
 .grant-row {
   height: 68px;
@@ -1898,9 +1904,13 @@ function goBack(): void {
 .grant-actions {
   text-align: right !important;
 }
-.grant-actions .button {
-  white-space: nowrap;
-  margin-block: 2px;
+.grant-action-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.grant-revoke {
+  color: var(--danger);
 }
 .grant-target {
   min-width: 0;
@@ -2056,9 +2066,6 @@ function goBack(): void {
   .connection-picker,
   .grant-list-toolbar {
     grid-template-columns: 1fr;
-  }
-  .grant-revoke {
-    justify-self: stretch;
   }
 }
 </style>

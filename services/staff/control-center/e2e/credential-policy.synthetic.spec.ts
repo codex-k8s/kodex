@@ -93,7 +93,7 @@ test("режим общего/личного ключа меняется явн�
   ).toBeVisible();
   await expect(
     page.getByRole("link", { name: "Открыть «Мои подключения»" }),
-  ).toHaveAttribute("href", "/integrations?section=personal");
+  ).toHaveAttribute("href", "/integrations?connections=mine");
   await page.screenshot({
     path: test.info().outputPath("credential-policy.png"),
   });

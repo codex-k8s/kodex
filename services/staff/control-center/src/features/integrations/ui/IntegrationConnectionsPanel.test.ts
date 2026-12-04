@@ -99,11 +99,16 @@ const messages = {
       edit: "Изменить",
       delete: "Удалить",
     },
-    personalConnections: { title: "Мои подключения" },
+    credentialPolicy: {
+      modes: {
+        INITIATOR_REQUIRED: "Личный ключ инициатора",
+        PROJECT_SHARED: "Общий сервисный ключ",
+      },
+    },
     integrations: {
       credentialsReadyShort: "Настроено",
       credentialsOptionalShort: "Не требуются",
-      personalCredentialLocation: "Настройте личные реквизиты в разделе",
+      credentialsMissingShort: "Не настроено",
       credentialsConfigured: "Учётные данные настроены",
       credentialsNotConfigured: "Учётные данные не настроены",
       configureCredential: "Настроить учётные данные",
@@ -118,6 +123,7 @@ const messages = {
     integrationsRedesign: {
       connectionFilters: { ALL: "Все", SHARED: "Общие", MINE: "Мои" },
       connectionsTitle: "Рабочие подключения",
+      personalSettings: "Личные настройки",
       connectionsDescription: "Описание",
       connectionCount: "Подключений: {count}",
       connectionsLoadedCount: "Показано подключений: {count}",
@@ -232,7 +238,7 @@ describe("IntegrationConnectionsPanel", () => {
     expect(shared).not.toContain(mailbox.name);
   });
 
-  it("показывает локализованную ссылку для настройки личных реквизитов", async () => {
+  it("показывает статус личного ключа в учётных данных, а ссылку в действиях", async () => {
     const html = await renderPanel(
       [
         {
@@ -244,8 +250,13 @@ describe("IntegrationConnectionsPanel", () => {
       ],
       true,
     );
-    expect(html).toContain("Настройте личные реквизиты в разделе");
-    expect(html).toMatch(/href="\/integrations\?connections=mine"[^>]*>Мои/);
+    const cells = html.match(/<td[\s>][\s\S]*?<\/td>/g);
+    expect(cells).toHaveLength(7);
+    expect(cells?.[3]).toContain("Личный ключ инициатора");
+    expect(cells?.[3]).toContain("Не настроено");
+    expect(cells?.[3]).not.toMatch(/<(a|button)[\s>]/);
+    expect(cells?.[6]).toContain('href="/integrations?connections=mine"');
+    expect(cells?.[6]).toContain('aria-label="Личные настройки"');
     expect(html).not.toContain("i18n:INTEGRATION_CREDENTIAL_PERSONAL_REQUIRED");
     expect(html).not.toContain("Настроить учётные данные");
   });
@@ -333,15 +344,10 @@ it("защищённый материал доступен manager только 
       credentialPolicy: "PROJECT_SHARED" as const,
     },
   };
+  const setupAction = `aria-label="${kubernetesIdentitySetupMessages.ru.sharedTitle}"`;
   expect(
     await renderPanel([kubeConnection], true, false, "", kubeDefinition),
-  ).toContain('class="kubernetes-resource-material"');
-  expect(
-    await renderPanel([kubeConnection], true, false, "", kubeDefinition),
-  ).toContain('class="kubernetes-identity-setup"');
-  expect(
-    await renderPanel([kubeConnection], true, false, "", kubeDefinition),
-  ).toContain("operator-context");
+  ).toContain(setupAction);
   for (const change of [
     { credentialPolicy: "INITIATOR_REQUIRED" as const },
     { nextActions: ["TEST"] as IntegrationConnection["nextActions"] },
@@ -361,13 +367,12 @@ it("защищённый материал доступен manager только 
       "",
       kubeDefinition,
     );
-    expect(html).not.toContain('class="kubernetes-resource-material"');
-    expect(html).not.toContain('class="kubernetes-identity-setup"');
+    expect(html).not.toContain(setupAction);
   }
   expect(
     await renderPanel([kubeConnection], true, false, "", {
       ...kubeDefinition,
       available: false,
     }),
-  ).not.toContain('class="kubernetes-resource-material"');
+  ).not.toContain(setupAction);
 });
