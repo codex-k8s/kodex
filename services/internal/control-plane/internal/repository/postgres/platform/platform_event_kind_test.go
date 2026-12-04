@@ -127,6 +127,7 @@ func TestPlatformEventSummaryUsesContractUnicodeBound(t *testing.T) {
 func TestPlatformEventKindsMatchContract(t *testing.T) {
 	want := map[string]string{
 		"PROJECT_CHANGED":                "PROJECT",
+		"PROJECT_METADATA_CHANGED":       "PROJECT",
 		"AGENT_CHANGED":                  "AGENT",
 		"AGENT_RUNTIME_CHANGED":          "AGENT",
 		"ARTIFACT_CHANGED":               "ARTIFACT",

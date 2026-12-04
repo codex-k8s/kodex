@@ -373,3 +373,37 @@ func TestReadCatchUpRejectsDurableGap(t *testing.T) {
 		t.Fatalf("durable gap was accepted: latest=%d err=%v", latest, err)
 	}
 }
+
+// TestDecodeProjectMetadataWakeRequiresBoundProject makes the event accept
+// only a project aggregate in the exact organization and reference scope.
+// TestDecodeProjectMetadataWakeRequiresBoundProject допускает для события
+// только агрегат проекта в его точной организации и области ссылки.
+func TestDecodeProjectMetadataWakeRequiresBoundProject(t *testing.T) {
+	for _, fixture := range []struct {
+		name, projectRef, aggregateRef, organizationRef string
+		valid                                           bool
+	}{
+		{name: "bound", projectRef: "prj_example0001", aggregateRef: "prj_example0001", organizationRef: "org_example0001", valid: true},
+		{name: "missing-project", aggregateRef: "prj_example0001", organizationRef: "org_example0001"},
+		{name: "mismatched-project", projectRef: "prj_example0002", aggregateRef: "prj_example0001", organizationRef: "org_example0001"},
+		{name: "foreign-organization", projectRef: "prj_example0001", aggregateRef: "prj_example0001", organizationRef: "org_foreign0001"},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			envelope := platformBusEnvelope{
+				EventID: "d561fbb0-02c0-4be7-af7c-5998925632bd", EventName: "PROJECT_METADATA_CHANGED", EventVersion: 1,
+				OccurredAt: time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC), OrganizationRef: fixture.organizationRef,
+				ProjectRef: fixture.projectRef, AggregateRef: fixture.aggregateRef, AggregateVersion: 3,
+				Sequence: 8, CorrelationRef: "corr_example001",
+			}
+			envelope.Data.Kind, envelope.Data.SafeSummary = "PROJECT", "i18n:PROJECT_UPDATED"
+			encoded, err := json.Marshal(envelope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			signal, ok := decodePlatformSignal(encoded, "org_example0001")
+			if ok != fixture.valid || (ok && (signal.Kind != "PROJECT" || signal.ProjectRef != fixture.projectRef)) {
+				t.Fatal("metadata wake admission did not bind the exact project")
+			}
+		})
+	}
+}
