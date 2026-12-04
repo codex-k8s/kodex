@@ -4250,6 +4250,26 @@ const ru = {
     corePromptProtected:
       "Core prompt поставляется платформой и не может быть заменён.",
     noIncidents: "Активных инцидентов нет.",
+    maintenance: {
+      title: "Режим обслуживания",
+      open: "Новые запуски доступны",
+      closed: "Новые запуски приостановлены",
+      openHint:
+        "Приостановите новые запуски, чтобы дать выполняющимся завершиться.",
+      closedHint:
+        "Выполняющиеся запуски могут завершиться. Очередь продолжит работу после выхода из режима обслуживания.",
+      active: "Уже начали исполнение",
+      queued: "Ожидают исполнения",
+      enable: "Включить обслуживание",
+      resume: "Выключить обслуживание",
+      enableConfirm:
+        "Выполняющиеся запуски продолжат работу. Новые запуски и первая попытка из очереди будут приостановлены.",
+      resumeConfirm:
+        "Ожидающие запуски снова смогут начать работу, новые запуски станут доступны.",
+      reconcile: "Проверить состояние",
+      changedDuringConfirm:
+        "Режим изменился, пока окно было открыто. Проверьте текущее состояние и повторите действие.",
+    },
     releaseUpdate: {
       title: "Обновления",
       channel: "Канал",
@@ -5212,6 +5232,8 @@ const ru = {
     DEAD_LETTER: "Требуется вмешательство",
   },
   errors: {
+    INSTALLATION_MAINTENANCE:
+      "Идёт обслуживание. Запустите задачу после его завершения.",
     REALTIME_OFFLINE:
       "Соединение с платформой восстанавливается. Изменения временно недоступны.",
     IMAGE_ARTIFACT_NOT_CURRENT:
@@ -9450,6 +9472,25 @@ const en = {
     corePromptProtected:
       "The core prompt is shipped with the platform and cannot be replaced.",
     noIncidents: "No active incidents.",
+    maintenance: {
+      title: "Maintenance mode",
+      open: "New runs are enabled",
+      closed: "New runs are paused",
+      openHint: "Pause new runs to let existing work finish.",
+      closedHint:
+        "Active runs can finish. Queued runs will resume when maintenance ends.",
+      active: "Already started",
+      queued: "Waiting to start",
+      enable: "Enable maintenance",
+      resume: "End maintenance",
+      enableConfirm:
+        "Active runs will continue. New runs and queued first attempts will be paused.",
+      resumeConfirm:
+        "Queued runs can start again and new runs will be available.",
+      reconcile: "Check current state",
+      changedDuringConfirm:
+        "The mode changed while the dialog was open. Check its current state and try again.",
+    },
     releaseUpdate: {
       title: "Updates",
       channel: "Channel",
@@ -10408,6 +10449,8 @@ const en = {
     DEAD_LETTER: "Needs intervention",
   },
   errors: {
+    INSTALLATION_MAINTENANCE:
+      "The platform is under maintenance. Start the task after maintenance ends.",
     REALTIME_OFFLINE:
       "The platform connection is recovering. Changes are temporarily unavailable.",
     IMAGE_ARTIFACT_NOT_CURRENT:

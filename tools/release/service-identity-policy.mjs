@@ -12,9 +12,10 @@ const trustedControllerReads = new Map([
   ["platform.role-images.supply-work.get", "/controlplane.v1.RoleImageService/GetImageSupplyWorkAvailability"],
 ]);
 // Шлюз trusted-cluster вызывает только эти методы напрямую по mTLS и с учётными данными пользователя.
-const trustedWebBranding = new Map([
+const trustedWebOrganization = new Map([
   ["platform.query.branding.get", "/controlplane.v1.PlatformQueryService/GetBranding"],
   ["platform.command.branding.update", "/controlplane.v1.PlatformCommandService/UpdateBranding"],
+  ["platform.command.maintenance.set", "/controlplane.v1.PlatformCommandService/SetMaintenanceMode"],
 ]);
 // Выделенные операции личного канала требуют проверенного пользователя и точного проекта.
 const trustedWebPersonalTelegram = new Map([
@@ -41,7 +42,7 @@ export function buildServicePolicy(source, classification) {
     const local = record.trusted_binding;
     if (local) {
       const projectMethod = trustedWebPersonalTelegram.get(record.operation_id);
-      const webMethod = projectMethod ?? trustedWebBranding.get(record.operation_id);
+      const webMethod = projectMethod ?? trustedWebOrganization.get(record.operation_id);
       const expected = {
         actor_mode: webMethod ? "USER_CREDENTIAL_REQUIRED" : "SERVICE_OWNER_RESOLVED",
         caller_spiffe_id: "spiffe://kodex.local/ns/kodex-system/sa/" + (webMethod ? "control-api-gateway" : "image-admission-controller"),

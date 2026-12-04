@@ -717,6 +717,13 @@ func (repository *Repository) ClaimDueSchedules(ctx context.Context, principal v
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	maintenance, err := lockMaintenanceAdmission(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if maintenance {
+		return nil, nil
+	}
 	var now time.Time
 	if err := tx.QueryRow(ctx, queryWorkersScheduleClock).Scan(&now); err != nil {
 		return nil, errs.ErrUnavailable

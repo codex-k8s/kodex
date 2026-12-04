@@ -541,6 +541,19 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.command.maintenance.set",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "trusted_binding": {
+        "actor_mode": "USER_CREDENTIAL_REQUIRED",
+        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
+        "full_method": "/controlplane.v1.PlatformCommandService/SetMaintenanceMode",
+        "operation_id": "platform.command.maintenance.set",
+        "permission": "platform.command.maintenance.set",
+        "project_required": false
+      },
+      "trusted_binding_sha256": "a55716db7d8f5296aaac61d1b997bf3409b68ad86458198cac68ec7e3d46060f"
+    },
+    {
       "operation_id": "platform.command.managed-configurations.copy",
       "source_binding_sha256": "51d0bcedde623b51b1659da63cf8705c51b210f6ed7bde83c6e82f9350a35291",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"

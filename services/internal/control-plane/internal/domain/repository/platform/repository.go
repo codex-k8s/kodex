@@ -58,6 +58,16 @@ type Administration struct {
 	Incidents            []entity.Incident
 	ObservedAt           time.Time
 	ReleaseUpdate        *ReleaseUpdate
+	Maintenance          *MaintenanceState
+}
+
+// MaintenanceState contains the versioned installation admission and a snapshot of run counts while closed.
+// MaintenanceState содержит версию допуска установки и снимок числа запусков при закрытом допуске.
+type MaintenanceState struct {
+	Enabled                bool
+	Version                int64
+	ChangedAt              time.Time
+	ActiveRuns, QueuedRuns int64
 }
 
 // ReleaseUpdate contains the safe, installation-level observation available to organization administrators.

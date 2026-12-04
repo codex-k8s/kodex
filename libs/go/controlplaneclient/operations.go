@@ -56,6 +56,10 @@ const ReadBrandingOperation = "platform.query.branding.get"
 // UpdateBrandingOperation выбирает версионную замену оформления организации.
 const UpdateBrandingOperation = "platform.command.branding.update"
 
+// SetMaintenanceModeOperation identifies the installation administrator's versioned admission change.
+// SetMaintenanceModeOperation обозначает версионное изменение допуска администратором установки.
+const SetMaintenanceModeOperation = "platform.command.maintenance.set"
+
 // ReadPersonalTelegramDestinationOperation selects the owner-only project notification destination.
 // ReadPersonalTelegramDestinationOperation выбирает собственный адрес уведомлений в проекте.
 const ReadPersonalTelegramDestinationOperation = "platform.query.telegram-personal-destination.get"
@@ -74,6 +78,7 @@ func ControlAPIGatewayOperations() map[string]string {
 	return map[string]string{
 		ReadBrandingOperation:                                     controlplanev1.PlatformQueryService_GetBranding_FullMethodName,
 		UpdateBrandingOperation:                                   controlplanev1.PlatformCommandService_UpdateBranding_FullMethodName,
+		SetMaintenanceModeOperation:                               controlplanev1.PlatformCommandService_SetMaintenanceMode_FullMethodName,
 		ReadPersonalTelegramDestinationOperation:                  controlplanev1.PlatformQueryService_GetPersonalTelegramDestination_FullMethodName,
 		ConfigurePersonalTelegramDestinationOperation:             controlplanev1.PlatformCommandService_ConfigurePersonalTelegramDestination_FullMethodName,
 		RevokePersonalTelegramDestinationOperation:                controlplanev1.PlatformCommandService_RevokePersonalTelegramDestination_FullMethodName,

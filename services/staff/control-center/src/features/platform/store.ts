@@ -83,6 +83,7 @@ import {
   removePlatformMembership,
   updateAgent,
   updateBranding,
+  setMaintenanceMode,
   updateIntegrationConnection,
   updateProject,
   updateRoleImageRecipe,
@@ -111,6 +112,7 @@ import type {
   IntegrationGrantInput,
   IntegrationDefinition,
   InstructionVersion,
+  MaintenanceState,
   ManagedConfigurationSummary,
   Membership,
   NextAction,
@@ -1664,10 +1666,63 @@ export const usePlatformStore = defineStore("platform", () => {
       async () =>
         (await unwrap(getAdministration({ signal: requestSignal() }))).data,
       (value) => {
+        const previous = administration.value?.maintenance;
+        if (
+          previous &&
+          value.maintenance &&
+          previous.version > value.maintenance.version
+        )
+          value = { ...value, maintenance: previous };
         administration.value = value;
         assistant.value = value.assistant;
       },
     );
+  }
+
+  async function refreshMaintenance(): Promise<MaintenanceState | undefined> {
+    const signal = ownerRequestSignal();
+    const { data } = await unwrap(
+      getAdministration({ signal: requestSignal(signal), cache: "no-store" }),
+    );
+    assertOwnerRequest(signal);
+    const previous = administration.value;
+    if (
+      previous &&
+      (!data.maintenance ||
+        !previous.maintenance ||
+        data.maintenance.version >= previous.maintenance.version)
+    )
+      administration.value = { ...previous, maintenance: data.maintenance };
+    return administration.value?.maintenance;
+  }
+
+  async function saveMaintenance(
+    enabled: boolean,
+    version: number,
+    key: string,
+  ): Promise<void> {
+    const signal = ownerRequestSignal();
+    const { data: receipt } = await mutateWithRetry(
+      (headers) =>
+        setMaintenanceMode({
+          headers: versionedHeaders(headers),
+          body: { enabled },
+          signal: requestSignal(signal),
+        }),
+      version,
+      key,
+    );
+    assertOwnerRequest(signal);
+    const current = await refreshMaintenance();
+    assertOwnerRequest(signal);
+    if (
+      !current ||
+      !Number.isSafeInteger(receipt.version) ||
+      receipt.version <= version ||
+      current.version < receipt.version ||
+      (current.version === receipt.version && current.enabled !== enabled)
+    )
+      throw new Error("Maintenance readback does not match the saved version");
   }
 
   async function loadAudit(
@@ -3446,6 +3501,8 @@ export const usePlatformStore = defineStore("platform", () => {
     savePlatformMembership,
     revokePlatformMembership,
     loadAdministration,
+    refreshMaintenance,
+    saveMaintenance,
     loadBranding,
     saveBranding,
     loadAudit,

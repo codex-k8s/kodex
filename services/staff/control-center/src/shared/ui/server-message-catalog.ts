@@ -1058,6 +1058,10 @@ export const serverTokenTranslations = {
   MEMORY_RECORD_CHANGED: ["Запись памяти изменена", "Memory record changed"],
   NEW_ASSISTANT_CONVERSATION: ["Новый диалог", "New conversation"],
   OIDC_USER_NAME: ["Пользователь", "User"],
+  INSTALLATION_MAINTENANCE_CHANGED: [
+    "Изменён режим обслуживания",
+    "Maintenance mode changed",
+  ],
   ONBOARDING_COMPLETED: [
     "Начальная настройка завершена",
     "Initial setup completed",

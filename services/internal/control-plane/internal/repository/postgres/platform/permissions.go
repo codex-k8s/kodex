@@ -25,6 +25,9 @@ import (
 // capability/grant enablement и retry/publication/binding действия проходят свежие проверки до
 // сохранения устаревших прав receipt replay.
 func (repository *Repository) authorizeCommand(ctx context.Context, tx pgx.Tx, current scope, input command.Command) error {
+	if input.Kind == command.SetMaintenanceMode {
+		return repository.authorizeMaintenanceChange(ctx, tx, current, input)
+	}
 	if input.Kind == command.UpdateBranding {
 		if input.Principal.CallerWorkload != "control-api-gateway" || input.Principal.Permission != "platform.command.branding.update" || current.authorityProjectID != "" {
 			return errs.ErrForbidden

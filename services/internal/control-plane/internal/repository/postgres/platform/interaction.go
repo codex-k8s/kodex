@@ -533,6 +533,13 @@ func (repository *Repository) acceptInteractionInbound(ctx context.Context, tx p
 	if err := repository.requireAccess(ctx, tx, scope, permission, entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: selected.targetKind, ResourceRef: selected.targetRef}); err != nil {
 		return commandOutcome{}, err
 	}
+	maintenance, err := lockMaintenanceAdmission(ctx, tx)
+	if err != nil {
+		return commandOutcome{}, err
+	}
+	if maintenance {
+		return commandOutcome{}, errs.ErrInstallationMaintenance
+	}
 	nested := input
 	nested.Kind = command.LaunchRun
 	nested.Payload = command.LaunchRunInput{

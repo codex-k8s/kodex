@@ -437,4 +437,30 @@ jq -e --slurpfile predecessor "$branding_candidate" '
       == $predecessor[0])
 ' "$personal_telegram_candidate" >/dev/null || fail 'personal Telegram policy changes a predecessor binding'
 
+maintenance_candidate="$temporary_directory/authority-policy-maintenance.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$maintenance_candidate" --policy-revision 114 \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$personal_telegram_candidate" '
+  "platform.command.maintenance.set" as $operation |
+  .policy_revision == 114 and
+  ([.policy.operation_bindings[] | select(.operation_id == $operation)] |
+    length == 1 and all(.[];
+      .caller_workload_id == "control-api-gateway" and
+      .target_workload_id == "control-plane" and
+      .full_method == "/controlplane.v1.PlatformCommandService/SetMaintenanceMode" and
+      .authority_proof_producer_id == "control-plane.oidc" and
+      .authority_sources == ["OIDC_SESSION", "DOMAIN_STATE"] and
+      .permission == $operation and
+      .project_required == false and
+      .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"FORBIDDEN",attempt:"FORBIDDEN",
+        version:"REQUIRED",idempotency:"REQUIRED"})) and
+  ((.policy_revision = 113 |
+     .policy.operation_bindings |= map(select(.operation_id != $operation)) |
+     .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. != $operation)))
+      == $predecessor[0])
+' "$maintenance_candidate" >/dev/null || fail 'maintenance policy changes a predecessor binding'
+
 printf 'Authority policy codegen tests passed\n'

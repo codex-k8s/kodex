@@ -213,6 +213,10 @@ func (repository *Repository) Ready(ctx context.Context) error {
 	if schemaVersion != 1 {
 		return errors.New("control-plane schema version is unsupported")
 	}
+	var maintenance platformrepo.MaintenanceState
+	if err := repository.pool.QueryRow(ctx, queryMaintenanceState).Scan(&maintenance.Enabled, &maintenance.Version, &maintenance.ChangedAt); err != nil || maintenance.Version < 1 {
+		return errors.New("installation maintenance schema is unavailable")
+	}
 	var draftsReady bool
 	if repository.pool.QueryRow(ctx, querySecretDraftReadiness).Scan(&draftsReady) != nil || !draftsReady {
 		return errors.New("runtime secret draft schema is unavailable")

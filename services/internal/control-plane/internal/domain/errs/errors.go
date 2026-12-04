@@ -46,6 +46,9 @@ var (
 	// ErrPersonalModelAccountRequired blocks launch without an eligible account owned by the initiator.
 	// ErrPersonalModelAccountRequired блокирует запуск без подходящего личного аккаунта инициатора.
 	ErrPersonalModelAccountRequired = errors.New("an authorized personal model account is required")
+	// ErrInstallationMaintenance pauses fresh run admission while preserving accepted work and receipts.
+	// ErrInstallationMaintenance закрывает допуск новых запусков, сохраняя принятые работы и квитанции.
+	ErrInstallationMaintenance = errors.New("installation maintenance pauses new runs")
 	// ErrCapabilityRequired marks an operation whose required platform capability is not enabled; it does not authorize enabling that capability.
 	// ErrCapabilityRequired обозначает операцию с невключённой обязательной возможностью платформы; права включить эту возможность ошибка не даёт.
 	ErrCapabilityRequired = errors.New("required capability is not enabled")
