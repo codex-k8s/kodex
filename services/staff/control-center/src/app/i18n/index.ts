@@ -3732,7 +3732,7 @@ const ru = {
       permission: "Действие",
       choosePermission: "Выберите полномочие",
       role: "Предлагаемая роль",
-      chooseRole: "Выберите роль для read-only симуляции",
+      chooseRole: "Выберите роль для сравнения",
       actions: {
         QUERY: "Проверить все действия",
         EXPLAIN: "Объяснить решение",
@@ -3760,6 +3760,10 @@ const ru = {
     roleKinds: {
       SYSTEM: "Системные роли",
       CUSTOM: "Пользовательские роли",
+    },
+    roleKind: {
+      SYSTEM: "Системная",
+      CUSTOM: "Пользовательская",
     },
     risk: {
       READ: "Чтение",
@@ -8941,7 +8945,7 @@ const en = {
       permission: "Action",
       choosePermission: "Choose a permission",
       role: "Proposed role",
-      chooseRole: "Choose a role for read-only simulation",
+      chooseRole: "Choose a role to compare",
       actions: {
         QUERY: "Check all actions",
         EXPLAIN: "Explain decision",
@@ -8966,6 +8970,7 @@ const en = {
       SERVICE: "Service subject",
     },
     roleKinds: { SYSTEM: "System roles", CUSTOM: "Custom roles" },
+    roleKind: { SYSTEM: "System", CUSTOM: "Custom" },
     risk: { READ: "Read", WRITE: "Write", APPROVE: "Approve", ADMIN: "Admin" },
     scope: {
       kind: "Scope kind",

@@ -2,7 +2,7 @@ import { createI18n } from "vue-i18n";
 import { describe, expect, it } from "vitest";
 
 import type {
-  AccessRole,
+  AccessRoleVersion,
   AccessSubject,
 } from "@/shared/api/generated/openapi/types.gen";
 import {
@@ -62,24 +62,51 @@ describe("подписи и выбор в элементах доступа", ()
       ref: "subject",
       displayName: "Участник",
     } as AccessSubject;
-    const role = {
-      ref: "role",
-      currentVersion: {
-        ref: "version",
-        name: "Редактор",
-        description: "Описание",
-        revision: 3,
-      },
-    } as AccessRole;
+    const version = {
+      ref: "version",
+      roleRef: "role",
+      name: "Редактор",
+      description: "Описание",
+      revision: 3,
+      allowedScopes: ["PROJECT"],
+      createdAt: "2026-09-03T08:13:18Z",
+    } as AccessRoleVersion;
     expect(accessSubjectOption(subject)).toEqual({
       ref: "subject",
       title: "Участник",
     });
-    const labels = { title: "Редактор", description: "Описание", meta: "v3" };
-    expect(accessRoleOption(role, "ROLE")).toEqual({ ref: "role", ...labels });
-    expect(accessRoleOption(role, "VERSION")).toEqual({
-      ref: "version",
-      ...labels,
-    });
+    const translate = (key: string) =>
+      ({
+        "access.roleKind.CUSTOM": "Пользовательская",
+        "access.scope.values.PROJECT": "Проект",
+      })[key] ?? key;
+    const roleOption = accessRoleOption(
+      version,
+      version.roleRef,
+      "CUSTOM",
+      translate,
+      "ru",
+    );
+    const versionOption = accessRoleOption(
+      version,
+      version.ref,
+      "CUSTOM",
+      translate,
+      "ru",
+    );
+    expect(roleOption).toMatchObject({ ref: "role", title: "Редактор" });
+    expect(versionOption).toEqual({ ...roleOption, ref: "version" });
+    expect(versionOption.description).toMatch(
+      /^v3 · Пользовательская · Проект · /,
+    );
+    expect(versionOption.tooltip).toContain("\nОписание");
+    const other = {
+      ...version,
+      ref: "other",
+      createdAt: "2026-09-03T08:13:19Z",
+    };
+    expect(
+      accessRoleOption(other, other.ref, "CUSTOM", translate, "ru").description,
+    ).not.toBe(versionOption.description);
   });
 });

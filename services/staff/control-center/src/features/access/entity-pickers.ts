@@ -1,7 +1,4 @@
-import {
-  accessRoleOption,
-  accessSubjectOption,
-} from "@/features/access/picker-presentation";
+import { accessSubjectOption } from "@/features/access/picker-presentation";
 import { requestSignal } from "@/shared/api/client";
 import {
   listAccessRoles,
@@ -81,12 +78,12 @@ export function accessSubjectOptions(
 }
 
 export function accessRoleOptions(
+  option: (item: AccessRole) => AsyncEntityOption,
   query: string,
   pageToken: string | undefined,
   signal: AbortSignal,
   pageSize = 20,
   capture?: AccessRoleCapture,
-  value: "ROLE" | "VERSION" = "ROLE",
 ): Promise<AsyncEntityOptionPage> {
   return loadPickerOptions(
     () =>
@@ -99,7 +96,7 @@ export function accessRoleOptions(
         },
         signal: requestSignal(signal),
       }),
-    (item) => accessRoleOption(item, value),
+    option,
     capture,
   );
 }

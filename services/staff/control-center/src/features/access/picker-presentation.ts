@@ -1,5 +1,6 @@
 import type {
-  AccessRole,
+  AccessRoleKind,
+  AccessRoleVersion,
   AccessSubject,
 } from "@/shared/api/generated/openapi/types.gen";
 import type { AsyncEntityOption } from "@/shared/ui/async-entity-picker";
@@ -27,15 +28,36 @@ export function accessSubjectOption(subject: AccessSubject): AsyncEntityOption {
   return { ref: subject.ref, title: subject.displayName };
 }
 
-// accessRoleOption выбирает ref роли или конкретной версии по назначению формы.
+// accessRoleOption показывает версию и область роли, сохраняя точную ссылку выбора.
 export function accessRoleOption(
-  role: AccessRole,
-  value: "ROLE" | "VERSION",
+  version: AccessRoleVersion,
+  ref: string,
+  kind: AccessRoleKind | undefined,
+  translate: (key: string) => string,
+  locale: string,
 ): AsyncEntityOption {
+  const created = new Date(version.createdAt);
+  const published = Number.isFinite(created.getTime())
+    ? new Intl.DateTimeFormat(locale, {
+        dateStyle: "short",
+        timeStyle: "medium",
+      }).format(created)
+    : "";
+  const scopes = version.allowedScopes
+    .map((scope) => translate(`access.scope.values.${scope}`))
+    .join(", ");
+  const description = [
+    `v${String(version.revision)}`,
+    kind && translate(`access.roleKind.${kind}`),
+    scopes,
+    published,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return {
-    ref: value === "VERSION" ? role.currentVersion.ref : role.ref,
-    title: role.currentVersion.name,
-    description: role.currentVersion.description,
-    meta: `v${String(role.currentVersion.revision)}`,
+    ref,
+    title: version.name,
+    description,
+    tooltip: [description, version.description].filter(Boolean).join("\n"),
   };
 }

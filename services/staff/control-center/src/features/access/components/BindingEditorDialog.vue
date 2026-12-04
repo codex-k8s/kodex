@@ -27,6 +27,8 @@ import type {
   AccessBindingChangeInput,
   AccessBindingInput,
   AccessRole,
+  AccessRoleKind,
+  AccessRoleVersion,
   AccessSubject,
   Agent,
   IntegrationConnection,
@@ -63,6 +65,7 @@ const emit = defineEmits<{
   "load-project-resources": [projectRef: string];
 }>();
 const i18n = useI18n();
+const locale = i18n.locale;
 const pickerLabels = createPickerLabels((key) => i18n.t(key));
 const permissionMessages = computed(() =>
   i18n.tm("access.permissionsRegistry"),
@@ -76,6 +79,13 @@ const selectedRole = computed(
     roleRows.get(form.roleVersionRef) ??
     props.roles.find((role) => role.currentVersion.ref === form.roleVersionRef),
 );
+const selectedVersion = computed(() => {
+  const pinned = props.binding?.roleVersion;
+  return (
+    selectedRole.value?.currentVersion ??
+    (pinned?.ref === form.roleVersionRef ? pinned : undefined)
+  );
+});
 const selectedSubject = computed(
   () =>
     subjectRows.get(form.subjectRef) ??
@@ -87,13 +97,19 @@ const selectedSubjectOption = computed<AsyncEntityOption | undefined>(() =>
     : undefined,
 );
 const selectedRoleOption = computed<AsyncEntityOption | undefined>(() =>
-  selectedRole.value
-    ? accessRoleOption(selectedRole.value, "VERSION")
+  selectedVersion.value
+    ? roleVersionOption(
+        selectedVersion.value,
+        selectedRole.value?.kind ??
+          props.roles.find(
+            (role) => role.ref === selectedVersion.value?.roleRef,
+          )?.kind,
+      )
     : undefined,
 );
 const rolePermissions = computed(() =>
   props.permissions.filter((permission) =>
-    selectedRole.value?.currentVersion.permissionKeys.includes(permission.key),
+    selectedVersion.value?.permissionKeys.includes(permission.key),
   ),
 );
 const unavailablePermissionKeys = computed(() => {
@@ -101,7 +117,7 @@ const unavailablePermissionKeys = computed(() => {
     props.permissions.map((permission) => permission.key),
   );
   return (
-    selectedRole.value?.currentVersion.permissionKeys.filter(
+    selectedVersion.value?.permissionKeys.filter(
       (key) => !available.has(key),
     ) ?? []
   );
@@ -125,9 +141,7 @@ const valid = computed(
     Boolean(form.roleVersionRef) &&
     permissionRegistryComplete.value &&
     validScope(form.scope) &&
-    selectedRole.value?.currentVersion.allowedScopes.includes(
-      form.scope.kind,
-    ) &&
+    selectedVersion.value?.allowedScopes.includes(form.scope.kind) &&
     (!form.validFrom || !form.validUntil || form.validFrom < form.validUntil),
 );
 
@@ -195,14 +209,21 @@ function loadRoles(
   pageSize?: number,
 ): Promise<AsyncEntityOptionPage> {
   return accessRoleOptions(
+    (role) => roleVersionOption(role.currentVersion, role.kind),
     query,
     cursor,
     signal,
     pageSize,
     (items) =>
       items.forEach((item) => roleRows.set(item.currentVersion.ref, item)),
-    "VERSION",
   );
+}
+
+function roleVersionOption(
+  version: AccessRoleVersion,
+  kind?: AccessRoleKind,
+): AsyncEntityOption {
+  return accessRoleOption(version, version.ref, kind, i18n.t, locale.value);
 }
 
 watch(
@@ -285,6 +306,7 @@ watch(
           <span>{{ $t("access.bindingEditor.role") }}</span>
           <AsyncEntityPicker
             :model-value="form.roleVersionRef"
+            :context-key="locale"
             :selected="selectedRoleOption"
             :load-page="loadRoles"
             :labels="
@@ -312,26 +334,22 @@ watch(
           :agents="agents"
           :workflows="workflows"
           :integrations="integrations"
-          :allowed-scopes="selectedRole?.currentVersion.allowedScopes"
+          :allowed-scopes="selectedVersion?.allowedScopes"
           :allowed-resource-kinds="allowedResourceKinds"
           :busy="busy"
           @load-project-resources="emit('load-project-resources', $event)"
         />
       </div>
 
-      <section v-if="selectedRole" class="selected-role-summary">
+      <section v-if="selectedVersion" class="selected-role-summary">
         <header>
           <div>
-            <strong>{{ selectedRole.currentVersion.name }}</strong>
-            <small>
-              {{ $t("access.roleKinds." + selectedRole.kind) }} · v{{
-                selectedRole.currentVersion.revision
-              }}
-            </small>
+            <strong>{{ selectedVersion.name }}</strong>
+            <small>{{ selectedRoleOption?.description }}</small>
           </div>
           <span>{{
             $t("access.bindingEditor.operationCount", {
-              count: selectedRole.currentVersion.permissionKeys.length,
+              count: selectedVersion.permissionKeys.length,
             })
           }}</span>
         </header>
