@@ -73,7 +73,12 @@ for (const width of [390, 768, 1280, 1440, 1920, 2560, 2900]) {
           ),
         )
         .toBe(true);
-      await dialog.locator(".assistant-drawer__header > .icon-button").click();
+      await dialog
+        .getByRole("button", {
+          name: locale === "ru" ? "Закрыть" : "Close",
+          exact: true,
+        })
+        .click();
       await expect(dialog).toHaveCount(0);
       await expect(launcher).toBeFocused();
       expect(failures).toEqual([]);
