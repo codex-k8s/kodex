@@ -33,7 +33,14 @@ for (const width of [390, 768, 1280, 1440, 1920, 2560, 2900]) {
       await expect(page.locator("[data-picker-requests]")).toHaveText("2");
       await page.keyboard.press("Escape");
       await expect(page.locator(".async-picker__trigger")).toBeFocused();
-      await page.locator(".assistant-fab").click();
+      const launcher = page.locator(
+        "#ui-proof-assistant-launcher .assistant-fab",
+      );
+      await expect(launcher).toHaveCSS(
+        "position",
+        width > 900 ? "static" : "fixed",
+      );
+      await launcher.click();
       const dialog = page.locator("#assistant-workspace");
       await expect(dialog).toBeVisible();
       const geometry = await dialog.boundingBox();
@@ -66,8 +73,14 @@ for (const width of [390, 768, 1280, 1440, 1920, 2560, 2900]) {
           ),
         )
         .toBe(true);
-      await dialog.locator(".assistant-drawer__header > .icon-button").click();
+      await dialog
+        .getByRole("button", {
+          name: locale === "ru" ? "Закрыть" : "Close",
+          exact: true,
+        })
+        .click();
       await expect(dialog).toHaveCount(0);
+      await expect(launcher).toBeFocused();
       expect(failures).toEqual([]);
     });
   }

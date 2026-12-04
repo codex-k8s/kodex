@@ -438,6 +438,9 @@ p {
   color: var(--accent-strong);
   background: var(--accent-soft);
 }
+.assistant-launcher-slot {
+  display: contents;
+}
 .topbar-actions {
   display: flex;
   flex: 0 0 auto;
