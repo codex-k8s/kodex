@@ -99,7 +99,14 @@ let preferredGateRef =
   typeof route.query.gateRef === "string" ? route.query.gateRef : "";
 const view = ref<"PENDING" | "HISTORY">("PENDING");
 const search = ref("");
+const searchInput = ref<HTMLInputElement>();
 const searchId = useId();
+const hasSearch = computed(() => search.value.trim().length > 0);
+
+function clearSearch(): void {
+  search.value = "";
+  searchInput.value?.focus();
+}
 const catalog = useGateCatalog();
 const gateProjects = useGateProjects();
 const decisionProjects = computed(() =>
@@ -444,6 +451,7 @@ watch(search, () => {
   clearTimeout(searchTimer);
   addressedGate.value = undefined;
   catalog.reset();
+  catalog.loading.value = true;
   searchTimer = setTimeout(() => {
     if (pageMounted) void loadCatalog();
   }, 250);
@@ -764,10 +772,11 @@ const serverMessage = useServerMessage();
         ><span>{{ $t("decisions.search") }}</span
         ><input
           :id="searchId"
+          ref="searchInput"
           v-model="search"
           name="decision-search"
           type="search"
-          :placeholder="$t('decisions.search')"
+          :placeholder="$t('decisions.searchPlaceholder')"
           maxlength="200"
       /></label>
       <span
@@ -805,24 +814,33 @@ const serverMessage = useServerMessage();
       :empty="visibleItems.length === 0 && !selected"
       :empty-title="
         $t(
-          view === 'PENDING'
-            ? 'decisions.emptyTitle'
-            : 'decisions.historyEmpty',
+          hasSearch
+            ? 'decisions.searchEmpty'
+            : view === 'PENDING'
+              ? 'decisions.emptyTitle'
+              : 'decisions.historyEmpty',
         )
       "
       :empty-text="
         $t(
-          view === 'PENDING'
-            ? projectFilter
-              ? 'decisions.emptyText'
-              : 'decisions.emptyTextAll'
-            : projectFilter
-              ? 'decisions.historyEmptyText'
-              : 'decisions.historyEmptyTextAll',
+          hasSearch
+            ? 'decisions.searchEmptyText'
+            : view === 'PENDING'
+              ? projectFilter
+                ? 'decisions.emptyText'
+                : 'decisions.emptyTextAll'
+              : projectFilter
+                ? 'decisions.historyEmptyText'
+                : 'decisions.historyEmptyTextAll',
         )
       "
       @retry="loadCatalog()"
     >
+      <template v-if="hasSearch" #empty-action>
+        <button class="button" type="button" @click="clearSearch">
+          {{ $t("decisions.clearSearch") }}
+        </button>
+      </template>
       <div class="decision-inbox">
         <div ref="decisionListRoot" class="decision-list">
           <section v-for="group in groups" :key="group.key">
@@ -1352,7 +1370,6 @@ const serverMessage = useServerMessage();
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   margin-bottom: 14px;
 }
@@ -1366,8 +1383,8 @@ const serverMessage = useServerMessage();
   position: relative;
   display: block;
   min-width: 0;
-  max-width: 100%;
-  width: 240px;
+  max-width: min(100%, 480px);
+  flex: 1 1 340px;
   font-size: 0.78rem;
   font-weight: 600;
 }
@@ -1410,6 +1427,7 @@ const serverMessage = useServerMessage();
   min-height: var(--control-height);
 }
 .decision-toolbar__count {
+  margin-inline-start: auto;
   color: var(--muted);
 }
 .decision-success {
@@ -1810,6 +1828,10 @@ const serverMessage = useServerMessage();
   .decision-toolbar__filters {
     align-items: stretch;
     flex-direction: column;
+  }
+  .decision-toolbar label {
+    flex: none;
+    width: 100%;
   }
   .decision-view-switch .button {
     flex: 1 1 50%;
