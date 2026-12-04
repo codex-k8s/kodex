@@ -288,6 +288,82 @@ kubectl(){
             self.assertNotEqual(value.returncode,0)
             self.assertIn('upgrade requires',value.stderr)
 
+    def test_published_resume_check_uses_verified_inputs_and_stops_before_writes(self):
+        cluster_uid = '12345678-1000-4000-8000-0123456789ab'
+        namespace_uid = '12345678-2000-4000-8000-0123456789ab'
+        for scenario in ('matching', 'namespace-replaced', 'no-namespace-pin', 'with-preimage'):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                render = root / 'render.yaml'
+                render.write_text(yaml.safe_dump({
+                    'kind': 'ConfigMap', 'metadata': {'name': 'kodex-installation-profile'},
+                    'data': {'profile.json': '{"public_tls":{"mode":"external"}}'},
+                }))
+                receipt = root / 'receipt.json'
+                receipt.write_text('fixture completion receipt\n')
+                receipt.chmod(0o600)
+                kubectl = root / 'kubectl'
+                kubectl.write_text(r'''#!/bin/sh
+case "$*" in
+  'config current-context') printf 'synthetic\n' ;;
+  *'get namespace kube-system '*) printf '%s' "$fixture_cluster" ;;
+  *'get namespace kodex-system '*)
+    if [ "$fixture_scenario" = namespace-replaced ] && [ -f "$fixture_dir/proof" ]; then
+      printf '%s' "$fixture_cluster"
+    else
+      printf '%s' "$fixture_namespace"
+    fi ;;
+  *) printf 'unexpected kubectl\n' >>"$fixture_dir/calls"; exit 91 ;;
+esac
+''')
+                python = root / 'python3'
+                python.write_text(r'''#!/bin/sh
+[ "$1" != -B ] || shift
+case "$1" in
+  -) cat >/dev/null; printf 'legacy\n' ;;
+  */image_policy_inputs.py|*/portable_preflight.py|*/clamav_profile.py|*/ssh_identity_profile.py|*/ssh_qualification_profile.py|*/native_integration_egress.py|*/observability_qualification.py)
+    printf '%s %s\n' "${1##*/}" "$2" >>"$fixture_dir/calls" ;;
+  */authority_registry.py)
+    [ "$2" = preflight-published ] && [ "$3" = --render ] && [ "$4" != "$fixture_dir/render.yaml" ] &&
+      [ "$(sha256sum "$4" | cut -d' ' -f1)" = "$fixture_render_sha" ] &&
+      [ "$7" = --bootstrap-completion-receipt ] && [ "$8" != "$fixture_dir/receipt.json" ] &&
+      [ "$(sha256sum "$8" | cut -d' ' -f1)" = "$fixture_receipt_sha" ] &&
+      [ "$9" = --bootstrap-completion-sha256 ] && [ "${10}" = "$fixture_receipt_sha" ] || exit 92
+    printf 'proof\n' >>"$fixture_dir/calls"
+    touch "$fixture_dir/proof"
+    printf '{"status":"PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED"}\n' ;;
+  *) printf 'unexpected python3\n' >>"$fixture_dir/calls"; exit 93 ;;
+esac
+''')
+                for executable in (kubectl, python):
+                    executable.chmod(0o700)
+                render_sha = hashlib.sha256(render.read_bytes()).hexdigest()
+                receipt_sha = hashlib.sha256(receipt.read_bytes()).hexdigest()
+                env = {'PATH': str(root) + ':' + os.environ['PATH'], 'LANG': 'C', 'fixture_dir': directory,
+                       'fixture_cluster': cluster_uid, 'fixture_namespace': namespace_uid, 'fixture_scenario': scenario,
+                       'fixture_render_sha': render_sha, 'fixture_receipt_sha': receipt_sha}
+                command = ['bash', str(ROOT / 'tools/install/portable-release.sh'), '--mode', 'resume-authority-published',
+                           '--resume-check-only', '--render', str(render), '--render-sha256', render_sha,
+                           '--context', 'synthetic', '--expected-cluster-uid', cluster_uid,
+                           '--bootstrap-completion-receipt', str(receipt), '--bootstrap-completion-sha256', receipt_sha]
+                if scenario != 'no-namespace-pin':
+                    command.extend(['--expected-installation-namespace', namespace_uid])
+                if scenario == 'with-preimage':
+                    command.extend(['--preimage-directory', str(root / 'preimage')])
+                result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+                calls = (root / 'calls').read_text().splitlines() if (root / 'calls').exists() else []
+                self.assertFalse(any(call.startswith('unexpected') for call in calls))
+                self.assertFalse((root / 'preimage').exists())
+                if scenario == 'matching':
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED', result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn('PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED', result.stdout)
+                    reason = 'namespace UID mismatch' if scenario == 'namespace-replaced' else 'resume check requires'
+                    self.assertIn(reason, result.stderr)
+                self.assertEqual('proof' in calls, scenario in ('matching', 'namespace-replaced'))
+
     def test_upgrade_keeps_the_same_render_when_the_input_path_is_replaced(self):
         for mode in ('upgrade', 'prepare-preflight', 'preflight', 'resume-authority-bootstrap',
                      'resume-authority-published', 'resume-workloads', 'readback'):

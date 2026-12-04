@@ -71,6 +71,23 @@ class WizardTest(unittest.TestCase):
         wizard.write_json(self.state / "preflight.json", receipt)
         (self.state / "preflight.json").chmod(0o600)
 
+    def saved_interrupted_installation(self, **overrides):
+        self.saved_preflight(target=TARGET | {"namespaceUID": None})
+        preimage = self.state / "preimage"
+        preimage.mkdir(mode=0o700)
+        marker = preimage / "apply-started.sha256"
+        marker.touch(mode=0o600)
+        marker.write_text(self.config["render_sha256"] + "\n")
+        timestamp = "2026-01-01T00:00:00Z"
+        completion = {"schema": wizard.bootstrap_completion.SCHEMA, "origin": "LIVE_CAPTURE",
+                      "cluster_uid": CLUSTER, "namespace_uid": NAMESPACE, "created_at": timestamp, "evidence": {},
+                      "jobs": [{"name": name, "job_uid": CLUSTER, "desired_sha256": "a" * 64,
+                                "observed_seal": "b" * 64, "completion_time": timestamp}
+                               for name in wizard.bootstrap_completion.JOBS]} | overrides
+        path = preimage / "bootstrap-completion.json"
+        wizard.write_json(path, completion)
+        return path, wizard.checksum(path.read_bytes())
+
     def test_four_profiles_through_shell_plan_without_a_kubeconfig(self):
         for identity in wizard.IDENTITY:
             for tls in wizard.TLS:
@@ -247,6 +264,77 @@ class WizardTest(unittest.TestCase):
         self.assertFalse(preimage.exists())
         self.assertEqual(len(list(self.state.glob("pre-apply-*/preimage/failure.txt"))), 1)
 
+    def test_published_authority_resume_plans_and_rejoins_without_replaying_apply(self):
+        completion = self.saved_interrupted_installation()
+        published = TARGET | {"hasInstallation": True}
+        completed = False
+
+        def native(_, mode, directory, *, target, completion):
+            self.assertEqual(target, published)
+            self.assertEqual(wizard.checksum(completion[0].read_bytes()), completion[1])
+            if mode == "readback" and not completed:
+                raise wizard.Rejected("READBACK_FAILED")
+            if mode == "resume-plan":
+                self.assertEqual(directory, self.state)
+                return {"status": wizard.RESUME_READY}
+            if mode == "resume":
+                self.assertEqual(directory.parent, self.state)
+                self.assertTrue(directory.name.startswith("resume-"))
+                self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+                self.assertFalse((directory / "preimage").exists())
+
+        with patch.object(wizard, "plan", return_value=self.candidate), patch.object(wizard, "target_state", return_value=published), \
+             patch.object(wizard, "installer", side_effect=native) as install:
+            self.assertEqual(wizard.resume_installation(self.config, self.state, check_only=True)["status"], wizard.RESUME_READY)
+            self.assertEqual(list(self.state.glob("resume-*")), [])
+            result = wizard.resume_installation(self.config, self.state)
+            self.assertEqual(result["status"], "RESUMED_AND_READ_BACK")
+            completed = True
+            self.assertEqual(wizard.resume_installation(self.config, self.state)["status"], "READ_BACK")
+        self.assertEqual([call.args[1] for call in install.call_args_list], ["readback", "resume-plan", "readback", "resume", "readback"])
+        self.assertTrue(all(call.kwargs["completion"] == completion for call in install.call_args_list))
+        self.assertEqual(wizard.checksum(completion[0].read_bytes()), completion[1])
+        self.assertEqual([item.name for item in self.state.glob("resume-*")], [result["attempt"]])
+
+    def test_resume_rejects_changed_target_and_missing_or_unproven_completion(self):
+        path, _ = self.saved_interrupted_installation()
+        with patch.object(wizard, "plan", return_value=self.candidate), patch.object(wizard, "installer") as install:
+            for delta in ({"clusterUID": NAMESPACE}, {"namespaceUID": None}, {"namespaceUID": CLUSTER},
+                          {"resolvedKubeconfigSHA256": "0" * 64}, {"oidcCASHA256": "0" * 64}):
+                with self.subTest(delta=delta), patch.object(wizard, "target_state", return_value=TARGET | delta):
+                    with self.assertRaisesRegex(wizard.Rejected, "RESUME_TARGET_MISMATCH"):
+                        wizard.resume_installation(self.config, self.state)
+            with patch.object(wizard, "plan", return_value=self.candidate | {"schemaHeads": {}}):
+                with self.assertRaisesRegex(wizard.Rejected, "RESUME_PLAN_MISMATCH"):
+                    wizard.resume_installation(self.config, self.state)
+            value = json.loads(path.read_bytes())
+            value["origin"] = "RECONCILED_VERIFIED_PREFLIGHT"
+            path.write_text(json.dumps(value))
+            with self.assertRaisesRegex(wizard.Rejected, "RESUME_COMPLETION_RECEIPT_REJECTED"):
+                wizard.resume_installation(self.config, self.state)
+            path.unlink()
+            with self.assertRaisesRegex(wizard.Rejected, "RESUME_COMPLETION_RECEIPT_REQUIRED"):
+                wizard.resume_installation(self.config, self.state)
+            install.assert_not_called()
+
+    def test_interrupted_resume_preserves_attempt_before_retry_and_keeps_native_failure_closed(self):
+        self.saved_interrupted_installation()
+        with patch.object(wizard, "plan", return_value=self.candidate), patch.object(wizard, "target_state", return_value=TARGET), \
+             patch.object(wizard, "installer", side_effect=[
+                 wizard.Rejected("READBACK_FAILED"), wizard.Rejected("RESUME_FAILED"),
+                 wizard.Rejected("READBACK_FAILED"), wizard.Rejected("RESUME_PLAN_FAILED"),
+                 wizard.Rejected("CONNECTION_MATERIAL_CHANGED"),
+             ]) as install:
+            with self.assertRaisesRegex(wizard.Rejected, "RESUME_FAILED"):
+                wizard.resume_installation(self.config, self.state)
+            attempt, = self.state.glob("resume-*")
+            with self.assertRaisesRegex(wizard.Rejected, "RESUME_PLAN_FAILED"):
+                wizard.resume_installation(self.config, self.state, check_only=True)
+            with self.assertRaisesRegex(wizard.Rejected, "CONNECTION_MATERIAL_CHANGED"):
+                wizard.resume_installation(self.config, self.state)
+        self.assertEqual([item for item in self.state.glob("resume-*")], [attempt])
+        self.assertEqual([call.args[1] for call in install.call_args_list], ["readback", "resume", "readback", "resume-plan", "readback"])
+
     def test_preflight_dispatches_native_install_dry_run_and_rejects_missing_tls(self):
         preflight = {"status": "PREFLIGHT_PASSED", "login": "NOT_RUN"}
         with patch.object(wizard, "target_state", return_value=TARGET), patch.object(wizard, "plan", return_value=self.candidate), \
@@ -271,7 +359,7 @@ class WizardTest(unittest.TestCase):
         target = TARGET | {"kubeconfigSHA256": wizard.checksum(kubeconfig.read_bytes()),
                            "resolvedKubeconfigSHA256": wizard.checksum(raw), "oidcCASHA256": wizard.checksum(ca.read_bytes())}
         copies = []
-        def verify(pinned, mode, state, *, target):
+        def verify(pinned, mode, state, *, target, completion):
             kubeconfig.write_bytes(b"different synthetic config")
             ca.write_bytes(b"different synthetic CA")
             copies.extend((Path(pinned["kubeconfig"]), Path(pinned["oidc_ca_file"])))
