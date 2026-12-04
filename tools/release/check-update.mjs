@@ -2,7 +2,10 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, createPublicKey, sign } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdtempSync, openSync,
+  readSync, realpathSync, renameSync, rmSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -169,13 +172,42 @@ function signReleaseManifest(bytes, path, expectedKeySHA256) {
   }
 }
 
-function prepareRelease(values) {
-  const tag = values.tag;
-  if (latestUpdateTag([tag], "rc") !== tag) throw new Error("UPDATE_RELEASE_TAG_REJECTED");
-  const parent = resolve(values["output-parent"]);
+function privateOutputParent(path) {
+  const parent = resolve(path);
   const parentStat = lstatSync(parent);
   if (!parentStat.isDirectory() || parentStat.uid !== process.getuid() ||
       (parentStat.mode & 0o777) !== 0o700) throw new Error("UPDATE_OUTPUT_PARENT_REJECTED");
+  return realpathSync(parent);
+}
+
+function writeVerifiedFile(path, bytes, limit) {
+  writeFileSync(path, bytes, { flag: "wx", mode: 0o600, flush: true });
+  const readback = readBoundedFile(path, limit, true);
+  if (!readback.equals(bytes)) throw new Error("UPDATE_OUTPUT_READBACK_MISMATCH");
+  return readback;
+}
+
+function writeReleaseAssets(directory, files) {
+  const readback = {};
+  for (const [key, { name, limit }] of Object.entries(updateAssets)) {
+    readback[key] = writeVerifiedFile(join(directory, name), files[key], limit);
+  }
+  return readback;
+}
+
+function syncDirectory(directory) {
+  const descriptor = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    fsyncSync(descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+function prepareRelease(values) {
+  const tag = values.tag;
+  if (latestUpdateTag([tag], "rc") !== tag) throw new Error("UPDATE_RELEASE_TAG_REJECTED");
+  const parent = privateOutputParent(values["output-parent"]);
   const ref = ["show-ref", "--verify", "--hash", "--", "refs/tags/" + tag];
   const tagObject = readLocalRevision(ref);
   const sourceSHA = readLocalRevision(["rev-parse", "--verify", "--end-of-options", tagObject + "^{commit}"]);
@@ -206,13 +238,7 @@ function prepareRelease(values) {
 
   const directory = mkdtempSync(join(parent, "kodex-update-" + tag + "-"));
   try {
-    const readback = {};
-    for (const [key, { name, limit }] of Object.entries(updateAssets)) {
-      const path = join(directory, name);
-      writeFileSync(path, files[key], { flag: "wx", mode: 0o600, flush: true });
-      readback[key] = readBoundedFile(path, limit, true);
-      if (!readback[key].equals(files[key])) throw new Error("UPDATE_OUTPUT_READBACK_MISMATCH");
-    }
+    const readback = writeReleaseAssets(directory, files);
     verifyUpdateManifest({
       ...readback, publicKeyPEM, expectedKeySHA256, observedTag: tag, observedSourceSHA: sourceSHA,
     });
@@ -227,11 +253,16 @@ function prepareRelease(values) {
 async function checkPublishedRelease(values, installation) {
   const source = discover(values.channel);
   if (source.status === "NO_RELEASE_TAGS") return source;
+  const { outcome } = await readVerifiedPublishedRelease(values, installation, source);
+  return outcome;
+}
+
+async function readVerifiedPublishedRelease(values, installation, source) {
   const files = await readPublishedUpdate(source.tag);
   // Повторное чтение обнаруживает изменение тега или новый релиз во время загрузки.
   const current = discover(values.channel);
   if (current.tag !== source.tag || current.sourceSHA !== source.sourceSHA) throw new Error("UPDATE_TAG_CHANGED");
-  return check(values, source, files, installation);
+  return { files, outcome: check(values, source, files, installation) };
 }
 
 // Источник определён платформой. Системные и пользовательские git-настройки,
@@ -267,6 +298,17 @@ function discover(channel) {
 
 const scheduledOptions = ["channel", "signer-sha256", "installed", "state-dir"];
 const installationChanged = "UPDATE_INSTALLATION_CHANGED";
+const sameSchemaCandidate = "SAME_SCHEMA_CANDIDATE";
+
+function selectedCandidate(values, outcome) {
+  const candidate = outcome.candidate;
+  if (outcome.status !== sameSchemaCandidate || !candidate ||
+      candidate.tag !== values["candidate-tag"] ||
+      candidate.sourceSHA !== values["candidate-source-sha"] ||
+      candidate.releaseLockSHA256 !== values["candidate-lock-sha256"])
+    throw new Error("UPDATE_CANDIDATE_SELECTION_REJECTED");
+  return candidate;
+}
 
 function checkContext(values, installation) {
   return updateCheckContext(
@@ -307,12 +349,67 @@ function readRecordedCheck(values) {
   );
 }
 
+// Закрепляет проверенные байты кандидата и исходный снимок установки для оператора.
+async function stageRelease(values) {
+  const parent = privateOutputParent(values["output-parent"]);
+  const installation = readInstallation(values.installed);
+  const context = checkContext(values, installation);
+  const readSelection = () => {
+    const report = readUpdateCheck(values["state-dir"], context);
+    selectedCandidate(values, report);
+    return report;
+  };
+  const candidate = readSelection().candidate;
+  const source = discover(context.channel);
+  if (source.tag !== candidate.tag || source.sourceSHA !== candidate.sourceSHA)
+    throw new Error("UPDATE_TAG_CHANGED");
+  const { files, outcome } = await readVerifiedPublishedRelease(values, installation.snapshot, source);
+  selectedCandidate(values, outcome);
+
+  const directory = mkdtempSync(join(parent, "kodex-update-staged-" + candidate.tag + "-"));
+  try {
+    const readback = writeReleaseAssets(directory, files);
+    selectedCandidate(values, check(values, source, readback, installation.snapshot));
+    if (!readInstallation(values.installed).bytes.equals(installation.bytes))
+      throw new Error(installationChanged);
+    const { checkedAt } = readSelection();
+    const receipt = {
+      schema: "kodex.update-stage/v1",
+      checkedAt,
+      ...context,
+      candidate,
+      manifestSHA256: createHash("sha256").update(readback.bytes).digest("hex"),
+      signatureSHA256: createHash("sha256").update(readback.signature).digest("hex"),
+    };
+    const receiptBytes = Buffer.from(JSON.stringify(receipt) + "\n");
+    const temporary = join(directory, ".stage-receipt.tmp");
+    const receiptPath = join(directory, "stage-receipt.json");
+    writeVerifiedFile(temporary, receiptBytes, updateManifestLimit);
+    syncDirectory(directory);
+    renameSync(temporary, receiptPath);
+    syncDirectory(directory);
+    syncDirectory(parent);
+    if (!readBoundedFile(receiptPath, updateManifestLimit, true).equals(receiptBytes))
+      throw new Error("UPDATE_OUTPUT_READBACK_MISMATCH");
+    return { status: "UPDATE_CANDIDATE_STAGED", directory, receipt: receiptPath, ...candidate };
+  } catch (error) {
+    rmSync(directory, { force: true, recursive: true });
+    throw error;
+  }
+}
+
 function main([command, ...args]) {
   if (command === "prepare") {
     return prepareRelease(options(["tag", "release-lock", "release-lock-sha256", "private-key", "signer-sha256", "output-parent"], args));
   }
   if (command === "record")
     return runRecordedCheck(options([...scheduledOptions, "public-key"], args));
+  if (command === "stage") {
+    return stageRelease(options([
+      ...scheduledOptions, "public-key", "output-parent",
+      "candidate-tag", "candidate-source-sha", "candidate-lock-sha256",
+    ], args));
+  }
   if (command === "status") return readRecordedCheck(options(scheduledOptions, args));
   if (command === "discover") return discover(options(["channel"], args).channel);
   if (command === "poll") return checkPublishedRelease(options(["channel", "public-key", "signer-sha256", "installed"], args));

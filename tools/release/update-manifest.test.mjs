@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { assessUpdate, latestUpdateTag, readUpdateTagSnapshot, updateManifestSchema, verifyUpdateManifest } from "./update-manifest.mjs";
+import { recordUpdateCheck, updateCheckContext } from "./update-check-status.mjs";
+import { updateAssets } from "./update-release-source.mjs";
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const profile = "web-only";
@@ -166,6 +168,140 @@ test("штатная команда проверяет release-lock и печа�
   const linked = spawnSync(process.execPath, [cli, "select", "--tags", alias, "--channel", "stable"], { encoding: "utf8", timeout: 10000 });
   assert.equal(linked.status, 1);
   assert.equal(linked.stdout, "");
+});
+
+function stageFixture(t, channel, candidateTag, input, behavior = "") {
+  const directory = mkdtempSync(join(tmpdir(), "kodex-update-stage-test-"));
+  t.after(() => rmSync(directory, { force: true, recursive: true }));
+  const output = join(directory, "output");
+  const state = join(directory, "state");
+  for (const path of [output, state]) mkdirSync(path, { mode: 0o700 });
+  const git = join(directory, "git");
+  const tags = join(directory, "tags");
+  const installedPath = join(directory, "installed");
+  const keyPath = join(directory, "public-key");
+  const installBytes = Buffer.from(JSON.stringify(installed));
+  const context = updateCheckContext(channel, input.expectedKeySHA256, installBytes, installed);
+  const candidate = {
+    tag: candidateTag,
+    sourceSHA,
+    releaseLockSHA256: createHash("sha256").update(input.releaseLock).digest("hex"),
+  };
+  writeFileSync(installedPath, installBytes, { mode: 0o600 });
+  writeFileSync(keyPath, input.publicKeyPEM, { mode: 0o600 });
+  writeFileSync(tags, sourceSHA + "\trefs/tags/" + candidateTag + "\n");
+  writeFileSync(git, `#!${process.execPath}\nprocess.stdout.write(require("node:fs").readFileSync(${JSON.stringify(tags)}));\n`, { mode: 0o700 });
+  for (const [key, { name }] of Object.entries(updateAssets)) {
+    writeFileSync(join(directory, name), input[key]);
+  }
+  const preload = join(directory, "stub-fetch.mjs");
+  writeFileSync(preload, `
+    import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    const origin = ${JSON.stringify("https://github.com/codex-k8s/kodex/releases/download/" + candidateTag + "/")};
+    globalThis.fetch = async (url) => {
+      const name = url.href.slice(origin.length);
+      if (!url.href.startsWith(origin) || !["release-manifest.json", "release-manifest.sig", "release-lock.json"].includes(name))
+        throw new Error("Unexpected fixture URL");
+      if (name === "release-manifest.json") {
+        switch (${JSON.stringify(behavior)}) {
+          case "moved":
+            writeFileSync(${JSON.stringify(tags)}, ${JSON.stringify("e".repeat(40) + "\trefs/tags/" + candidateTag + "\n")});
+            break;
+          case "installed-changed":
+            appendFileSync(${JSON.stringify(installedPath)}, "\\n");
+            break;
+        }
+      }
+      return new Response(readFileSync(join(${JSON.stringify(directory)}, name)));
+    };
+  `);
+  const cli = fileURLToPath(new URL("./check-update.mjs", import.meta.url));
+  const values = {
+    channel, installed: installedPath, "state-dir": state, "output-parent": output,
+    "public-key": keyPath, "signer-sha256": input.expectedKeySHA256,
+    "candidate-tag": candidate.tag, "candidate-source-sha": candidate.sourceSHA,
+    "candidate-lock-sha256": candidate.releaseLockSHA256,
+  };
+  return {
+    output, context, candidate,
+    record: (now = Date.now, status = "SAME_SCHEMA_CANDIDATE") =>
+      recordUpdateCheck(state, context, async () => ({ status, candidate }), now),
+    run: (changes = {}) => spawnSync(process.execPath, [
+      "--import", preload, cli, "stage",
+      ...Object.entries({ ...values, ...changes }).flatMap(([name, value]) => ["--" + name, value]),
+    ], { env: { ...process.env, PATH: directory + ":" + process.env.PATH }, encoding: "utf8", timeout: 10000 }),
+  };
+}
+
+test("оператор сохраняет точные проверенные артефакты и квитанцию stable и RC", async (t) => {
+  for (const [channel, candidateTag] of [["stable", "v1.7.0"], ["rc", tag]]) {
+    const input = fixture(undefined, { tag: candidateTag });
+    const scenario = stageFixture(t, channel, candidateTag, input);
+    const report = await scenario.record();
+    const first = scenario.run();
+    assert.equal(first.status, 0, first.stderr);
+    const result = JSON.parse(first.stdout);
+    assert.equal(result.status, "UPDATE_CANDIDATE_STAGED");
+    assert.equal(result.tag, candidateTag);
+    assert.equal(result.receipt, join(result.directory, "stage-receipt.json"));
+    assert.equal(statSync(result.directory).mode & 0o777, 0o700);
+    assert.deepEqual(readdirSync(result.directory).sort(), [
+      "release-lock.json", "release-manifest.json", "release-manifest.sig", "stage-receipt.json",
+    ]);
+    for (const [key, { name }] of Object.entries(updateAssets)) {
+      const path = join(result.directory, name);
+      assert.deepEqual(readFileSync(path), input[key]);
+      assert.equal(statSync(path).mode & 0o777, 0o600);
+    }
+    const receiptBytes = readFileSync(result.receipt);
+    assert.equal(statSync(result.receipt).mode & 0o777, 0o600);
+    assert.deepEqual(JSON.parse(receiptBytes), {
+      schema: "kodex.update-stage/v1", checkedAt: report.checkedAt, ...scenario.context,
+      candidate: scenario.candidate,
+      manifestSHA256: createHash("sha256").update(input.bytes).digest("hex"),
+      signatureSHA256: createHash("sha256").update(input.signature).digest("hex"),
+    });
+    const retry = scenario.run();
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.notEqual(JSON.parse(retry.stdout).directory, result.directory);
+    assert.deepEqual(readFileSync(result.receipt), receiptBytes);
+  }
+});
+
+test("подготовка отклоняет несовпадающий выбор, устаревший отчёт и смену условий", async (t) => {
+  const input = fixture();
+  const scenario = stageFixture(t, "rc", tag, input);
+  function reject(target, code, changes) {
+    const result = target.run(changes);
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(result.stdout, "");
+    assert.equal(result.stderr.trim(), code);
+    assert.deepEqual(readdirSync(target.output), []);
+  }
+  await scenario.record(() => Date.now() - 3 * 60 * 60 * 1000);
+  reject(scenario, "UPDATE_CANDIDATE_SELECTION_REJECTED");
+  await scenario.record(Date.now, "SCHEMA_CHANGE_REQUIRES_PLAN");
+  reject(scenario, "UPDATE_CANDIDATE_SELECTION_REJECTED");
+  await scenario.record();
+  reject(scenario, "UPDATE_CANDIDATE_SELECTION_REJECTED", { "candidate-lock-sha256": "e".repeat(64) });
+  reject(scenario, "UPDATE_CANDIDATE_SELECTION_REJECTED", { channel: "stable" });
+  chmodSync(scenario.output, 0o755);
+  reject(scenario, "UPDATE_OUTPUT_PARENT_REJECTED");
+
+  for (const [behavior, expected] of [
+    ["moved", "UPDATE_TAG_CHANGED"], ["installed-changed", "UPDATE_INSTALLATION_CHANGED"],
+  ]) {
+    const changed = stageFixture(t, "rc", tag, input, behavior);
+    await changed.record();
+    reject(changed, expected);
+  }
+  const modified = stageFixture(t, "rc", tag, { ...input, signature: Buffer.alloc(64) });
+  await modified.record();
+  reject(modified, "UPDATE_SIGNATURE_REJECTED");
+  const invalidLock = stageFixture(t, "rc", tag, fixture(releaseLock(sourceSHA, { images: [] })));
+  await invalidLock.record();
+  reject(invalidLock, "UPDATE_RELEASE_LOCK_REJECTED");
 });
 
 test("издатель готовит stable и RC с точными байтами lock и подписью для текущего читателя", (t) => {
