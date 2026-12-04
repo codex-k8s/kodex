@@ -4267,6 +4267,8 @@ const ru = {
       resumeConfirm:
         "Ожидающие запуски снова смогут начать работу, новые запуски станут доступны.",
       reconcile: "Проверить состояние",
+      changedDuringConfirm:
+        "Режим изменился, пока окно было открыто. Проверьте текущее состояние и повторите действие.",
     },
     releaseUpdate: {
       title: "Обновления",
@@ -9486,6 +9488,8 @@ const en = {
       resumeConfirm:
         "Queued runs can start again and new runs will be available.",
       reconcile: "Check current state",
+      changedDuringConfirm:
+        "The mode changed while the dialog was open. Check its current state and try again.",
     },
     releaseUpdate: {
       title: "Updates",

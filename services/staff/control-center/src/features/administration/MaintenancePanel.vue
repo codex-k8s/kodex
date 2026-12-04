@@ -6,7 +6,7 @@ import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
 import type { MaintenanceState } from "@/shared/api/generated/openapi/types.gen";
 import { idempotencyKey } from "@/shared/api/mutation";
-import { asProblem, type AppProblem } from "@/shared/api/problem";
+import { AppProblem, asProblem } from "@/shared/api/problem";
 import { requestConfirmation } from "@/shared/ui/confirmation";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
@@ -63,7 +63,17 @@ async function changeMode(): Promise<void> {
     confirmLabel: actionLabel.value,
   });
   confirming.value = false;
-  if (!mounted || !agreed || props.state.version !== version) return;
+  if (!mounted || !agreed) return;
+  if (props.state.version !== version) {
+    problem.value = new AppProblem({
+      status: 412,
+      code: "VERSION_MISMATCH",
+      kind: "conflict",
+      retryable: false,
+      title: t("administration.maintenance.changedDuringConfirm"),
+    });
+    return;
+  }
 
   problem.value = undefined;
   saving.value = true;
@@ -136,23 +146,16 @@ onBeforeUnmount(() => {
     <ProblemNotice v-if="problem" :problem="problem" compact />
     <footer>
       <button
-        v-if="uncertain"
         class="button"
+        :class="{ 'button--primary': !uncertain }"
         type="button"
-        :disabled="refreshing"
-        @click="refresh"
+        :aria-disabled="confirming || saving || refreshing || undefined"
+        :aria-busy="saving || refreshing || undefined"
+        @click="uncertain ? refresh() : changeMode()"
       >
-        {{ $t("administration.maintenance.reconcile") }}
-      </button>
-      <button
-        v-else
-        class="button button--primary"
-        type="button"
-        :disabled="confirming || saving || refreshing"
-        :aria-busy="saving"
-        @click="changeMode"
-      >
-        {{ actionLabel }}
+        {{
+          uncertain ? $t("administration.maintenance.reconcile") : actionLabel
+        }}
       </button>
     </footer>
   </section>
@@ -186,5 +189,9 @@ onBeforeUnmount(() => {
 .maintenance-panel footer {
   display: flex;
   justify-content: flex-end;
+}
+.maintenance-panel button[aria-disabled="true"] {
+  cursor: wait;
+  opacity: 0.6;
 }
 </style>
