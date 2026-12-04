@@ -625,7 +625,7 @@ func (repository *Repository) updateProject(ctx context.Context, tx pgx.Tx, scop
 		return commandOutcome{}, mapWriteError(err)
 	}
 	item.NextActions = []string{"OPEN", "EDIT"}
-	return commandOutcome{result: command.Result{Project: &item}, projectID: projectID, projectRef: item.Ref, resourceKind: "PROJECT", resourceRef: item.Ref, summary: "i18n:PROJECT_UPDATED", platformEvent: "PROJECT_CHANGED"}, nil
+	return commandOutcome{result: command.Result{Project: &item}, projectID: projectID, projectRef: item.Ref, resourceKind: "PROJECT", resourceRef: item.Ref, summary: "i18n:PROJECT_UPDATED", platformEvent: "PROJECT_METADATA_CHANGED", platformAggregateVersion: item.Version}, nil
 }
 
 // changeMembership handles project membership add/change/remove after project resolution and
@@ -2744,7 +2744,7 @@ func boundedStrings(values []string, maximum int) []string {
 // resource kinds, возвращая пустое для неподдерживаемых events, чтобы writer их отклонил.
 func platformEventKind(eventName string) string {
 	switch eventName {
-	case "PROJECT_CHANGED":
+	case "PROJECT_CHANGED", "PROJECT_METADATA_CHANGED":
 		return "PROJECT"
 	case "AGENT_CHANGED", "AGENT_RUNTIME_CHANGED":
 		return "AGENT"

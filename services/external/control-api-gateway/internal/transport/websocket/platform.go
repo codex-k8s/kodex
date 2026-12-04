@@ -19,6 +19,7 @@ const maximumPlatformFrameBytes = 65536
 // platformEventNames — закрытая таблица event-name → resource-kind для разбора сигналов; payload события не может выдумать вид или разрешить доступ к ресурсам.
 var platformEventNames = map[string]string{
 	"PROJECT_CHANGED":                "PROJECT",
+	"PROJECT_METADATA_CHANGED":       "PROJECT",
 	"AGENT_CHANGED":                  "AGENT",
 	"AGENT_RUNTIME_CHANGED":          "AGENT",
 	"ARTIFACT_CHANGED":               "ARTIFACT",
@@ -96,6 +97,10 @@ func decodePlatformSignal(payload []byte, organizationRef string) (platformSigna
 		return platformSignal{}, false
 	}
 	if envelope.ProjectRef != "" && !safeRef.MatchString(envelope.ProjectRef) {
+		return platformSignal{}, false
+	}
+	if envelope.EventName == "PROJECT_METADATA_CHANGED" &&
+		(envelope.ProjectRef == "" || envelope.AggregateRef != envelope.ProjectRef) {
 		return platformSignal{}, false
 	}
 	if revision := envelope.Data.ArtifactRevision; revision != nil {

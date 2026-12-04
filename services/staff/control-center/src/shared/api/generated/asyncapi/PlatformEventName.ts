@@ -2,6 +2,7 @@
 
 export type PlatformEventName =
   | "PROJECT_CHANGED"
+  | "PROJECT_METADATA_CHANGED"
   | "AGENT_CHANGED"
   | "AGENT_RUNTIME_CHANGED"
   | "ARTIFACT_CHANGED"

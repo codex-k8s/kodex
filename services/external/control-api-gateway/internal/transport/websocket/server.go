@@ -763,7 +763,9 @@ func (multiplexer *sessionMultiplexer) applyPlatformSignalWithReaders(ctx contex
 	}
 	// Eligibility and project lifecycle changes require a full owner read, including dependent run, gate and artifact catalogs after purge. SYSTEM_ASSISTANT messages and heartbeat retain the targeted delta/rejoin path.
 	// Изменение допуска и жизненного цикла проекта требует полного чтения владельца, включая зависимые каталоги запусков, решений и файлов после purge. Сообщения и heartbeat SYSTEM_ASSISTANT сохраняют адресный путь delta/rejoin.
-	if signal.Kind == "PROJECT" || signal.EventName == "AGENT_CHANGED" || signal.Kind == "MEMBERSHIP" || signal.Kind == "PLATFORM_MEMBERSHIP" {
+	projectMetadataChanged := signal.EventName == "PROJECT_METADATA_CHANGED"
+	if (signal.Kind == "PROJECT" && !projectMetadataChanged) || signal.EventName == "AGENT_CHANGED" ||
+		signal.Kind == "MEMBERSHIP" || signal.Kind == "PLATFORM_MEMBERSHIP" {
 		return multiplexer.synchronizePlatformWithFloor(ctx, refresh, signal.Sequence)
 	}
 	if platformSignalOutsideScope(signal, multiplexer.projectRef) {
@@ -785,7 +787,7 @@ func (multiplexer *sessionMultiplexer) applyPlatformSignalWithReaders(ctx contex
 	}
 	if err != nil {
 		if status.Code(err) == codes.PermissionDenied {
-			if signal.Kind == "PROVIDER_ACCOUNT" {
+			if signal.Kind == "PROVIDER_ACCOUNT" || projectMetadataChanged {
 				return multiplexer.synchronizePlatformWithFloor(ctx, refresh, signal.Sequence)
 			}
 			if signal.EventName == "RUN_CHANGED" && !refresh(ctx) {
