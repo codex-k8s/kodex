@@ -195,6 +195,22 @@ export async function checkIntegrationPackage(
         };
       }),
     );
+  const pointer = form.locator("input[name$=requiredInputPaths]").first();
+  await expect(pointer).toBeAttached();
+  const pointerValidity = await pointer.evaluate((input: HTMLInputElement) => {
+    const initial = input.value;
+    const validValues = [
+      "/repository_full_name",
+      "repository_full_name",
+      "prefix/repository_full_name",
+    ].map((value) => {
+      input.value = value;
+      return input.checkValidity();
+    });
+    input.value = initial;
+    return validValues;
+  });
+  expect(pointerValidity).toEqual([true, false, false]);
   expect(patterns.length).toBeGreaterThan(0);
   expect(
     patterns.every((result) => result.rejectsInvalid && result.acceptsOriginal),
