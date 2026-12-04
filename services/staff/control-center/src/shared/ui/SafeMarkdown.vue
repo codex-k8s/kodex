@@ -14,7 +14,11 @@ type MarkdownBlock =
   | { type: "unordered-list" | "ordered-list"; items: InlineToken[][] }
   | { type: "table"; header: InlineToken[][]; rows: InlineToken[][][] };
 
-const props = defineProps<{ content: string; literal?: boolean }>();
+const props = defineProps<{
+  content: string;
+  literal?: boolean;
+  hideEffectMarker?: boolean;
+}>();
 const opaqueRefPattern =
   /\b(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}\b/g;
 
@@ -134,23 +138,31 @@ function isTableDivider(line: string): boolean {
   return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell));
 }
 
+function standaloneEffectMarker(line: string): boolean {
+  return (
+    props.hideEffectMarker &&
+    /^ {0,3}<!-- kodex-effect:eff_[0-9a-f]{32} -->[ \t]*$/.test(line)
+  );
+}
+
 function parseBlocks(source: string): MarkdownBlock[] {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const blocks: MarkdownBlock[] = [];
   for (let index = 0; index < lines.length; ) {
     const line = lines[index] ?? "";
-    if (!line.trim()) {
+    if (!line.trim() || standaloneEffectMarker(line)) {
       index += 1;
       continue;
     }
-    if (/^```/.test(line.trim())) {
+    const fence = /^(`{3,}|~{3,})/.exec(line.trim())?.[0];
+    if (fence) {
       const code: string[] = [];
       index += 1;
-      while (
-        index < lines.length &&
-        !/^```/.test((lines[index] ?? "").trim())
-      ) {
-        code.push(lines[index] ?? "");
+      while (index < lines.length) {
+        const codeLine = lines[index] ?? "";
+        const trimmed = codeLine.trim();
+        if (trimmed.startsWith(fence) && /^(`+|~+)$/.test(trimmed)) break;
+        code.push(codeLine);
         index += 1;
       }
       if (index < lines.length) index += 1;
@@ -222,7 +234,10 @@ function parseBlocks(source: string): MarkdownBlock[] {
     while (index < lines.length && (lines[index] ?? "").trim()) {
       const next = lines[index] ?? "";
       if (
-        /^```|^#{1,4}\s|^\s*[-*]\s+|^\s*\d+[.)]\s+|^\s*>\s?/.test(next) ||
+        standaloneEffectMarker(next) ||
+        /^\s*(?:`{3,}|~{3,})|^#{1,4}\s|^\s*[-*]\s+|^\s*\d+[.)]\s+|^\s*>\s?/.test(
+          next,
+        ) ||
         (next.includes("|") && isTableDivider(lines[index + 1] ?? ""))
       )
         break;

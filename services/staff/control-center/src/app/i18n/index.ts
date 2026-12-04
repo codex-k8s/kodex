@@ -3364,6 +3364,7 @@ const ru = {
       "Безопасное описание действия неполное: часть значений скрыта или сокращена. Проверьте ограничения перед решением.",
     integrationValueHidden: "Значение скрыто в безопасном описании",
     integrationValueTruncated: "Показана только часть значения",
+    integrationMarkdownSource: "Исходный Markdown",
     integrationFieldLabels: {
       issue_number: "Issue",
       body: "Содержимое",
@@ -8606,6 +8607,7 @@ const en = {
       "The safe action preview is incomplete: some values are hidden or truncated. Check the limitations before deciding.",
     integrationValueHidden: "Value hidden in the safe preview",
     integrationValueTruncated: "Only part of the value is shown",
+    integrationMarkdownSource: "Markdown source",
     integrationFieldLabels: {
       issue_number: "Issue",
       body: "Content",

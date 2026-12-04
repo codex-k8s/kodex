@@ -909,7 +909,7 @@ func validate(result *Package) error {
 			return errors.New("integration capability exceeds adapter contract")
 		}
 		if len(capability.PreviewFields) > 0 {
-			if _, err := capability.EffectPreviewInputs(); err != nil {
+			if _, err := capability.EffectPreviewInputs(result.Metadata); err != nil {
 				return err
 			}
 		}

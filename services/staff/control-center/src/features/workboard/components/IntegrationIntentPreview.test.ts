@@ -169,6 +169,43 @@ it("Markdown и блок кода показывают безопасное со
   expect(html).toContain("sample &quot;&lt;value&gt;&quot;\nnext");
 });
 
+it("длинное тело изменения GitHub открыто сразу и сохраняет полный исходный текст", async () => {
+  const value = intent();
+  value.definitionKey = "github";
+  value.operation = value.capabilityKey = "github.issue.update";
+  const displayedMarker = `<!-- kodex-effect:eff_${"a".repeat(32)} -->`;
+  const sourceMarker = `<!-- kodex-effect:eff_${"b".repeat(32)} -->`;
+  value.effectPreview.fields = [
+    {
+      key: "body",
+      format: "MARKDOWN",
+      type: "STRING",
+      opaque: false,
+      truncated: false,
+      important: true,
+      value: [
+        "## Заголовок",
+        "- **Первый пункт**",
+        "~~~html",
+        displayedMarker,
+        "~~~",
+        "Содержимое параграфа. ".repeat(30),
+        sourceMarker,
+      ].join("\n"),
+    },
+  ];
+  const html = await render(value);
+  const primary = html.replace(/<details\b[^]*?<\/details>/g, "");
+  expect(primary).toMatch(/<h2\b/);
+  expect(primary).toContain("<strong>Первый пункт</strong>");
+  expect(primary).toContain(
+    displayedMarker.replace("<", "&lt;").replace(">", "&gt;"),
+  );
+  expect(primary).not.toContain("b".repeat(32));
+  expect(html).toContain("Исходный Markdown");
+  expect(html).toContain("b".repeat(32));
+});
+
 it("HUMAN_SCOPED сохраняет selected и mutable paths; строки остаются буквальными", async () => {
   const value = intent();
   value.effectPreview.approvalPolicy = "HUMAN_SCOPED";

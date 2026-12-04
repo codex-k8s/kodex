@@ -184,6 +184,52 @@ func TestGitHubIssueCreateGatePreview(t *testing.T) {
 	}
 }
 
+// TestHistoricalGitHubIssueUpdateGatePreview checks that a stored issue edit gets a complete
+// Markdown presentation from its original package digest, with optional absent body unchanged.
+// TestHistoricalGitHubIssueUpdateGatePreview проверяет полный предпросмотр Markdown для
+// сохранённого изменения по исходному дайджесту и корректность ввода без необязательного тела.
+func TestHistoricalGitHubIssueUpdateGatePreview(t *testing.T) {
+	definitions, err := integrationpackage.LoadShipped()
+	if err != nil {
+		t.Fatal(err)
+	}
+	historical, ok := integrationpackage.ResolveShippedRevision(definitions["github"], "6.4.0", "bd6d504e4fc1d19d5c083f8585115c04ec75852b7879ad19ed54dc41cbe9a1da")
+	if !ok {
+		t.Fatal("historical GitHub package is unavailable")
+	}
+	const operation = "github.issue.update"
+	body := "# Verification\n" + strings.Repeat("Visible line.\n", 500)
+	for _, hasBody := range []bool{false, true} {
+		input := map[string]any{"issue_number": 42, "title": "New title"}
+		if hasBody {
+			input["body"] = body
+		}
+		raw, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(raw)
+		preview, err := integrationGatePreview(historical, operation, operation, raw, hex.EncodeToString(sum[:]))
+		if err != nil || preview["approvalAvailable"] != true || preview["contentComplete"] != true {
+			t.Fatalf("historical preview is incomplete: %v", err)
+		}
+		var foundBody bool
+		for _, item := range preview["fields"].([]any) {
+			field := item.(map[string]any)
+			if field["key"] != "body" {
+				continue
+			}
+			foundBody = true
+			if field["format"] != "MARKDOWN" || field["value"] != body || field["truncated"] != false {
+				t.Fatal("historical preview lost the complete Markdown body")
+			}
+		}
+		if foundBody != hasBody {
+			t.Fatal("unexpected body presence in historical preview")
+		}
+	}
+}
+
 // TestGateConsequencesDistinguishExecutionAndDelivery checks decision consequences separately for
 // ordinary execution, integration effects and optional delivery.
 // TestGateConsequencesDistinguishExecutionAndDelivery проверяет последствия решений отдельно для
