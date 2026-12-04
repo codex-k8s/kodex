@@ -389,6 +389,55 @@ class ImageUpgradeTests(unittest.TestCase):
         with self.assertRaises(Rejected): upgrade.capture(state, prepared, old, receipt, 'e' * 64, image_render_inputs=(before, after))
         self.assertEqual(state.calls, [])
 
+    def test_current_catalog_capture_and_apply_preserve_completion_for_both_acl_profiles(self):
+        version = upgrade.CURRENT_IMAGE_SCHEMA
+        old, _, before, after, profile, state, receipt = self.prepared(version)
+        state.kubeconfig = Path('/operator.example.invalid/kubeconfig')
+        for mode, digest in upgrade.CURRENT_IMAGE_CATALOG_SHA256.items():
+            with self.subTest(mode=mode):
+                prepared = upgrade.prepare(before, after, profile | {'schema_profile': mode})
+                actual = {'database': 'control_plane', 'readOnly': 'on', 'serverVersionNum': 180003,
+                          'gooseVersion': version, 'historySHA256': upgrade.CURRENT_IMAGE_HISTORY_SHA256,
+                          'catalogSHA256': digest, 'publicSequenceSafe': True}
+                raw = json.dumps(actual).encode()
+                with patch.object(completion, 'verify_schemas'), patch.object(upgrade, 'verify_schemas'), \
+                        patch.object(upgrade.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=raw)) as native:
+                    captured = upgrade.capture(state, prepared, old, receipt, 'e' * 64, image_render_inputs=(before, after))
+                    verified = upgrade.verify_apply(state, prepared, captured)
+                    self.assertEqual(captured['jobs'], receipt['jobs'])
+                    self.assertEqual(verified['schema_proof_sha256'], upgrade.sha(raw))
+                    self.assertEqual(native.call_count, 2)
+                    for call in native.call_args_list:
+                        self.assertEqual(call.args[0][:5], ['kubectl', '--kubeconfig', str(state.kubeconfig),
+                                                          '--context', state.context])
+                        query = call.kwargs['input']
+                        self.assertIn(b'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;', query)
+                        self.assertIn(b'-- name: managed_kubernetes_catalog :one', query)
+                        self.assertNotIn(b'KODEX_MANAGED_KUBERNETES_CATALOG', query)
+                    captured['evidence']['schema_proof_sha256'] = '0' * 64
+                    with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PROOF_DRIFT'):
+                        upgrade.verify_apply(state, prepared, captured)
+
+    def test_current_catalog_rejects_history_acl_server_or_sequence_drift(self):
+        _, _, _, _, profile, state, _ = self.prepared(upgrade.CURRENT_IMAGE_SCHEMA)
+        state.kubeconfig = None
+        plain = {'database': 'control_plane', 'readOnly': 'on', 'serverVersionNum': 180003,
+                 'gooseVersion': upgrade.CURRENT_IMAGE_SCHEMA, 'historySHA256': upgrade.CURRENT_IMAGE_HISTORY_SHA256,
+                 'catalogSHA256': upgrade.CURRENT_IMAGE_CATALOG_SHA256['plain'], 'publicSequenceSafe': True}
+        for delta in ({'database': 'other'}, {'readOnly': 'off'}, {'serverVersionNum': 180004},
+                      {'gooseVersion': upgrade.CURRENT_IMAGE_SCHEMA + 1}, {'historySHA256': '0' * 64},
+                      {'catalogSHA256': upgrade.CURRENT_IMAGE_CATALOG_SHA256['backup']},
+                      {'publicSequenceSafe': False}, {'publicSequenceSafe': 1}, {'unexpected': 'extra'}):
+            with self.subTest(delta=delta), patch.object(upgrade.subprocess, 'run', return_value=SimpleNamespace(
+                    returncode=0, stdout=json.dumps(plain | delta).encode())), \
+                    self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_CATALOG_REJECTED'):
+                upgrade.schema_proof(state, 'plain', upgrade.CURRENT_IMAGE_SCHEMA)
+        with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
+            upgrade.validate(profile | {'to_schema_heads': profile['to_schema_heads'] | {'control-plane': upgrade.CURRENT_IMAGE_SCHEMA + 1}})
+        forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
+        with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
+            upgrade.validate(forward | {'schema': upgrade.SCHEMA})
+
     def test_composed_051_capture_and_apply_use_the_release_sql_and_exact_verifier(self):
         version = upgrade.WORKFLOW_FILE_PROVENANCE_SCHEMA
         old, _, before, after, profile, state, receipt = self.prepared(version)

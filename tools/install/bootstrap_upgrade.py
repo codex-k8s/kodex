@@ -34,6 +34,12 @@ FORWARD_CONTRACTS = {
     20261109000100: (20261108000100, 'integration-resource-policies-', 'validIntegrationResourcePolicies'),
 }
 WORKFLOW_FILE_PROVENANCE_SCHEMA = 20261121000200
+CURRENT_IMAGE_SCHEMA = 20261204000300
+CURRENT_IMAGE_HISTORY_SHA256 = '1cf5b3afa280cde59a467db23fa36792ef944d76481ba059d053056da8e1f712'
+CURRENT_IMAGE_CATALOG_SHA256 = {
+    'plain': '6ea6b2514ed2bf959871c5323c260680a3fdd9e65ba5a415b8042a78a8a532e5',
+    'backup': 'e03dfad4c53c5b12f20bb07e12b3cb09c088b42f7949169aec8232f4897f2f77',
+}
 
 
 def sha(raw):
@@ -63,7 +69,8 @@ def validate(profile):
     contract = FORWARD_CONTRACTS.get(target)
     if image_only:
         composed_backup = target == WORKFLOW_FILE_PROVENANCE_SCHEMA and profile['schema_profile'] == 'backup'
-        require((contract is not None or composed_backup) and before == after, 'UPGRADE_SCHEMA_PATH_REJECTED')
+        require((contract is not None or composed_backup or target == CURRENT_IMAGE_SCHEMA) and before == after,
+                'UPGRADE_SCHEMA_PATH_REJECTED')
     else:
         require(contract is not None and before['control-plane'] == contract[0] and
                 all(before[key] == after[key] for key in keys - {'control-plane'}), 'UPGRADE_SCHEMA_PATH_REJECTED')
@@ -187,12 +194,23 @@ def render_profile(resources):
     return profile, sha(raw)
 
 
+def current_image_catalog_query(directory):
+    """Переиспользует закреплённый запрос metadata без подстановки входных значений."""
+    catalog = (directory / 'managed-kubernetes-catalog.sql').read_bytes().rstrip()
+    query = (directory / 'current-image-upgrade-catalog.sql').read_bytes()
+    marker = b'/* KODEX_MANAGED_KUBERNETES_CATALOG */'
+    require(catalog.endswith(b';') and query.count(marker) == 1, 'UPGRADE_SCHEMA_QUERY_REJECTED')
+    return query.replace(marker, catalog[:-1])
+
+
 def schema_proof(state, mode, version):
     """Исполняет закреплённый READ ONLY proof и exact validator без чтения пароля или DSN."""
     directory = Path(__file__).resolve().parent.parent / 'release'
     require(mode in ('plain', 'backup'), 'UPGRADE_SCHEMA_PROFILE_REJECTED')
     require(type(version) is int, 'UPGRADE_SCHEMA_PATH_REJECTED')
-    if version == WORKFLOW_FILE_PROVENANCE_SCHEMA:
+    if version == CURRENT_IMAGE_SCHEMA:
+        query = current_image_catalog_query(directory)
+    elif version == WORKFLOW_FILE_PROVENANCE_SCHEMA:
         require(mode == 'backup', 'UPGRADE_SCHEMA_PATH_REJECTED')
         query_file = 'workflow-file-provenance-backup-migration.sql'
         validator_file = 'workflow-file-provenance-migration-contract.mjs'
@@ -203,12 +221,28 @@ def schema_proof(state, mode, version):
         query_file = prefix + ('backup-' if mode == 'backup' else '') + 'migration-postcondition.sql'
         validator_file = 'control-plane-immutable-migration.mjs'
         function = validator + ('Backup' if mode == 'backup' else '') + 'MigrationPostcondition'
-    query = (directory / query_file).read_bytes()
+    if version != CURRENT_IMAGE_SCHEMA:
+        query = (directory / query_file).read_bytes()
     kubeconfig = ['--kubeconfig', str(state.kubeconfig)] if state.kubeconfig is not None else []
     result = subprocess.run(['kubectl', *kubeconfig, '--context', state.context, '--request-timeout=15s', '-n', 'kodex-system',
                              'exec', '-i', 'kodex-postgresql-0', '--', 'psql', '-XqAt', '-U', 'postgres', '-d', 'control_plane',
                              '-v', 'ON_ERROR_STOP=1'], input=query, capture_output=True, timeout=25)
     require(result.returncode == 0 and len(result.stdout) <= 1 << 20, 'UPGRADE_SCHEMA_CATALOG_REJECTED')
+    if version == CURRENT_IMAGE_SCHEMA:
+        expected = {
+            'database': 'control_plane',
+            'readOnly': 'on',
+            'serverVersionNum': 180003,
+            'gooseVersion': CURRENT_IMAGE_SCHEMA,
+            'historySHA256': CURRENT_IMAGE_HISTORY_SHA256,
+            'catalogSHA256': CURRENT_IMAGE_CATALOG_SHA256[mode],
+            'publicSequenceSafe': True,
+        }
+        # Сравнение точного JSON от PostgreSQL исключает ложное совпадение bool/int.
+        observed = json.loads(result.stdout, object_pairs_hook=completion.unique_object)
+        require(json.dumps(observed, sort_keys=True) == json.dumps(expected, sort_keys=True),
+                'UPGRADE_SCHEMA_CATALOG_REJECTED')
+        return sha(result.stdout)
     verifier = ("import {" + function + " as valid} from './" + validator_file + "';"
                 "let raw='';for await(const chunk of process.stdin)raw+=chunk;if(!valid(JSON.parse(raw)))process.exit(1);")
     checked = subprocess.run(['node', '--input-type=module', '-e', verifier], cwd=directory,
@@ -234,6 +268,8 @@ def verify_apply(state, resources, receipt, *, adoption_dossier=None, adoption_p
     completion.verify(state, resources, receipt)
     proof = schema_proof(state, profile['schema_profile'], profile['to_schema_heads']['control-plane'])
     if receipt['origin'] == IMAGE_ORIGIN:
+        if profile['to_schema_heads']['control-plane'] == CURRENT_IMAGE_SCHEMA:
+            require(proof == receipt['evidence']['schema_proof_sha256'], 'UPGRADE_SCHEMA_PROOF_DRIFT')
         completion.verify(state, resources, receipt)
     verify_upgrade_preconditions(state, resources, versioned_materializer=receipt['origin'] == IMAGE_ORIGIN)
     return {'status': 'SAME_SCHEMA_UPGRADE_APPLY_VERIFIED' if receipt['origin'] == IMAGE_ORIGIN else 'FORWARD_UPGRADE_APPLY_VERIFIED',

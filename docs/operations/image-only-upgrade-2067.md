@@ -4,8 +4,8 @@ title: Обновление immutable images без повторного bootstr
 type: runbook
 status: approved
 owner: developer
-version: 1.2.0
-updated: 2026-12-04
+version: 1.3.0
+updated: 2026-12-05
 ---
 
 # Обновление immutable images без повторного bootstrap
@@ -31,6 +31,17 @@ native catalog verifier. Unknown schema и дополнительные поля
 штатную проверку каталога PostgreSQL в транзакции READ ONLY и требует, чтобы
 в истории Goose были подтверждены ART050 и schema051, а права backup-reader
 соответствовали каноническому профилю.
+
+Для схемы `20261204000300` поддержаны `plain` и `backup`. Проверка читает
+каталог PostgreSQL 18.3 и упорядоченную историю Goose в одной транзакции
+`REPEATABLE READ READ ONLY`. Отпечаток каталога включает схему, RLS,
+функции и фактические ACL. Проверка также сверяет identity sequence таблицы
+Goose. Вариант `backup` соответствует штатным правам роли резервного
+копирования. Вариант `plain` соответствует свежему bootstrap схемы до
+применения этих прав. Профиль выбирается по фактической конфигурации БД.
+Новая квитанция сохраняет отпечаток чтения. Перед apply установщик повторяет
+чтение и требует тот же отпечаток.
+
 Предыдущий render и completion receipt хранятся как защищённые operator files,
 вне Git, с явными SHA256. Их нельзя восстанавливать из предположения об успехе.
 
@@ -275,6 +286,12 @@ ConfigMap новый UID нужно отдельно закрепить в фа�
 | materializer | Release source, immutable recipe и текущие Job/Pod identities | Точный Job запускается либо используется повторно. Прежний незавершённый writer или конфликт того же source останавливают rollout |
 | TTL / повтор / второе обновление | Прежняя цепочка receipt, original cluster/namespace и fingerprints | Сохраняются те же effects; отсутствие доказательств не заменяется успехом |
 | Drift / crash / неизвестный исход apply | Actual readback и сохранённый operation journal | Нет автоматического повторного apply либо новых bootstrap effects |
+
+Для схемы `20261204000300` ручная проверка в одноразовой установке проходит
+шаги prepare → capture → verify-apply с одинаковыми schema heads. Оба профиля
+ACL проверяются после штатного bootstrap. Измените в одноразовой БД форму
+схемы, права backup reader, состав последовательностей либо историю Goose
+при прежнем head и повторите verify-apply. Ожидается отказ до rollout.
 
 Квитанция закрепляет предыдущие receipt/render, текущие profile и подготовленный
 render, а также native schema proof. Исходные Job UID сохраняются. Для квитанции
