@@ -1848,6 +1848,9 @@ const ru = {
     restoredSecretSelection:
       "Ссылка на секрет восстановлена после OIDC-аутентификации.",
     environmentGeneral: "Основные параметры",
+    environmentPreparation: "Перед публикацией",
+    environmentImagePreparation:
+      "Во вкладке «Образ и инструменты» выберите опубликованный образ.",
     environmentGeneralHelp:
       "Название и назначение видны сотрудникам при выборе окружения.",
     variablesHelp:
@@ -2079,7 +2082,7 @@ const ru = {
       INVALID_SEARCH_RESULT:
         "Сервис вернул несовместимый результат поиска. Обновите страницу или обратитесь к администратору.",
       nameRequired: "Укажите название окружения.",
-      imageRequired: "Выберите promoted образ для окружения.",
+      imageRequired: "Выберите опубликованный образ для окружения.",
       toolNameRequired: "Укажите название инструмента без пробелов по краям.",
       toolCommand: "Executable имеет недопустимый формат.",
       toolDescriptionRequired:
@@ -7156,6 +7159,9 @@ const en = {
     restoredSecretSelection:
       "Secret reference restored after OIDC authentication.",
     environmentGeneral: "General settings",
+    environmentPreparation: "Before publishing",
+    environmentImagePreparation:
+      "Choose a published image under Image and tools.",
     environmentGeneralHelp:
       "The name and purpose are shown when selecting the environment.",
     variablesHelp:

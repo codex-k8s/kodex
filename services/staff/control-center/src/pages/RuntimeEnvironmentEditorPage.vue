@@ -298,6 +298,18 @@ watch(
   { flush: "sync" },
 );
 const validation = computed(() => validateEnvironmentInput(input));
+const preparationProblems = computed(() =>
+  environmentRef.value || serverDraft.value
+    ? []
+    : validation.value.filter(
+        ({ message }) =>
+          message === "runtime.errors.nameRequired" ||
+          message === "runtime.errors.imageRequired",
+      ),
+);
+const validationErrors = computed(() =>
+  validation.value.filter((item) => !preparationProblems.value.includes(item)),
+);
 const serverReadiness = computed(() =>
   environmentRef.value
     ? runtime.environmentReadiness[environmentRef.value]
@@ -1947,9 +1959,27 @@ onBeforeUnmount(() => {
                 </section>
               </section>
 
-              <ul v-if="validation.length" class="validation-list" role="alert">
+              <ul
+                v-if="preparationProblems.length"
+                class="validation-list validation-list--preparation"
+                :aria-label="$t('runtime.environmentPreparation')"
+              >
+                <li v-for="item in preparationProblems" :key="item.field">
+                  {{
+                    item.field === "imageArtifactRef" &&
+                    activeSection !== "IMAGE_TOOLS"
+                      ? $t("runtime.environmentImagePreparation")
+                      : $t(item.message)
+                  }}
+                </li>
+              </ul>
+              <ul
+                v-if="validationErrors.length"
+                class="validation-list"
+                role="alert"
+              >
                 <li
-                  v-for="item in validation"
+                  v-for="item in validationErrors"
                   :key="`${item.field}:${item.message}`"
                 >
                   {{ $t(item.message) }}
@@ -2557,6 +2587,11 @@ code {
   border-radius: 7px;
   background: var(--danger-soft);
   color: var(--danger);
+}
+.validation-list--preparation {
+  border-color: var(--border);
+  background: var(--panel);
+  color: var(--muted);
 }
 .conflict-panel {
   padding: 12px;
