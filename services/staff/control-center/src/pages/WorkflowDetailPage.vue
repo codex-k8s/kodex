@@ -793,10 +793,7 @@ onBeforeUnmount(() => {
                 :open="openStepIndex === index"
                 :number="index + 1"
                 :name="step.name"
-                :agent-title="
-                  selectedAgent(step.agentRef ?? '')?.title ||
-                  $t('workflows.assignedAgentUnavailable')
-                "
+                :agent-title="selectedAgent(step.agentRef ?? '')?.title"
                 :parallel="step.parallel"
                 :parallel-group="step.parallelGroup"
                 :human-gate="step.humanGate"

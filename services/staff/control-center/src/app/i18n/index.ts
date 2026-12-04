@@ -2430,6 +2430,7 @@ const ru = {
     stepNeedsAttention: "Проверьте поля этапа",
     stepName: "Название этапа",
     stepAgent: "Исполнитель",
+    stepAgentNotSelected: "Исполнитель не выбран",
     parallel: "Можно выполнять параллельно",
     humanGate: "Требуется решение человека",
     completion: "Критерий завершения",
@@ -5227,8 +5228,7 @@ const en = {
     idleRequired:
       "Disable the connection and its grants, then wait for active operations to finish before changing the mode.",
     loading: "Checking connection state…",
-    refreshRequired:
-      "Confirm the connection state before saving.",
+    refreshRequired: "Confirm the connection state before saving.",
     saved:
       "Mode saved. Configure the appropriate key and grants, then enable the connection.",
     retryReadback: "Check connection state",
@@ -7600,6 +7600,7 @@ const en = {
     stepNeedsAttention: "Check step fields",
     stepName: "Step name",
     stepAgent: "Performer",
+    stepAgentNotSelected: "No performer selected",
     parallel: "Can run in parallel",
     humanGate: "Human decision required",
     completion: "Completion criteria",
