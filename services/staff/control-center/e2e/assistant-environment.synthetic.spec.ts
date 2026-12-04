@@ -207,7 +207,7 @@ for (const width of [1440, 390])
       const workspace = advanced.locator('input[name="managed-workspace"]');
       if (embedded) {
         await expect(workspace).toBeChecked();
-        await workspace.uncheck();
+        await workspace.click();
       }
       await expect(workspace).toHaveCount(0);
       await advanced.locator("summary").click();
