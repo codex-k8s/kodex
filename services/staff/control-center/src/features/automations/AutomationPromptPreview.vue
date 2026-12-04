@@ -11,10 +11,12 @@ import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
 import PromptContextDetails from "@/features/agents/detail/PromptContextDetails.vue";
+import { usePlatformStore } from "@/features/platform/store";
 import { loadSchedulePreview } from "./api";
 import { scheduleInput } from "./model";
 import {
   checkedScheduleMaterialization,
+  formatAutomationOccurrence,
   scheduleMaterializationInput,
 } from "./prompt-preview";
 const props = defineProps<{
@@ -24,6 +26,7 @@ const props = defineProps<{
   disabled?: boolean;
 }>();
 const { t, locale } = useI18n();
+const platform = usePlatformStore();
 const fieldNamePrefix = `automation-prompt-preview-${useId()}`;
 const serverMessage = useServerMessage();
 const mode = ref<"DRAFT" | "CURRENT_REVISION">("DRAFT");
@@ -31,6 +34,18 @@ const full = ref(false);
 const busy = ref(false);
 const preview = ref<SchedulePreview>();
 const problem = ref<AppProblem>();
+const executionActor = computed(() => {
+  const identity = preview.value?.materializationPin;
+  if (!identity) return "";
+  const currentUser = platform.bootstrap?.currentUser;
+  if (currentUser?.ref === identity.executionActorRef)
+    return currentUser.displayName;
+  return t(
+    identity.mode === "DRAFT"
+      ? "automationPreview.currentUser"
+      : "automationPreview.savedUser",
+  );
+});
 const input = computed(() =>
   mode.value === "CURRENT_REVISION" && props.schedule
     ? scheduleInput(props.schedule)
@@ -141,7 +156,9 @@ async function refresh() {
     <button
       type="button"
       class="button button--secondary"
-      :disabled="disabled || busy || !available"
+      :disabled="disabled || !available"
+      :aria-disabled="busy || undefined"
+      :aria-busy="busy || undefined"
       @click="refresh"
     >
       {{ busy ? t("common.loading") : t("automationPreview.preview") }}
@@ -150,50 +167,68 @@ async function refresh() {
     <ProblemNotice v-if="problem" :problem="problem" />
     <template v-if="preview?.materializedPrompt && preview.materializationPin">
       <dl>
-        <dt>
-          {{
-            t(
-              mode === "DRAFT"
-                ? "automationPreview.futureActor"
-                : "automationPreview.executionActor",
-            )
-          }}
-        </dt>
-        <dd>
-          <code>{{ preview.materializationPin.executionActorRef }}</code>
-        </dd>
+        <dt>{{ t("automationPreview.executionActor") }}</dt>
+        <dd>{{ executionActor }}</dd>
         <dt>{{ t("automationPreview.revision") }}</dt>
         <dd>
           {{
             preview.materializationPin.revisionAvailable
-              ? preview.materializationPin.revisionRef
+              ? t("automationPreview.current")
               : t("automationPreview.notSaved")
           }}
         </dd>
-        <template v-if="preview.materializationPin.baseRevisionRef"
-          ><dt>{{ t("automationPreview.base") }}</dt>
-          <dd>
-            <code>{{ preview.materializationPin.baseRevisionRef }}</code>
-          </dd></template
-        >
       </dl>
       <h4>{{ t("automationPreview.occurrences") }}</h4>
       <ol>
         <li v-for="time in preview.occurrences" :key="time">
           <time :datetime="time">{{
-            new Date(time).toLocaleString(locale, {
-              timeZone: preview.materializationPin.timezone,
-            })
+            formatAutomationOccurrence(
+              time,
+              locale,
+              preview.materializationPin.timezone,
+            )
           }}</time>
         </li>
       </ol>
       <SafeMarkdown
+        v-if="
+          preview.materializedPrompt.fullMaterializedPrompt !== undefined ||
+          !preview.materializedPrompt.sections.length
+        "
         :content="
           preview.materializedPrompt.fullMaterializedPrompt ??
           preview.materializedPrompt.safePreview
         "
       />
       <PromptContextDetails :preview="preview.materializedPrompt" />
+      <details class="automation-preview-technical">
+        <summary>{{ t("automationPreview.technical") }}</summary>
+        <dl>
+          <dt>{{ t("automationPreview.executionActor") }}</dt>
+          <dd>
+            <code>{{ preview.materializationPin.executionActorRef }}</code>
+          </dd>
+          <template v-if="preview.materializationPin.revisionRef">
+            <dt>{{ t("automationPreview.revision") }}</dt>
+            <dd>
+              <code>{{ preview.materializationPin.revisionRef }}</code>
+            </dd>
+          </template>
+          <template v-if="preview.materializationPin.baseRevisionRef">
+            <dt>{{ t("automationPreview.base") }}</dt>
+            <dd>
+              <code>{{ preview.materializationPin.baseRevisionRef }}</code>
+            </dd>
+          </template>
+        </dl>
+        <SafeMarkdown
+          v-if="
+            preview.materializedPrompt.fullMaterializedPrompt === undefined &&
+            preview.materializedPrompt.sections.length
+          "
+          :content="preview.materializedPrompt.safePreview"
+        />
+      </details>
       <details>
         <summary>{{ t("automationPreview.variables") }}</summary>
         <dl>
