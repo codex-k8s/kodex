@@ -3339,6 +3339,7 @@ export const usePlatformStore = defineStore("platform", () => {
     capabilities,
     runtimes,
     searchResults,
+    searchQuery: computed(() => activeSearchQuery.value),
     searchNextPageToken,
     searchTotal,
     projects,
