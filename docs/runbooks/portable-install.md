@@ -4,8 +4,8 @@ title: Опциональный профиль внешней инфрастру
 type: runbook
 status: approved
 owner: sre
-version: 1.7.0
-updated: 2026-12-03
+version: 1.8.0
+updated: 2026-12-04
 ---
 
 # Опциональный профиль внешней инфраструктуры
@@ -416,11 +416,50 @@ installation_state=$(mktemp -d)
 применении используйте сохранённые журналы и соответствующую стадию `resume-*`
 из инструкции ниже.
 
-`installation.json` можно перенести в новый приватный каталог и использовать
-с `--config`. Это несекретные параметры и пути оператора. На новом хосте
-укажите там новые пути к материалам из штатного защищённого хранилища и
-заново выполните `preflight`. Данные PostgreSQL, файлы и настройки платформы
-восстанавливаются по [проверке backup и restore](backup-controller.md).
+### Перенос профиля на новое рабочее место
+
+Мастер экспортирует выбранные IdP и TLS, фактические параметры профиля и
+закреплённые SHA render, исходной ревизии и ведомости выпуска. Экспорт создаёт
+`portable-profile.json` с правами 0600 в каталоге состояния.
+
+```sh
+./install.sh --portable-wizard --state-directory "$installation_state" \
+  --config "$installation_state/installation.json" --phase export-profile
+```
+
+Перенесите этот файл и точный render выпуска на рабочее место оператора.
+Мастер подставит выбор из профиля и запросит локальные пути, контекст, внешний
+CA и ресурсы ingress либо публичные IP в зависимости от топологии.
+
+```sh
+restored_state=$(mktemp -d)
+./install.sh --portable-wizard --state-directory "$restored_state" \
+  --portable-profile "$portable_profile_file"
+```
+
+Для восстановления без TUI укажите `--phase restore-profile --target-inputs`
+и JSON-файл с правами 0600. Допустимые ключи целевого JSON перечислены ниже.
+
+| Профиль | Ключи |
+|---|---|
+| Любой | `render`, `kubeconfig`, `context` |
+| Внешний OIDC | `oidc_ca_file` |
+| Внешний HTTPS-прокси | `ingress_namespace`, `ingress_deployment`, `ingress_service` |
+| HTTPS в кластере | Необязательные `tls_ipv4` и `tls_ipv6` со списками адресов через запятую |
+
+```sh
+./install.sh --portable-wizard --state-directory "$restored_state" \
+  --portable-profile "$portable_profile_file" --target-inputs "$target_inputs_file" \
+  --phase restore-profile
+./install.sh --portable-wizard --state-directory "$restored_state" \
+  --config "$restored_state/installation.json" --phase preflight
+```
+
+Restore проверяет точный план и сохраняет `installation.json` для штатных
+фаз. В целевой среде выполняется отдельный preflight с повторной проверкой
+Kubernetes, DNS, registry, хранилища и доверия к IdP и прокси. Учётные данные
+подготавливаются в выбранной среде через штатные Secrets. Данные PostgreSQL,
+файлы и настройки восстанавливаются по [инструкции backup и restore](backup-controller.md).
 Сохранённый `preimage` содержит render и технические метаданные установки.
 Его применимость к возврату определяется совместимостью схемы и выпуском.
 

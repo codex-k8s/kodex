@@ -24,6 +24,8 @@ import image_policy_inputs
 ROOT = Path(__file__).resolve().parents[2]
 FORMAT = "kodex.portable-wizard/v1"
 PREFLIGHT_FORMAT = "kodex.portable-wizard-preflight/v1"
+PORTABLE_FORMAT = "kodex.portable-install-profile/v1"
+PORTABLE_FIELDS = {"schema", "identity", "tls", "render_sha256", "source_sha", "release_lock_sha256", "options"}
 HEX = re.compile(r"[0-9a-f]{64}")
 UID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 IDENTITY = {"bundled": "Встроенный Keycloak", "external": "Внешний провайдер входа (OIDC)"}
@@ -40,6 +42,8 @@ TLS_IPS = {"tls_ipv4": (4, "KODEX_PUBLIC_TLS_ALLOWED_IPV4_ADDRESSES"),
            "tls_ipv6": (6, "KODEX_PUBLIC_TLS_ALLOWED_IPV6_ADDRESSES")}
 FLAGS = set(OPTIONS) | set(INGRESS) | {"oidc_ca_file"}
 OPTIONAL = FLAGS | set(TLS_IPS)
+TARGET_FIELDS = {"context", "kubeconfig", "render"}
+TARGET_OPTIONAL = set(INGRESS) | set(TLS_IPS) | {"oidc_ca_file"}
 
 
 class Rejected(Exception):
@@ -156,6 +160,33 @@ def validate(config):
                 all(address.version == TLS_IPS[name][0] and "%" not in str(address) for address in addresses),
                 "PUBLIC_TLS_ADDRESS_LIST_REJECTED")
     return config
+
+
+def read_portable_profile(path):
+    profile = read_json(path)
+    require(type(profile) is dict and profile.keys() == PORTABLE_FIELDS and
+            profile["schema"] == PORTABLE_FORMAT and
+            all(isinstance(profile[key], str) for key in PORTABLE_FIELDS - {"options"}) and
+            profile["identity"] in IDENTITY and profile["tls"] in TLS and
+            HEX.fullmatch(profile["render_sha256"]) and HEX.fullmatch(profile["release_lock_sha256"]) and
+            re.fullmatch(r"[a-f0-9]{40}", profile["source_sha"]), "PORTABLE_PROFILE_REJECTED")
+    options = profile["options"]
+    require(type(options) is dict and options.keys() == OPTIONS.keys() and
+            all(options[name] in choices for name, choices in OPTIONS.items()), "PORTABLE_PROFILE_REJECTED")
+    return profile
+
+
+def restored_configuration(profile, target):
+    require(type(target) is dict and TARGET_FIELDS <= target.keys() <= TARGET_FIELDS | TARGET_OPTIONAL,
+            "PORTABLE_TARGET_INPUTS_REJECTED")
+    return validate({
+        "schema": FORMAT,
+        "identity": profile["identity"],
+        "tls": profile["tls"],
+        "render_sha256": profile["render_sha256"],
+        **profile["options"],
+        **target,
+    })
 
 
 def render_options(config):
@@ -321,6 +352,39 @@ def plan(config, state):
     return result
 
 
+def portable_profile_for(config, candidate):
+    return {
+        "schema": PORTABLE_FORMAT,
+        "identity": config["identity"],
+        "tls": config["tls"],
+        "render_sha256": candidate["renderSHA256"],
+        "source_sha": candidate["sourceSHA"],
+        "release_lock_sha256": candidate["releaseLockSHA256"],
+        "options": {name: config.get(name, choices[0]) for name, choices in OPTIONS.items()},
+    }
+
+
+def verify_portable_plan(profile, config, candidate):
+    require(portable_profile_for(config, candidate) == profile, "PORTABLE_PROFILE_PLAN_MISMATCH")
+
+
+def export_profile(config, state):
+    profile = portable_profile_for(config, plan(config, state))
+    filename = state / "portable-profile.json"
+    write_json(filename, profile)
+    return {"status": "PROFILE_EXPORTED", "path": str(filename)}
+
+
+def restore_profile(profile, target, state):
+    require(all(not (state / name).exists() and not (state / name).is_symlink()
+                for name in ("installation.json", "preflight.json", "preimage")), "WORK_DIRECTORY_PROFILE_CHANGED")
+    config = render_options(restored_configuration(profile, target))
+    verify_portable_plan(profile, config, plan(config, state))
+    filename = state / "installation.json"
+    write_json(filename, config)
+    return {"status": "PROFILE_RESTORED", "path": str(filename)}
+
+
 def check_storage(config, expected):
     classes = expected["classes"]
     if not classes and not expected["usesDefaultClass"]:
@@ -343,8 +407,10 @@ def check_storage(config, expected):
             "volumeProvisioning": "NOT_RUN"}
 
 
-def preflight(config, state):
+def preflight(config, state, *, portable_profile=None):
     candidate = plan(config, state)
+    if portable_profile is not None:
+        verify_portable_plan(portable_profile, config, candidate)
     target = target_state(config)
     fresh = not target["hasInstallation"]
     require(not (fresh and config["tls"] == "managed" and not (config.keys() & TLS_IPS.keys())),
@@ -416,25 +482,34 @@ def choose(label, options):
         print("Введите номер из списка или завершите мастер через Ctrl+C.")
 
 
-def collect():
+def collect(portable_profile=None):
     print("\n1/3  Профиль и целевой кластер")
-    identity = choose("Вход в платформу", IDENTITY)
-    tls = choose("Публичный HTTPS", TLS)
-    print("Укажите заранее подготовленный render и SHA-256 из ведомости поставки.")
-    config = {"schema": FORMAT, "identity": identity, "tls": tls,
-              "render": ask("Абсолютный путь к render.yaml"), "render_sha256": ask("SHA-256 render"),
-              "kubeconfig": ask("Абсолютный путь к kubeconfig"), "context": ask("Имя контекста Kubernetes")}
+    if portable_profile is None:
+        identity = choose("Вход в платформу", IDENTITY)
+        tls = choose("Публичный HTTPS", TLS)
+        print("Укажите заранее подготовленный render и SHA-256 из ведомости поставки.")
+    else:
+        identity = portable_profile["identity"]
+        tls = portable_profile["tls"]
+        print(f"  {IDENTITY[identity]} · {TLS[tls]}")
+        print(f"  SHA-256 render из профиля {portable_profile['render_sha256']}")
+    render = ask("Абсолютный путь к render.yaml")
+    render_sha256 = ask("SHA-256 render") if portable_profile is None else portable_profile["render_sha256"]
+    target = {"render": render, "kubeconfig": ask("Абсолютный путь к kubeconfig"),
+              "context": ask("Имя контекста Kubernetes")}
     if identity == "external":
-        config["oidc_ca_file"] = ask("Абсолютный путь к CA внешнего OIDC")
+        target["oidc_ca_file"] = ask("Абсолютный путь к CA внешнего OIDC")
     if tls == "external":
-        config.update(zip(INGRESS, [ask("Namespace выделенного ingress"), ask("Имя ingress-контроллера"),
+        target.update(zip(INGRESS, [ask("Namespace выделенного ingress"), ask("Имя ingress-контроллера"),
                                     ask("Имя ingress Service")], strict=True))
     else:
         print("Для новой установки перечислите допустимые публичные адреса входа через запятую.")
         for field, (version, _) in TLS_IPS.items():
             if addresses := ask(f"Публичные IPv{version} (Enter — пропустить)"):
-                config[field] = addresses
-    return validate(config)
+                target[field] = addresses
+    if portable_profile is not None:
+        return restored_configuration(portable_profile, target)
+    return validate({"schema": FORMAT, "identity": identity, "tls": tls, "render_sha256": render_sha256, **target})
 
 
 def show_receipt(receipt):
@@ -459,18 +534,20 @@ def show_receipt(receipt):
     print("  Проверьте вход и доступность внешних систем из Pod после установки.")
 
 
-def interactive(config, state):
+def interactive(config, state, *, portable_profile=None):
     saved = state / "installation.json"
     if config is None:
-        config = validate(read_json(saved)) if saved.exists() else collect()
+        config = validate(read_json(saved)) if saved.exists() else collect(portable_profile)
     config = render_options(config)
     if saved.exists():
         require(read_json(saved) == config, "WORK_DIRECTORY_PROFILE_CHANGED")
     print("\n2/3  План и проверки без записи в кластер", flush=True)
     if (state / "preflight.json").exists():
         receipt = load_preflight(config, state)
+        if portable_profile is not None:
+            verify_portable_plan(portable_profile, config, receipt["plan"])
     else:
-        receipt = preflight(config, state)
+        receipt = preflight(config, state, portable_profile=portable_profile)
         write_json(state / "preflight.json", receipt)
     if not saved.exists():
         write_json(saved, config)
@@ -489,13 +566,20 @@ def interactive(config, state):
 
 
 def run(args, state):
+    require(args.portable_profile is None or (args.config is None and args.phase in (None, "restore-profile")),
+            "PORTABLE_PROFILE_ARGUMENTS_REJECTED")
+    require((args.phase == "restore-profile") == (args.target_inputs is not None) and
+            (args.phase != "restore-profile" or args.portable_profile is not None), "PORTABLE_PROFILE_ARGUMENTS_REJECTED")
+    profile = read_portable_profile(path_of(args.portable_profile)) if args.portable_profile is not None else None
     config = validate(read_json(path_of(args.config))) if args.config is not None else None
+    if args.phase == "restore-profile":
+        return restore_profile(profile, read_json(path_of(args.target_inputs)), state)
     if args.phase is None:
         require(sys.stdin.isatty() and sys.stdout.isatty(), "TERMINAL_OR_EXPLICIT_PHASE_REQUIRED")
         import readline  # Позволяет исправить уже введённый путь в терминале.
 
         readline.set_auto_history(False)
-        return interactive(config, state)
+        return interactive(config, state, portable_profile=profile)
     require(config is not None, "CONFIGURATION_REQUIRED")
     config = render_options(config)
     if args.phase == "preflight":
@@ -503,7 +587,7 @@ def run(args, state):
         result = preflight(config, state)
         write_json(state / "preflight.json", result)
         return result["preflight"]
-    actions = {"plan": plan, "apply": reconcile, "readback": check_installed}
+    actions = {"plan": plan, "apply": reconcile, "readback": check_installed, "export-profile": export_profile}
     return actions[args.phase](config, state)
 
 
@@ -511,8 +595,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-directory", required=True, help="Существующий приватный каталог с правами 0700")
     parser.add_argument("--config", help="Приватный профиль установки JSON, сохранённый мастером")
-    parser.add_argument("--phase", choices=("plan", "preflight", "apply", "readback"),
-                        help="Режим без TUI. Требует --config")
+    parser.add_argument("--portable-profile", help="Переносимый JSON для восстановления настроек")
+    parser.add_argument("--target-inputs", help="Приватный JSON с параметрами целевой среды для restore-profile")
+    parser.add_argument("--phase", choices=("plan", "preflight", "apply", "readback", "export-profile", "restore-profile"),
+                        help="Режим без TUI. restore-profile требует --portable-profile и --target-inputs")
     args = parser.parse_args()
     os.umask(0o077)
     try:
@@ -538,6 +624,9 @@ def main():
             "PREFLIGHT_RECEIPT_REQUIRED": "Перед применением выполните preflight в этом же каталоге.",
             "PREFLIGHT_TARGET_MISMATCH": "Сверьте целевой кластер. Для изменившейся цели создайте новый план.",
             "WORK_DIRECTORY_PROFILE_CHANGED": "Укажите новый приватный каталог, чтобы проверить другой профиль.",
+            "PORTABLE_PROFILE_REJECTED": "Используйте неизменённый portable-profile.json, полученный при экспорте.",
+            "PORTABLE_PROFILE_PLAN_MISMATCH": "Сверьте исходную ревизию, ведомость поставки и параметры render.",
+            "PORTABLE_TARGET_INPUTS_REJECTED": "Оставьте в целевом JSON только локальные пути, контекст и настройки входа.",
         }.get(str(error))
         if help_text:
             print(help_text, file=sys.stderr)
