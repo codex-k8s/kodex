@@ -16,6 +16,7 @@ import {
   X,
 } from "@lucide/vue";
 import { computed, nextTick, onScopeDispose, ref, useId, watch } from "vue";
+import { useI18n } from "vue-i18n";
 
 import {
   useAsyncEntityCollection,
@@ -183,6 +184,13 @@ const copy = computed<AsyncEntityPickerLabels>(
 );
 const popoverLabel = computed(
   () => props.triggerLabel ?? props.placeholder ?? copy.value.label,
+);
+const { t } = useI18n();
+const popoverSearchPrompt = computed(
+  () =>
+    props.searchPlaceholder ||
+    copy.value.searchPlaceholder ||
+    t("common.search"),
 );
 const selectedIds = computed<readonly string[]>(() => {
   if (Array.isArray(props.modelValue))
@@ -702,7 +710,7 @@ watch(
       >
         <label class="async-picker__search"
           ><Search :size="16" aria-hidden="true" /><span class="sr-only">{{
-            searchPlaceholder
+            popoverSearchPrompt
           }}</span
           ><input
             ref="searchInput"
@@ -710,7 +718,7 @@ watch(
             :id="`${pickerId}-search`"
             :name="`${pickerId}-search`"
             type="search"
-            :placeholder="searchPlaceholder"
+            :placeholder="popoverSearchPrompt"
             role="combobox"
             :aria-controls="`${pickerId}-listbox`"
             :aria-activedescendant="activeDescendant"

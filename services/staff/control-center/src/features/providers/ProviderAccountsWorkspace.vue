@@ -864,6 +864,7 @@ onBeforeUnmount(() => {
             :selected="selectedDefinition"
             :load-page="searchDefinitions"
             :trigger-label="$t('providers.definition')"
+            :search-placeholder="$t('providers.findDefinition')"
             :disabled="busyRefs.includes('create')"
             @update:model-value="chooseDefinition"
           />
