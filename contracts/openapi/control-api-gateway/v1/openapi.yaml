@@ -24318,6 +24318,30 @@ components:
             items: { $ref: "#/components/schemas/Incident" },
           }
         observedAt: { $ref: "#/components/schemas/Timestamp" }
+        releaseUpdate: { $ref: "#/components/schemas/ReleaseUpdateStatus" }
+
+    ReleaseUpdateStatus:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum:
+            - NOT_CHECKED
+            - REPORT_UNAVAILABLE
+            - CHECK_FAILED
+            - STALE_CHECK
+            - NO_RELEASE_TAGS
+            - NO_NEWER_RELEASE
+            - INSTALLED_VERSION_UNKNOWN
+            - PROFILE_MISMATCH
+            - SCHEMA_CHANGE_REQUIRES_PLAN
+            - SAME_SCHEMA_CANDIDATE
+        channel: { type: string, enum: [stable, rc] }
+        checkedAt: { $ref: "#/components/schemas/Timestamp" }
+        currentTag: { type: string, minLength: 6, maxLength: 42 }
+        candidateTag: { type: string, minLength: 6, maxLength: 42 }
 
     ProviderFinancialDisplayAccount:
       type: object

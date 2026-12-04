@@ -7654,6 +7654,66 @@ func (e ProviderUsageState) Valid() bool {
 	}
 }
 
+// Defines values for ReleaseUpdateStatusChannel.
+const (
+	Rc     ReleaseUpdateStatusChannel = "rc"
+	Stable ReleaseUpdateStatusChannel = "stable"
+)
+
+// Valid indicates whether the value is a known member of the ReleaseUpdateStatusChannel enum.
+func (e ReleaseUpdateStatusChannel) Valid() bool {
+	switch e {
+	case Rc:
+		return true
+	case Stable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReleaseUpdateStatusStatus.
+const (
+	CHECKFAILED              ReleaseUpdateStatusStatus = "CHECK_FAILED"
+	INSTALLEDVERSIONUNKNOWN  ReleaseUpdateStatusStatus = "INSTALLED_VERSION_UNKNOWN"
+	NONEWERRELEASE           ReleaseUpdateStatusStatus = "NO_NEWER_RELEASE"
+	NORELEASETAGS            ReleaseUpdateStatusStatus = "NO_RELEASE_TAGS"
+	NOTCHECKED               ReleaseUpdateStatusStatus = "NOT_CHECKED"
+	PROFILEMISMATCH          ReleaseUpdateStatusStatus = "PROFILE_MISMATCH"
+	REPORTUNAVAILABLE        ReleaseUpdateStatusStatus = "REPORT_UNAVAILABLE"
+	SAMESCHEMACANDIDATE      ReleaseUpdateStatusStatus = "SAME_SCHEMA_CANDIDATE"
+	SCHEMACHANGEREQUIRESPLAN ReleaseUpdateStatusStatus = "SCHEMA_CHANGE_REQUIRES_PLAN"
+	STALECHECK               ReleaseUpdateStatusStatus = "STALE_CHECK"
+)
+
+// Valid indicates whether the value is a known member of the ReleaseUpdateStatusStatus enum.
+func (e ReleaseUpdateStatusStatus) Valid() bool {
+	switch e {
+	case CHECKFAILED:
+		return true
+	case INSTALLEDVERSIONUNKNOWN:
+		return true
+	case NONEWERRELEASE:
+		return true
+	case NORELEASETAGS:
+		return true
+	case NOTCHECKED:
+		return true
+	case PROFILEMISMATCH:
+		return true
+	case REPORTUNAVAILABLE:
+		return true
+	case SAMESCHEMACANDIDATE:
+		return true
+	case SCHEMACHANGEREQUIRESPLAN:
+		return true
+	case STALECHECK:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RepositoryBundleFileMode.
 const (
 	N100644 RepositoryBundleFileMode = "100644"
@@ -13342,6 +13402,7 @@ type AdministrationState struct {
 	ObservedAt       Timestamp                  `json:"observedAt"`
 	OptionalAdapters []IntegrationDefinition    `json:"optionalAdapters"`
 	Profile          AdministrationStateProfile `json:"profile"`
+	ReleaseUpdate    *ReleaseUpdateStatus       `json:"releaseUpdate,omitempty"`
 }
 
 // AdministrationStateProfile defines model for AdministrationState.Profile.
@@ -17922,6 +17983,21 @@ type PublicRuntimeRevisionIdentity struct {
 	TurnRef        *OpaqueRef `json:"turnRef,omitempty"`
 	Version        int64      `json:"version"`
 }
+
+// ReleaseUpdateStatus defines model for ReleaseUpdateStatus.
+type ReleaseUpdateStatus struct {
+	CandidateTag *string                     `json:"candidateTag,omitempty"`
+	Channel      *ReleaseUpdateStatusChannel `json:"channel,omitempty"`
+	CheckedAt    *Timestamp                  `json:"checkedAt,omitempty"`
+	CurrentTag   *string                     `json:"currentTag,omitempty"`
+	Status       ReleaseUpdateStatusStatus   `json:"status"`
+}
+
+// ReleaseUpdateStatusChannel defines model for ReleaseUpdateStatus.Channel.
+type ReleaseUpdateStatusChannel string
+
+// ReleaseUpdateStatusStatus defines model for ReleaseUpdateStatus.Status.
+type ReleaseUpdateStatusStatus string
 
 // RepositoryBundleArtifactPin defines model for RepositoryBundleArtifactPin.
 type RepositoryBundleArtifactPin struct {

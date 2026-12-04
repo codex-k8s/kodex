@@ -12,4 +12,4 @@ ExecStart=/usr/bin/env ${KODEX_UPDATE_NODE} ${KODEX_UPDATE_SCRIPT} record \
   --state-dir ${KODEX_UPDATE_STATE_DIR}
 UMask=0077
 NoNewPrivileges=yes
-TimeoutStartSec=50s
+TimeoutStartSec=75s

@@ -57,6 +57,14 @@ type Administration struct {
 	OptionalAdapters     []entity.IntegrationDefinition
 	Incidents            []entity.Incident
 	ObservedAt           time.Time
+	ReleaseUpdate        *ReleaseUpdate
+}
+
+// ReleaseUpdate contains the safe, installation-level observation available to organization administrators.
+// ReleaseUpdate содержит безопасное наблюдение об установке для администраторов организации.
+type ReleaseUpdate struct {
+	Status, Channel, CurrentTag, CandidateTag string
+	CheckedAt                                 time.Time
 }
 
 // MaximumArtifactBytes is the 512 MiB artifact-size ceiling available to upload/policy adapters;

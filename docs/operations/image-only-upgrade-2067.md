@@ -152,6 +152,70 @@ systemctl --user start kodex-update-check.service
 проверок без нового запроса к GitHub. Чтобы остановить опрос и сохранить
 результат, использовать `systemctl --user disable --now kodex-update-check.timer`.
 
+### Раздел «Обновления» в администрировании
+
+Для показа результата в браузере включите публикацию на той же установке,
+где работает расписание. В `kodex-system` создайте именованный ConfigMap
+и узкую роль из `tools/release/kubernetes/release-update-status.yaml`.
+Привяжите роль к выделенной идентичности оператора проверки.
+
+```bash
+kubectl --kubeconfig "$operator_kubeconfig" --context "$installation_context" \
+  apply -f tools/release/kubernetes/release-update-status.yaml
+kubectl --kubeconfig "$operator_kubeconfig" --context "$installation_context" \
+  -n kodex-system create rolebinding kodex-release-update-observer \
+  --role kodex-release-update-observer --user "$release_check_identity"
+kubectl --kubeconfig "$operator_kubeconfig" --context "$installation_context" \
+  -n kodex-system get configmap kodex-release-update-status -o jsonpath='{.metadata.uid}'
+```
+
+Создайте файл цели с режимом `0600` от имени пользователя расписания. Укажите его абсолютный путь
+в `KODEX_UPDATE_STATUS_TARGET` файла `release-update.env`. Контекст относится
+к отдельному kubeconfig для идентичности проверки. Запись разрешена только
+в привязанный объект. Реквизиты остаются в kubeconfig.
+
+```json
+{
+  "kubeconfig": "/path/to/release-check.kubeconfig",
+  "context": "kodex-installation",
+  "configMapUID": "<uid-existing-configmap>"
+}
+```
+
+Запустите `systemctl --user start kodex-update-check.service`, дождитесь
+проекции ConfigMap в том Control Plane, который обслуживает запросы, и
+откройте «Администрирование». Встроенное чтение ConfigMap обновляется без
+перезапуска контейнера. В браузере отображается состояние, прочитанное
+при открытии страницы. [Обновляемые монтирования ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically)
+
+Путь чтения использует существующие `GET /api/v1/administration` и
+`PlatformQueryService.GetAdministration`. Gateway передаёт проверенный
+контекст. Control Plane добавляет поле лишь после проверки
+`organization.manage` для организации без ограничения отдельным проектом.
+В объёме чтения только отметка времени, канал, две версии и код результата.
+Kubernetes не вызывается из этого запроса. Для чтения авторитетен свежий
+снимок файла, доменное событие не создаётся.
+
+| Переход | Состояние в интерфейсе |
+|---|---|
+| Проверка ещё не публиковалась | Результата пока нет |
+| Канал пуст или установленная версия актуальна | Подтверждённое состояние без кандидата |
+| Проверен более новый релиз | Тег и результат сравнения профиля и схемы |
+| Проверка источника завершилась ошибкой | Код состояния без кандидата |
+| Файл повреждён либо недоступен | Результат недоступен |
+| Результату больше двух часов или время впереди часов сервиса | Нужен свежий результат, прежние версии скрыты |
+
+Публикация сравнивает UID, resourceVersion и время предыдущего наблюдения.
+При успешном чтении источника команда повторно сверяет точные байты
+установочного снимка. Смена снимка во время проверки скрывает сведения
+о версиях до следующего результата.
+При спорном ответе выполняется адресное чтение с проверкой опубликованных
+байтов. Повторения записи после потерянного ответа нет. При удалении
+ConfigMap новый UID нужно отдельно закрепить в файле цели. Для остановки
+снимите расписание либо удалите настройку публикации, а для удаления
+наблюдения уберите выделенный ConfigMap. Показ результата не включает
+обслуживание и не запускает обновление.
+
 ## Порядок
 
 1. Собрать полный совместимый release lock, сохранить текущие render/receipt,

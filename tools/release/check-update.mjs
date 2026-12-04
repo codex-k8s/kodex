@@ -12,6 +12,7 @@ import {
 } from "./update-manifest.mjs";
 
 import { readPublishedUpdate } from "./update-release-source.mjs";
+import { publishUpdateStatus, updateStatusTarget } from "./update-status-projection.mjs";
 import {
   readUpdateCheck,
   recordUpdateCheck,
@@ -21,12 +22,15 @@ import {
 
 const validator = fileURLToPath(new URL("./validate-release-lock.sh", import.meta.url));
 
-function readBoundedFile(path, limit) {
+function readBoundedFile(path, limit, privateFile = false) {
   if (!path) throw new Error("UPDATE_INPUT_REQUIRED");
   const file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(file);
     if (!stat.isFile() || stat.size > limit) throw new Error("UPDATE_INPUT_SIZE_REJECTED");
+    if (privateFile && (stat.uid !== process.getuid() ||
+      (stat.mode & 0o777) !== 0o600 || stat.nlink !== 1))
+      throw new Error("UPDATE_STATUS_TARGET_REJECTED");
     const buffer = Buffer.alloc(limit + 1);
     let used = 0;
     while (used < buffer.length) {
@@ -148,6 +152,7 @@ function discover(channel) {
 }
 
 const scheduledOptions = ["channel", "signer-sha256", "installed", "state-dir"];
+const installationChanged = "UPDATE_INSTALLATION_CHANGED";
 
 function checkContext(values, installation) {
   return updateCheckContext(
@@ -156,13 +161,28 @@ function checkContext(values, installation) {
 }
 
 async function runRecordedCheck(values) {
+  const targetFile = process.env.KODEX_UPDATE_STATUS_TARGET;
+  const target = targetFile
+    ? updateStatusTarget(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(
+      readBoundedFile(targetFile, updateManifestLimit, true),
+    )))
+    : undefined;
   const installation = readInstallation(values.installed);
   const context = checkContext(values, installation);
   const report = await recordUpdateCheck(
     values["state-dir"],
     context,
-    () => checkPublishedRelease(values, installation.snapshot),
+    async () => {
+      const outcome = await checkPublishedRelease(values, installation.snapshot);
+      if (!readInstallation(values.installed).bytes.equals(installation.bytes))
+        throw new Error(installationChanged);
+      return outcome;
+    },
   );
+  if (target) {
+    const projection = report.errorCode === installationChanged ? { ...report, currentTag: null } : report;
+    publishUpdateStatus(projection, target);
+  }
   if (report.status === "CHECK_FAILED") process.exitCode = 1;
   return report;
 }

@@ -1209,6 +1209,12 @@ func castOverview(value repository.Overview) *controlplanev1.Overview {
 // castAdministration отображает наблюдённые состояние ядра, профиль и помощника и упорядоченные списки необязательных адаптеров и инцидентов; готовность не проверяет и административные действия не выполняет.
 func castAdministration(value repository.Administration) *controlplanev1.AdministrationState {
 	result := &controlplanev1.AdministrationState{Profile: value.Profile, CoreReady: value.CoreReady, CoreSummary: value.CoreSummary, Assistant: castAssistant(value.Assistant), ObservedAt: timestamp(value.ObservedAt)}
+	if update := value.ReleaseUpdate; update != nil {
+		result.ReleaseUpdate = &controlplanev1.ReleaseUpdateStatus{
+			Status: update.Status, Channel: update.Channel, CheckedAt: timestamp(update.CheckedAt),
+			CurrentTag: update.CurrentTag, CandidateTag: update.CandidateTag,
+		}
+	}
 	for _, item := range value.OptionalAdapters {
 		result.OptionalAdapters = append(result.OptionalAdapters, castDefinition(item))
 	}

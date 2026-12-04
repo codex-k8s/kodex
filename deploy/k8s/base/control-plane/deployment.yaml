@@ -62,6 +62,8 @@ spec:
               value: "0.1"
             - name: CONTROL_PLANE_RUNTIME_SECRET_STAGING_NAMESPACE
               value: kodex-secret-drafts
+            - name: CONTROL_PLANE_RELEASE_UPDATE_STATUS_FILE
+              value: /var/run/config/kodex/control-plane/release-update/status.json
             - name: CONTROL_PLANE_OBJECT_STORAGE_ENDPOINT
               valueFrom: {secretKeyRef: {name: kodex-external-s3, key: endpoint}}
             - name: CONTROL_PLANE_OBJECT_STORAGE_REGION
@@ -259,6 +261,9 @@ spec:
             - name: authority-policy
               mountPath: /var/run/config/kodex/control-plane/authority
               readOnly: true
+            - name: release-update-status
+              mountPath: /var/run/config/kodex/control-plane/release-update
+              readOnly: true
             - name: oidc-ca
               mountPath: /var/run/config/kodex/control-plane/oidc
               readOnly: true
@@ -425,6 +430,14 @@ spec:
             items:
               - key: authority-policy.json
                 path: policy.json
+        - name: release-update-status
+          configMap:
+            name: kodex-release-update-status
+            optional: true
+            defaultMode: 0444
+            items:
+              - key: status.json
+                path: status.json
         - name: oidc-ca
           configMap:
             name: kodex-oidc-ca

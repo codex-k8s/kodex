@@ -5999,6 +5999,15 @@ export type AdministrationState = {
     optionalAdapters: Array<IntegrationDefinition>;
     incidents: Array<Incident>;
     observedAt: Timestamp;
+    releaseUpdate?: ReleaseUpdateStatus;
+};
+
+export type ReleaseUpdateStatus = {
+    status: 'NOT_CHECKED' | 'REPORT_UNAVAILABLE' | 'CHECK_FAILED' | 'STALE_CHECK' | 'NO_RELEASE_TAGS' | 'NO_NEWER_RELEASE' | 'INSTALLED_VERSION_UNKNOWN' | 'PROFILE_MISMATCH' | 'SCHEMA_CHANGE_REQUIRES_PLAN' | 'SAME_SCHEMA_CANDIDATE';
+    channel?: 'stable' | 'rc';
+    checkedAt?: Timestamp;
+    currentTag?: string;
+    candidateTag?: string;
 };
 
 export type ProviderFinancialDisplayAccount = {
