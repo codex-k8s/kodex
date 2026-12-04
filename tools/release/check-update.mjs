@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, fstatSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, createPrivateKey, createPublicKey, sign } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
   assertUpdateInstallation, assessUpdate, latestUpdateTag, readUpdateTagSnapshot, updateLockLimit, updateManifestLimit,
-  updateRepository, verifyUpdateManifest,
+  updateManifestSchema, updateRepository, verifyUpdateManifest,
 } from "./update-manifest.mjs";
 
-import { readPublishedUpdate } from "./update-release-source.mjs";
+import { readPublishedUpdate, updateAssets } from "./update-release-source.mjs";
 import { publishUpdateStatus, updateStatusTarget } from "./update-status-projection.mjs";
 import {
   readUpdateCheck,
@@ -110,6 +111,102 @@ function checkLocalFiles(values) {
   });
 }
 
+// Читаем точный локальный ref и его объект без подмены или загрузки из сети.
+function readLocalRevision(args) {
+  const result = spawnSync("git", ["--no-replace-objects", "-c", "protocol.allow=never", ...args], {
+    env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      LC_ALL: "C",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_NO_LAZY_FETCH: "1",
+    },
+    stdio: ["ignore", "pipe", "ignore"],
+    encoding: "utf8",
+    maxBuffer: 1024,
+    timeout: 5000,
+  });
+  const revision = result.stdout?.trim();
+  if (result.status !== 0 || !/^(?!0{40}$)[a-f0-9]{40}$/u.test(revision ?? ""))
+    throw new Error("UPDATE_LOCAL_TAG_REJECTED");
+  return revision;
+}
+
+function signReleaseManifest(bytes, path, expectedKeySHA256) {
+  let pem;
+  try {
+    pem = readBoundedFile(path, 4096, true);
+    const key = createPrivateKey(pem);
+    const publicKey = createPublicKey(key);
+    const fingerprint = createHash("sha256").update(publicKey.export({ type: "spki", format: "der" })).digest("hex");
+    if (key.asymmetricKeyType !== "ed25519" || fingerprint !== expectedKeySHA256)
+      throw new Error("UPDATE_SIGNER_REJECTED");
+    return {
+      signature: sign(null, bytes, key),
+      publicKeyPEM: Buffer.from(publicKey.export({ type: "spki", format: "pem" })),
+    };
+  } catch {
+    throw new Error("UPDATE_SIGNER_REJECTED");
+  } finally {
+    pem?.fill(0);
+  }
+}
+
+function prepareRelease(values) {
+  const tag = values.tag;
+  if (latestUpdateTag([tag], "rc") !== tag) throw new Error("UPDATE_RELEASE_TAG_REJECTED");
+  const parent = resolve(values["output-parent"]);
+  const parentStat = lstatSync(parent);
+  if (!parentStat.isDirectory() || parentStat.uid !== process.getuid() ||
+      (parentStat.mode & 0o777) !== 0o700) throw new Error("UPDATE_OUTPUT_PARENT_REJECTED");
+  const ref = ["show-ref", "--verify", "--hash", "--", "refs/tags/" + tag];
+  const tagObject = readLocalRevision(ref);
+  const sourceSHA = readLocalRevision(["rev-parse", "--verify", "--end-of-options", tagObject + "^{commit}"]);
+
+  const releaseLock = readBoundedFile(values["release-lock"], updateLockLimit);
+  const releaseLockSHA256 = createHash("sha256").update(releaseLock).digest("hex");
+  if (releaseLockSHA256 !== values["release-lock-sha256"]) throw new Error("UPDATE_LOCK_DIGEST_MISMATCH");
+  const lockText = new TextDecoder("utf-8", { fatal: true }).decode(releaseLock);
+  const lock = JSON.parse(lockText);
+  // Формат штатного build-release допускает отступы. Сверка после удаления
+  // пробелов вне строк сохраняет исходные байты lock и выявляет повтор ключа.
+  const compact = lockText.replace(/"(?:[^"\\]|\\.)*"|[ \t\r\n]+/gu, (part) => part.startsWith('"') ? part : "");
+  if (compact !== JSON.stringify(lock)) throw new Error("UPDATE_RELEASE_LOCK_REJECTED");
+  if (lock?.source_sha !== sourceSHA) throw new Error("UPDATE_TAG_SOURCE_MISMATCH");
+  const manifest = {
+    schema: updateManifestSchema, repository: updateRepository, tag, sourceSHA,
+    profile: lock.profile, schemaHeads: lock.schema_heads, releaseLockSHA256,
+  };
+  assertUpdateInstallation(manifest);
+  validateReleaseLock(releaseLock, manifest);
+  if (readLocalRevision(ref) !== tagObject) throw new Error("UPDATE_TAG_CHANGED");
+
+  const bytes = Buffer.from(JSON.stringify(manifest) + "\n");
+  const expectedKeySHA256 = values["signer-sha256"];
+  const { signature, publicKeyPEM } = signReleaseManifest(bytes, values["private-key"], expectedKeySHA256);
+  const files = { bytes, signature, releaseLock };
+
+  const directory = mkdtempSync(join(parent, "kodex-update-" + tag + "-"));
+  try {
+    const readback = {};
+    for (const [key, { name, limit }] of Object.entries(updateAssets)) {
+      const path = join(directory, name);
+      writeFileSync(path, files[key], { flag: "wx", mode: 0o600, flush: true });
+      readback[key] = readBoundedFile(path, limit, true);
+      if (!readback[key].equals(files[key])) throw new Error("UPDATE_OUTPUT_READBACK_MISMATCH");
+    }
+    verifyUpdateManifest({
+      ...readback, publicKeyPEM, expectedKeySHA256, observedTag: tag, observedSourceSHA: sourceSHA,
+    });
+    if (readLocalRevision(ref) !== tagObject) throw new Error("UPDATE_TAG_CHANGED");
+    return { status: "RELEASE_ASSETS_PREPARED", directory, tag, sourceSHA, releaseLockSHA256 };
+  } catch (error) {
+    rmSync(directory, { force: true, recursive: true });
+    throw error;
+  }
+}
+
 async function checkPublishedRelease(values, installation) {
   const source = discover(values.channel);
   if (source.status === "NO_RELEASE_TAGS") return source;
@@ -194,6 +291,9 @@ function readRecordedCheck(values) {
 }
 
 function main([command, ...args]) {
+  if (command === "prepare") {
+    return prepareRelease(options(["tag", "release-lock", "release-lock-sha256", "private-key", "signer-sha256", "output-parent"], args));
+  }
   if (command === "record")
     return runRecordedCheck(options([...scheduledOptions, "public-key"], args));
   if (command === "status") return readRecordedCheck(options(scheduledOptions, args));

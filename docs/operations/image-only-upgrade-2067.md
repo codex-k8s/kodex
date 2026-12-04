@@ -99,6 +99,29 @@ node tools/release/check-update.mjs poll --channel stable \
 Воспроизводимая проверка на синтетических релизах доступна через
 `make test-release-update-discovery`.
 
+### Подготовка артефактов издателем
+
+На рабочем месте издателя выполните команду в доверенном клоне Kodex,
+где есть точный локальный тег версии. Используйте `release-lock.json` от
+сборки этого коммита и сохранённый SHA-256 lock. Закрытый ключ Ed25519 в
+формате PEM хранится в отдельном файле с правами `0600`. Укажите SHA-256
+публичного ключа SPKI DER из доверенной конфигурации издателя.
+
+```bash
+node tools/release/check-update.mjs prepare --tag v0.1.0-rc.1 \
+  --release-lock release-lock.json --release-lock-sha256 "$release_lock_sha" \
+  --private-key "$release_signer_key_path" --signer-sha256 "$release_signer_sha" \
+  --output-parent "$release_output_dir"
+```
+
+Создайте выходной родительский каталог с правами `0700` заранее. При
+результате `RELEASE_ASSETS_PREPARED` поле `directory` указывает на новый
+подкаталог с `release-manifest.json`, `release-manifest.sig` и точной копией
+`release-lock.json`. Команда сверяет эти три файла штатным читателем и
+проверяет, что локальная ссылка тега сохранилась. Повтор создаёт отдельный
+каталог. Для выпуска приложите все три файла к GitHub Release с этим тегом.
+Закрытый ключ остаётся на рабочем месте издателя.
+
 ## Периодическое обнаружение релиза
 
 Команда `record` использует тот же источник и валидатор, что `poll`.

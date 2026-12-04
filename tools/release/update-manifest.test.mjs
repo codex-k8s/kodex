@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -166,4 +166,122 @@ test("штатная команда проверяет release-lock и печа�
   const linked = spawnSync(process.execPath, [cli, "select", "--tags", alias, "--channel", "stable"], { encoding: "utf8", timeout: 10000 });
   assert.equal(linked.status, 1);
   assert.equal(linked.stdout, "");
+});
+
+test("издатель готовит stable и RC с точными байтами lock и подписью для текущего читателя", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "kodex-update-prepare-test-"));
+  t.after(() => rmSync(directory, { force: true, recursive: true }));
+  const gitEnv = {
+    PATH: process.env.PATH ?? "/usr/bin:/bin",
+    LC_ALL: "C",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
+  };
+  function git(...args) {
+    const result = spawnSync("git", [
+      "-c", "user.name=Kodex test", "-c", "user.email=synthetic@example.invalid", ...args,
+    ], { cwd: directory, env: gitEnv, encoding: "utf8", timeout: 5000 });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  }
+  git("init", "--quiet");
+  git("commit", "--quiet", "--allow-empty", "-m", "synthetic release");
+  const commit = git("rev-parse", "HEAD");
+  const stable = "v1.7.0";
+  git("tag", stable);
+  git("tag", "-a", tag, "-m", "synthetic RC");
+  assert.notEqual(git("rev-parse", "refs/tags/" + tag), commit);
+
+  const output = mkdtempSync(join(directory, "output-"));
+  const privatePath = join(directory, "issuer.pem");
+  const publicPath = join(directory, "reader.pem");
+  const lockPath = join(directory, "source-lock.json");
+  const installedPath = join(directory, "installed.json");
+  const privatePEM = privateKey.export({ type: "pkcs8", format: "pem" });
+  const publicPEM = publicKey.export({ type: "spki", format: "pem" });
+  const signerSHA256 = fixture().expectedKeySHA256;
+  writeFileSync(privatePath, privatePEM, { mode: 0o600 });
+  writeFileSync(publicPath, publicPEM, { mode: 0o600 });
+  writeFileSync(installedPath, JSON.stringify(installed), { mode: 0o600 });
+  const lock = Buffer.from(JSON.stringify(JSON.parse(releaseLock(commit)), null, 2) + "\n");
+  const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const lockSHA256 = digest(lock);
+
+  const cli = fileURLToPath(new URL("./check-update.mjs", import.meta.url));
+  function run(command, inputs) {
+    const args = Object.entries(inputs).flatMap(([name, value]) => ["--" + name, value]);
+    return spawnSync(process.execPath, [cli, command, ...args], {
+      cwd: directory, env: gitEnv, encoding: "utf8", timeout: 10000,
+    });
+  }
+  function prepare(overrides = {}, bytes = lock) {
+    writeFileSync(lockPath, bytes, { mode: 0o600 });
+    return run("prepare", {
+      tag: stable, "release-lock": lockPath, "release-lock-sha256": lockSHA256,
+      "private-key": privatePath, "signer-sha256": signerSHA256, "output-parent": output,
+      ...overrides,
+    });
+  }
+  for (const candidate of [stable, tag]) {
+    const prepared = prepare({ tag: candidate });
+    assert.equal(prepared.status, 0, prepared.stderr);
+    const result = JSON.parse(prepared.stdout);
+    const bundle = result.directory;
+    assert.deepEqual(result, {
+      status: "RELEASE_ASSETS_PREPARED", directory: bundle, tag: candidate,
+      sourceSHA: commit, releaseLockSHA256: lockSHA256,
+    });
+    assert.equal(statSync(bundle).mode & 0o777, 0o700);
+    assert.deepEqual(readdirSync(bundle).sort(), ["release-lock.json", "release-manifest.json", "release-manifest.sig"]);
+    for (const file of readdirSync(bundle)) assert.equal(statSync(join(bundle, file)).mode & 0o777, 0o600);
+    assert.deepEqual(readFileSync(join(bundle, "release-lock.json")), lock);
+    const verified = run("verify", {
+      tag: candidate, "source-sha": commit, "signer-sha256": signerSHA256,
+      "public-key": publicPath, installed: installedPath,
+      manifest: join(bundle, "release-manifest.json"),
+      signature: join(bundle, "release-manifest.sig"),
+      "release-lock": join(bundle, "release-lock.json"),
+    });
+    assert.equal(verified.status, 0, verified.stderr);
+    assert.equal(JSON.parse(verified.stdout).status, "SAME_SCHEMA_CANDIDATE");
+    assert.equal(JSON.parse(verified.stdout).candidate.tag, candidate);
+  }
+
+  const firstBundles = readdirSync(output).sort();
+  const repeated = prepare();
+  assert.equal(repeated.status, 0, repeated.stderr);
+  const completed = readdirSync(output).sort();
+  assert.equal(completed.length, 3);
+  assert.ok(firstBundles.every((name) => completed.includes(name)));
+  function rejected(result, code) {
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(result.stderr.trim(), code);
+    assert.equal(result.stdout, "");
+    assert.deepEqual(readdirSync(output).sort(), completed);
+  }
+  rejected(prepare({ tag: "v1.07.0" }), "UPDATE_RELEASE_TAG_REJECTED");
+  rejected(prepare({ tag: "v1.8.0" }), "UPDATE_LOCAL_TAG_REJECTED");
+  rejected(prepare({}, Buffer.concat([lock, Buffer.from(" ")])), "UPDATE_LOCK_DIGEST_MISMATCH");
+  const ambiguous = Buffer.from(lock.toString("utf8").replace('"profile":', '"profile": "invalid", "profile":'));
+  rejected(prepare({ "release-lock-sha256": digest(ambiguous) }, ambiguous), "UPDATE_RELEASE_LOCK_REJECTED");
+  const incomplete = releaseLock(commit, { images: [] });
+  rejected(prepare({ "release-lock-sha256": digest(incomplete) }, incomplete), "UPDATE_RELEASE_LOCK_REJECTED");
+  rejected(prepare({ "signer-sha256": "e".repeat(64) }), "UPDATE_SIGNER_REJECTED");
+  const linkedKey = join(directory, "linked-key.pem");
+  symlinkSync(privatePath, linkedKey);
+  rejected(prepare({ "private-key": linkedKey }), "UPDATE_SIGNER_REJECTED");
+  chmodSync(privatePath, 0o644);
+  rejected(prepare(), "UPDATE_SIGNER_REJECTED");
+  chmodSync(privatePath, 0o600);
+  linkSync(privatePath, join(directory, "hard-linked-key.pem"));
+  rejected(prepare(), "UPDATE_SIGNER_REJECTED");
+  rmSync(join(directory, "hard-linked-key.pem"));
+  const publicOutput = join(directory, "public-output");
+  symlinkSync(output, publicOutput);
+  rejected(prepare({ "output-parent": publicOutput }), "UPDATE_OUTPUT_PARENT_REJECTED");
+
+  git("commit", "--quiet", "--allow-empty", "-m", "another source");
+  git("tag", "-f", stable);
+  rejected(prepare(), "UPDATE_TAG_SOURCE_MISMATCH");
 });
