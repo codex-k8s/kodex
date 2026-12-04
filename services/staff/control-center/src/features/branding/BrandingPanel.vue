@@ -5,6 +5,7 @@ import { idempotencyKey } from "@/shared/api/mutation";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import BrandingLogo from "./BrandingLogo.vue";
 import { brandingLogoSource, previewBrandingFile } from "./model";
 
 const platform = usePlatformStore();
@@ -157,7 +158,7 @@ onBeforeUnmount(() => {
         <p>{{ $t("branding.description") }}</p>
         <div class="branding-preview">
           <span class="brand-mark" aria-hidden="true">
-            <img :src="preview || brandingLogoSource()" alt="" />
+            <BrandingLogo :source="preview" />
           </span>
           <strong>{{ name.trim() || "Kodex" }}</strong>
         </div>

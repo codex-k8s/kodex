@@ -44,6 +44,7 @@ import AssistantWorkspace from "@/features/assistant/components/AssistantWorkspa
 import { resolveAssistantContext } from "@/features/assistant/context";
 import { useAssistantStore } from "@/features/assistant/store";
 import { useAccessStore } from "@/features/access/store";
+import BrandingLogo from "@/features/branding/BrandingLogo.vue";
 import { usePlatformStore } from "@/features/platform/store";
 import { brandingLogoSource } from "@/features/branding/model";
 import OnboardingReturn from "@/features/onboarding/components/OnboardingReturn.vue";
@@ -608,7 +609,7 @@ onBeforeUnmount(() => {
         :title="brandName"
       >
         <span class="brand-mark" aria-hidden="true">
-          <img :src="brandLogo" alt="" />
+          <BrandingLogo :source="brandLogo" />
         </span>
         <span class="brand-name">{{ brandName }}</span>
       </RouterLink>
