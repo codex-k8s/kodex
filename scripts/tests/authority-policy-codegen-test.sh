@@ -409,4 +409,32 @@ jq -e --slurpfile predecessor "$candidate" '
       == $predecessor[0])
 ' "$branding_candidate" >/dev/null || fail 'branding policy changes a predecessor binding'
 
+personal_telegram_candidate="$temporary_directory/authority-policy-113.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen \
+    --output "$personal_telegram_candidate" --policy-revision 113 \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$branding_candidate" '
+  ["platform.query.telegram-personal-destination.get",
+   "platform.command.telegram-personal-destination.configure",
+   "platform.command.telegram-personal-destination.revoke"] as $operations |
+  .policy_revision == 113 and
+  ([.policy.operation_bindings[] | select(.operation_id as $id | $operations | index($id))] |
+    length == 3 and all(.[];
+      .caller_workload_id == "control-api-gateway" and
+      .target_workload_id == "control-plane" and
+      .authority_proof_producer_id == "control-plane.oidc" and
+      .authority_sources == ["OIDC_SESSION", "DOMAIN_STATE"] and
+      .permission == .operation_id and
+      .project_required == true and
+      .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"FORBIDDEN",attempt:"FORBIDDEN",version:"FORBIDDEN",
+        idempotency:(if .operation_id == $operations[0] then "FORBIDDEN" else "REQUIRED" end)})) and
+  ((.policy_revision = 112 |
+     .policy.operation_bindings |= map(select(.operation_id as $id | $operations | index($id) | not)) |
+     .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. as $id | $operations | index($id) | not)))
+      == $predecessor[0])
+' "$personal_telegram_candidate" >/dev/null || fail 'personal Telegram policy changes a predecessor binding'
+
 printf 'Authority policy codegen tests passed\n'

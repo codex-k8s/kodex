@@ -56,12 +56,27 @@ const ReadBrandingOperation = "platform.query.branding.get"
 // UpdateBrandingOperation выбирает версионную замену оформления организации.
 const UpdateBrandingOperation = "platform.command.branding.update"
 
+// ReadPersonalTelegramDestinationOperation selects the owner-only project notification destination.
+// ReadPersonalTelegramDestinationOperation выбирает собственный адрес уведомлений в проекте.
+const ReadPersonalTelegramDestinationOperation = "platform.query.telegram-personal-destination.get"
+
+// ConfigurePersonalTelegramDestinationOperation saves the active user's own bot and chat.
+// ConfigurePersonalTelegramDestinationOperation сохраняет бота и чат текущего пользователя.
+const ConfigurePersonalTelegramDestinationOperation = "platform.command.telegram-personal-destination.configure"
+
+// RevokePersonalTelegramDestinationOperation disables the current version of the user's destination.
+// RevokePersonalTelegramDestinationOperation отключает текущую версию адреса пользователя.
+const RevokePersonalTelegramDestinationOperation = "platform.command.telegram-personal-destination.revoke"
+
 // ControlAPIGatewayOperations returns the closed owner-facing operation-to-RPC map used by the control API gateway.
 // ControlAPIGatewayOperations возвращает закрытое соответствие операций владельца и RPC для control API gateway.
 func ControlAPIGatewayOperations() map[string]string {
 	return map[string]string{
 		ReadBrandingOperation:                                     controlplanev1.PlatformQueryService_GetBranding_FullMethodName,
 		UpdateBrandingOperation:                                   controlplanev1.PlatformCommandService_UpdateBranding_FullMethodName,
+		ReadPersonalTelegramDestinationOperation:                  controlplanev1.PlatformQueryService_GetPersonalTelegramDestination_FullMethodName,
+		ConfigurePersonalTelegramDestinationOperation:             controlplanev1.PlatformCommandService_ConfigurePersonalTelegramDestination_FullMethodName,
+		RevokePersonalTelegramDestinationOperation:                controlplanev1.PlatformCommandService_RevokePersonalTelegramDestination_FullMethodName,
 		"platform.integrations.kubernetes.file.list":              controlplanev1.ManagedKubernetesFileService_ListManagedKubernetesFileInputs_FullMethodName,
 		"platform.integrations.kubernetes.file.get":               controlplanev1.ManagedKubernetesFileService_GetManagedKubernetesFileInput_FullMethodName,
 		"platform.integrations.ssh.setup.begin":                   controlplanev1.ManagedSSHIdentitySetupService_BeginSSHIdentitySetup_FullMethodName,
@@ -718,6 +733,9 @@ func ControlAPIGatewayProjectRequiredOperations() map[string]struct{} {
 		"platform.command.memory-records.create":                            {},
 		"platform.query.projects.get":                                       {},
 		"platform.query.telegram-subscription.get":                          {},
+		ReadPersonalTelegramDestinationOperation:                            {},
+		ConfigurePersonalTelegramDestinationOperation:                       {},
+		RevokePersonalTelegramDestinationOperation:                          {},
 		"platform.query.interaction-deliveries.list":                        {},
 		"platform.command.telegram-subscription.configure":                  {},
 		"platform.query.membership-candidates.list":                         {},

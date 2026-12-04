@@ -15,8 +15,12 @@ WITH visible AS NOT MATERIALIZED (
   AND (delivery.telegram_subscription_id IS NULL OR subscription.id IS NOT NULL)
   AND CASE WHEN @personal::boolean THEN subscription.personal_subject_id=@actor_id::uuid AND run.initiated_by=@actor_id::uuid
            ELSE subscription.personal_subject_id IS NULL END
-  AND control_plane.catalog_resource_visible(connection.organization_id,@actor_id::uuid,'integration.manage','INTEGRATION',
-   connection.id,NULL,connection.created_by,'{}'::jsonb,transaction_timestamp())
+  AND CASE WHEN connection.personal_telegram THEN @personal::boolean AND EXISTS (
+   SELECT 1 FROM control_plane.telegram_personal_destinations destination
+   WHERE destination.organization_id=delivery.organization_id AND destination.connection_id=connection.id
+    AND destination.project_id=delivery.project_id AND destination.subject_id=@actor_id::uuid)
+  ELSE control_plane.catalog_resource_visible(connection.organization_id,@actor_id::uuid,'integration.manage','INTEGRATION',
+   connection.id,NULL,connection.created_by,'{}'::jsonb,transaction_timestamp()) END
   AND EXISTS (SELECT 1 FROM control_plane.catalog_access_targets target
    WHERE target.organization_id=run.organization_id AND target.kind='RUN' AND target.id=run.id
     AND control_plane.catalog_resource_visible(run.organization_id,@actor_id::uuid,'run.view',target.kind,

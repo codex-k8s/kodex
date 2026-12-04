@@ -8,6 +8,27 @@ export const telegramSubscriptionStateMessages = {
 
 export const telegramNotificationsMessages = {
   ru: {
+    ownBot: "Мой бот Telegram",
+    destination: "Бот и чат для уведомлений",
+    botToken: "Токен бота",
+    newBotToken: "Новый токен бота (необязательно)",
+    chatID: "ID чата",
+    botInstructions:
+      "В личном чате нажмите «Запустить» у бота. Для группы добавьте в неё бота. Укажите числовой ID чата, для группы он начинается с минуса.",
+    verifyBot: "Проверить бота и чат",
+    botChecking: "Проверяем доступ бота к чату…",
+    botCheckSlow:
+      "Проверка заняла больше времени. Можно повторно прочитать результат.",
+    botCheckFailed:
+      "Не удалось подтвердить доступ. Проверьте токен, ID чата и доступ бота.",
+    botVerified: "Проверен доступ к чату {chat}.",
+    retryBotStatus: "Проверить состояние повторно",
+    editBot: "Изменить бота или чат",
+    disableBot: "Отключить моего бота",
+    botChangeClosesSubscription:
+      "Если этот бот выбран для уведомлений, после изменения нужно заново сохранить канал.",
+    noPersonalChoice:
+      "Проверьте своего бота и чат, чтобы выбрать их для уведомлений.",
     title: "Уведомления в Telegram",
     description:
       "Завершение, ошибка и ожидание решения по доступным запускам проекта. Бот отправляет только фиксированный статус и защищённую ссылку. Команды и решения из Telegram не принимаются.",
@@ -81,6 +102,27 @@ export const telegramNotificationsMessages = {
     retryChannels: "Обновить список",
   },
   en: {
+    ownBot: "My Telegram bot",
+    destination: "Notification bot and chat",
+    botToken: "Bot token",
+    newBotToken: "New bot token (optional)",
+    chatID: "Chat ID",
+    botInstructions:
+      "In a direct chat, select Start on the bot. For a group, add the bot to the group. Enter the numeric chat ID, including the minus sign for a group.",
+    verifyBot: "Verify bot and chat",
+    botChecking: "Checking the bot’s access to the chat…",
+    botCheckSlow:
+      "Verification is taking longer than expected. You can check the result again.",
+    botCheckFailed:
+      "Access could not be verified. Check the token, chat ID and the bot’s access.",
+    botVerified: "Access verified for chat {chat}.",
+    retryBotStatus: "Check status again",
+    editBot: "Change bot or chat",
+    disableBot: "Disable my bot",
+    botChangeClosesSubscription:
+      "If this bot is selected for notifications, save the channel again after changing it.",
+    noPersonalChoice:
+      "Verify your own bot and chat to select them for notifications.",
     title: "Telegram notifications",
     description:
       "Completion, failure and human decisions for eligible project runs. The bot sends a fixed status and a protected link. Telegram commands and decisions are disabled.",

@@ -47,6 +47,10 @@ const fileCleanupRepairPolicyRevision uint64 = 111
 // brandingPolicyRevision добавляет точные методы оформления без изменения опубликованных байтов предшественника.
 const brandingPolicyRevision uint64 = 112
 
+// personalTelegramPolicyRevision adds only the three project-scoped operations for an owner's destination.
+// personalTelegramPolicyRevision добавляет только три проектные операции с собственным адресом.
+const personalTelegramPolicyRevision uint64 = 113
+
 // document is the versioned policy envelope written as JSON.
 // document задаёт версионированную оболочку политики в JSON.
 type document struct {
@@ -131,13 +135,18 @@ func main() {
 	if *output == "" || *oidcIssuer == "" || *oidcAudience == "" {
 		fatal("output path, OIDC issuer and audience are required")
 	}
-	if *policyRevision != publishedPolicyRevision && *policyRevision != fileCleanupRepairPolicyRevision && *policyRevision != brandingPolicyRevision {
+	if *policyRevision < publishedPolicyRevision || *policyRevision > personalTelegramPolicyRevision {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
-	if *policyRevision != brandingPolicyRevision {
+	if *policyRevision < brandingPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.ReadBrandingOperation)
 		delete(gatewayOperations, controlplaneclient.UpdateBrandingOperation)
+	}
+	if *policyRevision < personalTelegramPolicyRevision {
+		delete(gatewayOperations, controlplaneclient.ReadPersonalTelegramDestinationOperation)
+		delete(gatewayOperations, controlplaneclient.ConfigurePersonalTelegramDestinationOperation)
+		delete(gatewayOperations, controlplaneclient.RevokePersonalTelegramDestinationOperation)
 	}
 	if *policyRevision >= fileCleanupRepairPolicyRevision {
 		gatewayOperations[controlplaneclient.KubernetesFileCleanupRepairOperation] = controlplanev1.ManagedKubernetesFileService_RepairManagedKubernetesFileCleanup_FullMethodName
@@ -330,9 +339,11 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
 	case "platform.email-mailboxes.ownership.configure", "platform.email-mailboxes.ownership.revoke":
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
-	case "platform.query.telegram-subscription.get", "platform.query.interaction-deliveries.list", "platform.interactions.deliveries.begin":
+	case "platform.query.telegram-subscription.get", "platform.query.interaction-deliveries.list", "platform.interactions.deliveries.begin",
+		controlplaneclient.ReadPersonalTelegramDestinationOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
-	case "platform.command.telegram-subscription.configure":
+	case "platform.command.telegram-subscription.configure", controlplaneclient.ConfigurePersonalTelegramDestinationOperation,
+		controlplaneclient.RevokePersonalTelegramDestinationOperation:
 		// First creation and OCC updates share one owner command; the complete nested proposal/version is pinned by the canonical Proto digest.
 		// Первое создание и OCC updates используют одну owner команду; полные nested proposal/version закреплены canonical Proto digest.
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}

@@ -97,7 +97,7 @@ test("Допуск к настройке личной почты требует 
 test("control-plane policy preserves exact bindings and excludes STT continuation",() => {
   const policy=buildServicePolicy(source,classification);
   assert.equal(source.policy_revision,110);
-  assert.equal(policy.bindings.length,527);
+  assert.equal(policy.bindings.length,530);
   for (const [operation, method, caller] of [
     ["platform.runtime.ssh-compose.claim", "/controlplane.v1.RuntimeWorkService/ClaimSSHComposeInvocations", "integration-gateway"],
     ["platform.runtime.ssh-compose.renew", "/controlplane.v1.RuntimeWorkService/RenewSSHComposeInvocation", "integration-gateway"],
@@ -120,7 +120,7 @@ test("control-plane policy preserves exact bindings and excludes STT continuatio
     assert.equal(bindings[0].actor_mode,"SERVICE_OWNER_RESOLVED");
     assert.equal(bindings[0].project_required,false);
   }
-  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,373);
+  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,376);
   assert.equal(policy.bindings.filter(b=>b.actor_mode==="SERVICE_OWNER_RESOLVED").length,154);
   for (const binding of policy.bindings.filter(b=>b.full_method.includes(".ManagedSSH"))) {
     assert.match(binding.operation_id,/^platform\.(integrations|runtime)\.ssh\./);
@@ -212,6 +212,29 @@ test("trusted branding requires current browser credentials and exact gateway me
     const record = changed.operations.find(item => item.operation_id === operation);
     record.trusted_binding.actor_mode = "SERVICE_OWNER_RESOLVED";
     record.actor_mode = record.trusted_binding.actor_mode;
+    record.trusted_binding_sha256 = bindingDigest(record.trusted_binding);
+    assert.throws(() => buildServicePolicy(source, changed), /classification rejected/);
+  }
+});
+
+test("trusted personal Telegram requires browser credentials and an exact project", () => {
+  const local = buildServicePolicy(source, classification);
+  for (const [operation, method] of [
+    ["platform.query.telegram-personal-destination.get", "/controlplane.v1.PlatformQueryService/GetPersonalTelegramDestination"],
+    ["platform.command.telegram-personal-destination.configure", "/controlplane.v1.PlatformCommandService/ConfigurePersonalTelegramDestination"],
+    ["platform.command.telegram-personal-destination.revoke", "/controlplane.v1.PlatformCommandService/RevokePersonalTelegramDestination"],
+  ]) {
+    assert.deepEqual(local.bindings.filter(binding => binding.operation_id === operation), [{
+      operation_id: operation,
+      permission: operation,
+      full_method: method,
+      caller_spiffe_id: "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
+      actor_mode: "USER_CREDENTIAL_REQUIRED",
+      project_required: true,
+    }]);
+    const changed = structuredClone(classification);
+    const record = changed.operations.find(item => item.operation_id === operation);
+    record.trusted_binding.project_required = false;
     record.trusted_binding_sha256 = bindingDigest(record.trusted_binding);
     assert.throws(() => buildServicePolicy(source, changed), /classification rejected/);
   }

@@ -1138,6 +1138,11 @@ func (repository *Repository) ClaimIntegrationConnectionTests(ctx context.Contex
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if principal.CallerWorkload == "interaction-gateway" {
+		if _, err := tx.Exec(ctx, queryExpirePersonalTelegramTests, pgx.StrictNamedArgs{"organization_id": scope.organizationID}); err != nil {
+			return nil, errs.ErrUnavailable
+		}
+	}
 	if _, err := tx.Exec(ctx, queryWorkersClaimintegrationtestsExpireStaleTestLeases, scope.organizationID, principal.CallerWorkload); err != nil {
 		return nil, errs.ErrUnavailable
 	}
@@ -1286,7 +1291,7 @@ func (repository *Repository) completeIntegrationConnectionTest(ctx context.Cont
 	}
 	var testID, connectionID, connectionRef, storedDigest, state, leaseRef string
 	var definitionKey, connectionState, purpose, definitionVersion, definitionDigest, credentialKind string
-	var connectionEnabled bool
+	var connectionEnabled, personalTelegram bool
 	var attempt, githubDiscoveryPage int
 	var inputConfiguration []byte
 	var createdAt time.Time
@@ -1295,7 +1300,7 @@ func (repository *Repository) completeIntegrationConnectionTest(ctx context.Cont
 	err := tx.QueryRow(ctx, queryWorkersCompleteintegrationtestSelectIntegrationConnectionTestsOrganizationIdRef, scope.organizationID, payload.TestRef, input.Principal.CallerWorkload).Scan(
 		&testID, &connectionID, &connectionRef, &storedDigest, &generation, &state, &leaseRef, &expiresAt,
 		&attempt, &createdAt, &definitionKey, &connectionState, &connectionEnabled, &purpose, &definitionVersion, &definitionDigest, &credentialKind,
-		&githubDiscoveryPage, &inputConfiguration,
+		&githubDiscoveryPage, &inputConfiguration, &personalTelegram,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return commandOutcome{}, errs.ErrNotFound
@@ -1370,6 +1375,12 @@ func (repository *Repository) completeIntegrationConnectionTest(ctx context.Cont
 	var item entity.IntegrationConnection
 	if err := tx.QueryRow(ctx, queryWorkersCompleteintegrationtestUpdateIntegrationConnectionsStateMaskedCredentialsStateLastTestSummary, connectionID, nextConnection, credentials, summary).Scan(&item.Ref, &item.DefinitionKey, &item.Name, &item.State, &item.MaskedCredentialsState, &item.LastTestSummary, &item.Enabled, &item.Version, &item.LastTestedAt, &item.CreatedAt, &item.UpdatedAt); err != nil {
 		return commandOutcome{}, errs.ErrConflict
+	}
+	if personalTelegram {
+		// Воркеру нужен результат проверки по своей аренде. Закрытое
+		// подключение исключено из общего каталога и его событий.
+		return commandOutcome{result: command.Result{Connection: &item}, resourceKind: "INTEGRATION_CONNECTION",
+			resourceRef: connectionRef, summary: "i18n:INTEGRATION_CONNECTION_TEST_COMPLETED"}, nil
 	}
 	if err := advanceMailboxObservation(ctx, tx, scope.organizationID, connectionID, item.Version-1, item.Version); err != nil {
 		return commandOutcome{}, err

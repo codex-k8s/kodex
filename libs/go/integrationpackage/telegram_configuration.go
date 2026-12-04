@@ -48,6 +48,30 @@ type TelegramConfiguration struct {
 	DeliveryTTLSeconds int
 }
 
+// ParseTelegramBotTokenID validates the bounded token path segment and extracts its declared bot ID;
+// the server verifies the token's bot identity with getMe using the same credential.
+// ParseTelegramBotTokenID проверяет ограниченный сегмент токена и извлекает заявленный ID бота;
+// сервер проверяет связь токена с указанным ботом через getMe с теми же реквизитами.
+func ParseTelegramBotTokenID(token string) (int64, error) {
+	if len(token) > 256 {
+		return 0, errTelegramConfiguration
+	}
+	bot, secret, found := strings.Cut(token, ":")
+	if !found || len(secret) < 20 {
+		return 0, errTelegramConfiguration
+	}
+	id, err := telegramCanonicalInteger(bot, 1, TelegramMaximumIdentifier)
+	if err != nil {
+		return 0, err
+	}
+	for _, character := range secret {
+		if !(character >= 'A' && character <= 'Z' || character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '_' || character == '-') {
+			return 0, errTelegramConfiguration
+		}
+	}
+	return id, nil
+}
+
 // ParseTelegramConfiguration rejects aliases, zero/unsafe identifiers, unknown keys and partial quiet windows before a connection or subscription can become executable.
 // ParseTelegramConfiguration отклоняет aliases, нулевые/небезопасные identifiers, неизвестные ключи и неполные quiet windows до допуска подключения либо подписки к исполнению.
 func ParseTelegramConfiguration(configuration map[string]string) (TelegramConfiguration, error) {

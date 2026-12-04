@@ -16,6 +16,8 @@ LEFT JOIN control_plane.integration_broker_identity_revisions identity ON identi
  AND identity.organization_id=t.organization_id AND identity.connection_id=c.id
 LEFT JOIN control_plane.subjects subject ON subject.id=identity.subject_id AND subject.organization_id=t.organization_id
 WHERE t.organization_id=$1::uuid AND t.state='DUE' AND c.enabled
+ AND (NOT c.personal_telegram OR ($3='interaction-gateway' AND t.created_at>clock_timestamp()-INTERVAL '2 minutes'
+  AND control_plane.telegram_personal_destination_current(c.id)))
  AND ((t.purpose='OWNER_TEST' AND c.state='TESTING') OR
       (t.purpose='MANAGED_MCP_REFRESH' AND $3='integration-gateway'
        AND control_plane.context7_health_refresh_eligible(t.organization_id,c.id)))

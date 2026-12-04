@@ -93,7 +93,7 @@ FROM (
   FROM control_plane.integration_connections connection
   JOIN control_plane.subjects owner_subject ON owner_subject.id = connection.created_by
   WHERE @resource_kind = 'INTEGRATION' AND connection.organization_id = @organization_id::uuid
-    AND connection.ref = @resource_ref AND connection.lifecycle_state = 'ACTIVE'
+    AND connection.ref = @resource_ref AND connection.lifecycle_state = 'ACTIVE' AND NOT connection.personal_telegram
   UNION ALL
   SELECT recipe.id::text, project.id::text, project.ref, owner_subject.ref,
          jsonb_build_object('PROJECT', project.ref)

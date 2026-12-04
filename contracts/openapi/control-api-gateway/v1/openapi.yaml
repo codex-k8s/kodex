@@ -9574,6 +9574,62 @@ paths:
             }
         default: { $ref: "#/components/responses/Problem" }
 
+  /api/v1/projects/{projectRef}/telegram-destination/me:
+    get:
+      tags: [Integrations]
+      operationId: getPersonalTelegramDestination
+      summary: Прочитать настройку своего бота и чата в выбранном проекте
+      parameters:
+        - { $ref: "#/components/parameters/ProjectRef" }
+      responses:
+        "200":
+          description: Собственная настройка или её отсутствие
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalTelegramDestinationReadback" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [Integrations]
+      operationId: configurePersonalTelegramDestination
+      summary: Сохранить свой бот и чат и начать проверку Telegram чтением
+      description: Для первой настройки и после отзыва требуется токен. Для изменения существующей настройки требуется её точная версия.
+      parameters:
+        - { $ref: "#/components/parameters/ProjectRef" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatchOptional" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PersonalTelegramDestinationInput" }
+      responses:
+        "200":
+          description: Квитанция проверки
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalTelegramDestination" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [Integrations]
+      operationId: revokePersonalTelegramDestination
+      summary: Отключить свою текущую версию бота и чата
+      parameters:
+        - { $ref: "#/components/parameters/ProjectRef" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "200":
+          description: Квитанция отключения
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalTelegramDestination" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/projects/{projectRef}/telegram-subscription:
     get:
       tags: [Integrations]
@@ -10189,6 +10245,29 @@ components:
       required: [enabled]
       properties:
         enabled: { type: boolean, enum: [false] }
+    PersonalTelegramDestinationInput:
+      type: object
+      additionalProperties: false
+      required: [chatId]
+      properties:
+        chatId: { type: string, pattern: "^-?[1-9][0-9]{0,15}$" }
+        botToken: { type: string, minLength: 1, maxLength: 256, writeOnly: true }
+    PersonalTelegramDestinationReadback:
+      type: object
+      additionalProperties: false
+      properties:
+        destination: { $ref: "#/components/schemas/PersonalTelegramDestination" }
+    PersonalTelegramDestination:
+      type: object
+      additionalProperties: false
+      required: [projectRef, connectionRef, version, state, chatId, credentialConfigured]
+      properties:
+        projectRef: { $ref: "#/components/schemas/OpaqueRef" }
+        connectionRef: { $ref: "#/components/schemas/OpaqueRef" }
+        version: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        state: { type: string, enum: [CHECKING, READY, CHECK_FAILED, DISABLED] }
+        chatId: { type: string, pattern: "^-?[1-9][0-9]{0,15}$" }
+        credentialConfigured: { type: boolean }
     TelegramSubscription:
       type: object
       additionalProperties: false

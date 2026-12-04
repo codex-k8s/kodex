@@ -52,7 +52,7 @@ WITH matches AS (
                 WHEN connection.name ILIKE @query || '%' THEN 1 ELSE 2 END
     FROM control_plane.integration_connections AS connection
     JOIN control_plane.integration_definitions AS definition ON definition.stable_key = connection.definition_key
-    WHERE connection.organization_id = @organization_id::uuid AND connection.lifecycle_state = 'ACTIVE'
+    WHERE connection.organization_id = @organization_id::uuid AND connection.lifecycle_state = 'ACTIVE' AND NOT connection.personal_telegram
       AND @project_ref = ''
       AND (connection.name ILIKE '%' || @query || '%' OR definition.name ILIKE '%' || @query || '%')
 )

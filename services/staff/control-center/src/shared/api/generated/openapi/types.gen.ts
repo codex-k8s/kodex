@@ -58,6 +58,23 @@ export type TelegramSubscriptionDisableInput = {
     enabled: false;
 };
 
+export type PersonalTelegramDestinationInput = {
+    chatId: string;
+};
+
+export type PersonalTelegramDestinationReadback = {
+    destination?: PersonalTelegramDestination;
+};
+
+export type PersonalTelegramDestination = {
+    projectRef: OpaqueRef;
+    connectionRef: OpaqueRef;
+    version: number;
+    state: 'CHECKING' | 'READY' | 'CHECK_FAILED' | 'DISABLED';
+    chatId: string;
+    credentialConfigured: boolean;
+};
+
 export type TelegramSubscription = {
     audience?: TelegramSubscriptionAudience;
     ref: OpaqueRef;
@@ -6032,6 +6049,11 @@ export type ProviderFinancialOverview = {
     unknown: number;
     observedAt: string;
     validUntil: string;
+};
+
+export type PersonalTelegramDestinationInputWritable = {
+    chatId: string;
+    botToken?: string;
 };
 
 export type RunWritable = ({
@@ -18474,6 +18496,97 @@ export type GetSystemSttConfigurationResponses = {
 };
 
 export type GetSystemSttConfigurationResponse = GetSystemSttConfigurationResponses[keyof GetSystemSttConfigurationResponses];
+
+export type RevokePersonalTelegramDestinationData = {
+    body?: never;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/telegram-destination/me';
+};
+
+export type RevokePersonalTelegramDestinationErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type RevokePersonalTelegramDestinationError = RevokePersonalTelegramDestinationErrors[keyof RevokePersonalTelegramDestinationErrors];
+
+export type RevokePersonalTelegramDestinationResponses = {
+    /**
+     * Квитанция отключения
+     */
+    200: PersonalTelegramDestination;
+};
+
+export type RevokePersonalTelegramDestinationResponse = RevokePersonalTelegramDestinationResponses[keyof RevokePersonalTelegramDestinationResponses];
+
+export type GetPersonalTelegramDestinationData = {
+    body?: never;
+    path: {
+        projectRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/telegram-destination/me';
+};
+
+export type GetPersonalTelegramDestinationErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type GetPersonalTelegramDestinationError = GetPersonalTelegramDestinationErrors[keyof GetPersonalTelegramDestinationErrors];
+
+export type GetPersonalTelegramDestinationResponses = {
+    /**
+     * Собственная настройка или её отсутствие
+     */
+    200: PersonalTelegramDestinationReadback;
+};
+
+export type GetPersonalTelegramDestinationResponse = GetPersonalTelegramDestinationResponses[keyof GetPersonalTelegramDestinationResponses];
+
+export type ConfigurePersonalTelegramDestinationData = {
+    body: PersonalTelegramDestinationInputWritable;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match'?: string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/telegram-destination/me';
+};
+
+export type ConfigurePersonalTelegramDestinationErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ConfigurePersonalTelegramDestinationError = ConfigurePersonalTelegramDestinationErrors[keyof ConfigurePersonalTelegramDestinationErrors];
+
+export type ConfigurePersonalTelegramDestinationResponses = {
+    /**
+     * Квитанция проверки
+     */
+    200: PersonalTelegramDestination;
+};
+
+export type ConfigurePersonalTelegramDestinationResponse = ConfigurePersonalTelegramDestinationResponses[keyof ConfigurePersonalTelegramDestinationResponses];
 
 export type GetTelegramSubscriptionData = {
     body?: never;

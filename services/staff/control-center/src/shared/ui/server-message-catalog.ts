@@ -799,6 +799,14 @@ export const serverTokenTranslations = {
     "Результат действия интеграции неизвестен",
     "Integration action outcome is unknown",
   ],
+  TELEGRAM_PERSONAL_DESTINATION_CONFIGURED: [
+    "Начата проверка личного бота Telegram",
+    "Personal Telegram bot verification started",
+  ],
+  TELEGRAM_PERSONAL_DESTINATION_REVOKED: [
+    "Личный бот Telegram отключён",
+    "Personal Telegram bot disabled",
+  ],
   TELEGRAM_SUBSCRIPTION_CONFIGURED: [
     "Подписка Telegram настроена",
     "Telegram subscription configured",

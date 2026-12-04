@@ -91,6 +91,7 @@ service PlatformQueryService {
   rpc GetProjectAssistantIntegrationGrantCandidates(GetProjectAssistantIntegrationGrantCandidatesRequest) returns (GetProjectAssistantIntegrationGrantCandidatesResponse);
   rpc GetIntegrationConnection(GetIntegrationConnectionRequest) returns (GetIntegrationConnectionResponse);
   rpc GetTelegramSubscription(GetTelegramSubscriptionRequest) returns (GetTelegramSubscriptionResponse);
+  rpc GetPersonalTelegramDestination(GetPersonalTelegramDestinationRequest) returns (GetPersonalTelegramDestinationResponse);
   rpc ListInteractionDeliveries(ListInteractionDeliveriesRequest) returns (ListInteractionDeliveriesResponse);
   rpc GetAdministration(GetAdministrationRequest) returns (GetAdministrationResponse);
   rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse);
@@ -259,6 +260,8 @@ service PlatformCommandService {
   rpc CreateIntegrationConnection(CreateIntegrationConnectionRequest) returns (CreateIntegrationConnectionResponse);
   rpc UpdateIntegrationConnection(UpdateIntegrationConnectionRequest) returns (UpdateIntegrationConnectionResponse);
   rpc ConfigureTelegramSubscription(ConfigureTelegramSubscriptionRequest) returns (ConfigureTelegramSubscriptionResponse);
+  rpc ConfigurePersonalTelegramDestination(ConfigurePersonalTelegramDestinationRequest) returns (ConfigurePersonalTelegramDestinationResponse);
+  rpc RevokePersonalTelegramDestination(RevokePersonalTelegramDestinationRequest) returns (RevokePersonalTelegramDestinationResponse);
   rpc DeleteIntegrationConnection(DeleteIntegrationConnectionRequest) returns (DeleteIntegrationConnectionResponse);
   rpc ConfigureIntegrationConnectionCredential(ConfigureIntegrationConnectionCredentialRequest) returns (ConfigureIntegrationConnectionCredentialResponse);
   rpc TestIntegrationConnection(TestIntegrationConnectionRequest) returns (TestIntegrationConnectionResponse);
@@ -10227,6 +10230,52 @@ message GetTelegramSubscriptionResponse {
   // Доступная текущему пользователю личная подписка проекта без реквизитов и координат.
   RunNotificationChannel personal_launch_channel = 7;
 }
+
+enum PersonalTelegramDestinationState {
+  PERSONAL_TELEGRAM_DESTINATION_STATE_UNSPECIFIED = 0;
+  PERSONAL_TELEGRAM_DESTINATION_STATE_CHECKING = 1;
+  PERSONAL_TELEGRAM_DESTINATION_STATE_READY = 2;
+  PERSONAL_TELEGRAM_DESTINATION_STATE_CHECK_FAILED = 3;
+  PERSONAL_TELEGRAM_DESTINATION_STATE_DISABLED = 4;
+}
+
+// Настройка уведомлений, видимая только своему владельцу в выбранном проекте.
+message PersonalTelegramDestination {
+  string project_ref = 1;
+  string connection_ref = 2;
+  int64 version = 3;
+  PersonalTelegramDestinationState state = 4;
+  // Поле редактирования чата, доступное только самому владельцу.
+  string chat_id = 5;
+  bool credential_configured = 6;
+}
+
+message GetPersonalTelegramDestinationRequest {
+  string project_ref = 1;
+}
+message GetPersonalTelegramDestinationResponse {
+  PersonalTelegramDestination destination = 1;
+}
+
+message ConfigurePersonalTelegramDestinationRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string chat_id = 3;
+  // Пропуск сохраняет действующий токен при изменении чата или повторной проверке.
+  optional bytes bot_token = 4;
+}
+message ConfigurePersonalTelegramDestinationResponse {
+  PersonalTelegramDestination destination = 1;
+}
+
+message RevokePersonalTelegramDestinationRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+}
+message RevokePersonalTelegramDestinationResponse {
+  PersonalTelegramDestination destination = 1;
+}
+
 // Launch projection сообщает только безопасную ссылку и тип без координат подключения.
 message RunNotificationChannel {
   string ref = 1;

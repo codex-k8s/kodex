@@ -5,7 +5,7 @@ FROM (
         '{}'::jsonb related_refs, c.version
  FROM control_plane.integration_connections c
  JOIN control_plane.subjects s ON s.id=c.created_by
- WHERE @kind='INTEGRATION' AND c.organization_id=@organization_id::uuid
+ WHERE @kind='INTEGRATION' AND c.organization_id=@organization_id::uuid AND NOT c.personal_telegram
    AND c.ref=@ref AND c.lifecycle_state='DELETED'
  UNION ALL
  SELECT c.id::text, p.id::text, p.ref, s.ref,
