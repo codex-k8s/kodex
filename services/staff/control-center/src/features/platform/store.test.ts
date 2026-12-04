@@ -28,6 +28,11 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 
 const listProjectsMock = vi.hoisted(() => vi.fn());
+const updateProjectMock = vi.hoisted(() =>
+  vi.fn<
+    typeof import("@/shared/api/generated/openapi/sdk.gen").updateProject
+  >(),
+);
 const getOverviewMock = vi.hoisted(() => vi.fn());
 const listOwnerGatesMock = vi.hoisted(() => vi.fn());
 const searchPlatformMock = vi.hoisted(() => vi.fn());
@@ -93,6 +98,7 @@ vi.mock("@/shared/api/generated/openapi/sdk.gen", async (importOriginal) => ({
     typeof import("@/shared/api/generated/openapi/sdk.gen")
   >()),
   listProjects: listProjectsMock,
+  updateProject: updateProjectMock,
   getOverview: getOverviewMock,
   listOwnerGates: listOwnerGatesMock,
   searchPlatform: searchPlatformMock,
@@ -388,6 +394,70 @@ function auditEvent(ref: string, occurredAt: string): AuditEvent {
 }
 
 describe("platform store", () => {
+  it.each(["current", "newer", "removed"] as const)(
+    "подтверждает метаданные проекта, сохраняя актуальную проекцию (%s)",
+    async (projectionState) => {
+      vi.stubGlobal("document", {
+        cookie: `__Host-kodex-csrf=${"a".repeat(43)}`,
+      });
+      const store = usePlatformStore();
+      const before: Project = {
+        ...project("prj_metadata01", 3),
+        agentCount: 5,
+        pendingGateCount: 4,
+        nextActions: ["OPEN", "EDIT", "CREATE_RUN"],
+      };
+      const newest: Project = {
+        ...before,
+        name: "Изменено в другом окне",
+        version: 5,
+        nextActions: ["OPEN"],
+      };
+      if (projectionState !== "removed")
+        store.projects[before.ref] =
+          projectionState === "newer" ? newest : before;
+      const fields = {
+        name: "Новое название",
+        purpose: "Новая цель",
+        language: "en" as const,
+      };
+      const response: Project = {
+        ...project(before.ref, 4),
+        ...fields,
+        updatedAt: "2026-12-01T10:00:00Z",
+        nextActions: ["OPEN", "EDIT"],
+      };
+      updateProjectMock.mockResolvedValue({
+        data: response,
+        error: undefined,
+        request: new Request(
+          "https://kodex.test/api/v1/projects/prj_metadata01",
+        ),
+        response: new Response(null, { status: 200 }),
+      });
+
+      await store.saveProject(fields, before);
+
+      expect(updateProjectMock).toHaveBeenCalledTimes(1);
+      expect(updateProjectMock.mock.calls[0]?.[0]).toMatchObject({
+        path: { projectRef: before.ref },
+        body: fields,
+        headers: { "If-Match": '"3"' },
+      });
+      const expected = {
+        current: {
+          ...before,
+          ...fields,
+          version: response.version,
+          updatedAt: response.updatedAt,
+        },
+        newer: newest,
+        removed: undefined,
+      };
+      expect(store.projects[before.ref]).toEqual(expected[projectionState]);
+    },
+  );
+
   it("заменяет страницу после purge, сохраняя SYSTEM ошибки и detail cache", () => {
     const store = usePlatformStore();
     selectProjectRef(undefined);
@@ -564,6 +634,7 @@ describe("platform store", () => {
       organizationRef: "org_synthetic",
     } as BootstrapState;
     listProjectsMock.mockReset();
+    updateProjectMock.mockReset();
     getOverviewMock.mockReset();
     listOwnerGatesMock.mockReset().mockResolvedValue({
       data: { items: [], total: 0 },
