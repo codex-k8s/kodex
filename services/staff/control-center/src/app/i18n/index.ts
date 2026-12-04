@@ -2519,8 +2519,9 @@ const ru = {
       files: {
         choose: "Выбрать файлы",
         pickerTitle: "Выберите входные файлы",
-        pickerSubtitle: "Только проверенные файлы Проекта «{project}».",
-        confirm: "Добавить выбранные",
+        pickerSubtitle: "Файлы из Проекта «{project}».",
+        confirm: "Применить выбор",
+        selectionEmpty: "Файлы ещё не выбраны.",
         selectedCount: "Выбрано: {count}",
         remove: "Убрать файл {name}",
         viewMode: "Вид списка файлов",
@@ -2561,7 +2562,7 @@ const ru = {
     workflowInputHint:
       "Набор полей задан опубликованной версией Процесса и проверяется сервером.",
     inputFiles: "Входные файлы",
-    inputFilesHint: "Доступны только проверенные файлы из текущего Проекта.",
+    inputFilesHint: "Прикрепить можно доступные файлы текущего Проекта.",
     chooseTargetBeforeFiles:
       "Сначала выберите ИИ-сотрудника или Процесс — затем мы проверим доступность файлов.",
     filesCapabilityRequired:
@@ -7692,9 +7693,9 @@ const en = {
       files: {
         choose: "Choose files",
         pickerTitle: "Choose input files",
-        pickerSubtitle:
-          "Only validated files from Project “{project}” are available.",
-        confirm: "Add selected",
+        pickerSubtitle: "Files from Project “{project}”.",
+        confirm: "Apply selection",
+        selectionEmpty: "No files selected yet.",
         selectedCount: "Selected: {count}",
         remove: "Remove file {name}",
         viewMode: "File list view",
@@ -7735,8 +7736,7 @@ const en = {
     workflowInputHint:
       "The published Process version defines these fields and the server validates them.",
     inputFiles: "Input files",
-    inputFilesHint:
-      "Only validated files from the current Project are available.",
+    inputFilesHint: "Attach available files from the current Project.",
     chooseTargetBeforeFiles:
       "Choose an AI employee or Process first, then file availability will be checked.",
     filesCapabilityRequired:

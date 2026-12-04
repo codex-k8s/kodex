@@ -12,11 +12,11 @@ import {
 
 import FileTypeIcon from "@/features/new-run/components/FileTypeIcon.vue";
 import {
-  formatFileSize,
   formatTimestamp,
   type ArtifactPickerItem,
 } from "@/features/new-run/model";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
+import { formatFileSize } from "@/shared/lib/file-size";
 import AsyncEntityPicker, {
   type AsyncEntityPickerLabels,
 } from "@/shared/ui/AsyncEntityPicker.vue";
@@ -33,6 +33,7 @@ export interface NewRunFilePickerLabels {
   cancel: string;
   confirm: string;
   selected: string;
+  selectionEmpty: string;
   selectedCount: (count: number) => string;
   remove: (name: string) => string;
   viewMode: string;
@@ -232,7 +233,7 @@ onBeforeUnmount(() =>
           </span>
         </div>
         <span v-else class="new-run-file-picker__selection-empty">
-          {{ labels.picker.empty }}
+          {{ labels.selectionEmpty }}
         </span>
       </div>
     </div>
@@ -248,7 +249,9 @@ onBeforeUnmount(() =>
       <button
         class="button button--primary new-run-file-picker__action"
         type="button"
-        :disabled="disabled"
+        :disabled="
+          disabled || (!selectedItems.length && !selectedArtifacts.length)
+        "
         @click="confirm"
       >
         <Files :size="17" aria-hidden="true" />
