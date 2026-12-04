@@ -209,7 +209,7 @@ func integrationGatePreview(definition integrationpackage.Package, capabilityKey
 		return result, nil
 	}
 	result["operationLabel"], result["summary"] = capability.Name, capability.Description
-	presentation, err := capability.EffectPreviewInputs()
+	presentation, err := capability.EffectPreviewInputs(definition.Metadata)
 	if err != nil {
 		return result, nil
 	}

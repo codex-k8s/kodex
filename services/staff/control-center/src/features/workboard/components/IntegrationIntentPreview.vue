@@ -157,6 +157,31 @@ function effectFieldLabel(key: string): string {
             <span v-else-if="field.hidden">{{
               $t("decisions.integrationValueHidden")
             }}</span>
+            <div
+              v-else-if="
+                typeof field.value === 'string' && field.format === 'MARKDOWN'
+              "
+              class="decision-effect-disclosure"
+            >
+              <SafeMarkdown
+                :content="field.value"
+                :hide-effect-marker="
+                  intent.definitionKey === 'github' && field.key === 'body'
+                "
+                :tabindex="field.value.length > 512 ? 0 : undefined"
+                class="decision-effect-value"
+                literal
+              />
+              <details class="decision-effect-source">
+                <summary>
+                  {{ $t("decisions.integrationMarkdownSource") }}
+                </summary>
+                <pre
+                  class="decision-effect-value"
+                  tabindex="0"
+                ><code>{{ field.value }}</code></pre>
+              </details>
+            </div>
             <component
               v-else-if="
                 typeof field.value === 'string' &&
@@ -169,16 +194,8 @@ function effectFieldLabel(key: string): string {
               <summary v-if="field.value.length > 512">
                 {{ $t("common.details") }}
               </summary>
-              <SafeMarkdown
-                v-if="field.format === 'MARKDOWN'"
-                :content="field.value"
-                class="decision-effect-value"
-                literal
-              />
               <pre
-                v-else-if="
-                  field.format === 'CODE' || field.format === 'STRUCTURED'
-                "
+                v-if="field.format === 'CODE' || field.format === 'STRUCTURED'"
                 class="decision-effect-value"
                 tabindex="0"
               ><code>{{ field.value }}</code></pre>
@@ -321,6 +338,9 @@ function effectFieldLabel(key: string): string {
 }
 .decision-effect-value--multiline {
   white-space: pre-wrap;
+}
+.decision-effect-source {
+  margin-top: 6px;
 }
 .decision-effect-disclosure summary {
   cursor: pointer;

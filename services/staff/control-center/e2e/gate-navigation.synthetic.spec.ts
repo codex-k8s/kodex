@@ -1,7 +1,7 @@
 import { handleSyntheticRuntimeRequest } from "./synthetic-runtime-route";
 import { expect, test } from "@playwright/test";
 import type { OwnerGate } from "../src/shared/api/generated/openapi/types.gen";
-for (const width of [390, 2900]) {
+for (const width of [390, 1280, 2900]) {
   test(`synthetic: exact ссылка на решение ${String(width)}px`, async ({
     page,
   }, testInfo) => {
@@ -10,7 +10,14 @@ for (const width of [390, 2900]) {
     page.on("pageerror", (error) => failures.push(error.message));
     const reads: string[] = [];
     const lists: URLSearchParams[] = [];
-    const body = `i18n:INTERACTION_AUTHORITY_CHANGED\n\n${"Подробность решения. ".repeat(40)}`;
+    const marker = `<!-- kodex-effect:eff_${"e".repeat(32)} -->`;
+    const body = [
+      "## Детали изменения",
+      "- **Описание**",
+      "i18n:INTERACTION_AUTHORITY_CHANGED",
+      "Подробность решения. ".repeat(40),
+      marker,
+    ].join("\n\n");
     const gate: OwnerGate = {
       scopeKind: "PROJECT",
       organizationRef: "org_synthetic",
@@ -26,8 +33,8 @@ for (const width of [390, 2900]) {
         connectionRef: "connection_gate",
         connectionName: "Подключение согласования",
         definitionKey: "github",
-        capabilityKey: "github.write",
-        operation: "create_issue",
+        capabilityKey: "github.issue.update",
+        operation: "github.issue.update",
         resourceScope: {
           kind: "GITHUB_REPOSITORY",
           values: { owner: "team", repository: "project" },
@@ -239,14 +246,21 @@ for (const width of [390, 2900]) {
     await reject.press("Enter");
     await expect(detail.locator("textarea")).toBeFocused();
     await expect(intent).toContainText("TYPE_LITERAL");
-    const bodyDisclosure = intent.locator("details.decision-effect-disclosure");
-    const markdownBody = bodyDisclosure.locator(".safe-markdown");
-    await expect(markdownBody).toBeHidden();
-    await bodyDisclosure.locator("summary").press("Enter");
-    await expect(markdownBody).toBeVisible();
+    const markdownBody = intent.locator(".safe-markdown");
+    await expect(
+      markdownBody.getByRole("heading", { name: "Детали изменения" }),
+    ).toBeVisible();
+    await expect(markdownBody.locator("li strong")).toHaveText("Описание");
     await expect(markdownBody).toContainText(
       "i18n:INTERACTION_AUTHORITY_CHANGED",
     );
+    await expect(markdownBody).not.toContainText(marker);
+    const source = intent.locator(".decision-effect-source");
+    await expect(source.locator("pre")).toBeHidden();
+    await source.locator("summary").press("Enter");
+    await expect(source.locator("pre")).toBeVisible();
+    await expect(source.locator("pre code")).toContainText(marker);
+    await source.locator("summary").press("Enter");
     await expect(intent).toContainText(`eff_${"a".repeat(32)}`);
     await expect(page.locator(".decision-option").first()).toContainText(
       "Результат будет подтверждён отдельной квитанцией.",

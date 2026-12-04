@@ -27,7 +27,7 @@ type EffectPreviewInput struct {
 
 // EffectPreviewInputs resolves the package's ordered overrides and lists remaining inputs in schema order.
 // EffectPreviewInputs разрешает упорядоченные настройки пакета и добавляет остальные параметры в порядке схемы.
-func (capability Capability) EffectPreviewInputs() ([]EffectPreviewInput, error) {
+func (capability Capability) EffectPreviewInputs(metadata Metadata) ([]EffectPreviewInput, error) {
 	fields, err := capability.effectPreviewSchemaFields()
 	if err != nil || len(fields) > 64 || len(capability.PreviewFields) > len(fields) {
 		return nil, errors.New("integration preview schema is invalid")
@@ -54,7 +54,7 @@ func (capability Capability) EffectPreviewInputs() ([]EffectPreviewInput, error)
 		}
 		presentation := EffectPreviewField{Key: field.Key, Label: field.Label, Format: "SHORT_TEXT"}
 		switch {
-		case capability.Operation == "github.issue.create" && field.Key == "body":
+		case field.Key == "body" && field.Type == "STRING" && shippedGitHubMarkdownBody(metadata, capability.Operation):
 			presentation.Format, presentation.Important = "MARKDOWN", true
 		case capability.Operation == "ssh.execute" && field.Key == "command":
 			presentation.Format, presentation.Important = "CODE", true
@@ -66,6 +66,26 @@ func (capability Capability) EffectPreviewInputs() ([]EffectPreviewInput, error)
 		ordered = append(ordered, EffectPreviewInput{EffectPreviewField: presentation, Type: field.Type, Required: field.Required})
 	}
 	return ordered, nil
+}
+
+// shippedGitHubMarkdownBody recognizes body inputs whose GitHub operations treat them as Markdown,
+// including previous copies of the shipped package whose digests must stay immutable.
+// shippedGitHubMarkdownBody распознаёт поля тела, которые операции GitHub обрабатывают как Markdown,
+// включая ранее поставленные пакеты с неизменяемыми дайджестами.
+func shippedGitHubMarkdownBody(metadata Metadata, operation string) bool {
+	if metadata.Key != "github" || metadata.Origin != Origin {
+		return false
+	}
+	switch operation {
+	case "github.issue.create", "github.issue.update",
+		"github.issue.comment.create", "github.issue.comment.update",
+		"github.pull_request.create", "github.pull_request.update",
+		"github.pull_request.comment.create", "github.pull_request.comment.update",
+		"github.pull_request.review.create":
+		return true
+	default:
+		return false
+	}
 }
 
 // effectPreviewSchemaFields reads exact top-level properties of imported operations without inventing fields from the request.
