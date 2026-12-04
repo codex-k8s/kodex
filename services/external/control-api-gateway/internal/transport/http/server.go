@@ -675,6 +675,9 @@ func requiredProtoScalarDefault(descriptor protoreflect.MessageDescriptor, field
 	if descriptor.FullName() == "controlplane.v1.Agent" && field.Kind() == protoreflect.BoolKind {
 		return false, field.JSONName() == "system" || field.JSONName() == "enabled"
 	}
+	if descriptor.FullName() == "controlplane.v1.MaintenanceState" && field.Kind() == protoreflect.BoolKind {
+		return false, field.JSONName() == "enabled"
+	}
 	if descriptor.FullName() == "controlplane.v1.RoleImageRecipe" && field.Kind() == protoreflect.BoolKind {
 		return false, field.JSONName() == "sourceAvailable"
 	}
