@@ -378,8 +378,8 @@ for (const kind of ["AGENT", "ENVIRONMENT"] as const) {
       "Тестовый проект",
       isAgent ? "ИИ-сотрудники" : "Окружения",
       target.name,
-      "workspace",
-      "inputs",
+      "Рабочая папка",
+      "Входные файлы",
     ])
       await page
         .getByRole("button", { name: new RegExp(name, "i") })
@@ -454,7 +454,7 @@ for (const kind of ["AGENT", "ENVIRONMENT"] as const) {
       .getByRole("button", { name: target.name })
       .click();
     await expect(
-      page.getByRole("button", { name: /workspace/ }).last(),
+      page.getByRole("button", { name: "Рабочая папка" }).last(),
     ).toBeVisible();
   });
 }

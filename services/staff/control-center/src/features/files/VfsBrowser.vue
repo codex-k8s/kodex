@@ -76,9 +76,24 @@ const projectFolders = new Set([
   "workflows",
 ]);
 function folderLabel(path: string, raw: string, projectRef: string): string {
-  return projectFolders.has(raw) && path === `/projects/${projectRef}/${raw}`
-    ? t(`vfs.folder.${raw}`)
-    : serverMessage(raw);
+  const root = `/projects/${projectRef}/`;
+  if (!path.startsWith(root)) return serverMessage(raw);
+  if (projectFolders.has(raw) && path === root + raw)
+    return t(`vfs.folder.${raw}`);
+
+  const [group, ref, workspace, child, ...rest] = path
+    .slice(root.length)
+    .split("/");
+  const isWorkspaceGroup =
+    group === "agents" || group === "environments" || group === "runs";
+  if (isWorkspaceGroup && ref && workspace === "workspace" && !rest.length) {
+    if (raw === "workspace" && child === undefined)
+      return t("vfs.folder.workspace");
+    if (raw === "inputs" && child === "inputs") return t("vfs.folder.inputs");
+    if (group === "runs" && raw === "results" && child === "results")
+      return t("vfs.folder.results");
+  }
+  return serverMessage(raw);
 }
 function nodeLabel(node: VfsNode): string {
   return node.directory

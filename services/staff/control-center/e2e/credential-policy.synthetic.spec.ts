@@ -9,6 +9,7 @@ async function setup(
   lostResponse = false,
   state: IntegrationConnection["state"] = "DISABLED",
   readonly = false,
+  table = false,
 ) {
   let current: IntegrationConnection = {
     ...structuredClone(policyConnection),
@@ -69,7 +70,7 @@ async function setup(
       });
   });
   await page.goto(
-    `/e2e/fixtures/credential-policy.html${readonly ? "?readonly" : ""}`,
+    `/e2e/fixtures/credential-policy.html${table ? "?table" : readonly ? "?readonly" : ""}`,
   );
   const observed = {
     writes: () => writes,
@@ -83,13 +84,54 @@ async function setup(
       }, current);
     },
   };
-  if (readonly) return observed;
+  if (readonly || table) return observed;
   await page.getByRole("button", { name: "Выбрать режим ключа" }).click();
   await expect(
     page.getByRole("combobox", { name: "Чей ключ использовать" }),
   ).toHaveValue("PROJECT_SHARED");
   return observed;
 }
+
+test("состояние и действия подключения помещаются на узком десктопе", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const observed = await setup(page, false, "NOT_CONNECTED", false, true);
+  const table = page.locator(".connection-table-wrap");
+  const compactStatus = table.locator(
+    '[data-state="NOT_CONNECTED"] .status-badge__label',
+  );
+  await expect(compactStatus).toHaveText("Не подключено");
+  const layout = await table.evaluate((element) => {
+    const status = element.querySelector(
+      '[data-state="NOT_CONNECTED"] .status-badge__label',
+    );
+    if (!status || !status.firstChild) throw new Error("Missing status");
+    const statusText = document.createRange();
+    statusText.selectNodeContents(status);
+    return {
+      overflow: element.scrollWidth - element.clientWidth,
+      lines: statusText.getClientRects().length,
+    };
+  });
+  const tableBox = await table.boundingBox();
+  if (!tableBox) throw new Error("Missing table geometry");
+  const actions = await table
+    .locator(".connection-actions button:visible")
+    .all();
+  expect(actions.length).toBeGreaterThan(0);
+  for (const action of actions) {
+    const box = await action.boundingBox();
+    if (!box) throw new Error("Missing action geometry");
+    expect(box.x + box.width).toBeLessThanOrEqual(tableBox.x + tableBox.width);
+  }
+  expect(layout.overflow).toBeLessThanOrEqual(1);
+  expect(layout.lines).toBe(1);
+  await expect(
+    table.locator('[data-state="DEGRADED"].status-badge--message'),
+  ).toHaveText("Требует внимания");
+  expect(observed.failures).toEqual([]);
+});
 
 test("режим общего/личного ключа меняется явной командой без переноса секретов", async ({
   page,

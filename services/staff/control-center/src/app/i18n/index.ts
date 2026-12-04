@@ -722,6 +722,9 @@ const ru = {
     refresh: "Обновить",
     folders: "Папки",
     folder: {
+      workspace: "Рабочая папка",
+      inputs: "Входные файлы",
+      results: "Файлы результата",
       agents: "ИИ-сотрудники",
       automations: "Автоматизации",
       environments: "Окружения",
@@ -1925,7 +1928,7 @@ const ru = {
     verifiedToolsHelp:
       "Разрешите только нужные программы из выбранного образа и опишите их назначение для инструкции сотрудника.",
     selectedToolsCount: "Выбрано: {selected} из {total}",
-    toolDisplayName: "Название в prompt",
+    toolDisplayName: "Название в инструкциях",
     toolCommand: "Проверенная программа",
     toolUsageHint: "Подсказка по использованию",
     toolDetails: "Описание и подсказка по использованию",
@@ -3216,7 +3219,7 @@ const ru = {
     grantsAction: "Разрешения",
     grantsTitle: "Разрешения подключений",
     grantsDescription:
-      "Каждое разрешение связывает одну capability с одним ИИ-сотрудником или Процессом.",
+      "Разрешения определяют, какие действия ИИ-сотрудники и процессы могут выполнять через подключение.",
     grantCount: "Разрешений: {count}",
     grantColumns: {
       target: "Получатель",
@@ -3241,6 +3244,9 @@ const ru = {
       back: "Назад",
       connection: "Подключение",
       recipients: "Проект и получатели",
+      employees: "ИИ-сотрудники",
+      chooseEmployees: "Выберите сотрудников",
+      chooseOperation: "Выберите операцию",
       scope: "Операция и область",
       review: "Проверка и выдача",
       details: "Параметры разрешения",
@@ -3262,7 +3268,8 @@ const ru = {
     resourceScopeLoading: "Проверяем область ресурса…",
     resourceScopeMissing:
       "Область ресурса не получена. Выберите подключение повторно.",
-    chooseConnectionHint: "Выберите подключение с действием MANAGE_GRANTS.",
+    chooseConnectionHint:
+      "Выберите подключение, для которого можно выдавать разрешения.",
     resourceScopeUnavailable:
       "Resource scope, режим учётной записи, срок и Human Gate policy не представлены текущим API. Разрешение нельзя расширить локально.",
     approvalsDescription:
@@ -5622,6 +5629,9 @@ const en = {
     refresh: "Refresh",
     folders: "Folders",
     folder: {
+      workspace: "Workspace",
+      inputs: "Input files",
+      results: "Result files",
       agents: "Agents",
       automations: "Automations",
       environments: "Environments",
@@ -7261,7 +7271,7 @@ const en = {
     verifiedToolsHelp:
       "Allow only required executables from the selected image and describe their purpose for the materialized prompt.",
     selectedToolsCount: "Selected: {selected} of {total}",
-    toolDisplayName: "Name in prompt",
+    toolDisplayName: "Name in instructions",
     toolCommand: "Verified executable",
     toolUsageHint: "Usage hint",
     toolDetails: "Description and usage hint",
@@ -8413,7 +8423,7 @@ const en = {
     grantsAction: "Grants",
     grantsTitle: "Connection grants",
     grantsDescription:
-      "Each grant binds one capability to one AI employee or Process.",
+      "Grants determine which actions AI employees and processes can perform through a connection.",
     grantCount: "Grants: {count}",
     grantColumns: {
       target: "Recipient",
@@ -8438,6 +8448,9 @@ const en = {
       back: "Back",
       connection: "Connection",
       recipients: "Project and recipients",
+      employees: "AI employees",
+      chooseEmployees: "Choose employees",
+      chooseOperation: "Choose an operation",
       scope: "Operation and scope",
       review: "Review and issue",
       details: "Grant details",
@@ -8459,7 +8472,7 @@ const en = {
     resourceScopeLoading: "Checking resource scope…",
     resourceScopeMissing:
       "Resource scope is unavailable. Select the connection again.",
-    chooseConnectionHint: "Choose a connection with the MANAGE_GRANTS action.",
+    chooseConnectionHint: "Choose a connection where you can issue grants.",
     resourceScopeUnavailable:
       "Resource scope, credential mode, expiry, and Human Gate policy are not represented by the current API. The UI cannot widen the grant locally.",
     approvalsDescription:
