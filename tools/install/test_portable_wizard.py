@@ -57,8 +57,11 @@ class WizardTest(unittest.TestCase):
         config_path = self.state / name
         config_path.touch(mode=0o600)
         config_path.write_text(json.dumps(config))
-        return subprocess.run([str(wizard.ROOT / "install.sh"), "--portable-wizard", "--phase", "plan",
-                               "--state-directory", str(self.state), "--config", str(config_path)],
+        return self.run_cli(self.state, "--config", str(config_path), "--phase", "plan")
+
+    def run_cli(self, state, *options):
+        return subprocess.run([str(wizard.ROOT / "install.sh"), "--portable-wizard",
+                               "--state-directory", str(state), *options],
                               capture_output=True, text=True, timeout=90)
 
     def saved_preflight(self, **overrides):
@@ -82,6 +85,104 @@ class WizardTest(unittest.TestCase):
                     self.assertTrue(summary["images"])
                     self.assertTrue(summary["storage"]["usesDefaultClass"])
         self.assertFalse((self.state / "preimage").exists())
+
+    def test_portable_profile_restores_four_topologies_with_new_operator_paths(self):
+        for identity in wizard.IDENTITY:
+            for tls in wizard.TLS:
+                with self.subTest(identity=identity, tls=tls):
+                    config = self.stage_render(identity, tls)
+                    source_state = self.state / f"source-{identity}-{tls}"
+                    source_state.mkdir(mode=0o700)
+                    wizard.write_json(source_state / "installation.json", config)
+                    # Полный CLI-прогон охватывает оба внешних источника. Все четыре
+                    # комбинации уже проходят штатный plan в отдельном тесте.
+                    cli_round_trip = identity == "external" and tls == "external"
+                    candidate = self.candidate | {
+                        "renderSHA256": config["render_sha256"], "releaseLockSHA256": "1" * 64,
+                    }
+                    if cli_round_trip:
+                        exported = self.run_cli(source_state, "--config", str(source_state / "installation.json"),
+                                                "--phase", "export-profile")
+                        self.assertEqual(exported.returncode, 0, exported.stderr)
+                    else:
+                        with patch.object(wizard, "plan", return_value=candidate):
+                            wizard.export_profile(wizard.render_options(config), source_state)
+                    archive = source_state / "portable-profile.json"
+                    profile = wizard.read_portable_profile(archive)
+                    self.assertEqual(profile["options"], {key: choices[0] for key, choices in wizard.OPTIONS.items()})
+                    self.assertEqual((profile["identity"], profile["tls"]), (identity, tls))
+                    self.assertEqual(profile["render_sha256"], config["render_sha256"])
+                    self.assertEqual(profile["source_sha"], self.candidate["sourceSHA"])
+                    self.assertEqual(set(profile), wizard.PORTABLE_FIELDS)
+                    self.assertNotIn(str(self.state), archive.read_text())
+                    self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
+
+                    restored_state = self.state / f"restored-{identity}-{tls}"
+                    restored_state.mkdir(mode=0o700)
+                    render = restored_state / "render.yaml"
+                    render.write_bytes(Path(config["render"]).read_bytes())
+                    local = {"render": str(render), "kubeconfig": str(restored_state / "new-kubeconfig"),
+                             "context": "new-context"}
+                    if identity == "external":
+                        local["oidc_ca_file"] = str(restored_state / "new-ca.pem")
+                    if tls == "external":
+                        local.update(ingress_namespace="new-ingress", ingress_deployment="new-controller",
+                                     ingress_service="new-service")
+                    else:
+                        local["tls_ipv4"] = "192.0.2.18"
+                    wizard.write_json(restored_state / "target.json", local)
+                    if cli_round_trip:
+                        restored = self.run_cli(restored_state, "--portable-profile", str(archive), "--target-inputs",
+                                                str(restored_state / "target.json"), "--phase", "restore-profile")
+                        self.assertEqual(restored.returncode, 0, restored.stderr)
+                    else:
+                        with patch.object(wizard, "plan", return_value=candidate):
+                            wizard.restore_profile(profile, local, restored_state)
+                    saved = wizard.read_json(restored_state / "installation.json")
+                    self.assertEqual(saved, {"schema": wizard.FORMAT, "identity": identity, "tls": tls,
+                                             "render_sha256": config["render_sha256"], **profile["options"], **local})
+                    self.assertFalse((restored_state / "preflight.json").exists())
+                    self.assertFalse((restored_state / "preimage").exists())
+
+    def test_portable_profile_rejects_unknown_fields_mutated_render_and_release_drift(self):
+        config = self.stage_render("bundled", "managed")
+        local = {key: config[key] for key in wizard.TARGET_FIELDS}
+        candidate = self.candidate | {"renderSHA256": config["render_sha256"], "releaseLockSHA256": "1" * 64}
+        profile = wizard.portable_profile_for(config, candidate)
+        archive = self.state / "portable.json"
+        wizard.write_json(archive, profile | {"kubeconfig": "fixture-local-path"})
+        with self.assertRaisesRegex(wizard.Rejected, "PORTABLE_PROFILE_REJECTED"):
+            wizard.read_portable_profile(archive)
+        with self.assertRaisesRegex(wizard.Rejected, "PORTABLE_TARGET_INPUTS_REJECTED"):
+            wizard.restore_profile(profile, local | {"render_sha256": config["render_sha256"]}, self.state)
+        with self.assertRaisesRegex(wizard.Rejected, "RENDER_DIGEST_MISMATCH"):
+            wizard.restore_profile(profile | {"render_sha256": "0" * 64}, local, self.state)
+        with patch.object(wizard, "plan", return_value=candidate | {"releaseLockSHA256": "2" * 64}):
+            with self.assertRaisesRegex(wizard.Rejected, "PORTABLE_PROFILE_PLAN_MISMATCH"):
+                wizard.restore_profile(profile, local, self.state)
+        with patch.object(wizard, "plan", return_value=candidate | {"sourceSHA": "2" * 40}), \
+             patch.object(wizard, "target_state") as target:
+            with self.assertRaisesRegex(wizard.Rejected, "PORTABLE_PROFILE_PLAN_MISMATCH"):
+                wizard.preflight(config, self.state, portable_profile=profile)
+            target.assert_not_called()
+        self.assertFalse((self.state / "installation.json").exists())
+        self.assertFalse((self.state / "preflight.json").exists())
+
+    def test_portable_restore_collects_only_target_specific_inputs(self):
+        config = self.stage_render("external", "external")
+        candidate = self.candidate | {"renderSHA256": config["render_sha256"], "releaseLockSHA256": "1" * 64}
+        profile = wizard.portable_profile_for(config, candidate)
+        answers = [config["render"], config["kubeconfig"], "disposable", config["oidc_ca_file"],
+                   "our-ingress", "our-controller", "our-service"]
+        with patch.object(wizard, "ask", side_effect=answers) as ask, \
+             patch.object(wizard, "choose") as choose, patch("builtins.print"):
+            restored = wizard.collect(profile)
+            choose.assert_not_called()
+            self.assertEqual(ask.call_count, len(answers))
+        expected = config | {"context": "disposable", "ingress_namespace": "our-ingress",
+                             "ingress_deployment": "our-controller", "ingress_service": "our-service",
+                             **profile["options"]}
+        self.assertEqual(restored, expected)
 
     def test_tampered_render_and_wrong_profile_rejected(self):
         valid = self.stage_render("bundled", "managed")
