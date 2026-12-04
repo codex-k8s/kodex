@@ -258,7 +258,8 @@ while IFS= read -r component; do
   mv "$images_json.next" "$images_json"
 done < <(jq -r '.images[].component' "$manifest")
 
-schema_heads=$(python3 "$repository_root/tools/release/schema-heads.py")
+schema_heads=$(python3 "$repository_root/tools/release/schema-heads.py" \
+  --repository "$repository_root" --source-sha "$source_sha")
 jq -n \
   --argjson schema_heads "$schema_heads" \
   --argjson build_recipe "$build_recipe" \

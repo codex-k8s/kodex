@@ -2,11 +2,11 @@ import { latestUpdateTag, updateLockLimit, updateManifestLimit, updateRepository
 
 const origin = "https://github.com";
 const releaseAssetOrigin = "https://release-assets.githubusercontent.com";
-const assets = [
-  ["bytes", "release-manifest.json", updateManifestLimit],
-  ["signature", "release-manifest.sig", 64],
-  ["releaseLock", "release-lock.json", updateLockLimit],
-];
+export const updateAssets = Object.freeze({
+  bytes: Object.freeze({ name: "release-manifest.json", limit: updateManifestLimit }),
+  signature: Object.freeze({ name: "release-manifest.sig", limit: 64 }),
+  releaseLock: Object.freeze({ name: "release-lock.json", limit: updateLockLimit }),
+});
 
 async function readAssetBytes(response, limit) {
   if (response.status !== 200 || !response.body) {
@@ -55,8 +55,8 @@ export async function readPublishedUpdate(tag, { fetcher = fetch, signal = Abort
   if (latestUpdateTag([tag], "rc") !== tag) throw new Error("UPDATE_RELEASE_TAG_REJECTED");
   const controller = new AbortController();
   const deadline = AbortSignal.any([signal, controller.signal]);
-  const downloads = assets.map(async ([key, file, limit]) => [
-    key, await fetchReleaseAsset(tag, file, limit, fetcher, deadline),
+  const downloads = Object.entries(updateAssets).map(async ([key, { name, limit }]) => [
+    key, await fetchReleaseAsset(tag, name, limit, fetcher, deadline),
   ]);
   try {
     return Object.fromEntries(await Promise.all(downloads));

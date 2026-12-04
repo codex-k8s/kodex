@@ -738,13 +738,14 @@ yq -i '
 ' "$rendered"
 
 if [[ -n "$deployment_profile" || -n "$oidc_authority_profile" || -n "$native_integration_configuration$native_integration_configuration_sha256" || -n "$observability_qualification$observability_qualification_sha256" || -n "$ssh_identity_upload_configuration$ssh_identity_upload_configuration_sha256" || -n "$ssh_qualification$ssh_qualification_sha256" ]]; then
-  expected_schema_heads=$(python3 "$repository_root/tools/release/schema-heads.py")
-  jq -e --argjson expected "$expected_schema_heads" '.schema_heads == $expected' "$lock_file" >/dev/null ||
-    fail 'portable release lock schema pins differ from source'
   [[ "$(git -C "$repository_root" rev-parse HEAD)" == "$source_sha" ]] ||
     fail 'portable release lock differs from source checkout'
   [[ -z "$(git -C "$repository_root" status --porcelain --untracked-files=no)" ]] ||
     fail 'portable release requires a clean tracked source checkout'
+  expected_schema_heads=$(python3 "$repository_root/tools/release/schema-heads.py" \
+    --repository "$repository_root" --source-sha "$source_sha")
+  jq -e --argjson expected "$expected_schema_heads" '.schema_heads == $expected' "$lock_file" >/dev/null ||
+    fail 'portable release lock schema pins differ from source'
 fi
 
 if [[ -n "$deployment_profile" ]]; then
