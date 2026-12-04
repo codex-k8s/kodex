@@ -1,8 +1,18 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { Settings2 } from "@lucide/vue";
+import {
+  computed,
+  nextTick,
+  reactive,
+  ref,
+  shallowRef,
+  useId,
+  watch,
+} from "vue";
 import { useRoute } from "vue-router";
 
 import { usePlatformStore } from "@/features/platform/store";
+import ProjectFormFields from "@/features/projects/ProjectFormFields.vue";
 import { useRuntimeStore } from "@/features/runtime/store";
 import { useRealtimeStore } from "@/features/realtime/store";
 import ArtifactList from "@/features/workboard/components/ArtifactList.vue";
@@ -17,7 +27,14 @@ import {
   projectRuntimeEnvironments,
   projectSchedules,
 } from "@/features/workboard/model";
+import type {
+  Project,
+  ProjectInput,
+} from "@/shared/api/generated/openapi/types.gen";
+import { asProblem, type AppProblem } from "@/shared/api/problem";
+import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import PageFrame from "@/shared/ui/PageFrame.vue";
+import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 
 const platform = usePlatformStore();
 const runtime = useRuntimeStore();
@@ -31,6 +48,68 @@ const snapshot = (kind: Parameters<typeof platform.realtimeSnapshot>[0]) =>
 const projectReady = computed(() =>
   Boolean(snapshot("PROJECT") && project.value),
 );
+const canEditProject = computed(
+  () => projectReady.value && project.value?.nextActions.includes("EDIT"),
+);
+const settingsTarget = shallowRef<Project>();
+const settingsFormId = `project-settings-${useId()}`;
+const settingsForm = reactive<ProjectInput>({
+  name: "",
+  purpose: "",
+  language: "ru",
+});
+const settingsValid = ref(false);
+const settingsBusy = ref(false);
+const settingsProblem = ref<AppProblem>();
+const settingsError = ref<HTMLElement>();
+const canSaveSettings = computed(() => {
+  const target = settingsTarget.value;
+  if (!target || target.ref !== projectRef.value) return false;
+  return Boolean(
+    canEditProject.value &&
+    settingsValid.value &&
+    !settingsBusy.value &&
+    settingsProblem.value?.kind !== "conflict" &&
+    (settingsForm.name !== target.name ||
+      settingsForm.purpose !== target.purpose ||
+      settingsForm.language !== target.language),
+  );
+});
+
+watch(projectRef, () => {
+  settingsTarget.value = undefined;
+});
+function openProjectSettings(): void {
+  const current = project.value;
+  if (!canEditProject.value || !current || settingsBusy.value) return;
+  settingsProblem.value = undefined;
+  settingsValid.value = false;
+  settingsForm.name = current.name;
+  settingsForm.purpose = current.purpose;
+  settingsForm.language = current.language;
+  settingsTarget.value = { ...current };
+}
+
+async function saveProjectSettings(): Promise<void> {
+  const target = settingsTarget.value;
+  if (!target || !canSaveSettings.value) return;
+  settingsBusy.value = true;
+  settingsProblem.value = undefined;
+  try {
+    await platform.saveProject({ ...settingsForm }, target);
+    settingsTarget.value = undefined;
+  } catch (error) {
+    if (settingsTarget.value !== target) return;
+    settingsProblem.value = asProblem(error);
+    if (settingsProblem.value.kind === "conflict") {
+      void platform.loadProject(target.ref);
+    }
+    void nextTick(() => settingsError.value?.focus());
+  } finally {
+    settingsBusy.value = false;
+  }
+}
+
 const overviewReady = computed(() => Boolean(snapshot("PROJECT")));
 const runsReady = computed(() => Boolean(snapshot("RUN")));
 const agentsReady = computed(() => Boolean(snapshot("AGENT")));
@@ -113,15 +192,18 @@ function refresh(): void {
       :subtitle="project?.purpose ?? $t('project.subtitle')"
       :eyebrow="$t('app.project')"
     >
-      <template
-        v-if="
-          canCreateRun ||
-          (projectReady && project?.nextActions.includes('EDIT'))
-        "
-        #actions
-      >
+      <template v-if="canCreateRun || canEditProject" #actions>
+        <button
+          v-if="canEditProject && !assistantForm"
+          class="button"
+          type="button"
+          @click="openProjectSettings"
+        >
+          <Settings2 :size="16" aria-hidden="true" />
+          {{ $t("projects.settings") }}
+        </button>
         <RouterLink
-          v-if="projectReady && project?.nextActions.includes('EDIT')"
+          v-if="canEditProject"
           class="button"
           :to="{
             name: 'integrations',
@@ -241,6 +323,58 @@ function refresh(): void {
           />
         </aside>
       </div>
+      <ModalDialog
+        v-if="settingsTarget"
+        :title="$t('projects.settings')"
+        :busy="settingsBusy"
+        @close="settingsTarget = undefined"
+      >
+        <form
+          :id="settingsFormId"
+          class="form-grid"
+          @submit.prevent="saveProjectSettings"
+        >
+          <ProjectFormFields
+            v-model:name="settingsForm.name"
+            v-model:purpose="settingsForm.purpose"
+            v-model:language="settingsForm.language"
+            :disabled="settingsBusy"
+            initial-focus
+            @valid="settingsValid = $event"
+          />
+          <div
+            v-if="settingsProblem"
+            ref="settingsError"
+            class="field--wide"
+            tabindex="-1"
+          >
+            <ProblemNotice
+              v-if="settingsProblem.kind !== 'conflict'"
+              :problem="settingsProblem"
+              compact
+            />
+            <p v-else role="alert">{{ $t("projects.settingsConflict") }}</p>
+          </div>
+        </form>
+        <template #actions>
+          <button
+            class="button"
+            type="button"
+            :disabled="settingsBusy"
+            @click="settingsTarget = undefined"
+          >
+            {{ $t("common.cancel") }}
+          </button>
+          <button
+            class="button button--primary"
+            type="submit"
+            :form="settingsFormId"
+            :disabled="!canSaveSettings"
+          >
+            {{ $t("common.save") }}
+          </button>
+        </template>
+      </ModalDialog>
     </PageFrame>
   </Teleport>
 </template>

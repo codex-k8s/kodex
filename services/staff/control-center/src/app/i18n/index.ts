@@ -1498,6 +1498,9 @@ const ru = {
     subtitle:
       "В Проектах вы создаёте изолированных ИИ-сотрудников, Процессы, запуски, файлы и знания",
     new: "Новый Проект",
+    settings: "Настройки проекта",
+    settingsConflict:
+      "Проект изменился. Скопируйте нужные правки и откройте настройки заново.",
     emptyTitle: "Создайте первый Проект",
     emptyText:
       "Интеграции подключать не обязательно — начать можно с инструкций и задачи.",
@@ -6892,6 +6895,9 @@ const en = {
     title: "Projects",
     subtitle: "One container for employees, processes, files and runs",
     new: "New Project",
+    settings: "Project settings",
+    settingsConflict:
+      "The project changed. Copy any edits you want to keep and reopen settings.",
     emptyTitle: "Create your first Project",
     emptyText:
       "Integrations are optional — start with instructions and a task.",
