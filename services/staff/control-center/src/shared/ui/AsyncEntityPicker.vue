@@ -667,12 +667,18 @@ watch(
             class="async-picker__trigger"
             type="button"
             :aria-label="popoverLabel"
+            :aria-describedby="
+              (multiple && selectedIds.length) || selectedOption
+                ? `${pickerId}-selection`
+                : undefined
+            "
             :disabled="disabled"
             @click="toggle"
             @keydown.down.prevent="handleTriggerArrowDown"
           >
             <span
               v-if="multiple && selectedIds.length"
+              :id="`${pickerId}-selection`"
               class="async-picker__selection"
               :title="multipleSelectionLabel"
               ><strong>{{
@@ -681,6 +687,7 @@ watch(
             >
             <span
               v-else-if="selectedOption"
+              :id="`${pickerId}-selection`"
               class="async-picker__selection"
               :title="selectedOption.title"
               ><strong>{{ selectedOption.title }}</strong></span

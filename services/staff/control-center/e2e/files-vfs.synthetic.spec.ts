@@ -438,7 +438,10 @@ for (const kind of ["AGENT", "ENVIRONMENT"] as const) {
     await expect(layout).toContainText("Здесь пока ничего нет");
     await expect(layout).toHaveCSS("padding-inline-start", "14px");
     await expect(page.locator(".vfs-breadcrumb-separator")).toHaveCount(5);
-    await page.getByRole("button", { name: "Загрузить файлы сюда" }).click();
+    const openUpload = page.getByRole("button", {
+      name: "Загрузить файлы сюда",
+    });
+    await openUpload.click();
     const dialog = page.getByRole("dialog", { name: "Загрузить файлы сюда" });
     await expect(
       dialog.getByText(
@@ -483,7 +486,13 @@ for (const kind of ["AGENT", "ENVIRONMENT"] as const) {
     await page.screenshot({
       path: testInfo.outputPath("vfs-folder-upload.png"),
     });
-    await dialog.getByRole("button", { name: "Закрыть" }).click();
+    await expect(
+      page.getByRole("button", { name: /success\.txt/ }),
+    ).toBeVisible();
+    await expect(dialog.locator("ul[aria-live]")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(openUpload).toBeFocused();
     await page.getByRole("button", { name: /success\.txt/ }).click();
     await page.getByRole("button", { name: "Убрать доступ из папки" }).click();
     await expect(page.getByRole("dialog")).toContainText(

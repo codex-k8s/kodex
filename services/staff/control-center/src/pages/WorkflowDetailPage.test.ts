@@ -92,6 +92,7 @@ const store = {
   workflows: { [workflow.ref]: workflow },
   loadWorkflow: vi.fn(() => Promise.resolve()),
   loadCapabilities: vi.fn(() => Promise.resolve()),
+  changeWorkflow: vi.fn(() => Promise.resolve()),
   saveWorkflow: vi.fn(
     (projectRef: string, input: Required<WorkflowInput>, workflow: Workflow) =>
       Promise.resolve({
@@ -116,8 +117,11 @@ function mount() {
     validCompletionText: Ref<boolean>;
     validDAG: Ref<boolean>;
     dirty: Ref<boolean>;
+    needsFirstStep: Ref<boolean>;
+    canLaunch: Ref<boolean>;
     problem: Ref<AppProblem | undefined>;
     save: () => Promise<void>;
+    command: (action: "VALIDATE" | "PUBLISH" | "ARCHIVE") => Promise<void>;
   };
   const renderer = createNoopRenderer();
   const app = renderer
@@ -219,6 +223,50 @@ it("сохраняет название и назначение пустого �
     }),
     empty,
   );
+});
+
+it("не проверяет пустой черновик и сохраняет независимую готовность опубликованной версии", async () => {
+  const current: Workflow = {
+    ...workflow,
+    state: "PUBLISHED",
+    publishedRevisionRef: "wfv_fixture",
+    launchReadiness: {
+      workflowVersion: workflow.version,
+      revisionRef: "wfv_fixture",
+      allowedToSubmit: true,
+      reason: "READY",
+      operationalState: "READY",
+      contextDigest: "a".repeat(64),
+    },
+    draft: {
+      ref: "wfd_fixture",
+      version: 1,
+      revision: 1,
+      state: "DRAFT",
+      coordinatorAgentRef: workflow.coordinatorAgentRef,
+      steps: [],
+      inputFields: [],
+      validationMessages: [],
+    },
+    nextActions: ["EDIT", "VALIDATE"],
+  };
+  store.workflows[workflow.ref] = current;
+  const state = mount();
+  await vi.waitFor(() => expect(state.form.name).toBe(current.name));
+  expect(state.needsFirstStep.value).toBe(true);
+  expect(state.canLaunch.value).toBe(true);
+  await state.command("VALIDATE");
+  expect(store.changeWorkflow).not.toHaveBeenCalled();
+});
+
+it("передаёт проверку сохранённого черновика с этапом владельцу процесса", async () => {
+  const current: Workflow = { ...workflow, nextActions: ["EDIT", "VALIDATE"] };
+  store.workflows[workflow.ref] = current;
+  const state = mount();
+  await vi.waitFor(() => expect(state.form.steps).toHaveLength(1));
+  expect(state.needsFirstStep.value).toBe(false);
+  await state.command("VALIDATE");
+  expect(store.changeWorkflow).toHaveBeenCalledWith(current, "VALIDATE");
 });
 
 it("показывает неверное поле и сохраняет введённые данные для повторной попытки", async () => {

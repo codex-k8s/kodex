@@ -2477,6 +2477,7 @@ const ru = {
     launchHint:
       "Полная форма запуска покажет входные поля, проверенные файлы и выбор сессии.",
     validate: "Проверить Процесс",
+    firstStepRequired: "Добавьте хотя бы один этап, чтобы проверить процесс.",
     publish: "Опубликовать Процесс",
   },
   runs: {
@@ -7730,6 +7731,7 @@ const en = {
     launchHint:
       "The full launch form shows input fields, validated files, and session selection.",
     validate: "Validate Process",
+    firstStepRequired: "Add at least one step to validate the process.",
     publish: "Publish Process",
   },
   runs: {

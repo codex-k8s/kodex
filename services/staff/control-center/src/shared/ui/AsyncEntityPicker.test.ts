@@ -778,47 +778,67 @@ describe("AsyncEntityPicker", () => {
     expect(html).toContain("Загрузка");
   });
 
-  it("показывает понятное имя выбранной сущности без внутреннего ref", async () => {
-    const app = createSSRApp(AsyncEntityPicker, {
-      modelValue: "renv_internal_ref",
-      selected: {
+  it.each([
+    { multiple: false, value: "Офисные документы" },
+    { multiple: true, value: "Выбрано: 1" },
+  ])(
+    "показывает доступное выбранное значение без внутреннего ref ($multiple)",
+    async ({ multiple, value }) => {
+      const selected = {
         ref: "renv_internal_ref",
         title: "Офисные документы",
         description: "rev 4 · готово",
-      },
-      loadPage: vi.fn(),
-      triggerLabel: "Рабочее окружение",
-      placeholder: "Выберите окружение",
-      searchPlaceholder: "Поиск окружений",
-    });
-    app.use(
-      createI18n({
-        legacy: false,
-        locale: "ru",
-        messages: {
-          ru: {
-            common: {
-              loading: "Загрузка",
-              retry: "Повторить",
-              empty: "Пусто",
-              clearSelection: "Очистить выбор",
+      };
+      const app = createSSRApp(AsyncEntityPicker, {
+        modelValue: multiple ? [selected.ref] : selected.ref,
+        multiple,
+        selected,
+        selectedOptions: [selected],
+        loadPage: vi.fn(),
+        triggerLabel: "Рабочее окружение",
+        placeholder: "Выберите окружение",
+        searchPlaceholder: "Поиск окружений",
+      });
+      app.use(
+        createI18n({
+          legacy: false,
+          locale: "ru",
+          messages: {
+            ru: {
+              common: {
+                loading: "Загрузка",
+                retry: "Повторить",
+                empty: "Пусто",
+                clearSelection: "Очистить выбор",
+                selectedCount: "Выбрано: {count}",
+              },
+              errors: { default: "Ошибка" },
+              runtime: {
+                pickerShown: "Показано: {count}",
+                pickerScroll: "Ещё",
+              },
             },
-            errors: { default: "Ошибка" },
-            runtime: { pickerShown: "Показано: {count}", pickerScroll: "Ещё" },
           },
-        },
-      }),
-    );
+        }),
+      );
 
-    const html = await renderToString(app);
+      const html = await renderToString(app);
 
-    expect(html).toContain("Офисные документы");
-    expect(html).not.toContain("rev 4 · готово");
-    expect(html).not.toContain("<small");
-    expect(html).not.toContain("renv_internal_ref");
-    expect(html).toContain('aria-haspopup="dialog"');
-    expect(html).toContain('aria-label="Рабочее окружение"');
-  });
+      expect(html).toContain(value);
+      expect(html).not.toContain("rev 4 · готово");
+      expect(html).not.toContain("<small");
+      expect(html).not.toContain("renv_internal_ref");
+      expect(html).toContain('aria-haspopup="dialog"');
+      expect(html).toContain('aria-label="Рабочее окружение"');
+      const selectionId = html.match(
+        /aria-describedby="([^"]+-selection)"/,
+      )?.[1];
+      expect(selectionId).toBeTruthy();
+      expect(html).toContain(
+        `id="${selectionId ?? ""}" class="async-picker__selection"`,
+      );
+    },
+  );
 
   it("закрытый селектор использует общую компактную высоту поля", () => {
     const source = readFileSync(

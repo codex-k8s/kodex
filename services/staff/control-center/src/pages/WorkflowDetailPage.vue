@@ -56,6 +56,7 @@ const projectRef = computed(() => String(route.params.projectRef));
 const workflowRef = computed(() => String(route.params.workflowRef));
 const workflow = computed(() => platform.workflows[workflowRef.value]);
 const canEdit = computed(() => workflow.value?.nextActions.includes("EDIT"));
+const firstStepHintId = `${editorId}-first-step-hint`;
 const launchReadiness = computed(() => workflowLaunchReadiness(workflow.value));
 const canLaunch = computed(
   () => launchReadiness.value?.allowedToSubmit === true,
@@ -274,6 +275,10 @@ function changeResultStep(
 }
 const dirty = computed(
   () => savedForm.value !== "" && JSON.stringify(form) !== savedForm.value,
+);
+const needsFirstStep = computed(
+  () =>
+    workflow.value?.nextActions.includes("VALIDATE") && form.steps.length === 0,
 );
 watch(
   () => [
@@ -509,7 +514,8 @@ async function command(action: "VALIDATE" | "PUBLISH" | "ARCHIVE") {
   if (
     !workflow.value?.nextActions.includes(action) ||
     busy.value ||
-    dirty.value
+    dirty.value ||
+    (action === "VALIDATE" && needsFirstStep.value)
   )
     return;
   busy.value = true;
@@ -571,7 +577,11 @@ onBeforeUnmount(() => {
           v-if="workflow?.nextActions.includes('VALIDATE')"
           class="button"
           type="button"
-          :disabled="busy || dirty"
+          :disabled="busy || dirty || needsFirstStep"
+          :aria-describedby="needsFirstStep ? firstStepHintId : undefined"
+          :title="
+            needsFirstStep ? $t('workflows.firstStepRequired') : undefined
+          "
           @click="command('VALIDATE')"
         >
           <Check :size="16" />{{ $t("workflows.validate") }}</button
@@ -786,6 +796,9 @@ onBeforeUnmount(() => {
                 <Plus :size="16" />{{ $t("common.create") }}
               </button>
             </div>
+            <p v-if="needsFirstStep" :id="firstStepHintId" class="empty-inline">
+              {{ $t("workflows.firstStepRequired") }}
+            </p>
             <div class="workflow-step-list">
               <WorkflowStepDisclosure
                 v-for="(step, index) in form.steps"
