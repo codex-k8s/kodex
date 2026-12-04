@@ -68,6 +68,17 @@ node tools/release/check-update.mjs verify \
   --signer-sha256 "$release_signer_sha" --installed installation-release.json
 ```
 
+Для прямой проверки опубликованного релиза используется `poll`. Команда
+загружает три артефакта с указанными выше именами из GitHub Release,
+ограничивает объём загрузки, перечитывает текущий tag/commit после скачивания
+и проверяет подпись и lock.
+
+```bash
+node tools/release/check-update.mjs poll --channel stable \
+  --public-key release-key.pem --signer-sha256 "$release_signer_sha" \
+  --installed installation-release.json
+```
+
 Установочный снимок содержит действующие `profile`, `schemaHeads` и
 подтверждённый `tag`, если он известен. При неизвестном теге можно проверить
 подпись и lock. Результат сравнения версии будет `INSTALLED_VERSION_UNKNOWN`.

@@ -99,7 +99,7 @@ test-web-only-release:
 
 .PHONY: test-release-update-discovery
 test-release-update-discovery:
-	@timeout 30s node --test tools/release/update-manifest.test.mjs
+	@timeout 30s node --test tools/release/update-manifest.test.mjs tools/release/update-release-source.test.mjs
 
 .PHONY: test-portable-wizard
 test-portable-wizard:

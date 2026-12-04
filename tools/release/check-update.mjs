@@ -11,6 +11,8 @@ import {
   updateRepository, verifyUpdateManifest,
 } from "./update-manifest.mjs";
 
+import { readPublishedUpdate } from "./update-release-source.mjs";
+
 const validator = fileURLToPath(new URL("./validate-release-lock.sh", import.meta.url));
 
 function readBoundedFile(path, limit) {
@@ -62,22 +64,38 @@ function validateReleaseLock(lock, manifest) {
   }
 }
 
-function check(values) {
-  const releaseLock = readBoundedFile(values["release-lock"], updateLockLimit);
+function check(values, source, files) {
+  const { releaseLock } = files;
   const manifest = verifyUpdateManifest({
-    bytes: readBoundedFile(values.manifest, updateManifestLimit),
-    signature: readBoundedFile(values.signature, 64),
+    ...files,
     publicKeyPEM: readBoundedFile(values["public-key"], 4096),
     expectedKeySHA256: values["signer-sha256"],
-    observedTag: values.tag,
-    observedSourceSHA: values["source-sha"],
-    releaseLock,
+    observedTag: source.tag,
+    observedSourceSHA: source.sourceSHA,
   });
   const installed = JSON.parse(readBoundedFile(values.installed, updateManifestLimit).toString("utf8"));
   validateReleaseLock(releaseLock, manifest);
   const status = assessUpdate(manifest, installed);
   const currentTag = status === "INSTALLED_VERSION_UNKNOWN" ? null : installed.tag;
   return { status, currentTag, candidate: manifest };
+}
+
+function checkLocalFiles(values) {
+  return check(values, { tag: values.tag, sourceSHA: values["source-sha"] }, {
+    bytes: readBoundedFile(values.manifest, updateManifestLimit),
+    signature: readBoundedFile(values.signature, 64),
+    releaseLock: readBoundedFile(values["release-lock"], updateLockLimit),
+  });
+}
+
+async function checkPublishedRelease(values) {
+  const source = discover(values.channel);
+  if (source.status === "NO_RELEASE_TAGS") return source;
+  const files = await readPublishedUpdate(source.tag);
+  // Повторное чтение обнаруживает изменение тега или новый релиз во время загрузки.
+  const current = discover(values.channel);
+  if (current.tag !== source.tag || current.sourceSHA !== source.sourceSHA) throw new Error("UPDATE_TAG_CHANGED");
+  return check(values, source, files);
 }
 
 // Источник определён платформой. Системные и пользовательские git-настройки,
@@ -113,19 +131,20 @@ function discover(channel) {
 
 function main([command, ...args]) {
   if (command === "discover") return discover(options(["channel"], args).channel);
+  if (command === "poll") return checkPublishedRelease(options(["channel", "public-key", "signer-sha256", "installed"], args));
   if (command === "select") {
     const values = options(["tags", "channel"], args);
     const tags = JSON.parse(readBoundedFile(values.tags, 1024 * 1024).toString("utf8"));
     return { tag: latestUpdateTag(tags, values.channel) ?? null };
   }
   if (command === "verify") {
-    return check(options(["manifest", "signature", "public-key", "signer-sha256", "tag", "source-sha", "release-lock", "installed"], args));
+    return checkLocalFiles(options(["manifest", "signature", "public-key", "signer-sha256", "tag", "source-sha", "release-lock", "installed"], args));
   }
   throw new Error("UPDATE_COMMAND_REJECTED");
 }
 
 try {
-  console.log(JSON.stringify(main(process.argv.slice(2))));
+  console.log(JSON.stringify(await main(process.argv.slice(2))));
 } catch (error) {
   const code = error instanceof Error && /^UPDATE_[A-Z0-9_]+$/.test(error.message) ? error.message : "UPDATE_INPUT_REJECTED";
   console.error(code);
