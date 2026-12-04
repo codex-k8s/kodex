@@ -151,7 +151,9 @@ const projectRef = computed(
       ? routeProjectRef(route.query)
       : configurationRouteProjectRef(route.name, route.params, route.query)),
 );
-const activeSection = computed(() => activeNavigationSection(route.name));
+const activeSection = computed(() =>
+  activeNavigationSection(route.name, route.params.kind),
+);
 const fullBleedRunWorkspace = computed(
   () => route.name === "run" || route.name === "project-run",
 );
@@ -252,6 +254,7 @@ const breadcrumbs = computed(() => {
       ...(environmentRef && runtime.environments[environmentRef]
         ? { environmentName: runtime.environments[environmentRef].name }
         : {}),
+      integrationDefinition: configurationKind === "INTEGRATION_DEFINITION",
       ...(configurationKind &&
       [
         "PROMPT_TEMPLATE",

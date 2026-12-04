@@ -57,11 +57,30 @@ describe("breadcrumbs", () => {
     (routeName) => {
       expect(
         buildBreadcrumbs(
-          { routeName, configurationKindName: "Определение интеграции" },
+          { routeName, configurationKindName: "Шаблон промпта" },
           labels,
         ),
       ).toEqual([
         { label: "Администрирование", path: "/administration" },
+        { label: "Шаблон промпта" },
+      ]);
+    },
+  );
+
+  it.each(["configuration-catalog", "configuration"])(
+    "возвращает из определения в каталог интеграций для %s",
+    (routeName) => {
+      expect(
+        buildBreadcrumbs(
+          {
+            routeName,
+            integrationDefinition: true,
+            configurationKindName: "Определение интеграции",
+          },
+          labels,
+        ),
+      ).toEqual([
+        { label: "Интеграции", path: "/integrations?section=catalog" },
         { label: "Определение интеграции" },
       ]);
     },

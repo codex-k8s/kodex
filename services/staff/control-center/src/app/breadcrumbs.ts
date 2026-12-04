@@ -47,6 +47,7 @@ export interface BreadcrumbContext {
   workflowName?: string;
   runName?: string;
   environmentName?: string;
+  integrationDefinition?: boolean;
   configurationKindName?: string;
   contextResourceKind?: "skills" | "memory";
   contextResourceNew?: boolean;
@@ -100,6 +101,12 @@ export function buildBreadcrumbs(
       return [current(labels.files)];
     case "configuration-catalog":
     case "configuration":
+      if (context.integrationDefinition) {
+        return [
+          { label: labels.integrations, path: "/integrations?section=catalog" },
+          current(context.configurationKindName ?? labels.integrations),
+        ];
+      }
       return [
         { label: labels.administration, path: "/administration" },
         current(context.configurationKindName ?? labels.administration),

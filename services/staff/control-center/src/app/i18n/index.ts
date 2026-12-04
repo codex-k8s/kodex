@@ -4324,10 +4324,19 @@ const ru = {
     searchPlaceholder: "Название объекта",
     showTechnical: "Показывать технические события",
     emptyTitle: "События аудита не найдены",
+    searchEmptyTitle: "По этому запросу событий нет",
+    clearSearch: "Очистить поиск",
     loadMore: "Показать более ранние события",
     loadingMore: "Загружаем более ранние события…",
     technicalDetails: "Технические сведения",
     operationCode: "Код операции",
+    actionValue: {
+      controlplane: {
+        update_branding: "Изменено оформление платформы",
+        create_workflow: "Процесс создан",
+        update_workflow_draft: "Черновик процесса обновлён",
+      },
+    },
     executorValue: {
       CONTROL_CENTER: "Control Center",
       SYSTEM_ASSISTANT: "Помощник Kodex",
@@ -4335,6 +4344,8 @@ const ru = {
     resourceTypeValue: {
       SECRET: "Секрет",
       INSTALLATION: "Установка",
+      ORGANIZATION: "Организация",
+      ATTACHMENT_SET: "Набор вложений",
       PROJECT: "Проект",
       PLATFORM_MEMBERSHIP: "Доступ к платформе",
       MEMBERSHIP: "Участник Проекта",
@@ -9547,10 +9558,19 @@ const en = {
     searchPlaceholder: "Resource name",
     showTechnical: "Show technical events",
     emptyTitle: "No audit events found",
+    searchEmptyTitle: "No events match this search",
+    clearSearch: "Clear search",
     loadMore: "Show earlier events",
     loadingMore: "Loading earlier events…",
     technicalDetails: "Technical details",
     operationCode: "Operation code",
+    actionValue: {
+      controlplane: {
+        update_branding: "Platform branding updated",
+        create_workflow: "Process created",
+        update_workflow_draft: "Process draft updated",
+      },
+    },
     executorValue: {
       CONTROL_CENTER: "Control Center",
       SYSTEM_ASSISTANT: "Kodex Assistant",
@@ -9558,6 +9578,8 @@ const en = {
     resourceTypeValue: {
       SECRET: "Secret",
       INSTALLATION: "Installation",
+      ORGANIZATION: "Organization",
+      ATTACHMENT_SET: "Attachment set",
       PROJECT: "Project",
       PLATFORM_MEMBERSHIP: "Platform access",
       MEMBERSHIP: "Project member",

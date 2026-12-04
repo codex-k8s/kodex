@@ -121,6 +121,18 @@ describe("shell navigation context", () => {
     expect(activeNavigationSection("workflow")).not.toBe("project");
   });
 
+  it.each(["configuration", "configuration-catalog"])(
+    "подсвечивает интеграции для своего определения на route %s",
+    (routeName) => {
+      expect(activeNavigationSection(routeName, "INTEGRATION_DEFINITION")).toBe(
+        "integrations",
+      );
+      expect(
+        activeNavigationSection(routeName, "PROMPT_TEMPLATE"),
+      ).toBeUndefined();
+    },
+  );
+
   it("сохраняет строковый projectRef на list/detail/create route", () => {
     for (const routeName of [
       "agents",
