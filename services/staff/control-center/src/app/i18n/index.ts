@@ -2509,11 +2509,15 @@ const ru = {
       controlCenterChannel: "Control Center",
       controlCenterAndPersonal: "Control Center + личные уведомления",
       telegramChannel: "Telegram",
+      projectTelegramChannel: "Telegram проекта",
+      personalTelegramChannel: "Мой Telegram",
       extraChannels: "Дополнительные каналы",
       selectExtraChannels: "Дополнительные каналы · выбрано {count}",
       configureNotifications: "Настроить уведомления",
       projectTelegramEnabled: "Действует подписка Telegram для проекта.",
       projectNotificationSettings: "По настройкам проекта",
+      savedNotificationChoiceUnavailable:
+        "Не удалось восстановить выбор каналов. Обновите список перед запуском.",
       taskPlaceholder: "Опишите результат, ограничения и критерии готовности",
       taskHint:
         "Задание получит выбранный ИИ-сотрудник или координатор Процесса.",
@@ -7712,12 +7716,16 @@ const en = {
       controlCenterChannel: "Control Center",
       controlCenterAndPersonal: "Control Center + personal notifications",
       telegramChannel: "Telegram",
+      projectTelegramChannel: "Project Telegram",
+      personalTelegramChannel: "My Telegram",
       extraChannels: "Extra channels",
       selectExtraChannels: "Extra channels · {count} selected",
       configureNotifications: "Configure notifications",
       projectTelegramEnabled:
         "The project has an active Telegram subscription.",
       projectNotificationSettings: "Per project settings",
+      savedNotificationChoiceUnavailable:
+        "Your channel choices are unavailable. Reload the list before starting the run.",
       taskPlaceholder:
         "Describe the result, constraints, and completion criteria",
       taskHint:

@@ -3034,6 +3034,8 @@ message ListRunEventsResponse {
 // Явный выбор внешних каналов конкретного запуска. Пустой список оставляет только Control Center.
 message RunNotificationSelection {
   repeated string channel_refs = 1;
+  // Личный канал участвует в явном выборе. Старые клиенты сохраняют автоматическую личную доставку.
+  bool explicit_personal = 2;
 }
 message LaunchRunRequest {
   MutationContext mutation = 1;
@@ -10220,6 +10222,10 @@ message GetTelegramSubscriptionResponse {
   repeated RunNotificationChannel launch_channels = 3;
   bool launch_selection_supported = 4;
   bool personal = 5;
+  // Возвращается в проекции PROJECT, когда запуск поддерживает явный выбор личного канала.
+  bool personal_launch_selection_supported = 6;
+  // Доступная текущему пользователю личная подписка проекта без реквизитов и координат.
+  RunNotificationChannel personal_launch_channel = 7;
 }
 // Launch projection сообщает только безопасную ссылку и тип без координат подключения.
 message RunNotificationChannel {

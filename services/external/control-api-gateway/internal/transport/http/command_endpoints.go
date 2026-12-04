@@ -458,7 +458,10 @@ func runNotificationSelection(selection *generated.RunNotificationSelection) *co
 	if selection == nil {
 		return nil
 	}
-	return &controlplanev1.RunNotificationSelection{ChannelRefs: selection.ChannelRefs}
+	return &controlplanev1.RunNotificationSelection{
+		ChannelRefs:      selection.ChannelRefs,
+		ExplicitPersonal: selection.ExplicitPersonal != nil && *selection.ExplicitPersonal,
+	}
 }
 
 // valueOrEmpty returns a fresh empty map for an absent optional map, otherwise the original map without copying or validating its contents.

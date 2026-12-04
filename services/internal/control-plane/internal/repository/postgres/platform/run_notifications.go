@@ -7,14 +7,15 @@ import (
 
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	port "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5"
 )
 
 var (
-	// queryTelegramLaunchChannel resolves the exact eligible project and its currently available channel.
-	// queryTelegramLaunchChannel разрешает доступный проект и его действующий канал.
+	// queryTelegramLaunchChannel resolves the eligible project and the shared and actor-owned channels.
+	// queryTelegramLaunchChannel разрешает доступный проект, его общий и собственный каналы пользователя.
 	//go:embed sql/telegram_launch_channel.sql
 	queryTelegramLaunchChannel string
 
@@ -31,39 +32,45 @@ type runNotificationPin struct {
 	ScopeDigest string `json:"scopeDigest"`
 }
 
-// telegramLaunchChannelTx uses the same visibility rule for initial readback and admission.
-// telegramLaunchChannelTx применяет одинаковое правило видимости при показе и допуске запуска.
-func telegramLaunchChannelTx(ctx context.Context, tx pgx.Tx, current scope, projectRef string) (runNotificationPin, error) {
-	var pin runNotificationPin
-	err := tx.QueryRow(ctx, queryTelegramLaunchChannel, pgx.StrictNamedArgs{
-		"organization_id": current.organizationID, "authority_project": current.authorityProjectID,
-		"actor_id": current.actorID, "project_ref": projectRef,
-	}).Scan(&pin.Ref, &pin.ScopeDigest)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return runNotificationPin{}, errs.ErrNotFound
-	}
-	if err != nil {
-		return runNotificationPin{}, errs.ErrUnavailable
-	}
-	return pin, nil
+// runNotificationPolicy carries the immutable choices and legacy compatibility of one root run.
+// runNotificationPolicy хранит неизменяемый выбор каналов и режим совместимости корневого запуска.
+type runNotificationPolicy struct {
+	channels         []byte
+	explicitPersonal bool
 }
 
-// TelegramLaunchChannel returns only a channel reference and only through the signed project query.
-// TelegramLaunchChannel возвращает лишь ссылку канала через подписанный проектный запрос.
-func (repository *Repository) TelegramLaunchChannel(ctx context.Context, p value.Principal, projectRef string) (string, error) {
+// telegramLaunchChannelsTx uses one visibility rule for readback and admission of each audience.
+// telegramLaunchChannelsTx применяет одну проверку видимости при показе и допуске обеих областей.
+func telegramLaunchChannelsTx(ctx context.Context, tx pgx.Tx, current scope, projectRef string) (shared, personal runNotificationPin, err error) {
+	err = tx.QueryRow(ctx, queryTelegramLaunchChannel, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "authority_project": current.authorityProjectID,
+		"actor_id": current.actorID, "project_ref": projectRef,
+	}).Scan(&shared.Ref, &shared.ScopeDigest, &personal.Ref, &personal.ScopeDigest)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return runNotificationPin{}, runNotificationPin{}, errs.ErrNotFound
+	}
+	if err != nil {
+		return runNotificationPin{}, runNotificationPin{}, errs.ErrUnavailable
+	}
+	return shared, personal, nil
+}
+
+// TelegramLaunchChannels returns only references visible through the signed project query.
+// TelegramLaunchChannels возвращает только ссылки, видимые через подписанный проектный запрос.
+func (repository *Repository) TelegramLaunchChannels(ctx context.Context, p value.Principal, projectRef string) (port.TelegramLaunchChannels, error) {
 	if p.CallerWorkload != "control-api-gateway" || p.Permission != "platform.query.telegram-subscription.get" {
-		return "", errs.ErrForbidden
+		return port.TelegramLaunchChannels{}, errs.ErrForbidden
 	}
 	current, tx, err := repository.beginScopedTransaction(ctx, p, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return "", err
+		return port.TelegramLaunchChannels{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	pin, err := telegramLaunchChannelTx(ctx, tx, current, projectRef)
+	shared, personal, err := telegramLaunchChannelsTx(ctx, tx, current, projectRef)
 	if err != nil || integrationpackage.ValidateTelegramPublicOrigin(repository.interactionPublicOrigin) != nil {
-		return "", err
+		return port.TelegramLaunchChannels{}, err
 	}
-	return pin.Ref, nil
+	return port.TelegramLaunchChannels{SharedRef: shared.Ref, PersonalRef: personal.Ref}, nil
 }
 
 // launchNotificationChannels distinguishes omitted policy from an explicit empty choice, and binds
@@ -80,18 +87,35 @@ func (repository *Repository) launchNotificationChannels(ctx context.Context, tx
 	if len(selection.ChannelRefs) == 0 {
 		return []byte("[]"), nil
 	}
-	if len(selection.ChannelRefs) != 1 || selection.ChannelRefs[0] == "" {
+	limit := 1
+	if selection.ExplicitPersonal {
+		limit = 2
+	}
+	if len(selection.ChannelRefs) > limit {
 		return nil, errs.ErrInvalid
 	}
 	if integrationpackage.ValidateTelegramPublicOrigin(repository.interactionPublicOrigin) != nil {
 		return nil, errs.ErrUnavailable
 	}
-	pin, err := telegramLaunchChannelTx(ctx, tx, current, projectRef)
+	shared, personal, err := telegramLaunchChannelsTx(ctx, tx, current, projectRef)
 	if err != nil {
 		return nil, err
 	}
-	if pin.Ref != selection.ChannelRefs[0] {
-		return nil, errs.ErrConflict
+	available := map[string]runNotificationPin{shared.Ref: shared}
+	if selection.ExplicitPersonal && personal.Ref != "" {
+		available[personal.Ref] = personal
 	}
-	return asJSON([]runNotificationPin{pin}), nil
+	selected := make([]runNotificationPin, 0, len(selection.ChannelRefs))
+	for _, ref := range selection.ChannelRefs {
+		if ref == "" {
+			return nil, errs.ErrInvalid
+		}
+		pin, ok := available[ref]
+		if !ok {
+			return nil, errs.ErrConflict
+		}
+		selected = append(selected, pin)
+		delete(available, ref)
+	}
+	return asJSON(selected), nil
 }

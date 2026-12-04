@@ -54,6 +54,39 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 describe("Telegram HTTP adapter", () => {
+  it("читает личный вариант отдельно от общего и отклоняет неоднозначный выбор", async () => {
+    const shared = { kind: "TELEGRAM", ref: "tgs_shared01" };
+    const personal = { kind: "TELEGRAM", ref: "tgs_personal01" };
+    const legacy = { canManage: false, launchChannels: [shared] };
+    const explicit = {
+      ...legacy,
+      personalLaunchSelectionSupported: true,
+      personalLaunchChannel: personal,
+    };
+    const signal = new AbortController().signal;
+    for (const data of [legacy, explicit]) {
+      sdk.getTelegramSubscription.mockResolvedValue({
+        data,
+        response: new Response(),
+      });
+      await expect(
+        readSubscription(current.projectRef, signal),
+      ).resolves.toEqual(data);
+    }
+    for (const data of [
+      { ...legacy, personalLaunchChannel: personal },
+      { ...explicit, personalLaunchChannel: shared },
+      { ...explicit, launchChannels: undefined },
+    ]) {
+      sdk.getTelegramSubscription.mockResolvedValue({
+        data,
+        response: new Response(),
+      });
+      await expect(
+        readSubscription(current.projectRef, signal),
+      ).rejects.toThrow("Personal launch notification channel is invalid");
+    }
+  });
   it("binds single explicit command to project/version/CSRF and never sends destination or actor selectors", async () => {
     sdk.configureTelegramSubscription.mockResolvedValue({
       data: current,

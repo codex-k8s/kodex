@@ -342,7 +342,9 @@ func runNotificationSelection(selection *controlplanev1.RunNotificationSelection
 	if selection == nil {
 		return nil
 	}
-	return &command.RunNotificationSelection{ChannelRefs: selection.GetChannelRefs()}
+	return &command.RunNotificationSelection{
+		ChannelRefs: selection.GetChannelRefs(), ExplicitPersonal: selection.GetExplicitPersonal(),
+	}
 }
 
 // launchRunTitleSource marks blank-after-trim titles as SERVER_DEFAULT and all other titles as

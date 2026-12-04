@@ -4,8 +4,10 @@ export function notificationPreferenceKey(
   organization: string,
   user: string,
   project: string,
+  explicitPersonal = false,
 ): string {
-  return `kodex.notificationChannels.v1:${JSON.stringify([organization, user, project])}`;
+  const version = explicitPersonal ? "v2" : "v1";
+  return `kodex.notificationChannels.${version}:${JSON.stringify([organization, user, project])}`;
 }
 
 // Сохранённые ссылки служат подсказкой формы. Сервер повторно разрешает каналы перед запуском.

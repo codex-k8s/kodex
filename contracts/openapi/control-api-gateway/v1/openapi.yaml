@@ -10117,6 +10117,11 @@ components:
           type: array
           maxItems: 8
           items: { $ref: "#/components/schemas/RunNotificationChannel" }
+        personalLaunchSelectionSupported:
+          type: boolean
+          description: Проекция PROJECT поддерживает явный выбор личной доставки.
+        personalLaunchChannel:
+          $ref: "#/components/schemas/RunNotificationChannel"
     RunNotificationChannel:
       type: object
       additionalProperties: false
@@ -10135,6 +10140,9 @@ components:
           maxItems: 8
           uniqueItems: true
           items: { $ref: "#/components/schemas/OpaqueRef" }
+        explicitPersonal:
+          type: boolean
+          description: При true выбранные ссылки также определяют личную доставку. Пропущенное или false сохраняет прежнюю автоматическую личную доставку.
     InteractionDeliveryPage:
       type: object
       additionalProperties: false
