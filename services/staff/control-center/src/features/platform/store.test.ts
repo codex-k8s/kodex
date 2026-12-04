@@ -421,7 +421,7 @@ describe("platform store", () => {
         purpose: "Новая цель",
         language: "en" as const,
       };
-      const response = {
+      const response: Project = {
         ...project(before.ref, 4),
         ...fields,
         updatedAt: "2026-12-01T10:00:00Z",
