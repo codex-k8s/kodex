@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { chmodSync, linkSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -186,12 +186,20 @@ test("издатель готовит stable и RC с точными байта�
     return result.stdout.trim();
   }
   git("init", "--quiet");
-  git("commit", "--quiet", "--allow-empty", "-m", "synthetic release");
+  for (const [component, head] of Object.entries(schemaHeads)) {
+    const migrations = join(directory, "services/internal", component, "cmd/cli/migrations");
+    mkdirSync(migrations, { recursive: true });
+    writeFileSync(join(migrations, String(head) + "_fixture.sql"), "-- fixture\n", { mode: 0o600 });
+  }
+  git("add", "services");
+  git("commit", "--quiet", "-m", "synthetic release");
   const commit = git("rev-parse", "HEAD");
   const stable = "v1.7.0";
   git("tag", stable);
   git("tag", "-a", tag, "-m", "synthetic RC");
   assert.notEqual(git("rev-parse", "refs/tags/" + tag), commit);
+  writeFileSync(join(directory, "services/internal/control-plane/cmd/cli/migrations/99999999999999_untracked.sql"),
+    "-- untracked fixture\n", { mode: 0o600 });
 
   const output = mkdtempSync(join(directory, "output-"));
   const privatePath = join(directory, "issuer.pem");
@@ -267,6 +275,8 @@ test("издатель готовит stable и RC с точными байта�
   rejected(prepare({ "release-lock-sha256": digest(ambiguous) }, ambiguous), "UPDATE_RELEASE_LOCK_REJECTED");
   const incomplete = releaseLock(commit, { images: [] });
   rejected(prepare({ "release-lock-sha256": digest(incomplete) }, incomplete), "UPDATE_RELEASE_LOCK_REJECTED");
+  const wrongSchema = releaseLock(commit, { schema_heads: { ...schemaHeads, "control-plane": 99999999999999 } });
+  rejected(prepare({ "release-lock-sha256": digest(wrongSchema) }, wrongSchema), "UPDATE_LOCK_SCHEMA_SOURCE_MISMATCH");
   rejected(prepare({ "signer-sha256": "e".repeat(64) }), "UPDATE_SIGNER_REJECTED");
   const linkedKey = join(directory, "linked-key.pem");
   symlinkSync(privatePath, linkedKey);

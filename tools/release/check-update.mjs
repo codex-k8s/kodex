@@ -22,6 +22,15 @@ import {
 } from "./update-check-status.mjs";
 
 const validator = fileURLToPath(new URL("./validate-release-lock.sh", import.meta.url));
+const schemaHeadReader = fileURLToPath(new URL("./schema-heads.py", import.meta.url));
+const localGitEnvironment = {
+  PATH: process.env.PATH ?? "/usr/bin:/bin",
+  LC_ALL: "C",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_NO_LAZY_FETCH: "1",
+};
 
 function readBoundedFile(path, limit, privateFile = false) {
   if (!path) throw new Error("UPDATE_INPUT_REQUIRED");
@@ -114,14 +123,7 @@ function checkLocalFiles(values) {
 // Читаем точный локальный ref и его объект без подмены или загрузки из сети.
 function readLocalRevision(args) {
   const result = spawnSync("git", ["--no-replace-objects", "-c", "protocol.allow=never", ...args], {
-    env: {
-      PATH: process.env.PATH ?? "/usr/bin:/bin",
-      LC_ALL: "C",
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_NO_LAZY_FETCH: "1",
-    },
+    env: localGitEnvironment,
     stdio: ["ignore", "pipe", "ignore"],
     encoding: "utf8",
     maxBuffer: 1024,
@@ -131,6 +133,20 @@ function readLocalRevision(args) {
   if (result.status !== 0 || !/^(?!0{40}$)[a-f0-9]{40}$/u.test(revision ?? ""))
     throw new Error("UPDATE_LOCAL_TAG_REJECTED");
   return revision;
+}
+
+function validateSourceSchemaHeads(manifest) {
+  const result = spawnSync("python3", [schemaHeadReader, "--repository", ".", "--source-sha", manifest.sourceSHA], {
+    env: localGitEnvironment,
+    stdio: ["ignore", "pipe", "ignore"],
+    encoding: "utf8",
+    maxBuffer: 1024,
+    timeout: 5000,
+  });
+  if (result.status !== 0) throw new Error("UPDATE_SCHEMA_SOURCE_REJECTED");
+  const schemaHeads = JSON.parse(result.stdout);
+  if (Object.entries(schemaHeads).some(([name, head]) => manifest.schemaHeads[name] !== head))
+    throw new Error("UPDATE_LOCK_SCHEMA_SOURCE_MISMATCH");
 }
 
 function signReleaseManifest(bytes, path, expectedKeySHA256) {
@@ -180,6 +196,7 @@ function prepareRelease(values) {
   };
   assertUpdateInstallation(manifest);
   validateReleaseLock(releaseLock, manifest);
+  validateSourceSchemaHeads(manifest);
   if (readLocalRevision(ref) !== tagObject) throw new Error("UPDATE_TAG_CHANGED");
 
   const bytes = Buffer.from(JSON.stringify(manifest) + "\n");

@@ -27,7 +27,7 @@ function runRelease(mutate = () => {}) {
     mkdirSync(fixture);
     mkdirSync(bin);
     for (const path of ["tools/release/build-release.sh", "tools/release/validate-image-dockerfile-path.sh",
-      "tools/release/shims/docker", "scripts/build-agent-runner-image.sh"]) {
+      "tools/release/schema-heads.py", "tools/release/shims/docker", "scripts/build-agent-runner-image.sh"]) {
       mkdirSync(dirname(join(fixture, path)), { recursive: true });
       copyFileSync(join(root, path), join(fixture, path));
       chmodSync(join(fixture, path), 0o755);
@@ -38,7 +38,9 @@ function runRelease(mutate = () => {}) {
     for (const image of manifest.images) write(join(fixture, image.dockerfile), "FROM scratch\n");
     write(join(fixture, "infra/admission-tools/Dockerfile"), "FROM scratch\n");
     write(join(fixture, "scripts/tests/go-toolchain-contract-test.sh"), "#!/bin/sh\nexit 0\n", true);
-    write(join(fixture, "tools/release/schema-heads.py"), 'print(\'{"control-plane":"1","internal-rpc-authority":"2","email-bridge":"3"}\')\n');
+    for (const [component, head] of Object.entries({ "control-plane": 1, "internal-rpc-authority": 2, "email-bridge": 3 })) {
+      write(join(fixture, "services/internal", component, "cmd/cli/migrations", String(head) + "_fixture.sql"), "-- fixture\n");
+    }
     mkdirSync(join(fixture, "tools/release/role-image-input-publisher"), { recursive: true });
     write(join(bin, "go"), `#!/bin/sh\nprintf '%s\\n' '{"manifestDigest":"${digest}","payloadSha256":"${"2".repeat(64)}","sourceSha256":"${"3".repeat(64)}"}'\n`, true);
     write(join(bin, "buildctl"), `#!/usr/bin/python3
@@ -53,6 +55,7 @@ pathlib.Path(args[args.index("--metadata-file") + 1]).write_text(json.dumps({"co
     git(["add", "."]);
     git(["-c", "user.name=Synthetic", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "fixture"]);
     const sha = git(["rev-parse", "HEAD"]).trim();
+    write(join(fixture, "services/internal/control-plane/cmd/cli/migrations/99999999999999_untracked.sql"), "-- untracked fixture\n");
     const result = spawnSync(join(fixture, "tools/release/build-release.sh"), ["--source-sha", sha,
       "--output", output, "--registry-push", "registry.example.invalid", "--node-pull", "registry.example.invalid",
       "--parallelism", "2"], { cwd: fixture, encoding: "utf8", timeout: 20000,
@@ -82,6 +85,7 @@ test("complete release inventory reaches BuildKit with exact targets and runner/
     }
   }
   assert.equal(lock.source_sha, sha);
+  assert.deepEqual(lock.schema_heads, { "control-plane": 1, "internal-rpc-authority": 2, "email-bridge": 3 });
   assert.equal(lock.images.length, inventory.images.length);
 });
 
