@@ -10,6 +10,11 @@ export type EnvironmentImagePin = Pick<
   "artifactRef" | "recipeRef" | "recipeGeneration"
 >;
 
+export type EnvironmentImageEditorRecipe = Pick<
+  RoleImageRecipe,
+  "ref" | "scopeKind" | "organizationRef" | "projectRef" | "nextActions"
+>;
+
 const opaqueRef = /^[A-Za-z0-9_-]{8,96}$/;
 
 export function validEnvironmentImagePin(image: EnvironmentImagePin): boolean {
@@ -24,10 +29,7 @@ export function validEnvironmentImagePin(image: EnvironmentImagePin): boolean {
 export function environmentImageEditorLink(
   scope: RuntimeResourceScope,
   image: EnvironmentImagePin,
-  recipe: Pick<
-    RoleImageRecipe,
-    "ref" | "scopeKind" | "organizationRef" | "projectRef" | "nextActions"
-  >,
+  recipe: EnvironmentImageEditorRecipe,
   pinned: boolean,
 ) {
   if (

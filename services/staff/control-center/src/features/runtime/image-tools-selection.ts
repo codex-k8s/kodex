@@ -12,6 +12,7 @@ import type {
   AsyncEntityOption,
   AsyncEntityOptionPage,
 } from "@/shared/ui/async-entity-picker";
+import type { EnvironmentImageEditorRecipe } from "./environment-image-editor-link";
 import type { RuntimeResourceScope } from "./resource-scope";
 
 export interface RuntimeImageOption extends AsyncEntityOption {
@@ -73,6 +74,7 @@ export interface RuntimeImageCatalog {
     recipeRef: string,
     artifactRef: string,
     signal: AbortSignal,
+    observeRecipe?: (recipe: EnvironmentImageEditorRecipe) => void,
   ): Promise<{ artifact: RoleImageArtifact; recipeName: string }>;
 }
 

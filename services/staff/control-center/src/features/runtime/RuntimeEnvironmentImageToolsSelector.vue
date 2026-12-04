@@ -13,6 +13,7 @@ import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
 import RuntimeEnvironmentToolsEditor from "./RuntimeEnvironmentToolsEditor.vue";
 import RuntimeEnvironmentImageEditorLink from "./RuntimeEnvironmentImageEditorLink.vue";
+import type { EnvironmentImageEditorRecipe } from "./environment-image-editor-link";
 import {
   verifiedImageInventoryAvailable,
   verifiedImageTools,
@@ -47,6 +48,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const localizeServerMessage = useServerMessage();
 const artifact = ref<RoleImageArtifact>();
+const imageRecipe = ref<EnvironmentImageEditorRecipe>();
 const selected = ref<RuntimeImageOption>();
 const pinnedImage = computed(() =>
   props.currentImage?.artifactRef === props.imageArtifactRef
@@ -91,6 +93,7 @@ function invalidate(): void {
   generation += 1;
   controller?.abort();
   artifact.value = undefined;
+  imageRecipe.value = undefined;
   problem.value = undefined;
   loading.value = false;
   emit("availability-change", false);
@@ -119,6 +122,9 @@ async function load(
       option.recipeRef,
       option.ref,
       signal,
+      (recipe) => {
+        if (!obsolete()) imageRecipe.value = recipe;
+      },
     );
     if (obsolete()) return;
     assertPromotedRuntimeImage(result.artifact, {
@@ -248,8 +254,10 @@ async function loadPage(
       <code>{{ pinnedImage?.reference ?? artifact?.promotedReference }}</code>
       <small>{{ pinnedImage?.digest ?? artifact?.manifestDigest }}</small>
       <RuntimeEnvironmentImageEditorLink
+        v-if="!loading"
         :resource-scope="resourceScope"
         :image="imageEditorTarget"
+        :recipe="imageRecipe"
         :pinned="Boolean(pinnedImage)"
       />
     </article>
