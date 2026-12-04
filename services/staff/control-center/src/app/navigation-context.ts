@@ -60,7 +60,13 @@ const routeSections: Readonly<Record<string, NavigationSection>> = {
 
 export function activeNavigationSection(
   routeName: unknown,
+  configurationKind?: unknown,
 ): NavigationSection | undefined {
+  if (
+    configurationKind === "INTEGRATION_DEFINITION" &&
+    (routeName === "configuration" || routeName === "configuration-catalog")
+  )
+    return "integrations";
   return typeof routeName === "string" ? routeSections[routeName] : undefined;
 }
 

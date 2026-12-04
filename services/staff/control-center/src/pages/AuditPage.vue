@@ -20,6 +20,8 @@ const route = useRoute();
 const router = useRouter();
 const i18n = useI18n();
 const query = ref("");
+const searchInput = ref<HTMLInputElement>();
+const hasSearch = computed(() => query.value.trim().length > 0);
 const chosenProject = ref<AsyncEntityOption>();
 const searchId = useId();
 const projectRef = computed(() =>
@@ -50,16 +52,18 @@ const pageSize = useAdaptiveCursorPageSize({
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
 function auditLabel(
-  group: "executorValue" | "resourceTypeValue",
+  group: "actionValue" | "executorValue" | "resourceTypeValue",
   value: string,
+  fallback = value,
 ) {
   const key = `audit.${group}.${value}`;
-  return i18n.te(key) ? i18n.t(key) : value;
+  return i18n.te(key) ? i18n.t(key) : fallback;
 }
 
 function actionSummary(event: AuditEvent): string {
   const prefix = "runtime-secret-draft.";
-  if (!event.action.startsWith(prefix)) return event.safeSummary;
+  if (!event.action.startsWith(prefix))
+    return auditLabel("actionValue", event.action, event.safeSummary);
   const action = event.action.slice(prefix.length);
   const key = `audit.secretDraftAction.${action}`;
   return i18n.te(key) ? i18n.t(key) : event.safeSummary;
@@ -71,7 +75,18 @@ function resourceName(event: AuditEvent): string {
     event.resourceName === event.safeSummary
   )
     return i18n.t("audit.protectedSecret");
+  if (
+    (event.resourceType === "ORGANIZATION" ||
+      event.resourceType === "ATTACHMENT_SET") &&
+    event.resourceName === event.safeSummary
+  )
+    return auditLabel("resourceTypeValue", event.resourceType);
   return event.resourceName;
+}
+
+function clearSearch(): void {
+  query.value = "";
+  searchInput.value?.focus();
 }
 
 function selectProject(value: string | null | readonly string[]): void {
@@ -142,6 +157,7 @@ onUnmounted(() => {
         ><span>{{ $t("audit.search") }}</span
         ><input
           :id="searchId"
+          ref="searchInput"
           v-model="query"
           name="audit-search"
           type="search"
@@ -183,10 +199,17 @@ onUnmounted(() => {
       :loading="platform.loading.audit"
       :problem="platform.problems.audit"
       :empty="list.length === 0 && !hasMore"
-      :empty-title="$t('audit.emptyTitle')"
+      :empty-title="
+        $t(hasSearch ? 'audit.searchEmptyTitle' : 'audit.emptyTitle')
+      "
       @retry="load"
     >
       <template #empty-icon><SearchX :size="20" /></template>
+      <template v-if="hasSearch" #empty-action>
+        <button class="button" type="button" @click="clearSearch">
+          {{ $t("audit.clearSearch") }}
+        </button>
+      </template>
       <div
         ref="listRoot"
         class="audit-table"
@@ -222,9 +245,13 @@ onUnmounted(() => {
           </div>
           <div role="cell">
             <strong>{{ resourceName(event) }}</strong
-            ><small>{{
-              auditLabel("resourceTypeValue", event.resourceType)
-            }}</small>
+            ><small
+              v-if="
+                resourceName(event) !==
+                auditLabel('resourceTypeValue', event.resourceType)
+              "
+              >{{ auditLabel("resourceTypeValue", event.resourceType) }}</small
+            >
           </div>
           <StatusBadge role="cell" :state="event.outcome" />
         </article>
