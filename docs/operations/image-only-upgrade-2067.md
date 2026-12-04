@@ -4,8 +4,8 @@ title: Обновление immutable images без повторного bootstr
 type: runbook
 status: approved
 owner: developer
-version: 1.1.1
-updated: 2026-11-22
+version: 1.2.0
+updated: 2026-12-04
 ---
 
 # Обновление immutable images без повторного bootstrap
@@ -39,6 +39,54 @@ native catalog verifier. Unknown schema и дополнительные поля
 в режиме `apply` до inventory и изменений Kubernetes; проверка и последующее
 исполнение используют один приватный снимок render. Обновление выполняется
 через `upgrade` с проверенной completion receipt. Режим `plan` остаётся чтением.
+
+## Проверка релиза по тегу
+
+Для первого шага #2257 доступна проверка тега из публичного репозитория и
+проверка полученного релиза в режиме чтения. Канал `stable` выбирает
+`vX.Y.Z`, канал `rc` включает также `vX.Y.Z-rc.N`. Для одинаковой версии
+полный релиз старше своего RC.
+
+```bash
+node tools/release/check-update.mjs discover --channel stable
+node tools/release/check-update.mjs discover --channel rc
+```
+
+Команда возвращает тег и SHA его целевого объекта либо `NO_RELEASE_TAGS`.
+Выпуск связывает этот тег с источником сборки и `release-lock.json` в
+манифесте `kodex.update-manifest/v1`. Поля манифеста включают `repository`,
+`tag`, `sourceSHA`, `profile`, `schemaHeads` и `releaseLockSHA256`.
+Подписываются точные байты компактного UTF-8 JSON. Отделённая подпись Ed25519
+передаётся в виде 64 байт. Публичный ключ PEM и SHA-256 его SPKI DER
+берутся из локальной доверенной конфигурации оператора.
+
+```bash
+node tools/release/check-update.mjs verify \
+  --tag "$release_tag" --source-sha "$release_source" \
+  --manifest release-manifest.json --signature release-manifest.sig \
+  --release-lock release-lock.json --public-key release-key.pem \
+  --signer-sha256 "$release_signer_sha" --installed installation-release.json
+```
+
+Для прямой проверки опубликованного релиза используется `poll`. Команда
+загружает три артефакта с указанными выше именами из GitHub Release,
+ограничивает объём загрузки, перечитывает текущий tag/commit после скачивания
+и проверяет подпись и lock.
+
+```bash
+node tools/release/check-update.mjs poll --channel stable \
+  --public-key release-key.pem --signer-sha256 "$release_signer_sha" \
+  --installed installation-release.json
+```
+
+Установочный снимок содержит действующие `profile`, `schemaHeads` и
+подтверждённый `tag`, если он известен. При неизвестном теге можно проверить
+подпись и lock. Результат сравнения версии будет `INSTALLED_VERSION_UNKNOWN`.
+Смена схемы даёт `SCHEMA_CHANGE_REQUIRES_PLAN`. Подтверждённый кандидат с той
+же схемой проходит остальные проверки подготовки ниже.
+
+Воспроизводимая проверка на синтетических релизах доступна через
+`make test-release-update-discovery`.
 
 ## Порядок
 
