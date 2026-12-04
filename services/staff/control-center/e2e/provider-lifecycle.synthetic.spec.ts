@@ -457,6 +457,7 @@ test("ожидание списка учётных записей не выгл�
   fixture.completeProviderBootstrap();
   await expect(workspace.locator(".provider-account-row")).toHaveCount(1);
   await expect(workspace.locator(".skeleton-stack")).toHaveCount(0);
+  await page.unrouteAll({ behavior: "wait" });
   expect(fixture.failures).toEqual([]);
 });
 
