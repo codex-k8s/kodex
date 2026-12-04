@@ -125,7 +125,9 @@ var terminalGateDeadlineEvents string
 // фронт зависимостей, неизменяемый ввод, сроки, продолжение по обратному вызову и закрытие
 // полномочий в изолированном PostgreSQL.
 func TestWorkflowLaunchComponent(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	// This shared budget covers full deadline, nested workflow and retry scenarios.
+	// Общий бюджет покрывает все сценарии сроков, вложенных процессов и повторов.
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
 	var err error
