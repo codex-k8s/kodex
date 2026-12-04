@@ -22,6 +22,7 @@ import type {
   MemoryRecordSpecification,
 } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
+import { formatFileSize } from "@/shared/lib/file-size";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import type {
   AsyncEntityOption,
@@ -383,8 +384,11 @@ async function loadArtifacts(
     items: page.items.map((artifact) => ({
       ref: `${artifact.ref}:${String(artifact.revision)}`,
       title: artifact.fileName,
-      description: `${artifact.mediaType} · ${String(artifact.sizeBytes)} B`,
-      meta: `${artifact.scanState} · r${String(artifact.revision)}`,
+      description: [
+        formatFileSize(artifact.sizeBytes, i18n.locale.value),
+        t("common.version", { version: artifact.revision }),
+      ].join(" · "),
+      meta: t(`states.${artifact.scanState}`),
       disabled: !artifactContentAdmitted(artifact.scanState),
     })),
     nextPageToken: page.nextPageToken,

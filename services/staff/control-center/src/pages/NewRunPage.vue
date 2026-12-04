@@ -478,6 +478,7 @@ const filePickerLabels = computed<NewRunFilePickerLabels>(() => ({
   cancel: text("common.cancel"),
   confirm: text("runs.newRun.files.confirm"),
   selected: text("common.selected"),
+  selectionEmpty: text("runs.newRun.files.selectionEmpty"),
   selectedCount: (count) => text("runs.newRun.files.selectedCount", { count }),
   remove: (name) => text("runs.newRun.files.remove", { name }),
   viewMode: text("runs.newRun.files.viewMode"),

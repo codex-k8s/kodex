@@ -1690,6 +1690,12 @@ test.describe("web-only fresh installation", () => {
       name: "Выберите входные файлы",
     });
     await expect(filePicker).toBeVisible();
+    await expect(filePicker.getByText("Файлы ещё не выбраны.")).toBeVisible();
+    const applyFileSelection = filePicker.getByRole("button", {
+      name: "Применить выбор",
+      exact: true,
+    });
+    await expect(applyFileSelection).toBeDisabled();
     const viewToggle = filePicker.locator(".view-mode-toggle");
     const listView = viewToggle.getByRole("button").nth(0);
     const gridView = viewToggle.getByRole("button").nth(1);
@@ -1718,7 +1724,7 @@ test.describe("web-only fresh installation", () => {
     await expect(artifactOption).toHaveCount(1);
     await artifactOption.click();
     await expect(artifactOption).toHaveAttribute("aria-selected", "true");
-    await filePicker.locator(".overlay-panel__footer .button--primary").click();
+    await applyFileSelection.click();
     await expect(filePicker).toHaveCount(0);
     await expect(
       page
