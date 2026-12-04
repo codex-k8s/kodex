@@ -684,7 +684,7 @@ export const usePlatformStore = defineStore("platform", () => {
           )
         ).data,
       (value) => {
-        projects[value.ref] = value;
+        upsert(projects, [value]);
       },
     );
   }
@@ -1875,7 +1875,27 @@ export const usePlatformStore = defineStore("platform", () => {
           signal: requestSignal(),
         }),
     );
-    projects[value.ref] = value;
+    if (!current) {
+      upsert(projects, [value]);
+    } else {
+      const projection = projects[current.ref];
+      if (
+        projection &&
+        value.ref === current.ref &&
+        projection.lifecycle === value.lifecycle &&
+        projection.version < value.version
+      ) {
+        // Ответ изменения содержит метаданные. Счётчики и действия берём из проекции.
+        projects[value.ref] = {
+          ...projection,
+          name: value.name,
+          purpose: value.purpose,
+          language: value.language,
+          version: value.version,
+          updatedAt: value.updatedAt,
+        };
+      }
+    }
     return value;
   }
 
