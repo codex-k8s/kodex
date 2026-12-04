@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Container, KeyRound, Plus, ServerCog } from "@lucide/vue";
 import { computed } from "vue";
+import { useRoute } from "vue-router";
 import {
   runtimeResourceCatalogPath,
   type RuntimeResourceScope,
@@ -10,6 +11,7 @@ const props = defineProps<{
   resourceScope: RuntimeResourceScope;
   returnTo?: string;
 }>();
+const route = useRoute();
 const imagePath = computed(() =>
   runtimeResourceCatalogPath(props.resourceScope, "role-images"),
 );
@@ -42,7 +44,10 @@ const query = computed(() =>
       }}</RouterLink
     >
     <RouterLink
-      v-if="resourceScope.kind === 'ORGANIZATION'"
+      v-if="
+        resourceScope.kind === 'ORGANIZATION' &&
+        route.name !== 'system-assistant-environment'
+      "
       class="button"
       :to="{ path: '/organization/assistant/environment', query }"
       ><ServerCog :size="16" aria-hidden="true" />{{
