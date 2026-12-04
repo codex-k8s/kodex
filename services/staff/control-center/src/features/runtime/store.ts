@@ -36,6 +36,7 @@ import type {
   RuntimeEnvironmentSet,
   RuntimeEnvironmentVersion,
   RoleImageArtifact,
+  RoleImageRecipe,
 } from "@/shared/api/generated/openapi/types.gen";
 import { mutate, type MutationHeaders } from "@/shared/api/mutation";
 import { AppProblem, asProblem, unwrap } from "@/shared/api/problem";
@@ -406,6 +407,7 @@ export const useRuntimeStore = defineStore("runtime-configuration", () => {
     recipeRef: string,
     expectedArtifactRef: string,
     signal?: AbortSignal,
+    observeRecipe?: (recipe: RoleImageRecipe) => void,
   ): Promise<{ artifact: RoleImageArtifact; recipeName: string }> {
     const detail = (
       await unwrap(
@@ -415,6 +417,12 @@ export const useRuntimeStore = defineStore("runtime-configuration", () => {
         }),
       )
     ).data;
+    if (
+      detail.recipe.scopeKind === "PROJECT" &&
+      detail.recipe.projectRef === projectRef &&
+      detail.recipe.ref === recipeRef
+    )
+      observeRecipe?.(detail.recipe);
     if (
       !detail.activeArtifact ||
       detail.activeArtifact.ref !== expectedArtifactRef ||

@@ -3,6 +3,7 @@ import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import EnvironmentImpactDialog from "@/features/runtime/EnvironmentImpactDialog.vue";
 import RuntimeEnvironmentFieldListsEditor from "@/features/runtime/RuntimeEnvironmentFieldListsEditor.vue";
 import RuntimeEnvironmentImageEditorLink from "@/features/runtime/RuntimeEnvironmentImageEditorLink.vue";
+import type { EnvironmentImageEditorRecipe } from "@/features/runtime/environment-image-editor-link";
 import RuntimeEnvironmentToolsEditor from "@/features/runtime/RuntimeEnvironmentToolsEditor.vue";
 import { environmentDisplayField } from "@/features/runtime/environment-display-field";
 import {
@@ -260,6 +261,7 @@ const descriptionFieldValue = environmentDisplayField(
 );
 const selectedImage = ref<AsyncEntityOption>();
 const imageArtifact = ref<RoleImageArtifact>();
+const imageRecipe = ref<EnvironmentImageEditorRecipe>();
 const imageEditorTarget = computed(() => {
   const image = current.value?.currentVersion.image;
   if (image?.artifactRef === input.imageArtifactRef) return image;
@@ -289,6 +291,7 @@ function cancelImageRequest(): void {
   imageGeneration += 1;
   imageController?.abort();
   imageArtifact.value = undefined;
+  imageRecipe.value = undefined;
   imageProblem.value = undefined;
   imageLoading.value = false;
 }
@@ -553,6 +556,9 @@ async function loadImageArtifact(
       recipe,
       artifactRef,
       controller.signal,
+      (recipe) => {
+        if (applicable()) imageRecipe.value = recipe;
+      },
     );
     if (applicable()) {
       if (restored)
@@ -1673,9 +1679,10 @@ onBeforeUnmount(() => {
                       <code>{{ input.imageArtifactRef }}</code>
                     </details>
                     <RuntimeEnvironmentImageEditorLink
-                      v-if="imageEditorTarget"
+                      v-if="imageEditorTarget && !imageLoading"
                       :resource-scope="{ kind: 'PROJECT', projectRef }"
                       :image="imageEditorTarget"
+                      :recipe="imageRecipe"
                       :pinned="
                         imageEditorTarget.artifactRef ===
                         current?.currentVersion.image.artifactRef

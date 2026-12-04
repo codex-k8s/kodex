@@ -86,16 +86,27 @@ describe("Каталог допущенных образов в точной о�
               : next,
         promotionCandidate: next,
       });
+      const observeRecipe = vi.fn();
       await expect(
         createScopedRuntimeImageCatalog(
           scope.organizationRef,
           api,
-        ).loadArtifact(scope, recipe.ref, artifact.ref, signal()),
+        ).loadArtifact(
+          scope,
+          recipe.ref,
+          artifact.ref,
+          signal(),
+          observeRecipe,
+        ),
       ).rejects.toMatchObject({
         code: "IMAGE_ARTIFACT_NOT_CURRENT",
         kind: "conflict",
         retryable: false,
       });
+      expect(api.read).toHaveBeenCalledOnce();
+      expect(observeRecipe).toHaveBeenCalledWith(
+        expect.objectContaining({ ref: recipe.ref, nextActions: ["OPEN"] }),
+      );
     },
   );
   it("чужой или подменённый рецепт без activeArtifact не получает объяснение обычной смены image", async () => {
@@ -109,12 +120,20 @@ describe("Каталог допущенных образов в точной о�
         builds: [],
         activeArtifact: undefined,
       });
+      const observeRecipe = vi.fn();
       await expect(
         createScopedRuntimeImageCatalog(
           scope.organizationRef,
           api,
-        ).loadArtifact(scope, recipe.ref, artifact.ref, signal()),
+        ).loadArtifact(
+          scope,
+          recipe.ref,
+          artifact.ref,
+          signal(),
+          observeRecipe,
+        ),
       ).rejects.not.toMatchObject({ code: "IMAGE_ARTIFACT_NOT_CURRENT" });
+      expect(observeRecipe).not.toHaveBeenCalled();
     }
   });
   it.each([recipe.ref, artifact.promotedReference])(

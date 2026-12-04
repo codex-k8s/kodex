@@ -3,12 +3,18 @@ import type {
   RoleImageRecipe,
   RuntimeEnvironmentImage,
 } from "@/shared/api/generated/openapi/types.gen";
-import type { RuntimeResourceScope } from "./resource-scope";
+import type {
+  RuntimeResourceScope,
+  RuntimeScopedResourceIdentity,
+} from "./resource-scope";
 
 export type EnvironmentImagePin = Pick<
   RuntimeEnvironmentImage,
   "artifactRef" | "recipeRef" | "recipeGeneration"
 >;
+
+export type EnvironmentImageEditorRecipe = RuntimeScopedResourceIdentity &
+  Pick<RoleImageRecipe, "ref" | "nextActions">;
 
 const opaqueRef = /^[A-Za-z0-9_-]{8,96}$/;
 
@@ -24,10 +30,7 @@ export function validEnvironmentImagePin(image: EnvironmentImagePin): boolean {
 export function environmentImageEditorLink(
   scope: RuntimeResourceScope,
   image: EnvironmentImagePin,
-  recipe: Pick<
-    RoleImageRecipe,
-    "ref" | "scopeKind" | "organizationRef" | "projectRef" | "nextActions"
-  >,
+  recipe: EnvironmentImageEditorRecipe,
   pinned: boolean,
 ) {
   if (

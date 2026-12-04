@@ -3,10 +3,10 @@ import { computed, shallowRef, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { loadRoleImageDetail } from "@/features/role-images/api";
 import { requestSignal } from "@/shared/api/client";
-import type { RoleImageRecipe } from "@/shared/api/generated/openapi/types.gen";
 import {
   environmentImageEditorLink,
   validEnvironmentImagePin,
+  type EnvironmentImageEditorRecipe,
   type EnvironmentImagePin,
 } from "./environment-image-editor-link";
 import {
@@ -18,8 +18,10 @@ const props = defineProps<{
   resourceScope: RuntimeResourceScope;
   image: EnvironmentImagePin;
   pinned: boolean;
+  recipe?: EnvironmentImageEditorRecipe;
 }>();
-const recipe = shallowRef<RoleImageRecipe>();
+const fallbackRecipe = shallowRef<EnvironmentImageEditorRecipe>();
+const recipe = computed(() => props.recipe ?? fallbackRecipe.value);
 const scopeKey = computed(() => runtimeResourceScopeKey(props.resourceScope));
 const recipeRef = computed(() =>
   validEnvironmentImagePin(props.image) ? props.image.recipeRef : undefined,
@@ -36,10 +38,10 @@ const link = computed(() =>
 );
 
 watch(
-  [scopeKey, recipeRef],
-  async ([, recipeRef], _previous, onCleanup) => {
-    recipe.value = undefined;
-    if (!recipeRef) return;
+  [scopeKey, recipeRef, () => props.recipe],
+  async ([, recipeRef, observed], _previous, onCleanup) => {
+    fallbackRecipe.value = undefined;
+    if (!recipeRef || observed) return;
     const scope = props.resourceScope;
     const controller = new AbortController();
     onCleanup(() => controller.abort());
@@ -49,7 +51,7 @@ watch(
         recipeRef,
         requestSignal(controller.signal),
       );
-      if (!controller.signal.aborted) recipe.value = current;
+      if (!controller.signal.aborted) fallbackRecipe.value = current;
     } catch {
       // Доступность редактора независима от закреплённого образа и состава программ.
     }

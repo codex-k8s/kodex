@@ -16,6 +16,7 @@ import {
   type RuntimeScopedResourceIdentity,
 } from "./resource-scope";
 import { AppProblem } from "@/shared/api/problem";
+import type { EnvironmentImageEditorRecipe } from "./environment-image-editor-link";
 
 class HistoricalImageInventoryUnavailable extends AppProblem {
   constructor() {
@@ -69,6 +70,7 @@ export function createScopedRuntimeImageCatalog(
     recipeRef: string,
     artifactRef: string,
     signal: AbortSignal,
+    observeRecipe?: (recipe: EnvironmentImageEditorRecipe) => void,
   ) {
     assertScope(scope);
     const detail = await reader.read(scope, recipeRef, signal);
@@ -76,6 +78,7 @@ export function createScopedRuntimeImageCatalog(
     assertRuntimeResourceIdentity(scope, detail.recipe, organizationRef);
     if (detail.recipe.ref !== recipeRef)
       throw new Error("Runtime image catalog artifact identity is invalid");
+    observeRecipe?.(detail.recipe);
     if (!detail.activeArtifact)
       throw new AppProblem({
         status: 409,
