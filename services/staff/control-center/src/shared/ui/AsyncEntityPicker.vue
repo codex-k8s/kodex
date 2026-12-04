@@ -16,7 +16,6 @@ import {
   X,
 } from "@lucide/vue";
 import { computed, nextTick, onScopeDispose, ref, useId, watch } from "vue";
-import { useI18n } from "vue-i18n";
 
 import {
   useAsyncEntityCollection,
@@ -185,12 +184,11 @@ const copy = computed<AsyncEntityPickerLabels>(
 const popoverLabel = computed(
   () => props.triggerLabel ?? props.placeholder ?? copy.value.label,
 );
-const { t } = useI18n();
 const popoverSearchPrompt = computed(
   () =>
     props.searchPlaceholder ||
     copy.value.searchPlaceholder ||
-    t("common.search"),
+    popoverLabel.value,
 );
 const selectedIds = computed<readonly string[]>(() => {
   if (Array.isArray(props.modelValue))
