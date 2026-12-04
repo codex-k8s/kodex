@@ -141,8 +141,9 @@ const selectedSubjectOption = computed<AsyncEntityOption | undefined>(() =>
     : undefined,
 );
 const selectedRoleOption = computed<AsyncEntityOption | undefined>(() =>
-  selectedRole.value ? accessRoleOption(selectedRole.value, "ROLE") : undefined,
+  selectedRole.value ? roleOption(selectedRole.value) : undefined,
 );
+const locale = i18n.locale;
 const selectedPermission = computed(() =>
   props.permissions.find((permission) => permission.key === form.permissionKey),
 );
@@ -248,8 +249,23 @@ function loadRoles(
   signal: AbortSignal,
   pageSize?: number,
 ): Promise<AsyncEntityOptionPage> {
-  return accessRoleOptions(query, cursor, signal, pageSize, (items) =>
-    items.forEach((item) => roleRows.set(item.ref, item)),
+  return accessRoleOptions(
+    roleOption,
+    query,
+    cursor,
+    signal,
+    pageSize,
+    (items) => items.forEach((item) => roleRows.set(item.ref, item)),
+  );
+}
+
+function roleOption(role: AccessRole): AsyncEntityOption {
+  return accessRoleOption(
+    role.currentVersion,
+    role.ref,
+    role.kind,
+    i18n.t,
+    locale.value,
   );
 }
 
@@ -368,6 +384,7 @@ watch(
           <span>{{ $t("access.effective.role") }}</span>
           <AsyncEntityPicker
             :model-value="form.roleRef"
+            :context-key="locale"
             :selected="selectedRoleOption"
             :load-page="loadRoles"
             :labels="
@@ -381,6 +398,9 @@ watch(
             :clearable="false"
             @update:model-value="form.roleRef = selection($event)"
           />
+          <small v-if="selectedRoleOption" class="muted">{{
+            selectedRoleOption.description
+          }}</small>
         </div>
         <ProblemNotice v-if="problem" :problem="problem" compact />
         <button
