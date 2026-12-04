@@ -6253,6 +6253,30 @@ func (e PersonalIntegrationCredentialState) Valid() bool {
 	}
 }
 
+// Defines values for PersonalTelegramDestinationState.
+const (
+	PersonalTelegramDestinationStateCHECKFAILED PersonalTelegramDestinationState = "CHECK_FAILED"
+	PersonalTelegramDestinationStateCHECKING    PersonalTelegramDestinationState = "CHECKING"
+	PersonalTelegramDestinationStateDISABLED    PersonalTelegramDestinationState = "DISABLED"
+	PersonalTelegramDestinationStateREADY       PersonalTelegramDestinationState = "READY"
+)
+
+// Valid indicates whether the value is a known member of the PersonalTelegramDestinationState enum.
+func (e PersonalTelegramDestinationState) Valid() bool {
+	switch e {
+	case PersonalTelegramDestinationStateCHECKFAILED:
+		return true
+	case PersonalTelegramDestinationStateCHECKING:
+		return true
+	case PersonalTelegramDestinationStateDISABLED:
+		return true
+	case PersonalTelegramDestinationStateREADY:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PlatformMembershipChangeInputPlatformRole.
 const (
 	PlatformMembershipChangeInputPlatformRoleADMINISTRATOR PlatformMembershipChangeInputPlatformRole = "ADMINISTRATOR"
@@ -13122,31 +13146,31 @@ func (e ListRunsParamsTargetType) Valid() bool {
 
 // Defines values for ListRunsParamsStates.
 const (
-	ListRunsParamsStatesCANCELLED    ListRunsParamsStates = "CANCELLED"
-	ListRunsParamsStatesCANCELLING   ListRunsParamsStates = "CANCELLING"
-	ListRunsParamsStatesFAILED       ListRunsParamsStates = "FAILED"
-	ListRunsParamsStatesQUEUED       ListRunsParamsStates = "QUEUED"
-	ListRunsParamsStatesRUNNING      ListRunsParamsStates = "RUNNING"
-	ListRunsParamsStatesSUCCEEDED    ListRunsParamsStates = "SUCCEEDED"
-	ListRunsParamsStatesWAITINGHUMAN ListRunsParamsStates = "WAITING_HUMAN"
+	CANCELLED    ListRunsParamsStates = "CANCELLED"
+	CANCELLING   ListRunsParamsStates = "CANCELLING"
+	FAILED       ListRunsParamsStates = "FAILED"
+	QUEUED       ListRunsParamsStates = "QUEUED"
+	RUNNING      ListRunsParamsStates = "RUNNING"
+	SUCCEEDED    ListRunsParamsStates = "SUCCEEDED"
+	WAITINGHUMAN ListRunsParamsStates = "WAITING_HUMAN"
 )
 
 // Valid indicates whether the value is a known member of the ListRunsParamsStates enum.
 func (e ListRunsParamsStates) Valid() bool {
 	switch e {
-	case ListRunsParamsStatesCANCELLED:
+	case CANCELLED:
 		return true
-	case ListRunsParamsStatesCANCELLING:
+	case CANCELLING:
 		return true
-	case ListRunsParamsStatesFAILED:
+	case FAILED:
 		return true
-	case ListRunsParamsStatesQUEUED:
+	case QUEUED:
 		return true
-	case ListRunsParamsStatesRUNNING:
+	case RUNNING:
 		return true
-	case ListRunsParamsStatesSUCCEEDED:
+	case SUCCEEDED:
 		return true
-	case ListRunsParamsStatesWAITINGHUMAN:
+	case WAITINGHUMAN:
 		return true
 	default:
 		return false
@@ -17172,6 +17196,30 @@ type PersonalIntegrationCredentialRevokeInput = map[string]interface{}
 type PersonalIntegrationCredentialTestInput struct {
 	ExpectedConnectionVersion int64 `json:"expectedConnectionVersion"`
 	GithubDiscoveryPage       *int  `json:"githubDiscoveryPage,omitempty"`
+}
+
+// PersonalTelegramDestination defines model for PersonalTelegramDestination.
+type PersonalTelegramDestination struct {
+	ChatId               string                           `json:"chatId"`
+	ConnectionRef        OpaqueRef                        `json:"connectionRef"`
+	CredentialConfigured bool                             `json:"credentialConfigured"`
+	ProjectRef           OpaqueRef                        `json:"projectRef"`
+	State                PersonalTelegramDestinationState `json:"state"`
+	Version              int64                            `json:"version"`
+}
+
+// PersonalTelegramDestinationState defines model for PersonalTelegramDestination.State.
+type PersonalTelegramDestinationState string
+
+// PersonalTelegramDestinationInput defines model for PersonalTelegramDestinationInput.
+type PersonalTelegramDestinationInput struct {
+	BotToken *string `json:"botToken,omitempty"`
+	ChatId   string  `json:"chatId"`
+}
+
+// PersonalTelegramDestinationReadback defines model for PersonalTelegramDestinationReadback.
+type PersonalTelegramDestinationReadback struct {
+	Destination *PersonalTelegramDestination `json:"destination,omitempty"`
 }
 
 // PlatformCapability defines model for PlatformCapability.
@@ -22843,6 +22891,20 @@ type TranscribeSpeechParams struct {
 	XAudioSize int64 `json:"X-Audio-Size"`
 }
 
+// RevokePersonalTelegramDestinationParams defines parameters for RevokePersonalTelegramDestination.
+type RevokePersonalTelegramDestinationParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// ConfigurePersonalTelegramDestinationParams defines parameters for ConfigurePersonalTelegramDestination.
+type ConfigurePersonalTelegramDestinationParams struct {
+	IdempotencyKey IdempotencyKey   `json:"Idempotency-Key"`
+	IfMatch        *IfMatchOptional `json:"If-Match,omitempty"`
+	XCSRFToken     CsrfToken        `json:"X-CSRF-Token"`
+}
+
 // GetTelegramSubscriptionParams defines parameters for GetTelegramSubscription.
 type GetTelegramSubscriptionParams struct {
 	// Audience По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
@@ -24089,6 +24151,9 @@ type CreateSkillBundleDraftJSONRequestBody = SkillBundleDraftCreateInput
 
 // TranscribeSpeechMultipartRequestBody defines body for TranscribeSpeech for multipart/form-data ContentType.
 type TranscribeSpeechMultipartRequestBody TranscribeSpeechMultipartBody
+
+// ConfigurePersonalTelegramDestinationJSONRequestBody defines body for ConfigurePersonalTelegramDestination for application/json ContentType.
+type ConfigurePersonalTelegramDestinationJSONRequestBody = PersonalTelegramDestinationInput
 
 // ConfigureTelegramSubscriptionJSONRequestBody defines body for ConfigureTelegramSubscription for application/json ContentType.
 type ConfigureTelegramSubscriptionJSONRequestBody = TelegramSubscriptionInput
@@ -26565,6 +26630,15 @@ type ServerInterface interface {
 
 	// (POST /api/v1/projects/{projectRef}/speech/transcriptions)
 	TranscribeSpeech(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params TranscribeSpeechParams)
+	// Отключить свою текущую версию бота и чата
+	// (DELETE /api/v1/projects/{projectRef}/telegram-destination/me)
+	RevokePersonalTelegramDestination(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params RevokePersonalTelegramDestinationParams)
+	// Прочитать настройку своего бота и чата в выбранном проекте
+	// (GET /api/v1/projects/{projectRef}/telegram-destination/me)
+	GetPersonalTelegramDestination(w http.ResponseWriter, r *http.Request, projectRef ProjectRef)
+	// Сохранить свой бот и чат и начать проверку Telegram чтением
+	// (PUT /api/v1/projects/{projectRef}/telegram-destination/me)
+	ConfigurePersonalTelegramDestination(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params ConfigurePersonalTelegramDestinationParams)
 	// Прочитать подписку Telegram проекта или текущего пользователя для этого проекта
 	// (GET /api/v1/projects/{projectRef}/telegram-subscription)
 	GetTelegramSubscription(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params GetTelegramSubscriptionParams)
@@ -48884,6 +48958,246 @@ func (siw *ServerInterfaceWrapper) TranscribeSpeech(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// RevokePersonalTelegramDestination operation middleware
+func (siw *ServerInterfaceWrapper) RevokePersonalTelegramDestination(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RevokePersonalTelegramDestinationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokePersonalTelegramDestination(w, r, projectRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPersonalTelegramDestination operation middleware
+func (siw *ServerInterfaceWrapper) GetPersonalTelegramDestination(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPersonalTelegramDestination(w, r, projectRef)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ConfigurePersonalTelegramDestination operation middleware
+func (siw *ServerInterfaceWrapper) ConfigurePersonalTelegramDestination(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ConfigurePersonalTelegramDestinationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatchOptional
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConfigurePersonalTelegramDestination(w, r, projectRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetTelegramSubscription operation middleware
 func (siw *ServerInterfaceWrapper) GetTelegramSubscription(w http.ResponseWriter, r *http.Request) {
 
@@ -61203,6 +61517,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/schedules", wrapper.CreateSchedule)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/skill-bundle-drafts", wrapper.CreateSkillBundleDraft)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/speech/transcriptions", wrapper.TranscribeSpeech)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/projects/{projectRef}/telegram-destination/me", wrapper.RevokePersonalTelegramDestination)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/telegram-destination/me", wrapper.GetPersonalTelegramDestination)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/projects/{projectRef}/telegram-destination/me", wrapper.ConfigurePersonalTelegramDestination)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/telegram-subscription", wrapper.GetTelegramSubscription)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/projects/{projectRef}/telegram-subscription", wrapper.ConfigureTelegramSubscription)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/template-variables", wrapper.ListTemplateVariables)

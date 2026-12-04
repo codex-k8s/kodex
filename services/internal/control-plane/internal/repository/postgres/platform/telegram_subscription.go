@@ -30,6 +30,10 @@ var (
 	// queryTelegramConnectionPin требует точную активную служебную ревизию реквизитов без чтения значения секрета.
 	//go:embed sql/telegram_connection_pin.sql
 	queryTelegramConnectionPin string
+	// queryTelegramSubscriptionConfiguration reads the exact current Telegram configuration only in the permitted audience.
+	// queryTelegramSubscriptionConfiguration читает точную настройку Telegram в разрешённой области.
+	//go:embed sql/telegram_subscription_configuration.sql
+	queryTelegramSubscriptionConfiguration string
 	// queryTelegramSubscriptionUpsert assigns the database expiry and monotonically advances only the selected project subscription.
 	// queryTelegramSubscriptionUpsert назначает срок по часам БД и монотонно продвигает только подписку выбранного проекта.
 	//go:embed sql/telegram_subscription_upsert.sql
@@ -144,7 +148,29 @@ func (repository *Repository) authorizeTelegramSubscriptionTx(ctx context.Contex
 		if readErr != nil {
 			return readErr
 		}
+		if subjectID != "" {
+			// Пользователь может отозвать собственное согласие, даже если доступ к прежнему боту уже снят.
+			return nil
+		}
 		connectionRef = row.view.ConnectionRef
+	}
+	return repository.requireTelegramSubscriptionConnectionTx(ctx, tx, current, connectionRef, projectID, subjectID)
+}
+
+// requireTelegramSubscriptionConnectionTx preserves legacy connection management and grants the
+// narrow private subscription path only to the same current project and subject.
+// requireTelegramSubscriptionConnectionTx сохраняет правило управления общим подключением и
+// разрешает собственную подписку только текущему пользователю в текущем проекте.
+func (repository *Repository) requireTelegramSubscriptionConnectionTx(ctx context.Context, tx pgx.Tx, current scope, connectionRef, projectID, subjectID string) error {
+	personal, owned, err := personalTelegramConnectionMatchTx(ctx, tx, current, connectionRef, projectID, subjectID)
+	if err != nil {
+		return err
+	}
+	if personal {
+		if !owned {
+			return errs.ErrForbidden
+		}
+		return nil
 	}
 	return repository.requireAccess(ctx, tx, current, "integration.manage", entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "INTEGRATION", ResourceRef: connectionRef})
 }
@@ -212,13 +238,9 @@ func (repository *Repository) configureTelegramSubscriptionTx(ctx context.Contex
 		if err != nil || !notificationsPresent || !definition.ExecutableBy(integrationpackage.OwnerInteractionGateway, integrationpackage.RouteInteraction) {
 			return commandOutcome{}, errs.ErrForbidden
 		}
-		public, err := repository.readConnection(ctx, tx, current, payload.ConnectionRef)
+		configuration, err := telegramSubscriptionConfigurationTx(ctx, tx, current, connection.id, projectID, subjectID)
 		if err != nil {
 			return commandOutcome{}, err
-		}
-		configuration, ok := integrationStringConfiguration(public.PublicConfiguration)
-		if !ok {
-			return commandOutcome{}, errs.ErrInvalid
 		}
 		if _, err := integrationpackage.ParseTelegramConfiguration(configuration); err != nil {
 			return commandOutcome{}, errs.ErrInvalid
@@ -280,6 +302,23 @@ func (repository *Repository) configureTelegramSubscriptionTx(ctx context.Contex
 		resourceKind: "PROJECT", resourceRef: payload.ProjectRef, summary: "i18n:TELEGRAM_SUBSCRIPTION_CONFIGURED"}, nil
 }
 
+// telegramSubscriptionConfigurationTx reads exact current pins and excludes foreign private configurations.
+// telegramSubscriptionConfigurationTx читает точную текущую настройку и исключает чужое закрытое подключение.
+func telegramSubscriptionConfigurationTx(ctx context.Context, tx pgx.Tx, current scope, id, projectID, subjectID string) (map[string]string, error) {
+	var raw []byte
+	err := tx.QueryRow(ctx, queryTelegramSubscriptionConfiguration, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "connection_id": id, "project_id": projectID, "subject_id": subjectID,
+	}).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errs.ErrForbidden
+	}
+	var configuration map[string]string
+	if err != nil || json.Unmarshal(raw, &configuration) != nil {
+		return nil, errs.ErrUnavailable
+	}
+	return configuration, nil
+}
+
 // ConfigureInteractionPublicOrigin accepts only the canonical deployment origin; an absent optional projection leaves Telegram configuration unavailable without blocking web-only startup.
 // ConfigureInteractionPublicOrigin принимает лишь канонический deployment origin; отсутствие необязательной проекции запрещает настройку Telegram, не блокируя web-only startup.
 func (repository *Repository) ConfigureInteractionPublicOrigin(origin string) error {
@@ -312,8 +351,10 @@ func (repository *Repository) GetTelegramSubscription(ctx context.Context, p val
 	if err != nil {
 		return nil, false, err
 	}
-	if err := repository.requireAccess(ctx, tx, current, "integration.manage", entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "INTEGRATION", ResourceRef: row.view.ConnectionRef}); err != nil {
-		return nil, false, err
+	if subjectID == "" {
+		if err := repository.requireTelegramSubscriptionConnectionTx(ctx, tx, current, row.view.ConnectionRef, projectID, subjectID); err != nil {
+			return nil, false, err
+		}
 	}
 	row.view.CanManage = true
 	if err := tx.Commit(ctx); err != nil {

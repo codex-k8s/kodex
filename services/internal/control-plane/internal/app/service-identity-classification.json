@@ -1066,6 +1066,32 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.command.telegram-personal-destination.configure",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "trusted_binding": {
+        "actor_mode": "USER_CREDENTIAL_REQUIRED",
+        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
+        "full_method": "/controlplane.v1.PlatformCommandService/ConfigurePersonalTelegramDestination",
+        "operation_id": "platform.command.telegram-personal-destination.configure",
+        "permission": "platform.command.telegram-personal-destination.configure",
+        "project_required": true
+      },
+      "trusted_binding_sha256": "9e19799f41d0a8fae4de6aac8016212c7fdace68ec65b89ad6c0cb54963f443a"
+    },
+    {
+      "operation_id": "platform.command.telegram-personal-destination.revoke",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "trusted_binding": {
+        "actor_mode": "USER_CREDENTIAL_REQUIRED",
+        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
+        "full_method": "/controlplane.v1.PlatformCommandService/RevokePersonalTelegramDestination",
+        "operation_id": "platform.command.telegram-personal-destination.revoke",
+        "permission": "platform.command.telegram-personal-destination.revoke",
+        "project_required": true
+      },
+      "trusted_binding_sha256": "f31999786ab5d6c319239c88eff2df33661891731b1cf7b34a23a8afb4ed8983"
+    },
+    {
       "operation_id": "platform.command.telegram-subscription.configure",
       "source_binding_sha256": "ff3a59d838b17b2c1e2e75c20f515e247c44ff4f236e922c58268db11eadc9ee",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
@@ -2017,6 +2043,19 @@
       "operation_id": "platform.query.system-stt.get",
       "source_binding_sha256": "3d89118adfbf486c373f15d91a9a288a042d9ebe004ab0aef49a05f7394a77c7",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.telegram-personal-destination.get",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "trusted_binding": {
+        "actor_mode": "USER_CREDENTIAL_REQUIRED",
+        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
+        "full_method": "/controlplane.v1.PlatformQueryService/GetPersonalTelegramDestination",
+        "operation_id": "platform.query.telegram-personal-destination.get",
+        "permission": "platform.query.telegram-personal-destination.get",
+        "project_required": true
+      },
+      "trusted_binding_sha256": "6e8e66173beac8ef2be4ea26cc3d36a92ce5dd98017949da57ad7e3299a292f7"
     },
     {
       "operation_id": "platform.query.telegram-subscription.get",

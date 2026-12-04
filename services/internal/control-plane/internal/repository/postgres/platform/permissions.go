@@ -84,6 +84,10 @@ func (repository *Repository) authorizeCommand(ctx context.Context, tx pgx.Tx, c
 	if emailMailboxOwnershipCommand(input.Kind) {
 		return repository.authorizeEmailMailboxOwnershipTx(ctx, tx, current, input)
 	}
+	// Личная настройка закрепляет владельца до чтения командной квитанции.
+	if input.Kind == command.ConfigurePersonalTelegramDestination || input.Kind == command.RevokePersonalTelegramDestination {
+		return repository.authorizePersonalTelegramDestinationTx(ctx, tx, current, input)
+	}
 	if input.Kind == command.ConfigureTelegramSubscription {
 		return repository.authorizeTelegramSubscriptionTx(ctx, tx, current, input)
 	}

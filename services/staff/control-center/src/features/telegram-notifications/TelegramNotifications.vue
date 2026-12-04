@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, useId, watch } from "vue";
+import { computed, shallowRef, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { TelegramSubscription } from "@/shared/api/generated/openapi/types.gen";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import { telegramSubscriptionStateMessages } from "./messages";
-import type { NotificationAudience } from "./model";
+import type { ConnectionChoice, NotificationAudience } from "./model";
+import PersonalTelegramDestination from "./PersonalTelegramDestination.vue";
 import { useTelegramNotifications } from "./state";
 
 const props = withDefaults(
@@ -21,6 +22,8 @@ const emit = defineEmits<{
   saving: [value: boolean];
 }>();
 const heading = useId();
+const personalConnection = shallowRef<ConnectionChoice>();
+const savingDestination = shallowRef(false);
 const { t, locale } = useI18n();
 function date(value: string) {
   return new Intl.DateTimeFormat(locale.value, {
@@ -57,12 +60,14 @@ const {
   () => props.projectRef,
   undefined,
   () => props.audience,
+  () => personalConnection.value,
 );
 
 const selectedConnection = computed(() => {
-  const match = connections.value.find(
-    ({ ref }) => ref === connectionRef.value,
-  );
+  const match =
+    personalConnection.value?.ref === connectionRef.value
+      ? personalConnection.value
+      : connections.value.find(({ ref }) => ref === connectionRef.value);
   if (match) return { ref: match.ref, title: match.name };
   const current = subscription.value;
   if (!current || current.connectionRef !== connectionRef.value)
@@ -76,7 +81,16 @@ const selectedConnection = computed(() => {
     }),
   };
 });
-watch(saving, (value) => emit("saving", value));
+watch([saving, savingDestination], ([subscription, destination]) =>
+  emit("saving", subscription || destination),
+);
+function updatePersonalConnection(value: ConnectionChoice | undefined) {
+  const prior = personalConnection.value;
+  personalConnection.value = value;
+  if (value && !connectionRef.value) connectionRef.value = value.ref;
+  else if (!value && prior?.ref === connectionRef.value)
+    connectionRef.value = "";
+}
 watch(saved, (value) => {
   if (value && subscription.value) emit("saved", subscription.value);
 });
@@ -145,6 +159,14 @@ const deliveryState = {
           {{ t("telegramNotifications.unlimited") }}
         </p>
       </div>
+      <PersonalTelegramDestination
+        v-if="audience === 'PERSONAL' && active && canManage"
+        :key="projectRef"
+        :project-ref="projectRef"
+        @connection="updatePersonalConnection"
+        @changed="refresh()"
+        @saving="savingDestination = $event"
+      />
       <p v-if="!canManage">
         {{
           t(
@@ -155,15 +177,30 @@ const deliveryState = {
         }}
       </p>
       <form v-else @submit.prevent="save(true)">
-        <fieldset class="telegram-notifications__fields" :disabled="!mayWrite">
+        <fieldset
+          class="telegram-notifications__fields"
+          :disabled="!mayWrite || savingDestination"
+        >
           <div class="field telegram-notifications__connection">
-            <span>{{ t("telegramNotifications.connection") }}</span>
+            <span>{{
+              t(
+                audience === "PERSONAL"
+                  ? "telegramNotifications.destination"
+                  : "telegramNotifications.connection",
+              )
+            }}</span>
             <AsyncEntityPicker
               :model-value="connectionRef"
               :selected="selectedConnection"
               :load-page="loadConnectionOptions"
               :context-key="`${projectRef}:${audience}`"
-              :trigger-label="t('telegramNotifications.connection')"
+              :trigger-label="
+                t(
+                  audience === 'PERSONAL'
+                    ? 'telegramNotifications.destination'
+                    : 'telegramNotifications.connection',
+                )
+              "
               :placeholder="t('telegramNotifications.choose')"
               :search-placeholder="t('integrationsRedesign.searchConnections')"
               :clearable="false"
@@ -172,12 +209,25 @@ const deliveryState = {
                 chooseConnection({ ref: $event.ref, name: $event.title })
               "
             />
-            <p v-if="!connections.length && !connectionPage" class="muted">
-              {{ t("telegramNotifications.noConnections") }}
+            <p
+              v-if="
+                !connections.length && !connectionPage && !personalConnection
+              "
+              class="muted"
+            >
+              {{
+                t(
+                  audience === "PERSONAL"
+                    ? "telegramNotifications.noPersonalChoice"
+                    : "telegramNotifications.noConnections",
+                )
+              }}
             </p>
-            <RouterLink to="/integrations?section=catalog">{{
-              t("telegramNotifications.setup")
-            }}</RouterLink>
+            <RouterLink
+              v-if="audience === 'PROJECT'"
+              to="/integrations?section=catalog"
+              >{{ t("telegramNotifications.setup") }}</RouterLink
+            >
           </div>
           <fieldset class="telegram-notifications__events">
             <legend>{{ t("telegramNotifications.events") }}</legend>

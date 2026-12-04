@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type {
   IntegrationConnection,
+  PersonalTelegramDestination,
   TelegramSubscription,
   TelegramSubscriptionInput,
   InteractionDeliveryView,
@@ -437,6 +438,8 @@ test("synthetic: channels create independent project and personal subscriptions 
       });
     const audience =
       url.searchParams.get("audience") === "PERSONAL" ? "PERSONAL" : "PROJECT";
+    if (url.pathname.endsWith("/telegram-destination/me"))
+      return route.fulfill({ json: {} });
     if (url.pathname.endsWith("/interaction-deliveries"))
       return route.fulfill({ json: { items: [], audience } });
     if (url.pathname.endsWith("/telegram-subscription")) {
@@ -492,17 +495,25 @@ test("synthetic: channels create independent project and personal subscriptions 
     });
     if (audience === "Только мои запуски") {
       await hours.fill("48");
-      const height = await dialog.evaluate((element) => element.clientHeight);
       await dialog.getByRole("radio", { name: audience }).check();
       await expect(hours).toHaveValue("");
-      expect(await dialog.evaluate((element) => element.clientHeight)).toBe(
-        height,
-      );
+      expect(
+        await dialog.evaluate(
+          (element) => element.scrollWidth - element.clientWidth,
+        ),
+      ).toBeLessThanOrEqual(1);
       await dialog.getByRole("radio", { name: "Все запуски проекта" }).check();
       await expect(hours).toHaveValue("48");
     }
     await dialog.getByRole("radio", { name: audience }).check();
-    await dialog.getByRole("button", { name: "Сервисное подключение" }).click();
+    await dialog
+      .getByRole("button", {
+        name:
+          audience === "Только мои запуски"
+            ? "Бот и чат для уведомлений"
+            : "Сервисное подключение",
+      })
+      .click();
     await page.getByRole("option", { name: connection.name }).click();
     await expect(hours).toHaveValue("");
     await expect(
@@ -524,5 +535,182 @@ test("synthetic: channels create independent project and personal subscriptions 
       eventTypes: ["FINISHED", "FAILED", "HUMAN_GATE"],
     })),
   );
+  expect(failures).toEqual([]);
+});
+
+test("участник настраивает своего бота в проекте и подписывается после проверки", async ({
+  page,
+}) => {
+  const project = {
+    ref: "prj_fixture01",
+    name: "Команда уведомлений",
+    lifecycle: "ACTIVE",
+    nextActions: [],
+    activeRunCount: 0,
+    pendingGateCount: 0,
+  };
+  const privateRef = "int_personal_fixture";
+  const fakeToken = "1234567:synthetic_fixture_bot_token";
+  let destination: PersonalTelegramDestination | undefined;
+  let saved: TelegramSubscription | undefined;
+  let checks = 0;
+  let requested = false;
+  let revoked = false;
+  const failures: string[] = [];
+  await installSyntheticCsrf(page.context(), "t");
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+    if (url.pathname === "/api/v1/projects")
+      return route.fulfill({ json: { items: [project] } });
+    if (url.pathname === `/api/v1/projects/${project.ref}`)
+      return route.fulfill({ json: project });
+    if (url.pathname === "/api/v1/integration-connections")
+      return route.fulfill({ json: { items: [], nextPageToken: "" } });
+    const audience =
+      url.searchParams.get("audience") === "PERSONAL" ? "PERSONAL" : "PROJECT";
+    if (url.pathname.endsWith("/interaction-deliveries"))
+      return route.fulfill({ json: { items: [], audience } });
+    if (url.pathname.endsWith("/telegram-destination/me")) {
+      expect(url.pathname).toBe(
+        `/api/v1/projects/${project.ref}/telegram-destination/me`,
+      );
+      expect(url.search).toBe("");
+      if (request.method() === "GET") {
+        if (destination?.state === "CHECKING" && ++checks >= 2)
+          destination = { ...destination, state: "READY", version: 3 };
+        return route.fulfill({ json: { destination } });
+      }
+      if (request.method() === "PUT") {
+        expect(requested).toBe(false);
+        requested = true;
+        expect(request.headers()["idempotency-key"]).toBeTruthy();
+        expect(request.headers()["if-match"]).toBeUndefined();
+        expect(request.postDataJSON()).toEqual({
+          chatId: "1234567",
+          botToken: fakeToken,
+        });
+        destination = {
+          connectionRef: privateRef,
+          projectRef: project.ref,
+          state: "CHECKING",
+          version: 2,
+          chatId: "1234567",
+          credentialConfigured: true,
+        };
+        return route.fulfill({ json: destination });
+      }
+      expect(request.method()).toBe("DELETE");
+      expect(request.headers()["if-match"]).toBe('"3"');
+      if (destination?.state !== "READY")
+        throw new Error(
+          "The browser revoked an unverified synthetic destination",
+        );
+      revoked = true;
+      destination = {
+        ...destination,
+        state: "DISABLED",
+        version: 4,
+        credentialConfigured: false,
+      };
+      if (saved)
+        saved = { ...saved, state: "DISABLED", enabled: false, version: 2 };
+      return route.fulfill({ json: destination });
+    }
+    if (url.pathname.endsWith("/telegram-subscription")) {
+      if (request.method() === "GET")
+        return route.fulfill({
+          json: {
+            canManage: audience === "PERSONAL",
+            audience,
+            subscription: audience === "PERSONAL" ? saved : undefined,
+          },
+        });
+      expect(audience).toBe("PERSONAL");
+      expect(destination?.state).toBe("READY");
+      expect(request.postDataJSON()).toEqual({
+        enabled: true,
+        connectionRef: privateRef,
+        eventTypes: ["FINISHED", "FAILED", "HUMAN_GATE"],
+      });
+      saved = {
+        ...subscription(1, true),
+        audience,
+        connectionRef: privateRef,
+        expiresAt: undefined,
+        maxEffects: undefined,
+      };
+      return route.fulfill({ json: saved });
+    }
+    if (url.pathname.startsWith("/api/")) {
+      failures.push(`Unexpected request ${url.pathname}`);
+      return route.abort();
+    }
+    return route.fulfill({
+      response: await route.fetch({
+        url: `http://127.0.0.1:43122${url.pathname}${url.search}`,
+      }),
+    });
+  });
+  await page.goto("/e2e/fixtures/telegram-notifications.html?channels=1");
+  await page.getByRole("button", { name: "Добавить канал" }).click();
+  const dialog = page.getByRole("dialog", { name: "Добавить канал" });
+  await dialog.getByRole("button", { name: "Проект" }).click();
+  await page.getByRole("option", { name: /Команда уведомлений/ }).click();
+  await expect(
+    dialog.getByRole("radio", { name: "Все запуски проекта" }),
+  ).toBeDisabled();
+  await expect(
+    dialog.getByRole("radio", { name: "Только мои запуски" }),
+  ).toBeChecked();
+  const verify = dialog.getByRole("button", { name: "Проверить бота и чат" });
+  const enable = dialog.getByRole("button", { name: "Сохранить канал" });
+  const token = dialog.getByLabel("Токен бота");
+  await expect(token).toHaveAttribute("type", "password");
+  await expect(verify).toBeDisabled();
+  await expect(enable).toBeDisabled();
+  for (const width of [1280, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(
+      await dialog.evaluate(
+        (element) => element.scrollWidth - element.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(1);
+    expect(
+      await dialog.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        return (
+          box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight
+        );
+      }),
+    ).toBe(true);
+  }
+  await token.fill(fakeToken);
+  await dialog.getByLabel("ID чата").fill("0");
+  await expect(verify).toBeDisabled();
+  await dialog.getByLabel("ID чата").fill("1234567");
+  await verify.click();
+  await expect(dialog.getByText("Проверяем доступ бота к чату…")).toBeVisible();
+  await expect(enable).toBeDisabled();
+  await expect(dialog.getByText("Проверен доступ к чату 1234567.")).toBeVisible(
+    { timeout: 15_000 },
+  );
+  await expect(enable).toBeEnabled();
+  await enable.click();
+  await expect(
+    page.getByRole("row").filter({ hasText: "Только мои запуски" }),
+  ).toBeVisible();
+  expect(requested).toBe(true);
+  await page.getByRole("button", { name: "Настройка канала" }).click();
+  const editor = page.getByRole("dialog", { name: "Настройка канала" });
+  await editor.getByRole("button", { name: "Изменить бота или чат" }).click();
+  await expect(
+    editor.getByLabel("Новый токен бота (необязательно)"),
+  ).toHaveValue("");
+  await expect(editor.getByLabel("ID чата")).toHaveValue("1234567");
+  await editor.getByRole("button", { name: "Отключить моего бота" }).click();
+  await expect(editor.getByLabel("Токен бота", { exact: true })).toBeVisible();
+  expect(revoked).toBe(true);
   expect(failures).toEqual([]);
 });

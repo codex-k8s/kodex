@@ -16,6 +16,12 @@ const trustedWebBranding = new Map([
   ["platform.query.branding.get", "/controlplane.v1.PlatformQueryService/GetBranding"],
   ["platform.command.branding.update", "/controlplane.v1.PlatformCommandService/UpdateBranding"],
 ]);
+// Выделенные операции личного канала требуют проверенного пользователя и точного проекта.
+const trustedWebPersonalTelegram = new Map([
+  ["platform.query.telegram-personal-destination.get", "/controlplane.v1.PlatformQueryService/GetPersonalTelegramDestination"],
+  ["platform.command.telegram-personal-destination.configure", "/controlplane.v1.PlatformCommandService/ConfigurePersonalTelegramDestination"],
+  ["platform.command.telegram-personal-destination.revoke", "/controlplane.v1.PlatformCommandService/RevokePersonalTelegramDestination"],
+]);
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
   if (value !== null && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
@@ -34,14 +40,15 @@ export function buildServicePolicy(source, classification) {
   for (const record of classification.operations) {
     const local = record.trusted_binding;
     if (local) {
-      const webMethod = trustedWebBranding.get(record.operation_id);
+      const projectMethod = trustedWebPersonalTelegram.get(record.operation_id);
+      const webMethod = projectMethod ?? trustedWebBranding.get(record.operation_id);
       const expected = {
         actor_mode: webMethod ? "USER_CREDENTIAL_REQUIRED" : "SERVICE_OWNER_RESOLVED",
         caller_spiffe_id: "spiffe://kodex.local/ns/kodex-system/sa/" + (webMethod ? "control-api-gateway" : "image-admission-controller"),
         full_method: webMethod ?? trustedControllerReads.get(record.operation_id),
         operation_id: record.operation_id,
         permission: record.operation_id,
-        project_required: false,
+        project_required: projectMethod !== undefined,
       };
       if (!expected.full_method || record.actor_mode !== expected.actor_mode || record.source_binding_sha256 !== undefined ||
           JSON.stringify(canonical(local)) !== JSON.stringify(canonical(expected)) || record.trusted_binding_sha256 !== bindingDigest(local)) throw new Error("trusted controller read classification rejected");

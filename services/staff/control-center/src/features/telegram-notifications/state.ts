@@ -25,6 +25,7 @@ export function useTelegramNotifications(
   project: () => string,
   port: TelegramNotificationsAPI = api,
   audience: () => NotificationAudience = () => "PROJECT",
+  personalConnection: () => ConnectionChoice | undefined = () => undefined,
 ) {
   const subscription = ref<TelegramSubscription>();
   const baseline = ref<number>();
@@ -69,7 +70,10 @@ export function useTelegramNotifications(
         hours.value,
         maxEffects.value,
       );
-      return connections.value.some((item) => item.ref === connectionRef.value);
+      return (
+        personalConnection()?.ref === connectionRef.value ||
+        connections.value.some((item) => item.ref === connectionRef.value)
+      );
     } catch {
       return false;
     }
@@ -181,7 +185,8 @@ export function useTelegramNotifications(
       deliveryPage.value = history.nextPageToken;
       if (explicit) {
         baseline.value = value.subscription?.version;
-        connectionRef.value = value.subscription?.connectionRef ?? "";
+        connectionRef.value =
+          value.subscription?.connectionRef ?? personalConnection()?.ref ?? "";
         events.value = value.subscription
           ? [...value.subscription.eventTypes]
           : ["FINISHED", "FAILED", "HUMAN_GATE"];
@@ -298,10 +303,12 @@ export function useTelegramNotifications(
   }
   function chooseConnection(choice: ConnectionChoice) {
     if (!mayWrite.value) return;
-    connections.value = [
-      ...connections.value.filter(({ ref }) => ref !== choice.ref),
-      choice,
-    ];
+    if (choice.ref !== personalConnection()?.ref) {
+      connections.value = [
+        ...connections.value.filter(({ ref }) => ref !== choice.ref),
+        choice,
+      ];
+    }
     connectionRef.value = choice.ref;
   }
   async function loadConnectionOptions(
@@ -310,8 +317,15 @@ export function useTelegramNotifications(
     signal: AbortSignal,
   ) {
     const page = await port.readConnections(cursor, signal, query);
+    const personal = personalConnection();
+    const available =
+      personal &&
+      !cursor &&
+      personal.name.toLowerCase().includes(query.trim().toLowerCase())
+        ? [personal, ...page.items]
+        : page.items;
     return {
-      items: page.items.map(({ ref, name }) => ({ ref, title: name })),
+      items: available.map(({ ref, name }) => ({ ref, title: name })),
       nextPageToken: page.nextPageToken,
     };
   }

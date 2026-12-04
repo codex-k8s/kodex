@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -124,18 +123,11 @@ type apiClient struct {
 // newAPIClient validates a canonical token path segment and a finite timeout without provider I/O; bot identity still requires getMe.
 // newAPIClient проверяет канонический сегмент token path и конечный timeout без provider I/O; identity бота по-прежнему требует getMe.
 func newAPIClient(token string, next http.RoundTripper, timeout time.Duration) (*apiClient, error) {
-	parts := strings.Split(token, ":")
-	if len(parts) != 2 || len(token) > 256 || len(parts[1]) < 20 || next == nil || timeout < time.Second || timeout > maximumAPICallTimeout {
+	if next == nil || timeout < time.Second || timeout > maximumAPICallTimeout {
 		return nil, &SafeError{Code: errorConfiguration, NoEffect: true}
 	}
-	id, err := strconv.ParseInt(parts[0], 10, 64)
-	if err != nil || id < 1 || id > maximumIdentifier || strconv.FormatInt(id, 10) != parts[0] {
+	if _, err := integrationpackage.ParseTelegramBotTokenID(token); err != nil {
 		return nil, &SafeError{Code: errorConfiguration, NoEffect: true}
-	}
-	for _, character := range parts[1] {
-		if !(character >= 'A' && character <= 'Z' || character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '_' || character == '-') {
-			return nil, &SafeError{Code: errorConfiguration, NoEffect: true}
-		}
 	}
 	return &apiClient{token: token, next: next, timeout: timeout}, nil
 }

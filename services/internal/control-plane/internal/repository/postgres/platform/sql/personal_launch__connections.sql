@@ -11,6 +11,6 @@ SELECT connection.ref,connection.name,connection.version,connection.credential_p
 FROM control_plane.integration_connections connection
 LEFT JOIN control_plane.subjects subject ON subject.organization_id=connection.organization_id
  AND subject.id=@subject_id::uuid AND subject.active
-WHERE connection.organization_id=@organization_id::uuid AND connection.ref=ANY(@connection_refs::text[])
+WHERE connection.organization_id=@organization_id::uuid AND connection.ref=ANY(@connection_refs::text[]) AND NOT connection.personal_telegram
 ORDER BY connection.ref
 FOR UPDATE OF connection;

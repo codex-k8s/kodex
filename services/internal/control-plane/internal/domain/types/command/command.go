@@ -1923,8 +1923,11 @@ type BrandingInput struct {
 // транспортный ответ: каждая граница выбирает типизированное представление, а Duplicate не разрешает
 // повторить эффект.
 type Result struct {
-	BrandingVersion                   int64 `json:"brandingVersion,omitempty"`
-	EmailMailboxOwnership             *entity.EmailMailboxOwnershipView
+	BrandingVersion       int64 `json:"brandingVersion,omitempty"`
+	EmailMailboxOwnership *entity.EmailMailboxOwnershipView
+	// PersonalTelegramDestination holds the safe, owner-scoped receipt of a setup change.
+	// PersonalTelegramDestination хранит безопасную квитанцию изменения в области владельца.
+	PersonalTelegramDestination       *entity.PersonalTelegramDestination
 	TelegramSubscription              *entity.TelegramSubscription
 	IntegrationApprovalConsent        *entity.IntegrationApprovalConsent `json:"integrationApprovalConsent,omitempty"`
 	PersonalIntegrationCredentialTest *entity.PersonalIntegrationCredentialTestReceipt

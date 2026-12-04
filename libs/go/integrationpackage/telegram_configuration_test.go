@@ -3,6 +3,7 @@ package integrationpackage
 import (
 	"encoding/json"
 	"maps"
+	"strings"
 	"testing"
 	"time"
 )
@@ -11,6 +12,29 @@ import (
 // telegramConfigurationFixture задаёт объявленные synthetic bot/chat без forum topic либо включённых quiet hours.
 func telegramConfigurationFixture() map[string]string {
 	return map[string]string{"base_url": TelegramAPIOrigin, "bot_id": "123456", "chat_id": "-1001234567890", "topic": TelegramNoTopic}
+}
+
+// TestTelegramBotTokenIDChecksPathSegment verifies that the declared bot ID is available only for a
+// canonical credential path and that a rejected token is never echoed.
+// TestTelegramBotTokenIDChecksPathSegment проверяет, что ID бота извлекается только для
+// канонического сегмента реквизитов и что отказ не возвращает токен.
+func TestTelegramBotTokenIDChecksPathSegment(t *testing.T) {
+	const prefix = "123456"
+	secret := strings.Repeat("a", 19) + "_-"
+	if got, err := ParseTelegramBotTokenID(prefix + ":" + secret); err != nil || got != 123456 {
+		t.Fatal("canonical Telegram token ID was not extracted")
+	}
+	for _, invalid := range []string{
+		"0:" + secret,
+		"0" + prefix + ":" + secret,
+		prefix + ":" + secret + "/getMe",
+		prefix + ":" + secret + ":extra",
+		prefix + ":" + strings.Repeat("a", 257),
+	} {
+		if got, err := ParseTelegramBotTokenID(invalid); got != 0 || err != errTelegramConfiguration {
+			t.Fatal("invalid Telegram token was accepted or returned a noncanonical error")
+		}
+	}
 }
 
 // TestTelegramConfigurationIsClosedAndCanonical rejects endpoint substitution, identifier aliases, unbounded limits and token material in public configuration before runtime use.
