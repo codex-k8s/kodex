@@ -21,17 +21,23 @@ const props = defineProps<{
 const emit = defineEmits<{ changed: [] }>();
 const { t } = useI18n();
 const fieldId = useId();
+const formId = useId();
 const model = useCredentialPolicy(
   () => props.definition,
   () => emit("changed"),
 );
 watch(
-  () => [
-    props.connection.ref,
-    props.connection.version,
-    props.definition?.digest,
+  [
+    () => props.connection.ref,
+    () => props.connection.definitionDigest,
+    () => props.definition?.digest,
   ],
   () => model.close(),
+  { flush: "sync" },
+);
+watch(
+  () => props.connection,
+  (value) => model.observe(value),
   { flush: "sync" },
 );
 const {
@@ -65,8 +71,14 @@ const {
     size="sm"
     @close="model.close()"
   >
-    <form class="credential-policy-form" @submit.prevent="model.save()">
-      <p>{{ current?.name ?? connection.name }}</p>
+    <form
+      :id="formId"
+      class="credential-policy-form"
+      @submit.prevent="model.save()"
+    >
+      <p class="credential-policy-name">
+        {{ current?.name ?? connection.name }}
+      </p>
       <p>{{ t("credentialPolicy.description") }}</p>
       <p v-if="!allowed && !busy && !requiresRefresh" role="status">
         {{ t("credentialPolicy.idleRequired") }}
@@ -99,37 +111,59 @@ const {
           )
         }}
       </p>
-      <a
+      <RouterLink
         v-if="current?.credentialPolicy === 'INITIATOR_REQUIRED'"
-        href="/integrations?connections=mine"
-        >{{ t("credentialPolicy.myConnections") }}</a
+        :to="{ path: '/integrations', query: { connections: 'mine' } }"
+        @click="model.close()"
       >
-      <div class="dialog-actions">
-        <button
-          class="button"
-          type="button"
-          :disabled="busy"
-          @click="model.refresh()"
-        >
-          {{ t("credentialPolicy.refresh") }}
-        </button>
-        <button
-          class="button button--primary"
-          type="submit"
-          :disabled="
-            !allowed || props.blocked || selection === current?.credentialPolicy
-          "
-        >
-          {{ t("credentialPolicy.save") }}
-        </button>
-      </div>
+        {{ t("credentialPolicy.myConnections") }}
+      </RouterLink>
     </form>
+    <template #actions>
+      <button
+        v-if="requiresRefresh && !busy"
+        class="button"
+        type="button"
+        @click="model.refresh()"
+      >
+        {{ t("credentialPolicy.retryReadback") }}
+      </button>
+      <button
+        v-else
+        class="button"
+        type="button"
+        :disabled="busy"
+        @click="model.close()"
+      >
+        {{ t("common.cancel") }}
+      </button>
+      <button
+        class="button button--primary"
+        type="submit"
+        :form="formId"
+        :disabled="
+          !allowed || props.blocked || selection === current?.credentialPolicy
+        "
+      >
+        {{ t("credentialPolicy.save") }}
+      </button>
+    </template>
   </ModalDialog>
 </template>
 
 <style scoped>
 .credential-policy-form {
   display: grid;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.credential-policy-form p {
+  margin: 0;
+}
+.credential-policy-name {
+  font-weight: 600;
+}
+.credential-policy-form a {
+  justify-self: start;
 }
 </style>
