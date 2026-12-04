@@ -11,7 +11,11 @@ test.afterEach(async ({ page }) => {
   expect((await page.pageErrors()).map((error) => error.message)).toEqual([]);
 });
 
-async function install(page: Page, failedDeletion = false) {
+async function install(
+  page: Page,
+  failedDeletion = false,
+  deferProviderSnapshot = false,
+) {
   let account: ProviderAccount = {
     ref: "pacc_lifecycle",
     version: 7,
@@ -150,6 +154,29 @@ async function install(page: Page, failedDeletion = false) {
       }),
     );
   }
+  function completeProviderBootstrap(): void {
+    const socket = sessionSocket;
+    if (!socket || !sessionRequestRef)
+      throw new Error("Provider realtime bootstrap fixture is not ready");
+    sendProviderSnapshot("BOOTSTRAP");
+    socket.send(
+      JSON.stringify({
+        type: "PLATFORM_READY",
+        requestRef: sessionRequestRef,
+        streamKind: "PLATFORM",
+        streamRef: "PLATFORM",
+        cursor: 0,
+        availableKinds: ["PROVIDER_ACCOUNT"],
+      }),
+    );
+    socket.send(
+      JSON.stringify({
+        type: "SESSION_READY",
+        requestRef: sessionRequestRef,
+        streams: [{ streamKind: "PLATFORM", streamRef: "PLATFORM", cursor: 0 }],
+      }),
+    );
+  }
   await page.routeWebSocket(
     "wss://kodex.test/api/v1/session/stream**",
     (socket) => {
@@ -161,26 +188,7 @@ async function install(page: Page, failedDeletion = false) {
         };
         expect(envelope.type).toBe("SESSION_RESUME");
         sessionRequestRef = envelope.requestRef;
-        sendProviderSnapshot("BOOTSTRAP");
-        socket.send(
-          JSON.stringify({
-            type: "PLATFORM_READY",
-            requestRef: sessionRequestRef,
-            streamKind: "PLATFORM",
-            streamRef: "PLATFORM",
-            cursor: 0,
-            availableKinds: ["PROVIDER_ACCOUNT"],
-          }),
-        );
-        socket.send(
-          JSON.stringify({
-            type: "SESSION_READY",
-            requestRef: sessionRequestRef,
-            streams: [
-              { streamKind: "PLATFORM", streamRef: "PLATFORM", cursor: 0 },
-            ],
-          }),
-        );
+        if (!deferProviderSnapshot) completeProviderBootstrap();
       });
     },
   );
@@ -412,6 +420,7 @@ async function install(page: Page, failedDeletion = false) {
     failures,
     verificationReads: () => verificationReads,
     realtimeReady: () => Boolean(sessionRequestRef),
+    completeProviderBootstrap,
     completeVerification: () => {
       if (!account.verification || !sessionRequestRef)
         throw new Error("Provider realtime verification fixture is not ready");
@@ -433,6 +442,24 @@ async function install(page: Page, failedDeletion = false) {
     },
   };
 }
+
+test("ожидание списка учётных записей не выглядит как пустой каталог", async ({
+  page,
+}) => {
+  const fixture = await install(page, false, true);
+  await page.goto(
+    "/e2e/fixtures/impact.html?kind=provider&realtime=1&providerSnapshot=pending",
+  );
+  const workspace = page.locator(".providers-workspace");
+  await expect(workspace.locator(".skeleton-stack")).toBeVisible();
+  await expect(workspace.locator(".empty-state")).toHaveCount(0);
+  await expect.poll(fixture.realtimeReady).toBe(true);
+  fixture.completeProviderBootstrap();
+  await expect(workspace.locator(".provider-account-row")).toHaveCount(1);
+  await expect(workspace.locator(".skeleton-stack")).toHaveCount(0);
+  await page.unrouteAll({ behavior: "wait" });
+  expect(fixture.failures).toEqual([]);
+});
 
 for (const width of [390, 2900]) {
   test(`synthetic: FAILED Delete, server action и отдельный UNKNOWN replay ${String(width)}px`, async ({

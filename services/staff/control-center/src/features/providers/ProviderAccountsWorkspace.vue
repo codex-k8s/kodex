@@ -77,6 +77,7 @@ const {
   pageNextActions,
   pollingRefs,
   problem,
+  snapshotReady,
 } = storeToRefs(store);
 const search = ref("");
 const searchId = useId();
@@ -136,6 +137,16 @@ useCursorInfiniteScroll({
 
 const canCreate = computed(() =>
   pageAllowsAccountCreation(pageNextActions.value),
+);
+const accountListLoading = computed(
+  () =>
+    !accounts.value.length &&
+    (loading.value ||
+      (!props.personal &&
+        !snapshotReady.value &&
+        !store.catalogUnavailable &&
+        !store.query &&
+        !problem?.value)),
 );
 const hasAuthorizedApiKeyAccount = computed(() =>
   accounts.value.some(
@@ -558,7 +569,7 @@ onBeforeUnmount(() => {
     </section>
 
     <AsyncState
-      :loading="loading && !accounts.length"
+      :loading="accountListLoading"
       :problem="accounts.length ? undefined : problem"
       @retry="reload"
     >
