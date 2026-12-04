@@ -1,0 +1,10 @@
+[Unit]
+Description=Периодическая проверка релизов Kodex
+
+[Timer]
+OnCalendar=hourly
+Persistent=yes
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
