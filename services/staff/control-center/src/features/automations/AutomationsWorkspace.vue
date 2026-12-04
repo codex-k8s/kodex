@@ -1095,6 +1095,7 @@ onBeforeUnmount(() => {
     </AsyncState>
 
     <AutomationEditorDialog
+      :current-user="platform.bootstrap?.currentUser"
       v-if="editorOpen"
       :busy="editorBusy"
       :problem="editorProblem"

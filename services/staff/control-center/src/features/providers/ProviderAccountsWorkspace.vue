@@ -36,7 +36,10 @@ import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
-import type { AsyncEntityOptionPage } from "@/shared/ui/async-entity-picker";
+import type {
+  AsyncEntityOption,
+  AsyncEntityOptionPage,
+} from "@/shared/ui/async-entity-picker";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 import { loadProviderDefinitions } from "./api";
@@ -56,6 +59,7 @@ import {
   upsertProviderAccount,
   type ProviderAccount,
   type ProviderAuthorizationMethod,
+  type ProviderDefinition,
 } from "./model";
 import { usePersonalProviderAccountsStore, useProvidersStore } from "./store";
 
@@ -86,6 +90,10 @@ const createNameId = useId();
 const apiKeyId = useId();
 const expanded = ref(false);
 const createOpen = ref(false);
+type ProviderDefinitionOption = AsyncEntityOption & {
+  definition: ProviderDefinition;
+};
+const chosenDefinition = ref<ProviderDefinitionOption>();
 const authorizationAccount = ref<ProviderAccount>();
 const revokeAccount = ref<ProviderAccount>();
 const impactAccount = ref<ProviderAccount>();
@@ -169,24 +177,43 @@ const availableDefinitions = computed(() =>
       (!props.personal || item.authorizationMethods.includes("API_KEY")),
   ),
 );
+function definitionOption(
+  definition: ProviderDefinition,
+): ProviderDefinitionOption {
+  return {
+    ref: definition.key,
+    title:
+      definition.name === definition.key
+        ? definition.name
+        : `${definition.name} · ${definition.key}`,
+    description:
+      definition.description === definition.name
+        ? undefined
+        : definition.description,
+    disabled: !definition.available,
+    disabledReason: definition.available
+      ? undefined
+      : definition.readinessBlockers
+          .map((code) => t(blockerLabel(code)))
+          .join("; ") || t("common.unavailable"),
+    definition,
+  };
+}
 const selectedDefinition = computed(() => {
   const definition = definitions.value.find(
     (item) => item.key === createForm.definitionKey,
   );
-  return definition
-    ? {
-        ref: definition.key,
-        title: definition.name,
-        description: definition.description,
-      }
-    : undefined;
+  if (definition) return definitionOption(definition);
+  if (chosenDefinition.value?.ref === createForm.definitionKey)
+    return chosenDefinition.value;
+  return undefined;
 });
 async function searchDefinitions(
   query: string,
   cursor: string | undefined,
   signal: AbortSignal,
   pageSize = 20,
-): Promise<AsyncEntityOptionPage> {
+): Promise<AsyncEntityOptionPage & { items: ProviderDefinitionOption[] }> {
   const page = await loadProviderDefinitions(query, cursor, signal, pageSize);
   if (!Array.isArray(page.items) || typeof page.nextPageToken !== "string")
     throw new Error("Invalid provider definition catalog");
@@ -196,17 +223,7 @@ async function searchDefinitions(
         (item) =>
           !props.personal || item.authorizationMethods.includes("API_KEY"),
       )
-      .map((definition) => ({
-        ref: definition.key,
-        title: definition.name,
-        description: definition.description,
-        disabled: !definition.available,
-        disabledReason: definition.available
-          ? undefined
-          : definition.readinessBlockers
-              .map((code) => t(blockerLabel(code)))
-              .join("; ") || t("common.unavailable"),
-      })),
+      .map(definitionOption),
     nextPageToken: page.nextPageToken || undefined,
   };
 }
@@ -216,10 +233,14 @@ function chooseDefinition(value: unknown): void {
       ? value
       : "";
 }
-const authorizationDefinition = computed(() =>
-  definitions.value.find(
-    (item) => item.key === authorizationAccount.value?.definitionKey,
-  ),
+const authorizationDefinition = computed(
+  () =>
+    definitions.value.find(
+      (item) => item.key === authorizationAccount.value?.definitionKey,
+    ) ??
+    (chosenDefinition.value?.ref === authorizationAccount.value?.definitionKey
+      ? chosenDefinition.value?.definition
+      : undefined),
 );
 const authorizationMethods = computed(() =>
   props.personal
@@ -262,7 +283,11 @@ function reload(): Promise<void> {
 function openCreate(): void {
   if (!canCreate.value) return;
   createForm.name = "";
-  createForm.definitionKey = availableDefinitions.value[0]?.key ?? "";
+  chosenDefinition.value = undefined;
+  createForm.definitionKey =
+    availableDefinitions.value.length === 1 && !definitionsNextPageToken.value
+      ? (availableDefinitions.value[0]?.key ?? "")
+      : "";
   createOpen.value = true;
   localProblem.value = undefined;
 }
@@ -866,6 +891,7 @@ onBeforeUnmount(() => {
             :trigger-label="$t('providers.definition')"
             :search-placeholder="$t('providers.findDefinition')"
             :disabled="busyRefs.includes('create')"
+            @select="chosenDefinition = $event"
             @update:model-value="chooseDefinition"
           />
         </div>

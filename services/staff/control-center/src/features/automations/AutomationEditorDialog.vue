@@ -20,6 +20,7 @@ import type {
   Schedule,
   ScheduleInput,
   SchedulePreview,
+  UserSummary,
 } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
@@ -33,6 +34,7 @@ const props = defineProps<{
   problem?: AppProblem;
   projectRef: string;
   schedule?: Schedule;
+  currentUser?: UserSummary;
 }>();
 const emit = defineEmits<{
   change: [];
@@ -505,6 +507,7 @@ function submit(): void {
         </div>
       </section>
       <AutomationPromptPreview
+        :current-user="currentUser"
         :project-ref="projectRef"
         :draft="draftInput"
         :schedule="schedule"

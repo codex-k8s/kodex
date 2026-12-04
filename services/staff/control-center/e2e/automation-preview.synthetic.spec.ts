@@ -264,8 +264,17 @@ for (const width of [390, 2900]) {
         exact: true,
       });
       await previewButton.click();
+      await expect(previewButton).toBeFocused();
+      await expect(
+        panel.getByText("Текущий пользователь", { exact: true }),
+      ).toBeVisible();
       await expect(
         panel.getByText("current_viewer", { exact: true }),
+      ).toBeHidden();
+      await expect(
+        panel
+          .locator(".prompt-context-details")
+          .getByText(`Новая задача ${targetType}`, { exact: true }),
       ).toBeVisible();
       await expect(
         panel
@@ -294,7 +303,15 @@ for (const width of [390, 2900]) {
       ).toHaveCount(0);
       await previewButton.click();
       await expect(
-        panel.getByText("saved_author", { exact: true }),
+        panel.getByText("Пользователь сохранённой версии", { exact: true }),
+      ).toBeVisible();
+      const technicalPreview = panel.locator(".automation-preview-technical");
+      await expect(
+        technicalPreview.getByText("saved_author", { exact: true }),
+      ).toBeHidden();
+      await technicalPreview.locator("summary").click();
+      await expect(
+        technicalPreview.getByText("saved_author", { exact: true }),
       ).toBeVisible();
       await panel
         .getByRole("checkbox", {
@@ -322,7 +339,7 @@ for (const width of [390, 2900]) {
       expect(submitted.input).toEqual(saved.input);
       await expect(panel.getByRole("alert")).toHaveCount(0);
       await panel
-        .getByText("saved_author", { exact: true })
+        .getByText("Пользователь сохранённой версии", { exact: true })
         .scrollIntoViewIfNeeded();
       await page.screenshot({
         path: testInfo.outputPath(
