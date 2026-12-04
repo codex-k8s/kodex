@@ -18,6 +18,12 @@ type TelegramSubscriptionConfigure struct {
 	DurationSeconds, MaxEffects int32
 }
 
+// TelegramLaunchChannels contains the safe references visible to the requesting project member.
+// TelegramLaunchChannels содержит безопасные ссылки, доступные текущему участнику проекта.
+type TelegramLaunchChannels struct {
+	SharedRef, PersonalRef string
+}
+
 // InteractionDeliveryBeginInput identifies already claimed owner work and its immutable input, never a caller-chosen destination or body.
 // InteractionDeliveryBeginInput именует уже арендованную owner работу и immutable input, но не выбранные caller destination либо body.
 type InteractionDeliveryBeginInput struct {
@@ -34,9 +40,9 @@ type TelegramSubscriptionOwner interface {
 	// GetTelegramSubscription reads eligible shared configuration or the authenticated actor's own configuration. Absence differs from denied access.
 	// GetTelegramSubscription читает доступную общую либо собственную настройку пользователя. Отсутствие отличается от отказа в доступе.
 	GetTelegramSubscription(context.Context, value.Principal, string, ...bool) (*entity.TelegramSubscription, bool, error)
-	// TelegramLaunchChannel returns the eligible shared channel reference to a project member without revealing its configuration.
-	// TelegramLaunchChannel возвращает участнику проекта доступную ссылку общего канала без его конфигурации.
-	TelegramLaunchChannel(context.Context, value.Principal, string) (string, error)
+	// TelegramLaunchChannels reads the shared and actor-owned channels without disclosing configuration.
+	// TelegramLaunchChannels читает ссылки на общий и собственный каналы без раскрытия конфигурации.
+	TelegramLaunchChannels(context.Context, value.Principal, string) (TelegramLaunchChannels, error)
 	// ListInteractionDeliveries applies the same project/run eligibility on every bounded page and excludes private transport metadata.
 	// ListInteractionDeliveries применяет одинаковую project/run eligibility каждой ограниченной страницы и исключает private transport metadata.
 	ListInteractionDeliveries(context.Context, value.Principal, query.Filter) ([]entity.InteractionDeliveryView, string, error)

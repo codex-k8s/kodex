@@ -18846,6 +18846,9 @@ type RunNotificationChannelKind string
 // RunNotificationSelection defines model for RunNotificationSelection.
 type RunNotificationSelection struct {
 	ChannelRefs []OpaqueRef `json:"channelRefs"`
+
+	// ExplicitPersonal При true выбранные ссылки также определяют личную доставку. Пропущенное или false сохраняет прежнюю автоматическую личную доставку.
+	ExplicitPersonal *bool `json:"explicitPersonal,omitempty"`
 }
 
 // RunPage defines model for RunPage.
@@ -20312,10 +20315,14 @@ type TelegramSubscriptionInput struct {
 
 // TelegramSubscriptionReadback defines model for TelegramSubscriptionReadback.
 type TelegramSubscriptionReadback struct {
-	Audience       *TelegramSubscriptionAudience `json:"audience,omitempty"`
-	CanManage      bool                          `json:"canManage"`
-	LaunchChannels *[]RunNotificationChannel     `json:"launchChannels,omitempty"`
-	Subscription   *TelegramSubscription         `json:"subscription,omitempty"`
+	Audience              *TelegramSubscriptionAudience `json:"audience,omitempty"`
+	CanManage             bool                          `json:"canManage"`
+	LaunchChannels        *[]RunNotificationChannel     `json:"launchChannels,omitempty"`
+	PersonalLaunchChannel *RunNotificationChannel       `json:"personalLaunchChannel,omitempty"`
+
+	// PersonalLaunchSelectionSupported Проекция PROJECT поддерживает явный выбор личной доставки.
+	PersonalLaunchSelectionSupported *bool                 `json:"personalLaunchSelectionSupported,omitempty"`
+	Subscription                     *TelegramSubscription `json:"subscription,omitempty"`
 }
 
 // TemplateVariable defines model for TemplateVariable.

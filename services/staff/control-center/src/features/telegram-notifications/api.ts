@@ -68,10 +68,28 @@ export async function readSubscription(
         launchChannels.length)
   )
     throw new Error("Launch notification channels are invalid");
+  const personalLaunchChannel: unknown = data.personalLaunchChannel;
+  const personalLaunchSelectionSupported =
+    data.personalLaunchSelectionSupported === true;
+  if (
+    (data.personalLaunchSelectionSupported !== undefined &&
+      typeof data.personalLaunchSelectionSupported !== "boolean") ||
+    (personalLaunchSelectionSupported &&
+      (audience !== "PROJECT" || launchChannels === undefined)) ||
+    (personalLaunchChannel !== undefined &&
+      (!personalLaunchSelectionSupported ||
+        !isLaunchChannel(personalLaunchChannel) ||
+        launchChannels?.some(({ ref }) => ref === personalLaunchChannel.ref)))
+  )
+    throw new Error("Personal launch notification channel is invalid");
   return {
     subscription,
     canManage: data.canManage,
     ...(launchChannels === undefined ? {} : { launchChannels }),
+    ...(personalLaunchSelectionSupported && {
+      personalLaunchSelectionSupported,
+    }),
+    ...(personalLaunchChannel === undefined ? {} : { personalLaunchChannel }),
   };
 }
 

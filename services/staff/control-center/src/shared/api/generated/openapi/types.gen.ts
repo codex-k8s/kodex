@@ -11,6 +11,11 @@ export type TelegramSubscriptionReadback = {
     subscription?: TelegramSubscription;
     canManage: boolean;
     launchChannels?: Array<RunNotificationChannel>;
+    /**
+     * Проекция PROJECT поддерживает явный выбор личной доставки.
+     */
+    personalLaunchSelectionSupported?: boolean;
+    personalLaunchChannel?: RunNotificationChannel;
 };
 
 export type RunNotificationChannel = {
@@ -21,6 +26,10 @@ export type RunNotificationChannel = {
 
 export type RunNotificationSelection = {
     channelRefs: Array<OpaqueRef>;
+    /**
+     * При true выбранные ссылки также определяют личную доставку. Пропущенное или false сохраняет прежнюю автоматическую личную доставку.
+     */
+    explicitPersonal?: boolean;
 };
 
 export type InteractionDeliveryPage = {

@@ -6,6 +6,7 @@ import type {
   InteractionDeliveryView,
 } from "../src/shared/api/generated/openapi/types.gen";
 import { handleSyntheticRuntimeRequest } from "./synthetic-runtime-route";
+import { installSyntheticCsrf } from "./fixtures/browser-session";
 
 const connection: IntegrationConnection = {
   ref: "int_fixture01",
@@ -59,6 +60,180 @@ const unknown: InteractionDeliveryView = {
   completedAt: "2026-11-14T12:01:00Z",
   receiptRef: "",
 };
+
+test("форма запуска сохраняет общий и личный каналы по проекту и передаёт точный выбор", async ({
+  page,
+}) => {
+  const first = "prj_fixture01";
+  const second = "prj_fixture02";
+  const sharedRef = "tgs_project_fixture";
+  const personalRef = "tgs_owner_fixture";
+  const failures: string[] = [];
+  const launches: unknown[] = [];
+  let channelsAvailable = true;
+  await installSyntheticCsrf(page.context(), "t");
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+    for (const projectRef of [first, second]) {
+      if (
+        request.method() === "GET" &&
+        url.pathname === `/api/v1/projects/${projectRef}`
+      ) {
+        await route.fulfill({
+          json: {
+            ref: projectRef,
+            version: 1,
+            name: "Тестовый проект",
+            purpose: "",
+            language: "ru",
+            lifecycle: "ACTIVE",
+            nextActions: ["CREATE_RUN"],
+          },
+        });
+        return;
+      }
+      if (
+        request.method() === "GET" &&
+        url.pathname === `/api/v1/projects/${projectRef}/telegram-subscription`
+      ) {
+        expect(url.search).toBe("");
+        if (!channelsAvailable) {
+          await route.fulfill({ status: 503, json: { title: "Unavailable" } });
+          return;
+        }
+        await route.fulfill({
+          json: {
+            canManage: false,
+            audience: "PROJECT",
+            launchChannels: [{ ref: sharedRef, kind: "TELEGRAM" }],
+            personalLaunchSelectionSupported: true,
+            personalLaunchChannel: { ref: personalRef, kind: "TELEGRAM" },
+          },
+        });
+        return;
+      }
+    }
+    if (
+      request.method() === "GET" &&
+      url.pathname === "/api/v1/agents/agt_notification_fixture"
+    ) {
+      await route.fulfill({
+        json: {
+          ref: "agt_notification_fixture",
+          projectRef: first,
+          name: "Тестовый сотрудник",
+          version: 1,
+          purpose: "",
+          enabled: true,
+          system: false,
+          nextActions: ["LAUNCH"],
+        },
+      });
+      return;
+    }
+    if (
+      request.method() === "GET" &&
+      url.pathname === `/api/v1/projects/${first}/run-attachment-eligibility`
+    ) {
+      await route.fulfill({
+        json: {
+          projectRef: first,
+          targetType: "AGENT",
+          targetRef: "agt_notification_fixture",
+          eligible: false,
+          reason: "AGENT_CAPABILITY_REQUIRED",
+          digest: "a".repeat(64),
+          runVersion: 0,
+        },
+      });
+      return;
+    }
+    if (request.method() === "POST" && url.pathname === "/api/v1/runs") {
+      launches.push(request.postDataJSON());
+      await route.fulfill({
+        json: {
+          projectRef: first,
+          ref: "run_notification_fixture",
+          version: 1,
+        },
+      });
+      return;
+    }
+    if (url.pathname.startsWith("/api/")) {
+      failures.push(request.method() + " " + url.pathname);
+      await route.abort();
+      return;
+    }
+    await route.fulfill({
+      response: await route.fetch({
+        url: `http://127.0.0.1:43122${url.pathname}${url.search}`,
+      }),
+    });
+  });
+
+  const fixture = "/e2e/fixtures/telegram-notifications.html?launch=";
+  await page.goto(fixture + first);
+  const notifications = page.getByRole("region", { name: "Уведомления" });
+  const projectTelegram = notifications.getByRole("checkbox", {
+    name: "Telegram проекта",
+  });
+  const personalTelegram = notifications.getByRole("checkbox", {
+    name: "Мой Telegram",
+  });
+  await notifications.getByText("Дополнительные каналы · выбрано 2").click();
+  await expect(projectTelegram).toBeChecked();
+  await expect(personalTelegram).toBeChecked();
+  await projectTelegram.uncheck();
+  await page.reload();
+  await notifications.getByText("Дополнительные каналы · выбрано 1").click();
+  await expect(projectTelegram).not.toBeChecked();
+  await expect(personalTelegram).toBeChecked();
+
+  channelsAvailable = false;
+  await page.reload();
+  await expect(notifications.getByRole("status")).toContainText(
+    "Не удалось восстановить выбор каналов",
+  );
+  await page
+    .getByPlaceholder("Опишите результат, ограничения и критерии готовности")
+    .fill("Синтетическое задание");
+  await expect(
+    page.locator("form.new-run-layout button[type=submit]"),
+  ).toBeDisabled();
+  expect(launches).toEqual([]);
+  channelsAvailable = true;
+  await notifications.getByRole("button", { name: "Обновить" }).click();
+  await notifications.getByText("Дополнительные каналы · выбрано 1").click();
+  await expect(projectTelegram).not.toBeChecked();
+  await expect(personalTelegram).toBeChecked();
+
+  await page.goto(fixture + second);
+  await notifications.getByText("Дополнительные каналы · выбрано 2").click();
+  await expect(projectTelegram).toBeChecked();
+  await expect(personalTelegram).toBeChecked();
+
+  await page.goto(fixture + first);
+  await notifications.getByText("Дополнительные каналы · выбрано 1").click();
+  await expect(personalTelegram).toBeChecked();
+  await page
+    .getByPlaceholder("Опишите результат, ограничения и критерии готовности")
+    .fill("Синтетическое задание");
+  await page.locator("form.new-run-layout button[type=submit]").click();
+  await expect
+    .poll(() => launches)
+    .toEqual([
+      expect.objectContaining({
+        projectRef: first,
+        notificationSelection: {
+          channelRefs: [personalRef],
+          explicitPersonal: true,
+        },
+      }),
+    ]);
+  expect(failures).toEqual([]);
+});
 
 for (const width of [1440, 390]) {
   for (const ambiguous of [false, true]) {

@@ -1339,9 +1339,12 @@ type WorkflowInput struct {
 	Draft                                               *entity.WorkflowVersion
 }
 
-// RunNotificationSelection carries only proposed channel references. An empty selection suppresses external delivery.
-// RunNotificationSelection несёт только предложенные ссылки каналов. Пустой выбор исключает внешнюю доставку.
-type RunNotificationSelection struct{ ChannelRefs []string }
+// RunNotificationSelection carries untrusted channel references and the browser's explicit-selection mode.
+// RunNotificationSelection несёт предложенные ссылки каналов и выбранный браузером режим явного выбора.
+type RunNotificationSelection struct {
+	ChannelRefs      []string
+	ExplicitPersonal bool `json:",omitempty"`
+}
 
 // LaunchRunInput proposes exact project/target/session plus task/title/source, bounded attachment
 // context and structured input; actor/root ownership is assigned outside this payload.

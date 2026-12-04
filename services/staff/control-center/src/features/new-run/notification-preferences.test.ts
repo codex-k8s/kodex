@@ -36,5 +36,15 @@ describe("предпочтения каналов уведомлений", () =>
     ).toBeUndefined();
     saveNotificationPreference(key, []);
     expect(readNotificationPreference(key)).toEqual([]);
+    const explicit = notificationPreferenceKey(
+      "org_fixture",
+      "usr_one",
+      "prj_one",
+      true,
+    );
+    expect(readNotificationPreference(explicit)).toBeUndefined();
+    saveNotificationPreference(explicit, ["tgs_personal"]);
+    expect(readNotificationPreference(explicit)).toEqual(["tgs_personal"]);
+    expect(readNotificationPreference(key)).toEqual([]);
   });
 });

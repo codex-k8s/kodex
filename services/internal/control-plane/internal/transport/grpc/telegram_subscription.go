@@ -60,14 +60,19 @@ func (server *Server) GetTelegramSubscription(ctx context.Context, request *cp.G
 		return nil, err
 	}
 	personal := request.GetPersonal()
-	response := &cp.GetTelegramSubscriptionResponse{Personal: personal, LaunchSelectionSupported: !personal}
+	response := &cp.GetTelegramSubscriptionResponse{
+		Personal: personal, LaunchSelectionSupported: !personal, PersonalLaunchSelectionSupported: !personal,
+	}
 	if !personal {
-		channel, err := server.service.TelegramLaunchChannel(ctx, p, request.GetProjectRef())
+		channels, err := server.service.TelegramLaunchChannels(ctx, p, request.GetProjectRef())
 		if err != nil {
 			return nil, transportError(err)
 		}
-		if channel != "" {
-			response.LaunchChannels = []*cp.RunNotificationChannel{{Ref: channel, Kind: "TELEGRAM"}}
+		if channels.SharedRef != "" {
+			response.LaunchChannels = []*cp.RunNotificationChannel{{Ref: channels.SharedRef, Kind: "TELEGRAM"}}
+		}
+		if channels.PersonalRef != "" {
+			response.PersonalLaunchChannel = &cp.RunNotificationChannel{Ref: channels.PersonalRef, Kind: "TELEGRAM"}
 		}
 	}
 	result, canManage, err := server.service.GetTelegramSubscription(ctx, p, request.GetProjectRef(), personal)

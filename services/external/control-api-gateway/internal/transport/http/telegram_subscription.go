@@ -214,7 +214,10 @@ func (server *Server) GetTelegramSubscription(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if response == nil || response.GetPersonal() != personal ||
-		personal && (response.GetLaunchSelectionSupported() || len(response.GetLaunchChannels()) != 0) {
+		personal && (response.GetLaunchSelectionSupported() || len(response.GetLaunchChannels()) != 0 ||
+			response.GetPersonalLaunchSelectionSupported() || response.GetPersonalLaunchChannel() != nil) ||
+		response.GetPersonalLaunchSelectionSupported() && !response.GetLaunchSelectionSupported() ||
+		response.GetPersonalLaunchChannel() != nil && !response.GetPersonalLaunchSelectionSupported() {
 		writeLocalProblem(w, http.StatusBadGateway, telegramInvalidUpstream, false)
 		return
 	}
@@ -228,22 +231,26 @@ func (server *Server) GetTelegramSubscription(w http.ResponseWriter, r *http.Req
 		views := make([]map[string]string, 0, len(channels))
 		seen := make(map[string]bool, len(channels))
 		for _, channel := range channels {
-			if channel.GetKind() != "TELEGRAM" || !opaqueHTTPReference.MatchString(channel.GetRef()) || seen[channel.GetRef()] {
+			view, ok := telegramLaunchChannelView(channel)
+			if !ok || seen[channel.GetRef()] {
 				writeLocalProblem(w, http.StatusBadGateway, telegramInvalidUpstream, false)
 				return
 			}
 			seen[channel.GetRef()] = true
-			view := map[string]string{"kind": channel.GetKind(), "ref": channel.GetRef()}
-			if displayName := channel.GetDisplayName(); displayName != "" {
-				if len([]rune(displayName)) > 80 || strings.TrimSpace(displayName) != displayName {
-					writeLocalProblem(w, http.StatusBadGateway, telegramInvalidUpstream, false)
-					return
-				}
-				view["displayName"] = displayName
-			}
 			views = append(views, view)
 		}
 		data["launchChannels"] = views
+		if response.GetPersonalLaunchSelectionSupported() {
+			data["personalLaunchSelectionSupported"] = true
+			if channel := response.GetPersonalLaunchChannel(); channel != nil {
+				view, ok := telegramLaunchChannelView(channel)
+				if !ok || seen[channel.GetRef()] {
+					writeLocalProblem(w, http.StatusBadGateway, telegramInvalidUpstream, false)
+					return
+				}
+				data["personalLaunchChannel"] = view
+			}
+		}
 	}
 
 	if response.GetSubscription() != nil {
@@ -255,6 +262,22 @@ func (server *Server) GetTelegramSubscription(w http.ResponseWriter, r *http.Req
 		data["subscription"] = view
 	}
 	writeTelegramData(w, data)
+}
+
+// telegramLaunchChannelView accepts only the opaque launch reference and a bounded label.
+// telegramLaunchChannelView принимает только непрозрачную ссылку выбора и ограниченную подпись.
+func telegramLaunchChannelView(channel *cp.RunNotificationChannel) (map[string]string, bool) {
+	if channel.GetKind() != "TELEGRAM" || !opaqueHTTPReference.MatchString(channel.GetRef()) {
+		return nil, false
+	}
+	view := map[string]string{"kind": channel.GetKind(), "ref": channel.GetRef()}
+	if label := channel.GetDisplayName(); label != "" {
+		if len([]rune(label)) > 80 || strings.TrimSpace(label) != label {
+			return nil, false
+		}
+		view["displayName"] = label
+	}
+	return view, true
 }
 
 // ConfigureTelegramSubscription submits one explicit bounded owner proposal with optional first-create OCC and no caller-selected authority or destination coordinates.

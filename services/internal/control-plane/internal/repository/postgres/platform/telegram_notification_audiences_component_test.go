@@ -76,14 +76,17 @@ func TestTelegramNotificationAudiencesComponent(t *testing.T) {
 	}
 	viewer := owner
 	viewer.Permission = "platform.query.telegram-subscription.get"
-	if ref, err := service.TelegramLaunchChannel(ctx, viewer, project); err != nil || ref != shared.Ref {
-		t.Fatalf("shared launch channel exposed a personal scope: %v", err)
+	if channels, err := service.TelegramLaunchChannels(ctx, viewer, project); err != nil || channels.SharedRef != shared.Ref || channels.PersonalRef != mine.Ref {
+		t.Fatalf("launch projection showed an incorrect personal scope: %v", err)
 	}
 	if item, _, err := service.GetTelegramSubscription(ctx, viewer, project, true); err != nil || item == nil || item.Ref != mine.Ref {
 		t.Fatalf("administrator read another actor's personal scope: %v", err)
 	}
 	viewer = personalOwner
 	viewer.Permission = "platform.query.telegram-subscription.get"
+	if channels, err := service.TelegramLaunchChannels(ctx, viewer, project); err != nil || channels.SharedRef != shared.Ref || channels.PersonalRef != theirs.Ref {
+		t.Fatalf("member's launch projection showed another personal scope: %v", err)
+	}
 	if item, _, err := service.GetTelegramSubscription(ctx, viewer, project, true); err != nil || item == nil || item.Ref != theirs.Ref {
 		t.Fatalf("project reader could not read own scope: %v", err)
 	}
@@ -104,7 +107,7 @@ func TestTelegramNotificationAudiencesComponent(t *testing.T) {
 		defer func() { _ = tx.Rollback(ctx) }()
 		var runID, projectID string
 		if err := tx.QueryRow(ctx, runNotificationSourceFixture, pgx.StrictNamedArgs{"organization_id": current.organizationID, "actor_id": current.actorID,
-			"project_ref": project, "agent_ref": agent.Ref, "run_ref": ref, "notifications": notifications}).Scan(&runID, &projectID); err != nil {
+			"project_ref": project, "agent_ref": agent.Ref, "run_ref": ref, "notifications": notifications, "explicit_personal": false}).Scan(&runID, &projectID); err != nil {
 			t.Fatal(err)
 		}
 		for range 2 {

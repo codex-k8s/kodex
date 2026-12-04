@@ -10,41 +10,77 @@
     <script type="module">
       import { createApp, h } from "vue";
       import { createPinia } from "pinia";
-      import { createRouter, createMemoryHistory } from "vue-router";
+      import {
+        createRouter,
+        createMemoryHistory,
+        RouterView,
+      } from "vue-router";
       import { i18n } from "../../src/app/i18n/index";
       import { configureApiClient } from "../../src/shared/api/client";
       import { resetOwnerRequests } from "../../src/shared/api/owner-lifetime";
       import { loadRuntimeConfig } from "../../src/shared/config/runtime";
       import TelegramNotifications from "../../src/features/telegram-notifications/TelegramNotifications.vue";
       import CommunicationChannels from "../../src/features/telegram-notifications/CommunicationChannels.vue";
+      import NewRunPage from "../../src/pages/NewRunPage.vue";
+      import { usePlatformStore } from "../../src/features/platform/store";
+      import { useRealtimeStore } from "../../src/features/realtime/store";
       import "../../src/app/styles/base.css";
       await loadRuntimeConfig();
       configureApiClient();
+      const params = new URLSearchParams(location.search);
+      const launchProject = params.get("launch");
+      const pinia = createPinia();
       const router = createRouter({
         history: createMemoryHistory(),
         routes: [
+          { path: "/projects/:projectRef/runs/new", component: NewRunPage },
           { path: "/:pathMatch(.*)*", component: { render: () => null } },
         ],
       });
-      createApp({
-        setup() {
-          return () =>
-            h("main", { style: "padding:16px;max-width:1000px;margin:auto;" }, [
-              h(
-                "button",
-                { type: "button", onClick: resetOwnerRequests },
-                "Сменить synthetic owner",
-              ),
-              new URLSearchParams(location.search).has("channels")
-                ? h(CommunicationChannels)
-                : h(TelegramNotifications, { projectRef: "prj_fixture01" }),
-            ]);
-        },
-      })
+      const app = createApp(
+        launchProject
+          ? RouterView
+          : {
+              setup() {
+                return () =>
+                  h(
+                    "main",
+                    { style: "padding:16px;max-width:1000px;margin:auto;" },
+                    [
+                      h(
+                        "button",
+                        { type: "button", onClick: resetOwnerRequests },
+                        "Сменить synthetic owner",
+                      ),
+                      params.has("channels")
+                        ? h(CommunicationChannels)
+                        : h(TelegramNotifications, {
+                            projectRef: "prj_fixture01",
+                          }),
+                    ],
+                  );
+              },
+            },
+      )
         .use(i18n)
-        .use(createPinia())
-        .use(router)
-        .mount("#app");
+        .use(pinia)
+        .use(router);
+      if (launchProject) {
+        usePlatformStore(pinia).applyAuthenticatedBootstrap({
+          organizationRef: "org_notification_fixture",
+          currentUser: {
+            ref: "usr_notification_fixture",
+            displayName: "Синтетический пользователь",
+          },
+          platformRole: "OWNER",
+        });
+        useRealtimeStore(pinia).platformState.state = "live";
+        await router.push({
+          path: "/projects/" + launchProject + "/runs/new",
+          query: { targetType: "AGENT", targetRef: "agt_notification_fixture" },
+        });
+      }
+      app.mount("#app");
     </script>
   </body>
 </html>

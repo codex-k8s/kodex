@@ -3,7 +3,9 @@ package platform
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	port "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	serviceplatform "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5"
@@ -66,11 +69,34 @@ func TestRunNotificationSelectionComponent(t *testing.T) {
 		t.Fatal("configure test subscription", err)
 	}
 	viewer := telegramFixturePrincipal(t, ctx, repository, "platform.query.telegram-subscription.get", projectRef, false)
-	if ref, err := service.TelegramLaunchChannel(ctx, viewer, projectRef); err != nil || ref != subscription.Ref {
+	if channels, err := service.TelegramLaunchChannels(ctx, viewer, projectRef); err != nil || channels.SharedRef != subscription.Ref || channels.PersonalRef != "" {
 		t.Fatal("shared channel launch projection", err)
 	}
-	if ref, err := service.TelegramLaunchChannel(ctx, viewer, "prj_hidden_fixture"); !errors.Is(err, errs.ErrNotFound) || ref != "" {
+	if channels, err := service.TelegramLaunchChannels(ctx, viewer, "prj_hidden_fixture"); !errors.Is(err, errs.ErrNotFound) || channels != (port.TelegramLaunchChannels{}) {
 		t.Fatal("foreign project channel selection was exposed", err)
+	}
+	personal, err := service.ConfigureTelegramSubscription(ctx, owner, value.Mutation{IdempotencyKey: "run-notification-subscribe-personal"}, port.TelegramSubscriptionConfigure{
+		ProjectRef: projectRef, ConnectionRef: connection.Ref, Enabled: true, Personal: true, EventTypes: []string{"FINISHED"},
+	})
+	if err != nil {
+		t.Fatal("configure test personal subscription", err)
+	}
+	if channels, err := service.TelegramLaunchChannels(ctx, viewer, projectRef); err != nil || channels.SharedRef != subscription.Ref || channels.PersonalRef != personal.Ref {
+		t.Fatal("personal channel launch projection", err)
+	}
+	launcher := owner
+	launcher.Permission = "platform.command.runs.launch"
+	launched, err := service.Execute(ctx, command.Command{
+		Kind: command.LaunchRun, Principal: launcher, Mutation: value.Mutation{IdempotencyKey: "run-notification-launch"},
+		Payload: command.LaunchRunInput{
+			ProjectRef: projectRef, Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref},
+			Task: "Return a synthetic result.", Notifications: &command.RunNotificationSelection{
+				ChannelRefs: []string{subscription.Ref, personal.Ref}, ExplicitPersonal: true,
+			},
+		},
+	})
+	if err != nil || launched.Run == nil {
+		t.Fatal("launch with explicit personal channel", err)
 	}
 	resolved, err := repository.ResolvePrincipal(ctx, owner)
 	if err != nil {
@@ -99,18 +125,51 @@ func TestRunNotificationSelectionComponent(t *testing.T) {
 	if err != nil || string(selected) != string(asJSON([]runNotificationPin{{Ref: subscription.Ref, ScopeDigest: subscription.ScopeDigest}})) {
 		t.Fatal("launch missed the server-derived subscription pin", err)
 	}
+	if _, err := repository.launchNotificationChannels(ctx, tx, current, projectRef, "CONTROL_CENTER", &command.RunNotificationSelection{ChannelRefs: []string{personal.Ref}}); !errors.Is(err, errs.ErrConflict) {
+		t.Fatal("legacy selection accepted a personal channel", err)
+	}
+	both, err := repository.launchNotificationChannels(ctx, tx, current, projectRef, "CONTROL_CENTER", &command.RunNotificationSelection{
+		ChannelRefs: []string{subscription.Ref, personal.Ref}, ExplicitPersonal: true,
+	})
+	if err != nil || string(both) != string(asJSON([]runNotificationPin{
+		{Ref: subscription.Ref, ScopeDigest: subscription.ScopeDigest},
+		{Ref: personal.Ref, ScopeDigest: personal.ScopeDigest},
+	})) {
+		t.Fatal("explicit selection failed to pin both channels", err)
+	}
+	var runID, rootID string
+	if err := tx.QueryRow(ctx, queryCommandsChangerunSelectRunsRef, launched.Run.Ref).Scan(&runID, &rootID); err != nil || runID != rootID {
+		t.Fatal("resolve launched root", err)
+	}
+	var stored runNotificationPolicy
+	if err := tx.QueryRow(ctx, queryTelegramRetryNotifications, rootID, current.organizationID).Scan(&stored.channels, &stored.explicitPersonal); err != nil || !stored.explicitPersonal {
+		t.Fatal("read immutable launch policy", err)
+	}
+	var storedPins []runNotificationPin
+	if err := json.Unmarshal(stored.channels, &storedPins); err != nil || !slices.Equal(storedPins, []runNotificationPin{
+		{Ref: subscription.Ref, ScopeDigest: subscription.ScopeDigest},
+		{Ref: personal.Ref, ScopeDigest: personal.ScopeDigest},
+	}) {
+		t.Fatal("stored launch policy lost a channel pin", err)
+	}
 	for _, fixture := range []struct {
-		ref           string
-		notifications []byte
+		ref              string
+		notifications    []byte
+		explicitPersonal bool
 	}{
-		{"run_no_channel_fixture", empty},
-		{"run_stale_channel_fixture", asJSON([]runNotificationPin{{Ref: subscription.Ref, ScopeDigest: strings.Repeat("a", 64)}})},
-		{"run_exact_channel_fixture", selected},
+		{"run_no_channel_fixture", empty, false},
+		{"run_stale_channel_fixture", asJSON([]runNotificationPin{{Ref: subscription.Ref, ScopeDigest: strings.Repeat("a", 64)}}), false},
+		{"run_exact_channel_fixture", selected, false},
+		{"run_explicit_empty_fixture", empty, true},
+		{"run_explicit_project_fixture", selected, true},
+		{"run_explicit_both_fixture", both, true},
+		{"run_explicit_stale_personal_fixture", asJSON([]runNotificationPin{{Ref: personal.Ref, ScopeDigest: strings.Repeat("b", 64)}}), true},
 	} {
 		var runID, projectID string
 		if err := tx.QueryRow(ctx, runNotificationSourceFixture, pgx.StrictNamedArgs{
 			"organization_id": current.organizationID, "actor_id": current.actorID,
 			"project_ref": projectRef, "agent_ref": agent.Ref, "run_ref": fixture.ref, "notifications": fixture.notifications,
+			"explicit_personal": fixture.explicitPersonal,
 		}).Scan(&runID, &projectID); err != nil {
 			t.Fatal("seed exact notification source", err)
 		}
@@ -124,8 +183,22 @@ func TestRunNotificationSelectionComponent(t *testing.T) {
 		t.Fatal(err)
 	}
 	viewer = telegramFixturePrincipal(t, ctx, repository, "platform.query.interaction-deliveries.list", projectRef, false)
-	deliveries, _, err := service.ListInteractionDeliveries(ctx, viewer, query.Filter{ProjectRef: projectRef, Page: query.Page{Size: 20}})
-	if err != nil || len(deliveries) != 1 || deliveries[0].RunRef != "run_exact_channel_fixture" {
-		t.Fatalf("selection and deduplication: got %d deliveries: %v", len(deliveries), err)
+	for _, scope := range []struct {
+		personal bool
+		want     []string
+	}{
+		{false, []string{"run_exact_channel_fixture", "run_explicit_project_fixture", "run_explicit_both_fixture"}},
+		{true, []string{"run_no_channel_fixture", "run_stale_channel_fixture", "run_exact_channel_fixture", "run_explicit_both_fixture"}},
+	} {
+		deliveries, _, err := service.ListInteractionDeliveries(ctx, viewer, query.Filter{ProjectRef: projectRef, PersonalTelegram: scope.personal, Page: query.Page{Size: 20}})
+		got := make([]string, 0, len(deliveries))
+		for _, delivery := range deliveries {
+			got = append(got, delivery.RunRef)
+		}
+		slices.Sort(got)
+		slices.Sort(scope.want)
+		if err != nil || !slices.Equal(got, scope.want) {
+			t.Fatalf("wrong delivery selection for personal=%v: %v, %v", scope.personal, got, err)
+		}
 	}
 }

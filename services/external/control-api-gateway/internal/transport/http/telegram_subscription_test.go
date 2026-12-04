@@ -178,6 +178,50 @@ func TestTelegramHTTPRejectsPartialForeignAndUnboundedReadback(t *testing.T) {
 	}
 }
 
+// TestTelegramProjectLaunchChoices keeps the legacy shared list separate from the optional personal reference.
+// TestTelegramProjectLaunchChoices проверяет отдельную выдачу прежнего общего списка и необязательной личной ссылки.
+func TestTelegramProjectLaunchChoices(t *testing.T) {
+	t.Parallel()
+	const path = "/api/v1/projects/prj_fixture01/telegram-subscription"
+	shared := &cp.RunNotificationChannel{Ref: "tgs_shared01", Kind: "TELEGRAM"}
+	personal := &cp.RunNotificationChannel{Ref: "tgs_personal01", Kind: "TELEGRAM"}
+	for _, row := range []struct {
+		response *cp.GetTelegramSubscriptionResponse
+		status   int
+	}{
+		{&cp.GetTelegramSubscriptionResponse{LaunchSelectionSupported: true, LaunchChannels: []*cp.RunNotificationChannel{shared}}, http.StatusOK},
+		{&cp.GetTelegramSubscriptionResponse{LaunchSelectionSupported: true, LaunchChannels: []*cp.RunNotificationChannel{shared}, PersonalLaunchSelectionSupported: true, PersonalLaunchChannel: personal}, http.StatusOK},
+		{&cp.GetTelegramSubscriptionResponse{LaunchSelectionSupported: true, LaunchChannels: []*cp.RunNotificationChannel{shared}, PersonalLaunchSelectionSupported: true, PersonalLaunchChannel: shared}, http.StatusBadGateway},
+		{&cp.GetTelegramSubscriptionResponse{LaunchSelectionSupported: true, PersonalLaunchChannel: personal}, http.StatusBadGateway},
+		{&cp.GetTelegramSubscriptionResponse{PersonalLaunchSelectionSupported: true, PersonalLaunchChannel: personal}, http.StatusBadGateway},
+	} {
+		recorder := &catalogRPCRecorder{response: row.response}
+		writer := httptest.NewRecorder()
+		telegramHTTPHandler(recorder).ServeHTTP(writer, httptest.NewRequest(http.MethodGet, path, nil))
+		if writer.Code != row.status {
+			t.Fatalf("unexpected choice projection status: %d", writer.Code)
+		}
+		if writer.Code != http.StatusOK {
+			continue
+		}
+		var result generated.TelegramSubscriptionReadback
+		if err := json.Unmarshal(writer.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.LaunchChannels == nil || len(*result.LaunchChannels) != 1 || string((*result.LaunchChannels)[0].Ref) != shared.GetRef() {
+			t.Fatal("legacy launch projection changed")
+		}
+		if row.response.GetPersonalLaunchSelectionSupported() {
+			if result.PersonalLaunchSelectionSupported == nil || !*result.PersonalLaunchSelectionSupported ||
+				result.PersonalLaunchChannel == nil || string(result.PersonalLaunchChannel.Ref) != personal.GetRef() {
+				t.Fatal("personal choice was lost")
+			}
+		} else if result.PersonalLaunchSelectionSupported != nil || result.PersonalLaunchChannel != nil {
+			t.Fatal("gateway invented personal selection support")
+		}
+	}
+}
+
 // TestTelegramPersonalReadAndHistoryPinsAudience checks that PERSONAL does not fall back to project data or launch choices.
 // TestTelegramPersonalReadAndHistoryPinsAudience проверяет, что PERSONAL не получает проектные данные или варианты запуска.
 func TestTelegramPersonalReadAndHistoryPinsAudience(t *testing.T) {
@@ -205,6 +249,7 @@ func TestTelegramPersonalReadAndHistoryPinsAudience(t *testing.T) {
 		{CanManage: true},
 		{Personal: true, LaunchSelectionSupported: true},
 		{Personal: true, LaunchChannels: []*cp.RunNotificationChannel{{Ref: "tgs_fixture01", Kind: "TELEGRAM"}}},
+		{Personal: true, PersonalLaunchSelectionSupported: true},
 	} {
 		recorder = &catalogRPCRecorder{response: wrong}
 		writer = httptest.NewRecorder()
