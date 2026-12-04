@@ -228,10 +228,18 @@ test("после защищённого импорта помощник пока
     .getByRole("button", { name: "Проверить контракт" })
     .click();
   await expect.poll(() => calls).toContain("inspect");
+  await expect(
+    importDialog.getByText("Synthetic · Операций: 1", { exact: true }),
+  ).toBeVisible();
   await importDialog.getByRole("checkbox", { name: /GET \/health/ }).check();
-  await importDialog
-    .getByRole("combobox", { name: "Проверка соединения" })
-    .selectOption("checkHealth");
+  const healthCheck = importDialog.getByRole("combobox", {
+    name: "Проверка соединения",
+  });
+  const healthOperation = healthCheck.getByRole("option", {
+    name: "Health · GET /health",
+  });
+  await expect(healthOperation).toHaveAttribute("value", "checkHealth");
+  await healthCheck.selectOption({ label: "Health · GET /health" });
   await importDialog.getByRole("button", { name: "Создать черновик" }).click();
   await expect(importDialog).toHaveCount(0);
   await expect(assistant.getByRole("status")).toContainText(

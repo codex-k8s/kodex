@@ -322,7 +322,7 @@ function isDirect(binding: AccessBinding): boolean {
   width: min(340px, 28vw);
 }
 .binding-table {
-  min-width: 1040px;
+  min-width: 0;
   max-height: min(720px, calc(100dvh - 330px));
   overflow: auto;
   border: 1px solid var(--border);
@@ -333,8 +333,9 @@ function isDirect(binding: AccessBinding): boolean {
 .binding-row {
   display: grid;
   grid-template-columns:
-    minmax(170px, 1.1fr) minmax(170px, 1fr) minmax(230px, 1.35fr)
-    minmax(170px, 0.9fr) 110px 82px;
+    minmax(110px, 1.1fr) minmax(105px, 1fr) minmax(150px, 1.35fr)
+    minmax(110px, 0.9fr) 102px 82px;
+  min-inline-size: 760px;
   align-items: center;
   gap: 14px;
   min-height: 68px;
@@ -380,8 +381,10 @@ function isDirect(binding: AccessBinding): boolean {
 }
 .assignment-kind {
   display: block;
-  width: max-content;
+  width: fit-content;
+  max-width: 100%;
   margin-bottom: 4px;
+  overflow-wrap: anywhere;
   padding: 2px 6px;
   border-radius: 6px;
   color: var(--accent-strong);

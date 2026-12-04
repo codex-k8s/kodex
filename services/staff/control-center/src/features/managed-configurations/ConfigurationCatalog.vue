@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ChevronRight, Plus, Search } from "@lucide/vue";
-import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
 import { RouterLink } from "vue-router";
 import type { ManagedConfigurationSummary } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
@@ -44,6 +44,7 @@ const pageSize = useAdaptiveCursorPageSize({
 const nextPageToken = ref<string>();
 const total = ref(0);
 const loading = ref(false);
+const importTrigger = ref<HTMLButtonElement>();
 const importOpen = ref(
   props.kind === "INTEGRATION_DEFINITION" && props.autoOpenImport,
 );
@@ -205,6 +206,11 @@ useCursorInfiniteScroll({
     Boolean(nextPageToken.value) && !loading.value && !problem.value,
   loadMore: () => load(true),
 });
+async function closeImport(): Promise<void> {
+  importOpen.value = false;
+  await nextTick();
+  importTrigger.value?.focus();
+}
 function created(configurationRef: string): void {
   importOpen.value = false;
   emit("created", configurationRef);
@@ -246,6 +252,7 @@ function created(configurationRef: string): void {
       </button>
       <button
         v-if="kind === 'INTEGRATION_DEFINITION'"
+        ref="importTrigger"
         class="button"
         type="button"
         @click="importOpen = true"
@@ -381,7 +388,7 @@ function created(configurationRef: string): void {
     </div>
     <OpenAPIImportDialog
       v-if="importOpen"
-      @close="importOpen = false"
+      @close="closeImport"
       @created="created"
     />
   </section>

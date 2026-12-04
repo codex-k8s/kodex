@@ -205,8 +205,12 @@ async function create(): Promise<void> {
       <ProblemNotice v-if="problem" :problem="problem" />
       <template v-if="inspection">
         <p>
-          {{ inspection.title }} · {{ inspection.operations.length }}
-          {{ t("managed.openapiImport.operations") }}
+          {{
+            t("managed.openapiImport.operationCount", {
+              title: inspection.title,
+              count: inspection.operations.length,
+            })
+          }}
         </p>
         <label>
           <span>{{ t("managed.openapiImport.name") }}</span>
@@ -326,7 +330,8 @@ async function create(): Promise<void> {
               :key="operation.operationId"
               :value="operation.operationId"
             >
-              {{ operation.operationId }}
+              {{ operation.summary || operation.operationId }} ·
+              {{ operation.method }} {{ operation.path }}
             </option>
           </select>
         </label>
