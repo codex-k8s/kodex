@@ -218,6 +218,7 @@ onBeforeUnmount(() => {
           :runtimes="runtimes"
           :runtime-problem="platform.problems.runtimes"
           :disabled="busy"
+          focus-name
         />
         <ProblemNotice
           v-if="problem"

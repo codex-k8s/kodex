@@ -1688,7 +1688,7 @@ const ru = {
     runtime: "Модель выполнения",
     runtimeDefault: "Базовая среда (по умолчанию)",
     runtimeHelp:
-      "Платформа выберет подготовленный профиль модели; изменить его можно позже.",
+      "Профиль задаёт провайдера и модель для новых запусков. Его можно изменить в настройках сотрудника.",
     provider: "Провайдер",
     model: "Модель",
     runtimeRevision: "Ревизия runtime",
@@ -2163,6 +2163,16 @@ const ru = {
         "Ревизия опубликована. Результат применения показан отдельно для каждого потребителя.",
       planResultTotal: "Всего в плане: {total}",
       searchConsumers: "Поиск потребителей",
+      refreshConsumers: "Обновить потребителей",
+      refreshDraft: "Обновить черновик",
+      emptyPlan: "У секрета нет потребителей для замены версии.",
+      outcomes: {
+        PENDING: "Ожидает публикации",
+        APPLIED: "Версия обновлена",
+        CONFLICT: "Потребитель изменился",
+        FORBIDDEN: "Нет прав для замены",
+        NOT_SELECTED: "Замена пропущена",
+      },
       publishOnly: "Опубликовать без замены",
       clearSelection: "Снять весь выбор",
       unsavedValue:
@@ -7085,7 +7095,7 @@ const en = {
     runtime: "Runtime model",
     runtimeDefault: "Base runtime (default)",
     runtimeHelp:
-      "The platform selects a prepared model profile; it can be changed later.",
+      "This profile sets the provider and model for new runs. You can change it in the employee settings.",
     provider: "Provider",
     model: "Model",
     runtimeRevision: "Runtime revision",
@@ -7560,6 +7570,16 @@ const en = {
         "The revision is published. Each consumer has its own application outcome.",
       planResultTotal: "Plan total: {total}",
       searchConsumers: "Search consumers",
+      refreshConsumers: "Refresh consumers",
+      refreshDraft: "Refresh draft",
+      emptyPlan: "There are no consumers to move to this revision.",
+      outcomes: {
+        PENDING: "Awaiting publication",
+        APPLIED: "Revision updated",
+        CONFLICT: "The consumer changed",
+        FORBIDDEN: "Permission to replace is missing",
+        NOT_SELECTED: "Replacement skipped",
+      },
       publishOnly: "Publish without replacements",
       clearSelection: "Clear selection",
       unsavedValue:

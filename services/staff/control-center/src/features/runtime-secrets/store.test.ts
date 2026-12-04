@@ -53,6 +53,54 @@ describe("runtime secrets store", () => {
     api.normalizeRuntimeSecretProblem.mockImplementation((error) => error);
     api.readRuntimeSecret.mockResolvedValue(secret);
   });
+
+  it("читает доступные действия для опубликованной ревизии в том же списке", async () => {
+    const store = useRuntimeSecretsStore();
+    const published = { ...secret, version: 4, currentRevision: 3 };
+    const pending = deferred<RuntimeSecret>();
+    api.readRuntimeSecret.mockReturnValue(pending.promise);
+    store.prepareRealtimeScope(secret.projectRef);
+    store.applySnapshot(secret.projectRef, [secret]);
+
+    const readback = store.acceptPublication({ ...published, nextActions: [] });
+    expect(store.items[0]?.currentRevision).toBe(3);
+    expect(store.items[0]?.nextActions).toEqual([]);
+    expect(api.readRuntimeSecret).toHaveBeenCalledWith(
+      secret.ref,
+      secret.projectRef,
+      expect.any(AbortSignal),
+    );
+    pending.resolve(published);
+    await readback;
+    expect(store.items).toEqual([published]);
+  });
+
+  it("не возвращает старые действия после отзыва или смены области", async () => {
+    const store = useRuntimeSecretsStore();
+    const published = { ...secret, version: 4, currentRevision: 3 };
+    const revoked: RuntimeSecret = {
+      ...published,
+      version: 5,
+      state: "REVOKED",
+      nextActions: [],
+    };
+    const pending = deferred<RuntimeSecret>();
+    api.readRuntimeSecret.mockReturnValue(pending.promise);
+    store.prepareRealtimeScope(secret.projectRef);
+    const readback = store.acceptPublication({ ...published, nextActions: [] });
+    store.applySnapshot(secret.projectRef, [revoked]);
+    pending.resolve(published);
+    await readback;
+    expect(store.items).toEqual([revoked]);
+
+    const lateRead = deferred<RuntimeSecret>();
+    api.readRuntimeSecret.mockReturnValue(lateRead.promise);
+    const stale = store.acceptPublication({ ...published, nextActions: [] });
+    store.prepareRealtimeScope("project_other");
+    lateRead.resolve(published);
+    await stale;
+    expect(store.items).toEqual([]);
+  });
   it("не принимает PROJECT catalog без bootstrap или с foreign owner", () => {
     const store = useRuntimeSecretsStore();
     store.prepareRealtimeScope(secret.projectRef);

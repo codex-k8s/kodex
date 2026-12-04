@@ -113,7 +113,7 @@ test("помощник открывает защищённую форму и п�
     ),
   ).toBe(false);
   await editor.getByRole("button", { name: "Проверить черновик" }).click();
-  await expect(editor).toContainText("VALID");
+  await expect(editor.getByText("Проверен", { exact: true })).toBeVisible();
   await editor
     .getByRole("button", { name: "Подготовить план влияния" })
     .click();
@@ -122,7 +122,9 @@ test("помощник открывает защищённую форму и п�
   });
   await expect(publish).toBeEnabled({ timeout: 30_000 });
   await publish.click();
-  await expect(editor).toContainText("PUBLISHED", { timeout: 30_000 });
+  await expect(editor.getByText("Опубликован", { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
   const secret = await page.evaluate(async (ref) => {
     const response = await fetch(`/api/v1/runtime-secrets/${ref}`, {
       cache: "no-store",
