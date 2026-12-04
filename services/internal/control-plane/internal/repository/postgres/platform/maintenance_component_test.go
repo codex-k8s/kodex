@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -32,6 +33,12 @@ var maintenanceExpireLease string
 //
 //go:embed testdata/sql/maintenance_lease_state.sql
 var maintenanceLeaseState string
+
+// maintenanceMakeScheduleDue assigns a due time only to the fixture schedule.
+// maintenanceMakeScheduleDue назначает прошедшее время только тестовому расписанию.
+//
+//go:embed testdata/sql/maintenance_make_schedule_due.sql
+var maintenanceMakeScheduleDue string
 
 // TestInstallationMaintenanceComponent covers exclusion with admission, existing receipts, continued execution and the original queue after reopening.
 // TestInstallationMaintenanceComponent проверяет сериализацию с допуском, прежние квитанции, завершение исполнения и сохранение очереди после открытия.
@@ -86,6 +93,27 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 		t.Fatalf("project-scoped request changed installation admission: %v", err)
 	}
 	testMaintenanceAdmissionRace(t, ctx, pool, service, change)
+	scheduler := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{
+		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation",
+		CallerWorkload: "automation-scheduler", Operation: "platform.runtime.schedules.claim",
+	}, "automation-scheduler")
+	schedule, err := service.Execute(ctx, command.Command{
+		Kind: command.CreateSchedule, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "maintenance-schedule"},
+		Payload: command.ScheduleInput{
+			ProjectRef: project.Project.Ref, Name: "Maintenance fixture schedule", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref},
+			Preset: "CUSTOM", CronExpression: "0 * * * *", Timezone: "UTC", Input: map[string]any{},
+			AutomationText: "Return the synthetic result.", SessionPolicy: "NEW_EACH_RUN", NotificationPolicy: "CONTROL_CENTER_ONLY",
+		},
+	})
+	if err != nil || schedule.Schedule == nil {
+		t.Fatalf("create fixture schedule: %v", err)
+	}
+	if affected, err := pool.Exec(ctx, maintenanceMakeScheduleDue, schedule.Schedule.Ref); err != nil || affected.RowsAffected() != 1 {
+		t.Fatalf("make the fixture schedule due: %v", err)
+	}
+	if due, err := service.ClaimDueSchedules(ctx, scheduler, "maintenance-scheduler-fixture", 1); err != nil || len(due) != 0 {
+		t.Fatalf("paused schedule yielded an occurrence: count=%d err=%v", len(due), err)
+	}
 
 	if result, err := service.Execute(ctx, change); err != nil || result.MaintenanceVersion != 2 {
 		t.Fatalf("replay maintenance setting: version=%d err=%v", result.MaintenanceVersion, err)
@@ -135,6 +163,10 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	result, err := service.Execute(ctx, reopen)
 	if err != nil || result.MaintenanceVersion != 3 {
 		t.Fatalf("reopen admission: version=%d err=%v", result.MaintenanceVersion, err)
+	}
+	due, err := service.ClaimDueSchedules(ctx, scheduler, "maintenance-scheduler-fixture", 1)
+	if err != nil || len(due) != 1 || stringMap(due[0], "scheduleRef") != schedule.Schedule.Ref {
+		t.Fatalf("resumed scheduler lost the due occurrence: count=%d err=%v", len(due), err)
 	}
 	claim.Mutation.IdempotencyKey = "maintenance-resumed-claim"
 	claimed, err := service.Execute(ctx, claim)
