@@ -122,7 +122,7 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 		Kind: command.CompleteExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "maintenance-complete-existing"},
 		Payload: command.CompleteExecutionInput{
 			LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: lease["generation"].(int64),
-			Success: true, ResultSummary: "Finished while admission is closed", Usage: turnUsageFixture(),
+			Success: true, ResultSummary: "Finished while admission is closed", Usage: turnUsageFixture(), NativeSession: nativeCheckpointForClaimFixture(lease),
 		},
 	})
 	if err != nil || finished.Run == nil || finished.Run.State != "SUCCEEDED" {
@@ -164,14 +164,25 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	if err := pool.QueryRow(ctx, maintenanceLeaseState, leaseRef).Scan(&leaseState); err != nil || leaseState != "EXPIRED" {
 		t.Fatalf("maintenance did not process expiration: state=%s err=%v", leaseState, err)
 	}
-	if _, err := service.Execute(ctx, command.Command{
-		Kind: command.CompleteExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "maintenance-reject-old-completion"},
+	late := command.Command{
+		Kind: command.CompleteExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "maintenance-late-completion"},
 		Payload: command.CompleteExecutionInput{
 			LeaseRef: leaseRef, Fence: stringMap(lease, "fence"), Generation: lease["generation"].(int64),
 			Success: true, ResultSummary: "Expired synthetic completion", Usage: turnUsageFixture(),
 		},
-	}); !errors.Is(err, errs.ErrForbidden) {
+	}
+	if _, err := service.Execute(ctx, late); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("expired lease completed while maintenance was active: %v", err)
+	}
+	// Закрытый OpenCode-исполнитель сохраняет только контрольную точку сессии.
+	payload := late.Payload.(command.CompleteExecutionInput)
+	payload.NativeSession = nativeCheckpointForClaimFixture(lease)
+	late.Payload = payload
+	late.Mutation.IdempotencyKey = "maintenance-late-checkpoint"
+	result, err = service.Execute(ctx, late)
+	if err != nil || result.Runtime["nativeCheckpointRecorded"] != true ||
+		result.Run == nil || result.Run.State == "SUCCEEDED" {
+		t.Fatalf("expired lease promoted stopped checkpoint to a new run outcome: %v", err)
 	}
 }
 

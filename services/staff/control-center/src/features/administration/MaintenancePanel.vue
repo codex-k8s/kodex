@@ -82,7 +82,11 @@ async function changeMode(): Promise<void> {
 watch(
   () => realtime.platformSequence,
   () => {
-    if (!props.state.enabled || props.state.activeRuns === 0 || uncertain.value)
+    if (
+      !props.state.enabled ||
+      (props.state.activeRuns === 0 && props.state.queuedRuns === 0) ||
+      uncertain.value
+    )
       return;
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => void refresh(), 400);
