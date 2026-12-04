@@ -323,7 +323,14 @@ function capabilityPreview(connection: IntegrationConnection): string {
                   >v{{ connection.definitionVersion }}</small
                 >
               </td>
-              <td><StatusBadge :state="connection.state" /></td>
+              <td>
+                <StatusBadge
+                  :state="connection.state"
+                  :variant="
+                    connection.state === 'DEGRADED' ? 'message' : undefined
+                  "
+                />
+              </td>
               <td>
                 <div class="connection-credentials">
                   <small>{{
@@ -822,7 +829,7 @@ function capabilityPreview(connection: IntegrationConnection): string {
 }
 .connection-table {
   width: 100%;
-  min-width: 1060px;
+  min-width: 960px;
   table-layout: fixed;
   border-collapse: collapse;
 }
@@ -838,25 +845,25 @@ function capabilityPreview(connection: IntegrationConnection): string {
   font-weight: 600;
 }
 .connection-table th:nth-child(1) {
-  width: 19%;
+  width: 18%;
 }
 .connection-table th:nth-child(2) {
-  width: 12%;
+  width: 10%;
 }
 .connection-table th:nth-child(3) {
-  width: 12%;
+  width: 15.5%;
 }
 .connection-table th:nth-child(4) {
-  width: 19%;
+  width: 17%;
 }
 .connection-table th:nth-child(5) {
-  width: 10%;
+  width: 9%;
 }
 .connection-table th:nth-child(6) {
-  width: 10%;
+  width: 11%;
 }
 .connection-table th:nth-child(7) {
-  width: 18%;
+  width: 19.5%;
 }
 .connection-row {
   height: 64px;
@@ -908,10 +915,6 @@ function capabilityPreview(connection: IntegrationConnection): string {
   justify-content: flex-end;
   gap: 2px;
   white-space: nowrap;
-}
-.connection-table td:nth-child(3) :deep(.status-badge) {
-  max-width: 100%;
-  white-space: normal;
 }
 .connection-table__actions-heading {
   text-align: right !important;

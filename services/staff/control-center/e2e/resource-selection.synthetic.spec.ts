@@ -351,8 +351,10 @@ for (const width of [390, 2900]) {
     const back = wizard.getByRole("button", { name: "Назад", exact: true });
     await next.click();
     await choose(fields.nth(0), "Проект");
+    await expect(fields.nth(2)).toContainText("Выберите сотрудников");
     await choose(fields.nth(2), "Агент", true);
     await next.click();
+    await expect(fields.first()).toContainText("Выберите операцию");
     await choose(fields.first(), "Чтение репозитория");
     await expect(next).toBeEnabled();
     await fields

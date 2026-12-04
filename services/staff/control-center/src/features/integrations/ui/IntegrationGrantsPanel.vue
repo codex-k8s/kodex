@@ -1429,7 +1429,11 @@ function goBack(): void {
             </select>
           </label>
           <label class="field">
-            <span>{{ t("integrations.target") }}</span>
+            <span>{{
+              targetKind === "AGENT"
+                ? wizardLabel("employees")
+                : t("integrations.target")
+            }}</span>
             <AsyncEntityPicker
               v-if="targetKind === 'AGENT'"
               :key="`${recipientContextKey}:agents`"
@@ -1437,8 +1441,8 @@ function goBack(): void {
               :selected-options="selectedRecipients.map(recipientOption)"
               :load-page="loadRecipients"
               :disabled="!canManageSelected || busy || !projectCandidate"
-              :trigger-label="t('integrations.target')"
-              :placeholder="t('integrations.chooseTarget')"
+              :trigger-label="wizardLabel('employees')"
+              :placeholder="wizardLabel('chooseEmployees')"
               multiple
               @update:model-value="changeRecipients"
             />
@@ -1458,15 +1462,15 @@ function goBack(): void {
         </div>
         <div v-else-if="wizardStep === 2" class="grant-form">
           <label class="field">
-            <span>{{ t("integrations.capability") }}</span>
+            <span>{{ t("integrations.operation") }}</span>
             <AsyncEntityPicker
               :key="capabilityContextKey"
               :model-value="capabilityKey"
               :selected="chosenCapability"
               :load-page="loadCapabilities"
               :disabled="!canManageSelected || !recipientCandidate || busy"
-              :trigger-label="t('integrations.capability')"
-              :placeholder="t('integrations.capability')"
+              :trigger-label="t('integrations.operation')"
+              :placeholder="wizardLabel('chooseOperation')"
               @select="chooseCapability"
               @update:model-value="$event === null && clearCapability()"
             />
