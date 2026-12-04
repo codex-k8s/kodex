@@ -878,6 +878,7 @@ onBeforeUnmount(() => {
             :id="createNameId"
             v-model="createForm.name"
             name="provider-account-name"
+            data-dialog-initial-focus
             maxlength="160"
             autocomplete="off"
           />

@@ -2136,10 +2136,11 @@ for (const { width, height, part, title, navigationOnly } of [
       await page
         .getByRole("button", { name: "Добавить учётную запись", exact: true })
         .click();
-      await page
+      const createName = page
         .getByRole("dialog")
-        .getByLabel("Название", { exact: true })
-        .fill("Проверка устройства synthetic");
+        .getByLabel("Название", { exact: true });
+      await expect(createName).toBeFocused();
+      await createName.fill("Проверка устройства synthetic");
       await page
         .getByRole("dialog")
         .getByRole("button", { name: "Провайдер", exact: true })
