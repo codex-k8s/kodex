@@ -332,6 +332,7 @@ describe("Состояния выбора собственного подтве�
       option.recipeRef,
       option.ref,
       expect.any(AbortSignal),
+      expect.any(Function),
     );
     expect(reader.loadPage).not.toHaveBeenCalled();
   });
