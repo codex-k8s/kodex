@@ -68,6 +68,8 @@ import type {
   SystemAssistant,
   IntegrationDefinition,
   IntegrationConnection,
+  EffectiveAccessPage,
+  EffectiveAccessQuery,
   RuntimeEnvironmentSet,
   RevisionImpactPlan,
   RevisionImpactPage,
@@ -454,6 +456,41 @@ for (const { width, height, part, title, navigationOnly } of [
         });
         return;
       }
+      if (
+        url.pathname ===
+          "/api/v1/administration/access/effective-access/query" &&
+        route.request().method() === "POST"
+      ) {
+        expect(route.request().headers()["x-csrf-token"]).toBeTruthy();
+        const query = route.request().postDataJSON() as EffectiveAccessQuery;
+        const { target } = query;
+        const scope =
+          target.kind === "ORGANIZATION" &&
+          target.resourceKind === "ORGANIZATION" &&
+          target.resourceRef === bootstrap.organizationRef &&
+          !target.projectRef;
+        await route.fulfill({
+          json: {
+            subject: {
+              ...bootstrap.currentUser,
+              kind: "USER",
+              active: true,
+              oidcGroupRefs: [],
+            },
+            items: query.permissionKeys.map((permissionKey) => ({
+              permissionKey,
+              decision:
+                scope && permissionKey === "organization.manage"
+                  ? "ALLOWED"
+                  : "DENIED",
+              target,
+              explanation: [],
+            })),
+            evaluatedAt: "2026-09-04T11:00:00Z",
+          } satisfies EffectiveAccessPage,
+        });
+        return;
+      }
       const responses: Record<string, unknown> = {
         ...Object.fromEntries(
           projects.map((project) => [
@@ -467,6 +504,10 @@ for (const { width, height, part, title, navigationOnly } of [
             { canManage: project.nextActions.includes("EDIT") },
           ]),
         ),
+        "/api/v1/branding": { version: 1 },
+        "/api/v1/me/integration-approval-consents": { items: [] },
+        "/api/v1/me/integration-connections": { items: [] },
+        "/api/v1/personal-email-mailboxes": { items: [] },
         "/api/v1/bootstrap": bootstrap,
         "/api/v1/overview": overview,
         "/api/v1/projects": {
