@@ -7,11 +7,17 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
-  assessUpdate, latestUpdateTag, readUpdateTagSnapshot, updateLockLimit, updateManifestLimit,
+  assertUpdateInstallation, assessUpdate, latestUpdateTag, readUpdateTagSnapshot, updateLockLimit, updateManifestLimit,
   updateRepository, verifyUpdateManifest,
 } from "./update-manifest.mjs";
 
 import { readPublishedUpdate } from "./update-release-source.mjs";
+import {
+  readUpdateCheck,
+  recordUpdateCheck,
+  updateCheckContext,
+  updateDiagnosticCode,
+} from "./update-check-status.mjs";
 
 const validator = fileURLToPath(new URL("./validate-release-lock.sh", import.meta.url));
 
@@ -64,7 +70,19 @@ function validateReleaseLock(lock, manifest) {
   }
 }
 
-function check(values, source, files) {
+function readInstallation(path) {
+  const bytes = readBoundedFile(path, updateManifestLimit);
+  let snapshot;
+  try {
+    snapshot = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw new Error("UPDATE_INSTALLATION_PINS_REJECTED");
+  }
+  assertUpdateInstallation(snapshot);
+  return { bytes, snapshot };
+}
+
+function check(values, source, files, installation) {
   const { releaseLock } = files;
   const manifest = verifyUpdateManifest({
     ...files,
@@ -73,7 +91,7 @@ function check(values, source, files) {
     observedTag: source.tag,
     observedSourceSHA: source.sourceSHA,
   });
-  const installed = JSON.parse(readBoundedFile(values.installed, updateManifestLimit).toString("utf8"));
+  const installed = installation ?? readInstallation(values.installed).snapshot;
   validateReleaseLock(releaseLock, manifest);
   const status = assessUpdate(manifest, installed);
   const currentTag = status === "INSTALLED_VERSION_UNKNOWN" ? null : installed.tag;
@@ -88,14 +106,14 @@ function checkLocalFiles(values) {
   });
 }
 
-async function checkPublishedRelease(values) {
+async function checkPublishedRelease(values, installation) {
   const source = discover(values.channel);
   if (source.status === "NO_RELEASE_TAGS") return source;
   const files = await readPublishedUpdate(source.tag);
   // Повторное чтение обнаруживает изменение тега или новый релиз во время загрузки.
   const current = discover(values.channel);
   if (current.tag !== source.tag || current.sourceSHA !== source.sourceSHA) throw new Error("UPDATE_TAG_CHANGED");
-  return check(values, source, files);
+  return check(values, source, files, installation);
 }
 
 // Источник определён платформой. Системные и пользовательские git-настройки,
@@ -129,7 +147,36 @@ function discover(channel) {
   }
 }
 
+const scheduledOptions = ["channel", "signer-sha256", "installed", "state-dir"];
+
+function checkContext(values, installation) {
+  return updateCheckContext(
+    values.channel, values["signer-sha256"], installation.bytes, installation.snapshot,
+  );
+}
+
+async function runRecordedCheck(values) {
+  const installation = readInstallation(values.installed);
+  const context = checkContext(values, installation);
+  const report = await recordUpdateCheck(
+    values["state-dir"],
+    context,
+    () => checkPublishedRelease(values, installation.snapshot),
+  );
+  if (report.status === "CHECK_FAILED") process.exitCode = 1;
+  return report;
+}
+
+function readRecordedCheck(values) {
+  return readUpdateCheck(
+    values["state-dir"], checkContext(values, readInstallation(values.installed)),
+  );
+}
+
 function main([command, ...args]) {
+  if (command === "record")
+    return runRecordedCheck(options([...scheduledOptions, "public-key"], args));
+  if (command === "status") return readRecordedCheck(options(scheduledOptions, args));
   if (command === "discover") return discover(options(["channel"], args).channel);
   if (command === "poll") return checkPublishedRelease(options(["channel", "public-key", "signer-sha256", "installed"], args));
   if (command === "select") {
@@ -146,7 +193,6 @@ function main([command, ...args]) {
 try {
   console.log(JSON.stringify(await main(process.argv.slice(2))));
 } catch (error) {
-  const code = error instanceof Error && /^UPDATE_[A-Z0-9_]+$/.test(error.message) ? error.message : "UPDATE_INPUT_REJECTED";
-  console.error(code);
+  console.error(updateDiagnosticCode(error));
   process.exitCode = 1;
 }

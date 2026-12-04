@@ -136,10 +136,14 @@ export function verifyUpdateManifest({ bytes, signature, publicKeyPEM, expectedK
   return manifest;
 }
 
-// Сравнение версий не подменяет допуск смены схемы, применение образов или readiness установки.
-export function assessUpdate(manifest, installed) {
+export function assertUpdateInstallation(installed) {
   requireValue(installed && ["web-only", "web-with-mattermost"].includes(installed.profile) &&
     validSchemaHeads(installed.schemaHeads), "UPDATE_INSTALLATION_PINS_REJECTED");
+}
+
+// Сравнение версий не подменяет допуск смены схемы, применение образов или readiness установки.
+export function assessUpdate(manifest, installed) {
+  assertUpdateInstallation(installed);
   const current = releaseVersion(installed.tag);
   if (!current) return "INSTALLED_VERSION_UNKNOWN";
   if (compareVersions(releaseVersion(manifest.tag), current) <= 0) return "NO_NEWER_RELEASE";

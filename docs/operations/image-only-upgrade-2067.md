@@ -88,6 +88,70 @@ node tools/release/check-update.mjs poll --channel stable \
 Воспроизводимая проверка на синтетических релизах доступна через
 `make test-release-update-discovery`.
 
+## Периодическое обнаружение релиза
+
+Команда `record` использует тот же источник и валидатор, что `poll`.
+Она публикует результат в `update-check-status.json` в отдельном локальном
+каталоге с правами `0700`. Установка, переключение канала на платформе и
+допуск изменений выполняются отдельными командами. Для текущей проверки
+нужны Node.js, Git, `flock` из util-linux и штатный валидатор release lock.
+
+```bash
+node tools/release/check-update.mjs record --channel stable \
+  --public-key release-key.pem --signer-sha256 "$release_signer_sha" \
+  --installed installation-release.json --state-dir "$update_state_dir"
+
+node tools/release/check-update.mjs status --channel stable \
+  --signer-sha256 "$release_signer_sha" \
+  --installed installation-release.json --state-dir "$update_state_dir"
+```
+
+Файл сохраняет время последней завершённой проверки, установленный тег
+и, при успешной проверке, точный тег кандидата, его source SHA и SHA-256
+релизного lock. Ошибка проверки записывается безопасным кодом, команда
+возвращает ненулевой статус. При смене канала, ключа или установочного снимка
+чтение возвращает `CONFIGURATION_CHANGED`. После двух часов без результата
+выдаётся `STALE_CHECK`. Неудачная, устаревшая или относящаяся к прежней
+конфигурации проверка не показывает кандидата. Параллельный запуск в том же
+каталоге отклоняется до запроса к GitHub, чтение доступно во время проверки.
+
+Для Linux с пользовательским менеджером systemd в комплект входят
+`tools/release/systemd/kodex-update-check.service` и
+`tools/release/systemd/kodex-update-check.timer`. Таймер запускается
+раз в час со случайной задержкой до пяти минут и выполняет пропущенную
+проверку при следующей активации. Если пользовательский менеджер останавливается
+после выхода пользователя, проверки возобновятся при его следующем запуске.
+[Документация systemd.timer](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html)
+
+Для настройки на узле оператора подготовить каталог статуса и положить
+юниты в `~/.config/systemd/user/`. Файл `~/.config/kodex/release-update.env`
+содержит абсолютные пути и параметры конкретной установки.
+
+```dotenv
+KODEX_UPDATE_NODE=/usr/bin/node
+KODEX_UPDATE_SCRIPT=/opt/kodex/tools/release/check-update.mjs
+KODEX_UPDATE_CHANNEL=stable
+KODEX_UPDATE_PUBLIC_KEY=/path/to/release-key.pem
+KODEX_UPDATE_SIGNER_SHA256=<sha256-публичного-ключа-SPKI>
+KODEX_UPDATE_INSTALLED=/path/to/installation-release.json
+KODEX_UPDATE_STATE_DIR=/path/to/private-status-directory
+```
+
+После размещения файлов проверить расписание командой
+`systemctl --user list-timers kodex-update-check.timer` и выполнить
+первую проверку вручную.
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now kodex-update-check.timer
+systemctl --user list-timers kodex-update-check.timer
+systemctl --user start kodex-update-check.service
+```
+
+Команда `status` позволяет проверить результат первой и последующих
+проверок без нового запроса к GitHub. Чтобы остановить опрос и сохранить
+результат, использовать `systemctl --user disable --now kodex-update-check.timer`.
+
 ## Порядок
 
 1. Собрать полный совместимый release lock, сохранить текущие render/receipt,
