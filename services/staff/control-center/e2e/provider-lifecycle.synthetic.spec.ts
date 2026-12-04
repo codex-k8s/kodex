@@ -4,6 +4,7 @@ import type {
   ProviderAccount,
   ProviderAccountBlocker,
   ProviderAccountQueuedWorkCancellation,
+  ProviderDefinition,
 } from "../src/shared/api/generated/openapi/types.gen";
 
 test.afterEach(async ({ page }) => {
@@ -15,6 +16,7 @@ async function install(
   page: Page,
   failedDeletion = false,
   deferProviderSnapshot = false,
+  creationCandidates?: ProviderDefinition[],
 ) {
   let account: ProviderAccount = {
     ref: "pacc_lifecycle",
@@ -119,7 +121,7 @@ async function install(
   let sessionSocket: WebSocketRoute | undefined;
   let sessionRequestRef = "";
   let platformCursor = 0;
-  const providerDefinition = {
+  const providerDefinition: ProviderDefinition = {
     key: "opencode-synthetic",
     name: "OpenAI",
     description: "Fixture",
@@ -130,6 +132,8 @@ async function install(
     ready: true,
     readinessBlockers: [],
   };
+  const providerDefinitions = creationCandidates ?? [providerDefinition];
+  const nextActions = creationCandidates ? ["CREATE_CONNECTION"] : [];
   function sendProviderSnapshot(mode: "BOOTSTRAP" | "DELTA"): void {
     sessionSocket?.send(
       JSON.stringify({
@@ -145,9 +149,9 @@ async function install(
           catalog: {
             accounts: [account],
             page: { total: 1 },
-            nextActions: [],
-            providerDefinitions: [providerDefinition],
-            providerDefinitionsPage: { total: 1 },
+            nextActions,
+            providerDefinitions,
+            providerDefinitionsPage: { total: providerDefinitions.length },
             runtimes: [],
           },
         },
@@ -227,27 +231,21 @@ async function install(
       return;
     }
     if (url.pathname === "/api/v1/provider-definitions") {
+      const filter = url.searchParams.get("query") ?? "";
       await route.fulfill({
         json: {
-          items: [
-            {
-              key: "opencode-synthetic",
-              name: "OpenAI",
-              description: "Fixture",
-              authorizationMethods: ["API_KEY"],
-              modelIds: [],
-              defaultModelId: "",
-              available: true,
-              ready: true,
-              readinessBlockers: [],
-            },
-          ],
+          items: providerDefinitions.filter(
+            (definition) =>
+              definition.key.includes(filter) ||
+              definition.name.includes(filter),
+          ),
+          nextPageToken: "",
         },
       });
       return;
     }
     if (url.pathname === "/api/v1/provider-accounts") {
-      await route.fulfill({ json: { items: [account], nextActions: [] } });
+      await route.fulfill({ json: { items: [account], nextActions } });
       return;
     }
     const prefix = `/api/v1/provider-accounts/${account.ref}`;
@@ -442,6 +440,70 @@ async function install(
     },
   };
 }
+
+test("выбор одноимённых провайдеров сохраняет точный ключ", async ({
+  page,
+}) => {
+  const definition: ProviderDefinition = {
+    key: "opencode-synthetic",
+    name: "OpenCode",
+    description: "OpenCode",
+    authorizationMethods: ["API_KEY"],
+    modelIds: [],
+    defaultModelId: "",
+    available: true,
+    ready: true,
+    readinessBlockers: [],
+  };
+  const alternate = { ...definition, key: "opencode-alternative" };
+  const fixture = await install(page, false, false, [definition, alternate]);
+  await page.goto("/e2e/fixtures/impact.html?kind=provider&realtime=1");
+  await page.getByRole("button", { name: "Добавить учётную запись" }).click();
+  const dialog = page.getByRole("dialog", { name: "Добавить учётную запись" });
+  await dialog
+    .getByRole("textbox", { name: "Название" })
+    .fill("Проверка выбора");
+  const create = dialog.getByRole("button", { name: "Создать", exact: true });
+  const provider = dialog.getByRole("button", {
+    name: "Провайдер",
+    exact: true,
+  });
+  await expect(create).toBeDisabled();
+  await provider.click();
+  const chooser = page.getByRole("dialog", { name: "Провайдер", exact: true });
+  await expect(
+    chooser.getByRole("option", {
+      name: "OpenCode · opencode-synthetic",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    chooser.getByRole("option", {
+      name: "OpenCode · opencode-alternative",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await chooser.getByRole("combobox").fill("alternative");
+  await expect(chooser.getByRole("option")).toHaveCount(1);
+  await chooser
+    .getByRole("option", {
+      name: "OpenCode · opencode-alternative",
+      exact: true,
+    })
+    .click();
+  await expect(provider).toContainText("opencode-alternative");
+  await expect(create).toBeEnabled();
+  await provider.click();
+  await expect(
+    chooser.getByRole("option", {
+      name: "OpenCode · opencode-alternative",
+      exact: true,
+    }),
+  ).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
+  await expect(provider).toBeFocused();
+  expect(fixture.failures).toEqual([]);
+});
 
 test("ожидание списка учётных записей не выглядит как пустой каталог", async ({
   page,
