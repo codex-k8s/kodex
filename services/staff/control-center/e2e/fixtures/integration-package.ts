@@ -182,9 +182,9 @@ export async function checkIntegrationPackage(
         const input = element as HTMLInputElement;
         const initial = input.value;
         const pattern = input.pattern;
-        // Для key/hostname/version символ пробела не допускается схемой.
+        // Названия допускают пробелы, управляющий NUL запрещён во всех этих полях.
         new RegExp(pattern, "v");
-        input.value = "invalid value";
+        input.value = "\u0000";
         const rejectsInvalid =
           !input.checkValidity() && input.validity.patternMismatch;
         input.value = initial;
@@ -195,6 +195,22 @@ export async function checkIntegrationPackage(
         };
       }),
     );
+  const pointer = form.locator("input[name$=requiredInputPaths]").first();
+  await expect(pointer).toBeAttached();
+  const pointerValidity = await pointer.evaluate((input: HTMLInputElement) => {
+    const initial = input.value;
+    const validValues = [
+      "/repository_full_name",
+      "repository_full_name",
+      "prefix/repository_full_name",
+    ].map((value) => {
+      input.value = value;
+      return input.checkValidity();
+    });
+    input.value = initial;
+    return validValues;
+  });
+  expect(pointerValidity).toEqual([true, false, false]);
   expect(patterns.length).toBeGreaterThan(0);
   expect(
     patterns.every((result) => result.rejectsInvalid && result.acceptsOriginal),

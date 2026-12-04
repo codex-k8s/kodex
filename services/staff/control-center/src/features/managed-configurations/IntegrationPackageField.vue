@@ -17,6 +17,13 @@ const props = defineProps<{
 const emit = defineEmits<{ "update:modelValue": [value: unknown] }>();
 const fieldId = `integration-package-${useId()}-${props.fieldKey}`;
 const field = computed(() => resolvePackageField(props.schema));
+const inputPattern = computed(() => {
+  const pattern = field.value.pattern;
+  // JSON Schema ищет совпадение в строке. HTML проверяет строку целиком.
+  return pattern === undefined
+    ? undefined
+    : String.raw`[\s\S]*(?:${pattern})[\s\S]*`;
+});
 const record = computed<Record<string, unknown>>(() =>
   props.modelValue &&
   typeof props.modelValue === "object" &&
@@ -267,7 +274,7 @@ function entryLabel(entry: unknown): string {
       :min="field.minimum"
       :max="field.maximum"
       :maxlength="field.maxLength"
-      :pattern="field.pattern"
+      :pattern="inputPattern"
       :step="field.type === 'integer' ? 1 : undefined"
       @input="updateInput"
     />
