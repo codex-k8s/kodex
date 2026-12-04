@@ -80,13 +80,12 @@ describe("IntegrationsPage layout", () => {
     expect(rule).toContain("overflow-wrap: anywhere;");
     expect(rule).not.toContain("overflow: hidden;");
     expect(rule).not.toContain("text-overflow: ellipsis;");
-    expect(connectionsSource).toContain("gap: 8px;");
-    expect(connectionsTemplate).toContain("? 'message'");
+    expect(connectionsSource).toContain(".connection-credentials {");
     expect(connectionsTemplate).toContain(
       ':label="credentialLabel(connection)"',
     );
     expect(connectionsSource).toContain(
-      '"integrations.credentialsNotConfigured"',
+      '"integrations.credentialsMissingShort"',
     );
     expect(connectionsSource).toContain("grant.enabled");
   });

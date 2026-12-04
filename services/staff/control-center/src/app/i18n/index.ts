@@ -2976,6 +2976,7 @@ const ru = {
     credentialsConfigured: "Учётные данные настроены",
     credentialsNotConfigured: "Учётные данные не настроены",
     credentialsReadyShort: "Настроено",
+    credentialsMissingShort: "Не настроено",
     credentialsOptionalShort: "Не требуются",
     personalCredentialLocation: "Настройте личные реквизиты в разделе",
     personalCredentialAction:
@@ -8146,6 +8147,7 @@ const en = {
     credentialsConfigured: "Credentials configured",
     credentialsNotConfigured: "Credentials not configured",
     credentialsReadyShort: "Configured",
+    credentialsMissingShort: "Not configured",
     credentialsOptionalShort: "Not required",
     personalCredentialLocation: "Manage personal credentials in",
     personalCredentialAction: "Check your personal key in My connections.",

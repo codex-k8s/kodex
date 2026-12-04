@@ -38,6 +38,7 @@ const {
   canCancel,
   requiresConnectionRefresh,
 } = model;
+defineExpose({ busy });
 onMounted(() => window.addEventListener("pagehide", model.suspend));
 onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
 </script>

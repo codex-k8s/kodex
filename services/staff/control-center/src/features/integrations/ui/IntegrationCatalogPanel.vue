@@ -76,10 +76,12 @@ function categoryLabel(category: string): string {
           {{ t("integrationsRedesign.catalogTitle") }}
         </h2>
       </div>
-      <slot name="actions" />
-      <span class="result-count">{{
-        t("integrationsRedesign.packageCount", { count: packages.length })
-      }}</span>
+      <div class="catalog-heading-actions">
+        <span class="result-count">{{
+          t("integrationsRedesign.packageCount", { count: packages.length })
+        }}</span>
+        <slot name="actions" />
+      </div>
     </header>
 
     <div class="catalog-toolbar">
@@ -373,7 +375,14 @@ function categoryLabel(category: string): string {
 }
 .panel-heading {
   justify-content: space-between;
-  align-items: flex-start;
+}
+.catalog-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
 }
 .panel-heading h2,
 .panel-heading p,

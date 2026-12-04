@@ -18,6 +18,9 @@ export const approvalConsentMessages = {
     revoke: "Отозвать разрешение",
     more: "Показать ещё",
     empty: "Временных разрешений пока нет",
+    connection: "Подключение",
+    operation: "Операция",
+    callCount: "Вызовы",
     remaining: "Зарезервировано {used} из {total} вызовов",
     expires: "Действует до {at}",
     states: {
@@ -47,6 +50,9 @@ export const approvalConsentMessages = {
     revoke: "Revoke approval",
     more: "Show more",
     empty: "No temporary approvals yet",
+    connection: "Connection",
+    operation: "Operation",
+    callCount: "Calls",
     remaining: "{used} of {total} calls reserved",
     expires: "Expires at {at}",
     states: {

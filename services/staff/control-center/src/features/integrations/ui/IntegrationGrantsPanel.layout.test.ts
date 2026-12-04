@@ -19,7 +19,7 @@ describe("IntegrationGrantsPanel: место для действия в фикс
       const actionWidth = Number(
         /width:\s*(\d+)px/.exec(rule(".grant-table th:nth-child(5)"))?.[1],
       );
-      expect(actionWidth).toBe(144);
+      expect(actionWidth).toBe(96);
       const ratios = [1, 2, 3, 4].map((column) => {
         const match = /width:\s*calc\(\(100% - (\d+)px\) \* ([\d.]+)\)/.exec(
           rule(`.grant-table th:nth-child(${column.toString()})`),
@@ -39,8 +39,8 @@ describe("IntegrationGrantsPanel: место для действия в фикс
         rule(".grant-table th,\n.grant-table td"),
       )?.[1];
       expect(padding).toBe("12");
-      // Нативно измеренная кнопка требует 115px; обе горизонтальные отбивки сохранены.
-      expect(actionWidth - 2 * Number(padding)).toBeGreaterThanOrEqual(115);
+      // Две иконки по 32px и промежуток 2px помещаются внутри отступов ячейки.
+      expect(actionWidth - 2 * Number(padding)).toBeGreaterThanOrEqual(66);
     },
   );
 
@@ -51,14 +51,16 @@ describe("IntegrationGrantsPanel: место для действия в фикс
     expect(rule(".grant-table-scroll")).toContain("min-width: 0");
   });
 
-  it("не заменяет текст действия и не меняет существующий допуск или busy gate", () => {
+  it("сохраняет доступное название, разрешение на отзыв и блокировку во время команды", () => {
     expect(source).toContain("item.enabled &&");
     expect(source).toContain(
       "connectionAllows(item.connection, 'MANAGE_GRANTS')",
     );
     expect(source).toContain(':disabled="busy"');
-    expect(source).toContain('{{ t("integrations.revoke") }}');
+    expect(source).toContain(":aria-label=\"t('integrations.revoke')\"");
     expect(source).toContain("@click=\"emit('revoke', item)\"");
-    expect(rule(".grant-actions .button")).toContain("white-space: nowrap");
+    expect(rule(".grant-action-buttons")).toContain(
+      "justify-content: flex-end",
+    );
   });
 });
