@@ -64,6 +64,9 @@ func writeRPCProblem(writer http.ResponseWriter, err error) {
 		if rpcErrorHasClosedReason(err, "PERSONAL_MODEL_ACCOUNT_REQUIRED") {
 			name = "PERSONAL_MODEL_ACCOUNT_REQUIRED"
 		}
+		if rpcErrorHasClosedReason(err, installationMaintenanceReason) {
+			name = installationMaintenanceReason
+		}
 		if rpcErrorHasClosedReason(err, managedkubernetes.ConfigurationPlanUnsupportedReason) {
 			name = managedkubernetes.ConfigurationPlanUnsupportedReason
 		}

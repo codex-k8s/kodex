@@ -65,6 +65,10 @@ func (repository *Repository) Execute(ctx context.Context, input command.Command
 		return command.Result{}, fmt.Errorf("begin command transaction: %w", errs.ErrUnavailable)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	maintenanceBlocked, err := lockMaintenanceCommand(ctx, tx, input.Kind)
+	if err != nil {
+		return command.Result{}, err
+	}
 	launchProjects, err := lockWorkflowLaunchProjects(ctx, tx, scope, input)
 	if err != nil {
 		return command.Result{}, err
@@ -137,6 +141,9 @@ func (repository *Repository) Execute(ctx context.Context, input command.Command
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return command.Result{}, fmt.Errorf("read idempotency receipt: %w", errs.ErrUnavailable)
+	}
+	if maintenanceBlocked {
+		return command.Result{}, errs.ErrInstallationMaintenance
 	}
 	if preservesMailboxSpecification(input.Kind) {
 		if _, err := tx.Exec(ctx, queryEmailMailboxPublicationLock); err != nil {
@@ -346,6 +353,9 @@ func exposesActorActions(workload string) bool {
 // существующей транзакции, сохраняя nominal payload checks и отклоняя неизвестные kinds как
 // Invalid; не создаёт generic lifecycle mutation либо commit.
 func (repository *Repository) applyCommand(ctx context.Context, tx pgx.Tx, scope scope, input command.Command) (commandOutcome, error) {
+	if input.Kind == command.SetMaintenanceMode {
+		return repository.setMaintenanceMode(ctx, tx, scope, input)
+	}
 	if input.Kind == command.UpdateBranding {
 		return repository.updateBranding(ctx, tx, scope, input)
 	}

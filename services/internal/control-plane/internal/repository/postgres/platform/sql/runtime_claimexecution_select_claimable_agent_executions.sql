@@ -744,6 +744,16 @@ CROSS JOIN LATERAL (
     ) AS possible
 ) scheduling
 WHERE n.organization_id = $1::uuid
+  AND (
+      COALESCE((SELECT NOT enabled FROM control_plane.installation_maintenance WHERE singleton),false)
+      OR EXISTS (
+          SELECT 1
+          FROM control_plane.run_nodes prior_node
+          JOIN control_plane.runtime_leases prior_lease ON prior_lease.node_id=prior_node.id
+            AND prior_lease.run_id=prior_node.run_id AND prior_lease.organization_id=prior_node.organization_id
+          WHERE prior_node.root_run_id=root.id AND prior_node.organization_id=root.organization_id
+      )
+  )
   AND (workspace_storage.id IS NULL OR ($5='SESSION_WORKSPACE_V2' AND workspace_storage.state IN ('EMPTY','CHECKPOINT_READY','RESTORED')))
   AND n.type = 'AGENT_EXECUTION'
   AND n.state = 'QUEUED'

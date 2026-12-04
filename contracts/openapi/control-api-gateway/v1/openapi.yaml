@@ -7068,6 +7068,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdministrationState" }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/administration/maintenance:
+    put:
+      tags: [Administration]
+      operationId: setMaintenanceMode
+      description: Меняет допуск новых запусков в установке с сохранением очереди.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetMaintenanceModeRequest" }
+      responses:
+        "200":
+          description: Версия сохранённого состояния допуска
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version]
+                properties:
+                  version: { type: integer, format: int64, minimum: 1 }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/administration/access/permissions:
     get:
       tags: [Access]
@@ -24406,6 +24431,24 @@ components:
           }
         observedAt: { $ref: "#/components/schemas/Timestamp" }
         releaseUpdate: { $ref: "#/components/schemas/ReleaseUpdateStatus" }
+        maintenance: { $ref: "#/components/schemas/MaintenanceState" }
+
+    SetMaintenanceModeRequest:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: { type: boolean, x-go-type: "*bool" }
+    MaintenanceState:
+      type: object
+      additionalProperties: false
+      required: [enabled, version, changedAt]
+      properties:
+        enabled: { type: boolean }
+        version: { type: integer, format: int64, minimum: 1 }
+        changedAt: { $ref: "#/components/schemas/Timestamp" }
+        activeRuns: { type: integer, format: int64, minimum: 0 }
+        queuedRuns: { type: integer, format: int64, minimum: 0 }
 
     ReleaseUpdateStatus:
       type: object

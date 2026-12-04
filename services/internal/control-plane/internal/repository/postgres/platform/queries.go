@@ -3164,6 +3164,10 @@ func (repository *Repository) GetAdministration(ctx context.Context, principal v
 	}
 	incidentRows.Close()
 	result.ReleaseUpdate = repository.administrationReleaseUpdate(ctx, scope)
+	result.Maintenance, err = repository.administrationMaintenance(ctx, scope)
+	if err != nil {
+		return platformrepo.Administration{}, err
+	}
 	return result, nil
 }
 

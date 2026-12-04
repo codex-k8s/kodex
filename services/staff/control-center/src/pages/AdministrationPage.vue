@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ReleaseUpdatePanel from "@/features/administration/ReleaseUpdatePanel.vue";
+import MaintenancePanel from "@/features/administration/MaintenancePanel.vue";
 import BrandingPanel from "@/features/branding/BrandingPanel.vue";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import { computed, onMounted, ref } from "vue";
@@ -104,6 +105,11 @@ onMounted(() => void load());
             v-if="state.releaseUpdate"
             class="administration-release-update"
             :update="state.releaseUpdate"
+          />
+          <MaintenancePanel
+            v-if="state.maintenance"
+            class="administration-release-update"
+            :state="state.maintenance"
           />
           <BrandingPanel />
           <section class="panel">

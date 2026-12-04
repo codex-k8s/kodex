@@ -51,6 +51,10 @@ const brandingPolicyRevision uint64 = 112
 // personalTelegramPolicyRevision добавляет только три проектные операции с собственным адресом.
 const personalTelegramPolicyRevision uint64 = 113
 
+// maintenancePolicyRevision adds only the installation administration command.
+// maintenancePolicyRevision добавляет только административную команду управления допуском.
+const maintenancePolicyRevision uint64 = 114
+
 // document is the versioned policy envelope written as JSON.
 // document задаёт версионированную оболочку политики в JSON.
 type document struct {
@@ -135,7 +139,7 @@ func main() {
 	if *output == "" || *oidcIssuer == "" || *oidcAudience == "" {
 		fatal("output path, OIDC issuer and audience are required")
 	}
-	if *policyRevision < publishedPolicyRevision || *policyRevision > personalTelegramPolicyRevision {
+	if *policyRevision < publishedPolicyRevision || *policyRevision > maintenancePolicyRevision {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
@@ -147,6 +151,9 @@ func main() {
 		delete(gatewayOperations, controlplaneclient.ReadPersonalTelegramDestinationOperation)
 		delete(gatewayOperations, controlplaneclient.ConfigurePersonalTelegramDestinationOperation)
 		delete(gatewayOperations, controlplaneclient.RevokePersonalTelegramDestinationOperation)
+	}
+	if *policyRevision < maintenancePolicyRevision {
+		delete(gatewayOperations, controlplaneclient.SetMaintenanceModeOperation)
 	}
 	if *policyRevision >= fileCleanupRepairPolicyRevision {
 		gatewayOperations[controlplaneclient.KubernetesFileCleanupRepairOperation] = controlplanev1.ManagedKubernetesFileService_RepairManagedKubernetesFileCleanup_FullMethodName
@@ -317,7 +324,7 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 	switch operationID {
 	case controlplaneclient.ReadBrandingOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
-	case controlplaneclient.UpdateBrandingOperation:
+	case controlplaneclient.UpdateBrandingOperation, controlplaneclient.SetMaintenanceModeOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
 	case "platform.integrations.ssh.setup.begin", "platform.integrations.ssh.setup.get", "platform.integrations.ssh.setup.cancel",
 		"platform.runtime.ssh.setup.resolve", "platform.runtime.ssh.setup.claim", "platform.runtime.ssh.setup.complete",

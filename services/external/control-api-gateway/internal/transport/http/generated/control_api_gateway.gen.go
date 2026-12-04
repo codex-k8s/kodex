@@ -13423,6 +13423,7 @@ type AdministrationState struct {
 	CoreReady        bool                       `json:"coreReady"`
 	CoreSummary      string                     `json:"coreSummary"`
 	Incidents        []Incident                 `json:"incidents"`
+	Maintenance      *MaintenanceState          `json:"maintenance,omitempty"`
 	ObservedAt       Timestamp                  `json:"observedAt"`
 	OptionalAdapters []IntegrationDefinition    `json:"optionalAdapters"`
 	Profile          AdministrationStateProfile `json:"profile"`
@@ -16315,6 +16316,15 @@ type KubernetesToolViewSafeReasonCode string
 
 // KubernetesToolViewState defines model for KubernetesToolView.State.
 type KubernetesToolViewState string
+
+// MaintenanceState defines model for MaintenanceState.
+type MaintenanceState struct {
+	ActiveRuns *int64    `json:"activeRuns,omitempty"`
+	ChangedAt  Timestamp `json:"changedAt"`
+	Enabled    bool      `json:"enabled"`
+	QueuedRuns *int64    `json:"queuedRuns,omitempty"`
+	Version    int64     `json:"version"`
+}
 
 // ManagedConfiguration defines model for ManagedConfiguration.
 type ManagedConfiguration struct {
@@ -19980,6 +19990,11 @@ type SearchResultPage struct {
 	Total         int64          `json:"total"`
 }
 
+// SetMaintenanceModeRequest defines model for SetMaintenanceModeRequest.
+type SetMaintenanceModeRequest struct {
+	Enabled *bool `json:"enabled"`
+}
+
 // ShippedIntegrationDefinitionCopySource defines model for ShippedIntegrationDefinitionCopySource.
 type ShippedIntegrationDefinitionCopySource struct {
 	DefinitionVersion string `json:"definitionVersion"`
@@ -21180,6 +21195,13 @@ type ListAccessSubjectsParams struct {
 	PageSize  *PageSize          `form:"pageSize,omitempty" json:"pageSize,omitempty"`
 	PageToken *PageToken         `form:"pageToken,omitempty" json:"pageToken,omitempty"`
 	Kind      *AccessSubjectKind `form:"kind,omitempty" json:"kind,omitempty"`
+}
+
+// SetMaintenanceModeParams defines parameters for SetMaintenanceMode.
+type SetMaintenanceModeParams struct {
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
 }
 
 // ListPlatformMembershipsParams defines parameters for ListPlatformMemberships.
@@ -23846,6 +23868,9 @@ type CreateAccessRoleJSONRequestBody = AccessRoleInput
 // CreateAccessRoleVersionJSONRequestBody defines body for CreateAccessRoleVersion for application/json ContentType.
 type CreateAccessRoleVersionJSONRequestBody = AccessRoleInput
 
+// SetMaintenanceModeJSONRequestBody defines body for SetMaintenanceMode for application/json ContentType.
+type SetMaintenanceModeJSONRequestBody = SetMaintenanceModeRequest
+
 // AddPlatformMembershipJSONRequestBody defines body for AddPlatformMembership for application/json ContentType.
 type AddPlatformMembershipJSONRequestBody = PlatformMembershipCreateInput
 
@@ -25925,6 +25950,9 @@ type ServerInterface interface {
 
 	// (GET /api/v1/administration/access/subjects)
 	ListAccessSubjects(w http.ResponseWriter, r *http.Request, params ListAccessSubjectsParams)
+
+	// (PUT /api/v1/administration/maintenance)
+	SetMaintenanceMode(w http.ResponseWriter, r *http.Request, params SetMaintenanceModeParams)
 
 	// (GET /api/v1/administration/members)
 	ListPlatformMemberships(w http.ResponseWriter, r *http.Request, params ListPlatformMembershipsParams)
@@ -28136,6 +28164,103 @@ func (siw *ServerInterfaceWrapper) ListAccessSubjects(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListAccessSubjects(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetMaintenanceMode operation middleware
+func (siw *ServerInterfaceWrapper) SetMaintenanceMode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetMaintenanceModeParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetMaintenanceMode(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -61282,6 +61407,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/access/roles/{roleRef}/versions", wrapper.ListAccessRoleVersions)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/administration/access/roles/{roleRef}/versions", wrapper.CreateAccessRoleVersion)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/access/subjects", wrapper.ListAccessSubjects)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/maintenance", wrapper.SetMaintenanceMode)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/members", wrapper.ListPlatformMemberships)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/administration/members", wrapper.AddPlatformMembership)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/administration/members/{membershipRef}", wrapper.RemovePlatformMembership)

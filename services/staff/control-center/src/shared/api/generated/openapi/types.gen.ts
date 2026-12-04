@@ -6026,6 +6026,19 @@ export type AdministrationState = {
     incidents: Array<Incident>;
     observedAt: Timestamp;
     releaseUpdate?: ReleaseUpdateStatus;
+    maintenance?: MaintenanceState;
+};
+
+export type SetMaintenanceModeRequest = {
+    enabled: boolean;
+};
+
+export type MaintenanceState = {
+    enabled: boolean;
+    version: number;
+    changedAt: Timestamp;
+    activeRuns?: number;
+    queuedRuns?: number;
 };
 
 export type ReleaseUpdateStatus = {
@@ -15644,6 +15657,38 @@ export type GetAdministrationResponses = {
 };
 
 export type GetAdministrationResponse = GetAdministrationResponses[keyof GetAdministrationResponses];
+
+export type SetMaintenanceModeData = {
+    body: SetMaintenanceModeRequest;
+    headers: {
+        'X-CSRF-Token': string;
+        'Idempotency-Key': string;
+        'If-Match': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/administration/maintenance';
+};
+
+export type SetMaintenanceModeErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type SetMaintenanceModeError = SetMaintenanceModeErrors[keyof SetMaintenanceModeErrors];
+
+export type SetMaintenanceModeResponses = {
+    /**
+     * Версия сохранённого состояния допуска
+     */
+    200: {
+        version: number;
+    };
+};
+
+export type SetMaintenanceModeResponse = SetMaintenanceModeResponses[keyof SetMaintenanceModeResponses];
 
 export type ListPermissionRegistryData = {
     body?: never;

@@ -4301,6 +4301,7 @@ const (
 	PlatformCommandService_RejectManagedConfigurationGitWriteBack_FullMethodName    = "/controlplane.v1.PlatformCommandService/RejectManagedConfigurationGitWriteBack"
 	PlatformCommandService_CancelManagedConfigurationGitWriteBack_FullMethodName    = "/controlplane.v1.PlatformCommandService/CancelManagedConfigurationGitWriteBack"
 	PlatformCommandService_UpdateBranding_FullMethodName                            = "/controlplane.v1.PlatformCommandService/UpdateBranding"
+	PlatformCommandService_SetMaintenanceMode_FullMethodName                        = "/controlplane.v1.PlatformCommandService/SetMaintenanceMode"
 )
 
 // PlatformCommandServiceClient is the client API for PlatformCommandService service.
@@ -4494,6 +4495,7 @@ type PlatformCommandServiceClient interface {
 	RejectManagedConfigurationGitWriteBack(ctx context.Context, in *RejectManagedConfigurationGitWriteBackRequest, opts ...grpc.CallOption) (*RejectManagedConfigurationGitWriteBackResponse, error)
 	CancelManagedConfigurationGitWriteBack(ctx context.Context, in *CancelManagedConfigurationGitWriteBackRequest, opts ...grpc.CallOption) (*CancelManagedConfigurationGitWriteBackResponse, error)
 	UpdateBranding(ctx context.Context, in *UpdateBrandingRequest, opts ...grpc.CallOption) (*UpdateBrandingResponse, error)
+	SetMaintenanceMode(ctx context.Context, in *SetMaintenanceModeRequest, opts ...grpc.CallOption) (*SetMaintenanceModeResponse, error)
 }
 
 type platformCommandServiceClient struct {
@@ -6331,6 +6333,16 @@ func (c *platformCommandServiceClient) UpdateBranding(ctx context.Context, in *U
 	return out, nil
 }
 
+func (c *platformCommandServiceClient) SetMaintenanceMode(ctx context.Context, in *SetMaintenanceModeRequest, opts ...grpc.CallOption) (*SetMaintenanceModeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetMaintenanceModeResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_SetMaintenanceMode_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PlatformCommandServiceServer is the server API for PlatformCommandService service.
 // All implementations must embed UnimplementedPlatformCommandServiceServer
 // for forward compatibility.
@@ -6522,6 +6534,7 @@ type PlatformCommandServiceServer interface {
 	RejectManagedConfigurationGitWriteBack(context.Context, *RejectManagedConfigurationGitWriteBackRequest) (*RejectManagedConfigurationGitWriteBackResponse, error)
 	CancelManagedConfigurationGitWriteBack(context.Context, *CancelManagedConfigurationGitWriteBackRequest) (*CancelManagedConfigurationGitWriteBackResponse, error)
 	UpdateBranding(context.Context, *UpdateBrandingRequest) (*UpdateBrandingResponse, error)
+	SetMaintenanceMode(context.Context, *SetMaintenanceModeRequest) (*SetMaintenanceModeResponse, error)
 	mustEmbedUnimplementedPlatformCommandServiceServer()
 }
 
@@ -7071,6 +7084,9 @@ func (UnimplementedPlatformCommandServiceServer) CancelManagedConfigurationGitWr
 }
 func (UnimplementedPlatformCommandServiceServer) UpdateBranding(context.Context, *UpdateBrandingRequest) (*UpdateBrandingResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateBranding not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) SetMaintenanceMode(context.Context, *SetMaintenanceModeRequest) (*SetMaintenanceModeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetMaintenanceMode not implemented")
 }
 func (UnimplementedPlatformCommandServiceServer) mustEmbedUnimplementedPlatformCommandServiceServer() {
 }
@@ -10287,6 +10303,24 @@ func _PlatformCommandService_UpdateBranding_Handler(srv interface{}, ctx context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformCommandService_SetMaintenanceMode_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetMaintenanceModeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).SetMaintenanceMode(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_SetMaintenanceMode_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).SetMaintenanceMode(ctx, req.(*SetMaintenanceModeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PlatformCommandService_ServiceDesc is the grpc.ServiceDesc for PlatformCommandService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -10993,6 +11027,10 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpdateBranding",
 			Handler:    _PlatformCommandService_UpdateBranding_Handler,
+		},
+		{
+			MethodName: "SetMaintenanceMode",
+			Handler:    _PlatformCommandService_SetMaintenanceMode_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

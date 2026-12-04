@@ -1915,6 +1915,16 @@ type BrandingInput struct {
 	LogoImage   []byte
 }
 
+// SetMaintenanceMode changes admission for the installation without starting an update or cancelling work.
+// SetMaintenanceMode меняет допуск установки без запуска обновления и отмены активной работы.
+const SetMaintenanceMode Kind = "SET_MAINTENANCE_MODE"
+
+// MaintenanceModeInput carries the explicit requested state; the command envelope supplies the expected version.
+// MaintenanceModeInput содержит выбранное состояние; ожидаемая версия передаётся в конверте команды.
+type MaintenanceModeInput struct {
+	Enabled bool
+}
+
 // Result aggregates optional owner-command outputs, including replay receipts and internal runtime
 // values. It is not an exclusive union or a universally safe transport response: each boundary must
 // select its typed projection, and Duplicate does not authorize repeating an effect.
@@ -1924,6 +1934,7 @@ type BrandingInput struct {
 // повторить эффект.
 type Result struct {
 	BrandingVersion       int64 `json:"brandingVersion,omitempty"`
+	MaintenanceVersion    int64 `json:"maintenanceVersion,omitempty"`
 	EmailMailboxOwnership *entity.EmailMailboxOwnershipView
 	// PersonalTelegramDestination holds the safe, owner-scoped receipt of a setup change.
 	// PersonalTelegramDestination хранит безопасную квитанцию изменения в области владельца.

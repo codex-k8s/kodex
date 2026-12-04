@@ -321,6 +321,7 @@ service PlatformCommandService {
   rpc RejectManagedConfigurationGitWriteBack(RejectManagedConfigurationGitWriteBackRequest) returns (RejectManagedConfigurationGitWriteBackResponse);
   rpc CancelManagedConfigurationGitWriteBack(CancelManagedConfigurationGitWriteBackRequest) returns (CancelManagedConfigurationGitWriteBackResponse);
   rpc UpdateBranding(UpdateBrandingRequest) returns (UpdateBrandingResponse);
+  rpc SetMaintenanceMode(SetMaintenanceModeRequest) returns (SetMaintenanceModeResponse);
 }
 
 // Только integration-gateway; proposal branch и PR имеют отдельные effect receipts.
@@ -2231,6 +2232,7 @@ message AdministrationState {
   repeated Incident incidents = 7;
   google.protobuf.Timestamp observed_at = 8;
   ReleaseUpdateStatus release_update = 9;
+  MaintenanceState maintenance = 10;
 }
 
 message GetBootstrapStateRequest {}
@@ -10378,6 +10380,27 @@ message UpdateBrandingRequest {
 }
 message UpdateBrandingResponse {
   int64 version = 1;
+}
+
+// SetMaintenanceModeRequest явно включает или выключает допуск с ожидаемой версией.
+message SetMaintenanceModeRequest {
+  MutationContext mutation = 1;
+  optional bool enabled = 2;
+}
+
+// SetMaintenanceModeResponse возвращает версию, записанную в квитанции команды.
+message SetMaintenanceModeResponse {
+  int64 version = 1;
+}
+
+// MaintenanceState доступно только администраторам организации установки.
+message MaintenanceState {
+  bool enabled = 1;
+  int64 version = 2;
+  google.protobuf.Timestamp changed_at = 3;
+  // Числа активных и ожидающих запусков вычисляются только при закрытом допуске.
+  optional int64 active_runs = 4;
+  optional int64 queued_runs = 5;
 }
 
 // ReleaseUpdateStatus содержит безопасное наблюдение только для администратора организации.
