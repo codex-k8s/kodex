@@ -148,6 +148,10 @@ func (repository *Repository) authorizeTelegramSubscriptionTx(ctx context.Contex
 		if readErr != nil {
 			return readErr
 		}
+		if subjectID != "" {
+			// Пользователь может отозвать собственное согласие, даже если доступ к прежнему боту уже снят.
+			return nil
+		}
 		connectionRef = row.view.ConnectionRef
 	}
 	return repository.requireTelegramSubscriptionConnectionTx(ctx, tx, current, connectionRef, projectID, subjectID)
@@ -347,8 +351,10 @@ func (repository *Repository) GetTelegramSubscription(ctx context.Context, p val
 	if err != nil {
 		return nil, false, err
 	}
-	if err := repository.requireTelegramSubscriptionConnectionTx(ctx, tx, current, row.view.ConnectionRef, projectID, subjectID); err != nil {
-		return nil, false, err
+	if subjectID == "" {
+		if err := repository.requireTelegramSubscriptionConnectionTx(ctx, tx, current, row.view.ConnectionRef, projectID, subjectID); err != nil {
+			return nil, false, err
+		}
 	}
 	row.view.CanManage = true
 	if err := tx.Commit(ctx); err != nil {

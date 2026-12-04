@@ -207,4 +207,16 @@ func TestTelegramNotificationAudiencesComponent(t *testing.T) {
 	if _, err := service.ConfigureTelegramSubscription(ctx, personalOwner, renew, proposal); !errors.Is(err, errs.ErrNotFound) && !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("personal receipt replay bypassed revoked connection permission: %v", err)
 	}
+	readOwner := personalOwner
+	readOwner.Permission = "platform.query.telegram-subscription.get"
+	prior, canManage, err := service.GetTelegramSubscription(ctx, readOwner, project, true)
+	if err != nil || !canManage || prior == nil || prior.Ref != theirs.Ref || prior.State == "ACTIVE" {
+		t.Fatal("revoked service connection hid the member's own inactive subscription", err)
+	}
+	release := value.Mutation{IdempotencyKey: "telegram-audiences-detach-revoked-bot", ExpectedVersion: &prior.Version}
+	detached, err := service.ConfigureTelegramSubscription(ctx, personalOwner, release,
+		port.TelegramSubscriptionConfigure{ProjectRef: project, Personal: true, Enabled: false})
+	if err != nil || detached.Enabled || detached.Ref != theirs.Ref {
+		t.Fatal("member could not detach a previously revoked service destination", err)
+	}
 }

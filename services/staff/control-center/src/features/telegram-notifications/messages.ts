@@ -35,8 +35,7 @@ export const telegramNotificationsMessages = {
     loading: "Проверяем подписку…",
     absent: "Подписка не настроена.",
     readonly: "Для изменения нужны права управления проектом и подключением.",
-    personalReadonly:
-      "Для изменения нужен доступ к проекту и управлению подключением.",
+    personalReadonly: "Для настройки личного канала нужен доступ к проекту.",
     connection: "Сервисное подключение",
     choose: "Выберите проверенного бота и чат",
     noConnections:
@@ -131,7 +130,7 @@ export const telegramNotificationsMessages = {
     readonly:
       "Managing the project and the connection is required to make changes.",
     personalReadonly:
-      "Access to the project and permission to manage the connection are required.",
+      "Access to the project is required to set up a personal channel.",
     connection: "Service connection",
     choose: "Select a verified bot and chat",
     noConnections:
