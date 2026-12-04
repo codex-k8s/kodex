@@ -325,13 +325,7 @@ describe("AssistantWorkspace layout", () => {
   });
 
   it("не перекрывает отправку в панели запуска и действия в модалках", () => {
-    const rule = styles
-      .split(
-        ':global(body:has([aria-modal="true"], .run-activity-overlay) .assistant-fab) {',
-      )[1]
-      ?.split("}")[0];
-    expect(rule).toContain("visibility: hidden");
-    expect(rule).toContain("pointer-events: none");
+    expect(template).toMatch(/v-show="!open"\s+ref="fab"/);
     const compiled = compileStyle({
       source: styles.replace("<style scoped>", "").replace("</style>", ""),
       filename: "AssistantWorkspace.vue",
@@ -339,12 +333,13 @@ describe("AssistantWorkspace layout", () => {
       scoped: true,
     });
     expect(compiled.errors).toEqual([]);
-    expect(compiled.code).toContain(
-      'body:has([aria-modal="true"], .run-activity-overlay) .assistant-fab {',
-    );
-    expect(compiled.code).not.toContain(
-      'body:has([aria-modal="true"], .run-activity-overlay) {',
-    );
+    const selector =
+      'body:has([aria-modal="true"]:not(.assistant-drawer), .run-activity-overlay)';
+    const css = compiled.code.replace(/\s+/g, " ");
+    const rule = css.split(`${selector} .assistant-fab {`)[1]?.split("}")[0];
+    expect(rule).toContain("visibility: hidden");
+    expect(rule).toContain("pointer-events: none");
+    expect(css).not.toContain(`${selector} {`);
     const formSlot = template
       .split('class="assistant-form-slot"')[1]
       ?.split(">\n")[0];

@@ -730,6 +730,7 @@ onBeforeUnmount(() => {
         <Search :size="19" aria-hidden="true" />
       </button>
       <div class="topbar-actions">
+        <div id="assistant-launcher-slot" class="assistant-launcher-slot" />
         <RouterLink class="decision-link" to="/decisions">
           <KeyRound :size="17" aria-hidden="true" />
           <span class="decision-link__label">{{ $t("nav.decisions") }}</span>
@@ -902,6 +903,7 @@ onBeforeUnmount(() => {
       >
     </nav>
     <AssistantWorkspace
+      launcher-target="#assistant-launcher-slot"
       :context="assistantContext.descriptor"
       :project-ref="assistantContext.projectRef"
       :live="realtime.platformState.state === 'live'"

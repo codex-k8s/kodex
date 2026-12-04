@@ -145,6 +145,7 @@ const props = withDefaults(
     projectRef?: string;
     live?: boolean;
     runEvents?: readonly RunEvent[];
+    launcherTarget?: string;
   }>(),
   { live: false, runEvents: () => [] },
 );
@@ -953,7 +954,7 @@ function restoreAssistantCloseFocus(): void {
     );
   }
   if (available(fab.value)) {
-    fab.value?.focus();
+    fab.value?.focus({ preventScroll: true });
     return;
   }
   const runAction = document.querySelector<HTMLButtonElement>(
@@ -1840,17 +1841,22 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <button
-    ref="fab"
-    class="assistant-fab"
-    type="button"
-    :aria-label="$t('assistant.open')"
-    :aria-expanded="open"
-    aria-controls="assistant-workspace"
-    @click="show"
-  >
-    <Sparkles :size="24" aria-hidden="true" />
-  </button>
+  <Teleport :to="launcherTarget || 'body'" :disabled="!launcherTarget" defer>
+    <button
+      v-show="!open"
+      ref="fab"
+      class="assistant-fab"
+      :class="{ 'assistant-fab--toolbar': launcherTarget }"
+      type="button"
+      :aria-label="$t('assistant.open')"
+      :title="$t('assistant.open')"
+      :aria-expanded="open"
+      aria-controls="assistant-workspace"
+      @click="show"
+    >
+      <Sparkles :size="24" aria-hidden="true" />
+    </button>
+  </Teleport>
 
   <div
     v-if="open"
@@ -3281,8 +3287,27 @@ onBeforeUnmount(() => {
 .assistant-fab:focus-visible {
   filter: brightness(0.94);
 }
+@media (min-width: 901px) {
+  .assistant-fab--toolbar {
+    position: static;
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    box-shadow: none;
+  }
+  .assistant-fab--toolbar svg {
+    width: 20px;
+    height: 20px;
+  }
+}
 /* Контекстная панель и модалка не должны делить кнопки с помощником. */
-:global(body:has([aria-modal="true"], .run-activity-overlay) .assistant-fab) {
+:global(
+  body:has([aria-modal="true"]:not(.assistant-drawer), .run-activity-overlay)
+    .assistant-fab
+) {
   visibility: hidden;
   pointer-events: none;
 }

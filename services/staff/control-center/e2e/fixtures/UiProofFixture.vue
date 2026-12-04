@@ -51,10 +51,8 @@ const context = {
   allowedOperations: [],
 };
 const assistant = useAssistantStore();
-if (assistantImportFixture) {
-  selectProjectRef(context.entityRef);
-  assistant.setContext(context, context.entityRef);
-}
+assistant.setContext(context, context.entityRef);
+if (assistantImportFixture) selectProjectRef(context.entityRef);
 const historyRequests = ref(0);
 const pickerRequests = ref(0);
 const selected = ref<string | null>(null);
@@ -284,7 +282,9 @@ async function loadPage(_query: string, cursor: string | undefined) {
       "
     />
     <RunsBoard :runs="[]" />
+    <header id="ui-proof-assistant-launcher" />
     <AssistantWorkspace
+      launcher-target="#ui-proof-assistant-launcher"
       :context="context"
       project-ref="project_fixture"
       :live="projectAssistantFixture"
