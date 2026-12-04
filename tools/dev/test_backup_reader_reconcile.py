@@ -55,7 +55,7 @@ class BackupReaderReconcile(unittest.TestCase):
             env = {"PATH": str(root) + ":/usr/bin:/bin", "TRACE": str(trace),
                    "PGPASSWORD_FILE": "/fixture/bootstrap", "PGUSER": "postgres",
                    "KODEX_RPC_PROFILE": profile, "KODEX_RUNTIME_CREDENTIAL_SCOPE": scope,
-                   "EXPECTED_ROLES": "1" if scope == "backup-reader" else "2" if profile == "trusted-cluster" else "22",
+                   "EXPECTED_ROLES": "1" if scope == "backup-reader" else "2" if profile == "trusted-cluster" else "23",
                    **flags}
             result = subprocess.run(["/bin/sh", str(SCRIPT)], env=env, capture_output=True, timeout=10)
             calls = [json.loads(line) for line in trace.read_text().splitlines()] if trace.exists() else []
@@ -102,8 +102,8 @@ class BackupReaderReconcile(unittest.TestCase):
         self.assertNotIn(b"invalid!", result.stdout + result.stderr)
 
     def test_full_profiles_keep_existing_role_registry(self):
-        """Обычный deployment сохраняет точные наборы2/22 ролей и прежнюю authority-проверку."""
-        for profile, count in (("trusted-cluster", 2), ("protected", 22)):
+        """Обычный deployment сохраняет точные наборы 2/23 ролей и прежнюю authority-проверку."""
+        for profile, count in (("trusted-cluster", 2), ("protected", 23)):
             with self.subTest(profile=profile):
                 result, calls = self.run_script(scope="all", profile=profile)
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
