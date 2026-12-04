@@ -9,6 +9,7 @@ import {
   watch,
 } from "vue";
 import { useI18n } from "vue-i18n";
+import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useSessionStore } from "@/features/session/store";
 import { idempotencyKey } from "@/shared/api/mutation";
 import type { RuntimeSecret } from "./model";
@@ -455,10 +456,10 @@ onMounted(() => void restore());
     >
       {{ t("runtimeSecrets.draft.restorePlan") }}
     </button>
-    <p>
+    <p v-if="!plan || plan.total > 0">
       {{
         t(
-          plan?.state === "APPLIED"
+          draft.state === "PUBLISHED" || plan?.state === "APPLIED"
             ? "runtimeSecrets.draft.publishedHelp"
             : "runtimeSecrets.draft.impactHelp",
         )
@@ -488,7 +489,10 @@ onMounted(() => void restore());
             },
           )
         }}
-        · {{ plan.state }}
+        <StatusBadge :state="plan.state" />
+      </p>
+      <p v-if="plan.total === 0">
+        {{ t("runtimeSecrets.draft.emptyPlan") }}
       </p>
       <button
         v-if="plan.state === 'PREPARED' && selected.length"
@@ -498,7 +502,7 @@ onMounted(() => void restore());
       >
         {{ t("runtimeSecrets.draft.clearSelection") }}
       </button>
-      <label class="field"
+      <label v-if="plan.total > 0" class="field"
         ><span>{{ t("runtimeSecrets.draft.searchConsumers") }}</span
         ><input
           v-model="query"
@@ -507,13 +511,22 @@ onMounted(() => void restore());
           type="search"
           :disabled="busy || pending"
       /></label>
-      <button class="button" :disabled="busy" @click="refresh()">
-        {{ t("common.refresh") }}
+      <button
+        v-if="plan.total > 0"
+        class="button"
+        :disabled="busy"
+        @click="refresh()"
+      >
+        {{ t("runtimeSecrets.draft.refreshConsumers") }}
       </button>
-      <p v-if="page">
+      <p v-if="page && plan.total > 0">
         {{ t("runtimeSecrets.draft.visibleTotal", { total: page.total }) }}
       </p>
-      <ul v-if="page" ref="impactList" class="draft-impact__items">
+      <ul
+        v-if="page && plan.total > 0"
+        ref="impactList"
+        class="draft-impact__items"
+      >
         <li
           v-for="(item, index) in page.items"
           :key="item.ref"
@@ -537,7 +550,7 @@ onMounted(() => void restore());
               }}</span
             >
           </label>
-          <span>{{ item.outcome }}</span>
+          <span>{{ t(`runtimeSecrets.draft.outcomes.${item.outcome}`) }}</span>
           <small v-if="item.resultEnvironmentVersionRef">{{
             item.resultEnvironmentVersionRef
           }}</small>
@@ -553,28 +566,32 @@ onMounted(() => void restore());
           aria-hidden="true"
         />
       </ul>
-      <button
+      <div
         v-if="plan.state === 'PREPARED' || pending"
-        class="button button--primary"
-        :disabled="!canPublish"
-        @click="publish(true)"
+        class="draft-impact__actions"
       >
-        {{
-          t(
+        <button
+          class="button button--primary"
+          :disabled="!canPublish"
+          @click="publish(selected.length > 0)"
+        >
+          {{
             pending
-              ? "runtimeSecrets.draft.retry"
-              : "runtimeSecrets.draft.publish",
-          )
-        }}
-      </button>
-      <button
-        v-if="plan.state === 'PREPARED' && !pending"
-        class="button"
-        :disabled="!canPublish"
-        @click="publish(false)"
-      >
-        {{ t("runtimeSecrets.draft.publishOnly") }}
-      </button>
+              ? t("runtimeSecrets.draft.retry")
+              : selected.length
+                ? t("runtimeSecrets.draft.publish")
+                : t("runtimeSecrets.draft.publishOnly")
+          }}
+        </button>
+        <button
+          v-if="!pending && selected.length > 0"
+          class="button"
+          :disabled="!canPublish"
+          @click="publish(false)"
+        >
+          {{ t("runtimeSecrets.draft.publishOnly") }}
+        </button>
+      </div>
     </template>
   </section>
 </template>
@@ -584,6 +601,11 @@ onMounted(() => void restore());
   display: grid;
   gap: 12px;
   min-width: 0;
+}
+.draft-impact__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 .draft-impact__items {
   display: grid;

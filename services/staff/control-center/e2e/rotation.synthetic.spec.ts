@@ -217,26 +217,39 @@ for (const width of [390, 2900]) {
     await dialog
       .getByRole("button", { name: "Подготовить план влияния", exact: true })
       .click();
-    await expect(dialog.getByRole("checkbox")).toHaveCount(3);
-    await dialog
-      .getByRole("button", {
-        name: "Опубликовать и применить выбранное",
+    const consumers = dialog.getByRole("checkbox");
+    await expect(consumers).toHaveCount(3);
+    const publishSelected = dialog.getByRole("button", {
+      name: "Опубликовать и применить выбранное",
+      exact: true,
+    });
+    for (const consumer of await consumers.all()) await consumer.uncheck();
+    await expect(publishSelected).toHaveCount(0);
+    await expect(
+      dialog.getByRole("button", {
+        name: "Опубликовать без замены",
         exact: true,
-      })
-      .click();
-    await expect(dialog).toContainText("PUBLISHED");
+      }),
+    ).toHaveCount(1);
+    for (const consumer of await consumers.all()) await consumer.check();
+    await publishSelected.click();
+    await expect(
+      dialog.getByText("Опубликован", { exact: true }),
+    ).toBeVisible();
     await expect(dialog).toContainText("published_environment_rotation");
     await expect(page).toHaveURL(/planRef=plan_rotation/);
     await page.reload();
     dialog = page.getByRole("dialog");
-    await expect(dialog).toContainText("PUBLISHED");
+    await expect(
+      dialog.getByText("Опубликован", { exact: true }),
+    ).toBeVisible();
     await expect(dialog.locator("dl")).toContainText(
       /Версия черновика\s*3\s*Опубликованная ревизия\s*4/,
     );
     await expect(dialog).not.toContainText("Выбрано: 0");
     await expect(dialog).toContainText("published_environment_rotation");
-    await expect(dialog).toContainText("CONFLICT");
-    await expect(dialog).toContainText("FORBIDDEN");
+    await expect(dialog).toContainText("Потребитель изменился");
+    await expect(dialog).toContainText("Нет прав для замены");
     await expect(page.getByTestId("rotation-published")).toHaveText(
       "secret_rotation · 4",
     );

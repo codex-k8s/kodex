@@ -13,6 +13,7 @@ import {
   createRuntimeSecret,
   loadRuntimeSecretPage,
   normalizeRuntimeSecretProblem,
+  readRuntimeSecret,
   revokeRuntimeSecret,
   rotateRuntimeSecret,
 } from "./api";
@@ -295,9 +296,28 @@ export const useRuntimeSecretsStore = defineStore("runtime-secrets", () => {
     );
   }
 
-  function acceptPublication(secret: RuntimeSecret): void {
-    if (!resourceScope.value) return;
-    retainReceipt(checkedReceipt(secret, resourceScope.value));
+  async function acceptPublication(secret: RuntimeSecret): Promise<void> {
+    const scope = resourceScope.value;
+    if (!scope) return;
+    const receipt = checkedReceipt(secret, scope);
+    retainReceipt(receipt);
+
+    // Квитанция подтверждает запись. Действия возвращает актуальное чтение секрета.
+    const current = generation;
+    const signal = requestSignal();
+    try {
+      const readback = await readRuntimeSecret(receipt.ref, scope, signal);
+      if (current !== generation || signal.aborted) return;
+      if (
+        readback.version < receipt.version ||
+        readback.currentRevision < receipt.currentRevision
+      )
+        return;
+      retainReceipt(readback);
+    } catch (error) {
+      if (current === generation && !signal.aborted)
+        mutationProblem.value = normalizeRuntimeSecretProblem(error);
+    }
   }
 
   function clearMutationProblem(): void {

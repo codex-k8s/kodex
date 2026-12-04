@@ -1,4 +1,9 @@
 import { expect, test } from "@playwright/test";
+import {
+  forwardSyntheticStaticRequest,
+  handleSyntheticRuntimeRequest,
+} from "./synthetic-runtime-route";
+
 for (const width of [390, 768, 1280, 1440, 1920, 2560, 2900]) {
   for (const locale of ["ru", "en"]) {
     test(`Интерфейс MVP: ${String(width)}px ${locale}`, async ({ page }) => {
@@ -7,19 +12,13 @@ for (const width of [390, 768, 1280, 1440, 1920, 2560, 2900]) {
       page.on("pageerror", (error) => failures.push(error.message));
       await page.route("**/*", async (route) => {
         const url = new URL(route.request().url());
-        if (
-          url.origin !== "https://kodex.test" ||
-          url.pathname.startsWith("/api/")
-        ) {
+        if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+        if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
           failures.push(`Unexpected request ${url.pathname}`);
           await route.abort();
           return;
         }
-        await route.fulfill({
-          response: await route.fetch({
-            url: `http://127.0.0.1:43122${url.pathname}${url.search}`,
-          }),
-        });
+        await forwardSyntheticStaticRequest(route);
       });
       await page.goto(`/e2e/fixtures/ui-proof.html?locale=${locale}`);
       await expect(page.locator("[data-history-requests]")).toHaveText("0");

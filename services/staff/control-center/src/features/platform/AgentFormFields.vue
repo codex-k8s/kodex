@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, useId, watch } from "vue";
 
-import { isAgentDraftComplete } from "@/features/platform/agent-form";
+import {
+  agentRuntimeOptions,
+  isAgentDraftComplete,
+} from "@/features/platform/agent-form";
 import type { RuntimeSelection } from "@/shared/api/generated/openapi/types.gen";
 import type { AppProblem } from "@/shared/api/problem";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
@@ -19,11 +22,13 @@ const props = withDefaults(
     disabled?: boolean;
     runtimeExpanded?: boolean;
     allowDefaultRuntime?: boolean;
+    focusName?: boolean;
   }>(),
   {
     disabled: false,
     runtimeExpanded: false,
     allowDefaultRuntime: false,
+    focusName: false,
   },
 );
 const emit = defineEmits<{
@@ -39,6 +44,8 @@ const purposeId = useId();
 const roleDescriptionId = useId();
 const instructionsId = useId();
 const runtimeId = useId();
+const runtimeHelpId = useId();
+const runtimeOptions = computed(() => agentRuntimeOptions(props.runtimes));
 const valid = computed(
   () =>
     isAgentDraftComplete({
@@ -65,6 +72,7 @@ watch(valid, (value) => emit("valid", value), { immediate: true });
         :name="nameId"
         :value="name"
         :disabled="disabled"
+        :data-dialog-initial-focus="focusName || undefined"
         required
         maxlength="120"
         @input="
@@ -116,14 +124,15 @@ watch(valid, (value) => emit("valid", value), { immediate: true });
     </label>
     <details class="field--wide advanced-settings" :open="runtimeExpanded">
       <summary>{{ $t("common.advanced") }}</summary>
-      <label class="field" :for="runtimeId">
-        <span>{{ $t("agents.runtime") }}</span>
+      <div class="field">
+        <label :for="runtimeId">{{ $t("agents.runtime") }}</label>
         <select
           :id="runtimeId"
           :name="runtimeId"
           :value="runtimeRef"
           :disabled="disabled"
           :required="!allowDefaultRuntime"
+          :aria-describedby="runtimeHelpId"
           @change="
             emit(
               'update:runtimeRef',
@@ -139,15 +148,15 @@ watch(valid, (value) => emit("valid", value), { immediate: true });
             }}
           </option>
           <option
-            v-for="runtime in runtimes.filter((item) => item.ready)"
+            v-for="runtime in runtimeOptions"
             :key="runtime.ref"
             :value="runtime.ref"
           >
-            {{ runtime.name }}
+            {{ runtime.label }}
           </option>
         </select>
-        <small>{{ $t("agents.runtimeHelp") }}</small>
-      </label>
+        <small :id="runtimeHelpId">{{ $t("agents.runtimeHelp") }}</small>
+      </div>
       <ProblemNotice v-if="runtimeProblem" :problem="runtimeProblem" compact />
     </details>
   </div>

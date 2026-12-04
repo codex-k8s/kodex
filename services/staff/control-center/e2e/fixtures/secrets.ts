@@ -249,7 +249,7 @@ export async function checkSecretEditor(
   await expect(page).toHaveURL(/planRef=plan_synthetic/);
   await page.reload();
   await expect(dialog).toContainText("new_environment_synthetic");
-  await expect(dialog).toContainText("PUBLISHED");
+  await expect(dialog.getByText("Опубликован", { exact: true })).toBeVisible();
   await dialog
     .getByRole("button", { name: "Закрыть", exact: true })
     .first()

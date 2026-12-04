@@ -6,6 +6,7 @@ import { idempotencyKey } from "@/shared/api/mutation";
 import type { AppProblem } from "@/shared/api/problem";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useUnsavedChanges } from "@/shared/ui/unsaved-changes";
 import { requestConfirmation } from "@/shared/ui/confirmation";
 import type {
@@ -54,7 +55,7 @@ function published(value: RuntimeSecretDraft, secret: RuntimeSecret): void {
   emit("saved", value);
   emit("published", secret);
 }
-const { t } = useI18n();
+const { locale, t } = useI18n();
 const reauthSuggestion = shallowRef<RuntimeSecretDraftSuggestion | undefined>(
   props.suggestion,
 );
@@ -358,7 +359,7 @@ onBeforeUnmount(() => {
       <strong>{{ draft.name }}</strong>
       <dl>
         <dt>{{ t("runtimeSecrets.draft.state") }}</dt>
-        <dd>{{ draft.state }}</dd>
+        <dd><StatusBadge :state="draft.state" /></dd>
         <dt>{{ t("runtimeSecrets.draft.reference") }}</dt>
         <dd>{{ draft.ref }}</dd>
         <dt>{{ t("runtimeSecrets.draft.version") }}</dt>
@@ -368,16 +369,17 @@ onBeforeUnmount(() => {
           <dd>{{ draft.publishedRevision }}</dd>
         </template>
         <dt>{{ t("runtimeSecrets.draft.expires") }}</dt>
-        <dd>{{ draft.expiresAt }}</dd>
+        <dd>
+          <time :datetime="draft.expiresAt">{{
+            new Date(draft.expiresAt).toLocaleString(locale, {
+              dateStyle: "medium",
+              timeStyle: "short",
+            })
+          }}</time>
+        </dd>
       </dl>
-      <p>
-        {{
-          t(
-            draft.state === "PUBLISHED"
-              ? "runtimeSecrets.draft.publishedHelp"
-              : "runtimeSecrets.draft.savedHelp",
-          )
-        }}
+      <p v-if="draft.state !== 'PUBLISHED'">
+        {{ t("runtimeSecrets.draft.savedHelp") }}
       </p>
       <RuntimeSecretDraftImpact
         :resource-scope="projectRef"
@@ -392,7 +394,7 @@ onBeforeUnmount(() => {
     </div>
     <template #actions>
       <button class="button" :disabled="locked" @click="refresh">
-        {{ t("common.refresh") }}
+        {{ t("runtimeSecrets.draft.refreshDraft") }}
       </button>
       <button
         v-if="['DRAFT', 'VALID'].includes(draft.state)"

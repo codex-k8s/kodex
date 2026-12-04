@@ -112,7 +112,10 @@ const realtimeRevision = computed(() => {
         )
     )
       .sort((left, right) => left.ref.localeCompare(right.ref))
-      .map((item) => `${item.ref}:${String(item.version)}`),
+      .map(
+        (item) =>
+          `${item.ref}:${String(item.version)}:${item.nextActions.join(",")}`,
+      ),
   ].join("|");
 });
 

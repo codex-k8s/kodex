@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  agentRuntimeOptions,
   isAgentDraftComplete,
   resolveAgentRuntimeRef,
 } from "@/features/platform/agent-form";
@@ -57,5 +58,39 @@ describe("agent form", () => {
     expect(
       resolveAgentRuntimeRef("runtime_removed", ["runtime_standard"]),
     ).toBe("runtime_standard");
+  });
+
+  it("различает одноимённые модели и показываемые ревизии без замены ref", () => {
+    const runtime = {
+      name: "OpenCode (managed MCP)",
+      provider: "opencode-gateway",
+      model: "model-a",
+      revision: "revision-aa11bbae11cceeff",
+      ref: "runtime_a",
+      ready: true,
+    };
+    expect(
+      agentRuntimeOptions([
+        runtime,
+        { ...runtime, ref: "runtime_b", model: "model-b" },
+        { ...runtime, ref: "runtime_c", revision: "revision-abcdefed0000000f" },
+        { ...runtime, ref: "runtime_inactive", ready: false },
+      ]),
+    ).toEqual([
+      {
+        ref: "runtime_a",
+        label:
+          "model-a · opencode-gateway · OpenCode (managed MCP) · …11cceeff",
+      },
+      {
+        ref: "runtime_b",
+        label: "model-b · opencode-gateway · OpenCode (managed MCP)",
+      },
+      {
+        ref: "runtime_c",
+        label:
+          "model-a · opencode-gateway · OpenCode (managed MCP) · …0000000f",
+      },
+    ]);
   });
 });
