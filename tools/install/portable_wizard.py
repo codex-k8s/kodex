@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
+import bootstrap_completion
 import clamav_profile
 import image_policy_inputs
 
@@ -25,6 +26,8 @@ ROOT = Path(__file__).resolve().parents[2]
 FORMAT = "kodex.portable-wizard/v1"
 PREFLIGHT_FORMAT = "kodex.portable-wizard-preflight/v1"
 PORTABLE_FORMAT = "kodex.portable-install-profile/v1"
+RESUME_READY = "PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED"
+RESUME_MODES = {"resume-plan", "resume"}
 PORTABLE_FIELDS = {"schema", "identity", "tls", "render_sha256", "source_sha", "release_lock_sha256", "options"}
 HEX = re.compile(r"[0-9a-f]{64}")
 UID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -215,8 +218,9 @@ def render_options(config):
     return result
 
 
-def installation_command(config, mode, state, *, target):
-    cmd = [str(ROOT / "install.sh"), "--portable-release", "--mode", mode,
+def installation_command(config, mode, state, *, target, completion=None):
+    native_mode = "resume-authority-published" if mode in RESUME_MODES else mode
+    cmd = [str(ROOT / "install.sh"), "--portable-release", "--mode", native_mode,
            "--render", config["render"], "--render-sha256", config["render_sha256"]]
     if mode != "plan":
         cmd += ["--kubeconfig", config["kubeconfig"], "--context", config["context"],
@@ -227,7 +231,17 @@ def installation_command(config, mode, state, *, target):
     if mode == "apply":
         cmd += ["--preimage-directory", str(preimage), "--expected-installation-namespace",
                 target["namespaceUID"] or "absent"]
-    if mode == "readback" and (receipt := preimage / "bootstrap-completion.json").exists():
+    if mode in RESUME_MODES:
+        require(completion is not None, "RESUME_COMPLETION_RECEIPT_REQUIRED")
+    if mode == "resume":
+        cmd += ["--preimage-directory", str(preimage)]
+    if mode == "resume-plan":
+        cmd += ["--resume-check-only"]
+    if completion is not None:
+        receipt, digest = completion
+        cmd += ["--expected-installation-namespace", target["namespaceUID"],
+                "--bootstrap-completion-receipt", str(receipt), "--bootstrap-completion-sha256", digest]
+    elif mode == "readback" and (receipt := preimage / "bootstrap-completion.json").exists():
         private_directory(preimage)
         digest = checksum(read_file(receipt, 4 * 1024 * 1024, private=True))
         cmd += ["--bootstrap-completion-receipt", str(receipt), "--bootstrap-completion-sha256", digest]
@@ -235,8 +249,8 @@ def installation_command(config, mode, state, *, target):
     return cmd
 
 
-def invoke_installer(config, mode, state, *, target):
-    cmd = installation_command(config, mode, state, target=target)
+def invoke_installer(config, mode, state, *, target, completion=None):
+    cmd = installation_command(config, mode, state, target=target, completion=completion)
     variables = os.environ | {environment: config.get(name, "") for name, (_, environment) in TLS_IPS.items()}
     with tempfile.NamedTemporaryFile(prefix=mode + "-", suffix=".log", dir=state, delete=False) as log:
         print(f"{mode} → {log.name}", file=sys.stderr, flush=True)
@@ -256,25 +270,28 @@ def invoke_installer(config, mode, state, *, target):
                 raise
         require(result == 0, mode.upper().replace("-", "_") + "_FAILED")
         log.seek(0)
-        if mode in {"plan", "preflight", "preflight-install"}:
-            keyword = "PLANNED" if mode == "plan" else "PREFLIGHT_PASSED"
+        keywords = {"plan": "PLANNED", "preflight": "PREFLIGHT_PASSED",
+                    "preflight-install": "PREFLIGHT_PASSED", "resume-plan": RESUME_READY}
+        if (keyword := keywords.get(mode)) is not None:
             entries = []
             for line in log:
                 if line.startswith(b"{"):
                     body = json.loads(line)
                     if body.get("status") == keyword:
                         entries.append(body)
-            require(len(entries) == 1 and entries[0]["renderSHA256"] == config["render_sha256"], "INSTALLER_RECEIPT_REJECTED")
+            require(len(entries) == 1, "INSTALLER_RECEIPT_REJECTED")
+            if mode != "resume-plan":
+                require(entries[0]["renderSHA256"] == config["render_sha256"], "INSTALLER_RECEIPT_REJECTED")
             return entries[0]
     return None
 
 
-def installer(config, mode, state, *, target=None):
+def installer(config, mode, state, *, target=None, completion=None):
     if mode == "plan":
         return invoke_installer(config, mode, state, target=target)
     with sealed_connection(config) as (pinned, fingerprints):
         require(all(target[name] == value for name, value in fingerprints.items()), "CONNECTION_MATERIAL_CHANGED")
-        return invoke_installer(pinned, mode, state, target=target)
+        return invoke_installer(pinned, mode, state, target=target, completion=completion)
 
 
 def kubectl_bytes(config, *args):
@@ -466,6 +483,61 @@ def check_installed(config, state):
     return {"status": "READ_BACK", "sourceSHA": candidate["sourceSHA"], "schemaHeads": candidate["schemaHeads"]}
 
 
+def initial_completion(config, state):
+    """Читает квитанцию начальной попытки и закрепляет те же байты для native проверки."""
+    preimage = state / "preimage"
+    marker = preimage / "apply-started.sha256"
+    require(marker.exists() or marker.is_symlink(), "RESUME_APPLY_INTENT_REQUIRED")
+    private_directory(preimage)
+    require(read_file(marker, 128, private=True).decode().strip() == config["render_sha256"], "APPLY_INTENT_MISMATCH")
+    path = preimage / "bootstrap-completion.json"
+    try:
+        digest = checksum(bootstrap_completion.private_bytes(path, 65536))
+        receipt = bootstrap_completion.load(path, digest)
+    except FileNotFoundError:
+        raise Rejected("RESUME_COMPLETION_RECEIPT_REQUIRED") from None
+    except (OSError, bootstrap_completion.Rejected, KeyError, TypeError, ValueError):
+        raise Rejected("RESUME_COMPLETION_RECEIPT_REJECTED") from None
+    return (path, digest), receipt
+
+
+def resume_installation(config, state, *, check_only=False):
+    """Перед продолжением проверяет исходный план и пытается прочитать конечное состояние."""
+    preflight_receipt = load_preflight(config, state)
+    saved_target = preflight_receipt["target"]
+    require(not saved_target["hasInstallation"] and preflight_receipt["preflight"]["installationDryRun"] == "PASS",
+            "RESUME_FRESH_PREFLIGHT_REQUIRED")
+    completion, receipt = initial_completion(config, state)
+    candidate = plan(config, state)
+    require(candidate == preflight_receipt["plan"], "RESUME_PLAN_MISMATCH")
+    target = target_state(config)
+    require(all(target[key] == saved_target[key] for key in
+                ("clusterUID", "kubeconfigSHA256", "resolvedKubeconfigSHA256", "oidcCASHA256"))
+            and target["clusterUID"] == receipt["cluster_uid"]
+            and target["namespaceUID"] == receipt["namespace_uid"]
+            and saved_target["namespaceUID"] in (None, target["namespaceUID"]),
+            "RESUME_TARGET_MISMATCH")
+    options = {"target": target, "completion": completion}
+    result = {"sourceSHA": candidate["sourceSHA"], "schemaHeads": candidate["schemaHeads"]}
+    try:
+        installer(config, "readback", state, **options)
+    except Rejected as error:
+        if str(error) != "READBACK_FAILED":
+            raise
+    else:
+        return result | {"status": "READ_BACK"}
+    storage = check_storage(config, candidate["storage"])
+    require(all(preflight_receipt["preflight"][key] == value for key, value in storage.items()),
+            "PREFLIGHT_STORAGE_MISMATCH")
+    if check_only:
+        proof = installer(config, "resume-plan", state, **options)
+        return result | proof
+    attempt = Path(tempfile.mkdtemp(prefix="resume-", dir=state))
+    installer(config, "resume", attempt, **options)
+    # Штатный resume включает конечный readback с теми же render и completion pins.
+    return result | {"status": "RESUMED_AND_READ_BACK", "attempt": attempt.name}
+
+
 def ask(label):
     return input(label + " › ").strip()
 
@@ -552,7 +624,24 @@ def interactive(config, state, *, portable_profile=None):
     if not saved.exists():
         write_json(saved, config)
     show_receipt(receipt)
-    if (state / "preimage" / "apply-started.sha256").exists() or target_state(config)["hasInstallation"]:
+    marker = state / "preimage" / "apply-started.sha256"
+    if marker.exists() or marker.is_symlink():
+        print("\n3/3  Результат предыдущей попытки")
+        print("1 — сверить установку. 2 — проверить возможность продолжения. Enter — завершить.")
+        action = ask("Действие")
+        if action == "1":
+            return check_installed(config, state)
+        if action != "2":
+            return {"status": "PLANNED"}
+        proof = resume_installation(config, state, check_only=True)
+        if proof["status"] != RESUME_READY:
+            return proof
+        print("Начальные задачи выполнены. Подтверждена готовность к запуску рабочих компонентов.")
+        print("Перед продолжением сохраните отдельную резервную копию данных.")
+        if ask(f"Для продолжения введите имя контекста {config['context']}") != config["context"]:
+            return proof
+        return resume_installation(config, state)
+    if target_state(config)["hasInstallation"]:
         print("\n3/3  Проверка действующей установки")
         print("Для изменения установленной версии используйте её инструкцию обновления.")
         if ask("Enter — завершить, 1 — сверить фактическую установку") == "1":
@@ -587,6 +676,8 @@ def run(args, state):
         result = preflight(config, state)
         write_json(state / "preflight.json", result)
         return result["preflight"]
+    if args.phase in RESUME_MODES:
+        return resume_installation(config, state, check_only=args.phase == "resume-plan")
     actions = {"plan": plan, "apply": reconcile, "readback": check_installed, "export-profile": export_profile}
     return actions[args.phase](config, state)
 
@@ -597,7 +688,8 @@ def main():
     parser.add_argument("--config", help="Приватный профиль установки JSON, сохранённый мастером")
     parser.add_argument("--portable-profile", help="Переносимый JSON для восстановления настроек")
     parser.add_argument("--target-inputs", help="Приватный JSON с параметрами целевой среды для restore-profile")
-    parser.add_argument("--phase", choices=("plan", "preflight", "apply", "readback", "export-profile", "restore-profile"),
+    parser.add_argument("--phase", choices=("plan", "preflight", "apply", "readback", "resume-plan", "resume",
+                                            "export-profile", "restore-profile"),
                         help="Режим без TUI. restore-profile требует --portable-profile и --target-inputs")
     args = parser.parse_args()
     os.umask(0o077)
@@ -623,6 +715,12 @@ def main():
             "PREFLIGHT_INSTALL_FAILED": "Откройте показанный журнал проверки. После исправления повторите preflight.",
             "PREFLIGHT_RECEIPT_REQUIRED": "Перед применением выполните preflight в этом же каталоге.",
             "PREFLIGHT_TARGET_MISMATCH": "Сверьте целевой кластер. Для изменившейся цели создайте новый план.",
+            "RESUME_APPLY_INTENT_REQUIRED": "Откройте каталог той попытки, которая начала установку.",
+            "RESUME_COMPLETION_RECEIPT_REQUIRED": "Нужна квитанция bootstrap-completion.json из исходной попытки. Сверьте этап восстановления в инструкции установки.",
+            "RESUME_COMPLETION_RECEIPT_REJECTED": "Проверьте исходную квитанцию начальных задач и её права доступа.",
+            "RESUME_TARGET_MISMATCH": "Сверьте UID кластера, UID namespace, kubeconfig и CA с исходной попыткой.",
+            "RESUME_PLAN_FAILED": "Откройте журнал проверки. Если рабочие компоненты уже запущены, сверьтесь с разделом о продолжении частично запущенного графа.",
+            "RESUME_FAILED": "Откройте журнал попытки и повторите проверку результата перед продолжением.",
             "WORK_DIRECTORY_PROFILE_CHANGED": "Укажите новый приватный каталог, чтобы проверить другой профиль.",
             "PORTABLE_PROFILE_REJECTED": "Используйте неизменённый portable-profile.json, полученный при экспорте.",
             "PORTABLE_PROFILE_PLAN_MISMATCH": "Сверьте исходную ревизию, ведомость поставки и параметры render.",

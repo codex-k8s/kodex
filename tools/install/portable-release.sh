@@ -9,6 +9,7 @@ context=""
 kubeconfig=""
 expected_cluster_uid=""
 expected_installation_namespace=""
+resume_check_only=false
 migration_adoption_dossier=""
 migration_adoption=false
 kubeconfig_arguments=()
@@ -50,6 +51,7 @@ while (($#)); do
     --context) context="${2:-}"; shift 2 ;;
     --expected-cluster-uid) expected_cluster_uid="${2:-}"; shift 2 ;;
     --expected-installation-namespace) expected_installation_namespace="${2:-}"; shift 2 ;;
+    --resume-check-only) resume_check_only=true; shift ;;
     --render) render="${2:-}"; shift 2 ;;
     --render-sha256) expected_sha="${2:-}"; shift 2 ;;
     --preimage-directory) preimage="${2:-}"; shift 2 ;;
@@ -77,7 +79,8 @@ while (($#)); do
       printf '%s\n' '  [--kubeconfig <absolute-file> --migration-adoption-dossier <absolute-private-json>; migrated-schema adoption]'
       printf '%s\n' '  [--assistant-readback-transport api-proxy|port-forward; default api-proxy]'
       printf '%s\n' '  [--expected-cluster-uid <kube-system UID>; checks the target before each phase]'
-      printf '%s\n' '  [--expected-installation-namespace <kodex-system UID|absent>; apply only]'
+      printf '%s\n' '  [--expected-installation-namespace <kodex-system UID|absent>; absent only for apply]'
+      printf '%s\n' '  [--resume-check-only; published authority resume with exact namespace and completion receipt]'
       printf '%s\n' 'Usage: portable-release.sh --mode plan|preflight|preflight-install|apply|upgrade|resume-authority-bootstrap|resume-authority-published|resume-workloads|readback --render <yaml> --render-sha256 <64-hex> [--context <exact-context>]' \
         '  [--oidc-ca-file <pem>] [--ingress-controller <name> --ingress-namespace <name>]' \
         '  [--preimage-directory <new-private-directory>; required for apply/upgrade]'
@@ -112,8 +115,14 @@ case "$artifact_antivirus_mode" in required|disabled) ;; *) fail 'Artifact antiv
 [[ "$mode" == plan || -n "$context" ]] || fail 'exact context is required'
 [[ -z "$expected_cluster_uid" || "$expected_cluster_uid" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || fail 'cluster UID is invalid'
 if [[ -n "$expected_installation_namespace" ]]; then
-  [[ "$mode" == apply && -n "$expected_cluster_uid" ]] || fail 'namespace guard requires apply and a cluster UID'
-  [[ "$expected_installation_namespace" == absent || "$expected_installation_namespace" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || fail 'installation namespace UID is invalid'
+  case "$mode" in apply|resume-authority-published|readback) ;; *) fail 'namespace guard is not supported for this mode' ;; esac
+  [[ -n "$expected_cluster_uid" ]] || fail 'namespace guard requires a cluster UID'
+  [[ ( "$mode" == apply && "$expected_installation_namespace" == absent ) || "$expected_installation_namespace" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || fail 'installation namespace UID is invalid'
+fi
+if [[ "$resume_check_only" == true ]]; then
+  [[ "$mode" == resume-authority-published && -n "$expected_installation_namespace" &&
+     -n "$completion_receipt" && "$allow_reconciled_completion" == false &&
+     -z "$preimage$migration_adoption_dossier" ]] || fail 'resume check requires a pinned published authority resume without apply inputs'
 fi
 if [[ -n "$kubeconfig" ]]; then
   [[ "$kubeconfig" == /* && -f "$kubeconfig" && ! -L "$kubeconfig" ]] || fail 'explicit kubeconfig must be an absolute regular file'
@@ -257,7 +266,11 @@ if [[ "$mode" == resume-authority-bootstrap ]]; then
   timeout 180s python3 "$root/tools/install/authority_registry.py" preflight-resume --render "$temporary/render.yaml" --context "$context" "${completion_arguments[@]}"
 fi
 if [[ "$mode" == resume-authority-published ]]; then
-  timeout 180s python3 "$root/tools/install/authority_registry.py" preflight-published --render "$temporary/render.yaml" --context "$context" "${completion_arguments[@]}"
+  resume_proof=$(timeout 180s python3 "$root/tools/install/authority_registry.py" preflight-published --render "$temporary/render.yaml" --context "$context" "${completion_arguments[@]}")
+  verify_target_cluster
+  verify_installation_namespace
+  printf '%s\n' "$resume_proof"
+  [[ "$resume_check_only" != true ]] || exit 0
 fi
 if [[ "$mode" == resume-workloads ]]; then
   timeout 180s python3 "$root/tools/install/authority_registry.py" preflight-workloads \
@@ -300,7 +313,7 @@ if [[ "$mode" == apply || "$mode" == upgrade || "$mode" == resume-authority-boot
   [[ "$mode" != resume-workloads ]] || phases=(prepare-preflight preflight resume-workloads)
   for phase in "${phases[@]}"; do
     verify_target_cluster
-    if [[ "$phase" == prepare-preflight ]]; then verify_installation_namespace; fi
+    if [[ "$phase" == prepare-preflight || "$mode" == resume-authority-published ]]; then verify_installation_namespace; fi
     if [[ "$phase" == apply && -n "$expected_installation_namespace" ]]; then
       verify_installation_namespace
       printf '%s\n' "$expected_sha" > "$preimage/apply-started.sha256"
@@ -322,7 +335,12 @@ if [[ "$migration_adoption" == true ]]; then
   verify_migration_adoption readback
 fi
 verify_target_cluster
+if [[ "$mode" != apply ]]; then verify_installation_namespace; fi
 timeout 180s python3 "$root/tools/install/portable_state.py" readback \
   --context "$context" --render "$temporary/render.yaml" "${completion_arguments[@]}"
 "$root/tools/install/deploy-platform.sh" --context "$context" --mode readback \
   --render "$temporary/render.yaml" --public-tls-mode "$tls_mode" --clamav-mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --clamav-storage-profile "$clamav_storage_profile" "${arguments[@]}" "${completion_arguments[@]}" "${assistant_readback_arguments[@]}" "${kubeconfig_arguments[@]}" "${adoption_arguments[@]}"
+if [[ -n "$expected_installation_namespace" && "$mode" != apply ]]; then
+  verify_target_cluster
+  verify_installation_namespace
+fi
