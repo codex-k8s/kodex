@@ -50,23 +50,23 @@ const ru = {
     title: "Чей ключ использовать",
     choose: "Выбрать режим ключа",
     description:
-      "Режим применяется к подключению и его инструментам. Ключи не копируются между пользователями и общим подключением.",
+      "Выберите, от чьего имени будут выполняться действия через это подключение.",
     modes: {
       PROJECT_SHARED: "Общий сервисный ключ",
       INITIATOR_REQUIRED: "Личный ключ инициатора",
     },
     personalHelp:
-      "Каждый пользователь добавляет и проверяет свой ключ в «Мои подключения». Запуск без пригодного ключа блокируется сервером; общего запасного ключа нет.",
+      "Каждый пользователь добавляет ключ в «Мои подключения». Для запуска нужен действующий личный ключ.",
     sharedHelp:
-      "Используйте явно разрешённую сервисную учётную запись. Её ключ настраивается отдельно; личные ключи пользователей не становятся общими.",
+      "Все действия выполняются от имени сервисной учётной записи. Её ключ настраивается в подключении.",
     idleRequired:
-      "Для смены режима отключите подключение и его разрешения, завершите активные процессы и внешние операции. Сервер проверит эти условия повторно.",
+      "Для смены режима отключите подключение и его разрешения, затем дождитесь завершения активных операций.",
     loading: "Проверяем состояние подключения…",
     refreshRequired:
-      "Результат записи не подтверждён. Обновите состояние перед новой попыткой; запись автоматически не повторяется.",
+      "Состояние подключения нужно подтвердить перед сохранением.",
     saved:
       "Режим сохранён. Настройте соответствующий ключ и разрешения, затем включите подключение.",
-    refresh: "Обновить состояние",
+    retryReadback: "Проверить состояние",
     save: "Сохранить режим",
     myConnections: "Открыть «Мои подключения»",
   },
@@ -5212,23 +5212,23 @@ const en = {
     title: "Whose key to use",
     choose: "Choose credential mode",
     description:
-      "The mode applies to the connection and its tools. Keys are not copied between users and the shared connection.",
+      "Choose whose identity is used for actions through this connection.",
     modes: {
       PROJECT_SHARED: "Shared service key",
       INITIATOR_REQUIRED: "Initiator's personal key",
     },
     personalHelp:
-      "Each user adds and verifies their own key in My connections. The server blocks launch without a usable key; there is no shared fallback.",
+      "Each user adds their own key in My connections. A run requires a valid personal key.",
     sharedHelp:
-      "Use an explicitly authorized service identity. Configure its key separately; personal keys do not become shared.",
+      "All actions use the service identity. Configure its key in the connection.",
     idleRequired:
-      "Disable the connection and its grants, then finish active processes and external operations before changing the mode. The server rechecks these conditions.",
+      "Disable the connection and its grants, then wait for active operations to finish before changing the mode.",
     loading: "Checking connection state…",
     refreshRequired:
-      "The write result is unconfirmed. Refresh before another attempt; writes are not retried automatically.",
+      "Confirm the connection state before saving.",
     saved:
       "Mode saved. Configure the appropriate key and grants, then enable the connection.",
-    refresh: "Refresh state",
+    retryReadback: "Check connection state",
     save: "Save mode",
     myConnections: "Open My connections",
   },

@@ -71,12 +71,24 @@ async function setup(
   await page.goto(
     `/e2e/fixtures/credential-policy.html${readonly ? "?readonly" : ""}`,
   );
-  if (readonly) return { writes: () => writes, failures };
+  const observed = {
+    writes: () => writes,
+    failures,
+    publishState: async (state: IntegrationConnection["state"]) => {
+      current = { ...current, state, version: current.version + 1 };
+      await page.evaluate((snapshot) => {
+        document.dispatchEvent(
+          new CustomEvent("credential-policy-snapshot", { detail: snapshot }),
+        );
+      }, current);
+    },
+  };
+  if (readonly) return observed;
   await page.getByRole("button", { name: "Выбрать режим ключа" }).click();
   await expect(
     page.getByRole("combobox", { name: "Чей ключ использовать" }),
   ).toHaveValue("PROJECT_SHARED");
-  return { writes: () => writes, failures };
+  return observed;
 }
 
 test("режим общего/личного ключа меняется явной командой без переноса секретов", async ({
@@ -108,6 +120,56 @@ test("режим общего/личного ключа меняется явн�
   expect(observed.failures).toEqual([]);
 });
 
+test("диалог в ячейке таблицы переносит текст и разделяет действия", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const observed = await setup(page);
+  const dialog = page.getByRole("dialog", { name: "Чей ключ использовать" });
+  const body = dialog.locator(".modal__body");
+  const save = dialog.getByRole("button", { name: "Сохранить режим" });
+  const cancel = dialog.getByRole("button", { name: "Отмена" });
+
+  expect(
+    await body.evaluate((element) => element.scrollWidth - element.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  const [bodyBox, selectBox, cancelBox, saveBox] = await Promise.all([
+    body.boundingBox(),
+    dialog.getByRole("combobox").boundingBox(),
+    cancel.boundingBox(),
+    save.boundingBox(),
+  ]);
+  if (!bodyBox || !selectBox || !cancelBox || !saveBox)
+    throw new Error("Missing dialog layout measurement");
+  expect(selectBox.x + selectBox.width).toBeLessThanOrEqual(
+    bodyBox.x + bodyBox.width,
+  );
+  expect(saveBox.x - (cancelBox.x + cancelBox.width)).toBeGreaterThanOrEqual(8);
+  await expect(
+    dialog.getByRole("button", { name: "Проверить состояние" }),
+  ).toHaveCount(0);
+  expect(observed.failures).toEqual([]);
+});
+
+test("обновление строки не закрывает диалог и пересчитывает доступность сохранения", async ({
+  page,
+}) => {
+  const observed = await setup(page);
+  const dialog = page.getByRole("dialog", { name: "Чей ключ использовать" });
+  const selection = dialog.getByRole("combobox");
+  await selection.selectOption("INITIATOR_REQUIRED");
+  await observed.publishState("CONNECTED");
+  await expect(selection).toBeDisabled();
+  await expect(selection).toHaveValue("INITIATOR_REQUIRED");
+  await expect(
+    dialog.getByText("Для смены режима отключите подключение", {
+      exact: false,
+    }),
+  ).toBeVisible();
+  expect(observed.writes()).toBe(0);
+  expect(observed.failures).toEqual([]);
+});
+
 test("без серверного EDIT режим ключа недоступен и запросов записи нет", async ({
   page,
 }) => {
@@ -130,16 +192,22 @@ test("потерянный ответ требует readback и не повто
   await page.getByRole("combobox").selectOption("INITIATOR_REQUIRED");
   await page.getByRole("button", { name: "Сохранить режим" }).click();
   await expect(
-    page.getByText("Результат записи не подтверждён.", { exact: false }),
+    page.getByText(
+      "Состояние подключения нужно подтвердить перед сохранением.",
+      { exact: false },
+    ),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Сохранить режим" }),
   ).toBeDisabled();
   expect(observed.writes()).toBe(1);
-  await page.getByRole("button", { name: "Обновить состояние" }).click();
+  await page.getByRole("button", { name: "Проверить состояние" }).click();
   await expect(page.getByRole("combobox")).toHaveValue("INITIATOR_REQUIRED");
   await expect(
-    page.getByText("Результат записи не подтверждён.", { exact: false }),
+    page.getByText(
+      "Состояние подключения нужно подтвердить перед сохранением.",
+      { exact: false },
+    ),
   ).toHaveCount(0);
   expect(observed.writes()).toBe(1);
   expect(observed.failures).toEqual([]);

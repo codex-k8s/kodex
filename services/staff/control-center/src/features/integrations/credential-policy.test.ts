@@ -278,6 +278,42 @@ describe("credential policy owner lifetime", () => {
     await model.save();
     expect(port.saveCredentialPolicy).toHaveBeenCalledTimes(1);
   });
+  it("updates the open dialog after a connection snapshot and keeps the selected draft", async () => {
+    const { model, port } = fixture();
+    await model.open(connection);
+    model.selection.value = "INITIATOR_REQUIRED";
+    const updated = { ...connection, state: "CONNECTED" as const };
+    port.readCredentialPolicy.mockResolvedValue(updated);
+    model.observe(updated);
+    model.observe({ ...updated });
+    await vi.waitFor(() => {
+      expect(model.connection.value?.state).toBe("CONNECTED");
+    });
+    expect(port.readCredentialPolicy).toHaveBeenCalledTimes(2);
+    expect(model.opened.value).toBe(true);
+    expect(model.selection.value).toBe("INITIATOR_REQUIRED");
+    expect(model.allowed.value).toBe(false);
+  });
+
+  it("reconciles an update received during the first readback", async () => {
+    const { model, port } = fixture();
+    const pending = deferred<IntegrationConnection>();
+    const updated = { ...connection, version: connection.version + 1 };
+    port.readCredentialPolicy
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(updated);
+    const opening = model.open(connection);
+    model.observe(updated);
+    pending.resolve(connection);
+    await opening;
+    await vi.waitFor(() => {
+      expect(model.connection.value?.version).toBe(updated.version);
+    });
+    expect(port.readCredentialPolicy).toHaveBeenCalledTimes(2);
+    expect(model.allowed.value).toBe(true);
+    expect(model.problem.value).toBeUndefined();
+  });
+
   it("ignores an old read response after closing and opening another connection", async () => {
     const { model, port } = fixture();
     const old = deferred<IntegrationConnection>();

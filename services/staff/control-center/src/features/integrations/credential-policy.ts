@@ -23,6 +23,23 @@ export function credentialPolicySupported(
   );
 }
 
+// Для диалога существенны режим, версия, допуск и наличие действующих разрешений.
+function samePolicyState(
+  left: IntegrationConnection,
+  right: IntegrationConnection,
+) {
+  return (
+    left.ref === right.ref &&
+    left.version === right.version &&
+    left.definitionDigest === right.definitionDigest &&
+    left.state === right.state &&
+    left.credentialPolicy === right.credentialPolicy &&
+    left.nextActions.includes("EDIT") === right.nextActions.includes("EDIT") &&
+    left.grants.some((grant) => grant.enabled) ===
+      right.grants.some((grant) => grant.enabled)
+  );
+}
+
 export type CredentialPolicyAPI = Pick<
   typeof api,
   "readCredentialPolicy" | "saveCredentialPolicy"
@@ -47,6 +64,8 @@ export function useCredentialPolicy(
   let generation = 0;
   let controller: AbortController | undefined;
   let targetRef = "";
+  let observed: IntegrationConnection | undefined;
+  let pendingReadback = false;
   const allowed = computed(
     () =>
       !inactive &&
@@ -73,6 +92,8 @@ export function useCredentialPolicy(
     opened.value = false;
     connection.value = undefined;
     targetRef = "";
+    observed = undefined;
+    pendingReadback = false;
     busy.value = false;
     problem.value = undefined;
     requiresRefresh.value = false;
@@ -87,8 +108,45 @@ export function useCredentialPolicy(
     invalidate();
   });
 
-  async function refresh() {
+  function finish(ticket: number) {
+    if (ticket !== generation) return;
+    busy.value = false;
+    if (
+      pendingReadback &&
+      (!observed ||
+        !connection.value ||
+        !samePolicyState(observed, connection.value))
+    ) {
+      void refresh(true);
+    } else {
+      pendingReadback = false;
+    }
+  }
+
+  function observe(value: IntegrationConnection) {
+    if (
+      !opened.value ||
+      value.ref !== targetRef ||
+      (observed && samePolicyState(observed, value))
+    )
+      return;
+    observed = value;
+    if (
+      connection.value &&
+      (connection.value.version > value.version ||
+        samePolicyState(connection.value, value))
+    )
+      return;
+    if (busy.value) {
+      pendingReadback = true;
+    } else {
+      void refresh(true);
+    }
+  }
+
+  async function refresh(preserveSelection = false) {
     if (inactive || !opened.value || !targetRef || busy.value) return;
+    pendingReadback = false;
     controller?.abort();
     const request = new AbortController();
     controller = request;
@@ -100,15 +158,23 @@ export function useCredentialPolicy(
     try {
       const value = await port.readCredentialPolicy(targetRef, request.signal);
       if (!currentRequest(ticket, request)) return;
-      if (value.ref !== targetRef)
-        throw new Error("Integration credential policy target changed");
+      if (
+        value.ref !== targetRef ||
+        value.version <
+          Math.max(observed?.version ?? 0, connection.value?.version ?? 0)
+      )
+        throw new Error("Integration credential policy readback is stale");
+      if (
+        !preserveSelection ||
+        value.credentialPolicy !== connection.value?.credentialPolicy
+      )
+        selection.value = value.credentialPolicy;
       connection.value = value;
-      selection.value = value.credentialPolicy;
       requiresRefresh.value = false;
     } catch (error) {
       if (currentRequest(ticket, request)) problem.value = asProblem(error);
     } finally {
-      if (ticket === generation) busy.value = false;
+      finish(ticket);
     }
   }
   async function open(value: IntegrationConnection) {
@@ -121,6 +187,7 @@ export function useCredentialPolicy(
     close();
     owner.addEventListener("abort", invalidate, { once: true });
     targetRef = value.ref;
+    observed = value;
     opened.value = true;
     await refresh();
   }
@@ -155,7 +222,7 @@ export function useCredentialPolicy(
     } catch (error) {
       if (currentRequest(ticket, request)) problem.value = asProblem(error);
     } finally {
-      if (ticket === generation) busy.value = false;
+      finish(ticket);
     }
   }
   return {
@@ -169,6 +236,7 @@ export function useCredentialPolicy(
     allowed,
     open,
     close,
+    observe,
     refresh,
     save,
   };

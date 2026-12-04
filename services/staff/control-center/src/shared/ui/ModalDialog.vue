@@ -101,6 +101,7 @@ onBeforeUnmount(() => {
   max-height: calc(100dvh - 40px);
   flex-direction: column;
   overflow: hidden;
+  white-space: normal;
 }
 .modal--sm {
   --modal-inline-size: 420px;
