@@ -182,9 +182,9 @@ export async function checkIntegrationPackage(
         const input = element as HTMLInputElement;
         const initial = input.value;
         const pattern = input.pattern;
-        // Для key/hostname/version символ пробела не допускается схемой.
+        // Названия допускают пробелы, управляющий NUL запрещён во всех этих полях.
         new RegExp(pattern, "v");
-        input.value = "invalid value";
+        input.value = "\u0000";
         const rejectsInvalid =
           !input.checkValidity() && input.validity.patternMismatch;
         input.value = initial;
