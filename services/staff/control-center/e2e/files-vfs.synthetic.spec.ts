@@ -10,46 +10,82 @@ import type {
 } from "../src/shared/api/generated/openapi/types.gen";
 
 function pdf(): Buffer {
-  const streams = [
-    "BT /F1 22 Tf 55 720 Td (First fixture page) Tj ET",
-    "BT /F1 22 Tf 55 650 Td (Second fixture page) Tj ET",
-  ];
+  const first = "BT /F1 22 Tf 55 720 Td (First fixture page) Tj ET";
+  const second = "BT /F1 22 Tf 55 650 Td (Second fixture page) Tj ET";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 4 0 R >>",
-    `<< /Length ${streams[0]?.length} >>\nstream\n${streams[0]}\nendstream`,
+    `<< /Length ${String(first.length)} >>\nstream\n${first}\nendstream`,
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>",
-    `<< /Length ${streams[1]?.length} >>\nstream\n${streams[1]}\nendstream`,
+    `<< /Length ${String(second.length)} >>\nstream\n${second}\nendstream`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
   ];
   let body = "%PDF-1.4\n";
   const offsets = ["0000000000 65535 f \n"];
   for (const [index, object] of objects.entries()) {
     offsets.push(`${String(body.length).padStart(10, "0")} 00000 n \n`);
-    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    body += `${String(index + 1)} 0 obj\n${object}\nendobj\n`;
   }
   return Buffer.from(
-    `${body}xref\n0 ${offsets.length}\n${offsets.join("")}trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${body.length}\n%%EOF\n`,
+    `${body}xref\n0 ${String(offsets.length)}\n${offsets.join("")}trailer\n<< /Size ${String(offsets.length)} /Root 1 0 R >>\nstartxref\n${String(body.length)}\n%%EOF\n`,
   );
 }
 function doc(): Buffer {
-  const text = "First fixture page\r\fSecond fixture page\r";
-  const word = Buffer.alloc(512);
+  const first = "First fixture page\r";
+  const second = "\fSecond fixture page\r";
+  const third = "Третья страница\r";
+  const word = Buffer.alloc(1024);
+  const textOffset = 440;
+  const thirdStart = textOffset + first.length + second.length;
+  const textEnd = thirdStart + third.length * 2;
+  const formattingPage = 512;
+  const formattingOffset = 4;
+  const clxOffset = 16;
   word.writeUInt16LE(0xa5ec);
   word.writeUInt16LE(0xc1, 2);
-  word.writeUInt32LE(text.length, 0x4c);
-  word.writeUInt32LE(21, 0x1a6);
-  word.write(text, 450);
-  const table = Buffer.alloc(21);
-  table.writeUInt8(2);
-  table.writeUInt32LE(16, 1);
-  table.writeUInt32LE(text.length, 9);
-  table.writeUInt32LE(0x40000000 + 450 * 2, 15);
-  const compound = CFB.utils.cfb_new();
-  CFB.utils.cfb_add(compound, "WordDocument", word);
-  CFB.utils.cfb_add(compound, "0Table", table);
-  return CFB.write(compound, { type: "buffer" }) as Buffer;
+  word.writeUInt32LE(first.length + second.length + third.length, 0x4c);
+  word.writeUInt32LE(formattingOffset, 0x102);
+  word.writeUInt32LE(12, 0x106);
+  word.writeUInt32LE(clxOffset, 0x1a2);
+  word.writeUInt32LE(33, 0x1a6);
+  word.write(first + second, textOffset);
+  word.write(third, thirdStart, "utf16le");
+
+  // Третий абзац задаёт разрыв через PapxFkp. В тексте есть только первый разрыв.
+  word.writeUInt32LE(textOffset, formattingPage);
+  word.writeUInt32LE(textOffset + first.length, formattingPage + 4);
+  word.writeUInt32LE(thirdStart, formattingPage + 8);
+  word.writeUInt32LE(textEnd, formattingPage + 12);
+  word.writeUInt8(32, formattingPage + 16 + 2 * 13);
+  word.set([0, 4, 0, 0, 0x05, 0x24, 0, 0x07, 0x24, 1], formattingPage + 64);
+  word.writeUInt8(3, formattingPage + 511);
+
+  const table = Buffer.alloc(clxOffset + 33);
+  table.writeUInt32LE(textOffset, formattingOffset);
+  table.writeUInt32LE(textEnd, formattingOffset + 4);
+  table.writeUInt32LE(1, formattingOffset + 8);
+  table.writeUInt8(2, clxOffset);
+  table.writeUInt32LE(28, clxOffset + 1);
+  table.writeUInt32LE(first.length + second.length, clxOffset + 9);
+  table.writeUInt32LE(
+    first.length + second.length + third.length,
+    clxOffset + 13,
+  );
+  table.writeUInt32LE(0x40000000 + textOffset * 2, clxOffset + 19);
+  table.writeUInt32LE(thirdStart, clxOffset + 27);
+  // SheetJS не описывает типы вспомогательной записи OLE.
+  const compoundFile = CFB as {
+    utils: {
+      cfb_new: () => object;
+      cfb_add: (container: object, name: string, bytes: Buffer) => void;
+    };
+    write: (container: object, options: { type: "buffer" }) => Buffer;
+  };
+  const compound = compoundFile.utils.cfb_new();
+  compoundFile.utils.cfb_add(compound, "WordDocument", word);
+  compoundFile.utils.cfb_add(compound, "0Table", table);
+  return compoundFile.write(compound, { type: "buffer" });
 }
 function docx(): Buffer {
   return Buffer.from(
@@ -73,7 +109,7 @@ function workbook(type: "xls" | "xlsx"): Buffer {
   const data = Array.from({ length: 85 }, (_, row) =>
     Array.from(
       { length: 45 },
-      (_, column) => `Ячейка ${row + 1}.${column + 1}`,
+      (_, column) => `Ячейка ${String(row + 1)}.${String(column + 1)}`,
     ),
   );
   utils.book_append_sheet(book, utils.aoa_to_sheet(data), "Два");
@@ -144,7 +180,10 @@ for (const [type, bytes] of Object.entries(documents)) {
         }),
       ).toBeGreaterThan(300);
     } else if (type === "pdf" || type === "doc" || type === "docx") {
-      await expect(dialog.getByText("Страница 1 из 2")).toBeVisible();
+      const totalPages = type === "doc" ? "3" : "2";
+      await expect(
+        dialog.getByText(`Страница 1 из ${totalPages}`),
+      ).toBeVisible();
       const canvas = dialog.locator("canvas");
       const firstPixels =
         type === "pdf"
@@ -153,7 +192,9 @@ for (const [type, bytes] of Object.entries(documents)) {
             )
           : undefined;
       await dialog.getByRole("button", { name: "Далее" }).click();
-      await expect(dialog.getByText("Страница 2 из 2")).toBeVisible();
+      await expect(
+        dialog.getByText(`Страница 2 из ${totalPages}`),
+      ).toBeVisible();
       if (type === "pdf") {
         await expect(canvas).toBeVisible();
         expect(
@@ -163,6 +204,12 @@ for (const [type, bytes] of Object.entries(documents)) {
         ).not.toBe(firstPixels);
       } else {
         await expect(dialog.getByText("Second fixture page")).toBeVisible();
+      }
+      if (type === "doc") {
+        await expect(dialog.getByText("Третья страница")).toHaveCount(0);
+        await dialog.getByRole("button", { name: "Далее" }).click();
+        await expect(dialog.getByText("Страница 3 из 3")).toBeVisible();
+        await expect(dialog.getByText("Третья страница")).toBeVisible();
       }
     } else {
       await dialog.getByLabel("Лист").selectOption("Два");
@@ -316,7 +363,7 @@ for (const kind of ["AGENT", "ENVIRONMENT"] as const) {
           return;
         }
         const file = {
-          ref: `art_fixture12345${files.length + 1}`,
+          ref: `art_fixture12345${String(files.length + 1)}`,
           projectRef: project,
           version: 1,
           scanState: "CLEAN",
@@ -329,7 +376,7 @@ for (const kind of ["AGENT", "ENVIRONMENT"] as const) {
         (item) => url.pathname === `/api/v1/artifacts/${item.ref}/bindings`,
       );
       expect(artifact).toBeDefined();
-      const mutation = route.request().postDataJSON();
+      const mutation = route.request().postDataJSON() as { enabled: boolean };
       expect(route.request().headers()["if-match"]).toBe(
         mutation.enabled ? '"1"' : '"2"',
       );

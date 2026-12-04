@@ -104,11 +104,163 @@ interface CompoundFile {
   FileIndex: Array<{ content?: Uint8Array }>;
 }
 
+interface WordTextPiece {
+  start: number;
+  offset: number;
+  characterBytes: number;
+}
+
+interface WordTextRange {
+  from: number;
+  to: number;
+}
+
+const wordFormattingPageBytes = 512;
+const wordParagraphDescriptorBytes = 13;
+const paragraphOperandBytes = [1, 1, 2, 4, 2, 2, 0, 3];
+
+// MS-DOC 2.9.175. Читаем только прямой разрыв перед абзацем.
+function paragraphHasPageBreak(
+  word: DataView,
+  offset: number,
+  pageEnd: number,
+): boolean {
+  if (offset >= pageEnd) return false;
+  const count = word.getUint8(offset);
+  const start = offset + (count ? 1 : 2);
+  if (start >= pageEnd) return false;
+  const size = count ? 2 * count - 1 : 2 * word.getUint8(offset + 1);
+  const end = start + size;
+  if (size < 2 || end > pageEnd) return false;
+
+  let pageBreak = false;
+  // Первые два байта GrpPrlAndIstd содержат индекс стиля.
+  for (let cursor = start + 2; cursor < end; ) {
+    if (cursor + 3 > end) return false;
+    const modifier = word.getUint16(cursor, true);
+    cursor += 2;
+    const operand = word.getUint8(cursor);
+    const encoding = modifier >>> 13;
+    // У этих переменных операндов отдельный формат. Сохраняем текст страницы.
+    if (modifier === 0xd608 || modifier === 0xc615) return false;
+    const bytes =
+      encoding === 6 ? operand + 1 : paragraphOperandBytes[encoding];
+    if (bytes === undefined || cursor + bytes > end) return false;
+    if (modifier === 0x2407) pageBreak = operand === 1;
+    cursor += bytes;
+  }
+  return pageBreak;
+}
+
+// MS-DOC 2.8.6 и 2.9.174. Упорядоченные диапазоны относятся к последнему
+// символу абзаца в WordDocument, включая абзацы, пересекающие границу Pcd.
+function wordParagraphBreakRanges(
+  word: DataView,
+  table: DataView,
+): WordTextRange[] {
+  const offset = word.getUint32(0x102, true);
+  const size = word.getUint32(0x106, true);
+  const entries = (size - 4) / 8;
+  if (
+    offset === 0 ||
+    !Number.isInteger(entries) ||
+    entries < 1 ||
+    offset + size > table.byteLength ||
+    entries * wordFormattingPageBytes > word.byteLength
+  )
+    return [];
+
+  const ranges: WordTextRange[] = [];
+  const pages = new Set<number>();
+  const pageNumbers = offset + (entries + 1) * 4;
+  for (let index = 0; index < entries; index++) {
+    const lower = table.getUint32(offset + index * 4, true);
+    const upper = table.getUint32(offset + (index + 1) * 4, true);
+    const page =
+      (table.getUint32(pageNumbers + index * 4, true) & 0x3fffff) *
+      wordFormattingPageBytes;
+    const pageEnd = page + wordFormattingPageBytes - 1;
+    if (lower >= upper || pageEnd >= word.byteLength || pages.has(page))
+      return [];
+    pages.add(page);
+
+    const paragraphs = word.getUint8(pageEnd);
+    const descriptors = page + (paragraphs + 1) * 4;
+    const properties = descriptors + paragraphs * wordParagraphDescriptorBytes;
+    if (properties > pageEnd) return [];
+    for (let paragraph = 0; paragraph < paragraphs; paragraph++) {
+      const from = word.getUint32(page + paragraph * 4, true);
+      const to = word.getUint32(page + (paragraph + 1) * 4, true);
+      if (from >= to || from < lower || to > upper || to > word.byteLength)
+        return [];
+      const property =
+        page +
+        2 *
+          word.getUint8(descriptors + paragraph * wordParagraphDescriptorBytes);
+      if (
+        property >= properties &&
+        paragraphHasPageBreak(word, property, pageEnd)
+      )
+        ranges.push({ from, to });
+    }
+  }
+  return ranges;
+}
+
+function hasWordParagraphBreak(
+  ranges: WordTextRange[],
+  offset: number,
+): boolean {
+  let low = 0;
+  let high = ranges.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    const range = ranges[middle];
+    if (!range) return false;
+    if (offset < range.from) high = middle;
+    else if (offset >= range.to) low = middle + 1;
+    else return true;
+  }
+  return false;
+}
+
+function insertWordParagraphBreaks(
+  text: string,
+  pieces: WordTextPiece[],
+  ranges: WordTextRange[],
+): string {
+  const pages: string[] = [];
+  let pieceIndex = 0;
+  let paragraphStart = 0;
+  let pageStart = 0;
+  for (
+    let end = text.indexOf("\r");
+    end >= 0;
+    end = text.indexOf("\r", end + 1)
+  ) {
+    for (let next = pieces[pieceIndex + 1]; next && next.start <= end; ) {
+      pieceIndex++;
+      next = pieces[pieceIndex + 1];
+    }
+    const piece = pieces[pieceIndex];
+    if (!piece) return text;
+    const offset = piece.offset + (end - piece.start) * piece.characterBytes;
+    if (paragraphStart > pageStart && hasWordParagraphBreak(ranges, offset)) {
+      pages.push(text.slice(pageStart, paragraphStart));
+      pageStart = paragraphStart;
+    }
+    paragraphStart = end + 1;
+  }
+  pages.push(text.slice(pageStart));
+  return pages.join("\f");
+}
+
 // Read only the main story from the Word 97+ text piece table (MS-DOC 2.4.1).
 // The preview never opens hyperlinks, fields, embedded objects or VBA streams.
 export function readBinaryWordText(container: CompoundFile): string {
+  const root = container.FullPaths[0];
+  if (root === undefined) throw new Error("Word stream missing");
   const getStream = (name: string) => {
-    const root = container.FullPaths[0];
     const index = container.FullPaths.indexOf(`${root}${name}`);
     const data = container.FileIndex[index]?.content;
     if (!data) throw new Error("Word stream missing");
@@ -141,6 +293,7 @@ export function readBinaryWordText(container: CompoundFile): string {
     throw new Error("Invalid Word piece count");
 
   const text: string[] = [];
+  const pieces: WordTextPiece[] = [];
   const unicode = new TextDecoder("utf-16le");
   const singleByte = new TextDecoder("windows-1252");
   const pieceData = start + (numPieces + 1) * 4;
@@ -164,14 +317,26 @@ export function readBinaryWordText(container: CompoundFile): string {
       throw new Error("Invalid Word piece range");
     const data = new Uint8Array(word.buffer, word.byteOffset + fileOffset, len);
     text.push((single ? singleByte : unicode).decode(data));
+    pieces.push({
+      start: from,
+      offset: fileOffset,
+      characterBytes: single ? 1 : 2,
+    });
     last = to;
   }
   if (last !== mainLength) throw new Error("Incomplete Word text");
+  const body = text.join("");
+  const ranges = wordParagraphBreakRanges(word, table);
+  const content =
+    ranges.length && body.length === mainLength
+      ? insertWordParagraphBreaks(body, pieces, ranges)
+      : body;
   // Field instructions are hidden, while the saved field result remains text.
-  return text
-    .join("")
+  /* eslint-disable no-control-regex -- управляющие символы описаны в MS-DOC. */
+  return content
     .replace(/\x13[^\x14\x15]*\x14/g, "")
     .replace(/\x13[^\x15]*\x15/g, "")
     .replace(/\r|\x0b/g, "\n")
     .replace(/[\x00-\x08\x0e-\x1f]/g, "");
+  /* eslint-enable no-control-regex */
 }
