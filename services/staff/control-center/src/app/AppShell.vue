@@ -110,6 +110,9 @@ const online = ref(navigator.onLine);
 const search = ref("");
 const searchInput = ref<HTMLInputElement>();
 const searchOpen = ref(false);
+const searchPending = computed(
+  () => platform.loading.search || platform.searchQuery !== search.value.trim(),
+);
 const mobileSearchOpen = ref(false);
 const preloadFailed = ref(
   document.documentElement.dataset.kodexPreload === "failed",
@@ -663,7 +666,7 @@ onBeforeUnmount(() => {
           <p v-if="search.trim().length < 2" class="muted">
             {{ $t("app.searchHint") }}
           </p>
-          <p v-else-if="platform.loading.search" class="muted" role="status">
+          <p v-else-if="searchPending" class="muted" role="status">
             {{ $t("common.loading") }}
           </p>
           <ProblemNotice
