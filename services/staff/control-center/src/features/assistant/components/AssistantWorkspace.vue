@@ -1258,6 +1258,13 @@ function openAssistantSettings(): void {
   settingsOpen.value = true;
 }
 
+async function prepareEnvironmentResourceNavigation(): Promise<boolean> {
+  await close();
+  if (open.value) return false;
+  settingsOpen.value = false;
+  return true;
+}
+
 async function selectAssistantScope(event: Event): Promise<void> {
   const scope = (event.target as HTMLSelectElement).value;
   if (scope !== "SYSTEM" && scope !== "PROJECT") return;
@@ -3033,6 +3040,7 @@ onBeforeUnmount(() => {
             :can-edit="store.assistant.nextActions.includes('EDIT')"
             :resource-scope="systemResourceScope"
             :return-to="route.fullPath"
+            :before-resource-navigation="prepareEnvironmentResourceNavigation"
             :image-catalog="systemResourceCatalogs?.images"
             :secret-catalog="systemResourceCatalogs?.secrets"
           />

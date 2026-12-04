@@ -15,11 +15,17 @@ import AssistantInstructionDraftCard from "../../src/features/assistant/componen
 import AssistantAgentEnvironmentBindingCard from "../../src/features/assistant/components/AssistantAgentEnvironmentBindingCard.vue";
 import { projectHelperPlan } from "./assistant-project-helper";
 import { ref } from "vue";
+import { useRoute } from "vue-router";
 import type { AssistantPlanOperationInput } from "../../src/shared/api/generated/openapi/types.gen";
 client.setConfig({ baseUrl: location.origin });
 const scope = { kind: "ORGANIZATION", organizationRef: "org_fixture" } as const;
 const catalogs = createRuntimeResourceCatalogs(scope.organizationRef);
 const query = new URLSearchParams(location.search);
+const route = useRoute();
+const navigationAllowed = ref(false);
+const beforeResourceNavigation = query.has("embedded")
+  ? () => Promise.resolve(navigationAllowed.value)
+  : undefined;
 const helperKind = query.get("helper");
 const helperPlan = helperKind
   ? projectHelperPlan(
@@ -68,7 +74,14 @@ const saved = ref<AssistantPlanOperationInput[]>([]);
       :resource-scope="scope"
       :image-catalog="catalogs.images"
       :secret-catalog="catalogs.secrets"
+      :before-resource-navigation="beforeResourceNavigation"
     />
+    <template v-if="beforeResourceNavigation">
+      <button type="button" @click="navigationAllowed = true">
+        Разрешить переход к ресурсам
+      </button>
+      <output data-testid="resource-route">{{ route.path }}</output>
+    </template>
   </main>
 </template>
 <style scoped>

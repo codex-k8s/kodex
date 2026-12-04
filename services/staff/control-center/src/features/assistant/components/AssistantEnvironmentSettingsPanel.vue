@@ -47,6 +47,7 @@ const props = defineProps<{
   returnTo?: string;
   initialDraftRef?: string;
   expectedDraftVersion?: number;
+  beforeResourceNavigation?: () => Promise<boolean>;
 }>();
 const emit = defineEmits<{ draftSaved: [draft: RuntimeEnvironmentDraft] }>();
 const session = useSessionStore();
@@ -257,6 +258,7 @@ onBeforeUnmount(reset);
         <RuntimeResourceManagementLinks
           :resource-scope="resourceScope"
           :return-to="returnTo"
+          :before-navigate="beforeResourceNavigation"
         />
         <RuntimeEnvironmentImageToolsSelector
           v-if="imageCatalog"
