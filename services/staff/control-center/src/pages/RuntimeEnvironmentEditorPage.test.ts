@@ -17,6 +17,7 @@ import { verifiedImageTools } from "@/shared/lib/verified-image-tools";
 import {
   defaultRuntimeEnvironmentPolicy,
   effectiveRuntimeResources,
+  type EnvironmentFormProblem,
 } from "@/features/runtime/environment-form";
 import {
   verifiedInventoryFixture,
@@ -129,6 +130,8 @@ async function editor(localized = false) {
     serverDraft: Ref<RuntimeEnvironmentDraft | undefined>;
     draftSavedAtDisplay: Ref<string>;
     draftDirty: Ref<boolean>;
+    preparationProblems: Ref<EnvironmentFormProblem[]>;
+    validationErrors: Ref<EnvironmentFormProblem[]>;
     problem: Ref<AppProblem | undefined>;
     reauthRestored: Ref<boolean>;
     specification: Ref<RuntimeEnvironmentDraftSpecification>;
@@ -220,6 +223,27 @@ function savedDraft(): RuntimeEnvironmentDraft {
     },
   };
 }
+
+it("показывает незаполненные обязательные поля нового окружения как подготовку к публикации", async () => {
+  route.params.environmentRef = "";
+  const state = await editor();
+
+  expect(state.preparationProblems.value.map(({ field }) => field)).toEqual([
+    "name",
+    "imageArtifactRef",
+  ]);
+  expect(state.validationErrors.value).toEqual([]);
+
+  state.input.name = "Тестовое окружение";
+  state.input.description = "x".repeat(1001);
+
+  expect(state.preparationProblems.value.map(({ field }) => field)).toEqual([
+    "imageArtifactRef",
+  ]);
+  expect(state.validationErrors.value.map(({ field }) => field)).toEqual([
+    "description",
+  ]);
+});
 
 describe("ошибка страницы после повторного чтения", () => {
   const oldProblem = () =>
