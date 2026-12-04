@@ -117,7 +117,7 @@ test("периодическая команда сохраняет и возвр
   const args = ["--channel", "stable", "--installed", installedPath, "--signer-sha256", keyDigest, "--state-dir", directory];
   const run = (command, extra = []) => spawnSync(process.execPath, [script, command, ...args, ...extra], {
     encoding: "utf8",
-    env: { ...process.env, PATH: directory + ":" + process.env.PATH },
+    env: { ...process.env, PATH: directory + ":" + process.env.PATH, KODEX_UPDATE_STATUS_TARGET: "" },
   });
   const recorded = run("record", ["--public-key", keyPath]);
   assert.equal(recorded.status, 0, recorded.stderr);
@@ -129,4 +129,10 @@ test("периодическая команда сохраняет и возвр
   assert.equal(failed.status, 1, failed.stderr);
   assert.equal(JSON.parse(failed.stdout).errorCode, "UPDATE_GIT_READ_FAILED");
   assert.equal(run("status").stdout, failed.stdout);
+
+  writeFileSync(git, `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(installedPath)}, "\\n");\n`);
+  const changed = run("record", ["--public-key", keyPath]);
+  assert.equal(changed.status, 1, changed.stderr);
+  assert.equal(JSON.parse(changed.stdout).errorCode, "UPDATE_INSTALLATION_CHANGED");
+  assert.equal(JSON.parse(run("status").stdout).status, "CONFIGURATION_CHANGED");
 });

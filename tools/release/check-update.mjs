@@ -152,6 +152,7 @@ function discover(channel) {
 }
 
 const scheduledOptions = ["channel", "signer-sha256", "installed", "state-dir"];
+const installationChanged = "UPDATE_INSTALLATION_CHANGED";
 
 function checkContext(values, installation) {
   return updateCheckContext(
@@ -171,9 +172,17 @@ async function runRecordedCheck(values) {
   const report = await recordUpdateCheck(
     values["state-dir"],
     context,
-    () => checkPublishedRelease(values, installation.snapshot),
+    async () => {
+      const outcome = await checkPublishedRelease(values, installation.snapshot);
+      if (!readInstallation(values.installed).bytes.equals(installation.bytes))
+        throw new Error(installationChanged);
+      return outcome;
+    },
   );
-  if (target) publishUpdateStatus(report, target);
+  if (target) {
+    const projection = report.errorCode === installationChanged ? { ...report, currentTag: null } : report;
+    publishUpdateStatus(projection, target);
+  }
   if (report.status === "CHECK_FAILED") process.exitCode = 1;
   return report;
 }
