@@ -108,6 +108,19 @@ for (const width of [1440, 390])
     test(`Общесистемное окружение ${String(width)}px ${locale}`, async ({
       page,
     }, testInfo) => {
+      const embedded = width === 390 && locale === "en";
+      const assistantEnvironment = embedded
+        ? {
+            ...environment,
+            currentVersion: {
+              ...environment.currentVersion,
+              policy: {
+                ...environment.currentVersion.policy,
+                managedWorkspace: true,
+              },
+            },
+          }
+        : environment;
       await page.setViewportSize({ width, height: 1000 });
       const errors: string[] = [],
         calls: string[] = [];
@@ -133,7 +146,7 @@ for (const width of [1440, 390])
                 agentRef: "agent_fixture",
                 environmentRef: environment.ref,
               },
-              environment,
+              environment: assistantEnvironment,
             },
           });
         }
@@ -151,7 +164,7 @@ for (const width of [1440, 390])
         await forwardSyntheticStaticRequest(route);
       });
       await page.goto(
-        `/e2e/fixtures/assistant-environment.html?locale=${locale}`,
+        `/e2e/fixtures/assistant-environment.html?locale=${locale}${embedded ? "&embedded" : ""}`,
       );
       await expect(
         page.locator(".assistant-environment-settings"),
@@ -182,10 +195,22 @@ for (const width of [1440, 390])
       await expect(details.locator("textarea").first()).toHaveValue(
         "Проверка рабочего дерева",
       );
-      await expect(page.locator(".runtime-resource-links a")).toHaveCount(4);
-      await expect(
-        page.locator(".assistant-environment-settings__advanced"),
-      ).not.toHaveAttribute("open");
+      await expect(page.locator(".runtime-resource-links a")).toHaveCount(
+        embedded ? 4 : 3,
+      );
+      const advanced = page.locator(
+        ".assistant-environment-settings__advanced",
+      );
+      await expect(advanced).not.toHaveAttribute("open");
+      await advanced.locator("summary").click();
+      await expect(advanced.locator(".runtime-policy-fields")).toBeVisible();
+      const workspace = advanced.locator('input[name="managed-workspace"]');
+      if (embedded) {
+        await expect(workspace).toBeChecked();
+        await workspace.uncheck();
+      }
+      await expect(workspace).toHaveCount(0);
+      await advanced.locator("summary").click();
       await expect
         .poll(() =>
           page.evaluate(

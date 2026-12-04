@@ -36,14 +36,19 @@
             name: "runtime-environment-new",
             component: Fixture,
           },
+          {
+            path: "/organization/assistant/environment",
+            name: "system-assistant-environment",
+            component: Fixture,
+          },
           { path: "/:pathMatch(.*)*", component: Fixture },
         ],
       });
-      await router.push("/organization/assistant/environment");
-      i18n.global.locale.value =
-        new URLSearchParams(location.search).get("locale") === "en"
-          ? "en"
-          : "ru";
+      const params = new URLSearchParams(location.search);
+      await router.push(
+        params.has("embedded") ? "/" : "/organization/assistant/environment",
+      );
+      i18n.global.locale.value = params.get("locale") === "en" ? "en" : "ru";
       createApp(Fixture).use(createPinia()).use(router).use(i18n).mount("#app");
     </script>
   </body>

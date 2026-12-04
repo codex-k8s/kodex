@@ -253,7 +253,10 @@ function changeWebRule(index: number, event: Event): void {
 
 <template>
   <div class="runtime-policy-fields">
-    <section class="policy-group">
+    <section
+      v-if="managedWorkspaceAvailable || policy.managedWorkspace"
+      class="policy-group"
+    >
       <label class="managed-workspace-option">
         <input
           type="checkbox"
