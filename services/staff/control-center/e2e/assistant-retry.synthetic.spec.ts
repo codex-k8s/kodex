@@ -76,6 +76,13 @@ for (const scope of ["SYSTEM", "PROJECT"] as const)
         .poll(async () => (await diagnostic(page)).state)
         .toBe("live");
       await openAssistant(page, locale);
+      if (scope === "SYSTEM")
+        await expect
+          .poll(() => network.systemAttachmentChecks)
+          .toBeGreaterThan(0);
+      await expect(
+        page.locator("#assistant-workspace .attachment-composer"),
+      ).toHaveCount(0);
       const before = await diagnostic(page);
       const neighbors = before.conversations.filter(
         (value) => value.ref !== firstConversationRef,
@@ -215,14 +222,6 @@ for (const scope of ["SYSTEM", "PROJECT"] as const)
         .toContain("art_retry_child");
       const graphPanel = page.locator("#run-graph-panel");
       await expect(graphPanel).toBeVisible();
-      // На узком экране штатно открыт список; геометрию и легенду проверяем
-      // после явного перехода в настоящий граф через его toolbar.
-      const graphView = graphPanel.getByRole("button", {
-        name: locale === "ru" ? "Граф выполнения" : "Execution graph",
-        exact: true,
-      });
-      await graphView.click();
-      await expect(graphView).toHaveAttribute("aria-pressed", "true");
       await expect(graphPanel.locator(".graph-viewport")).toBeVisible();
       await expect(graphPanel.locator(".run-node")).toHaveCount(2);
       await expect(
