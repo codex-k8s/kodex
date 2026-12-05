@@ -194,9 +194,11 @@ for (const width of [390, 2900]) {
     });
     await page.goto("/e2e/fixtures/impact.html?kind=rotation");
     let dialog = page.getByRole("dialog");
-    await dialog
-      .getByLabel("Секретное значение", { exact: true })
-      .fill('{"rotation":"synthetic"}');
+    const secretValue = dialog.getByLabel("Секретное значение", {
+      exact: true,
+    });
+    await expect(secretValue).toBeFocused();
+    await secretValue.fill('{"rotation":"synthetic"}');
     await dialog
       .getByRole("button", { name: "Сохранить черновик", exact: true })
       .click();
