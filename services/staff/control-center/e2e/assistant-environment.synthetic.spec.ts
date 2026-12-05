@@ -40,7 +40,7 @@ const recipe = {
   promotedImageReference: artifact.promotedReference,
   state: "ACTIVE",
   sourceAvailable: false,
-  nextActions: [],
+  nextActions: ["OPEN"],
   createdAt: now,
   updatedAt: now,
 };
@@ -290,7 +290,12 @@ for (const { locale, inventory, message } of [
     );
     const image = page.locator(".assistant-environment-settings__image");
     await expect(image).toContainText(message);
-    await expect(image.locator(".image-editor-link")).toBeVisible();
+    const imageLink = image.locator(".image-editor-link");
+    await expect(imageLink).toBeVisible();
+    await expect(imageLink).toHaveAttribute(
+      "href",
+      /\/organization\/role-images\/recipe_fixture\?.*environmentImageArtifact=artifact_fixture/,
+    );
     await expect(image.locator(".tool-catalog")).toHaveCount(0);
     await expect(image.locator(".tool-details")).toHaveCount(0);
     await expect(
