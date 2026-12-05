@@ -447,15 +447,41 @@ test("выбор одноимённых провайдеров сохраняе�
     name: "OpenCode",
     description: "OpenCode",
     authorizationMethods: ["API_KEY"],
-    modelIds: [],
-    defaultModelId: "",
+    modelIds: ["fixture-a"],
+    defaultModelId: "fixture-a",
     available: true,
     ready: true,
     readinessBlockers: [],
   };
-  const alternate = { ...definition, key: "opencode-alternative" };
+  const alternate = {
+    ...definition,
+    key: "opencode-alternative",
+    modelIds: ["fixture-b", "fixture-c", "fixture-d"],
+    defaultModelId: "",
+  };
   const fixture = await install(page, false, false, [definition, alternate]);
   await page.goto("/e2e/fixtures/impact.html?kind=provider&realtime=1");
+  const catalog = page.getByRole("table").filter({
+    has: page.getByRole("columnheader", { name: "Провайдер" }),
+  });
+  const primaryRow = catalog
+    .getByRole("row")
+    .filter({ hasText: "opencode-synthetic" });
+  const alternateRow = catalog
+    .getByRole("row")
+    .filter({ hasText: "opencode-alternative" });
+  await expect(primaryRow.getByText("OpenCode", { exact: true })).toHaveCount(
+    1,
+  );
+  await expect(
+    primaryRow.getByText("Модель по умолчанию — fixture-a"),
+  ).toBeVisible();
+  await expect(
+    alternateRow.getByText("Модели — fixture-b, fixture-c и ещё 1"),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Обновить список учётных записей" }),
+  ).toHaveCount(0);
   await page.getByRole("button", { name: "Добавить учётную запись" }).click();
   const dialog = page.getByRole("dialog", { name: "Добавить учётную запись" });
   await dialog
@@ -471,13 +497,13 @@ test("выбор одноимённых провайдеров сохраняе�
   const chooser = page.getByRole("dialog", { name: "Провайдер", exact: true });
   await expect(
     chooser.getByRole("option", {
-      name: "OpenCode · opencode-synthetic",
+      name: "OpenCode · opencode-synthetic Модель по умолчанию — fixture-a",
       exact: true,
     }),
   ).toBeVisible();
   await expect(
     chooser.getByRole("option", {
-      name: "OpenCode · opencode-alternative",
+      name: "OpenCode · opencode-alternative Модели — fixture-b, fixture-c и ещё 1",
       exact: true,
     }),
   ).toBeVisible();
@@ -485,7 +511,7 @@ test("выбор одноимённых провайдеров сохраняе�
   await expect(chooser.getByRole("option")).toHaveCount(1);
   await chooser
     .getByRole("option", {
-      name: "OpenCode · opencode-alternative",
+      name: "OpenCode · opencode-alternative Модели — fixture-b, fixture-c и ещё 1",
       exact: true,
     })
     .click();
@@ -494,7 +520,7 @@ test("выбор одноимённых провайдеров сохраняе�
   await provider.click();
   await expect(
     chooser.getByRole("option", {
-      name: "OpenCode · opencode-alternative",
+      name: "OpenCode · opencode-alternative Модели — fixture-b, fixture-c и ещё 1",
       exact: true,
     }),
   ).toHaveAttribute("aria-selected", "true");
