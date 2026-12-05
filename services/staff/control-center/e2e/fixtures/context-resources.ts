@@ -373,9 +373,9 @@ export async function checkContextResources(
   await expect(
     page.getByRole("button", { name: "Сохранить", exact: true }),
   ).toBeDisabled();
-  const expiry = await page.evaluate(() =>
-    new Date(Date.now() + 4000).toISOString(),
-  );
+  const expiringPath = `/projects/${projectRef}/context/memory/memory_expiring`;
+  const readAt = await page.evaluate(() => Date.now());
+  const expiresAt = readAt + 4000;
   const expiringMemory: KodexMemoryRecord = {
     ref: "memory_expiring",
     projectRef,
@@ -386,7 +386,7 @@ export async function checkContextResources(
       revision: 1,
       title: "Истекающая память",
       summary: "Temporary synthetic memory",
-      retentionUntil: expiry,
+      retentionUntil: new Date(expiresAt).toISOString(),
       digest: "c".repeat(64),
       provenance,
       redacted: false,
@@ -394,10 +394,20 @@ export async function checkContextResources(
     createdAt: now,
     updatedAt: now,
   };
-  await page.goto(`/projects/${projectRef}/context/memory/memory_expiring`);
+  // Время ожидания загрузки страницы не расходует срок записи.
+  await page.addInitScript(
+    ({ path, time }) => {
+      if (location.pathname === path) Date.now = () => time;
+    },
+    { path: expiringPath, time: readAt },
+  );
+  await page.goto(expiringPath);
   await expect(
     page.getByRole("textbox", { name: "Содержание памяти", exact: true }),
   ).toBeVisible();
+  await page.evaluate((time) => {
+    Date.now = () => time;
+  }, expiresAt + 1);
   await expect(
     page.getByRole("textbox", { name: "Содержание памяти", exact: true }),
   ).toHaveCount(0, { timeout: 7000 });

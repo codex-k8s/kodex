@@ -238,8 +238,9 @@ for (const { width, height, part, title, navigationOnly } of [
   test(title, async ({ context, page, browserName }, testInfo) => {
     const includes = (section: Exclude<typeof part, "ALL">) =>
       includesJourneySection(part, section);
-    // Общий сценарий последовательно проверяет более двадцати экранов; отдельные ожидания сохраняют прежние лимиты.
-    test.setTimeout(120_000);
+    // Полный обход последовательно проверяет более двадцати экранов.
+    // Ожидания отдельных шагов задаются отдельно.
+    test.setTimeout(part === "ALL" ? 300_000 : 120_000);
     if (width === 1440 || width === 390)
       await prepareSyntheticMicrophone(
         page,
