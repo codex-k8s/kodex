@@ -96,6 +96,53 @@ func platformWakeRaceFrames(c *platformWakeRaceRecorder) []any {
 	return values
 }
 
+// TestInstallationMaintenanceWakeUsesCursorOnly checks the installation boundary and projects one committed wake without reading or sending platform records.
+// TestInstallationMaintenanceWakeUsesCursorOnly проверяет границу установки и проецирует один сохранённый сигнал без чтения и передачи записей платформы.
+func TestInstallationMaintenanceWakeUsesCursorOnly(t *testing.T) {
+	m, client := platformWakeRaceFixture(t, 8)
+	envelope := platformBusEnvelope{
+		EventID:   "d561fbb0-02c0-4be7-af7c-5998925632bd",
+		EventName: string(generated.PlatformEventNameInstallationMaintenanceChanged), EventVersion: 1,
+		OccurredAt: time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC), CorrelationRef: "corr_fixture01",
+		OrganizationRef: client.organization, AggregateRef: client.organization, AggregateVersion: 2, Sequence: 8,
+	}
+	envelope.Data.Kind = installationMaintenanceSignalKind
+	for name, alter := range map[string]func(*platformBusEnvelope){
+		"project": func(wake *platformBusEnvelope) { wake.ProjectRef = "prj_fixture01" },
+		"anchor":  func(wake *platformBusEnvelope) { wake.AggregateRef = "org_other0001" },
+		"state":   func(wake *platformBusEnvelope) { wake.Data.State = "CLOSED" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := envelope
+			alter(&invalid)
+			data, err := json.Marshal(invalid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, valid := decodePlatformSignal(data, client.organization); valid {
+				t.Fatal("invalid installation maintenance wake was accepted")
+			}
+		})
+	}
+	data, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signal, ok := decodePlatformSignal(data, client.organization)
+	if !ok || !m.applyPlatformSignal(signal) || !m.applyPlatformSignal(signal) {
+		t.Fatal("installation maintenance wake did not advance the cursor")
+	}
+	frames := platformWakeRaceFrames(client)
+	if len(frames) != 1 || client.cursorReads != 0 || len(client.requests) != 0 || m.platformCursor != 8 {
+		t.Fatalf("expected one cursor-only frame without catalog reads: cursor=%d frames=%d", m.platformCursor, len(frames))
+	}
+	frame, ok := frames[0].(generated.PlatformCursorEnvelope)
+	if !ok || frame.EventName != generated.PlatformEventNameInstallationMaintenanceChanged ||
+		frame.Kind != generated.PlatformResourceKindRun || frame.ProjectRef != nil || frame.Cursor != 8 {
+		t.Fatalf("unexpected installation maintenance browser frame: %#v", frames[0])
+	}
+}
+
 // assertPlatformWakeRaceDelta checks exact fixture cursor, mode, project, kind/event and conversation-section presence on one typed delta, failing on a different frame shape.
 // assertPlatformWakeRaceDelta сверяет точные тестовые курсор, режим, проект, вид, событие и наличие раздела диалогов одного delta, отклоняя другой формат кадра.
 func assertPlatformWakeRaceDelta(t *testing.T, value any, sequence int64) {

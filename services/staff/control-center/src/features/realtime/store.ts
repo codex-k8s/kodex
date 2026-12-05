@@ -224,6 +224,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     attempt: 0,
   });
   const platformSequence = ref(0);
+  const maintenanceChangeSequence = ref(0);
   const activeRuns = new Map<string, ActiveRun>();
   const runConsumers = new Map<string, Set<symbol>>();
   const screenRunConsumer = Symbol("run-screen");
@@ -561,11 +562,15 @@ export const useRealtimeStore = defineStore("realtime", () => {
       return true;
     }
     if (envelope.type === "PLATFORM_CURSOR") {
+      const maintenanceChanged =
+        envelope.eventName === "INSTALLATION_MAINTENANCE_CHANGED";
       if (
         !platformSnapshotReady ||
         typeof envelope.eventName !== "string" ||
         typeof envelope.kind !== "string" ||
         !platformKinds.has(envelope.kind as PlatformKind) ||
+        (maintenanceChanged &&
+          (envelope.kind !== "RUN" || envelope.projectRef !== undefined)) ||
         (envelope.projectRef !== undefined &&
           typeof envelope.projectRef !== "string")
       )
@@ -579,6 +584,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
         return true;
       }
       platformSequence.value = cursor;
+      if (maintenanceChanged) maintenanceChangeSequence.value = cursor;
       platformSnapshotReady = true;
       return true;
     }
@@ -1151,6 +1157,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     });
     if (!hasConsumers()) {
       platformSequence.value = 0;
+      maintenanceChangeSequence.value = 0;
       platformSnapshotReady = false;
       platformBootstrapCursor = undefined;
       disconnect("NO_SUBSCRIPTIONS");
@@ -1183,6 +1190,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
       Reflect.deleteProperty(state, runRef);
     platformWanted = false;
     platformSequence.value = 0;
+    maintenanceChangeSequence.value = 0;
     platformSnapshotReady = false;
     platformBootstrapCursor = undefined;
     Object.assign(platformState, {
@@ -1205,6 +1213,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
 
   function changeProjectScope(): void {
     platformSequence.value = 0;
+    maintenanceChangeSequence.value = 0;
     platformSnapshotReady = false;
     platformBootstrapCursor = undefined;
     disconnect("PROJECT_SCOPE_CHANGED");
@@ -1242,6 +1251,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     state,
     platformState,
     platformSequence,
+    maintenanceChangeSequence,
     openRun,
     closeRun,
     acquireRun,

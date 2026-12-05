@@ -761,6 +761,11 @@ func (multiplexer *sessionMultiplexer) applyPlatformSignalWithReaders(ctx contex
 	if signal.Sequence != multiplexer.platformCursor+1 {
 		return multiplexer.synchronizePlatformWithRefresh(ctx, refresh)
 	}
+	if signal.Kind == installationMaintenanceSignalKind {
+		// В курсоре передаётся только факт изменения допуска запусков. Карточка администрирования читает режим отдельно.
+		signal.Kind = string(generated.PlatformResourceKindRun)
+		return multiplexer.advancePlatformCursor(signal)
+	}
 	// Eligibility and project lifecycle changes require a full owner read, including dependent run, gate and artifact catalogs after purge. SYSTEM_ASSISTANT messages and heartbeat retain the targeted delta/rejoin path.
 	// Изменение допуска и жизненного цикла проекта требует полного чтения владельца, включая зависимые каталоги запусков, решений и файлов после purge. Сообщения и heartbeat SYSTEM_ASSISTANT сохраняют адресный путь delta/rejoin.
 	projectMetadataChanged := signal.EventName == "PROJECT_METADATA_CHANGED"

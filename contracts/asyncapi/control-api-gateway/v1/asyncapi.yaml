@@ -793,6 +793,7 @@ components:
           PROVIDER_ACCOUNT_CHANGED,
           RUNTIME_SECRET_CHANGED,
           MANAGED_CONFIGURATION_CHANGED,
+          INSTALLATION_MAINTENANCE_CHANGED,
           RUN_CHANGED,
         ]
     PlatformResourceKind:

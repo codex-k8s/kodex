@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -78,6 +79,12 @@ var maintenanceLeaseState string
 //
 //go:embed testdata/sql/maintenance_make_schedule_due.sql
 var maintenanceMakeScheduleDue string
+
+// maintenanceEvents reads the versions and structure of the installation wake records from the test outbox.
+// maintenanceEvents читает версии и структуру сигналов установки из тестового outbox.
+//
+//go:embed testdata/sql/maintenance_events.sql
+var maintenanceEvents string
 
 // TestInstallationMaintenanceComponent covers exclusion with admission, existing receipts, continued execution and the original queue after reopening.
 // TestInstallationMaintenanceComponent проверяет сериализацию с допуском, прежние квитанции, завершение исполнения и сохранение очереди после открытия.
@@ -222,6 +229,22 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	result, err := service.Execute(ctx, reopen)
 	if err != nil || result.MaintenanceVersion != 3 {
 		t.Fatalf("reopen admission: version=%d err=%v", result.MaintenanceVersion, err)
+	}
+	stale := reopen
+	stale.Mutation.IdempotencyKey = "maintenance-stale-reopen"
+	if _, err := service.Execute(ctx, stale); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("stale maintenance setting was accepted: %v", err)
+	}
+	unchanged := reopen
+	unchanged.Mutation = value.Mutation{IdempotencyKey: "maintenance-unchanged", ExpectedVersion: &result.MaintenanceVersion}
+	if receipt, err := service.Execute(ctx, unchanged); err != nil || receipt.MaintenanceVersion != 3 {
+		t.Fatalf("unchanged maintenance setting: version=%d err=%v", receipt.MaintenanceVersion, err)
+	}
+	var versions []int64
+	var scoped bool
+	if err := pool.QueryRow(ctx, maintenanceEvents).Scan(&versions, &scoped); err != nil ||
+		!slices.Equal(versions, []int64{2, 3}) || !scoped {
+		t.Fatalf("maintenance wakes must match only the committed changes: versions=%v scoped=%t err=%v", versions, scoped, err)
 	}
 	due, err := service.ClaimDueSchedules(ctx, scheduler, "maintenance-scheduler-fixture", 1)
 	if err != nil || len(due) != 1 || stringMap(due[0], "scheduleRef") != schedule.Schedule.Ref {
