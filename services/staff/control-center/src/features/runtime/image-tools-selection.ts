@@ -84,7 +84,9 @@ export function runtimeImageInventoryState(
   artifact: RoleImageArtifact,
 ): RuntimeImageInventoryState {
   if (verifiedImageInventoryAvailable(artifact)) return "verified";
-  const inventory = artifact.verifiedToolInventory;
+  const inventory = artifact.verifiedToolInventory as
+    | RoleImageArtifact["verifiedToolInventory"]
+    | undefined;
   if (
     inventory?.status === "UNAVAILABLE" &&
     inventory.sha256 === "" &&
