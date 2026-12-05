@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onMounted, onUnmounted, ref } from "vue";
 import { usePlatformStore } from "../../src/features/platform/store";
 import type { BootstrapState } from "../../src/shared/api/generated/openapi/types.gen";
 usePlatformStore().bootstrap = {
@@ -14,6 +14,19 @@ import ProviderAccountsWorkspace from "../../src/features/providers/ProviderAcco
 import RuntimeSecretDraftDialog from "../../src/features/runtime-secrets/RuntimeSecretDraftDialog.vue";
 import type { RuntimeSecret } from "../../src/features/runtime-secrets/model";
 const kind = new URLSearchParams(window.location.search).get("kind");
+function applyManagedUpdate(): void {
+  usePlatformStore().applyPlatformSnapshot("MANAGED_CONFIGURATION", undefined, {
+    catalog: { managedConfigurations: [], managedConfigurationPages: [] },
+  });
+}
+if (kind === "git") {
+  onMounted(() =>
+    document.addEventListener("fixture-managed-update", applyManagedUpdate),
+  );
+  onUnmounted(() =>
+    document.removeEventListener("fixture-managed-update", applyManagedUpdate),
+  );
+}
 const sourceProjectRef =
   new URLSearchParams(window.location.search).get("project") === "1"
     ? "project_fixture"

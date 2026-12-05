@@ -91,6 +91,25 @@ const assistant: SystemAssistant = {
   readinessSummary: "",
   nextActions: [],
 };
+const systemAssistantAgent: Agent = {
+  ref: assistant.ref,
+  version: assistant.version,
+  projectRef: "project_system",
+  name: assistant.name,
+  purpose: "Помощь с работой в платформе",
+  roleDescription: "Системный помощник",
+  state: "READY",
+  enabled: true,
+  system: true,
+  runtimeRef: "runtime_synthetic",
+  runtimeName: "Системный runtime",
+  runtimeReady: true,
+  capabilities: [],
+  integrations: [],
+  knowledgeArtifactRefs: [],
+  updatedAt: "2026-09-04T11:00:00Z",
+  nextActions: [],
+};
 const bootstrap: BootstrapState = {
   organizationRef: "org_synthetic",
   speechTranscription: { available: false, reason: "STT_NOT_CONFIGURED" },
@@ -502,7 +521,9 @@ for (const { width, height, part, title, navigationOnly } of [
         ...Object.fromEntries(
           projects.map((project) => [
             `/api/v1/projects/${project.ref}/telegram-subscription`,
-            { canManage: project.nextActions.includes("EDIT") },
+            url.searchParams.get("audience") === "PERSONAL"
+              ? { canManage: true, audience: "PERSONAL" }
+              : { canManage: project.nextActions.includes("EDIT") },
           ]),
         ),
         "/api/v1/branding": { version: 1 },
@@ -519,6 +540,7 @@ for (const { width, height, part, title, navigationOnly } of [
         "/api/v1/artifacts": { items: [], total: 0 },
         "/api/v1/owner-gates": { items: [], total: 0, nextPageToken: "" },
         "/api/v1/system-assistant": assistant,
+        [`/api/v1/agents/${systemAssistantAgent.ref}`]: systemAssistantAgent,
         "/api/v1/assistant-conversations": { items: [] },
       };
       if (
@@ -901,23 +923,30 @@ for (const { width, height, part, title, navigationOnly } of [
         async (route) => {
           expect(route.request().method()).toBe("GET");
           subscriptionReads++;
+          if (
+            new URL(route.request().url()).searchParams.get("audience") ===
+            "PERSONAL"
+          ) {
+            await route.fulfill({
+              json: { canManage: true, audience: "PERSONAL" },
+            });
+            return;
+          }
           await route.fulfill({
             json: {
               canManage: true,
+              personalLaunchSelectionSupported: true,
               launchChannels: telegramActive
-                ? [
-                    { ref: "tgs_navigation", kind: "TELEGRAM" },
-                    ...(extraChannel
-                      ? [
-                          {
-                            ref: "tgs_personal_fixture",
-                            kind: "TELEGRAM",
-                            displayName: "Личный Telegram",
-                          },
-                        ]
-                      : []),
-                  ]
+                ? [{ ref: "tgs_navigation", kind: "TELEGRAM" }]
                 : [],
+              ...(telegramActive &&
+                extraChannel && {
+                  personalLaunchChannel: {
+                    ref: "tgs_personal_fixture",
+                    kind: "TELEGRAM",
+                    displayName: "Личный Telegram",
+                  },
+                }),
               ...(telegramActive && {
                 subscription: {
                   ref: "tgs_navigation",
@@ -948,7 +977,8 @@ for (const { width, height, part, title, navigationOnly } of [
       );
       await page.goto(`/projects/${project.ref}`);
       const telegram = page.getByRole("heading", {
-        name: "Уведомления проекта в Telegram",
+        name: "Уведомления в Telegram",
+        exact: true,
       });
       const channels = page.getByRole("link", {
         name: "Каналы связи",
@@ -966,10 +996,50 @@ for (const { width, height, part, title, navigationOnly } of [
           .getByRole("tablist", { name: "Разделы интеграций" })
           .getByText("Ожидают решения", { exact: true }),
       ).toHaveCount(0);
-      await expect(telegram).toBeVisible();
+      const channelsPanel = page.getByRole("region", {
+        name: "Каналы связи",
+        exact: true,
+      });
+      await expect(channelsPanel).toBeVisible();
       await expect(
-        page.getByText("Подписка не настроена.", { exact: true }),
+        channelsPanel.getByText("Каналы связи ещё не настроены.", {
+          exact: true,
+        }),
       ).toBeVisible();
+      await expect(telegram).toHaveCount(0);
+      await channelsPanel
+        .getByRole("button", { name: "Добавить канал", exact: true })
+        .click();
+      const channelDialog = page.getByRole("dialog", {
+        name: "Добавить канал",
+        exact: true,
+      });
+      await expect(
+        channelDialog.getByRole("radio", {
+          name: "Все запуски проекта",
+          exact: true,
+        }),
+      ).toBeChecked();
+      await expect(
+        channelDialog.getByRole("radio", {
+          name: "Только мои запуски",
+          exact: true,
+        }),
+      ).toBeEnabled();
+      await expect(
+        channelDialog.getByRole("link", {
+          name: "Настроить подключение Telegram",
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(
+        channelDialog.getByRole("button", {
+          name: "Сохранить канал",
+          exact: true,
+        }),
+      ).toBeDisabled();
+      await page.keyboard.press("Escape");
+      await expect(channelDialog).toHaveCount(0);
       expect(subscriptionReads).toBeGreaterThan(0);
 
       await page.goto(`/projects/${project.ref}/runs/new`);
@@ -997,7 +1067,12 @@ for (const { width, height, part, title, navigationOnly } of [
       const withTelegram = notifications.getByRole("radio", {
         name: "Control Center + Telegram",
       });
+      await expect(withTelegram).toBeChecked();
+      await onlyControlCenter.check();
+      await expect(task).toHaveValue("Черновик задачи");
+      await page.reload();
       await expect(onlyControlCenter).toBeChecked();
+      await task.fill("Черновик задачи");
       await withTelegram.check();
       await expect(task).toHaveValue("Черновик задачи");
       await expect(
@@ -1014,7 +1089,10 @@ for (const { width, height, part, title, navigationOnly } of [
         .getByText("Дополнительные каналы · выбрано 1")
         .click();
       await expect(
-        notifications.getByRole("checkbox", { name: "Telegram", exact: true }),
+        notifications.getByRole("checkbox", {
+          name: "Telegram проекта",
+          exact: true,
+        }),
       ).toBeChecked();
       await notifications
         .getByRole("checkbox", { name: "Личный Telegram" })
@@ -1023,21 +1101,78 @@ for (const { width, height, part, title, navigationOnly } of [
         notifications.getByText("Дополнительные каналы · выбрано 2"),
       ).toBeVisible();
 
+      await notifications
+        .getByRole("checkbox", { name: "Личный Telegram", exact: true })
+        .uncheck();
+      await notifications
+        .getByRole("checkbox", { name: "Telegram проекта", exact: true })
+        .uncheck();
+      await expect(
+        notifications.getByText("Дополнительные каналы · выбрано 0"),
+      ).toBeVisible();
+
       const launchOnlyProject = projects[1];
       if (!launchOnlyProject) throw new Error("Missing launch-only project");
       await page.route(
-        `**/api/v1/projects/${launchOnlyProject.ref}/telegram-subscription`,
+        `**/api/v1/projects/${launchOnlyProject.ref}/telegram-subscription**`,
+        (route) =>
+          route.fulfill({
+            json:
+              new URL(route.request().url()).searchParams.get("audience") ===
+              "PERSONAL"
+                ? { canManage: true, audience: "PERSONAL" }
+                : {
+                    canManage: false,
+                    personalLaunchSelectionSupported: true,
+                    launchChannels: [
+                      { ref: "tgs_navigation", kind: "TELEGRAM" },
+                    ],
+                  },
+          }),
+      );
+      await page.route(
+        `**/api/v1/projects/${launchOnlyProject.ref}/telegram-destination/me`,
+        (route) => route.fulfill({ json: {} }),
+      );
+      await page.route(
+        `**/api/v1/projects/${launchOnlyProject.ref}/interaction-deliveries**`,
         (route) =>
           route.fulfill({
             json: {
-              canManage: false,
-              launchChannels: [{ ref: "tgs_navigation", kind: "TELEGRAM" }],
+              items: [],
+              audience:
+                new URL(route.request().url()).searchParams.get("audience") ===
+                "PERSONAL"
+                  ? "PERSONAL"
+                  : "PROJECT",
             },
           }),
       );
       await page.goto(`/projects/${launchOnlyProject.ref}/runs/new`);
-      await expect(onlyControlCenter).toBeChecked();
-      await expect(channelLink).toHaveCount(0);
+      await expect(withTelegram).toBeChecked();
+      const personalSettingsPath = `/integrations?section=communications&projectRef=${launchOnlyProject.ref}`;
+      await expect(channelLink).toHaveAttribute("href", personalSettingsPath);
+      await page.goto(personalSettingsPath);
+      await channelsPanel
+        .getByRole("button", { name: "Добавить канал", exact: true })
+        .click();
+      await expect(
+        channelDialog.getByRole("radio", {
+          name: "Только мои запуски",
+          exact: true,
+        }),
+      ).toBeChecked();
+      await expect(
+        channelDialog.getByRole("radio", {
+          name: "Все запуски проекта",
+          exact: true,
+        }),
+      ).toBeDisabled();
+      await expect(
+        channelDialog.getByRole("textbox", { name: "ID чата", exact: true }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(channelDialog).toHaveCount(0);
 
       const kubernetesRun = syntheticCatalogRun(144, project.ref);
       const kubeNode = {
