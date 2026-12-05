@@ -17,11 +17,41 @@ import image_policy_inputs
 from deployment_profile import Rejected, require, https_endpoint, read_render_profile, verify_proxy_controller, verify_proxy_pods
 
 
+PREFLIGHT_REJECTION = "Portable preflight rejected"
+DEPENDENCY_FAILURE_HELP = {
+    "OIDC_DNS_FAILED": "Проверьте, что имя провайдера OIDC разрешается на машине оператора.",
+    "OIDC_DNS_OUTSIDE_ALLOWLIST": "Сверьте все A и AAAA записи провайдера OIDC с разрешёнными адресами в профиле.",
+    "OIDC_CA_REQUIRED": "Укажите файл корневого сертификата для внешнего провайдера OIDC.",
+    "OIDC_CA_REJECTED": "Проверьте права чтения и формат PEM файла доверенных сертификатов OIDC.",
+    "OIDC_CERTIFICATE_REJECTED": "Сверьте имя сервера в сертификате OIDC, срок действия и цепочку доверия.",
+    "OIDC_TLS_REJECTED": "Проверьте, что провайдер OIDC доступен по TLS 1.3 на порту 443.",
+    "OIDC_CONNECTION_UNAVAILABLE": "Проверьте доступность провайдера OIDC по HTTPS с машины оператора.",
+    "OIDC_DOCUMENT_REJECTED": "Проверьте, что discovery и JWKS доступны по HTTPS и возвращают JSON без перенаправления.",
+    "OIDC_URL_REJECTED": "Проверьте HTTPS-адреса провайдера OIDC в профиле и его discovery.",
+    "OIDC_DISCOVERY_MISMATCH": "Сверьте issuer и адрес JWKS в профиле и discovery провайдера.",
+    "OIDC_ENDPOINT_AUTHORITY_MISMATCH": "Сверьте адреса входа, обмена токеном и выхода с именем сервера issuer.",
+    "OIDC_ENDPOINT_CONFIG_DRIFT": "Сверьте адреса входа и обмена токеном в профиле и discovery провайдера.",
+    "OIDC_PKCE_CODE_REQUIRED": "Проверьте поддержку кода авторизации и PKCE с методом S256.",
+    "OIDC_SIGNING_KEYS_REQUIRED": "Проверьте, что JWKS содержит открытый ключ подписи RS256.",
+    "KUBERNETES_READ_FAILED": "Проверьте доступ к API Kubernetes и права чтения настроенных ресурсов прокси.",
+    "INSECURE_FORWARDED_HEADERS_REJECTED": "Отключите доверие заголовкам от произвольных адресов и укажите точные адреса прокси.",
+    "TRUSTED_PROXY_CONFIG_DRIFT": "Сверьте доверенные адреса прокси в профиле и в настройках ingress.",
+    "PROXY_CONTROLLER_NOT_READY": "Дождитесь готовности указанного контроллера ingress.",
+    "PROXY_ENDPOINT_SET_DRIFT": "Сверьте готовые Pod контроллера и адреса в EndpointSlice сервиса ingress.",
+    "PROXY_SERVICE_TARGET_PORT_REJECTED": "Сверьте порт сервиса ingress с настроенным HTTP-входом.",
+    "EXISTING_PUBLIC_CERTIFICATE_REQUIRES_SEPARATE_MIGRATION":
+        "Для перехода на внешний HTTPS-прокси сначала выполните отдельную миграцию действующего сертификата.",
+}
+
+
 def resolve_exact(host):
     # libc DNS выполняется в ограниченном дочернем процессе, не блокирует preflight.
-    result = subprocess.run(["python3", "-c",
-        "import socket,json,sys; print(json.dumps(sorted({r[4][0] for r in socket.getaddrinfo(sys.argv[1],443,type=socket.SOCK_STREAM)})))",
-        host], capture_output=True, timeout=10, check=False)
+    try:
+        result = subprocess.run(["python3", "-c",
+            "import socket,json,sys; print(json.dumps(sorted({r[4][0] for r in socket.getaddrinfo(sys.argv[1],443,type=socket.SOCK_STREAM)})))",
+            host], capture_output=True, timeout=10, check=False)
+    except subprocess.TimeoutExpired:
+        raise Rejected("OIDC_DNS_FAILED") from None
     require(result.returncode == 0, "OIDC_DNS_FAILED")
     return {ipaddress.ip_address(value) for value in json.loads(result.stdout)}
 
@@ -45,6 +75,7 @@ def fetch_json(url, context, address):
 
 
 def verify_documents(profile, discovery, jwks):
+    require(isinstance(discovery, dict) and isinstance(jwks, dict), "OIDC_DOCUMENT_REJECTED")
     identity = profile["identity"]
     require(discovery.get("issuer") == identity["issuer"] and discovery.get("jwks_uri") == identity["jwks_url"],
             "OIDC_DISCOVERY_MISMATCH")
@@ -53,11 +84,46 @@ def verify_documents(profile, discovery, jwks):
         require(https_endpoint(discovery.get(key)).netloc == issuer.netloc, "OIDC_ENDPOINT_AUTHORITY_MISMATCH")
     require(discovery.get("authorization_endpoint") == identity["authorization_url"] and
             discovery.get("token_endpoint") == identity["token_url"], "OIDC_ENDPOINT_CONFIG_DRIFT")
-    require("S256" in discovery.get("code_challenge_methods_supported", []) and
-            "code" in discovery.get("response_types_supported", []), "OIDC_PKCE_CODE_REQUIRED")
+    methods = discovery.get("code_challenge_methods_supported")
+    response_types = discovery.get("response_types_supported")
+    require(isinstance(methods, list) and "S256" in methods and all(isinstance(item, str) for item in methods) and
+            isinstance(response_types, list) and "code" in response_types and
+            all(isinstance(item, str) for item in response_types), "OIDC_PKCE_CODE_REQUIRED")
     require(isinstance(jwks.get("keys"), list) and 0 < len(jwks["keys"]) <= 32 and
+            all(isinstance(key, dict) for key in jwks["keys"]) and
             any(k.get("kty") == "RSA" and k.get("use", "sig") == "sig" and k.get("alg", "RS256") == "RS256"
                 and k.get("kid") and k.get("n") and k.get("e") for k in jwks["keys"]), "OIDC_SIGNING_KEYS_REQUIRED")
+
+
+def verify_external_identity(profile, ca_file):
+    identity = profile["identity"]
+    require(ca_file, "OIDC_CA_REQUIRED")
+    networks = [ipaddress.ip_network(cidr) for cidr in identity["endpoint_cidrs"]]
+    # Проверяется полный DNS snapshot, включая все A и AAAA записи.
+    snapshots = {}
+    for host in {identity["connect_host"], https_endpoint(identity["issuer"]).hostname}:
+        addresses = resolve_exact(host)
+        snapshots[host] = addresses
+        require(addresses and all(any(address in network for network in networks) for address in addresses),
+                "OIDC_DNS_OUTSIDE_ALLOWLIST")
+    try:
+        context = ssl.create_default_context(cafile=ca_file)
+    except OSError:
+        raise Rejected("OIDC_CA_REJECTED") from None
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    address = sorted(snapshots[identity["connect_host"]], key=str)[0]
+    try:
+        discovery = fetch_json(identity["issuer"].rstrip("/") + "/.well-known/openid-configuration", context, address)
+        jwks = fetch_json(identity["jwks_url"], context, address)
+    except ssl.SSLCertVerificationError:
+        raise Rejected("OIDC_CERTIFICATE_REJECTED") from None
+    except ssl.SSLError:
+        raise Rejected("OIDC_TLS_REJECTED") from None
+    except (http.client.HTTPException, json.JSONDecodeError, UnicodeDecodeError):
+        raise Rejected("OIDC_DOCUMENT_REJECTED") from None
+    except OSError:
+        raise Rejected("OIDC_CONNECTION_UNAVAILABLE") from None
+    verify_documents(profile, discovery, jwks)
 
 
 def summarize_resources(resources):
@@ -132,22 +198,7 @@ def main():
             require(result.returncode == 0, "KUBERNETES_READ_FAILED")
             return result.stdout
         if profile["identity"]["mode"] == "external":
-            identity = profile["identity"]
-            require(args.oidc_ca_file, "OIDC_CA_REQUIRED")
-            networks = [ipaddress.ip_network(c) for c in identity["endpoint_cidrs"]]
-            # Полный DNS snapshot, не только первый доступный A/AAAA.
-            snapshots = {}
-            for host in {identity["connect_host"], https_endpoint(identity["issuer"]).hostname}:
-                addresses = resolve_exact(host)
-                snapshots[host] = addresses
-                require(addresses and all(any(address in network for network in networks) for address in addresses),
-                        "OIDC_DNS_OUTSIDE_ALLOWLIST")
-            context = ssl.create_default_context(cafile=args.oidc_ca_file)
-            context.minimum_version = ssl.TLSVersion.TLSv1_3
-            address = sorted(snapshots[identity["connect_host"]], key=str)[0]
-            discovery = fetch_json(identity["issuer"].rstrip("/") + "/.well-known/openid-configuration", context, address)
-            jwks = fetch_json(identity["jwks_url"], context, address)
-            verify_documents(profile, discovery, jwks)
+            verify_external_identity(profile, args.oidc_ca_file)
         if profile["public_tls"]["mode"] == "external":
             require(args.ingress_deployment and args.ingress_namespace, "EXACT_INGRESS_DEPLOYMENT_REQUIRED")
             kind = profile["public_tls"].get("ingress", {}).get("controller_kind", "Deployment")
@@ -166,8 +217,12 @@ def main():
             require(not current.strip(), "EXISTING_PUBLIC_CERTIFICATE_REQUIRES_SEPARATE_MIGRATION")
         print(json.dumps({"status": "PREFLIGHT_PASSED", "renderSHA256": args.sha256,
                           "workloadConnectivity": "NOT_RUN", "login": "NOT_RUN"}))
-    except (Rejected, ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
-        raise SystemExit("Portable preflight rejected") from None
+    except Rejected as error:
+        code = str(error)
+        message = f"{PREFLIGHT_REJECTION} {code}" if code in DEPENDENCY_FAILURE_HELP else PREFLIGHT_REJECTION
+        raise SystemExit(message) from None
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+        raise SystemExit(PREFLIGHT_REJECTION) from None
 
 
 if __name__ == "__main__":

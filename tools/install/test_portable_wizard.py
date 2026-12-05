@@ -1,16 +1,19 @@
 """Проверки CLI, профилей и безопасного повторного запуска мастера."""
 
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stderr
 import copy
+import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import yaml
 
+import portable_preflight as native_preflight
 import portable_wizard as wizard
 from deployment_profile import transform
 from portable_preflight import summarize_resources
@@ -556,6 +559,30 @@ class WizardTest(unittest.TestCase):
             self.assertIsNone(result["preflight"]["nodeStorageObservation"])
         node_storage.assert_called_once_with(self.config | {"tls_ipv4": "192.0.2.17"}, TARGET)
         self.assertEqual([call.args[1] for call in installer.call_args_list], ["preflight-install"])
+
+    def test_native_preflight_exports_only_known_dependency_failure_codes(self):
+        config = self.stage_render("external", "external")
+        command = ["portable_preflight.py", "--render", config["render"], "--sha256",
+                   config["render_sha256"], "--context", "fixture", "--oidc-ca-file", config["oidc_ca_file"]]
+        prefix = native_preflight.PREFLIGHT_REJECTION
+        for code, expected in (("OIDC_DNS_FAILED", f"{prefix} OIDC_DNS_FAILED"),
+                               ("PRIVATE_FIXTURE_DIAGNOSTIC", prefix)):
+            with self.subTest(code=code), patch.object(sys, "argv", command), \
+                 patch.object(native_preflight, "resolve_exact", side_effect=native_preflight.Rejected(code)), \
+                 self.assertRaises(SystemExit) as error:
+                native_preflight.main()
+            self.assertEqual(error.exception.code, expected)
+
+    def test_wizard_propagates_only_known_dependency_codes_from_native_log(self):
+        marker = "PRIVATE_FIXTURE_DIAGNOSTIC"
+        for code, expected in (("OIDC_DNS_FAILED", "OIDC_DNS_FAILED"), (marker, "PREFLIGHT_INSTALL_FAILED")):
+            command = [sys.executable, "-c", "import sys; print(sys.argv[1]); print(sys.argv[2]); sys.exit(1)",
+                       marker, f"{wizard.PREFLIGHT_REJECTION} {code}"]
+            terminal = io.StringIO()
+            with self.subTest(code=code), patch.object(wizard, "installation_command", return_value=command), \
+                 redirect_stderr(terminal), self.assertRaisesRegex(wizard.Rejected, f"^{expected}$"):
+                wizard.invoke_installer(self.config, "preflight-install", self.state, target=TARGET)
+            self.assertNotIn(marker, terminal.getvalue())
 
     def test_live_invocation_uses_private_snapshots_and_rejects_credential_drift(self):
         resolved = {"current-context": "fixture", "contexts": [{"name": "fixture"}],
