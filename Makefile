@@ -3,8 +3,8 @@ GOVULNCHECK_VERSION := v1.6.0
 .PHONY: test-node-runner-cache
 test-node-runner-cache:
 	@timeout 30s python3 -m unittest discover -s tools/dev -p 'test_node_runner*.py'
-GO_MIN_VERSION := 1.26.10
-GO_TOOLCHAIN := go1.26.10
+GO_MIN_VERSION := 1.26.11
+GO_TOOLCHAIN := go1.26.11
 
 BUF_VERSION := 1.71.0
 PROTOBUF_GO_PLUGIN_REMOTE := buf.build/protocolbuffers/go:v1.36.11
@@ -161,7 +161,7 @@ test-install-contract:
 .PHONY: test-installation-cleanup
 test-installation-cleanup:
 	@timeout 60s python3 -m unittest discover -s tools/dev -p 'test_installation_*.py'
-	@cd tools/dev/installation-runtime && GOTOOLCHAIN=go1.26.10 go test -race -timeout=60s ./...
+	@cd tools/dev/installation-runtime && GOTOOLCHAIN=go1.26.11 go test -race -timeout=60s ./...
 
 .PHONY: test-scan-memory-budget
 test-scan-memory-budget:

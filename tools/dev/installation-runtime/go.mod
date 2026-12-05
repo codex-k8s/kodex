@@ -1,6 +1,6 @@
 module github.com/codex-k8s/kodex/tools/dev/installation-runtime
 
-go 1.26.10
+go 1.26.11
 
 require (
 	github.com/containerd/containerd/api v1.10.0

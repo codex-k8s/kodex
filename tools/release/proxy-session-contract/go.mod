@@ -1,6 +1,6 @@
 module kodex.tools/proxy-session-contract
 
-go 1.26.10
+go 1.26.11
 
 require github.com/oauth2-proxy/oauth2-proxy/v7 v7.15.3
 

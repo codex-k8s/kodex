@@ -97,7 +97,7 @@ class NativeQualificationSafetyTests(unittest.TestCase):
             'AWS_SECRET_ACCESS_KEY': 'synthetic-do-not-forward', 'GOFLAGS': '-skip=Native',
             'GOTOOLCHAIN': 'unexpected', 'GOSUMDB': 'off', 'GOROOT': '/unexpected'})
         self.assertEqual(environment, {'PATH': '/usr/bin', 'HOME': '/tmp/owner', 'GOCACHE': '/tmp/cache',
-            'GOENV': 'off', 'GOWORK': 'off', 'GOTOOLCHAIN': 'go1.26.10', 'CGO_ENABLED': '0',
+            'GOENV': 'off', 'GOWORK': 'off', 'GOTOOLCHAIN': 'go1.26.11', 'CGO_ENABLED': '0',
             'GOOS': 'linux', 'GOARCH': 'amd64'})
 
     def test_current_owner_instructions_regression_is_in_cluster_suite(self):
@@ -121,7 +121,7 @@ class NativeQualificationSafetyTests(unittest.TestCase):
             def build(arguments, **kwargs):
                 environment = kwargs['env']
                 self.assertNotIn('PROVIDER_API_KEY', environment)
-                self.assertEqual(environment['GOTOOLCHAIN'], 'go1.26.10')
+                self.assertEqual(environment['GOTOOLCHAIN'], 'go1.26.11')
                 if '-c' in arguments:
                     (state / 'native.test').write_bytes(b'\x7fELFsynthetic-test-binary')
                 else:

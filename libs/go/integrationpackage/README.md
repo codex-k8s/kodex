@@ -132,5 +132,5 @@ permissions. Это production optimization разбора неизменяем�
 unit #2145, не сокращение operation matrix, UTF-8/EOF проверок либо timeout.
 
 Проверены Context7 `/websites/pkg_go_dev_go1_25_3` (`sync` once initialization)
-и фактический `sync.OnceValues` в pinned Go1.26.10 `src/sync/oncefunc.go`.
+и фактический `sync.OnceValues` в pinned Go1.26.11 `src/sync/oncefunc.go`.
 Новых dependency/version changes нет.

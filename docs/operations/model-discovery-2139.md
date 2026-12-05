@@ -4,8 +4,8 @@ title: Поисковый каталог моделей и Z.ai Coding Plan
 type: operations
 status: approved
 owner: manager
-version: 1.0.4
-updated: 2026-11-14
+version: 1.0.5
+updated: 2026-12-06
 ---
 
 # Поисковый каталог моделей и Z.ai Coding Plan
@@ -221,7 +221,7 @@ Fixture не подтверждает SSO, TLS/mTLS до сервиса либо
 настоящие owner reads, account disable/enable/revoke, необходимость нового
 catalog observation после смены версии account, чужие actor/tenant и отмена.
 Credential metadata и наблюдения синтетические, model API не вызывается.
-Все Go-проверки выполняются с явным `GOTOOLCHAIN=go1.26.10`; private
+Все Go-проверки выполняются с явным `GOTOOLCHAIN=go1.26.11`; private
 `GOCACHE`, `GOTMPDIR` и временные файлы располагаются на выбранном локальном
 диске. В Go1.26 `testing.TempDir` использует `GOTMPDIR`; длина пути для Unix
 socket fixtures должна учитывать системный лимит108 bytes.

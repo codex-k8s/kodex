@@ -30,7 +30,7 @@ func TestMainFailsOnUnjoinedHandlers(t *testing.T) {
 		t.Fatal("create isolated app port")
 	}
 	files := map[string][]byte{
-		"go.mod":              []byte("module github.com/codex-k8s/kodex/services/internal/secret-broker\n\ngo 1.26.10\n"),
+		"go.mod":              []byte("module github.com/codex-k8s/kodex/services/internal/secret-broker\n\ngo 1.26.11\n"),
 		"main.go":             source,
 		"internal/app/app.go": []byte("package app\nimport(\"context\";\"errors\";\"os\")\nfunc Run(context.Context,context.Context,string)error{go func(){select{}}();return errors.New(os.Getenv(\"KODEX_SYNTHETIC_JOIN_FAILURE\"))}\n"),
 	}

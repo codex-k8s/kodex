@@ -1,6 +1,6 @@
 module github.com/codex-k8s/kodex/libs/go/modelmeasurementwire
 
-go 1.26.10
+go 1.26.11
 
 require (
 	github.com/codex-k8s/kodex/libs/go/controlplaneapi v0.0.0
