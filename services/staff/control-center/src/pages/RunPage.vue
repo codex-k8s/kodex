@@ -369,12 +369,12 @@ const turnAttachmentScope = computed(() => {
     !activityOpen.value ||
     activityNodeRef.value ||
     !current?.projectRef ||
-    !current?.nextActions.includes("ADD_TURN") ||
+    !current.nextActions.includes("ADD_TURN") ||
     (current.target.type !== "AGENT" && current.target.type !== "WORKFLOW")
   )
     return undefined;
   return {
-    actor: platform.bootstrap?.currentUser?.ref,
+    actor: platform.bootstrap?.currentUser.ref,
     organization: platform.bootstrap?.organizationRef,
     projectRef: current.projectRef,
     runRef: current.ref,
@@ -400,7 +400,7 @@ watch(
     () => realtime.platformState.state,
   ],
   async ([scopeKey], previous, onCleanup) => {
-    if (scopeKey !== previous?.[0]) eligibleTurnAttachmentScope.value = "";
+    if (scopeKey !== previous[0]) eligibleTurnAttachmentScope.value = "";
     const scope = turnAttachmentScope.value;
     if (!scope?.actor || !scope.organization || !scopeKey) return;
     const controller = new AbortController();

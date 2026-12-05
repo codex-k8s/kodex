@@ -1,8 +1,9 @@
-import { CFB, read, utils, type WorkBook } from "xlsx";
+import { CFB, read, utils, type CellObject, type WorkBook } from "xlsx";
 import { paginateWordText, readBinaryWordText } from "./document-preview";
 
 export type OfficePreviewRequest =
-  | { kind: "doc" | "spreadsheet"; bytes: ArrayBuffer }
+  | { kind: "doc"; bytes: ArrayBuffer }
+  | { kind: "spreadsheet"; bytes: ArrayBuffer }
   | { kind: "sheet"; name: string; part: number };
 export type OfficePreviewResult =
   | { kind: "doc"; pages: string[] }
@@ -22,10 +23,16 @@ let workbook: WorkBook | undefined;
 let visibleSheets: string[] = [];
 const rowsPerPart = 80;
 const columnsPerPart = 40;
+const compoundFile = CFB as {
+  read(
+    bytes: Uint8Array,
+    options: { type: "array" },
+  ): Parameters<typeof readBinaryWordText>[0];
+};
 
 function preview(request: OfficePreviewRequest): OfficePreviewResult {
   if (request.kind === "doc") {
-    const container = CFB.read(new Uint8Array(request.bytes), {
+    const container = compoundFile.read(new Uint8Array(request.bytes), {
       type: "array",
     });
     return {
@@ -49,8 +56,7 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
     if (!visibleSheets.length) return { kind: "error" };
     return { kind: "spreadsheet", names: visibleSheets };
   }
-  if (request.kind !== "sheet" || !visibleSheets.includes(request.name))
-    return { kind: "error" };
+  if (!visibleSheets.includes(request.name)) return { kind: "error" };
   const sheet = workbook?.Sheets[request.name];
   const rows: string[][] = [];
   const columns: string[] = [];
@@ -83,9 +89,7 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
     column++
   )
     columns.push(utils.encode_col(column));
-  const dense = sheet["!data"] as
-    | Array<Array<{ v?: unknown; w?: string }>>
-    | undefined;
+  const dense = sheet["!data"];
   for (
     let row = firstRow;
     row <= Math.min(range.e.r, firstRow + rowsPerPart - 1);
@@ -93,8 +97,10 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
   ) {
     rows.push(
       columns.map((column, offset) => {
+        const address = `${column}${String(row + 1)}`;
         const cell =
-          dense?.[row]?.[firstColumn + offset] ?? sheet[`${column}${row + 1}`];
+          dense?.[row]?.[firstColumn + offset] ??
+          (sheet[address] as CellObject | undefined);
         return (cell?.w ?? String(cell?.v ?? "")).slice(0, 1000);
       }),
     );

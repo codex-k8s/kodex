@@ -31,8 +31,8 @@ func testVFSEligibility(t *testing.T, ctx context.Context, repository *Repositor
 	project := created.Project.Ref
 	root := "/projects/" + project
 	nodes, total, _, err := service.ListVFSNodes(ctx, owner, query.Filter{ProjectRef: project, ResourceRef: root})
-	if err != nil || total != 0 || len(nodes) != 0 {
-		t.Fatalf("inapplicable empty folders: total=%d err=%v", total, err)
+	if err != nil || total != 1 || len(nodes) != 1 || !nodes[0].Directory || nodes[0].Path != root+"/files" {
+		t.Fatalf("only the uploadable files folder should appear in an empty project: total=%d err=%v", total, err)
 	}
 	files := make([]entity.Artifact, 0, 2)
 	for _, name := range []string{"vfs-literal%_one.txt", "vfs-ordinary-two.txt"} {

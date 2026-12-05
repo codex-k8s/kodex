@@ -27,7 +27,12 @@ function waitForTest(signal: AbortSignal): Promise<void> {
     }, 1000);
     function cancel() {
       clearTimeout(timer);
-      reject(signal.reason);
+      const reason: unknown = signal.reason;
+      reject(
+        reason instanceof Error
+          ? reason
+          : new DOMException("Connection verification cancelled", "AbortError"),
+      );
     }
     if (signal.aborted) cancel();
     else signal.addEventListener("abort", cancel, { once: true });

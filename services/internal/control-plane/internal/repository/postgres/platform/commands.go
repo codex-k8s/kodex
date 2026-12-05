@@ -297,6 +297,11 @@ func (repository *Repository) replayDeletedCommand(
 	}
 	if result.Connection != nil {
 		result.Connection.Grants = nil
+		// Receipts omit empty policies; restore the shape of the original response.
+		// Квитанции опускают пустую политику. Восстанавливаем форму исходного ответа.
+		if result.Connection.ApprovalMinimumPolicies == nil {
+			result.Connection.ApprovalMinimumPolicies = map[string]string{}
+		}
 		if err := repository.attachConnection(ctx, tx, current, result.Connection); err != nil {
 			return command.Result{}, false, errs.ErrUnavailable
 		}

@@ -1121,7 +1121,8 @@ async function openPreview(artifact: Artifact): Promise<void> {
       if (body.size > maximumTextPreviewBytes) previewUnavailable.value = true;
       else {
         const text = await body.text();
-        if (!request.signal.aborted) previewText.value = text;
+        request.signal.throwIfAborted();
+        previewText.value = text;
       }
     } else if (artifact.mediaType.startsWith("image/")) {
       previewImage.value = URL.createObjectURL(body);

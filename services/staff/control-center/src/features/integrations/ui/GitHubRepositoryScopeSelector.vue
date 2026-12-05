@@ -30,30 +30,26 @@ const { t, locale } = useI18n();
 const copy = computed(() => githubSetupText(locale.value));
 const shared = props.sharedConnection
   ? useGitHubSharedRepositoryScope(
-      toRef(() => props.sharedConnection!),
+      toRef(() => {
+        if (!props.sharedConnection)
+          throw new Error("Missing shared connection");
+        return props.sharedConnection;
+      }),
       (value) => emit("snapshot", value),
     )
   : undefined;
 const model =
   shared ??
   useGitHubRepositoryScope(
-    toRef(() => props.connection!),
+    toRef(() => {
+      if (!props.connection) throw new Error("Missing personal connection");
+      return props.connection;
+    }),
     () => emit("changed"),
     toRef(props, "configuredConnection"),
     () => emit("scopeUpdated"),
   );
-const {
-  busy,
-  problem,
-  page,
-  selected,
-  kind,
-  saved,
-  discover,
-  toggle,
-  save: persist,
-  canDiscover,
-} = model;
+const { busy, problem, page, selected, kind, saved, canDiscover } = model;
 const canChoose = computed(
   () => !shared || shared.current.value.state === "CONNECTED",
 );
@@ -111,7 +107,7 @@ const effective = computed(() => {
   return value && githubConfiguredScope(value.publicConfiguration);
 });
 async function save() {
-  await persist();
+  await model.save();
   if (saved.value) emit("confirmed");
 }
 </script>
@@ -164,7 +160,7 @@ async function save() {
       class="button"
       type="button"
       :disabled="!canDiscover"
-      @click="discover(1)"
+      @click="model.discover(1)"
     >
       {{ t("personalConnections.githubScope.discover") }}
     </button>
@@ -224,7 +220,7 @@ async function save() {
                 (selected.length >= 100 &&
                   !selected.some((item) => item.id === repo.id))
               "
-              @change="toggle(repo)"
+              @change="model.toggle(repo)"
             />{{ repo.fullName }} ·
             {{
               t(
@@ -253,7 +249,7 @@ async function save() {
         class="button"
         type="button"
         :disabled="!canDiscover"
-        @click="discover(page.nextPage)"
+        @click="model.discover(page.nextPage)"
       >
         {{ t("personalConnections.githubScope.next") }}
       </button>

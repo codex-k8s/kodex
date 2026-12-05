@@ -132,7 +132,7 @@ const entries = ref<PresentedRunEvent[]>(
   Array.from({ length: 60 }, (_, index) => {
     const nodeRef = index % 2 === 0 ? "coordinator_0" : "child_1_0";
     return {
-      ref: `event_${index}`,
+      ref: `event_${String(index)}`,
       runRef: run.ref,
       nodeRef,
       sequence: index + 1,
@@ -148,7 +148,7 @@ const entries = ref<PresentedRunEvent[]>(
         attempt: 1,
       },
       message: {
-        ref: `message_${index}`,
+        ref: `message_${String(index)}`,
         phase: "COMMENTARY",
         source: { origin: "ORDINARY" },
         revision: 1,
@@ -172,6 +172,16 @@ const entries = ref<PresentedRunEvent[]>(
 );
 const baseToolEvent = entries.value.at(-2);
 if (baseToolEvent) {
+  const toolCall: NonNullable<PresentedRunEvent["toolCall"]> = {
+    ref: "call_example",
+    tool: "catalog.lookup",
+    safeParameters: { query: "report", credential: "PARAMETER_CANARY" },
+    state: "RUNNING",
+    revision: 1,
+    durationMs: 0,
+    safeResult: "RUNNING",
+    auditRef: "aud_example",
+  };
   const toolEvent: PresentedRunEvent = {
     ...baseToolEvent,
     ref: "evt_tool_start",
@@ -179,16 +189,7 @@ if (baseToolEvent) {
     occurredAt: "2026-01-01T00:02:00Z",
     type: "TOOL_CALL_RECORDED",
     message: undefined,
-    toolCall: {
-      ref: "call_example",
-      tool: "catalog.lookup",
-      safeParameters: { query: "report", credential: "PARAMETER_CANARY" },
-      state: "RUNNING",
-      revision: 1,
-      durationMs: 0,
-      safeResult: "RUNNING",
-      auditRef: "aud_example",
-    },
+    toolCall,
   };
   entries.value.push(toolEvent, {
     ...toolEvent,
@@ -196,7 +197,7 @@ if (baseToolEvent) {
     sequence: 62,
     occurredAt: "2026-01-01T00:02:01Z",
     toolCall: {
-      ...toolEvent.toolCall!,
+      ...toolCall,
       state: "SUCCEEDED",
       revision: 2,
       durationMs: 20,

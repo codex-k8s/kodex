@@ -30,10 +30,14 @@ test("first OIDC login waits for an assignment before loading the workspace", as
       url.origin === "https://identity.invalid" &&
       url.pathname === "/authorize"
     ) {
-      const callback = `https://kodex.test/auth/callback?code=synthetic-code&state=${url.searchParams.get("state")}`;
+      const state = url.searchParams.get("state");
+      if (!state) throw new Error("Synthetic authorization requires state");
+      const callback = new URL("https://kodex.test/auth/callback");
+      callback.searchParams.set("code", "synthetic-code");
+      callback.searchParams.set("state", state);
       await route.fulfill({
         contentType: "text/html",
-        body: `<!doctype html><script>location.replace(${JSON.stringify(callback)})</script>`,
+        body: `<!doctype html><script>location.replace(${JSON.stringify(callback.href)})</script>`,
       });
       return;
     }
