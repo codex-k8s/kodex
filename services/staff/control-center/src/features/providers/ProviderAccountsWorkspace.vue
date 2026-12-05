@@ -177,19 +177,33 @@ const availableDefinitions = computed(() =>
       (!props.personal || item.authorizationMethods.includes("API_KEY")),
   ),
 );
+function definitionTitle(key: string, name?: string): string {
+  return name && name !== key ? `${name} · ${key}` : key;
+}
+function definitionModels(definition: ProviderDefinition): string | undefined {
+  if (definition.defaultModelId)
+    return t("providers.defaultRouteModel", {
+      model: definition.defaultModelId,
+    });
+  const models = definition.modelIds.slice(0, 2).join(", ");
+  if (!models) return undefined;
+  const count = definition.modelIds.length - 2;
+  return count > 0
+    ? t("providers.routeModelsMore", { models, count })
+    : t("providers.routeModels", { models });
+}
 function definitionOption(
   definition: ProviderDefinition,
 ): ProviderDefinitionOption {
   return {
     ref: definition.key,
-    title:
-      definition.name === definition.key
-        ? definition.name
-        : `${definition.name} · ${definition.key}`,
+    title: definitionTitle(definition.key, definition.name),
     description:
-      definition.description === definition.name
+      definition.description === definition.name ||
+      definition.description === definition.key
         ? undefined
         : definition.description,
+    meta: definitionModels(definition),
     disabled: !definition.available,
     disabledReason: definition.available
       ? undefined
@@ -249,10 +263,10 @@ const authorizationMethods = computed(() =>
 );
 
 function providerName(definitionKey: string): string {
-  return (
-    definitions.value.find((item) => item.key === definitionKey)?.name ??
-    "Provider"
+  const definition = definitions.value.find(
+    (item) => item.key === definitionKey,
   );
+  return definitionTitle(definitionKey, definition?.name);
 }
 
 function blockerLabel(code: string): string {
@@ -498,9 +512,12 @@ onBeforeUnmount(() => {
         />
       </label>
       <button
+        v-if="personal || search.trim()"
         class="icon-button"
         type="button"
-        :aria-label="$t('common.retry')"
+        :aria-label="$t('providers.refreshAccounts')"
+        :title="$t('providers.refreshAccounts')"
+        :disabled="loading"
         @click="reload"
       >
         <RefreshCw :size="17" aria-hidden="true" />
@@ -556,7 +573,21 @@ onBeforeUnmount(() => {
           >
             <td>
               <strong>{{ definition.name }}</strong>
-              <small>{{ definition.description }}</small>
+              <small v-if="definition.key !== definition.name">
+                <code>{{ definition.key }}</code>
+              </small>
+              <small
+                v-if="
+                  definition.description &&
+                  definition.description !== definition.name &&
+                  definition.description !== definition.key
+                "
+                >{{ definition.description }}</small
+              >
+              <small
+                v-if="definition.defaultModelId || definition.modelIds.length"
+                >{{ definitionModels(definition) }}</small
+              >
             </td>
             <td>
               <StatusBadge
@@ -1346,6 +1377,7 @@ onBeforeUnmount(() => {
   display: block;
   margin-top: 3px;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .provider-readiness__more {
   min-height: 24px;
