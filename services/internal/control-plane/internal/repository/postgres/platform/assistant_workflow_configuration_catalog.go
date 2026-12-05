@@ -22,7 +22,10 @@ func (repository *Repository) assistantWorkflowConfigurationCatalogTx(ctx contex
 	result := entity.AssistantConfigurationCatalogResponse{Kind: input.Kind, AssistantRef: input.AssistantRef, ScopeKind: "PROJECT", OrganizationRef: current.organizationRef, Entries: []entity.AssistantConfigurationCatalogEntry{}}
 	var contextKind, contextRef, name string
 	var contextVersion, projectVersion int64
-	err := tx.QueryRow(ctx, queryAssistantRecipientIntegrationCatalogContext, pgx.StrictNamedArgs{"organization_id": current.organizationID, "actor_id": current.actorID, "lease_ref": leaseRef, "required_operation": "UPDATE_WORKFLOW"}).Scan(&contextKind, &contextRef, &name, &contextVersion, &result.ProjectRef, &projectVersion)
+	err := tx.QueryRow(ctx, queryAssistantRecipientIntegrationCatalogContext, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "actor_id": current.actorID, "lease_ref": leaseRef,
+		"context_kind": "WORKFLOW", "required_operation": "UPDATE_WORKFLOW",
+	}).Scan(&contextKind, &contextRef, &name, &contextVersion, &result.ProjectRef, &projectVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, errs.ErrNotFound
 	}

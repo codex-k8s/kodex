@@ -12,6 +12,7 @@ JOIN LATERAL control_plane.assistant_context_projection_v2(run.organization_id,@
  run.project_id,run.assistant_context_entity_kind,run.assistant_context_entity_ref,transaction_timestamp(),conversation.project_id) context ON true
 WHERE lease.organization_id=@organization_id::uuid AND lease.ref=@lease_ref
  AND run.assistant_context_entity_kind IN ('AGENT','WORKFLOW') AND project.lifecycle='ACTIVE'
+ AND (@context_kind::text='' OR run.assistant_context_entity_kind=@context_kind)
  AND @required_operation=ANY(context.allowed_operations)
  AND revision.safe_snapshot->'assistantContext'->>'entityKind'=recipient.kind
  AND revision.safe_snapshot->'assistantContext'->>'entityRef'=recipient.ref

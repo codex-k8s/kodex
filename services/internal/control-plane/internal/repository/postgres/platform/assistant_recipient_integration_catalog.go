@@ -35,7 +35,10 @@ var queryAssistantRecipientIntegrationCatalogEntries string
 func (repository *Repository) assistantRecipientIntegrationCatalogTx(ctx context.Context, tx pgx.Tx, current scope, leaseRef string, input entity.AssistantConfigurationCatalogRequest) (entity.AssistantConfigurationCatalogResponse, error) {
 	result := entity.AssistantConfigurationCatalogResponse{Kind: input.Kind, AssistantRef: input.AssistantRef, ScopeKind: "PROJECT", OrganizationRef: current.organizationRef}
 	catalog := &entity.AssistantRecipientIntegrationGrantCatalog{Entries: []entity.AssistantRecipientIntegrationGrantCatalogEntry{}}
-	err := tx.QueryRow(ctx, queryAssistantRecipientIntegrationCatalogContext, pgx.StrictNamedArgs{"organization_id": current.organizationID, "actor_id": current.actorID, "lease_ref": leaseRef, "required_operation": "CHANGE_INTEGRATION_GRANT"}).Scan(
+	err := tx.QueryRow(ctx, queryAssistantRecipientIntegrationCatalogContext, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "actor_id": current.actorID, "lease_ref": leaseRef,
+		"context_kind": "", "required_operation": "CHANGE_INTEGRATION_GRANT",
+	}).Scan(
 		&catalog.RecipientKind, &catalog.RecipientRef, &catalog.RecipientName, &catalog.RecipientVersion, &result.ProjectRef, &catalog.ProjectVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, errs.ErrNotFound
