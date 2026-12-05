@@ -186,6 +186,10 @@ for (const width of [390, 2900]) {
       });
       await page.goto("/e2e/fixtures/stt-activation.html");
       if (forbidden) {
+        await expect(page.getByTestId("stt-readiness")).toHaveText(
+          "Активная конфигурация отсутствует.",
+        );
+        expect(globalReads).toBe(1);
         await page
           .getByRole("button", { name: "Подготовить активацию" })
           .click();
@@ -193,7 +197,7 @@ for (const width of [390, 2900]) {
         await expect(
           page.getByRole("button", { name: "Активировать эту ревизию" }),
         ).toHaveCount(0);
-        expect(globalReads).toBe(0);
+        expect(globalReads).toBe(1);
         expect(posts).toBe(0);
         forbidden = false;
       }

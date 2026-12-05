@@ -61,6 +61,7 @@ function saveRefs(draftRef: string, planRef?: string): void {
       :revision="7"
       @close="open = false"
     />
+    <ConfigurationEditor v-else-if="kind === 'stt-create'" kind="SYSTEM_STT" />
     <ConfigurationEditor
       v-else-if="kind === 'source-create'"
       kind="ROLE_IMAGE"

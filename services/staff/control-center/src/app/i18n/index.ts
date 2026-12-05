@@ -997,7 +997,7 @@ const ru = {
       promptBytes: "Ограничение профиля: {count} байт UTF-8.",
     },
     sttParameters: {
-      primaryLanguage: "Код языка",
+      primaryLanguage: "Основной язык",
       primaryLanguageHint: "Введите двухбуквенный код, например pt.",
       autoLanguage: "Автоопределение",
       customLanguage: "Другой код",
@@ -6223,7 +6223,7 @@ const en = {
       sourceDigest: "Source contract digest",
     },
     sttParameters: {
-      primaryLanguage: "Language code",
+      primaryLanguage: "Primary language",
       primaryLanguageHint: "Enter a two-letter code, such as pt.",
       autoLanguage: "Detect automatically",
       customLanguage: "Other code",
