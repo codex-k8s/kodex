@@ -253,6 +253,46 @@ class WizardTest(unittest.TestCase):
         with patch.object(wizard, "kubectl", return_value={"items": [storage_class, other]}):
             self.assertEqual(wizard.check_storage(self.config, mode)["defaultStorageClass"], "other")
 
+    def test_storage_details_cover_only_pinned_explicit_and_default_classes(self):
+        def storage_class(name, uid, **details):
+            is_default = name == "standard"
+            return {"metadata": {
+                "name": name, "uid": uid,
+                "creationTimestamp": "2026-01-01T00:00:00Z",
+                "annotations": {"storageclass.kubernetes.io/is-default-class": str(is_default).lower()},
+            }, **details}
+
+        immediate = storage_class("fast", CLUSTER, provisioner="example.invalid/csi")
+        wait_for_pod = storage_class("standard", NAMESPACE, provisioner="example.invalid/csi",
+                                     reclaimPolicy="Retain", volumeBindingMode="WaitForFirstConsumer")
+        unused = storage_class("unrelated", "unused")
+        with patch.object(wizard, "kubectl", return_value={"items": [immediate, wait_for_pod, unused]}) as read:
+            actual = wizard.check_storage(self.config, {
+                "classes": ["fast"], "usesDefaultClass": True, "usesStaticVolumes": False,
+            })
+        read.assert_called_once_with(self.config, "get", "storageclasses", "-o", "json")
+        self.assertEqual(actual["storageClassUIDs"], {"fast": CLUSTER, "standard": NAMESPACE})
+        self.assertEqual(actual["storageClassDetails"], {
+            "fast": {"bindingMode": "Immediate", "provisioner": "example.invalid/csi", "reclaimPolicy": "Delete"},
+            "standard": {"bindingMode": "WaitForFirstConsumer", "provisioner": "example.invalid/csi", "reclaimPolicy": "Retain"},
+        })
+        self.assertEqual(actual["volumeProvisioning"], "NOT_RUN")
+
+    def test_legacy_storage_receipt_checks_uid_and_new_receipt_checks_details(self):
+        legacy = {"storageClasses": ["fast"], "defaultStorageClass": None,
+                  "storageClassUIDs": {"fast": CLUSTER}, "volumeProvisioning": "NOT_RUN"}
+        current = legacy | {"storageClassDetails": {
+            "fast": {"bindingMode": "Immediate", "provisioner": "example.invalid/csi", "reclaimPolicy": "Delete"},
+        }}
+        wizard.verify_storage_receipt(legacy, current)
+        wizard.verify_storage_receipt(current, current)
+        changed = copy.deepcopy(current)
+        changed["storageClassDetails"]["fast"]["reclaimPolicy"] = "Retain"
+        with self.assertRaisesRegex(wizard.Rejected, "PREFLIGHT_STORAGE_MISMATCH"):
+            wizard.verify_storage_receipt(current, changed)
+        with self.assertRaisesRegex(wizard.Rejected, "PREFLIGHT_STORAGE_MISMATCH"):
+            wizard.verify_storage_receipt(legacy, current | {"storageClassUIDs": {"fast": NAMESPACE}})
+
     def test_plan_uses_kubernetes_storage_class_semantics_for_each_claim_type(self):
         pod_spec = {"containers": [{"image": "example.invalid/fixture:1"}]}
         cases = [
@@ -286,7 +326,18 @@ class WizardTest(unittest.TestCase):
             wizard.show_receipt(receipt)
             receipt["preflight"]["defaultStorageClass"] = None
             wizard.show_receipt(receipt)
+            receipt["preflight"]["storageClassDetails"] = {
+                "fast": {"bindingMode": "Immediate", "provisioner": "example.invalid/csi", "reclaimPolicy": "Delete"},
+                "standard": {"bindingMode": "WaitForFirstConsumer", "provisioner": "example.invalid/csi",
+                             "reclaimPolicy": "Retain"},
+                "static": {"bindingMode": "WaitForFirstConsumer", "provisioner": "kubernetes.io/no-provisioner",
+                           "reclaimPolicy": "Delete"},
+            }
+            wizard.show_receipt(receipt)
         messages = [call.args[0].strip() for call in output.call_args_list]
+        self.assertIn("fast — привязка при создании PVC. Динамический том удаляется после удаления PVC.", messages)
+        self.assertIn("standard — привязка после назначения Pod на узел. Динамический том сохраняется после удаления PVC.", messages)
+        self.assertIn("static — привязка после назначения Pod на узел. Требуется подготовленный PV.", messages)
         self.assertIn("Классы хранения из плана — fast", messages)
         self.assertIn("Класс хранения по умолчанию — standard", messages)
         self.assertIn("Требуются статические тома. Сверьте подготовленные PV.", messages)
