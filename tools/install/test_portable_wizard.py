@@ -189,17 +189,45 @@ class WizardTest(unittest.TestCase):
         config = self.stage_render("external", "external")
         candidate = self.candidate | {"renderSHA256": config["render_sha256"], "releaseLockSHA256": "1" * 64}
         profile = wizard.portable_profile_for(config, candidate)
-        answers = [config["render"], config["kubeconfig"], "disposable", config["oidc_ca_file"],
+        different = self.state / "different-render.yaml"
+        different.write_text("kind: List\n")
+        answers = [str(different), config["render"], config["kubeconfig"], "disposable", config["oidc_ca_file"],
                    "our-ingress", "our-controller", "our-service"]
         with patch.object(wizard, "ask", side_effect=answers) as ask, \
-             patch.object(wizard, "choose") as choose, patch("builtins.print"):
+             patch.object(wizard, "choose") as choose, patch("builtins.print") as output:
             restored = wizard.collect(profile)
             choose.assert_not_called()
             self.assertEqual(ask.call_count, len(answers))
+            self.assertTrue(any("сохранённой в профиле" in call.args[0] for call in output.call_args_list))
         expected = config | {"context": "disposable", "ingress_namespace": "our-ingress",
                              "ingress_deployment": "our-controller", "ingress_service": "our-service",
                              **profile["options"]}
         self.assertEqual(restored, expected)
+
+    def test_interactive_render_correction_preserves_identity_and_tls_selection(self):
+        wrong = self.state / "wrong-render.yaml"
+        wrong.write_text("kind: List\n")
+        render = self.state / "render-fixture.yaml"
+        render.write_text("kind: List\nitems: []\n")
+        digest = wizard.checksum(render.read_bytes())
+        kubeconfig = self.state / "kubeconfig-fixture"
+        answers = [str(self.state / "missing.yaml"), str(wrong), "wrong", digest, "",
+                   str(render), digest, str(kubeconfig), "disposable", "", ""]
+        with patch.object(wizard, "ask", side_effect=answers) as ask, \
+             patch.object(wizard, "choose", side_effect=["bundled", "managed"]) as choose, \
+             patch.object(wizard, "installer") as installer, patch("builtins.print") as output:
+            config = wizard.collect()
+            self.assertEqual(ask.call_count, len(answers))
+            self.assertEqual(choose.call_count, 2)
+            installer.assert_not_called()
+        self.assertEqual(config, {
+            "schema": wizard.FORMAT, "identity": "bundled", "tls": "managed", "context": "disposable",
+            "kubeconfig": str(kubeconfig), "render": str(render), "render_sha256": digest,
+        })
+        messages = [call.args[0] for call in output.call_args_list]
+        self.assertTrue(any("файл render.yaml недоступен" in message.lower() for message in messages))
+        self.assertTrue(any("64 строчных шестнадцатеричных" in message for message in messages))
+        self.assertTrue(any("отличается от суммы файла" in message for message in messages))
 
     def test_tampered_render_and_wrong_profile_rejected(self):
         valid = self.stage_render("bundled", "managed")

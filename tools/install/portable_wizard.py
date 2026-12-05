@@ -29,6 +29,7 @@ PORTABLE_FORMAT = "kodex.portable-install-profile/v1"
 RESUME_READY = "PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED"
 RESUME_MODES = {"resume-plan", "resume"}
 PORTABLE_FIELDS = {"schema", "identity", "tls", "render_sha256", "source_sha", "release_lock_sha256", "options"}
+RENDER_SIZE_LIMIT = 32 * 1024 * 1024
 HEX = re.compile(r"[0-9a-f]{64}")
 UID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 IDENTITY = {"bundled": "Встроенный Keycloak", "external": "Внешний провайдер входа (OIDC)"}
@@ -192,9 +193,14 @@ def restored_configuration(profile, target):
     })
 
 
-def render_options(config):
-    raw = input_bytes(config, "render", 32 * 1024 * 1024)
+def verified_render(config):
+    raw = input_bytes(config, "render", RENDER_SIZE_LIMIT)
     require(checksum(raw) == config["render_sha256"], "RENDER_DIGEST_MISMATCH")
+    return raw
+
+
+def render_options(config):
+    raw = verified_render(config)
     try:
         resources = [resource for resource in yaml.safe_load_all(raw) if resource is not None]
         owner = clamav_profile.one(resources, 'Deployment', 'control-plane')
@@ -361,8 +367,7 @@ def target_state(config):
 
 
 def plan(config, state):
-    require(checksum(input_bytes(config, "render", 32 * 1024 * 1024)) == config["render_sha256"],
-            "RENDER_DIGEST_MISMATCH")
+    verified_render(config)
     result = installer(config, "plan", state)
     require(result["identityMode"] == config["identity"] and result["publicTLSMode"] == config["tls"],
             "SELECTED_PROFILE_DIFFERS_FROM_RENDER")
@@ -554,6 +559,29 @@ def choose(label, options):
         print("Введите номер из списка или завершите мастер через Ctrl+C.")
 
 
+def collect_render(expected_digest=None):
+    while True:
+        render = ask("Абсолютный путь к render.yaml")
+        try:
+            actual_digest = checksum(input_bytes({"render": render}, "render", RENDER_SIZE_LIMIT))
+        except Rejected:
+            print("Файл render.yaml недоступен. Проверьте путь и права чтения.")
+            continue
+        if expected_digest is not None:
+            if expected_digest == actual_digest:
+                return render, expected_digest
+            print("SHA-256 файла отличается от сохранённой в профиле. Укажите render того же выпуска.")
+            continue
+
+        while entered_digest := ask("SHA-256 render (Enter — другой файл)"):
+            if not HEX.fullmatch(entered_digest):
+                print("Введите 64 строчных шестнадцатеричных символа из ведомости поставки.")
+            elif entered_digest != actual_digest:
+                print("Введённый SHA-256 отличается от суммы файла. Сверьте значение с ведомостью поставки.")
+            else:
+                return render, entered_digest
+
+
 def collect(portable_profile=None):
     print("\n1/3  Профиль и целевой кластер")
     if portable_profile is None:
@@ -565,8 +593,9 @@ def collect(portable_profile=None):
         tls = portable_profile["tls"]
         print(f"  {IDENTITY[identity]} · {TLS[tls]}")
         print(f"  SHA-256 render из профиля {portable_profile['render_sha256']}")
-    render = ask("Абсолютный путь к render.yaml")
-    render_sha256 = ask("SHA-256 render") if portable_profile is None else portable_profile["render_sha256"]
+    render, render_sha256 = collect_render(
+        portable_profile["render_sha256"] if portable_profile is not None else None
+    )
     target = {"render": render, "kubeconfig": ask("Абсолютный путь к kubeconfig"),
               "context": ask("Имя контекста Kubernetes")}
     if identity == "external":
