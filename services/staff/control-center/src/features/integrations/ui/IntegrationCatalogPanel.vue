@@ -540,6 +540,11 @@ function categoryLabel(category: string): string {
   color: var(--muted);
   font-size: 0.75rem;
 }
+.package-row td:nth-child(3) small,
+.package-row small.approval-fact {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .package-actions {
   display: flex;
   align-items: center;

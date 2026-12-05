@@ -42,11 +42,11 @@ const messages = {
       },
       allCategories: "Все",
       packageCategories: { "source-control": "Разработка" },
-      firstParty: "first-party",
+      firstParty: "встроенный",
       customPackage: "пользовательский",
       connectionCount: "Подключений: {count}",
       capabilityCount: "Возможностей: {count}",
-      approvalCapabilityCount: "Human Gate: {count}",
+      approvalCapabilityCount: "С согласованием: {count}",
       packageDetails: "Подробнее",
       packageDetailsUnavailable: "Backend manifest недоступен",
       connectUnavailable: "Подключение недоступно",
@@ -152,7 +152,7 @@ describe("IntegrationCatalogPanel", () => {
     expect(html).toContain('<table class="package-table"');
     expect(html).toContain('class="package-row"');
     expect(html).toContain("Разработка");
-    expect(html).toContain("v1.0.0 · first-party");
+    expect(html).toContain("v1.0.0 · встроенный");
     expect(html).not.toContain("source-control ·");
     for (const missing of ["GitLab", "Jira", "Confluence", "Email"]) {
       expect(html).not.toContain(missing);
