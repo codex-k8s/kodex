@@ -1723,38 +1723,45 @@ for (const { width, height, part, title, navigationOnly } of [
       expect(afterDetails.width).toBeCloseTo(beforeDetails.width, 2);
       expect(afterDetails.height).toBeCloseTo(beforeDetails.height, 2);
       await page
-        .getByRole("dialog")
-        .getByRole("button", { name: "Подключить", exact: true })
+        .getByRole("dialog", { name: "GitHub", exact: true })
+        .getByRole("button", { name: "Добавить подключение", exact: true })
         .click();
-      await page
-        .getByRole("dialog")
-        .getByLabel("Организация", { exact: true })
-        .fill("synthetic-owner");
+      const connection = page.getByRole("dialog", {
+        name: "Подключить GitHub",
+        exact: true,
+      });
+      await expect(connection).toBeVisible();
+      const owner = connection.getByRole("textbox", {
+        name: "Владелец репозитория",
+        exact: true,
+      });
+      await expect(owner).toHaveAccessibleDescription(
+        "Введите имя владельца или организации.",
+      );
+      await owner.fill("synthetic-owner");
+      await expect(owner).toHaveValue("synthetic-owner");
       await expect(
-        page.getByRole("dialog").getByLabel("Организация", { exact: true }),
-      ).toHaveValue("synthetic-owner");
-      await expect(
-        page.getByRole("dialog").getByLabel("Название", { exact: true }),
+        connection.getByLabel("Название", { exact: true }),
       ).toHaveValue("GitHub");
 
-      await page
-        .getByRole("dialog")
-        .getByLabel("Репозиторий", { exact: true })
-        .fill("synthetic-repository");
-      await page
-        .getByRole("dialog")
+      const repository = connection.getByRole("textbox", {
+        name: "Репозиторий",
+        exact: true,
+      });
+      await expect(repository).toHaveAccessibleDescription(
+        "Введите имя репозитория.",
+      );
+      await repository.fill("synthetic-repository");
+      await connection
         .getByRole("button", { name: "YAML", exact: true })
         .click();
-      await expect(
-        page.getByRole("dialog").locator(".cm-content"),
-      ).toContainText("owner: synthetic-owner");
-      await page
-        .getByRole("dialog")
+      await expect(connection.locator(".cm-content")).toContainText(
+        "owner: synthetic-owner",
+      );
+      await connection
         .getByRole("button", { name: "Форма", exact: true })
         .click();
-      await expect(
-        page.getByRole("dialog").getByLabel("Репозиторий", { exact: true }),
-      ).toHaveValue("synthetic-repository");
+      await expect(repository).toHaveValue("synthetic-repository");
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= window.innerWidth,

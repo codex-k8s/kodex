@@ -110,11 +110,14 @@ test("launch preflight показывает все подключения без
     name: "Открыть «Мои подключения» в новой вкладке",
     exact: true,
   });
-  await expect(link).toHaveAttribute("href", "/integrations?section=personal");
+  await expect(link).toHaveAttribute("href", "/integrations?connections=mine");
   const popupEvent = page.waitForEvent("popup");
   await link.click();
   const popup = await popupEvent;
   await popup.waitForLoadState();
+  await expect(popup).toHaveURL(
+    "https://kodex.test/integrations?connections=mine",
+  );
   await expect(
     popup.getByRole("heading", { name: "Мои подключения", exact: true }),
   ).toBeVisible();

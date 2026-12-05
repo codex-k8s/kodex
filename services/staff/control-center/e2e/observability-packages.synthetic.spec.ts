@@ -72,19 +72,35 @@ test("реальные shipped профили показывают явную о
         "i18n:",
       );
     if (key === "grafana-dashboard-annotations") {
-      await expect(chosen.locator('[name$="scope_mode"] option')).toHaveText([
-        "",
+      const options = chosen.locator('[name$="scope_mode"] option');
+      await expect(options).toHaveText([
+        "Выберите область доступа",
+        "Аннотации панели",
+      ]);
+      await expect(options.last()).toHaveAttribute(
+        "value",
         "DASHBOARD_ANNOTATIONS",
-      ]);
-      await chosen
-        .getByLabel("UID выбранного dashboard", { exact: false })
-        .fill("fixture-dashboard");
+      );
+      const dashboard = chosen.getByRole("textbox", {
+        name: "Панель Grafana",
+        exact: true,
+      });
+      await expect(dashboard).toHaveAccessibleDescription(
+        "Введите UID панели из её адреса в Grafana.",
+      );
+      await dashboard.fill("fixture-dashboard");
     }
-    if (key === "grafana-organization-rule-delete")
-      await expect(chosen.locator('[name$="scope_mode"] option')).toHaveText([
-        "",
-        "API_ONLY_ORGANIZATION_RULE_DELETE",
+    if (key === "grafana-organization-rule-delete") {
+      const options = chosen.locator('[name$="scope_mode"] option');
+      await expect(options).toHaveText([
+        "Выберите область доступа",
+        "Удаление правил организации через API",
       ]);
+      await expect(options.last()).toHaveAttribute(
+        "value",
+        "API_ONLY_ORGANIZATION_RULE_DELETE",
+      );
+    }
     if (key.startsWith("loki-ruler"))
       await expect(chosen.locator('[name$="rule_namespace"]')).toHaveCount(1);
   }
