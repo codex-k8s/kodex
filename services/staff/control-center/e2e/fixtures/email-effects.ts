@@ -120,9 +120,18 @@ export async function checkEmailEffects(
       .getByRole("region", { name: "Почтовые операции" })
       .getByRole("combobox"),
   ).toHaveCount(0);
-  await dialog
-    .getByRole("button", { name: "Подтвердить через OIDC", exact: true })
-    .click();
+  const [callback] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/v1/session/callback" &&
+        response.request().method() === "POST",
+      { timeout: 15_000 },
+    ),
+    dialog
+      .getByRole("button", { name: "Подтвердить через OIDC", exact: true })
+      .click(),
+  ]);
+  expect(callback.ok()).toBe(true);
   // При возврате от IdP браузер заново загружает приложение.
   await expect(page).toHaveURL((url) => url.pathname === "/integrations", {
     timeout: 15_000,
