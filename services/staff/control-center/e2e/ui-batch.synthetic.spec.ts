@@ -84,8 +84,20 @@ test("synthetic: terminal integration page требует строку cursor и
       await route.fulfill({ json: { items: [] } });
       return;
     }
+    if (
+      route.request().method() === "GET" &&
+      [
+        "/api/v1/me/integration-connections",
+        "/api/v1/personal-email-mailboxes",
+      ].includes(url.pathname)
+    ) {
+      await route.fulfill({ json: { items: [] } });
+      return;
+    }
     if (url.pathname.startsWith("/api/"))
-      throw new Error("Unexpected integration terminal fixture request");
+      throw new Error(
+        `Unexpected integration terminal fixture request: ${url.pathname}`,
+      );
     await route.fulfill({
       response: await route.fetch({
         url: `http://127.0.0.1:43122${url.pathname}${url.search}`,
@@ -97,6 +109,8 @@ test("synthetic: terminal integration page требует строку cursor и
       new URL(value.url()).pathname === "/api/v1/integration-connections",
   );
   await page.goto("/e2e/fixtures/ui-proof.html?fixture=integration-terminal");
+  const refresh = page.getByRole("button", { name: "Обновить", exact: true });
+  await refresh.click();
   await firstResponse;
   await expect(page.locator('[role="alert"]')).toHaveCount(1);
   expect(await safeAlertMetrics(page)).toMatchObject({
@@ -110,7 +124,7 @@ test("synthetic: terminal integration page требует строку cursor и
     (value) =>
       new URL(value.url()).pathname === "/api/v1/integration-connections",
   );
-  await page.reload();
+  await refresh.click();
   await response;
   await expect(page.locator(".connections-panel")).toBeVisible();
   await expect(page.locator('[role="alert"]')).toHaveCount(0);

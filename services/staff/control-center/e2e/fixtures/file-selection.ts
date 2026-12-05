@@ -343,7 +343,7 @@ export async function checkFileSelection(
       .locator(".file-details__bindings")
       .getByRole("checkbox", { name: configured.name }),
   ).toBeEnabled();
-  await binding.uncheck();
+  await binding.press("Space");
   await expect(binding).toHaveCount(0);
   expect(bindingCalls).toBe(1);
   expect(agentReadCalls).toBe(0);

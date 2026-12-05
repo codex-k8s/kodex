@@ -116,6 +116,28 @@ async function install(page: Page, lostPrepare: boolean) {
     const request = route.request();
     const url = new URL(request.url());
     if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+    if (
+      request.method() === "GET" &&
+      url.pathname ===
+        `/api/v1/integration-connections/${proposal.connectionRef}`
+    ) {
+      await route.fulfill({
+        json: {
+          ref: proposal.connectionRef,
+          name: "Подключение GitHub",
+          version: proposal.connectionVersion,
+          definitionKey: "github",
+          credentialPolicy: "PROJECT_SHARED",
+          state: "CONNECTED",
+          credentialsConfigured: true,
+          credentialsHint: "",
+          capabilities: [],
+          grants: [],
+          nextActions: [],
+        },
+      });
+      return;
+    }
     if (request.method() !== "GET") {
       writes.push({
         path: url.pathname,
@@ -140,7 +162,7 @@ async function install(page: Page, lostPrepare: boolean) {
       "/api/v1/managed-configurations/configuration/git-write-backs"
     ) {
       expect(request.method()).toBe("GET");
-      expect(url.searchParams.get("pageSize")).toBe("30");
+      expect(url.searchParams.get("pageSize")).toBe("20");
       await route.fulfill({
         json: { items: prepared ? [proposal] : [], total: prepared ? 1 : 0 },
       });
@@ -300,6 +322,9 @@ for (const width of [390, 2900]) {
     );
     const reads = fixture.reads();
     fixture.succeed();
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("fixture-managed-update")),
+    );
     await expect(
       panel.getByRole("link", { name: "Открыть PR/MR", exact: true }),
     ).toHaveAttribute("href", "https://github.com/owner/repository/pull/17");
