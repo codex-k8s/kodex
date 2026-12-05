@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -21,8 +22,14 @@ import (
 //go:embed testdata/sql/runtime_image_preparation_expire_claim.sql
 var expireImagePreparationFixtureClaim string
 
-// TestRuntimeImagePreparationComponent covers the real owner queue, fence rotation, node replacement and handoff without external effects.
-// TestRuntimeImagePreparationComponent проверяет настоящую очередь владельца, смену барьера, замену ноды и передачу без внешних эффектов.
+// expireImagePreparationFixtureBudget moves an exact disposable preparation beyond its deadline.
+// expireImagePreparationFixtureBudget переводит точную подготовку одноразовой базы за пределы её срока.
+//
+//go:embed testdata/sql/runtime_image_preparation_expire_budget.sql
+var expireImagePreparationFixtureBudget string
+
+// TestRuntimeImagePreparationComponent covers the owner queue, fence rotation, node replacement, handoff and owner-side expiry without external effects.
+// TestRuntimeImagePreparationComponent проверяет очередь владельца, смену барьера, замену ноды, передачу и истечение срока без внешних эффектов.
 func TestRuntimeImagePreparationComponent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
@@ -147,6 +154,64 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	if err != nil || read.State != "FAILED" || read.SafeErrorCode != "RUNTIME_IMAGE_PREPARATION_REGISTRY_UNAVAILABLE" ||
 		read.StartedAt != nil || !failed.PreviousImagePreparationRetired || len(failed.RuntimeItems) != 0 {
 		t.Fatal("the unavailable registry case did not preserve the bounded failure and start boundary")
+	}
+
+	blockedRun := launch("expired-without-capacity")
+	inProgress := claim("prepare-before-capacity-loss", primary, "", nil)
+	if inProgress.ImagePreparation == nil {
+		t.Fatal("missing preparation before capacity loss")
+	}
+	noCapacity := command.LeaseInput{
+		WorkloadInstance: primary, Limit: 1, ImagePreparationSupported: true,
+		PreviousImagePreparationRef: inProgress.ImagePreparation.TaskRef,
+		SchedulingCapacity: &command.RuntimeSchedulingCapacity{
+			ObservedAt: time.Now(), Overhead: command.RuntimeNodeCapacity{Pods: 1},
+		},
+	}
+	waiting := execute(command.ClaimExecution, worker, "wait-without-capacity", nil, noCapacity)
+	read, err = service.GetRun(ctx, owner, blockedRun.Ref)
+	if err != nil || read.State != "QUEUED" || read.StartedAt != nil || waiting.PreviousImagePreparationRetired {
+		t.Fatal("temporary node pressure retired a preparation before its deadline")
+	}
+	expiredWork := *inProgress.ImagePreparation
+	expiredWork.DeadlineUnix = time.Now().Add(-time.Second).Unix()
+	expiredWork.InputDigest, err = expiredWork.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawWork, err := json.Marshal(expiredWork)
+	if err != nil {
+		t.Fatal(err)
+	}
+	administrator := evidenceRetentionAdministrator(t, ctx, pool.Config().ConnConfig)
+	changed, err := administrator.Exec(ctx, expireImagePreparationFixtureBudget, expiredWork.TaskRef, expiredWork.DeadlineUnix, string(rawWork))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed.RowsAffected() != 1 {
+		t.Fatal("the disposable fixture could not expire the exact open preparation")
+	}
+	noCapacity.SchedulingCapacity.ObservedAt = time.Now()
+	expired := execute(command.ClaimExecution, worker, "expire-without-capacity", nil, noCapacity)
+	read, err = service.GetRun(ctx, owner, blockedRun.Ref)
+	if err != nil || read.State != "FAILED" || read.SafeErrorCode != "RUNTIME_IMAGE_PREPARATION_DEADLINE_EXCEEDED" ||
+		read.StartedAt != nil || !expired.PreviousImagePreparationRetired ||
+		expired.ImagePreparation != nil || len(expired.RuntimeItems) != 0 {
+		t.Fatal("image preparation did not expire while all nodes were unavailable")
+	}
+	var leases, openTurns, revisions int64
+	if err := pool.QueryRow(ctx, queryRuntimeClaimFixtureGraphCounts, blockedRun.Ref).Scan(&leases, &openTurns, &revisions); err != nil ||
+		leases != 0 || revisions != 0 || openTurns != 0 {
+		t.Fatal("expired preparation left execution authority or an open turn")
+	}
+	late := ready
+	late.TaskRef, late.TaskAttempt, late.InputDigest = expiredWork.TaskRef, expiredWork.TaskAttempt, expiredWork.InputDigest
+	late.ObservedAtUnix = time.Now().Unix()
+	late.RoleImage, late.RelayImage = expiredWork.RoleImage, expiredWork.RelayImage
+	replayed := claim("late-after-expiry", primary, inProgress.ImagePreparationFence, &late)
+	unchanged, err := service.GetRun(ctx, owner, blockedRun.Ref)
+	if err != nil || unchanged.Version != read.Version || !replayed.PreviousImagePreparationRetired || len(replayed.RuntimeItems) != 0 {
+		t.Fatal("late image receipt changed the terminal run or created execution authority")
 	}
 }
 

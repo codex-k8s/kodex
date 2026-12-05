@@ -531,6 +531,11 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		return commandOutcome{}, err
 	}
 	terminalStorage = append(terminalStorage, deadlineFailures...)
+	preparationFailures, err := repository.reconcileImagePreparationDeadlines(ctx, tx, scope, input, payload.Limit)
+	if err != nil {
+		return commandOutcome{}, err
+	}
+	terminalStorage = append(terminalStorage, preparationFailures...)
 	readinessChanged := false
 	capacityWaitingChanged := false
 	queryLimit := payload.Limit
