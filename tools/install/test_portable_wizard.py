@@ -308,6 +308,20 @@ class WizardTest(unittest.TestCase):
                 self.assertEqual(command[index + 1], TARGET["namespaceUID"])
                 receipt_path.unlink(missing_ok=True)
 
+    def test_readback_requires_an_observed_namespace(self):
+        target = TARGET | {"namespaceUID": None}
+        with (
+            patch.object(wizard, "plan", return_value=self.candidate),
+            patch.object(wizard, "target_state", return_value=target),
+            patch.object(wizard, "installer") as installer,
+        ):
+            with self.assertRaisesRegex(wizard.Rejected, "READBACK_NAMESPACE_MISSING"):
+                wizard.check_installed(self.config, self.state)
+            self.saved_preflight(target=target)
+            with self.assertRaisesRegex(wizard.Rejected, "READBACK_NAMESPACE_MISSING"):
+                wizard.check_installed(self.config, self.state)
+            installer.assert_not_called()
+
     def test_pre_intent_retry_can_apply_with_preserved_evidence(self):
         self.saved_preflight()
         preimage = self.state / "preimage"

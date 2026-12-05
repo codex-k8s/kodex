@@ -248,8 +248,7 @@ def installation_command(config, mode, state, *, target, completion=None):
         cmd += ["--expected-installation-namespace", target["namespaceUID"],
                 "--bootstrap-completion-receipt", str(receipt), "--bootstrap-completion-sha256", digest]
     elif mode == "readback":
-        if target["namespaceUID"] is not None:
-            cmd += ["--expected-installation-namespace", target["namespaceUID"]]
+        cmd += ["--expected-installation-namespace", target["namespaceUID"]]
         receipt = preimage / "bootstrap-completion.json"
         if receipt.exists():
             private_directory(preimage)
@@ -490,6 +489,7 @@ def check_installed(config, state):
         require(target["clusterUID"] == saved_target["clusterUID"] and
                 saved_target["namespaceUID"] in (None, target["namespaceUID"]),
                 "READBACK_TARGET_MISMATCH")
+    require(target["namespaceUID"] is not None, "READBACK_NAMESPACE_MISSING")
     installer(config, "readback", state, target=target)
     return {"status": "READ_BACK", "sourceSHA": candidate["sourceSHA"], "schemaHeads": candidate["schemaHeads"]}
 
@@ -751,6 +751,7 @@ def main():
             "PREFLIGHT_RECEIPT_REQUIRED": "Перед применением выполните preflight в этом же каталоге.",
             "PREFLIGHT_TARGET_MISMATCH": "Сверьте целевой кластер. Для изменившейся цели создайте новый план.",
             "READBACK_TARGET_MISMATCH": "Сверьте UID кластера и пространства имён с квитанцией предварительной проверки.",
+            "READBACK_NAMESPACE_MISSING": "Проверьте наличие пространства имён kodex-system в выбранном контексте.",
             "RESUME_APPLY_INTENT_REQUIRED": "Откройте каталог той попытки, которая начала установку.",
             "RESUME_COMPLETION_RECEIPT_REQUIRED": "Нужна квитанция bootstrap-completion.json из исходной попытки. Сверьте этап восстановления в инструкции установки.",
             "RESUME_COMPLETION_RECEIPT_REJECTED": "Проверьте исходную квитанцию начальных задач и её права доступа.",
