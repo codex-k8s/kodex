@@ -374,6 +374,9 @@ func (repository *Repository) applyCommand(ctx context.Context, tx pgx.Tx, scope
 	if input.Kind == command.SetIntegrationCredentialPolicy {
 		return repository.setIntegrationCredentialPolicy(ctx, tx, scope, input)
 	}
+	if input.Kind == command.SetIntegrationOperationApprovals {
+		return repository.setIntegrationOperationApprovals(ctx, tx, scope, input)
+	}
 	if personalCredentialCommand(input.Kind) {
 		return repository.changePersonalCredential(ctx, tx, scope, input)
 	}

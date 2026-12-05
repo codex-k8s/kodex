@@ -1,12 +1,13 @@
 package platform
 
-// assistantGrantConnectionHeader holds the connection identity and package pins returned by the
+// assistantGrantConnectionHeader holds the connection identity, policy minima and package pins returned by the
 // owner query. Header shape does not establish authorization, readiness or package eligibility.
-// assistantGrantConnectionHeader хранит идентичность соединения и привязки пакета из owner query.
+// assistantGrantConnectionHeader хранит идентичность соединения, минимальные режимы и привязки пакета из owner query.
 // Форма заголовка не подтверждает авторизацию, готовность или допустимость пакета.
 type assistantGrantConnectionHeader struct {
-	ref, name, definitionKey, definitionVersion, definitionDigest string
-	version                                                       int64
+	ref, name, definitionKey, definitionVersion, definitionDigest, scopeKind string
+	approvalMinimumPolicies                                                  map[string]string
+	version                                                                  int64
 }
 
 // validAssistantGrantConnectionHeader checks the exact reference and required lexical header fields

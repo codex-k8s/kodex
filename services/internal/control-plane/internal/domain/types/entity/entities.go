@@ -1339,6 +1339,7 @@ type IntegrationConnection struct {
 	Enabled                                                                 bool
 	Version                                                                 int64
 	PublicConfiguration                                                     map[string]any
+	ApprovalMinimumPolicies                                                 map[string]string `json:",omitempty"`
 	CredentialRevision                                                      *IntegrationCredentialRevision
 	Capabilities                                                            []IntegrationCapability
 	Grants                                                                  []IntegrationGrant

@@ -259,6 +259,7 @@ service PlatformCommandService {
   rpc SetProviderAccountConcurrency(SetProviderAccountConcurrencyRequest) returns (SetProviderAccountConcurrencyResponse);
   rpc CreateIntegrationConnection(CreateIntegrationConnectionRequest) returns (CreateIntegrationConnectionResponse);
   rpc UpdateIntegrationConnection(UpdateIntegrationConnectionRequest) returns (UpdateIntegrationConnectionResponse);
+  rpc SetIntegrationOperationApprovals(SetIntegrationOperationApprovalsRequest) returns (SetIntegrationOperationApprovalsResponse);
   rpc ConfigureTelegramSubscription(ConfigureTelegramSubscriptionRequest) returns (ConfigureTelegramSubscriptionResponse);
   rpc ConfigurePersonalTelegramDestination(ConfigurePersonalTelegramDestinationRequest) returns (ConfigurePersonalTelegramDestinationResponse);
   rpc RevokePersonalTelegramDestination(RevokePersonalTelegramDestinationRequest) returns (RevokePersonalTelegramDestinationResponse);
@@ -1905,6 +1906,8 @@ message IntegrationConnection {
   repeated IntegrationConfigurationField configuration_fields = 27;
   // Последняя текущая страница discovery для администратора, запросившего проверку.
   GitHubRepositoryDiscoveryPage github_discovery = 28;
+  // Явные минимумы экземпляра для точной версии определения.
+  repeated IntegrationOperationApprovalMinimum approval_minimum_policies = 29;
 }
 
 // Безопасные pins текущей связи; не являются grant на чтение или изменение.
@@ -3538,6 +3541,9 @@ message CreateIntegrationConnectionRequest {
   google.protobuf.Struct public_configuration = 5;
   reserved 6;
   string credential_policy = 7;
+  IntegrationOperationApprovalSettings approval_settings = 8;
+  // Точный пакет, из которого пользователь выбрал явные режимы.
+  string approval_definition_digest = 9;
 }
 message CreateIntegrationConnectionResponse {
   IntegrationConnection connection = 1;
@@ -3549,6 +3555,22 @@ message UpdateIntegrationConnectionRequest {
   google.protobuf.Struct public_configuration = 4;
 }
 message UpdateIntegrationConnectionResponse {
+  IntegrationConnection connection = 1;
+}
+message IntegrationOperationApprovalMinimum {
+  string capability_key = 1;
+  IntegrationApprovalPolicy minimum = 2;
+}
+message IntegrationOperationApprovalSettings {
+  // Пустой список возвращает все операции к правилам пакета.
+  repeated IntegrationOperationApprovalMinimum minimum_policies = 1;
+}
+message SetIntegrationOperationApprovalsRequest {
+  MutationContext mutation = 1;
+  string connection_ref = 2;
+  IntegrationOperationApprovalSettings settings = 3;
+}
+message SetIntegrationOperationApprovalsResponse {
   IntegrationConnection connection = 1;
 }
 message DeleteIntegrationConnectionRequest {

@@ -3065,6 +3065,19 @@ const ru = {
     resourceKind: "Вид ресурса",
     resourceScope: "Область ресурсов",
     approvalPolicy: "Порядок подтверждения",
+    operationApprovals: "Согласование действий",
+    operationApprovalsTitle: "Согласование действий в «{name}»",
+    operationApprovalsHelp:
+      "Выберите минимальный режим для каждого действия. Разрешение сотрудника или процесса может требовать более строгого согласования.",
+    operationApprovalsSearch: "Найти действие",
+    operationApprovalsEmpty: "Действия по этому запросу не найдены.",
+    operationApprovalsInherited: "Из пакета · {policy}",
+    operationApprovalsMinimum: "Минимум · {policy}",
+    operationApprovalsUpdated:
+      "Настройки подключения изменились. Закройте окно и откройте его снова.",
+    operationApprovalsConflict:
+      "Проверьте действующие разрешения и дождитесь завершения активных действий перед изменением режима.",
+    operationApprovalsSaved: "Настройки согласования сохранены.",
     chooseApprovalPolicy: "Выберите порядок подтверждения",
     approvalPolicySelectionHelp:
       "Выбранное значение сохраняется явно. Доступны только разрешённые для этого действия варианты.",
@@ -8333,6 +8346,19 @@ const en = {
     resourceKind: "Resource kind",
     resourceScope: "Resource scope",
     approvalPolicy: "Approval policy",
+    operationApprovals: "Action approvals",
+    operationApprovalsTitle: "Action approvals for “{name}”",
+    operationApprovalsHelp:
+      "Choose the minimum approval level for each action. An employee or Process grant may require stricter approval.",
+    operationApprovalsSearch: "Find an action",
+    operationApprovalsEmpty: "No actions match this search.",
+    operationApprovalsInherited: "Package default · {policy}",
+    operationApprovalsMinimum: "Minimum · {policy}",
+    operationApprovalsUpdated:
+      "The connection settings changed. Close and reopen this dialog.",
+    operationApprovalsSaved: "Approval settings saved.",
+    operationApprovalsConflict:
+      "Review active grants and wait for pending actions to finish before changing the policy.",
     technicalDetails: "Technical details",
     chooseApprovalPolicy: "Choose an approval policy",
     approvalPolicySelectionHelp:

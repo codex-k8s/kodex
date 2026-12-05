@@ -83,6 +83,38 @@ func integrationCapabilityProjection(capability integrationpackage.Capability) (
 	return result, nil
 }
 
+// integrationGrantCapabilityProjection narrows choices for grant forms without modifying the source package or its approval-scope contract.
+// integrationGrantCapabilityProjection сужает варианты формы разрешения, сохраняя исходный пакет и его контракт области согласования.
+func integrationGrantCapabilityProjection(capability integrationpackage.Capability, definitionKey, scopeKind, minimum string) (entity.IntegrationCapability, error) {
+	projected, err := integrationCapabilityProjection(capability)
+	if err != nil {
+		return entity.IntegrationCapability{}, err
+	}
+	projected.ApprovalPolicy, projected.AllowedApprovalPolicies, err = integrationGrantApprovalChoices(capability, definitionKey, scopeKind, minimum)
+	return projected, err
+}
+
+// integrationGrantApprovalChoices applies the connection minimum to package defaults shared by selectors and plan editors.
+// integrationGrantApprovalChoices применяет минимум подключения к вариантам пакета для селекторов и редакторов планов.
+func integrationGrantApprovalChoices(capability integrationpackage.Capability, definitionKey, scopeKind, minimum string) (string, []string, error) {
+	if !integrationGrantPolicyMatchesScope(definitionKey, scopeKind, capability.Risk, minimum) {
+		minimum = string(integrationpackage.ApprovalHumanEachEffect)
+	}
+	if minimum == "" {
+		return capability.ApprovalPolicy, append([]string{}, capability.AllowedApprovalPolicies...), nil
+	}
+	if !capability.AllowsApprovalPolicy(minimum) {
+		return "", nil, errs.ErrUnavailable
+	}
+	allowed := make([]string, 0, len(capability.AllowedApprovalPolicies))
+	for _, mode := range capability.AllowedApprovalPolicies {
+		if capability.AllowsApprovalPolicyAtLeast(mode, minimum) {
+			allowed = append(allowed, mode)
+		}
+	}
+	return minimum, allowed, nil
+}
+
 // assistantIntegrationCandidatePage sorts eligible items, keeps the pre-cursor total and emits
 // the existing exclusive-key page/token; validated callers own page-size and context selection.
 // assistantIntegrationCandidatePage сортирует допустимые элементы, сохраняет total до cursor

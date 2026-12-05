@@ -4,6 +4,8 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -29,6 +32,195 @@ import (
 //
 //go:embed testdata/sql/integration_grant_policy_credential_fixture.sql
 var queryIntegrationGrantPolicyCredentialFixture string
+
+// TestIntegrationOperationApprovalMinimumComponent verifies versioned settings and narrowed grant
+// choices for two operations, two connections and two projects without calling an external API.
+// TestIntegrationOperationApprovalMinimumComponent проверяет версионируемые настройки и варианты
+// выдачи разрешений для двух операций, подключений и проектов без вызова внешнего API.
+func TestIntegrationOperationApprovalMinimumComponent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, isolatedAssistantComponentDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	const digest = "537a92f2e304a5d670bf0bacc5dfae7d805b981aba5b262d2eb423b1afaaf44e"
+	const review = "github.pull_request.review.create"
+	const comment = "github.issue.comment.create"
+	const scoped = "HUMAN_SCOPED"
+	const each = "HUMAN_EACH_EFFECT"
+	const none = "NONE"
+	repository := newSyntheticRuntimeComponentRepository(t, ctx, pool, func(r *Repository) {
+		definitions, err := integrationpackage.LoadShipped()
+		if err != nil {
+			t.Fatal(err)
+		}
+		definition, ok := integrationpackage.ResolveShippedRevision(definitions["github"], "6.0.0", digest)
+		if !ok {
+			t.Fatal("frozen GitHub operation policy fixture is unavailable")
+		}
+		r.integrationDefinitions["github"] = definition
+	})
+	seedObservedCatalogFixture(t, ctx, repository)
+	proof := port.ProofPrincipalInput{
+		ExternalActorID:  "20000000-0000-4000-8000-000000000001",
+		ExternalTenantID: "20000000-0000-4000-8000-000000000002",
+		CallerWorkload:   "control-api-gateway", Operation: "platform.command.integrations.create",
+	}
+	owner := resolvedTestPrincipal(t, ctx, repository, proof, proof.CallerWorkload)
+	proof.Operation = integrationOperationApprovalsPermission
+	settingsOwner := resolvedTestPrincipal(t, ctx, repository, proof, proof.CallerWorkload)
+	service, err := serviceplatform.New(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(kind command.Kind, actor value.Principal, key string, version *int64, payload any, want error) command.Result {
+		t.Helper()
+		result, err := service.Execute(ctx, command.Command{
+			Kind: kind, Principal: actor, Payload: payload,
+			Mutation: value.Mutation{IdempotencyKey: "operation-minimum-" + key, ExpectedVersion: version},
+		})
+		if !errors.Is(err, want) {
+			t.Fatalf("%s/%s: got %v, want %v", kind, key, err, want)
+		}
+		return result
+	}
+	create := command.ConnectionInput{
+		DefinitionKey: "github", Name: "Repository with explicit minima",
+		PublicConfiguration:      map[string]any{"owner": "fixture", "repository": "repository"},
+		ApprovalMinimumPolicies:  map[string]string{review: scoped, comment: each},
+		ApprovalDefinitionDigest: strings.Repeat("0", 64),
+	}
+	run(command.CreateConnection, owner, "stale-package", nil, create, errs.ErrVersionMismatch)
+	create.ApprovalDefinitionDigest = digest
+	primary := run(command.CreateConnection, owner, "primary", nil, create, nil).Connection
+	if !maps.Equal(primary.ApprovalMinimumPolicies, create.ApprovalMinimumPolicies) {
+		t.Fatal("create did not atomically store the exact operation minima")
+	}
+	create.Name = "Repository with inherited settings"
+	create.ApprovalMinimumPolicies, create.ApprovalDefinitionDigest = nil, ""
+	other := run(command.CreateConnection, owner, "other", nil, create, nil).Connection
+	for _, connection := range []*entity.IntegrationConnection{primary, other} {
+		if _, err := pool.Exec(ctx, queryIntegrationGrantPolicyCredentialFixture, connection.Ref); err != nil {
+			t.Fatal("prepare synthetic credential metadata", err)
+		}
+	}
+	read := func(ref string) entity.IntegrationConnection {
+		t.Helper()
+		connection, err := service.GetIntegrationConnection(ctx, owner, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return connection
+	}
+	left := read(primary.Ref)
+	right := read(other.Ref)
+	first := run(command.CreateProject, owner, "project-alpha", nil, command.ProjectInput{Name: "Operation minimum Alpha", Language: "en"}, nil).Project
+	second := run(command.CreateProject, owner, "project-beta", nil, command.ProjectInput{Name: "Operation minimum Beta", Language: "en"}, nil).Project
+	alpha := createLifecycleAgent(t, ctx, service, owner, first.Ref, "minimum-alpha", "Alpha operator")
+	beta := createLifecycleAgent(t, ctx, service, owner, second.Ref, "minimum-beta", "Beta operator")
+	choices := func(connection, project, agent, capability string) []string {
+		t.Helper()
+		catalog, err := service.ListIntegrationGrantCapabilityCandidates(ctx, owner, query.IntegrationCandidates{
+			Purpose: "GRANT", Context: query.IntegrationCandidateContext{
+				ConnectionRef: connection, ProjectRef: project, RecipientKind: "AGENT", RecipientRef: agent,
+			}, Filter: query.Filter{Page: query.Page{Size: 64}},
+		})
+		if err != nil {
+			t.Fatal("read operation candidates", err)
+		}
+		for _, row := range catalog.Items {
+			if row.Capability.Key == capability {
+				if !row.Grantable {
+					t.Fatalf("operation %s is unexpectedly unavailable: %s", capability, row.Reason)
+				}
+				return row.Capability.AllowedApprovalPolicies
+			}
+		}
+		t.Fatalf("operation %s is absent from %d candidates", capability, len(catalog.Items))
+		return nil
+	}
+	if got := choices(left.Ref, first.Ref, alpha.Ref, review); !slices.Equal(got, []string{each, scoped}) {
+		t.Fatalf("review candidates below scoped minimum: %v", got)
+	}
+	if got := choices(left.Ref, second.Ref, beta.Ref, comment); !slices.Equal(got, []string{each}) {
+		t.Fatalf("comment candidates below mandatory approval: %v", got)
+	}
+	if got := choices(right.Ref, second.Ref, beta.Ref, comment); !slices.Contains(got, none) {
+		t.Fatalf("minimum unexpectedly affected another connection: %v", got)
+	}
+	grant := command.IntegrationGrantInput{ConnectionRef: left.Ref, CapabilityKey: review, AgentRef: alpha.Ref, Enabled: true, ApprovalPolicy: none}
+	run(command.ChangeIntegrationGrant, owner, "below-minimum", &left.Version, grant, errs.ErrInvalid)
+	grant.ApprovalPolicy, grant.ApprovalScopePaths = scoped, []string{"/pull_request_number"}
+	current := run(command.ChangeIntegrationGrant, owner, "compatible", &left.Version, grant, nil).Connection
+	if len(current.Grants) != 1 {
+		t.Fatal("compatible grant is missing")
+	}
+	_, err = pool.Exec(ctx, queryIntegrationOperationApprovalWeakenFixture, current.Grants[0].Ref)
+	var pgError *pgconn.PgError
+	if !errors.As(err, &pgError) || pgError.Code != "23514" {
+		t.Fatal("storage admitted a grant below the connection minimum", err)
+	}
+	settings := command.IntegrationOperationApprovalsInput{
+		ConnectionRef: current.Ref, MinimumPolicies: map[string]string{review: each, comment: each},
+	}
+	run(command.SetIntegrationOperationApprovals, owner, "wrong-operation", &current.Version, settings, errs.ErrForbidden)
+	run(command.SetIntegrationOperationApprovals, settingsOwner, "stale-version", &left.Version, settings, errs.ErrVersionMismatch)
+	run(command.SetIntegrationOperationApprovals, settingsOwner, "incompatible-active-grant", &current.Version, settings, errs.ErrConflict)
+	settings.MinimumPolicies = map[string]string{"github.repository.metadata.read": scoped}
+	run(command.SetIntegrationOperationApprovals, settingsOwner, "outside-package-options", &current.Version, settings, errs.ErrInvalid)
+	settings.MinimumPolicies = map[string]string{review: scoped}
+	saved := run(command.SetIntegrationOperationApprovals, settingsOwner, "save", &current.Version, settings, nil).Connection
+	replayed := run(command.SetIntegrationOperationApprovals, settingsOwner, "save", &current.Version, settings, nil).Connection
+	unchanged := run(command.SetIntegrationOperationApprovals, settingsOwner, "unchanged", &saved.Version, settings, nil).Connection
+	if saved.Version != current.Version+1 || replayed.Version != saved.Version || unchanged.Version != saved.Version ||
+		!maps.Equal(saved.ApprovalMinimumPolicies, settings.MinimumPolicies) || !maps.Equal(read(left.Ref).ApprovalMinimumPolicies, settings.MinimumPolicies) ||
+		len(saved.Grants) != 1 || saved.Grants[0].Ref != current.Grants[0].Ref || saved.Grants[0].Version != current.Grants[0].Version {
+		t.Fatal("version, replay, readback or compatible grant pins changed unexpectedly")
+	}
+	worker := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{
+		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation",
+		CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.claim",
+	}, "runtime-controller")
+	active := run(command.LaunchRun, owner, "active-run", nil, command.LaunchRunInput{
+		ProjectRef: first.Ref, Title: "Scoped approval fixture", Task: "Prepare a synthetic effect",
+		Target: entity.RunTarget{Type: "AGENT", Ref: alpha.Ref},
+	}, nil).Run
+	claimed := run(command.ClaimExecution, worker, "active-claim", nil, command.LeaseInput{
+		WorkloadInstance: "operation-minimum-runtime", Limit: 1,
+	}, nil).RuntimeItems
+	if len(claimed) != 1 {
+		t.Fatal("expected one synthetic runtime claim")
+	}
+	invocation, err := service.ResolveIntegrationInvocation(ctx, worker, map[string]string{
+		"run_ref": active.Ref, "node_ref": stringMap(claimed[0], "nodeRef"), "connection_ref": saved.Ref,
+		"capability_key": review, "idempotency_key": "operation-minimum-scoped-effect",
+	}, map[string]any{"pull_request_number": 1, "sha": strings.Repeat("a", 40), "body": "Synthetic review", "event": "COMMENT"})
+	if err != nil || stringMap(invocation, "state") != "WAITING_APPROVAL" || stringMap(invocation, "gateRef") == "" {
+		t.Fatal("compatible grant did not retain its approval path", err)
+	}
+	settings.MinimumPolicies = map[string]string{}
+	run(command.SetIntegrationOperationApprovals, settingsOwner, "clear-during-effect", &saved.Version, settings, errs.ErrConflict)
+	activeSnapshot, err := service.GetRun(ctx, owner, active.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(command.CancelRun, owner, "cancel-active", &activeSnapshot.Version, command.RunCommandInput{
+		RunRef: active.Ref, Reason: "Synthetic policy fixture cleanup",
+	}, nil)
+	cleared := run(command.SetIntegrationOperationApprovals, settingsOwner, "clear", &saved.Version, settings, nil).Connection
+	if cleared.Version != saved.Version+1 || len(cleared.ApprovalMinimumPolicies) != 0 ||
+		!slices.Contains(choices(left.Ref, first.Ref, alpha.Ref, review), none) || len(read(right.Ref).ApprovalMinimumPolicies) != 0 {
+		t.Fatal("reset failed to restore the pinned package options for the exact connection")
+	}
+}
+
+// queryIntegrationOperationApprovalWeakenFixture attempts to weaken a synthetic grant directly.
+// queryIntegrationOperationApprovalWeakenFixture проверяет запрет прямого ослабления синтетического разрешения.
+//
+//go:embed testdata/sql/integration_operation_approval_weaken_fixture.sql
+var queryIntegrationOperationApprovalWeakenFixture string
 
 // TestIntegrationGrantApprovalPoliciesComponent checks NONE, HUMAN_EACH_EFFECT and HUMAN_SCOPED
 // grants through persistence/replay, immutable runtime pins, active-policy conflicts, owner gating

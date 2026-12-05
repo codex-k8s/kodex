@@ -59,7 +59,8 @@ func (repository *Repository) projectAssistantIntegrationGrantOwner(ctx context.
 		"assistant_ref": assistantRef, "connection_ref": connectionRef, "authority_project": current.authorityProjectID,
 	}).Scan(&target.ref, &target.name, &target.version, &target.ready, &target.projectID, &target.projectRef, &target.profileRef, &target.profileVersion,
 		&target.connection.ref, &target.connection.name, &target.connection.version,
-		&target.connection.definitionKey, &target.connection.definitionVersion, &target.connection.definitionDigest)
+		&target.connection.definitionKey, &target.connection.definitionVersion, &target.connection.definitionDigest,
+		&target.connection.scopeKind, &target.connection.approvalMinimumPolicies)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return target, errs.ErrNotFound
 	}

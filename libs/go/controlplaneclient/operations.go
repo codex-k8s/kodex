@@ -60,6 +60,10 @@ const UpdateBrandingOperation = "platform.command.branding.update"
 // SetMaintenanceModeOperation обозначает версионное изменение допуска администратором установки.
 const SetMaintenanceModeOperation = "platform.command.maintenance.set"
 
+// SetIntegrationOperationApprovalsOperation identifies the versioned connection approval settings command.
+// SetIntegrationOperationApprovalsOperation обозначает версионную команду настройки подтверждений подключения.
+const SetIntegrationOperationApprovalsOperation = "platform.integrations.operation-approvals.set"
+
 // ReadPersonalTelegramDestinationOperation selects the owner-only project notification destination.
 // ReadPersonalTelegramDestinationOperation выбирает собственный адрес уведомлений в проекте.
 const ReadPersonalTelegramDestinationOperation = "platform.query.telegram-personal-destination.get"
@@ -121,6 +125,7 @@ func ControlAPIGatewayOperations() map[string]string {
 		"platform.personal-integrations.test":                               controlplanev1.PersonalIntegrationCredentialService_TestPersonalIntegrationCredential_FullMethodName,
 		"platform.personal-integrations.list":                               controlplanev1.PersonalIntegrationCredentialService_ListPersonalIntegrationConnections_FullMethodName,
 		"platform.integrations.credential-policy.set":                       controlplanev1.PersonalIntegrationCredentialService_SetIntegrationCredentialPolicy_FullMethodName,
+		SetIntegrationOperationApprovalsOperation:                           controlplanev1.PlatformCommandService_SetIntegrationOperationApprovals_FullMethodName,
 		"platform.personal-integrations.get":                                controlplanev1.PersonalIntegrationCredentialService_GetPersonalIntegrationCredential_FullMethodName,
 		"platform.personal-integrations.create":                             controlplanev1.PersonalIntegrationCredentialService_CreatePersonalIntegrationCredential_FullMethodName,
 		"platform.personal-integrations.configure":                          controlplanev1.PersonalIntegrationCredentialService_ConfigurePersonalIntegrationCredential_FullMethodName,

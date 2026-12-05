@@ -603,8 +603,13 @@ func (server *Server) DeleteSchedule(ctx context.Context, request *controlplanev
 // CreateIntegrationConnection создаёт включённое подключение только из
 // публичной конфигурации; реквизиты задаются отдельным защищённым RPC.
 func (server *Server) CreateIntegrationConnection(ctx context.Context, request *controlplanev1.CreateIntegrationConnectionRequest) (*controlplanev1.CreateIntegrationConnectionResponse, error) {
+	minimumPolicies, err := integrationOperationApprovalMap(request.GetApprovalSettings())
+	if err != nil {
+		return nil, err
+	}
 	payload := command.ConnectionInput{DefinitionKey: request.GetDefinitionKey(), Name: request.GetName(), PublicConfiguration: asMap(request.GetPublicConfiguration()),
-		CredentialPolicy: entity.IntegrationCredentialPolicy(request.GetCredentialPolicy()), Enabled: true}
+		CredentialPolicy: entity.IntegrationCredentialPolicy(request.GetCredentialPolicy()), Enabled: true,
+		ApprovalMinimumPolicies: minimumPolicies, ApprovalDefinitionDigest: request.GetApprovalDefinitionDigest()}
 	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_CreateIntegrationConnection_FullMethodName, command.CreateConnection, request.GetMutation(), payload, func(result command.Result) *controlplanev1.CreateIntegrationConnectionResponse {
 		return &controlplanev1.CreateIntegrationConnectionResponse{Connection: castConnection(*result.Connection)}
 	})

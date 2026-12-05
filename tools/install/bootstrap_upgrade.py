@@ -34,12 +34,21 @@ FORWARD_CONTRACTS = {
     20261109000100: (20261108000100, 'integration-resource-policies-', 'validIntegrationResourcePolicies'),
 }
 WORKFLOW_FILE_PROVENANCE_SCHEMA = 20261121000200
-CURRENT_IMAGE_SCHEMA = 20261204000300
-CURRENT_IMAGE_HISTORY_SHA256 = '1cf5b3afa280cde59a467db23fa36792ef944d76481ba059d053056da8e1f712'
+MAINTENANCE_IMAGE_SCHEMA = 20261204000300
+CURRENT_IMAGE_SCHEMA = 20261205000100
+CURRENT_IMAGE_HISTORY_SHA256 = 'a2f92284bbcc7cb7a5d9c5e38a772ac7d932ffb51ab620149d876f9457087fae'
 CURRENT_IMAGE_CATALOG_SHA256 = {
-    'plain': '6ea6b2514ed2bf959871c5323c260680a3fdd9e65ba5a415b8042a78a8a532e5',
-    'backup': 'e03dfad4c53c5b12f20bb07e12b3cb09c088b42f7949169aec8232f4897f2f77',
+    'plain': 'c9d75df944de09118f12952295b3ae51a412328ffb5733f9804f3701ae18263b',
+    'backup': 'd3d018c2ab65c6242d76f259d6f6c376df69e0f05cc5066676b172080777cf5e',
 }
+EXACT_CATALOG_PROOFS = {
+    MAINTENANCE_IMAGE_SCHEMA: ('1cf5b3afa280cde59a467db23fa36792ef944d76481ba059d053056da8e1f712', {
+        'plain': '6ea6b2514ed2bf959871c5323c260680a3fdd9e65ba5a415b8042a78a8a532e5',
+        'backup': 'e03dfad4c53c5b12f20bb07e12b3cb09c088b42f7949169aec8232f4897f2f77',
+    }),
+    CURRENT_IMAGE_SCHEMA: (CURRENT_IMAGE_HISTORY_SHA256, CURRENT_IMAGE_CATALOG_SHA256),
+}
+EXACT_CATALOG_FORWARD = {CURRENT_IMAGE_SCHEMA: MAINTENANCE_IMAGE_SCHEMA}
 
 
 def sha(raw):
@@ -69,10 +78,11 @@ def validate(profile):
     contract = FORWARD_CONTRACTS.get(target)
     if image_only:
         composed_backup = target == WORKFLOW_FILE_PROVENANCE_SCHEMA and profile['schema_profile'] == 'backup'
-        require((contract is not None or composed_backup or target == CURRENT_IMAGE_SCHEMA) and before == after,
+        require((contract is not None or composed_backup or target in EXACT_CATALOG_PROOFS) and before == after,
                 'UPGRADE_SCHEMA_PATH_REJECTED')
     else:
-        require(contract is not None and before['control-plane'] == contract[0] and
+        predecessor = contract[0] if contract is not None else EXACT_CATALOG_FORWARD.get(target)
+        require(before['control-plane'] == predecessor and
                 all(before[key] == after[key] for key in keys - {'control-plane'}), 'UPGRADE_SCHEMA_PATH_REJECTED')
     return copy.deepcopy(profile)
 
@@ -208,7 +218,8 @@ def schema_proof(state, mode, version):
     directory = Path(__file__).resolve().parent.parent / 'release'
     require(mode in ('plain', 'backup'), 'UPGRADE_SCHEMA_PROFILE_REJECTED')
     require(type(version) is int, 'UPGRADE_SCHEMA_PATH_REJECTED')
-    if version == CURRENT_IMAGE_SCHEMA:
+    exact_catalog = EXACT_CATALOG_PROOFS.get(version)
+    if exact_catalog is not None:
         query = current_image_catalog_query(directory)
     elif version == WORKFLOW_FILE_PROVENANCE_SCHEMA:
         require(mode == 'backup', 'UPGRADE_SCHEMA_PATH_REJECTED')
@@ -221,21 +232,22 @@ def schema_proof(state, mode, version):
         query_file = prefix + ('backup-' if mode == 'backup' else '') + 'migration-postcondition.sql'
         validator_file = 'control-plane-immutable-migration.mjs'
         function = validator + ('Backup' if mode == 'backup' else '') + 'MigrationPostcondition'
-    if version != CURRENT_IMAGE_SCHEMA:
+    if exact_catalog is None:
         query = (directory / query_file).read_bytes()
     kubeconfig = ['--kubeconfig', str(state.kubeconfig)] if state.kubeconfig is not None else []
     result = subprocess.run(['kubectl', *kubeconfig, '--context', state.context, '--request-timeout=15s', '-n', 'kodex-system',
                              'exec', '-i', 'kodex-postgresql-0', '--', 'psql', '-XqAt', '-U', 'postgres', '-d', 'control_plane',
                              '-v', 'ON_ERROR_STOP=1'], input=query, capture_output=True, timeout=25)
     require(result.returncode == 0 and len(result.stdout) <= 1 << 20, 'UPGRADE_SCHEMA_CATALOG_REJECTED')
-    if version == CURRENT_IMAGE_SCHEMA:
+    if exact_catalog is not None:
+        history, catalog = exact_catalog
         expected = {
             'database': 'control_plane',
             'readOnly': 'on',
             'serverVersionNum': 180003,
-            'gooseVersion': CURRENT_IMAGE_SCHEMA,
-            'historySHA256': CURRENT_IMAGE_HISTORY_SHA256,
-            'catalogSHA256': CURRENT_IMAGE_CATALOG_SHA256[mode],
+            'gooseVersion': version,
+            'historySHA256': history,
+            'catalogSHA256': catalog[mode],
             'publicSequenceSafe': True,
         }
         # Сравнение точного JSON от PostgreSQL исключает ложное совпадение bool/int.
@@ -267,9 +279,9 @@ def verify_apply(state, resources, receipt, *, adoption_dossier=None, adoption_p
     verify_upgrade_preconditions(state, resources, versioned_materializer=receipt['origin'] == IMAGE_ORIGIN)
     completion.verify(state, resources, receipt)
     proof = schema_proof(state, profile['schema_profile'], profile['to_schema_heads']['control-plane'])
+    if profile['to_schema_heads']['control-plane'] in EXACT_CATALOG_PROOFS:
+        require(proof == receipt['evidence']['schema_proof_sha256'], 'UPGRADE_SCHEMA_PROOF_DRIFT')
     if receipt['origin'] == IMAGE_ORIGIN:
-        if profile['to_schema_heads']['control-plane'] == CURRENT_IMAGE_SCHEMA:
-            require(proof == receipt['evidence']['schema_proof_sha256'], 'UPGRADE_SCHEMA_PROOF_DRIFT')
         completion.verify(state, resources, receipt)
     verify_upgrade_preconditions(state, resources, versioned_materializer=receipt['origin'] == IMAGE_ORIGIN)
     return {'status': 'SAME_SCHEMA_UPGRADE_APPLY_VERIFIED' if receipt['origin'] == IMAGE_ORIGIN else 'FORWARD_UPGRADE_APPLY_VERIFIED',

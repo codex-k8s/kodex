@@ -1,4 +1,4 @@
--- Профиль допуска обновления образов на схеме 20261204000300.
+-- Общий запрос для допуска обновлений по точным версиям каталога.
 -- bootstrap_upgrade.py подставляет штатный запрос каталога из того же checkout.
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '15s';

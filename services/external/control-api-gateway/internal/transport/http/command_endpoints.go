@@ -612,9 +612,17 @@ func (server *Server) CreateIntegrationConnection(w http.ResponseWriter, r *http
 		}
 	}
 	public, _ := structpb.NewStruct(config)
+	var approvalSettings *controlplanev1.IntegrationOperationApprovalSettings
+	if body.ApprovalSettings != nil {
+		approvalSettings, ok = integrationOperationApprovalSettings(w, *body.ApprovalSettings)
+		if !ok {
+			return
+		}
+	}
 	response, err := server.control.Command.CreateIntegrationConnection(r.Context(), &controlplanev1.CreateIntegrationConnectionRequest{
 		Mutation: m, DefinitionKey: body.DefinitionKey, Name: body.Name,
 		PublicConfiguration: public, CredentialPolicy: stringValue(body.CredentialPolicy),
+		ApprovalSettings: approvalSettings, ApprovalDefinitionDigest: stringValue(body.ApprovalDefinitionDigest),
 	})
 	writeRPCResult(w, http.StatusCreated, response, err, "connection", "")
 }

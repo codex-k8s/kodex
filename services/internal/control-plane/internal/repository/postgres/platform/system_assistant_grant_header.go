@@ -28,7 +28,10 @@ var querySystemAssistantGrantHeader string
 // изменений и Commit.
 func (repository *Repository) systemAssistantGrantHeader(ctx context.Context, tx pgx.Tx, current scope, connectionRef string) (assistantGrantConnectionHeader, error) {
 	var header assistantGrantConnectionHeader
-	err := tx.QueryRow(ctx, querySystemAssistantGrantHeader, pgx.StrictNamedArgs{"organization_id": current.organizationID, "actor_id": current.actorID, "authority_project": current.authorityProjectID, "connection_ref": connectionRef}).Scan(&header.ref, &header.name, &header.version, &header.definitionKey, &header.definitionVersion, &header.definitionDigest)
+	err := tx.QueryRow(ctx, querySystemAssistantGrantHeader, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "actor_id": current.actorID, "authority_project": current.authorityProjectID, "connection_ref": connectionRef,
+	}).Scan(&header.ref, &header.name, &header.version, &header.definitionKey, &header.definitionVersion, &header.definitionDigest,
+		&header.scopeKind, &header.approvalMinimumPolicies)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return header, errs.ErrNotFound
 	}

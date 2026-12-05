@@ -12,7 +12,8 @@ SELECT connection.version, connection.definition_key, connection.definition_vers
            WHERE credential.id=connection.credential_revision_id
              AND credential.organization_id=connection.organization_id AND credential.connection_id=connection.id
              AND connection.masked_credentials_state='CONFIGURED'
-       )))) AS ready
+       )))) AS ready,
+       connection.public_configuration, connection.approval_minimum_policies
 FROM control_plane.integration_connections connection
 JOIN control_plane.integration_definitions definition ON definition.stable_key=connection.definition_key
 WHERE connection.organization_id=$1::uuid AND connection.ref=$2 AND connection.lifecycle_state='ACTIVE';

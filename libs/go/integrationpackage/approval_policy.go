@@ -25,6 +25,33 @@ func (capability Capability) AllowsApprovalPolicy(selected string) bool {
 	return false
 }
 
+// AllowsApprovalPolicyAtLeast intersects a grant's selected policy and the exact package choices with an optional connection-level minimum.
+// AllowsApprovalPolicyAtLeast проверяет политику разрешения по вариантам точного пакета и необязательному минимуму подключения.
+func (capability Capability) AllowsApprovalPolicyAtLeast(selected, minimum string) bool {
+	if !capability.AllowsApprovalPolicy(selected) {
+		return false
+	}
+	if minimum == "" {
+		return true
+	}
+	return capability.AllowsApprovalPolicy(minimum) && approvalPolicyStrength(selected) >= approvalPolicyStrength(minimum)
+}
+
+// approvalPolicyStrength orders existing admitted choices by how much consent a grant requires.
+// approvalPolicyStrength упорядочивает существующие допустимые режимы по объёму требуемого согласия.
+func approvalPolicyStrength(policy string) int {
+	switch ApprovalPolicy(policy) {
+	case ApprovalNone:
+		return 0
+	case ApprovalHumanScoped:
+		return 1
+	case ApprovalHumanEachEffect:
+		return 2
+	default:
+		return -1
+	}
+}
+
 // CollaborativeWrite recognizes only listed GitHub write operations from the exact managed adapter and repository scope.
 // CollaborativeWrite признаёт только перечисленные операции записи GitHub с точным управляемым адаптером и областью репозитория.
 func (definition Package) CollaborativeWrite(capability Capability) bool {

@@ -1390,6 +1390,19 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.integrations.operation-approvals.set",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "trusted_binding": {
+        "actor_mode": "USER_CREDENTIAL_REQUIRED",
+        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
+        "full_method": "/controlplane.v1.PlatformCommandService/SetIntegrationOperationApprovals",
+        "operation_id": "platform.integrations.operation-approvals.set",
+        "permission": "platform.integrations.operation-approvals.set",
+        "project_required": false
+      },
+      "trusted_binding_sha256": "75955aef4eb655650968cfd7ba3b5650841ac98d571179e3674946a49ed0e361"
+    },
+    {
       "operation_id": "platform.integrations.ssh.setup.begin",
       "source_binding_sha256": "83476a0655592468def4e51920a562cf1fcc8da6ba27be0da2d5a6fc18267de7",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"

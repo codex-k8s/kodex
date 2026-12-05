@@ -104,7 +104,7 @@ func (repository *Repository) assistantRecipientIntegrationCatalogTx(ctx context
 		if !found || !capability.CallableByAgent() || snapshot.recipientVersion != catalog.RecipientVersion {
 			return result, errs.ErrUnavailable
 		}
-		projection, err := integrationCapabilityProjection(capability)
+		projection, err := integrationGrantCapabilityProjection(capability, snapshot.definitionKey, snapshot.scopeKind, snapshot.approvalMinimum)
 		if err != nil {
 			return result, err
 		}

@@ -2,7 +2,8 @@
 SELECT agent.ref, agent.name, agent.version, agent.enabled AND agent.state='READY',
        project.id::text, project.ref, profile.ref, profile.version,
        connection.ref,connection.name,connection.version,
-       connection.definition_key,connection.definition_version,connection.definition_digest
+       connection.definition_key,connection.definition_version,connection.definition_digest,
+       COALESCE(connection.public_configuration->>'scope_kind',''), connection.approval_minimum_policies
 FROM control_plane.project_assistant_profiles profile
 JOIN control_plane.projects project ON project.id=profile.project_id AND project.organization_id=profile.organization_id
 JOIN control_plane.agents agent ON agent.id=profile.agent_id AND agent.organization_id=profile.organization_id

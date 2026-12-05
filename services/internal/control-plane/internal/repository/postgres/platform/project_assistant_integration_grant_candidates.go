@@ -67,7 +67,9 @@ func (repository *Repository) projectAssistantIntegrationGrantCandidatesTx(ctx c
 	result.ScopeKind, result.OrganizationRef, result.AssistantRef, result.AssistantVersion, result.ConnectionRef = "ORGANIZATION", current.organizationRef, target.ref, target.version, connectionRef
 	var definitionKey string
 	var connectionReady bool
-	if err = tx.QueryRow(ctx, querySystemAssistantIntegrationGrantsConnection, current.organizationID, connectionRef).Scan(&result.ConnectionVersion, &definitionKey, &result.DefinitionVersion, &result.DefinitionDigest, &connectionReady); err != nil {
+	var configuration, minimums map[string]string
+	if err = tx.QueryRow(ctx, querySystemAssistantIntegrationGrantsConnection, current.organizationID, connectionRef).
+		Scan(&result.ConnectionVersion, &definitionKey, &result.DefinitionVersion, &result.DefinitionDigest, &connectionReady, &configuration, &minimums); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return result, errs.ErrNotFound
 		}
@@ -76,13 +78,6 @@ func (repository *Repository) projectAssistantIntegrationGrantCandidatesTx(ctx c
 	definition, executable, err := repository.assistantRecipientCatalogPackage(ctx, tx, current.organizationID, connectionRef, definitionKey, result.DefinitionVersion, result.DefinitionDigest)
 	if err != nil {
 		return result, err
-	}
-	configuration := map[string]string{}
-	if definition.Metadata.Key == "github" || definition.Metadata.Key == "kubernetes-managed" {
-		configuration, _, _, err = integrationCandidateScope(ctx, tx, current, integrationCandidateRow{ConnectionRef: connectionRef, RecipientKind: "AGENT", RecipientRef: target.ref})
-		if err != nil {
-			return result, err
-		}
 	}
 	publicScopes := map[string]map[string]string{}
 	publicDigests := map[string]string{}
@@ -138,7 +133,8 @@ func (repository *Repository) projectAssistantIntegrationGrantCandidatesTx(ctx c
 		if executable && capability.Operation == repositoryBundleOperation {
 			item.Grantable, item.Reason = false, "RECIPIENT_UNAVAILABLE"
 		}
-		item.Capability, err = integrationCapabilityProjection(capability)
+		item.Capability, err = integrationGrantCapabilityProjection(capability, definitionKey,
+			configuration["scope_kind"], minimums[capability.Key])
 		if err != nil {
 			return result, err
 		}

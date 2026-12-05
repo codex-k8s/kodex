@@ -5167,6 +5167,15 @@ export type SshIdentitySetupAdmission = {
     reconcileOnly: true;
 };
 
+export type IntegrationOperationApprovalMinimum = {
+    capabilityKey: string;
+    minimum: 'NONE' | 'HUMAN_SCOPED' | 'HUMAN_EACH_EFFECT';
+};
+
+export type IntegrationOperationApprovalSettings = {
+    minimumPolicies: Array<IntegrationOperationApprovalMinimum>;
+};
+
 export type IntegrationCredentialPolicyInput = {
     policy: 'PROJECT_SHARED' | 'INITIATOR_REQUIRED';
 };
@@ -5735,6 +5744,7 @@ export type IntegrationGrant = {
 };
 
 export type IntegrationConnection = {
+    approvalMinimumPolicies?: Array<IntegrationOperationApprovalMinimum>;
     githubDiscovery?: GitHubRepositoryDiscoveryPage;
     kubernetesSetupRequirements?: KubernetesIdentitySetupRequirements;
     credentialDelivery?: IntegrationCredentialDelivery;
@@ -5786,6 +5796,8 @@ export type IntegrationConnectionInput = {
     publicConfiguration?: {
         [key: string]: unknown;
     };
+    approvalSettings?: IntegrationOperationApprovalSettings;
+    approvalDefinitionDigest?: string;
 };
 
 export type IntegrationConnectionUpdateInput = {
@@ -14012,6 +14024,38 @@ export type SetIntegrationCredentialPolicyResponses = {
 };
 
 export type SetIntegrationCredentialPolicyResponse = SetIntegrationCredentialPolicyResponses[keyof SetIntegrationCredentialPolicyResponses];
+
+export type SetIntegrationOperationApprovalsData = {
+    body: IntegrationOperationApprovalSettings;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        connectionRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/integration-connections/{connectionRef}/operation-approvals';
+};
+
+export type SetIntegrationOperationApprovalsErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type SetIntegrationOperationApprovalsError = SetIntegrationOperationApprovalsErrors[keyof SetIntegrationOperationApprovalsErrors];
+
+export type SetIntegrationOperationApprovalsResponses = {
+    /**
+     * Подключение с сохранёнными минимальными режимами
+     */
+    200: IntegrationConnection;
+};
+
+export type SetIntegrationOperationApprovalsResponse = SetIntegrationOperationApprovalsResponses[keyof SetIntegrationOperationApprovalsResponses];
 
 export type ListIntegrationApprovalConsentsData = {
     body?: never;

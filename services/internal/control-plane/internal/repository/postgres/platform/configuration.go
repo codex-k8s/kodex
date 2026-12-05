@@ -420,7 +420,8 @@ func (repository *Repository) changeConnection(ctx context.Context, tx pgx.Tx, s
 	}
 	payload, ok := input.Payload.(command.ConnectionInput)
 	if !ok || payload.GitHubDiscoveryPage < 0 || payload.GitHubDiscoveryPage > 10000 ||
-		payload.GitHubDiscoveryPage != 0 && input.Kind != command.TestConnection {
+		payload.GitHubDiscoveryPage != 0 && input.Kind != command.TestConnection ||
+		input.Kind != command.CreateConnection && (payload.ApprovalMinimumPolicies != nil || payload.ApprovalDefinitionDigest != "") {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	if input.Kind == command.CreateConnection {
@@ -445,6 +446,19 @@ func (repository *Repository) changeConnection(ctx context.Context, tx pgx.Tx, s
 		configuration, valid := integrationConfigurationValues(definition, payload.PublicConfiguration)
 		if !valid || definition.ValidateConnectionBootstrapConfiguration(configuration) != nil || payload.CredentialRevision != nil {
 			return commandOutcome{}, errs.ErrInvalid
+		}
+		if payload.ApprovalMinimumPolicies != nil && payload.ApprovalDefinitionDigest != definition.Digest {
+			return commandOutcome{}, errs.ErrVersionMismatch
+		}
+		if payload.ApprovalMinimumPolicies == nil && payload.ApprovalDefinitionDigest != "" {
+			return commandOutcome{}, errs.ErrInvalid
+		}
+		if err := validateIntegrationApprovalMinimums(definition, configuration["scope_kind"], payload.ApprovalMinimumPolicies); err != nil {
+			return commandOutcome{}, err
+		}
+		minimumPolicies := payload.ApprovalMinimumPolicies
+		if minimumPolicies == nil {
+			minimumPolicies = map[string]string{}
 		}
 		if githubScopedDefinition(definition) && configuration["scope_kind"] != "ALL_ACCESSIBLE" {
 			return commandOutcome{}, errs.ErrInvalid
@@ -491,7 +505,7 @@ func (repository *Repository) changeConnection(ctx context.Context, tx pgx.Tx, s
 		}
 		err := tx.QueryRow(ctx, queryConfigurationChangeconnectionInsertIntegrationConnectionsRefDefinitionKeyState,
 			ref, scope.organizationID, payload.Name, maskedCredentials, asJSON(configuration), scope.actorID,
-			definition.Metadata.Version, definition.Digest, payload.DefinitionKey, string(credentialPolicy),
+			definition.Metadata.Version, definition.Digest, payload.DefinitionKey, string(credentialPolicy), asJSON(minimumPolicies),
 		).Scan(&connectionID, &item.Ref, &item.DefinitionKey, &item.Name, &item.State, &item.MaskedCredentialsState, &item.Enabled, &item.Version, &config, &item.CreatedAt, &item.UpdatedAt)
 		if err != nil {
 			return commandOutcome{}, mapWriteError(err)
@@ -699,22 +713,24 @@ func (repository *Repository) changeConnection(ctx context.Context, tx pgx.Tx, s
 }
 
 // lockedIntegrationConnection holds the locked connection identity, lifecycle/runtime state,
-// enablement, OCC version and exact definition pins needed for update/delete/credential/test
+// enablement, OCC version, explicit approval minima and exact definition pins needed for
+// update/delete/credential/test
 // decisions; no credential value is stored.
 // lockedIntegrationConnection хранит заблокированные connection identity, lifecycle/runtime state,
-// enablement, OCC version и точные definition pins для update/delete/credential/test решений;
+// enablement, OCC version, явные минимальные режимы и точные definition pins для update/delete/credential/test решений;
 // credential value не хранится.
 type lockedIntegrationConnection struct {
+	approvalMinimumPolicies                                                       map[string]string
 	credentialPolicy                                                              entity.IntegrationCredentialPolicy
 	id, definitionKey, lifecycleState, state, definitionVersion, definitionDigest string
 	enabled                                                                       bool
 	version                                                                       int64
 }
 
-// lockIntegrationConnection locks the exact active tenant/ref connection and reads nine
+// lockIntegrationConnection locks the exact active tenant/ref connection and reads its
 // lifecycle/definition fields. Missing rows return zero/NotFound and scan failures
 // zero/Unavailable; the caller retains transaction ownership.
-// lockIntegrationConnection блокирует точный active tenant/ref connection и читает девять
+// lockIntegrationConnection блокирует точный active tenant/ref connection и читает его
 // lifecycle/definition fields. Отсутствие строки возвращает zero/NotFound, scan failure
 // zero/Unavailable; транзакцией владеет caller.
 func (repository *Repository) lockIntegrationConnection(
@@ -726,7 +742,7 @@ func (repository *Repository) lockIntegrationConnection(
 	err := tx.QueryRow(ctx, queryConfigurationChangeconnectionLock, pgx.StrictNamedArgs{
 		"organization_id": organizationID, "connection_ref": ref,
 	}).Scan(&item.id, &item.definitionKey, &item.lifecycleState, &item.state, &item.enabled,
-		&item.version, &item.definitionVersion, &item.definitionDigest, &item.credentialPolicy)
+		&item.version, &item.definitionVersion, &item.definitionDigest, &item.credentialPolicy, &item.approvalMinimumPolicies)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return lockedIntegrationConnection{}, errs.ErrNotFound
 	}
@@ -782,6 +798,9 @@ func (repository *Repository) updateIntegrationConnection(
 		definition.Metadata.Version != locked.definitionVersion || definition.Digest != locked.definitionDigest ||
 		definition.ValidateConfiguration(configuration) != nil || payload.CredentialRevision != nil {
 		return commandOutcome{}, errs.ErrInvalid
+	}
+	if err := validateIntegrationApprovalMinimums(definition, configuration["scope_kind"], locked.approvalMinimumPolicies); err != nil {
+		return commandOutcome{}, errs.ErrConflict
 	}
 	if githubScopedDefinition(definition) {
 		if locked.credentialPolicy == entity.IntegrationCredentialProjectShared {
@@ -934,13 +953,13 @@ func (repository *Repository) changeIntegrationGrant(ctx context.Context, tx pgx
 	if payload.WorkflowRef != "" {
 		targetType, targetRef = "WORKFLOW", payload.WorkflowRef
 	}
-	var connectionID, definitionKey, connectionState, definitionVersion, definitionDigest string
+	var connectionID, definitionKey, connectionState, definitionVersion, definitionDigest, approvalMinimum string
 	var connectionEnabled, configurationReady bool
 	var connectionVersion int64
 	var encodedConfiguration []byte
-	if err := tx.QueryRow(ctx, queryConfigurationChangeintegrationgrantSelectIntegrationConnectionsOrganizationIdRefEnabled, scope.organizationID, payload.ConnectionRef).Scan(
+	if err := tx.QueryRow(ctx, queryConfigurationChangeintegrationgrantSelectIntegrationConnectionsOrganizationIdRefEnabled, scope.organizationID, payload.ConnectionRef, payload.CapabilityKey).Scan(
 		&connectionID, &definitionKey, &connectionEnabled, &connectionState, &connectionVersion,
-		&encodedConfiguration, &definitionVersion, &definitionDigest, &configurationReady,
+		&encodedConfiguration, &definitionVersion, &definitionDigest, &configurationReady, &approvalMinimum,
 	); errors.Is(err, pgx.ErrNoRows) {
 		return commandOutcome{}, errs.ErrNotFound
 	} else if err != nil {
@@ -983,7 +1002,10 @@ func (repository *Repository) changeIntegrationGrant(ctx context.Context, tx pgx
 	if packageErr != nil || !valid || definition.Metadata.Version != definitionVersion || definition.Digest != definitionDigest {
 		return commandOutcome{}, errs.ErrInvalid
 	}
-	if !capability.AllowsApprovalPolicy(payload.ApprovalPolicy) {
+	if !payload.Enabled {
+		approvalMinimum = ""
+	}
+	if !capability.AllowsApprovalPolicyAtLeast(payload.ApprovalPolicy, approvalMinimum) {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	if payload.Enabled && capability.Operation == "mattermost.inbound" {
@@ -1023,9 +1045,7 @@ func (repository *Repository) changeIntegrationGrant(ctx context.Context, tx pgx
 	if json.Unmarshal(encodedConfiguration, &configuration) != nil || definition.ValidateConfiguration(configuration) != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
-	if payload.Enabled && configuration["scope_kind"] == "INSTANCE" &&
-		(definitionKey == "jira-server-dc" || definitionKey == "confluence-server-dc") &&
-		capability.Risk != "READ" && payload.ApprovalPolicy != "HUMAN_EACH_EFFECT" {
+	if payload.Enabled && !integrationGrantPolicyMatchesScope(definitionKey, configuration["scope_kind"], capability.Risk, payload.ApprovalPolicy) {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	resourceScope, err := capability.ResourceScopeValues(configuration)

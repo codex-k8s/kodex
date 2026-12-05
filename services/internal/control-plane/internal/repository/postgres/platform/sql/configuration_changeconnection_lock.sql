@@ -7,7 +7,8 @@ SELECT id::text,
        version,
        definition_version,
        definition_digest,
-       credential_policy
+       credential_policy,
+       approval_minimum_policies
 FROM control_plane.integration_connections
 WHERE organization_id = @organization_id::uuid
   AND ref = @connection_ref

@@ -2684,7 +2684,7 @@ func (repository *Repository) ListIntegrationConnections(ctx context.Context, pr
 // даёт NotFound, ошибки scan/JSON дают Unavailable, значения секретов не читает.
 func scanConnection(row rowScanner) (entity.IntegrationConnection, error) {
 	var item entity.IntegrationConnection
-	var configuration, capabilities []byte
+	var configuration, capabilities, approvalMinimumPolicies []byte
 	var credential entity.IntegrationCredentialRevision
 	var credentialCreatedAt *time.Time
 	if err := row.Scan(
@@ -2695,14 +2695,16 @@ func scanConnection(row rowScanner) (entity.IntegrationConnection, error) {
 		&credential.Ref, &credential.Revision,
 		&credential.SecretRef, &credential.SecretUID, &credential.SecretResourceVersion,
 		&credential.ContentSHA256, &credentialCreatedAt,
-		&item.CredentialPolicy,
+		&item.CredentialPolicy, &approvalMinimumPolicies,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return entity.IntegrationConnection{}, errs.ErrNotFound
 		}
 		return entity.IntegrationConnection{}, errs.ErrUnavailable
 	}
-	if json.Unmarshal(configuration, &item.PublicConfiguration) != nil || json.Unmarshal(capabilities, &item.Capabilities) != nil {
+	if json.Unmarshal(configuration, &item.PublicConfiguration) != nil ||
+		json.Unmarshal(capabilities, &item.Capabilities) != nil ||
+		json.Unmarshal(approvalMinimumPolicies, &item.ApprovalMinimumPolicies) != nil {
 		return entity.IntegrationConnection{}, errs.ErrUnavailable
 	}
 	if item.CredentialPolicy != entity.IntegrationCredentialProjectShared && item.CredentialPolicy != entity.IntegrationCredentialInitiatorRequired {

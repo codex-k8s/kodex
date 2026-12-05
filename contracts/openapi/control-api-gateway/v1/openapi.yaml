@@ -5721,6 +5721,33 @@ paths:
               schema: { $ref: "#/components/schemas/IntegrationConnection" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /api/v1/integration-connections/{connectionRef}/operation-approvals:
+    put:
+      tags: [Integrations]
+      operationId: setIntegrationOperationApprovals
+      description: >-
+        Заменяет минимальные режимы согласования операций этого подключения.
+        Пустой список возвращает правила пакета. Для сохранения требуются
+        управление подключением, точная версия и совместимые действующие разрешения.
+      parameters:
+        - { $ref: "#/components/parameters/ConnectionRef" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              { $ref: "#/components/schemas/IntegrationOperationApprovalSettings" }
+      responses:
+        "200":
+          description: Подключение с сохранёнными минимальными режимами
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IntegrationConnection" }
+        default: { $ref: "#/components/responses/Problem" }
+
   /api/v1/me/integration-approval-consents:
     get:
       tags: [Integrations]
@@ -22156,6 +22183,24 @@ components:
           properties:
             setup: { $ref: "#/components/schemas/SSHIdentitySetup" }
             reconcileOnly: { type: boolean, enum: [true] }
+    IntegrationOperationApprovalMinimum:
+      type: object
+      additionalProperties: false
+      required: [capabilityKey, minimum]
+      properties:
+        capabilityKey:
+          { type: string, minLength: 1, maxLength: 80, pattern: "^[a-z0-9._-]+$" }
+        minimum:
+          { type: string, enum: [NONE, HUMAN_SCOPED, HUMAN_EACH_EFFECT] }
+    IntegrationOperationApprovalSettings:
+      type: object
+      additionalProperties: false
+      required: [minimumPolicies]
+      properties:
+        minimumPolicies:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/IntegrationOperationApprovalMinimum" }
     IntegrationCredentialPolicyInput:
       type: object
       additionalProperties: false
@@ -23817,6 +23862,10 @@ components:
           credentialPolicy,
         ]
       properties:
+        approvalMinimumPolicies:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/IntegrationOperationApprovalMinimum" }
         githubDiscovery: { $ref: "#/components/schemas/GitHubRepositoryDiscoveryPage" }
         kubernetesSetupRequirements:
           { $ref: "#/components/schemas/KubernetesIdentitySetupRequirements" }
@@ -23898,6 +23947,10 @@ components:
           description: An explicit initial GitHub credential mode. Omitting it retains the package default.
         publicConfiguration:
           { type: object, maxProperties: 50, additionalProperties: true }
+        approvalSettings:
+          { $ref: "#/components/schemas/IntegrationOperationApprovalSettings" }
+        approvalDefinitionDigest:
+          { type: string, pattern: "^[a-f0-9]{64}$" }
     IntegrationConnectionUpdateInput:
       type: object
       additionalProperties: false

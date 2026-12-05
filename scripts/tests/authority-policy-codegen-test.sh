@@ -463,4 +463,27 @@ jq -e --slurpfile predecessor "$personal_telegram_candidate" '
       == $predecessor[0])
 ' "$maintenance_candidate" >/dev/null || fail 'maintenance policy changes a predecessor binding'
 
+operation_approval_candidate="$temporary_directory/authority-policy-operation-approval.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$operation_approval_candidate" --policy-revision 115 \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$maintenance_candidate" '
+  "platform.integrations.operation-approvals.set" as $operation |
+  .policy_revision == 115 and
+  ([.policy.operation_bindings[] | select(.operation_id == $operation)] |
+    length == 1 and all(.[]; .caller_workload_id == "control-api-gateway" and
+      .target_workload_id == "control-plane" and
+      .full_method == "/controlplane.v1.PlatformCommandService/SetIntegrationOperationApprovals" and
+      .authority_proof_producer_id == "control-plane.oidc" and
+      .authority_sources == ["OIDC_SESSION", "DOMAIN_STATE"] and
+      .permission == $operation and .project_required == false and
+      .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"REQUIRED",attempt:"FORBIDDEN",
+        version:"REQUIRED",idempotency:"REQUIRED"})) and
+  ((.policy_revision = 114 |
+     .policy.operation_bindings |= map(select(.operation_id != $operation)) |
+     .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. != $operation))) == $predecessor[0])
+' "$operation_approval_candidate" >/dev/null || fail 'operation approval policy changes a predecessor binding'
+
 printf 'Authority policy codegen tests passed\n'

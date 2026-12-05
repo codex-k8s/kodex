@@ -27,6 +27,15 @@ func validIntegrationApprovalPolicy(policy string) bool {
 	return policy == "NONE" || policy == "HUMAN_EACH_EFFECT" || policy == "HUMAN_SCOPED"
 }
 
+// integrationGrantPolicyMatchesScope preserves instance-level Atlassian safeguards for grants and connection minima.
+// integrationGrantPolicyMatchesScope сохраняет ограничения экземпляров Atlassian для выдачи разрешений и минимального режима подключения.
+func integrationGrantPolicyMatchesScope(definitionKey, scopeKind, risk, policy string) bool {
+	if scopeKind == "INSTANCE" && (definitionKey == "jira-server-dc" || definitionKey == "confluence-server-dc") && risk != "READ" {
+		return policy == "HUMAN_EACH_EFFECT"
+	}
+	return true
+}
+
 // requireIntegrationGrantPolicyChangeIdle skips disabled payloads; otherwise checks the exact
 // agent/workflow target and capability for active or unknown-outcome invocations. Query failure is
 // Unavailable and any match Conflict; it does not reconcile unknown outcomes, mutate policy or
