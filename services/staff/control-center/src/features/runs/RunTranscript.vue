@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import ModelMeasurements from "./ModelMeasurements.vue";
 import RunFileReadPreview from "./RunFileReadPreview.vue";
+import {
+  configurationCatalogActivity,
+  configurationCatalogKinds,
+} from "./configuration-catalog-activity";
 import { artifactContentAdmitted } from "@/shared/api/artifact-admission";
 
 import {
@@ -68,14 +72,21 @@ const displayItems = computed(() =>
     props.closedExecutionKeys,
   ).map((item) => {
     const fileRead = item.toolCall && fileReadPage(item.toolCall);
+    const catalog =
+      item.toolCall && configurationCatalogActivity(item.toolCall);
     const metadata =
-      item.toolCall && !fileRead ? toolMetadata(item.toolCall) : undefined;
+      item.toolCall && !fileRead && !catalog
+        ? toolMetadata(item.toolCall)
+        : undefined;
     const toolResult = item.toolCall
       ? {
           fileRead,
+          catalog,
           metadata,
           response:
-            fileRead || metadata ? undefined : toolResponse(item.toolCall),
+            fileRead || catalog || metadata
+              ? undefined
+              : toolResponse(item.toolCall),
         }
       : undefined;
     const text = (
@@ -353,16 +364,6 @@ function nativeResultLabel(
     return t(`runs.nativeToolResults.${toolCall.safeResult}`);
   return undefined;
 }
-const configurationCatalogKinds = new Set([
-  "ASSISTANTS",
-  "RUNTIME_PROFILES",
-  "PROVIDER_ACCOUNTS",
-  "MODELS",
-  "ROLE_IMAGE_RECIPES",
-  "IMAGE_ARTIFACTS",
-  "ROLE_ENVIRONMENTS",
-  "CURRENT_CONFIGURATION",
-]);
 function structuredToolResult(result: string): boolean {
   const candidate = result.trim();
   if (!candidate.startsWith("{") && !candidate.startsWith("[")) return false;
@@ -924,7 +925,65 @@ function bytes(value: number): string {
                               </template>
                             </dl>
                           </template>
+                          <dl
+                            v-if="item.toolResult?.catalog"
+                            class="run-native-tool__fields run-catalog__fields"
+                          >
+                            <dt>
+                              {{
+                                $t("runs.configurationCatalogActivity.request")
+                              }}
+                            </dt>
+                            <dd>
+                              {{
+                                $t(
+                                  `runs.configurationCatalogActivity.modes.${item.toolResult.catalog.request.mode}`,
+                                )
+                              }}
+                            </dd>
+                            <template
+                              v-if="
+                                item.toolResult.catalog.request.requested.length
+                              "
+                            >
+                              <dt class="run-catalog__code-field">
+                                {{
+                                  $t(
+                                    "runs.configurationCatalogActivity.requested",
+                                  )
+                                }}
+                              </dt>
+                              <dd class="run-catalog__code-field">
+                                <pre
+                                  class="run-tool-code"
+                                  tabindex="0"
+                                ><code>{{ item.toolResult.catalog.request.requested.join("\n") }}</code></pre>
+                              </dd>
+                            </template>
+                            <template
+                              v-if="
+                                Object.keys(
+                                  item.toolResult.catalog.request.details,
+                                ).length
+                              "
+                            >
+                              <dt class="run-catalog__code-field">
+                                {{
+                                  $t(
+                                    "runs.configurationCatalogActivity.details",
+                                  )
+                                }}
+                              </dt>
+                              <dd class="run-catalog__code-field">
+                                <pre
+                                  class="run-tool-code"
+                                  tabindex="0"
+                                ><code>{{ formatToolCode(item.toolResult.catalog.request.details) }}</code></pre>
+                              </dd>
+                            </template>
+                          </dl>
                           <pre
+                            v-else
                             class="run-tool-code"
                             tabindex="0"
                           ><code>{{ formatToolCode(nativeTools.has(item.toolCall.tool) ? nativeOtherParameters(item.toolCall) : item.toolCall.safeParameters) }}</code></pre>
@@ -972,6 +1031,52 @@ function bytes(value: number): string {
                                 tabindex="0"
                               ><code>{{ item.toolResult.fileRead.details }}</code></pre>
                             </details>
+                          </template>
+                          <template v-else-if="item.toolResult?.catalog">
+                            <p v-if="item.toolResult.catalog.status">
+                              {{
+                                $t(
+                                  `runs.configurationCatalogActivity.states.${item.toolResult.catalog.status}`,
+                                )
+                              }}
+                            </p>
+                            <dl
+                              v-if="item.toolResult.catalog.receipt"
+                              class="run-native-tool__fields run-catalog__fields"
+                            >
+                              <dt>
+                                {{
+                                  $t(
+                                    "runs.configurationCatalogActivity.available",
+                                  )
+                                }}
+                              </dt>
+                              <dd>
+                                {{
+                                  n(item.toolResult.catalog.receipt.available)
+                                }}
+                              </dd>
+                              <template
+                                v-if="
+                                  item.toolResult.catalog.receipt.returned
+                                    .length
+                                "
+                              >
+                                <dt class="run-catalog__code-field">
+                                  {{
+                                    $t(
+                                      "runs.configurationCatalogActivity.returned",
+                                    )
+                                  }}
+                                </dt>
+                                <dd class="run-catalog__code-field">
+                                  <pre
+                                    class="run-tool-code"
+                                    tabindex="0"
+                                  ><code>{{ item.toolResult.catalog.receipt.returned.join("\n") }}</code></pre>
+                                </dd>
+                              </template>
+                            </dl>
                           </template>
                           <template v-else-if="item.toolResult?.response">
                             <pre
@@ -1119,6 +1224,7 @@ function bytes(value: number): string {
                     </p>
                     <SafeMarkdown
                       v-if="
+                        !item.toolResult?.catalog &&
                         !item.toolResult?.response?.truncated &&
                         toolPreview(item.toolCall, item.working)
                       "
@@ -1497,6 +1603,15 @@ small {
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
+}
+.run-catalog__fields {
+  grid-template-columns: minmax(0, min(9rem, 50%)) minmax(0, 1fr);
+}
+.run-catalog__code-field {
+  grid-column: 1 / -1;
+}
+.run-catalog__code-field pre {
+  margin: 0;
 }
 .run-native-tool__diagnostics > summary {
   cursor: pointer;

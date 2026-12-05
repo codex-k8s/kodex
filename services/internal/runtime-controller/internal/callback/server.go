@@ -43,6 +43,10 @@ import (
 )
 
 const (
+	// toolProjectionUnavailable is the public receipt when no safe result can be presented.
+	// toolProjectionUnavailable обозначает, что безопасный результат вызова недоступен.
+	toolProjectionUnavailable = "TOOL_UNAVAILABLE"
+
 	// maximumRequestBytes is the general completion-body reader budget; field and
 	// artifact bounds are validated separately rather than implied by this number.
 	// maximumRequestBytes задаёт общий бюджет чтения completion body; ограничения
@@ -2346,6 +2350,9 @@ func (server *Server) recordToolCallPhase(ctx context.Context, input runtimecont
 		state = controlplanev1.RunToolCallState_RUN_TOOL_CALL_STATE_FAILED
 	}
 	safeResult := safeToolCallResult(tool, result, toolErr)
+	if tool == "get_configuration_catalog" && revision == 2 && toolErr == nil && parameters["catalogMode"] != nil {
+		safeResult = assistantCatalogActivityResult(input, parameters, result)
+	}
 	if tool == runtimecontract.FileToolRead && revision == 2 && toolErr == nil {
 		safeResult, err = safeFileReadReceipt(input, arguments, result)
 		if err != nil {
@@ -2411,7 +2418,7 @@ func safeToolCallParameters(input runtimecontract.RunnerInput, tool string, argu
 	case runtimecontract.ExecutionSnapshotTool:
 		return map[string]any{}, "", "", len(arguments) == 0 && runtimecontract.RuntimeExecutionSnapshotAvailable(input)
 	case "get_configuration_catalog":
-		parameters := map[string]any{}
+		parameters := assistantCatalogActivityParameters(input, arguments)
 		if catalog, ok := arguments["assistant_configuration_catalog"].(map[string]any); ok {
 			if kind, ok := catalog["kind"].(string); ok && assistantConfigurationCatalogKindKnown(kind) {
 				// Вид и проверенные координаты запроса страницы не раскрывают ресурс или содержимое.
@@ -2585,7 +2592,7 @@ func safeToolCallResult(tool string, result any, toolErr error) string {
 		if tool == "propose_configuration_plan" && errors.As(toolErr, &planErr) {
 			return "PLAN_INPUT_INVALID"
 		}
-		return "TOOL_UNAVAILABLE"
+		return toolProjectionUnavailable
 	}
 	if tool == runtimecontract.ExecutionSnapshotTool {
 		// Process observation доступно только current leased read, не из истории.
@@ -2594,12 +2601,12 @@ func safeToolCallResult(tool string, result any, toolErr error) string {
 	// У read_file нет нового successful legacy fallback: terminal проекция
 	// требует private evidence и authenticated input в recordToolCallPhase.
 	if tool == runtimecontract.FileToolRead || tool == "get_workflow_catalog" {
-		return "TOOL_UNAVAILABLE"
+		return toolProjectionUnavailable
 	}
 	if tool == "read_task_session" {
 		value, ok := result.(taskSessionToolResult)
 		if !ok {
-			return "TOOL_UNAVAILABLE"
+			return toolProjectionUnavailable
 		}
 		// Durable activity хранит только commitment, не текст и не raw response.
 		raw, _ := json.Marshal(struct {
@@ -2614,7 +2621,7 @@ func safeToolCallResult(tool string, result any, toolErr error) string {
 	if tool == repositorybundle.ToolName {
 		value, ok := result.(repositoryBundleToolResult)
 		if !ok || value.ProposalRef == "" || value.GateRef == "" || !runtimecontract.ValidSHA256Text(value.ManifestSHA256) {
-			return "TOOL_UNAVAILABLE"
+			return toolProjectionUnavailable
 		}
 		raw, _ := json.Marshal(value)
 		return string(raw)
@@ -2622,19 +2629,19 @@ func safeToolCallResult(tool string, result any, toolErr error) string {
 	if tool == "invoke_integration" || tool == runtimecontract.Context7ResolveTool || tool == runtimecontract.Context7QueryTool {
 		value, ok := result.(integrationToolResult)
 		if !ok || !safeInvocationRef(value.InvocationRef) || !runtimecontract.ValidSHA256Text(value.inputSHA256) {
-			return "TOOL_UNAVAILABLE"
+			return toolProjectionUnavailable
 		}
 		switch value.state {
 		case "SUCCEEDED", "FAILED", "REJECTED", "CANCELLED", "WAITING_APPROVAL", "UNKNOWN_OUTCOME":
 		case "READY":
 			if !value.AdmissionBlocked {
-				return "TOOL_UNAVAILABLE"
+				return toolProjectionUnavailable
 			}
 		default:
-			return "TOOL_UNAVAILABLE"
+			return toolProjectionUnavailable
 		}
 		if !validIntegrationAdmissionMarker(value.AdmissionBlocked, value.AdmissionBlockReason, value.state) || (value.AdmissionBlocked && value.OK) {
-			return "TOOL_UNAVAILABLE"
+			return toolProjectionUnavailable
 		}
 		raw, _ := json.Marshal(struct {
 			Version              int    `json:"version"`
@@ -2653,7 +2660,7 @@ func safeToolCallResult(tool string, result any, toolErr error) string {
 	case "propose_run_metadata":
 		ref, _ := values["run_ref"].(string)
 		if values["ok"] != true || !strings.HasPrefix(ref, "run_") || !validAssistantResourceRef(ref) {
-			return "TOOL_UNAVAILABLE"
+			return toolProjectionUnavailable
 		}
 		raw, _ := json.Marshal(map[string]any{"ok": true, "run_ref": ref})
 		return string(raw)
@@ -2661,7 +2668,7 @@ func safeToolCallResult(tool string, result any, toolErr error) string {
 		ref, _ := values["conversation_ref"].(string)
 		revision, _ := values["title_revision"].(int64)
 		if values["ok"] != true || !strings.HasPrefix(ref, "cnv_") || !validAssistantResourceRef(ref) || revision < 1 {
-			return "TOOL_UNAVAILABLE"
+			return toolProjectionUnavailable
 		}
 		raw, _ := json.Marshal(map[string]any{"ok": true, "conversation_ref": ref, "title_revision": revision})
 		return string(raw)

@@ -3,6 +3,7 @@ package callback
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -30,6 +31,70 @@ func TestPresentationToolSafeResult(t *testing.T) {
 	conversation["title_revision"] = int64(0)
 	if result := safeToolCallResult("propose_assistant_metadata", conversation, nil); result != "TOOL_UNAVAILABLE" {
 		t.Fatalf("invalid assistant metadata projection = %q", result)
+	}
+}
+
+// TestConfigurationCatalogActivityKeepsSelectedSchemas verifies the actual catalog result and bounds the persisted projection to authorized operation names.
+// TestConfigurationCatalogActivityKeepsSelectedSchemas сверяет фактические схемы каталога и ограничивает запись только разрешёнными названиями операций.
+func TestConfigurationCatalogActivityKeepsSelectedSchemas(t *testing.T) {
+	input := runtimecontract.RunnerInput{
+		AssistantScope: runtimecontract.AssistantScopeSystem, ProjectRef: "prj_fixture01",
+		LeaseRef: "lea_projection1", LeaseFence: "synthetic-fence", LeaseGeneration: 2,
+		AssistantContext: &runtimecontract.RunnerAssistantContext{
+			EntityKind: "PROJECT", EntityRef: "prj_fixture01",
+			AllowedOperations: []string{"CREATE_WORKFLOW", "CREATE_AGENT"},
+		},
+	}
+	arguments := map[string]any{
+		"operation_types": []any{"CREATE_WORKFLOW"}, "agent_query": "PRIVATE_CANARY",
+	}
+	value, err := configurationCatalog(input, arguments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := &toolProjectionOwner{}
+	server := toolProjectionServer(owner)
+	for _, revision := range []int64{1, 2} {
+		if err := server.recordToolCallPhase(t.Context(), input, "get_configuration_catalog",
+			arguments, value, nil, json.RawMessage(`"request-catalog1"`), 9*time.Millisecond, revision); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(owner.requests) != 2 || owner.requests[0].GetSafeResult() != "" ||
+		owner.requests[0].GetState() != controlplanev1.RunToolCallState_RUN_TOOL_CALL_STATE_RUNNING {
+		t.Fatal("catalog activity lost its two-phase lifecycle")
+	}
+	for _, request := range owner.requests {
+		parameters, err := json.Marshal(request.GetSafeParameters().AsMap())
+		if err != nil || string(parameters) != `{"catalogMode":"OPERATION_SCHEMAS","operationTypes":["CREATE_WORKFLOW"]}` {
+			t.Fatalf("catalog parameter projection lost the exact selection: %s (%v)", parameters, err)
+		}
+	}
+	const receipt = `{"kind":"assistant_configuration_catalog","version":1,"availableOperationCount":2,"returnedOperationTypes":["CREATE_WORKFLOW"]}`
+	if got := owner.requests[1].GetSafeResult(); got != receipt {
+		t.Fatalf("catalog result projection did not match the actual schema: %s", got)
+	}
+
+	indexArgs := map[string]any{"agent_query": "PRIVATE_CANARY"}
+	index, err := configurationCatalog(input, indexArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexFields := assistantCatalogActivityParameters(input, indexArgs)
+	const indexReceipt = `{"kind":"assistant_configuration_catalog","version":1,"availableOperationCount":2,"returnedOperationTypes":[]}`
+	if indexFields["catalogMode"] != assistantCatalogIndexMode ||
+		assistantCatalogActivityResult(input, indexFields, index) != indexReceipt {
+		t.Fatal("index activity did not report the available count")
+	}
+	if assistantCatalogActivityResult(input, indexFields, value) != toolProjectionUnavailable {
+		t.Fatal("index activity admitted a schema that was never requested")
+	}
+
+	deniedArgs := map[string]any{"operation_types": []any{"PRIVATE_CANARY"}}
+	deniedFields := assistantCatalogActivityParameters(input, deniedArgs)
+	if _, err := configurationCatalog(input, deniedArgs); !errors.Is(err, errAssistantCatalogSelection) ||
+		len(deniedFields) != 1 || deniedFields["catalogMode"] != assistantCatalogSchemasMode {
+		t.Fatal("denied catalog activity did not preserve the request mode without the denied value")
 	}
 }
 

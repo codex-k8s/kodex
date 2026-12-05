@@ -969,6 +969,82 @@ describe("RunTranscript: managed инструменты", () => {
       );
     },
   );
+  it("показывает отдельно выбранные и возвращённые схемы каталога", async () => {
+    const receipt = {
+      kind: "assistant_configuration_catalog",
+      version: 1,
+      availableOperationCount: 3,
+      returnedOperationTypes: ["CREATE_WORKFLOW"],
+    };
+    const html = await render(
+      "get_configuration_catalog",
+      {
+        catalogMode: "OPERATION_SCHEMAS",
+        operationTypes: ["CREATE_WORKFLOW", "CREATE_AGENT"],
+        rawPayload: "PRIVATE_CANARY",
+      },
+      "ru",
+      JSON.stringify(receipt),
+    );
+    expect(html).toContain("Запрошенные схемы");
+    expect(html).toContain("Полученные схемы");
+    expect(html).toContain("CREATE_AGENT");
+    expect(html).not.toContain("PRIVATE_CANARY");
+    expect(html.match(/CREATE_WORKFLOW/g)).toHaveLength(2);
+    expect(html).not.toContain("run-transcript__preview");
+
+    const empty = await render(
+      "get_configuration_catalog",
+      { catalogMode: "OPERATION_SCHEMAS", operationTypes: ["CREATE_WORKFLOW"] },
+      "ru",
+      JSON.stringify({ ...receipt, returnedOperationTypes: [] }),
+    );
+    expect(empty).toContain("Список схем пуст");
+    expect(empty).not.toContain("Полученные схемы");
+
+    const unknown = await render(
+      "get_configuration_catalog",
+      { catalogMode: "INDEX" },
+      "ru",
+      JSON.stringify({
+        ...receipt,
+        returnedOperationTypes: ["PRIVATE_CANARY"],
+      }),
+    );
+    expect(unknown).toContain("Индекс операций");
+    expect(unknown).toContain("Сведения о результате недоступны");
+    expect(unknown).not.toContain("PRIVATE_CANARY");
+
+    const index = await render(
+      "get_configuration_catalog",
+      { catalogMode: "INDEX" },
+      "en",
+      JSON.stringify({ ...receipt, returnedOperationTypes: [] }),
+    );
+    expect(index).toContain("Operation index");
+    expect(index).toMatch(/Available operations<\/dt><dd[^>]*>3<\/dd>/);
+    expect(index).not.toContain("No schemas returned");
+
+    const unsupported = await render(
+      "get_configuration_catalog",
+      { catalogMode: "FUTURE_MODE", rawPayload: "PRIVATE_CANARY" },
+      "en",
+      JSON.stringify({ ...receipt, rawPayload: "PRIVATE_CANARY" }),
+    );
+    expect(unsupported).toContain("Request type unavailable");
+    expect(unsupported).toContain("Result details unavailable");
+    expect(unsupported).not.toContain("PRIVATE_CANARY");
+
+    const failed = await render(
+      "get_configuration_catalog",
+      { catalogMode: "OPERATION_SCHEMAS" },
+      "ru",
+      "TOOL_UNAVAILABLE",
+      "FAILED",
+    );
+    expect(failed).toContain("Не удалось получить ответ каталога");
+  });
+
   it("не добавляет длительность работающему инструменту и сохраняет содержательный preview вне деталей", async () => {
     const running = await render(
       "get_configuration_catalog",
@@ -1196,6 +1272,11 @@ describe("RunTranscript: managed инструменты", () => {
     expect(title(await render("tool\nunsafe"))).toBe("Вызов инструмента");
   });
   it.each([
+    [
+      "INTEGRATION_DEFINITIONS",
+      "Каталог определений интеграций",
+      "Integration definition catalog",
+    ],
     ["ASSISTANTS", "Каталог помощников", "Assistant catalog"],
     [
       "RUNTIME_PROFILES",
