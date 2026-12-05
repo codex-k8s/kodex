@@ -420,6 +420,11 @@ installation_state=$(mktemp -d)
 authority до старта рабочих компонентов. Нужен прежний каталог состояния с
 подлинной `preimage/bootstrap-completion.json`.
 
+Чтение требует существующего пространства имён. Мастер сверяет UID кластера
+и UID пространства имён, закреплённые предварительной проверкой, если они
+были сохранены. Во время чтения установщик сверяет наблюдённый UID пространства
+имён. Сохранённая квитанция начальных задач проходит штатную проверку.
+
 ```sh
 ./install.sh --portable-wizard --state-directory "$installation_state" \
   --config "$installation_state/installation.json" --phase resume-plan
