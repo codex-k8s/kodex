@@ -281,6 +281,33 @@ class WizardTest(unittest.TestCase):
             self.assertEqual(wizard.reconcile(self.config, self.state)["status"], "READ_BACK")
         self.assertEqual([call.args[1] for call in installer.call_args_list], ["apply", "readback"])
 
+    def test_readback_rejects_replaced_namespace_before_native_read(self):
+        self.saved_preflight()
+        for namespace_uid in ("99999999-9999-4999-8999-999999999999", None):
+            with self.subTest(namespace_uid=namespace_uid), \
+                 patch.object(wizard, "plan", return_value=self.candidate), \
+                 patch.object(wizard, "target_state", return_value=TARGET | {"namespaceUID": namespace_uid}), \
+                 patch.object(wizard, "installer") as installer:
+                with self.assertRaisesRegex(wizard.Rejected, "READBACK_TARGET_MISMATCH"):
+                    wizard.check_installed(self.config, self.state)
+                installer.assert_not_called()
+
+    def test_readback_pins_observed_namespace_with_or_without_preflight(self):
+        receipt_path = self.state / "preflight.json"
+        for prepared_target in (None, TARGET | {"namespaceUID": None}, TARGET):
+            with self.subTest(prepared_target=prepared_target):
+                if prepared_target is not None:
+                    self.saved_preflight(target=prepared_target)
+                with patch.object(wizard, "plan", return_value=self.candidate), \
+                     patch.object(wizard, "target_state", return_value=TARGET), \
+                     patch.object(wizard, "installer") as installer:
+                    self.assertEqual(wizard.check_installed(self.config, self.state)["status"], "READ_BACK")
+                    installer.assert_called_once_with(self.config, "readback", self.state, target=TARGET)
+                command = wizard.installation_command(self.config, "readback", self.state, target=TARGET)
+                index = command.index("--expected-installation-namespace")
+                self.assertEqual(command[index + 1], TARGET["namespaceUID"])
+                receipt_path.unlink(missing_ok=True)
+
     def test_pre_intent_retry_can_apply_with_preserved_evidence(self):
         self.saved_preflight()
         preimage = self.state / "preimage"

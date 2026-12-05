@@ -247,10 +247,14 @@ def installation_command(config, mode, state, *, target, completion=None):
         receipt, digest = completion
         cmd += ["--expected-installation-namespace", target["namespaceUID"],
                 "--bootstrap-completion-receipt", str(receipt), "--bootstrap-completion-sha256", digest]
-    elif mode == "readback" and (receipt := preimage / "bootstrap-completion.json").exists():
-        private_directory(preimage)
-        digest = checksum(read_file(receipt, 4 * 1024 * 1024, private=True))
-        cmd += ["--bootstrap-completion-receipt", str(receipt), "--bootstrap-completion-sha256", digest]
+    elif mode == "readback":
+        if target["namespaceUID"] is not None:
+            cmd += ["--expected-installation-namespace", target["namespaceUID"]]
+        receipt = preimage / "bootstrap-completion.json"
+        if receipt.exists():
+            private_directory(preimage)
+            digest = checksum(read_file(receipt, 4 * 1024 * 1024, private=True))
+            cmd += ["--bootstrap-completion-receipt", str(receipt), "--bootstrap-completion-sha256", digest]
 
     return cmd
 
@@ -482,8 +486,10 @@ def check_installed(config, state):
     candidate = plan(config, state)
     target = target_state(config)
     if (state / "preflight.json").exists():
-        receipt = load_preflight(config, state)
-        require(target["clusterUID"] == receipt["target"]["clusterUID"], "READBACK_TARGET_MISMATCH")
+        saved_target = load_preflight(config, state)["target"]
+        require(target["clusterUID"] == saved_target["clusterUID"] and
+                saved_target["namespaceUID"] in (None, target["namespaceUID"]),
+                "READBACK_TARGET_MISMATCH")
     installer(config, "readback", state, target=target)
     return {"status": "READ_BACK", "sourceSHA": candidate["sourceSHA"], "schemaHeads": candidate["schemaHeads"]}
 
@@ -744,6 +750,7 @@ def main():
             "PREFLIGHT_INSTALL_FAILED": "Откройте показанный журнал проверки. После исправления повторите preflight.",
             "PREFLIGHT_RECEIPT_REQUIRED": "Перед применением выполните preflight в этом же каталоге.",
             "PREFLIGHT_TARGET_MISMATCH": "Сверьте целевой кластер. Для изменившейся цели создайте новый план.",
+            "READBACK_TARGET_MISMATCH": "Сверьте UID кластера и пространства имён с квитанцией предварительной проверки.",
             "RESUME_APPLY_INTENT_REQUIRED": "Откройте каталог той попытки, которая начала установку.",
             "RESUME_COMPLETION_RECEIPT_REQUIRED": "Нужна квитанция bootstrap-completion.json из исходной попытки. Сверьте этап восстановления в инструкции установки.",
             "RESUME_COMPLETION_RECEIPT_REJECTED": "Проверьте исходную квитанцию начальных задач и её права доступа.",
