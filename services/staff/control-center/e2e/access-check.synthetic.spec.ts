@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { EffectiveAccessQuery } from "../src/shared/api/generated/openapi/types.gen";
 import { forwardSyntheticStaticRequest } from "./synthetic-runtime-route";
 
 test("effective access shows applicable permissions and the narrow creation control opens the role binding", async ({
@@ -38,7 +39,7 @@ test("effective access shows applicable permissions and the narrow creation cont
     }
     if (url.pathname === "/fixture/effective") {
       queries++;
-      const input = request.postDataJSON();
+      const input = request.postDataJSON() as EffectiveAccessQuery;
       expect(input.permissionKeys).toEqual(["project.view", "project.manage"]);
       expect(input.target.kind).toBe("PROJECT");
       const own = input.target.projectRef === "prj_owned";
@@ -52,7 +53,7 @@ test("effective access shows applicable permissions and the narrow creation cont
             oidcGroupRefs: [],
           },
           evaluatedAt: "2026-12-01T10:00:00Z",
-          items: input.permissionKeys.map((permissionKey: string) => {
+          items: input.permissionKeys.map((permissionKey) => {
             const allowed =
               own &&
               (input.subjectRef === "owner" ||
@@ -99,7 +100,7 @@ test("effective access shows applicable permissions and the narrow creation cont
     }
     await page.getByRole("button", { name: "Проверить все действия" }).click();
     await expect(page.locator(".effective-matrix__summary")).toContainText(
-      `Разрешено: ${allowed} · запрещено: ${2 - allowed}`,
+      `Разрешено: ${String(allowed)} · запрещено: ${String(2 - allowed)}`,
     );
     await expect(page.locator(".effective-matrix__option")).toHaveCount(2);
   }

@@ -67,9 +67,15 @@ func testContextBinding(t *testing.T, ctx context.Context, repository *Repositor
 			folder = "memories"
 		}
 		parent := "/projects/" + projectRef + "/agents/" + agent.Ref
-		directories, total, _, err := service.ListVFSNodes(ctx, owner, query.Filter{ResourceRef: parent, Page: query.Page{Size: 1}})
-		if err != nil || total != int64(want) || len(directories) != want {
+		directories, total, _, err := service.ListVFSNodes(ctx, owner, query.Filter{ResourceRef: parent, Page: query.Page{Size: 2}})
+		if err != nil || total != int64(want+1) || len(directories) != want+1 {
 			t.Fatalf("context VFS applicable directories: count=%d total=%d err=%v", len(directories), total, err)
+		}
+		if workspace := directories[want]; !workspace.Directory || workspace.Path != parent+"/workspace" {
+			t.Fatal("agent workspace must stay visible independently of context bindings")
+		}
+		if want == 1 && (!directories[0].Directory || directories[0].Path != parent+"/"+folder) {
+			t.Fatal("active context binding directory is missing")
 		}
 		nodes, total, _, err := service.ListVFSNodes(ctx, owner, query.Filter{ResourceRef: parent + "/" + folder, Page: query.Page{Size: 1}})
 		if err != nil || total != int64(want) || len(nodes) != want {

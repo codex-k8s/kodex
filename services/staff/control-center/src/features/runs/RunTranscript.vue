@@ -385,7 +385,8 @@ function sanitizeToolValue(value: unknown, depth = 0): unknown {
   );
 }
 function formatToolCode(value: unknown): string {
-  return JSON.stringify(sanitizeToolValue(value), null, 2) ?? "";
+  if (value === undefined) return "";
+  return JSON.stringify(sanitizeToolValue(value), null, 2);
 }
 function toolMetadata(tool: NonNullable<RunActivityItem["toolCall"]>) {
   const result = tool.safeResult.trim();
@@ -425,12 +426,14 @@ function toolResponse(tool: NonNullable<RunActivityItem["toolCall"]>) {
   const code = structuredToolResult(result)
     ? formatToolCode(JSON.parse(result))
     : result.replace(opaqueToolRef, "—");
-  const characters = [...code];
   const limit = 1800;
-  return {
-    code: characters.slice(0, limit).join(""),
-    truncated: characters.length > limit,
-  };
+  if (code.length > limit) {
+    const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    const boundary = segments.segment(code).containing(limit);
+    if (boundary)
+      return { code: code.slice(0, boundary.index), truncated: true };
+  }
+  return { code, truncated: false };
 }
 function toolPreview(
   toolCall: NonNullable<RunActivityItem["toolCall"]>,

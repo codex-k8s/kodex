@@ -36,20 +36,22 @@ let worker: Worker | undefined;
 let pdfLoad: PDFDocumentLoadingTask | undefined;
 let rendering: RenderTask | undefined;
 let annotationMode = 0;
-let disposed = false;
+const lifetime = new AbortController();
 let pending: ReturnType<typeof setTimeout> | undefined;
 
 const count = computed(
   () => pdf.value?.numPages ?? table.value?.totalParts ?? pages.value.length,
 );
 const pageLabel = computed(() => {
+  const current = String(page.value + 1);
+  const total = String(count.value);
   if (props.kind === "spreadsheet")
     return russian.value
-      ? `Часть ${page.value + 1} из ${count.value}`
-      : `Part ${page.value + 1} of ${count.value}`;
+      ? `Часть ${current} из ${total}`
+      : `Part ${current} of ${total}`;
   return russian.value
-    ? `Страница ${page.value + 1} из ${count.value}`
-    : `Page ${page.value + 1} of ${count.value}`;
+    ? `Страница ${current} из ${total}`
+    : `Page ${current} of ${total}`;
 });
 function fail(): void {
   clearTimeout(pending);
@@ -86,7 +88,7 @@ function receiveOffice({ data }: MessageEvent<OfficePreviewResult>): void {
 onMounted(async () => {
   try {
     const bytes = await props.body.arrayBuffer();
-    if (disposed) return;
+    lifetime.signal.throwIfAborted();
     if (props.kind === "pdf") {
       const [
         { AnnotationMode, GlobalWorkerOptions, getDocument },
@@ -95,7 +97,7 @@ onMounted(async () => {
         import("pdfjs-dist"),
         import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
       ]);
-      if (disposed) return;
+      lifetime.signal.throwIfAborted();
       annotationMode = AnnotationMode.DISABLE;
       GlobalWorkerOptions.workerSrc = workerUrl;
       pdfLoad = getDocument({
@@ -108,7 +110,8 @@ onMounted(async () => {
         verbosity: 0,
       });
       const loaded = await pdfLoad.promise;
-      if (!disposed) pdf.value = loaded;
+      lifetime.signal.throwIfAborted();
+      pdf.value = loaded;
       return;
     }
     if (props.kind === "docx") {
@@ -124,20 +127,21 @@ onMounted(async () => {
     worker.onerror = fail;
     requestOffice({ kind: props.kind, bytes });
   } catch {
-    if (!disposed) fail();
+    if (!lifetime.signal.aborted) fail();
   }
 });
 watch([pdf, page, canvas], async ([document, index, target], _, onCleanup) => {
   if (!document || !target) return;
-  let stale = false;
+  const request = new AbortController();
   onCleanup(() => {
-    stale = true;
+    request.abort();
     rendering?.cancel();
   });
   busy.value = true;
   try {
     const source = await document.getPage(index + 1);
-    if (disposed || stale) return;
+    lifetime.signal.throwIfAborted();
+    request.signal.throwIfAborted();
     const natural = source.getViewport({ scale: 1 });
     const scale = Math.min(
       1.7,
@@ -149,9 +153,11 @@ watch([pdf, page, canvas], async ([document, index, target], _, onCleanup) => {
     target.height = Math.ceil(viewport.height);
     rendering = source.render({ canvas: target, viewport, annotationMode });
     await rendering.promise;
-    if (!stale) busy.value = false;
+    lifetime.signal.throwIfAborted();
+    request.signal.throwIfAborted();
+    busy.value = false;
   } catch {
-    if (!disposed && !stale) fail();
+    if (!lifetime.signal.aborted && !request.signal.aborted) fail();
   }
 });
 watch([sheet, page], ([name, part]) => {
@@ -159,7 +165,7 @@ watch([sheet, page], ([name, part]) => {
   scroll.value?.scrollTo(0, 0);
 });
 onBeforeUnmount(() => {
-  disposed = true;
+  lifetime.abort();
   clearTimeout(pending);
   worker?.terminate();
   rendering?.cancel();

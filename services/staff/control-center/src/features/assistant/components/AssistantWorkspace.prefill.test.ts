@@ -138,8 +138,8 @@ function creationWorkspace() {
     }),
   });
   const clear = vi.fn();
-  const finalize = vi.fn<() => Promise<string | undefined>>(
-    async () => undefined,
+  const finalize = vi.fn<() => Promise<string | undefined>>(() =>
+    Promise.resolve(undefined),
   );
   const assistantAttachmentOwner = ref("fixture-owner");
   const startingConversation = ref(false);
