@@ -927,7 +927,7 @@ function bytes(value: number): string {
                           </template>
                           <dl
                             v-if="item.toolResult?.catalog"
-                            class="run-native-tool__fields"
+                            class="run-native-tool__fields run-catalog__fields"
                           >
                             <dt>
                               {{
@@ -946,14 +946,14 @@ function bytes(value: number): string {
                                 item.toolResult.catalog.request.requested.length
                               "
                             >
-                              <dt>
+                              <dt class="run-catalog__code-field">
                                 {{
                                   $t(
                                     "runs.configurationCatalogActivity.requested",
                                   )
                                 }}
                               </dt>
-                              <dd>
+                              <dd class="run-catalog__code-field">
                                 <pre
                                   class="run-tool-code"
                                   tabindex="0"
@@ -967,14 +967,14 @@ function bytes(value: number): string {
                                 ).length
                               "
                             >
-                              <dt>
+                              <dt class="run-catalog__code-field">
                                 {{
                                   $t(
                                     "runs.configurationCatalogActivity.details",
                                   )
                                 }}
                               </dt>
-                              <dd>
+                              <dd class="run-catalog__code-field">
                                 <pre
                                   class="run-tool-code"
                                   tabindex="0"
@@ -1042,7 +1042,7 @@ function bytes(value: number): string {
                             </p>
                             <dl
                               v-if="item.toolResult.catalog.receipt"
-                              class="run-native-tool__fields"
+                              class="run-native-tool__fields run-catalog__fields"
                             >
                               <dt>
                                 {{
@@ -1062,14 +1062,14 @@ function bytes(value: number): string {
                                     .length
                                 "
                               >
-                                <dt>
+                                <dt class="run-catalog__code-field">
                                   {{
                                     $t(
                                       "runs.configurationCatalogActivity.returned",
                                     )
                                   }}
                                 </dt>
-                                <dd>
+                                <dd class="run-catalog__code-field">
                                   <pre
                                     class="run-tool-code"
                                     tabindex="0"
@@ -1603,6 +1603,15 @@ small {
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
+}
+.run-catalog__fields {
+  grid-template-columns: minmax(0, min(9rem, 50%)) minmax(0, 1fr);
+}
+.run-catalog__code-field {
+  grid-column: 1 / -1;
+}
+.run-catalog__code-field pre {
+  margin: 0;
 }
 .run-native-tool__diagnostics > summary {
   cursor: pointer;

@@ -2,6 +2,7 @@ package callback
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -52,8 +53,24 @@ func TestAssistantCatalogDiscoversExactIntegrationDefinitionWithoutCredential(t 
 		len(definitions[0]["configuration_fields"].([]map[string]any)) != 1 {
 		t.Fatalf("integration catalog lost exact public fields: %#v", definitions)
 	}
-	if parameters, permission, _, ok := safeToolCallParameters(input, "get_configuration_catalog", map[string]any{"definition_query": "https-json"}); !ok || permission != "platform.configuration.read" || len(parameters) != 0 {
-		t.Fatalf("integration query leaked through tool projection: %#v %q %v", parameters, permission, ok)
+	lookup := map[string]any{"definition_query": "PRIVATE_CATALOG_QUERY"}
+	parameters, permission, _, ok := safeToolCallParameters(input, "get_configuration_catalog", lookup)
+	if !ok || permission != "platform.configuration.read" || len(parameters) != 1 || parameters["catalogKind"] != "INTEGRATION_DEFINITIONS" {
+		t.Fatalf("definition activity did not report only the closed category: %#v %q %v", parameters, permission, ok)
+	}
+	lookup["operation_types"] = []any{"CREATE_WORKFLOW"}
+	mixed, err := server.configurationCatalog(t.Context(), input, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parameters, _, _, _ = safeToolCallParameters(input, "get_configuration_catalog", lookup)
+	var activity struct {
+		Returned []string `json:"returnedOperationTypes"`
+	}
+	if err := json.Unmarshal([]byte(assistantCatalogActivityResult(input, parameters, mixed)), &activity); err != nil ||
+		parameters["catalogKind"] != "INTEGRATION_DEFINITIONS" || parameters["catalogMode"] != assistantCatalogSchemasMode ||
+		len(activity.Returned) != 1 || activity.Returned[0] != "CREATE_WORKFLOW" {
+		t.Fatal("an optional definition lookup hid a successfully returned operation schema")
 	}
 	input.AssistantContext = &runtimecontract.RunnerAssistantContext{AllowedOperations: []string{"TEST_INTEGRATION_CONNECTION"}}
 	if _, err := server.configurationCatalog(t.Context(), input, map[string]any{"definition_query": "https-json"}); err != nil {

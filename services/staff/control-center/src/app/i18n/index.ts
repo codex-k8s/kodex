@@ -2778,6 +2778,7 @@ const ru = {
       context7_query_docs: "Документация библиотеки",
     },
     configurationCatalogNames: {
+      INTEGRATION_DEFINITIONS: "Каталог определений интеграций",
       ASSISTANTS: "Каталог помощников",
       RUNTIME_PROFILES: "Каталог профилей выполнения",
       PROVIDER_ACCOUNTS: "Каталог учётных записей провайдера",
@@ -8168,6 +8169,7 @@ const en = {
       context7_query_docs: "Library documentation",
     },
     configurationCatalogNames: {
+      INTEGRATION_DEFINITIONS: "Integration definition catalog",
       ASSISTANTS: "Assistant catalog",
       RUNTIME_PROFILES: "Runtime profile catalog",
       PROVIDER_ACCOUNTS: "Provider account catalog",

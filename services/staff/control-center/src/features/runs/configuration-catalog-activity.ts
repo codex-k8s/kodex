@@ -20,6 +20,7 @@ const catalogOperations = new Set<string>([
 ]);
 
 export const configurationCatalogKinds = new Set([
+  "INTEGRATION_DEFINITIONS",
   "ASSISTANTS",
   "RUNTIME_PROFILES",
   "PROVIDER_ACCOUNTS",

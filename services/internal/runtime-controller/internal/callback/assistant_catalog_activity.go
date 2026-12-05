@@ -14,6 +14,9 @@ const (
 	// assistantCatalogSchemasMode marks an explicit operation schema request, including an invalid selection.
 	// assistantCatalogSchemasMode обозначает явный запрос схем операций, включая недопустимый выбор.
 	assistantCatalogSchemasMode = "OPERATION_SCHEMAS"
+	// assistantCatalogDefinitionsKind is the closed activity label for the definition lookup selector.
+	// assistantCatalogDefinitionsKind задаёт закрытую метку активности для поиска определений интеграций.
+	assistantCatalogDefinitionsKind = "INTEGRATION_DEFINITIONS"
 )
 
 // assistantCatalogOperationSelection checks the bounded operation list against the same turn-scoped catalog that the runner uses.
@@ -37,23 +40,35 @@ func assistantCatalogOperationSelection(raw any, allowed []string) ([]string, er
 // assistantCatalogActivityParameters keeps only the request mode and approved operation names in the tool journal.
 // assistantCatalogActivityParameters оставляет в журнале инструмента только режим запроса и допущенные названия операций.
 func assistantCatalogActivityParameters(input runtimecontract.RunnerInput, arguments map[string]any) map[string]any {
-	if !onlyKeys(arguments, "operation_types", "agent_query", "agent_offset") {
-		return map[string]any{}
+	parameters := make(map[string]any)
+	if !onlyKeys(arguments, "operation_types", "agent_query", "agent_offset", "definition_query", "definition_offset") {
+		return parameters
 	}
+	if _, definitions := arguments["definition_query"]; definitions {
+		parameters["catalogKind"] = assistantCatalogDefinitionsKind
+	} else if _, offsetOnly := arguments["definition_offset"]; offsetOnly {
+		return parameters
+	}
+
 	if raw, exists := arguments["operation_types"]; exists {
 		selected, err := assistantCatalogOperationSelection(raw, assistantOperationTypes(input))
 		if err != nil {
-			return map[string]any{"catalogMode": assistantCatalogSchemasMode}
+			parameters["catalogMode"] = assistantCatalogSchemasMode
+			return parameters
 		}
 		if len(selected) != 0 {
 			names := make([]any, len(selected))
 			for index, name := range selected {
 				names[index] = name
 			}
-			return map[string]any{"catalogMode": assistantCatalogSchemasMode, "operationTypes": names}
+			parameters["catalogMode"], parameters["operationTypes"] = assistantCatalogSchemasMode, names
+			return parameters
 		}
 	}
-	return map[string]any{"catalogMode": assistantCatalogIndexMode}
+	if len(parameters) == 0 {
+		parameters["catalogMode"] = assistantCatalogIndexMode
+	}
+	return parameters
 }
 
 // assistantCatalogActivityResult records only the operation count and actual returned schema names from a successful index or schema request.

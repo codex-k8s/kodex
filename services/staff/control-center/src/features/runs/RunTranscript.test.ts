@@ -1272,6 +1272,11 @@ describe("RunTranscript: managed инструменты", () => {
     expect(title(await render("tool\nunsafe"))).toBe("Вызов инструмента");
   });
   it.each([
+    [
+      "INTEGRATION_DEFINITIONS",
+      "Каталог определений интеграций",
+      "Integration definition catalog",
+    ],
     ["ASSISTANTS", "Каталог помощников", "Assistant catalog"],
     [
       "RUNTIME_PROFILES",
