@@ -259,12 +259,7 @@ func TestArtifactPreviewParallelComponent(t *testing.T) {
 	}
 	pinHistoricalGitHubComponent(t, repository)
 	configureComponentArtifactScanner(t, repository)
-	if err := repository.ConfigureProviderCredential(ProviderCredentialConfig{SecretName: "runtime-provider-openai-default-r1", SecretUID: "10000000-0000-4000-8000-000000000001", SecretResourceVersion: "1", ContentSHA256: strings.Repeat("a", 64)}); err != nil {
-		t.Fatal("configure synthetic credential receipt")
-	}
-	if err := repository.ConfigureRoleImages(syntheticRoleImageComponentConfig()); err != nil {
-		t.Fatal("configure synthetic image receipt")
-	}
+	configureSyntheticRuntimeComponentRepository(t, repository)
 	if err := repository.Bootstrap(ctx); err != nil {
 		phase, code, reason := bootstrapFixtureDiagnostic(err)
 		t.Fatalf("bootstrap isolated preview fixture: phase=%s SQLSTATE=%s reason=%s", phase, code, reason)
