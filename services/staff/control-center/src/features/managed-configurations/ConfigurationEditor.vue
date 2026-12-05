@@ -132,6 +132,7 @@ const pageToken = ref<string>();
 const historyCursors = new Set<string>();
 const name = ref("");
 const content = ref("");
+const initialSttDocument = ref<string>();
 const promptScope = ref<PromptTemplateScopeInput>();
 const promptScopeValid = ref(true);
 const format = ref<ManagedConfigurationRevision["contentFormat"]>(
@@ -310,7 +311,8 @@ const projectRequired = computed(
 const dirty = computed(() => {
   if (props.kind === "ROLE_IMAGE" && !sourceVisible.value) return false;
   return (
-    content.value !== (revision.value?.content ?? "") ||
+    content.value !==
+      (revision.value?.content ?? initialSttDocument.value ?? "") ||
     JSON.stringify(promptScope.value) !==
       JSON.stringify(promptScopeInput(revision.value?.promptScope)) ||
     format.value !==
@@ -1618,6 +1620,7 @@ watch(
       :format="format"
       :disabled="busy || sourceBusy || gitOwned || !sourceEditable"
       :initialize-stt="kind === 'SYSTEM_STT' && !configurationRef"
+      @initial-stt-document="initialSttDocument = $event"
     />
     <CodeEditor
       v-else-if="sourceVisible && kind !== 'PROMPT_TEMPLATE'"

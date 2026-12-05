@@ -65,11 +65,32 @@ for (const width of [390, 2900]) {
       });
     });
     await page.goto("https://kodex.test/e2e/fixtures/stt-catalog.html");
+    const advanced = page.getByText("Дополнительные настройки распознавания", {
+      exact: true,
+    });
+    const mainLanguage = page.getByRole("combobox", {
+      name: "Основной язык",
+      exact: true,
+    });
+    const additionalLanguages = page.getByRole("textbox", {
+      name: "Дополнительные коды языков (необязательно)",
+      exact: true,
+    });
+    const unconfirmedModel = page.getByText(
+      /Сохранённая модель пока не подтверждена каталогом/,
+    );
+    await expect(unconfirmedModel).toBeVisible();
+    await advanced.click();
     await expect(page.getByText(/Каталог fixture-catalog-1/)).toBeVisible();
     await expect(page.getByTestId("document")).toContainText("saved-unlisted");
     await page.locator(".async-picker__trigger").nth(1).click();
     await page.locator('input[role="combobox"]').fill("fixture");
     await page.getByRole("option", { name: /fixture-model/ }).click();
+    await expect(unconfirmedModel).toBeHidden();
+    await expect(mainLanguage).toHaveValue("ru");
+    await expect(additionalLanguages).toHaveAccessibleDescription(
+      "Для многоязычных моделей: по одному двухбуквенному коду на строку. Основной код задаётся выше.",
+    );
     await expect(page.getByTestId("document")).toContainText(
       '"model": "fixture-model"',
     );
@@ -118,9 +139,13 @@ for (const width of [390, 2900]) {
     await expect(page.getByTestId("document")).toContainText(
       '"model": "fixture-model"',
     );
-    await expect(
-      page.getByLabel("Языки (коды, по одному на строку)"),
-    ).toHaveValue("ru\nen");
+    await expect(mainLanguage).toHaveValue("ru");
+    await advanced.click();
+    await expect(additionalLanguages).toHaveValue("");
+    await additionalLanguages.fill("en");
+    await expect(page.getByTestId("document")).toContainText(
+      '"languages": [ "ru", "en" ]',
+    );
     await expect(page.getByLabel("Температура", { exact: true })).toHaveValue(
       "0",
     );
@@ -128,6 +153,21 @@ for (const width of [390, 2900]) {
       "120000",
     );
     await expect(page.getByLabel("Таймаут провайдера, мс")).toHaveValue("");
+    await page.goto("/e2e/fixtures/impact.html?kind=stt-create");
+    await expect(mainLanguage).toHaveValue("ru");
+    const allowsLeaveWithoutPrompt = () =>
+      page.evaluate(() =>
+        window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+      );
+    expect(await allowsLeaveWithoutPrompt()).toBe(true);
+    const name = page.getByRole("textbox", { name: "Название", exact: true });
+    await name.fill("Распознавание для команды");
+    await expect(
+      page.getByRole("button", { name: "Сохранить черновик", exact: true }),
+    ).toBeEnabled();
+    expect(await allowsLeaveWithoutPrompt()).toBe(false);
+    await name.clear();
+    expect(await allowsLeaveWithoutPrompt()).toBe(true);
     await page.unrouteAll({ behavior: "wait" });
     expect(failures).toEqual([]);
   });

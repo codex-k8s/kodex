@@ -45,7 +45,10 @@ const props = defineProps<{
   disabled?: boolean;
   initializeStt?: boolean;
 }>();
-const emit = defineEmits<{ "update:modelValue": [value: string] }>();
+const emit = defineEmits<{
+  "update:modelValue": [value: string];
+  "initial-stt-document": [value: string];
+}>();
 const translator = useI18n();
 const { t } = translator;
 const fieldPrefix = `configuration-fields-${useId()}`;
@@ -92,29 +95,32 @@ async function loadModels(
         const recommended = result.models.find(
           (item) => item.model === result.recommendedModel,
         );
-        write({
-          stt: {
-            enabled: false,
-            model: result.recommendedModel,
-            language: sttParameterSupported(recommended, "language")
-              ? "ru"
-              : "",
-            permissionKey: "platform.stt.use",
-            parameters: {
-              languages: sttParameterSupported(recommended, "languages")
-                ? ["ru"]
-                : [],
-              keywords: [],
-              prompt: "",
-              temperature: 0,
-              chunkingStrategy: "",
-              stream: false,
+        write(
+          {
+            stt: {
+              enabled: false,
+              model: result.recommendedModel,
+              language: sttParameterSupported(recommended, "language")
+                ? "ru"
+                : "",
+              permissionKey: "platform.stt.use",
+              parameters: {
+                languages: sttParameterSupported(recommended, "languages")
+                  ? ["ru"]
+                  : [],
+                keywords: [],
+                prompt: "",
+                temperature: 0,
+                chunkingStrategy: "",
+                stream: false,
+              },
+              maximumAudioBytes: result.recommendedMaximumAudioBytes,
+              maximumAudioDurationMilliseconds:
+                result.recommendedMaximumAudioDurationMilliseconds,
             },
-            maximumAudioBytes: result.recommendedMaximumAudioBytes,
-            maximumAudioDurationMilliseconds:
-              result.recommendedMaximumAudioDurationMilliseconds,
           },
-        });
+          true,
+        );
       }
     }
     const filtered = result.models.filter((item) =>
@@ -396,17 +402,16 @@ function updateRoleImageList(
       .filter(Boolean),
   });
 }
-function write(value: Record<string, unknown>): void {
-  if (!props.disabled && parsed.value.valid)
-    emit(
-      "update:modelValue",
-      serializeConfigurationDocument(
-        props.kind === "INTEGRATION_DEFINITION"
-          ? value
-          : { ...value, name: props.name },
-        props.format,
-      ),
-    );
+function write(value: Record<string, unknown>, initialStt = false): void {
+  if (props.disabled || !parsed.value.valid) return;
+  const document = serializeConfigurationDocument(
+    props.kind === "INTEGRATION_DEFINITION"
+      ? value
+      : { ...value, name: props.name },
+    props.format,
+  );
+  if (initialStt) emit("initial-stt-document", document);
+  emit("update:modelValue", document);
 }
 function update(key: string, event: Event, group?: "stt"): void {
   if (
@@ -600,7 +605,9 @@ function update(key: string, event: Event, group?: "stt"): void {
           {{ $t("common.retry") }}
         </button>
       </p>
-      <p v-if="!modelProfile">{{ $t("managed.sttCatalog.unconfirmed") }}</p>
+      <p v-if="catalog && selectedModel && !modelProfile && !catalogFailed">
+        {{ $t("managed.sttCatalog.unconfirmed") }}
+      </p>
       <label
         >{{ $t("managed.sttParameters.primaryLanguage")
         }}<select
@@ -625,9 +632,15 @@ function update(key: string, event: Event, group?: "stt"): void {
         </select></label
       >
       <label v-if="languageChoice === 'custom'">
-        {{ $t("managed.sttParameters.customLanguage") }}
-        <small>{{ $t("managed.sttParameters.primaryLanguageHint") }}</small>
+        <span :id="`${fieldPrefix}-custom-language-label`">
+          {{ $t("managed.sttParameters.customLanguage") }}
+        </span>
+        <small :id="`${fieldPrefix}-custom-language-help`">
+          {{ $t("managed.sttParameters.primaryLanguageHint") }}
+        </small>
         <input
+          :aria-labelledby="`${fieldPrefix}-custom-language-label`"
+          :aria-describedby="`${fieldPrefix}-custom-language-help`"
           :id="`${fieldPrefix}-custom-language`"
           :name="`${fieldPrefix}-custom-language`"
           :value="primaryLanguageCode"
@@ -671,13 +684,17 @@ function update(key: string, event: Event, group?: "stt"): void {
             }}
           </p>
           <label v-if="supported('languages') || additionalSttLanguages(stt)">
-            {{ $t("managed.sttParameters.additionalLanguages") }}
-            <small>{{
+            <span :id="`${fieldPrefix}-additional-languages-label`">
+              {{ $t("managed.sttParameters.additionalLanguages") }}
+            </span>
+            <small :id="`${fieldPrefix}-additional-languages-help`">{{
               $t("managed.sttParameters.additionalLanguagesHint")
             }}</small>
             <VoiceTextarea
               :id="`${fieldPrefix}-additional-languages`"
               :name="`${fieldPrefix}-additional-languages`"
+              :aria-labelledby="`${fieldPrefix}-additional-languages-label`"
+              :aria-describedby="`${fieldPrefix}-additional-languages-help`"
               :model-value="additionalSttLanguages(stt)"
               :disabled="disabled"
               rows="2"
@@ -685,19 +702,29 @@ function update(key: string, event: Event, group?: "stt"): void {
             />
           </label>
           <label>
-            {{ $t("managed.sttParameters.keywords") }}
-            <small v-if="!supported('keywords')">{{
-              $t("managed.sttCatalog.parameterUnconfirmed")
-            }}</small>
-            <small v-else-if="modelProfile">{{
-              $t("managed.sttCatalog.keywordBounds", {
-                count: modelProfile.maximumKeywords,
-                bytes: modelProfile.maximumKeywordBytes,
-              })
-            }}</small>
+            <span :id="`${fieldPrefix}-keywords-label`">
+              {{ $t("managed.sttParameters.keywords") }}
+            </span>
+            <small
+              v-if="!supported('keywords')"
+              :id="`${fieldPrefix}-keywords-help`"
+              >{{ $t("managed.sttCatalog.parameterUnconfirmed") }}</small
+            >
+            <small
+              v-else-if="modelProfile"
+              :id="`${fieldPrefix}-keywords-help`"
+              >{{
+                $t("managed.sttCatalog.keywordBounds", {
+                  count: modelProfile.maximumKeywords,
+                  bytes: modelProfile.maximumKeywordBytes,
+                })
+              }}</small
+            >
             <VoiceTextarea
               :id="`${fieldPrefix}-keywords`"
               :name="`${fieldPrefix}-keywords`"
+              :aria-labelledby="`${fieldPrefix}-keywords-label`"
+              :aria-describedby="`${fieldPrefix}-keywords-help`"
               :model-value="sttList('keywords')"
               :disabled="disabled"
               rows="3"
@@ -706,9 +733,11 @@ function update(key: string, event: Event, group?: "stt"): void {
               "
             />
           </label>
-          <label class="configuration-fields__wide"
-            >{{ $t("managed.sttParameters.prompt") }}
-            <small v-if="modelProfile">{{
+          <label class="configuration-fields__wide">
+            <span :id="`${fieldPrefix}-prompt-label`">
+              {{ $t("managed.sttParameters.prompt") }}
+            </span>
+            <small v-if="modelProfile" :id="`${fieldPrefix}-prompt-help`">{{
               $t("managed.sttCatalog.promptBytes", {
                 count: modelProfile.maximumPromptBytes,
               })
@@ -716,6 +745,10 @@ function update(key: string, event: Event, group?: "stt"): void {
             <VoiceTextarea
               :id="`${fieldPrefix}-prompt`"
               :name="`${fieldPrefix}-prompt`"
+              :aria-labelledby="`${fieldPrefix}-prompt-label`"
+              :aria-describedby="
+                modelProfile ? `${fieldPrefix}-prompt-help` : undefined
+              "
               :model-value="text(sttParameters.prompt)"
               :disabled="disabled"
               rows="4"
