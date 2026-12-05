@@ -900,8 +900,36 @@ export function presentRunTranscriptItems(
 ): PresentedTranscriptItem[] {
   const successfulInvocations = new Set<string>();
   const failedInvocations = new Map<string, Set<string>>();
+  const repeatedCommentary = new Set<string>();
+  let previous: RunActivityItem | undefined;
   for (const item of items) {
     const scope = executionKey(item.execution);
+    // Поток модели может прислать ответ как комментарий до записи FINAL.
+    // Убираем повтор из ленты, только если между ними нет действий или реплик.
+    if (
+      scope &&
+      item.kind === "agent" &&
+      item.phase === "FINAL" &&
+      item.messageOrigin === "ORDINARY" &&
+      !item.historical &&
+      item.summary?.trim() &&
+      previous?.kind === "agent" &&
+      previous.phase === "COMMENTARY" &&
+      previous.messageOrigin === "ORDINARY" &&
+      !previous.historical &&
+      previous.id !== item.id &&
+      previous.summary === item.summary &&
+      executionKey(previous.execution) === scope
+    )
+      repeatedCommentary.add(previous.id);
+    if (
+      !item.modelMeasurement ||
+      item.phase ||
+      item.toolCall ||
+      item.artifact ||
+      item.artifactRef
+    )
+      previous = item;
     if (
       scope &&
       !item.historical &&
@@ -1070,6 +1098,7 @@ export function presentRunTranscriptItems(
     .filter((item) => {
       if (foldedRoots.has(item.id)) return false;
       if (hidden.has(item.id)) return false;
+      if (repeatedCommentary.has(item.id)) return false;
       const scope = executionKey(item.execution);
       // Квитанция инструмента уже показывает этот exact успешный результат.
       // Сервер назначает привязку только integration completion, не по тексту.
