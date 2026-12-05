@@ -3,7 +3,9 @@ package platform
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -13,8 +15,45 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// maintenanceQueueObservation holds the anonymous evidence that the installer can compare before and after rollout.
+// maintenanceQueueObservation хранит обезличенное свидетельство, которое установщик сравнивает до и после выкладки.
+type maintenanceQueueObservation struct {
+	ReadOnly           string `json:"readOnly"`
+	QueueSHA256        string `json:"queueSHA256"`
+	MaintenanceEnabled bool   `json:"maintenanceEnabled"`
+	MaintenanceVersion int64  `json:"maintenanceVersion"`
+	ParkedRoots        int    `json:"parkedRoots"`
+	UnfinishedRoots    int    `json:"unfinishedRoots"`
+	ActiveLeases       int    `json:"activeLeases"`
+}
+
+// readMaintenanceQueue runs the genuine operator query in a new transaction and decodes public proof fields.
+// readMaintenanceQueue запускает штатный запрос оператора в новой транзакции и разбирает безопасные поля свидетельства.
+func readMaintenanceQueue(t *testing.T, operator *pgx.Conn) maintenanceQueueObservation {
+	t.Helper()
+	query, err := os.ReadFile("../../../../../../../tools/release/installation-parked-queue-readback.sql")
+	if err != nil {
+		t.Fatal("read parked queue operator query")
+	}
+	tx, err := operator.BeginTx(t.Context(), pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	var raw []byte
+	if err := tx.QueryRow(t.Context(), string(query)).Scan(&raw); err != nil {
+		t.Fatalf("read parked queue observation: %v", err)
+	}
+	var result maintenanceQueueObservation
+	if err := json.Unmarshal(raw, &result); err != nil || result.ReadOnly != "on" || len(result.QueueSHA256) != 64 {
+		t.Fatalf("invalid parked queue observation: %v", err)
+	}
+	return result
+}
 
 // maintenanceLockWait reports whether the disposable database has a session waiting on the supplied query.
 // maintenanceLockWait показывает, ждёт ли сессия одноразовой базы блокировку указанного запроса.
@@ -46,6 +85,16 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	ctx := t.Context()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
 	defer pool.Close()
+	operatorConfig, err := pgx.ParseConfig(os.Getenv("KODEX_CONTROL_PLANE_TEST_ADMIN_DSN"))
+	if err != nil {
+		t.Fatal("parse disposable fixture administrator")
+	}
+	operatorConfig.Database = pool.Config().ConnConfig.Database
+	operator, err := pgx.ConnectConfig(ctx, operatorConfig)
+	if err != nil {
+		t.Fatal("connect disposable fixture administrator")
+	}
+	defer func() { _ = operator.Close(ctx) }()
 	repository, service, owner, worker, _ := newReadyAssistantComponentService(t, ctx, pool)
 	gateOwner := owner
 	gateOwner.Permission = "platform.command.maintenance.set"
@@ -145,6 +194,11 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	if err != nil || state == nil || !state.Enabled || state.Version != 2 || state.ActiveRuns != 1 || state.QueuedRuns != 1 {
 		t.Fatalf("read persisted maintenance and queue: %v %v", state, err)
 	}
+	before := readMaintenanceQueue(t, operator)
+	if !before.MaintenanceEnabled || before.MaintenanceVersion != closedVersion ||
+		before.ParkedRoots != 1 || before.UnfinishedRoots != 1 || before.ActiveLeases != 1 {
+		t.Fatalf("parked graph includes a started run: %+v", before)
+	}
 	lease := started.RuntimeItems[0]
 	finished, err := service.Execute(ctx, command.Command{
 		Kind: command.CompleteExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "maintenance-complete-existing"},
@@ -155,6 +209,11 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	})
 	if err != nil || finished.Run == nil || finished.Run.State != "SUCCEEDED" {
 		t.Fatalf("accepted run could not complete during maintenance: %v", err)
+	}
+	after := readMaintenanceQueue(t, operator)
+	if !after.MaintenanceEnabled || after.MaintenanceVersion != closedVersion || after.ParkedRoots != 1 ||
+		after.UnfinishedRoots != 0 || after.ActiveLeases != 0 || after.QueueSHA256 != before.QueueSHA256 {
+		t.Fatalf("completing an active run changed the parked queue: before=%+v after=%+v", before, after)
 	}
 	reopen := command.Command{
 		Kind: command.SetMaintenanceMode, Principal: gateOwner, Mutation: value.Mutation{IdempotencyKey: "maintenance-reopen", ExpectedVersion: &closedVersion},
@@ -172,6 +231,11 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	claimed, err := service.Execute(ctx, claim)
 	if err != nil || len(claimed.RuntimeItems) != 1 || stringMap(claimed.RuntimeItems[0], "runRef") != waiting.Run.Ref {
 		t.Fatalf("resume did not claim the original queued run: count=%d err=%v", len(claimed.RuntimeItems), err)
+	}
+	resumed := readMaintenanceQueue(t, operator)
+	if resumed.MaintenanceEnabled || resumed.MaintenanceVersion != 3 || resumed.ParkedRoots != 0 ||
+		resumed.UnfinishedRoots != 1 || resumed.ActiveLeases != 1 || resumed.QueueSHA256 == after.QueueSHA256 {
+		t.Fatalf("first claim did not leave the parked graph: %+v", resumed)
 	}
 	change.Mutation = value.Mutation{IdempotencyKey: "maintenance-close-for-expiry", ExpectedVersion: &result.MaintenanceVersion}
 	if _, err := service.Execute(ctx, change); err != nil {
