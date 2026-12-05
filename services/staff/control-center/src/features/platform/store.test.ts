@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
+  AdministrationState,
   Artifact,
   BootstrapState,
   AuditEvent,
@@ -34,6 +35,7 @@ const updateProjectMock = vi.hoisted(() =>
   >(),
 );
 const getOverviewMock = vi.hoisted(() => vi.fn());
+const getAdministrationMock = vi.hoisted(() => vi.fn());
 const listOwnerGatesMock = vi.hoisted(() => vi.fn());
 const searchPlatformMock = vi.hoisted(() => vi.fn());
 const listAuditEventsMock = vi.hoisted(() => vi.fn());
@@ -100,6 +102,7 @@ vi.mock("@/shared/api/generated/openapi/sdk.gen", async (importOriginal) => ({
   listProjects: listProjectsMock,
   updateProject: updateProjectMock,
   getOverview: getOverviewMock,
+  getAdministration: getAdministrationMock,
   listOwnerGates: listOwnerGatesMock,
   searchPlatform: searchPlatformMock,
   listAuditEvents: listAuditEventsMock,
@@ -394,6 +397,42 @@ function auditEvent(ref: string, occurredAt: string): AuditEvent {
 }
 
 describe("platform store", () => {
+  it("запоздавшая загрузка не восстанавливает карточку после отзыва доступа", async () => {
+    const store = usePlatformStore();
+    const previous: AdministrationState = {
+      profile: "WEB_ONLY",
+      coreReady: true,
+      coreSummary: "",
+      assistant: { ref: "ast_fixture" } as SystemAssistant,
+      optionalAdapters: [],
+      incidents: [],
+      observedAt: "2026-12-05T00:00:00Z",
+      maintenance: {
+        enabled: true,
+        version: 2,
+        changedAt: "2026-12-05T00:00:00Z",
+      },
+    };
+    const late = deferred<{ data: AdministrationState; response: Response }>();
+    store.administration = previous;
+    getAdministrationMock
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce({
+        data: { ...previous, maintenance: undefined },
+        response: new Response(null, { status: 200 }),
+      });
+
+    const loading = store.loadAdministration();
+    await store.refreshMaintenance();
+    expect(store.administration.maintenance).toBeUndefined();
+    late.resolve({
+      data: previous,
+      response: new Response(null, { status: 200 }),
+    });
+    await loading;
+    expect(store.administration.maintenance).toBeUndefined();
+  });
+
   it.each(["current", "newer", "removed"] as const)(
     "подтверждает метаданные проекта, сохраняя актуальную проекцию (%s)",
     async (projectionState) => {
@@ -636,6 +675,7 @@ describe("platform store", () => {
     listProjectsMock.mockReset();
     updateProjectMock.mockReset();
     getOverviewMock.mockReset();
+    getAdministrationMock.mockReset();
     listOwnerGatesMock.mockReset().mockResolvedValue({
       data: { items: [], total: 0 },
       response: new Response(null, { status: 200 }),

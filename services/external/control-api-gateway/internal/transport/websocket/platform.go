@@ -8,12 +8,17 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/websocket/generated"
 	"github.com/google/uuid"
 )
 
 // maximumPlatformFrameBytes caps inbound platform wake JSON at 64 KiB before decoding; it is distinct from the outbound full-snapshot byte bound.
 // maximumPlatformFrameBytes ограничивает входной JSON сигнала платформы размером 64 КиБ до разбора; это отдельный предел от полного исходящего снимка.
 const maximumPlatformFrameBytes = 65536
+
+// installationMaintenanceSignalKind identifies the installation-wide wake on the broker before projecting it onto the browser admission cursor.
+// installationMaintenanceSignalKind обозначает сигнал установки в брокере до проекции в браузерный курсор допуска запусков.
+const installationMaintenanceSignalKind = "INSTALLATION_MAINTENANCE"
 
 // platformEventNames is the closed event-name to resource-kind mapping for wake decoding; event payloads cannot invent a kind or authorize access to its resources.
 // platformEventNames — закрытая таблица event-name → resource-kind для разбора сигналов; payload события не может выдумать вид или разрешить доступ к ресурсам.
@@ -38,7 +43,8 @@ var platformEventNames = map[string]string{
 	"PROVIDER_ACCOUNT_CHANGED":       "PROVIDER_ACCOUNT",
 	"RUNTIME_SECRET_CHANGED":         "RUNTIME_SECRET",
 	"MANAGED_CONFIGURATION_CHANGED":  "MANAGED_CONFIGURATION",
-	"RUN_CHANGED":                    "RUN",
+	string(generated.PlatformEventNameInstallationMaintenanceChanged): installationMaintenanceSignalKind,
+	"RUN_CHANGED": "RUN",
 }
 
 // platformBusEnvelope models the existing stateless wake wire shape, including optional artifact-revision metadata. It is not a durable inbox record or a signed grant; decoding alone does not prove sender identity or resource eligibility.
@@ -101,6 +107,10 @@ func decodePlatformSignal(payload []byte, organizationRef string) (platformSigna
 	}
 	if envelope.EventName == "PROJECT_METADATA_CHANGED" &&
 		(envelope.ProjectRef == "" || envelope.AggregateRef != envelope.ProjectRef) {
+		return platformSignal{}, false
+	}
+	if kind == installationMaintenanceSignalKind &&
+		(envelope.ProjectRef != "" || envelope.AggregateRef != organizationRef || envelope.Data.State != "") {
 		return platformSignal{}, false
 	}
 	if revision := envelope.Data.ArtifactRevision; revision != nil {

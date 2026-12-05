@@ -29,11 +29,25 @@ const actionLabel = computed(() =>
   ),
 );
 let refreshTimer: ReturnType<typeof setTimeout>;
+let refreshRequested = false;
 let mounted = true;
 let expectedMode: boolean | undefined;
 
+function scheduleRefresh(): void {
+  if (!mounted || !refreshRequested || refreshing.value || saving.value) return;
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => void refresh(), 400);
+}
+
+function requestRefresh(): void {
+  refreshRequested = true;
+  scheduleRefresh();
+}
+
 async function refresh(): Promise<void> {
-  if (refreshing.value || saving.value) return;
+  if (!mounted || refreshing.value || saving.value) return;
+  clearTimeout(refreshTimer);
+  refreshRequested = false;
   refreshing.value = true;
   try {
     const actual = await platform.refreshMaintenance();
@@ -45,6 +59,7 @@ async function refresh(): Promise<void> {
     if (uncertain.value) problem.value = asProblem(error);
   } finally {
     refreshing.value = false;
+    scheduleRefresh();
   }
 }
 
@@ -87,8 +102,21 @@ async function changeMode(): Promise<void> {
     saving.value = false;
   }
   if (uncertain.value) await refresh();
+  else scheduleRefresh();
 }
 
+watch(
+  () => realtime.maintenanceChangeSequence,
+  (sequence) => {
+    if (sequence > 0) requestRefresh();
+  },
+);
+watch(
+  () => realtime.platformState.state,
+  (state) => {
+    if (state === "live") requestRefresh();
+  },
+);
 watch(
   () => realtime.platformSequence,
   () => {
@@ -98,8 +126,7 @@ watch(
       uncertain.value
     )
       return;
-    clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(() => void refresh(), 400);
+    requestRefresh();
   },
 );
 onBeforeUnmount(() => {

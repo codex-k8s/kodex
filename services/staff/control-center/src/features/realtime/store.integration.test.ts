@@ -1384,6 +1384,46 @@ describe("browser-session realtime multiplexer", () => {
     store.closeAll();
   });
 
+  it("обновляет сигнал обслуживания один раз на курсор организации", async () => {
+    const store = useRealtimeStore();
+    store.openPlatform();
+    await flushProcessing();
+    const socket = socketAt(0);
+    socket.open();
+    const stream = {
+      requestRef: requestRef(socket),
+      streamKind: "PLATFORM",
+      streamRef: "PLATFORM",
+    };
+    socket.message({
+      ...stream,
+      type: "PLATFORM_READY",
+      cursor: 0,
+      availableKinds: [],
+    });
+    const wake = {
+      ...stream,
+      type: "PLATFORM_CURSOR",
+      cursor: 1,
+      eventName: "INSTALLATION_MAINTENANCE_CHANGED",
+      kind: "RUN",
+    };
+    socket.message(wake);
+    socket.message(wake);
+    socket.message({ ...wake, cursor: 2, eventName: "RUN_CHANGED" });
+    await flushProcessing();
+    expect(store.platformSequence).toBe(2);
+    expect(store.maintenanceChangeSequence).toBe(1);
+    expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+
+    socket.message({ ...wake, cursor: 3, projectRef: "prj_other0001" });
+    await flushProcessing();
+    expect(store.maintenanceChangeSequence).toBe(1);
+    expect(socket.readyState).toBe(FakeWebSocket.CLOSED);
+    store.closeAll();
+    expect(store.maintenanceChangeSequence).toBe(0);
+  });
+
   it("после platform resync запрашивает полный WebSocket snapshot без HTTP readback", async () => {
     const platform = usePlatformStore();
     const reload = vi.spyOn(platform, "reloadPlatformState");

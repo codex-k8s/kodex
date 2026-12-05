@@ -2786,6 +2786,8 @@ func platformEventKind(eventName string) string {
 		return "SYSTEM_ASSISTANT"
 	case "ROLE_IMAGE_RECIPE_CHANGED", "ROLE_IMAGE_PROMOTION_REQUESTED", "ROLE_IMAGE_PROMOTED":
 		return "ROLE_IMAGE_RECIPE"
+	case installationMaintenanceChanged:
+		return "INSTALLATION_MAINTENANCE"
 	case "RUN_CHANGED":
 		return "RUN"
 	default:

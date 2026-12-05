@@ -48,6 +48,10 @@ var queryMaintenanceState string
 //go:embed sql/maintenance_run_counts.sql
 var queryMaintenanceRunCounts string
 
+// installationMaintenanceChanged is the committed admission-mode version change registered in the platform outbox.
+// installationMaintenanceChanged обозначает зарегистрированное в outbox изменение версии режима допуска.
+const installationMaintenanceChanged = "INSTALLATION_MAINTENANCE_CHANGED"
+
 // lockMaintenanceAdmission reads the current mode under a shared lock held until commit or rollback.
 // lockMaintenanceAdmission читает текущий режим под общей блокировкой до фиксации или отката.
 func lockMaintenanceAdmission(ctx context.Context, tx pgx.Tx) (bool, error) {
@@ -115,8 +119,8 @@ func (repository *Repository) authorizeMaintenanceChange(ctx context.Context, tx
 	return nil
 }
 
-// setMaintenanceMode writes the authorized configuration and returns the committed version for replay.
-// setMaintenanceMode сохраняет разрешённое состояние и возвращает версию для повторного чтения квитанции.
+// setMaintenanceMode writes the authorized configuration, returning its version for replay and an outbox wake only when the mode changed.
+// setMaintenanceMode сохраняет разрешённое состояние, возвращает версию для повтора и создаёт сигнал outbox при изменении режима.
 func (repository *Repository) setMaintenanceMode(ctx context.Context, tx pgx.Tx, current scope, input command.Command) (commandOutcome, error) {
 	payload, ok := input.Payload.(command.MaintenanceModeInput)
 	if !ok || input.Mutation.ExpectedVersion == nil || *input.Mutation.ExpectedVersion < 1 {
@@ -131,10 +135,15 @@ func (repository *Repository) setMaintenanceMode(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
-	return commandOutcome{
+	outcome := commandOutcome{
 		result: command.Result{MaintenanceVersion: state.Version}, resourceKind: "ORGANIZATION",
-		resourceRef: current.organizationRef, summary: "i18n:INSTALLATION_MAINTENANCE_CHANGED",
-	}, nil
+		resourceRef: current.organizationRef, summary: "i18n:" + installationMaintenanceChanged,
+	}
+	if state.Version > *input.Mutation.ExpectedVersion {
+		outcome.platformEvent = installationMaintenanceChanged
+		outcome.platformAggregateVersion = state.Version
+	}
+	return outcome, nil
 }
 
 // administrationMaintenance reads the mode and queue counts in one authorized snapshot.

@@ -265,6 +265,8 @@ export const usePlatformStore = defineStore("platform", () => {
   const bootstrap = ref<BootstrapState>();
   const overview = ref<Overview>();
   const administration = ref<AdministrationState>();
+  let maintenanceReadSequence = 0;
+  let appliedMaintenanceRead = 0;
   const branding = ref<Branding>();
   const capabilities = ref<PlatformCapability[]>([]);
   const runtimes = reactive<Record<string, RuntimeSelection>>({});
@@ -1660,20 +1662,29 @@ export const usePlatformStore = defineStore("platform", () => {
     return current;
   }
 
+  function maintenanceFromRead(
+    sequence: number,
+    current: MaintenanceState | undefined,
+  ): MaintenanceState | undefined {
+    const previous = administration.value?.maintenance;
+    if (sequence < appliedMaintenanceRead) return previous;
+    appliedMaintenanceRead = sequence;
+    if (previous && current && previous.version > current.version)
+      return previous;
+    return current;
+  }
+
   async function loadAdministration(): Promise<void> {
+    const read = ++maintenanceReadSequence;
     await query(
       "administration",
       async () =>
         (await unwrap(getAdministration({ signal: requestSignal() }))).data,
       (value) => {
-        const previous = administration.value?.maintenance;
-        if (
-          previous &&
-          value.maintenance &&
-          previous.version > value.maintenance.version
-        )
-          value = { ...value, maintenance: previous };
-        administration.value = value;
+        administration.value = {
+          ...value,
+          maintenance: maintenanceFromRead(read, value.maintenance),
+        };
         assistant.value = value.assistant;
       },
     );
@@ -1681,18 +1692,18 @@ export const usePlatformStore = defineStore("platform", () => {
 
   async function refreshMaintenance(): Promise<MaintenanceState | undefined> {
     const signal = ownerRequestSignal();
+    const read = ++maintenanceReadSequence;
     const { data } = await unwrap(
       getAdministration({ signal: requestSignal(signal), cache: "no-store" }),
     );
     assertOwnerRequest(signal);
     const previous = administration.value;
-    if (
-      previous &&
-      (!data.maintenance ||
-        !previous.maintenance ||
-        data.maintenance.version >= previous.maintenance.version)
-    )
-      administration.value = { ...previous, maintenance: data.maintenance };
+    if (previous) {
+      administration.value = {
+        ...previous,
+        maintenance: maintenanceFromRead(read, data.maintenance),
+      };
+    }
     return administration.value?.maintenance;
   }
 
