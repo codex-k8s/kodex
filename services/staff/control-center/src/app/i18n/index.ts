@@ -367,6 +367,9 @@ const ru = {
     configure: "Подключить источник Git",
     refresh: "Запросить синхронизацию",
     providerOnly: "Для источника Git требуется GitHub или GitLab.",
+    connectionUnavailable: "Сначала настройте и проверьте подключение.",
+    sharedConnectionRequired:
+      "Для проверки из Git нужно подключение с общим ключом.",
     transition:
       "Подключение Git закрывает сохранённый неопубликованный черновик. История сохраняется; опубликованная ревизия действует до успешного принятия документа из Git.",
   },
@@ -5682,6 +5685,9 @@ const en = {
     configure: "Configure Git source",
     refresh: "Request synchronization",
     providerOnly: "A Git source requires GitHub or GitLab.",
+    connectionUnavailable: "Set up and verify the connection first.",
+    sharedConnectionRequired:
+      "Reviewing from Git requires a connection with a shared key.",
     transition:
       "Connecting Git discards the saved unpublished draft. History is retained; the published revision remains active until the Git document is accepted.",
   },

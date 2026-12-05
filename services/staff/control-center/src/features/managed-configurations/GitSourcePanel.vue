@@ -101,13 +101,36 @@ async function connections(
 ) {
   const result = await gitSourceConnections(query, cursor, signal, pageSize);
   return {
-    items: result.items.map((item) => ({
-      ref: item.ref,
-      title: item.name,
-      description: item.definitionKey,
-      disabled: !["github", "gitlab"].includes(item.definitionKey),
-      disabledReason: t("gitSource.providerOnly"),
-    })),
+    items: result.items.map((item) => {
+      const provider = item.definitionKey;
+      const supported = provider === "github" || provider === "gitlab";
+      let disabledReason: string | undefined;
+      if (!supported) {
+        disabledReason = t("gitSource.providerOnly");
+      } else if (
+        usesPreview.value &&
+        item.credentialPolicy === "INITIATOR_REQUIRED"
+      ) {
+        disabledReason = t("gitSource.sharedConnectionRequired");
+      } else if (
+        usesPreview.value &&
+        (item.state !== "CONNECTED" || !item.credentialsConfigured)
+      ) {
+        disabledReason = t("gitSource.connectionUnavailable");
+      }
+      return {
+        ref: item.ref,
+        title: item.name,
+        description:
+          provider === "github"
+            ? "GitHub"
+            : provider === "gitlab"
+              ? "GitLab"
+              : provider,
+        disabled: !!disabledReason,
+        disabledReason,
+      };
+    }),
     nextPageToken: result.nextPageToken,
   };
 }

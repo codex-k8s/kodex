@@ -139,11 +139,23 @@ test("synthetic: предпросмотр Git показывает действ�
     const connection = {
       ref: source.connectionRef,
       version: 12,
-      name: "GitHub",
+      name: "Рабочее подключение",
       definitionKey: "github",
+      state: "CONNECTED",
+      credentialPolicy: "PROJECT_SHARED",
+      credentialsConfigured: true,
     };
     if (url.pathname === "/api/v1/integration-connections") {
-      await route.fulfill({ json: { items: [connection], total: 1 } });
+      const disconnected = {
+        ...connection,
+        ref: "connection_disconnected",
+        name: "GitHub без подключения",
+        state: "NOT_CONNECTED",
+        credentialsConfigured: false,
+      };
+      await route.fulfill({
+        json: { items: [connection, disconnected], total: 2 },
+      });
       return;
     }
     if (url.pathname === `/api/v1/integration-connections/${connection.ref}`) {
@@ -233,7 +245,14 @@ test("synthetic: предпросмотр Git показывает действ�
   await page.getByRole("button", { name: button, exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Соединение" }).click();
-  await page.getByRole("option", { name: /GitHub/ }).click();
+  const selectedConnection = page.getByRole("option", {
+    name: /Рабочее подключение/,
+  });
+  await expect(selectedConnection).toBeEnabled();
+  await expect(
+    page.getByRole("option", { name: /GitHub без подключения/ }),
+  ).toBeDisabled();
+  await selectedConnection.click();
   await dialog
     .getByLabel("Репозиторий", { exact: true })
     .fill(source.repositoryRef);
