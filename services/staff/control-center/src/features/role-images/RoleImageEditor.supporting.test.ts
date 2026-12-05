@@ -37,7 +37,10 @@ afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
 });
 
-function mount(organization = false) {
+function mount(
+  organization = false,
+  source?: { dockerfile: string; template: string },
+) {
   const helper: Agent = {
     ref: "agt_helper",
     projectRef: "prj_synthetic",
@@ -68,13 +71,16 @@ function mount(organization = false) {
     version: 1,
     generation: 1,
     name: "Образ помощника",
-    environment: { environmentKey: "standard" },
-    sourceAvailable: false,
+    environment: {
+      environmentKey: "standard",
+      ...(source ? { dockerfile: source.dockerfile } : {}),
+    },
+    sourceAvailable: Boolean(source),
     state: "ACTIVE",
     promotedImageReady: false,
     createdAt: "2026-10-06T00:00:00Z",
     updatedAt: "2026-10-06T00:00:00Z",
-    nextActions: [],
+    nextActions: source ? ["UPDATE"] : [],
   };
   const platform = reactive({
     bootstrap: { organizationRef: recipe.organizationRef },
@@ -92,7 +98,15 @@ function mount(organization = false) {
     revisionNextPageToken: {},
     dependencies: {},
     createAllowed: {},
-    environments: [],
+    environments: source
+      ? [
+          {
+            key: "standard",
+            available: true,
+            dockerfileTemplate: source.template,
+          },
+        ]
+      : [],
     environmentByKey: new Map(),
     roleDefinitionByRef: new Map<string, { label: string }>(),
     loadingDetail: false,
@@ -127,7 +141,13 @@ function mount(organization = false) {
   });
   state.platform = platform;
   state.store = store;
-  let setupState!: { roleLabel: Ref<string> };
+  let setupState!: {
+    roleLabel: Ref<string>;
+    dockerfile: Ref<string>;
+    historicalDockerfileBase: Ref<boolean>;
+    dockerfileMessages: Ref<string[]>;
+    canSave: Ref<boolean>;
+  };
   const renderer = createNoopRenderer();
   const props = reactive(
     organization
@@ -162,6 +182,27 @@ function mount(organization = false) {
   disposers.push(() => app.unmount());
   return { platform, store, helper, setupState };
 }
+
+it("объясняет историческую базу и проверяет FROM при создании ревизии", async () => {
+  const dockerfile = `FROM example.invalid/fixture@sha256:${"a".repeat(64)}\n`;
+  const template = `FROM example.invalid/fixture@sha256:${"b".repeat(64)}\n`;
+  const { setupState } = mount(false, { dockerfile, template });
+  await vi.waitFor(() => expect(setupState.dockerfile.value).toBe(dockerfile));
+  expect(setupState.historicalDockerfileBase.value).toBe(true);
+  expect(setupState.dockerfileMessages.value).toEqual([]);
+  expect(setupState.canSave.value).toBe(false);
+
+  setupState.dockerfile.value += "# Изменение в черновике\n";
+  expect(setupState.historicalDockerfileBase.value).toBe(false);
+  expect(setupState.dockerfileMessages.value).toEqual([
+    i18n.global.t("roleImages.dockerfileBaseChanged"),
+  ]);
+  expect(setupState.canSave.value).toBe(false);
+
+  setupState.dockerfile.value = template;
+  expect(setupState.dockerfileMessages.value).toEqual([]);
+  expect(setupState.canSave.value).toBe(true);
+});
 
 it("поздний авторитетный snapshot показывает имя роли помощника без нового HTTP чтения", async () => {
   const { platform, store, helper, setupState } = mount();

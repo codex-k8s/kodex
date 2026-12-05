@@ -97,7 +97,7 @@ async function setup(
             ru: {
               roleImages: { generationLabel: "Поколение {generation}" },
               runtime: {
-                choosePromotedImage: "Выберите собранный и promoted образ",
+                choosePromotedImage: "Выберите опубликованный образ",
                 loadingSelectedImage: "Загрузка выбранного образа…",
               },
             },
@@ -342,7 +342,7 @@ describe("Состояния выбора собственного подтве�
     await vi.waitFor(() => expect(state.loading.value).toBe(false));
     state.selected.value = option;
     expect(state.pickerTriggerLabel.value).toBe(
-      "Выберите собранный и promoted образ",
+      "Выберите опубликованный образ",
     );
   });
 
@@ -360,9 +360,7 @@ describe("Состояния выбора собственного подтве�
     await vi.waitFor(() => expect(state.loading.value).toBe(false));
     expect(state.selected.value?.title).toBe(option.title);
     expect(state.pickerTriggerLabel.value).toBe(option.title);
-    expect(state.pickerPlaceholder.value).toBe(
-      "Выберите собранный и promoted образ",
-    );
+    expect(state.pickerPlaceholder.value).toBe("Выберите опубликованный образ");
   });
   it("отказ чтения текущего образа не сохраняет ложное состояние загрузки", async () => {
     const reader = catalog();
@@ -377,11 +375,9 @@ describe("Состояния выбора собственного подтве�
     expect(state.artifact.value).toBeUndefined();
     expect(state.selected.value).toBeUndefined();
     expect(state.pickerTriggerLabel.value).toBe(
-      "Выберите собранный и promoted образ",
+      "Выберите опубликованный образ",
     );
-    expect(state.pickerPlaceholder.value).toBe(
-      "Выберите собранный и promoted образ",
-    );
+    expect(state.pickerPlaceholder.value).toBe("Выберите опубликованный образ");
   });
   it("первый выбор без закреплённого imageArtifactRef не выдаётся за загрузку выбранного образа", async () => {
     const reader = catalog();
@@ -391,9 +387,7 @@ describe("Состояния выбора собственного подтве�
     const state = await setup(reader);
     const choosing = state.select(option);
     expect(state.loading.value).toBe(true);
-    expect(state.pickerPlaceholder.value).toBe(
-      "Выберите собранный и promoted образ",
-    );
+    expect(state.pickerPlaceholder.value).toBe("Выберите опубликованный образ");
     pending.resolve({ artifact: artifact(), recipeName: option.title });
     await choosing;
   });
