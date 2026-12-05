@@ -4,8 +4,8 @@ title: Ограниченная выкладка runner и admission policy
 type: runbook
 status: approved
 owner: manager
-version: 1.1.3
-updated: 2026-11-14
+version: 1.1.4
+updated: 2026-12-05
 ---
 
 # Ограниченная выкладка runner и admission policy
@@ -109,9 +109,21 @@ Apply получает ограниченную SQL-блокировку runs/no
 runtime-controller и проверяет общий Deployment→ReplicaSet→Pod join. Затем
 создаёт новую проекцию, переключает binding и остановленный template, возвращает
 прежнее число replicas и ждёт Ready. Неизвестный Pod, работающий init/debug
-container и активный volume grant закрывают следующий шаг. Сохранённые завершённые
-turn Pods не удаляются: проверяется их полный terminated status и точная
-генерируемая runtime identity. При потерянном ответе используются прежний журнал,
+container и активный volume grant закрывают следующий шаг. История turn Pods
+сохраняется. Для завершённого хода проверяется полный terminated status и
+генерируемая runtime identity. Для Failed Pod, остановившегося во время
+инициализации, дополнительно проверяются UID, имя и ServiceAccount,
+выведенные из аренды, отсутствие сетевой песочницы, завершённый префикс init
+и полный статус каждого ещё не запускавшегося контейнера. Plan
+закрепляет UID таких Pod и сверяет точные терминальные аренды, запуски и
+узлы с owner PostgreSQL. Apply повторяет проверку под тем же fence,
+который защищает выдачу workspace grants. Исчезновение или подмена Pod
+между plan и первым apply требуют нового плана. При восстановлении уже
+начатого перехода Kubernetes может завершить удаление сохранённого Pod.
+Журнал хранит исходный UID и отклоняет новые и подменённые записи.
+Проверена официальная документация
+[Kubernetes Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/).
+При потерянном ответе используются прежний журнал,
 `readback`, затем явный `apply --resume --maintenance-confirmed`; stop/create не
 повторяются по одному отсутствующему ACK. После PASS выполняется отдельный
 `default-runner-transition.mjs`; он заново проверяет согласованность проекции.
