@@ -67,9 +67,9 @@ def summarize_resources(resources):
         kind = resource["kind"]
         spec = resource.get("spec", {})
         if kind == "PersistentVolumeClaim":
-            claims.append(spec)
+            claims.append(resource)
         if kind == "StatefulSet":
-            claims.extend(template["spec"] for template in spec.get("volumeClaimTemplates", []))
+            claims.extend(spec.get("volumeClaimTemplates", []))
         if kind == "Pod":
             pod = spec
         elif kind == "CronJob":
@@ -81,12 +81,19 @@ def summarize_resources(resources):
         images.update(container["image"] for field in ("containers", "initContainers") for container in pod.get(field, []))
         for volume in pod.get("volumes", []):
             if "ephemeral" in volume:
-                claims.append(volume["ephemeral"]["volumeClaimTemplate"]["spec"])
+                claims.append(volume["ephemeral"]["volumeClaimTemplate"])
 
-    classes = sorted({claim["storageClassName"] for claim in claims if claim.get("storageClassName")})
-    return {"images": sorted(images), "storage": {"classes": classes,
-            "usesDefaultClass": any("storageClassName" not in claim for claim in claims),
-            "usesStaticVolumes": any(claim.get("storageClassName") == "" for claim in claims)}}
+    classes = set()
+    for claim in claims:
+        metadata = claim.get("metadata") or {}
+        annotations = metadata.get("annotations") or {}
+        # Kubernetes отдаёт приоритет прежней аннотации PVC перед полем spec.
+        storage_class = annotations.get("volume.beta.kubernetes.io/storage-class", claim["spec"].get("storageClassName"))
+        require(storage_class is None or isinstance(storage_class, str), "STORAGE_CLASS_INVALID")
+        classes.add(storage_class)
+    return {"images": sorted(images), "storage": {"classes": sorted(classes - {None, ""}),
+            "usesDefaultClass": None in classes,
+            "usesStaticVolumes": "" in classes}}
 
 
 def main():

@@ -470,15 +470,17 @@ def reconcile(config, state):
     require(receipt["target"] == target, "PREFLIGHT_TARGET_MISMATCH")
     require(not target["hasInstallation"] and receipt["preflight"]["installationDryRun"] == "PASS",
             "EXISTING_INSTALLATION_REQUIRES_READBACK_OR_UPGRADE")
-    current_storage = check_storage(config, receipt["plan"]["storage"])
+    candidate = plan(config, state)
+    require(candidate == receipt["plan"], "PREFLIGHT_PLAN_MISMATCH")
+    current_storage = check_storage(config, candidate["storage"])
     require(all(receipt["preflight"][key] == value for key, value in current_storage.items()), "PREFLIGHT_STORAGE_MISMATCH")
     if preimage.exists():
         # Заменять можно только попытку, завершившуюся до durable intent записи.
         archived = Path(tempfile.mkdtemp(prefix="pre-apply-", dir=state))
         preimage.rename(archived / "preimage")
     installer(config, "apply", state, target=target)
-    return {"status": "APPLIED_AND_READ_BACK", "sourceSHA": receipt["plan"]["sourceSHA"],
-            "schemaHeads": receipt["plan"]["schemaHeads"]}
+    return {"status": "APPLIED_AND_READ_BACK", "sourceSHA": candidate["sourceSHA"],
+            "schemaHeads": candidate["schemaHeads"]}
 
 
 def check_installed(config, state):
@@ -631,13 +633,17 @@ def show_receipt(receipt):
     print(f"  Образы в плане — {len(candidate['images'])}. Полный список в журнале плана.")
     print("  Миграции " + ", ".join(f"{name}={version}" for name, version in sorted(candidate["schemaHeads"].items())))
     storage = receipt["preflight"]
-    classes = storage["storageClasses"] + ([storage["defaultStorageClass"]] if storage["defaultStorageClass"] else [])
-    if classes:
-        print("  Классы хранения " + ", ".join(sorted(set(classes))))
-    if candidate["storage"]["usesDefaultClass"] and not storage["defaultStorageClass"]:
-        print("  Класс хранения по умолчанию отсутствует. Проверьте статические тома для PVC без класса.")
+    if storage["storageClasses"]:
+        print("  Классы хранения из плана — " + ", ".join(storage["storageClasses"]))
+    if candidate["storage"]["usesDefaultClass"]:
+        if default_class := storage["defaultStorageClass"]:
+            print(f"  Класс хранения по умолчанию — {default_class}")
+        else:
+            print("  Класс хранения по умолчанию отсутствует. Проверьте статические тома для PVC без класса.")
     if candidate["storage"]["usesStaticVolumes"]:
         print("  Требуются статические тома. Сверьте подготовленные PV.")
+    if storage["volumeProvisioning"] == "NOT_RUN":
+        print("  Выдача томов и доступная ёмкость требуют проверки в целевом кластере.")
     print("  Проверьте вход и доступность внешних систем из Pod после установки.")
 
 
@@ -750,6 +756,9 @@ def main():
             "PREFLIGHT_INSTALL_FAILED": "Откройте показанный журнал проверки. После исправления повторите preflight.",
             "PREFLIGHT_RECEIPT_REQUIRED": "Перед применением выполните preflight в этом же каталоге.",
             "PREFLIGHT_TARGET_MISMATCH": "Сверьте целевой кластер. Для изменившейся цели создайте новый план.",
+            "PREFLIGHT_PLAN_MISMATCH": "План изменился. Повторите предварительную проверку в новом приватном каталоге.",
+            "STORAGE_CLASS_MISSING": "Сверьте классы хранения в журнале плана с классами в целевом кластере.",
+            "PREFLIGHT_STORAGE_MISMATCH": "Классы хранения изменились. Сверьте их и повторите предварительную проверку.",
             "READBACK_TARGET_MISMATCH": "Сверьте UID кластера и пространства имён с квитанцией предварительной проверки.",
             "READBACK_NAMESPACE_MISSING": "Проверьте наличие пространства имён kodex-system в выбранном контексте.",
             "RESUME_APPLY_INTENT_REQUIRED": "Откройте каталог той попытки, которая начала установку.",

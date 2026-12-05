@@ -12,6 +12,7 @@ import yaml
 
 import portable_wizard as wizard
 from deployment_profile import transform
+from portable_preflight import summarize_resources
 from test_deployment_profile import BUNDLED, EXTERNAL
 
 
@@ -252,6 +253,58 @@ class WizardTest(unittest.TestCase):
         with patch.object(wizard, "kubectl", return_value={"items": [storage_class, other]}):
             self.assertEqual(wizard.check_storage(self.config, mode)["defaultStorageClass"], "other")
 
+    def test_plan_uses_kubernetes_storage_class_semantics_for_each_claim_type(self):
+        pod_spec = {"containers": [{"image": "example.invalid/fixture:1"}]}
+        cases = [
+            ({"spec": {}}, STORAGE | {"usesDefaultClass": True}),
+            ({"spec": {"storageClassName": None}}, STORAGE | {"usesDefaultClass": True}),
+            ({"spec": {"storageClassName": ""}}, STORAGE | {"usesStaticVolumes": True}),
+            ({"spec": {"storageClassName": "fast"}}, STORAGE | {"classes": ["fast"]}),
+            ({"metadata": {"annotations": {"volume.beta.kubernetes.io/storage-class": "legacy"}},
+              "spec": {"storageClassName": "fast"}}, STORAGE | {"classes": ["legacy"]}),
+        ]
+        for claim, expected in cases:
+            resources = [
+                claim | {"kind": "PersistentVolumeClaim"},
+                {"kind": "StatefulSet", "spec": {"volumeClaimTemplates": [claim], "template": {"spec": pod_spec}}},
+                {"kind": "Pod", "spec": pod_spec | {"volumes": [
+                    {"name": "scratch", "ephemeral": {"volumeClaimTemplate": claim}},
+                ]}},
+            ]
+            for resource in resources:
+                with self.subTest(claim=claim, kind=resource["kind"]):
+                    self.assertEqual(summarize_resources([resource])["storage"], expected)
+
+    def test_receipt_distinguishes_named_default_and_static_storage_from_provisioning(self):
+        receipt = {"configuration": self.config, "target": TARGET,
+                   "plan": self.candidate | {
+                       "renderSHA256": "f" * 64, "releaseLockSHA256": "1" * 64, "images": [],
+                       "storage": {"classes": ["fast"], "usesDefaultClass": True, "usesStaticVolumes": True},
+                   }, "preflight": {"storageClasses": ["fast"], "defaultStorageClass": "standard",
+                                   "volumeProvisioning": "NOT_RUN"}}
+        with patch("builtins.print") as output:
+            wizard.show_receipt(receipt)
+            receipt["preflight"]["defaultStorageClass"] = None
+            wizard.show_receipt(receipt)
+        messages = [call.args[0].strip() for call in output.call_args_list]
+        self.assertIn("Классы хранения из плана — fast", messages)
+        self.assertIn("Класс хранения по умолчанию — standard", messages)
+        self.assertIn("Требуются статические тома. Сверьте подготовленные PV.", messages)
+        self.assertIn("Выдача томов и доступная ёмкость требуют проверки в целевом кластере.", messages)
+        self.assertIn("Класс хранения по умолчанию отсутствует. Проверьте статические тома для PVC без класса.", messages)
+
+    def test_stale_storage_plan_must_be_rechecked_before_apply(self):
+        self.saved_preflight()
+        candidate = self.candidate | {"storage": STORAGE | {"usesDefaultClass": True}}
+        with patch.object(wizard, "target_state", return_value=TARGET), \
+             patch.object(wizard, "plan", return_value=candidate), \
+             patch.object(wizard, "installer") as installer, \
+             patch.object(wizard, "kubectl") as kubectl:
+            with self.assertRaisesRegex(wizard.Rejected, "PREFLIGHT_PLAN_MISMATCH"):
+                wizard.reconcile(self.config, self.state)
+        installer.assert_not_called()
+        kubectl.assert_not_called()
+
     def test_existing_installation_and_drift_do_not_reach_apply(self):
         self.saved_preflight()
         with patch.object(wizard, "installer") as call:
@@ -327,7 +380,8 @@ class WizardTest(unittest.TestCase):
         preimage = self.state / "preimage"
         preimage.mkdir(mode=0o700)
         (preimage / "failure.txt").write_text("synthetic inventory read failure")
-        with patch.object(wizard, "target_state", return_value=TARGET), patch.object(wizard, "installer") as installer:
+        with patch.object(wizard, "target_state", return_value=TARGET), \
+             patch.object(wizard, "plan", return_value=self.candidate), patch.object(wizard, "installer") as installer:
             self.assertEqual(wizard.reconcile(self.config, self.state)["status"], "APPLIED_AND_READ_BACK")
         self.assertEqual([call.args[1] for call in installer.call_args_list], ["apply"])
         self.assertFalse(preimage.exists())
