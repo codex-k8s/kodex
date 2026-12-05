@@ -131,6 +131,7 @@ function mount(count = 33) {
     openStepIndex: Ref<number | undefined>;
     toggleStep: (index: number, event: Event) => void;
     addStep: () => void;
+    addField: () => void;
     removeStep: (index: number) => void;
     valid: Ref<boolean>;
     validStep: (step: Record<string, unknown>, pending?: boolean) => boolean;
@@ -333,6 +334,36 @@ it("добавление открывает новый этап, удалени�
   props.disabled = true;
   state.removeStep(0);
   expect(stepsOf(props.operation)).toEqual(remaining);
+});
+
+it("после добавления поля или этапа фокус переходит к его названию", async () => {
+  const { props, state } = mount(2);
+  const focus = vi.fn();
+  const getElementById = vi.fn((id: string) => {
+    return /-input-0-label$|-step-2-name$/.test(id) ? { focus } : null;
+  });
+  vi.stubGlobal("document", { getElementById });
+
+  state.addField();
+  await nextTick();
+  expect(getElementById).toHaveBeenLastCalledWith(
+    expect.stringMatching(/-input-0-label$/),
+  );
+  expect(focus).toHaveBeenCalledTimes(1);
+
+  state.addStep();
+  await nextTick();
+  expect(state.openStepIndex.value).toBe(2);
+  expect(getElementById).toHaveBeenLastCalledWith(
+    expect.stringMatching(/-step-2-name$/),
+  );
+  expect(focus).toHaveBeenCalledTimes(2);
+
+  props.disabled = true;
+  state.addField();
+  state.addStep();
+  await nextTick();
+  expect(focus).toHaveBeenCalledTimes(2);
 });
 
 it("ожидание каталога нейтрально, но неполный этап сразу отмечен", () => {
