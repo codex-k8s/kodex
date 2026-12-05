@@ -368,7 +368,13 @@ render_oauth_values() {
       }])
     ' "$output"
   fi
-  if [[ "$surface" == grafana ]]; then
+  if [[ "$surface" == control-center ]]; then
+    yq -i '
+      .extraArgs = ([.extraArgs | to_entries[] | "--" + .key + "=" + (.value | tostring)] + [
+        "--allowed-role=kodex-login"
+      ])
+    ' "$output"
+  elif [[ "$surface" == grafana ]]; then
     OIDC_HOST="$oidc_host" yq -i '
       .extraArgs = ([.extraArgs | to_entries[] |
         select(.key != "allowed-role") |
@@ -523,6 +529,14 @@ if [[ "$mode" == readback || "$mode" == reconcile ]]; then
           all($container.args[]; startswith("--allowed-role=") | not)) and
         .spec.template.spec.hostAliases == [{ip:$oidc_ip, hostnames:[$oidc_host]}]
       ' >/dev/null || fail "OAuth2 Proxy group gate mismatch: $deployment"
+    elif [[ "$deployment" == oauth2-control-center ]]; then
+      kubectl -n "$namespace" get deployment "$deployment" -o json | jq -e \
+        --arg role "--allowed-role=$role" --arg oidc_host "$oidc_host" --arg oidc_ip "$oidc_connect_ip" '
+        any(.spec.template.spec.containers[]; .name == "oauth2-proxy" and
+          ([.args[] | select(startswith("--allowed-role="))] | sort) == (["--allowed-role=kodex-login",$role] | sort) and
+          all(.args[]; startswith("--allowed-group=") | not)) and
+        .spec.template.spec.hostAliases == [{ip:$oidc_ip, hostnames:[$oidc_host]}]
+      ' >/dev/null || fail "Control Center OAuth2 Proxy role gate mismatch: $deployment"
     else
       kubectl -n "$namespace" get deployment "$deployment" -o json | jq -e \
         --arg role "--allowed-role=$role" --arg oidc_host "$oidc_host" --arg oidc_ip "$oidc_connect_ip" '
