@@ -7,34 +7,27 @@ vi.mock("@/shared/api/client", () => ({
 import { runs, sourceRun } from "./selectors";
 describe("memory source selectors", () => {
   beforeEach(() => client.get.mockReset());
-  it("передает project/query/cursor серверу и показывает результат без вывода authority", async () => {
+  it("передаёт поиск серверу и сохраняет даты одноимённых запусков", async () => {
+    const first = {
+      ref: "run_one",
+      projectRef: "project_one",
+      title: "Run",
+      activitySummary: "Summary",
+      state: "SUCCEEDED",
+      createdAt: "2026-12-01T10:00:00Z",
+    };
+    const second = {
+      ...first,
+      ref: "run_two",
+      createdAt: "2026-12-01T10:00:09Z",
+    };
+    const page = { items: [first, second], total: 3, nextPageToken: "next" };
     client.get.mockResolvedValue({
       response: new Response(null, { status: 200 }),
-      data: {
-        items: [
-          {
-            ref: "run_one",
-            projectRef: "project_one",
-            title: "Run",
-            activitySummary: "Summary",
-            state: "SUCCEEDED",
-          },
-        ],
-        nextPageToken: "next",
-      },
+      data: page,
     });
     const signal = new AbortController().signal;
-    expect(await runs("project_one", "needle", "cursor", signal)).toEqual({
-      items: [
-        {
-          ref: "run_one",
-          title: "Run",
-          description: "Summary",
-          meta: "SUCCEEDED",
-        },
-      ],
-      nextPageToken: "next",
-    });
+    expect(await runs("project_one", "needle", "cursor", signal)).toEqual(page);
     expect(client.get).toHaveBeenCalledWith(
       expect.objectContaining({
         url: "/api/v1/runs",
@@ -47,6 +40,11 @@ describe("memory source selectors", () => {
         signal,
       }),
     );
+    client.get.mockResolvedValue({
+      response: new Response(null, { status: 200 }),
+      data: second,
+    });
+    expect(await sourceRun("project_one", "run_two", signal)).toEqual(second);
   });
   it("отклоняет чужой результат поиска и подмену exact run", async () => {
     client.get.mockResolvedValue({

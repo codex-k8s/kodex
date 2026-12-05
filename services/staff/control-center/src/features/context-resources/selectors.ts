@@ -7,17 +7,18 @@ import {
 import { requestSignal } from "@/shared/api/client";
 import { unwrap } from "@/shared/api/problem";
 import type {
-  AsyncEntityOption,
-  AsyncEntityOptionPage,
-} from "@/shared/ui/async-entity-picker";
-import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
+  Artifact,
+  ProjectPage,
+  Run,
+  RunPage,
+} from "@/shared/api/generated/openapi/types.gen";
 export async function projects(
   query: string,
   pageToken: string | undefined,
   signal: AbortSignal,
   pageSize = 40,
-): Promise<AsyncEntityOptionPage> {
-  const page = (
+): Promise<ProjectPage> {
+  return (
     await unwrap(
       listProjects({
         query: { query, pageToken, pageSize },
@@ -25,15 +26,6 @@ export async function projects(
       }),
     )
   ).data;
-  return {
-    items: page.items.map((item) => ({
-      ref: item.ref,
-      title: item.name,
-      description: item.purpose,
-      meta: item.lifecycle,
-    })),
-    nextPageToken: page.nextPageToken,
-  };
 }
 export async function artifacts(
   projectRef: string,
@@ -70,7 +62,7 @@ export async function runs(
   pageToken: string | undefined,
   signal: AbortSignal,
   pageSize = 40,
-): Promise<AsyncEntityOptionPage> {
+): Promise<RunPage> {
   const page = (
     await unwrap(
       listRuns({
@@ -81,30 +73,17 @@ export async function runs(
   ).data;
   if (page.items.some((item) => item.projectRef !== projectRef))
     throw new Error("Invalid memory source run scope");
-  return {
-    items: page.items.map((item) => ({
-      ref: item.ref,
-      title: item.title,
-      description: item.activitySummary,
-      meta: item.state,
-    })),
-    nextPageToken: page.nextPageToken,
-  };
+  return page;
 }
 export async function sourceRun(
   projectRef: string,
   runRef: string,
   signal: AbortSignal,
-): Promise<AsyncEntityOption> {
+): Promise<Run> {
   const item = (
     await unwrap(getRun({ path: { runRef }, signal: requestSignal(signal) }))
   ).data;
   if (item.projectRef !== projectRef || item.ref !== runRef)
     throw new Error("Invalid memory source run scope");
-  return {
-    ref: item.ref,
-    title: item.title,
-    description: item.activitySummary,
-    meta: item.state,
-  };
+  return item;
 }
