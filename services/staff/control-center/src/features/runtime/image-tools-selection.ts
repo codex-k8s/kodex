@@ -78,6 +78,41 @@ export interface RuntimeImageCatalog {
   ): Promise<{ artifact: RoleImageArtifact; recipeName: string }>;
 }
 
+type RuntimeImageInventoryState = "verified" | "unavailable" | "invalid";
+
+export function runtimeImageInventoryState(
+  artifact: RoleImageArtifact,
+): RuntimeImageInventoryState {
+  if (verifiedImageInventoryAvailable(artifact)) return "verified";
+  const inventory = artifact.verifiedToolInventory;
+  if (
+    inventory?.status === "UNAVAILABLE" &&
+    inventory.sha256 === "" &&
+    inventory.imageDigest === "" &&
+    inventory.provenanceSha256 === "" &&
+    Array.isArray(inventory.platforms) &&
+    inventory.platforms.length === 0
+  )
+    return "unavailable";
+  return "invalid";
+}
+
+export class RuntimeImageInventoryProblem extends AppProblem {
+  constructor(
+    readonly inventory: Exclude<RuntimeImageInventoryState, "verified">,
+  ) {
+    super({
+      status: 409,
+      code:
+        inventory === "unavailable"
+          ? "IMAGE_TOOL_INVENTORY_UNAVAILABLE"
+          : "IMAGE_TOOL_INVENTORY_INVALID",
+      retryable: false,
+      kind: "conflict",
+    });
+  }
+}
+
 export function assertPromotedRuntimeImage(
   artifact: RoleImageArtifact,
   expected: Pick<
@@ -86,13 +121,9 @@ export function assertPromotedRuntimeImage(
   >,
 ): void {
   assertPromotedRuntimeImageIdentity(artifact, expected);
-  if (!verifiedImageInventoryAvailable(artifact))
-    throw new AppProblem({
-      status: 409,
-      code: "IMAGE_ARTIFACT_NOT_CURRENT",
-      retryable: false,
-      kind: "conflict",
-    });
+  const inventory = runtimeImageInventoryState(artifact);
+  if (inventory !== "verified")
+    throw new RuntimeImageInventoryProblem(inventory);
 }
 
 // Только проверка metadata. Выбор образа дополнительно требует VERIFIED inventory.

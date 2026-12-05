@@ -1970,7 +1970,10 @@ const ru = {
     verifiedTools: "Проверенные инструменты",
     imageInventoryStatusShort: "Состав недоступен",
     imageInventoryUnavailable:
-      "Проверенный состав программ недоступен. Выбор команд и публикация требуют нового допуска образа.",
+      "У этой ревизии нет проверенного состава программ. Откройте настройки образа для новой сборки или выберите другой образ с проверенным составом.",
+    imageInventoryInvalidShort: "Состав не подтверждён",
+    imageInventoryInvalid:
+      "Данные проверки состава этой ревизии некорректны. Проверьте сборку в настройках образа или выберите другой образ с проверенным составом.",
     verifiedToolsHelp:
       "Разрешите только нужные программы из выбранного образа и опишите их назначение для инструкции сотрудника.",
     selectedToolsCount: "Выбрано: {selected} из {total}",
@@ -7465,7 +7468,10 @@ const en = {
     verifiedTools: "Verified tools",
     imageInventoryStatusShort: "Inventory unavailable",
     imageInventoryUnavailable:
-      "Verified tool inventory is unavailable. Command selection and publication require new image admission.",
+      "This revision has no verified tool inventory. Open the image settings to build a new version, or choose an image with verified inventory.",
+    imageInventoryInvalidShort: "Inventory unverified",
+    imageInventoryInvalid:
+      "This revision has invalid verification data. Check the build in the image settings, or choose an image with verified inventory.",
     verifiedToolsHelp:
       "Allow only required executables from the selected image and describe their purpose for the materialized prompt.",
     selectedToolsCount: "Selected: {selected} of {total}",

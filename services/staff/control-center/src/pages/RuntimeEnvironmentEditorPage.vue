@@ -9,6 +9,7 @@ import { environmentDisplayField } from "@/features/runtime/environment-display-
 import {
   assertPromotedRuntimeImageIdentity,
   restoreRuntimeImageOption,
+  runtimeImageInventoryState,
   runtimeImageOption,
   runtimeImagePagePresentation,
   toolsForRuntimeImage,
@@ -276,11 +277,12 @@ const imageEditorTarget = computed(() => {
 });
 const imageLoading = ref(false);
 const imageProblem = ref<AppProblem>();
-const imageInventoryReady = computed(
-  () =>
-    imageArtifact.value?.ref === input.imageArtifactRef &&
-    verifiedImageInventoryAvailable(imageArtifact.value),
+const imageInventory = computed(() =>
+  imageArtifact.value?.ref === input.imageArtifactRef
+    ? runtimeImageInventoryState(imageArtifact.value)
+    : undefined,
 );
+const imageInventoryReady = computed(() => imageInventory.value === "verified");
 const imageBadgeLabel = computed(() =>
   imageLoading.value
     ? t("common.loading")
@@ -288,9 +290,9 @@ const imageBadgeLabel = computed(() =>
       ? t("runtime.imageNeedsReplacement")
       : imageInventoryReady.value
         ? t("runtime.promotedAndVerified")
-        : imageArtifact.value
-          ? t("runtime.imageInventoryStatusShort")
-          : t("runtime.imageInventoryUnavailable"),
+        : imageInventory.value === "invalid"
+          ? t("runtime.imageInventoryInvalidShort")
+          : t("runtime.imageInventoryStatusShort"),
 );
 let imageGeneration = 0;
 let imageController: AbortController | undefined;
@@ -1695,11 +1697,11 @@ onBeforeUnmount(() => {
                 </article>
 
                 <RuntimeEnvironmentToolsEditor
+                  v-if="!imageProblem"
                   :tools="input.tools"
                   :catalog="verifiedImageTools(imageArtifact)"
-                  :inventory-available="
-                    verifiedImageInventoryAvailable(imageArtifact)
-                  "
+                  :inventory-available="imageInventoryReady"
+                  :inventory-invalid="imageInventory === 'invalid'"
                   :image-selected="!!input.imageArtifactRef"
                   :loading="imageLoading"
                   :disabled="busy || !draftEditable || !canPublish"

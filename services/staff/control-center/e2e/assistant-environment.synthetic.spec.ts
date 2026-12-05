@@ -1,7 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { syntheticAssistantRuntimeConfig } from "./fixtures/assistant-runtime-config";
 import { forwardSyntheticStaticRequest } from "./synthetic-runtime-route";
-import { verifiedInventoryFixture } from "../src/test-utils/image-inventory-fixture";
+import {
+  unavailableInventoryFixture,
+  verifiedInventoryFixture,
+} from "../src/test-utils/image-inventory-fixture";
 const now = "2026-10-04T00:00:00Z",
   digest = "a".repeat(64);
 const artifact = {
@@ -103,6 +106,52 @@ const environment = {
     },
   },
 };
+async function assistantEnvironmentFixture(
+  page: Page,
+  assistantEnvironment: typeof environment,
+  activeArtifact: typeof artifact | undefined,
+) {
+  const errors: string[] = [],
+    calls: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (["warning", "error"].includes(message.type()))
+      errors.push(message.text());
+  });
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/config/runtime-config.json")
+      return route.fulfill({
+        json: syntheticAssistantRuntimeConfig(),
+      });
+    if (url.pathname === "/api/v1/agents/agent_fixture/runtime-configuration") {
+      calls.push(url.pathname);
+      return route.fulfill({
+        json: {
+          configuration: { agentRef: "agent_fixture" },
+          environmentBinding: {
+            agentRef: "agent_fixture",
+            environmentRef: environment.ref,
+          },
+          environment: assistantEnvironment,
+        },
+      });
+    }
+    if (
+      url.pathname === "/api/v1/organization/role-image-recipes/recipe_fixture"
+    ) {
+      calls.push(url.pathname);
+      return route.fulfill({
+        json: { recipe, builds: [], activeArtifact },
+      });
+    }
+    if (url.pathname.startsWith("/api/"))
+      throw new Error(`Unexpected synthetic request ${url.pathname}`);
+    await forwardSyntheticStaticRequest(route);
+  });
+  return { calls, errors };
+}
+
 for (const width of [1440, 390])
   for (const locale of ["ru", "en"])
     test(`Общесистемное окружение ${String(width)}px ${locale}`, async ({
@@ -122,47 +171,11 @@ for (const width of [1440, 390])
           }
         : environment;
       await page.setViewportSize({ width, height: 1000 });
-      const errors: string[] = [],
-        calls: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      page.on("console", (message) => {
-        if (["warning", "error"].includes(message.type()))
-          errors.push(message.text());
-      });
-      await page.route("**/*", async (route) => {
-        const url = new URL(route.request().url());
-        if (url.pathname === "/config/runtime-config.json")
-          return route.fulfill({
-            json: syntheticAssistantRuntimeConfig(),
-          });
-        if (
-          url.pathname === "/api/v1/agents/agent_fixture/runtime-configuration"
-        ) {
-          calls.push(url.pathname);
-          return route.fulfill({
-            json: {
-              configuration: { agentRef: "agent_fixture" },
-              environmentBinding: {
-                agentRef: "agent_fixture",
-                environmentRef: environment.ref,
-              },
-              environment: assistantEnvironment,
-            },
-          });
-        }
-        if (
-          url.pathname ===
-          "/api/v1/organization/role-image-recipes/recipe_fixture"
-        ) {
-          calls.push(url.pathname);
-          return route.fulfill({
-            json: { recipe, builds: [], activeArtifact: artifact },
-          });
-        }
-        if (url.pathname.startsWith("/api/"))
-          throw new Error(`Unexpected synthetic request ${url.pathname}`);
-        await forwardSyntheticStaticRequest(route);
-      });
+      const { calls, errors } = await assistantEnvironmentFixture(
+        page,
+        assistantEnvironment,
+        artifact,
+      );
       await page.goto(
         `/e2e/fixtures/assistant-environment.html?locale=${locale}${embedded ? "&embedded" : ""}`,
       );
@@ -245,3 +258,49 @@ for (const width of [1440, 390])
       }
       expect(errors).toEqual([]);
     });
+
+for (const { locale, inventory, message } of [
+  {
+    locale: "ru",
+    inventory: unavailableInventoryFixture(),
+    message: "У этой ревизии нет проверенного состава программ.",
+  },
+  {
+    locale: "en",
+    inventory: { ...artifact.verifiedToolInventory, sha256: "" },
+    message: "This revision has invalid verification data.",
+  },
+  {
+    locale: "ru",
+    inventory: undefined,
+    message: "Этот образ больше не опубликован как актуальный.",
+  },
+]) {
+  test(`Общесистемное окружение сохраняет причину недоступной публикации. ${message}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const { errors } = await assistantEnvironmentFixture(
+      page,
+      environment,
+      inventory && { ...artifact, verifiedToolInventory: inventory },
+    );
+    await page.goto(
+      `/e2e/fixtures/assistant-environment.html?locale=${locale}`,
+    );
+    const image = page.locator(".assistant-environment-settings__image");
+    await expect(image).toContainText(message);
+    await expect(image.locator(".image-editor-link")).toBeVisible();
+    await expect(image.locator(".tool-catalog")).toHaveCount(0);
+    await expect(image.locator(".tool-details")).toHaveCount(0);
+    await expect(
+      page.locator(".environment-draft-actions button.button--primary"),
+    ).toBeDisabled();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}

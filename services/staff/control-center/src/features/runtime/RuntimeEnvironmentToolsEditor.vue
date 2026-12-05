@@ -14,6 +14,7 @@ const props = defineProps<{
   disabled: boolean;
   loading?: boolean;
   inventoryAvailable: boolean;
+  inventoryInvalid?: boolean;
 }>();
 const fieldPrefix = `environment-tools-${useId()}`;
 const expandedTools = reactive(new Map<string, boolean>());
@@ -117,7 +118,13 @@ function update(
       class="secondary-text"
       role="status"
     >
-      {{ $t("runtime.imageInventoryUnavailable") }}
+      {{
+        $t(
+          inventoryInvalid
+            ? "runtime.imageInventoryInvalid"
+            : "runtime.imageInventoryUnavailable",
+        )
+      }}
     </div>
     <div
       v-else-if="catalog.length"

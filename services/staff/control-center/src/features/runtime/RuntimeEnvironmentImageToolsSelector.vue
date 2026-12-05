@@ -20,6 +20,7 @@ import {
 } from "@/shared/lib/verified-image-tools";
 import {
   assertPromotedRuntimeImage,
+  RuntimeImageInventoryProblem,
   runtimeImageOption,
   runtimeImagePagePresentation,
   restoreRuntimeImageOption,
@@ -85,6 +86,11 @@ const pickerTriggerLabel = computed(() =>
     : pickerPlaceholder.value,
 );
 const problem = ref<AppProblem>();
+const inventoryProblem = computed(() =>
+  problem.value instanceof RuntimeImageInventoryProblem
+    ? problem.value.inventory
+    : undefined,
+);
 const scopeKey = computed(() => runtimeResourceScopeKey(props.resourceScope));
 let generation = 0;
 let controller: AbortController | undefined;
@@ -261,11 +267,17 @@ async function loadPage(
         :pinned="Boolean(pinnedImage)"
       />
     </article>
-    <ProblemNotice v-if="problem" :problem="problem" compact />
+    <ProblemNotice
+      v-if="problem && !inventoryProblem"
+      :problem="problem"
+      compact
+    />
     <RuntimeEnvironmentToolsEditor
+      v-if="!problem || inventoryProblem"
       :tools="tools"
       :catalog="verifiedImageTools(artifact)"
       :inventory-available="verifiedImageInventoryAvailable(artifact)"
+      :inventory-invalid="inventoryProblem === 'invalid'"
       :image-selected="Boolean(imageArtifactRef)"
       :loading="loading"
       :disabled="disabled || loading || !artifact || !!problem"
