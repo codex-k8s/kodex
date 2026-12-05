@@ -126,6 +126,7 @@ watch(canCreate, openRequestedDialog);
             v-model.trim="form.name"
             :id="`${fieldPrefix}-name`"
             :name="`${fieldPrefix}-name`"
+            data-dialog-initial-focus
             required
             maxlength="160" /></label
         ><label class="field field--wide"
