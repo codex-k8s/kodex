@@ -19,6 +19,7 @@ adoption_arguments=()
 render=""
 expected_sha=""
 preimage=""
+upgrade_readback=""
 previous_render=""
 previous_sha=""
 buildkit_profile=standard
@@ -60,6 +61,7 @@ while (($#)); do
     --render) render="${2:-}"; shift 2 ;;
     --render-sha256) expected_sha="${2:-}"; shift 2 ;;
     --preimage-directory) preimage="${2:-}"; shift 2 ;;
+    --readback-upgrade-from) [[ -n "${2:-}" ]] || fail 'guarded upgrade preimage is required'; upgrade_readback="$2"; shift 2 ;;
     --previous-render) previous_render="${2:-}"; shift 2 ;;
     --previous-render-sha256) previous_sha="${2:-}"; shift 2 ;;
     --image-policy-inputs-mode) image_policy_inputs_mode="${2:-}"; shift 2 ;;
@@ -86,6 +88,7 @@ while (($#)); do
       printf '%s\n' '  [--expected-cluster-uid <kube-system UID>; checks the target before each phase]'
       printf '%s\n' '  [--expected-installation-namespace <kodex-system UID|absent>; absent only for apply]'
       printf '%s\n' '  [--parked-queue-receipt <private-json> --parked-queue-sha256 <64-hex>; guarded same-schema upgrade/readback]'
+      printf '%s\n' '  [--readback-upgrade-from <existing-private-directory>; readback only, with original render SHA and explicit cluster scope]'
       printf '%s\n' '  [--resume-check-only; published authority resume with exact namespace and completion receipt]'
       printf '%s\n' 'Usage: portable-release.sh --mode plan|preflight|preflight-install|apply|upgrade|resume-authority-bootstrap|resume-authority-published|resume-workloads|readback --render <yaml> --render-sha256 <64-hex> [--context <exact-context>]' \
         '  [--oidc-ca-file <pem>] [--ingress-controller <name> --ingress-namespace <name>]' \
@@ -117,6 +120,40 @@ case "$clamav_storage_profile" in shared-rwx|node-local-rwo) ;; *) fail 'ClamAV 
 case "$clamav_mode" in enabled|disabled) ;; *) fail 'ClamAV mode is invalid' ;; esac
 case "$artifact_antivirus_mode" in required|disabled) ;; *) fail 'Artifact antivirus mode is invalid' ;; esac
 [[ "$expected_sha" =~ ^[a-f0-9]{64}$ ]] || fail 'exact render digest is required'
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+if [[ -n "$upgrade_readback" ]]; then
+  [[ "$mode" == readback && -z "$render$preimage$completion_receipt$completion_sha$parked_queue_receipt$parked_queue_sha$migration_adoption_dossier" &&
+     "$allow_reconciled_completion" == false ]] || fail 'guarded upgrade recovery requires readback with saved inputs'
+  # Квитанции берутся из прежней попытки. Маркер связывает её с исходным SHA рендера.
+  readback_pins=$(python3 -B - "$root/tools/install" "$upgrade_readback" "$expected_sha" <<'PYREADBACK'
+import re
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from portable_wizard import Rejected, path_of, private_directory, read_file, require
+
+def saved_digest(path):
+    raw = read_file(path, 65, private=True)
+    require(re.fullmatch(rb"[a-f0-9]{64}\n", raw), "SAVED_DIGEST_REJECTED")
+    return raw[:-1].decode("ascii")
+
+try:
+    directory = path_of(sys.argv[2])
+    private_directory(directory)
+    require(saved_digest(directory / "upgrade-started.sha256") == sys.argv[3], "UPGRADE_INTENT_MISMATCH")
+    print(saved_digest(directory / "bootstrap-completion-input.sha256") + ":" + saved_digest(directory / "parked-queue.sha256"))
+except Rejected as error:
+    raise SystemExit(f"Guarded upgrade recovery failed: {error}") from None
+except OSError:
+    raise SystemExit("Guarded upgrade recovery failed: SAVED_INPUT_UNAVAILABLE") from None
+PYREADBACK
+  )
+  IFS=: read -r completion_sha parked_queue_sha <<<"$readback_pins"
+  render="$upgrade_readback/candidate-render.yaml"
+  completion_receipt="$upgrade_readback/bootstrap-completion-input.json"
+  parked_queue_receipt="$upgrade_readback/parked-queue.json"
+  allow_reconciled_completion=true
+fi
 [[ -f "$render" && ! -L "$render" ]] || fail 'regular render file is required'
 [[ "$mode" == plan || -n "$context" ]] || fail 'exact context is required'
 [[ -z "$expected_cluster_uid" || "$expected_cluster_uid" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || fail 'cluster UID is invalid'
@@ -143,7 +180,6 @@ if [[ -n "$kubeconfig" ]]; then
 fi
 [[ -z "$migration_adoption_dossier" || "$migration_adoption_dossier" == /* ]] || fail 'migration adoption dossier must be absolute'
 [[ -z "$migration_adoption_dossier" ]] || adoption_arguments=(--migration-adoption-dossier "$migration_adoption_dossier")
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 umask 077
 temporary=$(mktemp -d)
 trap 'rm -rf -- "$temporary"' EXIT
@@ -346,6 +382,7 @@ if [[ "$mode" == apply || "$mode" == upgrade || "$mode" == resume-authority-boot
   if [[ -n "$parked_queue_receipt" ]]; then
     cp -- "$temporary/parked-queue.json" "$preimage/parked-queue.json"
     printf '%s\n' "$parked_queue_sha" > "$preimage/parked-queue.sha256"
+    printf '%s\n' "$completion_sha" > "$preimage/bootstrap-completion-input.sha256"
     sync -f -- "$preimage"
   fi
   # Preimage metadata не заменяет backup данных или разрешение на schema downgrade.
@@ -361,6 +398,7 @@ if [[ "$mode" == apply || "$mode" == upgrade || "$mode" == resume-authority-boot
     if [[ "$phase" == prepare-preflight && -n "$parked_queue_receipt" ]]; then
       printf '%s\n' "$expected_sha" > "$preimage/upgrade-started.sha256"
       sync -f -- "$preimage"
+      printf '%s\n' 'Guarded upgrade readback inputs saved in the preimage directory. Keep maintenance enabled until readback succeeds.' >&2
     fi
     if [[ "$phase" == apply && -n "$expected_installation_namespace" ]]; then
       verify_installation_namespace
