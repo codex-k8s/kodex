@@ -20,6 +20,8 @@ import type {
   SkillBundleSpecification,
   KodexMemoryRecord,
   MemoryRecordSpecification,
+  Project,
+  Run,
 } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { formatFileSize } from "@/shared/lib/file-size";
@@ -41,7 +43,7 @@ import * as api from "./api";
 import SkillImportDialog from "./SkillImportDialog.vue";
 import SkillManifestFiles from "./SkillManifestFiles.vue";
 import ContextBindingPanel from "./ContextBindingPanel.vue";
-import { memoryContentAvailable } from "./retention";
+import { memoryContentAvailable, validMemorySpecification } from "./retention";
 import { validSkillSpecification } from "./skill-import";
 import { artifacts, projects, runs, sourceRun } from "./selectors";
 import { loadCatalogProject } from "@/features/catalogs/api";
@@ -64,23 +66,20 @@ const memory = ref<KodexMemoryRecord>();
 const memoryClock = ref(Date.now());
 const expiredReads = new Set<string>();
 const project = ref(props.projectRef ?? "");
-const selectedProject = ref<AsyncEntityOption>();
+const sourceProject = ref<Project>();
+const selectedProject = computed(() =>
+  sourceProject.value ? projectOption(sourceProject.value) : undefined,
+);
 watch(
   project,
   async (reference, _previous, onCleanup) => {
-    selectedProject.value = undefined;
+    sourceProject.value = undefined;
     if (!reference) return;
     const request = new AbortController();
     onCleanup(() => request.abort());
     try {
       const value = await loadCatalogProject(reference, request.signal);
-      if (!request.signal.aborted)
-        selectedProject.value = {
-          ref: value.ref,
-          title: value.name,
-          description: value.purpose,
-          meta: value.lifecycle,
-        };
+      if (!request.signal.aborted) sourceProject.value = value;
     } catch {
       /* Недоступный Проект не заменяется чужим объектом. */
     }
@@ -153,17 +152,27 @@ const decision = ref<"APPROVE" | "REJECT">("APPROVE");
 const comment = ref("");
 const artifactValues = new Map<string, Artifact>();
 const controller = new AbortController();
-const selectedRun = ref<AsyncEntityOption>();
+const memorySourceRun = ref<Run>();
+const selectedRun = computed(() =>
+  memorySourceRun.value ? runOption(memorySourceRun.value) : undefined,
+);
+const runDateFormatter = computed(
+  () =>
+    new Intl.DateTimeFormat(i18n.locale.value, {
+      dateStyle: "medium",
+      timeStyle: "medium",
+    }),
+);
 watch(
   () => [project.value, memoryInput.value.sourceRunRef] as const,
   async ([projectRef, reference], _previous, onCleanup) => {
-    selectedRun.value = undefined;
+    memorySourceRun.value = undefined;
     if (!projectRef || !reference) return;
     const request = new AbortController();
     onCleanup(() => request.abort());
     try {
-      const option = await sourceRun(projectRef, reference, request.signal);
-      if (!request.signal.aborted) selectedRun.value = option;
+      const run = await sourceRun(projectRef, reference, request.signal);
+      if (!request.signal.aborted) memorySourceRun.value = run;
     } catch {
       /* Недоступный источник не заменяется другим запуском. */
     }
@@ -178,6 +187,15 @@ const editable = computed(
     (!item.value || item.value.state === "ACTIVE") &&
     (!memory.value ||
       memoryContentAvailable(memory.value.currentRevision, memoryClock.value)),
+);
+const canSave = computed(
+  () =>
+    editable.value &&
+    dirty.value &&
+    !!project.value &&
+    (props.kind === "skills"
+      ? validSkillSpecification(specification.value)
+      : validMemorySpecification(memoryInput.value, memoryClock.value)),
 );
 const draft = computed(() => skill.value?.draftRevision);
 const retention = computed({
@@ -263,7 +281,7 @@ async function load(): Promise<void> {
   }
 }
 async function save(): Promise<void> {
-  if (!editable.value || !project.value || !dirty.value) return;
+  if (!canSave.value) return;
   await perform(async () => {
     const wasNew = !item.value;
     if (props.kind === "skills")
@@ -394,15 +412,50 @@ async function loadArtifacts(
     nextPageToken: page.nextPageToken,
   };
 }
+function projectOption(item: Project): AsyncEntityOption {
+  return {
+    ref: item.ref,
+    title: item.name,
+    description: item.purpose,
+    meta: t(`states.${item.lifecycle}`),
+  };
+}
+async function loadProjects(
+  query: string,
+  cursor: string | undefined,
+  signal: AbortSignal,
+  pageSize = 40,
+): Promise<AsyncEntityOptionPage> {
+  const page = await projects(query, cursor, signal, pageSize);
+  return {
+    items: page.items.map(projectOption),
+    nextPageToken: page.nextPageToken,
+  };
+}
+function runOption(run: Run): AsyncEntityOption {
+  const state = t(`states.${run.state}`);
+  const createdAt = Date.parse(run.createdAt);
+  return {
+    ref: run.ref,
+    title: run.title,
+    description: run.activitySummary,
+    meta: Number.isFinite(createdAt)
+      ? `${state} · ${runDateFormatter.value.format(createdAt)}`
+      : state,
+  };
+}
 async function loadRuns(
   query: string,
   cursor: string | undefined,
   signal: AbortSignal,
   pageSize = 40,
 ): Promise<AsyncEntityOptionPage> {
-  return project.value
-    ? runs(project.value, query, cursor, signal, pageSize)
-    : { items: [] };
+  if (!project.value) return { items: [] };
+  const page = await runs(project.value, query, cursor, signal, pageSize);
+  return {
+    items: page.items.map(runOption),
+    nextPageToken: page.nextPageToken,
+  };
 }
 function addArtifact(value: unknown): void {
   const artifact =
@@ -484,12 +537,7 @@ onBeforeUnmount(() => {
       >
       <button
         class="button button--primary"
-        :disabled="
-          !editable ||
-          !dirty ||
-          !project ||
-          (kind === 'skills' && !validSkillSpecification(specification))
-        "
+        :disabled="!canSave"
         @click="save()"
       >
         <Save :size="18" />{{ $t("common.save") }}
@@ -539,7 +587,7 @@ onBeforeUnmount(() => {
       v-if="!item && !projectRef"
       :model-value="project || null"
       :selected="selectedProject"
-      :load-page="projects"
+      :load-page="loadProjects"
       :disabled="!editable"
       :trigger-label="$t('contextResources.project')"
       @update:model-value="chooseProject"
@@ -616,6 +664,7 @@ onBeforeUnmount(() => {
             :id="`${fieldPrefix}-memory-title`"
             :name="`${fieldPrefix}-memory-title`"
             maxlength="320"
+            required
         /></label>
         <div
           v-if="
@@ -640,11 +689,15 @@ onBeforeUnmount(() => {
             :load-page="loadRuns"
             :disabled="!editable || !project"
             :trigger-label="$t('contextResources.sourceRun')"
+            :placeholder="
+              project ? undefined : $t('contextResources.sourceRunNeedsProject')
+            "
             @update:model-value="
               memoryInput.sourceRunRef =
                 typeof $event === 'string' && $event ? $event : undefined
             "
           />
+          <small v-if="selectedRun?.meta">{{ selectedRun.meta }}</small>
         </label>
         <label
           >{{ $t("contextResources.retention")
@@ -656,6 +709,9 @@ onBeforeUnmount(() => {
             required
           /><small>{{ $t("contextResources.retentionHint") }}</small></label
         >
+        <p v-if="editable && dirty && !canSave" class="context-editor__hint">
+          {{ $t("contextResources.memorySaveRequirements") }}
+        </p>
       </template>
     </fieldset>
     <SkillManifestFiles

@@ -418,6 +418,7 @@ const ru = {
   },
   contextResources: {
     sourceRun: "Запуск-источник",
+    sourceRunNeedsProject: "Сначала выберите проект",
     importSkill: "Импортировать навык",
     importFiles: "Файлы",
     skillFiles: "Файлы навыка",
@@ -463,6 +464,8 @@ const ru = {
     retention: "Хранить до",
     retentionHint:
       "Обязательный срок хранения. После него содержимое памяти станет недоступным.",
+    memorySaveRequirements:
+      "Для сохранения укажите название до 160 символов, содержание до 64 КиБ и дату в пределах ближайших 366 дней.",
     archive: "Архивировать",
     restore: "Восстановить",
     purge: "Удалить безвозвратно",
@@ -5881,6 +5884,7 @@ const en = {
   },
   contextResources: {
     sourceRun: "Source run",
+    sourceRunNeedsProject: "Select a project first",
     importSkill: "Import Skill",
     importFiles: "Files",
     skillFiles: "Skill files",
@@ -5926,6 +5930,8 @@ const en = {
     retention: "Retain until",
     retentionHint:
       "Required retention deadline. After it, the memory content becomes unavailable.",
+    memorySaveRequirements:
+      "Enter a title of up to 160 characters, content of up to 64 KiB, and a date within the next 366 days.",
     archive: "Archive",
     restore: "Restore",
     purge: "Delete permanently",
