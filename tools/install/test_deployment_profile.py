@@ -1,11 +1,16 @@
 """Отрицательная матрица и сохранение security boundary для опционального render."""
 import copy
+import http.client
+import ipaddress
 import json
 from pathlib import Path
+import ssl
 import subprocess
 import unittest
+from unittest.mock import patch
 
 import yaml
+import portable_preflight as preflight
 from deployment_profile import Rejected, transform, validate, verify_proxy_controller, verify_proxy_pods, read_render_profile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,6 +22,65 @@ EXTERNAL = {"version": 1, "identity": {
     "authorization_url": "https://id.example.invalid/authorize", "token_url": "https://id.example.invalid/token",
     "client_id": "test-console", "audience": "kodex-control-api", "scope": "openid profile"},
     "public_tls": {"mode": "external", "trusted_proxy_cidrs": ["192.0.2.18/32", "2001:db8::18/128"]}}
+
+
+class ExternalIdentityPreflightTest(unittest.TestCase):
+    def setUp(self):
+        identity = EXTERNAL["identity"]
+        self.discovery = {"issuer": identity["issuer"], "jwks_uri": identity["jwks_url"],
+                          "authorization_endpoint": identity["authorization_url"],
+                          "token_endpoint": identity["token_url"], "end_session_endpoint": identity["issuer"] + "/logout",
+                          "code_challenge_methods_supported": ["S256"], "response_types_supported": ["code"]}
+        self.jwks = {"keys": [{"kty": "RSA", "alg": "RS256", "kid": "fixture", "n": "AQ", "e": "AQAB"}]}
+        self.address = ipaddress.ip_address("192.0.2.17")
+
+    def test_external_identity_uses_pinned_address_and_verified_tls(self):
+        with patch.object(preflight, "resolve_exact", return_value={self.address}), \
+             patch.object(preflight.ssl, "create_default_context") as trust, \
+             patch.object(preflight, "fetch_json", side_effect=[self.discovery, self.jwks]) as fetch:
+            preflight.verify_external_identity(EXTERNAL, "/private/fixture-ca.pem")
+        trust.assert_called_once_with(cafile="/private/fixture-ca.pem")
+        self.assertEqual(trust.return_value.minimum_version, ssl.TLSVersion.TLSv1_3)
+        self.assertEqual([call.args for call in fetch.call_args_list], [
+            (EXTERNAL["identity"]["issuer"] + "/.well-known/openid-configuration", trust.return_value, self.address),
+            (EXTERNAL["identity"]["jwks_url"], trust.return_value, self.address),
+        ])
+
+    def test_dependency_failures_report_closed_codes(self):
+        with patch.object(preflight.subprocess, "run", side_effect=subprocess.TimeoutExpired("resolver", 10)):
+            with self.assertRaisesRegex(Rejected, "^OIDC_DNS_FAILED$"):
+                preflight.resolve_exact("id.example.invalid")
+        with patch.object(preflight, "resolve_exact", return_value={self.address, ipaddress.ip_address("192.0.2.99")}), \
+             patch.object(preflight, "fetch_json") as fetch:
+            with self.assertRaisesRegex(Rejected, "^OIDC_DNS_OUTSIDE_ALLOWLIST$"):
+                preflight.verify_external_identity(EXTERNAL, "/private/fixture-ca.pem")
+            fetch.assert_not_called()
+        with patch.object(preflight, "resolve_exact", return_value={self.address}), \
+             patch.object(preflight.ssl, "create_default_context", side_effect=ssl.SSLError("raw fixture message")):
+            with self.assertRaisesRegex(Rejected, "^OIDC_CA_REJECTED$"):
+                preflight.verify_external_identity(EXTERNAL, "/private/fixture-ca.pem")
+        failures = ((ssl.SSLCertVerificationError("raw fixture message"), "OIDC_CERTIFICATE_REJECTED"),
+                    (ssl.SSLError("raw fixture message"), "OIDC_TLS_REJECTED"),
+                    (TimeoutError("raw fixture message"), "OIDC_CONNECTION_UNAVAILABLE"),
+                    (http.client.BadStatusLine("raw fixture message"), "OIDC_DOCUMENT_REJECTED"))
+        with patch.object(preflight, "resolve_exact", return_value={self.address}), \
+             patch.object(preflight.ssl, "create_default_context"):
+            for error, code in failures:
+                with self.subTest(code=code), patch.object(preflight, "fetch_json", side_effect=error):
+                    with self.assertRaisesRegex(Rejected, f"^{code}$"):
+                        preflight.verify_external_identity(EXTERNAL, "/private/fixture-ca.pem")
+
+    def test_invalid_discovery_and_jwks_shapes_are_rejected(self):
+        for discovery, jwks, code in (
+            ([], self.jwks, "OIDC_DOCUMENT_REJECTED"),
+            (self.discovery, [], "OIDC_DOCUMENT_REJECTED"),
+            (self.discovery | {"code_challenge_methods_supported": "S256"}, self.jwks, "OIDC_PKCE_CODE_REQUIRED"),
+            (self.discovery | {"response_types_supported": "code"}, self.jwks, "OIDC_PKCE_CODE_REQUIRED"),
+            (self.discovery, {"keys": [17, *self.jwks["keys"]]}, "OIDC_SIGNING_KEYS_REQUIRED"),
+            (self.discovery | {"issuer": "https://different.example.invalid"}, self.jwks, "OIDC_DISCOVERY_MISMATCH"),
+        ):
+            with self.subTest(code=code), self.assertRaisesRegex(Rejected, f"^{code}$"):
+                preflight.verify_documents(EXTERNAL, discovery, jwks)
 
 
 class ProfileTest(unittest.TestCase):

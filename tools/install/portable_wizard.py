@@ -21,6 +21,7 @@ import yaml
 import bootstrap_completion
 import clamav_profile
 import image_policy_inputs
+from portable_preflight import DEPENDENCY_FAILURE_HELP, PREFLIGHT_REJECTION
 
 ROOT = Path(__file__).resolve().parents[2]
 FORMAT = "kodex.portable-wizard/v1"
@@ -277,6 +278,17 @@ def invoke_installer(config, mode, state, *, target, completion=None):
                 except subprocess.TimeoutExpired:
                     os.killpg(process.pid, signal.SIGKILL)
                 raise
+        if result and mode in ("preflight", "preflight-install"):
+            # Журнал может содержать значения среды. В терминал переходит только закрытый код.
+            limit = 8192
+            log.seek(max(0, os.fstat(log.fileno()).st_size - limit))
+            prefix = PREFLIGHT_REJECTION + " "
+            for line in reversed(log.read(limit).decode("ascii", errors="replace").splitlines()):
+                if line.startswith(prefix):
+                    code = line.removeprefix(prefix)
+                    if code in DEPENDENCY_FAILURE_HELP:
+                        raise Rejected(code)
+                    break
         require(result == 0, mode.upper().replace("-", "_") + "_FAILED")
         log.seek(0)
         keywords = {"plan": "PLANNED", "preflight": "PREFLIGHT_PASSED",
@@ -815,7 +827,7 @@ def main():
         return 0
     except Rejected as error:
         print(f"Portable wizard rejected: {error}", file=sys.stderr)
-        help_text = {
+        help_text = DEPENDENCY_FAILURE_HELP.get(str(error)) or {
             "RENDER_FILE_UNAVAILABLE": "Проверьте путь к render.yaml и права чтения файла.",
             "RENDER_DIGEST_MISMATCH": "Сверьте SHA-256 с ведомостью поставки используемого render.",
             "KUBECONFIG_FILE_UNAVAILABLE": "Укажите читаемый kubeconfig текущего пользователя с правами 0600.",
