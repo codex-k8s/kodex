@@ -4,8 +4,8 @@ title: Runtime, сессии и запуски
 type: architecture
 status: approved
 owner: architect
-version: 1.2.1
-updated: 2026-10-04
+version: 1.2.2
+updated: 2026-12-05
 ---
 
 # Runtime, сессии и запуски
@@ -41,6 +41,15 @@ Raw MCP request/response, prompt, provider payload, file body и secret material
 не входят ни в RunEvent, ни в outbox envelope. Frontend получает готовые
 nodes/edges/state/nextActions от control-plane и не выводит causality или
 terminal state локально.
+
+Для `get_configuration_catalog` журнал помощника показывает, запрашивался ли
+индекс или конкретные схемы. Для выбора схем сохраняются только до четырёх
+уникальных названий операций из каталога текущего хода. Результат версии 1
+содержит число доступных операций и уникальные названия фактически
+возвращённых схем. Поисковые строки, идентификаторы ресурсов и тела схем
+остаются за пределами проекции. Для отдельных категорий каталога действуют
+прежние ограничения на показ вида и координат страницы. Журнал запуска и
+чаты помощников отображают эти записи через один компонент.
 
 ## RuntimeRevision
 

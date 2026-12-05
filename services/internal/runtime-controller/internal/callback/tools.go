@@ -181,31 +181,12 @@ func configurationCatalog(input runtimecontract.RunnerInput, arguments map[strin
 	operationTypes := assistantOperationTypesFromSchemas(allSchemas)
 	schemas := make([]map[string]any, 0, maximumAssistantDiscoveredSchemas)
 	if raw, selected := arguments["operation_types"]; selected {
-		requested, ok := raw.([]any)
-		if !ok || len(requested) > maximumAssistantDiscoveredSchemas {
-			return nil, errAssistantCatalogSelection
-		}
-		allowed := make(map[string]struct{}, len(operationTypes))
-		for _, kind := range operationTypes {
-			allowed[kind] = struct{}{}
-		}
-		selectedTypes := make(map[string]struct{}, len(requested))
-		for _, value := range requested {
-			kind, ok := value.(string)
-			if !ok {
-				return nil, errAssistantCatalogSelection
-			}
-			if _, permitted := allowed[kind]; !permitted {
-				return nil, errAssistantCatalogSelection
-			}
-			if _, duplicate := selectedTypes[kind]; duplicate {
-				return nil, errAssistantCatalogSelection
-			}
-			selectedTypes[kind] = struct{}{}
+		requested, err := assistantCatalogOperationSelection(raw, operationTypes)
+		if err != nil {
+			return nil, err
 		}
 		for _, schema := range allSchemas {
-			kind := assistantSchemaType(schema)
-			if _, requested := selectedTypes[kind]; requested {
+			if slices.Contains(requested, assistantSchemaType(schema)) {
 				schemas = append(schemas, schema)
 			}
 		}
