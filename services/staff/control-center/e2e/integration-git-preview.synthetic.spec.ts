@@ -319,3 +319,90 @@ test("synthetic: предпросмотр Git показывает действ�
   expect(applyRequests).toBe(1);
   expect(failures).toEqual([]);
 });
+
+test("synthetic: ошибка учётных данных ведёт к доступному подключению", async ({
+  page,
+}) => {
+  const failures: string[] = [];
+  page.on("pageerror", (error) => failures.push(error.message));
+  const connectionRef = "connection_fixture";
+  const configuration: ManagedConfiguration = {
+    ref: "configuration",
+    version: 3,
+    kind: "INTEGRATION_DEFINITION",
+    name: "Проверка Git",
+    archived: false,
+    nextActions: [],
+    managedBy: "UI",
+    source: "control-center",
+    sourceRevision: "",
+    updatedAt: "2026-09-05T00:00:00Z",
+    gitSource: {
+      ref: "source_fixture",
+      version: 2,
+      generation: 1,
+      connectionRef,
+      providerKey: "github",
+      repositoryRef: "example/repository",
+      refName: "a".repeat(40),
+      path: "integration.yaml",
+      state: "SYNC_BLOCKED",
+      failureCode: "CREDENTIAL_REJECTED",
+      previewConfigurationVersion: 3,
+    },
+  };
+  let canReadConnection = true;
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+    if (
+      url.pathname === "/api/v1/managed-configurations/configuration/revisions"
+    ) {
+      await route.fulfill({ json: { configuration, items: [], total: 0 } });
+      return;
+    }
+    if (url.pathname === `/api/v1/integration-connections/${connectionRef}`) {
+      if (!canReadConnection) {
+        await route.fulfill({ status: 403, json: { status: 403 } });
+        return;
+      }
+      await route.fulfill({
+        json: {
+          ref: connectionRef,
+          version: 12,
+          name: "Рабочее подключение",
+          definitionKey: "github",
+        },
+      });
+      return;
+    }
+    if (url.pathname.startsWith("/api/")) {
+      failures.push(`Unexpected API ${url.pathname}`);
+      await route.fulfill({ status: 404, json: {} });
+      return;
+    }
+    await forwardSyntheticStaticRequest(route);
+  });
+
+  await page.goto("/e2e/fixtures/impact.html?kind=integration-git");
+  const sourcePanel = page.getByRole("region", { name: "Источник Git" });
+  const link = sourcePanel.getByRole("link", { name: "Рабочее подключение" });
+  await expect(sourcePanel).toContainText(
+    "Учётные данные подключения не прошли проверку",
+  );
+  await expect(link).toHaveAttribute(
+    "href",
+    `/integrations?connectionRef=${connectionRef}`,
+  );
+  await expect(sourcePanel).not.toContainText(connectionRef);
+  await expect(
+    page.getByRole("button", { name: "Опубликовать из Git" }),
+  ).toHaveCount(0);
+
+  canReadConnection = false;
+  await page.reload();
+  await expect(sourcePanel).toContainText("Сведения о подключении недоступны");
+  await expect(sourcePanel).not.toContainText(connectionRef);
+  await expect(link).toHaveCount(0);
+  expect(failures).toEqual([]);
+});

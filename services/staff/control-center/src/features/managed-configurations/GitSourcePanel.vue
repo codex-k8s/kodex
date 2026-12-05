@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ManagedConfiguration } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  IntegrationConnection,
+  ManagedConfiguration,
+} from "@/shared/api/generated/openapi/types.gen";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
@@ -38,6 +41,38 @@ const refName = ref("");
 const path = ref("");
 const format = ref<"JSON" | "YAML">("YAML");
 const source = computed(() => props.configuration.gitSource);
+const connection = ref<IntegrationConnection>();
+const readingConnection = ref(false);
+const providerLabel = computed(() => {
+  switch (source.value?.providerKey) {
+    case "github":
+      return "GitHub";
+    case "gitlab":
+      return "GitLab";
+    default:
+      return t("gitSource.title");
+  }
+});
+watch(
+  [() => source.value?.connectionRef, () => source.value?.providerKey],
+  async ([connectionRef, provider], _, onCleanup) => {
+    connection.value = undefined;
+    readingConnection.value = Boolean(connectionRef);
+    if (!connectionRef) return;
+    const read = new AbortController();
+    onCleanup(() => read.abort());
+    try {
+      const current = await gitSourceConnection(connectionRef, read.signal);
+      if (!read.signal.aborted && current.definitionKey === provider)
+        connection.value = current;
+    } catch {
+      // Недоступное подключение скрыто, сведения об источнике остаются читаемыми.
+    } finally {
+      if (!read.signal.aborted) readingConnection.value = false;
+    }
+  },
+  { immediate: true },
+);
 const usesPreview = computed(
   () =>
     props.configuration.kind === "INTEGRATION_DEFINITION" &&
@@ -212,7 +247,20 @@ async function run(
       </dd>
       <dd v-else>{{ source.state }}</dd>
       <dt>{{ t("gitSource.connection") }}</dt>
-      <dd>{{ source.providerKey }} · {{ source.connectionRef }}</dd>
+      <dd>
+        {{ providerLabel }} ·
+        <RouterLink
+          v-if="connection"
+          :to="{
+            name: 'integrations',
+            query: { connectionRef: connection.ref },
+          }"
+        >
+          {{ connection.name }}
+        </RouterLink>
+        <span v-else-if="readingConnection">{{ t("common.loading") }}</span>
+        <span v-else>{{ t("gitSource.connectionDetailsUnavailable") }}</span>
+      </dd>
       <dt>{{ t("gitSource.repository") }}</dt>
       <dd>{{ source.repositoryRef }}</dd>
       <dt>{{ t("gitSource.ref") }}</dt>
@@ -241,7 +289,8 @@ async function run(
         ><dt>{{ t("gitSource.failure") }}</dt>
         <dd>
           {{
-            source.previewConfigurationVersion
+            source.previewConfigurationVersion ||
+            source.failureCode === "CREDENTIAL_REJECTED"
               ? t(`gitSource.previewFailure.${source.failureCode}`)
               : source.failureCode
           }}
