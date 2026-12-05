@@ -75,6 +75,12 @@ export const workflowResultMessages = {
     result: "Результат {number}",
     kind: "Тип результата",
     fileName: "Имя файла",
+    fileNameIssues: {
+      required: "Укажите имя отдельного файла, например triage.md.",
+      format: "Укажите имя файла без пути. Максимальная длина — 160 байт.",
+      reserved:
+        "Это имя используется платформой. Укажите другое имя, например triage.md.",
+    },
     mediaType: "Тип содержимого",
     repository: "Репозиторий, организация/имя",
     subject: "Этап, результат которого проверяется",
@@ -171,6 +177,12 @@ export const workflowResultMessages = {
     result: "Result {number}",
     kind: "Result type",
     fileName: "File name",
+    fileNameIssues: {
+      required: "Enter the name of a separate file, such as triage.md.",
+      format: "Enter a file name without a path. The limit is 160 bytes.",
+      reserved:
+        "The platform uses this name. Choose another name, such as triage.md.",
+    },
     mediaType: "Media type",
     repository: "Repository, owner/name",
     subject: "Stage whose result is checked",
