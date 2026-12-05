@@ -16,23 +16,27 @@ function initials(name: string): string {
 
 <template>
   <div class="project-agent-list" role="list">
-    <RouterLink
+    <div
       v-for="agent in agents"
       :key="agent.ref"
-      class="project-agent-list__item"
-      :to="`/projects/${encodeURIComponent(agent.projectRef)}/agents/${encodeURIComponent(agent.ref)}`"
+      class="project-agent-list__cell"
       role="listitem"
     >
-      <span class="project-agent-list__avatar" aria-hidden="true">
-        <img v-if="agent.avatarUrl" :src="agent.avatarUrl" alt="" />
-        <span v-else>{{ initials(agent.name) }}</span>
-      </span>
-      <span class="project-agent-list__copy">
-        <strong>{{ agent.name }}</strong>
-        <small>{{ agent.purpose || agent.roleDescription }}</small>
-      </span>
-      <StatusBadge :state="agent.state" />
-    </RouterLink>
+      <RouterLink
+        class="project-agent-list__item"
+        :to="`/projects/${encodeURIComponent(agent.projectRef)}/agents/${encodeURIComponent(agent.ref)}`"
+      >
+        <span class="project-agent-list__avatar" aria-hidden="true">
+          <img v-if="agent.avatarUrl" :src="agent.avatarUrl" alt="" />
+          <span v-else>{{ initials(agent.name) }}</span>
+        </span>
+        <span class="project-agent-list__copy">
+          <strong>{{ agent.name }}</strong>
+          <small>{{ agent.purpose || agent.roleDescription }}</small>
+        </span>
+        <StatusBadge :state="agent.state" />
+      </RouterLink>
+    </div>
   </div>
 </template>
 
@@ -42,6 +46,10 @@ function initials(name: string): string {
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 1px;
   background: var(--hairline);
+}
+.project-agent-list__cell {
+  display: grid;
+  min-width: 0;
 }
 .project-agent-list__item {
   display: grid;

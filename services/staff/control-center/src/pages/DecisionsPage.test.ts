@@ -541,6 +541,10 @@ describe("DecisionsPage", () => {
     const html = await renderToString(app);
 
     expect(html).toContain("Продажи");
+    expect(html).toMatch(
+      /<div[^>]*role="listitem"[^>]*><button[^>]*class="decision-row/,
+    );
+    expect(html).not.toMatch(/<button[^>]*role="listitem"/);
     expect(html).toContain("Согласование коммерческого предложения");
     expect(html).toContain("Проверены цена, срок и состав работ.");
     expect(html).toContain(
