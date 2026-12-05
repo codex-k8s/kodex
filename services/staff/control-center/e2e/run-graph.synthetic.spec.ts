@@ -1,5 +1,74 @@
 import { expect, test } from "@playwright/test";
 
+import {
+  forwardSyntheticStaticRequest,
+  handleSyntheticRuntimeRequest,
+} from "./synthetic-runtime-route";
+
+test("Фрагмент чтения запрашивается при раскрытии и исчезает при закрытии", async ({
+  page,
+}) => {
+  const failures: string[] = [];
+  let reads = 0;
+  const text =
+    '<b data-fixture-marker="plain">Строка для проверки</b>\nВторая строка';
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+    if (
+      url.pathname ===
+      "/api/v1/runs/run_example/events/evt_tool_end/file-read-preview"
+    ) {
+      expect(route.request().method()).toBe("GET");
+      const headers = { "Cache-Control": "no-store" };
+      reads++;
+      if (reads === 1) {
+        await route.fulfill({
+          status: 404,
+          headers,
+          json: { code: "NOT_FOUND", status: 404 },
+        });
+        return;
+      }
+      await route.fulfill({
+        headers,
+        json: { fileName: "заметка.txt", fileRevision: 7, text },
+      });
+      return;
+    }
+    await forwardSyntheticStaticRequest(route);
+  });
+  await page.goto("/e2e/fixtures/run-graph.html?fileRead=1");
+  await page.getByRole("button", { name: "Ход работы всего запуска" }).click();
+  const dialog = page.getByRole("dialog", { name: "Ход работы всего запуска" });
+  const details = dialog.getByLabel("Подробности: Чтение файла");
+  await details.click();
+  const open = dialog.getByRole("button", { name: "Показать фрагмент" });
+  await expect(open).toBeVisible();
+  expect(reads).toBe(0);
+  await open.click();
+  await expect(
+    dialog.getByRole("status").filter({ hasText: "Фрагмент недоступен." }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Повторить", exact: true }).click();
+  await expect(dialog.getByText("заметка.txt, версия 7")).toBeVisible();
+  const excerpt = dialog.getByLabel("Прочитанный фрагмент");
+  await expect(excerpt.locator("code")).toHaveText(text);
+  await expect(excerpt.locator("[data-fixture-marker]")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Скрыть фрагмент" }).click();
+  await expect(excerpt).toHaveCount(0);
+  await open.click();
+  await expect(excerpt).toBeVisible();
+  expect(reads).toBe(3);
+  await details.click();
+  await expect(excerpt).toHaveCount(0);
+  await details.click();
+  await expect(open).toBeVisible();
+  expect(reads).toBe(3);
+  expect(failures).toEqual([]);
+});
+
 for (const large of [false, true]) {
   test(`Граф: локальные возвраты, ходы и навигация ${large ? "большой" : "малый"}`, async ({
     page,

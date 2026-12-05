@@ -103,7 +103,7 @@ func TestReadFileReceiptRejectsBindingAndMalformedMetadata(t *testing.T) {
 			r.evidence.receipt.FileVersion++
 		}},
 		{"unsafe file version", func(_ *runtimecontract.RunnerInput, _ map[string]any, r *fileReadToolResult) {
-			r.evidence.receipt.FileVersion = maximumFileReadReceiptInteger + 1
+			r.evidence.receipt.FileVersion = runtimecontract.MaximumFileReadPageInteger + 1
 		}},
 		{"size", func(_ *runtimecontract.RunnerInput, _ map[string]any, r *fileReadToolResult) {
 			r.evidence.receipt.SizeBytes++
@@ -171,7 +171,7 @@ func TestReadFileReceiptPreservesWireAndContainsOnlyWhitelistedMetadata(t *testi
 	}
 	projection := fixture.owner.projections[0]
 	var receipt map[string]any
-	if json.Unmarshal([]byte(projection.GetSafeResult()), &receipt) != nil || len(receipt) != 15 || len(projection.GetSafeResult()) > maximumFileReadReceiptBytes || projection.GetState() != cp.RunToolCallState_RUN_TOOL_CALL_STATE_SUCCEEDED {
+	if json.Unmarshal([]byte(projection.GetSafeResult()), &receipt) != nil || len(receipt) != 15 || len(projection.GetSafeResult()) > runtimecontract.MaximumFileReadPageReceiptBytes || projection.GetState() != cp.RunToolCallState_RUN_TOOL_CALL_STATE_SUCCEEDED {
 		t.Fatal("successful projection is not bounded whitelist metadata")
 	}
 	for _, key := range []string{"version", "kind", "catalog_ref", "catalog_digest", "purpose", "entry_ref", "artifact_ref", "file_revision", "file_version", "size_bytes", "offset_bytes", "next_offset_bytes", "eof", "source_digest", "chunk_digest"} {
@@ -210,13 +210,13 @@ func TestReadFileReceiptFailureNeverPublishesMetadata(t *testing.T) {
 // valid metadata pins/versions в пределах прежнего two-thousand-byte receipt budget
 // без body text/private authority fields.
 func TestReadFileReceiptMaximumMetadataFitsExistingSafeResultBudget(t *testing.T) {
-	receipt := fileReadReceipt{Version: 1, Kind: fileReadReceiptKind, CatalogRef: "vfc_" + strings.Repeat("x", 92), CatalogDigest: strings.Repeat("a", 64),
+	receipt := runtimecontract.FileReadPageReceipt{Version: 1, Kind: runtimecontract.FileReadPageReceiptKind, CatalogRef: "vfc_" + strings.Repeat("x", 92), CatalogDigest: strings.Repeat("a", 64),
 		Purpose: runtimecontract.FilePurposeWorkspaceInput, EntryRef: runtimeFileFixtureEntry, ArtifactRef: "art_" + strings.Repeat("x", 92),
-		FileRevision: maximumFileReadReceiptInteger, FileVersion: maximumFileReadReceiptInteger, SizeBytes: runtimecontract.MaximumArtifactTransferBytes,
+		FileRevision: runtimecontract.MaximumFileReadPageInteger, FileVersion: runtimecontract.MaximumFileReadPageInteger, SizeBytes: runtimecontract.MaximumArtifactTransferBytes,
 		OffsetBytes: runtimecontract.MaximumArtifactTransferBytes, NextOffsetBytes: runtimecontract.MaximumArtifactTransferBytes, EOF: true,
 		SourceDigest: "sha256:" + strings.Repeat("a", 64), ChunkDigest: readFixtureDigest(nil)}
 	raw, err := json.Marshal(receipt)
-	if err != nil || len(raw) > maximumFileReadReceiptBytes {
+	if err != nil || len(raw) > runtimecontract.MaximumFileReadPageReceiptBytes {
 		t.Fatal("maximum valid metadata exceeds the existing safe result budget")
 	}
 }

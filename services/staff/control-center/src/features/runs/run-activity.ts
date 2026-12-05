@@ -30,6 +30,7 @@ export interface RunActivityItem {
   state?: RunEvent["nodeState"] | RunEvent["runState"];
   messageKind?: RunEvent["messageKind"];
   toolCall?: RunEvent["toolCall"];
+  fileReadSource?: { runRef: string; eventRef: string };
   artifactRef?: string;
   artifact?: Artifact;
   execution?: RunEvent["execution"];
@@ -402,6 +403,12 @@ export function buildRunTranscriptItems(
       state: event.nodeState ?? event.runState,
       messageKind: callback ? "INTERMEDIATE_MESSAGE" : event.messageKind,
       toolCall: tool,
+      fileReadSource:
+        tool?.tool === "read_file" &&
+        tool.state === "SUCCEEDED" &&
+        event.type === "TOOL_CALL_RECORDED"
+          ? { runRef: event.runRef, eventRef: event.ref }
+          : undefined,
       modelMeasurement:
         scope &&
         event.modelMeasurement &&

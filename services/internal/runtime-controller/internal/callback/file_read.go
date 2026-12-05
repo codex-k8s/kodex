@@ -105,7 +105,7 @@ func (server *Server) readFile(ctx context.Context, input runtimecontract.Runner
 	// проверки; JSON ответа или аргументов не может восстановить private evidence.
 	return fileReadToolResult{wire: result, evidence: &fileReadEvidence{
 		leaseRef: input.LeaseRef, fence: input.LeaseFence, generation: input.LeaseGeneration,
-		receipt: fileReadReceipt{Version: 1, Kind: fileReadReceiptKind,
+		receipt: runtimecontract.FileReadPageReceipt{Version: 1, Kind: runtimecontract.FileReadPageReceiptKind,
 			CatalogRef: input.FileCatalog.Ref, CatalogDigest: input.FileCatalog.Digest,
 			Purpose: strings.TrimPrefix(purpose.String(), "RUNTIME_FILE_PURPOSE_"), EntryRef: metadata.GetEntryRef(), ArtifactRef: metadata.GetArtifactRef(),
 			FileRevision: metadata.GetRevision(), FileVersion: metadata.GetVersion(), SizeBytes: pin.size,

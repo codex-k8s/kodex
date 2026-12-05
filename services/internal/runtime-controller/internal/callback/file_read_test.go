@@ -312,9 +312,9 @@ func TestReadFileConsumesWholeVerifiedSourceInContiguousPages(t *testing.T) {
 				fixture.owner.mu.Lock()
 				projection := fixture.owner.projections[len(fixture.owner.projections)-1]
 				fixture.owner.mu.Unlock()
-				var receipt fileReadReceipt
+				var receipt runtimecontract.FileReadPageReceipt
 				if json.Unmarshal([]byte(projection.GetSafeResult()), &receipt) != nil || projection.GetRevision() != 2 ||
-					receipt.Version != 1 || receipt.Kind != fileReadReceiptKind || receipt.CatalogRef != fixture.input.FileCatalog.Ref ||
+					receipt.Version != 1 || receipt.Kind != runtimecontract.FileReadPageReceiptKind || receipt.CatalogRef != fixture.input.FileCatalog.Ref ||
 					receipt.CatalogDigest != fixture.input.FileCatalog.Digest || receipt.Purpose != runtimecontract.FilePurposeProject ||
 					receipt.EntryRef != fixture.owner.file.EntryRef || receipt.ArtifactRef != fixture.owner.file.ArtifactRef ||
 					receipt.FileRevision != fixture.owner.file.Revision || receipt.FileVersion != fixture.owner.file.Version ||

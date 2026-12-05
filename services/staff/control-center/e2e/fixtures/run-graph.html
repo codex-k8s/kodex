@@ -12,6 +12,14 @@
       import { i18n } from "../../src/app/i18n/index";
       import "../../src/app/styles/base.css";
       import RunGraphFixture from "./RunGraphFixture.vue";
+      if (new URLSearchParams(location.search).has("fileRead")) {
+        const { loadRuntimeConfig } =
+          await import("../../src/shared/config/runtime");
+        const { configureApiClient } =
+          await import("../../src/shared/api/client");
+        await loadRuntimeConfig();
+        configureApiClient();
+      }
       createApp(RunGraphFixture).use(i18n).mount("#app");
     </script>
   </body>

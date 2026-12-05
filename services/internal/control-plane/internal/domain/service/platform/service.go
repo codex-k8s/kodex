@@ -1065,6 +1065,22 @@ func (service *Service) DownloadArtifactRevision(ctx context.Context, p value.Pr
 	return service.repository.DownloadArtifactRevision(ctx, p, ref, revisionRef, purpose)
 }
 
+// PreviewRunFileRead resolves the current actor and passes only run and event locators to the
+// owner. File identity and byte ranges are chosen by the saved successful tool receipt.
+// PreviewRunFileRead разрешает текущего субъекта и передаёт владельцу только ссылки запуска
+// и события. Файл и диапазон байтов выбираются по сохранённой квитанции успешного вызова.
+func (service *Service) PreviewRunFileRead(ctx context.Context, p value.Principal, runRef, eventRef string) (entity.RunFileReadPreview, error) {
+	p, err := service.principal(ctx, p)
+	if err != nil {
+		return entity.RunFileReadPreview{}, err
+	}
+	if len(runRef) < 8 || len(runRef) > 96 || len(eventRef) < 8 || len(eventRef) > 96 ||
+		!strings.HasPrefix(runRef, "run_") || !strings.HasPrefix(eventRef, "evt_") {
+		return entity.RunFileReadPreview{}, errs.ErrInvalid
+	}
+	return service.repository.PreviewRunFileRead(ctx, p, runRef, eventRef)
+}
+
 // GetArtifactImpact resolves the principal, trims artifact reference and action and permits only DELETE or PURGE for a nonempty reference before reading impact.
 // GetArtifactImpact разрешает субъекта, обрезает внешние пробелы ссылки файла и действия и допускает только DELETE либо PURGE для непустой ссылки перед чтением влияния.
 func (service *Service) GetArtifactImpact(ctx context.Context, p value.Principal, ref, action string) (entity.ArtifactImpact, error) {

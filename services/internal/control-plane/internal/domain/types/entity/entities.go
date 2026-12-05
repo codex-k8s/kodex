@@ -993,6 +993,15 @@ type RunToolCall struct {
 	Revision       int64          `json:"revision,omitempty"`
 }
 
+// RunFileReadPreview is the on-demand UTF-8 excerpt from the exact authorized file revision.
+// Its text is excluded from all durable activity projections.
+// RunFileReadPreview содержит запрошенный фрагмент UTF-8 из точной разрешённой ревизии файла.
+// Текст не добавляется в сохраняемую историю работы.
+type RunFileReadPreview struct {
+	FileName, Text string
+	Revision       int64
+}
+
 // RunEvent combines exact aggregate/node/resource links, event sequence/graph revision, timestamps,
 // actor and optional tool/delta views; storing the shape alone does not publish a domain event or
 // validate routing.

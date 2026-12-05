@@ -1011,6 +1011,11 @@ type Repository interface {
 	// DownloadArtifactRevision разрешает точный набор артефакта, ревизии и назначения чтения до возврата
 	// закрываемого потока вместо незаметной подстановки latest content.
 	DownloadArtifactRevision(context.Context, value.Principal, string, string, string) (ArtifactDownload, error)
+	// PreviewRunFileRead reads one verified excerpt for the exact authorized run-family event.
+	// Both run and artifact authority must hold, and no content is persisted to an event.
+	// PreviewRunFileRead читает проверенный фрагмент точного события разрешённого семейства запусков.
+	// Нужны полномочия на запуск и файл, содержимое не сохраняется в событии.
+	PreviewRunFileRead(context.Context, value.Principal, string, string) (entity.RunFileReadPreview, error)
 	// PurgeArtifact executes the scoped versioned purge against the exact impact digest and returns
 	// lifecycle state; object deletion/readback and durable finalization can fail, so a proposal is not
 	// completion.

@@ -131,6 +131,7 @@ service PlatformQueryService {
   rpc GetRuntimeSecretImpact(GetRuntimeSecretImpactRequest) returns (GetRuntimeSecretImpactResponse);
   rpc ListInteractionIdentities(ListInteractionIdentitiesRequest) returns (ListInteractionIdentitiesResponse);
   rpc GetBranding(GetBrandingRequest) returns (GetBrandingResponse);
+  rpc PreviewRunFileRead(PreviewRunFileReadRequest) returns (PreviewRunFileReadResponse);
 }
 
 service PlatformCommandService {
@@ -10466,4 +10467,19 @@ message ReleaseUpdateStatus {
   google.protobuf.Timestamp checked_at = 3;
   string current_tag = 4;
   string candidate_tag = 5;
+}
+
+message PreviewRunFileReadRequest {
+  // Ссылки только выбирают события внутри доступного семейства запусков.
+  string run_ref = 1;
+  string event_ref = 2;
+}
+
+message PreviewRunFileReadResponse {
+  string run_ref = 1;
+  string event_ref = 2;
+  string file_name = 3;
+  int64 file_revision = 4;
+  // Не более 16384 байт проверенного текста UTF-8 из точной квитанции.
+  string text = 5;
 }

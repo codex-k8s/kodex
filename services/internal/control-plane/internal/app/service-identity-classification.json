@@ -1994,6 +1994,19 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.query.run-file-reads.get",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "trusted_binding": {
+        "actor_mode": "USER_CREDENTIAL_REQUIRED",
+        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
+        "full_method": "/controlplane.v1.PlatformQueryService/PreviewRunFileRead",
+        "operation_id": "platform.query.run-file-reads.get",
+        "permission": "platform.query.run-file-reads.get",
+        "project_required": false
+      },
+      "trusted_binding_sha256": "4de74e13d9d44ed148f18d99aeaa29b8a380f370904d0d7b1bd76b6430adbb10"
+    },
+    {
       "operation_id": "platform.query.runtime-revisions.diff",
       "source_binding_sha256": "2d6789c4040c355c8c571815fe8786c7a485434131c814b725ad1a99a7b98bef",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"

@@ -63,6 +63,10 @@ const operationApprovalPolicyRevision uint64 = 115
 // integrationGitPreviewPolicyRevision добавляет только команду применения предпросмотра интеграции из Git.
 const integrationGitPreviewPolicyRevision uint64 = 116
 
+// runFileReadPreviewPolicyRevision adds only the owner-verified fragment read method.
+// runFileReadPreviewPolicyRevision добавляет только чтение проверенного владельцем фрагмента.
+const runFileReadPreviewPolicyRevision uint64 = 117
+
 // document is the versioned policy envelope written as JSON.
 // document задаёт версионированную оболочку политики в JSON.
 type document struct {
@@ -147,7 +151,7 @@ func main() {
 	if *output == "" || *oidcIssuer == "" || *oidcAudience == "" {
 		fatal("output path, OIDC issuer and audience are required")
 	}
-	if *policyRevision < publishedPolicyRevision || *policyRevision > integrationGitPreviewPolicyRevision {
+	if *policyRevision < publishedPolicyRevision || *policyRevision > runFileReadPreviewPolicyRevision {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
@@ -168,6 +172,9 @@ func main() {
 	}
 	if *policyRevision < integrationGitPreviewPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.ApplyIntegrationGitSourcePreviewOperation)
+	}
+	if *policyRevision < runFileReadPreviewPolicyRevision {
+		delete(gatewayOperations, controlplaneclient.PreviewRunFileReadOperation)
 	}
 	if *policyRevision >= fileCleanupRepairPolicyRevision {
 		gatewayOperations[controlplaneclient.KubernetesFileCleanupRepairOperation] = controlplanev1.ManagedKubernetesFileService_RepairManagedKubernetesFileCleanup_FullMethodName

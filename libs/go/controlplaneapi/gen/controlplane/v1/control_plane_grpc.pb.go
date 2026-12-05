@@ -125,6 +125,7 @@ const (
 	PlatformQueryService_GetRuntimeSecretImpact_FullMethodName                        = "/controlplane.v1.PlatformQueryService/GetRuntimeSecretImpact"
 	PlatformQueryService_ListInteractionIdentities_FullMethodName                     = "/controlplane.v1.PlatformQueryService/ListInteractionIdentities"
 	PlatformQueryService_GetBranding_FullMethodName                                   = "/controlplane.v1.PlatformQueryService/GetBranding"
+	PlatformQueryService_PreviewRunFileRead_FullMethodName                            = "/controlplane.v1.PlatformQueryService/PreviewRunFileRead"
 )
 
 // PlatformQueryServiceClient is the client API for PlatformQueryService service.
@@ -242,6 +243,7 @@ type PlatformQueryServiceClient interface {
 	GetRuntimeSecretImpact(ctx context.Context, in *GetRuntimeSecretImpactRequest, opts ...grpc.CallOption) (*GetRuntimeSecretImpactResponse, error)
 	ListInteractionIdentities(ctx context.Context, in *ListInteractionIdentitiesRequest, opts ...grpc.CallOption) (*ListInteractionIdentitiesResponse, error)
 	GetBranding(ctx context.Context, in *GetBrandingRequest, opts ...grpc.CallOption) (*GetBrandingResponse, error)
+	PreviewRunFileRead(ctx context.Context, in *PreviewRunFileReadRequest, opts ...grpc.CallOption) (*PreviewRunFileReadResponse, error)
 }
 
 type platformQueryServiceClient struct {
@@ -1312,6 +1314,16 @@ func (c *platformQueryServiceClient) GetBranding(ctx context.Context, in *GetBra
 	return out, nil
 }
 
+func (c *platformQueryServiceClient) PreviewRunFileRead(ctx context.Context, in *PreviewRunFileReadRequest, opts ...grpc.CallOption) (*PreviewRunFileReadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PreviewRunFileReadResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_PreviewRunFileRead_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PlatformQueryServiceServer is the server API for PlatformQueryService service.
 // All implementations must embed UnimplementedPlatformQueryServiceServer
 // for forward compatibility.
@@ -1427,6 +1439,7 @@ type PlatformQueryServiceServer interface {
 	GetRuntimeSecretImpact(context.Context, *GetRuntimeSecretImpactRequest) (*GetRuntimeSecretImpactResponse, error)
 	ListInteractionIdentities(context.Context, *ListInteractionIdentitiesRequest) (*ListInteractionIdentitiesResponse, error)
 	GetBranding(context.Context, *GetBrandingRequest) (*GetBrandingResponse, error)
+	PreviewRunFileRead(context.Context, *PreviewRunFileReadRequest) (*PreviewRunFileReadResponse, error)
 	mustEmbedUnimplementedPlatformQueryServiceServer()
 }
 
@@ -1754,6 +1767,9 @@ func (UnimplementedPlatformQueryServiceServer) ListInteractionIdentities(context
 }
 func (UnimplementedPlatformQueryServiceServer) GetBranding(context.Context, *GetBrandingRequest) (*GetBrandingResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetBranding not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) PreviewRunFileRead(context.Context, *PreviewRunFileReadRequest) (*PreviewRunFileReadResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PreviewRunFileRead not implemented")
 }
 func (UnimplementedPlatformQueryServiceServer) mustEmbedUnimplementedPlatformQueryServiceServer() {}
 func (UnimplementedPlatformQueryServiceServer) testEmbeddedByValue()                              {}
@@ -3684,6 +3700,24 @@ func _PlatformQueryService_GetBranding_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformQueryService_PreviewRunFileRead_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PreviewRunFileReadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).PreviewRunFileRead(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_PreviewRunFileRead_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).PreviewRunFileRead(ctx, req.(*PreviewRunFileReadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PlatformQueryService_ServiceDesc is the grpc.ServiceDesc for PlatformQueryService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -4114,6 +4148,10 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetBranding",
 			Handler:    _PlatformQueryService_GetBranding_Handler,
+		},
+		{
+			MethodName: "PreviewRunFileRead",
+			Handler:    _PlatformQueryService_PreviewRunFileRead_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

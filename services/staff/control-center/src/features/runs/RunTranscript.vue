@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ModelMeasurements from "./ModelMeasurements.vue";
+import RunFileReadPreview from "./RunFileReadPreview.vue";
 import { artifactContentAdmitted } from "@/shared/api/artifact-admission";
 
 import {
@@ -956,6 +957,12 @@ function bytes(value: number): string {
                                 }}
                               </p>
                             </template>
+                            <RunFileReadPreview
+                              v-if="item.fileReadSource"
+                              :key="item.fileReadSource.eventRef"
+                              :run-ref="item.fileReadSource.runRef"
+                              :event-ref="item.fileReadSource.eventRef"
+                            />
                             <details class="run-native-tool__diagnostics">
                               <summary>
                                 {{ $t("runs.fileReadReceipt") }}

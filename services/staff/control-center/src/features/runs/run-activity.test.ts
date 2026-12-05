@@ -2625,6 +2625,45 @@ describe("buildRunActivityItems", () => {
     expect(buildRunTranscriptItems([completed, started])).toEqual(result);
   });
 
+  it("раскрывает чтение по корневому запуску и событию завершения", () => {
+    const base = required(events[0]);
+    const start: PresentedRunEvent = {
+      ...base,
+      type: "TOOL_CALL_RECORDED",
+      ref: "evt_read_start",
+      sequence: 10,
+      message: undefined,
+      toolCall: {
+        ref: "tcl_read_file",
+        tool: "read_file",
+        state: "RUNNING",
+        revision: 1,
+        durationMs: 0,
+        auditRef: "aud_file",
+        safeParameters: { purpose: "PROJECT_FILE" },
+        safeResult: "",
+      },
+    };
+    const end: PresentedRunEvent = {
+      ...start,
+      ref: "evt_read_completed",
+      sequence: 11,
+      toolCall: {
+        ...required(start.toolCall),
+        state: "SUCCEEDED",
+        revision: 2,
+      },
+    };
+    const [active] = buildRunTranscriptItems([start]);
+    const [completed] = buildRunTranscriptItems([end, start]);
+    expect(active?.fileReadSource).toBeUndefined();
+    expect(completed?.id).toBe(active?.id);
+    expect(completed?.fileReadSource).toEqual({
+      runRef: base.runRef,
+      eventRef: end.ref,
+    });
+  });
+
   it.each([
     "runRef",
     "nodeRef",

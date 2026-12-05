@@ -11,7 +11,9 @@ import type {
   RunEdge,
 } from "../../src/shared/api/generated/openapi/types.gen";
 
-const large = new URLSearchParams(location.search).has("large");
+const params = new URLSearchParams(location.search);
+const large = params.has("large");
+const fileRead = params.has("fileRead");
 const nodes = ref<RunNode[]>([]);
 const edges = ref<RunEdge[]>([]);
 const selectedRef = ref("coordinator_0");
@@ -174,8 +176,10 @@ const baseToolEvent = entries.value.at(-2);
 if (baseToolEvent) {
   const toolCall: NonNullable<PresentedRunEvent["toolCall"]> = {
     ref: "call_example",
-    tool: "catalog.lookup",
-    safeParameters: { query: "report", credential: "PARAMETER_CANARY" },
+    tool: fileRead ? "read_file" : "catalog.lookup",
+    safeParameters: fileRead
+      ? { purpose: "PROJECT_FILE" }
+      : { query: "report", credential: "PARAMETER_CANARY" },
     state: "RUNNING",
     revision: 1,
     durationMs: 0,
@@ -201,11 +205,22 @@ if (baseToolEvent) {
       state: "SUCCEEDED",
       revision: 2,
       durationMs: 20,
-      safeResult: JSON.stringify({
-        matches: 3,
-        detail: "a".repeat(1840) + "OMITTED_TAIL",
-        token: "RESULT_CANARY",
-      }),
+      safeResult: JSON.stringify(
+        fileRead
+          ? {
+              version: 1,
+              kind: "read_file_page",
+              size_bytes: 4096,
+              offset_bytes: 4,
+              next_offset_bytes: 71,
+              eof: false,
+            }
+          : {
+              matches: 3,
+              detail: "a".repeat(1840) + "OMITTED_TAIL",
+              token: "RESULT_CANARY",
+            },
+      ),
     },
   });
 }
