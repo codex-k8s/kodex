@@ -509,4 +509,27 @@ jq -e --slurpfile predecessor "$operation_approval_candidate" '
      .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. != $operation))) == $predecessor[0])
 ' "$integration_git_preview_candidate" >/dev/null || fail 'integration Git preview policy changes a predecessor binding'
 
+run_file_read_preview_candidate="$temporary_directory/authority-policy-run-file-read-preview.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$run_file_read_preview_candidate" --policy-revision 117 \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$integration_git_preview_candidate" '
+  "platform.query.run-file-reads.get" as $operation |
+  .policy_revision == 117 and
+  ([.policy.operation_bindings[] | select(.operation_id == $operation)] |
+    length == 1 and all(.[]; .caller_workload_id == "control-api-gateway" and
+      .target_workload_id == "control-plane" and
+      .full_method == "/controlplane.v1.PlatformQueryService/PreviewRunFileRead" and
+      .authority_proof_producer_id == "control-plane.oidc" and
+      .authority_sources == ["OIDC_SESSION", "DOMAIN_STATE"] and
+      .permission == $operation and .project_required == false and
+      .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"REQUIRED",attempt:"FORBIDDEN",
+        version:"FORBIDDEN",idempotency:"FORBIDDEN"})) and
+  ((.policy_revision = 116 |
+     .policy.operation_bindings |= map(select(.operation_id != $operation)) |
+     .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. != $operation))) == $predecessor[0])
+' "$run_file_read_preview_candidate" >/dev/null || fail 'run file read preview policy changes a predecessor binding'
+
 printf 'Authority policy codegen tests passed\n'

@@ -13,6 +13,7 @@ const trustedControllerReads = new Map([
 ]);
 // Шлюз trusted-cluster вызывает только эти методы напрямую по mTLS и с учётными данными пользователя.
 const trustedWebOrganization = new Map([
+  ["platform.query.run-file-reads.get", "/controlplane.v1.PlatformQueryService/PreviewRunFileRead"],
   ["platform.command.integration-definition-sources.preview.apply", "/controlplane.v1.PlatformCommandService/ApplyIntegrationDefinitionGitSourcePreview"],
   ["platform.query.branding.get", "/controlplane.v1.PlatformQueryService/GetBranding"],
   ["platform.command.branding.update", "/controlplane.v1.PlatformCommandService/UpdateBranding"],

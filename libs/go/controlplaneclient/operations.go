@@ -64,6 +64,10 @@ const SetMaintenanceModeOperation = "platform.command.maintenance.set"
 // SetIntegrationOperationApprovalsOperation обозначает версионную команду настройки подтверждений подключения.
 const SetIntegrationOperationApprovalsOperation = "platform.integrations.operation-approvals.set"
 
+// PreviewRunFileReadOperation names the user-bound read of a verified file slice from a run event.
+// PreviewRunFileReadOperation обозначает чтение проверенного фрагмента по событию запуска с полномочиями пользователя.
+const PreviewRunFileReadOperation = "platform.query.run-file-reads.get"
+
 // ApplyIntegrationGitSourcePreviewOperation identifies the publication of a specific owner-verified Git preview.
 // ApplyIntegrationGitSourcePreviewOperation обозначает публикацию конкретного проверенного владельцем Git-предпросмотра.
 const ApplyIntegrationGitSourcePreviewOperation = "platform.command.integration-definition-sources.preview.apply"
@@ -243,6 +247,7 @@ func ControlAPIGatewayOperations() map[string]string {
 		"platform.query.workflows.get":                                      controlplanev1.PlatformQueryService_GetWorkflow_FullMethodName,
 		"platform.query.runs.list":                                          controlplanev1.PlatformQueryService_ListRuns_FullMethodName,
 		"platform.query.runs.get":                                           controlplanev1.PlatformQueryService_GetRun_FullMethodName,
+		PreviewRunFileReadOperation:                                         controlplanev1.PlatformQueryService_PreviewRunFileRead_FullMethodName,
 		"platform.query.runtime-revisions.diff":                             controlplanev1.PlatformQueryService_GetRuntimeRevisionDiff_FullMethodName,
 		"platform.query.run-graph.get":                                      controlplanev1.PlatformQueryService_GetRunGraph_FullMethodName,
 		"platform.query.run-events.list":                                    controlplanev1.PlatformQueryService_ListRunEvents_FullMethodName,

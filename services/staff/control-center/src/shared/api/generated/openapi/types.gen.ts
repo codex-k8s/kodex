@@ -3837,6 +3837,15 @@ export type RuntimeRevisionDiffChange = {
     current: RuntimeRevisionDiffValue;
 };
 
+export type RunFileReadPreview = {
+    fileName: string;
+    fileRevision: number;
+    /**
+     * Не более 16384 байт UTF-8, включая пустой фрагмент в конце файла.
+     */
+    text: string;
+};
+
 export type RuntimeRevisionDiff = {
     current: PublicRuntimeRevisionIdentity;
     previous?: PublicRuntimeRevisionIdentity;
@@ -12587,6 +12596,34 @@ export type CreateRunResponses = {
 };
 
 export type CreateRunResponse = CreateRunResponses[keyof CreateRunResponses];
+
+export type PreviewRunFileReadData = {
+    body?: never;
+    path: {
+        runRef: OpaqueRef;
+        eventRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/runs/{runRef}/events/{eventRef}/file-read-preview';
+};
+
+export type PreviewRunFileReadErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type PreviewRunFileReadError = PreviewRunFileReadErrors[keyof PreviewRunFileReadErrors];
+
+export type PreviewRunFileReadResponses = {
+    /**
+     * Проверенный UTF-8 фрагмент точной ревизии для пользователя с текущим доступом к запуску и файлу.
+     */
+    200: RunFileReadPreview;
+};
+
+export type PreviewRunFileReadResponse = PreviewRunFileReadResponses[keyof PreviewRunFileReadResponses];
 
 export type GetRuntimeRevisionDiffData = {
     body?: never;

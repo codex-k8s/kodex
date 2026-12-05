@@ -324,6 +324,10 @@ INTEGRATION_CONNECTION_UPDATED:
   other: Подключение интеграции обновлено
 INTEGRATION_CONNECTION_DELETED:
   other: Подключение интеграции удалено
+INTEGRATION_OPERATION_APPROVALS_UNCHANGED:
+  other: Режимы согласования подключения проверены
+INTEGRATION_OPERATION_APPROVALS_UPDATED:
+  other: Режимы согласования подключения обновлены
 INTEGRATION_GRANT_UPDATED:
   other: Разрешение интеграции обновлено
 INTEGRATION_CONNECTION_TEST_COMPLETED:

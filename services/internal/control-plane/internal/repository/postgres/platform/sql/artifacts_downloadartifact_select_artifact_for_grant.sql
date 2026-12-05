@@ -8,7 +8,9 @@ JOIN control_plane.artifact_heads head ON head.id=ar.id
 WHERE ar.organization_id = @organization_id::uuid
   AND ar.ref = @artifact_ref
   AND ar.lifecycle_state = 'ACTIVE'
-  AND ((@revision_ref='' AND ar.revision_id=head.current_revision_id) OR ar.revision_ref=@revision_ref)
+  AND ((@revision_number::bigint = 0 AND
+        ((@revision_ref='' AND ar.revision_id=head.current_revision_id) OR ar.revision_ref=@revision_ref))
+       OR (@revision_number::bigint > 0 AND @revision_ref='' AND ar.revision=@revision_number::bigint))
   AND (@authority_project='' OR ar.project_id=NULLIF(@authority_project,'')::uuid)
   AND EXISTS (
       SELECT 1 FROM control_plane.catalog_access_targets target

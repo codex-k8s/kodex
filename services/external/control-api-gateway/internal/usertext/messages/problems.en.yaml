@@ -324,6 +324,10 @@ INTEGRATION_CONNECTION_UPDATED:
   other: Integration connection updated
 INTEGRATION_CONNECTION_DELETED:
   other: Integration connection deleted
+INTEGRATION_OPERATION_APPROVALS_UNCHANGED:
+  other: Connection approval policies checked
+INTEGRATION_OPERATION_APPROVALS_UPDATED:
+  other: Connection approval policies updated
 INTEGRATION_GRANT_UPDATED:
   other: Integration permission updated
 INTEGRATION_CONNECTION_TEST_COMPLETED:

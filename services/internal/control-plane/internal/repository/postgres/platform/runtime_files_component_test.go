@@ -199,6 +199,9 @@ func testRuntimeFileQueries(t *testing.T, ctx context.Context, repository *Repos
 			t.Fatalf("full file catalog lifecycle activity failed: %v", err)
 		}
 	}
+	t.Run("event page checks current run and file authority", func(t *testing.T) {
+		testRunFileReadPreview(t, ctx, repository, service, owner, activity, readProjection, recorded.Event.RunRef, execution.CatalogDigest, file, preview.Text)
+	})
 	readProjection.SafeParameters = map[string]any{"purpose": execution.Purpose, "offset_bytes": 0}
 	if _, err := service.Execute(ctx, command.Command{Kind: command.RecordRunToolCall, Principal: activity,
 		Mutation: value.Mutation{IdempotencyKey: "runtime-full-file-activity-sensitive"}, Payload: readProjection}); !errors.Is(err, errs.ErrInvalid) {

@@ -18914,6 +18914,15 @@ type RunEventPage struct {
 // RunEventServiceCode Необязательный закрытый код служебного события до локализации; не полномочие и не привязка выполнения.
 type RunEventServiceCode string
 
+// RunFileReadPreview defines model for RunFileReadPreview.
+type RunFileReadPreview struct {
+	FileName     string `json:"fileName"`
+	FileRevision int64  `json:"fileRevision"`
+
+	// Text Не более 16384 байт UTF-8, включая пустой фрагмент в конце файла.
+	Text string `json:"text"`
+}
+
 // RunGraph defines model for RunGraph.
 type RunGraph struct {
 	Edges    []RunEdge `json:"edges"`
@@ -26937,6 +26946,9 @@ type ServerInterface interface {
 
 	// (GET /api/v1/runs/{runRef}/events)
 	ListRunEvents(w http.ResponseWriter, r *http.Request, runRef RunRef, params ListRunEventsParams)
+
+	// (GET /api/v1/runs/{runRef}/events/{eventRef}/file-read-preview)
+	PreviewRunFileRead(w http.ResponseWriter, r *http.Request, runRef RunRef, eventRef OpaqueRef)
 
 	// (GET /api/v1/runs/{runRef}/graph)
 	GetRunGraph(w http.ResponseWriter, r *http.Request, runRef RunRef)
@@ -54616,6 +54628,47 @@ func (siw *ServerInterfaceWrapper) ListRunEvents(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewRunFileRead operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRunFileRead(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "runRef" -------------
+	var runRef RunRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "runRef", r.PathValue("runRef"), &runRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "runRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "eventRef" -------------
+	var eventRef OpaqueRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "eventRef", r.PathValue("eventRef"), &eventRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "eventRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRunFileRead(w, r, runRef, eventRef)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetRunGraph operation middleware
 func (siw *ServerInterfaceWrapper) GetRunGraph(w http.ResponseWriter, r *http.Request) {
 
@@ -62037,6 +62090,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}", wrapper.GetRun)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/runs/{runRef}/commands", wrapper.CommandRun)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/events", wrapper.ListRunEvents)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/events/{eventRef}/file-read-preview", wrapper.PreviewRunFileRead)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/graph", wrapper.GetRunGraph)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-captures", wrapper.ListManagedKubernetesCaptures)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-stream-inputs", wrapper.ListManagedKubernetesStreamInputs)

@@ -4683,6 +4683,25 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RunWorkspace" }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/runs/{runRef}/events/{eventRef}/file-read-preview:
+    get:
+      tags: [Runs]
+      operationId: previewRunFileRead
+      parameters:
+        - { $ref: "#/components/parameters/RunRef" }
+        - name: eventRef
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/OpaqueRef" }
+      responses:
+        "200":
+          description: Проверенный UTF-8 фрагмент точной ревизии для пользователя с текущим доступом к запуску и файлу.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunFileReadPreview" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/runs/{runRef}/runtime-revision-diff:
     get:
       tags: [Runs]
@@ -18990,6 +19009,17 @@ components:
           }
         previous: { $ref: "#/components/schemas/RuntimeRevisionDiffValue" }
         current: { $ref: "#/components/schemas/RuntimeRevisionDiffValue" }
+    RunFileReadPreview:
+      type: object
+      additionalProperties: false
+      required: [fileName, fileRevision, text]
+      properties:
+        fileName: { type: string, minLength: 1, maxLength: 255 }
+        fileRevision: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        text:
+          type: string
+          maxLength: 16384
+          description: Не более 16384 байт UTF-8, включая пустой фрагмент в конце файла.
     RuntimeRevisionDiff:
       type: object
       additionalProperties: false

@@ -947,7 +947,7 @@ func (repository *Repository) downloadArtifactRevision(ctx context.Context, prin
 		return platformrepo.ArtifactDownload{}, errs.ErrInvalid
 	}
 	return retryArtifactContentRead(ctx, func() (platformrepo.ArtifactDownload, error) {
-		return repository.downloadArtifactRevisionOnce(ctx, principal, ref, revisionRef, purpose)
+		return repository.downloadArtifactRevisionOnce(ctx, principal, ref, revisionRef, purpose, nil)
 	})
 }
 
@@ -955,15 +955,15 @@ func (repository *Repository) downloadArtifactRevision(ctx context.Context, prin
 // exact revision, project current access and create/consume a purpose/version/subject-bound
 // download grant. It verifies stored content pins and object metadata, writes audit and commits
 // before transferring the reader. Failed attempts close the body and finish bounded transaction
-// cleanup with safe stage diagnostics; it checks object descriptor metadata without rehashing the
-// streamed bytes.
+// cleanup with safe stage diagnostics. An optional exact tool event selects a verified slice instead
+// of the full stream, under both the run and artifact permissions in this transaction.
 // downloadArtifactRevisionOnce использует наблюдаемый Serializable owner read для блокировки
 // доступной clean exact revision, проекции текущего доступа и создания/потребления
 // purpose/version/subject-bound download grant. Проверяет stored content pins и object metadata,
 // пишет audit, выполняет commit до передачи reader. Отказ закрывает body и завершает bounded
-// transaction cleanup с безопасными stage diagnostics; проверяет object descriptor metadata без
-// повторного хеширования байтов потока.
-func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, principal value.Principal, ref, revisionRef, purpose string) (_ platformrepo.ArtifactDownload, resultError error) {
+// transaction cleanup с безопасными stage diagnostics. При запросе по точному событию выдаётся
+// проверенный фрагмент с правами на запуск и артефакт в одной транзакции.
+func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, principal value.Principal, ref, revisionRef, purpose string, toolPage *runFileReadPreviewKey) (_ platformrepo.ArtifactDownload, resultError error) {
 	scopeDiagnostic := artifactread.NewDiagnostic(artifactread.StageScope, artifactread.ClassDomain, "")
 	scope, err := repository.resolveScopeObserved(ctx, principal, func(cause error) {
 		scopeDiagnostic = artifactReadDiagnostic(artifactread.StageScope, cause)
@@ -978,6 +978,16 @@ func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, 
 	tx := &artifactContentReadTx{Tx: rawTx}
 	defer tx.finish(ctx, &resultError)
 
+	var page runtimecontract.FileReadPageReceipt
+	var run entity.Run
+	if toolPage != nil {
+		tx.stage = artifactread.StageSelect
+		run, page, err = repository.resolveRunFileReadPage(ctx, tx, scope, *toolPage)
+		if err != nil {
+			return platformrepo.ArtifactDownload{}, err
+		}
+		ref = page.ArtifactRef
+	}
 	var artifactID, projectID, scanState, revisionID, selectedRevisionRef string
 	var artifactVersion int64
 	tx.stage = artifactread.StageSelect
@@ -985,6 +995,7 @@ func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, 
 		"organization_id":   scope.organizationID,
 		"artifact_ref":      ref,
 		"revision_ref":      revisionRef,
+		"revision_number":   page.FileRevision,
 		"authority_project": scope.authorityProjectID,
 		"subject_id":        scope.actorID,
 	}).Scan(&artifactID, &projectID, &artifactVersion, &scanState, &revisionID, &selectedRevisionRef)
@@ -1015,11 +1026,22 @@ func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, 
 	item.CurrentRevisionRef = selected.Ref
 	item.FileName, item.MediaType, item.Digest = selected.FileName, selected.MediaType, selected.Digest
 	item.SizeBytes, item.Revision, item.ScanState, item.Source = selected.SizeBytes, selected.Revision, selected.ScanState, selected.Source
+	if toolPage != nil {
+		// Вход общего помощника может быть личным файлом уровня организации.
+		// В этом случае выше всё равно проверены точная запись каталога и текущие права.
+		personalInput := item.ProjectRef == "" && page.Purpose == runtimecontract.FilePurposeWorkspaceInput &&
+			run.Target.Type == "SYSTEM_ASSISTANT"
+		if (!personalInput && item.ProjectRef != run.ProjectRef) || item.Revision != page.FileRevision ||
+			item.Digest != page.SourceDigest || item.SizeBytes != page.SizeBytes {
+			return platformrepo.ArtifactDownload{}, errs.ErrNotFound
+		}
+	}
 	item.PreviewState = "UNAVAILABLE"
 	if selected.PreviewAvailable {
 		item.PreviewState = "AVAILABLE"
 	}
-	if purpose == "PREVIEW" && item.PreviewState != "AVAILABLE" {
+	// Для квитанции предел и представление текста проверяются по фрагменту, а не всему файлу.
+	if purpose == "PREVIEW" && toolPage == nil && item.PreviewState != "AVAILABLE" {
 		return platformrepo.ArtifactDownload{}, errs.ErrForbidden
 	}
 
@@ -1078,21 +1100,32 @@ func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, 
 		return platformrepo.ArtifactDownload{}, errs.ErrConflict
 	}
 	tx.stage = artifactread.StageStorage
-	object, err := repository.objects.Get(ctx, objectKey, objectVersion)
-	if err != nil {
-		tx.observeFailure(err)
-		return platformrepo.ArtifactDownload{}, mapObjectStorageError(err)
-	}
+	var body io.ReadCloser
 	keepBody := false
 	defer func() {
-		if !keepBody {
-			tx.bodyCleanupFailed = object.Body.Close() != nil
+		if !keepBody && body != nil {
+			tx.bodyCleanupFailed = body.Close() != nil
 		}
 	}()
-	if object.Digest != objectDigest || object.SizeBytes != objectSize ||
-		(objectVersion != "" && object.VersionID != objectVersion) ||
-		(objectETag != "" && object.ETag != objectETag) {
-		return platformrepo.ArtifactDownload{}, errs.ErrConflict
+	if toolPage != nil {
+		pin := objectstorage.Receipt{Key: objectKey, VersionID: objectVersion, ETag: objectETag, Digest: objectDigest, SizeBytes: objectSize}
+		body, err = repository.readVerifiedRunFilePage(ctx, pin, page)
+		if err != nil {
+			tx.observeFailure(err)
+			return platformrepo.ArtifactDownload{}, mapObjectStorageError(err)
+		}
+	} else {
+		object, storageErr := repository.objects.Get(ctx, objectKey, objectVersion)
+		body = object.Body
+		if storageErr != nil {
+			tx.observeFailure(storageErr)
+			return platformrepo.ArtifactDownload{}, mapObjectStorageError(storageErr)
+		}
+		if body == nil || object.Digest != objectDigest || object.SizeBytes != objectSize ||
+			(objectVersion != "" && object.VersionID != objectVersion) ||
+			(objectETag != "" && object.ETag != objectETag) {
+			return platformrepo.ArtifactDownload{}, errs.ErrConflict
+		}
 	}
 	action, safeSummary := "artifact.download", "i18n:ARTIFACT_DOWNLOADED"
 	if purpose == "PREVIEW" {
@@ -1125,7 +1158,7 @@ func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, 
 		return platformrepo.ArtifactDownload{}, errs.ErrConflict
 	}
 	keepBody = true
-	return platformrepo.ArtifactDownload{Artifact: item, Reader: object.Body, GrantRef: grantRef}, nil
+	return platformrepo.ArtifactDownload{Artifact: item, Reader: body, GrantRef: grantRef}, nil
 }
 
 // changeArtifactBinding requires a typed artifact/agent payload and expected version, reads the
