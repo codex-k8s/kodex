@@ -3,6 +3,7 @@ package opencode
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,7 +14,10 @@ import (
 // TestNativePruningRetainsOriginalToolOutputs проверяет upstream automatic pruning в трёх настоящих turns без собственного history reducer.
 func TestNativePruningRetainsOriginalToolOutputs(t *testing.T) {
 	binary := qualifiedNativeBinary(t)
-	fixture := &nativeFixture{targetTools: 144}
+	// The volume still exceeds the native pruning threshold with fewer HTTP calls.
+	// Объём по-прежнему превышает порог очистки OpenCode при меньшем числе HTTP-вызовов.
+	const targetTools = 36
+	fixture := &nativeFixture{targetTools: targetTools, toolOutputRepeats: 320}
 	config := nativeToolConfiguration(t, fixture)
 	config["compaction"] = map[string]any{"auto": true, "prune": true}
 	provider := config["provider"].(map[string]any)["synthetic"].(map[string]any)
@@ -27,7 +31,7 @@ func TestNativePruningRetainsOriginalToolOutputs(t *testing.T) {
 	}
 	for _, id := range []string{"msg_81234567890123456789012345", "msg_91234567890123456789012345", "msg_A1234567890123456789012345"} {
 		result, err := server.client.Execute(ctx, session.ID, Prompt{MessageID: id, Model: Model{ProviderID: "synthetic", ModelID: "tiny"}, Parts: []TextPart{{Type: "text", Text: "Complete the synthetic counter."}}}, func(name string) bool { return name == "kodex_counter" }, func(string, string) error { return nil })
-		if err != nil || result.FinalText != "SYNTHETIC_FINAL_COUNTER_144" || result.Compactions != 0 {
+		if err != nil || result.FinalText != fmt.Sprintf("SYNTHETIC_FINAL_COUNTER_%d", targetTools) || result.Compactions != 0 {
 			t.Fatal("native large-context turn failed", err)
 		}
 	}
