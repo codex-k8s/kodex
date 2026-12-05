@@ -43,6 +43,12 @@ describe("основные поля процесса", () => {
     expect(create).not.toContain("<select");
   });
 
+  it("открывает форму создания с фокусом на названии", () => {
+    expect(create).toMatch(
+      /<input[^>]*v-model\.trim="form.name"[^>]*data-dialog-initial-focus/,
+    );
+  });
+
   it("в редакторе читает точные сохранённые назначения вне первой страницы", () => {
     expect(manual).toContain(
       "loadAssignedAgent(project, ref, controller.signal)",

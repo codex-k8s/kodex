@@ -158,6 +158,7 @@ watch(() => props.role, reset, { immediate: true });
         <input
           v-model="form.name"
           name="access-role-name"
+          data-dialog-initial-focus
           required
           maxlength="160"
           :disabled="busy"

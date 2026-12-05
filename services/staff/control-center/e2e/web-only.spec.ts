@@ -2769,7 +2769,9 @@ test.describe("web-only fresh installation", () => {
       const dialog = page.getByRole("dialog", {
         name: "Новая пользовательская роль",
       });
-      await dialog.getByLabel("Название").fill(accessRoleName);
+      const roleName = dialog.getByLabel("Название");
+      await expect(roleName).toBeFocused();
+      await roleName.fill(accessRoleName);
       await dialog
         .getByLabel("Понятное назначение")
         .fill("Запуск и просмотр одного явно выбранного ИИ-сотрудника.");
