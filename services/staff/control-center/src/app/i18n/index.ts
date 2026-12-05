@@ -326,7 +326,7 @@ const ru = {
     },
     previewFailure: {
       UNAVAILABLE: "Источник временно недоступен",
-      CREDENTIAL_REJECTED: "Git отклонил учётные данные подключения",
+      CREDENTIAL_REJECTED: "Учётные данные подключения не прошли проверку",
       ACCESS_DENIED: "Проверьте доступ к подключению и репозиторию",
       NOT_FOUND: "Не найден репозиторий, коммит или файл",
       DIVERGED: "Источник вернул другой коммит",
@@ -349,6 +349,7 @@ const ru = {
       "Принять показанную новую версию и прекратить повтор (это не отменяет команду)",
     state: "Состояние синхронизации",
     connection: "Соединение",
+    connectionDetailsUnavailable: "Сведения о подключении недоступны",
     repository: "Репозиторий",
     ref: "Ветка, тег или коммит",
     refHelp:
@@ -5646,7 +5647,7 @@ const en = {
     },
     previewFailure: {
       UNAVAILABLE: "The source is temporarily unavailable",
-      CREDENTIAL_REJECTED: "Git rejected the connection credentials",
+      CREDENTIAL_REJECTED: "The connection credentials could not be verified",
       ACCESS_DENIED: "Check access to the connection and repository",
       NOT_FOUND: "Repository, commit, or file was not found",
       DIVERGED: "The source returned a different commit",
@@ -5670,6 +5671,7 @@ const en = {
       "Accept the displayed newer version and stop retrying (this does not cancel the command)",
     state: "Synchronization state",
     connection: "Connection",
+    connectionDetailsUnavailable: "Connection details are unavailable",
     repository: "Repository",
     ref: "Branch, tag, or commit",
     refHelp:
