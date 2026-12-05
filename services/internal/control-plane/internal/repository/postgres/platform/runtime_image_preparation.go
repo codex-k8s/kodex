@@ -46,6 +46,10 @@ var (
 	// queryRuntimeImagePreparationRetired подтверждает только зафиксированные отмену, замену либо ошибку.
 	//go:embed sql/runtime_image_preparation_retired.sql
 	queryRuntimeImagePreparationRetired string
+	// queryRuntimeImagePreparationExpired locks queued nodes with expired owner deadlines before capacity admission.
+	// queryRuntimeImagePreparationExpired блокирует узлы очереди с истёкшим сроком владельца до проверки ёмкости.
+	//go:embed sql/runtime_image_preparation_expired.sql
+	queryRuntimeImagePreparationExpired string
 )
 
 // runtimeImagePreparationRow is the current durable preparation under the queued execution lock.
@@ -132,6 +136,56 @@ func closeRuntimeImagePreparation(ctx context.Context, tx pgx.Tx, current scope,
 		return errs.ErrUnavailable
 	}
 	return nil
+}
+
+// reconcileImagePreparationDeadlines closes expired preparations and their root graphs in the claim transaction even when no node is available.
+// reconcileImagePreparationDeadlines закрывает истёкшие подготовки и их корневые графы в транзакции захвата, в том числе когда нет доступных нод.
+func (repository *Repository) reconcileImagePreparationDeadlines(ctx context.Context, tx pgx.Tx, current scope, input command.Command, limit int32) ([]claimableExecution, error) {
+	rows, err := tx.Query(ctx, queryRuntimeImagePreparationExpired, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "limit": limit,
+	})
+	if err != nil {
+		return nil, errs.ErrUnavailable
+	}
+	// expiredPreparation binds the exact open attempt to the locked node selected by the owner.
+	// expiredPreparation связывает точную открытую попытку с заблокированным узлом, который выбрал владелец.
+	type expiredPreparation struct {
+		candidate claimableExecution
+		ref       string
+	}
+	var expired []expiredPreparation
+	for rows.Next() {
+		var item expiredPreparation
+		node := &item.candidate
+		if err := rows.Scan(&node.nodeID, &node.runID, &node.runRef, &node.rootRunID, &node.projectID, &node.projectRef, &item.ref); err != nil {
+			rows.Close()
+			return nil, errs.ErrUnavailable
+		}
+		expired = append(expired, item)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, errs.ErrUnavailable
+	}
+	failedRoots := make(map[string]bool)
+	var failed []claimableExecution
+	const code = "RUNTIME_IMAGE_PREPARATION_" + runtimecontract.RuntimeImagePreparationDeadlineExceeded
+	for _, item := range expired {
+		candidate := item.candidate
+		if failedRoots[candidate.rootRunID] {
+			continue
+		}
+		if err := closeRuntimeImagePreparation(ctx, tx, current, candidate, item.ref, "FAILED", nil); err != nil {
+			return nil, err
+		}
+		if err := repository.failRuntimeGraph(ctx, tx, current, input, candidate, code, "i18n:"+code); err != nil {
+			return nil, err
+		}
+		failedRoots[candidate.rootRunID] = true
+		failed = append(failed, candidate)
+	}
+	return failed, nil
 }
 
 // decideRuntimeImagePreparation changes only queued owner state. Credential and execution lease publication remain with the caller.
