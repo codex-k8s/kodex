@@ -86,7 +86,7 @@ func restoreNativeMCPResponse(response *http.Response) error {
 		Result  json.RawMessage `json:"result,omitempty"`
 		Error   json.RawMessage `json:"error,omitempty"`
 	}
-	if err != nil || closeErr != nil || len(raw) > 2<<20 || internalrpcauth.DecodeStrictJSON(raw, &rpc) != nil || rpc.JSONRPC != "2.0" || !bytes.Equal(rpc.ID, binding.Forwarded) {
+	if err != nil || closeErr != nil || len(raw) > 2<<20 || internalrpcauth.DecodeStrictMCPResponseJSON(raw, &rpc) != nil || rpc.JSONRPC != "2.0" || !bytes.Equal(rpc.ID, binding.Forwarded) {
 		return native.ErrProtocol
 	}
 	rpc.ID = binding.Original

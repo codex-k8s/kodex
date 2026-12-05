@@ -18,22 +18,23 @@ import (
 // nativeFixture records model wire and managed tool effects; upstream OpenCode still owns the loop.
 // nativeFixture фиксирует model wire и managed tool effects; циклом по-прежнему владеет upstream OpenCode.
 type nativeFixture struct {
-	modelDelay       time.Duration
-	proxyCacheBypass bool
-	cacheExpectation *nativeCacheWireExpectation
-	cacheSalts       map[string]bool
-	mu               sync.Mutex
-	tools            int
-	summaries        int
-	sinceSummary     int
-	modelCalls       int
-	maximumWire      int
-	targetTools      int
-	lastWire         []byte
-	violations       []string
-	identityKey      string
-	identityRevision string
-	nativeIdentities map[string]bool
+	modelDelay        time.Duration
+	proxyCacheBypass  bool
+	cacheExpectation  *nativeCacheWireExpectation
+	cacheSalts        map[string]bool
+	mu                sync.Mutex
+	tools             int
+	summaries         int
+	sinceSummary      int
+	modelCalls        int
+	maximumWire       int
+	targetTools       int
+	toolOutputRepeats int
+	lastWire          []byte
+	violations        []string
+	identityKey       string
+	identityRevision  string
+	nativeIdentities  map[string]bool
 }
 
 // mcp serves a stateless synthetic managed tool with strict ordinal effects and no arbitrary I/O.
@@ -96,8 +97,12 @@ func (fixture *nativeFixture) mcp(writer http.ResponseWriter, request *http.Requ
 		}
 		fixture.tools++
 		ordinal := fixture.tools
+		repeats := fixture.toolOutputRepeats
 		fixture.mu.Unlock()
-		text := fmt.Sprintf("SYNTHETIC_COUNTER_%d\n%s", ordinal, strings.Repeat("bounded synthetic tool output ", 80))
+		if repeats == 0 {
+			repeats = 80
+		}
+		text := fmt.Sprintf("SYNTHETIC_COUNTER_%d\n%s", ordinal, strings.Repeat("bounded synthetic tool output ", repeats))
 		result = map[string]any{"content": []any{map[string]string{"type": "text", "text": text}}}
 	case "ping":
 		result = map[string]any{}
