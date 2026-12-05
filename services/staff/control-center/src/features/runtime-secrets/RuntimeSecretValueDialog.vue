@@ -269,6 +269,9 @@ onBeforeUnmount(clearPlaintext);
             :class="{ 'secret-form__masked': !showValue }"
             :aria-label="$t('runtimeSecrets.value')"
             :disabled="busy || locked"
+            :data-dialog-initial-focus="
+              rotating && !busy && !locked ? true : undefined
+            "
             rows="8"
             maxlength="699052"
             autocomplete="new-password"
