@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { requestConfirmation } from "@/shared/ui/confirmation";
 import WorkflowReworkPolicyControl from "@/features/workflows/WorkflowReworkPolicyControl.vue";
@@ -423,7 +423,8 @@ function addStep(): void {
     steps.value.length >= (serverMode.value ? 12 : 200)
   )
     return;
-  openStepIndex.value = steps.value.length;
+  const index = steps.value.length;
+  openStepIndex.value = index;
   change("steps", [
     ...steps.value,
     {
@@ -446,6 +447,10 @@ function addStep(): void {
       requiredCapabilityKeys: [],
     },
   ]);
+  void nextTick(() => {
+    if (typeof document === "undefined") return;
+    document.getElementById(stepName(index, "name"))?.focus();
+  });
 }
 function toggleStep(index: number, event: Event): void {
   if ((event.currentTarget as HTMLDetailsElement).open)
@@ -475,7 +480,8 @@ function toggleDecision(index: number, decision: string): void {
   );
 }
 function addField(): void {
-  if (!fields.value || fields.value.length >= 100) return;
+  if (props.disabled || !fields.value || fields.value.length >= 100) return;
+  const index = fields.value.length;
   change("inputFields", [
     ...fields.value,
     {
@@ -486,6 +492,10 @@ function addField(): void {
       options: [],
     },
   ]);
+  void nextTick(() => {
+    if (typeof document === "undefined") return;
+    document.getElementById(inputName(index, "label"))?.focus();
+  });
 }
 function validField(field: Item): boolean {
   const options = field.options;
