@@ -3,6 +3,7 @@ package platform
 import (
 	_ "embed"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,16 +41,16 @@ func readWorkflowGateExecutionProof(t *testing.T, f *workflowRecoveryRegression,
 }
 
 // runWorkflowGateIsolationScenario exercises real renewal, expiry, independent reclaim and owner decisions.
-// An unsettled external operation still blocks its own native session after the corresponding gate closes.
+// Each approved worker runs once after expiry. Only the two durable receipts release the model claim.
 // runWorkflowGateIsolationScenario проверяет продление, истечение, возврат независимого шага и решения владельца.
-// Незавершённое внешнее действие удерживает свою сессию после закрытия согласования.
-func runWorkflowGateIsolationScenario(t *testing.T, f *workflowRecoveryRegression, gated, independent map[string]any, invocation map[string]any, publication entity.RepositoryBundlePublication) {
+// Каждый одобренный исполнитель работает один раз после истечения аренды. Модель получает аренду после двух устойчивых квитанций.
+func runWorkflowGateIsolationScenario(t *testing.T, f *workflowRecoveryRegression, gated, independent map[string]any, invocation map[string]any, bundle *repositoryBundleFixture) {
 	t.Helper()
 	ownerGate, err := f.service.GetOwnerGate(f.ctx, f.owner, stringMap(invocation, "gateRef"))
 	if err != nil {
 		t.Fatal("read PR owner gate")
 	}
-	bundleGate, err := f.service.GetOwnerGate(f.ctx, f.owner, publication.GateRef)
+	bundleGate, err := f.service.GetOwnerGate(f.ctx, f.owner, bundle.proposal.GateRef)
 	if err != nil {
 		t.Fatal("read bundle owner gate")
 	}
@@ -91,7 +92,10 @@ func runWorkflowGateIsolationScenario(t *testing.T, f *workflowRecoveryRegressio
 			t.Fatal("model reclaim resolved or changed an owner gate")
 		}
 	}
+	bundle.noObjectEffects()
 	f.execute(command.CompleteExecution, "isolation-independent-complete", nil, command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(freshIndependent), LeaseRef: stringMap(freshIndependent, "leaseRef"), Fence: stringMap(freshIndependent, "fence"), Generation: runtimeRevisionMapInt64(freshIndependent, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: `{"schema":"kodex.workflow-result.v1","results":[{"key":"report","source":{"kind":"CURRENT_COMPLETION"}}]}`, Artifacts: []command.CompletedArtifact{workflowCaptureProgressArtifact("independent.md", []byte("Независимый результат при двух OPEN Gates.\n"))}})
+	// Независимая ветвь записала собственный артефакт в общее тестовое хранилище.
+	bundle.initialPuts = bundle.store.puts
 	f.execute(command.ResolveOwnerGate, "isolation-approve-one", &ownerGate.Version, command.GateResolutionInput{GateRef: ownerGate.Ref, Decision: "APPROVE"})
 	if claims := f.claims("isolation-one-own-gate-left"); len(claims) != 0 {
 		t.Fatal("one remaining own OPEN gate admitted a fresh model")
@@ -110,13 +114,58 @@ func runWorkflowGateIsolationScenario(t *testing.T, f *workflowRecoveryRegressio
 		current.rootClock != b.rootClock || current.physicalClock != b.physicalClock || current.rootDeadline != b.rootDeadline || current.physicalDeadline != b.physicalDeadline {
 		t.Fatal("own decisions lost the queued node, changed its clock, or duplicated an effect")
 	}
+	approved, err := f.service.ClaimIntegrationInvocations(f.ctx, gateway, "isolation-approved-after-expired-origin", 2)
+	if err != nil || len(approved) != 1 || stringMap(approved[0], "invocationRef") != stringMap(invocation, "invocationRef") || stringMap(approved[0], "workMode") != "EXECUTE" {
+		t.Fatalf("exact approved effect is not claimable after origin expiry: claims=%d error=%s", len(approved), completionOutcomeClass(err))
+	}
+	if duplicate, err := f.service.ClaimIntegrationInvocations(f.ctx, gateway, "isolation-approved-duplicate", 2); err != nil || len(duplicate) != 0 {
+		t.Fatal("running effect issued a second worker lease")
+	}
+	if claims := f.claims("isolation-known-effect-not-yet-recorded"); len(claims) != 0 {
+		t.Fatal("claimed external effect admitted a model before receipt")
+	}
+	summary := `{"number":7,"state":"open","sha":"` + strings.Repeat("a", 40) + `","draft":false}`
+	work := approved[0]
+	_, err = f.service.Execute(f.ctx, command.Command{
+		Kind: command.CompleteIntegrationInvocation, Principal: gateway, Mutation: value.Mutation{IdempotencyKey: "isolation-approved-receipt"},
+		Payload: command.IntegrationInvocationInput{
+			InvocationRef: stringMap(work, "invocationRef"), LeaseRef: stringMap(work, "leaseRef"), Fence: stringMap(work, "fence"),
+			Generation: runtimeRevisionMapInt64(work, "generation"), Success: true, EffectKey: stringMap(work, "effectKey"), InputDigest: stringMap(work, "inputDigest"),
+			ProviderEffectRef: "github-pull:7", ResultSummary: summary, ResponseDigest: workflowResultSHA([]byte(summary)),
+		},
+	})
+	if err != nil {
+		t.Fatal("approved effect did not record its receipt after origin expiry", completionOutcomeClass(err))
+	}
+	if observed := readWorkflowGateExecutionProof(t, f, gated); observed.receipts != 1 || observed.invocations != 2 || observed.models != 0 || observed.node != "QUEUED" {
+		t.Fatal("completed effect lost its receipt or displaced the original queued node")
+	}
+	if claims := f.claims("isolation-bundle-still-unsettled"); len(claims) != 0 {
+		t.Fatal("first receipt admitted a model while the second effect was unsettled")
+	}
+	effect := bundle.claim()
+	bundle.begin(effect)
+	bundle.complete(effect)
+	afterSettlement := readWorkflowGateExecutionProof(t, f, gated)
+	if afterSettlement.receipts != 2 || afterSettlement.invocations != 2 || afterSettlement.node != "QUEUED" || afterSettlement.models != 0 {
+		t.Fatal("settlement did not preserve the queued node and both receipts")
+	}
+	restored := f.claims("isolation-resume-after-both-receipts")
+	if len(restored) != 1 || stringMap(restored[0], "nodeRef") != stringMap(gated, "nodeRef") ||
+		stringMap(restored[0], "runtimeRevisionRef") == stringMap(gated, "runtimeRevisionRef") ||
+		runtimeRevisionMapInt64(restored[0], "generation") <= runtimeRevisionMapInt64(gated, "generation") {
+		t.Fatal("settled origin did not obtain exactly one fresh native lease")
+	}
+	if claims := f.claims("isolation-duplicate-restored-claim"); len(claims) != 0 {
+		t.Fatal("already restored origin issued another model lease")
+	}
 	run, err := f.service.GetRun(f.ctx, f.owner, f.runRef)
 	if err != nil {
 		t.Fatal("read exact cancel version")
 	}
 	f.execute(command.CancelRun, "isolation-terminal-cancel", &run.Version, command.RunCommandInput{RunRef: f.runRef, Reason: "Native gate isolation cleanup"})
 	closed := readWorkflowGateExecutionProof(t, f, gated)
-	if closed.root != "CANCELLED" || closed.node != "CANCELLED" || closed.models != 0 || closed.invocations != 2 || closed.receipts != 0 {
+	if closed.root != "CANCELLED" || closed.node != "CANCELLED" || closed.models != 0 || closed.invocations != 2 || closed.receipts != 2 {
 		t.Fatal("terminal cancel did not close the complete model graph")
 	}
 	if claims := f.claims("isolation-terminal-claim"); len(claims) != 0 {

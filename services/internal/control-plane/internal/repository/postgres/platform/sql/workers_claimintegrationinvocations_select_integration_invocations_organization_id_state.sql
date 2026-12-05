@@ -11,7 +11,7 @@ JOIN control_plane.integration_connections c ON c.id=i.connection_id
 JOIN control_plane.integration_definitions d ON d.stable_key=c.definition_key
 JOIN control_plane.integration_grants g ON g.id=i.grant_id AND g.enabled
   AND i.grant_version>0 AND g.version=i.grant_version AND g.approval_policy=i.approval_policy
-JOIN control_plane.run_nodes n ON n.id=i.node_id AND n.state IN ('RUNNING','SUCCEEDED')
+JOIN control_plane.run_nodes n ON n.id=i.node_id AND n.state IN ('QUEUED','RUNNING','SUCCEEDED')
 JOIN control_plane.runs r ON r.id=i.run_id
 JOIN control_plane.runs root ON root.id=r.root_run_id
 JOIN control_plane.subjects initiator ON initiator.id=root.initiated_by
@@ -44,7 +44,52 @@ WHERE i.organization_id=$1::uuid
       WHERE pending_gate.integration_invocation_id=i.id AND pending_gate.organization_id=i.organization_id
         AND pending_gate.root_run_id=root.id AND pending_gate.project_id IS NOT DISTINCT FROM r.project_id
         AND pending_gate.state='OPEN')
-  ) OR control_plane.workflow_evidence_execution_assigned(i.organization_id,n.id,i.id) OR (
+  ) OR (n.state='SUCCEEDED' AND control_plane.workflow_evidence_execution_assigned(i.organization_id,n.id,i.id)) OR (
+    -- После остановки OpenCode одобренное действие нужно завершить до выдачи новой
+    -- аренды модели. Допуск привязан к checkpoint исходной истёкшей аренды.
+    n.state='QUEUED' AND r.state='RUNNING' AND NOT ($5::boolean OR $7::boolean OR $9::boolean)
+    AND i.risk<>'READ' AND i.approval_policy='HUMAN_EACH_EFFECT'
+    AND n.type='AGENT_EXECUTION' AND n.materialization_state='MATERIALIZED' AND n.finished_at IS NULL
+    AND n.run_id=r.id AND n.root_run_id=root.id AND r.id<>root.id
+    AND n.organization_id=i.organization_id AND r.organization_id=i.organization_id AND root.organization_id=i.organization_id
+    AND r.project_id=root.project_id AND r.target_type='AGENT' AND root.target_type='WORKFLOW'
+    AND EXISTS (
+      SELECT 1 FROM control_plane.owner_gates gate
+      JOIN control_plane.run_nodes decision ON decision.id=gate.node_id AND decision.type='HUMAN_GATE'
+        AND decision.organization_id=i.organization_id AND decision.run_id=r.id AND decision.root_run_id=root.id
+        AND decision.parent_node_id=n.id
+      JOIN control_plane.run_edges wait ON wait.source_node_id=n.id AND wait.target_node_id=decision.id
+        AND wait.organization_id=i.organization_id AND wait.root_run_id=root.id AND wait.type='WAITING_FOR'
+      WHERE gate.integration_invocation_id=i.id AND gate.organization_id=i.organization_id
+        AND gate.root_run_id=root.id AND gate.project_id=r.project_id
+        AND gate.scope_kind='PROJECT' AND gate.state='APPROVED'
+    )
+    AND EXISTS (
+      SELECT 1 FROM control_plane.workflow_versions version
+      JOIN control_plane.workflows workflow ON workflow.id=version.workflow_id
+        AND workflow.organization_id=i.organization_id AND workflow.project_id=r.project_id
+        AND workflow.ref=root.target_ref
+      JOIN control_plane.session_turns turn ON turn.id=n.turn_id AND turn.state='RUNNING' AND turn.completed_at IS NULL
+        AND turn.organization_id=i.organization_id AND turn.session_id=r.session_id AND turn.run_id=r.id
+      JOIN control_plane.session_storage storage ON storage.session_id=turn.session_id
+        AND storage.organization_id=i.organization_id AND storage.project_id=r.project_id
+        AND storage.state='LIVE' AND storage.native_checkpoint IS NOT NULL AND storage.content_generation>0
+        AND storage.native_writer_lease_ref IS NULL AND storage.native_writer_revision_id IS NULL
+      JOIN control_plane.runtime_revisions revision ON revision.id=storage.runtime_revision_id
+        AND revision.organization_id=i.organization_id AND revision.project_id=r.project_id
+        AND revision.node_id=n.id AND revision.run_id=r.id AND revision.root_run_id=root.id
+        AND revision.agent_id=n.agent_id AND revision.session_id=r.session_id AND revision.turn_id=turn.id
+        AND revision.attempt=n.attempt AND revision.safe_snapshot->>'runtimeProvider'='opencode'
+      JOIN control_plane.runtime_leases expired ON expired.runtime_revision_id=revision.id
+        AND expired.organization_id=i.organization_id AND expired.run_id=r.id AND expired.node_id=n.id
+        AND expired.generation=revision.generation AND expired.input_digest=revision.input_digest
+        AND expired.state='EXPIRED' AND expired.expires_at<=clock_timestamp()
+      WHERE version.organization_id=i.organization_id AND version.id=root.workflow_version_id
+        AND version.id=r.workflow_version_id AND version.spec->>'ExecutionMode'='SERVER_DAG_V1'
+        AND revision.generation=(SELECT max(latest.generation) FROM control_plane.runtime_revisions latest
+          WHERE latest.node_id=n.id AND latest.organization_id=i.organization_id)
+    )
+  ) OR (
     n.state='SUCCEEDED' AND (root.state='WAITING_HUMAN' OR (
       root.state='RUNNING' AND n.finished_at IS NOT NULL AND EXISTS (
         -- Отрицательное решение другого Gate уже поставило continuation в очередь.
