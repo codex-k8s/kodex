@@ -9,6 +9,8 @@ context=""
 kubeconfig=""
 expected_cluster_uid=""
 expected_installation_namespace=""
+parked_queue_receipt=""
+parked_queue_sha=""
 resume_check_only=false
 migration_adoption_dossier=""
 migration_adoption=false
@@ -37,6 +39,7 @@ previous_component_image_profile=""
 previous_component_image_sha=""
 completion_receipt=""
 completion_sha=""
+completion_origin=""
 allow_reconciled_completion=false
 completion_arguments=()
 assistant_readback_transport=api-proxy
@@ -51,6 +54,8 @@ while (($#)); do
     --context) context="${2:-}"; shift 2 ;;
     --expected-cluster-uid) expected_cluster_uid="${2:-}"; shift 2 ;;
     --expected-installation-namespace) expected_installation_namespace="${2:-}"; shift 2 ;;
+    --parked-queue-receipt) [[ -n "${2:-}" ]] || fail 'parked queue receipt is required'; parked_queue_receipt="$2"; shift 2 ;;
+    --parked-queue-sha256) [[ -n "${2:-}" ]] || fail 'parked queue digest is required'; parked_queue_sha="$2"; shift 2 ;;
     --resume-check-only) resume_check_only=true; shift ;;
     --render) render="${2:-}"; shift 2 ;;
     --render-sha256) expected_sha="${2:-}"; shift 2 ;;
@@ -80,6 +85,7 @@ while (($#)); do
       printf '%s\n' '  [--assistant-readback-transport api-proxy|port-forward; default api-proxy]'
       printf '%s\n' '  [--expected-cluster-uid <kube-system UID>; checks the target before each phase]'
       printf '%s\n' '  [--expected-installation-namespace <kodex-system UID|absent>; absent only for apply]'
+      printf '%s\n' '  [--parked-queue-receipt <private-json> --parked-queue-sha256 <64-hex>; guarded same-schema upgrade/readback]'
       printf '%s\n' '  [--resume-check-only; published authority resume with exact namespace and completion receipt]'
       printf '%s\n' 'Usage: portable-release.sh --mode plan|preflight|preflight-install|apply|upgrade|resume-authority-bootstrap|resume-authority-published|resume-workloads|readback --render <yaml> --render-sha256 <64-hex> [--context <exact-context>]' \
         '  [--oidc-ca-file <pem>] [--ingress-controller <name> --ingress-namespace <name>]' \
@@ -115,9 +121,15 @@ case "$artifact_antivirus_mode" in required|disabled) ;; *) fail 'Artifact antiv
 [[ "$mode" == plan || -n "$context" ]] || fail 'exact context is required'
 [[ -z "$expected_cluster_uid" || "$expected_cluster_uid" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || fail 'cluster UID is invalid'
 if [[ -n "$expected_installation_namespace" ]]; then
-  case "$mode" in apply|resume-authority-published|readback) ;; *) fail 'namespace guard is not supported for this mode' ;; esac
+  case "$mode" in apply|upgrade|resume-authority-published|readback) ;; *) fail 'namespace guard is not supported for this mode' ;; esac
   [[ -n "$expected_cluster_uid" ]] || fail 'namespace guard requires a cluster UID'
   [[ ( "$mode" == apply && "$expected_installation_namespace" == absent ) || "$expected_installation_namespace" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || fail 'installation namespace UID is invalid'
+fi
+if [[ -n "$parked_queue_receipt$parked_queue_sha" ]]; then
+  [[ ( "$mode" == upgrade || "$mode" == readback ) &&
+     "$parked_queue_receipt" == /* && "$parked_queue_sha" =~ ^[a-f0-9]{64}$ &&
+     -n "$kubeconfig" && -n "$expected_cluster_uid" && -n "$expected_installation_namespace" ]] ||
+    fail 'parked queue requires explicit upgrade/readback scope and receipt digest'
 fi
 if [[ "$resume_check_only" == true ]]; then
   [[ "$mode" == resume-authority-published && -n "$expected_installation_namespace" &&
@@ -186,13 +198,31 @@ import sys
 sys.path.insert(0,sys.argv[1])
 import bootstrap_completion
 receipt = bootstrap_completion.load(sys.argv[2],sys.argv[3],sys.argv[4]=='true')
-print('adoption' if receipt['origin'] == bootstrap_completion.ADOPTION_ORIGIN else 'legacy')
+print(receipt['origin'])
 PYLOAD
   )
-  [[ "$completion_origin" != adoption ]] || migration_adoption=true
+  [[ "$completion_origin" != MIGRATED_SCHEMA_ADOPTION ]] || migration_adoption=true
   cp -- "$completion_receipt" "$temporary/bootstrap-completion.json"
   completion_arguments=(--bootstrap-completion-receipt "$temporary/bootstrap-completion.json" --bootstrap-completion-sha256 "$completion_sha")
   [[ "$allow_reconciled_completion" != true ]] || completion_arguments+=(--allow-reconciled-bootstrap-completion)
+fi
+if [[ -n "$parked_queue_receipt" ]]; then
+  [[ "$completion_origin" == SAME_SCHEMA_IMAGE_UPGRADE ]] || fail 'parked queue requires a same-schema completion receipt'
+  # Проверка передаёт в rollout точные приватные байты, даже если исходный файл изменится.
+  python3 -B - "$root/tools/install" "$parked_queue_receipt" "$parked_queue_sha" "$temporary/parked-queue.json" <<'PYQUEUE'
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+from bootstrap_upgrade import write_new
+from deployment_profile import Rejected
+from installation_parked_queue import read_pinned_receipt
+from portable_wizard import Rejected as WizardRejected
+
+try:
+    write_new(Path(sys.argv[4]), read_pinned_receipt(Path(sys.argv[2]), sys.argv[3]))
+except (OSError, Rejected, WizardRejected):
+    raise SystemExit('Parked queue receipt rejected') from None
+PYQUEUE
 fi
 if [[ "$migration_adoption" == true ]]; then
   case "$mode" in upgrade|preflight|readback) ;; *) fail 'migration adoption requires upgrade or its preflight/readback' ;; esac
@@ -245,8 +275,16 @@ verify_installation_namespace() {
     [[ "${actual:-absent}" == "$expected_installation_namespace" ]] || fail 'installation namespace UID mismatch'
   fi
 }
+verify_parked_queue() {
+  [[ -n "$parked_queue_receipt" ]] || return 0
+  python3 -B "$root/tools/install/installation_parked_queue.py" verify \
+    --context "$context" --kubeconfig "$kubeconfig" --cluster-uid "$expected_cluster_uid" \
+    --namespace-uid "$expected_installation_namespace" --render-sha256 "$expected_sha" \
+    --receipt "$temporary/parked-queue.json" --receipt-sha256 "$parked_queue_sha"
+}
 verify_target_cluster
 verify_installation_namespace
+verify_parked_queue >/dev/null
 timeout 60s python3 "$root/tools/install/portable_preflight.py" \
   --render "$temporary/render.yaml" --sha256 "$expected_sha" --context "$context" "${arguments[@]}"
 [[ "$mode" != preflight ]] || exit 0
@@ -305,6 +343,11 @@ if [[ "$mode" == apply || "$mode" == upgrade || "$mode" == resume-authority-boot
   elif ((${#completion_arguments[@]})); then
     cp -- "$temporary/bootstrap-completion.json" "$preimage/bootstrap-completion-input.json"
   fi
+  if [[ -n "$parked_queue_receipt" ]]; then
+    cp -- "$temporary/parked-queue.json" "$preimage/parked-queue.json"
+    printf '%s\n' "$parked_queue_sha" > "$preimage/parked-queue.sha256"
+    sync -f -- "$preimage"
+  fi
   # Preimage metadata не заменяет backup данных или разрешение на schema downgrade.
   phases=(prepare-preflight preflight apply)
   [[ "$mode" != upgrade ]] || phases=(prepare-preflight preflight upgrade)
@@ -313,7 +356,12 @@ if [[ "$mode" == apply || "$mode" == upgrade || "$mode" == resume-authority-boot
   [[ "$mode" != resume-workloads ]] || phases=(prepare-preflight preflight resume-workloads)
   for phase in "${phases[@]}"; do
     verify_target_cluster
-    if [[ "$phase" == prepare-preflight || "$mode" == resume-authority-published ]]; then verify_installation_namespace; fi
+    if [[ "$phase" == prepare-preflight || "$mode" == upgrade || "$mode" == resume-authority-published ]]; then verify_installation_namespace; fi
+    verify_parked_queue >/dev/null
+    if [[ "$phase" == prepare-preflight && -n "$parked_queue_receipt" ]]; then
+      printf '%s\n' "$expected_sha" > "$preimage/upgrade-started.sha256"
+      sync -f -- "$preimage"
+    fi
     if [[ "$phase" == apply && -n "$expected_installation_namespace" ]]; then
       verify_installation_namespace
       printf '%s\n' "$expected_sha" > "$preimage/apply-started.sha256"
@@ -344,3 +392,4 @@ if [[ -n "$expected_installation_namespace" && "$mode" != apply ]]; then
   verify_target_cluster
   verify_installation_namespace
 fi
+verify_parked_queue

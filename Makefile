@@ -100,6 +100,7 @@ test-web-only-release:
 .PHONY: test-release-update-discovery
 test-release-update-discovery:
 	@timeout 30s node --test tools/release/update-manifest.test.mjs tools/release/update-release-source.test.mjs tools/release/update-check-status.test.mjs tools/release/update-status-projection.test.mjs
+	@timeout 30s python3 -B tools/install/test_installation_parked_queue.py
 
 .PHONY: test-portable-wizard
 test-portable-wizard:

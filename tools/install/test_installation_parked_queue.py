@@ -1,0 +1,279 @@
+"""Проверки read-only сверки очереди, режима и границ установки."""
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import bootstrap_completion as completion
+from deployment_profile import Rejected
+import installation_parked_queue as queue
+
+SCOPE = {
+    'cluster_uid': '11111111-1111-1111-1111-111111111111',
+    'namespace_uid': '22222222-2222-2222-2222-222222222222',
+}
+SCHEMA_HEAD = 20261205000100
+INITIAL_ROW = {
+    'profile': 'INSTALLATION_PARKED_QUEUE_V1',
+    'database': 'control_plane',
+    'readOnly': 'on',
+    'schemaHead': SCHEMA_HEAD,
+    'maintenanceEnabled': True,
+    'maintenanceVersion': 6,
+    'parkedRoots': 1,
+    'parkedQueuedNodes': 2,
+    'parkedQueuedTurns': 1,
+    'unfinishedRoots': 0,
+    'activeLeases': 0,
+    'openOwnerGates': 0,
+    'queueSHA256': 'c' * 64,
+}
+
+
+class ObservationTests(unittest.TestCase):
+    state = SimpleNamespace(kubeconfig=Path('/operator.example.invalid/kubeconfig'), context='synthetic-context')
+
+    def test_reads_same_scope_on_both_sides_of_the_readonly_query(self):
+        response = SimpleNamespace(returncode=0, stdout=json.dumps(INITIAL_ROW).encode())
+        with patch.object(queue.completion, 'identity', return_value=SCOPE) as identity, \
+                patch.object(queue.subprocess, 'run', return_value=response) as invoke:
+            result = queue.observe(self.state, SCOPE, 6, SCHEMA_HEAD)
+            self.assertEqual(identity.call_count, 2)
+            self.assertEqual(result['schema'], queue.SCHEMA)
+            self.assertEqual(result['context'], self.state.context)
+            self.assertEqual(result['observation'], INITIAL_ROW)
+            args = invoke.call_args.args[0]
+            self.assertEqual(args[:5], ['kubectl', '--kubeconfig', str(self.state.kubeconfig),
+                                        '--context', self.state.context])
+            self.assertIn(b'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;', invoke.call_args.kwargs['input'])
+
+    def test_namespace_replacement_rejects_proof(self):
+        response = SimpleNamespace(returncode=0, stdout=json.dumps(INITIAL_ROW).encode())
+        changed = SCOPE | {'namespace_uid': '33333333-3333-3333-3333-333333333333'}
+        for identities, executed in (([changed], False), ([SCOPE, changed], True)):
+            with self.subTest(executed=executed), patch.object(queue.completion, 'identity', side_effect=identities), \
+                    patch.object(queue.subprocess, 'run', return_value=response) as invoke, \
+                    self.assertRaisesRegex(Rejected, 'PARKED_QUEUE_TARGET_MISMATCH'):
+                queue.observe(self.state, SCOPE, 6, SCHEMA_HEAD)
+            self.assertEqual(invoke.called, executed)
+
+    def test_rejects_closed_scope_drift_and_remaining_work(self):
+        for changed, expected in (
+            ({'maintenanceEnabled': False}, 'PARKED_QUEUE_MAINTENANCE_CHANGED'),
+            ({'maintenanceVersion': 8}, 'PARKED_QUEUE_MAINTENANCE_CHANGED'),
+            ({'maintenanceVersion': True}, 'PARKED_QUEUE_READBACK_REJECTED'),
+            ({'schemaHead': SCHEMA_HEAD + 1}, 'PARKED_QUEUE_READBACK_REJECTED'),
+            ({'unexpected': 1}, 'PARKED_QUEUE_READBACK_REJECTED'),
+            ({'unfinishedRoots': 1}, 'PARKED_QUEUE_WORK_REMAINS'),
+            ({'activeLeases': 1}, 'PARKED_QUEUE_WORK_REMAINS'),
+            ({'openOwnerGates': 1}, 'PARKED_QUEUE_WORK_REMAINS'),
+        ):
+            response = SimpleNamespace(returncode=0, stdout=json.dumps(INITIAL_ROW | changed).encode())
+            with self.subTest(changed=changed), patch.object(queue.completion, 'identity', return_value=SCOPE), \
+                    patch.object(queue.subprocess, 'run', return_value=response), self.assertRaisesRegex(Rejected, expected):
+                queue.observe(self.state, SCOPE, 6, SCHEMA_HEAD)
+
+    def test_receipt_recovery_requires_same_intent_and_exact_snapshot(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            kubeconfig = directory / 'kubeconfig'
+            kubeconfig.touch(mode=0o600)
+            receipt = directory / 'receipt.json'
+            scope = [
+                '--context', self.state.context, '--kubeconfig', str(kubeconfig),
+                '--cluster-uid', SCOPE['cluster_uid'], '--namespace-uid', SCOPE['namespace_uid'],
+                '--render-sha256', 'd' * 64, '--receipt', str(receipt),
+            ]
+            observed = {'schema': queue.SCHEMA, 'context': self.state.context, **SCOPE,
+                        'queueSQLSHA256': 'e' * 64, 'observation': INITIAL_ROW}
+
+            def invoke(action, parameters, snapshot=observed):
+                output = StringIO()
+                with patch.object(sys, 'argv', [sys.argv[0], action, *scope, *parameters]), \
+                        patch.object(queue, 'observe', return_value=dict(snapshot)), redirect_stdout(output):
+                    queue.main()
+                return json.loads(output.getvalue())
+
+            captured = invoke('capture', ['--schema-head', str(SCHEMA_HEAD), '--maintenance-version', '6'])
+            self.assertEqual(captured['status'], 'PARKED_QUEUE_CAPTURED')
+            raw = receipt.read_bytes()
+            self.assertEqual(captured['receiptSHA256'], completion.digest(raw))
+            verify = ['--receipt-sha256', captured['receiptSHA256']]
+            self.assertEqual(invoke('verify', verify)['status'], 'PARKED_QUEUE_VERIFIED')
+            self.assertEqual(receipt.read_bytes(), raw)
+            with self.assertRaisesRegex(SystemExit, 'PARKED_QUEUE_RECEIPT_SCOPE_MISMATCH'):
+                invoke('verify', [*verify, '--render-sha256', 'a' * 64])
+            with self.assertRaisesRegex(SystemExit, 'PARKED_QUEUE_CHANGED'):
+                invoke('verify', verify, observed | {'observation': INITIAL_ROW | {'queueSHA256': 'a' * 64}})
+            self.assertEqual(receipt.read_bytes(), raw)
+
+    def test_receipt_rejects_replaced_links_and_special_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            source = directory / 'receipt.json'
+            source.write_bytes(b'{}')
+            source.chmod(0o600)
+            digest = completion.digest(source.read_bytes())
+            self.assertEqual(queue.read_pinned_receipt(source, digest), b'{}')
+            with self.assertRaisesRegex(Rejected, 'PARKED_QUEUE_RECEIPT_DIGEST_MISMATCH'):
+                queue.read_pinned_receipt(source, 'a' * 64)
+            alias = directory / 'symlink'
+            alias.symlink_to(source)
+            with self.assertRaises(OSError):
+                queue.read_pinned_receipt(alias, digest)
+            pipe = directory / 'pipe'
+            os.mkfifo(pipe, 0o600)
+            with self.assertRaisesRegex(queue.WizardRejected, 'INPUT_FILE_REJECTED'):
+                queue.read_pinned_receipt(pipe, digest)
+            os.link(source, directory / 'hardlink')
+            with self.assertRaisesRegex(queue.WizardRejected, 'PRIVATE_INPUT_REQUIRED'):
+                queue.read_pinned_receipt(source, digest)
+
+
+class InstallerTests(unittest.TestCase):
+    def run_installer(self, directory, *, action='upgrade', fail_check=0):
+        source = Path(__file__).resolve().parent
+        installer = directory / 'tools' / 'install'
+        installer.mkdir(parents=True)
+        shutil.copyfile(source / 'portable-release.sh', installer / 'portable-release.sh')
+        binaries = directory / 'bin'
+        binaries.mkdir()
+
+        def executable(path, text):
+            path.write_text(text)
+            path.chmod(0o700)
+
+        executable(installer / 'deploy-platform.sh', """#!/bin/bash
+set -eu
+[[ "$1" == --context && "$2" == synthetic-context && "$3" == --mode ]]
+printf 'deploy:%s\n' "$4" >> "$QUEUE_FIXTURE_LOG"
+""")
+        executable(binaries / 'kubectl', """#!/bin/bash
+set -eu
+if [[ "$*" == 'config current-context' ]]; then printf '%s' synthetic-context; exit; fi
+case "$*" in
+    *'get namespace kube-system ') exit 99 ;;
+    *'get namespace kube-system '*) printf '%s' 11111111-1111-1111-1111-111111111111 ;;
+    *'get namespace kodex-system --ignore-not-found -o jsonpath='*) printf '%s' 22222222-2222-2222-2222-222222222222 ;;
+    *'get namespace kodex-system kodex-runtime '*) printf '%s' '{"items":[]}' ;;
+    *) exit 98 ;;
+esac
+""")
+        executable(binaries / 'yq', "#!/bin/bash\nprintf '%s' '{\"public_tls\":{\"mode\":\"external\"}}'\n")
+        executable(binaries / 'python3', f"#!{sys.executable}\n" + r"""
+import hashlib, json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+if args[0] == '-B':
+    args = args[1:]
+if args[0] == '-':
+    os.execv(sys.executable, [sys.executable, '-B', *args])
+script = Path(args[0]).name
+if script == 'installation_parked_queue.py':
+    def option(name):
+        return args[args.index(name) + 1]
+    witness = Path(option('--receipt'))
+    assert witness.name == 'parked-queue.json'
+    assert witness.parent != Path(os.environ['QUEUE_FIXTURE_DIR'])
+    assert hashlib.sha256(witness.read_bytes()).hexdigest() == option('--receipt-sha256')
+    assert option('--render-sha256') == os.environ['QUEUE_FIXTURE_RENDER_SHA']
+    assert option('--cluster-uid') == '11111111-1111-1111-1111-111111111111'
+    assert option('--namespace-uid') == '22222222-2222-2222-2222-222222222222'
+    log = Path(os.environ['QUEUE_FIXTURE_LOG'])
+    history = log.read_text().splitlines() if log.exists() else []
+    with log.open('a') as output:
+        output.write('queue:verify\n')
+    if history.count('queue:verify') + 1 == int(os.environ['QUEUE_FIXTURE_FAIL_CHECK']):
+        sys.exit('PARKED_QUEUE_CHANGED')
+    print('{"status":"PARKED_QUEUE_VERIFIED","parkedRoots":1}')
+elif script == 'portable_state.py' and args[1] == 'inventory':
+    Path(args[args.index('--inventory') + 1]).write_text('{}')
+elif script not in {
+    'bootstrap_upgrade.py', 'image_policy_inputs.py', 'portable_preflight.py', 'clamav_profile.py',
+    'ssh_identity_profile.py', 'ssh_qualification_profile.py', 'native_integration_egress.py',
+    'observability_qualification.py', 'portable_state.py',
+}:
+    sys.exit(97)
+""")
+        render = directory / 'render.yaml'
+        source_receipt = directory / 'source-queue.json'
+        kubeconfig = directory / 'kubeconfig'
+        prior = directory / 'completion.json'
+        log = directory / 'calls.log'
+        preimage = directory / 'preimage'
+        for path, body in (
+            (render, 'kind: ConfigMap\n'),
+            (source_receipt, '{"fixture":"parked metadata"}\n'),
+            (kubeconfig, 'fixture\n'),
+            (prior, json.dumps({
+                'schema': completion.SCHEMA, 'origin': 'SAME_SCHEMA_IMAGE_UPGRADE', **SCOPE,
+                'created_at': '2026-01-01T00:00:00Z',
+                'jobs': [{'name': name, 'job_uid': SCOPE['namespace_uid'], 'desired_sha256': 'a' * 64,
+                          'observed_seal': 'b' * 64, 'completion_time': None} for name in completion.JOBS],
+                'evidence': {key: 'd' * 64 for key in ('previous_receipt_sha256', 'previous_render_sha256',
+                             'upgrade_profile_sha256', 'schema_proof_sha256', 'prepared_render_sha256')},
+            })),
+        ):
+            path.write_text(body)
+            path.chmod(0o600)
+        render_sha = completion.digest(render.read_bytes())
+        arguments = [
+            'bash', str(installer / 'portable-release.sh'), '--mode', action,
+            '--render', str(render), '--render-sha256', render_sha,
+            '--context', 'synthetic-context', '--kubeconfig', str(kubeconfig),
+            '--expected-cluster-uid', SCOPE['cluster_uid'], '--expected-installation-namespace', SCOPE['namespace_uid'],
+            '--bootstrap-completion-receipt', str(prior), '--bootstrap-completion-sha256', completion.digest(prior.read_bytes()),
+            '--allow-reconciled-bootstrap-completion',
+            '--parked-queue-receipt', str(source_receipt), '--parked-queue-sha256', completion.digest(source_receipt.read_bytes()),
+        ]
+        if action == 'upgrade':
+            arguments += ['--preimage-directory', str(preimage)]
+        environment = os.environ | {
+            'PATH': str(binaries) + os.pathsep + os.environ['PATH'],
+            'PYTHONPATH': str(source),
+            'QUEUE_FIXTURE_DIR': str(directory), 'QUEUE_FIXTURE_LOG': str(log),
+            'QUEUE_FIXTURE_RENDER_SHA': render_sha, 'QUEUE_FIXTURE_FAIL_CHECK': str(fail_check),
+        }
+        result = subprocess.run(arguments, env=environment, capture_output=True, text=True, timeout=12)
+        return result, log.read_text().splitlines(), preimage, source_receipt
+
+    def test_guarded_upgrade_captures_preimage_and_verifies_each_phase(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            result, log, preimage, source = self.run_installer(Path(temporary))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(log, ['queue:verify', 'queue:verify', 'deploy:prepare-preflight', 'queue:verify',
+                                   'deploy:preflight', 'queue:verify', 'deploy:upgrade', 'deploy:readback', 'queue:verify'])
+            self.assertEqual((preimage / 'parked-queue.json').read_bytes(), source.read_bytes())
+            self.assertEqual((preimage / 'parked-queue.sha256').read_text().strip(), completion.digest(source.read_bytes()))
+            self.assertTrue((preimage / 'upgrade-started.sha256').is_file())
+            self.assertEqual(result.stdout.strip(), '{"status":"PARKED_QUEUE_VERIFIED","parkedRoots":1}')
+
+    def test_guarded_upgrade_rejects_drift_before_first_effect_and_after_readback(self):
+        for check in (2, 5):
+            with self.subTest(check=check), tempfile.TemporaryDirectory() as temporary:
+                result, log, preimage, _ = self.run_installer(Path(temporary), fail_check=check)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn('PARKED_QUEUE_CHANGED', result.stderr)
+                self.assertNotIn('PARKED_QUEUE_VERIFIED', result.stdout)
+                self.assertEqual('deploy:prepare-preflight' in log, check == 5)
+                self.assertEqual((preimage / 'upgrade-started.sha256').is_file(), check == 5)
+
+    def test_interrupted_upgrade_readback_has_no_mutating_phases(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            result, log, preimage, _ = self.run_installer(Path(temporary), action='readback')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(log, ['queue:verify', 'deploy:readback', 'queue:verify'])
+            self.assertFalse(preimage.exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

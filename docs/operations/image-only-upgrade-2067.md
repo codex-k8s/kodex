@@ -4,7 +4,7 @@ title: Обновление immutable images без повторного bootstr
 type: runbook
 status: approved
 owner: developer
-version: 1.4.0
+version: 1.5.0
 updated: 2026-12-05
 ---
 
@@ -353,6 +353,44 @@ node tools/release/check-update.mjs verify-stage --channel stable \
 5. Проверить actual CRI digests, readiness, данные и функции. Сохранить новый
    render/receipt для следующего обновления; повторный readback не выдаёт
    нового migration Job UID и не пересоздаёт завершённые effects.
+
+## Обновление с ожидающей очередью
+
+Для подготовленного обновления образов с той же схемой в «Администрировании»
+включите режим обслуживания. Дождитесь завершения активных запусков и открытых
+согласований. Возьмите `maintenance.version` из авторизованного
+`GET /api/v1/administration` и версию схемы Control Plane из закреплённого
+снимка установки.
+Подготовьте приватный каталог с правами `0700` для квитанции. В качестве
+`prepared_sha` используйте SHA-256 подготовленного рендера из шага 2.
+
+```bash
+python3 tools/install/installation_parked_queue.py capture \
+  --context "$context" --kubeconfig "$kubeconfig" \
+  --cluster-uid "$cluster_uid" --namespace-uid "$namespace_uid" \
+  --schema-head "$schema_head" --maintenance-version "$maintenance_version" \
+  --render-sha256 "$prepared_sha" --receipt "$queue_receipt"
+```
+
+Сохраните `receiptSHA256` как `queue_sha`. При штатном
+`portable-release.sh --mode upgrade` из «Порядка» передайте закреплённые
+`--kubeconfig "$kubeconfig" --context "$context"`,
+`--expected-cluster-uid "$cluster_uid" --expected-installation-namespace "$namespace_uid"`
+и `--parked-queue-receipt "$queue_receipt" --parked-queue-sha256 "$queue_sha"`.
+Установщик сохраняет квитанцию и её SHA в каталоге preimage, проверяет версию
+режима и очередь перед каждой фазой и повторяет проверку после готовности.
+Квитанция содержит число ожидающих запусков и дайджест их графа. Содержимое
+задач и сообщений остаётся в PostgreSQL.
+
+Дождитесь `PARKED_QUEUE_VERIFIED` после итоговой готовности и выключите режим
+обслуживания из администрирования. В ожидающем запуске должна продолжиться
+первая попытка. Если установка прервалась, оставьте обслуживание включённым
+и запустите `portable-release.sh --mode readback` с тем же точным рендером,
+bootstrap-квитанцией, kubeconfig, обеими UID и квитанцией очереди из preimage.
+Проверка результата не создаёт установочные Job. Файл `upgrade-started.sha256`
+в preimage показывает, что запись могла начаться. Ошибка чтения либо расхождение
+очереди требуют разобраться с текущим состоянием до следующего применения.
+Для смены схемы действует отдельный порядок forward-миграции.
 
 ## Жизненный цикл и границы
 
