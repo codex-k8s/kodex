@@ -1026,6 +1026,113 @@ function required<T>(value: T | undefined): T {
   return value;
 }
 
+describe("повтор ответа модели в комментарии", () => {
+  const commentary = required(events[0]);
+  const published = required(commentary.message);
+  const final: PresentedRunEvent = {
+    ...commentary,
+    ref: "evt_final",
+    sequence: 4,
+    occurredAt: "2026-08-28T08:00:04Z",
+    type: "TURN_COMPLETED",
+    messageKind: "FINAL_MESSAGE",
+    runState: "SUCCEEDED",
+    message: { ...published, ref: "msg_final", phase: "FINAL" },
+  };
+  const measurement: PresentedRunEvent = {
+    ...commentary,
+    ref: "evt_measurement",
+    sequence: 3,
+    occurredAt: "2026-08-28T08:00:03Z",
+    message: undefined,
+    modelMeasurement: {
+      ref: "request_same_answer",
+      source: "HTTP_REQUEST",
+      phase: "NORMAL",
+      outcome: "COMPLETED",
+      completeness: "COMPLETE",
+      durationMs: 120,
+      ttftMs: 70,
+    },
+  };
+
+  it("оставляет один FINAL после получения ответа, сохраняя задание, измерения и историю", () => {
+    const user: PresentedRunEvent = {
+      ...commentary,
+      ref: "evt_user",
+      sequence: 1,
+      occurredAt: "2026-08-28T08:00:01Z",
+      actor: { kind: "USER", ref: "usr_initiator", name: "Инициатор" },
+      message: { ...published, ref: "msg_user", phase: "USER" },
+    };
+    const live = buildRunTranscriptItems([user, commentary, measurement]);
+    expect(presentRunTranscriptItems(live).map((entry) => entry.phase)).toEqual(
+      ["USER", "COMMENTARY", undefined],
+    );
+    const items = buildRunTranscriptItems([
+      user,
+      commentary,
+      measurement,
+      final,
+    ]);
+    const completed = presentRunTranscriptItems(items);
+    expect(completed.map((entry) => entry.phase)).toEqual([
+      "USER",
+      undefined,
+      "FINAL",
+    ]);
+    expect(completed[1]?.modelMeasurement).toEqual(
+      measurement.modelMeasurement,
+    );
+    expect(completed[2]?.summary).toBe(published.text);
+    expect(items.map((entry) => entry.phase)).toEqual([
+      "USER",
+      "COMMENTARY",
+      undefined,
+      "FINAL",
+    ]);
+  });
+
+  it("сохраняет отдельные реплики при другом ходе, другой попытке, отличии текста или действии между ними", () => {
+    const execution = required(final.execution);
+    const [progress, answer] = buildRunTranscriptItems([commentary, final]);
+    const first = required(progress);
+    const last = required(answer);
+    const interveningTool: RunActivityItem = {
+      ...first,
+      id: "intervening-tool",
+      kind: "tool",
+      phase: undefined,
+      summary: "Чтение файла",
+      toolCall: {
+        ref: "call_between_messages",
+        tool: "read_file",
+        state: "SUCCEEDED",
+        revision: 1,
+        durationMs: 100,
+        safeParameters: {},
+        safeResult: "Отчёт",
+        auditRef: "audit_exact",
+      },
+    };
+    const otherTurn = { ...execution, turnRef: "trn_other", turnNumber: 2 };
+    const otherAttempt = { ...execution, attempt: 2 };
+    const cases = [
+      [first, { ...last, execution: otherTurn }],
+      [first, { ...last, execution: otherAttempt }],
+      [first, { ...last, summary: published.text + "\nГотово" }],
+      [first, { ...last, messageOrigin: "CALLBACK_CONTINUATION" as const }],
+      [first, interveningTool, last],
+      [first, { ...last, historical: true }],
+    ];
+    for (const entries of cases) {
+      expect(
+        presentRunTranscriptItems(entries).map((entry) => entry.id),
+      ).toEqual(entries.map((entry) => entry.id));
+    }
+  });
+});
+
 describe("terminal receipt раньше terminal RunEvent", () => {
   const user: AssistantTurn = {
     source: { origin: "ORDINARY" as const },
