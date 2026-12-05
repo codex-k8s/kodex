@@ -1,5 +1,6 @@
 """Maintenance guards, fenced CAS, durable readback/resume и отсутствие повторного create."""
 import copy
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -23,10 +24,37 @@ def resources():
     return values
 
 
+def retained_initialization_pod():
+    ref='lea_'+'a'*24
+    identity=hashlib.sha256(ref.encode()).hexdigest()[:16]
+    apps=('role-runtime','provider-runtime','provider-credential-relay')
+    inits=('workspace-prepare','workspace-init')
+    def waiting(name):
+        return {'name':name,'state':{'waiting':{'reason':'PodInitializing'}},'started':False,
+                'ready':False,'restartCount':0,'lastState':{}}
+    prepared=waiting(inits[0])
+    prepared['containerID']='containerd://fixture'
+    prepared['state']={'terminated':{'exitCode':0,'finishedAt':'2026-10-28T15:00:00Z','containerID':'containerd://fixture'}}
+    return {
+        'metadata':{'name':'runtime-turn-'+identity,'uid':'1146e91b-c5d6-4b2d-90fd-421216ae5c17',
+                    'namespace':'kodex-runtime','deletionTimestamp':'2026-10-28T15:01:00Z',
+                    'annotations':{'runtime.kodex.dev/lease-ref':ref},
+                    'labels':{'runtime.kodex.dev/managed':'true','runtime.kodex.dev/mode':'turn',
+                              'runtime.kodex.dev/execution-hash':identity}},
+        'spec':{'serviceAccountName':'runtime-sa-'+identity,'restartPolicy':'Never',
+                'containers':[{'name':name} for name in apps],'initContainers':[{'name':name} for name in inits]},
+        'status':{'phase':'Failed','conditions':[{'type':name,'status':'True' if name=='PodScheduled' else 'False'}
+                    for name in ('PodScheduled','Initialized','PodReadyToStartContainers','Ready','ContainersReady')],
+                  'containerStatuses':[waiting(name) for name in apps],'initContainerStatuses':[prepared,waiting(inits[1])]},
+    }
+
+
 class FakeState(State):
     def __init__(self, values):
         super().__init__('synthetic-context')
         self.values={};self.writes=[];self.fenced=False;self.lost=None;self.uid_counter=0;self.foreign_runtime=False
+        self.runtime_history=[]
+        self.closed_leases=set()
         for value in values:self.store(value)
         self.namespaces={name:'synthetic-'+name for name in ('kube-system','kodex-system','kodex-runtime')}
 
@@ -54,7 +82,9 @@ class FakeState(State):
             return str({'control_plane':1,'internal_rpc_authority':2,'email_bridge':3}[database]).encode()
         if 'get'in args and 'pods'in args:
             if 'kodex-runtime'in args:
-                return json.dumps({'items':[{'metadata':{'name':'foreign'},'spec':{'containers':[]}}]if self.foreign_runtime else[]}).encode()
+                items=copy.deepcopy(self.runtime_history)
+                if self.foreign_runtime:items.append({'metadata':{'name':'foreign'},'spec':{'containers':[]}})
+                return json.dumps({'items':items}).encode()
             deployment=next(v for v in self.values.values()if v['kind']=='Deployment')
             annotation=deployment['spec']['template']['metadata'].get('annotations',{})
             return json.dumps({'items':[{'metadata':{'annotations':annotation},'status':{'phase':'Running'}}]}).encode()
@@ -91,6 +121,9 @@ class FakeFence:
     def ping(self):
         if self.lose:raise Rejected('PROVIDER_PROFILE_FENCE_LOST')
     def before_write(self):self.ping()
+    def verify_retained_leases(self,refs):
+        if not self.state.fenced or set(refs) != self.state.closed_leases:
+            raise Rejected('RETAINED_RUNTIME_OWNER_STATE_REQUIRED')
     def __exit__(self,*_):self.state.fenced=False
 
 
@@ -215,6 +248,70 @@ class Tests(unittest.TestCase):
             elif change=='foreign':bad['spec']['serviceAccountName']='foreign'
             else:bad['spec']['ephemeralContainers']=[{'name':'debug'}]
             with self.subTest(change=change):self.assertFalse(delivery.stopped_runtime_history(bad))
+
+    def test_retained_initialization_requires_complete_safe_physical_status(self):
+        pod=retained_initialization_pod()
+        ref=pod['metadata']['annotations']['runtime.kodex.dev/lease-ref']
+        self.assertEqual(delivery.retained_initialization_lease(pod),ref)
+        for change in ('name','hash','foreign-sa','unknown','running','sandbox','init-running',
+                       'previous-start','missing','ephemeral','init-order','restart'):
+            with self.subTest(change=change):
+                bad=copy.deepcopy(pod)
+                status=bad['status']
+                if change=='name':bad['metadata']['name']='runtime-turn-'+'b'*16
+                elif change=='hash':bad['metadata']['labels']['runtime.kodex.dev/execution-hash']='wrong'
+                elif change=='foreign-sa':bad['spec']['serviceAccountName']='agent-runner'
+                elif change=='unknown':status['reason']='NodeLost'
+                elif change=='running':status['containerStatuses'][0]['state']={'running':{}}
+                elif change=='sandbox':status['conditions'][2]['status']='True'
+                elif change=='init-running':status['initContainerStatuses'][0]['state']={'running':{}}
+                elif change=='previous-start':status['containerStatuses'][0]['lastState']={'terminated':{'exitCode':1}}
+                elif change=='missing':status['initContainerStatuses'].pop()
+                elif change=='ephemeral':bad['spec']['ephemeralContainers']=[{'name':'debug'}]
+                elif change=='init-order':bad['spec']['initContainers'].reverse()
+                else:bad['spec']['restartPolicy']='Always'
+                self.assertIsNone(delivery.retained_initialization_lease(bad))
+
+    def test_retained_initialization_is_verified_before_plan_and_during_fenced_apply(self):
+        before,target=self.reconciliation()
+        pod=retained_initialization_pod()
+        ref=pod['metadata']['annotations']['runtime.kodex.dev/lease-ref']
+        binding=next(row for row in target if row['kind']=='ValidatingAdmissionPolicyBinding')
+        for change in ('none','unknown-owner','new-uid','fenced-owner-change','lost-binding-ack','retired-after-ack'):
+            state=FakeState(before)
+            state.closed_leases={ref}
+            state.runtime_history=[copy.deepcopy(pod)]
+            def read_owner(_state,_postgres,refs):
+                self.assertFalse(state.fenced)
+                self.assertEqual(refs,[ref])
+                if change=='unknown-owner':
+                    raise Rejected('RETAINED_RUNTIME_OWNER_STATE_REQUIRED')
+            with self.subTest(change=change),tempfile.TemporaryDirectory() as directory, \
+                    patch.object(delivery,'read_retained_leases',side_effect=read_owner):
+                if change=='unknown-owner':
+                    with self.assertRaisesRegex(Rejected,'RETAINED_RUNTIME_OWNER_STATE_REQUIRED'):
+                        self.execute(state,before,target,directory,'plan',reconcile=True)
+                    self.assertFalse(state.writes)
+                    continue
+                self.execute(state,before,target,directory,'plan',reconcile=True)
+                snapshot=json.loads((Path(directory)/'plan.json').read_text())
+                self.assertEqual(snapshot['retained_runtime'],{ref:pod['metadata']['uid']})
+                if change=='new-uid':
+                    state.runtime_history[0]['metadata']['uid']='329d573e-25b8-4032-98f2-a005d23147e5'
+                if change=='fenced-owner-change':state.closed_leases.clear()
+                lost_ack=change in ('lost-binding-ack','retired-after-ack')
+                if lost_ack:state.lost=key(binding)
+                if change!='none':
+                    with self.assertRaises(Rejected):
+                        self.execute(state,before,target,directory,reconcile=True,joined_checker=lambda *_:True)
+                    if not lost_ack:
+                        self.assertFalse(state.writes)
+                        continue
+                    self.execute(state,before,target,directory,'readback',reconcile=True)
+                    if change=='retired-after-ack':state.runtime_history.clear()
+                result=self.execute(state,before,target,directory,reconcile=True,joined_checker=lambda *_:True,resume=lost_ack)
+                self.assertEqual(result['phase'],'PROVIDER_PROFILE_APPLIED')
+                self.assertEqual(state.runtime_history,[] if change=='retired-after-ack' else [pod])
 
     def test_fence_loss_between_read_and_write_prevents_mutation(self):
         before=resources();target=profile.transform(before,profile.PROFILE);state=FakeState(before)

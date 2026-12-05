@@ -43,6 +43,37 @@ RECONCILE_FENCE_SQL = FENCE_SQL.replace(
     "'nodes',(SELECT count(*) FROM control_plane.run_nodes WHERE state='RUNNING'),"
     "'volume_grants',(SELECT count(*) FROM control_plane.session_workspace_volume_attempts WHERE grant_state IS DISTINCT FROM 'CLOSED')")
 
+LEASE_REF = re.compile(r'lea_[A-Za-z0-9_-]{24}')
+
+
+def retained_lease_sql(refs):
+    """Читает только терминальность названных аренд и отсутствие открытых volume grants."""
+    require(0 < len(refs) <= 128 and len(set(refs)) == len(refs) and
+            all(LEASE_REF.fullmatch(ref) for ref in refs), 'EXACT_RETAINED_LEASES_REQUIRED')
+    # Закрытый алфавит lease refs проверен перед сборкой фиксированного запроса.
+    literals = ','.join("'" + ref + "'" for ref in refs)
+    return f"""SELECT json_build_object(
+ 'leases',ARRAY(SELECT l.ref FROM control_plane.runtime_leases l
+   JOIN control_plane.runs r ON r.id=l.run_id
+   JOIN control_plane.run_nodes n ON n.id=l.node_id AND n.run_id=r.id
+   WHERE l.ref IN ({literals}) AND l.state IN ('COMPLETED','CANCELLED','EXPIRED')
+     AND r.state IN ('SUCCEEDED','FAILED','CANCELLED')
+     AND n.state IN ('SUCCEEDED','FAILED','CANCELLED','SKIPPED') ORDER BY l.ref COLLATE "C"),
+ 'volume_grants',(SELECT count(*) FROM control_plane.session_workspace_volume_attempts
+   WHERE grant_state IS DISTINCT FROM 'CLOSED'));
+"""
+
+
+def require_closed_retained_leases(refs, line):
+    result = json.loads(line)
+    require(result == {'leases': sorted(refs), 'volume_grants': 0} and
+            type(result['volume_grants']) is int, 'RETAINED_RUNTIME_OWNER_STATE_REQUIRED')
+
+
+def check_retained_inventory(observed, known):
+    """Из записанной истории могут исчезнуть Pod, у которых Kubernetes завершил удаление."""
+    require(all(known.get(ref) == uid for ref,uid in observed.items()), 'RETAINED_RUNTIME_INVENTORY_DRIFT')
+
 
 class Fence:
     """Ограниченная SQL-сессия выполняет только фиксированные lock/read/rollback statements."""
@@ -109,6 +140,12 @@ class Fence:
         # HTTP CAS имеет предел20s; новую запись не начинаем у границы общего budget.
         require(self.deadline-time.monotonic() >= 25, 'PROVIDER_PROFILE_FENCE_BUDGET_EXHAUSTED')
         self.ping()
+
+    def verify_retained_leases(self, refs):
+        with self.io_lock:
+            self.ping()
+            self.send(retained_lease_sql(refs))
+            require_closed_retained_leases(refs, self.line())
 
     def keepalive(self):
         while not self.stop.wait(self.HEARTBEAT_SECONDS):
@@ -225,24 +262,102 @@ def stopped_runtime_history(pod):
             all(set(c.get('state', {})) == {'terminated'} and type(c['state']['terminated'].get('exitCode')) is int for c in observed))
 
 
-def runtime_guard(state, previous, reconcile=False):
+def retained_initialization_lease(pod):
+    """Распознаёт Failed Pod с завершённым префиксом init и незапущенной рабочей частью."""
+    metadata = pod.get('metadata', {})
+    labels = metadata.get('labels', {})
+    spec, status = pod.get('spec', {}), pod.get('status', {})
+    ref = metadata.get('annotations', {}).get('runtime.kodex.dev/lease-ref', '')
+    if not isinstance(ref, str) or not LEASE_REF.fullmatch(ref):
+        return None
+    identity_hash = hashlib.sha256(ref.encode()).hexdigest()[:16]
+    if (metadata.get('namespace') != 'kodex-runtime' or
+            not bootstrap_completion.uuid_value(metadata.get('uid')) or
+            metadata.get('name') != 'runtime-turn-'+identity_hash or
+            labels.get('runtime.kodex.dev/managed') != 'true' or
+            labels.get('runtime.kodex.dev/mode') not in ('turn','warm-turn') or
+            labels.get('runtime.kodex.dev/execution-hash') != identity_hash or
+            spec.get('serviceAccountName') != 'runtime-sa-'+identity_hash or
+            spec.get('restartPolicy') != 'Never' or spec.get('ephemeralContainers') or
+            status.get('phase') != 'Failed' or status.get('reason') in ('NodeLost','Unknown','Evicted') or
+            status.get('podIP') or status.get('podIPs') or status.get('ephemeralContainerStatuses')):
+        return None
+    conditions = status.get('conditions', [])
+    observed = {c['type']: c['status'] for c in conditions}
+    checks = {'PodScheduled':'True','Initialized':'False','PodReadyToStartContainers':'False',
+              'Ready':'False','ContainersReady':'False'}
+    if (len(observed) != len(conditions) or 'Unknown' in observed.values() or
+            any(observed.get(name) != expected for name,expected in checks.items())):
+        return None
+
+    def never_started(container):
+        return (container.get('state') == {'waiting': {'reason':'PodInitializing'}} and
+                container.get('started') is False and container.get('ready') is False and
+                type(container.get('restartCount')) is int and container['restartCount'] == 0 and
+                not container.get('containerID') and
+                container.get('lastState') == {})
+
+    apps = [c.get('name') for c in spec.get('containers', [])]
+    init = spec.get('initContainers', [])
+    app_status = status.get('containerStatuses', [])
+    init_status = status.get('initContainerStatuses', [])
+    init_names = [c.get('name') for c in init]
+    if (len(apps) != 3 or set(apps) != {'role-runtime','provider-runtime','provider-credential-relay'} or
+            len(app_status) != len(apps) or {c.get('name') for c in app_status} != set(apps) or
+            not all(never_started(c) for c in app_status) or not init_names or
+            len(set(apps+init_names)) != len(apps)+len(init_names) or any(c.get('restartPolicy') for c in init) or
+            len(init_status) != len(init_names) or {c.get('name') for c in init_status} != set(init_names)):
+        return None
+    by_name = {c['name']: c for c in init_status}
+    waiting = False
+    for name in init_names:
+        container = by_name[name]
+        if never_started(container):
+            waiting = True
+            continue
+        state = container.get('state', {})
+        terminated = state.get('terminated', {})
+        finished = terminated.get('finishedAt','')
+        if (waiting or set(state) != {'terminated'} or type(terminated.get('exitCode')) is not int or
+                container.get('ready') is not False or container.get('started') is not False or
+                not finished or finished.startswith('0001-') or not terminated.get('containerID') or
+                container.get('containerID') != terminated['containerID']):
+            return None
+    return ref if waiting else None
+
+
+def runtime_guard(state, previous, reconcile=False, verify_retained=None):
     """Maintenance допускает только installation warm Pod; чужие/ordinary workloads не останавливаются."""
     pods=json.loads(state.call(['-n','kodex-runtime','get','pods','-o','json']))['items']
     require(isinstance(pods,list) and len(pods) <= 4096, 'BOUNDED_RUNTIME_INVENTORY_REQUIRED')
-    pods=[pod for pod in pods if not stopped_runtime_history(pod)]
+    retained = {}
+    active = []
+    for pod in pods:
+        if stopped_runtime_history(pod):
+            continue
+        ref = retained_initialization_lease(pod) if reconcile else None
+        if ref:
+            require(ref not in retained, 'DUPLICATE_RETAINED_RUNTIME_LEASE')
+            retained[ref] = pod['metadata']['uid']
+        else:
+            active.append(pod)
+    if retained:
+        require(verify_retained is not None, 'RETAINED_RUNTIME_OWNER_REQUIRED')
+        verify_retained(list(retained))
     image=profile.source_policy(previous)['data']['nodeReadbackImage']
     if reconcile:
         projections=[r for r in previous if r['kind'] == 'ConfigMap' and r['metadata']['name'].startswith(profile.PREFIX)]
         require(len(projections) == 1, 'EXACT_PROVIDER_PROFILE_PROJECTION_REQUIRED')
         image=projections[0]['data']['nodeReadbackImage']
-    require(len(pods) <= 1,'ACTIVE_RUNTIME_REJECTED')
-    for pod in pods:
+    require(len(active) <= 1,'ACTIVE_RUNTIME_REJECTED')
+    for pod in active:
         metadata=pod['metadata'];containers=pod['spec'].get('containers',[])
         require(metadata['name'] == 'system-assistant-warm' and metadata.get('namespace') == 'kodex-runtime' and metadata.get('uid') and
                 metadata.get('labels',{}).get('runtime.kodex.dev/managed') == 'true' and
                 metadata.get('labels',{}).get('runtime.kodex.dev/mode') == 'warm' and pod['spec'].get('serviceAccountName') == 'agent-runner' and
                 {c['name'] for c in containers} == {'role-runtime','provider-runtime','provider-credential-relay'} and
                 all(c['image'] == image for c in containers),'INSTALLATION_WARM_ONLY')
+    return retained
 
 
 def controller_stopped(state, deployment):
@@ -298,6 +413,19 @@ def postgres_command(state):
 
 
 POSTGRES_IDENTITY_SQL = "SELECT json_build_object('system',system_identifier::text,'database',(SELECT oid::bigint FROM pg_database WHERE datname=current_database())) FROM pg_control_system();\n"
+
+
+def read_retained_leases(state, postgres, refs):
+    """Проверяет архивные аренды до построения плана на закреплённом PostgreSQL backend."""
+    statement = ("BEGIN READ ONLY;\nSET LOCAL statement_timeout='5s';\n" +
+                 POSTGRES_IDENTITY_SQL + retained_lease_sql(refs) + 'ROLLBACK;\n')
+    result = subprocess.run(postgres_command(state),input=statement.encode(),capture_output=True,timeout=20)
+    require(result.returncode == 0 and len(result.stdout) <= 16384, 'RETAINED_RUNTIME_OWNER_READ_FAILED')
+    lines = result.stdout.splitlines()
+    expected = postgres.get('backend')
+    require(isinstance(expected,dict) and len(lines) == 2 and json.loads(lines[0]) == expected,
+            'PROVIDER_PROFILE_POSTGRES_IDENTITY_DRIFT')
+    require_closed_retained_leases(refs, lines[1])
 
 
 def postgres_binding(state):
@@ -413,18 +541,24 @@ def execute(state, previous, desired, directory, mode, identity, completion=None
         for resource in touched[1:]:
             before=next(r for r in previous if key(r) == key(resource))
             verify_resource(before,state.get(resource))
-    runtime_guard(state,previous,reconcile)
+    retained = runtime_guard(state,previous,reconcile,
+                             lambda refs: read_retained_leases(state,identity.get('postgres',{}),refs))
+    planned = {'identity':identity,'inventory':inventory}
+    if retained:
+        planned['retained_runtime'] = retained
     for resource in touched+([stopped_before,stopped_after] if reconcile else []):state.preflight_apply(resource)
     if mode == 'plan':
         result={'phase':'PROVIDER_PROFILE_PLAN','identity':identity,'server_dry_run':'PASS','resources':[key(r) for r in touched],'maintenance_required':True}
-        private_json(directory/'plan.json',{'identity':identity,'inventory':inventory})
+        private_json(directory/'plan.json',planned)
         return result
     if prior is None:
         require((directory/'plan.json').exists(),'PROVIDER_PROFILE_PLAN_REQUIRED')
         plan=json.loads(bootstrap_completion.private_bytes(directory/'plan.json'))
-        require(plan == {'identity':identity,'inventory':inventory},'PROVIDER_PROFILE_PLAN_DRIFT')
+        require(plan == planned,'PROVIDER_PROFILE_PLAN_DRIFT')
+    else:
+        check_retained_inventory(retained,prior.get('retained_runtime',{}))
     require(maintenance,'EXPLICIT_MAINTENANCE_REQUIRED')
-    record=prior or {'phase':'PLANNED','identity':identity,'inventory':inventory,'effects':[]}
+    record=prior or {**planned,'phase':'PLANNED','effects':[]}
     if prior is None:
         private_json(directory/'preimage.json',{'identity':identity,'resources':[state.get(r) for r in touched]})
         private_json(operation,record)
@@ -433,7 +567,8 @@ def execute(state, previous, desired, directory, mode, identity, completion=None
     try:
         with fence_factory() as fence, guarded_writes(state, fence):
             record['fence_pid']=fence.pid;attempt['fence']='HELD';attempt['pid']=fence.pid;private_json(operation,record)
-            runtime_guard(state,previous,reconcile)
+            require(runtime_guard(state,previous,reconcile,fence.verify_retained_leases) == retained,
+                    'RETAINED_RUNTIME_INVENTORY_DRIFT')
             already_desired=desired_observed(state,touched)
             sequence=touched
             if reconcile and not already_desired:
@@ -452,6 +587,8 @@ def execute(state, previous, desired, directory, mode, identity, completion=None
                 while not joined_checker(state,expected_stopped):
                     fence.ping();require(time.monotonic()<deadline,'PROVIDER_PROFILE_PRODUCER_JOIN_TIMEOUT');time.sleep(1)
                 fence.ping();attempt['producer_join']='VERIFIED';private_json(operation,record)
+                if retained:
+                    check_retained_inventory(runtime_guard(state,previous,reconcile,fence.verify_retained_leases),retained)
                 sequence=[touched[0],touched[1],stopped_after,touched[-1]]
             for resource in sequence:
                 fence.ping()

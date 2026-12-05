@@ -6,7 +6,7 @@ import time
 import unittest
 from unittest.mock import patch
 from deployment_profile import Rejected
-from provider_sandbox_transition import Fence, POSTGRES_IDENTITY_SQL
+from provider_sandbox_transition import Fence, POSTGRES_IDENTITY_SQL, retained_lease_sql, require_closed_retained_leases
 
 IMAGE='docker.io/library/postgres:18.3-alpine3.23@sha256:54451ecb8ab38c24c3ec123f2fd501303a3a1856a5c66e98cecf2460d5e1e9d7'
 
@@ -27,7 +27,10 @@ class Native(unittest.TestCase):
             if ready.returncode==0:break
             time.sleep(.2)
         else:raise RuntimeError('native PostgreSQL readiness timeout')
-        cls.sql('CREATE SCHEMA control_plane; CREATE TABLE control_plane.runs(state text); CREATE TABLE control_plane.run_nodes(state text); CREATE TABLE control_plane.runtime_leases(state text); CREATE TABLE control_plane.session_workspace_volume_attempts(grant_state text);')
+        cls.sql('CREATE SCHEMA control_plane; CREATE TABLE control_plane.runs(state text,id integer);'
+                'CREATE TABLE control_plane.run_nodes(state text,id integer, run_id integer);'
+                'CREATE TABLE control_plane.runtime_leases(state text,ref text,run_id integer,node_id integer);'
+                'CREATE TABLE control_plane.session_workspace_volume_attempts(grant_state text);')
 
     @classmethod
     def sql(cls,value,check=True):
@@ -58,6 +61,30 @@ class Native(unittest.TestCase):
         with Fence(self.command,reconcile=True)as fence:
             blocked=self.sql("SET lock_timeout='100ms'; INSERT INTO control_plane.session_workspace_volume_attempts VALUES ('ACTIVE');",check=False)
             self.assertNotEqual(blocked.returncode,0);fence.ping()
+
+    def test_retained_attempt_requires_exact_closed_owner_lineage_and_lease(self):
+        ref='lea_'+'a'*24
+        self.sql("INSERT INTO control_plane.runs VALUES ('FAILED',1);"
+                 "INSERT INTO control_plane.run_nodes VALUES ('FAILED',2,1);"
+                 "INSERT INTO control_plane.runtime_leases VALUES ('COMPLETED','"+ref+"',1,2);")
+        query=retained_lease_sql([ref])
+        require_closed_retained_leases([ref],self.sql(query).stdout)
+        with Fence(self.command,reconcile=True) as fence:
+            fence.verify_retained_leases([ref])
+            with self.assertRaisesRegex(Rejected,'RETAINED_RUNTIME_OWNER_STATE_REQUIRED'):
+                fence.verify_retained_leases(['lea_'+'b'*24])
+        for changed,restored in (
+            ("UPDATE control_plane.runs SET state='WAITING_HUMAN'","UPDATE control_plane.runs SET state='FAILED'"),
+            ("UPDATE control_plane.run_nodes SET run_id=99","UPDATE control_plane.run_nodes SET run_id=1"),
+            ("UPDATE control_plane.runtime_leases SET state='CLAIMED'","UPDATE control_plane.runtime_leases SET state='COMPLETED'"),
+            ("INSERT INTO control_plane.session_workspace_volume_attempts VALUES ('ACTIVE')",
+             "DELETE FROM control_plane.session_workspace_volume_attempts"),
+        ):
+            with self.subTest(changed=changed):
+                self.sql(changed+';')
+                with self.assertRaises(Rejected):
+                    require_closed_retained_leases([ref],self.sql(query).stdout)
+                self.sql(restored+';')
 
     def test_share_fence_blocks_insert_until_rollback_and_serializes_operators(self):
         with Fence(self.command)as fence:
