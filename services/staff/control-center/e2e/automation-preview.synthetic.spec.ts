@@ -1,10 +1,15 @@
 import { installSyntheticCsrf } from "./fixtures/browser-session";
-import { handleSyntheticRuntimeRequest } from "./synthetic-runtime-route";
+import { syntheticCatalogRun } from "./fixtures/catalog-run";
+import {
+  forwardSyntheticStaticRequest,
+  handleSyntheticRuntimeRequest,
+} from "./synthetic-runtime-route";
 import { expect, test } from "@playwright/test";
 import type {
   Schedule,
   SchedulePreview,
   SchedulePreviewInput,
+  ScheduleRunOccurrence,
   TemplateVariable,
 } from "../src/shared/api/generated/openapi/types.gen";
 
@@ -150,6 +155,91 @@ function materialized(
   return response;
 }
 
+test("история автоматизации обновляет открытый список и игнорирует запоздалый ответ", async ({
+  page,
+}) => {
+  const saved = {
+    ...savedSchedule("AGENT"),
+    nextRunAt: "2026-09-07T05:00:00Z",
+  };
+  const failures: string[] = [];
+  let items: ScheduleRunOccurrence[] = [];
+  let historyReads = 0;
+  let releasePrevious: (() => void) | undefined;
+  page.on("pageerror", (error) => failures.push(error.message));
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+    if (url.pathname === `/api/v1/schedules/${saved.ref}`) {
+      await route.fulfill({ json: saved });
+      return;
+    }
+    if (url.pathname === `/api/v1/schedules/${saved.ref}/runs`) {
+      const response = { items, nextPageToken: "" };
+      if (++historyReads === 2)
+        await new Promise<void>((resolve) => (releasePrevious = resolve));
+      await route.fulfill({ json: response });
+      return;
+    }
+    await forwardSyntheticStaticRequest(route);
+  });
+  const snapshot = (schedule: Schedule) =>
+    page.evaluate(
+      (value) =>
+        window.dispatchEvent(
+          new CustomEvent("fixture-schedule-snapshot", { detail: value }),
+        ),
+      schedule,
+    );
+  await page.goto("/e2e/fixtures/automation-preview.html?history");
+  await expect(page.getByRole("heading", { name: saved.name })).toBeVisible();
+  await page.getByRole("button", { name: "Запуски", exact: true }).click();
+  await expect(
+    page.getByText("У этой автоматизации ещё нет запусков."),
+  ).toBeVisible();
+  expect(historyReads).toBe(1);
+  const due = { ...saved, nextRunAt: "2026-09-08T05:00:00Z" };
+  await snapshot(due);
+  await expect.poll(() => historyReads).toBe(2);
+  const occurrence: ScheduleRunOccurrence = {
+    scheduleRef: saved.ref,
+    scheduleRevisionRef: saved.currentRevision.ref,
+    scheduleRevision: saved.currentRevision.revision,
+    run: {
+      ...syntheticCatalogRun(1, saved.projectRef),
+      target: { ...saved.target, type: "AGENT" },
+      title: "Сформирован отчёт",
+      source: "SCHEDULE",
+      state: "RUNNING",
+    },
+  };
+  items = [occurrence];
+  await snapshot({ ...due, lastOutcome: "MATERIALIZED" });
+  await expect(page.getByText("Сформирован отчёт")).toBeVisible();
+  await expect(page.getByText("Выполняется", { exact: true })).toBeVisible();
+  expect(historyReads).toBe(3);
+  releasePrevious?.();
+  await snapshot({
+    ...due,
+    lastOutcome: "MATERIALIZED",
+    name: "Проверка обновлена",
+  });
+  await expect(
+    page.getByRole("heading", { name: "Проверка обновлена" }),
+  ).toBeVisible();
+  await expect(page.getByText("Сформирован отчёт")).toBeVisible();
+  await page.evaluate(
+    (run) =>
+      window.dispatchEvent(
+        new CustomEvent("fixture-run-snapshot", { detail: run }),
+      ),
+    { ...occurrence.run, state: "SUCCEEDED", version: 2, lastEventSequence: 2 },
+  );
+  await expect(page.getByText("Завершён", { exact: true })).toBeVisible();
+  expect(historyReads).toBe(3);
+  expect(failures).toEqual([]);
+});
+
 for (const width of [390, 2900]) {
   test(`synthetic: Automation DRAFT/CURRENT и задача ${String(width)}px`, async ({
     page,
@@ -203,11 +293,7 @@ for (const width of [390, 2900]) {
         });
         return;
       }
-      await route.fulfill({
-        response: await route.fetch({
-          url: `http://127.0.0.1:43122${url.pathname}${url.search}`,
-        }),
-      });
+      await forwardSyntheticStaticRequest(route);
     });
     for (const targetType of ["AGENT", "WORKFLOW"] as const) {
       saved = savedSchedule(targetType);
