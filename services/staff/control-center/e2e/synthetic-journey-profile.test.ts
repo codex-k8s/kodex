@@ -119,7 +119,9 @@ describe("bounded synthetic mobile journey", () => {
       "if (width === 1440 || width === 390)\n      await prepareSyntheticMicrophone(",
     );
     expect(source).toContain("expect(failures).toEqual([])");
-    expect(source).toContain("test.setTimeout(120_000)");
+    expect(source).toContain(
+      'test.setTimeout(part === "ALL" ? 300_000 : 120_000)',
+    );
   });
   it("создаёт fresh descriptors без разделяемого изменяемого состояния", () => {
     const first = syntheticJourneyProfiles();
@@ -153,7 +155,9 @@ describe("bounded synthetic mobile journey", () => {
       "utf8",
     );
     expect(source).toContain("syntheticJourneyProfiles()");
-    expect(source).toContain("test.setTimeout(120_000)");
+    expect(source).toContain(
+      'test.setTimeout(part === "ALL" ? 300_000 : 120_000)',
+    );
     expect(source).toContain("expect(failures).toEqual([])");
     expect(source).toContain(
       "for (const { request, changedRoute, code } of failedRequests)",
