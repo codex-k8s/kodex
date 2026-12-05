@@ -144,7 +144,7 @@ func TestSystemAssistantIntegrationGrantsComponent(t *testing.T) {
 			}
 			paths := []string{}
 			if policy == "HUMAN_SCOPED" {
-				paths = []string{"/pull_request_number"}
+				paths = []string{"/event", "/pull_request_number"}
 			}
 			input := command.SystemAssistantIntegrationGrantInput{ConnectionRef: connection.Ref, CapabilityKey: "github.pull_request.review.create", Enabled: true, ApprovalPolicy: policy, ApprovalScopePaths: paths}
 			granted := execute(command.ChangeSystemAssistantIntegrationGrant, owner, policy+"-grant", &candidates.ConnectionVersion, input).Connection
@@ -403,7 +403,7 @@ func TestSystemAssistantIntegrationGrantsComponent(t *testing.T) {
 			}
 			paths := []string{}
 			if policy == "HUMAN_SCOPED" {
-				paths = []string{"/pull_request_number"}
+				paths = []string{"/event", "/pull_request_number"}
 			}
 			execute(command.ChangeSystemAssistantIntegrationGrant, owner, "cancel-system-"+key+"-grant", &fresh.ConnectionVersion, command.SystemAssistantIntegrationGrantInput{ConnectionRef: connection.Ref, CapabilityKey: "github.pull_request.review.create", Enabled: true, ApprovalPolicy: policy, ApprovalScopePaths: paths})
 		}, func(key string) string {

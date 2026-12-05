@@ -3,12 +3,39 @@ package httptransport
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
 )
+
+// TestIntegrationOperationApprovalReadback checks exact ETag and canonical public policies
+// through the same response writer used by the new owner command.
+// TestIntegrationOperationApprovalReadback проверяет точный ETag и публичные режимы
+// тем же формирователем ответа, который обслуживает новую команду владельца.
+func TestIntegrationOperationApprovalReadback(t *testing.T) {
+	writer := httptest.NewRecorder()
+	response := &cp.SetIntegrationOperationApprovalsResponse{Connection: &cp.IntegrationConnection{
+		Ref: "int_fixture_minimum", Version: 4, CredentialPolicy: cp.IntegrationCredentialPolicy_INTEGRATION_CREDENTIAL_POLICY_PROJECT_SHARED,
+		ApprovalMinimumPolicies: []*cp.IntegrationOperationApprovalMinimum{{
+			CapabilityKey: "github.issue.comment.create", Minimum: cp.IntegrationApprovalPolicy_INTEGRATION_APPROVAL_POLICY_HUMAN_SCOPED,
+		}},
+	}}
+	writeRPCResult(writer, http.StatusOK, response, nil, "connection", "")
+	var observed generated.IntegrationConnection
+	if err := json.Unmarshal(writer.Body.Bytes(), &observed); err != nil {
+		t.Fatal(err)
+	}
+	if writer.Code != http.StatusOK || writer.Header().Get("ETag") != `"4"` ||
+		observed.Ref != "int_fixture_minimum" || observed.ApprovalMinimumPolicies == nil ||
+		len(*observed.ApprovalMinimumPolicies) != 1 || (*observed.ApprovalMinimumPolicies)[0].Minimum != "HUMAN_SCOPED" {
+		t.Fatalf("unexpected operation approval readback: status=%d", writer.Code)
+	}
+}
 
 // TestIntegrationPublicEnumsAndRiskPreserveAuthorityMeaning checks canonical risk, approval,
 // resource kind and origin enums while preserving recipient identity and explicit false fields

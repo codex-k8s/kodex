@@ -89,7 +89,9 @@ func (repository *Repository) systemAssistantIntegrationGrantInput(ctx context.C
 	var version int64
 	var key, definitionVersion, digest string
 	var ready bool
-	err = tx.QueryRow(ctx, querySystemAssistantIntegrationGrantsConnection, current.organizationID, payload.ConnectionRef).Scan(&version, &key, &definitionVersion, &digest, &ready)
+	var configuration, minimums map[string]string
+	err = tx.QueryRow(ctx, querySystemAssistantIntegrationGrantsConnection, current.organizationID, payload.ConnectionRef).
+		Scan(&version, &key, &definitionVersion, &digest, &ready, &configuration, &minimums)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return command.IntegrationGrantInput{}, target, errs.ErrNotFound
 	}
@@ -105,6 +107,10 @@ func (repository *Repository) systemAssistantIntegrationGrantInput(ctx context.C
 	}
 	capability, exists := definition.Capability(payload.CapabilityKey)
 	if !exists || !capability.CallableByAgent() || !capability.AllowsApprovalPolicy(payload.ApprovalPolicy) {
+		return command.IntegrationGrantInput{}, target, errs.ErrInvalid
+	}
+	if payload.Enabled && (!capability.AllowsApprovalPolicyAtLeast(payload.ApprovalPolicy, minimums[capability.Key]) ||
+		!integrationGrantPolicyMatchesScope(key, configuration["scope_kind"], capability.Risk, payload.ApprovalPolicy)) {
 		return command.IntegrationGrantInput{}, target, errs.ErrInvalid
 	}
 	if payload.Enabled && payload.ApprovalPolicy == "HUMAN_SCOPED" {

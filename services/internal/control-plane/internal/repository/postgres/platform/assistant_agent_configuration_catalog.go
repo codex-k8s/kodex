@@ -29,7 +29,10 @@ func (repository *Repository) assistantAgentConfigurationCatalogTx(ctx context.C
 	// Оба намерения принадлежат agent.manage; immutable и fresh проекции должны
 	// содержать одно и то же допустимое намерение. Любая ошибка SQL закрывает read.
 	for _, operation := range []string{"CREATE_INSTRUCTION_DRAFT", "UPDATE_AGENT"} {
-		err = tx.QueryRow(ctx, queryAssistantRecipientIntegrationCatalogContext, pgx.StrictNamedArgs{"organization_id": current.organizationID, "actor_id": current.actorID, "lease_ref": leaseRef, "required_operation": operation}).Scan(&contextKind, &contextRef, &name, &contextVersion, &result.ProjectRef, &projectVersion)
+		err = tx.QueryRow(ctx, queryAssistantRecipientIntegrationCatalogContext, pgx.StrictNamedArgs{
+			"organization_id": current.organizationID, "actor_id": current.actorID, "lease_ref": leaseRef,
+			"context_kind": "AGENT", "required_operation": operation,
+		}).Scan(&contextKind, &contextRef, &name, &contextVersion, &result.ProjectRef, &projectVersion)
 		if !errors.Is(err, pgx.ErrNoRows) {
 			break
 		}

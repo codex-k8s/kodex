@@ -103,6 +103,9 @@ func (repository *Repository) authorizeCommand(ctx context.Context, tx pgx.Tx, c
 	if input.Kind == command.SetIntegrationCredentialPolicy {
 		return repository.authorizeIntegrationCredentialPolicy(ctx, tx, current, input)
 	}
+	if input.Kind == command.SetIntegrationOperationApprovals {
+		return repository.authorizeIntegrationOperationApprovals(ctx, tx, current, input)
+	}
 	if personalCredentialCommand(input.Kind) {
 		return repository.authorizePersonalCredentialCommand(ctx, tx, current, input)
 	}

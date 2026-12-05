@@ -833,6 +833,14 @@ export const serverTokenTranslations = {
     "Подключение обновлено",
     "Connection updated",
   ],
+  INTEGRATION_OPERATION_APPROVALS_UPDATED: [
+    "Режимы согласования подключения обновлены",
+    "Connection approval policies updated",
+  ],
+  INTEGRATION_OPERATION_APPROVALS_UNCHANGED: [
+    "Режимы согласования подключения проверены",
+    "Connection approval policies checked",
+  ],
   INTEGRATION_CREDENTIAL_CONFIGURED: [
     "Учётные данные настроены",
     "Credentials configured",

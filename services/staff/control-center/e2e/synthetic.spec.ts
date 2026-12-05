@@ -32,6 +32,7 @@ import { checkSecretEditor } from "./fixtures/secrets";
 import { checkInteractionIdentities } from "./fixtures/interaction-identities";
 import { checkContextResources } from "./fixtures/context-resources";
 import { checkIntegrationPackage } from "./fixtures/integration-package";
+import { checkIntegrationOperationApprovals } from "./fixtures/integration-operation-approvals";
 import { checkEmailEffects } from "./fixtures/email-effects";
 import { checkGrantCandidates } from "./fixtures/grant-candidates";
 import { syntheticCatalogRun } from "./fixtures/catalog-run";
@@ -2358,6 +2359,16 @@ for (const { width, height, part, title, navigationOnly } of [
         });
       }
       if (includes("PROVIDERS_INTEGRATIONS")) {
+        await checkIntegrationOperationApprovals(
+          page,
+          integration,
+          installSnapshot,
+          (connections) => {
+            if (!invalidateConnections)
+              throw new Error("Missing connection invalidation fixture");
+            invalidateConnections(connections);
+          },
+        );
         await checkIntegrationPackage(page, integration, installSnapshot);
         await page.evaluate(() => window.scrollTo(0, 0));
         await page.screenshot({

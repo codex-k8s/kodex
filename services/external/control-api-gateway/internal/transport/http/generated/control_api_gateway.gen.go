@@ -3313,6 +3313,27 @@ func (e IntegrationGrantRecipientCandidateRecipientKind) Valid() bool {
 	}
 }
 
+// Defines values for IntegrationOperationApprovalMinimumMinimum.
+const (
+	IntegrationOperationApprovalMinimumMinimumHUMANEACHEFFECT IntegrationOperationApprovalMinimumMinimum = "HUMAN_EACH_EFFECT"
+	IntegrationOperationApprovalMinimumMinimumHUMANSCOPED     IntegrationOperationApprovalMinimumMinimum = "HUMAN_SCOPED"
+	IntegrationOperationApprovalMinimumMinimumNONE            IntegrationOperationApprovalMinimumMinimum = "NONE"
+)
+
+// Valid indicates whether the value is a known member of the IntegrationOperationApprovalMinimumMinimum enum.
+func (e IntegrationOperationApprovalMinimumMinimum) Valid() bool {
+	switch e {
+	case IntegrationOperationApprovalMinimumMinimumHUMANEACHEFFECT:
+		return true
+	case IntegrationOperationApprovalMinimumMinimumHUMANSCOPED:
+		return true
+	case IntegrationOperationApprovalMinimumMinimumNONE:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for IntegrationResourceScopeKind.
 const (
 	IntegrationResourceScopeKindCONFLUENCESPACE   IntegrationResourceScopeKind = "CONFLUENCE_SPACE"
@@ -13146,31 +13167,31 @@ func (e ListRunsParamsTargetType) Valid() bool {
 
 // Defines values for ListRunsParamsStates.
 const (
-	CANCELLED    ListRunsParamsStates = "CANCELLED"
-	CANCELLING   ListRunsParamsStates = "CANCELLING"
-	FAILED       ListRunsParamsStates = "FAILED"
-	QUEUED       ListRunsParamsStates = "QUEUED"
-	RUNNING      ListRunsParamsStates = "RUNNING"
-	SUCCEEDED    ListRunsParamsStates = "SUCCEEDED"
-	WAITINGHUMAN ListRunsParamsStates = "WAITING_HUMAN"
+	ListRunsParamsStatesCANCELLED    ListRunsParamsStates = "CANCELLED"
+	ListRunsParamsStatesCANCELLING   ListRunsParamsStates = "CANCELLING"
+	ListRunsParamsStatesFAILED       ListRunsParamsStates = "FAILED"
+	ListRunsParamsStatesQUEUED       ListRunsParamsStates = "QUEUED"
+	ListRunsParamsStatesRUNNING      ListRunsParamsStates = "RUNNING"
+	ListRunsParamsStatesSUCCEEDED    ListRunsParamsStates = "SUCCEEDED"
+	ListRunsParamsStatesWAITINGHUMAN ListRunsParamsStates = "WAITING_HUMAN"
 )
 
 // Valid indicates whether the value is a known member of the ListRunsParamsStates enum.
 func (e ListRunsParamsStates) Valid() bool {
 	switch e {
-	case CANCELLED:
+	case ListRunsParamsStatesCANCELLED:
 		return true
-	case CANCELLING:
+	case ListRunsParamsStatesCANCELLING:
 		return true
-	case FAILED:
+	case ListRunsParamsStatesFAILED:
 		return true
-	case QUEUED:
+	case ListRunsParamsStatesQUEUED:
 		return true
-	case RUNNING:
+	case ListRunsParamsStatesRUNNING:
 		return true
-	case SUCCEEDED:
+	case ListRunsParamsStatesSUCCEEDED:
 		return true
-	case WAITINGHUMAN:
+	case ListRunsParamsStatesWAITINGHUMAN:
 		return true
 	default:
 		return false
@@ -15152,6 +15173,8 @@ type IntegrationConfigurationFieldValueType string
 
 // IntegrationConnection defines model for IntegrationConnection.
 type IntegrationConnection struct {
+	ApprovalMinimumPolicies *[]IntegrationOperationApprovalMinimum `json:"approvalMinimumPolicies,omitempty"`
+
 	// BrokerIdentity Безопасные metadata собственной или явно выбранной PROJECT_SHARED identity. Ref и revision не являются grant; Secret ref, UID, resourceVersion, content digest, kubeconfig и private key никогда не входят в это представление.
 	BrokerIdentity      *IntegrationBrokerIdentityMetadata `json:"brokerIdentity,omitempty"`
 	Capabilities        []IntegrationCapability            `json:"capabilities"`
@@ -15205,6 +15228,9 @@ type IntegrationConnectionCommandAction string
 
 // IntegrationConnectionInput defines model for IntegrationConnectionInput.
 type IntegrationConnectionInput struct {
+	ApprovalDefinitionDigest *string                               `json:"approvalDefinitionDigest,omitempty"`
+	ApprovalSettings         *IntegrationOperationApprovalSettings `json:"approvalSettings,omitempty"`
+
 	// CredentialPolicy An explicit initial GitHub credential mode. Omitting it retains the package default.
 	CredentialPolicy    *IntegrationConnectionInputCredentialPolicy `json:"credentialPolicy,omitempty"`
 	DefinitionKey       string                                      `json:"definitionKey"`
@@ -15567,6 +15593,20 @@ type IntegrationIntent struct {
 
 // IntegrationLocalizedFieldText Языковые теги в нижнем регистре. При отсутствии перевода используется английский текст, затем базовая подпись.
 type IntegrationLocalizedFieldText map[string]IntegrationFieldDisplay
+
+// IntegrationOperationApprovalMinimum defines model for IntegrationOperationApprovalMinimum.
+type IntegrationOperationApprovalMinimum struct {
+	CapabilityKey string                                     `json:"capabilityKey"`
+	Minimum       IntegrationOperationApprovalMinimumMinimum `json:"minimum"`
+}
+
+// IntegrationOperationApprovalMinimumMinimum defines model for IntegrationOperationApprovalMinimum.Minimum.
+type IntegrationOperationApprovalMinimumMinimum string
+
+// IntegrationOperationApprovalSettings defines model for IntegrationOperationApprovalSettings.
+type IntegrationOperationApprovalSettings struct {
+	MinimumPolicies []IntegrationOperationApprovalMinimum `json:"minimumPolicies"`
+}
 
 // IntegrationResourceScope defines model for IntegrationResourceScope.
 type IntegrationResourceScope struct {
@@ -21883,6 +21923,13 @@ type BindInteractionIdentityParams struct {
 	IfMatch        IfMatch        `json:"If-Match"`
 }
 
+// SetIntegrationOperationApprovalsParams defines parameters for SetIntegrationOperationApprovals.
+type SetIntegrationOperationApprovalsParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
 // GetSSHIdentitySetupByBeginKeyParams defines parameters for GetSSHIdentitySetupByBeginKey.
 type GetSSHIdentitySetupByBeginKeyParams struct {
 	BeginIdempotencyKey string `form:"beginIdempotencyKey" json:"beginIdempotencyKey"`
@@ -23996,6 +24043,9 @@ type ChangeIntegrationGrantJSONRequestBody = IntegrationGrantInput
 
 // BindInteractionIdentityJSONRequestBody defines body for BindInteractionIdentity for application/json ContentType.
 type BindInteractionIdentityJSONRequestBody = InteractionIdentityBindInput
+
+// SetIntegrationOperationApprovalsJSONRequestBody defines body for SetIntegrationOperationApprovals for application/json ContentType.
+type SetIntegrationOperationApprovalsJSONRequestBody = IntegrationOperationApprovalSettings
 
 // BeginSSHIdentitySetupJSONRequestBody defines body for BeginSSHIdentitySetup for application/json ContentType.
 type BeginSSHIdentitySetupJSONRequestBody = SSHIdentitySetupBeginInput
@@ -26235,6 +26285,9 @@ type ServerInterface interface {
 
 	// (POST /api/v1/integration-connections/{connectionRef}/interaction-identities)
 	BindInteractionIdentity(w http.ResponseWriter, r *http.Request, connectionRef ConnectionRef, params BindInteractionIdentityParams)
+
+	// (PUT /api/v1/integration-connections/{connectionRef}/operation-approvals)
+	SetIntegrationOperationApprovals(w http.ResponseWriter, r *http.Request, connectionRef ConnectionRef, params SetIntegrationOperationApprovalsParams)
 
 	// (GET /api/v1/integration-connections/{connectionRef}/ssh-identity-setups)
 	GetSSHIdentitySetupByBeginKey(w http.ResponseWriter, r *http.Request, connectionRef ConnectionRef, params GetSSHIdentitySetupByBeginKeyParams)
@@ -36681,6 +36734,112 @@ func (siw *ServerInterfaceWrapper) BindInteractionIdentity(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.BindInteractionIdentity(w, r, connectionRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetIntegrationOperationApprovals operation middleware
+func (siw *ServerInterfaceWrapper) SetIntegrationOperationApprovals(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "connectionRef" -------------
+	var connectionRef ConnectionRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "connectionRef", r.PathValue("connectionRef"), &connectionRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "connectionRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetIntegrationOperationApprovalsParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetIntegrationOperationApprovals(w, r, connectionRef, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -61502,6 +61661,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/integration-connections/{connectionRef}/grants", wrapper.ChangeIntegrationGrant)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/integration-connections/{connectionRef}/interaction-identities", wrapper.ListInteractionIdentities)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/integration-connections/{connectionRef}/interaction-identities", wrapper.BindInteractionIdentity)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/integration-connections/{connectionRef}/operation-approvals", wrapper.SetIntegrationOperationApprovals)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/integration-connections/{connectionRef}/ssh-identity-setups", wrapper.GetSSHIdentitySetupByBeginKey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/integration-connections/{connectionRef}/ssh-identity-setups", wrapper.BeginSSHIdentitySetup)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/integration-connections/{connectionRef}/ssh-identity-setups/{setupRef}", wrapper.GetSSHIdentitySetup)

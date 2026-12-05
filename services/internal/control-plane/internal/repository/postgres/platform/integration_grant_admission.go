@@ -88,11 +88,15 @@ func (repository *Repository) authorizeIntegrationGrant(ctx context.Context, tx 
 	if !ok {
 		return errs.ErrInvalid
 	}
-	configuration, _, _, err := integrationCandidateScope(ctx, tx, current, integrationCandidateRow{ConnectionRef: payload.ConnectionRef, RecipientKind: kind, RecipientRef: ref, CapabilityKey: payload.CapabilityKey})
-	if err != nil || definition.ValidateConfiguration(configuration) != nil {
+	snapshot, err := integrationCandidateScope(ctx, tx, current, integrationCandidateRow{ConnectionRef: payload.ConnectionRef, RecipientKind: kind, RecipientRef: ref, CapabilityKey: payload.CapabilityKey})
+	if err != nil || definition.ValidateConfiguration(snapshot.configuration) != nil {
 		return errs.ErrUnavailable
 	}
-	if _, err := capability.ResourceScopeValues(configuration); err != nil {
+	if payload.Enabled && (!capability.AllowsApprovalPolicyAtLeast(payload.ApprovalPolicy, snapshot.approvalMinimumPolicies[capability.Key]) ||
+		!integrationGrantPolicyMatchesScope(definitionKey, snapshot.configuration["scope_kind"], capability.Risk, payload.ApprovalPolicy)) {
+		return errs.ErrInvalid
+	}
+	if _, err := capability.ResourceScopeValues(snapshot.configuration); err != nil {
 		return errs.ErrUnavailable
 	}
 	return nil

@@ -1465,7 +1465,7 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 		return nil, err
 	}
 	var runID, nodeID, connectionID, grantID, grantRef, projectID, rootRunID, initiatorRef, agentID string
-	var definitionKey, definitionVersion, definitionDigest, connectionName, risk, approvalPolicy, resourceKind, resourceScopeDigest string
+	var definitionKey, definitionVersion, definitionDigest, connectionName, risk, approvalPolicy, resourceKind, resourceScopeDigest, approvalMinimum string
 	var encodedScope []byte
 	var connectionSnapshot []byte
 	var grantVersion int64
@@ -1489,7 +1489,7 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 		&runID, &nodeID, &connectionID, &grantID, &grantRef, &projectID, &rootRunID,
 		&definitionKey, &definitionVersion, &definitionDigest, &connectionName, &risk, &approvalPolicy,
 		&resourceKind, &encodedScope, &resourceScopeDigest, &initiatorRef,
-		&grantVersion, &approvalScopePaths, &agentID, &connectionSnapshot,
+		&grantVersion, &approvalScopePaths, &agentID, &connectionSnapshot, &approvalMinimum,
 	)
 	if err != nil {
 		if serializableTransactionConflict(err) {
@@ -1502,7 +1502,7 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 	definition, packageErr := repository.integrationPackage(ctx, tx, scope.organizationID, input["connection_ref"], definitionKey, definitionVersion, definitionDigest)
 	capability, capabilityExists := definition.Capability(input["capability_key"])
 	if packageErr != nil || !capabilityExists || definition.Metadata.Version != definitionVersion || definition.Digest != definitionDigest ||
-		capability.Risk != risk || !capability.AllowsApprovalPolicy(approvalPolicy) || capability.ResourceScope.Kind != resourceKind || grantVersion < 1 {
+		capability.Risk != risk || !capability.AllowsApprovalPolicyAtLeast(approvalPolicy, approvalMinimum) || capability.ResourceScope.Kind != resourceKind || grantVersion < 1 {
 		return nil, errs.ErrForbidden
 	}
 	permission := integrationInvocationActorPermission(definition)

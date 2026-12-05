@@ -59,6 +59,10 @@ func (repository *Repository) hydrateProjectAssistantIntegrationGrant(ctx contex
 	if err != nil {
 		return operation, err
 	}
+	defaultPolicy, allowedPolicies, err := integrationGrantApprovalChoices(capability, connection.definitionKey, connection.scopeKind, connection.approvalMinimumPolicies[capability.Key])
+	if err != nil {
+		return operation, err
+	}
 	snapshot, err := readAssistantGrantPlanSnapshot(ctx, tx, current.organizationID, connection.ref, target.ref, payload.CapabilityKey)
 	if err != nil {
 		return operation, err
@@ -70,7 +74,7 @@ func (repository *Repository) hydrateProjectAssistantIntegrationGrant(ctx contex
 	if enabled == existingEnabled && policy == payload.ApprovalPolicy && assistantJSONEqual(sortedApprovalScopePaths(existingPaths), sortedApprovalScopePaths(paths)) {
 		return operation, errs.ErrConflict
 	}
-	params := map[string]any{"connectionRef": connection.ref, "capabilityKey": payload.CapabilityKey, "enabled": enabled, "approvalPolicy": payload.ApprovalPolicy, "approvalScopePaths": append([]string{}, paths...), "scopeKind": "ORGANIZATION", "organizationRef": current.organizationRef, "projectAssistantRef": target.ref, "definitionVersion": connection.definitionVersion, "definitionDigest": connection.definitionDigest, "grantRef": grantRef, "grantVersion": grantVersion, "defaultApprovalPolicy": capability.ApprovalPolicy, "allowedApprovalPolicies": append([]string{}, capability.AllowedApprovalPolicies...)}
+	params := map[string]any{"connectionRef": connection.ref, "capabilityKey": payload.CapabilityKey, "enabled": enabled, "approvalPolicy": payload.ApprovalPolicy, "approvalScopePaths": append([]string{}, paths...), "scopeKind": "ORGANIZATION", "organizationRef": current.organizationRef, "projectAssistantRef": target.ref, "definitionVersion": connection.definitionVersion, "definitionDigest": connection.definitionDigest, "grantRef": grantRef, "grantVersion": grantVersion, "defaultApprovalPolicy": defaultPolicy, "allowedApprovalPolicies": allowedPolicies}
 	for field, value := range projectAssistantGrantOwnerPins(target, current) {
 		params[field] = value
 	}

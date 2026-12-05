@@ -37,8 +37,8 @@ func (repository *Repository) ListIntegrationGrantConnectionCandidates(ctx conte
 		if definition.Spec.Credential != nil {
 			item.CredentialKind = definition.Spec.Credential.Kind
 		}
-		configuration, _, _, err := integrationCandidateScope(ctx, tx, current, row)
-		if err != nil || definition.ValidateConfiguration(configuration) != nil {
+		snapshot, err := integrationCandidateScope(ctx, tx, current, row)
+		if err != nil || definition.ValidateConfiguration(snapshot.configuration) != nil {
 			return errs.ErrUnavailable
 		}
 		if input.Purpose == "USE" {
@@ -46,7 +46,7 @@ func (repository *Repository) ListIntegrationGrantConnectionCandidates(ctx conte
 			if !ok || !capability.CallableByAgent() {
 				return errs.ErrUnavailable
 			}
-			item.ResourceScope, err = capability.ResourceScopeValues(configuration)
+			item.ResourceScope, err = capability.ResourceScopeValues(snapshot.configuration)
 			if err != nil {
 				return errs.ErrUnavailable
 			}
@@ -106,15 +106,16 @@ func (repository *Repository) ListIntegrationGrantCapabilityCandidates(ctx conte
 		if !ok {
 			return errs.ErrUnavailable
 		}
-		projection, err := integrationCapabilityProjection(capability)
+		snapshot, err := integrationCandidateScope(ctx, tx, current, row)
+		if err != nil || definition.ValidateConfiguration(snapshot.configuration) != nil {
+			return errs.ErrUnavailable
+		}
+		projection, err := integrationGrantCapabilityProjection(capability, definition.Metadata.Key,
+			snapshot.configuration["scope_kind"], snapshot.approvalMinimumPolicies[capability.Key])
 		if err != nil {
 			return err
 		}
-		configuration, grantRef, grantVersion, err := integrationCandidateScope(ctx, tx, current, row)
-		if err != nil || definition.ValidateConfiguration(configuration) != nil {
-			return errs.ErrUnavailable
-		}
-		resourceScope, err := capability.ResourceScopeValues(configuration)
+		resourceScope, err := capability.ResourceScopeValues(snapshot.configuration)
 		if err != nil {
 			return errs.ErrUnavailable
 		}
@@ -132,7 +133,7 @@ func (repository *Repository) ListIntegrationGrantCapabilityCandidates(ctx conte
 		}
 		result.Items = append(result.Items, entity.IntegrationCapabilityCandidate{
 			Capability: projection, Grantable: row.Reason == "READY", Reason: row.Reason,
-			CurrentGrantRef: grantRef, CurrentGrantVersion: grantVersion, Pins: pins, ResourceScope: resourceScope,
+			CurrentGrantRef: snapshot.grantRef, CurrentGrantVersion: snapshot.grantVersion, Pins: pins, ResourceScope: resourceScope,
 		})
 		return nil
 	})
@@ -140,22 +141,25 @@ func (repository *Repository) ListIntegrationGrantCapabilityCandidates(ctx conte
 	return result, err
 }
 
-// integrationCandidateScope reads configuration and existing grant locators through the
-// organization/recipient/capability-scoped owner query, returning a fixed unavailable error on
-// read or JSON decode failure.
-// integrationCandidateScope читает configuration и существующие grant locators через owner query с
-// organization, recipient и capability scope, возвращая фиксированный unavailable при ошибке
-// чтения либо JSON decode.
-func integrationCandidateScope(ctx context.Context, tx pgx.Tx, current scope, row integrationCandidateRow) (map[string]string, string, int64, error) {
-	var raw []byte
-	var ref string
-	var version int64
+// integrationCandidateScopeSnapshot keeps configuration, approval minima and grant pins in a single owner read.
+// integrationCandidateScopeSnapshot хранит конфигурацию, минимальные режимы и привязки разрешения в одном чтении владельца.
+type integrationCandidateScopeSnapshot struct {
+	configuration, approvalMinimumPolicies map[string]string
+	grantRef                               string
+	grantVersion                           int64
+}
+
+// integrationCandidateScope reads the exact tenant/recipient/capability scope and returns a closed error on a failed read or decode.
+// integrationCandidateScope читает точную область организации, получателя и возможности и закрывает отказ чтения или декодирования.
+func integrationCandidateScope(ctx context.Context, tx pgx.Tx, current scope, row integrationCandidateRow) (integrationCandidateScopeSnapshot, error) {
+	var raw, minimumPolicies []byte
+	var result integrationCandidateScopeSnapshot
 	err := tx.QueryRow(ctx, queryIntegrationCandidateScope, pgx.StrictNamedArgs{"organization_id": current.organizationID,
 		"connection_ref": row.ConnectionRef, "recipient_kind": row.RecipientKind, "recipient_ref": row.RecipientRef,
-		"capability_key": row.CapabilityKey}).Scan(&raw, &ref, &version)
-	configuration := map[string]string{}
-	if err != nil || json.Unmarshal(raw, &configuration) != nil {
-		return nil, "", 0, errs.ErrUnavailable
+		"capability_key": row.CapabilityKey}).Scan(&raw, &result.grantRef, &result.grantVersion, &minimumPolicies)
+	if err != nil || json.Unmarshal(raw, &result.configuration) != nil ||
+		json.Unmarshal(minimumPolicies, &result.approvalMinimumPolicies) != nil {
+		return integrationCandidateScopeSnapshot{}, errs.ErrUnavailable
 	}
-	return configuration, ref, version, nil
+	return result, nil
 }

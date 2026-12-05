@@ -2264,7 +2264,8 @@ export const usePlatformStore = defineStore("platform", () => {
         signal: requestSignal(),
       }),
     );
-    connections[readback.data.ref] = readback.data;
+    if (readback.data.version >= (connections[readback.data.ref]?.version ?? 0))
+      connections[readback.data.ref] = readback.data;
     return readback.data;
   }
 

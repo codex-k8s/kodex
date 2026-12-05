@@ -4240,6 +4240,7 @@ const (
 	PlatformCommandService_SetProviderAccountConcurrency_FullMethodName             = "/controlplane.v1.PlatformCommandService/SetProviderAccountConcurrency"
 	PlatformCommandService_CreateIntegrationConnection_FullMethodName               = "/controlplane.v1.PlatformCommandService/CreateIntegrationConnection"
 	PlatformCommandService_UpdateIntegrationConnection_FullMethodName               = "/controlplane.v1.PlatformCommandService/UpdateIntegrationConnection"
+	PlatformCommandService_SetIntegrationOperationApprovals_FullMethodName          = "/controlplane.v1.PlatformCommandService/SetIntegrationOperationApprovals"
 	PlatformCommandService_ConfigureTelegramSubscription_FullMethodName             = "/controlplane.v1.PlatformCommandService/ConfigureTelegramSubscription"
 	PlatformCommandService_ConfigurePersonalTelegramDestination_FullMethodName      = "/controlplane.v1.PlatformCommandService/ConfigurePersonalTelegramDestination"
 	PlatformCommandService_RevokePersonalTelegramDestination_FullMethodName         = "/controlplane.v1.PlatformCommandService/RevokePersonalTelegramDestination"
@@ -4433,6 +4434,7 @@ type PlatformCommandServiceClient interface {
 	SetProviderAccountConcurrency(ctx context.Context, in *SetProviderAccountConcurrencyRequest, opts ...grpc.CallOption) (*SetProviderAccountConcurrencyResponse, error)
 	CreateIntegrationConnection(ctx context.Context, in *CreateIntegrationConnectionRequest, opts ...grpc.CallOption) (*CreateIntegrationConnectionResponse, error)
 	UpdateIntegrationConnection(ctx context.Context, in *UpdateIntegrationConnectionRequest, opts ...grpc.CallOption) (*UpdateIntegrationConnectionResponse, error)
+	SetIntegrationOperationApprovals(ctx context.Context, in *SetIntegrationOperationApprovalsRequest, opts ...grpc.CallOption) (*SetIntegrationOperationApprovalsResponse, error)
 	ConfigureTelegramSubscription(ctx context.Context, in *ConfigureTelegramSubscriptionRequest, opts ...grpc.CallOption) (*ConfigureTelegramSubscriptionResponse, error)
 	ConfigurePersonalTelegramDestination(ctx context.Context, in *ConfigurePersonalTelegramDestinationRequest, opts ...grpc.CallOption) (*ConfigurePersonalTelegramDestinationResponse, error)
 	RevokePersonalTelegramDestination(ctx context.Context, in *RevokePersonalTelegramDestinationRequest, opts ...grpc.CallOption) (*RevokePersonalTelegramDestinationResponse, error)
@@ -5723,6 +5725,16 @@ func (c *platformCommandServiceClient) UpdateIntegrationConnection(ctx context.C
 	return out, nil
 }
 
+func (c *platformCommandServiceClient) SetIntegrationOperationApprovals(ctx context.Context, in *SetIntegrationOperationApprovalsRequest, opts ...grpc.CallOption) (*SetIntegrationOperationApprovalsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetIntegrationOperationApprovalsResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_SetIntegrationOperationApprovals_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *platformCommandServiceClient) ConfigureTelegramSubscription(ctx context.Context, in *ConfigureTelegramSubscriptionRequest, opts ...grpc.CallOption) (*ConfigureTelegramSubscriptionResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ConfigureTelegramSubscriptionResponse)
@@ -6472,6 +6484,7 @@ type PlatformCommandServiceServer interface {
 	SetProviderAccountConcurrency(context.Context, *SetProviderAccountConcurrencyRequest) (*SetProviderAccountConcurrencyResponse, error)
 	CreateIntegrationConnection(context.Context, *CreateIntegrationConnectionRequest) (*CreateIntegrationConnectionResponse, error)
 	UpdateIntegrationConnection(context.Context, *UpdateIntegrationConnectionRequest) (*UpdateIntegrationConnectionResponse, error)
+	SetIntegrationOperationApprovals(context.Context, *SetIntegrationOperationApprovalsRequest) (*SetIntegrationOperationApprovalsResponse, error)
 	ConfigureTelegramSubscription(context.Context, *ConfigureTelegramSubscriptionRequest) (*ConfigureTelegramSubscriptionResponse, error)
 	ConfigurePersonalTelegramDestination(context.Context, *ConfigurePersonalTelegramDestinationRequest) (*ConfigurePersonalTelegramDestinationResponse, error)
 	RevokePersonalTelegramDestination(context.Context, *RevokePersonalTelegramDestinationRequest) (*RevokePersonalTelegramDestinationResponse, error)
@@ -6901,6 +6914,9 @@ func (UnimplementedPlatformCommandServiceServer) CreateIntegrationConnection(con
 }
 func (UnimplementedPlatformCommandServiceServer) UpdateIntegrationConnection(context.Context, *UpdateIntegrationConnectionRequest) (*UpdateIntegrationConnectionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateIntegrationConnection not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) SetIntegrationOperationApprovals(context.Context, *SetIntegrationOperationApprovalsRequest) (*SetIntegrationOperationApprovalsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetIntegrationOperationApprovals not implemented")
 }
 func (UnimplementedPlatformCommandServiceServer) ConfigureTelegramSubscription(context.Context, *ConfigureTelegramSubscriptionRequest) (*ConfigureTelegramSubscriptionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ConfigureTelegramSubscription not implemented")
@@ -9205,6 +9221,24 @@ func _PlatformCommandService_UpdateIntegrationConnection_Handler(srv interface{}
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformCommandService_SetIntegrationOperationApprovals_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetIntegrationOperationApprovalsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).SetIntegrationOperationApprovals(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_SetIntegrationOperationApprovals_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).SetIntegrationOperationApprovals(ctx, req.(*SetIntegrationOperationApprovalsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PlatformCommandService_ConfigureTelegramSubscription_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ConfigureTelegramSubscriptionRequest)
 	if err := dec(in); err != nil {
@@ -10783,6 +10817,10 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpdateIntegrationConnection",
 			Handler:    _PlatformCommandService_UpdateIntegrationConnection_Handler,
+		},
+		{
+			MethodName: "SetIntegrationOperationApprovals",
+			Handler:    _PlatformCommandService_SetIntegrationOperationApprovals_Handler,
 		},
 		{
 			MethodName: "ConfigureTelegramSubscription",

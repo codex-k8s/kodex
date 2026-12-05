@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -760,6 +761,7 @@ type assistantIntegrationGrantSnapshot struct {
 	grantRef, approvalPolicy, selectedApprovalPolicy   string
 	grantVersion                                       int64
 	definitionKey, definitionVersion, definitionDigest string
+	scopeKind, approvalMinimum                         string
 	defaultApprovalPolicy                              string
 	allowedApprovalPolicies                            []string
 	enabled                                            bool
@@ -813,6 +815,17 @@ func (repository *Repository) hydrateAssistantIntegrationGrant(
 	snapshot.selectedApprovalPolicy = selectedPolicy
 	snapshot.defaultApprovalPolicy = capability.ApprovalPolicy
 	snapshot.allowedApprovalPolicies = append([]string{}, capability.AllowedApprovalPolicies...)
+	if enabled {
+		defaultPolicy, allowedPolicies, err := integrationGrantApprovalChoices(capability, snapshot.definitionKey, snapshot.scopeKind, snapshot.approvalMinimum)
+		if err != nil {
+			return entity.AssistantPlanOperation{}, err
+		}
+		if !slices.Contains(allowedPolicies, selectedPolicy) {
+			return entity.AssistantPlanOperation{}, errs.ErrInvalid
+		}
+		snapshot.defaultApprovalPolicy = defaultPolicy
+		snapshot.allowedApprovalPolicies = allowedPolicies
+	}
 	scopePaths := []string{}
 	if _, supplied := operation.Parameters["approvalScopePaths"]; supplied {
 		var ok bool
@@ -860,7 +873,8 @@ func (repository *Repository) readAssistantIntegrationGrantSnapshot(
 	).Scan(&result.connectionName, &result.connectionVersion, &result.recipientName, &result.recipientVersion,
 		&result.reason, &result.enabled, &result.approvalScopePaths,
 		&result.grantRef, &result.grantVersion, &result.approvalPolicy,
-		&result.definitionKey, &result.definitionVersion, &result.definitionDigest)
+		&result.definitionKey, &result.definitionVersion, &result.definitionDigest,
+		&result.scopeKind, &result.approvalMinimum)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, errs.ErrNotFound
 	}

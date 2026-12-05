@@ -16,6 +16,7 @@ const trustedWebOrganization = new Map([
   ["platform.query.branding.get", "/controlplane.v1.PlatformQueryService/GetBranding"],
   ["platform.command.branding.update", "/controlplane.v1.PlatformCommandService/UpdateBranding"],
   ["platform.command.maintenance.set", "/controlplane.v1.PlatformCommandService/SetMaintenanceMode"],
+  ["platform.integrations.operation-approvals.set", "/controlplane.v1.PlatformCommandService/SetIntegrationOperationApprovals"],
 ]);
 // Выделенные операции личного канала требуют проверенного пользователя и точного проекта.
 const trustedWebPersonalTelegram = new Map([

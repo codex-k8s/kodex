@@ -2,6 +2,30 @@ package integrationpackage
 
 import "testing"
 
+// TestConnectionMinimumApprovalPolicy covers all relative strengths and checks that a connection cannot expand its package's choices.
+// TestConnectionMinimumApprovalPolicy проверяет все уровни согласования и запрет расширять варианты пакета настройкой подключения.
+func TestConnectionMinimumApprovalPolicy(t *testing.T) {
+	policies := []string{string(ApprovalNone), string(ApprovalHumanScoped), string(ApprovalHumanEachEffect)}
+	capability := Capability{AllowedApprovalPolicies: policies}
+	for minimumIndex, minimum := range policies {
+		for selectedIndex, selected := range policies {
+			if got, want := capability.AllowsApprovalPolicyAtLeast(selected, minimum), selectedIndex >= minimumIndex; got != want {
+				t.Errorf("selected %s, minimum %s: got %t, want %t", selected, minimum, got, want)
+			}
+			if !capability.AllowsApprovalPolicyAtLeast(selected, "") {
+				t.Errorf("inherited rule rejected declared choice %s", selected)
+			}
+		}
+	}
+	capability.AllowedApprovalPolicies = policies[1:]
+	if capability.AllowsApprovalPolicyAtLeast(string(ApprovalNone), "") ||
+		capability.AllowsApprovalPolicyAtLeast(string(ApprovalHumanEachEffect), string(ApprovalNone)) ||
+		capability.AllowsApprovalPolicyAtLeast(string(ApprovalHumanEachEffect), "UNKNOWN") ||
+		capability.AllowsApprovalPolicyAtLeast("UNKNOWN", string(ApprovalHumanScoped)) {
+		t.Fatal("unrecognized or undeclared choice changed package authority")
+	}
+}
+
 // TestConfigurableApprovalPoliciesSeparateRiskFromConsent checks all declared choices without weakening legacy profiles or accepting an undeclared policy.
 // TestConfigurableApprovalPoliciesSeparateRiskFromConsent проверяет объявленные варианты без ослабления legacy profiles и без допуска необъявленной policy.
 func TestConfigurableApprovalPoliciesSeparateRiskFromConsent(t *testing.T) {

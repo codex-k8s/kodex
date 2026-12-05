@@ -46,6 +46,9 @@ import {
 } from "@/features/integrations/github-repository-scope";
 import GitHubRepositoryScopeSelector from "@/features/integrations/ui/GitHubRepositoryScopeSelector.vue";
 import PersonalApprovalConsentsPanel from "@/features/integrations/ui/PersonalApprovalConsentsPanel.vue";
+import { configurableApprovalOperations } from "@/features/integrations/operation-approval";
+import IntegrationOperationApprovalFields from "@/features/integrations/ui/IntegrationOperationApprovalFields.vue";
+import IntegrationOperationApprovalsDialog from "@/features/integrations/ui/IntegrationOperationApprovalsDialog.vue";
 import {
   githubScopeForm,
   isPersonalGitHubScope,
@@ -90,6 +93,7 @@ import type {
   IntegrationConnection,
   IntegrationConfigurationField,
   IntegrationDefinition,
+  IntegrationOperationApprovalMinimum,
   EmailMailboxOwnership,
   PersonalIntegrationConnection,
 } from "@/shared/api/generated/openapi/types.gen";
@@ -504,6 +508,19 @@ const sharedSSHContext = computed(() =>
     : undefined,
 );
 const detailsConnection = ref<IntegrationConnection>();
+const approvalSettingsOpen = ref(false);
+const createApprovalPolicies = ref<IntegrationOperationApprovalMinimum[]>([]);
+const observedApprovalVersion = computed(() => {
+  const ref = detailsConnection.value?.ref;
+  return ref ? platform.connections[ref]?.version : undefined;
+});
+watch(
+  () => detailsConnection.value?.ref,
+  () => {
+    approvalSettingsOpen.value = false;
+  },
+  { flush: "sync" },
+);
 const mailboxOwnership = ref<EmailMailboxOwnership>();
 watch(
   () => [detailsConnection.value?.ref, detailsConnection.value?.version],
@@ -513,6 +530,14 @@ watch(
   { flush: "sync" },
 );
 const detailsCapabilitiesExpanded = ref(false);
+const detailsApprovalMinimums = computed(
+  () =>
+    new Map(
+      detailsConnection.value?.approvalMinimumPolicies?.map(
+        ({ capabilityKey, minimum }) => [capabilityKey, minimum],
+      ),
+    ),
+);
 const visibleDetailsCapabilities = computed(() => {
   const capabilities = detailsConnection.value?.capabilities ?? [];
   return detailsCapabilitiesExpanded.value
@@ -679,7 +704,14 @@ async function refreshConnectionDetails(): Promise<void> {
   try {
     const fresh = await platform.readConnection(current.ref);
     if (detailsConnection.value?.ref !== current.ref) return;
-    if (fresh.ref !== current.ref || fresh.version < current.version)
+    if (
+      fresh.ref !== current.ref ||
+      fresh.version <
+        Math.max(
+          detailsConnection.value.version,
+          observedApprovalVersion.value ?? 0,
+        )
+    )
       throw new Error("Integration connection readback mismatch");
     detailsConnection.value = fresh;
   } catch (error) {
@@ -689,16 +721,33 @@ async function refreshConnectionDetails(): Promise<void> {
     detailsLoading.value = false;
   }
 }
-function updateGitHubDetails(snapshot: IntegrationConnection): void {
+function applyConnectionDetails(snapshot: IntegrationConnection): void {
   const current = detailsConnection.value;
   if (
     !current ||
     current.ref !== snapshot.ref ||
-    snapshot.version < current.version
+    snapshot.version < current.version ||
+    snapshot.version < (platform.connections[snapshot.ref]?.version ?? 0)
   )
     return;
   detailsConnection.value = snapshot;
   platform.connections[snapshot.ref] = snapshot;
+}
+function acceptOperationApprovals(snapshot: IntegrationConnection): void {
+  applyConnectionDetails(snapshot);
+  approvalSettingsOpen.value = false;
+  operationSuccess.value = t("integrations.operationApprovalsSaved");
+}
+async function openOperationApprovals(): Promise<void> {
+  const current = detailsConnection.value;
+  if (!current || detailsLoading.value) return;
+  await refreshConnectionDetails();
+  if (
+    !detailsProblem.value &&
+    detailsConnection.value?.ref === current.ref &&
+    (observedApprovalVersion.value ?? 0) <= detailsConnection.value.version
+  )
+    approvalSettingsOpen.value = true;
 }
 const deleteCandidate = ref<IntegrationConnection>();
 const busy = ref(false);
@@ -1026,6 +1075,30 @@ const preparedConfiguration = computed(() =>
     form.configuration,
   ),
 );
+const createApprovalOperations = computed(() => {
+  const definition = selectedDefinition.value;
+  return dialogMode.value === "CREATE" &&
+    definition?.executionRoute === "MANAGED_MCP"
+    ? configurableApprovalOperations(
+        dialogCapabilities.value,
+        definition.key,
+        form.configuration.scope_kind,
+      )
+    : [];
+});
+const canManageOperationApprovals = computed(() => {
+  const connection = detailsConnection.value;
+  return (
+    !!connection &&
+    canEditIntegrationConnection(connection) &&
+    detailsDefinition.value?.executionRoute === "MANAGED_MCP" &&
+    configurableApprovalOperations(
+      connection.capabilities,
+      connection.definitionKey,
+      connection.publicConfiguration.scope_kind,
+    ).length > 0
+  );
+});
 const credentialProblemKey = computed(() => {
   switch (problem.value?.kind) {
     case "unauthorized":
@@ -1075,6 +1148,7 @@ function openConnection(
     platform.definitions[definitionKey];
   if (!canCreateConnection.value || !definition?.available) return;
   createDefinition.value = selected;
+  createApprovalPolicies.value = [];
   dialogMode.value = "CREATE";
   githubMode.value = "INITIATOR_REQUIRED";
   form.definitionKey = definition.key;
@@ -1181,6 +1255,7 @@ async function chooseCreationPackage(
 function closeConnectionDialog(force = false): void {
   if (busy.value && !force) return;
   dialog.value = false;
+  createApprovalPolicies.value = [];
   dialogMode.value = "CREATE";
   configurationMode.value = "FORM";
   yamlContent.value = "";
@@ -1414,6 +1489,10 @@ async function submit(): Promise<void> {
       closeConnectionDialog(true);
       return;
     }
+    const approvalPolicies = createApprovalPolicies.value.filter(
+      ({ capabilityKey }) =>
+        createApprovalOperations.value.some(({ key }) => key === capabilityKey),
+    );
     const outcome = await executeConnectionSetup(
       {
         connection: {
@@ -1424,6 +1503,12 @@ async function submit(): Promise<void> {
             : {}),
           ...(Object.keys(publicConfiguration).length
             ? { publicConfiguration }
+            : {}),
+          ...(approvalPolicies.length
+            ? {
+                approvalSettings: { minimumPolicies: approvalPolicies },
+                approvalDefinitionDigest: definition.digest,
+              }
             : {}),
         },
         credentialValue: oneTimeCredential,
@@ -2172,7 +2257,7 @@ onBeforeUnmount(() => {
               "
               :key="detailsConnection.ref"
               :shared-connection="detailsConnection"
-              @snapshot="updateGitHubDetails"
+              @snapshot="applyConnectionDetails"
             />
           </section>
           <section
@@ -2205,8 +2290,19 @@ onBeforeUnmount(() => {
               >
                 <strong>{{ capability.name }}</strong>
                 <span>{{ $t("integrations.risk." + capability.risk) }}</span>
-                <span v-if="capability.approvalRequired">{{
-                  $t("integrations.humanGate")
+                <span v-if="detailsApprovalMinimums.has(capability.key)">
+                  {{
+                    $t("integrations.operationApprovalsMinimum", {
+                      policy: connectionApprovalText(
+                        detailsApprovalMinimums.get(capability.key) ??
+                          capability.approvalPolicy,
+                        locale,
+                      ),
+                    })
+                  }}
+                </span>
+                <span v-else-if="capability.approvalRequired">{{
+                  connectionApprovalText(capability.approvalPolicy, locale)
                 }}</span>
                 <p>{{ capability.description }}</p>
               </li>
@@ -2252,6 +2348,16 @@ onBeforeUnmount(() => {
               @click="openDetailsAction('EDIT')"
             >
               {{ $t("integrations.editSettings") }}
+            </button>
+            <button
+              v-if="canManageOperationApprovals"
+              class="button"
+              type="button"
+              :disabled="!!commandRef"
+              :aria-busy="detailsLoading || undefined"
+              @click="openOperationApprovals"
+            >
+              {{ $t("integrations.operationApprovals") }}
             </button>
             <button
               v-if="
@@ -2357,6 +2463,14 @@ onBeforeUnmount(() => {
           :initial-invocation-ref="returnedInvocationRef"
         />
       </ModalDialog>
+      <IntegrationOperationApprovalsDialog
+        v-if="approvalSettingsOpen && detailsConnection"
+        :key="detailsConnection.ref"
+        :connection="detailsConnection"
+        :observed-version="observedApprovalVersion"
+        @close="approvalSettingsOpen = false"
+        @saved="acceptOperationApprovals"
+      />
       <ModalDialog
         v-if="dialog && selectedDefinition"
         :title="
@@ -2542,6 +2656,19 @@ onBeforeUnmount(() => {
                 )
             "
           />
+          <details
+            v-if="createApprovalOperations.length"
+            class="field field--wide manifest-summary"
+          >
+            <summary>{{ $t("integrations.operationApprovals") }}</summary>
+            <IntegrationOperationApprovalFields
+              v-model="createApprovalPolicies"
+              :capabilities="createApprovalOperations"
+              :definition-key="selectedDefinition.key"
+              :scope-kind="form.configuration.scope_kind"
+              :disabled="busy"
+            />
+          </details>
           <section
             v-if="dialogMode === 'CREDENTIAL'"
             class="field field--wide card credential-summary"

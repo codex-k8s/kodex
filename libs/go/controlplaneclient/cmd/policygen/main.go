@@ -55,6 +55,10 @@ const personalTelegramPolicyRevision uint64 = 113
 // maintenancePolicyRevision добавляет только административную команду управления допуском.
 const maintenancePolicyRevision uint64 = 114
 
+// operationApprovalPolicyRevision adds only the connection operation approval configuration method.
+// operationApprovalPolicyRevision добавляет только метод настройки согласований операций подключения.
+const operationApprovalPolicyRevision uint64 = 115
+
 // document is the versioned policy envelope written as JSON.
 // document задаёт версионированную оболочку политики в JSON.
 type document struct {
@@ -139,7 +143,7 @@ func main() {
 	if *output == "" || *oidcIssuer == "" || *oidcAudience == "" {
 		fatal("output path, OIDC issuer and audience are required")
 	}
-	if *policyRevision < publishedPolicyRevision || *policyRevision > maintenancePolicyRevision {
+	if *policyRevision < publishedPolicyRevision || *policyRevision > operationApprovalPolicyRevision {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
@@ -154,6 +158,9 @@ func main() {
 	}
 	if *policyRevision < maintenancePolicyRevision {
 		delete(gatewayOperations, controlplaneclient.SetMaintenanceModeOperation)
+	}
+	if *policyRevision < operationApprovalPolicyRevision {
+		delete(gatewayOperations, controlplaneclient.SetIntegrationOperationApprovalsOperation)
 	}
 	if *policyRevision >= fileCleanupRepairPolicyRevision {
 		gatewayOperations[controlplaneclient.KubernetesFileCleanupRepairOperation] = controlplanev1.ManagedKubernetesFileService_RepairManagedKubernetesFileCleanup_FullMethodName
@@ -364,7 +371,8 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
 	case "platform.personal-integrations.create":
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
-	case "platform.integration-approval-consents.revoke", "platform.personal-integrations.configure", "platform.personal-integrations.revoke", "platform.personal-integrations.test", "platform.integrations.credential-policy.set":
+	case "platform.integration-approval-consents.revoke", "platform.personal-integrations.configure", "platform.personal-integrations.revoke", "platform.personal-integrations.test", "platform.integrations.credential-policy.set",
+		controlplaneclient.SetIntegrationOperationApprovalsOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
 	}
 	// Полный nested execution/catalog pin покрывается canonical Proto digest.

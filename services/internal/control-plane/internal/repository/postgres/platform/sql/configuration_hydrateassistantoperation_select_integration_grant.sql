@@ -22,7 +22,9 @@ SELECT connection.name,
        COALESCE(grant_row.enabled, false),
        COALESCE(grant_row.approval_scope_paths, '{}'::text[]),
        COALESCE(grant_row.ref,''),COALESCE(grant_row.version,0),COALESCE(grant_row.approval_policy,''),
-       connection.definition_key,connection.definition_version,connection.definition_digest
+       connection.definition_key,connection.definition_version,connection.definition_digest,
+       COALESCE(connection.public_configuration ->> 'scope_kind',''),
+       COALESCE(connection.approval_minimum_policies ->> admission.capability_key,'')
 FROM admission
 JOIN control_plane.integration_connections connection
   ON connection.id = admission.connection_id

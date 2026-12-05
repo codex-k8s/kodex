@@ -438,6 +438,32 @@ class ImageUpgradeTests(unittest.TestCase):
         with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
             upgrade.validate(forward | {'schema': upgrade.SCHEMA})
 
+    def test_operation_approval_schema_admits_only_the_proved_forward_edge(self):
+        _, _, _, _, profile, state, _ = self.prepared(upgrade.CURRENT_IMAGE_SCHEMA)
+        forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
+        forward['schema'] = upgrade.SCHEMA
+        forward['from_schema_heads'] = forward['from_schema_heads'] | {
+            'control-plane': upgrade.MAINTENANCE_IMAGE_SCHEMA,
+        }
+        self.assertEqual(upgrade.validate(forward), forward)
+        with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
+            upgrade.validate(forward | {'from_schema_heads': forward['from_schema_heads'] | {
+                'control-plane': upgrade.WORKFLOW_FILE_PROVENANCE_SCHEMA,
+            }})
+        previous = upgrade.MAINTENANCE_IMAGE_SCHEMA
+        history, catalogs = upgrade.EXACT_CATALOG_PROOFS[previous]
+        for mode, digest in catalogs.items():
+            with self.subTest(mode=mode):
+                raw = json.dumps({
+                    'database': 'control_plane', 'readOnly': 'on', 'serverVersionNum': 180003,
+                    'gooseVersion': previous, 'historySHA256': history, 'catalogSHA256': digest,
+                    'publicSequenceSafe': True,
+                }).encode()
+                with patch.object(upgrade.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=raw)):
+                    self.assertEqual(upgrade.schema_proof(state, mode, previous), upgrade.sha(raw))
+                    with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_CATALOG_REJECTED'):
+                        upgrade.schema_proof(state, mode, upgrade.CURRENT_IMAGE_SCHEMA)
+
     def test_composed_051_capture_and_apply_use_the_release_sql_and_exact_verifier(self):
         version = upgrade.WORKFLOW_FILE_PROVENANCE_SCHEMA
         old, _, before, after, profile, state, receipt = self.prepared(version)

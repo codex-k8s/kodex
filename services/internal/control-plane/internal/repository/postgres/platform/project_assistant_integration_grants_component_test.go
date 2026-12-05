@@ -418,9 +418,9 @@ func TestProjectAssistantIntegrationGrantsComponent(t *testing.T) {
 	}
 	unsupported := operations[0]
 	unsupported.Parameters = cloneAssistantFields(unsupported.Parameters)
-	unsupported.Parameters["capabilityKey"] = "github.repository.content.delete"
+	unsupported.Parameters["capabilityKey"] = "github.repository.bundle.publish"
 	if _, err = propose("package-policy-reject", []entity.AssistantPlanOperation{unsupported}); !errors.Is(err, errs.ErrInvalid) {
-		t.Fatalf("unsupported destructive/NONE policy: %v", err)
+		t.Fatalf("unsupported bundle publication/NONE policy: %v", err)
 	}
 	allowedWrite := operations[0]
 	allowedWrite.Parameters = cloneAssistantFields(allowedWrite.Parameters)

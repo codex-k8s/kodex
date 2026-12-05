@@ -2,12 +2,14 @@ package grpc
 
 import (
 	"encoding/json"
-	"github.com/codex-k8s/kodex/libs/go/modelmeasurementwire"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
+	"github.com/codex-k8s/kodex/libs/go/modelmeasurementwire"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	repository "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -938,6 +940,14 @@ func castConnection(value entity.IntegrationConnection) *controlplanev1.Integrat
 	}
 	for _, field := range value.ConfigurationFields {
 		result.ConfigurationFields = append(result.ConfigurationFields, castIntegrationField(field))
+	}
+	for _, key := range slices.Sorted(maps.Keys(value.ApprovalMinimumPolicies)) {
+		minimum := integrationApprovalPolicy(value.ApprovalMinimumPolicies[key])
+		if minimum == controlplanev1.IntegrationApprovalPolicy_INTEGRATION_APPROVAL_POLICY_UNSPECIFIED {
+			return nil
+		}
+		result.ApprovalMinimumPolicies = append(result.ApprovalMinimumPolicies,
+			&controlplanev1.IntegrationOperationApprovalMinimum{CapabilityKey: key, Minimum: minimum})
 	}
 	if value.KubernetesSetupRequirements != nil {
 		target, known := value.PublicConfiguration["target_ref"].(string)

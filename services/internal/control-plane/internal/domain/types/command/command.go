@@ -1465,6 +1465,8 @@ type ConnectionInput struct {
 	PublicConfiguration                          map[string]any
 	CredentialRevision                           *entity.IntegrationCredentialRevision
 	CredentialPolicy                             entity.IntegrationCredentialPolicy `json:"credentialPolicy,omitempty"`
+	ApprovalMinimumPolicies                      map[string]string                  `json:",omitempty"`
+	ApprovalDefinitionDigest                     string                             `json:",omitempty"`
 	GitHubDiscoveryPage                          int32                              `json:",omitempty"`
 	Enabled                                      bool
 }

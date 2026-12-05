@@ -166,7 +166,7 @@ func normalizeIntegrationShape(value map[string]any, descriptor protoreflect.Mes
 				return errPublicIntegrationShape
 			}
 		}
-	case "controlplane.v1.SetIntegrationCredentialPolicyResponse":
+	case "controlplane.v1.SetIntegrationCredentialPolicyResponse", "controlplane.v1.SetIntegrationOperationApprovalsResponse":
 		if _, ok := value["connection"].(map[string]any); !ok {
 			return errPublicIntegrationShape
 		}
