@@ -199,14 +199,6 @@ var (
 	// queryRuntimeCompleteexecutionUpdateRunNodesStateFinishedAtVersion содержит назначение состояния, времени завершения и версии узлу корневого процесса по разрешённому корню с возвратом ссылки; допустимое конечное состояние и количество узлов обеспечивает вызывающий код.
 	//go:embed sql/runtime_completeexecution_update_run_nodes_state_finished_at_version.sql
 	queryRuntimeCompleteexecutionUpdateRunNodesStateFinishedAtVersion string
-	// queryRuntimeCompleteexecutionUpdateScheduleOccurrencesStateLeaseRefFenceDigest embeds supplied outcome assignment only to MATERIALIZED occurrences of the resolved run, clearing lease/fence/workload metadata and returning schedule ID for separate completion bookkeeping.
-	// queryRuntimeCompleteexecutionUpdateScheduleOccurrencesStateLeaseRefFenceDigest содержит назначение заданного результата только MATERIALIZED экземплярам разрешённого запуска с очисткой аренды, ограждения и исполнителя и возвратом ID расписания для отдельного учёта завершения.
-	//go:embed sql/runtime_completeexecution_update_schedule_occurrences_state_lease_ref_fence_digest.sql
-	queryRuntimeCompleteexecutionUpdateScheduleOccurrencesStateLeaseRefFenceDigest string
-	// queryRuntimeCompleteexecutionUpdateSchedulesLastRunAtUpdatedAt embeds last-run and update-time recording by resolved schedule ID without advancing its version or changing next_run_at.
-	// queryRuntimeCompleteexecutionUpdateSchedulesLastRunAtUpdatedAt содержит запись времени последнего запуска и обновления по разрешённому ID расписания без увеличения версии и изменения next_run_at.
-	//go:embed sql/runtime_completeexecution_update_schedules_last_run_at_updated_at.sql
-	queryRuntimeCompleteexecutionUpdateSchedulesLastRunAtUpdatedAt string
 	// queryRuntimeDelegateexecutionSelectRunNodesId embeds parent-node locking and separate capability, relationship and planned-dependency checks for delegation, with workflow-step metadata; returned booleans must all be evaluated rather than treating a row as permission.
 	// queryRuntimeDelegateexecutionSelectRunNodesId содержит блокировку родительского узла и отдельные проверки возможности, связи и запланированных зависимостей для делегирования с метаданными шага процесса; нужно разобрать все возвращённые признаки, а не считать строку разрешением.
 	//go:embed sql/runtime_delegateexecution_select_run_nodes_id.sql

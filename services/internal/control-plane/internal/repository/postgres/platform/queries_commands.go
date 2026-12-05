@@ -463,10 +463,6 @@ var (
 	// queryCommandsChangerunUpdateRuntimeLeasesStateUpdatedAt содержит отмену CLAIMED runtime leases запусков разрешённого root; остальные lease states и внешние workloads здесь не меняются.
 	//go:embed sql/commands_changerun_update_runtime_leases_state_updated_at.sql
 	queryCommandsChangerunUpdateRuntimeLeasesStateUpdatedAt string
-	// queryCommandsChangerunUpdateScheduleOccurrencesStateCancelled embeds cancellation of MATERIALIZED occurrences for one resolved run, clearing lease/fence/workload pins and advancing completion/version metadata.
-	// queryCommandsChangerunUpdateScheduleOccurrencesStateCancelled содержит отмену MATERIALIZED occurrences разрешённого run с очисткой lease/fence/workload pins и увеличением completion/version metadata.
-	//go:embed sql/commands_changerun_update_schedule_occurrences_state_cancelled.sql
-	queryCommandsChangerunUpdateScheduleOccurrencesStateCancelled string
 	// queryCommandsChangerunUpdateSessionTurnsStateCompletedAt embeds cancellation/completion-time assignment for QUEUED/RUNNING turns belonging to the resolved root graph, leaving terminal turns unchanged.
 	// queryCommandsChangerunUpdateSessionTurnsStateCompletedAt содержит назначение cancellation/completion-time QUEUED/RUNNING turns разрешённого root graph без изменения terminal turns.
 	//go:embed sql/commands_changerun_update_session_turns_state_completed_at.sql

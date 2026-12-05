@@ -26,8 +26,10 @@ WITH graph AS MATERIALIZED (
 ), closed_occurrences AS (
     UPDATE control_plane.schedule_occurrences SET state = 'FAILED', lease_ref = NULL,
         fence_digest = NULL, workload_instance = NULL, lease_expires_at = NULL,
-        version = version + 1, updated_at = clock_timestamp()
-    WHERE run_id IN (SELECT id FROM graph) AND state IN ('DUE', 'CLAIMED', 'MATERIALIZED')
+        completed_at = clock_timestamp(), version = version + 1, updated_at = clock_timestamp()
+    WHERE organization_id = @organization_id::uuid
+      AND run_id IN (SELECT id FROM graph) AND state IN ('DUE', 'CLAIMED', 'MATERIALIZED')
+    RETURNING id
 ), closed_repository_bundles AS (
     UPDATE control_plane.repository_bundle_publications
     SET state=CASE WHEN continuation_state='BLOCKED' THEN state WHEN effect_started_at IS NULL THEN 'CANCELLED' ELSE 'UNKNOWN_OUTCOME' END,
@@ -69,4 +71,6 @@ SELECT 'NODE', ref, ref, state FROM closed_nodes
 UNION ALL
 SELECT 'GATE', gate.ref, node.ref, gate.state FROM closed_gates gate
 JOIN control_plane.run_nodes node ON node.id = gate.node_id
+UNION ALL
+SELECT 'SCHEDULE_OCCURRENCE', id::text, '', 'FAILED' FROM closed_occurrences
 ORDER BY kind, ref
