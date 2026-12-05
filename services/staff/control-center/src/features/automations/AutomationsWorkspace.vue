@@ -162,6 +162,19 @@ useCursorInfiniteScroll({
   loadMore: () => loadRuns(false),
 });
 const selectedSchedule = computed(() => scopedSchedule(selectedRef.value));
+const visibleRunOccurrences = computed(() =>
+  runOccurrences.value.map((occurrence) => {
+    const snapshot = platform.runs[occurrence.run.ref];
+    if (
+      snapshot?.projectRef !== props.projectRef ||
+      snapshot.source !== "SCHEDULE" ||
+      snapshot.version < occurrence.run.version ||
+      snapshot.lastEventSequence < occurrence.run.lastEventSequence
+    )
+      return occurrence;
+    return { ...occurrence, run: { ...occurrence.run, ...snapshot } };
+  }),
+);
 const selectedOutsideFilter = computed(
   () =>
     !!selectedSchedule.value &&
@@ -1034,7 +1047,7 @@ onBeforeUnmount(() => {
               {{ custom.noRuns }}
             </p>
             <article
-              v-for="occurrence in runOccurrences"
+              v-for="occurrence in visibleRunOccurrences"
               :key="`${occurrence.scheduleRef}:${occurrence.scheduleRevisionRef}:${occurrence.run.ref}`"
               class="automation-details__run"
             >

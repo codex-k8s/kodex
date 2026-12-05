@@ -10,9 +10,11 @@
     <script type="module">
       import { createApp, h, ref } from "vue";
       import { createPinia } from "pinia";
+      import { createMemoryHistory, createRouter } from "vue-router";
       import { i18n } from "../../src/app/i18n/index";
       import { loadRuntimeConfig } from "../../src/shared/config/runtime";
       import { configureApiClient } from "../../src/shared/api/client";
+      import { selectProjectRef } from "../../src/shared/project-context";
       import AutomationEditorDialog from "../../src/features/automations/AutomationEditorDialog.vue";
       import AutomationsWorkspace from "../../src/features/automations/AutomationsWorkspace.vue";
       import { usePlatformStore } from "../../src/features/platform/store";
@@ -31,6 +33,7 @@
           if (history) {
             const platform = usePlatformStore();
             const projectRef = schedule.projectRef;
+            selectProjectRef(projectRef);
             function applyScheduleSnapshot(value) {
               platform.applyPlatformSnapshot("SCHEDULE", projectRef, {
                 catalog: { schedules: [value], nextPageToken: "" },
@@ -39,6 +42,15 @@
             applyScheduleSnapshot(schedule);
             window.addEventListener("fixture-schedule-snapshot", (event) => {
               applyScheduleSnapshot(event.detail);
+            });
+            window.addEventListener("fixture-run-snapshot", (event) => {
+              platform.applyPlatformSnapshot("RUN", projectRef, {
+                catalog: {
+                  runs: [event.detail],
+                  gates: [],
+                  gatesPage: { nextPageToken: "" },
+                },
+              });
             });
             return () => h("main", [h(AutomationsWorkspace, { projectRef })]);
           }
@@ -67,7 +79,18 @@
             ]);
         },
       });
-      app.use(i18n).use(createPinia()).mount("#app");
+      app.use(i18n).use(createPinia());
+      if (history) {
+        const router = createRouter({
+          history: createMemoryHistory(),
+          routes: [
+            { path: "/:pathMatch(.*)*", component: { render: () => null } },
+          ],
+        });
+        await router.push("/");
+        app.use(router);
+      }
+      app.mount("#app");
     </script>
   </body>
 </html>

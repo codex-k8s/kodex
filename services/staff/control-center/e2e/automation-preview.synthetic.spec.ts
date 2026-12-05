@@ -201,33 +201,41 @@ test("история автоматизации обновляет открыт�
   const due = { ...saved, nextRunAt: "2026-09-08T05:00:00Z" };
   await snapshot(due);
   await expect.poll(() => historyReads).toBe(2);
-  items = [
-    {
-      scheduleRef: saved.ref,
-      scheduleRevisionRef: saved.currentRevision.ref,
-      scheduleRevision: saved.currentRevision.revision,
-      run: {
-        ...syntheticCatalogRun(1, saved.projectRef),
-        target: { ...saved.target, type: "AGENT" },
-        title: "Сформирован отчёт",
-        source: "SCHEDULE",
-        state: "SUCCEEDED",
-      },
+  const occurrence: ScheduleRunOccurrence = {
+    scheduleRef: saved.ref,
+    scheduleRevisionRef: saved.currentRevision.ref,
+    scheduleRevision: saved.currentRevision.revision,
+    run: {
+      ...syntheticCatalogRun(1, saved.projectRef),
+      target: { ...saved.target, type: "AGENT" },
+      title: "Сформирован отчёт",
+      source: "SCHEDULE",
+      state: "RUNNING",
     },
-  ];
-  await snapshot({ ...due, lastOutcome: "SUCCEEDED" });
+  };
+  items = [occurrence];
+  await snapshot({ ...due, lastOutcome: "MATERIALIZED" });
   await expect(page.getByText("Сформирован отчёт")).toBeVisible();
+  await expect(page.getByText("Выполняется", { exact: true })).toBeVisible();
   expect(historyReads).toBe(3);
   releasePrevious?.();
   await snapshot({
     ...due,
-    lastOutcome: "SUCCEEDED",
+    lastOutcome: "MATERIALIZED",
     name: "Проверка обновлена",
   });
   await expect(
     page.getByRole("heading", { name: "Проверка обновлена" }),
   ).toBeVisible();
   await expect(page.getByText("Сформирован отчёт")).toBeVisible();
+  await page.evaluate(
+    (run) =>
+      window.dispatchEvent(
+        new CustomEvent("fixture-run-snapshot", { detail: run }),
+      ),
+    { ...occurrence.run, state: "SUCCEEDED", version: 2, lastEventSequence: 2 },
+  );
+  await expect(page.getByText("Завершён", { exact: true })).toBeVisible();
   expect(historyReads).toBe(3);
   expect(failures).toEqual([]);
 });
