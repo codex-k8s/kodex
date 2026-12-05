@@ -865,57 +865,63 @@ const serverMessage = useServerMessage();
               </span>
             </header>
             <div role="list">
-              <button
+              <div
                 v-for="item in group.items"
                 :key="item.gate.ref"
-                class="decision-row"
-                :class="{
-                  'decision-row--selected': selectedRef === item.gate.ref,
-                }"
-                type="button"
                 role="listitem"
-                @click="selectGate(item.gate.ref)"
               >
-                <span class="decision-row__icon">
-                  <ShieldQuestion :size="18" aria-hidden="true" />
-                </span>
-                <span class="decision-row__copy">
-                  <strong>{{ decisionTitle(item.gate) }}</strong>
-                  <span>{{ decisionQuestion(item) }}</span>
-                  <small
-                    v-if="item.hasConsequences"
-                    class="decision-row__impact"
-                  >
-                    {{
-                      $t("decisions.consequenceSummary", {
-                        summary: serverMessage(item.gate.consequencesSummary),
-                      })
-                    }}
-                  </small>
-                  <small>
-                    {{ item.gate.requestedBy.displayName }} ·
-                    {{ formatDate(item.gate.openedAt) }}
-                    <template v-if="item.gate.expiresAt">
-                      ·
+                <button
+                  class="decision-row"
+                  :class="{
+                    'decision-row--selected': selectedRef === item.gate.ref,
+                  }"
+                  type="button"
+                  :aria-current="
+                    selectedRef === item.gate.ref ? 'true' : undefined
+                  "
+                  @click="selectGate(item.gate.ref)"
+                >
+                  <span class="decision-row__icon">
+                    <ShieldQuestion :size="18" aria-hidden="true" />
+                  </span>
+                  <span class="decision-row__copy">
+                    <strong>{{ decisionTitle(item.gate) }}</strong>
+                    <span>{{ decisionQuestion(item) }}</span>
+                    <small
+                      v-if="item.hasConsequences"
+                      class="decision-row__impact"
+                    >
                       {{
-                        $t("decisions.dueAt", {
-                          date: formatDate(item.gate.expiresAt),
+                        $t("decisions.consequenceSummary", {
+                          summary: serverMessage(item.gate.consequencesSummary),
                         })
                       }}
-                    </template>
-                  </small>
-                  <small class="decision-row__route">
-                    <template v-if="item.run">
-                      {{ item.run.target.displayName }} ·
-                      {{ item.run.title || $t("decisions.openRun") }}
-                    </template>
-                    <template v-else>{{ $t("decisions.openRun") }}</template>
-                  </small>
-                </span>
-                <span class="decision-row__status">
-                  <StatusBadge :state="item.gate.state" />
-                </span>
-              </button>
+                    </small>
+                    <small>
+                      {{ item.gate.requestedBy.displayName }} ·
+                      {{ formatDate(item.gate.openedAt) }}
+                      <template v-if="item.gate.expiresAt">
+                        ·
+                        {{
+                          $t("decisions.dueAt", {
+                            date: formatDate(item.gate.expiresAt),
+                          })
+                        }}
+                      </template>
+                    </small>
+                    <small class="decision-row__route">
+                      <template v-if="item.run">
+                        {{ item.run.target.displayName }} ·
+                        {{ item.run.title || $t("decisions.openRun") }}
+                      </template>
+                      <template v-else>{{ $t("decisions.openRun") }}</template>
+                    </small>
+                  </span>
+                  <span class="decision-row__status">
+                    <StatusBadge :state="item.gate.state" />
+                  </span>
+                </button>
+              </div>
             </div>
           </section>
           <div

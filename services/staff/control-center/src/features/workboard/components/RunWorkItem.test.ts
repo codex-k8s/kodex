@@ -282,6 +282,8 @@ describe("RunWorkItem", () => {
     expect(html).toContain("Проектирование");
     expect(html).toContain("Готов");
     expect(html).toContain("/projects/project_own/agents/agent_own");
+    expect(html).toMatch(/<div[^>]*role="listitem"[^>]*><a\b/);
+    expect(html).not.toMatch(/<a\b[^>]*role="listitem"/);
     expect(html).not.toContain("Базовая среда");
     expect(html).not.toContain("Среда не указана");
   });
