@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { migrationOwnerDatabase, validateMigrationDatabaseIdentity } from "./migration-owner-database.mjs";
 import { portableRunnerTarget } from "./portable-runner-target.mjs";
 import { fingerprint } from "./scoped-release.mjs";
-import { namespace, applyIssuerAdmissionTransition, preparePolicy, requireIdle, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue, toolsDigestAnnotation } from "./runner-policy-model.mjs";
+import { namespace, applyIssuerAdmissionTransition, preparePolicy, requireIdle, buildKitDeploymentName, planBuildKitSpec, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue, toolsDigestAnnotation } from "./runner-policy-model.mjs";
 
 const requireValue = (value, code) => { if (!value) throw new Error(code); };
 const phases = ["maintenance", "reader", "schema", "admission", "resources", "binding", "control-plane", "role-image-builder", "controller", "resume", "open"];
@@ -185,6 +185,17 @@ function main(args) {
   const database = readDB();
   const phase = command === "apply" ? privateRead(options["--plan"]).phase : options["--phase"];
   const cp = get("deployment", "control-plane"), builder = get("deployment", "role-image-builder"), gateway = get("deployment", "control-api-gateway");
+  const buildkit = get("deployment", buildKitDeploymentName);
+  const confirmedBuildKit = (current) => {
+    requireValue(current.metadata.uid === buildkit.metadata.uid, "BUILDKIT_DEPLOYMENT_CHANGED");
+    const policy = bundle.resources[0];
+    planBuildKitSpec(current, policy, policy, portableTarget);
+  };
+  const confirmedRoleBuilder = (current) => {
+    requireValue(current.metadata.uid === builder.metadata.uid &&
+      fingerprint(planDeployment(current, bundle, "role-image-builder", readerImage, portableTarget).next) ===
+        fingerprint(current.spec), "ALL_BUILDERS_MUST_SWITCH_FIRST");
+  };
   const binding = get("validatingadmissionpolicybinding", "kodex-image-admission-controller-jobs");
   const admission = get("validatingadmissionpolicy", "kodex-image-admission-controller-jobs");
   requireValue(admission.spec?.failurePolicy === "Fail", "CLOSED_ADMISSION_POLICY_REQUIRED");
@@ -193,6 +204,7 @@ function main(args) {
   const pvcs = JSON.parse(kubectl(["get", "persistentvolumeclaims", "-l", "kodex.dev/image-admission-orchestrated=true", "-o", "json"])).items;
   const activeJobs = jobs.filter((job) => !job.status?.conditions?.some((item) => ["Complete", "Failed"].includes(item.type) && item.status === "True"));
   const guards = { cp: { uid: cp.metadata.uid, spec: fingerprint(cp.spec) }, builder: { uid: builder.metadata.uid, spec: fingerprint(builder.spec) },
+    buildkit: { uid: buildkit.metadata.uid, spec: fingerprint(buildkit.spec) },
     controller: { uid: controller.metadata.uid, spec: fingerprint(controller.spec) }, binding: { uid: binding.metadata.uid, spec: fingerprint(binding.spec) },
     role: { uid: role.metadata.uid, rules: fingerprint(role.rules) }, admission: { uid: admission.metadata.uid, spec: fingerprint(admission.spec) },
     gateway: { uid: gateway.metadata.uid, spec: fingerprint(gateway.spec), annotations: fingerprint(gateway.metadata.annotations ?? {}) },
@@ -206,7 +218,15 @@ function main(args) {
   }
   requireValue(phases.includes(phase), "INVALID_PHASE");
   requireIdle(database);
-  if (phase === "maintenance") requireCompatibleReaderBeforeMaintenance(controller, readerImage);
+  if (phase === "maintenance") {
+    requireCompatibleReaderBeforeMaintenance(controller, readerImage);
+    planBuildKitSpec(buildkit, previousPolicy, bundle.resources[0], portableTarget);
+  }
+  const needsSwitchedBuilders = ["controller", "resume", "open"].includes(phase);
+  if (needsSwitchedBuilders) {
+    confirmedBuildKit(buildkit);
+    confirmedRoleBuilder(builder);
+  }
   if (phase !== "maintenance") {
     const maintenance = JSON.parse(gateway.metadata.annotations?.["kodex.dev/runner-policy-maintenance"] ?? "null");
     requireValue(gateway.spec.replicas === 0 && (gateway.status?.replicas ?? 0) === 0 && maintenance?.bundleSHA256 === fingerprint(bundle), "APPLICATION_MAINTENANCE_REQUIRED");
@@ -271,9 +291,11 @@ function main(args) {
         binding.spec.paramRef.parameterNotFoundAction === "Deny", "NEW_CLOSED_BINDING_REQUIRED");
       if (["controller", "resume"].includes(phase)) {
         requireValue(policyEnvironmentValue(cp.spec.template.spec.containers.find(item => item.name === "control-plane"), "CONTROL_PLANE_IMAGE_POLICY_SHA256", bundle.resources[0]) === bundle.resources[0].data.policySHA256 &&
-          cp.spec.template.spec.volumes.find((item) => item.name === "role-environments")?.configMap?.name === bundle.resources[2].metadata.name &&
-          builder.spec.template.spec.volumes.find((item) => item.name === "role-environments")?.configMap?.name === bundle.resources[2].metadata.name &&
-          builder.spec.template.metadata.annotations?.["kodex.dev/trusted-role-base-digest"] === bundle.resources[0].data.trustedRoleBaseDigest, "ALL_CONSUMERS_MUST_SWITCH_FIRST");
+          cp.spec.template.spec.volumes.find((item) => item.name === "role-environments")?.configMap?.name === bundle.resources[2].metadata.name,
+          "ALL_CONSUMERS_MUST_SWITCH_FIRST");
+      }
+      if (phase === "role-image-builder") {
+        patch(buildkit, "spec", planBuildKitSpec(buildkit, previousPolicy, bundle.resources[0], portableTarget));
       }
       const target = phase === "control-plane" ? cp : phase === "role-image-builder" ? builder : controller;
       if (phase === "resume") {
@@ -301,6 +323,10 @@ function main(args) {
     journal({ status: "STARTED", bundleSHA256: current.bundleSHA256, guards });
     for (const operation of operations) {
       requireIdle(readDB());
+      if (needsSwitchedBuilders || operation.name === "role-image-builder") {
+        confirmedBuildKit(get("deployment", buildKitDeploymentName));
+      }
+      if (needsSwitchedBuilders) confirmedRoleBuilder(get("deployment", "role-image-builder"));
       journal({ status: "INTENT", kind: operation.kind ?? operation.resource.kind, name: operation.name ?? operation.resource.metadata.name });
       attempted = true;
       if (operation.type === "create") {
@@ -314,6 +340,10 @@ function main(args) {
       }
       journal({ status: "APPLIED", kind: operation.kind ?? operation.resource.kind, name: operation.name ?? operation.resource.metadata.name });
       attempted = false;
+    }
+    if (phase === "role-image-builder" || needsSwitchedBuilders) {
+      confirmedBuildKit(get("deployment", buildKitDeploymentName));
+      confirmedRoleBuilder(get("deployment", "role-image-builder"));
     }
     const finalDB = readDB();
     requireValue(finalDB.promotedArtifactCount === guards.promotedArtifactCount && finalDB.promotedPinsSHA256 === guards.promotedPinsSHA256, "PUBLISHED_ARTIFACTS_CHANGED");

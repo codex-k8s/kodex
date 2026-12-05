@@ -4,7 +4,7 @@ title: Ограниченная выкладка runner и admission policy
 type: runbook
 status: approved
 owner: manager
-version: 1.1.4
+version: 1.1.5
 updated: 2026-12-05
 ---
 
@@ -41,7 +41,7 @@ system identifier и OID базы; каждый owner read сверяет их �
 | Публикация базы | Отдельная существующая promotion identity | Только точный runner OCI digest; TLS с CA, точным SNI, client/application credentials; durable intent до import; UNKNOWN не повторяется автоматически | Registry digest readback; старые digest остаются доступны |
 | Новая policy | SRE, Kubernetes RBAC/CAS | Новые immutable ConfigMap и Parameters, новая revision; старые ресурсы сохраняются. Catalog меняет только standard base | Полный canonical SHA256 payload и отдельные names/UID |
 | Смена образов допуска | Тот же оператор после публикации обоих OCI-образов | Пара точных ссылок из прежних репозиториев входит в новую revision. Аннотация tools получает дайджест из новой ссылки. Действуют те же maintenance, drain и CAS, что при смене runner | Два image pins в immutable policy и parameters, exact Job после переключения |
-| Consumer switch | SRE, UID/resourceVersion CAS | VAP binding остаётся Deny; CP получает policy/base/catalog, builder base/catalog, controller точное имя. При новой работе или drift следующая фаза закрыто отказывается | Spec digest каждого изменённого ресурса, ready rollout |
+| Consumer switch | SRE, UID/resourceVersion CAS | VAP binding остаётся Deny; Control Plane получает политику, образ и каталог. BuildKit переключает базовый образ до сервиса сборки. Сервис сборки получает тот же образ и каталог, контроллер получает точное имя политики. При новой работе или drift следующая фаза закрыто отказывается | Spec digest каждого изменённого ресурса, ready rollout |
 | Resume | SRE после переключения consumers | Удаляется только прежнее точное read permission, новые циклы возобновляются; API получает исходное число replicas | Новые Job policy pins, прежние promoted artifact count/digest |
 | Пользовательский RoleImage | Обычная проверенная owner session, существующие специализированные команды и grants | UI create/validate/build/admission/promotion/publish/rebind; версия, idempotency и effects принадлежат CP и существующим workers | Artifact/receipt/provenance/node pull и exact image новых runner Jobs |
 
@@ -266,6 +266,22 @@ policy через описанную выше команду `--reconcile-policy
 Имена файлов новые; старые FAIL/UNKNOWN не перезаписываются. Последовательность:
 `maintenance`, `reader`, `resources`, `binding`, `control-plane`,
 `role-image-builder`, `controller`, `resume`, `open`.
+
+Фаза `role-image-builder` сначала обновляет аннотацию базового дайджеста
+в Deployment `kodex-buildkit`. Перед изменением сервиса сборки команда ждёт
+его проверки готовности с настоящими сборкой и отправкой пробного образа.
+Для смены только компонентов допуска при прежнем базовом образе Deployment
+BuildKit сохраняется. В профиле portable включите существующий UID
+`kodex-buildkit` в список ресурсов `--portable-target`.
+
+Учтите запас диска для прежнего и нового образов на нодах во время
+rolling update. Если первый patch применился, а ответ потерялся, дождитесь
+readback готового BuildKit на новой основе и создайте новый план той же фазы.
+Он включит оставшееся изменение сервиса сборки. Перед `controller`,
+`resume` и `open` команда сверяет закрепления и готовность обоих
+компонентов с выбранной политикой. Если установленный BuildKit закреплён
+на иной исторической основе, план останавливается до сверки и адресного
+восстановления выбранного дайджеста.
 
 Для каждой фазы сначала отдельный read-only plan, затем его exact apply:
 

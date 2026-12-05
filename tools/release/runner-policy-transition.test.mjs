@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fingerprint } from "./scoped-release.mjs";
-import { policyBase, policyDigest, preparePolicy, requireIdle, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue } from "./runner-policy-model.mjs";
+import { policyBase, policyDigest, preparePolicy, requireIdle, planBuildKitSpec, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue } from "./runner-policy-model.mjs";
 import { planToolsMetadata } from "./policy-tools-metadata.mjs";
 import { planReaderRecovery, requireCompatibleReaderBeforeMaintenance, requireDrainedInventory, samePlan } from "./runner-policy-transition.mjs";
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync } from "node:fs";
@@ -39,6 +39,8 @@ function fixtures() {
   const data = { toolsImage: `registry.example.test/kodex/tools@sha256:${"e".repeat(64)}`, policyRevision: "4", trustedRoleBaseDigest: oldDigest, trustedRoleBaseRepository: "registry/kodex/agent-runner",
     orchestrationRevision: "a".repeat(40), nodeReadbackImage: `pull.kodex.works/kodex/agent-runner@${oldDigest}`,pullRegistryHost:"pull.kodex.works",pullCredentialGeneration:"1", roleRuntimeContractRevision: "2", roleRuntimeContractSHA256: "e".repeat(64) };
   Object.assign(data, {
+    frontendSHA256: "f".repeat(64),
+    builderSHA256: "b".repeat(64),
     admissionImage: `registry.example.test/kodex/admission@sha256:${"a".repeat(64)}`,
     authorityImage: `registry.example.test/kodex/authority@sha256:${"b".repeat(64)}`,
     promotionRepository: "kodex-image-registry-promotion.kodex-system.svc.cluster.local:5003/kodex/roles",
@@ -63,6 +65,21 @@ function prepared() { const f = fixtures(); return preparePolicy(f.policy, f.par
   `pull.kodex.works/kodex/agent-runner@${newDigest}`); }
 function deployment(name) {
   const f = fixtures();
+  if (name === "kodex-buildkit") {
+    const buildkit = deployment("role-image-builder");
+    buildkit.metadata = metadata(name);
+    buildkit.spec.template.spec.serviceAccountName = name;
+    buildkit.spec.template.spec.hostUsers = false;
+    buildkit.spec.template.spec.containers = [{
+      name: "buildkitd", image: `moby/buildkit:v0.30.0@sha256:${f.policy.data.builderSHA256}`,
+      env: [["BASE_REPOSITORY", "trusted-role-base-repository"], ["BASE_DIGEST", "trusted-role-base-digest"],
+        ["FRONTEND_SHA256", "frontend-sha256"]].map(([key, annotation]) => ({
+        name: `KODEX_BUILDKIT_READINESS_${key}`,
+        valueFrom: { fieldRef: { apiVersion: "v1", fieldPath: `metadata.annotations['kodex.dev/${annotation}']` } },
+      })),
+    }];
+    return buildkit;
+  }
   const env = name === "control-plane" ? [
     { name: "CONTROL_PLANE_IMAGE_POLICY_REVISION", value: "4" }, { name: "CONTROL_PLANE_IMAGE_POLICY_SHA256", value: f.policy.data.policySHA256 },
     { name: "CONTROL_PLANE_TRUSTED_ROLE_BASE_DIGEST", value: oldDigest }, { name: "CONTROL_PLANE_DEFAULT_ROLE_IMAGE_REFERENCE", value: f.policy.data.nodeReadbackImage },
@@ -70,7 +87,8 @@ function deployment(name) {
     name === "role-image-builder" ? ["REPOSITORY", "DIGEST"].map((suffix) => ({ name: `ROLE_IMAGE_BUILDER_TRUSTED_ROLE_BASE_${suffix}`,
       valueFrom: { fieldRef: { fieldPath: `metadata.annotations['kodex.dev/trusted-role-base-${suffix.toLowerCase()}']` } } })) : [];
   return { apiVersion: "apps/v1", kind: "Deployment", metadata: metadata(name), spec: { replicas: 1, strategy: { type: "Recreate" }, template: {
-    metadata: { annotations: { "kodex.dev/trusted-role-base-repository": f.policy.data.trustedRoleBaseRepository, "kodex.dev/trusted-role-base-digest": oldDigest } },
+    metadata: { annotations: { "kodex.dev/trusted-role-base-repository": f.policy.data.trustedRoleBaseRepository,
+      "kodex.dev/trusted-role-base-digest": oldDigest, "kodex.dev/frontend-sha256": f.policy.data.frontendSHA256 } },
     spec: { containers: [{ name, image: name === "image-admission-controller" ? readerImage : "old-exact-image", env }], initContainers: [{ name: "native-grant-agent", image: "old-security-image" }],
       volumes: [{ name: "role-environments", configMap: { name: "kodex-role-environments" } }, { name: "private", secret: { secretName: "unchanged" } }] },
   } }, status: { observedGeneration: 2, replicas: 1, updatedReplicas: 1, readyReplicas: 1, availableReplicas: 1 } };
@@ -190,6 +208,38 @@ test("consumer updates preserve old default, sidecars, references and exact CAS"
   }
   const bad = deployment("control-plane"); bad.status.readyReplicas = 0;
   assert.throws(() => planDeployment(bad, bundle, "control-plane", readerImage), /HEALTHY/);
+  const builder = deployment("role-image-builder");
+  builder.spec.template.metadata.annotations["kodex.dev/frontend-sha256"] = "0".repeat(64);
+  assert.throws(() => planDeployment(builder, bundle, "role-image-builder", readerImage), /BUILDER_FRONTEND_MISMATCH/);
+});
+
+test("BuildKit переключает только закрепление базового образа и повторно принимает подтверждённое состояние", () => {
+  const prior = fixtures().policy, next = prepared().resources[0];
+  const deploymentBefore = deployment("kodex-buildkit");
+  const expected = structuredClone(deploymentBefore);
+  expected.spec.template.metadata.annotations["kodex.dev/trusted-role-base-digest"] = newDigest;
+  assert.deepEqual(planBuildKitSpec(deploymentBefore, prior, next), expected.spec);
+  assert.notDeepEqual(deploymentBefore.spec, expected.spec);
+  assert.deepEqual(planBuildKitSpec(expected, prior, next), expected.spec);
+  assert.deepEqual(planBuildKitSpec(deploymentBefore, prior, prior), deploymentBefore.spec);
+});
+
+test("BuildKit отклоняет несовпадающий pin, проекцию и неготовый rollout", () => {
+  const prior = fixtures().policy, next = prepared().resources[0];
+  for (const [tamper, code] of [
+    [d => { d.spec.template.metadata.annotations["kodex.dev/trusted-role-base-digest"] = "sha256:" + "9".repeat(64); }, /BASE_PROJECTION/],
+    [d => { d.spec.template.metadata.annotations["kodex.dev/trusted-role-base-repository"] = "foreign.example.invalid/kodex/agent-runner"; }, /BASE_PROJECTION/],
+    [d => { d.spec.template.metadata.annotations["kodex.dev/frontend-sha256"] = "0".repeat(64); }, /BASE_PROJECTION/],
+    [d => { delete d.spec.template.spec.containers[0].env[1].valueFrom; }, /DOWNWARD_CONFIG/],
+    [d => { d.spec.template.spec.containers[0].image = d.spec.template.spec.containers[0].image.replace(/b{64}$/, "9".repeat(64)); }, /EXACT_BUILDKIT/],
+    [d => { d.status.availableReplicas = 0; }, /HEALTHY_ROLLOUT/],
+    [d => { d.spec.template.spec.hostUsers = true; }, /EXACT_BUILDKIT/],
+  ]) {
+    const d = deployment("kodex-buildkit");
+    tamper(d);
+    assert.throws(() => planBuildKitSpec(d, prior, next), code);
+  }
+  assert.throws(() => planBuildKitSpec(deployment("kodex-buildkit"), next, next), /BASE_PROJECTION/);
 });
 
 test("reader pause and policy switch cannot silently resume old binary or old configuration", () => {
@@ -300,7 +350,7 @@ for (const [issuerOnly, portable, admissionOnly] of [[false,false,false],[true,f
     const bin = join(directory, "bin"); mkdirSync(bin);
     const statePath = join(directory, "state.json"), callsPath = join(directory, "calls.jsonl");
     const f = fixtures(), objects = [f.policy, f.parameters, f.catalog,
-      ...["control-plane", "role-image-builder", "image-admission-controller", "control-api-gateway"].map(deployment),
+      ...["control-plane", "role-image-builder", "kodex-buildkit", "image-admission-controller", "control-api-gateway"].map(deployment),
       {kind:"Pod",metadata:{...metadata("kodex-postgresql-0"),labels:{"app.kubernetes.io/name":"kodex-postgresql"},ownerReferences:[{kind:"StatefulSet",name:"kodex-postgresql",uid:"33333333-3333-4333-8333-333333333333",controller:true}]},status:{phase:"Running"}},
       ...["kube-system", "kodex-system"].map((name) => ({ kind: "Namespace", metadata: metadata(name) })),
       { kind: "ValidatingAdmissionPolicy", metadata: metadata("kodex-image-admission-controller-jobs"), spec: { failurePolicy: "Fail", validations:[{expression:"variables.pod.initContainers[1].image == params.spec.authorityImage"}] } },
@@ -391,6 +441,15 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
     const phases = ["maintenance", "reader", ...(issuerOnly?["schema","admission"]:[]), "resources", "binding", "control-plane", "role-image-builder", "controller", "resume", "open"];
     for (const phase of phases) {
       const plan = join(directory, `${phase}.json`), evidence = join(directory, `${phase}.jsonl`);
+      if (!issuerOnly && !admissionOnly && !portable && phase === "controller") {
+        const snapshot = readFileSync(statePath, "utf8"), changed = JSON.parse(snapshot);
+        const buildkit = changed.find(item => item.kind === "Deployment" && item.metadata.name === "kodex-buildkit");
+        buildkit.spec.template.metadata.annotations["kodex.dev/trusted-role-base-digest"] = oldDigest;
+        writeFileSync(statePath, JSON.stringify(changed));
+        assert.throws(() => run(["plan", ...common, "--phase", phase, "--output", join(directory, "drift.json")]),
+          /BUILDKIT_BASE_PROJECTION_MISMATCH/);
+        writeFileSync(statePath, snapshot);
+      }
       if (admissionOnly && phase === "binding") {
         const snapshot = readFileSync(statePath, "utf8"), changed = JSON.parse(snapshot);
         const policyName = JSON.parse(readFileSync(bundle)).resources[0].metadata.name;
@@ -405,6 +464,29 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
         writeFileSync(statePath, snapshot);
       }
       run(["plan", ...common, "--phase", phase, "--output", plan]);
+      if (phase === "role-image-builder") {
+        const operations = JSON.parse(readFileSync(plan, "utf8")).operations;
+        assert.deepEqual(operations.map(operation => operation.name),
+          issuerOnly || admissionOnly ? ["role-image-builder"] : ["kodex-buildkit", "role-image-builder"]);
+
+        if (!issuerOnly && !admissionOnly && !portable) {
+          const lostEvidence = join(directory, "lost-buildkit.jsonl");
+          const lost = spawnSync(process.execPath, [cli, "apply", ...common,
+            "--kubeconfig", kubeconfig, "--plan", plan, "--evidence", lostEvidence, "--confirm", confirmation],
+          { env: { ...environment, FIXTURE_LOST_ACK: "true" }, encoding: "utf8" });
+          assert.equal(lost.status, 1);
+          const journal = readFileSync(lostEvidence, "utf8").trim().split("\n").map(line => JSON.parse(line));
+          assert.deepEqual(journal.filter(row => row.status === "INTENT").map(row => row.name), ["kodex-buildkit"]);
+          assert.equal(journal.at(-1).status, "UNKNOWN");
+          const resumed = join(directory, "resume-buildkit.json");
+          run(["plan", ...common, "--phase", phase, "--output", resumed]);
+          const pending = JSON.parse(readFileSync(resumed, "utf8")).operations;
+          assert.deepEqual(pending.map(operation => operation.name), ["role-image-builder"]);
+          run(["apply", ...common, "--plan", resumed, "--evidence", evidence, "--confirm", confirmation]);
+          assert.equal(JSON.parse(readFileSync(evidence, "utf8").trim().split("\n").at(-1)).status, "PASS");
+          continue;
+        }
+      }
       if(phase==="maintenance") {
         const changed=spawnSync(process.execPath,[cli,"apply",...common,"--kubeconfig",kubeconfig,"--plan",plan,"--evidence",evidence,"--confirm",confirmation,...portableArgs],
           {env:{...environment,FIXTURE_DATABASE_MISMATCH:"true"},encoding:"utf8"});
@@ -419,6 +501,8 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
     }
     const final = JSON.parse(readFileSync(statePath));
     const bundlePolicy = JSON.parse(readFileSync(bundle)).resources[0];
+    const buildkit = final.find(item => item.kind === "Deployment" && item.metadata.name === "kodex-buildkit");
+    assert.equal(buildkit.spec.template.metadata.annotations["kodex.dev/trusted-role-base-digest"], bundlePolicy.data.trustedRoleBaseDigest);
     assert.deepEqual(final.find((item) => item.kind === "ConfigMap" && item.metadata.name === policyBase), f.policy);
     assert.equal(final.find((item) => item.kind === "Deployment" && item.metadata.name === "control-api-gateway").spec.replicas, 1);
     assert.deepEqual(final.find((item) => item.kind === "Role").rules[0].resourceNames, [bundlePolicy.metadata.name]);

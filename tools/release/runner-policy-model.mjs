@@ -4,6 +4,7 @@ import { fingerprint } from "./scoped-release.mjs";
 export const policyBase = "kodex-image-admission-policy";
 export const namespace = "kodex-system";
 export const toolsDigestAnnotation = "kodex.dev/admission-tools-sha256";
+export const buildKitDeploymentName = "kodex-buildkit";
 const digestPattern = /^sha256:[a-f0-9]{64}$/;
 const imagePattern = /^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$/;
 const requireValue = (value, code) => { if (!value) throw new Error(code); };
@@ -117,14 +118,48 @@ export function preparePolicy(policy, parameters, catalog, runnerDigest, authori
 function application(deployment, target) {
   requireStaging(deployment, target);
   const name = deployment.metadata.name;
-  requireValue(deployment.kind === "Deployment" && ["control-plane", "role-image-builder", "image-admission-controller"].includes(name) &&
+  requireValue(deployment.kind === "Deployment" && ["control-plane", "role-image-builder", "image-admission-controller", buildKitDeploymentName].includes(name) &&
     !deployment.spec.paused && deployment.spec.replicas > 0, "EXACT_DEPLOYMENT_REQUIRED");
   requireValue(deployment.status?.observedGeneration >= deployment.metadata.generation &&
     ["replicas", "updatedReplicas", "readyReplicas", "availableReplicas"].every((key) => deployment.status[key] === deployment.spec.replicas), "COMPLETED_HEALTHY_ROLLOUT_REQUIRED");
   const next = structuredClone(deployment.spec);
-  const containers = next.template.spec.containers.filter((item) => item.name === name);
+  const containerName = name === buildKitDeploymentName ? "buildkitd" : name;
+  const containers = next.template.spec.containers.filter((item) => item.name === containerName);
   requireValue(containers.length === 1, "APPLICATION_CONTAINER_REQUIRED");
   return { next, app: containers[0] };
+}
+
+// Проекция readiness повторяет exact pin действующего сборщика. Сохранённая новая основа допускает перепланирование.
+export function planBuildKitSpec(deployment, previousPolicy, nextPolicy, target) {
+  const { next, app } = application(deployment, target);
+  const policy = nextPolicy.data;
+  const pod = next.template.spec;
+  const annotations = next.template.metadata.annotations;
+  const digestKey = "kodex.dev/trusted-role-base-digest";
+  const digest = annotations?.[digestKey];
+  requireValue(deployment.metadata.name === buildKitDeploymentName &&
+    pod.serviceAccountName === buildKitDeploymentName && pod.hostUsers === false &&
+    /^[a-f0-9]{64}$/.test(policy.builderSHA256 ?? "") && imagePattern.test(app.image ?? "") &&
+    app.image.endsWith(`@sha256:${policy.builderSHA256}`), "EXACT_BUILDKIT_DEPLOYMENT_REQUIRED");
+  requireValue(policy.trustedRoleBaseRepository === previousPolicy.data.trustedRoleBaseRepository &&
+    annotations?.["kodex.dev/trusted-role-base-repository"] === policy.trustedRoleBaseRepository &&
+    /^[a-f0-9]{64}$/.test(policy.frontendSHA256 ?? "") &&
+    annotations?.["kodex.dev/frontend-sha256"] === policy.frontendSHA256 &&
+    digestPattern.test(digest ?? "") &&
+    [previousPolicy.data.trustedRoleBaseDigest, policy.trustedRoleBaseDigest].includes(digest),
+  "BUILDKIT_BASE_PROJECTION_MISMATCH");
+  for (const [suffix, annotation] of [
+    ["BASE_REPOSITORY", "kodex.dev/trusted-role-base-repository"],
+    ["BASE_DIGEST", digestKey],
+    ["FRONTEND_SHA256", "kodex.dev/frontend-sha256"],
+  ]) {
+    const entries = app.env?.filter(item => item.name === `KODEX_BUILDKIT_READINESS_${suffix}`) ?? [];
+    const reference = {fieldRef: {apiVersion: "v1", fieldPath: `metadata.annotations['${annotation}']`}};
+    requireValue(entries.length === 1 && entries[0].value === undefined && entries[0].valueFrom &&
+      fingerprint(entries[0].valueFrom) === fingerprint(reference), "BUILDKIT_DOWNWARD_CONFIG_REQUIRED");
+  }
+  annotations[digestKey] = policy.trustedRoleBaseDigest;
+  return next;
 }
 
 function setLiteral(app, key, value, expected) {
@@ -179,7 +214,12 @@ export function planDeployment(deployment, bundle, phase, readerImage, target) {
   } else {
     requireValue((phase === "control-plane" || phase === "role-image-builder") && name === phase, "PHASE_TARGET_MISMATCH");
     const volumes = next.template.spec.volumes.filter((item) => item.name === "role-environments");
-    requireValue(volumes.length === 1 && volumes[0].configMap?.name === bundle.previous.catalogName, "CURRENT_CATALOG_MISMATCH");
+    const annotations = next.template.metadata.annotations;
+    const updatedBuilder = name === "role-image-builder" &&
+      annotations?.["kodex.dev/runtime-admission-policy-sha256"] === policy.data.policySHA256 &&
+      annotations?.["kodex.dev/trusted-role-base-digest"] === policy.data.trustedRoleBaseDigest;
+    requireValue(volumes.length === 1 && (volumes[0].configMap?.name === bundle.previous.catalogName ||
+      updatedBuilder && volumes[0].configMap?.name === catalog.metadata.name), "CURRENT_CATALOG_MISMATCH");
     volumes[0].configMap.name = catalog.metadata.name;
     next.template.metadata.annotations ??= {};
     next.template.metadata.annotations["kodex.dev/runtime-admission-policy-sha256"] = policy.data.policySHA256;
@@ -189,6 +229,7 @@ export function planDeployment(deployment, bundle, phase, readerImage, target) {
       switchPolicyEnvironment(app, "CONTROL_PLANE_TRUSTED_ROLE_BASE_DIGEST", "trustedRoleBaseDigest", bundle);
     } else {
       requireValue(next.template.metadata.annotations["kodex.dev/trusted-role-base-repository"] === policy.data.trustedRoleBaseRepository, "BUILDER_BASE_REPOSITORY_MISMATCH");
+      requireValue(annotations?.["kodex.dev/frontend-sha256"] === policy.data.frontendSHA256, "BUILDER_FRONTEND_MISMATCH");
       for (const suffix of ["REPOSITORY", "DIGEST"]) {
         const entries = app.env.filter((item) => item.name === `ROLE_IMAGE_BUILDER_TRUSTED_ROLE_BASE_${suffix}`);
         requireValue(entries.length === 1 && entries[0].value === undefined &&
