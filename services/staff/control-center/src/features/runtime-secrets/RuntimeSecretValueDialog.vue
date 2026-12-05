@@ -191,6 +191,7 @@ onBeforeUnmount(clearPlaintext);
           :name="`${fieldPrefix}-name`"
           v-model="name"
           :disabled="busy || locked"
+          :data-dialog-initial-focus="!busy && !locked ? true : undefined"
           maxlength="120"
           autocomplete="off"
           :aria-invalid="submitted && !name.trim()"
