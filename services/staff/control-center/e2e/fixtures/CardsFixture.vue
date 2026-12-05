@@ -201,6 +201,7 @@ function updateProjection(clearRun = false) {
 <style scoped>
 .cards-fixture {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 24px;
   padding: 16px;
 }
