@@ -208,6 +208,7 @@ test("история автоматизации обновляет открыт�
       scheduleRevision: saved.currentRevision.revision,
       run: {
         ...syntheticCatalogRun(1, saved.projectRef),
+        target: { ...saved.target, type: "AGENT" },
         title: "Сформирован отчёт",
         source: "SCHEDULE",
         state: "SUCCEEDED",
