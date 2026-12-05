@@ -53,7 +53,7 @@ const props = withDefaults(
   { embedded: false, groupTools: true, closedExecutionKeys: () => [] },
 );
 const emit = defineEmits<{ download: [artifact: Artifact] }>();
-const { locale, t } = useI18n();
+const { locale, n, t } = useI18n();
 const serverMessage = useServerMessage();
 const activeItemId = computed(() =>
   props.activeItemId === undefined
@@ -66,11 +66,15 @@ const displayItems = computed(() =>
     activeItemId.value,
     props.closedExecutionKeys,
   ).map((item) => {
-    const metadata = item.toolCall && toolMetadata(item.toolCall);
+    const fileRead = item.toolCall && fileReadPage(item.toolCall);
+    const metadata =
+      item.toolCall && !fileRead ? toolMetadata(item.toolCall) : undefined;
     const toolResult = item.toolCall
       ? {
+          fileRead,
           metadata,
-          response: metadata ? undefined : toolResponse(item.toolCall),
+          response:
+            fileRead || metadata ? undefined : toolResponse(item.toolCall),
         }
       : undefined;
     const text = (
@@ -387,6 +391,53 @@ function sanitizeToolValue(value: unknown, depth = 0): unknown {
 function formatToolCode(value: unknown): string {
   if (value === undefined) return "";
   return JSON.stringify(sanitizeToolValue(value), null, 2);
+}
+function fileReadPage(tool: NonNullable<RunActivityItem["toolCall"]>) {
+  if (
+    tool.tool !== "read_file" ||
+    tool.state !== "SUCCEEDED" ||
+    tool.safeResult.length > 2000
+  )
+    return undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(tool.safeResult);
+  } catch {
+    return undefined;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return undefined;
+  const {
+    kind,
+    version,
+    size_bytes: size,
+    offset_bytes: offset,
+    next_offset_bytes: next,
+    eof,
+  } = value as Record<string, unknown>;
+  if (
+    kind !== "read_file_page" ||
+    version !== 1 ||
+    typeof size !== "number" ||
+    typeof offset !== "number" ||
+    typeof next !== "number" ||
+    ![size, offset, next].every(Number.isSafeInteger) ||
+    size > 512 * 1024 * 1024 ||
+    offset < 0 ||
+    next < offset ||
+    next > size ||
+    next - offset > 16 * 1024 ||
+    eof !== (next === size) ||
+    (!eof && next === offset)
+  )
+    return undefined;
+  return {
+    size,
+    offset,
+    bytes: next - offset,
+    eof,
+    details: formatToolCode(value),
+  };
 }
 function toolMetadata(tool: NonNullable<RunActivityItem["toolCall"]>) {
   const result = tool.safeResult.trim();
@@ -882,7 +933,40 @@ function bytes(value: number): string {
                           <p v-if="nativeResultLabel(item.toolCall)">
                             {{ nativeResultLabel(item.toolCall) }}
                           </p>
-                          <template v-if="item.toolResult?.response">
+                          <template v-if="item.toolResult?.fileRead">
+                            <p v-if="item.toolResult.fileRead.size === 0">
+                              {{ $t("runs.fileReadEmpty") }}
+                            </p>
+                            <template v-else>
+                              <p>
+                                {{
+                                  $t("runs.fileReadPage", {
+                                    bytes: n(item.toolResult.fileRead.bytes),
+                                    offset: n(item.toolResult.fileRead.offset),
+                                  })
+                                }}
+                              </p>
+                              <p>
+                                {{
+                                  $t(
+                                    item.toolResult.fileRead.eof
+                                      ? "runs.fileReadEnd"
+                                      : "runs.fileReadMore",
+                                  )
+                                }}
+                              </p>
+                            </template>
+                            <details class="run-native-tool__diagnostics">
+                              <summary>
+                                {{ $t("runs.fileReadReceipt") }}
+                              </summary>
+                              <pre
+                                class="run-tool-code"
+                                tabindex="0"
+                              ><code>{{ item.toolResult.fileRead.details }}</code></pre>
+                            </details>
+                          </template>
+                          <template v-else-if="item.toolResult?.response">
                             <pre
                               class="run-tool-code"
                               tabindex="0"
@@ -891,11 +975,13 @@ function bytes(value: number): string {
                               $t("runs.toolResultTruncated")
                             }}</small>
                           </template>
-                          <p v-else>{{ $t("runs.toolResultUnavailable") }}</p>
                           <SafeMarkdown
-                            v-if="item.toolResult?.metadata"
+                            v-else-if="item.toolResult?.metadata"
                             :content="item.toolResult.metadata"
                           />
+                          <p v-else-if="!nativeResultLabel(item.toolCall)">
+                            {{ $t("runs.toolResultUnavailable") }}
+                          </p>
                         </section>
                         <details
                           v-if="nativeTools.has(item.toolCall.tool)"

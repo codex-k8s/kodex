@@ -1098,7 +1098,18 @@ describe("RunTranscript: managed инструменты", () => {
         expect(details).toContain("c".repeat(64));
         expect(details).toContain("149159");
         expect(details).toContain("16384");
-        expect(details).toContain(locale === "ru" ? "Нет" : "No");
+        if (tool === "read_file") {
+          expect(details).toContain(
+            locale === "ru" ? "В файле остались данные." : "More data remains",
+          );
+          expect(details).toContain(
+            locale === "ru"
+              ? "Технические сведения о чтении"
+              : "Technical read details",
+          );
+        } else {
+          expect(details).toContain(locale === "ru" ? "Нет" : "No");
+        }
         expect(details).toMatch(new RegExp(`<code[^>]*>${tool}</code>`));
       }
       for (const state of ["RUNNING", "FAILED"] as const) {
@@ -1111,6 +1122,59 @@ describe("RunTranscript: managed инструменты", () => {
       );
     },
   );
+  it("различает конец, пустой файл и неподтверждённое чтение", async () => {
+    const receipt = {
+      kind: "read_file_page",
+      version: 1,
+      size_bytes: 803,
+      offset_bytes: 793,
+      next_offset_bytes: 803,
+      eof: true,
+    };
+    const lastPage = await render(
+      "read_file",
+      {},
+      "ru",
+      JSON.stringify(receipt),
+    );
+    expect(lastPage).toContain("Прочитано 10 Б со смещения 793 Б.");
+    expect(lastPage).toContain("Достигнут конец файла.");
+    expect(lastPage).not.toContain("Ответ инструмента не сохранён.");
+    const empty = await render(
+      "read_file",
+      {},
+      "en",
+      JSON.stringify({
+        ...receipt,
+        size_bytes: 0,
+        offset_bytes: 0,
+        next_offset_bytes: 0,
+      }),
+    );
+    expect(empty).toContain("Read an empty file.");
+    for (const candidate of [
+      { ...receipt, version: 2 },
+      { ...receipt, next_offset_bytes: 804 },
+      { ...receipt, eof: false },
+    ]) {
+      const html = await render(
+        "read_file",
+        {},
+        "ru",
+        JSON.stringify(candidate),
+      );
+      expect(html).not.toContain("Достигнут конец файла.");
+    }
+    const rejected = await render(
+      "read_file",
+      {},
+      "ru",
+      "TOOL_UNAVAILABLE",
+      "FAILED",
+    );
+    expect(rejected).toContain("TOOL_UNAVAILABLE");
+    expect(rejected).not.toContain("Достигнут конец файла.");
+  });
   it("сохраняет содержательный результат и unknown completed", async () => {
     const meaningful = await render(
       "get_configuration_catalog",
