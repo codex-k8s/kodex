@@ -4,6 +4,7 @@ SELECT n.id::text,
        n.run_id::text,
        r.ref,
        r.root_run_id::text,
+       root.ref,
        COALESCE(r.project_id::text, ''),
        COALESCE(p.ref, ''),
        initiator.ref,
@@ -924,6 +925,10 @@ WHERE n.organization_id = $1::uuid
         AND earlier.state IN ('QUEUED', 'RUNNING', 'WAITING')
   )
 ORDER BY scheduling.fits DESC,
+         CASE WHEN EXISTS (
+           SELECT 1 FROM control_plane.runtime_image_preparations pending
+           WHERE pending.organization_id=n.organization_id AND pending.node_id=n.id AND pending.state='OPEN'
+         ) THEN 0 ELSE 1 END,
          CASE WHEN NOT scheduling.fits AND n.progress_summary IS DISTINCT FROM
                    CASE WHEN scheduling.possible THEN 'i18n:RUNTIME_WAITING_CAPACITY'
                         ELSE 'i18n:RUNTIME_REQUEST_EXCEEDS_CAPACITY' END

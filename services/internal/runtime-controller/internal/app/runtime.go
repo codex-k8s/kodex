@@ -145,6 +145,7 @@ type runtime struct {
 	warmMu            sync.RWMutex
 	warmCompatibility string
 	warmTicket        string
+	imagePreparation  *runtimeImagePreparationOffer
 }
 
 // newRuntime wires already constructed clients/manager/coordinator and initializes concurrency, inspection and failure-delivery defaults.
@@ -184,6 +185,13 @@ func (runtime *runtime) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-warm.C:
+			if runtime.config.ImagePreparation {
+				cleanup, cancelCleanup := context.WithTimeout(ctx, runtime.config.RequestTimeout)
+				if err := runtime.manager.CleanupRuntimeImagePreparations(cleanup, time.Now()); err != nil && ctx.Err() == nil {
+					runtime.logger.WarnContext(ctx, "runtime image preparation cleanup unavailable")
+				}
+				cancelCleanup()
+			}
 			if err := runtime.reconcileWarm(ctx); err != nil {
 				runtime.logger.WarnContext(ctx, "system assistant warm runtime reconciliation failed", "error", err)
 				runtime.setAssistantUnavailable(ctx)
@@ -340,10 +348,17 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 		}
 		claimRequest.SchedulingCapacity = observed
 	}
+	previousPreparation := runtime.imagePreparation
+	if err := runtime.attachImagePreparation(ctx, claimRequest, previousPreparation); err != nil {
+		return 0, err
+	}
 	request, cancel := context.WithTimeout(ctx, runtime.config.RequestTimeout)
 	response, err := runtime.control.ClaimExecution(request, claimRequest)
 	cancel()
 	if err != nil {
+		return 0, err
+	}
+	if err := runtime.acceptImagePreparationOffer(ctx, response); err != nil {
 		return 0, err
 	}
 	keepers := runtime.keepMaterializationClaims(ctx, response.GetExecutions())
@@ -368,6 +383,13 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 			}
 			runtime.logger.WarnContext(ctx, turnInputRejectionMessage, turnInputStageAttribute, stage, turnInputReasonAttribute, reason)
 			runtime.failClaim(ctx, input, execution, "RUNTIME_REVISION_INVALID")
+			continue
+		}
+		preparedNode, err := runtime.verifyImagePreparationHandoff(keeper.ctx, input, execution, previousPreparation, claimRequest.GetImagePreparationObservation())
+		if err != nil {
+			runtime.logger.WarnContext(ctx, "runtime image preparation handoff could not be verified")
+			// Прежняя аренда истечёт через штатную сверку владельца, который выдаст новое поколение.
+			keeper.stop()
 			continue
 		}
 		runtime.capacity <- struct{}{}
@@ -407,11 +429,16 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 			failureStage := "credential_projection"
 			if projectionErr == nil {
 				failureStage = "ensure_turn"
-				projectionErr = runtime.manager.EnsureTurnGuarded(keeper.ctx, input, providerBinding, workload.CredentialProjection{
+				credentials := workload.CredentialProjection{
 					Namespace: projection.Namespace, SecretName: projection.SecretName, SecretUID: projection.SecretUID,
 					SecretResourceVersion: projection.SecretResourceVersion, ContentSHA256: projection.ContentSHA256,
 					ProviderAuthKey: projection.ProviderAuthKey, RuntimeSecretKeys: projection.RuntimeSecretKeys,
-				}, keeper.publish)
+				}
+				if preparedNode == "" {
+					projectionErr = runtime.manager.EnsureTurnGuarded(keeper.ctx, input, providerBinding, credentials, keeper.publish)
+				} else {
+					projectionErr = runtime.manager.EnsurePreparedTurnGuarded(keeper.ctx, input, providerBinding, credentials, keeper.publish, preparedNode)
+				}
 			}
 			if projectionErr != nil {
 				if context.Cause(keeper.ctx) != nil {

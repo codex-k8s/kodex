@@ -466,7 +466,7 @@ class ImageUpgradeTests(unittest.TestCase):
                         upgrade.schema_proof(state, mode, upgrade.GIT_PREVIEW_IMAGE_SCHEMA)
 
     def test_project_purge_schema_requires_the_git_preview_predecessor(self):
-        _, _, _, _, profile, _, _ = self.prepared(upgrade.CURRENT_IMAGE_SCHEMA)
+        _, _, _, _, profile, _, _ = self.prepared(upgrade.GIT_PREVIEW_PURGE_IMAGE_SCHEMA)
         forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
         forward['schema'] = upgrade.SCHEMA
         forward['from_schema_heads'] = forward['from_schema_heads'] | {
@@ -474,6 +474,18 @@ class ImageUpgradeTests(unittest.TestCase):
         }
         self.assertEqual(upgrade.validate(forward), forward)
         forward['from_schema_heads']['control-plane'] = upgrade.OPERATION_APPROVAL_IMAGE_SCHEMA
+        with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
+            upgrade.validate(forward)
+
+    def test_runtime_image_preparation_requires_the_project_purge_schema(self):
+        _, _, _, _, profile, _, _ = self.prepared(upgrade.CURRENT_IMAGE_SCHEMA)
+        forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
+        forward['schema'] = upgrade.SCHEMA
+        forward['from_schema_heads'] = forward['from_schema_heads'] | {
+            'control-plane': upgrade.GIT_PREVIEW_PURGE_IMAGE_SCHEMA,
+        }
+        self.assertEqual(upgrade.validate(forward), forward)
+        forward['from_schema_heads']['control-plane'] = upgrade.GIT_PREVIEW_IMAGE_SCHEMA
         with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
             upgrade.validate(forward)
 

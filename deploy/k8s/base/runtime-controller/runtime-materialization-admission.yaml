@@ -429,8 +429,11 @@ spec:
       expression: >-
         object.metadata.namespace == 'kodex-runtime' &&
         (object.metadata.name == 'system-assistant-warm' ||
-         object.metadata.name.matches('^runtime-turn-[a-f0-9]{16}$'))
+         object.metadata.name.matches('^runtime-turn-[a-f0-9]{16}$') ||
+         object.metadata.name.startsWith('runtime-image-preparation-'))
   variables:
+    - name: preparingImages
+      expression: object.metadata.name.startsWith('runtime-image-preparation-')
     - name: workspaceStorageV2
       expression: >-
         has(object.metadata.annotations) &&
@@ -525,6 +528,89 @@ spec:
           volume.name == 'kube-api-access')
   validations:
     - expression: >-
+        !variables.preparingImages ||
+        (request.userInfo.username == 'system:serviceaccount:kodex-system:runtime-controller' &&
+         object.metadata.name.matches('^runtime-image-preparation-[a-f0-9]{16}-[1-3]$') &&
+         object.metadata.labels == {
+           'runtime.kodex.dev/managed': 'true',
+           'runtime.kodex.dev/mode': 'image-preparation',
+           'app.kubernetes.io/part-of': 'kodex',
+           'app.kubernetes.io/component': 'image-preparation'
+         } &&
+         has(object.metadata.annotations) &&
+         object.metadata.annotations['runtime.kodex.dev/image-preparation-input-digest'].matches('^[a-f0-9]{64}$') &&
+         object.metadata.annotations['runtime.kodex.dev/image-preparation-until'].matches('^[1-9][0-9]{8,10}$') &&
+         (!has(object.metadata.ownerReferences) || size(object.metadata.ownerReferences) == 0) &&
+         (!has(object.metadata.finalizers) || size(object.metadata.finalizers) == 0) &&
+         object.spec.serviceAccountName == 'agent-runner' &&
+         has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
+         has(object.spec.enableServiceLinks) && !object.spec.enableServiceLinks &&
+         object.spec.restartPolicy == 'Never' && object.spec.activeDeadlineSeconds == 180 &&
+         object.spec.terminationGracePeriodSeconds == 3 &&
+         (!has(object.spec.nodeName) || object.spec.nodeName == '') &&
+         (!has(object.spec.nodeSelector) || size(object.spec.nodeSelector) == 0) &&
+         (!has(object.spec.schedulerName) || object.spec.schedulerName == 'default-scheduler') &&
+         (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
+         (!has(object.spec.hostPID) || !object.spec.hostPID) &&
+         (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
+         (!has(object.spec.shareProcessNamespace) || !object.spec.shareProcessNamespace) &&
+         (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
+         (!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0) &&
+         (!has(object.spec.imagePullSecrets) || size(object.spec.imagePullSecrets) == 0) &&
+         object.spec.securityContext.runAsNonRoot &&
+         object.spec.securityContext.fsGroup == 29000 &&
+         object.spec.securityContext.fsGroupChangePolicy == 'OnRootMismatch' &&
+         object.spec.securityContext.seccompProfile.type == 'RuntimeDefault' &&
+         size(object.spec.containers) in [1, 2] &&
+         size(object.spec.volumes) == size(object.spec.containers) &&
+         object.spec.containers[0].name == 'prepare-role' &&
+         (object.spec.containers[0].image == params.data['nodeReadbackImage'] ||
+          (object.spec.containers[0].image.startsWith(params.data['promotedPullRepository'] + '@') &&
+           object.spec.containers[0].image.matches('^[^@]+@sha256:[a-f0-9]{64}$'))) &&
+         (size(object.spec.containers) == 1
+           ? object.spec.containers[0].image == params.data['nodeReadbackImage']
+           : object.spec.containers[1].name == 'prepare-relay' &&
+             object.spec.containers[1].image == params.data['nodeReadbackImage'] &&
+             object.spec.containers[0].image != object.spec.containers[1].image))
+      message: runtime image preparation identity is invalid
+    - expression: >-
+        !variables.preparingImages ||
+        (object.spec.containers.all(container,
+           container.imagePullPolicy == 'IfNotPresent' &&
+           container.args == ['runtime-prepare-workspace'] &&
+           (!has(container.command) || size(container.command) == 0) &&
+           (!has(container.env) || size(container.env) == 0) &&
+           (!has(container.envFrom) || size(container.envFrom) == 0) &&
+           (!has(container.volumeDevices) || size(container.volumeDevices) == 0) &&
+           (!has(container.ports) || size(container.ports) == 0) &&
+           !has(container.lifecycle) && !has(container.livenessProbe) &&
+           !has(container.readinessProbe) && !has(container.startupProbe) &&
+           container.securityContext.runAsNonRoot &&
+           container.securityContext.runAsUser == 10001 &&
+           container.securityContext.runAsGroup == 10001 &&
+           container.securityContext.seccompProfile.type == 'RuntimeDefault' &&
+           container.securityContext.readOnlyRootFilesystem &&
+           !container.securityContext.allowPrivilegeEscalation &&
+           (!has(container.securityContext.privileged) || !container.securityContext.privileged) &&
+           (!has(container.securityContext.capabilities.add) || size(container.securityContext.capabilities.add) == 0) &&
+           container.securityContext.capabilities.drop == ['ALL'] &&
+           size(dyn(container.resources).requests) == 2 && size(dyn(container.resources).limits) == 2 &&
+           quantity(string(dyn(container.resources).requests.cpu)).compareTo(quantity('25m')) == 0 &&
+           quantity(string(dyn(container.resources).requests.memory)).compareTo(quantity('64Mi')) == 0 &&
+           quantity(string(dyn(container.resources).limits.cpu)).compareTo(quantity('500m')) == 0 &&
+           quantity(string(dyn(container.resources).limits.memory)).compareTo(quantity('256Mi')) == 0 &&
+           size(container.volumeMounts) == 1 &&
+           container.volumeMounts[0].name == container.name + '-scratch' &&
+           container.volumeMounts[0].mountPath == '/workspace' &&
+           !has(container.volumeMounts[0].subPath) && !has(container.volumeMounts[0].subPathExpr) &&
+           !has(container.volumeMounts[0].mountPropagation) &&
+           object.spec.volumes.exists(volume, volume.name == container.name + '-scratch')) &&
+         object.spec.volumes.all(volume, has(volume.emptyDir) &&
+           volume.emptyDir.medium == 'Memory' &&
+           quantity(string(dyn(volume.emptyDir).sizeLimit)).compareTo(quantity('8Mi')) == 0))
+      message: runtime image preparation isolation is invalid
+    - expression: >-
+        variables.preparingImages || (
         (!has(object.metadata.annotations) ||
          !('runtime.kodex.dev/workspace-storage-profile' in object.metadata.annotations))
           ? (!has(object.metadata.annotations) ||
@@ -537,8 +623,10 @@ spec:
             object.metadata.annotations['runtime.kodex.dev/workspace-storage-generation'].matches('^[1-9][0-9]{0,18}$') &&
             has(object.metadata.finalizers) &&
             object.metadata.finalizers == ['runtime.kodex.dev/workspace-writer']
+        )
       message: runtime workspace storage profile or role contract is invalid
     - expression: >-
+        variables.preparingImages || (
         !variables.workspaceStorageV2 ||
         (object.spec.initContainers[0].workingDir == '/' &&
          size(object.spec.initContainers[0].volumeMounts) ==
@@ -569,8 +657,10 @@ spec:
            ['callback-ca', 'callback-client'].all(name,
              size(object.spec.initContainers[0].volumeMounts.filter(mount,
                mount.name == name)) == 1)))
+        )
       message: runtime workspace storage first bind mount boundary is invalid
     - expression: >-
+        variables.preparingImages || (
         !variables.workspaceStorageV2 ||
         (object.spec.initContainers[0].securityContext.runAsUser == 10001 &&
          object.spec.initContainers[0].securityContext.runAsGroup == 29000 &&
@@ -623,19 +713,25 @@ spec:
            mount.mountPath == '/var/run/config/kodex/workspace/mount.json')) == 1 &&
          variables.roleContainers[0].terminationMessagePath == '/dev/termination-log' &&
          variables.roleContainers[0].terminationMessagePolicy == 'File')
+        )
       message: runtime workspace storage exact generation mounts are invalid
     - expression: >-
+        variables.preparingImages || (
         request.userInfo.username ==
         'system:serviceaccount:kodex-system:runtime-controller'
+        )
       message: only runtime-controller may create managed role Pods
     - expression: >-
+        variables.preparingImages || (
         has(object.metadata.labels) &&
         object.metadata.labels['runtime.kodex.dev/managed'] == 'true' &&
         object.metadata.labels['app.kubernetes.io/name'] == 'agent-runner' &&
         object.metadata.labels['app.kubernetes.io/component'] == 'role-runtime' &&
         object.metadata.labels['runtime.kodex.dev/mode'] in ['turn', 'warm']
+        )
       message: managed role Pod labels are invalid
     - expression: >-
+        variables.preparingImages || (
         ((object.metadata.labels['runtime.kodex.dev/mode'] == 'warm' &&
           object.metadata.name == 'system-assistant-warm' &&
           object.spec.serviceAccountName == 'agent-runner') ||
@@ -646,8 +742,10 @@ spec:
           object.spec.serviceAccountName.endsWith(object.metadata.labels['runtime.kodex.dev/execution-hash']))) &&
         has(object.spec.automountServiceAccountToken) &&
         object.spec.automountServiceAccountToken == false
+        )
       message: managed role Pod service account boundary is invalid
     - expression: >-
+        variables.preparingImages || (
         size(variables.workspaceExecutors) <= 1 &&
         (variables.managedWorkspace
           ? object.metadata.labels['runtime.kodex.dev/mode'] == 'turn'
@@ -659,8 +757,10 @@ spec:
         has(object.spec.initContainers) &&
         size(object.spec.initContainers) == 2 &&
         object.spec.initContainers[1].name == 'workspace-init'
+        )
       message: managed role Pod container set is invalid
     - expression: >-
+        variables.preparingImages || (
         object.spec.initContainers[0].name == 'workspace-prepare' &&
         object.spec.initContainers[0].image == variables.roleContainers[0].image &&
         object.spec.initContainers[0].imagePullPolicy == 'IfNotPresent' &&
@@ -687,8 +787,10 @@ spec:
         !has(object.spec.initContainers[0].volumeMounts[0].subPath) &&
         !has(object.spec.initContainers[0].volumeMounts[0].subPathExpr) &&
         !has(object.spec.initContainers[0].volumeMounts[0].mountPropagation)))
+        )
       message: workspace preparation boundary is invalid
     - expression: >-
+        variables.preparingImages || (
         object.spec.restartPolicy == 'Never' &&
         has(object.spec.enableServiceLinks) &&
         object.spec.enableServiceLinks == false &&
@@ -704,8 +806,10 @@ spec:
         object.spec.securityContext.fsGroupChangePolicy == 'OnRootMismatch' &&
         has(object.spec.securityContext.seccompProfile) &&
         object.spec.securityContext.seccompProfile.type == 'RuntimeDefault'
+        )
       message: managed role Pod security boundary is invalid
     - expression: >-
+        variables.preparingImages || (
         [variables.roleContainers[0], variables.providerContainers[0],
           dyn(object.spec.initContainers[1])].all(container,
           container.image.matches('^.+@sha256:[a-f0-9]{64}$') &&
@@ -728,8 +832,10 @@ spec:
           'runtime-provider-credential-relay' &&
         size(object.spec.initContainers[1].args) == 1 &&
         object.spec.initContainers[1].args[0] == 'runtime-init-workspace'
+        )
       message: managed role Pod image or process contract is invalid
     - expression: >-
+        variables.preparingImages || (
         variables.allContainers.all(container,
           has(container.securityContext) &&
           container.securityContext.runAsNonRoot == true &&
@@ -765,8 +871,10 @@ spec:
         variables.relayContainers[0].securityContext.runAsGroup == 10003 &&
         variables.relayContainers[0].securityContext.seccompProfile.type ==
           'RuntimeDefault'
+        )
       message: managed role Pod container securityContext is invalid
     - expression: >-
+        variables.preparingImages || (
         size(variables.workspaceExecutors) == 0 ||
         (variables.managedWorkspace &&
          variables.workspaceExecutors[0].image == variables.roleContainers[0].image &&
@@ -809,8 +917,10 @@ spec:
            variables.workspaceExecutors[0].readinessProbe.periodSeconds == 2 &&
            variables.workspaceExecutors[0].readinessProbe.timeoutSeconds == 1 &&
            variables.workspaceExecutors[0].readinessProbe.failureThreshold == 30)))
+        )
       message: managed workspace executor process or credential boundary is invalid
     - expression: >-
+        variables.preparingImages || (
         size(variables.workspaceExecutors) == 0 ||
         (size(variables.workspaceExecutors[0].volumeMounts) == 3 &&
          variables.workspaceExecutors[0].volumeMounts.all(mount,
@@ -824,8 +934,10 @@ spec:
          size(variables.workspaceExecutors[0].volumeMounts.filter(mount, mount.mountPath == '/workspace/work')) == 1 &&
          size(variables.workspaceExecutors[0].volumeMounts.filter(mount, mount.name == 'workspace-executor-socket')) == 1 &&
          size(variables.workspaceExecutors[0].volumeMounts.filter(mount, mount.name == 'workspace-executor-tmp')) == 1)
+        )
       message: managed workspace executor mounts are invalid
     - expression: >-
+        variables.preparingImages || (
         variables.allContainers.all(container,
           container.volumeMounts.all(mount,
             (mount.name != 'workspace-executor-socket' ||
@@ -841,8 +953,10 @@ spec:
               (!has(volume.emptyDir.medium) || volume.emptyDir.medium == '') &&
               !has(volume.hostPath) && !has(volume.secret) && !has(volume.configMap) &&
               !has(volume.persistentVolumeClaim) && !has(volume.projected) && !has(volume.csi) && !has(volume.downwardAPI))) == 1)))
+        )
       message: managed workspace socket and temporary volume boundary is invalid
     - expression: >-
+        variables.preparingImages || (
         size(variables.workspaceExecutors) == 0 ||
         (size(variables.workspaceExecutors[0].resources.requests) == 3 &&
          size(variables.workspaceExecutors[0].resources.limits) == 3 &&
@@ -858,8 +972,10 @@ spec:
          quantity(string(variables.providerContainers[0].resources.limits.memory)).compareTo(quantity(string(variables.workspaceExecutors[0].resources.limits.memory)).add(quantity('1'))) <= 0 &&
          quantity(string(variables.providerContainers[0].resources.limits['ephemeral-storage'])).compareTo(quantity(string(variables.workspaceExecutors[0].resources.limits['ephemeral-storage']))) >= 0 &&
          quantity(string(variables.providerContainers[0].resources.limits['ephemeral-storage'])).compareTo(quantity(string(variables.workspaceExecutors[0].resources.limits['ephemeral-storage'])).add(quantity('1'))) <= 0)
+        )
       message: managed workspace resource partition is invalid
     - expression: >-
+        variables.preparingImages || (
         size(variables.providerContainers[0].resources.requests) == 3 &&
         size(variables.providerContainers[0].resources.limits) == 3 &&
         variables.executionRequests.cpu.compareTo(quantity('100m')) >= 0 &&
@@ -880,8 +996,10 @@ spec:
           variables.executionRequests['ephemeral-storage']) >= 0 &&
         variables.executionLimits['ephemeral-storage'].compareTo(
           quantity('100Gi')) <= 0
+        )
       message: managed role Pod resources are outside the approved policy
     - expression: >-
+        variables.preparingImages || (
         [variables.roleContainers[0], variables.relayContainers[0],
           dyn(object.spec.initContainers[1])].all(container,
           size(container.resources.requests) == 2 &&
@@ -890,8 +1008,10 @@ spec:
           quantity(string(container.resources.requests.memory)).compareTo(quantity('64Mi')) == 0 &&
           quantity(string(container.resources.limits.cpu)).compareTo(quantity('500m')) == 0 &&
           quantity(string(container.resources.limits.memory)).compareTo(quantity('256Mi')) == 0)
+        )
       message: managed runtime support container resources are invalid
     - expression: >-
+        variables.preparingImages || (
         has(object.metadata.annotations) &&
         'runtime.kodex.dev/revision-digest' in object.metadata.annotations &&
         object.metadata.annotations['runtime.kodex.dev/revision-digest']
@@ -927,8 +1047,10 @@ spec:
           size(object.metadata.annotations['runtime.kodex.dev/credential-projection-uid']) > 0 &&
           size(object.metadata.annotations['runtime.kodex.dev/credential-projection-resource-version']) > 0 &&
           object.metadata.annotations['runtime.kodex.dev/credential-projection-digest'].matches('^[a-f0-9]{64}$')))
+        )
       message: managed role Pod is not pinned to exact runtime revisions
     - expression: >-
+        variables.preparingImages || (
         size(variables.ticketVolumes) == 1 &&
         variables.ticketVolumes[0].secret.secretName
           .matches('^runtime-ticket-[a-f0-9]{16}$') &&
@@ -946,8 +1068,10 @@ spec:
             object.metadata.labels['runtime.kodex.dev/execution-hash']) &&
           variables.revisionVolumes[0].configMap.name.endsWith(
             object.metadata.labels['runtime.kodex.dev/execution-hash'])))
+        )
       message: managed role Pod must use exact execution ticket and revision projection
     - expression: >-
+        variables.preparingImages || (
         size(variables.providerContainers) == 1 &&
         variables.providerContainers[0].env.all(item,
           !(has(item.valueFrom) && has(item.valueFrom.secretKeyRef)) ||
@@ -961,14 +1085,18 @@ spec:
                : '^environment-[a-f0-9]{16}$') &&
            (!has(item.valueFrom.secretKeyRef.optional) ||
             item.valueFrom.secretKeyRef.optional == false)))
+        )
       message: provider runtime may project only exact broker credential keys
     - expression: >-
+        variables.preparingImages || (
         variables.allContainers.filter(container,
           container.name != 'provider-runtime').all(container,
             !has(container.env) || container.env.all(item,
               !(has(item.valueFrom) && has(item.valueFrom.secretKeyRef))))
+        )
       message: Secret environment projections are restricted to provider runtime
     - expression: >-
+        variables.preparingImages || (
         size(variables.roleContainers[0].env) == 3 &&
         variables.roleContainers[0].env.all(item, !has(item.valueFrom)) &&
         size(variables.roleContainers[0].env.filter(item,
@@ -981,8 +1109,10 @@ spec:
           item.value == object.metadata.labels['kodex.dev/environment'])) == 1 &&
         (!has(object.spec.initContainers[1].env) ||
           size(object.spec.initContainers[1].env) == 0)
+        )
       message: role runtime server-owned environment is invalid
     - expression: >-
+        variables.preparingImages || (
         size(variables.relayContainers[0].env) == 3 &&
         variables.relayContainers[0].env.all(item, !has(item.valueFrom)) &&
         size(variables.relayContainers[0].env.filter(item,
@@ -993,8 +1123,10 @@ spec:
         size(variables.relayContainers[0].env.filter(item,
           item.name == 'DEPLOYMENT_ENVIRONMENT' &&
           item.value == object.metadata.labels['kodex.dev/environment'])) == 1
+        )
       message: provider credential relay server-owned environment is invalid
     - expression: >-
+        variables.preparingImages || (
         size(variables.providerContainers[0].env) <= 140 &&
         variables.providerContainers[0].env.all(item,
           size(variables.providerContainers[0].env.filter(other,
@@ -1029,8 +1161,10 @@ spec:
           item.name == 'DEPLOYMENT_ENVIRONMENT' &&
           item.value == object.metadata.labels['kodex.dev/environment'] &&
           !has(item.valueFrom))) == 1
+        )
       message: provider runtime server-owned environment is invalid
     - expression: >-
+        variables.preparingImages || (
         variables.providerContainers[0].env.all(item,
           item.name in ['HOME', 'CODEX_HOME', 'HTTPS_PROXY', 'HTTP_PROXY',
             'SSL_CERT_FILE', 'CURL_CA_BUNDLE', 'REQUESTS_CA_BUNDLE',
@@ -1045,8 +1179,10 @@ spec:
              'PYTHONHTTPSVERIFY', 'CURL_SSL_BACKEND']) &&
            ((has(item.valueFrom) && has(item.valueFrom.secretKeyRef)) ||
             (!has(item.valueFrom) && size(item.value) <= 8192))))
+        )
       message: provider runtime contains an unsupported environment variable
     - expression: >-
+        variables.preparingImages || (
         variables.allContainers.all(container,
           !has(container.volumeMounts) ||
           container.volumeMounts.filter(mount,
@@ -1063,8 +1199,10 @@ spec:
               mount.mountPath == '/var/run/secrets/kodex/runtime/ticket/token' &&
               mount.subPath == 'token' && has(mount.readOnly) &&
               mount.readOnly == true))
+        )
       message: runtime revision and ticket mounts are not exact read-only projections
     - expression: >-
+        variables.preparingImages || (
         object.spec.volumes.all(volume,
           volume.name in ['session', 'workspace', 'vfs-input', 'vfs-knowledge', 'runtime-context',
             'runtime-input', 'runtime-ticket', 'callback-ca',
@@ -1076,8 +1214,10 @@ spec:
            has(volume.emptyDir) && !has(volume.hostPath) &&
            !has(volume.persistentVolumeClaim) && !has(volume.secret) &&
            !has(volume.configMap)))
+        )
       message: managed role Pod contains an unsupported runtime volume source
     - expression: >-
+        variables.preparingImages || (
         size(object.spec.volumes.filter(volume,
           volume.name == 'session' && has(volume.persistentVolumeClaim) &&
           volume.persistentVolumeClaim.claimName.matches('^runtime-session-[a-f0-9]{16}$') &&
@@ -1154,14 +1294,18 @@ spec:
           (!has(volume.emptyDir.medium) || volume.emptyDir.medium == '') &&
           !has(volume.hostPath) && !has(volume.persistentVolumeClaim) &&
           !has(volume.secret) && !has(volume.configMap) && !has(volume.projected))) == 1
+        )
       message: managed role Pod system volume source is invalid
     - expression: >-
+        variables.preparingImages || (
         variables.allContainers.all(container,
           !has(container.volumeMounts) || container.volumeMounts.all(mount,
             !mount.name.matches('^environment-[a-f0-9]{16}$') ||
             mount.mountPath.startsWith('/workspace/.kodex/volumes/')))
+        )
       message: runtime environment volume mount path is outside the closed workspace catalog
     - expression: >-
+        variables.preparingImages || (
         variables.allContainers.all(container,
           !has(container.volumeMounts) || container.volumeMounts.all(mount,
             !mount.name.matches('^environment-[a-f0-9]{16}$') ||
@@ -1185,8 +1329,10 @@ spec:
             mount.name == volume.name)[0].mountPath ==
           object.spec.initContainers[1].volumeMounts.filter(mount,
             mount.name == volume.name)[0].mountPath)
+        )
       message: runtime environment volumes must have exact shared initializer driver and executor mounts
     - expression: >-
+        variables.preparingImages || (
         variables.allContainers.all(container,
           !has(container.volumeMounts) || container.volumeMounts.all(mount,
             !mount.mountPath.startsWith('/workspace/context/') &&
@@ -1194,8 +1340,10 @@ spec:
             (mount.name != 'runtime-context' ||
               (mount.mountPath == '/workspace/context' && !has(mount.subPath) &&
                !has(mount.subPathExpr) && !has(mount.mountPropagation)))))
+        )
       message: runtime context cannot have aliases or nested mounts
     - expression: >-
+        variables.preparingImages || (
         variables.providerContainers[0].volumeMounts.all(mount,
           mount.name in ['workspace', 'session', 'vfs-input', 'vfs-knowledge', 'runtime-context',
             'runtime-input', 'provider-auth', 'provider-socket',
@@ -1351,8 +1499,10 @@ spec:
           !has(mount.mountPropagation))) == 1 &&
         size(object.spec.initContainers[1].volumeMounts.filter(mount,
           mount.name == 'tmp' && mount.mountPath == '/tmp')) == 1
+        )
       message: managed role Pod authority mount boundary is invalid
     - expression: >-
+        variables.preparingImages || (
         size(variables.kubeAccessVolumes) <= 1 &&
         (size(variables.kubeAccessVolumes) == 0 ||
          (object.metadata.labels['runtime.kodex.dev/mode'] == 'turn' &&
@@ -1382,6 +1532,7 @@ spec:
           mount.name != 'kube-api-access') &&
         object.spec.initContainers[1].volumeMounts.all(mount,
           mount.name != 'kube-api-access')
+        )
       message: Kubernetes API credential projection is not execution scoped
 ---
 apiVersion: admissionregistration.k8s.io/v1

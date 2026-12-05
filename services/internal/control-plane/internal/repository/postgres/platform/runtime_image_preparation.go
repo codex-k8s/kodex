@@ -1,0 +1,298 @@
+package platform
+
+import (
+	"context"
+	"crypto/subtle"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"time"
+
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+const (
+	// runtimeImagePreparationBudget bounds all attempts before the user execution deadline starts.
+	// runtimeImagePreparationBudget ограничивает все попытки до старта пользовательского тайм-аута.
+	runtimeImagePreparationBudget = 3 * time.Minute
+	// runtimeImagePreparationClaimTTL bounds return of a lost controller's exact preparation to its successor.
+	// runtimeImagePreparationClaimTTL ограничивает ожидание возврата точной подготовки от потерянного контроллера.
+	runtimeImagePreparationClaimTTL = 20 * time.Second
+)
+
+var (
+	// queryRuntimeImagePreparationCurrent reads the row under the already locked tenant node.
+	// queryRuntimeImagePreparationCurrent читает строку под уже заблокированным узлом организации.
+	//go:embed sql/runtime_image_preparation_current.sql
+	queryRuntimeImagePreparationCurrent string
+	// queryRuntimeImagePreparationInsert pins the immutable work and its short reporting lease.
+	// queryRuntimeImagePreparationInsert закрепляет неизменяемую работу и короткую аренду отчёта.
+	//go:embed sql/runtime_image_preparation_insert.sql
+	queryRuntimeImagePreparationInsert string
+	// queryRuntimeImagePreparationRenew replaces a short reporting fence without changing physical work.
+	// queryRuntimeImagePreparationRenew меняет короткий барьер отчёта при прежней физической работе.
+	//go:embed sql/runtime_image_preparation_renew.sql
+	queryRuntimeImagePreparationRenew string
+	// queryRuntimeImagePreparationClose revokes the reporter and stores only an exact observation.
+	// queryRuntimeImagePreparationClose отзывает право отчёта и сохраняет только точное наблюдение.
+	//go:embed sql/runtime_image_preparation_close.sql
+	queryRuntimeImagePreparationClose string
+	// queryRuntimeImagePreparationRetired acknowledges only committed cancellation, replacement or failure.
+	// queryRuntimeImagePreparationRetired подтверждает только зафиксированные отмену, замену либо ошибку.
+	//go:embed sql/runtime_image_preparation_retired.sql
+	queryRuntimeImagePreparationRetired string
+)
+
+// runtimeImagePreparationRow is the current durable preparation under the queued execution lock.
+// runtimeImagePreparationRow хранит текущую устойчивую подготовку под блокировкой выполнения в очереди.
+type runtimeImagePreparationRow struct {
+	ref, state, workload, fenceSHA256 string
+	executionAttempt, attempt         int32
+	executionGeneration               int64
+	deadline                          time.Time
+	claimExpiresAt                    pgtype.Timestamptz
+	work                              runtimecontract.RuntimeImagePreparationWork
+}
+
+// runtimeImagePreparationDecision carries either pending physical work, a handoff, or a terminal closed failure.
+// runtimeImagePreparationDecision передаёт ожидающую физическую работу, передачу на выполнение либо закрытую конечную ошибку.
+type runtimeImagePreparationDecision struct {
+	work        *runtimecontract.RuntimeImagePreparationWork
+	fence       string
+	observed    *runtimecontract.RuntimeImagePreparationObservation
+	failureCode string
+	waiting     bool
+	expiresAt   time.Time
+}
+
+// runtimeImagePreparationCandidate pins executable identity and dependencies while the ordinary claim path rechecks authority.
+// runtimeImagePreparationCandidate закрепляет исполняемую сущность и зависимости, а обычная выдача аренды заново проверяет полномочия.
+func (repository *Repository) runtimeImagePreparationCandidate(candidate claimableExecution, binding *runtimecontract.WorkspaceStorageBinding) runtimecontract.RuntimeImagePreparationWork {
+	work := runtimecontract.RuntimeImagePreparationWork{
+		Profile: runtimecontract.RuntimeImagePreparationProfile, ExecutionAttempt: candidate.attempt,
+		Scope: runtimecontract.WorkspaceStorageScope{OrganizationRef: candidate.organizationRef, ProjectRef: candidate.projectRef,
+			SessionRef: candidate.sessionRef, AgentRef: candidate.agentRef},
+		RootRunRef: candidate.rootRunRef, RunRef: candidate.runRef, NodeRef: candidate.nodeRef, TurnRef: candidate.turnRef,
+		RoleImage:                   runtimecontract.RuntimeImagePreparationImage{Reference: candidate.imageReference, Digest: candidate.imageManifestDigest},
+		RelayImage:                  runtimecontract.RuntimeImagePreparationImage{Reference: repository.roleImages.DefaultImageReference, Digest: repository.roleImages.DefaultImageDigest},
+		RoleRuntimeContractRevision: uint64(candidate.roleRuntimeContractRevision), RoleRuntimeContractSHA256: candidate.roleRuntimeContractSHA256,
+	}
+	if binding != nil && binding.VolumeReady != nil {
+		work.WorkspacePVCUID = binding.VolumeReady.Preparation.PVCUID
+	}
+	raw, _ := json.Marshal([]string{
+		strconv.FormatInt(candidate.generation, 10), candidate.initiatorRef, candidate.roleImageArtifactRef, candidate.runtimeConfigDigest,
+		candidate.environmentBindingDigest, candidate.runtimeEnvironmentDigest, candidate.resourcesDigest, candidate.volumesDigest,
+		candidate.networkDigest, candidate.rbacDigest, candidate.configOverlayDigest, candidate.instructionDigest,
+	})
+	work.CandidateDigest = digestBytes(raw)
+	return work
+}
+
+// readRuntimeImagePreparation locks one current attempt and verifies that immutable columns exactly agree with its work.
+// readRuntimeImagePreparation блокирует одну текущую попытку и сверяет неизменяемые столбцы с её работой.
+func readRuntimeImagePreparation(ctx context.Context, tx pgx.Tx, current scope, candidate claimableExecution) (runtimeImagePreparationRow, error) {
+	var row runtimeImagePreparationRow
+	var raw []byte
+	err := tx.QueryRow(ctx, queryRuntimeImagePreparationCurrent, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "node_id": candidate.nodeID, "execution_generation": candidate.generation,
+	}).Scan(&row.ref, &row.executionAttempt, &row.executionGeneration, &row.attempt, &row.state, &raw, &row.deadline,
+		&row.workload, &row.fenceSHA256, &row.claimExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, nil
+	}
+	if err != nil || runtimecontract.DecodeWorkspaceStorageTaskJSON(raw, &row.work) != nil ||
+		row.work.Validate() != nil || row.ref != row.work.TaskRef || row.attempt != row.work.TaskAttempt ||
+		row.executionAttempt != row.work.ExecutionAttempt || row.deadline.Unix() != row.work.DeadlineUnix {
+		return runtimeImagePreparationRow{}, errs.ErrUnavailable
+	}
+	return row, nil
+}
+
+// closeRuntimeImagePreparation revokes exactly the current reporting attempt inside the owner transaction.
+// closeRuntimeImagePreparation отзывает ровно текущую попытку отчёта внутри транзакции владельца.
+func closeRuntimeImagePreparation(ctx context.Context, tx pgx.Tx, current scope, candidate claimableExecution, ref, state string, observed *runtimecontract.RuntimeImagePreparationObservation) error {
+	var raw any
+	if observed != nil {
+		encoded, err := json.Marshal(observed)
+		if err != nil {
+			return errs.ErrUnavailable
+		}
+		raw = string(encoded)
+	}
+	tag, err := tx.Exec(ctx, queryRuntimeImagePreparationClose, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "node_id": candidate.nodeID, "ref": ref, "state": state, "observed": raw,
+	})
+	if err != nil || tag.RowsAffected() != 1 {
+		return errs.ErrUnavailable
+	}
+	return nil
+}
+
+// decideRuntimeImagePreparation changes only queued owner state. Credential and execution lease publication remain with the caller.
+// decideRuntimeImagePreparation меняет только состояние очереди владельца. За выдачу учётных данных и аренды отвечает вызывающий код.
+func (repository *Repository) decideRuntimeImagePreparation(
+	ctx context.Context, tx pgx.Tx, current scope, candidate claimableExecution, binding *runtimecontract.WorkspaceStorageBinding, input command.LeaseInput,
+) (runtimeImagePreparationDecision, error) {
+	var pending runtimeImagePreparationDecision
+	row, err := readRuntimeImagePreparation(ctx, tx, current, candidate)
+	if err != nil {
+		return pending, err
+	}
+	if !input.ImagePreparationSupported {
+		pending.waiting = row.state == "OPEN"
+		return pending, nil
+	}
+	pending.waiting = true
+	now := time.Now().UTC()
+	observed := input.ImagePreparation
+	next := repository.runtimeImagePreparationCandidate(candidate, binding)
+	attempt, deadline := int32(1), now.Add(runtimeImagePreparationBudget).Truncate(time.Second)
+	if row.ref != "" && row.executionGeneration == candidate.generation {
+		attempt, deadline = row.attempt, row.deadline
+	}
+	if row.state == "OPEN" {
+		next.TaskRef, next.TaskAttempt, next.DeadlineUnix = row.ref, row.attempt, row.deadline.Unix()
+		next.InputDigest, err = next.Digest()
+		if err != nil {
+			return pending, errs.ErrConflict
+		}
+		matches := next == row.work
+		fresh := row.workload == input.WorkloadInstance && row.claimExpiresAt.Valid && row.claimExpiresAt.Time.After(now)
+		reported := observed != nil && observed.Valid() && fresh &&
+			observed.TaskRef == row.ref && observed.TaskAttempt == row.attempt && observed.InputDigest == row.work.InputDigest &&
+			subtle.ConstantTimeCompare([]byte(digestBytes([]byte(input.ImagePreparationFence))), []byte(row.fenceSHA256)) == 1 &&
+			observed.ObservedAtUnix <= now.Unix() && now.Sub(time.Unix(observed.ObservedAtUnix, 0)) <= runtimecontract.RuntimeImagePreparationMaximumAge
+		if matches && deadline.After(now) && reported && observed.Failure == "" && observed.RuntimeImagePreparationReceipt.Matches(row.work) {
+			if err := closeRuntimeImagePreparation(ctx, tx, current, candidate, row.ref, "HANDOFF", observed); err != nil {
+				return pending, err
+			}
+			return runtimeImagePreparationDecision{observed: observed}, nil
+		}
+		failure := ""
+		if reported {
+			failure = observed.Failure
+		}
+		if !deadline.After(now) && failure == "" {
+			failure = runtimecontract.RuntimeImagePreparationDeadlineExceeded
+		}
+		if matches && failure == "" {
+			if row.workload != input.WorkloadInstance && row.claimExpiresAt.Valid && row.claimExpiresAt.Time.After(now) {
+				return pending, nil
+			}
+			return issueRuntimeImagePreparation(ctx, tx, current, candidate, row.work, input.WorkloadInstance, now, false)
+		}
+		replacement := deadline.After(now) && attempt < runtimecontract.RuntimeImagePreparationMaximumAttempts &&
+			(failure == "" || failure == runtimecontract.RuntimeImagePreparationNodeChanged)
+		state := "FAILED"
+		if replacement || row.executionGeneration != candidate.generation {
+			state = "REPLACED"
+		}
+		if !reported {
+			observed = nil
+		}
+		if err := closeRuntimeImagePreparation(ctx, tx, current, candidate, row.ref, state, observed); err != nil {
+			return pending, err
+		}
+		if state == "FAILED" {
+			if failure == "" {
+				failure = runtimecontract.RuntimeImagePreparationImageRejected
+			}
+			return runtimeImagePreparationDecision{failureCode: "RUNTIME_IMAGE_PREPARATION_" + failure}, nil
+		}
+		if row.executionGeneration == candidate.generation {
+			attempt++
+		}
+	} else if row.ref != "" {
+		// Closed work in the current execution attempt cannot be replayed as authority.
+		return pending, errs.ErrConflict
+	}
+	next.TaskRef, err = newRef("rip")
+	if err != nil {
+		return pending, errs.ErrUnavailable
+	}
+	next.TaskAttempt, next.DeadlineUnix = attempt, deadline.Unix()
+	next.InputDigest, err = next.Digest()
+	if err != nil {
+		return pending, errs.ErrConflict
+	}
+	return issueRuntimeImagePreparation(ctx, tx, current, candidate, next, input.WorkloadInstance, now, true)
+}
+
+// issueRuntimeImagePreparation rotates the short report fence while keeping an exact restartable Pod input.
+// issueRuntimeImagePreparation меняет короткий барьер отчёта, сохраняя точный перезапускаемый вход Pod.
+func issueRuntimeImagePreparation(ctx context.Context, tx pgx.Tx, current scope, candidate claimableExecution,
+	work runtimecontract.RuntimeImagePreparationWork, workload string, now time.Time, create bool) (runtimeImagePreparationDecision, error) {
+	var empty runtimeImagePreparationDecision
+	fence, err := newRef("fnc")
+	if err != nil {
+		return empty, errs.ErrUnavailable
+	}
+	deadline := time.Unix(work.DeadlineUnix, 0)
+	expiresAt := now.Add(runtimeImagePreparationClaimTTL)
+	if deadline.Before(expiresAt) {
+		expiresAt = deadline
+	}
+	parameters := pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "node_id": candidate.nodeID, "ref": work.TaskRef, "workload_instance": workload,
+		"fence_sha256": digestBytes([]byte(fence)), "claim_expires_at": expiresAt,
+	}
+	statement := queryRuntimeImagePreparationRenew
+	if create {
+		snapshot, err := json.Marshal(work)
+		if err != nil {
+			return empty, errs.ErrUnavailable
+		}
+		statement = queryRuntimeImagePreparationInsert
+		parameters["execution_attempt"], parameters["attempt"] = work.ExecutionAttempt, work.TaskAttempt
+		parameters["execution_generation"] = candidate.generation
+		parameters["work"], parameters["deadline_at"] = string(snapshot), deadline
+	}
+	tag, err := tx.Exec(ctx, statement, parameters)
+	if err != nil || tag.RowsAffected() != 1 {
+		return empty, errs.ErrUnavailable
+	}
+	return runtimeImagePreparationDecision{work: &work, fence: fence, expiresAt: expiresAt, waiting: true}, nil
+}
+
+// recordRuntimeImagePreparationWaiting publishes a queue change only when the owner-visible reason changes.
+// recordRuntimeImagePreparationWaiting публикует изменение очереди только при новой видимой причине.
+func (repository *Repository) recordRuntimeImagePreparationWaiting(ctx context.Context, tx pgx.Tx, current scope, candidate claimableExecution) (bool, error) {
+	const summary = "i18n:RUNTIME_PREPARING_IMAGES"
+	var changed bool
+	var runState string
+	if err := tx.QueryRow(ctx, queryRuntimeCapacityWait, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "node_id": candidate.nodeID,
+		"reason": summary, "queue_reason": "PREPARING_IMAGES",
+	}).Scan(&changed, &runState); err != nil {
+		return false, errs.ErrUnavailable
+	}
+	if changed {
+		if _, err := repository.emitRunEvent(ctx, tx, current, candidate.projectID, candidate.rootRunID,
+			candidate.nodeRef, "NODE_STATE_CHANGED", candidate.nodeRef, "", "", "", summary, runState, "QUEUED"); err != nil {
+			return false, err
+		}
+	}
+	return changed, nil
+}
+
+// runtimeImagePreparationFailure allows only safe, matched terminal codes on ClaimExecution.
+// runtimeImagePreparationFailure допускает для ClaimExecution только согласованные безопасные конечные коды.
+func runtimeImagePreparationFailure(input command.Command, code, summary string) bool {
+	if input.Kind != command.ClaimExecution || summary != "i18n:"+code {
+		return false
+	}
+	switch code {
+	case "RUNTIME_IMAGE_PREPARATION_REGISTRY_UNAVAILABLE", "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED",
+		"RUNTIME_IMAGE_PREPARATION_NODE_CHANGED", "RUNTIME_IMAGE_PREPARATION_DEADLINE_EXCEEDED",
+		"RUNTIME_IMAGE_PREPARATION_WORKSPACE_UNAVAILABLE":
+		return true
+	default:
+		return false
+	}
+}

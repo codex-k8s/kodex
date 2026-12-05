@@ -1638,6 +1638,10 @@ type AssistantInstructionsInput struct{ Instructions string }
 type LeaseInput struct {
 	ModelMeasurement                  *runtimecontract.ModelMeasurement
 	SchedulingCapacity                *RuntimeSchedulingCapacity
+	ImagePreparation                  *runtimecontract.RuntimeImagePreparationObservation
+	ImagePreparationSupported         bool
+	ImagePreparationFence             string
+	PreviousImagePreparationRef       string
 	Financial                         *entity.ProviderFinancialSummary
 	WorkloadInstance, LeaseRef, Fence string
 	Generation                        int64
@@ -1940,9 +1944,21 @@ type MaintenanceModeInput struct {
 // транспортный ответ: каждая граница выбирает типизированное представление, а Duplicate не разрешает
 // повторить эффект.
 type Result struct {
-	BrandingVersion       int64 `json:"brandingVersion,omitempty"`
-	MaintenanceVersion    int64 `json:"maintenanceVersion,omitempty"`
-	EmailMailboxOwnership *entity.EmailMailboxOwnershipView
+	// ImagePreparation delivers exact queued work without creating a runtime lease.
+	// ImagePreparation доставляет точную работу из очереди без выдачи аренды выполнения.
+	ImagePreparation *runtimecontract.RuntimeImagePreparationWork `json:"-"`
+	// ImagePreparationFence stays outside generic audit, durable receipts and Pod inputs.
+	// ImagePreparationFence остаётся вне общего аудита, сохранённых квитанций и входа Pod.
+	ImagePreparationFence string `json:"-"`
+	// ImagePreparationExpiresAt bounds the controller's local materialization rights.
+	// ImagePreparationExpiresAt ограничивает срок локального размещения контроллером.
+	ImagePreparationExpiresAt time.Time `json:"-"`
+	// PreviousImagePreparationRetired acknowledges only closure or replacement of the prior work.
+	// PreviousImagePreparationRetired подтверждает только закрытие либо замену прежней подготовки.
+	PreviousImagePreparationRetired bool  `json:"-"`
+	BrandingVersion                 int64 `json:"brandingVersion,omitempty"`
+	MaintenanceVersion              int64 `json:"maintenanceVersion,omitempty"`
+	EmailMailboxOwnership           *entity.EmailMailboxOwnershipView
 	// PersonalTelegramDestination holds the safe, owner-scoped receipt of a setup change.
 	// PersonalTelegramDestination хранит безопасную квитанцию изменения в области владельца.
 	PersonalTelegramDestination       *entity.PersonalTelegramDestination

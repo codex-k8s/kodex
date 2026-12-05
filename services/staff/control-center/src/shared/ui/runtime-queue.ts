@@ -10,6 +10,8 @@ export function runtimeQueueMessage(
       return "i18n:RUNTIME_WAITING_CAPACITY";
     case "REQUEST_EXCEEDS_CAPACITY":
       return "i18n:RUNTIME_REQUEST_EXCEEDS_CAPACITY";
+    case "PREPARING_IMAGES":
+      return "i18n:RUNTIME_PREPARING_IMAGES";
     default:
       return undefined;
   }

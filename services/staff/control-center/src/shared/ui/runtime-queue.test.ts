@@ -15,6 +15,9 @@ describe("серверная ресурсная очередь", () => {
         queueReason: "REQUEST_EXCEEDS_CAPACITY",
       }),
     ).toBe("i18n:RUNTIME_REQUEST_EXCEEDS_CAPACITY");
+    expect(
+      runtimeQueueMessage({ state: "QUEUED", queueReason: "PREPARING_IMAGES" }),
+    ).toBe("i18n:RUNTIME_PREPARING_IMAGES");
   });
   it("не выдаёт обычный запуск или завершение за ожидание", () => {
     expect(runtimeQueueMessage({ state: "RUNNING" })).toBeUndefined();

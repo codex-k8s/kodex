@@ -1186,6 +1186,23 @@ func (manager *Manager) EnsureTurn(ctx context.Context, input runtimecontract.Ru
 // EnsureTurnGuarded validates turn/image/revision/projection pins, prepares the PVC, policies and immutable data, then invokes the supplied guard only for Pod publication and verifies any existing Pod; preparation is not rolled back here.
 // EnsureTurnGuarded проверяет привязки хода, образа, ревизии и проекции, готовит PVC, политики и неизменяемые данные, затем вызывает переданный guard только для публикации Pod и сверяет существующий Pod; подготовка здесь не откатывается.
 func (manager *Manager) EnsureTurnGuarded(ctx context.Context, input runtimecontract.RunnerInput, providerBinding ProviderSecretBinding, credentials CredentialProjection, guard func(func(context.Context) error) error) error {
+	return manager.ensureTurnGuarded(ctx, input, providerBinding, credentials, guard, "")
+}
+
+// EnsurePreparedTurnGuarded publishes an ordinary Pod on the node whose exact preflight the caller verified before projecting credentials.
+// EnsurePreparedTurnGuarded публикует обычный Pod на ноде, точную подготовку которой вызывающий проверил до проекции учётных данных.
+func (manager *Manager) EnsurePreparedTurnGuarded(ctx context.Context, input runtimecontract.RunnerInput, providerBinding ProviderSecretBinding,
+	credentials CredentialProjection, guard func(func(context.Context) error) error, nodeName string,
+) error {
+	if !validDNSSubdomain(nodeName) {
+		return errors.New("prepared runtime node is invalid")
+	}
+	return manager.ensureTurnGuarded(ctx, input, providerBinding, credentials, guard, nodeName)
+}
+
+// ensureTurnGuarded materializes only the live turn selected by the owner; optional affinity preserves an exact preparation node.
+// ensureTurnGuarded размещает только действующий ход владельца. Необязательная affinity сохраняет точную ноду подготовки.
+func (manager *Manager) ensureTurnGuarded(ctx context.Context, input runtimecontract.RunnerInput, providerBinding ProviderSecretBinding, credentials CredentialProjection, guard func(func(context.Context) error) error, preparedNode string) error {
 	if guard == nil {
 		return errors.New("runtime publication guard is invalid")
 	}
@@ -1220,6 +1237,9 @@ func (manager *Manager) EnsureTurnGuarded(ctx context.Context, input runtimecont
 	if pod == nil {
 		return errors.New("materialize runtime egress grant")
 	}
+	if preparedNode != "" {
+		pod.Spec.Affinity = runtimePreparationNodeAffinity(preparedNode)
+	}
 	return guard(func(publishContext context.Context) error {
 		if err := publishContext.Err(); err != nil {
 			return err
@@ -1227,7 +1247,8 @@ func (manager *Manager) EnsureTurnGuarded(ctx context.Context, input runtimecont
 		_, err = manager.client.CoreV1().Pods(manager.config.RuntimeNamespace).Create(publishContext, pod, metav1.CreateOptions{})
 		if apierrors.IsAlreadyExists(err) {
 			existing, getErr := manager.client.CoreV1().Pods(manager.config.RuntimeNamespace).Get(publishContext, podName, metav1.GetOptions{})
-			if getErr != nil || !runtimePodMatches(existing, pod) {
+			if getErr != nil || !runtimePodMatches(existing, pod) ||
+				preparedNode != "" && !apiequality.Semantic.DeepEqual(existing.Spec.Affinity, pod.Spec.Affinity) {
 				return errors.New("existing runtime turn pod conflicts with immutable revision")
 			}
 			return nil

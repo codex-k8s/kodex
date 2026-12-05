@@ -159,6 +159,11 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	if err := manager.Check(startup); err != nil {
 		return errors.Join(errors.New("runtime controller startup barrier failed"), err)
 	}
+	if config.ImagePreparation {
+		if err := manager.CheckRuntimeImagePreparationAdmission(startup); err != nil {
+			return errors.Join(errors.New("runtime controller startup barrier failed"), err)
+		}
+	}
 	coordinator := callback.NewCoordinator()
 	callbackServer, err := callback.New(callback.Config{Listen: config.CallbackListen,
 		RPCProfile:      config.RPCProfile,

@@ -21,6 +21,7 @@ LABEL = 'kodex.dev/provider-sandbox-profile'
 DIGEST = 'kodex.dev/provider-sandbox-profile-sha256'
 SOURCE_DIGEST = 'kodex.dev/source-image-policy-sha256'
 FIELDS = ('nodeReadbackImage', 'roleRuntimeContractRevision', 'providerAppArmorProfile')
+PREPARATION_REPOSITORY = 'promotedPullRepository'
 PROFILE = 'kodex-provider-runtime'
 
 
@@ -60,14 +61,19 @@ def validate_source(source):
     require(digest({k: v for k, v in data.items() if k not in ('policySHA256', 'orchestrationRevision')}) == data['policySHA256'], 'IMAGE_POLICY_DIGEST_MISMATCH')
     require(name in (SOURCE, SOURCE+'-'+data['policySHA256'][:32]), 'IMAGE_POLICY_NAME_DIGEST_MISMATCH')
     require(re.fullmatch(r'[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}', data['nodeReadbackImage']) and '://' not in data['nodeReadbackImage'] and not data['nodeReadbackImage'].endswith('0'*64), 'PINNED_PROVIDER_IMAGE_REQUIRED')
+    if PREPARATION_REPOSITORY in data:
+        require(re.fullmatch(r'[a-z0-9][a-z0-9./:_-]*/roles', data[PREPARATION_REPOSITORY]) and
+                '://' not in data[PREPARATION_REPOSITORY], 'INVALID_PREPARATION_PROMOTED_REPOSITORY')
     require(re.fullmatch('[1-9][0-9]{0,8}', data['roleRuntimeContractRevision']) and data['providerAppArmorProfile'] in ('', PROFILE), 'PROVIDER_SANDBOX_SOURCE_CONTRACT_REJECTED')
     return source
 
 
-def projection(source, profile):
+def projection(source, profile, *, legacy=False):
     require(profile in ('', PROFILE), 'PROVIDER_APPARMOR_PROFILE_REJECTED')
     data = {k: source['data'][k] for k in FIELDS}
     data['providerAppArmorProfile'] = profile
+    if not legacy and PREPARATION_REPOSITORY in source['data']:
+        data[PREPARATION_REPOSITORY] = source['data'][PREPARATION_REPOSITORY]
     sha = digest({'data': data, 'source_image_policy_sha256': source['data']['policySHA256']})
     return {'apiVersion': 'v1', 'kind': 'ConfigMap', 'metadata': {'name': PREFIX+sha[:32], 'namespace': 'kodex-system',
         'labels': {'app.kubernetes.io/name': 'kodex-provider-sandbox', 'app.kubernetes.io/part-of': 'kodex', 'kodex.dev/owner-intent': 'true', LABEL: 'v1'},
@@ -102,7 +108,8 @@ def active(resources):
     require(len(selected) == 1 and reference['name'] == selected[0]['metadata']['name'], 'EXACT_PROVIDER_PROFILE_PROJECTION_REQUIRED')
     current = selected[0]
     profile = current.get('data', {}).get('providerAppArmorProfile')
-    require(profile in ('', PROFILE) and current == projection(source, profile), 'PROVIDER_PROFILE_PROJECTION_DRIFT')
+    require(profile in ('', PROFILE) and current in (projection(source, profile), projection(source, profile, legacy=True)),
+            'PROVIDER_PROFILE_PROJECTION_DRIFT')
     require(marker == current['metadata']['annotations'][DIGEST], 'PROVIDER_PROFILE_DEPLOYMENT_DIGEST_DRIFT')
     return profile
 
@@ -152,7 +159,8 @@ def rebase(resources, previous):
         return copy.deepcopy(resources)
     profile = active(previous)
     require(profile is not None, 'EXACT_PROVIDER_PROFILE_PROJECTION_REQUIRED')
-    before = projection(source_policy(previous), profile)
+    _, _, previous_reference = targets(previous)
+    before = one(previous, 'ConfigMap', previous_reference['name'])
     current = one(resources, 'ConfigMap', before['metadata']['name'])
     require(current == before, 'PROVIDER_PROFILE_OVERLAY_DRIFT')
     result = copy.deepcopy(resources)
@@ -186,7 +194,8 @@ def reconcile_policy(resources):
     require(len(candidates) == 1, 'EXACT_PROVIDER_PROFILE_SOURCE_REQUIRED')
     old = validate_source(one(result, 'ConfigMap', candidates[0]['metadata']['name']))
     profile = current.get('data', {}).get('providerAppArmorProfile')
-    require(current == projection(old, profile), 'PROVIDER_PROFILE_PROJECTION_DRIFT')
+    require(current in (projection(old, profile), projection(old, profile, legacy=True)),
+            'PROVIDER_PROFILE_PROJECTION_DRIFT')
     binding = one(result, 'ValidatingAdmissionPolicyBinding', BINDING, '')
     require(binding.get('spec', {}).get('paramRef', {}).get('name') in
             (current['metadata']['name'], source['metadata']['name']), 'PROVIDER_PROFILE_UNKNOWN_BINDING')

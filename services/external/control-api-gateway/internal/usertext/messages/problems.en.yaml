@@ -8,6 +8,18 @@ RUNTIME_STARTUP_TIMEOUT:
   other: "The runtime did not become ready before its startup deadline. The run stopped without an automatic retry."
 INTERNAL:
   other: Internal error
+RUNTIME_PREPARING_IMAGES:
+  other: "Preparing images. Execution will start automatically."
+RUNTIME_IMAGE_PREPARATION_REGISTRY_UNAVAILABLE:
+  other: "The image could not be pulled from the registry. Retry the run when access is restored."
+RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED:
+  other: "The image failed its pre-execution check. Check the image admission status in the environment settings."
+RUNTIME_IMAGE_PREPARATION_NODE_CHANGED:
+  other: "The assigned node became unavailable while preparing the image."
+RUNTIME_IMAGE_PREPARATION_DEADLINE_EXCEEDED:
+  other: "Image preparation timed out before execution started."
+RUNTIME_IMAGE_PREPARATION_WORKSPACE_UNAVAILABLE:
+  other: "The placement of the run's workspace could not be verified."
 AUTOMATION_VARIABLE_NAME:
   other: Automation name
 PROJECT_ASSISTANT_ROLE:

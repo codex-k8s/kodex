@@ -18,6 +18,30 @@ export const serverTokenTranslations = {
     "Исполнитель не успел подготовиться. Запуск остановлен без автоматического повтора.",
     "The runtime did not become ready before its startup deadline. The run stopped without an automatic retry.",
   ],
+  RUNTIME_PREPARING_IMAGES: [
+    "Подготовка образов. Исполнение начнётся автоматически.",
+    "Preparing images. Execution will start automatically.",
+  ],
+  RUNTIME_IMAGE_PREPARATION_REGISTRY_UNAVAILABLE: [
+    "Не удалось загрузить образ из реестра. Повторите запуск после восстановления доступа.",
+    "The image could not be pulled from the registry. Retry the run when access is restored.",
+  ],
+  RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED: [
+    "Образ не прошёл проверку перед запуском. Проверьте допуск образа в настройках окружения.",
+    "The image failed its pre-execution check. Check the image admission status in the environment settings.",
+  ],
+  RUNTIME_IMAGE_PREPARATION_NODE_CHANGED: [
+    "Нода для запуска стала недоступна во время подготовки образа.",
+    "The assigned node became unavailable while preparing the image.",
+  ],
+  RUNTIME_IMAGE_PREPARATION_DEADLINE_EXCEEDED: [
+    "Истекло время подготовки образов. Исполнение не началось.",
+    "Image preparation timed out before execution started.",
+  ],
+  RUNTIME_IMAGE_PREPARATION_WORKSPACE_UNAVAILABLE: [
+    "Не удалось подтвердить, где размещена рабочая папка для запуска.",
+    "The placement of the run's workspace could not be verified.",
+  ],
   WORKLOAD_STARTING: ["Подготовка исполнителя", "Preparing execution runtime"],
   INTEGRATION_APPROVAL_REVOKED: [
     "Временное разрешение отозвано; новые действия требуют согласования",
