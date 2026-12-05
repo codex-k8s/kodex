@@ -139,7 +139,7 @@ class ObservationTests(unittest.TestCase):
 
 
 class InstallerTests(unittest.TestCase):
-    def run_installer(self, directory, *, action='upgrade', fail_check=0):
+    def installer_fixture(self, directory, *, interruption=''):
         source = Path(__file__).resolve().parent
         installer = directory / 'tools' / 'install'
         installer.mkdir(parents=True)
@@ -155,6 +155,13 @@ class InstallerTests(unittest.TestCase):
 set -eu
 [[ "$1" == --context && "$2" == synthetic-context && "$3" == --mode ]]
 printf 'deploy:%s\n' "$4" >> "$QUEUE_FIXTURE_LOG"
+case "$4:$QUEUE_FIXTURE_INTERRUPTION" in
+    prepare-preflight:before-upgrade) exit 75 ;;
+    upgrade:after-upgrade) touch "$QUEUE_FIXTURE_STATE"; exit 75 ;;
+    readback:before-upgrade|readback:after-upgrade)
+        [[ -f "$QUEUE_FIXTURE_STATE" ]] || { printf 'Prepared release is not serving\n' >&2; exit 76; }
+        ;;
+esac
 """)
         executable(binaries / 'kubectl', """#!/bin/bash
 set -eu
@@ -226,29 +233,47 @@ elif script not in {
             path.write_text(body)
             path.chmod(0o600)
         render_sha = completion.digest(render.read_bytes())
-        arguments = [
-            'bash', str(installer / 'portable-release.sh'), '--mode', action,
-            '--render', str(render), '--render-sha256', render_sha,
-            '--context', 'synthetic-context', '--kubeconfig', str(kubeconfig),
-            '--expected-cluster-uid', SCOPE['cluster_uid'], '--expected-installation-namespace', SCOPE['namespace_uid'],
-            '--bootstrap-completion-receipt', str(prior), '--bootstrap-completion-sha256', completion.digest(prior.read_bytes()),
-            '--allow-reconciled-bootstrap-completion',
-            '--parked-queue-receipt', str(source_receipt), '--parked-queue-sha256', completion.digest(source_receipt.read_bytes()),
-        ]
-        if action == 'upgrade':
-            arguments += ['--preimage-directory', str(preimage)]
         environment = os.environ | {
             'PATH': str(binaries) + os.pathsep + os.environ['PATH'],
             'PYTHONPATH': str(source),
             'QUEUE_FIXTURE_DIR': str(directory), 'QUEUE_FIXTURE_LOG': str(log),
-            'QUEUE_FIXTURE_RENDER_SHA': render_sha, 'QUEUE_FIXTURE_FAIL_CHECK': str(fail_check),
+            'QUEUE_FIXTURE_RENDER_SHA': render_sha,
+            'QUEUE_FIXTURE_INTERRUPTION': interruption,
+            'QUEUE_FIXTURE_STATE': str(directory / 'prepared-release-serving'),
         }
-        result = subprocess.run(arguments, env=environment, capture_output=True, text=True, timeout=12)
-        return result, log.read_text().splitlines(), preimage, source_receipt
+
+        def invoke(action='upgrade', *, fail_check=0, recover=False, extra=()):
+            arguments = [
+                'bash', str(installer / 'portable-release.sh'), '--mode', action,
+                '--render-sha256', render_sha,
+                '--context', 'synthetic-context', '--kubeconfig', str(kubeconfig),
+                '--expected-cluster-uid', SCOPE['cluster_uid'], '--expected-installation-namespace', SCOPE['namespace_uid'],
+            ]
+            if recover:
+                arguments += ['--readback-upgrade-from', str(preimage)]
+            else:
+                arguments += [
+                    '--render', str(render), '--bootstrap-completion-receipt', str(prior),
+                    '--bootstrap-completion-sha256', completion.digest(prior.read_bytes()),
+                    '--allow-reconciled-bootstrap-completion', '--parked-queue-receipt', str(source_receipt),
+                    '--parked-queue-sha256', completion.digest(source_receipt.read_bytes()),
+                ]
+                if action == 'upgrade':
+                    arguments += ['--preimage-directory', str(preimage)]
+            before = len(log.read_text().splitlines()) if log.exists() else 0
+            result = subprocess.run(
+                [*arguments, *extra], env=environment | {'QUEUE_FIXTURE_FAIL_CHECK': str(fail_check)},
+                capture_output=True, text=True, timeout=12,
+            )
+            after = log.read_text().splitlines() if log.exists() else []
+            return result, after[before:]
+
+        return invoke, preimage, source_receipt
 
     def test_guarded_upgrade_captures_preimage_and_verifies_each_phase(self):
         with tempfile.TemporaryDirectory() as temporary:
-            result, log, preimage, source = self.run_installer(Path(temporary))
+            invoke, preimage, source = self.installer_fixture(Path(temporary))
+            result, log = invoke()
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(log, ['queue:verify', 'queue:verify', 'deploy:prepare-preflight', 'queue:verify',
                                    'deploy:preflight', 'queue:verify', 'deploy:upgrade', 'deploy:readback', 'queue:verify'])
@@ -260,19 +285,75 @@ elif script not in {
     def test_guarded_upgrade_rejects_drift_before_first_effect_and_after_readback(self):
         for check in (2, 5):
             with self.subTest(check=check), tempfile.TemporaryDirectory() as temporary:
-                result, log, preimage, _ = self.run_installer(Path(temporary), fail_check=check)
+                invoke, preimage, _ = self.installer_fixture(Path(temporary))
+                result, log = invoke(fail_check=check)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn('PARKED_QUEUE_CHANGED', result.stderr)
                 self.assertNotIn('PARKED_QUEUE_VERIFIED', result.stdout)
                 self.assertEqual('deploy:prepare-preflight' in log, check == 5)
                 self.assertEqual((preimage / 'upgrade-started.sha256').is_file(), check == 5)
 
-    def test_interrupted_upgrade_readback_has_no_mutating_phases(self):
+    def test_interrupted_upgrade_readback_reuses_saved_evidence_without_retry(self):
+        for interruption, readback_code in (('before-upgrade', 76), ('after-upgrade', 0)):
+            with self.subTest(interruption=interruption), tempfile.TemporaryDirectory() as temporary:
+                invoke, preimage, source_receipt = self.installer_fixture(Path(temporary), interruption=interruption)
+                interrupted, calls = invoke()
+                self.assertEqual(interrupted.returncode, 75, interrupted.stderr)
+                self.assertIn('Keep maintenance enabled until readback succeeds', interrupted.stderr)
+                self.assertEqual(calls.count('deploy:upgrade'), int(interruption == 'after-upgrade'))
+                self.assertIn('deploy:prepare-preflight', calls)
+                self.assertNotIn('deploy:readback', calls)
+                pinned = {path.name: path.read_bytes() for path in preimage.iterdir() if path.is_file()}
+                source_receipt.unlink()
+                recovered, calls = invoke('readback', recover=True)
+                self.assertEqual(recovered.returncode, readback_code, recovered.stderr)
+                self.assertEqual(calls, ['queue:verify', 'deploy:readback'] + (
+                    ['queue:verify'] if readback_code == 0 else []))
+                self.assertEqual('PARKED_QUEUE_VERIFIED' in recovered.stdout, readback_code == 0)
+                self.assertEqual(
+                    {path.name: path.read_bytes() for path in preimage.iterdir() if path.is_file()}, pinned)
+
+    def test_recovery_rejects_mixed_inputs_and_unconfirmed_intent(self):
         with tempfile.TemporaryDirectory() as temporary:
-            result, log, preimage, _ = self.run_installer(Path(temporary), action='readback')
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(log, ['queue:verify', 'deploy:readback', 'queue:verify'])
-            self.assertFalse(preimage.exists())
+            invoke, preimage, _ = self.installer_fixture(Path(temporary), interruption='after-upgrade')
+            self.assertEqual(invoke()[0].returncode, 75)
+            for action, extra in (
+                ('upgrade', ()), ('readback', ('--render-sha256', 'd' * 64)),
+                ('readback', ('--render', str(preimage / 'candidate-render.yaml'))),
+                ('readback', ('--expected-cluster-uid', '33333333-3333-3333-3333-333333333333')),
+            ):
+                with self.subTest(action=action, extra=extra):
+                    result, calls = invoke(action, recover=True, extra=extra)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(calls, [])
+            (preimage / 'upgrade-started.sha256').unlink()
+            result, calls = invoke('readback', recover=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('Guarded upgrade recovery', result.stderr)
+            self.assertEqual(calls, [])
+
+    def test_recovery_rejects_changed_preimage_bytes_and_linked_digests(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            invoke, preimage, _ = self.installer_fixture(directory, interruption='after-upgrade')
+            self.assertEqual(invoke()[0].returncode, 75)
+            for name in ('candidate-render.yaml', 'bootstrap-completion-input.json', 'parked-queue.json'):
+                with self.subTest(name=name):
+                    path = preimage / name
+                    original = path.read_bytes()
+                    path.write_bytes(original + b'\n')
+                    result, calls = invoke('readback', recover=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(calls, [])
+                    path.write_bytes(original)
+            digest = preimage / 'bootstrap-completion-input.sha256'
+            outside = directory / 'copied-digest'
+            digest.rename(outside)
+            digest.symlink_to(outside)
+            result, calls = invoke('readback', recover=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Guarded upgrade recovery', result.stderr)
+            self.assertEqual(calls, [])
 
 
 if __name__ == '__main__':
