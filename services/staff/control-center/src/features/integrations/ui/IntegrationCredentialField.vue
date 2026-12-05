@@ -18,6 +18,10 @@ const props = defineProps<{
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 const fieldPrefix = `integration-credential-${useId()}`;
 const helpId = `${fieldPrefix}-help`;
+const errorId = `${fieldPrefix}-error`;
+const describedBy = computed(() =>
+  props.invalid ? `${helpId} ${errorId}` : helpId,
+);
 const { t, locale } = useI18n();
 const presented = computed(() =>
   connectionCredentialText(
@@ -51,13 +55,13 @@ const help = computed(
 </script>
 
 <template>
-  <label class="field field--wide card credential-boundary">
-    <span class="credential-field__heading">
+  <div class="field field--wide card credential-boundary">
+    <label :for="fieldPrefix" class="credential-field__heading">
       <strong>{{ label }}</strong>
       <code v-if="credentialSecretKey" aria-hidden="true">{{
         credentialSecretKey
       }}</code>
-    </span>
+    </label>
     <textarea
       v-if="multiline"
       :id="fieldPrefix"
@@ -72,7 +76,7 @@ const help = computed(
       spellcheck="false"
       :disabled="disabled"
       :aria-invalid="invalid || undefined"
-      :aria-describedby="helpId"
+      :aria-describedby="describedBy"
       @input="
         emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)
       "
@@ -91,16 +95,16 @@ const help = computed(
       spellcheck="false"
       :disabled="disabled"
       :aria-invalid="invalid || undefined"
-      :aria-describedby="helpId"
+      :aria-describedby="describedBy"
       @input="
         emit('update:modelValue', ($event.target as HTMLInputElement).value)
       "
     />
     <small :id="helpId">{{ help }}</small>
-    <small v-if="invalid" class="field-error">
+    <small v-if="invalid" :id="errorId" class="field-error">
       {{ $t("integrations.credentialRequired") }}
     </small>
-  </label>
+  </div>
 </template>
 
 <style scoped>

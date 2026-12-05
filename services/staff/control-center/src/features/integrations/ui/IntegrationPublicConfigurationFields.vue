@@ -24,39 +24,46 @@ const emit = defineEmits<{ change: [key: string, value: string] }>();
 const fieldPrefix = `integration-configuration-${useId()}`;
 const { locale } = useI18n();
 const presentedFields = computed(() =>
-  props.fields.map((field) => ({
-    field,
-    text: connectionFieldText(field, locale.value, props.definitionName),
-    options: field.allowedValues?.length
-      ? field.allowedValues
-      : field.valueType === "BOOLEAN"
-        ? ["true", "false"]
-        : [],
-  })),
+  props.fields.map((field) => {
+    const id = `${fieldPrefix}-${field.key}`;
+    const error = props.submitted ? props.problems[field.key] : undefined;
+    return {
+      field,
+      id,
+      error,
+      describedBy: error ? `${id}-help ${id}-error` : `${id}-help`,
+      text: connectionFieldText(field, locale.value, props.definitionName),
+      options: field.allowedValues?.length
+        ? field.allowedValues
+        : field.valueType === "BOOLEAN"
+          ? ["true", "false"]
+          : [],
+    };
+  }),
 );
 </script>
 
 <template>
-  <label
-    v-for="{ field, text, options } in presentedFields"
+  <div
+    v-for="{ field, id, text, options, error, describedBy } in presentedFields"
     :key="field.key"
     class="field field--wide"
   >
-    <span class="integration-field__heading">
+    <label :for="id" class="integration-field__heading">
       <span>{{ text.label }}</span>
       <code class="integration-field__key" aria-hidden="true">{{
         field.key
       }}</code>
-    </span>
+    </label>
     <select
       v-if="options.length"
-      :id="`${fieldPrefix}-${field.key}`"
-      :name="`${fieldPrefix}-${field.key}`"
+      :id="id"
+      :name="id"
       :value="values[field.key] ?? ''"
       :required="field.required"
       :disabled="disabled"
-      :aria-invalid="submitted && Boolean(problems[field.key])"
-      :aria-describedby="`${fieldPrefix}-${field.key}-help`"
+      :aria-invalid="Boolean(error)"
+      :aria-describedby="describedBy"
       @change="
         emit('change', field.key, ($event.target as HTMLSelectElement).value)
       "
@@ -72,8 +79,8 @@ const presentedFields = computed(() =>
     </select>
     <input
       v-else
-      :id="`${fieldPrefix}-${field.key}`"
-      :name="`${fieldPrefix}-${field.key}`"
+      :id="id"
+      :name="id"
       :value="values[field.key] ?? ''"
       :type="field.valueType === 'URL' ? 'url' : 'text'"
       :inputmode="field.valueType === 'INTEGER' ? 'numeric' : undefined"
@@ -83,24 +90,24 @@ const presentedFields = computed(() =>
         field.maximumLength ?? (field.valueType === 'URL' ? 2048 : 500)
       "
       :disabled="disabled"
-      :aria-invalid="submitted && Boolean(problems[field.key])"
-      :aria-describedby="`${fieldPrefix}-${field.key}-help`"
+      :aria-invalid="Boolean(error)"
+      :aria-describedby="describedBy"
       autocomplete="off"
       @input="
         emit('change', field.key, ($event.target as HTMLInputElement).value)
       "
     />
-    <small :id="`${fieldPrefix}-${field.key}-help`">
+    <small :id="`${id}-help`">
       {{ text.help }}
       <IntegrationIntegerBounds :field="field" />
       <template v-if="field.valueType === 'STRING_LIST'">
         {{ $t("assistant.planEditor.connectionListHint") }}
       </template>
     </small>
-    <small v-if="submitted && problems[field.key]" class="field-error">
-      {{ problems[field.key] }}
+    <small v-if="error" :id="`${id}-error`" class="field-error">
+      {{ error }}
     </small>
-  </label>
+  </div>
 </template>
 
 <style scoped>
