@@ -737,7 +737,7 @@ onBeforeUnmount(() => {
         </div>
       </section>
       <div v-else class="automations-workspace__layout">
-        <div ref="listRoot" class="automations-list" role="list">
+        <div ref="listRoot" class="automations-list">
           <div class="automations-list__head desktop-only" aria-hidden="true">
             <span>{{ $t("common.name") }} · {{ custom.target }}</span>
             <span>{{ custom.schedule }}</span>
@@ -753,55 +753,69 @@ onBeforeUnmount(() => {
             <strong>{{ custom.noMatches }}</strong>
             <span>{{ custom.noMatchesText }}</span>
           </p>
-          <button
-            v-for="schedule in filteredSchedules"
-            :key="schedule.ref"
-            class="automation-row"
-            :class="{
-              'automation-row--selected': selectedRef === schedule.ref,
-            }"
-            type="button"
-            role="listitem"
-            @click="selectSchedule(schedule.ref)"
-            @dblclick="openEdit(schedule)"
-          >
-            <span class="automation-row__identity">
-              <EntityIcon kind="AUTOMATION" :size="16" />
-              <span class="automation-row__identity-copy">
-                <strong>{{ schedule.name }}</strong>
-                <small>
-                  <Bot
-                    v-if="schedule.target.type === 'AGENT'"
-                    :size="14"
-                    aria-hidden="true"
+          <div v-else role="list">
+            <div
+              v-for="schedule in filteredSchedules"
+              :key="schedule.ref"
+              role="listitem"
+            >
+              <button
+                class="automation-row"
+                :class="{
+                  'automation-row--selected': selectedRef === schedule.ref,
+                }"
+                type="button"
+                :aria-current="
+                  selectedRef === schedule.ref ? 'true' : undefined
+                "
+                @click="selectSchedule(schedule.ref)"
+                @dblclick="openEdit(schedule)"
+              >
+                <span class="automation-row__identity">
+                  <EntityIcon kind="AUTOMATION" :size="16" />
+                  <span class="automation-row__identity-copy">
+                    <strong>{{ schedule.name }}</strong>
+                    <small>
+                      <Bot
+                        v-if="schedule.target.type === 'AGENT'"
+                        :size="14"
+                        aria-hidden="true"
+                      />
+                      <Workflow v-else :size="14" aria-hidden="true" />
+                      {{ schedule.target.displayName }}
+                    </small>
+                  </span>
+                </span>
+                <span class="automation-row__schedule">
+                  <strong>{{ scheduleLabel(schedule) }}</strong>
+                  <small>{{ schedule.timezone }}</small>
+                </span>
+                <span class="automation-row__state">
+                  <StatusBadge
+                    :state="schedule.state"
+                    :label="statusLabel(schedule)"
                   />
-                  <Workflow v-else :size="14" aria-hidden="true" />
-                  {{ schedule.target.displayName }}
-                </small>
-              </span>
-            </span>
-            <span class="automation-row__schedule">
-              <strong>{{ scheduleLabel(schedule) }}</strong>
-              <small>{{ schedule.timezone }}</small>
-            </span>
-            <span class="automation-row__state">
-              <StatusBadge
-                :state="schedule.state"
-                :label="statusLabel(schedule)"
-              />
-              <small class="mono">v{{ schedule.version }}</small>
-            </span>
-            <span class="automation-row__next">
-              {{
-                schedule.state === "ACTIVE" && schedule.nextRunAt
-                  ? formatDate(schedule.nextRunAt)
-                  : "—"
-              }}
-            </span>
-            <span class="automation-row__outcome">{{
-              outcomeLabel(schedule.lastOutcome)
-            }}</span>
-          </button>
+                  <small class="mono">v{{ schedule.version }}</small>
+                </span>
+                <span class="automation-row__next">
+                  <span class="automation-row__fact-label">
+                    {{ $t("automations.nextRun") }}
+                  </span>
+                  {{
+                    schedule.state === "ACTIVE" && schedule.nextRunAt
+                      ? formatDate(schedule.nextRunAt)
+                      : "—"
+                  }}
+                </span>
+                <span class="automation-row__outcome">
+                  <span class="automation-row__fact-label">{{
+                    custom.lastResult
+                  }}</span>
+                  {{ outcomeLabel(schedule.lastOutcome) }}
+                </span>
+              </button>
+            </div>
+          </div>
           <div ref="listSentinel" class="automation-list-sentinel">
             <LoaderCircle
               v-if="moreLoading"
@@ -1179,9 +1193,10 @@ onBeforeUnmount(() => {
   grid-template-columns: minmax(0, 1fr) minmax(340px, 28vw);
 }
 .automations-list {
-  min-width: 700px;
+  min-width: 0;
   max-height: 72vh;
   overflow: auto;
+  container: automation-list / inline-size;
 }
 .automations-list__head,
 .automation-row {
@@ -1259,6 +1274,29 @@ onBeforeUnmount(() => {
 .automation-row__state {
   display: grid;
   gap: 4px;
+}
+.automation-row__fact-label {
+  display: none;
+}
+@container automation-list (max-width: 840px) {
+  .automations-list__head {
+    display: none;
+  }
+  .automation-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 7px 14px;
+    padding-block: 12px;
+  }
+  .automation-row__identity {
+    grid-column: 1 / -1;
+  }
+  .automation-row__state {
+    justify-items: end;
+  }
+  .automation-row__fact-label {
+    display: block;
+    color: var(--subtle);
+  }
 }
 .automation-list-sentinel {
   display: flex;
@@ -1474,19 +1512,8 @@ onBeforeUnmount(() => {
     overflow: visible;
   }
   .automation-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 7px 10px;
     min-height: 132px;
     padding: 12px 2px;
-  }
-  .automation-row__identity {
-    grid-column: 1 / -1;
-  }
-  .automation-row__state {
-    grid-column: 2;
-    grid-row: 2;
-    justify-items: end;
   }
   .automation-row__next {
     grid-column: 1 / -1;

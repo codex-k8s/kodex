@@ -18,6 +18,7 @@ import {
 import { syntheticCatalogRun } from "./fixtures/catalog-run";
 import { permittedRequest } from "./ui-acceptance-proof";
 import { syntheticRuntimeConfig } from "./synthetic-runtime-route";
+import type { Schedule } from "../src/shared/api/generated/openapi/types.gen";
 const project = "project_fixture";
 const runtime = syntheticRuntimeConfig();
 const shell = (body: string) =>
@@ -77,7 +78,9 @@ async function component(
         : url.pathname;
     const response = await route.fetch({
       url: `http://127.0.0.1:43122${path}`,
-      maxRetries: 0,
+      maxRetries: 2,
+      maxRedirects: 0,
+      timeout: 15_000,
     });
     await route.fulfill({ response });
   });
@@ -480,5 +483,96 @@ test("populated: grouped runs read four independent server cursors", async ({
       version: 1,
     }),
   ).toMatchObject({ independentCursors: 4, exactServerCursors: true });
+  expect(writes()).toBe(0);
+});
+
+test("заполненный список автоматизаций помещается рядом с деталями", async ({
+  page,
+}) => {
+  const items = ["Daily operations", "Weekly operations"].map(
+    (name, index): Schedule => {
+      const digest = "a".repeat(64);
+      const definition = {
+        name,
+        target: {
+          type: "AGENT",
+          ref: "agent_layout",
+          version: 1,
+          displayName: "Support specialist with a longer display name",
+        },
+        preset: "CUSTOM",
+        cronExpression: "0 18 * * 5",
+        timezone: "Europe/Saratov",
+        input: {},
+        sessionPolicy: "NEW_EACH_RUN",
+        notificationPolicy: "CONTROL_CENTER_ONLY",
+        dstGapPolicy: "SHIFT_FORWARD",
+        dstFoldPolicy: "RUN_ONCE_EARLIEST",
+        misfirePolicy: "SKIP",
+        overlapPolicy: "FORBID",
+        targetVersion: 1,
+        targetDigest: digest,
+        automationText: "Fixture task",
+        promptInputs: {},
+      } satisfies Omit<
+        Schedule["currentRevision"],
+        "ref" | "revision" | "digest" | "createdAt"
+      >;
+      return {
+        ...definition,
+        ref: `schedule_layout_${String(index)}`,
+        projectRef: project,
+        state: "ACTIVE",
+        version: 1,
+        nextRunAt: "2026-12-11T14:00:00Z",
+        lastOutcome: "SUCCEEDED",
+        nextActions: ["EDIT"],
+        currentRevision: {
+          ...definition,
+          ref: `revision_layout_${String(index)}`,
+          revision: 1,
+          digest,
+          createdAt: "2026-12-05T06:00:00Z",
+        },
+      };
+    },
+  );
+  await page.addInitScript((schedules) => {
+    Object.defineProperty(window, "fixtureAutomationSchedules", {
+      value: schedules,
+    });
+  }, items);
+  const writes = await component(page, () => undefined);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`/projects/${project}/automations`);
+  const list = page.getByRole("list");
+  const selected = list.getByRole("button", { name: /^Weekly operations/ });
+  await expect(selected).toBeVisible();
+  await selected.focus();
+  await page.keyboard.press("Enter");
+  await expect(selected).toHaveAttribute("aria-current", "true");
+  const details = page.locator(".automation-details");
+  await expect(
+    details.getByRole("heading", { name: "Weekly operations", exact: true }),
+  ).toBeVisible();
+  for (const width of [1280, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect
+      .poll(async () => {
+        const listPanel = page.locator(".automations-list");
+        const listBox = await listPanel.boundingBox();
+        const detailBox = await details.boundingBox();
+        const fits = await listPanel.evaluate(
+          (element) => element.scrollWidth <= element.clientWidth,
+        );
+        return (
+          fits &&
+          listBox !== null &&
+          detailBox !== null &&
+          listBox.x + listBox.width <= detailBox.x + 1
+        );
+      })
+      .toBe(true);
+  }
   expect(writes()).toBe(0);
 });

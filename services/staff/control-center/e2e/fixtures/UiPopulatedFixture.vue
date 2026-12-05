@@ -5,8 +5,10 @@ import CodeEditor from "../../src/shared/ui/CodeEditor.vue";
 import VfsBrowser from "../../src/features/files/VfsBrowser.vue";
 import RunsPage from "../../src/pages/RunsPage.vue";
 import AssistantWorkspace from "../../src/features/assistant/components/AssistantWorkspace.vue";
+import AutomationsWorkspace from "../../src/features/automations/AutomationsWorkspace.vue";
 import { usePlatformStore } from "../../src/features/platform/store";
 import { runLaneStates } from "../../src/features/workboard/run-board";
+import type { Schedule } from "../../src/shared/api/generated/openapi/types.gen";
 import { selectProjectRef } from "../../src/shared/project-context";
 import { syntheticCatalogRun } from "./catalog-run";
 const route = useRoute();
@@ -31,6 +33,20 @@ if (runsProject && route.path.endsWith("/runs")) {
       gates: [],
       gatesPage: {},
     },
+  });
+}
+const automationProject = projectRef.value;
+const automationItems = (
+  window as Window & { fixtureAutomationSchedules?: Schedule[] }
+).fixtureAutomationSchedules;
+if (
+  automationProject &&
+  automationItems &&
+  route.path.endsWith("/automations")
+) {
+  selectProjectRef(automationProject);
+  usePlatformStore().applyPlatformSnapshot("SCHEDULE", automationProject, {
+    catalog: { schedules: automationItems, page: {} },
   });
 }
 const context = computed(() => ({
@@ -61,6 +77,12 @@ const context = computed(() => ({
       :project-ref="projectRef"
     />
     <RunsPage v-else-if="route.path.endsWith('/runs')" />
+    <div
+      v-else-if="projectRef && route.path.endsWith('/automations')"
+      class="automation-layout-fixture"
+    >
+      <AutomationsWorkspace :project-ref="projectRef" />
+    </div>
     <AssistantWorkspace v-else :context="context" :project-ref="projectRef" />
   </div>
 </template>
@@ -75,5 +97,8 @@ const context = computed(() => ({
 }
 .page-header {
   padding: 8px;
+}
+.automation-layout-fixture {
+  margin-inline: 280px 40px;
 }
 </style>

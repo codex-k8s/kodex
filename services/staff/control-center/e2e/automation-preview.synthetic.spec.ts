@@ -221,7 +221,9 @@ for (const width of [390, 2900]) {
       const reopen = page.getByRole("button", {
         name: "Изменить автоматизацию",
       });
-      await editor.getByRole("textbox", { name: "Название" }).focus();
+      await expect(
+        editor.getByRole("textbox", { name: "Название" }),
+      ).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(editor).toHaveCount(0);
       await expect(discard).toHaveCount(0);

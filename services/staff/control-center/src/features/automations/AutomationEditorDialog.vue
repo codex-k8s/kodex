@@ -296,6 +296,7 @@ function submit(): void {
             required
             maxlength="160"
             autocomplete="off"
+            data-dialog-initial-focus
           />
         </label>
         <div class="automation-editor__target-grid">
