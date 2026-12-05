@@ -1,4 +1,5 @@
 import { installSyntheticCsrf } from "./fixtures/browser-session";
+import { forwardSyntheticStaticRequest } from "./synthetic-runtime-route";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import type {
   ProviderAccount,
@@ -408,10 +409,7 @@ async function install(
       await route.fulfill({ status: 404, json: {} });
       return;
     }
-    const response = await route.fetch({
-      url: `http://127.0.0.1:43122${url.pathname}${url.search}`,
-    });
-    await route.fulfill({ response });
+    await forwardSyntheticStaticRequest(route);
   });
   return {
     writes,
