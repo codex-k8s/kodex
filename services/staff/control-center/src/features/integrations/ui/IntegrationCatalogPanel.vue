@@ -146,6 +146,7 @@ function categoryLabel(category: string): string {
               <button
                 class="package-name"
                 type="button"
+                aria-haspopup="dialog"
                 :title="item.name"
                 @click="toggleDetails(item.key)"
               >
@@ -276,13 +277,20 @@ function categoryLabel(category: string): string {
                     </span>
                   </div>
                   <section class="configuration-schema">
-                    <h4>Схема подключения</h4>
+                    <h4>
+                      {{
+                        t("integrationsRedesign.fieldSchema.connectionTitle")
+                      }}
+                    </h4>
                     <IntegrationFieldSchema
                       v-if="item.definition.configurationFields.length"
                       :fields="item.definition.configurationFields"
+                      :definition-name="item.name"
                     />
                     <p v-else class="schema-empty">
-                      Публичная конфигурация для подключения не требуется.
+                      {{
+                        t("integrationsRedesign.fieldSchema.connectionEmpty")
+                      }}
                     </p>
                   </section>
                   <ul class="capability-list">
@@ -319,13 +327,19 @@ function categoryLabel(category: string): string {
                         </div>
                       </dl>
                       <section class="capability-inputs">
-                        <h5>Входные поля</h5>
+                        <h5>
+                          {{
+                            t("integrationsRedesign.fieldSchema.inputsTitle")
+                          }}
+                        </h5>
                         <IntegrationFieldSchema
                           v-if="capability.inputFields.length"
                           :fields="capability.inputFields"
                         />
                         <p v-else class="schema-empty">
-                          Входные поля отсутствуют.
+                          {{
+                            t("integrationsRedesign.fieldSchema.inputsEmpty")
+                          }}
                         </p>
                       </section>
                     </li>

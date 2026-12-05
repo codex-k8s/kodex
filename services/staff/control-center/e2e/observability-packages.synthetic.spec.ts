@@ -104,5 +104,29 @@ test("реальные shipped профили показывают явную о
     if (key.startsWith("loki-ruler"))
       await expect(chosen.locator('[name$="rule_namespace"]')).toHaveCount(1);
   }
+
+  const packageName = "Grafana — чтение dashboard";
+  const openDetails = page.getByRole("button", {
+    name: packageName,
+    exact: true,
+  });
+  await expect(openDetails).toHaveAttribute("aria-haspopup", "dialog");
+  await openDetails.click();
+  const details = page.getByRole("dialog", { name: packageName, exact: true });
+  await expect(
+    details.getByRole("heading", {
+      name: "Параметры подключения",
+    }),
+  ).toBeVisible();
+  const schema = details.locator(".configuration-schema");
+  await expect(schema.getByText(/^Адрес Grafana/)).toBeVisible();
+  await expect(schema.getByText("base_url", { exact: true })).toHaveCount(1);
+  await expect(details.getByText("PromQL", { exact: true })).toBeAttached();
+  await expect(
+    details.getByText("Операция не принимает параметры.").first(),
+  ).toBeAttached();
+  await page.keyboard.press("Escape");
+  await expect(details).toBeHidden();
+  await expect(openDetails).toBeFocused();
   expect(failures).toEqual([]);
 });

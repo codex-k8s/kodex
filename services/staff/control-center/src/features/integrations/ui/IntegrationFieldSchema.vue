@@ -1,13 +1,24 @@
 <script setup lang="ts">
+import { connectionFieldText } from "@/features/integrations/connection-field-text";
 import type { IntegrationConfigurationField } from "@/shared/api/generated/openapi/types.gen";
+import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import IntegrationIntegerBounds from "./IntegrationIntegerBounds.vue";
 import { integrationFieldTypeKey } from "./field-type";
 
-// Описание схемы общее для подключения и входов capability; сами поля остаются
-// неизменными server-owned данными. Компонент не редактирует и не исполняет их.
-defineProps<{ fields: readonly IntegrationConfigurationField[] }>();
-const { t } = useI18n();
+const props = defineProps<{
+  fields: readonly IntegrationConfigurationField[];
+  definitionName?: string;
+}>();
+const { locale, t } = useI18n();
+const presentedFields = computed(() =>
+  props.fields.map((field) => ({
+    field,
+    text: props.definitionName
+      ? connectionFieldText(field, locale.value, props.definitionName)
+      : field,
+  })),
+);
 
 function fieldType(field: IntegrationConfigurationField): string {
   return t(integrationFieldTypeKey(field.valueType));
@@ -16,15 +27,23 @@ function fieldType(field: IntegrationConfigurationField): string {
 
 <template>
   <dl class="field-schema">
-    <div v-for="field in fields" :key="field.key">
+    <div v-for="{ field, text } in presentedFields" :key="field.key">
       <dt>
-        <strong>{{ field.label }}</strong>
+        <strong v-if="text.label && text.label !== field.key">{{
+          text.label
+        }}</strong>
         <code>{{ field.key }}</code>
       </dt>
       <dd>
         <span class="type-token">{{ fieldType(field) }}</span>
-        <span>{{ field.required ? "обязательное" : "необязательное" }}</span>
-        <span>{{ field.help }}</span>
+        <span>{{
+          t(
+            field.required
+              ? "integrationsRedesign.fieldSchema.required"
+              : "integrationsRedesign.fieldSchema.optional",
+          )
+        }}</span>
+        <span v-if="text.help">{{ text.help }}</span>
         <IntegrationIntegerBounds :field="field" />
       </dd>
     </div>
@@ -58,6 +77,7 @@ function fieldType(field: IntegrationConfigurationField): string {
   overflow-wrap: anywhere;
   font-size: 0.72rem;
 }
+.field-schema code,
 .field-schema dd {
   color: var(--muted);
 }
