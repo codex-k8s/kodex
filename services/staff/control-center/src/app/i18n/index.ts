@@ -2894,7 +2894,7 @@ const ru = {
     previewReady: "Предпросмотр готов к безопасной загрузке.",
     previewUnavailable:
       "Для этого формата безопасный встроенный предпросмотр недоступен.",
-    binding: "Доступ сотрудников",
+    binding: "Прямой доступ сотрудников",
     bindingCount: "Связей: {count}",
     loadedOfTotal: "Загружено {loaded} из {total}",
     bindingTargetTotal: "Видимых сотрудников: {count}",
@@ -2908,7 +2908,7 @@ const ru = {
     },
     uploaded: "Загружен",
     bindingHint:
-      "Выберите сотрудников для доступа к источнику знаний. Подключение доступно только после успешной проверки файла.",
+      "Здесь можно дать доступ отдельным сотрудникам после проверки файла. Доступ через окружение настраивается в его папке.",
     agentFilesCapabilityRequired:
       "Сначала выдайте сотруднику возможность «Файлы» в его карточке.",
     noAgents: "Сначала создайте ИИ-сотрудника в этом Проекте.",
@@ -8234,7 +8234,7 @@ const en = {
     previewReady: "Preview is ready for secure loading.",
     previewUnavailable:
       "A safe built-in preview is unavailable for this format.",
-    binding: "Employee access",
+    binding: "Direct employee access",
     bindingCount: "Bindings: {count}",
     loadedOfTotal: "Loaded {loaded} of {total}",
     bindingTargetTotal: "Visible employees: {count}",
@@ -8248,7 +8248,7 @@ const en = {
     },
     uploaded: "Uploaded",
     bindingHint:
-      "Choose employees for knowledge access. Binding is available only after the file passes validation.",
+      "Grant access to individual employees after the file passes validation. Manage access through an environment in its folder.",
     agentFilesCapabilityRequired:
       "Grant the Files capability in the employee card first.",
     noAgents: "Create an AI employee in this Project first.",

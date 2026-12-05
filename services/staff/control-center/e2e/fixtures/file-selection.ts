@@ -357,7 +357,7 @@ export async function checkFileSelection(
     .getByRole("button", { name: "Развернуть список", exact: true })
     .click();
   const targetsDialog = page.getByRole("dialog", {
-    name: "Доступ сотрудников",
+    name: "Прямой доступ сотрудников",
     exact: true,
   });
   await expect(
