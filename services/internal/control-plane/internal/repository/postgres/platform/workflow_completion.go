@@ -3,7 +3,6 @@ package platform
 import (
 	"context"
 	_ "embed"
-	"errors"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	workflowservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/workflow"
@@ -261,15 +260,8 @@ func (repository *Repository) finishAcceptedServerWorkflowTx(ctx context.Context
 	if tx.QueryRow(ctx, queryCommandsResolvegateUpdateRootNodeState, root.ID, "SUCCEEDED").Scan(&nodeRef) != nil {
 		return errs.ErrUnavailable
 	}
-	var scheduleID string
-	err = tx.QueryRow(ctx, queryRuntimeCompleteexecutionUpdateScheduleOccurrencesStateLeaseRefFenceDigest, root.ID, "COMPLETED").Scan(&scheduleID)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return errs.ErrUnavailable
-	}
-	if err == nil {
-		if _, err := tx.Exec(ctx, queryRuntimeCompleteexecutionUpdateSchedulesLastRunAtUpdatedAt, scheduleID); err != nil {
-			return errs.ErrUnavailable
-		}
+	if err := repository.closeScheduleOccurrencesForRun(ctx, tx, current, root.ID, "SUCCEEDED"); err != nil {
+		return err
 	}
 	if _, err := repository.emitRunEvent(ctx, tx, current, root.ProjectID, root.ID, root.Ref, "RUN_STATE_CHANGED", nodeRef, "", "", "", "i18n:ROOT_PROCESS_COMPLETED", "SUCCEEDED", "SUCCEEDED"); err != nil {
 		return err

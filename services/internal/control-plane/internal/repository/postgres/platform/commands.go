@@ -3054,8 +3054,8 @@ func (repository *Repository) changeRun(ctx context.Context, tx pgx.Tx, scope sc
 		if _, err := tx.Exec(ctx, queryCommandsChangerunUpdateRuntimeLeasesStateUpdatedAt, rootRunID); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}
-		if _, err := tx.Exec(ctx, queryCommandsChangerunUpdateScheduleOccurrencesStateCancelled, rootRunID); err != nil {
-			return commandOutcome{}, errs.ErrUnavailable
+		if err := repository.closeScheduleOccurrencesForRun(ctx, tx, scope, rootRunID, "CANCELLED"); err != nil {
+			return commandOutcome{}, err
 		}
 		if _, err := tx.Exec(ctx, queryCommandsChangerunUpdateSessionTurnsStateCompletedAt, rootRunID); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
@@ -3478,6 +3478,9 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 	if !legacyRootClosed && contains([]string{"SUCCEEDED", "FAILED", "CANCELLED"}, runState) {
 		if err := tx.QueryRow(ctx, queryCommandsResolvegateUpdateRootNodeState, rootRunID, runState).Scan(&terminalRootNodeRef); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
+		}
+		if err := repository.closeScheduleOccurrencesForRun(ctx, tx, scope, rootRunID, runState); err != nil {
+			return commandOutcome{}, err
 		}
 		if err := repository.enqueueTerminalInteractionDeliveries(ctx, tx, scope, projectID, rootRunID); err != nil {
 			return commandOutcome{}, err

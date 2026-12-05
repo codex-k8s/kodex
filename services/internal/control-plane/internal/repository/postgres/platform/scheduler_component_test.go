@@ -2,12 +2,15 @@ package platform
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
@@ -15,6 +18,12 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
+
+// querySchedulerOutcomeEventCount counts durable invalidations in the exact project and schedule scope.
+// querySchedulerOutcomeEventCount считает сохранённые события в точной области проекта и расписания.
+//
+//go:embed testdata/sql/scheduler_outcome_event_count.sql
+var querySchedulerOutcomeEventCount string
 
 // testAutomationScheduler checks scheduler claim races, fresh retry attempts and immutable
 // occurrence input through expiry, dead letter, overlap and cancellation.
@@ -83,14 +92,30 @@ func testAutomationScheduler(t *testing.T, ctx context.Context, repository *Repo
 	}
 	schedule := newSchedule("continued", "CONTINUE_ONE", entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, map[string]any{})
 	testScheduleMaterializedPreview(t, ctx, repository, service, owner, schedule, false)
-	eventCount := func() int {
+	// Verify both the authoritative read and the number of committed invalidations.
+	// Проверяем авторитетное чтение и количество событий в подтверждённых транзакциях.
+	eventCount := func(scheduleRef string) int {
+		t.Helper()
 		var count int
-		if err := repository.pool.QueryRow(ctx, `SELECT count(*) FROM control_plane.outbox_events WHERE convert_from(payload,'UTF8')::jsonb->>'aggregateRef'=$1 AND convert_from(payload,'UTF8')::jsonb->>'eventName'='SCHEDULE_CHANGED'`, schedule.Ref).Scan(&count); err != nil {
-			t.Fatal(err)
+		if err := repository.pool.QueryRow(ctx, querySchedulerOutcomeEventCount, scheduleRef, project.Ref).Scan(&count); err != nil {
+			t.Fatal("count schedule outcome events", completionOutcomeClass(err))
 		}
 		return count
 	}
-	initialEvents := eventCount()
+	initialEvents := eventCount(schedule.Ref)
+	assertOutcome := func(expected *entity.Schedule, state string, totalEvents int) {
+		t.Helper()
+		current, err := service.GetSchedule(ctx, owner, expected.Ref)
+		if err != nil {
+			t.Fatalf("read schedule outcome %s: %v", state, completionOutcomeClass(err))
+		}
+		if count := eventCount(expected.Ref); count != totalEvents {
+			t.Errorf("schedule outcome %s has %d events, want %d", state, count, totalEvents)
+		}
+		if current.LastOutcome != state || current.Version != expected.Version {
+			t.Fatalf("schedule outcome/version: got %q/%d, want %q/%d", current.LastOutcome, current.Version, state, expected.Version)
+		}
+	}
 	makeDue(schedule, 7)
 	var wait sync.WaitGroup
 	var results [2][]map[string]any
@@ -105,7 +130,7 @@ func testAutomationScheduler(t *testing.T, ctx context.Context, repository *Repo
 		t.Fatalf("race did not elect one winner: counts=%d,%d errors=%v", len(results[0]), len(results[1]), failures)
 	}
 	first := append(results[0], results[1]...)[0]
-	if eventCount() != initialEvents+1 {
+	if eventCount(schedule.Ref) != initialEvents+1 {
 		t.Fatal("claim race did not emit exactly one atomic event")
 	}
 	if _, err := service.RenewScheduleOccurrence(ctx, owner, leaseInput(first)); !errors.Is(err, errs.ErrForbidden) {
@@ -126,11 +151,11 @@ func testAutomationScheduler(t *testing.T, ctx context.Context, repository *Repo
 		t.Fatal("retryable failure was not queued")
 	}
 	execute(command.FailScheduleOccurrence, failPrincipal, "fail-first", failedInput, nil)
-	if eventCount() != initialEvents+2 {
+	if eventCount(schedule.Ref) != initialEvents+2 {
 		t.Fatal("failure replay duplicated event")
 	}
 	second := claim()
-	if eventCount() != initialEvents+3 {
+	if eventCount(schedule.Ref) != initialEvents+3 {
 		t.Fatal("retry attempt has no atomic event")
 	}
 	if second["attempt"].(int32) != 2 || second["generation"].(int64) != 2 || stringMap(second, "occurrenceRef") != stringMap(first, "occurrenceRef") {
@@ -149,6 +174,7 @@ func testAutomationScheduler(t *testing.T, ctx context.Context, repository *Repo
 	if failures[0] != nil || failures[1] != nil || materialized[0].Run == nil || materialized[1].Run == nil || materialized[0].Run.Ref != materialized[1].Run.Ref {
 		t.Fatalf("materialize replay failed: %v", failures)
 	}
+	assertOutcome(schedule, "MATERIALIZED", initialEvents+4)
 	run := materialized[0].Run
 	var count int
 	if err := repository.pool.QueryRow(ctx, `SELECT count(*) FROM control_plane.schedule_occurrence_attempts attempt JOIN control_plane.runs run ON run.id=attempt.run_id JOIN control_plane.session_turns turn ON turn.id=attempt.turn_id AND turn.session_id=attempt.session_id WHERE run.ref=$1 AND attempt.state='MATERIALIZED'`, run.Ref).Scan(&count); err != nil || count != 1 {
@@ -174,6 +200,9 @@ func testAutomationScheduler(t *testing.T, ctx context.Context, repository *Repo
 		t.Fatal("runtime snapshot lost exact schedule provenance")
 	}
 	completeClaimedExecution(t, ctx, service, runtimeWorker, snapshot, "scheduler-runtime", false)
+	assertOutcome(schedule, "COMPLETED", initialEvents+5)
+	completeClaimedExecution(t, ctx, service, runtimeWorker, snapshot, "scheduler-runtime", false)
+	assertOutcome(schedule, "COMPLETED", initialEvents+5)
 	testScheduleMaterializedPreview(t, ctx, repository, service, owner, schedule, true)
 	var state string
 	if err := repository.pool.QueryRow(ctx, `SELECT state FROM control_plane.schedule_occurrences WHERE ref=$1`, stringMap(first, "occurrenceRef")).Scan(&state); err != nil || state != "COMPLETED" {
@@ -189,6 +218,7 @@ func testAutomationScheduler(t *testing.T, ctx context.Context, repository *Repo
 		t.Fatal("CONTINUE_ONE created another session")
 	}
 	cancelled := execute(command.CancelRun, owner, "cancel-continued", command.RunCommandInput{RunRef: continued.Ref, Reason: "Synthetic cancellation"}, &continued.Version).Run
+	assertOutcome(schedule, "CANCELLED", initialEvents+8)
 	retried := execute(command.RetryRun, owner, "retry-continued", command.RunCommandInput{RunRef: cancelled.Ref, Reason: "Synthetic retry"}, &cancelled.Version).Run
 	retryRuntime := execute(command.ClaimExecution, runtimeWorker, "retry-runtime", command.LeaseInput{WorkloadInstance: "scheduler-runtime", Limit: 1}, nil)
 	if len(retryRuntime.RuntimeItems) != 1 {
@@ -206,6 +236,7 @@ func testAutomationScheduler(t *testing.T, ctx context.Context, repository *Repo
 		t.Fatal("retry lost immutable schedule provenance or reused runtime revision")
 	}
 	completeClaimedExecution(t, ctx, service, runtimeWorker, retrySnapshot, "scheduler-retry", false)
+	assertOutcome(schedule, "CANCELLED", initialEvents+8)
 	disable(schedule, "disable-continued")
 
 	expiring := newSchedule("expiring", "NEW_EACH_RUN", entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, map[string]any{})
@@ -345,4 +376,71 @@ func testAutomationScheduler(t *testing.T, ctx context.Context, repository *Repo
 	}
 	testScheduleMaterializedPreview(t, ctx, repository, service, owner, processSchedule, true)
 	disable(processSchedule, "disable-process")
+
+	// Exercise the server workflow terminal transactions on real scheduler-owned occurrences.
+	// Проверяем завершение серверного процесса на срабатываниях штатного планировщика.
+	configureComponentArtifactScanner(t, repository)
+	agent = *execute(command.ChangeAgentCapability, owner, "server-report-grant", command.AgentBindingInput{
+		AgentRef: agent.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true,
+	}, &agent.Version).Agent
+	for _, scenario := range []struct {
+		key, outcome string
+		timeout      int32
+	}{
+		{key: "server-success", outcome: "COMPLETED", timeout: 120},
+		{key: "server-timeout", outcome: "FAILED", timeout: 3},
+	} {
+		definition := draft
+		definition.Name, definition.ExecutionMode, definition.TimeoutSeconds = scenario.key, "SERVER_DAG_V1", int64(scenario.timeout)
+		definition.Steps = []entity.WorkflowStep{{
+			Key: "report", Position: 1, Name: "Report", AgentRef: agent.Ref, Instructions: "Prepare report.md.",
+			ExpectedResult: "report.md", TimeoutSeconds: scenario.timeout,
+			RequiredCapabilityKeys: []string{runtimecontract.ArtifactCapability},
+			ResultRequirements:     []entity.WorkflowResultRequirement{{Key: "report", Kind: "ARTIFACT", FileName: "report.md", MediaType: "text/markdown"}},
+		}}
+		serverWorkflow := execute(command.CreateWorkflow, owner, scenario.key+"-workflow", command.WorkflowInput{
+			ProjectRef: project.Ref, Name: definition.Name, Purpose: definition.Purpose, CoordinatorAgentRef: agent.Ref, Draft: &definition,
+		}, nil).Workflow
+		serverWorkflow = execute(command.ValidateWorkflow, owner, scenario.key+"-validate", command.WorkflowInput{Ref: serverWorkflow.Ref}, &serverWorkflow.Version).Workflow
+		serverWorkflow = execute(command.PublishWorkflow, owner, scenario.key+"-publish", command.WorkflowInput{Ref: serverWorkflow.Ref}, &serverWorkflow.Version).Workflow
+		serverSchedule := newSchedule(scenario.key, "NEW_EACH_RUN", entity.RunTarget{Type: "WORKFLOW", Ref: serverWorkflow.Ref}, map[string]any{"record": "synthetic"})
+		before := eventCount(serverSchedule.Ref)
+		makeDue(serverSchedule, 7)
+		serverRun := execute(command.MaterializeOccurrence, materializePrincipal, scenario.key+"-materialize", leaseInput(claim()), nil).Run
+		assertOutcome(serverSchedule, "MATERIALIZED", before+2)
+		work := execute(command.ClaimExecution, runtimeWorker, scenario.key+"-claim", command.LeaseInput{WorkloadInstance: "scheduler-runtime", Limit: 1}, nil).RuntimeItems
+		if len(work) != 1 {
+			t.Fatal("did not claim scheduled server workflow execution")
+		}
+		execution := work[0]
+		physical, err := service.GetRun(ctx, owner, stringMap(execution, "runRef"))
+		if err != nil || physical.RootRunRef != serverRun.Ref {
+			t.Fatal("claimed execution belongs to another scheduled run", completionOutcomeClass(err))
+		}
+		if scenario.outcome == "COMPLETED" {
+			execute(command.CompleteExecution, runtimeWorker, scenario.key+"-complete", command.CompleteExecutionInput{
+				LeaseRef: stringMap(execution, "leaseRef"), Fence: stringMap(execution, "fence"), Generation: runtimeRevisionMapInt64(execution, "generation"),
+				Success: true, Usage: turnUsageFixture(), NativeSession: nativeCheckpointForClaimFixture(execution),
+				ResultSummary: `{"schema":"kodex.workflow-result.v1","results":[{"key":"report","source":{"kind":"CURRENT_COMPLETION"}}]}`,
+				Artifacts:     []command.CompletedArtifact{workflowCaptureProgressArtifact("report.md", []byte("Synthetic schedule report.\n"))},
+			}, nil)
+		} else {
+			timer := time.NewTimer(time.Duration(scenario.timeout+1) * time.Second)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				t.Fatal("test context ended before the workflow deadline")
+			}
+			if items := execute(command.ClaimExecution, runtimeWorker, scenario.key+"-expire", command.LeaseInput{WorkloadInstance: "scheduler-runtime", Limit: 1}, nil).RuntimeItems; len(items) != 0 {
+				t.Fatal("expired server workflow admitted new execution")
+			}
+			readback, err := service.GetRun(ctx, owner, serverRun.Ref)
+			if err != nil || readback.State != "FAILED" || readback.SafeErrorCode != "RUNTIME_TIMEOUT" {
+				t.Fatal("scheduled workflow did not close at its original deadline", completionOutcomeClass(err))
+			}
+		}
+		assertOutcome(serverSchedule, scenario.outcome, before+3)
+		disable(serverSchedule, scenario.key+"-disable")
+	}
 }

@@ -1057,6 +1057,9 @@ func (repository *Repository) changeOccurrence(ctx context.Context, tx pgx.Tx, s
 	if _, err := tx.Exec(ctx, queryWorkersScheduleAttemptFinish, occurrenceID, "MATERIALIZED", "", attempt, generation); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
+	if err := repository.emitScheduleOccurrenceChange(ctx, tx, scope, occurrenceID); err != nil {
+		return commandOutcome{}, err
+	}
 	schedule, err = scanSchedule(tx.QueryRow(ctx, queryQueriesGetscheduleSelectSchedulesOrganizationIdRef, pgx.StrictNamedArgs{
 		"organization_id": scope.organizationID, "schedule_ref": schedule.Ref,
 		"role": scope.role, "actor_id": initiatedBy,

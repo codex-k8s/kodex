@@ -2383,14 +2383,8 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 				return commandOutcome{}, errs.ErrUnavailable
 			}
 		}
-		var scheduleID string
-		err := tx.QueryRow(ctx, queryRuntimeCompleteexecutionUpdateScheduleOccurrencesStateLeaseRefFenceDigest, lease["rootRunID"], map[bool]string{true: "COMPLETED", false: "FAILED"}[runState == "SUCCEEDED"]).Scan(&scheduleID)
-		if err == nil {
-			if _, updateErr := tx.Exec(ctx, queryRuntimeCompleteexecutionUpdateSchedulesLastRunAtUpdatedAt, scheduleID); updateErr != nil {
-				return commandOutcome{}, errs.ErrUnavailable
-			}
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return commandOutcome{}, errs.ErrUnavailable
+		if err := repository.closeScheduleOccurrencesForRun(ctx, tx, scope, stringMap(lease, "rootRunID"), runState); err != nil {
+			return commandOutcome{}, err
 		}
 		if err := repository.enqueueTerminalInteractionDeliveries(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID")); err != nil {
 			return commandOutcome{}, err
