@@ -694,7 +694,7 @@ watch(
         :aria-label="$t('workflowResults.evidenceProfile')"
         @change="changeEvidenceProfile"
       >
-        <option value="">{{ $t("workflowResults.evidenceLegacy") }}</option>
+        <option value="">{{ $t("workflowResults.evidenceStandard") }}</option>
         <option value="GITHUB_REVIEW_QA_V1">
           {{ $t("workflowResults.evidenceNative") }}
         </option>
@@ -702,7 +702,13 @@ watch(
           {{ $t("workflowResults.evidencePDLC") }}
         </option>
       </select>
-      <small>{{ $t("workflowResults.evidenceHelp") }}</small>
+      <small>{{
+        $t(
+          text(parameter("resultEvidenceProfile"))
+            ? "workflowResults.evidenceHelp"
+            : "workflowResults.evidenceStandardHelp",
+        )
+      }}</small>
     </div>
     <p v-if="serverMode">{{ $t("workflowResults.bounds") }}</p>
     <p v-if="serverMode && !validDAG" class="field-error" role="status">

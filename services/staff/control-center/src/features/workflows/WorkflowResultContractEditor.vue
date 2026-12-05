@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useId } from "vue";
+import { computed, nextTick, useId } from "vue";
 import { nativeWorkflowEvidenceProfile } from "@/shared/api/workflow-pdlc";
 import {
   workflowItem,
@@ -103,6 +103,7 @@ function change(index: number, key: string, value: string): void {
 }
 function add(): void {
   if (props.disabled || !items.value || items.value.length >= 4) return;
+  const typeId = control(items.value.length, "kind");
   emit("requirements", [
     ...items.value.map((item) => ({ ...item })),
     {
@@ -112,6 +113,7 @@ function add(): void {
       mediaType: "text/markdown",
     },
   ]);
+  void nextTick(() => document.getElementById(typeId)?.focus());
 }
 function remove(index: number): void {
   if (!props.disabled && items.value)
@@ -170,7 +172,7 @@ function selectDependencies(event: Event): void {
       {{ $t("workflowResults.invalid") }}
     </p>
     <fieldset v-for="(item, index) in items ?? []" :key="index">
-      <legend>{{ $t("workflowResults.kind") }} {{ index + 1 }}</legend>
+      <legend>{{ $t("workflowResults.result", { number: index + 1 }) }}</legend>
       <label class="field"
         ><span>{{ $t("workflowResults.resultKey") }}</span
         ><input

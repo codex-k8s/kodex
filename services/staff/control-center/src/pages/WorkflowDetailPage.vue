@@ -8,7 +8,15 @@ import {
   workflowEditorInput,
   workflowStagePromptTarget,
 } from "@/features/platform/workflow-editor";
-import { computed, onBeforeUnmount, reactive, ref, useId, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  reactive,
+  ref,
+  useId,
+  watch,
+} from "vue";
 import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { useUnsavedChanges } from "@/shared/ui/unsaved-changes";
@@ -359,7 +367,8 @@ const validStepText = computed(() =>
   ),
 );
 function addInputField() {
-  if (!canEdit.value) return;
+  if (!canEdit.value || busy.value) return;
+  const fieldId = inputControlName(form.inputFields.length, "label");
   form.inputFields.push({
     label: "",
     description: "",
@@ -367,6 +376,7 @@ function addInputField() {
     required: false,
     options: [],
   });
+  void nextTick(() => document.getElementById(fieldId)?.focus());
 }
 function removeInputField(index: number) {
   if (!canEdit.value) return;
@@ -676,7 +686,7 @@ onBeforeUnmount(() => {
                   :aria-label="$t('workflowResults.evidenceProfile')"
                 >
                   <option value="">
-                    {{ $t("workflowResults.evidenceLegacy") }}
+                    {{ $t("workflowResults.evidenceStandard") }}
                   </option>
                   <option value="GITHUB_REVIEW_QA_V1">
                     {{ $t("workflowResults.evidenceNative") }}
@@ -685,7 +695,13 @@ onBeforeUnmount(() => {
                     {{ $t("workflowResults.evidencePDLC") }}
                   </option>
                 </select>
-                <small>{{ $t("workflowResults.evidenceHelp") }}</small>
+                <small>{{
+                  $t(
+                    form.resultEvidenceProfile
+                      ? "workflowResults.evidenceHelp"
+                      : "workflowResults.evidenceStandardHelp",
+                  )
+                }}</small>
               </label>
               <p v-if="serverMode">{{ $t("workflowResults.bounds") }}</p>
               <p v-if="!validDAG" class="field-error" role="status">
@@ -702,6 +718,7 @@ onBeforeUnmount(() => {
                   v-if="canEdit"
                   class="button"
                   type="button"
+                  :disabled="busy"
                   @click="addInputField"
                 >
                   {{ $t("workflows.addInputField") }}

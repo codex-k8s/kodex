@@ -59,8 +59,26 @@ for (const width of [1440, 390]) {
       .getByRole("listbox", { name: "Предшествующие этапы", exact: true })
       .selectOption(["code"]);
     await expect(save).toBeEnabled();
+    const addResult = review.getByRole("button", {
+      name: "Добавить результат",
+      exact: true,
+    });
+    await addResult.press("Enter");
+    const secondResult = review.getByRole("group", {
+      name: "Результат 2",
+      exact: true,
+    });
+    await expect(
+      secondResult.getByRole("combobox", {
+        name: "Тип результата",
+        exact: true,
+      }),
+    ).toBeFocused();
+    await secondResult
+      .getByRole("button", { name: "Удалить результат", exact: true })
+      .click();
     await review
-      .getByRole("combobox", { name: "Условие", exact: true })
+      .getByRole("combobox", { name: "Тип результата", exact: true })
       .selectOption("ARTIFACT");
     await expect(save).toBeDisabled();
     await review.getByLabel("Имя файла", { exact: true }).fill("review.md");
@@ -72,9 +90,7 @@ for (const width of [1440, 390]) {
     await expect(
       review.getByLabel("Имя файла", { exact: true }),
     ).toBeDisabled();
-    await expect(
-      review.getByRole("button", { name: "Добавить условие", exact: true }),
-    ).toBeDisabled();
+    await expect(addResult).toBeDisabled();
     await expect(save).toBeDisabled();
     await expect(
       page.getByText("Обязательные результаты не приняты", { exact: true }),
