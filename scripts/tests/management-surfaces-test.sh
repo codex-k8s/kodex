@@ -162,7 +162,17 @@ if [[ "${1:-}" == template ]]; then
       *) shift ;;
     esac
   done
-  if [[ "$release" == oauth2-grafana ]]; then
+  if [[ "$release" == oauth2-control-center ]]; then
+    [[ -n "$values" && -f "$values" ]]
+    "$FIXTURE_REAL_HELM" template "$release" "$FIXTURE_OAUTH2_CHART" --namespace kodex-system --values "$values" |
+      yq -e '
+        select(.kind == "Deployment" and .metadata.name == "oauth2-control-center") |
+        .spec.template.spec.containers[] | select(.name == "oauth2-proxy") |
+        ([.args[] | select(test("^--allowed-role="))] | sort | join("|")) ==
+          "--allowed-role=kodex-login|--allowed-role=kodex-owner" and
+        ([.args[] | select(test("^--allowed-group="))] | length) == 0
+      ' >/dev/null
+  elif [[ "$release" == oauth2-grafana ]]; then
     [[ -n "$values" && -f "$values" ]]
     yq -e '
       (.extraArgs | tag) == "!!seq" and
@@ -236,7 +246,11 @@ if [[ "$arguments" == *' get deployment oauth2-'*' -o json '* ]]; then
   if [[ "$arguments" == *' get deployment oauth2-grafana '* ]]; then
     printf '%s\n' '{"spec":{"template":{"spec":{"hostAliases":[{"ip":"10.43.99.185","hostnames":["sso.example.test"]}],"containers":[{"name":"oauth2-proxy","args":["--whitelist-domain=grafana.example.test","--whitelist-domain=sso.example.test","--oidc-groups-claim=groups","--allowed-group=kodex-admins","--allowed-group=kodex-owners","--allowed-group=kodex-monitoring","--allowed-group=kodex-developers"]}]}}}}'
   else
-    printf '{"spec":{"template":{"spec":{"hostAliases":[{"ip":"10.43.99.185","hostnames":["sso.example.test"]}],"containers":[{"name":"oauth2-proxy","args":["--allowed-role=%s"]}]}}}}\n' "$role"
+    role_flags=$(jq -cn --arg role "$role" '["--allowed-role=" + $role]')
+    if [[ "$arguments" == *' get deployment oauth2-control-center '* ]]; then
+      role_flags=${FAKE_CONTROL_CENTER_ROLE_FLAGS:-'["--allowed-role=kodex-login","--allowed-role=kodex-owner"]'}
+    fi
+    printf '{"spec":{"template":{"spec":{"hostAliases":[{"ip":"10.43.99.185","hostnames":["sso.example.test"]}],"containers":[{"name":"oauth2-proxy","args":%s}]}}}}\n' "$role_flags"
   fi
   exit 0
 fi
@@ -348,6 +362,15 @@ if ! run_readback kodex-headlamp-admin cluster-admin StatefulSet \
   cat "$temporary_directory/readback.err" >&2
   fail 'management readback rejected the exact pinned chart resources'
 fi
+for invalid_roles in \
+  '["--allowed-role=kodex-owner"]' \
+  '["--allowed-role=kodex-login"]' \
+  '["--allowed-role=kodex-owner","--allowed-role=kodex-login","--allowed-role=another"]' \
+  '["--allowed-role=kodex-owner","--allowed-role=kodex-login","--allowed-group=another"]'; do
+  FAKE_CONTROL_CENTER_ROLE_FLAGS="$invalid_roles" expect_readback_rejected \
+    kodex-headlamp-admin cluster-admin StatefulSet \
+    'Control Center OAuth2 Proxy role gate mismatch' invalid-control-center-roles
+done
 # Portable release не добавляет retry hot-reload; обе закрытые цепочки сохраняют OAuth2.
 FAKE_CONTROL_CENTER_CHAIN=kodex-system-oauth2-control-center-chain@kubernetescrd \
   run_readback kodex-headlamp-admin cluster-admin StatefulSet >/dev/null ||
@@ -372,6 +395,7 @@ expect_readback_rejected kodex-headlamp-admin cluster-admin Deployment \
   'Grafana rollout failed' wrong-grafana-kind
 
 headlamp_free_log="$temporary_directory/headlamp-free-helm.log"
+FIXTURE_REAL_HELM=$(command -v helm) \
 PATH="$temporary_directory/bin:$PATH" \
   FIXTURE_HEADLAMP_CHART="$headlamp_chart" \
   FIXTURE_MONITORING_CHART="$monitoring_chart" \

@@ -42,6 +42,32 @@ keycloak_request() {
       mv -- "$group_state.next" "$group_state"
       printf 'create %s\n' "$group_name" >>"$operation_log"
       ;;
+    get:realms/fixture)
+      jq -cn --argjson registration "${REGISTRATION_ALLOWED:-false}" '{
+        realm:"fixture",id:"realm-id",enabled:true,registrationAllowed:$registration,
+        defaultRole:{name:"default-roles-fixture",clientRole:false,containerId:"realm-id"}
+      }'
+      ;;
+    get:roles)
+      jq -c '[select(. != null)]' "$login_role_state"
+      ;;
+    get:roles/kodex-login)
+      jq -ce 'select(. != null)' "$login_role_state"
+      ;;
+    create:roles)
+      [[ "$*" == *' -s name=kodex-login '* ]] || return 1
+      printf '{"name":"kodex-login","id":"login-id","clientRole":false,"composite":false,"containerId":"realm-id"}\n' >"$login_role_state"
+      printf 'create\n' >>"$login_log"
+      ;;
+    get:roles/default-roles-fixture/composites/realm)
+      cat "$login_composites"
+      ;;
+    add-roles:-r)
+      [[ "$operation $resource $*" == 'add-roles -r fixture --rname default-roles-fixture --rolename kodex-login' ]] || return 1
+      jq -sc '.[0] + [.[1]]' "$login_composites" "$login_role_state" >"$login_composites.next"
+      mv -- "$login_composites.next" "$login_composites"
+      printf 'attach\n' >>"$login_log"
+      ;;
     *) return 1 ;;
   esac
 }
@@ -90,3 +116,41 @@ grep -Fq 'Keycloak group is duplicated: kodex-admins' \
   fail 'duplicate group state was mutated before fail-closed rejection'
 
 printf 'Keycloak group reconcile test completed\n'
+
+# shellcheck disable=SC1090
+source <(extract_function reconcile_control_center_login_role)
+login_role_state="$temporary_directory/login-role.json"
+login_composites="$temporary_directory/login-composites.json"
+login_log="$temporary_directory/login-operations.log"
+printf 'null\n' >"$login_role_state"
+printf '[{"name":"existing-role","id":"existing"}]\n' >"$login_composites"
+: >"$login_log"
+
+
+reconcile_control_center_login_role apply
+reconcile_control_center_login_role apply
+reconcile_control_center_login_role readback
+[[ "$(cat "$login_log")" == $'create\nattach' ]] || fail 'login role reconcile was not idempotent'
+jq -e 'map(.name) == ["existing-role","kodex-login"]' "$login_composites" >/dev/null ||
+  fail 'login role reconcile disturbed existing role mappings'
+mv -- "$login_role_state" "$login_role_state.valid"
+jq '.composite = true' "$login_role_state.valid" >"$login_role_state"
+if (reconcile_control_center_login_role apply) 2>"$temporary_directory/role-composite.err"; then
+  fail 'a role with inherited permissions was accepted for Control Center sign-in'
+fi
+grep -Fq 'login role must be a non-composite realm role' "$temporary_directory/role-composite.err" ||
+  fail 'unsafe login role was rejected for an unexpected reason'
+mv -- "$login_role_state.valid" "$login_role_state"
+if (REGISTRATION_ALLOWED=true reconcile_control_center_login_role apply) 2>"$temporary_directory/role-registration.err"; then
+  fail 'a realm with public registration was accepted for Control Center sign-in'
+fi
+grep -Fq 'realm login role target is invalid' "$temporary_directory/role-registration.err" ||
+  fail 'public registration was rejected for an unexpected reason'
+printf '[{"name":"existing-role","id":"existing"}]\n' >"$login_composites"
+if (reconcile_control_center_login_role readback) 2>"$temporary_directory/role-missing.err"; then
+  fail 'login role readback claimed an absent assignment'
+fi
+grep -Fq 'realm default Control Center login role is missing' "$temporary_directory/role-missing.err" ||
+  fail 'missing default login role was rejected for an unexpected reason'
+[[ "$(cat "$login_log")" == $'create\nattach' ]] || fail 'failed or read-only reconciliation changed roles'
+printf 'Control Center first-access role tests completed\n'

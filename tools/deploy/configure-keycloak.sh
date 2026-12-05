@@ -425,6 +425,40 @@ readback_confidential_client() {
   fi
 }
 
+reconcile_control_center_login_role() {
+  local action=$1 realm_json realm_id default_role roles login_role login_id composites
+  realm_json=$(keycloak_request get "realms/$realm") || fail 'realm login role target is unavailable'
+  realm_id=$(jq -er --arg realm "$realm" '
+    select(.realm == $realm and .enabled == true and .registrationAllowed == false) |
+    .id | select(type == "string" and length > 0)
+  ' <<<"$realm_json") || fail 'realm login role target is invalid'
+  default_role=$(jq -er --arg realm_id "$realm_id" '
+    .defaultRole | select(.clientRole == false and .containerId == $realm_id) |
+    .name | select(type == "string" and test("^default-roles-[a-zA-Z0-9._-]+$"))
+  ' <<<"$realm_json") || fail 'realm default role is invalid'
+  roles=$(keycloak_request get roles -r "$realm" -q search=kodex-login) ||
+    fail 'Control Center login role is unavailable'
+  if [[ "$action" == apply ]] && jq -e 'all(.[]; .name != "kodex-login")' <<<"$roles" >/dev/null; then
+    keycloak_request create roles -r "$realm" -s name=kodex-login \
+      -s 'description=Control Center sign-in without application permissions' >/dev/null
+  fi
+  login_role=$(keycloak_request get roles/kodex-login -r "$realm") ||
+    fail 'Control Center login role is missing'
+  login_id=$(jq -er --arg realm_id "$realm_id" '
+    select(.name == "kodex-login" and .clientRole == false and .composite == false and .containerId == $realm_id) |
+    .id | select(type == "string" and length > 0)
+  ' <<<"$login_role") || fail 'Control Center login role must be a non-composite realm role'
+  composites=$(keycloak_request get "roles/$default_role/composites/realm" -r "$realm") ||
+    fail 'realm default role members are unavailable'
+  if [[ "$action" == apply ]] && jq -e --arg id "$login_id" 'all(.[]; .id != $id)' <<<"$composites" >/dev/null; then
+    keycloak_request add-roles -r "$realm" --rname "$default_role" --rolename kodex-login >/dev/null
+    composites=$(keycloak_request get "roles/$default_role/composites/realm" -r "$realm") ||
+      fail 'realm default role members are unavailable'
+  fi
+  jq -e --arg id "$login_id" 'any(.[]; .id == $id and .name == "kodex-login" and .composite == false)' \
+    <<<"$composites" >/dev/null || fail 'realm default Control Center login role is missing'
+}
+
 ensure_admin_client
 
 if [[ "$mode" == apply ]]; then
@@ -478,6 +512,7 @@ if [[ "$mode" == apply ]]; then
     keycloak_request create roles -r "$realm" -s name=kodex-owner \
       -s 'description=Kodex platform owner' >/dev/null
   fi
+  reconcile_control_center_login_role apply
   for group_name in "${grafana_access_groups[@]}"; do
     reconcile_group "$group_name"
   done
@@ -657,6 +692,7 @@ owner_groups=$(keycloak_request get "users/$owner_id/groups" -r "$realm") ||
 jq -e 'any(.[]; .name == "kodex-owners" and .path == "/kodex-owners")' \
   <<<"$owner_groups" >/dev/null || fail 'owner Grafana access group is absent'
 
+reconcile_control_center_login_role readback
 readback_confidential_client kodex-control-center-proxy "$public_origin" "$public_origin/oauth2/callback"
 if [[ "$management_surfaces" != control-center ]]; then
   readback_confidential_client kodex-grafana-proxy "$grafana_origin" \
