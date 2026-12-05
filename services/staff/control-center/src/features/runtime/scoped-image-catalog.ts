@@ -5,7 +5,7 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import {
   assertPromotedRuntimeImage,
-  assertPromotedRuntimeImageIdentity,
+  RuntimeImageInventoryProblem,
   type RuntimeImageCatalog,
   type RuntimeImageOption,
 } from "./image-tools-selection";
@@ -17,17 +17,6 @@ import {
 } from "./resource-scope";
 import { AppProblem } from "@/shared/api/problem";
 import type { EnvironmentImageEditorRecipe } from "./environment-image-editor-link";
-
-class HistoricalImageInventoryUnavailable extends AppProblem {
-  constructor() {
-    super({
-      status: 409,
-      code: "IMAGE_ARTIFACT_NOT_CURRENT",
-      retryable: false,
-      kind: "conflict",
-    });
-  }
-}
 
 type ScopedRecipe = Omit<RoleImageRecipe, "scopeKind"> &
   RuntimeScopedResourceIdentity;
@@ -96,7 +85,6 @@ export function createScopedRuntimeImageCatalog(
       recipeRef,
       recipeGeneration: detail.activeArtifact.recipeGeneration,
     };
-    assertPromotedRuntimeImageIdentity(detail.activeArtifact, expected);
     if (detail.recipe.state !== "ACTIVE")
       throw new Error("Runtime image catalog artifact is not active");
     if (
@@ -109,16 +97,6 @@ export function createScopedRuntimeImageCatalog(
         retryable: false,
         kind: "conflict",
       });
-    const inventory = detail.activeArtifact.verifiedToolInventory;
-    if (
-      inventory.status === "UNAVAILABLE" &&
-      inventory.sha256 === "" &&
-      inventory.imageDigest === "" &&
-      inventory.provenanceSha256 === "" &&
-      Array.isArray(inventory.platforms) &&
-      inventory.platforms.length === 0
-    )
-      throw new HistoricalImageInventoryUnavailable();
     assertPromotedRuntimeImage(detail.activeArtifact, expected);
     return { artifact: detail.activeArtifact, recipeName: detail.recipe.name };
   }
@@ -167,7 +145,10 @@ export function createScopedRuntimeImageCatalog(
             } catch (error) {
               // Исторический UNAVAILABLE не предлагается и не закрывает соседний
               // точный образ. Другие ошибки, включая owner/VERIFIED, не скрываются.
-              if (error instanceof HistoricalImageInventoryUnavailable)
+              if (
+                error instanceof RuntimeImageInventoryProblem &&
+                error.inventory === "unavailable"
+              )
                 return undefined;
               throw error;
             }

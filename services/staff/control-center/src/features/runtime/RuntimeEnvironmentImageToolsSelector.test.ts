@@ -435,22 +435,31 @@ describe("Состояния выбора собственного подтве�
     expect(verifiedImageTools(state.artifact.value)).toEqual([]);
   });
 
-  it("historical inventory UNAVAILABLE не превращается в verified declaredTools", async () => {
-    const reader = catalog();
-    reader.loadArtifact.mockResolvedValue({
-      artifact: {
-        ...artifact(),
-        verifiedToolInventory: unavailableInventoryFixture(),
-      },
-      recipeName: option.title,
-    });
-    const state = await setup(reader);
-    await state.select(option);
-    expect(state.loading.value).toBe(false);
-    expect(state.problem.value?.code).toBe("IMAGE_ARTIFACT_NOT_CURRENT");
-    expect(state.artifact.value).toBeUndefined();
-    expect(verifiedImageTools(state.artifact.value)).toEqual([]);
-  });
+  it.each([
+    [unavailableInventoryFixture(), "IMAGE_TOOL_INVENTORY_UNAVAILABLE"],
+    [
+      { ...verifiedInventoryFixture(), sha256: "" },
+      "IMAGE_TOOL_INVENTORY_INVALID",
+    ],
+  ])(
+    "показывает причину отказа и не берёт декларации вместо состава: %j",
+    async (inventory, code) => {
+      const reader = catalog();
+      reader.loadArtifact.mockResolvedValue({
+        artifact: {
+          ...artifact(),
+          verifiedToolInventory: inventory,
+        },
+        recipeName: option.title,
+      });
+      const state = await setup(reader);
+      await state.select(option);
+      expect(state.loading.value).toBe(false);
+      expect(state.problem.value?.code).toBe(code);
+      expect(state.artifact.value).toBeUndefined();
+      expect(verifiedImageTools(state.artifact.value)).toEqual([]);
+    },
+  );
 
   it("успешное чтение открывает только observed программы и завершает загрузку", async () => {
     const state = await setup(catalog());

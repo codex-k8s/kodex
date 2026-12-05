@@ -184,7 +184,7 @@ describe("Каталог допущенных образов в точной о�
         historical.activeImageArtifactRef,
         signal(),
       ),
-    ).rejects.toMatchObject({ code: "IMAGE_ARTIFACT_NOT_CURRENT" });
+    ).rejects.toMatchObject({ code: "IMAGE_TOOL_INVENTORY_UNAVAILABLE" });
   });
   it("проходит историческую пустую страницу по курсору без ослабления inventory", async () => {
     const api = reader();
