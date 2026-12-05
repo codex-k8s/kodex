@@ -1,8 +1,9 @@
 import type { RouteLocationNormalizedLoaded } from "vue-router";
 
+import { assistantOperationTypes } from "@/shared/api/assistant-operations";
+
 import type {
   Agent,
-  AssistantPlanOperation,
   AssistantContextDescriptor,
   Project,
   RoleImageRecipe,
@@ -27,41 +28,9 @@ export interface ResolvedAssistantContext {
   projectRef?: string;
 }
 
-export const assistantContextOperations = [
-  "CREATE_PROJECT",
-  "CREATE_PROJECT_FILE",
-  "UPDATE_PROJECT",
-  "UPDATE_AGENT",
-  "CREATE_AGENT",
-  "CREATE_PROJECT_ASSISTANT",
-  "CREATE_INSTRUCTION_DRAFT",
-  "UPDATE_SYSTEM_ASSISTANT_INSTRUCTIONS",
-  "CREATE_RUNTIME_ENVIRONMENT_DRAFT",
-  "PREPARE_RUNTIME_ENVIRONMENT_REVISION",
-  "BIND_AGENT_RUNTIME_ENVIRONMENT",
-  "CREATE_ROLE_IMAGE_RECIPE",
-  "UPDATE_ROLE_IMAGE_RECIPE",
-  "CREATE_SYSTEM_ASSISTANT_ROLE_IMAGE_RECIPE",
-  "UPDATE_SYSTEM_ASSISTANT_ROLE_IMAGE_RECIPE",
-  "PREPARE_ASSISTANT_RUNTIME_CONFIGURATION",
-  "PREPARE_AGENT_RUNTIME_CONFIGURATION",
-  "CREATE_WORKFLOW",
-  "UPDATE_WORKFLOW",
-  "CHANGE_CAPABILITY",
-  "CHANGE_INTEGRATION_GRANT",
-  "CHANGE_SYSTEM_ASSISTANT_INTEGRATION_GRANT",
-  "CHANGE_PROJECT_ASSISTANT_INTEGRATION_GRANT",
-  "PREPARE_PROJECT_ASSISTANT_INTEGRATION_CONNECTION",
-  "CREATE_SCHEDULE",
-  "UPDATE_SCHEDULE",
-  "LAUNCH_RUN",
-  "CREATE_INTEGRATION_CONNECTION",
-  "PUBLISH_INTEGRATION_DEFINITION",
-  "UPDATE_INTEGRATION_CONNECTION",
-  "TEST_INTEGRATION_CONNECTION",
-  "ARCHIVE_AGENT",
-  "ARCHIVE_WORKFLOW",
-] as const satisfies readonly AssistantPlanOperation["type"][];
+export const assistantContextOperations = assistantOperationTypes.filter(
+  (operation) => operation !== "CREATE_PROJECT_FILE_REVISION",
+);
 
 export function readableContextKind(kind: string) {
   return (

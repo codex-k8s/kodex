@@ -1,4 +1,4 @@
-import { assistantContextOperations } from "@/features/assistant/context";
+import { assistantOperationTypes } from "@/shared/api/assistant-operations";
 import { hasExactKeys, isRecord } from "@/shared/lib/exact-object";
 import type { RunActivityItem } from "./run-activity";
 
@@ -14,10 +14,7 @@ type CatalogActivity = {
   receipt?: { available: number; returned: string[] };
 };
 
-const catalogOperations = new Set<string>([
-  ...assistantContextOperations,
-  "CREATE_PROJECT_FILE_REVISION",
-]);
+const catalogOperations = new Set<string>(assistantOperationTypes);
 
 export const configurationCatalogKinds = new Set([
   "INTEGRATION_DEFINITIONS",
