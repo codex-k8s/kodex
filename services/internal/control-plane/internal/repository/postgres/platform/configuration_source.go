@@ -113,29 +113,35 @@ func hydrateConfigurationSource(ctx context.Context, querier connectionQuerier, 
 	if err != nil {
 		return errs.ErrUnavailable
 	}
+	if source.State == entity.ConfigurationSourcePreviewReady {
+		preview, err := readIntegrationGitSourcePreview(ctx, querier, organizationID, source)
+		if err != nil {
+			return errs.ErrUnavailable
+		}
+		source.Preview = &preview.projection
+	}
 	set.GitSource = &source.ManagedConfigurationGitSource
 	return nil
 }
 
 // readConfigurationSource scans the exact tenant/configuration source tuple in its fixed
-// eighteen-column order and returns the original scan error with any partial projection; it
+// nineteen-column order and returns the original scan error with any partial projection; it
 // performs no operation authorization.
 // readConfigurationSource сканирует source tuple точных tenant/configuration в фиксированном
-// порядке восемнадцати колонок и возвращает исходную scan error с частичным представлением;
+// порядке девятнадцати колонок и возвращает исходную scan error с частичным представлением;
 // авторизацию операции не выполняет.
 func readConfigurationSource(ctx context.Context, querier connectionQuerier, organizationID, ref string) (configurationSource, error) {
 	var source configurationSource
 	err := querier.QueryRow(ctx, queryConfigurationSourceRead, organizationID, ref).Scan(&source.id, &source.Ref, &source.Version, &source.Generation, &source.State,
 		&source.ConnectionRef, &source.ProviderKey, &source.RepositoryRef, &source.RefName, &source.Path, &source.AcceptedCommitSHA, &source.AcceptedContentSHA256,
-		&source.AcceptedRevisionRef, &source.SyncedAt, &source.FailureCode, &source.actorID, &source.format, &source.projectRef)
+		&source.AcceptedRevisionRef, &source.SyncedAt, &source.FailureCode, &source.actorID, &source.format, &source.projectRef, &source.PreviewConfigurationVersion)
 	return source, err
 }
 
-// configurationSourceCommand maps the four registered role-image/integration Git source commands
-// to kind and configure-versus-refresh mode; unknown commands return empty kind and false.
-// configurationSourceCommand сопоставляет четыре зарегистрированные role-image/integration Git
-// source команды с kind и режимом configure либо refresh; неизвестные команды дают пустой kind и
-// false.
+// configurationSourceCommand maps supported source commands to their configuration kind and
+// marks commands that select a new connection. Other commands use the persisted connection.
+// configurationSourceCommand определяет вид конфигурации и отличает команды, выбирающие другое
+// подключение. Остальные команды используют сохранённое подключение.
 func configurationSourceCommand(kind command.Kind) (string, bool) {
 	switch kind {
 	case command.ConfigureRoleImageGitSource:
@@ -144,7 +150,7 @@ func configurationSourceCommand(kind command.Kind) (string, bool) {
 		return "INTEGRATION_DEFINITION", true
 	case command.RefreshRoleImageGitSource:
 		return "ROLE_IMAGE", false
-	case command.RefreshIntegrationDefinitionGitSource:
+	case command.RefreshIntegrationDefinitionGitSource, command.ApplyIntegrationDefinitionGitSourcePreview:
 		return "INTEGRATION_DEFINITION", false
 	default:
 		return "", false
@@ -314,6 +320,20 @@ func (repository *Repository) changeConfigurationSource(ctx context.Context, tx 
 		return commandOutcome{}, errs.ErrVersionMismatch
 	}
 	payload := input.Payload.(command.ManagedConfigurationGitSourceInput)
+	previewVersion := int64(0)
+	if payload.PreviewOnly {
+		if input.Kind != command.ConfigureIntegrationDefinitionGitSource || len(payload.RefName) != 40 || !validSourceCommit(payload.RefName) {
+			return commandOutcome{}, errs.ErrInvalid
+		}
+		if set.ManagedBy != "UI" {
+			return commandOutcome{}, errs.ErrConflict
+		}
+		if err := tx.QueryRow(ctx, queryManagedConfigurationTouchSet, pgx.StrictNamedArgs{"configuration_set_id": set.id, "expected_version": set.Version}).
+			Scan(&set.Version, &set.UpdatedAt); err != nil {
+			return commandOutcome{}, errs.ErrVersionMismatch
+		}
+		previewVersion = set.Version
+	}
 	if err := repository.cancelConfigurationWriteBacks(ctx, tx, current, set.Ref, ""); err != nil {
 		return commandOutcome{}, err
 	}
@@ -338,8 +358,15 @@ func (repository *Repository) changeConfigurationSource(ctx context.Context, tx 
 		return commandOutcome{}, err
 	}
 	if configure {
-		if _, err := tx.Exec(ctx, queryConfigurationSourceRetireDraft, set.id); err != nil {
-			return commandOutcome{}, errs.ErrUnavailable
+		if !payload.PreviewOnly {
+			if _, err := tx.Exec(ctx, queryConfigurationSourceRetireDraft, set.id); err != nil {
+				return commandOutcome{}, errs.ErrUnavailable
+			}
+		}
+		if source.PreviewConfigurationVersion > 0 {
+			if err := discardIntegrationGitSourcePreview(ctx, tx, current, source); err != nil {
+				return commandOutcome{}, err
+			}
 		}
 		if _, err := tx.Exec(ctx, queryConfigurationSourceCancelWork, set.id); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
@@ -350,7 +377,7 @@ func (repository *Repository) changeConfigurationSource(ctx context.Context, tx 
 		}
 		var sourceID string
 		if err := tx.QueryRow(ctx, queryConfigurationSourceConfigure, pgx.StrictNamedArgs{"ref": ref, "organization_id": current.organizationID, "configuration_id": set.id, "actor_id": current.actorID,
-			"connection_id": connectionID, "provider": work.DefinitionKey, "repository": work.RepositoryRef, "ref_name": work.RefName, "path": work.Path, "format": work.ContentFormat}).Scan(&sourceID); err != nil {
+			"connection_id": connectionID, "provider": work.DefinitionKey, "repository": work.RepositoryRef, "ref_name": work.RefName, "path": work.Path, "format": work.ContentFormat, "preview_configuration_version": previewVersion}).Scan(&sourceID); err != nil {
 			return commandOutcome{}, mapWriteError(err)
 		}
 	} else {
@@ -363,6 +390,7 @@ func (repository *Repository) changeConfigurationSource(ctx context.Context, tx 
 		return commandOutcome{}, errs.ErrUnavailable
 	}
 	work.SourceRef = source.Ref
+	work.PreviewOnly = payload.PreviewOnly
 	work.PreviousCommitSHA = source.AcceptedCommitSHA
 	work.Lease.SourceGeneration = source.Generation
 	ref, err := newRef("mcswork")
@@ -379,10 +407,12 @@ func (repository *Repository) changeConfigurationSource(ctx context.Context, tx 
 		"actor_id": source.actorID, "connection_id": connectionID, "connection_version": work.ConnectionVersion, "credential_id": credentialID, "snapshot": snapshot, "digest": hex.EncodeToString(digest[:]), "deadline": work.Deadline}); err != nil {
 		return commandOutcome{}, mapWriteError(err)
 	}
-	if err := tx.QueryRow(ctx, queryConfigurationSourceManageSet, set.id, source.Ref, source.AcceptedCommitSHA, set.Version).Scan(&set.Version, &set.UpdatedAt); err != nil {
-		return commandOutcome{}, errs.ErrVersionMismatch
+	if !payload.PreviewOnly {
+		if err := tx.QueryRow(ctx, queryConfigurationSourceManageSet, set.id, source.Ref, source.AcceptedCommitSHA, set.Version).Scan(&set.Version, &set.UpdatedAt); err != nil {
+			return commandOutcome{}, errs.ErrVersionMismatch
+		}
+		set.ManagedBy, set.Source, set.SourceRevision = "GIT", source.Ref, source.AcceptedCommitSHA
 	}
-	set.ManagedBy, set.Source, set.SourceRevision = "GIT", source.Ref, source.AcceptedCommitSHA
 	set.GitSource = &source.ManagedConfigurationGitSource
 	return managedOutcome(set, nil), nil
 }

@@ -446,6 +446,19 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.command.integration-definition-sources.preview.apply",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "trusted_binding": {
+        "actor_mode": "USER_CREDENTIAL_REQUIRED",
+        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
+        "full_method": "/controlplane.v1.PlatformCommandService/ApplyIntegrationDefinitionGitSourcePreview",
+        "operation_id": "platform.command.integration-definition-sources.preview.apply",
+        "permission": "platform.command.integration-definition-sources.preview.apply",
+        "project_required": false
+      },
+      "trusted_binding_sha256": "c3040bb2d0342ea52995139f274b7e19b37c6767e8418250c1cfd399d55ea7e4"
+    },
+    {
       "operation_id": "platform.command.integration-definition-sources.refresh",
       "source_binding_sha256": "7f963ec72cfd41e9f92b45de5600cf41c1312d63a4faa76877e4e8452dbd2c72",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"

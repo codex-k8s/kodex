@@ -138,6 +138,11 @@ func (repository *Repository) completeConfigurationSource(ctx context.Context, p
 		if actor.actorID == "" {
 			actor = current
 		}
+	} else if source.PreviewConfigurationVersion > 0 {
+		next, failure, err = repository.storeIntegrationGitSourcePreview(ctx, tx, actor, source, row, input)
+		if err != nil {
+			return entity.ManagedConfigurationGitSource{}, err
+		}
 	} else if input.Ancestry == "UNCHANGED" {
 		set, err := repository.resolveManagedSet(ctx, tx, actor, command.ManagedConfigurationInput{ConfigurationRef: row.configurationRef}, row.work.Kind, false)
 		if err != nil {

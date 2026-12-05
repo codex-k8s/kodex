@@ -6,6 +6,7 @@ import { asProblem, type AppProblem } from "@/shared/api/problem";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import GitSourcePreview from "./GitSourcePreview.vue";
 import type { AsyncEntityOption } from "@/shared/ui/async-entity-picker";
 import {
   executeGitSource,
@@ -14,6 +15,7 @@ import {
   gitSourceConnections,
   pendingGitSource,
   prepareGitSource,
+  prepareGitSourceApply,
   rememberGitSource,
   type GitSourceAttempt,
 } from "./git-source";
@@ -36,6 +38,17 @@ const refName = ref("");
 const path = ref("");
 const format = ref<"JSON" | "YAML">("YAML");
 const source = computed(() => props.configuration.gitSource);
+const usesPreview = computed(
+  () =>
+    props.configuration.kind === "INTEGRATION_DEFINITION" &&
+    props.configuration.managedBy === "UI",
+);
+const previewCommitValid = computed(
+  () => !usesPreview.value || /^[a-f0-9]{40}$/.test(refName.value.trim()),
+);
+const configureLabel = computed(() =>
+  t(usesPreview.value ? "gitSource.preparePreview" : "gitSource.configure"),
+);
 function acceptCurrent(): void {
   const attempt = pending.value;
   if (
@@ -98,14 +111,18 @@ async function connections(
     nextPageToken: result.nextPageToken,
   };
 }
-async function run(configure = false): Promise<void> {
+async function run(
+  action: "configure" | "refresh" | "apply" | "retry",
+): Promise<void> {
   if (working.value || awaitingRead.value || props.disabled) return;
   working.value = true;
   problem.value = undefined;
   try {
     let attempt = pending.value;
     if (!attempt) {
-      if (configure) {
+      if (action === "apply") {
+        attempt = prepareGitSourceApply(props.configuration);
+      } else if (action === "configure") {
         if (!selected.value)
           throw new Error("Git source connection is required");
         const connection = await gitSourceConnection(
@@ -117,11 +134,16 @@ async function run(configure = false): Promise<void> {
           connectionRef: connection.ref,
           expectedConnectionVersion: connection.version,
           repositoryRef: repository.value,
-          refName: refName.value,
+          refName: refName.value.trim(),
           path: path.value,
           contentFormat: format.value,
+          ...(usesPreview.value ? { previewOnly: true } : {}),
         });
-      } else attempt = prepareGitSource(props.configuration);
+      } else if (action === "refresh") {
+        attempt = prepareGitSource(props.configuration);
+      } else {
+        return;
+      }
       rememberGitSource(attempt, sessionStorage);
       pending.value = attempt;
     }
@@ -133,7 +155,19 @@ async function run(configure = false): Promise<void> {
     open.value = false;
     emit("changed");
   } catch (error) {
-    if (!controller.signal.aborted) problem.value = asProblem(error);
+    if (controller.signal.aborted) return;
+    problem.value = asProblem(error);
+    const attempt = pending.value;
+    if (
+      attempt &&
+      (attempt.action === "APPLY" || attempt.input?.previewOnly) &&
+      !problem.value.retryable &&
+      [400, 403, 404, 409, 412, 422].includes(problem.value.status)
+    ) {
+      forgetGitSource(attempt, sessionStorage);
+      pending.value = undefined;
+      emit("changed");
+    }
   } finally {
     if (!controller.signal.aborted) working.value = false;
   }
@@ -147,10 +181,13 @@ async function run(configure = false): Promise<void> {
     :aria-busy="working"
   >
     <h3>{{ t("gitSource.title") }}</h3>
-    <ProblemNotice v-if="problem" :problem="problem" />
+    <ProblemNotice v-if="problem && !open" :problem="problem" />
     <dl v-if="source">
       <dt>{{ t("gitSource.state") }}</dt>
-      <dd>{{ source.state }}</dd>
+      <dd v-if="source.previewConfigurationVersion" role="status">
+        {{ t(`gitSource.previewState.${source.state}`) }}
+      </dd>
+      <dd v-else>{{ source.state }}</dd>
       <dt>{{ t("gitSource.connection") }}</dt>
       <dd>{{ source.providerKey }} · {{ source.connectionRef }}</dd>
       <dt>{{ t("gitSource.repository") }}</dt>
@@ -179,9 +216,22 @@ async function run(configure = false): Promise<void> {
       >
       <template v-if="source.failureCode"
         ><dt>{{ t("gitSource.failure") }}</dt>
-        <dd>{{ source.failureCode }}</dd></template
+        <dd>
+          {{
+            source.previewConfigurationVersion
+              ? t(`gitSource.previewFailure.${source.failureCode}`)
+              : source.failureCode
+          }}
+        </dd></template
       >
     </dl>
+    <GitSourcePreview
+      v-if="source?.preview"
+      :preview="source.preview"
+      :stale="source.previewConfigurationVersion !== configuration.version"
+      :disabled="locked || !!disabled"
+      @apply="run('apply')"
+    />
     <p v-if="pending" role="status">{{ t("gitSource.unknown") }}</p>
     <button
       v-if="pending && configuration.version > pending.version"
@@ -197,7 +247,7 @@ async function run(configure = false): Promise<void> {
         v-if="pending"
         class="button"
         :disabled="working || disabled || awaitingRead"
-        @click="run()"
+        @click="run('retry')"
       >
         {{ t("gitSource.retry") }}
       </button>
@@ -207,18 +257,19 @@ async function run(configure = false): Promise<void> {
           :disabled="locked || disabled"
           @click="open = true"
         >
-          {{ t("gitSource.configure") }}
+          {{ configureLabel }}
         </button>
         <button
           v-if="configuration.managedBy === 'GIT'"
           class="button"
           :disabled="locked || disabled"
-          @click="run()"
+          @click="run('refresh')"
         >
           {{ t("gitSource.refresh") }}
         </button>
       </template>
       <button
+        v-if="!usesPreview || pending || awaitingRead"
         class="button"
         :disabled="working || disabled"
         @click="emit('changed')"
@@ -228,12 +279,16 @@ async function run(configure = false): Promise<void> {
     </div>
     <ModalDialog
       v-if="open"
-      :title="t('gitSource.configure')"
+      :title="configureLabel"
       :busy="working"
       @close="open = false"
     >
-      <form class="git-source-panel__form" @submit.prevent="run(true)">
-        <p>{{ t("gitSource.transition") }}</p>
+      <form class="git-source-panel__form" @submit.prevent="run('configure')">
+        <p>
+          {{
+            t(usesPreview ? "gitSource.prepareHelp" : "gitSource.transition")
+          }}
+        </p>
         <ProblemNotice v-if="problem" :problem="problem" />
         <AsyncEntityPicker
           :model-value="selected?.ref"
@@ -255,18 +310,20 @@ async function run(configure = false): Promise<void> {
             :disabled="locked"
         /></label>
         <div class="git-source-panel__field">
-          <label :for="`${fieldPrefix}-ref`">{{ t("gitSource.ref") }}</label>
+          <label :for="`${fieldPrefix}-ref`">{{
+            t(usesPreview ? "gitSource.commit" : "gitSource.ref")
+          }}</label>
           <input
             v-model="refName"
             :id="`${fieldPrefix}-ref`"
             :name="`${fieldPrefix}-ref`"
             :aria-describedby="`${fieldPrefix}-ref-help`"
             required
-            maxlength="256"
+            :maxlength="usesPreview ? 40 : 256"
             :disabled="locked"
           />
           <small :id="`${fieldPrefix}-ref-help`">{{
-            t("gitSource.refHelp")
+            t(usesPreview ? "gitSource.commitHelp" : "gitSource.refHelp")
           }}</small>
         </div>
         <label
@@ -291,8 +348,12 @@ async function run(configure = false): Promise<void> {
             <option>YAML</option>
           </select></label
         >
-        <button class="button" :disabled="locked || disabled || !selected">
-          {{ t("gitSource.configure") }}
+        <button
+          type="submit"
+          class="button button--primary"
+          :disabled="locked || disabled || !selected || !previewCommitValid"
+        >
+          {{ configureLabel }}
         </button>
       </form>
     </ModalDialog>

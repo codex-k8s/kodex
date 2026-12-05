@@ -1273,18 +1273,41 @@ watch(
   },
   { immediate: true },
 );
+let pendingSourceReadbackRef: string | undefined;
+function refreshPendingSource(): void {
+  if (
+    !pendingSourceReadbackRef ||
+    busy.value ||
+    sourceBusy.value ||
+    dirty.value
+  )
+    return;
+  const ref = pendingSourceReadbackRef;
+  pendingSourceReadbackRef = undefined;
+  if (configuration.value?.ref === ref) void load();
+}
+watch([busy, sourceBusy, dirty], refreshPendingSource);
 watch(
   () => platform.managedConfigurationRealtimeRevision,
   () => {
     const current = configuration.value;
     if (!current) return;
+    if (
+      current.gitSource?.state === "QUEUED" ||
+      current.gitSource?.state === "CLAIMED"
+    ) {
+      // Каталог сокета содержит только сводку. Состояние работы читается в истории.
+      pendingSourceReadbackRef = current.ref;
+    }
     const summary = platform.managedConfigurations[current.ref];
     if (
       !summary ||
       summary.kind !== current.kind ||
       summary.version < current.version
-    )
+    ) {
+      refreshPendingSource();
       return;
+    }
     if (busy.value || sourceBusy.value || dirty.value) {
       // Версия черновика остаётся закреплённой. Новые права могут ограничить сохранение.
       configuration.value = {
@@ -1304,7 +1327,10 @@ watch(
       currentRevision: current.currentRevision,
     };
     name.value = summary.name;
-    if (revisionChanged) void load();
+    if (revisionChanged) {
+      pendingSourceReadbackRef = undefined;
+      void load();
+    } else refreshPendingSource();
   },
 );
 watch(

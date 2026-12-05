@@ -3,7 +3,7 @@ SELECT source.id::text, source.ref, source.version, source.generation, source.st
        connection.ref, source.provider_key, source.repository_ref, source.ref_name, source.path,
        source.accepted_commit_sha, source.accepted_content_sha256, COALESCE(revision.ref,''),
        source.synced_at, source.failure_code, source.root_actor_id::text, source.content_format,
-       COALESCE(project.ref, '')
+       COALESCE(project.ref, ''), COALESCE(source.preview_configuration_version, 0)
 FROM control_plane.managed_configuration_git_sources source
 JOIN control_plane.managed_configuration_sets configuration ON configuration.id=source.configuration_set_id AND configuration.organization_id=source.organization_id
 LEFT JOIN control_plane.projects project ON project.id=configuration.project_id AND project.organization_id=configuration.organization_id

@@ -807,10 +807,34 @@ export type IntegrationDefinitionGitSourceInput = {
      */
     path: string;
     contentFormat: 'JSON' | 'YAML';
+    /**
+     * Подготовить предпросмотр с точным SHA, сохраняя текущую ревизию и режим управления.
+     */
+    previewOnly?: boolean;
+};
+
+export type IntegrationGitSourcePreviewOperation = {
+    key: string;
+    risk: string;
+    resourceScope: string;
+    approvalPolicy: 'NONE' | 'HUMAN_SCOPED' | 'HUMAN_EACH_EFFECT';
+};
+
+export type IntegrationGitSourcePreview = {
+    ref: OpaqueRef;
+    commitSha: string;
+    rawContentSha256: string;
+    canonicalContentSha256: string;
+    packageKey: string;
+    packageVersion: string;
+    credentialKind?: string;
+    credentialKey?: string;
+    requiredConfigurationFields: Array<string>;
+    operations: Array<IntegrationGitSourcePreviewOperation>;
 };
 
 /**
- * Безопасная owner-проекция без credential, SourceWork, package и lease. READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin. SYNC_BLOCKED сохраняет прошлую published revision; DETACHED может оставаться у UI-managed объекта. failureCode присутствует только в SYNC_BLOCKED. Polling использует существующую managed history.
+ * Безопасная owner-проекция без credential, SourceWork, package и lease. READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin. SYNC_BLOCKED сохраняет прошлую опубликованную ревизию. PREVIEW_READY показывает проверенный план с привязкой к версии конфигурации UI. failureCode присутствует только в SYNC_BLOCKED.
  */
 export type ManagedConfigurationGitSource = {
     ref: OpaqueRef;
@@ -821,11 +845,13 @@ export type ManagedConfigurationGitSource = {
     repositoryRef: string;
     refName: string;
     path: string;
-    state: 'QUEUED' | 'CLAIMED' | 'READY' | 'SYNC_BLOCKED' | 'DETACHED';
+    state: 'QUEUED' | 'CLAIMED' | 'READY' | 'SYNC_BLOCKED' | 'DETACHED' | 'PREVIEW_READY';
     acceptedCommitSha?: string;
     acceptedContentSha256?: string;
     acceptedRevisionRef?: OpaqueRef;
     syncedAt?: Timestamp;
+    previewConfigurationVersion?: number;
+    preview?: IntegrationGitSourcePreview;
     failureCode?: 'UNAVAILABLE' | 'CREDENTIAL_REJECTED' | 'ACCESS_DENIED' | 'NOT_FOUND' | 'DIVERGED' | 'CONTENT_INVALID' | 'RESPONSE_INVALID';
 };
 
@@ -16536,6 +16562,39 @@ export type ConfigureIntegrationDefinitionGitSourceResponses = {
 };
 
 export type ConfigureIntegrationDefinitionGitSourceResponse = ConfigureIntegrationDefinitionGitSourceResponses[keyof ConfigureIntegrationDefinitionGitSourceResponses];
+
+export type ApplyIntegrationDefinitionGitSourcePreviewData = {
+    body?: never;
+    headers: {
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+        'If-Match': string;
+    };
+    path: {
+        configurationRef: OpaqueRef;
+        previewRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/integration-definition-configurations/{configurationRef}/git-source/preview/{previewRef}/apply';
+};
+
+export type ApplyIntegrationDefinitionGitSourcePreviewErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ApplyIntegrationDefinitionGitSourcePreviewError = ApplyIntegrationDefinitionGitSourcePreviewErrors[keyof ApplyIntegrationDefinitionGitSourcePreviewErrors];
+
+export type ApplyIntegrationDefinitionGitSourcePreviewResponses = {
+    /**
+     * Опубликованная версия и закреплённый источник
+     */
+    200: ManagedConfigurationSummary;
+};
+
+export type ApplyIntegrationDefinitionGitSourcePreviewResponse = ApplyIntegrationDefinitionGitSourcePreviewResponses[keyof ApplyIntegrationDefinitionGitSourcePreviewResponses];
 
 export type RefreshIntegrationDefinitionGitSourceData = {
     body?: never;

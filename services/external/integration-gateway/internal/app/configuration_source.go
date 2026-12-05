@@ -92,12 +92,20 @@ func processConfigurationSourceWork(ctx context.Context, control cp.ManagedConfi
 	if err != nil {
 		return 0, err
 	}
+	expectedState := cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_READY
+	if work.GetPreviewOnly() {
+		expectedState = cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_PREVIEW_READY
+	}
 	if response == nil || len(response.ProtoReflect().GetUnknown()) != 0 || !validConfigurationSourceReceipt(response.GetSource(), work) ||
-		(response.GetSource().GetState() != cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_READY && response.GetSource().GetState() != cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_SYNC_BLOCKED) {
+		(response.GetSource().GetState() != expectedState && response.GetSource().GetState() != cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_SYNC_BLOCKED) {
 		return 0, errors.New("configuration source completion receipt is missing")
 	}
 	if response.GetSource().GetState() == cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_READY && (response.GetSource().GetAcceptedCommitSha() != result.CommitSHA || response.GetSource().GetAcceptedContentSha256() != result.ContentSHA256) {
 		return 0, errors.New("configuration source accepted content does not match")
+	}
+	if work.GetPreviewOnly() && (response.GetSource().GetAcceptedCommitSha() != "" ||
+		response.GetSource().GetAcceptedContentSha256() != "" || response.GetSource().GetAcceptedRevisionRef() != "") {
+		return 0, errors.New("configuration source preview contains an accepted revision")
 	}
 	return 1, nil
 }
@@ -107,5 +115,5 @@ func processConfigurationSourceWork(ctx context.Context, control cp.ManagedConfi
 // State and accepted-content checks belong to completion or failure branches, not this common identity predicate.
 // RU: Проверки состояния и принятого содержимого принадлежат веткам завершения либо ошибки, а не этому общему предикату идентичности.
 func validConfigurationSourceReceipt(source *cp.ManagedConfigurationGitSource, work *cp.ManagedConfigurationSourceWork) bool {
-	return source != nil && len(source.ProtoReflect().GetUnknown()) == 0 && source.GetRef() == work.GetSourceRef() && source.GetVersion() > 0 && source.GetGeneration() == work.GetLease().GetSourceGeneration() && source.GetConnectionRef() == work.GetConnectionRef() && source.GetProviderKey() == work.GetDefinitionKey() && source.GetRepositoryRef() == work.GetRepositoryRef() && source.GetRefName() == work.GetRefName() && source.GetPath() == work.GetPath()
+	return source != nil && len(source.ProtoReflect().GetUnknown()) == 0 && source.GetRef() == work.GetSourceRef() && source.GetVersion() > 0 && work.GetPreviewOnly() == (source.GetPreviewConfigurationVersion() > 0) && source.GetGeneration() == work.GetLease().GetSourceGeneration() && source.GetConnectionRef() == work.GetConnectionRef() && source.GetProviderKey() == work.GetDefinitionKey() && source.GetRepositoryRef() == work.GetRepositoryRef() && source.GetRefName() == work.GetRefName() && source.GetPath() == work.GetPath()
 }

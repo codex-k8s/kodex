@@ -64,6 +64,10 @@ const SetMaintenanceModeOperation = "platform.command.maintenance.set"
 // SetIntegrationOperationApprovalsOperation обозначает версионную команду настройки подтверждений подключения.
 const SetIntegrationOperationApprovalsOperation = "platform.integrations.operation-approvals.set"
 
+// ApplyIntegrationGitSourcePreviewOperation identifies the publication of a specific owner-verified Git preview.
+// ApplyIntegrationGitSourcePreviewOperation обозначает публикацию конкретного проверенного владельцем Git-предпросмотра.
+const ApplyIntegrationGitSourcePreviewOperation = "platform.command.integration-definition-sources.preview.apply"
+
 // ReadPersonalTelegramDestinationOperation selects the owner-only project notification destination.
 // ReadPersonalTelegramDestinationOperation выбирает собственный адрес уведомлений в проекте.
 const ReadPersonalTelegramDestinationOperation = "platform.query.telegram-personal-destination.get"
@@ -426,6 +430,7 @@ func ControlAPIGatewayOperations() map[string]string {
 		"platform.command.role-image-sources.refresh":                       controlplanev1.PlatformCommandService_RefreshRoleImageGitSource_FullMethodName,
 		"platform.command.integration-definition-sources.configure":         controlplanev1.PlatformCommandService_ConfigureIntegrationDefinitionGitSource_FullMethodName,
 		"platform.command.integration-definition-sources.refresh":           controlplanev1.PlatformCommandService_RefreshIntegrationDefinitionGitSource_FullMethodName,
+		ApplyIntegrationGitSourcePreviewOperation:                           controlplanev1.PlatformCommandService_ApplyIntegrationDefinitionGitSourcePreview_FullMethodName,
 		"platform.command.managed-configurations.copy":                      controlplanev1.PlatformCommandService_CopyGitManagedConfiguration_FullMethodName,
 		"platform.command.role-images.copy":                                 controlplanev1.PlatformCommandService_CopyRoleImageConfiguration_FullMethodName,
 		"platform.command.integration-definitions.copy":                     controlplanev1.PlatformCommandService_CopyIntegrationDefinitionConfiguration_FullMethodName,

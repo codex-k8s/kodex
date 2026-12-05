@@ -3193,6 +3193,27 @@ func (e IntegrationDefinitionGitSourceInputContentFormat) Valid() bool {
 	}
 }
 
+// Defines values for IntegrationGitSourcePreviewOperationApprovalPolicy.
+const (
+	IntegrationGitSourcePreviewOperationApprovalPolicyHUMANEACHEFFECT IntegrationGitSourcePreviewOperationApprovalPolicy = "HUMAN_EACH_EFFECT"
+	IntegrationGitSourcePreviewOperationApprovalPolicyHUMANSCOPED     IntegrationGitSourcePreviewOperationApprovalPolicy = "HUMAN_SCOPED"
+	IntegrationGitSourcePreviewOperationApprovalPolicyNONE            IntegrationGitSourcePreviewOperationApprovalPolicy = "NONE"
+)
+
+// Valid indicates whether the value is a known member of the IntegrationGitSourcePreviewOperationApprovalPolicy enum.
+func (e IntegrationGitSourcePreviewOperationApprovalPolicy) Valid() bool {
+	switch e {
+	case IntegrationGitSourcePreviewOperationApprovalPolicyHUMANEACHEFFECT:
+		return true
+	case IntegrationGitSourcePreviewOperationApprovalPolicyHUMANSCOPED:
+		return true
+	case IntegrationGitSourcePreviewOperationApprovalPolicyNONE:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for IntegrationGrantApprovalPolicy.
 const (
 	IntegrationGrantApprovalPolicyHUMANEACHEFFECT IntegrationGrantApprovalPolicy = "HUMAN_EACH_EFFECT"
@@ -4896,11 +4917,12 @@ func (e ManagedConfigurationGitSourceProviderKey) Valid() bool {
 
 // Defines values for ManagedConfigurationGitSourceState.
 const (
-	ManagedConfigurationGitSourceStateCLAIMED     ManagedConfigurationGitSourceState = "CLAIMED"
-	ManagedConfigurationGitSourceStateDETACHED    ManagedConfigurationGitSourceState = "DETACHED"
-	ManagedConfigurationGitSourceStateQUEUED      ManagedConfigurationGitSourceState = "QUEUED"
-	ManagedConfigurationGitSourceStateREADY       ManagedConfigurationGitSourceState = "READY"
-	ManagedConfigurationGitSourceStateSYNCBLOCKED ManagedConfigurationGitSourceState = "SYNC_BLOCKED"
+	ManagedConfigurationGitSourceStateCLAIMED      ManagedConfigurationGitSourceState = "CLAIMED"
+	ManagedConfigurationGitSourceStateDETACHED     ManagedConfigurationGitSourceState = "DETACHED"
+	ManagedConfigurationGitSourceStatePREVIEWREADY ManagedConfigurationGitSourceState = "PREVIEW_READY"
+	ManagedConfigurationGitSourceStateQUEUED       ManagedConfigurationGitSourceState = "QUEUED"
+	ManagedConfigurationGitSourceStateREADY        ManagedConfigurationGitSourceState = "READY"
+	ManagedConfigurationGitSourceStateSYNCBLOCKED  ManagedConfigurationGitSourceState = "SYNC_BLOCKED"
 )
 
 // Valid indicates whether the value is a known member of the ManagedConfigurationGitSourceState enum.
@@ -4909,6 +4931,8 @@ func (e ManagedConfigurationGitSourceState) Valid() bool {
 	case ManagedConfigurationGitSourceStateCLAIMED:
 		return true
 	case ManagedConfigurationGitSourceStateDETACHED:
+		return true
+	case ManagedConfigurationGitSourceStatePREVIEWREADY:
 		return true
 	case ManagedConfigurationGitSourceStateQUEUED:
 		return true
@@ -13167,31 +13191,31 @@ func (e ListRunsParamsTargetType) Valid() bool {
 
 // Defines values for ListRunsParamsStates.
 const (
-	ListRunsParamsStatesCANCELLED    ListRunsParamsStates = "CANCELLED"
-	ListRunsParamsStatesCANCELLING   ListRunsParamsStates = "CANCELLING"
-	ListRunsParamsStatesFAILED       ListRunsParamsStates = "FAILED"
-	ListRunsParamsStatesQUEUED       ListRunsParamsStates = "QUEUED"
-	ListRunsParamsStatesRUNNING      ListRunsParamsStates = "RUNNING"
-	ListRunsParamsStatesSUCCEEDED    ListRunsParamsStates = "SUCCEEDED"
-	ListRunsParamsStatesWAITINGHUMAN ListRunsParamsStates = "WAITING_HUMAN"
+	CANCELLED    ListRunsParamsStates = "CANCELLED"
+	CANCELLING   ListRunsParamsStates = "CANCELLING"
+	FAILED       ListRunsParamsStates = "FAILED"
+	QUEUED       ListRunsParamsStates = "QUEUED"
+	RUNNING      ListRunsParamsStates = "RUNNING"
+	SUCCEEDED    ListRunsParamsStates = "SUCCEEDED"
+	WAITINGHUMAN ListRunsParamsStates = "WAITING_HUMAN"
 )
 
 // Valid indicates whether the value is a known member of the ListRunsParamsStates enum.
 func (e ListRunsParamsStates) Valid() bool {
 	switch e {
-	case ListRunsParamsStatesCANCELLED:
+	case CANCELLED:
 		return true
-	case ListRunsParamsStatesCANCELLING:
+	case CANCELLING:
 		return true
-	case ListRunsParamsStatesFAILED:
+	case FAILED:
 		return true
-	case ListRunsParamsStatesQUEUED:
+	case QUEUED:
 		return true
-	case ListRunsParamsStatesRUNNING:
+	case RUNNING:
 		return true
-	case ListRunsParamsStatesSUCCEEDED:
+	case SUCCEEDED:
 		return true
-	case ListRunsParamsStatesWAITINGHUMAN:
+	case WAITINGHUMAN:
 		return true
 	default:
 		return false
@@ -15385,6 +15409,9 @@ type IntegrationDefinitionGitSourceInput struct {
 	// Path Канонический относительный путь файла без traversal; максимум 512 UTF-8 bytes.
 	Path string `json:"path"`
 
+	// PreviewOnly Подготовить предпросмотр с точным SHA, сохраняя текущую ревизию и режим управления.
+	PreviewOnly *bool `json:"previewOnly,omitempty"`
+
 	// RefName Git ref без управляющих символов; максимум 256 UTF-8 bytes.
 	RefName string `json:"refName"`
 
@@ -15408,6 +15435,31 @@ type IntegrationFieldDisplay struct {
 	OptionLabels *map[string]string `json:"optionLabels,omitempty"`
 	Placeholder  *string            `json:"placeholder,omitempty"`
 }
+
+// IntegrationGitSourcePreview defines model for IntegrationGitSourcePreview.
+type IntegrationGitSourcePreview struct {
+	CanonicalContentSha256      string                                 `json:"canonicalContentSha256"`
+	CommitSha                   string                                 `json:"commitSha"`
+	CredentialKey               *string                                `json:"credentialKey,omitempty"`
+	CredentialKind              *string                                `json:"credentialKind,omitempty"`
+	Operations                  []IntegrationGitSourcePreviewOperation `json:"operations"`
+	PackageKey                  string                                 `json:"packageKey"`
+	PackageVersion              string                                 `json:"packageVersion"`
+	RawContentSha256            string                                 `json:"rawContentSha256"`
+	Ref                         OpaqueRef                              `json:"ref"`
+	RequiredConfigurationFields []string                               `json:"requiredConfigurationFields"`
+}
+
+// IntegrationGitSourcePreviewOperation defines model for IntegrationGitSourcePreviewOperation.
+type IntegrationGitSourcePreviewOperation struct {
+	ApprovalPolicy IntegrationGitSourcePreviewOperationApprovalPolicy `json:"approvalPolicy"`
+	Key            string                                             `json:"key"`
+	ResourceScope  string                                             `json:"resourceScope"`
+	Risk           string                                             `json:"risk"`
+}
+
+// IntegrationGitSourcePreviewOperationApprovalPolicy defines model for IntegrationGitSourcePreviewOperation.ApprovalPolicy.
+type IntegrationGitSourcePreviewOperationApprovalPolicy string
 
 // IntegrationGrant defines model for IntegrationGrant.
 type IntegrationGrant struct {
@@ -16372,7 +16424,7 @@ type ManagedConfiguration struct {
 	CopyProvenance  *ManagedConfigurationCopyProvenance `json:"copyProvenance,omitempty"`
 	CurrentRevision *ManagedConfigurationRevision       `json:"currentRevision,omitempty"`
 
-	// GitSource Безопасная owner-проекция без credential, SourceWork, package и lease. READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin. SYNC_BLOCKED сохраняет прошлую published revision; DETACHED может оставаться у UI-managed объекта. failureCode присутствует только в SYNC_BLOCKED. Polling использует существующую managed history.
+	// GitSource Безопасная owner-проекция без credential, SourceWork, package и lease. READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin. SYNC_BLOCKED сохраняет прошлую опубликованную ревизию. PREVIEW_READY показывает проверенный план с привязкой к версии конфигурации UI. failureCode присутствует только в SYNC_BLOCKED.
 	GitSource   *ManagedConfigurationGitSource    `json:"gitSource,omitempty"`
 	Kind        ManagedConfigurationKind          `json:"kind"`
 	ManagedBy   ManagedConfigurationManagedBy     `json:"managedBy"`
@@ -16492,22 +16544,24 @@ type ManagedConfigurationDraftSaveInput struct {
 // ManagedConfigurationDraftSaveInputContentFormat OPENAPI_IMPORT разрешён только для IntegrationDefinition и нормализуется в JSON.
 type ManagedConfigurationDraftSaveInputContentFormat string
 
-// ManagedConfigurationGitSource Безопасная owner-проекция без credential, SourceWork, package и lease. READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin. SYNC_BLOCKED сохраняет прошлую published revision; DETACHED может оставаться у UI-managed объекта. failureCode присутствует только в SYNC_BLOCKED. Polling использует существующую managed history.
+// ManagedConfigurationGitSource Безопасная owner-проекция без credential, SourceWork, package и lease. READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin. SYNC_BLOCKED сохраняет прошлую опубликованную ревизию. PREVIEW_READY показывает проверенный план с привязкой к версии конфигурации UI. failureCode присутствует только в SYNC_BLOCKED.
 type ManagedConfigurationGitSource struct {
-	AcceptedCommitSha     *string                                   `json:"acceptedCommitSha,omitempty"`
-	AcceptedContentSha256 *string                                   `json:"acceptedContentSha256,omitempty"`
-	AcceptedRevisionRef   *OpaqueRef                                `json:"acceptedRevisionRef,omitempty"`
-	ConnectionRef         OpaqueRef                                 `json:"connectionRef"`
-	FailureCode           *ManagedConfigurationGitSourceFailureCode `json:"failureCode,omitempty"`
-	Generation            int64                                     `json:"generation"`
-	Path                  string                                    `json:"path"`
-	ProviderKey           ManagedConfigurationGitSourceProviderKey  `json:"providerKey"`
-	Ref                   OpaqueRef                                 `json:"ref"`
-	RefName               string                                    `json:"refName"`
-	RepositoryRef         string                                    `json:"repositoryRef"`
-	State                 ManagedConfigurationGitSourceState        `json:"state"`
-	SyncedAt              *Timestamp                                `json:"syncedAt,omitempty"`
-	Version               int64                                     `json:"version"`
+	AcceptedCommitSha           *string                                   `json:"acceptedCommitSha,omitempty"`
+	AcceptedContentSha256       *string                                   `json:"acceptedContentSha256,omitempty"`
+	AcceptedRevisionRef         *OpaqueRef                                `json:"acceptedRevisionRef,omitempty"`
+	ConnectionRef               OpaqueRef                                 `json:"connectionRef"`
+	FailureCode                 *ManagedConfigurationGitSourceFailureCode `json:"failureCode,omitempty"`
+	Generation                  int64                                     `json:"generation"`
+	Path                        string                                    `json:"path"`
+	Preview                     *IntegrationGitSourcePreview              `json:"preview,omitempty"`
+	PreviewConfigurationVersion *int64                                    `json:"previewConfigurationVersion,omitempty"`
+	ProviderKey                 ManagedConfigurationGitSourceProviderKey  `json:"providerKey"`
+	Ref                         OpaqueRef                                 `json:"ref"`
+	RefName                     string                                    `json:"refName"`
+	RepositoryRef               string                                    `json:"repositoryRef"`
+	State                       ManagedConfigurationGitSourceState        `json:"state"`
+	SyncedAt                    *Timestamp                                `json:"syncedAt,omitempty"`
+	Version                     int64                                     `json:"version"`
 }
 
 // ManagedConfigurationGitSourceFailureCode defines model for ManagedConfigurationGitSource.FailureCode.
@@ -16598,7 +16652,7 @@ type ManagedConfigurationSummary struct {
 		State    ManagedConfigurationSummaryCurrentRevisionState `json:"state"`
 	} `json:"currentRevision,omitempty"`
 
-	// GitSource Безопасная owner-проекция без credential, SourceWork, package и lease. READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin. SYNC_BLOCKED сохраняет прошлую published revision; DETACHED может оставаться у UI-managed объекта. failureCode присутствует только в SYNC_BLOCKED. Polling использует существующую managed history.
+	// GitSource Безопасная owner-проекция без credential, SourceWork, package и lease. READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin. SYNC_BLOCKED сохраняет прошлую опубликованную ревизию. PREVIEW_READY показывает проверенный план с привязкой к версии конфигурации UI. failureCode присутствует только в SYNC_BLOCKED.
 	GitSource   *ManagedConfigurationGitSource           `json:"gitSource,omitempty"`
 	Kind        ManagedConfigurationSummaryKind          `json:"kind"`
 	ManagedBy   ManagedConfigurationSummaryManagedBy     `json:"managedBy"`
@@ -21985,6 +22039,13 @@ type ConfigureIntegrationDefinitionGitSourceParams struct {
 	IfMatch        IfMatch        `json:"If-Match"`
 }
 
+// ApplyIntegrationDefinitionGitSourcePreviewParams defines parameters for ApplyIntegrationDefinitionGitSourcePreview.
+type ApplyIntegrationDefinitionGitSourcePreviewParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+	IfMatch        IfMatch        `json:"If-Match"`
+}
+
 // RefreshIntegrationDefinitionGitSourceParams defines parameters for RefreshIntegrationDefinitionGitSource.
 type RefreshIntegrationDefinitionGitSourceParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -26315,6 +26376,9 @@ type ServerInterface interface {
 
 	// (POST /api/v1/integration-definition-configurations/{configurationRef}/git-source)
 	ConfigureIntegrationDefinitionGitSource(w http.ResponseWriter, r *http.Request, configurationRef ConfigurationRef, params ConfigureIntegrationDefinitionGitSourceParams)
+
+	// (POST /api/v1/integration-definition-configurations/{configurationRef}/git-source/preview/{previewRef}/apply)
+	ApplyIntegrationDefinitionGitSourcePreview(w http.ResponseWriter, r *http.Request, configurationRef ConfigurationRef, previewRef OpaqueRef, params ApplyIntegrationDefinitionGitSourcePreviewParams)
 
 	// (POST /api/v1/integration-definition-configurations/{configurationRef}/git-source/refresh)
 	RefreshIntegrationDefinitionGitSource(w http.ResponseWriter, r *http.Request, configurationRef ConfigurationRef, params RefreshIntegrationDefinitionGitSourceParams)
@@ -37603,6 +37667,121 @@ func (siw *ServerInterfaceWrapper) ConfigureIntegrationDefinitionGitSource(w htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ConfigureIntegrationDefinitionGitSource(w, r, configurationRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApplyIntegrationDefinitionGitSourcePreview operation middleware
+func (siw *ServerInterfaceWrapper) ApplyIntegrationDefinitionGitSourcePreview(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "configurationRef" -------------
+	var configurationRef ConfigurationRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "configurationRef", r.PathValue("configurationRef"), &configurationRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "configurationRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "previewRef" -------------
+	var previewRef OpaqueRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "previewRef", r.PathValue("previewRef"), &previewRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "previewRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApplyIntegrationDefinitionGitSourcePreviewParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApplyIntegrationDefinitionGitSourcePreview(w, r, configurationRef, previewRef, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -61671,6 +61850,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/integration-definition-configurations/openapi-inspections", wrapper.InspectOpenAPIIntegration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/integration-definition-configurations/{configurationRef}/archive", wrapper.ArchiveIntegrationDefinitionConfiguration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/integration-definition-configurations/{configurationRef}/git-source", wrapper.ConfigureIntegrationDefinitionGitSource)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/integration-definition-configurations/{configurationRef}/git-source/preview/{previewRef}/apply", wrapper.ApplyIntegrationDefinitionGitSourcePreview)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/integration-definition-configurations/{configurationRef}/git-source/refresh", wrapper.RefreshIntegrationDefinitionGitSource)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/integration-definition-configurations/{configurationRef}/git-write-backs", wrapper.PrepareIntegrationDefinitionGitWriteBack)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/integration-definition-configurations/{configurationRef}/revisions/{revisionRef}/consumer-bindings", wrapper.RebindIntegrationDefinitionConsumers)

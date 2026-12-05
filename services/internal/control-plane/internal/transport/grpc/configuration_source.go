@@ -46,8 +46,18 @@ func (server *Server) ConfigureRoleImageGitSource(ctx context.Context, r *cp.Con
 // ConfigureIntegrationDefinitionGitSource передаёт integration-definition Git source fields
 // отдельной configure command с caller mutation и проверенным principal метода.
 func (server *Server) ConfigureIntegrationDefinitionGitSource(ctx context.Context, r *cp.ConfigureIntegrationDefinitionGitSourceRequest) (*cp.ConfigureIntegrationDefinitionGitSourceResponse, error) {
-	result, err := server.sourceMutation(ctx, cp.PlatformCommandService_ConfigureIntegrationDefinitionGitSource_FullMethodName, command.ConfigureIntegrationDefinitionGitSource, r.GetMutation(), sourceInput(r.GetConfigurationRef(), r.GetSource()))
+	input := sourceInput(r.GetConfigurationRef(), r.GetSource())
+	input.PreviewOnly = r.GetPreviewOnly()
+	result, err := server.sourceMutation(ctx, cp.PlatformCommandService_ConfigureIntegrationDefinitionGitSource_FullMethodName, command.ConfigureIntegrationDefinitionGitSource, r.GetMutation(), input)
 	return &cp.ConfigureIntegrationDefinitionGitSourceResponse{Configuration: result}, err
+}
+
+// ApplyIntegrationDefinitionGitSourcePreview invokes the exact owner command for the reviewed, configuration-bound work.
+// ApplyIntegrationDefinitionGitSourcePreview вызывает точную команду владельца для просмотренной работы конкретной конфигурации.
+func (server *Server) ApplyIntegrationDefinitionGitSourcePreview(ctx context.Context, r *cp.ApplyIntegrationDefinitionGitSourcePreviewRequest) (*cp.ApplyIntegrationDefinitionGitSourcePreviewResponse, error) {
+	input := command.ManagedConfigurationGitSourceInput{ConfigurationRef: r.GetConfigurationRef(), PreviewRef: r.GetPreviewRef()}
+	result, err := server.sourceMutation(ctx, cp.PlatformCommandService_ApplyIntegrationDefinitionGitSourcePreview_FullMethodName, command.ApplyIntegrationDefinitionGitSourcePreview, r.GetMutation(), input)
+	return &cp.ApplyIntegrationDefinitionGitSourcePreviewResponse{Configuration: result}, err
 }
 
 // RefreshRoleImageGitSource requests the owner refresh transition for the role-image configuration
@@ -83,6 +93,20 @@ func castConfigurationSource(s *entity.ManagedConfigurationGitSource) *cp.Manage
 		FailureCode: cp.ManagedConfigurationSourceFailure(cp.ManagedConfigurationSourceFailure_value["MANAGED_CONFIGURATION_SOURCE_FAILURE_"+s.FailureCode])}
 	if s.SyncedAt != nil {
 		result.SyncedAt = timestamp(*s.SyncedAt)
+	}
+	result.PreviewConfigurationVersion = s.PreviewConfigurationVersion
+	if preview := s.Preview; preview != nil {
+		result.Preview = &cp.IntegrationGitSourcePreview{
+			Ref: preview.Ref, CommitSha: preview.CommitSHA, RawContentSha256: preview.RawContentSHA256,
+			CanonicalContentSha256: preview.CanonicalContentSHA256, PackageKey: preview.PackageKey,
+			PackageVersion: preview.PackageVersion, CredentialKind: preview.CredentialKind, CredentialKey: preview.CredentialKey,
+			RequiredConfigurationFields: preview.RequiredConfigurationFields,
+		}
+		for _, operation := range preview.Operations {
+			result.Preview.Operations = append(result.Preview.Operations, &cp.IntegrationGitSourcePreviewOperation{
+				Key: operation.Key, Risk: operation.Risk, ResourceScope: operation.ResourceScope, ApprovalPolicy: operation.ApprovalPolicy,
+			})
+		}
 	}
 	return result
 }
@@ -129,7 +153,7 @@ func (server *Server) ClaimManagedConfigurationSourceWork(ctx context.Context, r
 			Kind: cp.ManagedConfigurationKind(cp.ManagedConfigurationKind_value["MANAGED_CONFIGURATION_KIND_"+w.Kind]), ConnectionRef: w.ConnectionRef, ConnectionVersion: w.ConnectionVersion,
 			DefinitionKey: w.DefinitionKey, DefinitionVersion: w.DefinitionVersion, DefinitionDigest: w.DefinitionDigest, DefinitionPackage: w.DefinitionPackage, PublicConfiguration: configuration,
 			CredentialRevision: castIntegrationCredential(w.CredentialRevision), RepositoryRef: w.RepositoryRef, RefName: w.RefName, Path: w.Path, PreviousCommitSha: w.PreviousCommitSHA,
-			ContentFormat: w.ContentFormat, MaximumContentBytes: w.MaximumContentBytes, Deadline: timestamp(w.Deadline)})
+			ContentFormat: w.ContentFormat, MaximumContentBytes: w.MaximumContentBytes, Deadline: timestamp(w.Deadline), PreviewOnly: w.PreviewOnly})
 	}
 	return result, nil
 }

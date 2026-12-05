@@ -7741,10 +7741,9 @@ paths:
       tags: [Administration]
       operationId: configureIntegrationDefinitionGitSource
       description: >-
-        Назначить Git source существующей конфигурации и поставить синхронизацию в очередь.
-        Actor и область выводятся из verified session и owner configuration; If-Match относится к конфигурации.
-        Команда сохраняет durable idempotency receipt и audit, не создаёт событие.
-        Результат QUEUED не означает публикацию; чтение через listManagedConfigurationHistory.
+        Подготовить предпросмотр по полному SHA коммита, если задан previewOnly.
+        Без этого флага команда назначает источник и ставит синхронизацию в очередь.
+        If-Match относится к конфигурации. Результат QUEUED подтверждает постановку в очередь.
       parameters:
         [
           { $ref: "#/components/parameters/ConfigurationRef" },
@@ -7778,6 +7777,30 @@ paths:
                     },
                 },
             }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/integration-definition-configurations/{configurationRef}/git-source/preview/{previewRef}/apply:
+    post:
+      tags: [Administration]
+      operationId: applyIntegrationDefinitionGitSourcePreview
+      description: >-
+        Опубликовать точный проверенный предпросмотр после повторной проверки полномочий
+        оператора и зафиксированного подключения. If-Match относится к конфигурации.
+      parameters:
+        - $ref: "#/components/parameters/ConfigurationRef"
+        - name: previewRef
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/OpaqueRef" }
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/CsrfToken"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "200":
+          description: Опубликованная версия и закреплённый источник
+          headers: { ETag: { $ref: "#/components/headers/ETag" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedConfigurationSummary" }
         default: { $ref: "#/components/responses/Problem" }
   /api/v1/integration-definition-configurations/{configurationRef}/git-source/refresh:
     post:
@@ -12115,14 +12138,45 @@ components:
             description: "Канонический относительный путь файла без traversal; максимум 512 UTF-8 bytes.",
           }
         contentFormat: { type: string, enum: [JSON, YAML] }
+        previewOnly:
+          type: boolean
+          description: Подготовить предпросмотр с точным SHA, сохраняя текущую ревизию и режим управления.
+    IntegrationGitSourcePreviewOperation:
+      type: object
+      additionalProperties: false
+      required: [key, risk, resourceScope, approvalPolicy]
+      properties:
+        key: { type: string, minLength: 1 }
+        risk: { type: string, minLength: 1 }
+        resourceScope: { type: string, minLength: 1 }
+        approvalPolicy: { type: string, enum: [NONE, HUMAN_SCOPED, HUMAN_EACH_EFFECT] }
+    IntegrationGitSourcePreview:
+      type: object
+      additionalProperties: false
+      required: [ref, commitSha, rawContentSha256, canonicalContentSha256, packageKey, packageVersion, requiredConfigurationFields, operations]
+      properties:
+        ref: { $ref: "#/components/schemas/OpaqueRef" }
+        commitSha: { type: string, pattern: "^[a-f0-9]{40}$" }
+        rawContentSha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        canonicalContentSha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        packageKey: { type: string, minLength: 1 }
+        packageVersion: { type: string, minLength: 1 }
+        credentialKind: { type: string, minLength: 1 }
+        credentialKey: { type: string, minLength: 1 }
+        requiredConfigurationFields:
+          type: array
+          items: { type: string, minLength: 1 }
+        operations:
+          type: array
+          items: { $ref: "#/components/schemas/IntegrationGitSourcePreviewOperation" }
     ManagedConfigurationGitSource:
       type: object
       additionalProperties: false
       description: >-
         Безопасная owner-проекция без credential, SourceWork, package и lease.
         READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin.
-        SYNC_BLOCKED сохраняет прошлую published revision; DETACHED может оставаться у UI-managed объекта.
-        failureCode присутствует только в SYNC_BLOCKED. Polling использует существующую managed history.
+        SYNC_BLOCKED сохраняет прошлую опубликованную ревизию. PREVIEW_READY показывает проверенный
+        план с привязкой к версии конфигурации UI. failureCode присутствует только в SYNC_BLOCKED.
       required:
         [
           ref,
@@ -12159,13 +12213,16 @@ components:
         state:
           {
             type: string,
-            enum: [QUEUED, CLAIMED, READY, SYNC_BLOCKED, DETACHED],
+            enum: [QUEUED, CLAIMED, READY, SYNC_BLOCKED, DETACHED, PREVIEW_READY],
           }
         acceptedCommitSha:
           { type: string, pattern: "^([a-f0-9]{40}|[a-f0-9]{64})$" }
         acceptedContentSha256: { type: string, pattern: "^[a-f0-9]{64}$" }
         acceptedRevisionRef: { $ref: "#/components/schemas/OpaqueRef" }
         syncedAt: { $ref: "#/components/schemas/Timestamp" }
+        previewConfigurationVersion:
+          { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        preview: { $ref: "#/components/schemas/IntegrationGitSourcePreview" }
         failureCode:
           {
             type: string,

@@ -326,3 +326,60 @@ func TestGitSourceReadbackRejectsMalformedProjection(t *testing.T) {
 		})
 	}
 }
+
+// TestIntegrationGitPreviewRoutes checks the exact queue and apply RPC bindings and rejects a
+// response that assigns the wrong accepted revision.
+// TestIntegrationGitPreviewRoutes проверяет точные RPC подготовки и применения и отклоняет
+// ответ с другой принятой ревизией.
+func TestIntegrationGitPreviewRoutes(t *testing.T) {
+	const (
+		base       = "/api/v1/integration-definition-configurations/mcfg_fixture01/git-source"
+		previewRef = "mcswork_fixture_12"
+	)
+	sha := strings.Repeat("a", 40)
+	kind := cp.ManagedConfigurationKind_MANAGED_CONFIGURATION_KIND_INTEGRATION_DEFINITION
+	configuration := gitSourceFixture(kind)
+	source := configuration.GitSource
+	source.RefName = sha
+	source.PreviewConfigurationVersion = configuration.Version
+	configuration.ManagedBy = cp.ManagedConfigurationOwner_MANAGED_CONFIGURATION_OWNER_UI
+	configuration.Source = "control-center"
+	body := strings.Replace(gitSourceBody, "refs/heads/main", sha, 1)
+	body = strings.TrimSuffix(body, "}") + `,"previewOnly":true}`
+	client := &catalogRPCRecorder{response: &cp.ConfigureIntegrationDefinitionGitSourceResponse{Configuration: configuration}}
+	recorder := httptest.NewRecorder()
+	gitSourceHandler(client).ServeHTTP(recorder, managedTestRequest("POST", base, body))
+	if recorder.Code != http.StatusOK || recorder.Header().Get("ETag") != `"4"` ||
+		client.method != cp.PlatformCommandService_ConfigureIntegrationDefinitionGitSource_FullMethodName ||
+		!client.request.(*cp.ConfigureIntegrationDefinitionGitSourceRequest).GetPreviewOnly() {
+		t.Fatalf("preview queued with wrong transport contract: %d", recorder.Code)
+	}
+	source.PreviewConfigurationVersion = 0
+	source.State = cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_READY
+	source.AcceptedCommitSha = sha
+	source.AcceptedContentSha256 = strings.Repeat("b", 64)
+	source.AcceptedRevisionRef = configuration.CurrentRevision.Ref
+	configuration.CurrentRevision.State = cp.ManagedConfigurationState_MANAGED_CONFIGURATION_STATE_PUBLISHED
+	configuration.CurrentRevision.PublishedAt = configuration.UpdatedAt
+	source.SyncedAt = configuration.UpdatedAt
+	configuration.Source = source.Ref
+	configuration.SourceRevision = sha
+	configuration.ManagedBy = cp.ManagedConfigurationOwner_MANAGED_CONFIGURATION_OWNER_GIT
+	client = &catalogRPCRecorder{response: &cp.ApplyIntegrationDefinitionGitSourcePreviewResponse{Configuration: configuration}}
+	recorder = httptest.NewRecorder()
+	gitSourceHandler(client).ServeHTTP(recorder, managedTestRequest("POST", base+"/preview/"+previewRef+"/apply", ""))
+	if recorder.Code != http.StatusOK || client.method != cp.PlatformCommandService_ApplyIntegrationDefinitionGitSourcePreview_FullMethodName {
+		t.Fatalf("preview apply sent to wrong operation: %d", recorder.Code)
+	}
+	request := client.request.(*cp.ApplyIntegrationDefinitionGitSourcePreviewRequest)
+	if request.GetConfigurationRef() != configuration.Ref || request.GetPreviewRef() != previewRef ||
+		request.GetMutation().GetExpectedVersion() != 3 || request.GetMutation().GetIdempotencyKey() != "managed-fixture-01" {
+		t.Fatal("preview apply lost exact command preconditions")
+	}
+	source.AcceptedRevisionRef = "mrev_different_revision"
+	recorder = httptest.NewRecorder()
+	gitSourceHandler(client).ServeHTTP(recorder, managedTestRequest("POST", base+"/preview/"+previewRef+"/apply", ""))
+	if recorder.Code != http.StatusBadGateway {
+		t.Fatalf("foreign published revision accepted: %d", recorder.Code)
+	}
+}
