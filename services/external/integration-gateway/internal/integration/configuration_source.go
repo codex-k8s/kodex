@@ -30,6 +30,16 @@ const (
 // RU: sourceCommitPattern принимает только канонические строчные сорокасимвольные Git object ID этих source-адаптеров.
 var sourceCommitPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
+// resolvedSourceCommitMatches checks the provider's canonical commit and requires equality when
+// the server-selected source ref is already a full commit ID. Branch and tag names may resolve to
+// the canonical commit returned by the provider.
+// resolvedSourceCommitMatches проверяет канонический коммит провайдера и требует совпадения,
+// когда сервер закрепил исходную ссылку за полным ID коммита. Имена веток и тегов могут
+// разрешаться в канонический коммит из ответа провайдера.
+func resolvedSourceCommitMatches(reference, commit string) bool {
+	return sourceCommitPattern.MatchString(commit) && (!sourceCommitPattern.MatchString(reference) || reference == commit)
+}
+
 // ConfigurationSourceResult returns exact provider commit/content provenance and ancestry; the owner must still validate and admit the configuration itself.
 // RU: ConfigurationSourceResult возвращает точные commit/content provenance и происхождение истории; владелец ещё обязан проверить и допустить саму конфигурацию.
 // Successful content bytes become caller-owned and must be cleared after owner completion or rejection.

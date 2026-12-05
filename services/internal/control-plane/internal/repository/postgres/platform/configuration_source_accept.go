@@ -62,16 +62,21 @@ func validSourceCommit(commit string) bool {
 }
 
 // sourceCompletionValid checks bounded nonempty UTF8/NUL-free content, exact content SHA256 and
-// the server-pinned predecessor. It accepts only INITIAL for no predecessor, UNCHANGED with
+// the server-pinned predecessor and commit locator from the immutable work input. It accepts only
+// INITIAL for no predecessor, UNCHANGED with
 // identical digest for the same commit, otherwise FAST_FORWARD; this validates a supplied ancestry
 // classification rather than independently traversing Git history.
 // sourceCompletionValid проверяет ограниченный непустой UTF8/NUL-free content, точный content
-// SHA256 и server-pinned predecessor. Принимает только INITIAL без predecessor, UNCHANGED с тем же
+// SHA256, закреплённый predecessor и точный коммит из immutable work input. Принимает только
+// INITIAL без predecessor, UNCHANGED с тем же
 // digest для того же commit, иначе FAST_FORWARD; проверяет переданную ancestry classification, а
 // не самостоятельно обходит Git history.
 func sourceCompletionValid(row sourceWorkRow, source configurationSource, input platformrepo.ConfigurationSourceCompletion) bool {
 	if !validSourceCommit(input.CommitSHA) || len(input.Content) == 0 || len(input.Content) > int(row.work.MaximumContentBytes) ||
 		!utf8.Valid(input.Content) || strings.ContainsRune(string(input.Content), 0) {
+		return false
+	}
+	if validSourceCommit(row.work.RefName) && row.work.RefName != input.CommitSHA {
 		return false
 	}
 	digest := sha256.Sum256(input.Content)

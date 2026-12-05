@@ -254,16 +254,21 @@ async function run(configure = false): Promise<void> {
             maxlength="256"
             :disabled="locked"
         /></label>
-        <label
-          >{{ t("gitSource.ref")
-          }}<input
+        <div class="git-source-panel__field">
+          <label :for="`${fieldPrefix}-ref`">{{ t("gitSource.ref") }}</label>
+          <input
             v-model="refName"
             :id="`${fieldPrefix}-ref`"
             :name="`${fieldPrefix}-ref`"
+            :aria-describedby="`${fieldPrefix}-ref-help`"
             required
             maxlength="256"
             :disabled="locked"
-        /></label>
+          />
+          <small :id="`${fieldPrefix}-ref-help`">{{
+            t("gitSource.refHelp")
+          }}</small>
+        </div>
         <label
           >{{ t("gitSource.path")
           }}<input
@@ -326,7 +331,8 @@ async function run(configure = false): Promise<void> {
   justify-self: end;
 }
 .git-source-panel__form,
-.git-source-panel__form label {
+.git-source-panel__form label,
+.git-source-panel__field {
   display: grid;
   gap: 0.75rem;
   min-width: 0;

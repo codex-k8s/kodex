@@ -29,7 +29,7 @@ func (reader configurationSourceReader) readGitLab(ctx context.Context, configur
 	if err := reader.gitLabSourceJSON(ctx, base, root+"/commits/"+url.PathEscape(work.GetRefName()), nil, &commit); err != nil {
 		return ConfigurationSourceResult{}, err
 	}
-	if !sourceCommitPattern.MatchString(commit.ID) {
+	if !resolvedSourceCommitMatches(work.GetRefName(), commit.ID) {
 		return ConfigurationSourceResult{}, sourceResponseInvalid()
 	}
 	ancestry := cp.ManagedConfigurationSourceAncestry_MANAGED_CONFIGURATION_SOURCE_ANCESTRY_INITIAL

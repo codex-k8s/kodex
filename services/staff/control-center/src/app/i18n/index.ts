@@ -317,7 +317,9 @@ const ru = {
     state: "Состояние синхронизации",
     connection: "Соединение",
     repository: "Репозиторий",
-    ref: "Ветка или ссылка",
+    ref: "Ветка, тег или коммит",
+    refHelp:
+      "Чтобы закрепить версию, вставьте полный SHA коммита (40 символов в нижнем регистре). Ветки и теги проверяются при синхронизации.",
     path: "Путь документа",
     generation: "Поколение / версия источника",
     accepted: "Принятая ревизия",
@@ -5596,7 +5598,9 @@ const en = {
     state: "Synchronization state",
     connection: "Connection",
     repository: "Repository",
-    ref: "Branch or ref",
+    ref: "Branch, tag, or commit",
+    refHelp:
+      "For a fixed version, enter the full commit SHA as 40 lowercase hexadecimal characters. Branches and tags are tracked during synchronization.",
     path: "Document path",
     generation: "Source generation / version",
     accepted: "Accepted revision",

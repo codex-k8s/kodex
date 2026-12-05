@@ -1,6 +1,6 @@
 import { installSyntheticCsrf } from "./fixtures/browser-session";
 import { handleSyntheticRuntimeRequest } from "./synthetic-runtime-route";
-import { expect, test } from "@playwright/test";
+import { expect, test, type WebSocketRoute } from "@playwright/test";
 import { browserHTTPConsoleStatus } from "./synthetic-diagnostics";
 import type {
   ManagedConfiguration,
@@ -33,7 +33,7 @@ for (const width of [390, 2900]) {
         failures.push(message.text());
     });
     await installSyntheticCsrf(context, "s");
-    const revision: ManagedConfigurationRevision = {
+    let revision: ManagedConfigurationRevision = {
       sourceAvailable: true,
       ref: "revision_published",
       revision: 2,
@@ -58,13 +58,91 @@ for (const width of [390, 2900]) {
       currentRevision: revision,
       updatedAt: revision.createdAt,
     };
-    let accepted = false;
     let historyReads = 0;
     let writeBackHistoryReads = 0;
+    let sessionSocket: WebSocketRoute | undefined;
+    let sessionRequestRef = "";
     const attempts: { key?: string; version?: string; body: unknown }[] = [];
+    function sendSourceSnapshot(mode: "BOOTSTRAP" | "DELTA"): void {
+      const { currentRevision, ...summary } = configuration;
+      sessionSocket?.send(
+        JSON.stringify({
+          type: "PLATFORM_SNAPSHOT",
+          requestRef: sessionRequestRef,
+          streamKind: "PLATFORM",
+          streamRef: "PLATFORM",
+          cursor: mode === "DELTA" ? 1 : 0,
+          mode,
+          kind: "MANAGED_CONFIGURATION",
+          ...(mode === "DELTA"
+            ? { eventName: "MANAGED_CONFIGURATION_CHANGED" }
+            : {}),
+          snapshot: {
+            catalog: {
+              managedConfigurations: [
+                {
+                  ...summary,
+                  ...(currentRevision
+                    ? {
+                        currentRevision: {
+                          ref: currentRevision.ref,
+                          revision: currentRevision.revision,
+                          digest: currentRevision.digest,
+                          state: currentRevision.state,
+                        },
+                      }
+                    : {}),
+                },
+              ],
+              managedConfigurationPages: [{ kind: "ROLE_IMAGE", total: 1 }],
+            },
+          },
+        }),
+      );
+    }
+    await page.routeWebSocket(
+      "wss://kodex.test/api/v1/session/stream**",
+      (socket) => {
+        sessionSocket = socket;
+        socket.onMessage((message) => {
+          const envelope = JSON.parse(String(message)) as {
+            type: string;
+            requestRef: string;
+          };
+          expect(envelope.type).toBe("SESSION_RESUME");
+          sessionRequestRef = envelope.requestRef;
+          sendSourceSnapshot("BOOTSTRAP");
+          socket.send(
+            JSON.stringify({
+              type: "PLATFORM_READY",
+              requestRef: sessionRequestRef,
+              streamKind: "PLATFORM",
+              streamRef: "PLATFORM",
+              cursor: 0,
+              availableKinds: ["MANAGED_CONFIGURATION"],
+            }),
+          );
+          socket.send(
+            JSON.stringify({
+              type: "SESSION_READY",
+              requestRef: sessionRequestRef,
+              streams: [
+                { streamKind: "PLATFORM", streamRef: "PLATFORM", cursor: 0 },
+              ],
+            }),
+          );
+        });
+      },
+    );
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+      if (url.pathname === "/api/v1/session/ticket") {
+        await route.fulfill({
+          json: { ticket: "t".repeat(43), expiresAt: "2099-01-01T00:00:00Z" },
+        });
+        return;
+      }
       if (
         url.pathname ===
         "/api/v1/managed-configurations/configuration/git-write-backs"
@@ -81,20 +159,6 @@ for (const width of [390, 2900]) {
         "/api/v1/managed-configurations/configuration/revisions"
       ) {
         historyReads += 1;
-        if (accepted && historyReads >= 4 && configuration.gitSource)
-          configuration = {
-            ...configuration,
-            gitSource: {
-              ...configuration.gitSource,
-              version: 3,
-              state: "READY",
-              acceptedCommitSha: "a".repeat(40),
-              acceptedContentSha256: "b".repeat(64),
-              acceptedRevisionRef: revision.ref,
-              syncedAt: revision.createdAt,
-            },
-            sourceRevision: "a".repeat(40),
-          };
         await route.fulfill({
           json: { configuration, items: [revision], total: 1 },
         });
@@ -165,7 +229,6 @@ for (const width of [390, 2900]) {
           });
           return;
         }
-        accepted = true;
         await route.fulfill({ json: configuration, headers: { ETag: '"9"' } });
         return;
       }
@@ -179,7 +242,7 @@ for (const width of [390, 2900]) {
       });
       await route.fulfill({ response });
     });
-    await page.goto("/e2e/fixtures/impact.html?kind=git");
+    await page.goto("/e2e/fixtures/impact.html?kind=git&realtime=1");
     await page
       .getByRole("button", { name: "Подключить источник Git", exact: true })
       .click();
@@ -192,7 +255,9 @@ for (const width of [390, 2900]) {
       .click();
     await page.getByRole("option", { name: /GitHub synthetic/ }).click();
     await dialog.getByLabel("Репозиторий", { exact: true }).fill("owner/repo");
-    await dialog.getByLabel("Ветка или ссылка", { exact: true }).fill("main");
+    const gitRef = dialog.getByLabel("Ветка, тег или коммит", { exact: true });
+    await expect(gitRef).toHaveAccessibleDescription(/полный SHA коммита/);
+    await gitRef.fill("main");
     await dialog
       .getByLabel("Путь документа", { exact: true })
       .fill("image.yaml");
@@ -203,11 +268,48 @@ for (const width of [390, 2900]) {
     await expect(
       page.getByText("Исход команды не подтверждён.", { exact: false }),
     ).toBeVisible();
+    sessionRequestRef = "";
     await page.reload();
     await page
       .getByRole("button", { name: "Повторить исходную команду", exact: true })
       .click();
+    await expect.poll(() => attempts.length).toBe(4);
+    await expect(
+      page.getByRole("button", {
+        name: "Запросить синхронизацию",
+        exact: true,
+      }),
+    ).toBeEnabled();
+    await expect.poll(() => sessionRequestRef).not.toBe("");
+    if (!configuration.gitSource)
+      throw new Error("Git source preview is missing");
+    const readsBeforePublication = historyReads;
+    revision = {
+      ...revision,
+      ref: "revision_git_published",
+      revision: 3,
+      digest: "d".repeat(64),
+    };
+    configuration = {
+      ...configuration,
+      version: 10,
+      currentRevision: revision,
+      gitSource: {
+        ...configuration.gitSource,
+        version: 3,
+        state: "READY",
+        acceptedCommitSha: "a".repeat(40),
+        acceptedContentSha256: "b".repeat(64),
+        acceptedRevisionRef: revision.ref,
+        syncedAt: revision.createdAt,
+      },
+      sourceRevision: "a".repeat(40),
+    };
+    sendSourceSnapshot("DELTA");
     await expect(page.locator(".git-source-panel")).toContainText("READY");
+    await expect
+      .poll(() => historyReads)
+      .toBeGreaterThan(readsBeforePublication);
     expect(attempts).toHaveLength(4);
     expect(new Set(attempts.map((attempt) => attempt.key)).size).toBe(1);
     expect(attempts.every((attempt) => attempt.version === '"8"')).toBe(true);
@@ -219,7 +321,6 @@ for (const width of [390, 2900]) {
       path: "image.yaml",
       contentFormat: "YAML",
     });
-    expect(historyReads).toBeGreaterThanOrEqual(4);
     await expect.poll(() => writeBackHistoryReads).toBeGreaterThan(0);
     await expect(page.locator(".git-source-panel")).toContainText(
       "b".repeat(64),

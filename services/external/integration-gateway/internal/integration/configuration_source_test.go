@@ -53,7 +53,7 @@ func sourceWorkFixture(t *testing.T, adapter *Adapter, provider string) *cp.Mana
 // RU: Gated-read сценарий отклоняет неверный пакет до provider-вызова; это не живая проверка HumanGate либо удалённого допуска источника.
 func TestConfigurationSourceReadsExactCommitAndRegularBlob(t *testing.T) {
 	for _, provider := range []string{"github", "gitlab"} {
-		for _, mode := range []string{"initial", "unchanged", "forward", "diverged", "symlink", "submodule", "blob_digest", "content_digest", "foreign_commit", "partial", "missing", "oversize", "unauthorized", "forbidden", "foreign_repository", "expired", "unknown_payload", "foreign_package", "gated_read"} {
+		for _, mode := range []string{"initial", "pinned", "replaced_pin", "unchanged", "forward", "diverged", "symlink", "submodule", "blob_digest", "content_digest", "foreign_commit", "partial", "missing", "oversize", "unauthorized", "forbidden", "foreign_repository", "expired", "unknown_payload", "foreign_package", "gated_read"} {
 			t.Run(provider+"/"+mode, func(t *testing.T) {
 				adapter := testAdapter(t)
 				work := sourceWorkFixture(t, adapter, provider)
@@ -62,6 +62,12 @@ func TestConfigurationSourceReadsExactCommitAndRegularBlob(t *testing.T) {
 				gitHash := sha1.Sum(append([]byte("blob "+strconv.Itoa(len(content))+"\x00"), content...))
 				blob := hex.EncodeToString(gitHash[:])
 				digest := sha256.Sum256(content)
+				if mode == "pinned" {
+					work.RefName = commit
+				}
+				if mode == "replaced_pin" {
+					work.RefName = previous
+				}
 				if mode == "forward" || mode == "diverged" {
 					work.PreviousCommitSha = previous
 				}
@@ -118,7 +124,7 @@ func TestConfigurationSourceReadsExactCommitAndRegularBlob(t *testing.T) {
 					}
 					if provider == "github" {
 						switch request.URL.Path {
-						case "/repos/acme/repo/commits/main":
+						case "/repos/acme/repo/commits/" + work.RefName:
 							raw = []byte(commit)
 						case "/repos/acme/repo/compare/" + previous + "..." + commit:
 							ancestor := previous
@@ -154,7 +160,7 @@ func TestConfigurationSourceReadsExactCommitAndRegularBlob(t *testing.T) {
 					} else {
 						const root = "/api/v4/projects/group/project/repository"
 						switch request.URL.Path {
-						case root + "/commits/main":
+						case root + "/commits/" + work.RefName:
 							value = map[string]string{"id": commit}
 						case root + "/merge_base":
 							refs := request.URL.Query()["refs[]"]
@@ -209,7 +215,7 @@ func TestConfigurationSourceReadsExactCommitAndRegularBlob(t *testing.T) {
 				adapter.githubHTTPClient, adapter.providerHTTPClient = client, client
 				result, err := adapter.ReadConfigurationSource(t.Context(), work)
 				defer clear(result.Content)
-				valid := mode == "initial" || mode == "unchanged" || mode == "forward"
+				valid := mode == "initial" || mode == "pinned" || mode == "unchanged" || mode == "forward"
 				if valid {
 					want := cp.ManagedConfigurationSourceAncestry_MANAGED_CONFIGURATION_SOURCE_ANCESTRY_INITIAL
 					if mode == "unchanged" {
@@ -229,6 +235,9 @@ func TestConfigurationSourceReadsExactCommitAndRegularBlob(t *testing.T) {
 				}
 				if mode == "diverged" && (contentCalls != 0 || ConfigurationSourceFailure(err) != cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_DIVERGED) {
 					t.Fatal("divergence did not stop content read")
+				}
+				if mode == "replaced_pin" && (calls != 1 || contentCalls != 0 || ConfigurationSourceFailure(err) != cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_RESPONSE_INVALID) {
+					t.Fatal("provider commit substitution did not stop the file read")
 				}
 			})
 		}

@@ -171,6 +171,44 @@ func testConfigurationSourceLifecycle(t *testing.T, ctx context.Context, reposit
 	if err != nil || len(work) != 0 {
 		t.Fatalf("detached source claimed: %v", err)
 	}
+	t.Run("integration source uses the exact selected commit", func(t *testing.T) {
+		pinnedDraft, err := service.Execute(ctx, command.Command{Kind: command.CreateIntegrationDefinition, Principal: owner,
+			Mutation: value.Mutation{IdempotencyKey: "cfg-source-pinned-draft"},
+			Payload:  command.ManagedConfigurationInput{Name: "Pinned source package", ContentFormat: "JSON", Content: string(content)}})
+		if err != nil || pinnedDraft.ManagedConfiguration == nil {
+			t.Fatalf("pinned draft: %v", err)
+		}
+		configuration := pinnedDraft.ManagedConfiguration
+		pin := strings.Repeat("d", 40)
+		configured, err := service.Execute(ctx, command.Command{Kind: command.ConfigureIntegrationDefinitionGitSource, Principal: owner,
+			Mutation: value.Mutation{IdempotencyKey: "cfg-source-pin", ExpectedVersion: &configuration.Version},
+			Payload: command.ManagedConfigurationGitSourceInput{ConfigurationRef: configuration.Ref, ConnectionRef: connection.Ref,
+				ExpectedConnectionVersion: connection.Version, RepositoryRef: "example/configuration", RefName: pin, Path: "integration.json", ContentFormat: "JSON"}})
+		if err != nil || configured.ManagedConfiguration == nil || configured.ManagedConfiguration.GitSource == nil || configured.ManagedConfiguration.GitSource.RefName != pin {
+			t.Fatalf("configure pinned source: %v", err)
+		}
+		worker.Permission = "platform.configuration-sources.work.claim"
+		pinnedWork, err := service.ClaimConfigurationSourceWork(ctx, worker, "source-pin-fixture", 1)
+		if err != nil || len(pinnedWork) != 1 || pinnedWork[0].RefName != pin || pinnedWork[0].ConfigurationRef != configuration.Ref {
+			t.Fatalf("claim pinned source: %v", err)
+		}
+		worker.Permission = "platform.configuration-sources.work.complete"
+		wrong := completion
+		wrong.Lease = pinnedWork[0].Lease
+		if _, err := service.CompleteConfigurationSourceWork(ctx, worker, wrong); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("completion for a different commit = %v", err)
+		}
+		observed, revisions, _, _, err := service.ListManagedConfigurationHistory(ctx, owner, configuration.Ref, query.Page{Size: 20})
+		if err != nil || observed.GitSource == nil || observed.GitSource.AcceptedCommitSHA != "" || len(revisions) != 1 {
+			t.Fatalf("rejected commit changed source or history: %v", err)
+		}
+		correct := wrong
+		correct.CommitSHA = pin
+		published, err := service.CompleteConfigurationSourceWork(ctx, worker, correct)
+		if err != nil || published.AcceptedCommitSHA != pin || published.AcceptedRevisionRef == "" {
+			t.Fatalf("completion for the pinned commit: %v", err)
+		}
+	})
 	testRoleImageSourcePublication(t, ctx, repository, service, owner, worker, connection.Ref, connection.Version)
 }
 
