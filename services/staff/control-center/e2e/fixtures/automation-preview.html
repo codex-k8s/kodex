@@ -14,6 +14,8 @@
       import { loadRuntimeConfig } from "../../src/shared/config/runtime";
       import { configureApiClient } from "../../src/shared/api/client";
       import AutomationEditorDialog from "../../src/features/automations/AutomationEditorDialog.vue";
+      import AutomationsWorkspace from "../../src/features/automations/AutomationsWorkspace.vue";
+      import { usePlatformStore } from "../../src/features/platform/store";
       import ConfirmDialogHost from "../../src/shared/ui/ConfirmDialogHost.vue";
       import "../../src/app/styles/base.css";
       await loadRuntimeConfig();
@@ -23,8 +25,23 @@
       ).json();
       const submitted = ref();
       const editorOpen = ref(true);
+      const history = new URLSearchParams(location.search).has("history");
       const app = createApp({
         setup() {
+          if (history) {
+            const platform = usePlatformStore();
+            const projectRef = schedule.projectRef;
+            function applyScheduleSnapshot(value) {
+              platform.applyPlatformSnapshot("SCHEDULE", projectRef, {
+                catalog: { schedules: [value], nextPageToken: "" },
+              });
+            }
+            applyScheduleSnapshot(schedule);
+            window.addEventListener("fixture-schedule-snapshot", (event) => {
+              applyScheduleSnapshot(event.detail);
+            });
+            return () => h("main", [h(AutomationsWorkspace, { projectRef })]);
+          }
           return () =>
             h("main", [
               editorOpen.value

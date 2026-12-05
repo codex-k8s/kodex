@@ -99,6 +99,7 @@ const runSentinel = ref<HTMLElement>();
 
 let listController: AbortController | undefined;
 let historyController: AbortController | undefined;
+let runsController: AbortController | undefined;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 useCursorInfiniteScroll({
   root: listRoot,
@@ -138,6 +139,7 @@ const revisionPageSize = useAdaptiveCursorPageSize({
   minimum: 4,
   maximum: 100,
 });
+const maximumRunPageSize = 100;
 const runPageSize = useAdaptiveCursorPageSize({
   container: runRoot,
   itemSelector: ".automation-details__run",
@@ -145,7 +147,7 @@ const runPageSize = useAdaptiveCursorPageSize({
   estimatedViewportHeight: 520,
   estimatedItemHeight: 190,
   minimum: 4,
-  maximum: 100,
+  maximum: maximumRunPageSize,
 });
 useCursorInfiniteScroll({
   root: revisionRoot,
@@ -400,9 +402,18 @@ watch(selectedRef, () => {
 watch(selectedSection, (section) => {
   if (section === "VERSIONS" && revisions.value.length === 0)
     void loadRevisions(true);
-  if (section === "RUNS" && runOccurrences.value.length === 0)
-    void loadRuns(true);
 });
+
+watch(
+  [
+    selectedSection,
+    () => selectedSchedule.value?.nextRunAt,
+    () => selectedSchedule.value?.lastOutcome,
+  ],
+  ([section]) => {
+    if (section === "RUNS") void loadRuns(true);
+  },
+);
 
 function resetHistory(): void {
   historyController?.abort();
@@ -410,6 +421,9 @@ function resetHistory(): void {
   revisions.value = [];
   revisionsToken.value = undefined;
   revisionsProblem.value = undefined;
+  runsController?.abort();
+  runsController = undefined;
+  runsLoading.value = false;
   runOccurrences.value = [];
   runsToken.value = undefined;
   runsProblem.value = undefined;
@@ -452,21 +466,25 @@ async function loadRevisions(reset = false): Promise<void> {
 
 async function loadRuns(reset = false): Promise<void> {
   const scheduleRef = selectedRef.value;
-  if (!scheduleRef || runsLoading.value || (!reset && !runsToken.value)) return;
-  if (reset) {
-    historyController?.abort();
-    historyController = new AbortController();
-    runOccurrences.value = [];
-    runsProblem.value = undefined;
-  }
+  if (!scheduleRef || (!reset && (runsLoading.value || !runsToken.value)))
+    return;
+  runsController?.abort();
+  const controller = new AbortController();
+  runsController = controller;
+  const pageSize = reset
+    ? Math.min(
+        maximumRunPageSize,
+        Math.max(runPageSize.value, runOccurrences.value.length),
+      )
+    : runPageSize.value;
+  runsProblem.value = undefined;
   runsLoading.value = true;
-  const controller = historyController ?? new AbortController();
   try {
     const page = await loadScheduleRunPage(
       scheduleRef,
       reset ? undefined : runsToken.value,
       controller.signal,
-      runPageSize.value,
+      pageSize,
     );
     if (controller.signal.aborted || scheduleRef !== selectedRef.value) return;
     runOccurrences.value = reset
@@ -474,9 +492,17 @@ async function loadRuns(reset = false): Promise<void> {
       : mergeRunOccurrences(runOccurrences.value, page.items);
     runsToken.value = page.nextPageToken || undefined;
   } catch (error) {
-    if (!controller.signal.aborted) runsProblem.value = asProblem(error);
+    if (controller.signal.aborted || scheduleRef !== selectedRef.value) return;
+    if (reset) {
+      runOccurrences.value = [];
+      runsToken.value = undefined;
+    }
+    runsProblem.value = asProblem(error);
   } finally {
-    runsLoading.value = false;
+    if (runsController === controller) {
+      runsController = undefined;
+      runsLoading.value = false;
+    }
   }
 }
 
@@ -654,6 +680,7 @@ onBeforeUnmount(() => {
   );
   listController?.abort();
   historyController?.abort();
+  runsController?.abort();
   if (searchTimer) clearTimeout(searchTimer);
 });
 </script>
