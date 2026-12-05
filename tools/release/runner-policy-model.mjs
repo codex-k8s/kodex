@@ -5,6 +5,7 @@ export const policyBase = "kodex-image-admission-policy";
 export const namespace = "kodex-system";
 export const toolsDigestAnnotation = "kodex.dev/admission-tools-sha256";
 const digestPattern = /^sha256:[a-f0-9]{64}$/;
+const imagePattern = /^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$/;
 const requireValue = (value, code) => { if (!value) throw new Error(code); };
 
 // Один и тот же exact переход используется при записи policy и проверке её происхождения.
@@ -20,7 +21,7 @@ export function applyIssuerAdmissionTransition(spec) {
 
 export function policyToolsDigest(policy) {
   const image = policy?.data?.toolsImage;
-  requireValue(typeof image === "string" && /^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$/.test(image), "EXACT_TOOLS_IMAGE_REQUIRED");
+  requireValue(typeof image === "string" && imagePattern.test(image), "EXACT_TOOLS_IMAGE_REQUIRED");
   return image.split("@")[1];
 }
 
@@ -59,16 +60,25 @@ export function requireIdle(state, now = Date.now()) {
     Number.isSafeInteger(state.promotedArtifactCount) && state.promotedArtifactCount >= 0 && /^[a-f0-9]{64}$/.test(state.promotedPinsSHA256 ?? ""), "FRESH_IDLE_OWNER_STATE_REQUIRED");
 }
 
-// Отдельная configuration-фаза сохраняет старые policy, helper image и published pins.
-export function preparePolicy(policy, parameters, catalog, runnerDigest, authorityIssuerImage, nodeReadbackImage, target) {
+// Конфигурационная фаза сохраняет прежнюю policy и опубликованные привязки.
+export function preparePolicy(policy, parameters, catalog, runnerDigest, authorityIssuerImage, nodeReadbackImage, target, admissionImages = {}) {
   [policy, parameters, catalog].forEach(resource => requireStaging(resource, target));
   requireValue(policy.kind === "ConfigMap" && policy.immutable === true && policy.metadata.labels["kodex.dev/owner-intent"] === "true" &&
     parameters.kind === "ImageAdmissionPolicyParameters" && parameters.metadata.name === policy.metadata.name &&
     fingerprint(parameters.spec) === fingerprint(policy.data) && policyDigest(policy.data) === policy.data.policySHA256 &&
     (policy.metadata.name === policyBase || policy.metadata.name === `${policyBase}-${policy.data.policySHA256.slice(0, 32)}`), "CURRENT_POLICY_BINDING_INVALID");
+  const keys = ["toolsImage", "admissionImage"];
+  const replaceAdmissionImages = keys.some(key => admissionImages[key] !== undefined);
+  if (replaceAdmissionImages) {
+    requireValue(keys.every(key => typeof admissionImages[key] === "string" &&
+      imagePattern.test(admissionImages[key]) && imagePattern.test(policy.data[key]) &&
+      admissionImages[key].split("@")[0] === policy.data[key].split("@")[0]) &&
+      keys.some(key => admissionImages[key] !== policy.data[key]), "NEW_EXACT_ADMISSION_IMAGE_PAIR_REQUIRED");
+  }
   requireValue(catalog.kind === "ConfigMap" && typeof catalog.data?.["catalog.json"] === "string" &&
     Object.keys(catalog.data).length === 1 && digestPattern.test(runnerDigest) &&
-    (runnerDigest !== policy.data.trustedRoleBaseDigest || authorityIssuerImage !== undefined || nodeReadbackImage !== undefined), "NEW_RUNNER_AND_EXACT_CATALOG_REQUIRED");
+    (runnerDigest !== policy.data.trustedRoleBaseDigest || authorityIssuerImage !== undefined || nodeReadbackImage !== undefined ||
+      replaceAdmissionImages), "NEW_RUNNER_AND_EXACT_CATALOG_REQUIRED");
   const runnerChange = runnerDigest !== policy.data.trustedRoleBaseDigest;
   requireValue(!runnerChange || nodeReadbackImage !== undefined, "NEW_RUNNER_NODE_READBACK_IMAGE_REQUIRED");
   const issuerChange = authorityIssuerImage !== undefined;
@@ -80,11 +90,12 @@ export function preparePolicy(policy, parameters, catalog, runnerDigest, authori
   const revision = Number(policy.data.policyRevision);
   requireValue(Number.isSafeInteger(revision) && revision > 0 && revision < Number.MAX_SAFE_INTEGER, "POLICY_REVISION_INVALID");
   const data = { ...policy.data, policyRevision: String(revision + 1), trustedRoleBaseDigest: runnerDigest,
-    ...(issuerChange ? {authorityIssuerImage} : {}), ...(nodeReadbackChange ? {nodeReadbackImage} : {}) };
+    ...(issuerChange ? {authorityIssuerImage} : {}), ...(nodeReadbackChange ? {nodeReadbackImage} : {}),
+    ...(replaceAdmissionImages ? { toolsImage: admissionImages.toolsImage, admissionImage: admissionImages.admissionImage } : {}) };
   data.policySHA256 = policyDigest(data);
   const name = `${policyBase}-${data.policySHA256.slice(0, 32)}`;
-  const toolsDigest = policyToolsDigest(policy);
-  requireValue(policy.metadata.annotations?.[toolsDigestAnnotation] === toolsDigest, "TOOLS_ANNOTATION_MISMATCH");
+  requireValue(policy.metadata.annotations?.[toolsDigestAnnotation] === policyToolsDigest(policy), "TOOLS_ANNOTATION_MISMATCH");
+  const toolsDigest = policyToolsDigest({ data });
   const nextCatalog = JSON.parse(catalog.data["catalog.json"]);
   requireValue(nextCatalog.schemaVersion === 1 && Array.isArray(nextCatalog.environments), "CATALOG_SCHEMA_INVALID");
   const bases = nextCatalog.environments.filter((item) => item.key === "standard");

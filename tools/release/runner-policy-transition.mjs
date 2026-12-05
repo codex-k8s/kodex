@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { migrationOwnerDatabase, validateMigrationDatabaseIdentity } from "./migration-owner-database.mjs";
 import { portableRunnerTarget } from "./portable-runner-target.mjs";
 import { fingerprint } from "./scoped-release.mjs";
-import { namespace, applyIssuerAdmissionTransition, preparePolicy, requireIdle, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue } from "./runner-policy-model.mjs";
+import { namespace, applyIssuerAdmissionTransition, preparePolicy, requireIdle, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue, toolsDigestAnnotation } from "./runner-policy-model.mjs";
 
 const requireValue = (value, code) => { if (!value) throw new Error(code); };
 const phases = ["maintenance", "reader", "schema", "admission", "resources", "binding", "control-plane", "role-image-builder", "controller", "resume", "open"];
@@ -32,7 +32,8 @@ function env(deployment, key) {
   return entries[0].value;
 }
 function content(resource) {
-  return resource.kind === "ConfigMap" ? { data: resource.data, immutable: resource.immutable === true } : resource.kind === "Role" ? resource.rules : resource.spec;
+  return resource.kind === "ConfigMap" ? { data: resource.data, immutable: resource.immutable === true,
+    toolsDigest: resource.metadata.annotations?.[toolsDigestAnnotation] } : resource.kind === "Role" ? resource.rules : resource.spec;
 }
 
 export function samePlan(saved, current) {
@@ -84,9 +85,11 @@ function main(args) {
   while (args.length) {
     const key = args.shift();
     if (key === "--k3s-sudo") { requireValue(!options[key], "INVALID_ARGUMENTS"); options[key] = true; continue; }
-    requireValue(["--portable-target", "--kubeconfig", "--context", "--authority-issuer-image", "--node-readback-image", "--runner-digest", "--reader-image", "--bundle", "--phase", "--output", "--plan", "--evidence", "--confirm", "--failed-plan", "--failed-evidence", "--incident"].includes(key) && !Object.hasOwn(options, key) && args.length, "INVALID_ARGUMENTS");
+    requireValue(["--portable-target", "--kubeconfig", "--context", "--authority-issuer-image", "--node-readback-image", "--runner-digest", "--reader-image", "--admission-job-image", "--admission-tools-image", "--bundle", "--phase", "--output", "--plan", "--evidence", "--confirm", "--failed-plan", "--failed-evidence", "--incident"].includes(key) && !Object.hasOwn(options, key) && args.length, "INVALID_ARGUMENTS");
     options[key] = args.shift();
   }
+  requireValue(command === "prepare" || (!Object.hasOwn(options, "--admission-job-image") &&
+    !Object.hasOwn(options, "--admission-tools-image")), "ADMISSION_IMAGES_REQUIRE_PREPARE");
   const kubeconfig = options["--kubeconfig"];
   requireValue(typeof kubeconfig === "string" && kubeconfig.startsWith("/") && !/[\r\n\0]/.test(kubeconfig) &&
     lstatSync(kubeconfig).isFile() && !lstatSync(kubeconfig).isSymbolicLink() && realpathSync(kubeconfig) === kubeconfig,
@@ -157,7 +160,9 @@ function main(args) {
     const catalogs = cp.spec.template.spec.volumes.filter((item) => item.name === "role-environments");
     requireValue(catalogs.length === 1, "EXACT_CATALOG_REQUIRED");
     const bundle = preparePolicy(get("configmap", oldName), get("imageadmissionpolicyparameters", oldName), get("configmap", catalogs[0].configMap.name),
-      options["--runner-digest"], options["--authority-issuer-image"], options["--node-readback-image"], portableTarget);
+      options["--runner-digest"], options["--authority-issuer-image"], options["--node-readback-image"], portableTarget, {
+        toolsImage: options["--admission-tools-image"], admissionImage: options["--admission-job-image"],
+      });
     const postgres = postgresIdentity(), postgresBackend = ownerDatabase.identity(postgres);
     record(options["--output"], { ...bundle, kubeconfig, postgres, postgresBackend, clusterUID, namespaceUID, ...targetPin });
     process.stdout.write(`${JSON.stringify({ status: "PREPARED", policy: bundle.resources[0].metadata.name, digest: bundle.resources[0].data.policySHA256 })}\n`);
@@ -166,10 +171,15 @@ function main(args) {
   const bundle = privateRead(options["--bundle"]);
   requireValue(bundle.kubeconfig === kubeconfig && bundle.clusterUID === clusterUID && bundle.namespaceUID === namespaceUID && bundle.portableTargetSHA256 === portableTarget?.digest, "CLUSTER_IDENTITY_CHANGED");
   validateMigrationDatabaseIdentity(bundle.postgresBackend);
-  const recomputed = preparePolicy(get("configmap", bundle.previous.policyName), get("imageadmissionpolicyparameters", bundle.previous.policyName),
+  const previousPolicy = get("configmap", bundle.previous.policyName), nextPolicy = bundle.resources[0].data;
+  const admissionImages = previousPolicy.data.toolsImage !== nextPolicy.toolsImage ||
+    previousPolicy.data.admissionImage !== nextPolicy.admissionImage
+    ? { toolsImage: nextPolicy.toolsImage, admissionImage: nextPolicy.admissionImage }
+    : undefined;
+  const recomputed = preparePolicy(previousPolicy, get("imageadmissionpolicyparameters", bundle.previous.policyName),
     get("configmap", bundle.previous.catalogName), bundle.resources[0].data.trustedRoleBaseDigest,
-    bundle.resources[0].data.authorityIssuerImage !== get("configmap", bundle.previous.policyName).data.authorityIssuerImage ? bundle.resources[0].data.authorityIssuerImage : undefined,
-    bundle.resources[0].data.nodeReadbackImage !== get("configmap", bundle.previous.policyName).data.nodeReadbackImage ? bundle.resources[0].data.nodeReadbackImage : undefined, portableTarget);
+    nextPolicy.authorityIssuerImage !== previousPolicy.data.authorityIssuerImage ? nextPolicy.authorityIssuerImage : undefined,
+    nextPolicy.nodeReadbackImage !== previousPolicy.data.nodeReadbackImage ? nextPolicy.nodeReadbackImage : undefined, portableTarget, admissionImages);
   requireValue(fingerprint({ ...recomputed, kubeconfig, postgres:bundle.postgres, postgresBackend:bundle.postgresBackend, clusterUID, namespaceUID, ...targetPin }) === fingerprint(bundle), "BUNDLE_OR_PREDECESSOR_CHANGED");
   const readDB = () => ownerDatabase.read(readFileSync(new URL("./runner-policy-readback.sql", import.meta.url), "utf8"), bundle.postgres, bundle.postgresBackend);
   const database = readDB();
