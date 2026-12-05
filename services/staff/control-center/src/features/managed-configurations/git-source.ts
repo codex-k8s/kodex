@@ -1,7 +1,7 @@
 import * as sdk from "@/shared/api/generated/openapi/sdk.gen";
 import type {
   ManagedConfiguration,
-  RoleImageGitSourceInput,
+  IntegrationDefinitionGitSourceInput,
 } from "@/shared/api/generated/openapi/types.gen";
 import { requestSignal } from "@/shared/api/client";
 import { etag, idempotencyKey, mutateWithRetry } from "@/shared/api/mutation";
@@ -12,9 +12,11 @@ export interface GitSourceAttempt {
   configurationRef: string;
   version: number;
   kind: "ROLE_IMAGE" | "INTEGRATION_DEFINITION";
-  action: "CONFIGURE" | "REFRESH";
+  action: "CONFIGURE" | "REFRESH" | "APPLY";
   key: string;
-  input?: RoleImageGitSourceInput;
+  input?: IntegrationDefinitionGitSourceInput;
+  previewRef?: string;
+  previewCommit?: string;
 }
 type RecoveryStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 function validRef(value: unknown): value is string {
@@ -29,12 +31,16 @@ function validText(value: unknown, max: number): value is string {
     !/[\r\n\\]/.test(value)
   );
 }
-function validInput(value: unknown): value is RoleImageGitSourceInput {
+function validInput(
+  value: unknown,
+): value is IntegrationDefinitionGitSourceInput {
   if (!value || typeof value !== "object") return false;
-  const input = value as Partial<RoleImageGitSourceInput>;
+  const input = value as Partial<IntegrationDefinitionGitSourceInput>;
+  const extra = input.previewOnly === true ? ",previewOnly" : "";
   return (
     Object.keys(input).sort().join(",") ===
-      "connectionRef,contentFormat,expectedConnectionVersion,path,refName,repositoryRef" &&
+      `connectionRef,contentFormat,expectedConnectionVersion,path${extra},refName,repositoryRef` &&
+    (!input.previewOnly || /^[a-f0-9]{40}$/.test(input.refName ?? "")) &&
     validRef(input.connectionRef) &&
     Number.isSafeInteger(input.expectedConnectionVersion) &&
     (input.expectedConnectionVersion ?? 0) > 0 &&
@@ -50,7 +56,9 @@ function validAttempt(value: unknown): value is GitSourceAttempt {
   const keys =
     attempt.action === "CONFIGURE"
       ? "action,configurationRef,input,key,kind,version"
-      : "action,configurationRef,key,kind,version";
+      : attempt.action === "APPLY"
+        ? "action,configurationRef,key,kind,previewCommit,previewRef,version"
+        : "action,configurationRef,key,kind,version";
   return (
     Object.keys(attempt).sort().join(",") === keys &&
     validRef(attempt.configurationRef) &&
@@ -60,8 +68,15 @@ function validAttempt(value: unknown): value is GitSourceAttempt {
     typeof attempt.key === "string" &&
     /^[0-9a-f-]{36}$/.test(attempt.key) &&
     (attempt.action === "CONFIGURE"
-      ? validInput(attempt.input)
-      : attempt.action === "REFRESH")
+      ? validInput(attempt.input) &&
+        (!attempt.input.previewOnly ||
+          attempt.kind === "INTEGRATION_DEFINITION")
+      : attempt.action === "REFRESH" ||
+        (attempt.action === "APPLY" &&
+          attempt.kind === "INTEGRATION_DEFINITION" &&
+          validRef(attempt.previewRef) &&
+          attempt.previewRef.startsWith("mcswork_") &&
+          /^[a-f0-9]{40}$/.test(attempt.previewCommit ?? "")))
   );
 }
 function attempts(storage: RecoveryStorage): GitSourceAttempt[] {
@@ -116,7 +131,7 @@ export function forgetGitSource(
 }
 export function prepareGitSource(
   configuration: ManagedConfiguration,
-  input?: RoleImageGitSourceInput,
+  input?: IntegrationDefinitionGitSourceInput,
 ): GitSourceAttempt {
   if (
     configuration.kind !== "ROLE_IMAGE" &&
@@ -135,6 +150,32 @@ export function prepareGitSource(
     throw new Error("Invalid Git source mutation intent");
   return attempt;
 }
+export function prepareGitSourceApply(
+  configuration: ManagedConfiguration,
+): GitSourceAttempt {
+  const source = configuration.gitSource;
+  const preview = source?.preview;
+  if (
+    !preview ||
+    configuration.managedBy !== "UI" ||
+    source.state !== "PREVIEW_READY" ||
+    source.previewConfigurationVersion !== configuration.version
+  )
+    throw new Error("Git source preview is no longer current");
+  const attempt: GitSourceAttempt = {
+    configurationRef: configuration.ref,
+    version: configuration.version,
+    kind: "INTEGRATION_DEFINITION",
+    action: "APPLY",
+    key: idempotencyKey(),
+    previewRef: preview.ref,
+    previewCommit: preview.commitSha,
+  };
+  if (configuration.kind !== attempt.kind || !validAttempt(attempt))
+    throw new Error("Invalid Git source preview intent");
+  return attempt;
+}
+
 export async function executeGitSource(
   attempt: GitSourceAttempt,
   signal: AbortSignal,
@@ -150,6 +191,11 @@ export async function executeGitSource(
           headers: { ...headers, "If-Match": etag(attempt.version) },
           signal: requestSignal(signal),
         };
+        if (attempt.action === "APPLY" && attempt.previewRef)
+          return sdk.applyIntegrationDefinitionGitSourcePreview({
+            ...options,
+            path: { ...options.path, previewRef: attempt.previewRef },
+          });
         if (attempt.action === "REFRESH")
           return attempt.kind === "ROLE_IMAGE"
             ? sdk.refreshRoleImageGitSource(options)
@@ -167,12 +213,26 @@ export async function executeGitSource(
     )
   ).data;
   signal.throwIfAborted();
+  const source = data.gitSource;
+  const validTransition =
+    attempt.action === "APPLY"
+      ? data.managedBy === "GIT" &&
+        source?.state === "READY" &&
+        source.acceptedCommitSha === attempt.previewCommit &&
+        !!source.acceptedRevisionRef &&
+        data.currentRevision?.ref === source.acceptedRevisionRef &&
+        data.currentRevision.state === "PUBLISHED"
+      : attempt.input?.previewOnly
+        ? data.managedBy === "UI" &&
+          source?.state === "QUEUED" &&
+          source.previewConfigurationVersion === data.version &&
+          source.refName === attempt.input.refName
+        : data.managedBy === "GIT" && source?.state === "QUEUED";
   if (
     data.ref !== attempt.configurationRef ||
     data.kind !== attempt.kind ||
     data.version <= attempt.version ||
-    data.managedBy !== "GIT" ||
-    data.gitSource?.state !== "QUEUED"
+    !validTransition
   )
     throw new Error("Git source receipt mismatch");
   return data;

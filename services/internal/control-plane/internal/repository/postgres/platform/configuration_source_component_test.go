@@ -210,6 +210,9 @@ func testConfigurationSourceLifecycle(t *testing.T, ctx context.Context, reposit
 		}
 	})
 	testRoleImageSourcePublication(t, ctx, repository, service, owner, worker, connection.Ref, connection.Version)
+	t.Run("preview_is_reviewed_before_publication", func(t *testing.T) {
+		testIntegrationGitSourcePreview(t, ctx, repository, service, owner, worker, connection)
+	})
 }
 
 // testRoleImageSourcePublication configures a synthetic project role-image Git source using the

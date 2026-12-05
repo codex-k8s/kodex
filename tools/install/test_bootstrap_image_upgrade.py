@@ -444,14 +444,14 @@ class ImageUpgradeTests(unittest.TestCase):
         forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
         forward['schema'] = upgrade.SCHEMA
         forward['from_schema_heads'] = forward['from_schema_heads'] | {
-            'control-plane': upgrade.MAINTENANCE_IMAGE_SCHEMA,
+            'control-plane': upgrade.OPERATION_APPROVAL_IMAGE_SCHEMA,
         }
         self.assertEqual(upgrade.validate(forward), forward)
         with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
             upgrade.validate(forward | {'from_schema_heads': forward['from_schema_heads'] | {
                 'control-plane': upgrade.WORKFLOW_FILE_PROVENANCE_SCHEMA,
             }})
-        previous = upgrade.MAINTENANCE_IMAGE_SCHEMA
+        previous = upgrade.OPERATION_APPROVAL_IMAGE_SCHEMA
         history, catalogs = upgrade.EXACT_CATALOG_PROOFS[previous]
         for mode, digest in catalogs.items():
             with self.subTest(mode=mode):

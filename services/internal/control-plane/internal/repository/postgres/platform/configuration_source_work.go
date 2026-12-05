@@ -150,7 +150,8 @@ func (repository *Repository) sourceWorkEligibility(ctx context.Context, tx pgx.
 	if err != nil {
 		return configurationSource{}, scope{}, errs.ErrForbidden
 	}
-	if source.Generation != row.lease.SourceGeneration || source.Ref != row.work.SourceRef || source.State == entity.ConfigurationSourceDetached {
+	if source.Generation != row.lease.SourceGeneration || source.Ref != row.work.SourceRef || source.State == entity.ConfigurationSourceDetached ||
+		row.work.PreviewOnly != (source.PreviewConfigurationVersion > 0) {
 		return source, scope{}, errs.ErrForbidden
 	}
 	var actor scope
@@ -167,7 +168,14 @@ func (repository *Repository) sourceWorkEligibility(ctx context.Context, tx pgx.
 		kind = command.RefreshRoleImageGitSource
 	}
 	set, err := repository.configurationSourceAuthority(ctx, tx, actor, command.Command{Kind: kind, Payload: command.ManagedConfigurationGitSourceInput{ConfigurationRef: row.configurationRef}})
-	if err != nil || set.ManagedBy != "GIT" || set.Source != source.Ref {
+	if err != nil {
+		return source, actor, errs.ErrForbidden
+	}
+	if source.PreviewConfigurationVersion > 0 {
+		if set.Kind != "INTEGRATION_DEFINITION" || set.ManagedBy != "UI" || set.Version != source.PreviewConfigurationVersion {
+			return source, actor, errs.ErrForbidden
+		}
+	} else if set.ManagedBy != "GIT" || set.Source != source.Ref {
 		return source, actor, errs.ErrForbidden
 	}
 	payload := command.ManagedConfigurationGitSourceInput{ConfigurationRef: set.Ref, ConnectionRef: row.work.ConnectionRef, ExpectedConnectionVersion: row.work.ConnectionVersion,

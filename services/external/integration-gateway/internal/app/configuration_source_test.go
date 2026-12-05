@@ -45,7 +45,14 @@ func (owner *sourceOwnerFixture) receipt() *cp.ManagedConfigurationGitSource {
 	if owner.foreign {
 		ref = "csource_foreign"
 	}
-	return &cp.ManagedConfigurationGitSource{Ref: ref, Version: 1, Generation: work.GetLease().GetSourceGeneration(), ConnectionRef: work.GetConnectionRef(), ProviderKey: work.GetDefinitionKey(), RepositoryRef: work.GetRepositoryRef(), RefName: work.GetRefName(), Path: work.GetPath(), State: owner.state, AcceptedCommitSha: "fixture-commit", AcceptedContentSha256: "fixture-digest"}
+	result := &cp.ManagedConfigurationGitSource{Ref: ref, Version: 1, Generation: work.GetLease().GetSourceGeneration(), ConnectionRef: work.GetConnectionRef(), ProviderKey: work.GetDefinitionKey(), RepositoryRef: work.GetRepositoryRef(), RefName: work.GetRefName(), Path: work.GetPath(), State: owner.state}
+	if work.GetPreviewOnly() {
+		result.PreviewConfigurationVersion = 2
+	}
+	if owner.state == cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_READY {
+		result.AcceptedCommitSha, result.AcceptedContentSha256 = "fixture-commit", "fixture-digest"
+	}
+	return result
 }
 
 // CompleteManagedConfigurationSourceWork clones the request before the application clears its content, then returns a controlled receipt or lost ACK.
@@ -93,7 +100,7 @@ func (adapter *sourceAdapterFixture) ReadConfigurationSource(context.Context, *c
 // It asserts single finalization, exact lease/content, no provider access for rejected claims and cleared bytes even after a lost owner ACK.
 // RU: Тест требует единственную финализацию, точные аренду и содержимое, отсутствие provider-вызова для отклонённого claim и очистку байтов даже при потере owner ACK.
 func TestSourceWorkPreservesClaimAndDoesNotRetryLostACK(t *testing.T) {
-	for _, mode := range []string{"complete", "invalid_candidate", "lost_ack", "failure", "retry_queued", "foreign_receipt", "nonterminal_receipt", "false_ready", "expired", "claim_denied", "cancel"} {
+	for _, mode := range []string{"complete", "preview", "preview_became_ready", "invalid_candidate", "lost_ack", "failure", "retry_queued", "foreign_receipt", "nonterminal_receipt", "false_ready", "expired", "claim_denied", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -102,6 +109,11 @@ func TestSourceWorkPreservesClaimAndDoesNotRetryLostACK(t *testing.T) {
 			adapter := &sourceAdapterFixture{raw: []byte("synthetic-configuration")}
 			owner.state = cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_READY
 			switch mode {
+			case "preview":
+				owner.work.PreviewOnly = true
+				owner.state = cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_PREVIEW_READY
+			case "preview_became_ready":
+				owner.work.PreviewOnly = true
 			case "invalid_candidate":
 				owner.state = cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_SYNC_BLOCKED
 			case "lost_ack":
@@ -130,7 +142,7 @@ func TestSourceWorkPreservesClaimAndDoesNotRetryLostACK(t *testing.T) {
 				t.Fatal(err)
 			}
 			processed, err := processConfigurationSourceWork(ctx, owner, adapter, metrics, Config{InstanceID: "fixture", RequestTimeout: time.Second, OperationTimeout: 10 * time.Second})
-			wantSuccess := mode == "complete" || mode == "invalid_candidate" || mode == "failure" || mode == "retry_queued"
+			wantSuccess := mode == "complete" || mode == "preview" || mode == "invalid_candidate" || mode == "failure" || mode == "retry_queued"
 			if (err == nil) != wantSuccess || wantSuccess && processed != 1 || owner.claims != 1 {
 				t.Fatal("source lifecycle outcome was hidden")
 			}

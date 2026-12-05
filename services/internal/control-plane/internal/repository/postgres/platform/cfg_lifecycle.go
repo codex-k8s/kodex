@@ -397,6 +397,13 @@ func (repository *Repository) archiveCFG(ctx context.Context, tx pgx.Tx, current
 			}
 		}
 	}
+	if set.Kind == "INTEGRATION_DEFINITION" && set.GitSource != nil && set.GitSource.PreviewConfigurationVersion > 0 {
+		source, err := repository.detachIntegrationGitSourcePreview(ctx, tx, current, set)
+		if err != nil {
+			return commandOutcome{}, err
+		}
+		set.GitSource = &source
+	}
 	if err := tx.QueryRow(ctx, queryCFGArchive, set.id, set.Version, true).Scan(&set.Version, &set.UpdatedAt); err != nil {
 		return commandOutcome{}, errs.ErrVersionMismatch
 	}

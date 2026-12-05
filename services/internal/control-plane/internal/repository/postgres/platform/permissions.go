@@ -247,7 +247,7 @@ func (repository *Repository) authorizeCommand(ctx context.Context, tx pgx.Tx, c
 	case command.PrepareRoleImageGitWriteBack, command.PrepareIntegrationDefinitionGitWriteBack, command.ApproveManagedConfigurationGitWriteBack, command.RejectManagedConfigurationGitWriteBack, command.CancelManagedConfigurationGitWriteBack:
 		_, err := repository.writeBackCommandAuthority(ctx, tx, current, input)
 		return err
-	case command.ConfigureRoleImageGitSource, command.ConfigureIntegrationDefinitionGitSource, command.RefreshRoleImageGitSource, command.RefreshIntegrationDefinitionGitSource:
+	case command.ConfigureRoleImageGitSource, command.ConfigureIntegrationDefinitionGitSource, command.RefreshRoleImageGitSource, command.RefreshIntegrationDefinitionGitSource, command.ApplyIntegrationDefinitionGitSourcePreview:
 		_, err := repository.configurationSourceAuthority(ctx, tx, current, input)
 		return err
 	case command.ReportEmailEffect:

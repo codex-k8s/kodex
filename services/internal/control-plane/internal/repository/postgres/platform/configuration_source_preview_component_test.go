@@ -1,0 +1,211 @@
+package platform
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	port "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
+	serviceplatform "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+)
+
+// testIntegrationGitSourcePreview proves that staged manifest content survives readback without publishing,
+// that stale versions and revoked connection pins are denied, and that apply and archive fence the work.
+// testIntegrationGitSourcePreview проверяет чтение подготовленного манифеста без публикации, запрет
+// устаревших версий и отозванного подключения, а также закрытие работы при применении и архивации.
+func testIntegrationGitSourcePreview(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner, worker value.Principal, connection entity.IntegrationConnection) {
+	t.Helper()
+	raw := asJSON(repository.integrationDefinitions["synthetic"])
+	rawDigest := sha256.Sum256(raw)
+	commit := strings.Repeat("e", 40)
+	draft, err := service.Execute(ctx, command.Command{Kind: command.CreateIntegrationDefinition, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "git-preview-draft"},
+		Payload:  command.ManagedConfigurationInput{Name: "Review source package", ContentFormat: "JSON", Content: string(raw)},
+	})
+	if err != nil || draft.ManagedConfiguration == nil || draft.ManagedRevision == nil {
+		t.Fatalf("create integration draft: %v", err)
+	}
+	draftRef := draft.ManagedRevision.Ref
+	configurationRef := draft.ManagedConfiguration.Ref
+	version := draft.ManagedConfiguration.Version
+	prepare := command.Command{Kind: command.ConfigureIntegrationDefinitionGitSource, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "git-preview-prepare", ExpectedVersion: &version},
+		Payload: command.ManagedConfigurationGitSourceInput{ConfigurationRef: configurationRef, ConnectionRef: connection.Ref,
+			ExpectedConnectionVersion: connection.Version, RepositoryRef: "example/configuration", RefName: commit,
+			Path: "integration.json", ContentFormat: "JSON", PreviewOnly: true},
+	}
+	prepared, err := service.Execute(ctx, prepare)
+	if err != nil || prepared.ManagedConfiguration == nil || prepared.ManagedConfiguration.ManagedBy != "UI" ||
+		prepared.ManagedConfiguration.GitSource.State != entity.ConfigurationSourceQueued ||
+		prepared.ManagedConfiguration.GitSource.PreviewConfigurationVersion != prepared.ManagedConfiguration.Version {
+		t.Fatalf("stage review while preserving UI ownership: %v", err)
+	}
+	worker.Permission = "platform.configuration-sources.work.claim"
+	work, err := service.ClaimConfigurationSourceWork(ctx, worker, "git-preview", 1)
+	if err != nil || len(work) != 1 || !work[0].PreviewOnly || work[0].ConfigurationRef != configurationRef || work[0].RefName != commit {
+		t.Fatalf("claim exact preview: %v", err)
+	}
+	worker.Permission = "platform.configuration-sources.work.complete"
+	completion := port.ConfigurationSourceCompletion{Lease: work[0].Lease, CommitSHA: commit,
+		ContentSHA256: hex.EncodeToString(rawDigest[:]), Content: raw, Ancestry: "INITIAL",
+	}
+	reviewed, err := service.CompleteConfigurationSourceWork(ctx, worker, completion)
+	if err != nil || reviewed.State != entity.ConfigurationSourcePreviewReady || reviewed.AcceptedRevisionRef != "" || reviewed.Preview != nil {
+		t.Fatalf("stage candidate without publication: %v", err)
+	}
+	if replay, err := service.CompleteConfigurationSourceWork(ctx, worker, completion); err != nil || replay.Version != reviewed.Version {
+		t.Fatalf("preview completion recovery: %v", err)
+	}
+	observed, revisions, _, _, err := service.ListManagedConfigurationHistory(ctx, owner, configurationRef, query.Page{Size: 20})
+	if err != nil || observed.ManagedBy != "UI" || observed.CurrentRevision != nil || len(revisions) != 1 ||
+		revisions[0].Ref != draftRef || revisions[0].State != "DRAFT" || observed.GitSource == nil || observed.GitSource.Preview == nil {
+		t.Fatalf("read candidate while preserving history and draft: %v", err)
+	}
+	preview := observed.GitSource.Preview
+	if preview.Ref != work[0].Lease.WorkRef || preview.CommitSHA != commit || preview.RawContentSHA256 != completion.ContentSHA256 ||
+		preview.CanonicalContentSHA256 == "" || preview.PackageKey != "synthetic" || len(preview.Operations) == 0 {
+		t.Fatal("review projection lost immutable provenance or operation scope")
+	}
+	stale := observed.Version - 1
+	apply := command.Command{Kind: command.ApplyIntegrationDefinitionGitSourcePreview, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "git-preview-stale", ExpectedVersion: &stale},
+		Payload:  command.ManagedConfigurationGitSourceInput{ConfigurationRef: configurationRef, PreviewRef: preview.Ref},
+	}
+	if _, err := service.Execute(ctx, apply); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("apply with stale version = %v", err)
+	}
+	apply.Mutation = value.Mutation{IdempotencyKey: "git-preview-foreign", ExpectedVersion: &observed.Version}
+	apply.Payload = command.ManagedConfigurationGitSourceInput{ConfigurationRef: configurationRef, PreviewRef: "mcswork_foreign_preview"}
+	if _, err := service.Execute(ctx, apply); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("apply with foreign ref = %v", err)
+	}
+	apply.Mutation.IdempotencyKey = "git-preview-apply"
+	apply.Payload = command.ManagedConfigurationGitSourceInput{ConfigurationRef: configurationRef, PreviewRef: preview.Ref}
+	published, err := service.Execute(ctx, apply)
+	if err != nil || published.ManagedConfiguration == nil || published.ManagedConfiguration.ManagedBy != "GIT" ||
+		published.ManagedConfiguration.GitSource.State != entity.ConfigurationSourceReady ||
+		published.ManagedConfiguration.GitSource.AcceptedCommitSHA != commit ||
+		published.ManagedRevision == nil || published.ManagedRevision.State != "PUBLISHED" || published.ManagedRevision.Digest != preview.CanonicalContentSHA256 {
+		t.Fatalf("apply exact candidate: %v", err)
+	}
+	repeated, err := service.Execute(ctx, apply)
+	if err != nil || repeated.ManagedRevision == nil || repeated.ManagedRevision.Ref != published.ManagedRevision.Ref {
+		t.Fatalf("apply acknowledgement recovery: %v", err)
+	}
+	observed, revisions, _, _, err = service.ListManagedConfigurationHistory(ctx, owner, configurationRef, query.Page{Size: 20})
+	if err != nil || len(revisions) != 2 || observed.CurrentRevision == nil || observed.CurrentRevision.Ref != published.ManagedRevision.Ref ||
+		observed.GitSource.Preview != nil || observed.GitSource.PreviewConfigurationVersion != 0 {
+		t.Fatalf("published history and consumed preview: %v", err)
+	}
+
+	draft, err = service.Execute(ctx, command.Command{Kind: command.CreateIntegrationDefinition, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "git-preview-archive-draft"},
+		Payload:  command.ManagedConfigurationInput{Name: "Abandoned source package", ContentFormat: "JSON", Content: string(raw)},
+	})
+	if err != nil || draft.ManagedConfiguration == nil {
+		t.Fatalf("create archive fixture: %v", err)
+	}
+	configurationRef = draft.ManagedConfiguration.Ref
+	version = draft.ManagedConfiguration.Version
+	prepare.Mutation.IdempotencyKey = "git-preview-archive-prepare"
+	prepare.Payload = command.ManagedConfigurationGitSourceInput{ConfigurationRef: configurationRef, ConnectionRef: connection.Ref,
+		ExpectedConnectionVersion: connection.Version, RepositoryRef: "example/configuration", RefName: commit,
+		Path: "integration.json", ContentFormat: "JSON", PreviewOnly: true}
+	prepared, err = service.Execute(ctx, prepare)
+	if err != nil || prepared.ManagedConfiguration == nil {
+		t.Fatalf("prepare candidate to cancel: %v", err)
+	}
+	worker.Permission = "platform.configuration-sources.work.claim"
+	work, err = service.ClaimConfigurationSourceWork(ctx, worker, "git-preview-archive", 1)
+	if err != nil || len(work) != 1 || work[0].ConfigurationRef != configurationRef {
+		t.Fatalf("claim candidate to cancel: %v", err)
+	}
+	version = prepared.ManagedConfiguration.Version
+	archived, err := service.Execute(ctx, command.Command{Kind: command.ArchiveIntegrationDefinitionConfiguration, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "git-preview-archive", ExpectedVersion: &version},
+		Payload:  command.ManagedConfigurationInput{ConfigurationRef: configurationRef},
+	})
+	if err != nil || archived.ManagedConfiguration == nil || !archived.ManagedConfiguration.Archived ||
+		archived.ManagedConfiguration.GitSource.State != entity.ConfigurationSourceDetached {
+		t.Fatalf("archive fences pending candidate: %v", err)
+	}
+	completion.Lease = work[0].Lease
+	worker.Permission = "platform.configuration-sources.work.complete"
+	if _, err := service.CompleteConfigurationSourceWork(ctx, worker, completion); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("completion with archived lease = %v", err)
+	}
+	var candidates int
+	if err := repository.pool.QueryRow(ctx, `SELECT count(*) FROM control_plane.integration_git_source_previews WHERE work_ref = ANY($1)`,
+		[]string{preview.Ref, completion.Lease.WorkRef}).Scan(&candidates); err != nil || candidates != 0 {
+		t.Fatalf("consumed or archived candidate stored %d rows: %v", candidates, err)
+	}
+
+	testIntegrationGitPreviewConnectionRevocation(t, ctx, service, owner, worker, connection, completion)
+}
+
+// testIntegrationGitPreviewConnectionRevocation disables the originally pinned connection after reviewing
+// a manifest, then requires apply to preserve the UI draft and private candidate without publishing.
+// testIntegrationGitPreviewConnectionRevocation отключает закреплённое подключение после просмотра
+// манифеста и проверяет, что применение сохраняет черновик UI и закрытого кандидата без публикации.
+func testIntegrationGitPreviewConnectionRevocation(t *testing.T, ctx context.Context, service *serviceplatform.Service, owner, worker value.Principal, connection entity.IntegrationConnection, completion port.ConfigurationSourceCompletion) {
+	t.Helper()
+	draft, err := service.Execute(ctx, command.Command{Kind: command.CreateIntegrationDefinition, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "git-preview-revoked-draft"},
+		Payload:  command.ManagedConfigurationInput{Name: "Review with revocable connection", ContentFormat: "JSON", Content: string(completion.Content)},
+	})
+	if err != nil || draft.ManagedConfiguration == nil {
+		t.Fatalf("create revocation fixture: %v", err)
+	}
+	set := draft.ManagedConfiguration
+	prepared, err := service.Execute(ctx, command.Command{Kind: command.ConfigureIntegrationDefinitionGitSource, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "git-preview-revoked-prepare", ExpectedVersion: &set.Version},
+		Payload: command.ManagedConfigurationGitSourceInput{ConfigurationRef: set.Ref, ConnectionRef: connection.Ref,
+			ExpectedConnectionVersion: connection.Version, RepositoryRef: "example/configuration", RefName: completion.CommitSHA,
+			Path: "integration.json", ContentFormat: "JSON", PreviewOnly: true},
+	})
+	if err != nil || prepared.ManagedConfiguration == nil {
+		t.Fatalf("prepare with revocable connection: %v", err)
+	}
+	worker.Permission = "platform.configuration-sources.work.claim"
+	work, err := service.ClaimConfigurationSourceWork(ctx, worker, "git-preview-revoked", 1)
+	if err != nil || len(work) != 1 || work[0].ConfigurationRef != set.Ref {
+		t.Fatalf("claim revocation fixture: %v", err)
+	}
+	worker.Permission = "platform.configuration-sources.work.complete"
+	completion.Lease = work[0].Lease
+	reviewed, err := service.CompleteConfigurationSourceWork(ctx, worker, completion)
+	if err != nil || reviewed.State != entity.ConfigurationSourcePreviewReady {
+		t.Fatalf("complete review before revocation: %v", err)
+	}
+	disabled, err := service.Execute(ctx, command.Command{Kind: command.SetConnectionEnabled, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "git-preview-disable-source", ExpectedVersion: &connection.Version},
+		Payload:  command.ConnectionInput{Ref: connection.Ref, Enabled: false},
+	})
+	if err != nil || disabled.Connection == nil || disabled.Connection.Enabled {
+		t.Fatalf("disable source connection fixture: %v", err)
+	}
+	observed, revisions, _, _, err := service.ListManagedConfigurationHistory(ctx, owner, set.Ref, query.Page{Size: 20})
+	if err != nil || observed.GitSource == nil || observed.GitSource.Preview == nil {
+		t.Fatalf("read candidate after revocation: %v", err)
+	}
+	apply := command.Command{Kind: command.ApplyIntegrationDefinitionGitSourcePreview, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "git-preview-revoked-apply", ExpectedVersion: &observed.Version},
+		Payload:  command.ManagedConfigurationGitSourceInput{ConfigurationRef: set.Ref, PreviewRef: observed.GitSource.Preview.Ref},
+	}
+	if _, err := service.Execute(ctx, apply); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("apply with revoked source = %v", err)
+	}
+	observed, revisions, _, _, err = service.ListManagedConfigurationHistory(ctx, owner, set.Ref, query.Page{Size: 20})
+	if err != nil || observed.ManagedBy != "UI" || observed.CurrentRevision != nil || observed.GitSource.Preview == nil ||
+		len(revisions) != 1 || revisions[0].State != "DRAFT" {
+		t.Fatalf("denied publication changed owner or draft: %v", err)
+	}
+}

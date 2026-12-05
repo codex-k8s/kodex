@@ -44,6 +44,9 @@ const (
 	// RefreshIntegrationDefinitionGitSource выбирает перечитывание настроенного Git-исходника интеграции,
 	// не общую загрузку URL от модели.
 	RefreshIntegrationDefinitionGitSource Kind = "REFRESH_INTEGRATION_DEFINITION_GIT_SOURCE"
+	// ApplyIntegrationDefinitionGitSourcePreview publishes a specific owner-verified Git preview after reauthorizing its source.
+	// ApplyIntegrationDefinitionGitSourcePreview публикует конкретный проверенный предпросмотр после повторной проверки полномочий источника.
+	ApplyIntegrationDefinitionGitSourcePreview Kind = "APPLY_INTEGRATION_DEFINITION_GIT_SOURCE_PREVIEW"
 )
 
 // ManagedConfigurationGitSourceInput pins a configuration to exact connection version,
@@ -55,6 +58,8 @@ const (
 type ManagedConfigurationGitSourceInput struct {
 	ConfigurationRef, ConnectionRef, RepositoryRef, RefName, Path, ContentFormat string
 	ExpectedConnectionVersion                                                    int64
+	PreviewOnly                                                                  bool   `json:",omitempty"`
+	PreviewRef                                                                   string `json:",omitempty"`
 }
 
 // CreateProjectAssistantIntegrationConnection selects the internal project-assistant connection

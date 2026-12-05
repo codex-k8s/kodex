@@ -18,6 +18,9 @@ const (
 	// ConfigurationSourceReady обозначает успешно принятый снимок источника. Это не означает, что
 	// зависимый образ собран, допущен или опубликован.
 	ConfigurationSourceReady = "READY"
+	// ConfigurationSourcePreviewReady marks a verified Git manifest waiting for an explicit publish.
+	// ConfigurationSourcePreviewReady обозначает проверенный манифест Git, ожидающий явной публикации.
+	ConfigurationSourcePreviewReady = "PREVIEW_READY"
 	// ConfigurationSourceBlocked marks source synchronization blocked by a recorded failure. Previously
 	// accepted pins remain distinguishable from a newly accepted revision.
 	// ConfigurationSourceBlocked обозначает синхронизацию источника, заблокированную зафиксированной
@@ -80,6 +83,23 @@ type ManagedConfigurationGitSource struct {
 	AcceptedRevisionRef, FailureCode                              string
 	Version, Generation                                           int64
 	SyncedAt                                                      *time.Time
+	PreviewConfigurationVersion                                   int64                        `json:",omitempty"`
+	Preview                                                       *IntegrationGitSourcePreview `json:",omitempty"`
+}
+
+// IntegrationGitSourcePreview exposes verified provenance and declared access without carrying the manifest or credential values.
+// IntegrationGitSourcePreview выдаёт проверенное происхождение и заявленные права без манифеста или значений реквизитов.
+type IntegrationGitSourcePreview struct {
+	Ref, CommitSHA, RawContentSHA256, CanonicalContentSHA256  string
+	PackageKey, PackageVersion, CredentialKind, CredentialKey string
+	RequiredConfigurationFields                               []string
+	Operations                                                []IntegrationGitSourcePreviewOperation
+}
+
+// IntegrationGitSourcePreviewOperation describes one capability's declared effect and approval, without granting permission to call it.
+// IntegrationGitSourcePreviewOperation описывает заявленные эффект и согласование операции, не выдавая права на её вызов.
+type IntegrationGitSourcePreviewOperation struct {
+	Key, Risk, ResourceScope, ApprovalPolicy string
 }
 
 // ManagedConfigurationSourceLease pins source work to its claimant, fence, source generation, attempt,
@@ -111,4 +131,5 @@ type ManagedConfigurationSourceWork struct {
 	PublicConfiguration                                            map[string]any
 	CredentialRevision                                             IntegrationCredentialRevision
 	DefinitionPackage                                              []byte
+	PreviewOnly                                                    bool `json:",omitempty"`
 }

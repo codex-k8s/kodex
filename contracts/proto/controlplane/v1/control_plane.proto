@@ -316,6 +316,7 @@ service PlatformCommandService {
   rpc ConfigureIntegrationDefinitionGitSource(ConfigureIntegrationDefinitionGitSourceRequest) returns (ConfigureIntegrationDefinitionGitSourceResponse);
   rpc RefreshRoleImageGitSource(RefreshRoleImageGitSourceRequest) returns (RefreshRoleImageGitSourceResponse);
   rpc RefreshIntegrationDefinitionGitSource(RefreshIntegrationDefinitionGitSourceRequest) returns (RefreshIntegrationDefinitionGitSourceResponse);
+  rpc ApplyIntegrationDefinitionGitSourcePreview(ApplyIntegrationDefinitionGitSourcePreviewRequest) returns (ApplyIntegrationDefinitionGitSourcePreviewResponse);
   rpc PrepareRoleImageGitWriteBack(PrepareRoleImageGitWriteBackRequest) returns (PrepareRoleImageGitWriteBackResponse);
   rpc PrepareIntegrationDefinitionGitWriteBack(PrepareIntegrationDefinitionGitWriteBackRequest) returns (PrepareIntegrationDefinitionGitWriteBackResponse);
   rpc ApproveManagedConfigurationGitWriteBack(ApproveManagedConfigurationGitWriteBackRequest) returns (ApproveManagedConfigurationGitWriteBackResponse);
@@ -9222,6 +9223,7 @@ enum ManagedConfigurationSourceState {
   MANAGED_CONFIGURATION_SOURCE_STATE_READY = 3;
   MANAGED_CONFIGURATION_SOURCE_STATE_SYNC_BLOCKED = 4;
   MANAGED_CONFIGURATION_SOURCE_STATE_DETACHED = 5;
+  MANAGED_CONFIGURATION_SOURCE_STATE_PREVIEW_READY = 6;
 }
 
 // Публичная проекция без credential descriptor и содержимого файла.
@@ -9240,6 +9242,28 @@ message ManagedConfigurationGitSource {
   string accepted_revision_ref = 12;
   google.protobuf.Timestamp synced_at = 13;
   ManagedConfigurationSourceFailure failure_code = 14;
+  int64 preview_configuration_version = 15;
+  IntegrationGitSourcePreview preview = 16;
+}
+
+message IntegrationGitSourcePreview {
+  string ref = 1;
+  string commit_sha = 2;
+  string raw_content_sha256 = 3;
+  string canonical_content_sha256 = 4;
+  string package_key = 5;
+  string package_version = 6;
+  string credential_kind = 7;
+  string credential_key = 8;
+  repeated string required_configuration_fields = 9;
+  repeated IntegrationGitSourcePreviewOperation operations = 10;
+}
+
+message IntegrationGitSourcePreviewOperation {
+  string key = 1;
+  string risk = 2;
+  string resource_scope = 3;
+  string approval_policy = 4;
 }
 
 message ManagedConfigurationGitSourceInput {
@@ -9262,6 +9286,15 @@ message ConfigureIntegrationDefinitionGitSourceRequest {
   MutationContext mutation = 1;
   string configuration_ref = 2;
   ManagedConfigurationGitSourceInput source = 3;
+  bool preview_only = 4;
+}
+message ApplyIntegrationDefinitionGitSourcePreviewRequest {
+  MutationContext mutation = 1;
+  string configuration_ref = 2;
+  string preview_ref = 3;
+}
+message ApplyIntegrationDefinitionGitSourcePreviewResponse {
+  ManagedConfigurationSet configuration = 1;
 }
 message ConfigureIntegrationDefinitionGitSourceResponse {
   ManagedConfigurationSet configuration = 1;
@@ -9311,6 +9344,7 @@ message ManagedConfigurationSourceWork {
   int32 maximum_content_bytes = 17;
   google.protobuf.Timestamp deadline = 18;
   bytes definition_package = 19;
+  bool preview_only = 20;
 }
 message ClaimManagedConfigurationSourceWorkRequest {
   string claimant = 1;

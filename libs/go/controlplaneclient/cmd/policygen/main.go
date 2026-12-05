@@ -59,6 +59,10 @@ const maintenancePolicyRevision uint64 = 114
 // operationApprovalPolicyRevision добавляет только метод настройки согласований операций подключения.
 const operationApprovalPolicyRevision uint64 = 115
 
+// integrationGitPreviewPolicyRevision adds only the dedicated apply command for integration Git previews.
+// integrationGitPreviewPolicyRevision добавляет только команду применения предпросмотра интеграции из Git.
+const integrationGitPreviewPolicyRevision uint64 = 116
+
 // document is the versioned policy envelope written as JSON.
 // document задаёт версионированную оболочку политики в JSON.
 type document struct {
@@ -143,7 +147,7 @@ func main() {
 	if *output == "" || *oidcIssuer == "" || *oidcAudience == "" {
 		fatal("output path, OIDC issuer and audience are required")
 	}
-	if *policyRevision < publishedPolicyRevision || *policyRevision > operationApprovalPolicyRevision {
+	if *policyRevision < publishedPolicyRevision || *policyRevision > integrationGitPreviewPolicyRevision {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
@@ -161,6 +165,9 @@ func main() {
 	}
 	if *policyRevision < operationApprovalPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.SetIntegrationOperationApprovalsOperation)
+	}
+	if *policyRevision < integrationGitPreviewPolicyRevision {
+		delete(gatewayOperations, controlplaneclient.ApplyIntegrationGitSourcePreviewOperation)
 	}
 	if *policyRevision >= fileCleanupRepairPolicyRevision {
 		gatewayOperations[controlplaneclient.KubernetesFileCleanupRepairOperation] = controlplanev1.ManagedKubernetesFileService_RepairManagedKubernetesFileCleanup_FullMethodName
@@ -465,7 +472,8 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 		return requestProfile{Mode: mode, Resource: "REQUIRED", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
 	case "platform.query.config-overlays.revisions.list", "platform.query.config-overlays.revisions.get":
 		return requestProfile{Mode: mode, Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
-	case "platform.command.role-image-sources.configure", "platform.command.role-image-sources.refresh", "platform.command.integration-definition-sources.configure", "platform.command.integration-definition-sources.refresh":
+	case "platform.command.role-image-sources.configure", "platform.command.role-image-sources.refresh", "platform.command.integration-definition-sources.configure", "platform.command.integration-definition-sources.refresh",
+		controlplaneclient.ApplyIntegrationGitSourcePreviewOperation:
 		return requestProfile{Mode: mode, Resource: "REQUIRED", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
 	case "platform.provider-accounts.model-catalog.observe", "platform.stt.model-catalog.get", "platform.email.configuration.report",
 		"platform.query.email-mailbox.configurations.list", "platform.query.email-mailbox.configurations.preview", "platform.query.email-mailbox.credentials.list":
