@@ -209,6 +209,42 @@ class Tests(unittest.TestCase):
             self.execute(state,before,target,directory,reconcile=True,joined_checker=joined)
             self.assertEqual(len(state.writes),count)
 
+    def test_resume_after_kubernetes_updates_revision_of_stopped_template(self):
+        before, target = self.reconciliation()
+        source = before[1]
+        desired = target[1]
+        annotation = 'deployment.kubernetes.io/revision'
+        for deployment in (source, desired):
+            deployment['metadata'].setdefault('annotations', {})[annotation] = '24'
+        state = FakeState(before)
+        deployment_key = key(source)
+        original_call = state.call
+
+        def update_revision_after_template_write(args, value=None):
+            result = original_call(args, value)
+            if 'patch' in args and '--dry-run=server' not in args and state.writes[-1] == deployment_key:
+                live = state.values[deployment_key]
+                if live['spec']['replicas'] == 0 and live['spec']['template'] == desired['spec']['template']:
+                    live['metadata']['annotations'][annotation] = '25'
+                    live['metadata']['resourceVersion'] = str(int(live['metadata']['resourceVersion']) + 1)
+                    raise Rejected('SYNTHETIC_LOST_ACK')
+            return result
+
+        state.call = update_revision_after_template_write
+        with tempfile.TemporaryDirectory() as directory:
+            self.execute(state, before, target, directory, 'plan', reconcile=True)
+            with self.assertRaisesRegex(Rejected, 'SYNTHETIC_LOST_ACK'):
+                self.execute(state, before, target, directory, reconcile=True, joined_checker=lambda *_: True)
+            self.assertEqual(len(state.writes), 4)
+            self.assertEqual(state.get(source)['metadata']['annotations'][annotation], '25')
+            observed = self.execute(state, before, target, directory, 'readback', reconcile=True)
+            self.assertEqual(observed['phase'], 'PROVIDER_PROFILE_NOT_READY_RECONCILIATION_REQUIRED')
+            result = self.execute(state, before, target, directory, reconcile=True, resume=True, joined_checker=lambda *_: True)
+            self.assertEqual(result['phase'], 'PROVIDER_PROFILE_APPLIED')
+            self.assertEqual(state.writes[4:], [deployment_key])
+            self.assertEqual(state.get(source)['spec']['replicas'], source['spec']['replicas'])
+            self.assertEqual(state.get(source)['metadata']['annotations'][annotation], '25')
+
     def test_policy_reconciliation_stop_lost_ack_requires_readback_and_join(self):
         before,target=self.reconciliation();state=FakeState(before)
         controller=key(before[1])

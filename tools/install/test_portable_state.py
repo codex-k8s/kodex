@@ -450,6 +450,33 @@ class StateTest(unittest.TestCase):
             self.assertEqual(state.writes[0][1][:2],[{'op':'test','path':'/metadata/uid','value':'test-uid'},{'op':'test','path':'/metadata/resourceVersion','value':'1'}])
             verify_resource(desired,state.get(desired))
 
+    def test_deployment_readback_accepts_only_controller_revision_drift(self):
+        desired = resource(kind='Deployment', name='synthetic-revision')
+        desired['apiVersion'] = 'apps/v1'
+        revision = 'deployment.kubernetes.io/revision'
+        desired['metadata']['annotations'] = {revision: '24', 'kodex.dev/source': 'pinned'}
+        desired['spec']['template']['metadata'] = {'annotations': {'kodex.dev/profile': 'pinned'}}
+        actual = live(desired)
+        actual['metadata']['annotations'][revision] = '25'
+        verify_resource(desired, actual)
+        for value in ('0', 'invalid', 25):
+            with self.subTest(value=value):
+                invalid = copy.deepcopy(actual)
+                invalid['metadata']['annotations'][revision] = value
+                with self.assertRaisesRegex(Rejected, 'LIVE_DEPLOYMENT_REVISION_INVALID'):
+                    verify_resource(desired, invalid)
+        missing = copy.deepcopy(actual)
+        missing['metadata']['annotations'].pop(revision)
+        with self.assertRaisesRegex(Rejected, 'LIVE_ANNOTATION_DRIFT'):
+            verify_resource(desired, missing)
+        metadata_drift = copy.deepcopy(actual)
+        metadata_drift['metadata']['annotations']['kodex.dev/source'] = 'changed'
+        with self.assertRaisesRegex(Rejected, 'LIVE_ANNOTATION_DRIFT'):
+            verify_resource(desired, metadata_drift)
+        actual['spec']['template']['metadata']['annotations']['kodex.dev/profile'] = 'changed'
+        with self.assertRaisesRegex(Rejected, 'LIVE_EXECUTABLE_SPEC_DRIFT'):
+            verify_resource(desired, actual)
+
     def test_downward_api_default_v1_is_accepted_but_changed_field_path_is_rejected(self):
         desired=resource(kind='Deployment',name='synthetic')
         desired['spec']['template']['spec']['containers'][0]['env']=[{'name':'POD_NAME','valueFrom':{'fieldRef':{'fieldPath':'metadata.name'}}}]
