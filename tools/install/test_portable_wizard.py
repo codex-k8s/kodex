@@ -1,5 +1,6 @@
 """Проверки CLI, профилей и безопасного повторного запуска мастера."""
 
+from contextlib import nullcontext
 import copy
 import json
 from pathlib import Path
@@ -315,6 +316,33 @@ class WizardTest(unittest.TestCase):
                 with self.subTest(claim=claim, kind=resource["kind"]):
                     self.assertEqual(summarize_resources([resource])["storage"], expected)
 
+    def test_node_storage_observes_only_verified_target_and_counts_unknown(self):
+        pinned = self.config | {"kubeconfig": str(self.state / "pinned")}
+        fingerprints = {key: TARGET[key] for key in ("kubeconfigSHA256", "resolvedKubeconfigSHA256", "oidcCASHA256")}
+        def node(*statuses):
+            return {"status": {"conditions": [{"type": "DiskPressure", "status": value} for value in statuses]}}
+
+        nodes = {"kind": "List", "items": [node("True"), node("False"), node(), node("Unknown"), node("True", "False")]}
+        with patch.object(wizard, "sealed_connection", return_value=nullcontext((pinned, fingerprints))), \
+             patch.object(wizard, "namespace_uid", return_value=CLUSTER) as namespace, \
+             patch.object(wizard, "kubectl", return_value=nodes) as kubectl:
+            self.assertEqual(wizard.check_node_storage(self.config, TARGET),
+                             {"nodes": 5, "diskPressure": 1, "unknownDiskPressure": 3})
+            namespace.assert_called_once_with(pinned, "kube-system")
+            kubectl.assert_called_once_with(pinned, "get", "nodes", "-o", "json")
+            kubectl.reset_mock()
+            with self.assertRaisesRegex(wizard.Rejected, "CONNECTION_MATERIAL_CHANGED"):
+                wizard.check_node_storage(self.config, TARGET | {"kubeconfigSHA256": "mismatch"})
+            namespace.return_value = NAMESPACE
+            with self.assertRaisesRegex(wizard.Rejected, "TARGET_CHANGED_DURING_PREFLIGHT"):
+                wizard.check_node_storage(self.config, TARGET)
+            kubectl.assert_not_called()
+            namespace.return_value = CLUSTER
+            kubectl.side_effect = wizard.Rejected("KUBERNETES_READ_FAILED")
+            self.assertIsNone(wizard.check_node_storage(self.config, TARGET))
+            kubectl.side_effect = subprocess.TimeoutExpired("kubectl", 16)
+            self.assertIsNone(wizard.check_node_storage(self.config, TARGET))
+
     def test_receipt_distinguishes_named_default_and_static_storage_from_provisioning(self):
         receipt = {"configuration": self.config, "target": TARGET,
                    "plan": self.candidate | {
@@ -333,6 +361,9 @@ class WizardTest(unittest.TestCase):
                 "static": {"bindingMode": "WaitForFirstConsumer", "provisioner": "kubernetes.io/no-provisioner",
                            "reclaimPolicy": "Delete"},
             }
+            receipt["preflight"]["nodeStorageObservation"] = {"nodes": 5, "diskPressure": 1, "unknownDiskPressure": 3}
+            wizard.show_receipt(receipt)
+            receipt["preflight"]["nodeStorageObservation"] = None
             wizard.show_receipt(receipt)
         messages = [call.args[0].strip() for call in output.call_args_list]
         self.assertIn("fast — привязка при создании PVC. Динамический том удаляется после удаления PVC.", messages)
@@ -342,6 +373,9 @@ class WizardTest(unittest.TestCase):
         self.assertIn("Класс хранения по умолчанию — standard", messages)
         self.assertIn("Требуются статические тома. Сверьте подготовленные PV.", messages)
         self.assertIn("Выдача томов и доступная ёмкость требуют проверки в целевом кластере.", messages)
+        self.assertIn("Состояние дисков на момент проверки. Узлов 5, с DiskPressure 1, без сведений 3.", messages)
+        self.assertIn("Перед применением проверьте свободное место и inode на узлах с DiskPressure.", messages)
+        self.assertIn("Состояние дисков узлов недоступно. Для проверки нужен доступ к списку узлов Kubernetes.", messages)
         self.assertIn("Класс хранения по умолчанию отсутствует. Проверьте статические тома для PVC без класса.", messages)
 
     def test_stale_storage_plan_must_be_rechecked_before_apply(self):
@@ -512,12 +546,15 @@ class WizardTest(unittest.TestCase):
     def test_preflight_dispatches_native_install_dry_run_and_rejects_missing_tls(self):
         preflight = {"status": "PREFLIGHT_PASSED", "login": "NOT_RUN"}
         with patch.object(wizard, "target_state", return_value=TARGET), patch.object(wizard, "plan", return_value=self.candidate), \
-             patch.object(wizard, "installer", return_value=preflight) as installer:
+             patch.object(wizard, "installer", return_value=preflight) as installer, \
+             patch.object(wizard, "check_node_storage", return_value=None) as node_storage:
             with self.assertRaisesRegex(wizard.Rejected, "MANAGED_TLS_PUBLIC_ADDRESSES_REQUIRED"):
                 wizard.preflight(self.config, self.state)
             installer.assert_not_called()
             result = wizard.preflight(self.config | {"tls_ipv4": "192.0.2.17"}, self.state)
             self.assertEqual(result["preflight"]["installationDryRun"], "PASS")
+            self.assertIsNone(result["preflight"]["nodeStorageObservation"])
+        node_storage.assert_called_once_with(self.config | {"tls_ipv4": "192.0.2.17"}, TARGET)
         self.assertEqual([call.args[1] for call in installer.call_args_list], ["preflight-install"])
 
     def test_live_invocation_uses_private_snapshots_and_rejects_credential_drift(self):

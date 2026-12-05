@@ -440,6 +440,38 @@ def check_storage(config, expected):
             "volumeProvisioning": "NOT_RUN"}
 
 
+def check_node_storage(config, target):
+    """Читает признаки нехватки диска с проверенной цели для справки в квитанции."""
+    with sealed_connection(config) as (pinned, fingerprints):
+        require(all(target[key] == value for key, value in fingerprints.items()),
+                "CONNECTION_MATERIAL_CHANGED")
+        require(namespace_uid(pinned, "kube-system") == target["clusterUID"],
+                "TARGET_CHANGED_DURING_PREFLIGHT")
+        try:
+            observation = kubectl(pinned, "get", "nodes", "-o", "json")
+        except Rejected as error:
+            if str(error) != "KUBERNETES_READ_FAILED":
+                raise
+            return None
+        except (ValueError, subprocess.TimeoutExpired):
+            return None
+    if not isinstance(observation, dict) or observation.get("kind") not in ("List", "NodeList"):
+        return None
+    nodes = observation.get("items")
+    if not isinstance(nodes, list):
+        return None
+    disk_pressure = 0
+    unknown = 0
+    for node in nodes:
+        conditions = [entry.get("status") for entry in node.get("status", {}).get("conditions", [])
+                      if entry.get("type") == "DiskPressure"]
+        if conditions == ["True"]:
+            disk_pressure += 1
+        elif conditions != ["False"]:
+            unknown += 1
+    return {"nodes": len(nodes), "diskPressure": disk_pressure, "unknownDiskPressure": unknown}
+
+
 def verify_storage_receipt(saved, current):
     """Сверяет свойства класса при наличии их в квитанции и всегда проверяет прежние UID."""
     comparable = current if "storageClassDetails" in saved else {
@@ -460,6 +492,7 @@ def preflight(config, state, *, portable_profile=None):
     result = installer(config, "preflight-install" if fresh else "preflight", state, target=target)
     result["installationDryRun"] = "PASS" if fresh else "EXISTING_INSTALLATION_READBACK_ONLY"
     result.update(check_storage(config, candidate["storage"]))
+    result["nodeStorageObservation"] = check_node_storage(config, target)
     require(target_state(config) == target, "TARGET_CHANGED_DURING_PREFLIGHT")
     return {"schema": PREFLIGHT_FORMAT, "configuration": config, "target": target, "plan": candidate,
             "preflight": result}
@@ -673,6 +706,14 @@ def show_receipt(receipt):
                 "Retain": "Динамический том сохраняется после удаления PVC",
             }.get(details["reclaimPolicy"], "Политика удаления тома неизвестна")
         print(f"    {name} — {binding}. {provisioning}.")
+    observation = storage.get("nodeStorageObservation")
+    if observation is not None:
+        print(f"  Состояние дисков на момент проверки. Узлов {observation['nodes']}, "
+              f"с DiskPressure {observation['diskPressure']}, без сведений {observation['unknownDiskPressure']}.")
+        if observation["diskPressure"]:
+            print("  Перед применением проверьте свободное место и inode на узлах с DiskPressure.")
+    elif "nodeStorageObservation" in storage:
+        print("  Состояние дисков узлов недоступно. Для проверки нужен доступ к списку узлов Kubernetes.")
     if storage["volumeProvisioning"] == "NOT_RUN":
         print("  Выдача томов и доступная ёмкость требуют проверки в целевом кластере.")
     print("  Проверьте вход и доступность внешних систем из Pod после установки.")
