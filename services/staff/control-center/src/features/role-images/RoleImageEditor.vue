@@ -287,20 +287,31 @@ const dependencies = computed(() =>
 const selectedEnvironment = computed(() =>
   store.environments.find((item) => item.key === environmentKey.value),
 );
+const dockerfileBaseChanged = computed(() => {
+  const template = selectedEnvironment.value?.dockerfileTemplate;
+  if (!template) return false;
+  const pinnedBase = template.trim().split(/\s+/)[1];
+  const firstFrom = dockerfile.value.match(/^\s*FROM[ \t]+([^\s]+)/im);
+  return Boolean(
+    pinnedBase &&
+    firstFrom &&
+    firstFrom[1] !== "\\" &&
+    firstFrom[1] !== pinnedBase,
+  );
+});
+const historicalDockerfileBase = computed(() => {
+  const saved = recipe.value?.environment;
+  return (
+    dockerfileBaseChanged.value &&
+    saved !== undefined &&
+    saved.environmentKey === environmentKey.value &&
+    saved.dockerfile === dockerfile.value
+  );
+});
 const dockerfileMessages = computed(() => {
   const messages = validateDockerfile(dockerfile.value);
-  const template = selectedEnvironment.value?.dockerfileTemplate;
-  if (template) {
-    const pinnedBase = template.trim().split(/\s+/)[1];
-    const firstFrom = dockerfile.value.match(/^\s*FROM[ \t]+([^\s]+)/im);
-    if (
-      pinnedBase &&
-      firstFrom &&
-      firstFrom[1] !== "\\" &&
-      firstFrom[1] !== pinnedBase
-    )
-      messages.push("roleImages.dockerfileBaseChanged");
-  }
+  if (dockerfileBaseChanged.value && !historicalDockerfileBase.value)
+    messages.push("roleImages.dockerfileBaseChanged");
   return messages.map((key) => t(key));
 });
 const hasLocalChanges = computed(() =>
@@ -330,6 +341,7 @@ const canSave = computed(
     sourceVisible.value &&
     name.value.trim().length > 0 &&
     Boolean(selectedEnvironment.value?.available) &&
+    !dockerfileBaseChanged.value &&
     dockerfileMessages.value.length === 0 &&
     (!props.recipeRef ||
       Boolean(
@@ -1182,9 +1194,11 @@ onBeforeUnmount(() => {
             <div class="save-boundary">
               <p>
                 {{
-                  recipe
-                    ? t("roleImages.immutableRevisionHelp")
-                    : t("roleImages.createHelp")
+                  historicalDockerfileBase
+                    ? t("roleImages.historicalDockerfileBase")
+                    : recipe
+                      ? t("roleImages.immutableRevisionHelp")
+                      : t("roleImages.createHelp")
                 }}
               </p>
               <button

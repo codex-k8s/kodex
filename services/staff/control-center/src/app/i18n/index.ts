@@ -1963,9 +1963,9 @@ const ru = {
     directToolsHelp:
       "Отметьте проверенные программы для прямого вызова. Kodex сверяет запрос с этим списком и правами сотрудника. Описания и подсказки войдут в его инструкции. Выбранные программы остаются установленными в образе.",
     exactImage: "Точная ревизия и хеш образа",
-    choosePromotedImage: "Выберите собранный и promoted образ",
+    choosePromotedImage: "Выберите опубликованный образ",
     loadingSelectedImage: "Загрузка выбранного образа…",
-    searchPromotedImage: "Найти promoted образ",
+    searchPromotedImage: "Найти опубликованный образ",
     promotedAndVerified: "Опубликован и проверен",
     verifiedTools: "Проверенные инструменты",
     imageInventoryUnavailable:
@@ -1978,7 +1978,7 @@ const ru = {
     toolUsageHint: "Подсказка по использованию",
     toolDetails: "Описание и подсказка по использованию",
     noVerifiedTools: "В образе нет проверенных программ.",
-    chooseImageFirst: "Сначала выберите promoted образ.",
+    chooseImageFirst: "Сначала выберите опубликованный образ.",
     secretReferences: "Ссылки на секреты",
     createSecret: "Создать секрет",
     rotateSecret: "Ротировать",
@@ -1997,7 +1997,7 @@ const ru = {
     noSecretReferences: "Ссылки на секреты не добавлены.",
     resourcesAndAccess: "Ресурсы, сеть и Kubernetes RBAC",
     resourcesAndAccessHelp:
-      "Effective policy должен вычисляться сервером в пределах полномочий пользователя и admission policy.",
+      "Сервер рассчитывает действующие правила с учётом ваших полномочий и ограничений платформы.",
     resources: "Запрошенные ресурсы и лимиты",
     resourcesHelp:
       "Укажите целые значения. Процессор измеряется в mCPU, память и временный диск в MiB.",
@@ -2033,7 +2033,7 @@ const ru = {
       "Typed resource profile отсутствует в текущем RuntimeEnvironment API.",
     ephemeralVolumes: "Временные тома",
     ephemeralVolumesHelp:
-      "Только execution-scoped disk или memory emptyDir. Mount path назначает платформа.",
+      "Временные тома доступны на время запуска. Выберите диск или оперативную память. Путь подключения задаёт платформа.",
     addVolume: "Добавить том",
     noEphemeralVolumes: "Дополнительные временные тома не настроены.",
     volumeKind: "Тип тома",
@@ -2045,26 +2045,26 @@ const ru = {
     mountPath: "Итоговый mount path",
     networkPolicy: "Сетевая политика",
     networkPolicyHelp:
-      "Deny-by-default включён всегда. UI показывает только закрытый реестр разрешённых назначений.",
+      "По умолчанию сеть закрыта. Ниже указаны обязательные служебные подключения и настройки доступа к публичным сайтам.",
     networkDestination: {
       DNS: "DNS",
-      PROVIDER_PROXY: "Provider proxy",
-      RUNTIME_CALLBACK: "Runtime callback",
+      PROVIDER_PROXY: "Прокси провайдера",
+      RUNTIME_CALLBACK: "Возврат событий выполнения",
     },
     networkDestinationHelp: {
       DNS: "Разрешение имён через DNS кластера, TCP/UDP 53.",
       PROVIDER_PROXY:
-        "Вызовы провайдера и разрешённый веб-доступ только через платформенный proxy, TCP 8084.",
+        "Запросы к провайдеру и разрешённым сайтам проходят через прокси платформы, TCP 8084.",
       RUNTIME_CALLBACK:
         "Возврат событий выполнения в runtime-controller, TCP 8444.",
     },
     mandatoryDestination: "Обязательно",
-    scopedAccessEnabled: "Scoped доступ",
+    scopedAccessEnabled: "Доступ в разрешённой области",
     webAccessMode: "Доступ к публичной сети",
     webAccessModeLabel: {
       NONE: "Без веб-доступа",
-      ALLOWLIST_READ_ONLY: "Allowlist: только чтение",
-      ALLOWLIST_FULL: "Allowlist: чтение и изменение",
+      ALLOWLIST_READ_ONLY: "Указанные домены · только чтение",
+      ALLOWLIST_FULL: "Указанные домены · чтение и изменение",
       FULL_PUBLIC: "Полный публичный доступ",
     },
     webAccessModeHelp: {
@@ -2074,29 +2074,29 @@ const ru = {
       ALLOWLIST_FULL:
         "Для указанных доменов можно выбрать непустой набор из GET, HEAD, OPTIONS, POST, PUT, PATCH и DELETE.",
       FULL_PUBLIC:
-        "Разрешён HTTPS-доступ к публичным адресам через управляемый proxy с SSRF-защитой.",
+        "HTTPS-доступ к публичным адресам проходит через прокси платформы с защитой от запросов к внутренней сети.",
     },
-    webAccessDomain: "Домен или scoped wildcard",
+    webAccessDomain: "Домен или шаблон поддоменов",
     webAccessMethods: "HTTP-методы",
     addWebAccessRule: "Добавить домен",
     networkPolicyUnavailable:
       "API не предоставляет typed destinations и итоговый NetworkPolicy preview.",
     effectivePolicyPreview: "Итоговые правила доступа",
     effectivePolicyPreviewHelp:
-      "Черновик отправляется как typed policy; после публикации ниже показывается авторитетная нормализованная policy сервера.",
+      "После публикации здесь появятся действующие правила, которые проверил и рассчитал сервер.",
     serverCalculated: "Рассчитано сервером",
     afterPublish: "После публикации",
     effectivePolicyAfterPublish:
-      "Digest-ы, точные egress rules и mount paths появятся после первой публикации.",
+      "После первой публикации появятся хеши правил, исходящие подключения и пути подключения томов.",
     denyByDefault: "Запрещено всё, кроме разрешённого",
-    kubernetesNamespace: "Runtime namespace",
-    effectiveEgressRules: "Egress rules",
+    kubernetesNamespace: "Пространство имён запусков",
+    effectiveEgressRules: "Правила исходящего трафика",
     effectiveVolumes: "Тома",
     policyDigest: {
-      resources: "Resources digest",
-      volumes: "Volumes digest",
-      network: "Network digest",
-      rbac: "RBAC digest",
+      resources: "Хеш ресурсов",
+      volumes: "Хеш томов",
+      network: "Хеш сетевых правил",
+      rbac: "Хеш прав RBAC",
     },
     effectivePolicyUnavailable:
       "Авторитетный preview ресурсов, сети и RBAC пока недоступен; UI не строит его по догадке.",
@@ -2347,6 +2347,8 @@ const ru = {
     programVersion: "Версия",
     dockerfileBaseChanged:
       "В Dockerfile должна быть указана новая закреплённая база. Измените FROM вручную или подставьте шаблон.",
+    historicalDockerfileBase:
+      "В сохранённой ревизии используется прежняя база сборки. Для новой ревизии обновите FROM или подставьте шаблон.",
     editImage: "Редактировать образ",
     viewImage: "Просмотреть образ",
     environmentImageRevision: "Ревизия образа в окружении",
@@ -6649,6 +6651,8 @@ const en = {
     programVersion: "Version",
     dockerfileBaseChanged:
       "Set the newly selected pinned base in the Dockerfile. Update FROM manually or apply the template.",
+    historicalDockerfileBase:
+      "The saved revision uses the previous build base. To create a revision, update FROM or apply the template.",
     editImage: "Edit image",
     viewImage: "View image",
     environmentImageRevision: "Image revision from the environment",
