@@ -43,7 +43,9 @@ func runFileReadPreviewView(response *cp.PreviewRunFileReadResponse, runRef, eve
 		return generated.RunFileReadPreview{}, false
 	}
 	name, revision, text := response.GetFileName(), response.GetFileRevision(), response.GetText()
-	if !boundedModelText(name, 255) || revision < 1 || revision > runtimecontract.MaximumFileReadPageInteger ||
+	if name == "" || len(name) > 255*utf8.UTFMax || !utf8.ValidString(name) ||
+		utf8.RuneCountInString(name) > 255 || strings.ContainsRune(name, 0) ||
+		revision < 1 || revision > runtimecontract.MaximumFileReadPageInteger ||
 		len(text) > runtimecontract.MaximumFileReadPageBytes || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
 		return generated.RunFileReadPreview{}, false
 	}

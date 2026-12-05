@@ -31,6 +31,12 @@ func TestRunFileReadPreviewRoute(t *testing.T) {
 		{name: "empty EOF", change: func(response *cp.PreviewRunFileReadResponse) { response.Text = "" }, want: http.StatusOK},
 		{name: "wrong run", change: func(response *cp.PreviewRunFileReadResponse) { response.RunRef = "run_other01" }, want: http.StatusBadGateway},
 		{name: "wrong event", change: func(response *cp.PreviewRunFileReadResponse) { response.EventRef = "evt_other01" }, want: http.StatusBadGateway},
+		{name: "255 Unicode characters in name", change: func(response *cp.PreviewRunFileReadResponse) {
+			response.FileName = strings.Repeat("ж", 251) + ".txt"
+		}, want: http.StatusOK},
+		{name: "oversized file name", change: func(response *cp.PreviewRunFileReadResponse) {
+			response.FileName = strings.Repeat("ж", 252) + ".txt"
+		}, want: http.StatusBadGateway},
 		{name: "zero revision", change: func(response *cp.PreviewRunFileReadResponse) { response.FileRevision = 0 }, want: http.StatusBadGateway},
 		{name: "UTF-8 byte limit", change: func(response *cp.PreviewRunFileReadResponse) {
 			response.Text = strings.Repeat("ж", runtimecontract.MaximumFileReadPageBytes/2+1)
