@@ -3253,6 +3253,14 @@ const ru = {
     capabilityUnavailable: "Возможность недоступна",
     approvalCapabilityCount: "Human Gate: {count}",
     packageDetails: "Подробнее",
+    fieldSchema: {
+      connectionTitle: "Параметры подключения",
+      connectionEmpty: "Для подключения нет публичных параметров.",
+      inputsTitle: "Параметры операции",
+      inputsEmpty: "Операция не принимает параметры.",
+      required: "Обязательное поле",
+      optional: "Необязательное поле",
+    },
     packageDetailsUnavailable:
       "Backend пока не отдаёт версию, YAML, происхождение и историю пакета.",
     connectUnavailable:
@@ -8580,6 +8588,14 @@ const en = {
     capabilityUnavailable: "Capability unavailable",
     approvalCapabilityCount: "Human Gate: {count}",
     packageDetails: "Package details",
+    fieldSchema: {
+      connectionTitle: "Connection parameters",
+      connectionEmpty: "This connection has no public parameters.",
+      inputsTitle: "Operation parameters",
+      inputsEmpty: "This operation takes no parameters.",
+      required: "Required field",
+      optional: "Optional field",
+    },
     packageDetailsUnavailable:
       "The backend does not expose package version, YAML, origin, or history yet.",
     connectUnavailable:

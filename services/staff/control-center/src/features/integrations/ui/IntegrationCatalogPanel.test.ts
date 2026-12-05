@@ -7,8 +7,12 @@ vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
 import { i18n } from "@/app/i18n";
 
 import IntegrationCatalogPanel from "@/features/integrations/ui/IntegrationCatalogPanel.vue";
+import IntegrationFieldSchema from "@/features/integrations/ui/IntegrationFieldSchema.vue";
 import { buildIntegrationPackages } from "@/features/integrations/ui/model";
-import type { IntegrationDefinition } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  IntegrationConfigurationField,
+  IntegrationDefinition,
+} from "@/shared/api/generated/openapi/types.gen";
 
 const messages = {
   ru: {
@@ -159,5 +163,57 @@ describe("IntegrationCatalogPanel", () => {
     expect(html).toContain('aria-label="Подробнее"');
     expect(html).not.toContain("package-details");
     expect(html).not.toContain("zero-connection-notice");
+  });
+});
+
+describe("IntegrationFieldSchema", () => {
+  const field: IntegrationConfigurationField = {
+    key: "base_url",
+    label: "base_url",
+    help: "",
+    valueType: "URL",
+    required: true,
+  };
+
+  it.each([
+    ["ru", "Адрес GitLab", "Обязательное поле", "Введите базовый адрес API"],
+    ["en", "GitLab URL", "Required field", "Enter the base API URL"],
+  ] as const)(
+    "показывает подпись подключения и один технический ключ для %s",
+    async (locale, title, requirement, help) => {
+      const app = createSSRApp({
+        render: () =>
+          h(IntegrationFieldSchema, {
+            fields: [field],
+            definitionName: "GitLab",
+          }),
+      });
+      app.use(
+        createI18n({
+          legacy: false,
+          locale,
+          messages: { [locale]: i18n.global.getLocaleMessage(locale) },
+        }),
+      );
+      const html = await renderToString(app);
+      expect(html.match(/<strong[^>]*>([^<]*)<\/strong>/)?.[1]).toBe(title);
+      expect(html).toContain(requirement);
+      expect(html).toContain(help);
+      expect(html.match(/base_url/g)).toEqual(["base_url"]);
+    },
+  );
+
+  it("сохраняет описание параметра операции из определения пакета", async () => {
+    const app = createSSRApp({
+      render: () =>
+        h(IntegrationFieldSchema, {
+          fields: [{ ...field, help: "Цель операции" }],
+        }),
+    });
+    app.use(i18n);
+    const html = await renderToString(app);
+    expect(html).toContain("Цель операции");
+    expect(html).not.toContain("Введите базовый адрес API");
+    expect(html.match(/base_url/g)).toEqual(["base_url"]);
   });
 });
