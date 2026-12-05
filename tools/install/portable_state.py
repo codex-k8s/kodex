@@ -12,6 +12,8 @@ import urllib.parse
 import yaml
 from deployment_profile import require, Rejected
 
+DEPLOYMENT_REVISION_ANNOTATION = 'deployment.kubernetes.io/revision'
+
 CAS_TARGETS = {
     ('supplychain.kodex.dev/v1alpha1', 'ImageAdmissionPolicyParameters'): 'imageadmissionpolicyparameters.supplychain.kodex.dev',
     ('v1', 'ConfigMap'): 'configmaps',
@@ -270,7 +272,19 @@ def verify_resource(expected, actual):
     require(key(expected) == key(actual) and owner(actual), 'LIVE_RESOURCE_IDENTITY_REJECTED')
     require(actual['metadata'].get('ownerReferences', []) == expected['metadata'].get('ownerReferences', []), 'LIVE_OWNER_REFERENCE_DRIFT')
     require(subset(expected['metadata'].get('labels', {}), actual['metadata'].get('labels', {})), 'LIVE_LABEL_DRIFT')
-    require(subset(expected['metadata'].get('annotations', {}), actual['metadata'].get('annotations', {})), 'LIVE_ANNOTATION_DRIFT')
+    expected_annotations = expected['metadata'].get('annotations', {})
+    actual_annotations = actual['metadata'].get('annotations', {})
+    if (expected['apiVersion'], expected['kind']) == ('apps/v1', 'Deployment'):
+        # Kubernetes обновляет верхнеуровневую ревизию после записи шаблона.
+        # Шаблон Pod и прочие параметры по-прежнему проверяются целиком.
+        revision = DEPLOYMENT_REVISION_ANNOTATION
+        for annotations in (expected_annotations, actual_annotations):
+            if revision in annotations:
+                value = annotations[revision]
+                require(isinstance(value, str) and re.fullmatch(r'[1-9][0-9]*', value), 'LIVE_DEPLOYMENT_REVISION_INVALID')
+        if revision in expected_annotations and revision in actual_annotations:
+            expected_annotations = {name: value for name, value in expected_annotations.items() if name != revision}
+    require(subset(expected_annotations, actual_annotations), 'LIVE_ANNOTATION_DRIFT')
     for field in ('data', 'binaryData', 'immutable', 'roleRef', 'subjects'):
         if field in expected:
             require(subset(expected[field], actual.get(field)), 'LIVE_RESOURCE_DRIFT')
@@ -433,7 +447,7 @@ class State:
         for field in ('labels', 'annotations'):
             wanted = copy.deepcopy(desired['metadata'].get(field, {}))
             if field == 'annotations':
-                for server_field in ('kubectl.kubernetes.io/last-applied-configuration', 'deployment.kubernetes.io/revision'):
+                for server_field in ('kubectl.kubernetes.io/last-applied-configuration', DEPLOYMENT_REVISION_ANNOTATION):
                     if server_field in metadata.get(field, {}):
                         wanted[server_field] = metadata[field][server_field]
             if wanted != metadata.get(field, {}):

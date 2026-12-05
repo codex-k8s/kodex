@@ -130,6 +130,11 @@ container и активный volume grant закрывают следующий
 
 Stop/ready читают lineage по исходному UID Deployment. Замена объекта до bridge
 или между CAS и readback закрывает операцию без перепривязки inventory.
+При смене шаблона Kubernetes обновляет верхнеуровневую аннотацию
+`deployment.kubernetes.io/revision`. Проверка ожидаемого Deployment принимает
+корректный номер новой ревизии, сохраняя проверку UID, шаблона и управляемых
+аннотаций. CAS и сохранённый readback продолжают закреплять фактическое
+состояние. См. [Deployment в документации Kubernetes](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment).
 Создание новой проекции связывает UID API-ответа с последующим GET; потерянный
 ответ по-прежнему требует reconciliation. Plan также dry-run проверяет оба
 остановленных состояния controller. PostgreSQL18 metadata сериализует database
