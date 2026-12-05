@@ -16,6 +16,7 @@ import {
 } from "@/features/access/entity-pickers";
 import {
   emptyScopeDraft,
+  simulationRoleForScope,
   toAccessScope,
   validScope,
 } from "@/features/access/model";
@@ -135,6 +136,25 @@ const selectedRole = computed(
     roleRows.get(form.roleRef) ??
     props.roles.find((role) => role.ref === form.roleRef),
 );
+const simulationRole = computed(() =>
+  selectedRole.value
+    ? simulationRoleForScope(
+        selectedRole.value.currentVersion,
+        form.scope.kind,
+        props.permissions,
+      )
+    : undefined,
+);
+const simulationNotice = computed(() => {
+  if (!selectedRole.value || !props.permissions.length) return "";
+  if (!simulationRole.value)
+    return i18n.t("access.effective.simulationRoleScope");
+  if (!simulationRole.value.permissionKeys.length)
+    return i18n.t("access.effective.simulationRoleEmpty");
+  if (simulationRole.value.ignoredCount)
+    return i18n.t("access.effective.simulationRoleFiltered");
+  return "";
+});
 const selectedSubjectOption = computed<AsyncEntityOption | undefined>(() =>
   selectedSubject.value
     ? accessSubjectOption(selectedSubject.value)
@@ -176,7 +196,8 @@ const valid = computed(
           (permission) => permission.key === form.permissionKey,
         )) &&
     validScope(form.scope) &&
-    (mode.value !== "SIMULATE" || Boolean(selectedRole.value)),
+    (mode.value !== "SIMULATE" ||
+      Boolean(simulationRole.value?.permissionKeys.length)),
 );
 const decision = computed(() =>
   mode.value === "QUERY"
@@ -209,14 +230,14 @@ function submit(): void {
     });
     return;
   }
-  if (!selectedSubject.value || !selectedRole.value) return;
+  if (!selectedSubject.value || !simulationRole.value) return;
   emit("simulate", {
     subjectRef: form.subjectRef,
     permissionKey: form.permissionKey,
     target,
     role: {
-      permissionKeys: selectedRole.value.currentVersion.permissionKeys,
-      allowedScopes: selectedRole.value.currentVersion.allowedScopes,
+      permissionKeys: simulationRole.value.permissionKeys,
+      allowedScopes: simulationRole.value.allowedScopes,
     },
     binding: {
       subjectKind: selectedSubject.value.kind,
@@ -400,6 +421,9 @@ watch(
           />
           <small v-if="selectedRoleOption" class="muted">{{
             selectedRoleOption.description
+          }}</small>
+          <small v-if="simulationNotice" class="muted" role="status">{{
+            simulationNotice
           }}</small>
         </div>
         <ProblemNotice v-if="problem" :problem="problem" compact />

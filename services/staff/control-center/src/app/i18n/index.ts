@@ -1968,6 +1968,7 @@ const ru = {
     searchPromotedImage: "Найти опубликованный образ",
     promotedAndVerified: "Опубликован и проверен",
     verifiedTools: "Проверенные инструменты",
+    imageInventoryStatusShort: "Состав недоступен",
     imageInventoryUnavailable:
       "Проверенный состав программ недоступен. Выбор команд и публикация требуют нового допуска образа.",
     verifiedToolsHelp:
@@ -3813,6 +3814,11 @@ const ru = {
       choosePermission: "Выберите полномочие",
       role: "Предлагаемая роль",
       chooseRole: "Выберите роль для сравнения",
+      simulationRoleScope: "Выберите роль для этой области.",
+      simulationRoleEmpty:
+        "Для этой области у роли нет действующих полномочий.",
+      simulationRoleFiltered:
+        "В сравнении учитываются действующие полномочия роли для выбранной области.",
       actions: {
         QUERY: "Проверить все действия",
         EXPLAIN: "Объяснить решение",
@@ -7444,6 +7450,7 @@ const en = {
     searchPromotedImage: "Search promoted images",
     promotedAndVerified: "Promoted and verified",
     verifiedTools: "Verified tools",
+    imageInventoryStatusShort: "Inventory unavailable",
     imageInventoryUnavailable:
       "Verified tool inventory is unavailable. Command selection and publication require new image admission.",
     verifiedToolsHelp:
@@ -9140,6 +9147,11 @@ const en = {
       choosePermission: "Choose a permission",
       role: "Proposed role",
       chooseRole: "Choose a role to compare",
+      simulationRoleScope: "Choose a role for this scope.",
+      simulationRoleEmpty:
+        "This role has no current permissions for this scope.",
+      simulationRoleFiltered:
+        "The comparison uses the role’s current permissions for the selected scope.",
       actions: {
         QUERY: "Check all actions",
         EXPLAIN: "Explain decision",

@@ -1029,6 +1029,13 @@ describe("смена образа сохраняет выбранные инст
       await selecting;
       expect(state.input.tools).toEqual(tools);
       expect(state.imageInventoryReady.value).toBe(false);
+      if (caseName === "unavailable") {
+        expect(state.imageArtifact.value?.ref).toBe("image_own");
+        expect(state.imageProblem.value).toBeUndefined();
+        expect(state.imageBadgeLabel.value).toBe(
+          i18n.global.t("runtime.imageInventoryStatusShort"),
+        );
+      }
     },
   );
 });
@@ -1148,6 +1155,29 @@ describe("восстановление точного образа сервер�
     expect(state.imageInventoryReady.value).toBe(true);
     expect(state.selectedImage.value.title).toBe("Свой образ");
     expect(state.input.tools).toEqual(tools);
+  });
+  it("после загрузки черновика различает опубликованный образ и проверенный состав", async () => {
+    const state = await editor(true);
+    state.input.imageArtifactRef = "image_baseline";
+    runtime.searchPromotedRoleImagePage.mockResolvedValueOnce({
+      items: [ownImageOption],
+    });
+    const artifact = promotedArtifact("image_own");
+    artifact.verifiedToolInventory = unavailableInventoryFixture();
+    runtime.loadPromotedRoleImageArtifact.mockResolvedValueOnce({
+      artifact,
+      recipeName: "Свой образ",
+    });
+    state.applyServerDraft({
+      environmentRef: "environment_1",
+      specification: { ...state.input, imageArtifactRef: "image_own" },
+    } as RuntimeEnvironmentDraft);
+    await vi.waitFor(() => expect(state.imageArtifact.value).toEqual(artifact));
+    expect(state.imageInventoryReady.value).toBe(false);
+    expect(state.imageProblem.value).toBeUndefined();
+    expect(state.imageBadgeLabel.value).toBe(
+      i18n.global.t("runtime.imageInventoryStatusShort"),
+    );
   });
   it("пустое состояние образа не объявляет загрузкой", async () => {
     const state = await editor(true);

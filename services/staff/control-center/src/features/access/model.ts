@@ -4,6 +4,7 @@ import type {
   AccessConditions,
   AccessResourceKind,
   AccessRoleInput,
+  AccessRoleVersion,
   AccessScope,
   AccessScopeKind,
   AccessSubject,
@@ -65,6 +66,28 @@ export interface BindingDraft {
   validFrom: string;
   validUntil: string;
   requireOwner: boolean;
+}
+
+// Симуляция использует полномочия текущего реестра для точной области привязки.
+export function simulationRoleForScope(
+  role: Pick<AccessRoleVersion, "permissionKeys" | "allowedScopes">,
+  scope: AccessScopeKind,
+  permissions: readonly Pick<PermissionDefinition, "key" | "allowedScopes">[],
+) {
+  if (!role.allowedScopes.includes(scope)) return undefined;
+  const allowed = new Set(
+    permissions
+      .filter((permission) => permission.allowedScopes.includes(scope))
+      .map((permission) => permission.key),
+  );
+  const permissionKeys = [
+    ...new Set(role.permissionKeys.filter((key) => allowed.has(key))),
+  ];
+  return {
+    permissionKeys,
+    allowedScopes: [scope],
+    ignoredCount: role.permissionKeys.length - permissionKeys.length,
+  };
 }
 
 export function emptyScopeDraft(projectRef = ""): ScopeDraft {
