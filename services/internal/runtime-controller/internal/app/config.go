@@ -55,6 +55,7 @@ var sha256TextPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 // Значения ссылаются на смонтированные учётные данные; разбор структуры их не читает и не создаёт нагрузки.
 type Config struct {
 	ResourceAwareQueue             bool          `env:"RUNTIME_CONTROLLER_RESOURCE_AWARE_QUEUE"`
+	ImagePreparation               bool          `env:"RUNTIME_CONTROLLER_IMAGE_PREPARATION"`
 	RPCProfile                     string        `env:"KODEX_RPC_PROFILE"`
 	Environment                    string        `env:"DEPLOYMENT_ENVIRONMENT"`
 	ControlNamespace               string        `env:"POD_NAMESPACE"`

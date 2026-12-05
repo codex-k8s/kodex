@@ -429,7 +429,7 @@ func toolCapabilityMatches(tool, capability string, integration, configurationAs
 type claimableExecution struct {
 	schedulingFits, schedulingPossible bool
 
-	nodeID, nodeRef, runID, runRef, rootRunID, projectID, projectRef                             string
+	nodeID, nodeRef, runID, runRef, rootRunID, rootRunRef, projectID, projectRef                 string
 	initiatorRef, initiatorName, organizationRef, organizationName, projectName                  string
 	sessionID, sessionRef, task, source, workflowRef, automationRef, workflowStepKey             string
 	agentRef, agentName, runtimeKey                                                              string
@@ -500,6 +500,15 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 	if !ok || payload.WorkloadInstance == "" || payload.Limit < 1 || payload.Limit > 32 {
 		return commandOutcome{}, errs.ErrInvalid
 	}
+	if payload.ImagePreparationSupported &&
+		(len(payload.WorkloadInstance) > 80 || payload.Limit != 1 ||
+			(payload.ImagePreparation != nil && (!payload.ImagePreparation.Valid() || len(payload.ImagePreparationFence) > 80))) {
+		return commandOutcome{}, errs.ErrInvalid
+	}
+	if payload.PreviousImagePreparationRef != "" &&
+		(!payload.ImagePreparationSupported || !runtimecontract.ValidRuntimeImagePreparationTaskRef(payload.PreviousImagePreparationRef)) {
+		return commandOutcome{}, errs.ErrInvalid
+	}
 	capacityJSON, err := runtimeCapacityJSON(payload.SchedulingCapacity, payload.Limit, time.Now())
 	if err != nil {
 		return commandOutcome{}, err
@@ -539,7 +548,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 	for rows.Next() {
 		candidate := claimableExecution{}
 		if err := rows.Scan(&candidate.nodeID, &candidate.nodeRef, &candidate.runID, &candidate.runRef,
-			&candidate.rootRunID, &candidate.projectID, &candidate.projectRef, &candidate.initiatorRef,
+			&candidate.rootRunID, &candidate.rootRunRef, &candidate.projectID, &candidate.projectRef, &candidate.initiatorRef,
 			&candidate.initiatorName, &candidate.organizationRef, &candidate.organizationName, &candidate.projectName,
 			&candidate.sessionID, &candidate.sessionRef, &candidate.task, &candidate.source,
 			&candidate.workflowRef, &candidate.automationRef, &candidate.workflowStepKey,
@@ -600,6 +609,9 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 	}
 
 	var items []map[string]any
+	var prepared *runtimecontract.RuntimeImagePreparationWork
+	var preparationFence string
+	var preparationExpiresAt time.Time
 	var firstProjectID, firstProjectRef, firstRunRef string
 	failedRoots := make(map[string]bool)
 	for _, candidate := range terminalStorage {
@@ -610,7 +622,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 	}
 	claimedRoots := make(map[string]string)
 	for _, candidate := range claimable {
-		if len(items) >= int(payload.Limit) {
+		if len(items) >= int(payload.Limit) || prepared != nil {
 			break
 		}
 		if failedRoots[candidate.rootRunID] {
@@ -1046,6 +1058,37 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			if !workspaceReady {
 				return commandOutcome{}, nil
 			}
+			var preparedImages *runtimecontract.RuntimeImagePreparationObservation
+			if projectRef != "" && runtimeAssistantScope(stableKey) == runtimecontract.AssistantScopeNone {
+				eligibilityStage = "image_preparation"
+				decision, err := repository.decideRuntimeImagePreparation(ctx, tx, scope, candidate, workspaceBinding, payload)
+				if err != nil {
+					return commandOutcome{}, err
+				}
+				if decision.failureCode != "" {
+					if err := repository.failRuntimeGraph(ctx, tx, scope, input, candidate, decision.failureCode, "i18n:"+decision.failureCode); err != nil {
+						return commandOutcome{}, err
+					}
+					failedRoots[candidate.rootRunID] = true
+					if firstRunRef == "" {
+						firstProjectID, firstProjectRef, firstRunRef = projectID, projectRef, runRef
+					}
+					return commandOutcome{}, nil
+				}
+				if decision.waiting {
+					changed, err := repository.recordRuntimeImagePreparationWaiting(ctx, tx, scope, candidate)
+					if err != nil {
+						return commandOutcome{}, err
+					}
+					if changed && firstRunRef == "" {
+						firstProjectID, firstProjectRef, firstRunRef = projectID, projectRef, runRef
+					}
+					capacityWaitingChanged = capacityWaitingChanged || changed
+					prepared, preparationFence, preparationExpiresAt = decision.work, decision.fence, decision.expiresAt
+					return commandOutcome{}, nil
+				}
+				preparedImages = decision.observed
+			}
 			// Pending workspace preparation commits without a lease. Arm clocks only
 			// on the path that commits the revision and lease together.
 			if _, err := tx.Exec(ctx, queryRuntimeDeadlineStart, pgx.StrictNamedArgs{"organization_id": scope.organizationID, "run_id": candidate.runID, "root_run_id": candidate.rootRunID}); err != nil {
@@ -1237,6 +1280,9 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			}
 			snapshot["leaseRef"], snapshot["fence"], snapshot["generation"] = leaseRef, fence, generation
 			snapshot["expiresAt"], snapshot["eventRef"] = expiresAt, event.Ref
+			if preparedImages != nil {
+				snapshot["preparedImages"] = *preparedImages
+			}
 			items = append(items, snapshot)
 			candidateClaimed = true
 			if firstRunRef == "" {
@@ -1294,7 +1340,18 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 	if firstRunRef == "" && expired {
 		firstRunRef = scope.organizationRef
 	}
-	return commandOutcome{result: command.Result{RuntimeItems: items}, projectID: firstProjectID, projectRef: firstProjectRef, resourceKind: "RUNTIME_CLAIM", resourceRef: firstRunRef, summary: "i18n:RUNTIME_WORK_CLAIMS_MATERIALIZED", runtimeGraphChanged: expired || len(failedRoots) > 0 || capacityWaitingChanged, runtimeReadinessChanged: readinessChanged}, nil
+	result := command.Result{RuntimeItems: items, ImagePreparation: prepared, ImagePreparationFence: preparationFence,
+		ImagePreparationExpiresAt: preparationExpiresAt}
+	if payload.PreviousImagePreparationRef != "" {
+		if err := tx.QueryRow(ctx, queryRuntimeImagePreparationRetired, pgx.StrictNamedArgs{
+			"organization_id": scope.organizationID, "ref": payload.PreviousImagePreparationRef,
+		}).Scan(&result.PreviousImagePreparationRetired); err != nil {
+			return commandOutcome{}, errs.ErrUnavailable
+		}
+	}
+	return commandOutcome{result: result, projectID: firstProjectID, projectRef: firstProjectRef, resourceKind: "RUNTIME_CLAIM",
+		resourceRef: firstRunRef, summary: "i18n:RUNTIME_WORK_CLAIMS_MATERIALIZED",
+		runtimeGraphChanged: expired || len(failedRoots) > 0 || capacityWaitingChanged, runtimeReadinessChanged: readinessChanged}, nil
 }
 
 // commitProviderCredentialRefresh requires a live lease and exact previous credential ref/hash,

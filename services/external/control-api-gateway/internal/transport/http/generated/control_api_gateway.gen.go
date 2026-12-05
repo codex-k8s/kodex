@@ -8352,6 +8352,7 @@ func (e RoleImageRecipeCommandAction) Valid() bool {
 
 // Defines values for RunQueueReason.
 const (
+	RunQueueReasonPREPARINGIMAGES        RunQueueReason = "PREPARING_IMAGES"
 	RunQueueReasonREQUESTEXCEEDSCAPACITY RunQueueReason = "REQUEST_EXCEEDS_CAPACITY"
 	RunQueueReasonWAITINGRESOURCES       RunQueueReason = "WAITING_RESOURCES"
 )
@@ -8359,6 +8360,8 @@ const (
 // Valid indicates whether the value is a known member of the RunQueueReason enum.
 func (e RunQueueReason) Valid() bool {
 	switch e {
+	case RunQueueReasonPREPARINGIMAGES:
+		return true
 	case RunQueueReasonREQUESTEXCEEDSCAPACITY:
 		return true
 	case RunQueueReasonWAITINGRESOURCES:
@@ -8547,6 +8550,7 @@ func (e RunCommandAction) Valid() bool {
 
 // Defines values for RunDeltaQueueReason.
 const (
+	RunDeltaQueueReasonPREPARINGIMAGES        RunDeltaQueueReason = "PREPARING_IMAGES"
 	RunDeltaQueueReasonREQUESTEXCEEDSCAPACITY RunDeltaQueueReason = "REQUEST_EXCEEDS_CAPACITY"
 	RunDeltaQueueReasonWAITINGRESOURCES       RunDeltaQueueReason = "WAITING_RESOURCES"
 )
@@ -8554,6 +8558,8 @@ const (
 // Valid indicates whether the value is a known member of the RunDeltaQueueReason enum.
 func (e RunDeltaQueueReason) Valid() bool {
 	switch e {
+	case RunDeltaQueueReasonPREPARINGIMAGES:
+		return true
 	case RunDeltaQueueReasonREQUESTEXCEEDSCAPACITY:
 		return true
 	case RunDeltaQueueReasonWAITINGRESOURCES:

@@ -14,6 +14,7 @@ import (
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/libs/go/runtimepolicywire"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -392,7 +393,18 @@ func assistantRuntimeState(input controlplanev1.AssistantRuntimeState) string {
 // ClaimExecution передаёт workload и лимит отдельной команде получения работы и преобразует каждый
 // возвращённый claim исполнения.
 func (server *Server) ClaimExecution(ctx context.Context, request *controlplanev1.ClaimExecutionRequest) (*controlplanev1.ClaimExecutionResponse, error) {
-	payload := command.LeaseInput{WorkloadInstance: request.GetWorkloadInstance(), Limit: request.GetLimit()}
+	payload := command.LeaseInput{WorkloadInstance: request.GetWorkloadInstance(), Limit: request.GetLimit(),
+		ImagePreparationSupported: request.GetImagePreparationSupported(), ImagePreparationFence: request.GetImagePreparationFence(),
+		PreviousImagePreparationRef: request.GetPreviousImagePreparationRef()}
+	if observed := request.GetImagePreparationObservation(); observed != nil {
+		value, valid := runtimepolicywire.ImagePreparationObservationFromProto(observed)
+		if !payload.ImagePreparationSupported || !valid || payload.ImagePreparationFence == "" {
+			return nil, transportError(errs.ErrInvalid)
+		}
+		payload.ImagePreparation = &value
+	} else if payload.ImagePreparationFence != "" {
+		return nil, transportError(errs.ErrInvalid)
+	}
 	if capacity := request.GetSchedulingCapacity(); capacity != nil {
 		if capacity.GetObservedAt() == nil || capacity.GetObservedAt().CheckValid() != nil || len(capacity.GetNodes()) > 512 {
 			return nil, transportError(errs.ErrInvalid)
@@ -406,9 +418,18 @@ func (server *Server) ClaimExecution(ctx context.Context, request *controlplanev
 	if err != nil {
 		return nil, err
 	}
-	response := &controlplanev1.ClaimExecutionResponse{}
+	response := &controlplanev1.ClaimExecutionResponse{PreviousImagePreparationRetired: result.PreviousImagePreparationRetired}
 	for _, item := range result.RuntimeItems {
-		response.Executions = append(response.Executions, castClaim(item))
+		execution := castClaim(item)
+		if observation, ok := item["preparedImages"].(runtimecontract.RuntimeImagePreparationObservation); ok {
+			execution.PreparedImages = runtimepolicywire.ImagePreparationObservationToProto(observation)
+		}
+		response.Executions = append(response.Executions, execution)
+	}
+	if result.ImagePreparation != nil {
+		response.ImagePreparation = runtimepolicywire.ImagePreparationToProto(*result.ImagePreparation)
+		response.ImagePreparationFence = result.ImagePreparationFence
+		response.ImagePreparationExpiresAt = timestamp(result.ImagePreparationExpiresAt)
 	}
 	return response, nil
 }

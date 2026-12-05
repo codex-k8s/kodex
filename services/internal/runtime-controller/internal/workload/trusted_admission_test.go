@@ -188,7 +188,8 @@ func TestAdmissionMissingContainerMountDenial(t *testing.T) {
 					}
 				}
 				activation := map[string]any{"object": object, "variables": map[string]any{
-					"roleContainers": role, "relayContainers": relay, "providerContainers": provider,
+					"preparingImages": false,
+					"roleContainers":  role, "relayContainers": relay, "providerContainers": provider,
 					"allContainers": append(append([]any{}, all...), spec["initContainers"].([]any)...),
 				}}
 				result, _, err := program.Eval(activation)

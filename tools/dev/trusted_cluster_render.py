@@ -110,7 +110,10 @@ def runtime_admission_profile(resource):
         # Закрытые allowlists дополнительно запрещают даже malformed callback mounts.
         item["expression"] = expression.replace("'callback-ca',", "").replace("'callback-client',", "")
     require(changed == 8, callback_contract_drift)
-    validations.append({"expression": "has(object.metadata.labels) && 'kodex.dev/security-profile' in object.metadata.labels && object.metadata.labels['kodex.dev/security-profile'] == 'trusted-cluster'",
+    role_profile = "has(object.metadata.labels) && 'kodex.dev/security-profile' in object.metadata.labels && object.metadata.labels['kodex.dev/security-profile'] == 'trusted-cluster'"
+    if any(variable.get("name") == "preparingImages" for variable in resource["spec"].get("variables", [])):
+        role_profile = f"variables.preparingImages || ({role_profile})"
+    validations.append({"expression": role_profile,
                         "message": RUNTIME_PROFILE_MESSAGE})
 
 

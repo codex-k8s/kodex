@@ -336,7 +336,7 @@ func runtimePodFixture(mode string) map[string]any {
 	provider := container("provider-runtime", image, "runtime-provider")
 	relay := container("provider-credential-relay", relayImage, "runtime-provider-credential-relay")
 	init := container("workspace-init", image, "runtime-init-workspace")
-	return map[string]any{"object": map[string]any{"metadata": map[string]any{"labels": map[string]any{"runtime.kodex.dev/mode": mode}}, "spec": map[string]any{"containers": []any{role, provider, relay}, "initContainers": []any{container("workspace-prepare", image, "runtime-prepare-workspace"), init}}}, "variables": map[string]any{"roleContainers": []any{role}, "providerContainers": []any{provider}, "relayContainers": []any{relay}}, "params": map[string]any{"data": map[string]any{"nodeReadbackImage": relayImage}}}
+	return map[string]any{"object": map[string]any{"metadata": map[string]any{"labels": map[string]any{"runtime.kodex.dev/mode": mode}}, "spec": map[string]any{"containers": []any{role, provider, relay}, "initContainers": []any{container("workspace-prepare", image, "runtime-prepare-workspace"), init}}}, "variables": map[string]any{"preparingImages": false, "roleContainers": []any{role}, "providerContainers": []any{provider}, "relayContainers": []any{relay}}, "params": map[string]any{"data": map[string]any{"nodeReadbackImage": relayImage}}}
 }
 
 // runtimePodContainer resolves the named fixture container, including the separately typed init entry.

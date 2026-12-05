@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/google/cel-go/cel"
@@ -51,7 +50,7 @@ func TestContextMountAdmissionEvaluatesGeneratedPodAndRejectsDrift(t *testing.T)
 			if validation.Message == "workspace preparation boundary is invalid" ||
 				validation.Message == "managed role Pod container set is invalid" ||
 				validation.Message == "runtime context cannot have aliases or nested mounts" ||
-				strings.HasPrefix(strings.TrimSpace(validation.Expression), "variables.providerContainers[0].volumeMounts.all") {
+				validation.Message == "managed role Pod authority mount boundary is invalid" {
 				expressions = append(expressions, validation.Expression)
 			}
 		}

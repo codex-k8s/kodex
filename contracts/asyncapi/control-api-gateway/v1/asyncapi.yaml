@@ -1121,6 +1121,10 @@ components:
         ref: { $ref: "#/components/schemas/OpaqueRef" }
         version: { type: integer, format: int64, minimum: 1 }
         state: { $ref: "#/components/schemas/RunState" }
+        queueReason:
+          type: string
+          enum: [WAITING_RESOURCES, REQUEST_EXCEEDS_CAPACITY, PREPARING_IMAGES]
+          description: Причина указана только для запуска в очереди.
         graphRevision: { type: integer, format: int64, minimum: 1 }
         lastEventSequence: { type: integer, format: int64, minimum: 1 }
         resultSummary: { type: string, maxLength: 4000 }

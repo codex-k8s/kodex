@@ -1,0 +1,178 @@
+package platform
+
+import (
+	"context"
+	_ "embed"
+	"testing"
+	"time"
+
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	serviceplatform "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// expireImagePreparationFixtureClaim releases only the reporter for a disposable database restart scenario.
+// expireImagePreparationFixtureClaim завершает только срок отчёта в сценарии рестарта одноразовой базы.
+//
+//go:embed testdata/sql/runtime_image_preparation_expire_claim.sql
+var expireImagePreparationFixtureClaim string
+
+// TestRuntimeImagePreparationComponent covers the real owner queue, fence rotation, node replacement and handoff without external effects.
+// TestRuntimeImagePreparationComponent проверяет настоящую очередь владельца, смену барьера, замену ноды и передачу без внешних эффектов.
+func TestRuntimeImagePreparationComponent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	_, service, owner, worker, err := newRunComponentFixture(t, ctx, pool, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportReadyUsingWorkerFixture(t, ctx, service, owner, worker)
+	execute := func(kind command.Kind, actor value.Principal, key string, version *int64, payload any) command.Result {
+		t.Helper()
+		result, err := service.Execute(ctx, command.Command{Kind: kind, Principal: actor,
+			Mutation: value.Mutation{IdempotencyKey: "image-preparation-" + key, ExpectedVersion: version}, Payload: payload})
+		if err != nil {
+			t.Fatalf("%s %s: %v", kind, key, err)
+		}
+		return result
+	}
+	project := execute(command.CreateProject, owner, "project", nil,
+		command.ProjectInput{Name: "Synthetic image preparation", Language: "en"}).Project
+	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "image-preparation-agent", "Synthetic employee")
+	launch := func(key string) entity.Run {
+		return *execute(command.LaunchRun, owner, key, nil, command.LaunchRunInput{ProjectRef: project.Ref,
+			Task: "Synthetic image preparation test", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
+	}
+	claim := func(key, instance, fence string, observation *runtimecontract.RuntimeImagePreparationObservation) command.Result {
+		payload := command.LeaseInput{WorkloadInstance: instance, Limit: 1,
+			ImagePreparationSupported: true, ImagePreparation: observation, ImagePreparationFence: fence}
+		if observation != nil {
+			payload.PreviousImagePreparationRef = observation.TaskRef
+		}
+		return execute(command.ClaimExecution, worker, key, nil, payload)
+	}
+	const primary, successor = "controller-fixture-primary", "controller-fixture-successor"
+	run := launch("original-run")
+	first := claim("prepare", primary, "", nil)
+	if first.ImagePreparation == nil || first.ImagePreparation.Validate() != nil || len(first.RuntimeItems) != 0 ||
+		first.ImagePreparationFence == "" || !first.ImagePreparationExpiresAt.After(time.Now()) {
+		t.Fatal("expected only an exact preparation with a short report fence")
+	}
+	verifyPreparationHasNoAuthority(t, ctx, service, owner, pool, run.Ref)
+	sibling := claim("other-controller", successor, "", nil)
+	if sibling.ImagePreparation != nil || len(sibling.RuntimeItems) != 0 {
+		t.Fatal("another controller acquired an active preparation")
+	}
+	legacy := execute(command.ClaimExecution, worker, "legacy-claim", nil, command.LeaseInput{WorkloadInstance: successor, Limit: 1})
+	if len(legacy.RuntimeItems) != 0 {
+		t.Fatal("legacy controller bypassed pending preparation")
+	}
+	work := *first.ImagePreparation
+	observed := runtimecontract.RuntimeImagePreparationObservation{RuntimeImagePreparationReceipt: runtimecontract.RuntimeImagePreparationReceipt{
+		TaskRef: work.TaskRef, TaskAttempt: work.TaskAttempt, InputDigest: work.InputDigest,
+		ObservedAtUnix: time.Now().Unix(),
+	}}
+	failedNode := observed
+	failedNode.Failure = runtimecontract.RuntimeImagePreparationNodeChanged
+	rejected := claim("wrong-fence", primary, "fnc_unrelated_fixture", &failedNode)
+	if rejected.ImagePreparation == nil || *rejected.ImagePreparation != work || len(rejected.RuntimeItems) != 0 {
+		t.Fatal("forged fence changed current preparation")
+	}
+	replacement := claim("node-changed", primary, rejected.ImagePreparationFence, &failedNode)
+	if replacement.ImagePreparation == nil || replacement.ImagePreparation.TaskAttempt != work.TaskAttempt+1 ||
+		replacement.ImagePreparation.TaskRef == work.TaskRef || replacement.ImagePreparation.DeadlineUnix != work.DeadlineUnix ||
+		!replacement.PreviousImagePreparationRetired {
+		t.Fatal("node change did not produce bounded replacement preparation")
+	}
+	verifyPreparationHasNoAuthority(t, ctx, service, owner, pool, run.Ref)
+	replaced := *replacement.ImagePreparation
+	if _, err := pool.Exec(ctx, expireImagePreparationFixtureClaim, replaced.TaskRef); err != nil {
+		t.Fatal(err)
+	}
+	recovered := claim("controller-restart", successor, "", nil)
+	if recovered.ImagePreparation == nil || *recovered.ImagePreparation != replaced ||
+		recovered.ImagePreparationFence == replacement.ImagePreparationFence {
+		t.Fatal("restart did not resume the exact physical work with a new reporter")
+	}
+	ready := runtimecontract.RuntimeImagePreparationObservation{RuntimeImagePreparationReceipt: runtimecontract.RuntimeImagePreparationReceipt{
+		TaskRef: replaced.TaskRef, TaskAttempt: replaced.TaskAttempt, InputDigest: replaced.InputDigest, ObservedAtUnix: time.Now().Unix(),
+		PodUID: "30000000-0000-4000-8000-000000000001", NodeUID: "30000000-0000-4000-8000-000000000002",
+		NodeName: "replacement.fixture.invalid", RoleImage: replaced.RoleImage, RelayImage: replaced.RelayImage,
+	}}
+	accepted := claim("handoff", successor, recovered.ImagePreparationFence, &ready)
+	if accepted.ImagePreparation != nil || len(accepted.RuntimeItems) != 1 || stringMap(accepted.RuntimeItems[0], "runRef") != run.Ref ||
+		accepted.RuntimeItems[0]["preparedImages"] != ready {
+		t.Fatal("exact positive observation did not hand off one execution")
+	}
+	read, err := service.GetRun(ctx, owner, run.Ref)
+	if err != nil || read.State != "RUNNING" || read.StartedAt == nil || read.QueueReason != "" {
+		t.Fatal("execution did not start or retained image preparation state")
+	}
+	execute(command.CancelRun, owner, "cancel-admitted", &read.Version, command.RunCommandInput{RunRef: run.Ref})
+	cancelled := launch("cancelled-run")
+	pending := claim("prepare-cancelled", primary, "", nil)
+	if pending.ImagePreparation == nil {
+		t.Fatal("second run did not prepare")
+	}
+	read, err = service.GetRun(ctx, owner, cancelled.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execute(command.CancelRun, owner, "cancel-queued", &read.Version, command.RunCommandInput{RunRef: cancelled.Ref})
+	ready.TaskRef, ready.TaskAttempt, ready.InputDigest = pending.ImagePreparation.TaskRef, pending.ImagePreparation.TaskAttempt, pending.ImagePreparation.InputDigest
+	ready.ObservedAtUnix = time.Now().Unix()
+	after := claim("after-cancel", primary, pending.ImagePreparationFence, &ready)
+	if after.ImagePreparation != nil || len(after.RuntimeItems) != 0 || !after.PreviousImagePreparationRetired {
+		t.Fatal("delayed receipt revived cancelled work")
+	}
+	failedRun := launch("unavailable-registry")
+	offer := claim("prepare-unavailable-registry", primary, "", nil)
+	if offer.ImagePreparation == nil {
+		t.Fatal("missing registry preparation fixture")
+	}
+	verifyPreparationHasNoAuthority(t, ctx, service, owner, pool, failedRun.Ref)
+	pullFailure := runtimecontract.RuntimeImagePreparationObservation{RuntimeImagePreparationReceipt: runtimecontract.RuntimeImagePreparationReceipt{
+		TaskRef: offer.ImagePreparation.TaskRef, TaskAttempt: offer.ImagePreparation.TaskAttempt,
+		InputDigest: offer.ImagePreparation.InputDigest, ObservedAtUnix: time.Now().Unix(),
+	}}
+	pullFailure.Failure = runtimecontract.RuntimeImagePreparationRegistryUnavailable
+	failed := claim("close-unavailable-registry", primary, offer.ImagePreparationFence, &pullFailure)
+	read, err = service.GetRun(ctx, owner, failedRun.Ref)
+	if err != nil || read.State != "FAILED" || read.SafeErrorCode != "RUNTIME_IMAGE_PREPARATION_REGISTRY_UNAVAILABLE" ||
+		read.StartedAt != nil || !failed.PreviousImagePreparationRetired || len(failed.RuntimeItems) != 0 {
+		t.Fatal("the unavailable registry case did not preserve the bounded failure and start boundary")
+	}
+}
+
+// verifyPreparationHasNoAuthority proves queue presentation, durable delta and absence of execution credentials.
+// verifyPreparationHasNoAuthority проверяет статус очереди, устойчивую дельту и отсутствие полномочий исполнения.
+func verifyPreparationHasNoAuthority(t *testing.T, ctx context.Context, service *serviceplatform.Service,
+	owner value.Principal, pool *pgxpool.Pool, runRef string,
+) {
+	t.Helper()
+	run, err := service.GetRun(ctx, owner, runRef)
+	if err != nil || run.State != "QUEUED" || run.StartedAt != nil || run.QueueReason != "PREPARING_IMAGES" {
+		t.Fatal("run does not show image preparation while queued")
+	}
+	var leases, turns, revisions int64
+	if err := pool.QueryRow(ctx, queryRuntimeClaimFixtureGraphCounts, runRef).Scan(&leases, &turns, &revisions); err != nil ||
+		leases != 0 || revisions != 0 || turns != 1 {
+		t.Fatal("image preparation minted an execution lease or another turn")
+	}
+	events, _, _, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: runRef, Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if event.Delta.Run != nil && event.Delta.Run.QueueReason == "PREPARING_IMAGES" {
+			return
+		}
+	}
+	t.Fatal("preparation not present in the durable realtime delta")
+}

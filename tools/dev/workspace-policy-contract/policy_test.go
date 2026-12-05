@@ -130,7 +130,7 @@ func TestRuntimeEmptyDirQuantityTypeCheckingAndExactBounds(t *testing.T) {
 		t.Fatal("unguarded Quantity schema reference remains")
 	}
 	expressions := regexp.MustCompile(`quantity\(string\(dyn\(volume\.emptyDir\)\.sizeLimit\)\)\.compareTo\(quantity\('([^']+)'\)\) == 0`).FindAllStringSubmatch(string(content), -1)
-	if len(expressions) != 5 {
+	if len(expressions) != 6 {
 		t.Fatal("exact runtime emptyDir registry changed")
 	}
 	for _, match := range expressions {

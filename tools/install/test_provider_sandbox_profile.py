@@ -19,6 +19,23 @@ def fixture():
 
 
 class Tests(unittest.TestCase):
+    def test_existing_projection_can_forward_to_exact_preparation_repository(self):
+        resources = fixture()
+        source = resources[0]
+        source['data'][profile.PREPARATION_REPOSITORY] = 'node-registry.example.invalid/kodex/roles'
+        source['data']['policySHA256'] = profile.digest({k: v for k, v in source['data'].items()
+                                                        if k not in ('policySHA256', 'orchestrationRevision')})
+        legacy = profile.projection(source, profile.PROFILE, legacy=True)
+        deployment, binding, reference = profile.targets(resources)
+        reference['name'] = binding['spec']['paramRef']['name'] = legacy['metadata']['name']
+        deployment['spec']['template']['metadata']['annotations'][profile.DIGEST] = legacy['metadata']['annotations'][profile.DIGEST]
+        resources.append(legacy)
+        self.assertEqual(profile.active(resources), profile.PROFILE)
+        updated = profile.transform(resources, profile.PROFILE)
+        self.assertEqual(updated[-1]['data'][profile.PREPARATION_REPOSITORY], source['data'][profile.PREPARATION_REPOSITORY])
+        self.assertNotEqual(updated[-1]['metadata']['name'], legacy['metadata']['name'])
+        self.assertEqual(profile.transition(resources, updated)[0], updated[-1])
+
     def test_live_readback_uses_exact_projection_and_controller_contract(self):
         for configured_profile in ('', profile.PROFILE):
             values = profile.transform(fixture(), configured_profile)

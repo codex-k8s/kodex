@@ -3529,7 +3529,7 @@ export type Run = ({
     /**
      * Серверная причина ожидания до claim; отсутствует после допуска и в terminal.
      */
-    readonly queueReason?: 'WAITING_RESOURCES' | 'REQUEST_EXCEEDS_CAPACITY';
+    readonly queueReason?: 'WAITING_RESOURCES' | 'REQUEST_EXCEEDS_CAPACITY' | 'PREPARING_IMAGES';
     sessionRef: OpaqueRef;
     rootRunRef: OpaqueRef;
     parentRunRef?: OpaqueRef;
@@ -3666,7 +3666,7 @@ export type RunDelta = {
     /**
      * Полный серверный снимок причины ожидания; отсутствие очищает прежнее значение.
      */
-    readonly queueReason?: 'WAITING_RESOURCES' | 'REQUEST_EXCEEDS_CAPACITY';
+    readonly queueReason?: 'WAITING_RESOURCES' | 'REQUEST_EXCEEDS_CAPACITY' | 'PREPARING_IMAGES';
     graphRevision: number;
     lastEventSequence: number;
     resultSummary?: string;

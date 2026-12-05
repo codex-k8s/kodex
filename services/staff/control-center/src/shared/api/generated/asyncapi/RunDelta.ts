@@ -8,6 +8,7 @@ export interface RunDelta {
   ref: string;
   version: number;
   state: RunState;
+  queueReason?: string;
   graphRevision: number;
   lastEventSequence: number;
   resultSummary?: string;

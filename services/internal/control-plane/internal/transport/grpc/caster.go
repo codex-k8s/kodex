@@ -1252,7 +1252,7 @@ func castRuntimeQueueReason(state, reason string) *string {
 		return nil
 	}
 	switch reason {
-	case "WAITING_RESOURCES", "REQUEST_EXCEEDS_CAPACITY":
+	case "WAITING_RESOURCES", "REQUEST_EXCEEDS_CAPACITY", "PREPARING_IMAGES":
 		return &reason
 	default:
 		return nil

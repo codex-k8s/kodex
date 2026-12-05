@@ -1199,7 +1199,7 @@ message Run {
   AssistantRunPin assistant_pin = 33;
   // Текущий авторитетный read-only snapshot session gates, только GetRun.
   RunSessionReadiness session_readiness = 34;
-  // Только owner задаёт WAITING_RESOURCES или REQUEST_EXCEEDS_CAPACITY до claim.
+  // Причину ожидания до выдачи аренды определяет только владелец запуска.
   // Пустая строка означает отсутствие ресурсного ожидания.
   optional string queue_reason = 35;
 }
@@ -4453,6 +4453,12 @@ message ClaimExecutionRequest {
   int32 limit = 2;
   // Новый controller передаёт свежий снимок и запрашивает ровно один claim.
   RuntimeSchedulingCapacity scheduling_capacity = 3;
+  // Только контроллер с поддержкой подготовительных Pod включает этот профиль.
+  bool image_preparation_supported = 4;
+  RuntimeImagePreparationObservation image_preparation_observation = 5;
+  string image_preparation_fence = 6;
+  // Контроллер передаёт ссылку прежней подготовки для подтверждения её отмены или замены.
+  string previous_image_preparation_ref = 7;
 }
 message ClaimedExecution {
   Run run = 1;
@@ -4460,9 +4466,68 @@ message ClaimedExecution {
   RuntimeRevisionSnapshot revision = 3;
   WorkLease lease = 4;
   string task = 5;
+  // Размещение на точной ноде фиксируется только после успешной подготовки образов.
+  RuntimeImagePreparationObservation prepared_images = 6;
 }
 message ClaimExecutionResponse {
   repeated ClaimedExecution executions = 1;
+  // Подготовка не содержит аренды, промпта, токена или входа выполнения.
+  RuntimeImagePreparation image_preparation = 2;
+  // Одноразовый барьер для отчёта контроллера остаётся вне Pod и immutable input.
+  string image_preparation_fence = 3;
+  google.protobuf.Timestamp image_preparation_expires_at = 4;
+  bool previous_image_preparation_retired = 5;
+}
+
+message RuntimeImagePin {
+  string reference = 1;
+  string digest = 2;
+}
+
+message RuntimeImagePreparation {
+  string task_ref = 1;
+  int32 task_attempt = 2;
+  int32 execution_attempt = 3;
+  string organization_ref = 4;
+  string project_ref = 5;
+  string session_ref = 6;
+  string agent_ref = 7;
+  string root_run_ref = 8;
+  string run_ref = 9;
+  string node_ref = 10;
+  string turn_ref = 11;
+  string candidate_digest = 12;
+  int64 deadline_unix = 13;
+  string workspace_pvc_uid = 14;
+  RuntimeImagePin role_image = 15;
+  RuntimeImagePin relay_image = 16;
+  uint64 role_runtime_contract_revision = 17;
+  string role_runtime_contract_sha256 = 18;
+  string input_digest = 19;
+  string profile = 20;
+}
+
+enum RuntimeImagePreparationFailure {
+  RUNTIME_IMAGE_PREPARATION_FAILURE_UNSPECIFIED = 0;
+  RUNTIME_IMAGE_PREPARATION_FAILURE_REGISTRY_UNAVAILABLE = 1;
+  RUNTIME_IMAGE_PREPARATION_FAILURE_IMAGE_REJECTED = 2;
+  RUNTIME_IMAGE_PREPARATION_FAILURE_NODE_CHANGED = 3;
+  RUNTIME_IMAGE_PREPARATION_FAILURE_DEADLINE_EXCEEDED = 4;
+  RUNTIME_IMAGE_PREPARATION_FAILURE_WORKSPACE_UNAVAILABLE = 5;
+}
+
+message RuntimeImagePreparationObservation {
+  string task_ref = 1;
+  int32 task_attempt = 2;
+  string input_digest = 3;
+  string pod_uid = 4;
+  string node_name = 5;
+  string node_uid = 6;
+  int64 observed_at_unix = 7;
+  RuntimeImagePin role_image = 8;
+  RuntimeImagePin relay_image = 9;
+  // Ошибка содержит только закрытую причину и точную привязку попытки.
+  RuntimeImagePreparationFailure failure = 10;
 }
 message ReadExecutionArtifactRequest {
   string lease_ref = 1;

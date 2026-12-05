@@ -18289,7 +18289,7 @@ components:
         queueReason:
           type: string
           readOnly: true
-          enum: [WAITING_RESOURCES, REQUEST_EXCEEDS_CAPACITY]
+          enum: [WAITING_RESOURCES, REQUEST_EXCEEDS_CAPACITY, PREPARING_IMAGES]
           description: Серверная причина ожидания до claim; отсутствует после допуска и в terminal.
         sessionRef: { $ref: "#/components/schemas/OpaqueRef" }
         rootRunRef: { $ref: "#/components/schemas/OpaqueRef" }
@@ -18627,7 +18627,7 @@ components:
         queueReason:
           type: string
           readOnly: true
-          enum: [WAITING_RESOURCES, REQUEST_EXCEEDS_CAPACITY]
+          enum: [WAITING_RESOURCES, REQUEST_EXCEEDS_CAPACITY, PREPARING_IMAGES]
           description: Полный серверный снимок причины ожидания; отсутствие очищает прежнее значение.
         graphRevision: { type: integer, format: int64, minimum: 1 }
         lastEventSequence: { type: integer, format: int64, minimum: 1 }

@@ -6,6 +6,18 @@ WORKLOAD_STARTING:
   other: "Подготовка исполнителя"
 RUNTIME_STARTUP_TIMEOUT:
   other: "Исполнитель не успел подготовиться. Запуск остановлен без автоматического повтора."
+RUNTIME_PREPARING_IMAGES:
+  other: "Подготовка образов. Исполнение начнётся автоматически."
+RUNTIME_IMAGE_PREPARATION_REGISTRY_UNAVAILABLE:
+  other: "Не удалось загрузить образ из реестра. Повторите запуск после восстановления доступа."
+RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED:
+  other: "Образ не прошёл проверку перед запуском. Проверьте допуск образа в настройках окружения."
+RUNTIME_IMAGE_PREPARATION_NODE_CHANGED:
+  other: "Нода для запуска стала недоступна во время подготовки образа."
+RUNTIME_IMAGE_PREPARATION_DEADLINE_EXCEEDED:
+  other: "Истекло время подготовки образов. Исполнение не началось."
+RUNTIME_IMAGE_PREPARATION_WORKSPACE_UNAVAILABLE:
+  other: "Не удалось подтвердить, где размещена рабочая папка для запуска."
 AUTOMATION_VARIABLE_NAME:
   other: Название Автоматизации
 PROJECT_ASSISTANT_ROLE:

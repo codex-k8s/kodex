@@ -6,6 +6,7 @@ type RunDelta struct {
 	Ref               string       `json:"ref"`
 	Version           int64        `json:"version"`
 	State             RunState     `json:"state"`
+	QueueReason       *string      `json:"queueReason,omitempty"`
 	GraphRevision     int64        `json:"graphRevision"`
 	LastEventSequence int64        `json:"lastEventSequence"`
 	ResultSummary     *string      `json:"resultSummary,omitempty"`
