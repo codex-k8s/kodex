@@ -7,9 +7,9 @@ import {
   readSync, realpathSync, renameSync, rmSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import {
   assertUpdateInstallation, assessUpdate, latestUpdateTag, readUpdateTagSnapshot, updateLockLimit, updateManifestLimit,
   updateManifestSchema, updateRepository, verifyUpdateManifest,
@@ -178,6 +178,10 @@ function privateOutputParent(path) {
   if (!parentStat.isDirectory() || parentStat.uid !== process.getuid() ||
       (parentStat.mode & 0o777) !== 0o700) throw new Error("UPDATE_OUTPUT_PARENT_REJECTED");
   return realpathSync(parent);
+}
+
+function hash(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
 }
 
 function writeVerifiedFile(path, bytes, limit) {
@@ -378,8 +382,8 @@ async function stageRelease(values) {
       checkedAt,
       ...context,
       candidate,
-      manifestSHA256: createHash("sha256").update(readback.bytes).digest("hex"),
-      signatureSHA256: createHash("sha256").update(readback.signature).digest("hex"),
+      manifestSHA256: hash(readback.bytes),
+      signatureSHA256: hash(readback.signature),
     };
     const receiptBytes = Buffer.from(JSON.stringify(receipt) + "\n");
     const temporary = join(directory, ".stage-receipt.tmp");
@@ -391,11 +395,51 @@ async function stageRelease(values) {
     syncDirectory(parent);
     if (!readBoundedFile(receiptPath, updateManifestLimit, true).equals(receiptBytes))
       throw new Error("UPDATE_OUTPUT_READBACK_MISMATCH");
-    return { status: "UPDATE_CANDIDATE_STAGED", directory, receipt: receiptPath, ...candidate };
+    return { status: "UPDATE_CANDIDATE_STAGED", directory, receipt: receiptPath, receiptSHA256: hash(receiptBytes), ...candidate };
   } catch (error) {
     rmSync(directory, { force: true, recursive: true });
     throw error;
   }
+}
+
+// Повторно проверяет сохранённый выбор без сети и передаёт рендереру байты
+// подписанного lock. Квитанция и её digest не выдают прав на применение.
+function verifyStagedRelease(values) {
+  const directory = privateOutputParent(values.directory);
+  const receiptBytes = readBoundedFile(join(directory, "stage-receipt.json"), updateManifestLimit, true);
+  if (hash(receiptBytes) !== values["stage-sha256"])
+    throw new Error("UPDATE_STAGE_RECEIPT_MISMATCH");
+  const receipt = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(receiptBytes));
+  const installation = readInstallation(values.installed);
+  const context = checkContext(values, installation);
+  const source = { tag: values["candidate-tag"], sourceSHA: values["candidate-source-sha"] };
+  if (latestUpdateTag([source.tag], context.channel) !== source.tag)
+    throw new Error("UPDATE_CANDIDATE_SELECTION_REJECTED");
+  const files = Object.fromEntries(Object.entries(updateAssets).map(([key, { name, limit }]) =>
+    [key, readBoundedFile(join(directory, name), limit, true)]));
+  const candidate = selectedCandidate(values, check(values, source, files, installation.snapshot));
+  const checkedAt = receipt?.checkedAt;
+  const checkedTime = typeof checkedAt === "string" ? Date.parse(checkedAt) : NaN;
+  if (!Number.isFinite(checkedTime) || checkedTime > Date.now() ||
+      new Date(checkedTime).toISOString() !== checkedAt ||
+      !receiptBytes.equals(Buffer.from(JSON.stringify(receipt) + "\n")) ||
+      !isDeepStrictEqual(receipt, {
+        schema: "kodex.update-stage/v1",
+        checkedAt,
+        ...context,
+        candidate: { ...source, releaseLockSHA256: candidate.releaseLockSHA256 },
+        manifestSHA256: hash(files.bytes),
+        signatureSHA256: hash(files.signature),
+      }))
+    throw new Error("UPDATE_STAGE_RECEIPT_MISMATCH");
+
+  const output = resolve(values["output-lock"]);
+  const lockPath = join(privateOutputParent(dirname(output)), basename(output));
+  if (!readInstallation(values.installed).bytes.equals(installation.bytes))
+    throw new Error(installationChanged);
+  writeVerifiedFile(lockPath, files.releaseLock, updateLockLimit);
+  syncDirectory(dirname(lockPath));
+  return { status: "UPDATE_STAGE_VERIFIED", lock: lockPath, ...candidate };
 }
 
 function main([command, ...args]) {
@@ -407,6 +451,12 @@ function main([command, ...args]) {
   if (command === "stage") {
     return stageRelease(options([
       ...scheduledOptions, "public-key", "output-parent",
+      "candidate-tag", "candidate-source-sha", "candidate-lock-sha256",
+    ], args));
+  }
+  if (command === "verify-stage") {
+    return verifyStagedRelease(options([
+      "channel", "installed", "public-key", "signer-sha256", "directory", "stage-sha256", "output-lock",
       "candidate-tag", "candidate-source-sha", "candidate-lock-sha256",
     ], args));
   }
