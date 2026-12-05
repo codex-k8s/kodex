@@ -1,6 +1,7 @@
 package serviceidentity
 
 import (
+	"encoding/json"
 	"os"
 	"testing"
 )
@@ -12,9 +13,16 @@ func TestGeneratedControlPlanePolicyLoadsInActualAuthorizer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var expected Policy
+	if err := json.Unmarshal(raw, &expected); err != nil {
+		t.Fatal("generated policy is not valid JSON")
+	}
 	authorizer, digest, err := FromPolicy(raw, target, &revocationCheck{})
-	if err != nil || len(digest) != 64 || len(authorizer.bindings) != 451 {
+	if err != nil || len(digest) != 64 {
 		t.Fatal("generated policy rejected")
+	}
+	if len(authorizer.bindings) != len(expected.Bindings) {
+		t.Fatalf("loaded %d service bindings, expected %d", len(authorizer.bindings), len(expected.Bindings))
 	}
 	const caller = "spiffe://kodex.local/ns/kodex-system/sa/runtime-controller"
 	const method = "/controlplane.v1.RuntimeWorkService/GetExecutionWorkflowCatalog"
