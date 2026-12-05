@@ -192,7 +192,9 @@ for (const width of [390, 2900]) {
       .click();
     await page.getByRole("option", { name: /GitHub synthetic/ }).click();
     await dialog.getByLabel("Репозиторий", { exact: true }).fill("owner/repo");
-    await dialog.getByLabel("Ветка или ссылка", { exact: true }).fill("main");
+    const gitRef = dialog.getByLabel("Ветка, тег или коммит", { exact: true });
+    await expect(gitRef).toHaveAccessibleDescription(/полный SHA коммита/);
+    await gitRef.fill("main");
     await dialog
       .getByLabel("Путь документа", { exact: true })
       .fill("image.yaml");

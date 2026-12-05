@@ -26,7 +26,7 @@ func (reader configurationSourceReader) readGitHub(ctx context.Context, configur
 	}
 	commit := strings.TrimSpace(string(raw))
 	clear(raw)
-	if !sourceCommitPattern.MatchString(commit) {
+	if !resolvedSourceCommitMatches(work.GetRefName(), commit) {
 		return ConfigurationSourceResult{}, sourceResponseInvalid()
 	}
 	ancestry := cp.ManagedConfigurationSourceAncestry_MANAGED_CONFIGURATION_SOURCE_ANCESTRY_INITIAL
