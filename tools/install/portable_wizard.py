@@ -413,7 +413,8 @@ def restore_profile(profile, target, state):
 def check_storage(config, expected):
     classes = expected["classes"]
     if not classes and not expected["usesDefaultClass"]:
-        return {"storageClasses": [], "defaultStorageClass": None, "storageClassUIDs": {}, "volumeProvisioning": "NOT_RUN"}
+        return {"storageClasses": [], "defaultStorageClass": None, "storageClassUIDs": {},
+                "storageClassDetails": {}, "volumeProvisioning": "NOT_RUN"}
     current = kubectl(config, "get", "storageclasses", "-o", "json")["items"]
     by_name = {item["metadata"]["name"]: item for item in current}
     require(set(classes) <= by_name.keys(), "STORAGE_CLASS_MISSING")
@@ -427,9 +428,25 @@ def check_storage(config, expected):
     used = set(classes)
     if chosen:
         used.add(chosen)
+    used = sorted(used)
     return {"storageClasses": classes, "defaultStorageClass": chosen,
-            "storageClassUIDs": {name: by_name[name]["metadata"]["uid"] for name in sorted(used)},
+            "storageClassUIDs": {name: by_name[name]["metadata"]["uid"] for name in used},
+            "storageClassDetails": {
+                name: {"bindingMode": by_name[name].get("volumeBindingMode", "Immediate"),
+                       "provisioner": by_name[name].get("provisioner"),
+                       "reclaimPolicy": by_name[name].get("reclaimPolicy", "Delete")}
+                for name in used
+            },
             "volumeProvisioning": "NOT_RUN"}
+
+
+def verify_storage_receipt(saved, current):
+    """Сверяет свойства класса при наличии их в квитанции и всегда проверяет прежние UID."""
+    comparable = current if "storageClassDetails" in saved else {
+        key: value for key, value in current.items() if key != "storageClassDetails"
+    }
+    require(all(key in saved and saved[key] == value for key, value in comparable.items()),
+            "PREFLIGHT_STORAGE_MISMATCH")
 
 
 def preflight(config, state, *, portable_profile=None):
@@ -473,7 +490,7 @@ def reconcile(config, state):
     candidate = plan(config, state)
     require(candidate == receipt["plan"], "PREFLIGHT_PLAN_MISMATCH")
     current_storage = check_storage(config, candidate["storage"])
-    require(all(receipt["preflight"][key] == value for key, value in current_storage.items()), "PREFLIGHT_STORAGE_MISMATCH")
+    verify_storage_receipt(receipt["preflight"], current_storage)
     if preimage.exists():
         # Заменять можно только попытку, завершившуюся до durable intent записи.
         archived = Path(tempfile.mkdtemp(prefix="pre-apply-", dir=state))
@@ -540,8 +557,7 @@ def resume_installation(config, state, *, check_only=False):
     else:
         return result | {"status": "READ_BACK"}
     storage = check_storage(config, candidate["storage"])
-    require(all(preflight_receipt["preflight"][key] == value for key, value in storage.items()),
-            "PREFLIGHT_STORAGE_MISMATCH")
+    verify_storage_receipt(preflight_receipt["preflight"], storage)
     if check_only:
         proof = installer(config, "resume-plan", state, **options)
         return result | proof
@@ -642,6 +658,21 @@ def show_receipt(receipt):
             print("  Класс хранения по умолчанию отсутствует. Проверьте статические тома для PVC без класса.")
     if candidate["storage"]["usesStaticVolumes"]:
         print("  Требуются статические тома. Сверьте подготовленные PV.")
+    for name, details in storage.get("storageClassDetails", {}).items():
+        binding = {
+            "Immediate": "привязка при создании PVC",
+            "WaitForFirstConsumer": "привязка после назначения Pod на узел",
+        }.get(details["bindingMode"], "режим привязки неизвестен")
+        if details["provisioner"] == "kubernetes.io/no-provisioner":
+            provisioning = "Требуется подготовленный PV"
+        elif not details["provisioner"]:
+            provisioning = "Способ выдачи томов неизвестен"
+        else:
+            provisioning = {
+                "Delete": "Динамический том удаляется после удаления PVC",
+                "Retain": "Динамический том сохраняется после удаления PVC",
+            }.get(details["reclaimPolicy"], "Политика удаления тома неизвестна")
+        print(f"    {name} — {binding}. {provisioning}.")
     if storage["volumeProvisioning"] == "NOT_RUN":
         print("  Выдача томов и доступная ёмкость требуют проверки в целевом кластере.")
     print("  Проверьте вход и доступность внешних систем из Pod после установки.")
