@@ -119,8 +119,10 @@ func TestWorkflowEffectRejoinComponent(t *testing.T) {
 	}
 }
 
-// TestWorkflowServerGateIsolationComponent proves two open effect gates do not revoke independent live models, while new own-gated claims remain closed across expiry and decisions.
-// TestWorkflowServerGateIsolationComponent доказывает изоляцию двух effect Gates от независимых моделей и закрытый own-gated claim при expiry/решениях.
+// TestWorkflowServerGateIsolationComponent checks independent recovery, delivery of approved
+// effects from the stopped branch and a single fresh model lease after the branch has both receipts.
+// TestWorkflowServerGateIsolationComponent проверяет независимое восстановление, доставку
+// одобренных действий остановленной ветви и одну новую аренду модели после двух квитанций.
 func TestWorkflowServerGateIsolationComponent(t *testing.T) {
 	runWorkflowEffectRejoinScenario(t, "parallel-open-gates")
 }
@@ -293,7 +295,7 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 		t.Fatal("rejected admission changed native ledger")
 	}
 	if mode == "parallel-open-gates" {
-		runWorkflowGateIsolationScenario(t, f, origin, independentOrigin, invocation, oldPublication)
+		runWorkflowGateIsolationScenario(t, f, origin, independentOrigin, invocation, bundleFixture)
 		return
 	}
 	gate, err := service.GetOwnerGate(ctx, owner, stringMap(invocation, "gateRef"))
