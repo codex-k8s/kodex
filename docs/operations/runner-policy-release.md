@@ -4,7 +4,7 @@ title: Ограниченная выкладка runner и admission policy
 type: runbook
 status: approved
 owner: manager
-version: 1.1.2
+version: 1.1.3
 updated: 2026-11-14
 ---
 
@@ -40,6 +40,7 @@ system identifier и OID базы; каждый owner read сверяет их �
 | Reader и пауза | Тот же SRE | Совместимый image-admission-controller принимает старое и versioned имя; `IMAGE_ADMISSION_CONTROLLER_PAUSE_NEW_RUNS=true` запрещает новые claim/promote cycles, но завершает существующие фазы | Ready controller, terminal Jobs, отсутствие рабочих PVC и pending owner states |
 | Публикация базы | Отдельная существующая promotion identity | Только точный runner OCI digest; TLS с CA, точным SNI, client/application credentials; durable intent до import; UNKNOWN не повторяется автоматически | Registry digest readback; старые digest остаются доступны |
 | Новая policy | SRE, Kubernetes RBAC/CAS | Новые immutable ConfigMap и Parameters, новая revision; старые ресурсы сохраняются. Catalog меняет только standard base | Полный canonical SHA256 payload и отдельные names/UID |
+| Смена образов допуска | Тот же оператор после публикации обоих OCI-образов | Пара точных ссылок из прежних репозиториев входит в новую revision. Аннотация tools получает дайджест из новой ссылки. Действуют те же maintenance, drain и CAS, что при смене runner | Два image pins в immutable policy и parameters, exact Job после переключения |
 | Consumer switch | SRE, UID/resourceVersion CAS | VAP binding остаётся Deny; CP получает policy/base/catalog, builder base/catalog, controller точное имя. При новой работе или drift следующая фаза закрыто отказывается | Spec digest каждого изменённого ресурса, ready rollout |
 | Resume | SRE после переключения consumers | Удаляется только прежнее точное read permission, новые циклы возобновляются; API получает исходное число replicas | Новые Job policy pins, прежние promoted artifact count/digest |
 | Пользовательский RoleImage | Обычная проверенная owner session, существующие специализированные команды и grants | UI create/validate/build/admission/promotion/publish/rebind; версия, idempotency и effects принадлежат CP и существующим workers | Artifact/receipt/provenance/node pull и exact image новых runner Jobs |
@@ -222,6 +223,28 @@ Bundle/plan/evidence хранятся вне source с правами 0600 в pr
 проверенной поставкой: один лишь корректный digest не доказывает поддержку
 фактически выбранного versioned policy name. Эта проверка выполняется до
 `maintenance`, поэтому несовместимый reader не останавливает API.
+
+Для обновления комплекта scan/sign/admit возьмите пару опубликованных immutable
+ссылок `toolsImage` и `admissionImage` из тех же репозиториев, что записаны в
+действующей policy. Укажите текущий закреплённый дайджест runner:
+
+```bash
+node tools/release/runner-policy-transition.mjs prepare --kubeconfig "$KUBECONFIG_PATH" --context "$CONTEXT" \
+  --runner-digest "$CURRENT_RUNNER_DIGEST" \
+  --admission-tools-image "$PUBLISHED_TOOLS_REFERENCE" \
+  --admission-job-image "$PUBLISHED_JOB_REFERENCE" \
+  --output "$NEW_PRIVATE_BUNDLE"
+```
+
+Для portable профиля добавьте согласованный `--portable-target`. Перед
+переключением проверьте, что валидатор из пары принимает канонические байты
+манифеста текущего runner и отклоняет несовместимый манифест. После `open`
+пересоберите синтетический образ и проверьте дайджест контейнера scan,
+получение манифеста и результат допуска. Порядок фаз общий. [#2345](https://github.com/codex-k8s/kodex/issues/2345)
+
+При отдельной portable-проекции sandbox пересчитайте её на выбранную новую
+policy через описанную выше команду `--reconcile-policy` и проверьте readback
+перед живой приёмкой. Настройка AppArmor берётся из действующей проекции.
 
 Имена файлов новые; старые FAIL/UNKNOWN не перезаписываются. Последовательность:
 `maintenance`, `reader`, `resources`, `binding`, `control-plane`,

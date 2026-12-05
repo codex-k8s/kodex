@@ -12,6 +12,10 @@ import { fileURLToPath } from "node:url";
 
 const oldDigest = `sha256:${"1".repeat(64)}`, newDigest = `sha256:${"2".repeat(64)}`;
 const readerImage = `registry.local.kodex/kodex/image-admission@sha256:${"3".repeat(64)}`;
+const nextAdmissionImages = {
+  toolsImage: `registry.example.test/kodex/tools@sha256:${"4".repeat(64)}`,
+  admissionImage: `registry.example.test/kodex/admission@sha256:${"5".repeat(64)}`,
+};
 function metadata(name) { return { name, namespace: "kodex-system", uid: "11111111-1111-4111-8111-111111111111", resourceVersion: "19", generation: 2,
   labels: { "app.kubernetes.io/part-of": "kodex", "kodex.dev/local-profile": "hot-reload", "kodex.dev/owner-intent": "true" } }; }
 test("compiled staging deployments retain exact policy transition while production remains denied", () => {
@@ -85,6 +89,36 @@ test("new immutable policy preserves helper, contract, other catalog entries and
   const catalog = JSON.parse(bundle.resources[2].data["catalog.json"]), old = JSON.parse(f.catalog.data["catalog.json"]);
   assert.deepEqual(catalog.context, old.context); assert.deepEqual(catalog.environments[1], old.environments[1]);
   assert.equal(catalog.environments[0].baseImageDigest, newDigest); assert.equal(bundle.resources[2].immutable, true);
+});
+
+test("смена пары образов допуска закрепляет ревизию и сохраняет базовый runner", () => {
+  const f = fixtures(), before = structuredClone(f);
+  const prepare = images => preparePolicy(f.policy, f.parameters, f.catalog, oldDigest,
+    undefined, undefined, undefined, images);
+  const bundle = prepare(nextAdmissionImages);
+  assert.deepEqual(f, before);
+  const [policy, parameters, catalog] = bundle.resources;
+  assert.deepEqual(parameters.spec, policy.data);
+  assert.equal(policy.metadata.annotations["kodex.dev/admission-tools-sha256"], nextAdmissionImages.toolsImage.split("@")[1]);
+  assert.equal(policy.data.policySHA256, policyDigest(policy.data));
+  assert.deepEqual(Object.keys(f.policy.data).filter(key => policy.data[key] !== f.policy.data[key]).sort(),
+    ["admissionImage", "policyRevision", "policySHA256", "toolsImage"]);
+  assert.equal(catalog.metadata.name, f.catalog.metadata.name);
+  assert.deepEqual(catalog.data, f.catalog.data);
+  const scan = spawnSync("bash", [fileURLToPath(new URL("../render-image-admission-job.sh", import.meta.url)),
+    "staging", `v20260908000000-${policy.data.orchestrationRevision}`, "scan"], {
+    env: { PATH: process.env.PATH, IMAGE_ADMISSION_POLICY_JSON: JSON.stringify(policy) }, encoding: "utf8", timeout: 10000,
+  });
+  assert.equal(scan.status, 0, scan.stderr);
+  assert.ok(scan.stdout.includes(`image: ${nextAdmissionImages.admissionImage}`));
+  assert.ok(scan.stdout.includes(`ADMISSION_TOOLS_IMAGE, value: "${nextAdmissionImages.toolsImage}"`));
+  for (const invalid of [
+    { toolsImage: nextAdmissionImages.toolsImage },
+    { admissionImage: nextAdmissionImages.admissionImage },
+    { ...nextAdmissionImages, toolsImage: "registry.example.test/kodex/tools:latest" },
+    { ...nextAdmissionImages, admissionImage: nextAdmissionImages.admissionImage.replace("kodex/admission", "foreign/admission") },
+    { toolsImage: f.policy.data.toolsImage, admissionImage: f.policy.data.admissionImage },
+  ]) assert.throws(() => prepare(invalid), /NEW_EXACT_ADMISSION_IMAGE_PAIR_REQUIRED/);
 });
 
 test("published runner can become the exact node readback image in a new policy revision", () => {
@@ -260,7 +294,7 @@ test("maintenance принимает только уже Ready reader, а UNKNOW
     "https://github.com/codex-k8s/kodex/issues/1648"), /READER_RECOVERY_UNKNOWN_REQUIRED/);
 });
 
-for (const [issuerOnly, portable] of [[false,false],[true,false],[false,true]]) test("публичный CLI: упорядоченный переход, predecessor и UNKNOWN: "+(portable?"portable":issuerOnly?"issuer":"runner"), () => {
+for (const [issuerOnly, portable, admissionOnly] of [[false,false,false],[true,false,false],[false,true,false],[false,true,true]]) test("публичный CLI: упорядоченный переход, predecessor и UNKNOWN: "+(admissionOnly?"admission images":portable?"portable":issuerOnly?"issuer":"runner"), () => {
   const directory = mkdtempSync(join(tmpdir(), "kodex-policy-cli-"));
   try {
     const bin = join(directory, "bin"); mkdirSync(bin);
@@ -346,12 +380,30 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
     const environment = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FIXTURE_STATE: statePath, FIXTURE_CALLS: callsPath, FIXTURE_KUBECONFIG:kubeconfig };
     const run = (args) => execFileSync(process.execPath, [cli, ...args, "--kubeconfig",kubeconfig, ...portableArgs, ...(issuerOnly?["--k3s-sudo"]:[])], { env: environment, stdio: "pipe" });
     const bundle = join(directory, "bundle.json");
-    run(["prepare", "--context", "default", "--runner-digest", issuerOnly?oldDigest:newDigest,
-      ...(issuerOnly?["--authority-issuer-image",`registry.example.test/kodex/authority@sha256:${"c".repeat(64)}`]:["--node-readback-image",`pull.kodex.works/kodex/agent-runner@${newDigest}`]), "--output", bundle]);
+    const change = admissionOnly
+      ? ["--admission-job-image", nextAdmissionImages.admissionImage, "--admission-tools-image", nextAdmissionImages.toolsImage]
+      : issuerOnly
+        ? ["--authority-issuer-image", `registry.example.test/kodex/authority@sha256:${"c".repeat(64)}`]
+        : ["--node-readback-image", `pull.kodex.works/kodex/agent-runner@${newDigest}`];
+    run(["prepare", "--context", "default", "--runner-digest", issuerOnly || admissionOnly ? oldDigest : newDigest,
+      ...change, "--output", bundle]);
     const common = ["--context", "default", "--bundle", bundle, "--reader-image", readerImage];
     const phases = ["maintenance", "reader", ...(issuerOnly?["schema","admission"]:[]), "resources", "binding", "control-plane", "role-image-builder", "controller", "resume", "open"];
     for (const phase of phases) {
       const plan = join(directory, `${phase}.json`), evidence = join(directory, `${phase}.jsonl`);
+      if (admissionOnly && phase === "binding") {
+        const snapshot = readFileSync(statePath, "utf8"), changed = JSON.parse(snapshot);
+        const policyName = JSON.parse(readFileSync(bundle)).resources[0].metadata.name;
+        const policy = changed.find(item => item.kind === "ConfigMap" && item.metadata.name === policyName);
+        policy.metadata.annotations["kodex.dev/admission-tools-sha256"] = oldDigest;
+        writeFileSync(statePath, JSON.stringify(changed));
+        const invalid = spawnSync(process.execPath, [cli, "plan", ...common, "--phase", phase,
+          "--output", join(directory, "invalid-tools-annotation.json"), "--kubeconfig", kubeconfig, ...portableArgs],
+        { env: environment, encoding: "utf8" });
+        assert.equal(invalid.status, 1);
+        assert.match(invalid.stderr, /PREPARED_RESOURCES_REQUIRED/);
+        writeFileSync(statePath, snapshot);
+      }
       run(["plan", ...common, "--phase", phase, "--output", plan]);
       if(phase==="maintenance") {
         const changed=spawnSync(process.execPath,[cli,"apply",...common,"--kubeconfig",kubeconfig,"--plan",plan,"--evidence",evidence,"--confirm",confirmation,...portableArgs],
@@ -366,9 +418,17 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
       assert.equal(JSON.parse(readFileSync(evidence, "utf8").trim().split("\n").at(-1)).status, "PASS");
     }
     const final = JSON.parse(readFileSync(statePath));
+    const bundlePolicy = JSON.parse(readFileSync(bundle)).resources[0];
     assert.deepEqual(final.find((item) => item.kind === "ConfigMap" && item.metadata.name === policyBase), f.policy);
     assert.equal(final.find((item) => item.kind === "Deployment" && item.metadata.name === "control-api-gateway").spec.replicas, 1);
-    assert.deepEqual(final.find((item) => item.kind === "Role").rules[0].resourceNames, [JSON.parse(readFileSync(bundle)).resources[0].metadata.name]);
+    assert.deepEqual(final.find((item) => item.kind === "Role").rules[0].resourceNames, [bundlePolicy.metadata.name]);
+    if (admissionOnly) {
+      const live = final.find(item => item.kind === "ConfigMap" && item.metadata.name === bundlePolicy.metadata.name);
+      assert.equal(live.data.trustedRoleBaseDigest, oldDigest);
+      assert.equal(live.data.toolsImage, nextAdmissionImages.toolsImage);
+      assert.equal(live.data.admissionImage, nextAdmissionImages.admissionImage);
+      assert.deepEqual(live.metadata.annotations, bundlePolicy.metadata.annotations);
+    }
     // Новый независимый fixture моделирует принятую сервером запись с потерянным ACK.
     writeFileSync(statePath, JSON.stringify(objects));
     const plan = join(directory, "lost.json"), evidence = join(directory, "lost.jsonl");
