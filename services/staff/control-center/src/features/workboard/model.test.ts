@@ -141,6 +141,47 @@ describe("runListSummary", () => {
     ).toBe("i18n:RUNTIME_INPUT_INVALID");
   });
 
+  it("показывает точную причину отказа подготовки исполнителя", () => {
+    const startupTimeout = "i18n:RUNTIME_STARTUP_TIMEOUT";
+    expect(
+      runListSummary(
+        run("startup_timeout", "FAILED", {
+          resultSummary: startupTimeout,
+          safeErrorCode: "RUNTIME_UNAVAILABLE",
+        }),
+      ),
+    ).toBe(startupTimeout);
+    for (const resultSummary of [
+      "Исполнитель не успел подготовиться. Запуск остановлен без автоматического повтора.",
+      "The runtime did not become ready before its startup deadline. The run stopped without an automatic retry.",
+    ]) {
+      expect(
+        runListSummary(
+          run("localized_timeout", "FAILED", {
+            resultSummary,
+            safeErrorCode: "RUNTIME_UNAVAILABLE",
+          }),
+        ),
+      ).toBe(startupTimeout);
+    }
+    expect(
+      runListSummary(
+        run("specific_failure", "FAILED", {
+          resultSummary: startupTimeout,
+          safeErrorCode: "PROVIDER_UNAVAILABLE",
+        }),
+      ),
+    ).toBe("i18n:PROVIDER_UNAVAILABLE");
+    expect(
+      runListSummary(
+        run("unverified_detail", "FAILED", {
+          resultSummary: "i18n:UNKNOWN_STARTUP_DIAGNOSTIC",
+          safeErrorCode: "RUNTIME_UNAVAILABLE",
+        }),
+      ),
+    ).toBe("i18n:RUNTIME_UNAVAILABLE");
+  });
+
   it("не показывает неизвестную машинную константу", () => {
     expect(
       runListSummary(
