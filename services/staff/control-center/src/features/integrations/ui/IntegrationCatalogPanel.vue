@@ -261,6 +261,12 @@ function categoryLabel(category: string): string {
                   class="package-details"
                   :aria-label="t('integrationsRedesign.packageDetails')"
                 >
+                  <p
+                    v-if="item.description"
+                    class="package-details__description"
+                  >
+                    {{ item.description }}
+                  </p>
                   <div class="manifest-facts">
                     <span>
                       <FileCode2 :size="14" aria-hidden="true" />
@@ -464,7 +470,7 @@ function categoryLabel(category: string): string {
 }
 .package-table {
   width: 100%;
-  min-width: 1060px;
+  min-width: 880px;
   table-layout: fixed;
   border-collapse: collapse;
 }
@@ -480,16 +486,16 @@ function categoryLabel(category: string): string {
   font-weight: 600;
 }
 .package-table th:nth-child(1) {
-  width: 23%;
+  width: 20%;
 }
 .package-table th:nth-child(3) {
-  width: 16%;
+  width: 14%;
 }
 .package-table th:nth-child(4) {
-  width: 12%;
+  width: max(162px, 12%);
 }
 .package-table th:nth-child(5) {
-  width: 15%;
+  width: 16%;
 }
 .package-table th:nth-child(6) {
   width: 128px;
@@ -563,6 +569,11 @@ function categoryLabel(category: string): string {
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
+}
+.package-details__description {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 .configuration-schema,
 .capability-inputs {
