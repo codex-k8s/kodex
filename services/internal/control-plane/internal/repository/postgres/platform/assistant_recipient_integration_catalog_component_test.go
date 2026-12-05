@@ -82,6 +82,15 @@ func testAssistantRecipientIntegrationCatalog(t *testing.T, ctx context.Context,
 		}{{"AGENT", agent.Ref, agent.Version}, {"WORKFLOW", workflow.Workflow.Ref, workflow.Workflow.Version}} {
 			t.Run("recipient catalog "+scope+recipient.kind, func(t *testing.T) {
 				prefix := "recipient-catalog-" + scope + recipient.kind
+				if scope == "SYSTEM" {
+					// В долгом прогоне наблюдение runtime может истечь между сценариями.
+					if _, err := service.ReportWarmRuntime(ctx, warm, command.WarmRuntimeInput{
+						WorkloadInstance: "catalog-observed-warm-fixture",
+						RuntimeRevision:  assistant.DesiredRuntimeRevision, State: "READY",
+					}); err != nil {
+						t.Fatal("refresh synthetic system runtime readiness", err)
+					}
+				}
 				execute := func(kind command.Kind, actor value.Principal, key string, version *int64, payload any) command.Result {
 					t.Helper()
 					result, err := service.Execute(ctx, command.Command{Kind: kind, Principal: actor, Mutation: value.Mutation{IdempotencyKey: prefix + key, ExpectedVersion: version}, Payload: payload})
@@ -143,7 +152,7 @@ func testAssistantRecipientIntegrationCatalog(t *testing.T, ctx context.Context,
 				} else {
 					_, err := service.ListAssistantConfigurationCatalog(ctx, reader, stringMap(lease, "leaseRef"), stringMap(lease, "fence"), lease["generation"].(int64), entity.AssistantConfigurationCatalogRequest{Kind: "AGENT_CONFIGURATION", AssistantRef: stringMap(lease, "agentRef"), EntityKind: "AGENT", EntityRef: agent.Ref})
 					if !errors.Is(err, errs.ErrNotFound) {
-						t.Fatal("Workflow context read agent instructions")
+						t.Fatal("Workflow context did not reject agent instructions with not found", err)
 					}
 					result, err := service.ListAssistantConfigurationCatalog(ctx, reader, stringMap(lease, "leaseRef"), stringMap(lease, "fence"), lease["generation"].(int64), entity.AssistantConfigurationCatalogRequest{Kind: "AGENT_RUNTIME_CONFIGURATION", AssistantRef: stringMap(lease, "agentRef"), EntityKind: "AGENT", EntityRef: agent.Ref})
 					if err != nil || result.AgentRuntimeConfiguration == nil || result.AgentRuntimeConfiguration.AgentRef != agent.Ref {

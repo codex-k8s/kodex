@@ -81,13 +81,13 @@ onBeforeUnmount(() => controller.abort());
     size="lg"
     @close="emit('close')"
   >
-    <p
+    <div
       v-if="problem?.code === 'STATE_CONFLICT'"
-      class="notice notice--warning"
+      class="problem-notice"
       role="alert"
     >
       {{ t("integrations.operationApprovalsConflict") }}
-    </p>
+    </div>
     <ProblemNotice v-else-if="problem && !updated" :problem="problem" compact />
     <p v-if="updated" role="status" class="muted">
       {{ t("integrations.operationApprovalsUpdated") }}
