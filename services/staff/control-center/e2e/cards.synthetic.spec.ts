@@ -45,18 +45,20 @@ for (const width of [390, 2900]) {
         scope === "global" ? 4 : 3,
       );
 
-      const projects = page.locator(".project-list__item");
+      const projectList = page.getByRole("region", { name: "Проекты" });
+      const projects = projectList.locator(".project-list__item");
       await expect(projects).toHaveCount(scope === "global" ? 4 : 1);
       const project = projects.first();
-      await expect(project.locator("dl dd")).toContainText([
-        "13",
-        "17",
-        "19",
-        "23",
-      ]);
-      await metric(project, "integrationState", "Нет подключений");
       await expect(
-        project.locator('[data-metric="lastActivityAt"] time'),
+        project.getByRole("cell", { name: /Сотрудники: 13 Процессы: 17/ }),
+      ).toContainText("Интеграции: Нет подключений");
+      await expect(
+        project.getByRole("cell", {
+          name: "Выполняются: 19 Требуют решения: 23",
+        }),
+      ).toBeVisible();
+      await expect(
+        project.locator('time[data-metric="lastActivityAt"]'),
       ).toHaveAttribute("datetime", "2026-09-06T12:34:00Z");
       await expect(
         project.getByRole("link", {
@@ -80,12 +82,14 @@ for (const width of [390, 2900]) {
           "Неизвестно",
         ].entries()) {
           const denied = projects.nth(index + 1);
-          await metric(denied, "integrationState", label);
+          await expect(
+            denied.locator('[data-metric="integrationState"] strong'),
+          ).toHaveText(label);
           await expect(
             denied.locator('[data-metric="lastActivityAt"]'),
           ).toContainText("Нет данных");
           await expect(
-            denied.locator('[data-metric="lastActivityAt"] time'),
+            denied.locator('time[data-metric="lastActivityAt"]'),
           ).toHaveCount(0);
           await expect(
             denied.getByRole("link", { name: /^Запустить / }),
@@ -190,9 +194,38 @@ for (const width of [390, 2900]) {
         launchUrl.pathname + launchUrl.search,
       );
 
-      // Проверяется реальная геометрия карточек внутри оснастки, не layout production каталога.
+      // На узком экране прокручивается таблица проектов, а не документ.
+      const tableOverflow = await projectList
+        .locator(".project-list")
+        .evaluate((element) => {
+          const { clientWidth, scrollWidth } = element;
+          const bounds = element.getBoundingClientRect();
+          return {
+            width: scrollWidth - clientWidth,
+            fits: bounds.left >= 0 && bounds.right <= innerWidth,
+          };
+        });
+      expect(tableOverflow.fits).toBe(true);
+      if (width === 390) {
+        expect(tableOverflow.width).toBeGreaterThan(0);
+        const scroll = projectList.locator(".project-list");
+        await scroll.evaluate((element) => {
+          element.scrollLeft = element.scrollWidth;
+        });
+        await expect
+          .poll(() => scroll.evaluate((element) => element.scrollLeft))
+          .toBeGreaterThan(0);
+        await scroll.evaluate((element) => {
+          element.scrollLeft = 0;
+        });
+      } else {
+        expect(tableOverflow.width).toBeLessThanOrEqual(1);
+      }
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
       for (const card of await page
-        .locator(".project-list__item, .agent-card, .workflow-card")
+        .locator(".agent-card, .workflow-card")
         .all()) {
         const box = await card.boundingBox();
         expect(box).not.toBeNull();
@@ -209,10 +242,8 @@ for (const width of [390, 2900]) {
         const first = await projects.nth(0).boundingBox();
         const second = await projects.nth(1).boundingBox();
         if (!first || !second)
-          throw new Error("Project card geometry is unavailable");
-        if (width === 390)
-          expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
-        else expect(Math.abs(second.y - first.y)).toBeLessThanOrEqual(1);
+          throw new Error("Project row geometry is unavailable");
+        expect(second.y + 1).toBeGreaterThanOrEqual(first.y + first.height);
       }
       await page.screenshot({
         path: testInfo.outputPath(`cards-${scope}-${String(width)}.png`),

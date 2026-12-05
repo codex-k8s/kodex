@@ -119,6 +119,19 @@ for (const width of [1440, 390]) {
     await expect(panel.getByLabel("Новое значение")).toHaveValue("");
     await expect(panel).toContainText("credential_synthetic");
     await expect(panel).toContainText("конфигурация почты не опубликована");
+    const acceptReadback = page.getByRole("button", {
+      name: "Принять новую версию подключения",
+    });
+    await expect(acceptReadback).toBeVisible();
+    await panel
+      .getByLabel("Новое значение")
+      .fill("  later synthetic credential  ");
+    await expect(
+      panel.getByRole("button", { name: "Сохранить", exact: true }),
+    ).toBeDisabled();
+    await acceptReadback.click();
+    await expect(acceptReadback).toHaveCount(0);
+    await expect(panel.getByLabel("Новое значение")).toHaveValue("");
     expect(mutations).toBe(1);
     expect(
       await page.evaluate(
