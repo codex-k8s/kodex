@@ -4,8 +4,8 @@ title: OpenCode native adapter и границы квалификации
 type: runbook
 status: approved
 owner: developer
-version: 1.4.34
-updated: 2026-11-14
+version: 1.4.35
+updated: 2026-12-05
 ---
 
 # OpenCode: нативные сессии и восстановление
@@ -217,8 +217,12 @@ Image-owned `tool.execute.before` hook подписывает native session/cal
 Loopback bridge проверяет её до передачи managed tool, удаляет envelope и
 связывает owner receipt с native call вместо нестабильного SDK request ID.
 SDK получает обратно свой correlation ID. Это не grant: текущие полномочия и
-input/version checks остаются у владельца. Незавершённые внешние эффекты всего
-root graph блокируют дальнейший native resume до сверки authoritative receipts.
+input/version checks остаются у владельца. В `SERVER_DAG_V1` незавершённые
+внешние действия удерживают восстановление своей сессии. Серверный процесс
+связывает их с физическими исполнениями. Соседняя независимая ветвь может
+продолжить после сохранения своей контрольной точки. Остальные профили
+учитывают действия по всему корневому графу с делегированными исполнениями.
+Границы сверены с [правилами серверного процесса](server-workflow-effect-rejoin-1836.md#модель-и-human-gate).
 
 После cancellation/timeout точный stopped writer может прислать поздний
 checkpoint через тот же owner command. Проверяются исходные fence/generation,

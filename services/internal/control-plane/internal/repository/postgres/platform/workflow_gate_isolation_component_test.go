@@ -2,7 +2,6 @@ package platform
 
 import (
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -40,9 +39,11 @@ func readWorkflowGateExecutionProof(t *testing.T, f *workflowRecoveryRegression,
 	return p
 }
 
-// runWorkflowGateIsolationScenario uses actual renew/expiry/claim and sequential owner decisions; open gates keep provider work closed while independent models remain executable.
-// runWorkflowGateIsolationScenario использует actual renew/expiry/claim и owner decisions; OPEN Gates держат provider work закрытым, независимые модели исполняются.
-func runWorkflowGateIsolationScenario(t *testing.T, f *workflowRecoveryRegression, gated, independent map[string]any, invocation map[string]any, publication entity.RepositoryBundlePublication, resolve func(map[string]any, string, string, map[string]any) (map[string]any, error), input map[string]any) {
+// runWorkflowGateIsolationScenario exercises real renewal, expiry, independent reclaim and owner decisions.
+// An unsettled external operation still blocks its own native session after the corresponding gate closes.
+// runWorkflowGateIsolationScenario проверяет продление, истечение, возврат независимого шага и решения владельца.
+// Незавершённое внешнее действие удерживает свою сессию после закрытия согласования.
+func runWorkflowGateIsolationScenario(t *testing.T, f *workflowRecoveryRegression, gated, independent map[string]any, invocation map[string]any, publication entity.RepositoryBundlePublication) {
 	t.Helper()
 	ownerGate, err := f.service.GetOwnerGate(f.ctx, f.owner, stringMap(invocation, "gateRef"))
 	if err != nil {
@@ -60,41 +61,28 @@ func runWorkflowGateIsolationScenario(t *testing.T, f *workflowRecoveryRegressio
 	if work, err := f.service.ClaimIntegrationInvocations(f.ctx, gateway, "isolation-before-decisions", 2); err != nil || len(work) != 0 {
 		t.Fatal("OPEN owner gate admitted provider work")
 	}
-	var expiresAt time.Time
 	for index, lease := range []map[string]any{gated, independent} {
 		result, err := f.service.Execute(f.ctx, command.Command{Kind: command.RenewExecution, Principal: f.worker, Mutation: value.Mutation{IdempotencyKey: []string{"isolation-renew-gated", "isolation-renew-independent"}[index]}, Payload: command.LeaseInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation")}})
 		if err != nil {
 			t.Fatal("live lease renew failed while another owner gate was OPEN", completionOutcomeClass(err))
 		}
-		if index == 1 {
-			raw, _ := json.Marshal(result.Runtime["expiresAt"])
-			if json.Unmarshal(raw, &expiresAt) != nil || expiresAt.IsZero() {
-				t.Fatal("native renewed expiry is missing")
-			}
+		if stringMap(result.Runtime, "leaseRef") != stringMap(lease, "leaseRef") {
+			t.Fatal("renew changed the workflow execution lease")
 		}
 	}
 	afterRenew := readWorkflowGateExecutionProof(t, f, independent)
 	if afterRenew.rootClock != a.rootClock || afterRenew.physicalClock != a.physicalClock || afterRenew.rootDeadline != a.rootDeadline || afterRenew.physicalDeadline != a.physicalDeadline {
 		t.Fatal("gate or renew reset the workflow clock")
 	}
-	wait := time.Until(expiresAt) + 150*time.Millisecond
-	if wait < 0 || wait > 35*time.Second {
-		t.Fatal("gate expiry fixture wait exceeded budget")
-	}
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	select {
-	case <-f.ctx.Done():
-		t.Fatal("gate expiry wait exceeded context")
-	case <-timer.C:
-	}
+	f.stopExpiredWorkflowWriters("isolation-expired-writers", gated, independent)
 	claims := f.claims("isolation-expired-independent")
 	if len(claims) != 1 || stringMap(claims[0], "nodeRef") != stringMap(independent, "nodeRef") || stringMap(claims[0], "runtimeRevisionRef") == stringMap(independent, "runtimeRevisionRef") {
-		t.Fatal("sibling OPEN gate prevented exact independent expiry/reclaim")
+		after := readWorkflowGateExecutionProof(t, f, independent)
+		t.Fatalf("sibling OPEN gate prevented exact independent expiry/reclaim: claims=%d root=%s physical=%s node=%s lease=%s ownOpen=%d allOpen=%d models=%d", len(claims), after.root, after.physical, after.node, after.lease, after.ownOpen, after.allOpen, after.models)
 	}
 	freshIndependent := claims[0]
 	bAfter := readWorkflowGateExecutionProof(t, f, gated)
-	if bAfter.lease != "EXPIRED" || bAfter.node != "QUEUED" || bAfter.ownOpen != 2 || bAfter.invocations != 2 || bAfter.receipts != 0 || bAfter.models != 1 {
+	if bAfter.root != "WAITING_HUMAN" || bAfter.lease != "EXPIRED" || bAfter.node != "QUEUED" || bAfter.ownOpen != 2 || bAfter.invocations != 2 || bAfter.receipts != 0 || bAfter.models != 1 {
 		t.Fatal("expired own-gated execution was claimed or lost its durable queue")
 	}
 	for _, old := range []entity.OwnerGate{ownerGate, bundleGate} {
@@ -113,34 +101,31 @@ func runWorkflowGateIsolationScenario(t *testing.T, f *workflowRecoveryRegressio
 		t.Fatal("resolving another gate changed the bundle decision")
 	}
 	f.execute(command.ResolveOwnerGate, "isolation-approve-second", &bundleGate.Version, command.GateResolutionInput{GateRef: bundleGate.Ref, Decision: "APPROVE"})
-	claims = f.claims("isolation-after-own-decision")
-	if len(claims) != 1 || stringMap(claims[0], "nodeRef") != stringMap(gated, "nodeRef") || stringMap(claims[0], "runtimeRevisionRef") == stringMap(gated, "runtimeRevisionRef") {
-		t.Fatal("owner decision lost an already-expired queued execution")
+	if claims := f.claims("isolation-after-own-decisions"); len(claims) != 0 {
+		t.Fatal("approved but unsettled effects admitted a model for their own native session")
 	}
-	freshGated := claims[0]
-	current := readWorkflowGateExecutionProof(t, f, freshGated)
-	if current.root != "RUNNING" || current.physical != "RUNNING" || current.ownOpen != 0 || current.rootClock != b.rootClock || current.physicalClock != b.physicalClock || current.rootDeadline != b.rootDeadline || current.physicalDeadline != b.physicalDeadline {
-		t.Fatal("gate recovery reopened a clock or left physical execution paused")
-	}
-	if _, err := resolve(freshGated, "isolation-no-duplicate-intent", "github.pull_request.create", input); !errors.Is(err, errs.ErrConflict) {
-		t.Fatal("fresh model duplicated a pending authorized effect")
+	current := readWorkflowGateExecutionProof(t, f, gated)
+	if current.root != "RUNNING" || current.physical != "RUNNING" || current.node != "QUEUED" || current.lease != "EXPIRED" ||
+		current.ownOpen != 0 || current.models != 0 || current.invocations != 2 || current.receipts != 0 ||
+		current.rootClock != b.rootClock || current.physicalClock != b.physicalClock || current.rootDeadline != b.rootDeadline || current.physicalDeadline != b.physicalDeadline {
+		t.Fatal("own decisions lost the queued node, changed its clock, or duplicated an effect")
 	}
 	run, err := f.service.GetRun(f.ctx, f.owner, f.runRef)
 	if err != nil {
 		t.Fatal("read exact cancel version")
 	}
 	f.execute(command.CancelRun, "isolation-terminal-cancel", &run.Version, command.RunCommandInput{RunRef: f.runRef, Reason: "Native gate isolation cleanup"})
-	closed := readWorkflowGateExecutionProof(t, f, freshGated)
+	closed := readWorkflowGateExecutionProof(t, f, gated)
 	if closed.root != "CANCELLED" || closed.node != "CANCELLED" || closed.models != 0 || closed.invocations != 2 || closed.receipts != 0 {
 		t.Fatal("terminal cancel did not close the complete model graph")
 	}
 	if claims := f.claims("isolation-terminal-claim"); len(claims) != 0 {
 		t.Fatal("terminal root reopened a model after gate decisions")
 	}
-	if _, err := f.service.Execute(f.ctx, command.Command{Kind: command.RenewExecution, Principal: f.worker, Mutation: value.Mutation{IdempotencyKey: "isolation-terminal-renew"}, Payload: command.LeaseInput{LeaseRef: stringMap(freshGated, "leaseRef"), Fence: stringMap(freshGated, "fence"), Generation: runtimeRevisionMapInt64(freshGated, "generation")}}); !errors.Is(err, errs.ErrForbidden) {
+	if _, err := f.service.Execute(f.ctx, command.Command{Kind: command.RenewExecution, Principal: f.worker, Mutation: value.Mutation{IdempotencyKey: "isolation-terminal-renew"}, Payload: command.LeaseInput{LeaseRef: stringMap(gated, "leaseRef"), Fence: stringMap(gated, "fence"), Generation: runtimeRevisionMapInt64(gated, "generation")}}); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatal("terminal lease renewal did not preserve its exact denial", completionOutcomeClass(err))
 	}
-	if afterDeniedRenew := readWorkflowGateExecutionProof(t, f, freshGated); afterDeniedRenew != closed {
+	if afterDeniedRenew := readWorkflowGateExecutionProof(t, f, gated); afterDeniedRenew != closed {
 		t.Fatal("denied terminal renewal changed graph, lease, counters or clock anchors")
 	}
 }

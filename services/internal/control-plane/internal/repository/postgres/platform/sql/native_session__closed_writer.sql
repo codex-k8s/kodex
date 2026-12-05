@@ -14,6 +14,6 @@ LEFT JOIN control_plane.projects project ON project.id=run.project_id AND projec
 WHERE lease.organization_id=@organization_id::uuid AND lease.ref=@lease_ref
  AND revision.safe_snapshot->>'runtimeProvider'='opencode'
  AND (root.state IN('SUCCEEDED','FAILED','CANCELLED')
-   OR lease.state='EXPIRED' AND root.state IN('PENDING','RUNNING','CANCELLING'))
+   OR lease.state='EXPIRED' AND root.state IN('PENDING','RUNNING','WAITING_HUMAN','CANCELLING'))
  AND lease.state IN('COMPLETED','CANCELLED','EXPIRED')
 FOR UPDATE OF lease,root;
