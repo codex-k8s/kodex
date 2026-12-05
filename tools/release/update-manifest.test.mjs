@@ -217,20 +217,29 @@ function stageFixture(t, channel, candidateTag, input, behavior = "") {
     };
   `);
   const cli = fileURLToPath(new URL("./check-update.mjs", import.meta.url));
-  const values = {
-    channel, installed: installedPath, "state-dir": state, "output-parent": output,
+  const verification = {
+    channel, installed: installedPath,
     "public-key": keyPath, "signer-sha256": input.expectedKeySHA256,
     "candidate-tag": candidate.tag, "candidate-source-sha": candidate.sourceSHA,
     "candidate-lock-sha256": candidate.releaseLockSHA256,
   };
   return {
-    output, context, candidate,
+    output, context, candidate, installedPath,
     record: (now = Date.now, status = "SAME_SCHEMA_CANDIDATE") =>
       recordUpdateCheck(state, context, async () => ({ status, candidate }), now),
     run: (changes = {}) => spawnSync(process.execPath, [
       "--import", preload, cli, "stage",
-      ...Object.entries({ ...values, ...changes }).flatMap(([name, value]) => ["--" + name, value]),
+      ...Object.entries({ ...verification, "state-dir": state, "output-parent": output, ...changes })
+        .flatMap(([name, value]) => ["--" + name, value]),
     ], { env: { ...process.env, PATH: directory + ":" + process.env.PATH }, encoding: "utf8", timeout: 10000 }),
+    verify: (staged, outputLock, changes = {}) => spawnSync(process.execPath, [
+      cli, "verify-stage",
+      ...Object.entries({
+        ...verification,
+        directory: staged.directory, "stage-sha256": staged.receiptSHA256, "output-lock": outputLock,
+        ...changes,
+      }).flatMap(([name, value]) => ["--" + name, value]),
+    ], { encoding: "utf8", timeout: 10000 }),
   };
 }
 
@@ -255,6 +264,7 @@ test("оператор сохраняет точные проверенные а
       assert.equal(statSync(path).mode & 0o777, 0o600);
     }
     const receiptBytes = readFileSync(result.receipt);
+    assert.equal(result.receiptSHA256, createHash("sha256").update(receiptBytes).digest("hex"));
     assert.equal(statSync(result.receipt).mode & 0o777, 0o600);
     assert.deepEqual(JSON.parse(receiptBytes), {
       schema: "kodex.update-stage/v1", checkedAt: report.checkedAt, ...scenario.context,
@@ -262,11 +272,61 @@ test("оператор сохраняет точные проверенные а
       manifestSHA256: createHash("sha256").update(input.bytes).digest("hex"),
       signatureSHA256: createHash("sha256").update(input.signature).digest("hex"),
     });
+    const sealed = join(scenario.output, "verified-lock.json");
+    const verified = scenario.verify(result, sealed);
+    assert.equal(verified.status, 0, verified.stderr);
+    assert.equal(JSON.parse(verified.stdout).status, "UPDATE_STAGE_VERIFIED");
+    assert.deepEqual(readFileSync(sealed), input.releaseLock);
+    assert.equal(statSync(sealed).mode & 0o777, 0o600);
+    assert.equal(scenario.verify(result, sealed).status, 1);
+    assert.deepEqual(readFileSync(sealed), input.releaseLock);
     const retry = scenario.run();
     assert.equal(retry.status, 0, retry.stderr);
     assert.notEqual(JSON.parse(retry.stdout).directory, result.directory);
     assert.deepEqual(readFileSync(result.receipt), receiptBytes);
   }
+});
+
+test("передача рендереру отклоняет drift снимка, квитанции и подписи до записи lock", async (t) => {
+  const input = fixture();
+  const scenario = stageFixture(t, "rc", tag, input);
+  await scenario.record();
+  const result = scenario.run();
+  assert.equal(result.status, 0, result.stderr);
+  const staged = JSON.parse(result.stdout);
+  const output = join(scenario.output, "verified-lock.json");
+  function reject(code, changes) {
+    const attempt = scenario.verify(staged, output, changes);
+    assert.equal(attempt.status, 1, attempt.stderr);
+    assert.equal(attempt.stdout, "");
+    assert.equal(attempt.stderr.trim(), code);
+    assert(!readdirSync(scenario.output).includes("verified-lock.json"));
+  }
+  reject("UPDATE_STAGE_RECEIPT_MISMATCH", { "stage-sha256": "e".repeat(64) });
+  reject("UPDATE_CANDIDATE_SELECTION_REJECTED", { channel: "stable" });
+  reject("UPDATE_CANDIDATE_SELECTION_REJECTED", { "candidate-lock-sha256": "e".repeat(64) });
+  const original = readFileSync(scenario.installedPath);
+  writeFileSync(scenario.installedPath, Buffer.concat([original, Buffer.from("\n")]));
+  reject("UPDATE_STAGE_RECEIPT_MISMATCH");
+  writeFileSync(scenario.installedPath, original);
+
+  const receipt = JSON.parse(readFileSync(staged.receipt));
+  receipt.candidate.sourceSHA = "e".repeat(40);
+  const tampered = Buffer.from(JSON.stringify(receipt) + "\n");
+  writeFileSync(staged.receipt, tampered);
+  reject("UPDATE_STAGE_RECEIPT_MISMATCH", {
+    "stage-sha256": createHash("sha256").update(tampered).digest("hex"),
+  });
+  writeFileSync(staged.receipt, JSON.stringify({
+    ...receipt, candidate: scenario.candidate,
+  }) + "\n");
+
+  const signature = join(staged.directory, "release-manifest.sig");
+  writeFileSync(signature, Buffer.alloc(64));
+  reject("UPDATE_SIGNATURE_REJECTED");
+  writeFileSync(signature, input.signature);
+  chmodSync(signature, 0o644);
+  reject("UPDATE_STATUS_TARGET_REJECTED");
 });
 
 test("подготовка отклоняет несовпадающий выбор, устаревший отчёт и смену условий", async (t) => {

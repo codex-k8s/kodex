@@ -440,6 +440,7 @@ class ImageUpgradeTests(unittest.TestCase):
 
     def test_operation_approval_schema_admits_only_the_proved_forward_edge(self):
         _, _, _, _, profile, state, _ = self.prepared(upgrade.CURRENT_IMAGE_SCHEMA)
+        state.kubeconfig = None
         forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
         forward['schema'] = upgrade.SCHEMA
         forward['from_schema_heads'] = forward['from_schema_heads'] | {
