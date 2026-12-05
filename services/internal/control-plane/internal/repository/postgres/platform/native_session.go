@@ -40,10 +40,10 @@ var queryNativeSessionCompletionSource string
 //go:embed sql/native_session__complete.sql
 var queryNativeSessionComplete string
 
-// queryNativeSessionUnresolvedEffects reads authoritative receipts across the native session's root graphs.
-// It is not inferred from a summary or from an apparently completed native tool part.
-// queryNativeSessionUnresolvedEffects читает authoritative receipts в root graphs native session.
-// Состояние не выводится из summary либо завершённого native tool part.
+// queryNativeSessionUnresolvedEffects checks authoritative owner rows for pending external effects.
+// Server DAG scopes them to physical runs of this session. Other profiles include delegated runs from its root graphs.
+// queryNativeSessionUnresolvedEffects проверяет незавершённые внешние эффекты по записям владельца.
+// В серверном процессе берёт физические исполнения этой сессии. В остальных профилях учитывает весь граф с делегированными запусками.
 //
 //go:embed sql/native_session__unresolved_effects.sql
 var queryNativeSessionUnresolvedEffects string
@@ -68,12 +68,12 @@ var queryNativeSessionRequiresCheckpoint string
 //go:embed sql/native_session__closed_writer.sql
 var queryNativeSessionClosedWriter string
 
-// recordClosedNativeCompletion accepts a stopped-writer fact after cancellation/timeout, never a new run outcome.
-// Exact owner scope, original fence/generation and native writer CAS are required. Receipt replay belongs
-// to the enclosing command; no graph event is emitted and session_storage is the authoritative read path.
-// recordClosedNativeCompletion принимает stopped-writer fact после cancel/timeout, не новый run outcome.
-// Требуются exact owner scope, прежние fence/generation и native writer CAS. Replay обслуживает command;
-// graph event не создаётся, authoritative read path — session_storage.
+// recordClosedNativeCompletion records a stopped writer after expiry or terminal closure, including a root waiting for a gate.
+// Exact owner scope, the original fence/generation and native writer CAS are required.
+// The enclosing command handles replay. The authoritative read is session_storage and no graph event is emitted.
+// recordClosedNativeCompletion фиксирует остановленного исполнителя после истечения аренды или завершения, в том числе у корня, ожидающего решения.
+// Требуются точная область владельца, исходные fence/generation и CAS записи сессии.
+// Повтор обслуживает исходная команда. Источник состояния — session_storage, событие графа не создаётся.
 func (repository *Repository) recordClosedNativeCompletion(ctx context.Context, tx pgx.Tx, current scope, payload command.CompleteExecutionInput) (commandOutcome, bool, error) {
 	if payload.NativeSession == nil {
 		return commandOutcome{}, false, nil

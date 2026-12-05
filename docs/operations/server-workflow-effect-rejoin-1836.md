@@ -4,8 +4,8 @@ title: Повторное чтение успешного эффекта сер�
 type: runbook
 status: approved
 owner: architect
-version: 1.0.3
-updated: 2026-10-27
+version: 1.0.4
+updated: 2026-12-05
 ---
 
 # Повторное чтение успешного эффекта серверного workflow
@@ -125,10 +125,10 @@ receipt/commit, без ожидания нового Gate/callback. Исходн
 
 | Переход | Закрытое правило SERVER |
 | --- | --- |
-| Lease истёк при sibling OPEN Gate | Exact опубликованный business node либо текущий exception manager ставится в `QUEUED`; root WAIT не мешает новому claim независимого шага |
+| Lease истёк при sibling OPEN Gate | Exact опубликованный business node либо текущий exception manager ставится в `QUEUED`; root WAIT не мешает новому claim независимого шага после остановки прежнего исполнителя и сохранения контрольной точки |
 | Lease истёк при собственном OPEN Gate | Узел также `QUEUED`, но новый claim запрещён через exact `gate_node.run_id`; старый lease остаётся `EXPIRED` |
 | Один из нескольких собственных Gate закрыт | Пока другой собственный Gate OPEN, нового RR/lease нет |
-| Последний собственный Gate закрыт | Сохранённый queued node может получить fresh execution без повторного expiry; historical physical WAIT восстанавливается только по exact assigned proof |
+| Последний собственный Gate закрыт | Сохранённый узел ждёт подтверждённого результата собственных внешних действий. Затем допускается новая аренда без повторного истечения предыдущей. Состояние физического исполнения восстанавливается по точному назначению |
 | Terminal root, неактивная/неизвестная lineage, чужой manager | Нового claim/resume нет; namespace/prefix не заменяет published/episode identity |
 | Legacy workflow | Прежние all-runs wait и условия expiry сохраняются |
 
@@ -150,7 +150,7 @@ WRITE denial, отсутствие нового work/Gate/invocation, приём
 текущей attempt и terminal denial. Gateway synthetic, реального GitHub POST нет.
 Дополнительно выполняются настоящий lease expiry и same-node reclaim с новым
 RR, а также repeated bridge через CAPTURE_PROGRESS и новый CONTINUES hop той же
-business attempt. Оснастка не подменяет expiry готовым SQL state или clock.
+business attempt. Оснастка сдвигает срок только выбранной тестовой аренды. Истечение, сохранение контрольной точки и выдачу новой аренды выполняет штатный сервер.
 Отдельный RC unit проходит actual MCP dispatcher, text/structured result,
 safe audit и replay, включая malformed/foreign/pending/unknown proof negatives.
 
@@ -162,10 +162,11 @@ declaration без обязательного файла должен дать `
 
 `TestWorkflowServerGateIsolationComponent` держит две модели и два OPEN Gate
 одного physical run. Он проверяет renew живых leases, настоящий expiry, claim
-независимого шага, сохранение queued узла с own OPEN Gate, два последовательных
-owner decisions и последующий fresh claim без второго expiry. Provider work
-до approvals отсутствует; после проверки Cancel закрывает leases/claims без
-Git WRITE. Clock anchors и absolute deadlines остаются прежними.
+независимого шага и его завершение. Узел с собственными согласованиями ждёт
+решений, а после их получения ждёт исхода незавершённых операций. Отдельный
+сценарий с известным внешним результатом проверяет продолжение с новой арендой
+и однократное использование квитанции. Отмена закрывает оставшиеся работы.
+Часы и абсолютные сроки сохраняются.
 
 Native runner запускает только root после source freeze/проверки плана.
 Heavy build, staging и модельные прогоны эта локальная оснастка не выполняет.

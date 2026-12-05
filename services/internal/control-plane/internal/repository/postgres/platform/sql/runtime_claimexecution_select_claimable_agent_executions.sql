@@ -804,28 +804,34 @@ WHERE n.organization_id = $1::uuid
       )
   )
   AND COALESCE(session_storage.state, 'LIVE') = 'LIVE'
-  -- Ожидающие native effects исключаются до LIMIT, сохраняя очередь независимых root.
-  -- Resolver под блокировкой повторяет guard против конкурентного admission.
-  AND (session_storage.native_checkpoint IS NULL OR (
-      NOT EXISTS (
-          SELECT 1 FROM control_plane.integration_invocations pending
-          JOIN control_plane.runs effect_run ON effect_run.id=pending.run_id
-            AND effect_run.organization_id=pending.organization_id
-          WHERE pending.organization_id=n.organization_id AND pending.risk<>'READ'
-            AND pending.state IN ('WAITING_APPROVAL','READY','RUNNING','UNKNOWN_OUTCOME')
-            AND EXISTS (SELECT 1 FROM control_plane.runs session_run
-                WHERE session_run.organization_id=n.organization_id AND session_run.session_id=s.id
-                  AND session_run.root_run_id=effect_run.root_run_id)
-      ) AND NOT EXISTS (
-          SELECT 1 FROM control_plane.repository_bundle_publications pending
-          JOIN control_plane.runs effect_run ON effect_run.id=pending.origin_run_id
-            AND effect_run.organization_id=pending.organization_id
-          WHERE pending.organization_id=n.organization_id
-            AND pending.state IN ('WAITING_APPROVAL','QUEUED','CLAIMED','EFFECT_STARTED','UNKNOWN_OUTCOME')
-            AND EXISTS (SELECT 1 FROM control_plane.runs session_run
-                WHERE session_run.organization_id=n.organization_id AND session_run.session_id=s.id
-                  AND session_run.root_run_id=effect_run.root_run_id)
-      )
+  -- До LIMIT исключаем незавершённые эффекты сессии. Серверный процесс
+  -- удерживает только собственное физическое исполнение, другие профили — весь граф.
+  -- native_session__unresolved_effects повторяет проверку под блокировкой.
+  AND (session_storage.native_checkpoint IS NULL OR NOT EXISTS (
+      SELECT 1 FROM control_plane.runs session_run
+      JOIN control_plane.runs effect_root ON effect_root.id=session_run.root_run_id
+          AND effect_root.organization_id=session_run.organization_id
+      LEFT JOIN control_plane.workflow_versions effect_version ON effect_version.id=effect_root.workflow_version_id
+          AND effect_version.organization_id=effect_root.organization_id
+      LEFT JOIN control_plane.workflows effect_workflow ON effect_workflow.id=effect_version.workflow_id
+          AND effect_workflow.organization_id=effect_root.organization_id
+          AND effect_workflow.project_id=effect_root.project_id AND effect_root.target_type='WORKFLOW'
+      JOIN control_plane.runs effect_run ON effect_run.root_run_id=effect_root.id
+          AND effect_run.organization_id=effect_root.organization_id
+          AND (effect_run.id=session_run.id OR effect_workflow.id IS NULL
+              OR effect_version.spec->>'ExecutionMode' IS DISTINCT FROM 'SERVER_DAG_V1'
+              OR session_run.workflow_version_id IS DISTINCT FROM effect_version.id OR session_run.project_id IS DISTINCT FROM effect_root.project_id
+              OR effect_run.workflow_version_id IS DISTINCT FROM effect_version.id OR effect_run.project_id IS DISTINCT FROM effect_root.project_id)
+      WHERE session_run.organization_id=n.organization_id AND session_run.session_id=s.id
+          AND (EXISTS (
+              SELECT 1 FROM control_plane.integration_invocations pending
+              WHERE pending.run_id=effect_run.id AND pending.organization_id=n.organization_id
+                AND pending.risk<>'READ' AND pending.state IN ('WAITING_APPROVAL','READY','RUNNING','UNKNOWN_OUTCOME')
+          ) OR EXISTS (
+              SELECT 1 FROM control_plane.repository_bundle_publications pending
+              WHERE pending.origin_run_id=effect_run.id AND pending.organization_id=n.organization_id
+                AND pending.state IN ('WAITING_APPROVAL','QUEUED','CLAIMED','EFFECT_STARTED','UNKNOWN_OUTCOME')
+          ))
   ))
   AND runtime_environment.role_image_artifact_id IS NOT NULL
   AND role_image.artifact_id IS NOT NULL

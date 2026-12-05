@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -33,6 +32,33 @@ var queryWorkflowEffectProof string
 //
 //go:embed testdata/sql/workflow_effect_diagnostic.sql
 var queryWorkflowEffectDiagnostic string
+
+// stopExpiredWorkflowWriters advances only the chosen fixture leases past expiry and proves
+// the server waits for their stopped-writer checkpoints before issuing another runtime claim.
+// stopExpiredWorkflowWriters сдвигает только сроки выбранных тестовых аренд и проверяет,
+// что сервер ждёт контрольные точки остановленных исполнителей до выдачи новой аренды.
+func (f *workflowRecoveryRegression) stopExpiredWorkflowWriters(key string, leases ...map[string]any) {
+	f.t.Helper()
+	for _, lease := range leases {
+		var expiry time.Time
+		if err := f.pool.QueryRow(f.ctx, queryAssistantCurrentConfigurationExpire, stringMap(lease, "leaseRef")).Scan(&expiry); err != nil {
+			f.t.Fatal("expire exact fixture execution lease", completionOutcomeClass(err))
+		}
+	}
+	if claims := f.claims(key + "-reconcile"); len(claims) != 0 {
+		f.t.Fatal("expired native writer was replaced before its stopped checkpoint")
+	}
+	for index, lease := range leases {
+		checkpoint := f.execute(command.CompleteExecution, fmt.Sprintf("%s-stop-%d", key, index), nil, command.CompleteExecutionInput{
+			NativeSession: nativeCheckpointForClaimFixture(lease),
+			LeaseRef:      stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"),
+			Success: true, ResultSummary: "Stopped native workflow executor", Usage: turnUsageFixture(),
+		})
+		if checkpoint.Runtime["nativeCheckpointRecorded"] != true {
+			f.t.Fatal("expired native writer checkpoint was not recorded")
+		}
+	}
+}
 
 // workflowEffectDiagnosticReason normalizes only server-owned failure/state enums; unknown text is never logged.
 // workflowEffectDiagnosticReason нормализует только server-owned failure/state enums; неизвестный текст не логируется.
@@ -267,7 +293,7 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 		t.Fatal("rejected admission changed native ledger")
 	}
 	if mode == "parallel-open-gates" {
-		runWorkflowGateIsolationScenario(t, f, origin, independentOrigin, invocation, oldPublication, resolve, input)
+		runWorkflowGateIsolationScenario(t, f, origin, independentOrigin, invocation, oldPublication)
 		return
 	}
 	gate, err := service.GetOwnerGate(ctx, owner, stringMap(invocation, "gateRef"))
@@ -293,21 +319,7 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 	}
 	declaration := `{"schema":"kodex.workflow-result.v1","results":[{"key":"pr","receiptRef":"` + receipt + `"},{"key":"report","source":{"kind":"CURRENT_COMPLETION"}}]}`
 	if mode == "same-node-new-generation" {
-		var expiresAt time.Time
-		if raw, err := json.Marshal(origin["expiresAt"]); err != nil || json.Unmarshal(raw, &expiresAt) != nil || expiresAt.IsZero() {
-			t.Fatal("native lease expiry is missing")
-		}
-		wait := time.Until(expiresAt) + 150*time.Millisecond
-		if wait < 0 || wait > 35*time.Second {
-			t.Fatal("native lease expiry wait is outside its bounded fixture budget")
-		}
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			t.Fatal("native expiry wait exceeded context")
-		case <-timer.C:
-		}
+		f.stopExpiredWorkflowWriters("effect-expired-writer", origin)
 		fresh := f.claims("effect-expired-claim")
 		if len(fresh) != 1 || stringMap(fresh[0], "nodeRef") != stringMap(origin, "nodeRef") || stringMap(fresh[0], "runRef") != stringMap(origin, "runRef") || stringMap(fresh[0], "runtimeRevisionRef") == stringMap(origin, "runtimeRevisionRef") || stringMap(fresh[0], "leaseRef") == stringMap(origin, "leaseRef") || runtimeRevisionMapInt64(fresh[0], "generation") <= runtimeRevisionMapInt64(origin, "generation") {
 			t.Fatal("canonical expiry did not reclaim the same node with a fresh immutable execution")

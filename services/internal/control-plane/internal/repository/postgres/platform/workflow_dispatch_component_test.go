@@ -203,15 +203,19 @@ func testWorkflowDispatchArtifactFanout(t *testing.T) {
 		return execute(command.ClaimExecution, key, nil, command.LeaseInput{WorkloadInstance: "workflow-dispatch-fixture", Limit: limit}).RuntimeItems
 	}
 	initial := read()
-	if initial.RootState != "RUNNING" {
-		t.Fatal("native server workflow was not started")
+	if initial.RootState != "QUEUED" || initial.OpenLeases != 0 {
+		t.Fatal("native server workflow started before its first claim")
 	}
 	producerItems := claim("producer-claim", 2)
 	if len(producerItems) != 1 || stringMap(producerItems[0], "agentRef") != agents["producer"].Ref {
 		t.Fatal("dispatch ran a dependent or manager before the producer result")
 	}
 	producerClaim := producerItems[0]
-	assertWorkflowDispatchClaim(t, read(), "producer", producerClaim)
+	started := read()
+	if started.RootState != "RUNNING" || started.OpenLeases != 1 {
+		t.Fatal("producer claim did not start the native workflow")
+	}
+	assertWorkflowDispatchClaim(t, started, "producer", producerClaim)
 	if len(claim("producer-exclusive", 2)) != 0 {
 		t.Fatal("dependent execution became claimable before an accepted producer receipt")
 	}
