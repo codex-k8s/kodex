@@ -5,6 +5,7 @@ import {
   isExactAgentScope,
   membershipForSubject,
   roleInput,
+  simulationRoleForScope,
   subjectBindings,
   toAccessScope,
   toBindingInput,
@@ -15,6 +16,7 @@ import type {
   AccessBinding,
   AccessSubject,
   Membership,
+  PermissionDefinition,
 } from "@/shared/api/generated/openapi/types.gen";
 
 const subject: AccessSubject = {
@@ -63,6 +65,34 @@ function binding(
 }
 
 describe("enterprise RBAC UI model", () => {
+  it("моделирует сохранённую роль по действующим полномочиям выбранной области", () => {
+    const role = {
+      permissionKeys: ["project.view", "artifact.manage", "audit.view"],
+      allowedScopes: ["PROJECT", "ORGANIZATION"],
+    } as const;
+    const permissions: Pick<PermissionDefinition, "key" | "allowedScopes">[] = [
+      { key: "project.view", allowedScopes: ["PROJECT"] },
+      { key: "audit.view", allowedScopes: ["ORGANIZATION"] },
+    ];
+    const version = {
+      permissionKeys: [...role.permissionKeys],
+      allowedScopes: [...role.allowedScopes],
+    };
+    expect(simulationRoleForScope(version, "PROJECT", permissions)).toEqual({
+      permissionKeys: ["project.view"],
+      allowedScopes: ["PROJECT"],
+      ignoredCount: 2,
+    });
+    expect(
+      simulationRoleForScope(version, "RESOURCE_INSTANCE", permissions),
+    ).toBeUndefined();
+    expect(
+      simulationRoleForScope(version, "PROJECT", [])?.permissionKeys,
+    ).toEqual([]);
+    expect(version.permissionKeys).toEqual(role.permissionKeys);
+    expect(version.allowedScopes).toEqual(role.allowedScopes);
+  });
+
   it("предлагает instance-level окружения и секреты из канонического каталога", () => {
     expect(accessResourceKinds).toContain("RUNTIME_ENVIRONMENT");
     expect(accessResourceKinds).toContain("ROLE_IMAGE");

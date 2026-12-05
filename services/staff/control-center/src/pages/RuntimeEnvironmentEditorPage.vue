@@ -7,7 +7,7 @@ import type { EnvironmentImageEditorRecipe } from "@/features/runtime/environmen
 import RuntimeEnvironmentToolsEditor from "@/features/runtime/RuntimeEnvironmentToolsEditor.vue";
 import { environmentDisplayField } from "@/features/runtime/environment-display-field";
 import {
-  assertPromotedRuntimeImage,
+  assertPromotedRuntimeImageIdentity,
   restoreRuntimeImageOption,
   runtimeImageOption,
   runtimeImagePagePresentation,
@@ -276,14 +276,21 @@ const imageEditorTarget = computed(() => {
 });
 const imageLoading = ref(false);
 const imageProblem = ref<AppProblem>();
+const imageInventoryReady = computed(
+  () =>
+    imageArtifact.value?.ref === input.imageArtifactRef &&
+    verifiedImageInventoryAvailable(imageArtifact.value),
+);
 const imageBadgeLabel = computed(() =>
   imageLoading.value
     ? t("common.loading")
     : imageProblem.value
       ? t("runtime.imageNeedsReplacement")
-      : imageArtifact.value
+      : imageInventoryReady.value
         ? t("runtime.promotedAndVerified")
-        : t("runtime.imageInventoryUnavailable"),
+        : imageArtifact.value
+          ? t("runtime.imageInventoryStatusShort")
+          : t("runtime.imageInventoryUnavailable"),
 );
 let imageGeneration = 0;
 let imageController: AbortController | undefined;
@@ -363,11 +370,6 @@ const canPublish = computed(
       serverDraft.value?.ref === draftReference.value) &&
     (!environmentRef.value || !!current.value) &&
     (!current.value || hasEnvironmentAction(current.value, "UPDATE")),
-);
-const imageInventoryReady = computed(
-  () =>
-    imageArtifact.value?.ref === input.imageArtifactRef &&
-    verifiedImageInventoryAvailable(imageArtifact.value),
 );
 const versionDigest = computed(() =>
   current.value
@@ -562,7 +564,7 @@ async function loadImageArtifact(
     );
     if (applicable()) {
       if (restored)
-        assertPromotedRuntimeImage(result.artifact, {
+        assertPromotedRuntimeImageIdentity(result.artifact, {
           artifactRef,
           recipeRef: restored.recipeRef,
           recipeGeneration: restored.generation,
@@ -632,12 +634,13 @@ async function selectImage(option: AsyncEntityOption): Promise<void> {
     return;
   try {
     const selected = runtimeImageOption(option);
-    assertPromotedRuntimeImage(artifact, {
+    assertPromotedRuntimeImageIdentity(artifact, {
       artifactRef: selected.ref,
       recipeRef: selected.recipeRef,
       recipeGeneration: selected.generation,
     });
-    input.tools = toolsForRuntimeImage(tools, artifact);
+    if (verifiedImageInventoryAvailable(artifact))
+      input.tools = toolsForRuntimeImage(tools, artifact);
   } catch (error) {
     imageArtifact.value = undefined;
     imageProblem.value = asProblem(error);
@@ -1662,7 +1665,7 @@ onBeforeUnmount(() => {
                       <StatusBadge
                         class="selected-image__badge"
                         :state="
-                          imageArtifact
+                          imageInventoryReady
                             ? 'ACCEPTED'
                             : imageProblem
                               ? 'CONFLICT'

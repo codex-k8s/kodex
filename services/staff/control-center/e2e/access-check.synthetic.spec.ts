@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test";
-import type { EffectiveAccessQuery } from "../src/shared/api/generated/openapi/types.gen";
-import { forwardSyntheticStaticRequest } from "./synthetic-runtime-route";
+import type {
+  AccessRole,
+  EffectiveAccessQuery,
+  SimulateAccessInput,
+} from "../src/shared/api/generated/openapi/types.gen";
+import {
+  forwardSyntheticStaticRequest,
+  syntheticRuntimeConfig,
+} from "./synthetic-runtime-route";
 
 test("effective access shows applicable permissions and the narrow creation control opens the role binding", async ({
   page,
@@ -15,6 +22,10 @@ test("effective access shows applicable permissions and the narrow creation cont
   await page.route("https://kodex.test/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.pathname === "/config/runtime-config.json") {
+      await route.fulfill({ json: syntheticRuntimeConfig() });
+      return;
+    }
     if (url.pathname === "/e2e/fixtures/access-check.json") {
       const actor = url.searchParams.get("actor") ?? "owner";
       const foreign = url.searchParams.has("foreign");
@@ -33,6 +44,22 @@ test("effective access shows applicable permissions and the narrow creation cont
             purpose: "",
           },
           permissions,
+        },
+      });
+      return;
+    }
+    if (url.pathname === "/api/v1/administration/access/subjects") {
+      await route.fulfill({
+        json: {
+          items: [
+            {
+              ref: "owner",
+              kind: "USER",
+              displayName: "owner",
+              active: true,
+              oidcGroupRefs: [],
+            },
+          ],
         },
       });
       return;
@@ -110,5 +137,109 @@ test("effective access shows applicable permissions and the narrow creation cont
   await expect(page.getByRole("dialog")).toBeVisible();
   await expect(page.getByRole("dialog").locator("h2")).toContainText("привязк");
   expect(queries).toBe(4);
+  await page.unrouteAll({ behavior: "wait" });
+});
+
+test("симуляция сохранённой роли сравнивает действующие права выбранной области", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const timestamp = "2026-12-01T10:00:00Z";
+  const subject = {
+    ref: "subject_member",
+    kind: "USER",
+    displayName: "Сотрудник",
+    active: true,
+    oidcGroupRefs: [],
+  };
+  const role: AccessRole = {
+    ref: "role_member",
+    version: 1,
+    kind: "CUSTOM",
+    state: "ACTIVE",
+    currentVersion: {
+      ref: "role_member_v1",
+      roleRef: "role_member",
+      revision: 1,
+      name: "Участник",
+      description: "",
+      permissionKeys: ["project.view", "artifact.manage", "run.cancel.any"],
+      allowedScopes: ["PROJECT"],
+      changeComment: "",
+      createdAt: timestamp,
+      createdBy: { ref: "user_owner", displayName: "Владелец" },
+    },
+    bindingCount: 0,
+    updatedAt: timestamp,
+  };
+  await page.route("https://kodex.test/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/config/runtime-config.json") {
+      await route.fulfill({ json: syntheticRuntimeConfig() });
+      return;
+    }
+    if (url.pathname === "/e2e/fixtures/access-check.json") {
+      await route.fulfill({
+        json: {
+          subject,
+          project: { ref: "prj_owned", name: "Тестовый проект", purpose: "" },
+          permissions: [
+            {
+              key: "project.view",
+              allowedScopes: ["PROJECT"],
+              resourceKinds: ["PROJECT"],
+              risk: "READ",
+            },
+          ],
+        },
+      });
+      return;
+    }
+    if (url.pathname === "/api/v1/administration/access/roles") {
+      await route.fulfill({ json: { items: [role] } });
+      return;
+    }
+    if (url.pathname === "/fixture/simulate") {
+      const input = route.request().postDataJSON() as SimulateAccessInput;
+      expect(input.role).toEqual({
+        permissionKeys: ["project.view"],
+        allowedScopes: ["PROJECT"],
+      });
+      expect(input.binding.scope).toEqual({
+        kind: "PROJECT",
+        projectRef: "prj_owned",
+      });
+      const common = {
+        permissionKey: input.permissionKey,
+        target: input.target,
+        explanation: [],
+      };
+      await route.fulfill({
+        json: {
+          subject,
+          current: { ...common, decision: "DENIED" },
+          simulated: { ...common, decision: "ALLOWED" },
+          evaluatedAt: timestamp,
+        },
+      });
+      return;
+    }
+    await forwardSyntheticStaticRequest(route);
+  });
+  await page.goto("/e2e/fixtures/access-check.html");
+  await page.getByRole("button", { name: "Симулировать" }).click();
+  await page
+    .getByRole("combobox", { name: "Действие" })
+    .selectOption("project.view");
+  await page.getByRole("button", { name: "Предлагаемая роль" }).click();
+  await page.getByRole("option", { name: /^Участник v1/ }).click();
+  await expect(
+    page.getByText(
+      "В сравнении учитываются действующие полномочия роли для выбранной области.",
+    ),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Сравнить без сохранения" }).click();
+  await expect(page.getByText("Разрешено", { exact: true })).toBeVisible();
+  await expect(page.getByText("Запрещено", { exact: true })).toBeVisible();
   await page.unrouteAll({ behavior: "wait" });
 });

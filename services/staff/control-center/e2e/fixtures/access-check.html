@@ -10,11 +10,15 @@
     <script type="module">
       import { createApp, h, ref } from "vue";
       import { i18n } from "../../src/app/i18n/index";
+      import { configureApiClient } from "../../src/shared/api/client";
+      import { loadRuntimeConfig } from "../../src/shared/config/runtime";
       import BindingEditorDialog from "../../src/features/access/components/BindingEditorDialog.vue";
       import BindingsPanel from "../../src/features/access/components/BindingsPanel.vue";
       import EffectiveAccessPanel from "../../src/features/access/components/EffectiveAccessPanel.vue";
       import "../../src/app/styles/base.css";
 
+      await loadRuntimeConfig();
+      configureApiClient();
       const fixture = await (
         await fetch("/e2e/fixtures/access-check.json" + location.search)
       ).json();
@@ -30,6 +34,7 @@
       createApp({
         setup() {
           const effective = ref();
+          const simulation = ref();
           const creating = ref(false);
           async function query(input) {
             const response = await fetch("/fixture/effective", {
@@ -39,6 +44,14 @@
             });
             effective.value = await response.json();
           }
+          async function simulate(input) {
+            const response = await fetch("/fixture/simulate", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(input),
+            });
+            simulation.value = await response.json();
+          }
           return () =>
             h("main", [
               h(EffectiveAccessPanel, {
@@ -47,6 +60,8 @@
                 initialSubjectRef: fixture.subject.ref,
                 effective: effective.value,
                 onQuery: query,
+                simulation: simulation.value,
+                onSimulate: simulate,
               }),
               h(BindingsPanel, {
                 bindings: [],
