@@ -3,6 +3,7 @@ import {
   validWorkflowDAG,
   workflowEvidenceProfileSteps,
   validWorkflowRequirements,
+  workflowArtifactFileNameIssue,
   validWorkflowKey,
   workflowModeSteps,
   newWorkflowStepKey,
@@ -254,29 +255,32 @@ describe("условия автоматического процесса", () =>
     expect(validWorkflowRequirements([item, item], ["code"])).toBe(false);
   });
   it.each([
-    "result.md",
-    "workspace-write-result.json",
-    "../report.md",
-    "report\n.md",
-    "я".repeat(81),
-  ])(
-    "не выдаёт служебный или недопустимый файл за результат: %s",
-    (fileName) => {
-      expect(
-        validWorkflowRequirements(
-          [
-            {
-              key: "file",
-              kind: "ARTIFACT",
-              fileName,
-              mediaType: "text/markdown",
-            },
-          ],
-          [],
-        ),
-      ).toBe(false);
-    },
-  );
+    ["", "required"],
+    ["result.md", "reserved"],
+    ["workspace-write-result.json", "reserved"],
+    [".", "format"],
+    ["..", "format"],
+    ["../report.md", "format"],
+    ["report\n.md", "format"],
+    ["я".repeat(81), "format"],
+    ["triage.md", undefined],
+    ["я".repeat(80), undefined],
+  ])("показывает причину отклонения имени файла %s: %s", (fileName, issue) => {
+    expect(workflowArtifactFileNameIssue(fileName)).toBe(issue);
+    expect(
+      validWorkflowRequirements(
+        [
+          {
+            key: "file",
+            kind: "ARTIFACT",
+            fileName,
+            mediaType: "text/markdown",
+          },
+        ],
+        [],
+      ),
+    ).toBe(issue === undefined);
+  });
   it("создаёт уникальные ключи, но не выдумывает рёбра и не меняет исходный черновик", () => {
     const source = [
       { key: "step-1", humanGate: true, approvalTimeoutSeconds: 90 },

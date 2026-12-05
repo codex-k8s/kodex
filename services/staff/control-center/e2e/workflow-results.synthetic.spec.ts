@@ -81,7 +81,24 @@ for (const width of [1440, 390]) {
       .getByRole("combobox", { name: "Тип результата", exact: true })
       .selectOption("ARTIFACT");
     await expect(save).toBeDisabled();
-    await review.getByLabel("Имя файла", { exact: true }).fill("review.md");
+    const fileName = review.getByLabel("Имя файла", { exact: true });
+    await expect(fileName).toHaveAccessibleDescription(
+      "Укажите имя отдельного файла, например triage.md.",
+    );
+    await fileName.fill("result.md");
+    await expect(save).toBeDisabled();
+    await expect(fileName).toHaveAttribute("aria-invalid", "true");
+    await expect(fileName).toHaveAccessibleDescription(
+      "Это имя используется платформой. Укажите другое имя, например triage.md.",
+    );
+    await fileName.fill("outbox/review.md");
+    await expect(save).toBeDisabled();
+    await expect(fileName).toHaveAccessibleDescription(
+      "Укажите имя файла без пути. Максимальная длина — 160 байт.",
+    );
+    await fileName.fill("review.md");
+    await expect(fileName).not.toHaveAttribute("aria-invalid", "true");
+    await expect(fileName).toHaveAccessibleDescription("");
     await expect(save).toBeEnabled();
     expect(await page.locator("[data-test-draft]").textContent()).not.toContain(
       "subjectStepKey",

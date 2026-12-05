@@ -2,6 +2,7 @@
 import { computed, nextTick, useId } from "vue";
 import { nativeWorkflowEvidenceProfile } from "@/shared/api/workflow-pdlc";
 import {
+  workflowArtifactFileNameIssue,
   workflowItem,
   workflowResultKinds,
   newWorkflowStepKey,
@@ -42,6 +43,14 @@ const items = computed(() =>
   Array.isArray(props.requirements) && props.requirements.every(workflowItem)
     ? props.requirements
     : undefined,
+);
+const artifactFileNameIssues = computed(
+  () =>
+    items.value?.map((item) =>
+      item.kind === "ARTIFACT"
+        ? workflowArtifactFileNameIssue(text(item.fileName))
+        : undefined,
+    ) ?? [],
 );
 const dependencyChoices = computed(() => [
   ...props.predecessors,
@@ -200,20 +209,66 @@ function selectDependencies(event: Event): void {
         </select></label
       >
       <template v-if="item.kind === 'ARTIFACT'">
-        <label
-          v-for="field in ['fileName', 'mediaType']"
-          :key="field"
-          class="field"
-          ><span>{{ $t(`workflowResults.${field}`) }}</span
-          ><input
-            :id="control(index, field)"
-            :name="control(index, field)"
-            :value="text(item[field])"
+        <div class="field">
+          <label :for="control(index, 'fileName')">{{
+            $t("workflowResults.fileName")
+          }}</label>
+          <input
+            :id="control(index, 'fileName')"
+            :name="control(index, 'fileName')"
+            :value="text(item.fileName)"
+            maxlength="160"
+            :aria-describedby="
+              artifactFileNameIssues[index]
+                ? control(index, 'fileNameIssue')
+                : undefined
+            "
+            :aria-invalid="
+              artifactFileNameIssues[index] === 'format' ||
+              artifactFileNameIssues[index] === 'reserved' ||
+              undefined
+            "
+            @input="
+              change(
+                index,
+                'fileName',
+                ($event.target as HTMLInputElement).value,
+              )
+            "
+          />
+          <small
+            :id="control(index, 'fileNameIssue')"
+            class="workflow-result-contract__file-feedback"
+            :class="{
+              'workflow-result-contract__file-error':
+                artifactFileNameIssues[index] !== 'required',
+            }"
+            role="status"
+            >{{
+              artifactFileNameIssues[index]
+                ? $t(
+                    `workflowResults.fileNameIssues.${artifactFileNameIssues[index]}`,
+                  )
+                : ""
+            }}</small
+          >
+        </div>
+        <label class="field">
+          <span>{{ $t("workflowResults.mediaType") }}</span>
+          <input
+            :id="control(index, 'mediaType')"
+            :name="control(index, 'mediaType')"
+            :value="text(item.mediaType)"
             maxlength="160"
             @input="
-              change(index, field, ($event.target as HTMLInputElement).value)
+              change(
+                index,
+                'mediaType',
+                ($event.target as HTMLInputElement).value,
+              )
             "
-        /></label>
+          />
+        </label>
       </template>
       <template v-if="item.kind === 'REPOSITORY_FILE'">
         <label
@@ -422,5 +477,11 @@ function selectDependencies(event: Event): void {
 .workflow-result-contract input {
   min-width: 0;
   max-width: 100%;
+}
+.workflow-result-contract__file-feedback:empty {
+  position: absolute;
+}
+.workflow-result-contract__file-error {
+  color: var(--danger);
 }
 </style>

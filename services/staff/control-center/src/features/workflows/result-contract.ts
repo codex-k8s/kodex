@@ -45,6 +45,21 @@ function boundedText(value: unknown, max: number): value is string {
   );
 }
 
+export function workflowArtifactFileNameIssue(
+  value: unknown,
+): "required" | "format" | "reserved" | undefined {
+  if (value === "") return "required";
+  if (
+    !boundedText(value, 160) ||
+    /[/\\]/u.test(value) ||
+    value === "." ||
+    value === ".."
+  )
+    return "format";
+  if (value === "result.md" || value === "workspace-write-result.json")
+    return "reserved";
+}
+
 // Проверка формы до отправки; полномочия и доказательства проверяет сервер.
 export function validWorkflowRequirements(
   value: unknown,
@@ -70,11 +85,7 @@ export function validWorkflowRequirements(
       case "ARTIFACT":
         keys.push("fileName", "mediaType");
         if (
-          !boundedText(item.fileName, 160) ||
-          /[/\\]/u.test(item.fileName) ||
-          [".", "..", "result.md", "workspace-write-result.json"].includes(
-            item.fileName,
-          ) ||
+          workflowArtifactFileNameIssue(item.fileName) ||
           !boundedText(item.mediaType, 160)
         )
           return false;
