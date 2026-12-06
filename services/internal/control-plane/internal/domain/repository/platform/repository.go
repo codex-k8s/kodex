@@ -77,6 +77,13 @@ type ReleaseUpdate struct {
 	CheckedAt                                 time.Time
 }
 
+// ReleaseUpdateObservation carries the verified projection and the disclosure deadline of its current holder.
+// ReleaseUpdateObservation хранит проверенную проекцию и срок допуска к показу для текущего получателя.
+type ReleaseUpdateObservation struct {
+	Report     ReleaseUpdate
+	ValidUntil time.Time
+}
+
 // MaximumArtifactBytes is the 512 MiB artifact-size ceiling available to upload/policy adapters;
 // declaring it does not bound a Reader automatically.
 // MaximumArtifactBytes — предел размера артефакта 512 МиБ для адаптеров загрузки и политики;
@@ -1155,6 +1162,9 @@ type Repository interface {
 	// GetAdministration возвращает scoped-наблюдение установки, ядра, помощника, адаптеров и инцидентов;
 	// это не команда ремонта инфраструктуры или полное live-доказательство готовности.
 	GetAdministration(context.Context, value.Principal) (Administration, error)
+	// GetReleaseUpdateObservation reads only the authorized release card with its disclosure deadline.
+	// GetReleaseUpdateObservation читает только доступную карточку релиза вместе со сроком допуска к показу.
+	GetReleaseUpdateObservation(context.Context, value.Principal) (ReleaseUpdateObservation, error)
 	// ListAuditEvents pages owner-visible audit records under typed resource/project filters, without
 	// treating caller-provided event text as evidence of an effect.
 	// ListAuditEvents возвращает страницы доступных владельцу audit-записей под типизированными фильтрами

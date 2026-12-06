@@ -265,6 +265,127 @@ function fullRun(ref: string, sequence: number): Run {
 }
 
 describe("browser-session realtime multiplexer", () => {
+  it("обновляет защищённую карточку релиза в текущем сокете, закрывает просроченный снимок и пересоединяет наблюдение", async () => {
+    const store = useRealtimeStore();
+    const changed = vi.fn();
+    store.openPlatform();
+    const stop = store.watchReleaseUpdate(changed);
+    async function ready(socket: FakeWebSocket, capable: boolean) {
+      socket.open();
+      socket.message({
+        type: "PLATFORM_READY",
+        requestRef: requestRef(socket),
+        streamKind: "PLATFORM",
+        streamRef: "PLATFORM",
+        cursor: 0,
+        availableKinds: [],
+      });
+      socket.message({
+        type: "SESSION_READY",
+        requestRef: requestRef(socket),
+        ...(capable ? { releaseUpdateWatch: true } : {}),
+        streams: [{ streamKind: "PLATFORM", streamRef: "PLATFORM", cursor: 0 }],
+      });
+      await flushProcessing();
+    }
+    await flushProcessing();
+    const legacy = socketAt(0);
+    await ready(legacy, false);
+    expect(legacy.sent).toHaveLength(1);
+    expect(changed).not.toHaveBeenCalled();
+
+    store.refreshSession();
+    await flushProcessing();
+    const socket = socketAt(1);
+    await ready(socket, true);
+    const current = sent(socket, 1);
+    expect(current).toEqual({
+      type: "WATCH_RELEASE_UPDATE",
+      requestRef: current.requestRef,
+    });
+    socket.message({
+      type: "RELEASE_UPDATE_WATCH_STATUS",
+      requestRef: "request_old_release_fixture",
+      outcome: "READY",
+      report: { status: "NOT_CHECKED" },
+    });
+    await flushProcessing();
+    expect(changed).not.toHaveBeenCalled();
+
+    const report = {
+      status: "NO_RELEASE_TAGS",
+      channel: "stable",
+      checkedAt: "2026-12-06T16:50:00.000Z",
+    };
+    const started = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(started);
+    try {
+      socket.message({
+        type: "RELEASE_UPDATE_WATCH_STATUS",
+        requestRef: current.requestRef,
+        outcome: "READY",
+        report,
+        validUntil: new Date(started + 1234).toISOString(),
+      });
+      await flushProcessing();
+      expect(changed).toHaveBeenLastCalledWith(report);
+      const expiry = [...scheduled.values()].find(
+        (timer) => timer.delay === 1234,
+      );
+      expect(expiry).toBeDefined();
+      now.mockReturnValue(started + 1234);
+      expiry?.callback();
+      expect(changed).toHaveBeenLastCalledWith(null);
+    } finally {
+      now.mockRestore();
+    }
+    socket.message({
+      type: "RELEASE_UPDATE_WATCH_STATUS",
+      requestRef: current.requestRef,
+      outcome: "READY",
+      report: { ...report, channel: "rc" },
+    });
+    await flushProcessing();
+    expect(changed).toHaveBeenLastCalledWith({ ...report, channel: "rc" });
+    store.refreshSession();
+    expect(changed).toHaveBeenLastCalledWith(null);
+    await flushProcessing();
+    const rejoined = socketAt(2);
+    await ready(rejoined, true);
+    const latest = sent(rejoined, 1);
+    expect(latest.requestRef).not.toBe(current.requestRef);
+    rejoined.message({
+      type: "RELEASE_UPDATE_WATCH_STATUS",
+      requestRef: latest.requestRef,
+      outcome: "READY",
+      report: { status: "NOT_CHECKED" },
+    });
+    await flushProcessing();
+    expect(changed).toHaveBeenLastCalledWith({ status: "NOT_CHECKED" });
+    rejoined.message({
+      type: "RELEASE_UPDATE_WATCH_STATUS",
+      requestRef: latest.requestRef,
+      outcome: "FORBIDDEN",
+    });
+    await flushProcessing();
+    expect(changed).toHaveBeenLastCalledWith(null);
+    stop();
+    expect(sent(rejoined, 2)).toEqual({
+      type: "UNWATCH_RELEASE_UPDATE",
+      requestRef: latest.requestRef,
+    });
+    rejoined.message({
+      type: "RELEASE_UPDATE_WATCH_STATUS",
+      requestRef: latest.requestRef,
+      outcome: "READY",
+      report,
+    });
+    await flushProcessing();
+    expect(changed).toHaveBeenLastCalledWith(null);
+    expect(rejoined.readyState).toBe(FakeWebSocket.OPEN);
+    store.closeAll();
+  });
+
   it("наблюдает только открытую область Telegram, восстанавливает её и игнорирует запоздалый кадр", async () => {
     const store = useRealtimeStore();
     const shared = vi.fn();

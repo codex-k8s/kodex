@@ -1437,6 +1437,16 @@ func (service *Service) GetAdministration(ctx context.Context, p value.Principal
 	return service.repository.GetAdministration(ctx, p)
 }
 
+// GetReleaseUpdateObservation resolves the principal before asking the owner for the narrow protected view.
+// GetReleaseUpdateObservation разрешает субъекта перед чтением его узкого защищённого представления у владельца.
+func (service *Service) GetReleaseUpdateObservation(ctx context.Context, p value.Principal) (repository.ReleaseUpdateObservation, error) {
+	p, err := service.principal(ctx, p)
+	if err != nil {
+		return repository.ReleaseUpdateObservation{}, err
+	}
+	return service.repository.GetReleaseUpdateObservation(ctx, p)
+}
+
 // ListAuditEvents resolves the principal before paging audit records with the given filter, preserving the repository's visibility and cursor boundary.
 // ListAuditEvents разрешает субъекта перед чтением страниц записей аудита с фильтром, сохраняя границу видимости и курсора репозитория.
 func (service *Service) ListAuditEvents(ctx context.Context, p value.Principal, filter query.Filter) ([]entity.AuditEvent, string, error) {

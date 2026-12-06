@@ -21,6 +21,7 @@ import type {
   RunGraph,
   RuntimeEnvironmentSet,
   SpeechTranscriptionAvailability,
+  ReleaseUpdateStatus,
 } from "@/shared/api/generated/openapi/types.gen";
 import type { PlatformResourceKind } from "@/shared/api/generated/asyncapi/PlatformResourceKind";
 import type { TelegramChannelWatchStatus } from "@/shared/api/generated/asyncapi/TelegramChannelWatchStatus";
@@ -41,6 +42,7 @@ import {
 } from "@/shared/api/problem";
 import { requestRealtimeTicket } from "./ticket";
 import { retireWebSocket } from "./socket-lifecycle";
+import { decodeReleaseUpdateObservation } from "./release-update-observation";
 
 export type StreamState = "connecting" | "live" | "offline" | "recovering";
 
@@ -68,6 +70,7 @@ interface SessionConnection {
   resumeRunRefs?: Set<string>;
   resumeReady?: boolean;
   telegramChannelWatchSupported?: boolean;
+  releaseUpdateWatchSupported?: boolean;
   attempt: number;
   stopped: boolean;
 }
@@ -78,6 +81,13 @@ interface TelegramChannelWatch {
   notify: (status: TelegramChannelWatchStatus) => void;
   socket?: WebSocket;
   requestRef?: string;
+}
+
+interface ReleaseUpdateWatch {
+  notify: (report: ReleaseUpdateStatus | null) => void;
+  socket?: WebSocket;
+  requestRef?: string;
+  expiryTimer?: number;
 }
 
 type PlatformKind = PlatformResourceKind;
@@ -244,6 +254,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
   const session: SessionConnection = { attempt: 0, stopped: false };
   let platformWanted = false;
   let telegramChannel: TelegramChannelWatch | undefined;
+  let releaseUpdate: ReleaseUpdateWatch | undefined;
   let platformSnapshotReady = false;
   let platformBootstrapCursor: number | undefined;
   const platform = usePlatformStore();
@@ -294,6 +305,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     session.attempt = 0;
     clearResumeTimer();
     subscribeTelegramChannel();
+    subscribeReleaseUpdate();
     for (const [runRef, active] of activeRuns)
       if (active.recoveryPending) scheduleRunRecovery(runRef);
   }
@@ -386,6 +398,103 @@ export const useRealtimeStore = defineStore("realtime", () => {
           requestRef: watch.requestRef,
         });
     };
+  }
+
+  function subscribeReleaseUpdate(): void {
+    const watch = releaseUpdate;
+    const socket = session.socket;
+    if (
+      !watch ||
+      !socket ||
+      watch.socket === socket ||
+      !session.releaseUpdateWatchSupported ||
+      !sessionResumeConfirmed()
+    )
+      return;
+    const ref = requestRef();
+    if (send({ type: "WATCH_RELEASE_UPDATE", requestRef: ref })) {
+      watch.socket = socket;
+      watch.requestRef = ref;
+    }
+  }
+
+  function clearReleaseUpdateExpiry(watch: ReleaseUpdateWatch): void {
+    if (watch.expiryTimer !== undefined) window.clearTimeout(watch.expiryTimer);
+    watch.expiryTimer = undefined;
+  }
+
+  function watchReleaseUpdate(
+    notify: ReleaseUpdateWatch["notify"],
+  ): () => void {
+    const watch: ReleaseUpdateWatch = { notify };
+    if (releaseUpdate) clearReleaseUpdateExpiry(releaseUpdate);
+    releaseUpdate = watch;
+    subscribeReleaseUpdate();
+    return () => {
+      if (releaseUpdate !== watch) return;
+      releaseUpdate = undefined;
+      clearReleaseUpdateExpiry(watch);
+      if (watch.socket === session.socket && watch.requestRef)
+        send({ type: "UNWATCH_RELEASE_UPDATE", requestRef: watch.requestRef });
+    };
+  }
+
+  function releaseUpdateDisconnected(socket: WebSocket): void {
+    const watch = releaseUpdate;
+    if (!watch || watch.socket !== socket) return;
+    clearReleaseUpdateExpiry(watch);
+    watch.socket = undefined;
+    watch.requestRef = undefined;
+    watch.notify(null);
+  }
+
+  function expireReleaseUpdate(
+    watch: ReleaseUpdateWatch,
+    deadline: number,
+  ): void {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      watch.notify(null);
+      return;
+    }
+    watch.expiryTimer = window.setTimeout(
+      () => {
+        if (releaseUpdate === watch && watch.socket === session.socket)
+          expireReleaseUpdate(watch, deadline);
+      },
+      Math.min(remaining, 2_147_483_647),
+    );
+  }
+
+  function applyReleaseUpdateEnvelope(
+    socket: WebSocket,
+    envelope: Record<string, unknown>,
+  ): void {
+    const watch = releaseUpdate;
+    if (
+      !watch ||
+      watch.socket !== socket ||
+      watch.requestRef !== envelope.requestRef
+    )
+      return;
+    const observation = decodeReleaseUpdateObservation(envelope);
+    if (!observation) {
+      failProtocol(socket, "INVALID_RELEASE_UPDATE_WATCH_STATUS");
+      return;
+    }
+    if (observation.outcome === "UNSUPPORTED") return;
+    clearReleaseUpdateExpiry(watch);
+    if (observation.outcome !== "READY") {
+      watch.notify(null);
+      return;
+    }
+    const deadline = observation.validUntil;
+    if (deadline !== undefined && deadline <= Date.now()) {
+      watch.notify(null);
+      return;
+    }
+    watch.notify(observation.report);
+    if (deadline !== undefined) expireReleaseUpdate(watch, deadline);
   }
 
   function subscribeRun(runRef: string): void {
@@ -979,6 +1088,8 @@ export const useRealtimeStore = defineStore("realtime", () => {
         session.resumeReady = true;
         session.telegramChannelWatchSupported =
           envelope.telegramChannelWatch === true;
+        session.releaseUpdateWatchSupported =
+          envelope.releaseUpdateWatch === true;
         session.resumeRunRefs = undefined;
         completeSessionResume();
       }
@@ -1005,6 +1116,10 @@ export const useRealtimeStore = defineStore("realtime", () => {
         return;
       }
       watch.notify(status);
+      return;
+    }
+    if (envelope.type === "RELEASE_UPDATE_WATCH_STATUS") {
+      applyReleaseUpdateEnvelope(socket, envelope);
       return;
     }
     // Heartbeat не имеет requestRef: его область задают текущий socket и
@@ -1099,6 +1214,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
       session.resumeRunRefs = new Set(runs.map(({ runRef }) => runRef));
       session.resumeReady = false;
       session.telegramChannelWatchSupported = false;
+      session.releaseUpdateWatchSupported = false;
       send({
         type: "SESSION_RESUME",
         requestRef: sessionRequestRef,
@@ -1155,6 +1271,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     });
     socket.addEventListener("close", () => {
       if (session.socket !== socket) return;
+      releaseUpdateDisconnected(socket);
       clearRunRecoveries();
       clearHandshakeTimer();
       clearResumeTimer();
@@ -1269,12 +1386,20 @@ export const useRealtimeStore = defineStore("realtime", () => {
     session.resumeRunRefs = undefined;
     session.resumeReady = false;
     session.attempt = 0;
-    if (socket) retireWebSocket(socket, reason);
+    if (socket) {
+      releaseUpdateDisconnected(socket);
+      retireWebSocket(socket, reason);
+    }
   }
 
   function closeAll(): void {
     session.stopped = true;
     telegramChannel = undefined;
+    if (releaseUpdate) {
+      clearReleaseUpdateExpiry(releaseUpdate);
+      releaseUpdate.notify(null);
+      releaseUpdate = undefined;
+    }
     clearRunRecoveries();
     activeRuns.clear();
     runConsumers.clear();
@@ -1345,6 +1470,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     platformSequence,
     maintenanceChangeSequence,
     watchTelegramChannel,
+    watchReleaseUpdate,
     openRun,
     closeRun,
     acquireRun,

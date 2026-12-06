@@ -2,6 +2,7 @@
 
 import type { SessionReadyEnvelope } from "./SessionReadyEnvelope";
 import type { TelegramChannelStatusEnvelope } from "./TelegramChannelStatusEnvelope";
+import type { ReleaseUpdateWatchStatusEnvelope } from "./ReleaseUpdateWatchStatusEnvelope";
 import type { PlatformSnapshotEnvelope } from "./PlatformSnapshotEnvelope";
 import type { PlatformCursorEnvelope } from "./PlatformCursorEnvelope";
 import type { PlatformReadyEnvelope } from "./PlatformReadyEnvelope";
@@ -18,6 +19,7 @@ import type { SessionProblemEnvelope } from "./SessionProblemEnvelope";
 export type SessionStream =
   | SessionReadyEnvelope
   | TelegramChannelStatusEnvelope
+  | ReleaseUpdateWatchStatusEnvelope
   | PlatformSnapshotEnvelope
   | PlatformCursorEnvelope
   | PlatformReadyEnvelope
