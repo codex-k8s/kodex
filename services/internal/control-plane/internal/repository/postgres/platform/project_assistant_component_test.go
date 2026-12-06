@@ -99,6 +99,12 @@ func assertProjectAssistantPurgeGraph(t *testing.T, ctx context.Context, pool *p
 	}
 	t.Logf("project purge graph: nodes=%d digest=%s edges=%d digest=%s", nodes, nodeDigest, edges, edgeDigest)
 	switch version {
+	case runtimeImagePurgeFixtureVersion:
+		if nodes != 143 || nodeDigest != "66c36c0a538909f80abca94da7795f40" ||
+			edges != 381 || edgeDigest != "fb78354e8b749fbafd30147f8bd24fb7" {
+			t.Fatal("current project purge graph differs from its verified catalog")
+		}
+		assertWorkspaceReleaseCatalog(t, ctx, admin, version, true)
 	case 20261111000200:
 		if nodes != 111 || nodeDigest != "3eb558fae167872ba6bd17bc68f7a303" || edges != 308 ||
 			edgeDigest != "d6aa5b9aa21c5e065c3106f2a6119e0f" || serverEdges != 284 || serverDigest != "6bf6ad76d8c7ae66e07f75ecf719fdd6" {

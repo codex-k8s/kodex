@@ -52,8 +52,8 @@ func TestWorkflowExceptionContextMigrationProofComponent(t *testing.T) {
 					t.Fatal("apply disposable rework schema drift", err)
 				}
 			}
-			if version == workflowFileProvenanceFixtureVersion {
-				assertWorkflowFileProvenanceCatalog(t, ctx, conn, fixture.rejected == "")
+			if usesWorkspaceReleaseCatalog(version) {
+				assertWorkspaceReleaseCatalog(t, ctx, conn, version, fixture.rejected == "")
 				return
 			}
 			actual, proof := readWorkspaceVolumeSchemaProof(t, ctx, conn)
