@@ -105,6 +105,7 @@ test-release-update-discovery:
 .PHONY: test-portable-wizard
 test-portable-wizard:
 	@timeout 360s python3 -B tools/install/test_portable_wizard.py
+	@timeout 30s python3 -B tools/install/test_portable_storage_probe.py
 
 .PHONY: test-model-catalog-authority-delivery
 test-model-catalog-authority-delivery: check-go-toolchain
