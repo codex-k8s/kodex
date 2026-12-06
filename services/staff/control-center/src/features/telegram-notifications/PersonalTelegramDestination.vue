@@ -13,7 +13,10 @@ import {
   validChatID,
 } from "./personal-destination-api";
 
-const props = defineProps<{ projectRef: string }>();
+const props = withDefaults(
+  defineProps<{ projectRef: string; active?: boolean }>(),
+  { active: true },
+);
 const emit = defineEmits<{
   connection: [value: ConnectionChoice | undefined];
   saving: [value: boolean];
@@ -37,6 +40,7 @@ const chat = ref("");
 const token = ref("");
 let timer: ReturnType<typeof setTimeout> | undefined;
 let checks = 0;
+let readRequest: AbortController | undefined;
 const checking = computed(() => destination.value?.state === "CHECKING");
 const needsToken = computed(() => !destination.value?.credentialConfigured);
 const showForm = computed(
@@ -47,6 +51,7 @@ const showForm = computed(
 );
 const canSubmit = computed(
   () =>
+    props.active &&
     showForm.value &&
     !loading.value &&
     !saving.value &&
@@ -69,8 +74,16 @@ function clearCheckTimer() {
   timer = undefined;
 }
 
-function stop() {
+function pauseReading() {
   clearCheckTimer();
+  readRequest?.abort();
+  readRequest = undefined;
+  loading.value = false;
+  refreshing.value = false;
+}
+
+function stop() {
+  pauseReading();
   chat.value = "";
   token.value = "";
   emit("connection", undefined);
@@ -82,7 +95,7 @@ onScopeDispose(() => scope.abort());
 function queueCheck(reset = false) {
   clearCheckTimer();
   if (reset) checks = 0;
-  if (scopeEnded() || !checking.value) return;
+  if (scopeEnded() || !props.active || !checking.value) return;
   if (checks >= 42) {
     checkTimedOut.value = true;
     return;
@@ -95,7 +108,17 @@ function queueCheck(reset = false) {
 }
 
 async function load(background = false) {
-  if (scopeEnded() || loading.value || saving.value || refreshing.value) return;
+  if (
+    scopeEnded() ||
+    !props.active ||
+    loading.value ||
+    saving.value ||
+    refreshing.value
+  )
+    return;
+  const request = new AbortController();
+  readRequest = request;
+  const readSignal = AbortSignal.any([signal, request.signal]);
   if (background) refreshing.value = true;
   else {
     loading.value = true;
@@ -103,16 +126,17 @@ async function load(background = false) {
     checkTimedOut.value = false;
   }
   try {
-    const current = await readPersonalDestination(props.projectRef, signal);
-    if (scopeEnded()) return;
+    const current = await readPersonalDestination(props.projectRef, readSignal);
+    if (readSignal.aborted) return;
     const wasChecking = checking.value;
     destination.value = current;
+    if (!background || !checked.value || wasChecking)
+      chat.value = current?.chatId ?? "";
     checked.value = true;
     problem.value = undefined;
-    if (!background || wasChecking) chat.value = current?.chatId ?? "";
     if (wasChecking && current?.state !== "CHECKING") emit("changed");
   } catch (error) {
-    if (scopeEnded()) return;
+    if (readSignal.aborted) return;
     const failure = asProblem(error);
     if (["forbidden", "unauthorized", "not-found"].includes(failure.kind)) {
       destination.value = undefined;
@@ -122,7 +146,8 @@ async function load(background = false) {
     }
     problem.value = failure;
   } finally {
-    if (!scopeEnded()) {
+    if (!readSignal.aborted && readRequest === request) {
+      readRequest = undefined;
       loading.value = false;
       refreshing.value = false;
       queueCheck(!background);
@@ -134,6 +159,7 @@ async function change(disable: boolean) {
   const current = destination.value;
   if (
     scopeEnded() ||
+    !props.active ||
     saving.value ||
     loading.value ||
     refreshing.value ||
@@ -188,7 +214,14 @@ function cancelEdit() {
   token.value = "";
 }
 
-void load();
+watch(
+  () => props.active,
+  (active) => {
+    if (active) void load(checked.value);
+    else pauseReading();
+  },
+  { immediate: true, flush: "sync" },
+);
 </script>
 
 <template>

@@ -38,7 +38,7 @@ async function settle() {
   for (let index = 0; index < 8; index++) await Promise.resolve();
   await nextTick();
 }
-function fixture() {
+function fixture(initiallyVisible = true) {
   const port = {
     readSubscription: vi
       .fn<TelegramNotificationsAPI["readSubscription"]>()
@@ -59,11 +59,18 @@ function fixture() {
   const scope = effectScope();
   scopes.push(scope);
   const project = ref("prj_fixture01");
+  const visible = ref(initiallyVisible);
   const state = scope.run(() =>
-    useTelegramNotifications(() => project.value, port),
+    useTelegramNotifications(
+      () => project.value,
+      port,
+      undefined,
+      undefined,
+      () => visible.value,
+    ),
   );
   if (!state) throw new Error("Telegram fixture scope is unavailable");
-  return { state, project, port, scope };
+  return { state, project, port, scope, visible };
 }
 beforeEach(() => {
   resetOwnerRequests();
@@ -103,7 +110,7 @@ describe("Подписка Telegram: owner lifecycle UI", () => {
     await vi.advanceTimersByTimeAsync(60000);
     expect(port.saveSubscription).toHaveBeenCalledOnce();
   });
-  it("сохраняет ввод и прежний OCC при polling новой версии; явное чтение снимает конфликт", async () => {
+  it("сохраняет ввод и прежний OCC при получении новой версии из потока; явное чтение снимает конфликт", async () => {
     const { state, port } = fixture();
     await settle();
     state.hours.value = 48;
@@ -112,7 +119,8 @@ describe("Подписка Telegram: owner lifecycle UI", () => {
       subscription: { ...current, version: 3 },
       canManage: true,
     });
-    await vi.advanceTimersByTimeAsync(15000);
+    state.reconcile();
+    await settle();
     expect(state.stale.value).toBe(true);
     expect(state.hours.value).toBe(48);
     expect(state.events.value).toEqual(["FAILED"]);
@@ -132,7 +140,8 @@ describe("Подписка Telegram: owner lifecycle UI", () => {
       >();
     port.readSubscription.mockReturnValueOnce(pending.promise);
     state.events.value = ["FAILED"];
-    await vi.advanceTimersByTimeAsync(15000);
+    state.reconcile();
+    await settle();
     expect(port.readSubscription).toHaveBeenCalledTimes(2);
     expect(state.busy.value).toBe(false);
     expect(state.mayWrite.value).toBe(true);
@@ -152,7 +161,8 @@ describe("Подписка Telegram: owner lifecycle UI", () => {
     );
     await state.save(true);
     expect(state.refreshRequired.value).toBe(true);
-    await vi.advanceTimersByTimeAsync(30000);
+    state.reconcile();
+    await settle();
     await state.save(true);
     expect(port.saveSubscription).toHaveBeenCalledOnce();
     expect(state.refreshRequired.value).toBe(true);
@@ -196,6 +206,36 @@ describe("Подписка Telegram: owner lifecycle UI", () => {
     await refreshing;
     expect(state.subscription.value).toBeUndefined();
     expect(state.canManage.value).toBe(false);
+  });
+  it("читает только видимую форму, отменяет запрос при скрытии и сохраняет черновик", async () => {
+    const { state, port, visible } = fixture(false);
+    expect(port.readSubscription).not.toHaveBeenCalled();
+    visible.value = true;
+    await settle();
+    state.hours.value = 24;
+    const delayed =
+      deferred<
+        Awaited<ReturnType<TelegramNotificationsAPI["readSubscription"]>>
+      >();
+    port.readSubscription.mockReturnValueOnce(delayed.promise);
+    state.reconcile();
+    const oldSignal = port.readSubscription.mock.calls.at(-1)?.[1];
+    visible.value = false;
+    expect(oldSignal?.aborted).toBe(true);
+    state.reconcile();
+    await vi.advanceTimersByTimeAsync(31000);
+    expect(port.readSubscription).toHaveBeenCalledTimes(2);
+    delayed.resolve({
+      subscription: { ...current, version: 3 },
+      canManage: true,
+    });
+    await settle();
+    expect(state.subscription.value?.version).toBe(2);
+    visible.value = true;
+    await settle();
+    expect(state.hours.value).toBe(24);
+    await vi.advanceTimersByTimeAsync(31000);
+    expect(port.readSubscription).toHaveBeenCalledTimes(3);
   });
   it("явный unconfigured остаётся пустым состоянием, readonly не запрашивает управляемые подключения", async () => {
     const { state, port } = fixture();

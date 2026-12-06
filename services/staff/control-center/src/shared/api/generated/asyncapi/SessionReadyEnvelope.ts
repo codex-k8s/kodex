@@ -5,5 +5,6 @@ import type { StreamCursor } from "./StreamCursor";
 export interface SessionReadyEnvelope {
   type: "SESSION_READY";
   requestRef: string;
+  telegramChannelWatch?: boolean;
   streams: StreamCursor[];
 }

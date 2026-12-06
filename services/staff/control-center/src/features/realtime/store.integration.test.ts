@@ -263,6 +263,106 @@ function fullRun(ref: string, sequence: number): Run {
 }
 
 describe("browser-session realtime multiplexer", () => {
+  it("наблюдает только открытую область Telegram, восстанавливает её и игнорирует запоздалый кадр", async () => {
+    const store = useRealtimeStore();
+    const shared = vi.fn();
+    const personal = vi.fn();
+    const projectRef = "prj_fixture01";
+    store.openPlatform();
+    const stopShared = store.watchTelegramChannel(
+      projectRef,
+      "PROJECT",
+      shared,
+    );
+    async function ready(socket: FakeWebSocket, capable: boolean) {
+      socket.open();
+      socket.message({
+        type: "PLATFORM_READY",
+        requestRef: requestRef(socket),
+        streamKind: "PLATFORM",
+        streamRef: "PLATFORM",
+        cursor: 0,
+        availableKinds: [],
+      });
+      socket.message({
+        type: "SESSION_READY",
+        requestRef: requestRef(socket),
+        ...(capable ? { telegramChannelWatch: true } : {}),
+        streams: [{ streamKind: "PLATFORM", streamRef: "PLATFORM", cursor: 0 }],
+      });
+      await flushProcessing();
+    }
+    await flushProcessing();
+    const legacy = socketAt(0);
+    await ready(legacy, false);
+    expect(legacy.sent).toHaveLength(1);
+    store.refreshSession();
+    await flushProcessing();
+    const socket = socketAt(1);
+    await ready(socket, true);
+    const initial = sent(socket, 1);
+    expect(initial).toMatchObject({
+      type: "WATCH_TELEGRAM_CHANNEL",
+      projectRef,
+      audience: "PROJECT",
+    });
+    const stopPersonal = store.watchTelegramChannel(
+      projectRef,
+      "PERSONAL",
+      personal,
+    );
+    const selected = sent(socket, 2);
+    expect(selected).toMatchObject({
+      type: "WATCH_TELEGRAM_CHANNEL",
+      projectRef,
+      audience: "PERSONAL",
+    });
+    stopShared();
+    expect(socket.sent).toHaveLength(3);
+    socket.message({
+      ...initial,
+      type: "TELEGRAM_CHANNEL_STATUS",
+      status: "CHANGED",
+    });
+    socket.message({
+      ...selected,
+      type: "TELEGRAM_CHANNEL_STATUS",
+      status: "FORBIDDEN",
+    });
+    await flushProcessing();
+    expect(shared).not.toHaveBeenCalled();
+    expect(personal).toHaveBeenCalledExactlyOnceWith("FORBIDDEN");
+    store.refreshSession();
+    await flushProcessing();
+    const recovered = socketAt(2);
+    await ready(recovered, true);
+    const rejoined = sent(recovered, 1);
+    expect(rejoined).toMatchObject({
+      type: "WATCH_TELEGRAM_CHANNEL",
+      projectRef,
+      audience: "PERSONAL",
+    });
+    recovered.message({
+      ...rejoined,
+      type: "TELEGRAM_CHANNEL_STATUS",
+      status: "READY",
+    });
+    await flushProcessing();
+    expect(personal).toHaveBeenLastCalledWith("READY");
+    stopPersonal();
+    expect(sent(recovered, 2)).toEqual({
+      type: "UNWATCH_TELEGRAM_CHANNEL",
+      requestRef: rejoined.requestRef,
+    });
+    recovered.message({
+      ...rejoined,
+      type: "TELEGRAM_CHANNEL_STATUS",
+      status: "CHANGED",
+    });
+    await flushProcessing();
+    expect(personal).toHaveBeenCalledTimes(2);
+    store.closeAll();
+  });
   it("SERVER retry получает RUN_READY и восстанавливается на новом socket без HTTP resync", async () => {
     const store = useRealtimeStore(),
       platform = usePlatformStore();

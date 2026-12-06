@@ -8,7 +8,7 @@ import {
   ownerInvalidationSignal,
   ownerRequestSignal,
 } from "@/shared/api/owner-lifetime";
-import { asProblem, type AppProblem } from "@/shared/api/problem";
+import { asProblem, AppProblem } from "@/shared/api/problem";
 import { setSnapshotValue } from "@/shared/lib/snapshot-equality";
 import {
   enableProposal,
@@ -20,12 +20,13 @@ import * as api from "./api";
 
 export type TelegramNotificationsAPI = typeof api;
 
-// Состояние принадлежит одному открытому project/owner scope. Poll не заменяет ввод и OCC baseline.
+// Состояние области сохраняет черновик при переключении и сверяет версию по сигналу потока.
 export function useTelegramNotifications(
   project: () => string,
   port: TelegramNotificationsAPI = api,
   audience: () => NotificationAudience = () => "PROJECT",
   personalConnection: () => ConnectionChoice | undefined = () => undefined,
+  visible: () => boolean = () => true,
 ) {
   const subscription = ref<TelegramSubscription>();
   const baseline = ref<number>();
@@ -48,14 +49,15 @@ export function useTelegramNotifications(
   let active = !owner.aborted;
   let generation = 0;
   let request: AbortController | undefined;
-  let poll: ReturnType<typeof setInterval> | undefined;
-  let failures = 0;
+  let reconcilePending = false;
+  let draftInitialized = false;
   const stale = computed(
     () => ready.value && baseline.value !== subscription.value?.version,
   );
   const mayWrite = computed(
     () =>
       active &&
+      visible() &&
       ready.value &&
       canManage.value &&
       !busy.value &&
@@ -79,19 +81,21 @@ export function useTelegramNotifications(
     }
   });
 
-  function clear() {
+  function stopReading() {
     generation++;
     request?.abort();
     request = undefined;
-    if (poll) clearInterval(poll);
-    poll = undefined;
-    failures = 0;
+    reconcilePending = false;
+    busy.value = false;
+    saving.value = false;
+  }
+  function clear() {
+    stopReading();
+    draftInitialized = false;
     subscription.value = undefined;
     baseline.value = undefined;
     ready.value = false;
     canManage.value = false;
-    busy.value = false;
-    saving.value = false;
     problem.value = undefined;
     refreshRequired.value = false;
     saved.value = false;
@@ -123,18 +127,19 @@ export function useTelegramNotifications(
     if (interactive) busy.value = true;
     return {
       signal,
-      current: () => active && !signal.aborted && ticket === generation,
+      current: () =>
+        active && visible() && !signal.aborted && ticket === generation,
       finish: () => {
         if (ticket === generation) {
           request = undefined;
           if (interactive) busy.value = false;
+          if (reconcilePending) reconcile();
         }
       },
     };
   }
   function failed(error: unknown) {
     problem.value = asProblem(error);
-    failures++;
     if (
       ["forbidden", "unauthorized", "not-found"].includes(problem.value.kind)
     ) {
@@ -145,14 +150,11 @@ export function useTelegramNotifications(
       connections.value = [];
       ready.value = false;
     }
-    if (failures >= 3 && poll) {
-      clearInterval(poll);
-      poll = undefined;
-    }
   }
   async function refresh(explicit = true) {
     if (
       !active ||
+      !visible() ||
       busy.value ||
       (!explicit && request) ||
       !project() ||
@@ -174,16 +176,22 @@ export function useTelegramNotifications(
       if (!operation.current() || scope !== project()) return;
       const [history, choices] = await Promise.all([
         port.readDeliveries(scope, undefined, operation.signal, audience()),
-        explicit && value.canManage
+        (explicit || !canManage.value) && value.canManage
           ? port.readConnections(undefined, operation.signal)
           : Promise.resolve(undefined),
       ]);
       if (!operation.current() || scope !== project()) return;
       setSnapshotValue(subscription, value.subscription);
+      if (!refreshRequired.value) problem.value = undefined;
       canManage.value = value.canManage;
       setSnapshotValue(deliveries, history.items);
       deliveryPage.value = history.nextPageToken;
+      if (choices || !canManage.value) {
+        connections.value = choices?.items ?? [];
+        connectionPage.value = choices?.nextPageToken;
+      }
       if (explicit) {
+        draftInitialized = true;
         baseline.value = value.subscription?.version;
         connectionRef.value =
           value.subscription?.connectionRef ?? personalConnection()?.ref ?? "";
@@ -192,21 +200,32 @@ export function useTelegramNotifications(
           : ["FINISHED", "FAILED", "HUMAN_GATE"];
         hours.value = "";
         maxEffects.value = value.subscription?.maxEffects ?? "";
-        connections.value = choices?.items ?? [];
-        connectionPage.value = choices?.nextPageToken;
         refreshRequired.value = false;
       }
       ready.value = true;
-      failures = 0;
-      if (!poll)
-        poll = setInterval(() => {
-          void refresh(false);
-        }, 15000);
     } catch (error) {
       if (operation.current()) failed(error);
     } finally {
       operation.finish();
     }
+  }
+  function reconcile() {
+    if (!active || !visible() || !project() || ownerRequestSignal().aborted)
+      return;
+    reconcilePending = !!request;
+    if (!reconcilePending) void refresh(!draftInitialized);
+  }
+  function reportWatchFailure(forbidden: boolean) {
+    if (!active || !visible()) return;
+    if (forbidden) stopReading();
+    failed(
+      new AppProblem({
+        status: forbidden ? 403 : 503,
+        code: forbidden ? "FORBIDDEN" : "UNAVAILABLE",
+        kind: forbidden ? "forbidden" : "unavailable",
+        retryable: !forbidden,
+      }),
+    );
   }
   async function save(enabled: boolean) {
     if (
@@ -257,6 +276,7 @@ export function useTelegramNotifications(
       kind === "connections" ? connections.value : deliveries.value;
     if (
       !active ||
+      !visible() ||
       busy.value ||
       !ready.value ||
       !token ||
@@ -330,12 +350,13 @@ export function useTelegramNotifications(
     };
   }
   watch(
-    [project, audience],
-    () => {
-      clear();
-      if (active) void refresh();
+    [project, audience, visible],
+    ([projectRef, audienceKind, showing], previous) => {
+      if (projectRef !== previous[0] || audienceKind !== previous[1]) clear();
+      if (showing) reconcile();
+      else stopReading();
     },
-    { immediate: true },
+    { immediate: true, flush: "sync" },
   );
   return {
     subscription,
@@ -358,6 +379,8 @@ export function useTelegramNotifications(
     maxEffects,
     events,
     refresh,
+    reconcile,
+    reportWatchFailure,
     save,
     more,
     chooseConnection,

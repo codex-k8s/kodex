@@ -98,6 +98,12 @@ var (
 // Повторяется типизированный контракт, а не исполняемая логика; универсальный
 // dispatcher потерял бы отдельные типы запросов и ответов каждого метода.
 type queryClient interface {
+	// GetTelegramSubscription reads the current user's eligible subscription for exactly one project and audience.
+	// GetTelegramSubscription читает доступную текущему пользователю подписку одного проекта и выбранной области.
+	GetTelegramSubscription(context.Context, *controlplanev1.GetTelegramSubscriptionRequest, ...grpc.CallOption) (*controlplanev1.GetTelegramSubscriptionResponse, error)
+	// ListInteractionDeliveries supplies the authorized delivery history; the editor uses only a bounded first page.
+	// ListInteractionDeliveries возвращает доступную историю доставок. Редактор отслеживает первую страницу ограниченного размера.
+	ListInteractionDeliveries(context.Context, *controlplanev1.ListInteractionDeliveriesRequest, ...grpc.CallOption) (*controlplanev1.ListInteractionDeliveriesResponse, error)
 	// GetBootstrapState reads owner bootstrap/eligibility metadata under the supplied verified context; it neither transcribes audio nor configures the assistant.
 	// GetBootstrapState читает metadata первоначальной настройки и допуска в переданном проверенном контексте без транскрипции и настройки помощника.
 	GetBootstrapState(context.Context, *controlplanev1.GetBootstrapStateRequest, ...grpc.CallOption) (*controlplanev1.GetBootstrapStateResponse, error)
@@ -325,26 +331,28 @@ type runSubscription struct {
 // sessionMultiplexer owns one socket's cursors, commands and subscriptions in one event loop, with bounded queues and mutex-protected wake inspection. Worker results and atomic pending flags do not transfer authority or subscription ownership to callbacks.
 // sessionMultiplexer владеет курсорами, командами и подписками сокета в одном цикле с ограниченными очередями и защищённой mutex проверкой сигналов. Результаты работников и atomic pending не передают callbacks полномочия или владение подписками.
 type sessionMultiplexer struct {
-	server             *Server
-	ctx                context.Context
-	requestRef         string
-	localize           func(string) string
-	outbound           chan<- outboundFrame
-	commands           <-chan sessionCommand
-	readErrors         <-chan error
-	platformSignals    chan platformSignal
-	platformQueueMu    sync.Mutex
-	runSignals         chan string
-	overflow           chan struct{}
-	platformRequestRef string
-	organizationRef    string
-	projectRef         string
-	platformCursor     int64
-	platformAvailable  bool
-	platformSub        *nats.Subscription
-	assistantPageHint  assistantSnapshotPageHint
-	runs               map[string]*runSubscription
-	runRefreshOffset   int
+	server                  *Server
+	ctx                     context.Context
+	requestRef              string
+	localize                func(string) string
+	outbound                chan<- outboundFrame
+	commands                <-chan sessionCommand
+	readErrors              <-chan error
+	platformSignals         chan platformSignal
+	platformQueueMu         sync.Mutex
+	runSignals              chan string
+	overflow                chan struct{}
+	platformRequestRef      string
+	organizationRef         string
+	projectRef              string
+	platformCursor          int64
+	platformAvailable       bool
+	platformSub             *nats.Subscription
+	assistantPageHint       assistantSnapshotPageHint
+	runs                    map[string]*runSubscription
+	runRefreshOffset        int
+	telegramChannel         *telegramChannelWatch
+	lastTelegramChannelRead time.Time
 }
 
 // ServeHTTP adapts the standard handler interface to ServeSessionHTTP without adding a second authentication or stream implementation.
@@ -498,7 +506,7 @@ func (multiplexer *sessionMultiplexer) initialize(resume generated.SessionResume
 		run := multiplexer.runs[runRef]
 		streams = append(streams, generated.StreamCursor{StreamKind: generated.StreamKindRun, StreamRef: runRef, Cursor: run.cursor})
 	}
-	if !multiplexer.send(generated.SessionReadyEnvelope{Type: "SESSION_READY", RequestRef: resume.RequestRef, Streams: streams}) {
+	if !multiplexer.send(generated.SessionReadyEnvelope{Type: "SESSION_READY", RequestRef: resume.RequestRef, Streams: streams, TelegramChannelWatch: true}) {
 		return errOutboundOverflow
 	}
 	return nil
@@ -552,8 +560,8 @@ func needsPlatformBootstrap(requestedAfter, current int64, snapshotRequired bool
 	return snapshotRequired || requestedAfter != current
 }
 
-// applyCommand handles only the two typed commands, enforcing the new-root bound or unsubscribing an existing root and reporting its previous cursor. Unknown commands terminate; local unsubscribe errors are ignored rather than acknowledged as broker drain.
-// applyCommand обрабатывает только две типизированные команды, ограничивая новый корень либо отписывая существующий с его прежним курсором. Неизвестная команда завершает поток; ошибки Unsubscribe игнорируются, а не подтверждают broker drain.
+// applyCommand handles typed run and Telegram watch commands, enforcing the new-root bound or unsubscribing an existing root and reporting its previous cursor. Unknown commands terminate; local unsubscribe errors are ignored rather than acknowledged as broker drain.
+// applyCommand обрабатывает типизированные команды наблюдения запусков и Telegram, ограничивая новый корень либо отписывая существующий с его прежним курсором. Неизвестная команда завершает поток; ошибки Unsubscribe игнорируются, а не подтверждают broker drain.
 func (multiplexer *sessionMultiplexer) applyCommand(command sessionCommand) bool {
 	switch value := command.(type) {
 	case subscribeRunCommand:
@@ -573,6 +581,14 @@ func (multiplexer *sessionMultiplexer) applyCommand(command sessionCommand) bool
 			Type: "RUN_UNSUBSCRIBED", RequestRef: value.RequestRef, StreamKind: "RUN",
 			StreamRef: value.RunRef, Cursor: cursor,
 		})
+	case watchTelegramChannelCommand:
+		multiplexer.telegramChannel = &telegramChannelWatch{selector: value.WatchTelegramChannelEnvelope}
+		return multiplexer.refreshTelegramChannel(time.Now())
+	case unwatchTelegramChannelCommand:
+		if watch := multiplexer.telegramChannel; watch != nil && watch.selector.RequestRef == value.RequestRef {
+			multiplexer.telegramChannel = nil
+		}
+		return true
 	default:
 		multiplexer.terminate("INVALID_COMMAND", websocket.StatusPolicyViolation)
 		return false
@@ -1035,8 +1051,8 @@ func (multiplexer *sessionMultiplexer) drainHeartbeatWakes() (available, ok bool
 	}
 }
 
-// heartbeat drains the bounded wake prefix, reconciles the owner cursor, projects STT availability and emits heartbeat frames only for available platform/run streams. It skips same-tick delta-only revival of a failed full snapshot; the bootstrap-read error used for STT projection is ignored here.
-// heartbeat обрабатывает ограниченный префикс, сверяет курсор владельца, проецирует STT и выдаёт heartbeat только доступным потокам. В том же tick запрещено восстановление failed full snapshot одними delta; ошибка bootstrap-чтения для STT здесь игнорируется.
+// heartbeat drains the bounded wake prefix, reconciles the owner cursor, projects STT availability, reconciles the active Telegram watch and emits heartbeat frames only for available platform/run streams. It skips same-tick delta-only revival of a failed full snapshot; the bootstrap-read error used for STT projection is ignored here.
+// heartbeat обрабатывает ограниченный префикс, сверяет курсор владельца, проецирует STT, сверяет активное наблюдение Telegram и выдаёт heartbeat только доступным потокам. В том же tick запрещено восстановление failed full snapshot одними delta; ошибка bootstrap-чтения для STT здесь игнорируется.
 func (multiplexer *sessionMultiplexer) heartbeat(now time.Time) bool {
 	if available, ok := multiplexer.drainHeartbeatWakes(); !ok || !available {
 		return ok
@@ -1046,6 +1062,9 @@ func (multiplexer *sessionMultiplexer) heartbeat(now time.Time) bool {
 	}
 	bootstrap, _ := multiplexer.server.query.GetBootstrapState(multiplexer.ctx, &controlplanev1.GetBootstrapStateRequest{})
 	availability := multiplexer.server.projectSpeechAvailability(multiplexer.ctx, bootstrap.GetState().GetSpeechTranscription())
+	if !multiplexer.refreshTelegramChannel(now) {
+		return false
+	}
 	if multiplexer.platformAvailable && !multiplexer.send(generated.StreamHeartbeatEnvelope{
 		Type: "STREAM_HEARTBEAT", StreamKind: generated.StreamKindPlatform,
 		StreamRef: platformStreamRef, Cursor: multiplexer.platformCursor, ServerTime: now.UTC().Format(time.RFC3339Nano),
@@ -1281,8 +1300,8 @@ func readSessionCommand(ctx context.Context, connection *websocket.Conn) (sessio
 	return decodeSessionCommand(payload)
 }
 
-// decodeSessionCommand selects only SUBSCRIBE_RUN/UNSUBSCRIBE_RUN, then applies unknown-field/trailing-value rejection and reference/cursor checks. It does not consume authority or reject duplicate JSON keys by itself.
-// decodeSessionCommand выбирает только SUBSCRIBE_RUN/UNSUBSCRIBE_RUN, затем отклоняет неизвестные поля, лишнее значение и неверные ссылки и курсоры. Полномочия не расходуются, повторные JSON-ключи сами по себе не запрещаются.
+// decodeSessionCommand selects known run and Telegram watch commands, then applies unknown-field/trailing-value rejection and reference/cursor checks. It does not consume authority or reject duplicate JSON keys by itself.
+// decodeSessionCommand выбирает известные команды наблюдения запусков и Telegram, затем отклоняет неизвестные поля, лишнее значение и неверные ссылки и курсоры. Полномочия не расходуются, повторные JSON-ключи сами по себе не запрещаются.
 func decodeSessionCommand(payload []byte) (sessionCommand, error) {
 	var header struct {
 		Type string `json:"type"`
@@ -1303,6 +1322,19 @@ func decodeSessionCommand(payload []byte) (sessionCommand, error) {
 			return nil, errors.New("unsubscribe run command is invalid")
 		}
 		return unsubscribeRunCommand{value}, nil
+	case "WATCH_TELEGRAM_CHANNEL":
+		value, decodeErr := decodeClosed[generated.WatchTelegramChannelEnvelope](payload)
+		if decodeErr != nil || !safeRef.MatchString(value.RequestRef) || !safeRef.MatchString(value.ProjectRef) ||
+			(value.Audience != generated.TelegramChannelAudienceProject && value.Audience != generated.TelegramChannelAudiencePersonal) {
+			return nil, errors.New("watch Telegram channel command is invalid")
+		}
+		return watchTelegramChannelCommand{value}, nil
+	case "UNWATCH_TELEGRAM_CHANNEL":
+		value, decodeErr := decodeClosed[generated.UnwatchTelegramChannelEnvelope](payload)
+		if decodeErr != nil || !safeRef.MatchString(value.RequestRef) {
+			return nil, errors.New("unwatch Telegram channel command is invalid")
+		}
+		return unwatchTelegramChannelCommand{value}, nil
 	default:
 		return nil, errors.New("unknown session command")
 	}
