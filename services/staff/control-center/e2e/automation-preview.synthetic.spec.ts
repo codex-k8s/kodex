@@ -155,6 +155,61 @@ function materialized(
   return response;
 }
 
+for (const manualFilter of [false, true]) {
+  test(`ссылка на архивную автоматизацию ${manualFilter ? "сохраняет выбранный фильтр" : "показывает строку в архиве"}`, async ({
+    page,
+  }) => {
+    const saved: Schedule = { ...savedSchedule("AGENT"), state: "ARCHIVED" };
+    const failures: string[] = [];
+    let releaseLinkedRead: (() => void) | undefined;
+    let reads = 0;
+    page.on("pageerror", (error) => failures.push(error.message));
+    await page.route("**/*", async (route) => {
+      const url = new URL(route.request().url());
+      if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+      if (url.pathname === `/api/v1/schedules/${saved.ref}`) {
+        if (++reads === 2 && manualFilter) {
+          await new Promise<void>((resolve) => (releaseLinkedRead = resolve));
+        }
+        await route.fulfill({ json: saved });
+        return;
+      }
+      await forwardSyntheticStaticRequest(route);
+    });
+
+    await page.goto(
+      "/e2e/fixtures/automation-preview.html?history&direct-link",
+    );
+    const filter = page.locator('select[name="automation-state"]');
+    const details = page.getByRole("heading", {
+      name: saved.name,
+      exact: true,
+    });
+    const selectedRow = page.locator('.automation-row[aria-current="true"]');
+    const note = page.getByText(
+      "Ранее выбранная автоматизация не входит в текущий фильтр.",
+    );
+    if (manualFilter) {
+      await expect.poll(() => reads).toBe(2);
+      await expect(filter).toHaveValue("CURRENT");
+      await filter.selectOption("PAUSED");
+      releaseLinkedRead?.();
+      await expect(details).toBeVisible();
+      await expect(filter).toHaveValue("PAUSED");
+    } else {
+      await expect(details).toBeVisible();
+      await expect(filter).toHaveValue("ARCHIVED");
+      await expect(selectedRow).toContainText(saved.name);
+      await expect(note).toBeHidden();
+      await filter.selectOption("CURRENT");
+      await expect(details).toBeVisible();
+    }
+    await expect(selectedRow).toBeHidden();
+    await expect(note).toBeVisible();
+    expect(failures).toEqual([]);
+  });
+}
+
 test("история автоматизации обновляет открытый список и игнорирует запоздалый ответ", async ({
   page,
 }) => {
