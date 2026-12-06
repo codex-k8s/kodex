@@ -261,7 +261,10 @@ class WizardTest(unittest.TestCase):
         profile = wizard.portable_profile_for(config, candidate)
         different = self.state / "different-render.yaml"
         different.write_text("kind: List\n")
-        answers = [str(different), config["render"], config["kubeconfig"], "disposable", config["oidc_ca_file"],
+        Path(config["kubeconfig"]).touch(mode=0o600)
+        Path(config["oidc_ca_file"]).touch(mode=0o600)
+        answers = [str(different), config["render"], "relative-kubeconfig", config["kubeconfig"],
+                   "disposable", str(self.state / "missing-ca.pem"), config["oidc_ca_file"],
                    "our-ingress", "our-controller", "our-service"]
         with patch.object(wizard, "ask", side_effect=answers) as ask, \
              patch.object(wizard, "choose") as choose, patch("builtins.print") as output:
@@ -269,6 +272,8 @@ class WizardTest(unittest.TestCase):
             choose.assert_not_called()
             self.assertEqual(ask.call_count, len(answers))
             self.assertTrue(any("сохранённой в профиле" in call.args[0] for call in output.call_args_list))
+            output.assert_any_call(wizard.CONNECTION_FILE_HELP["KUBECONFIG_FILE_UNAVAILABLE"])
+            output.assert_any_call(wizard.CONNECTION_FILE_HELP["OIDC_CA_FILE_UNAVAILABLE"])
         expected = config | {"context": "disposable", "ingress_namespace": "our-ingress",
                              "ingress_deployment": "our-controller", "ingress_service": "our-service",
                              **profile["options"]}
@@ -281,8 +286,12 @@ class WizardTest(unittest.TestCase):
         render.write_text("kind: List\nitems: []\n")
         digest = wizard.checksum(render.read_bytes())
         kubeconfig = self.state / "kubeconfig-fixture"
+        kubeconfig.touch(mode=0o600)
+        public_kubeconfig = self.state / "public-kubeconfig-fixture"
+        public_kubeconfig.touch(mode=0o600)
+        public_kubeconfig.chmod(0o644)
         answers = [str(self.state / "missing.yaml"), str(wrong), "wrong", digest, "",
-                   str(render), digest, str(kubeconfig), "disposable", "", ""]
+                   str(render), digest, str(public_kubeconfig), str(kubeconfig), "disposable", "", ""]
         with patch.object(wizard, "ask", side_effect=answers) as ask, \
              patch.object(wizard, "choose", side_effect=["bundled", "managed"]) as choose, \
              patch.object(wizard, "installer") as installer, patch("builtins.print") as output:
@@ -290,6 +299,7 @@ class WizardTest(unittest.TestCase):
             self.assertEqual(ask.call_count, len(answers))
             self.assertEqual(choose.call_count, 2)
             installer.assert_not_called()
+            output.assert_any_call(wizard.CONNECTION_FILE_HELP["KUBECONFIG_FILE_UNAVAILABLE"])
         self.assertEqual(config, {
             "schema": wizard.FORMAT, "identity": "bundled", "tls": "managed", "context": "disposable",
             "kubeconfig": str(kubeconfig), "render": str(render), "render_sha256": digest,
