@@ -40,6 +40,7 @@ CONNECTION_FILE_HELP = {
 }
 HEX = re.compile(r"[0-9a-f]{64}")
 UID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+CONTEXT_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.:@/-]{0,252}")
 IDENTITY = {"bundled": "Встроенный Keycloak", "external": "Внешний провайдер входа (OIDC)"}
 TLS = {"managed": "HTTPS в кластере", "external": "Внешний HTTPS-прокси → HTTP/80"}
 REQUIRED = {"schema", "identity", "tls", "context", "kubeconfig", "render", "render_sha256"}
@@ -161,7 +162,7 @@ def validate(config):
             "CONFIGURATION_SCHEMA_REJECTED")
     require(config["identity"] in IDENTITY and config["tls"] in TLS and
             HEX.fullmatch(config["render_sha256"]), "RELEASE_INPUT_REJECTED")
-    require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:@/-]{0,252}", config["context"]), "CONTEXT_NAME_REJECTED")
+    require(CONTEXT_NAME.fullmatch(config["context"]), "CONTEXT_NAME_REJECTED")
     for name in ("kubeconfig", "render", "oidc_ca_file"):
         if name in config:
             path_of(config[name])
@@ -333,8 +334,10 @@ def installer(config, mode, state, *, target=None, completion=None):
 
 
 def kubectl_bytes(config, *args):
-    command = ["kubectl", "--kubeconfig", config["kubeconfig"], "--context", config["context"],
-               "--request-timeout=12s", *args]
+    command = ["kubectl", "--kubeconfig", config["kubeconfig"]]
+    if "context" in config:
+        command.extend(("--context", config["context"]))
+    command.extend(("--request-timeout=12s", *args))
     result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=16, check=False)
     require(result.returncode == 0, "KUBECONFIG_VIEW_FAILED" if args[0] == "config" else "KUBERNETES_READ_FAILED")
     return result.stdout
@@ -775,6 +778,45 @@ def collect_connection_file(name, label, limit, *, private=False):
             return value
 
 
+def kubeconfig_contexts(kubeconfig):
+    raw = input_bytes({"kubeconfig": kubeconfig}, "kubeconfig", KUBECONFIG_SIZE_LIMIT, private=True)
+    with tempfile.NamedTemporaryFile(prefix="kodex-contexts-") as snapshot:
+        snapshot.write(raw)
+        snapshot.flush()
+        metadata = kubectl({"kubeconfig": snapshot.name}, "config", "view", "-o", "json")
+    names = sorted({entry["name"] for entry in metadata["contexts"] or [] if CONTEXT_NAME.fullmatch(entry["name"])})
+    current = metadata.get("current-context")
+    return names, current if current in names else ""
+
+
+def collect_kubernetes_target():
+    while True:
+        kubeconfig = collect_connection_file(
+            "kubeconfig", "Абсолютный путь к kubeconfig", KUBECONFIG_SIZE_LIMIT, private=True,
+        )
+        try:
+            names, current = kubeconfig_contexts(kubeconfig)
+        except (Rejected, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+            print("Не удалось прочитать список контекстов. Проверьте содержимое kubeconfig и укажите файл ещё раз.")
+            continue
+        if not names:
+            print("В kubeconfig нет контекстов с поддерживаемыми именами. Укажите другой файл.")
+            continue
+        break
+
+    print("Контексты выбранного kubeconfig")
+    for name in names:
+        print(f"  {name}")
+    label = "Имя контекста Kubernetes"
+    if current:
+        label += f" (Enter — {current})"
+    while True:
+        context = ask(label) or current
+        if context in names:
+            return {"kubeconfig": kubeconfig, "context": context}
+        print("Контекст с таким именем отсутствует в выбранном kubeconfig.")
+
+
 def collect(portable_profile=None):
     print("\n1/3  Профиль и целевой кластер")
     if portable_profile is None:
@@ -789,13 +831,7 @@ def collect(portable_profile=None):
     render, render_sha256 = collect_render(
         portable_profile["render_sha256"] if portable_profile is not None else None
     )
-    target = {
-        "render": render,
-        "kubeconfig": collect_connection_file(
-            "kubeconfig", "Абсолютный путь к kubeconfig", KUBECONFIG_SIZE_LIMIT, private=True,
-        ),
-        "context": ask("Имя контекста Kubernetes"),
-    }
+    target = {"render": render, **collect_kubernetes_target()}
     if identity == "external":
         target["oidc_ca_file"] = collect_connection_file(
             "oidc_ca_file", "Абсолютный путь к CA внешнего OIDC", OIDC_CA_SIZE_LIMIT,
