@@ -59,9 +59,13 @@ describe("NewRunPage layout", () => {
     expect(template).toContain('target="_blank"');
   });
 
-  it("не подменяет отсутствие выбора файлов отсутствием файлов в Проекте", () => {
+  it("держит черновик вложений при скрытом добавлении файлов", () => {
     expect(source).toContain('t("runs.chooseTargetBeforeFiles")');
     expect(template).toContain("attachmentEligibilityMessage");
-    expect(source).toContain('t("runs.noInputFiles")');
+    expect(template).toMatch(
+      /<AttachmentComposer\s+v-show="targetSupportsFiles"/,
+    );
+    expect(template).toContain('@detach-external="detachSelectedArtifact"');
+    expect(template).toContain('@click="removeUnavailableInputFiles"');
   });
 });
