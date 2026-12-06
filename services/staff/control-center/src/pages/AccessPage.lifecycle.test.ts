@@ -74,11 +74,11 @@ interface AccessSetup {
   confirmation: {
     value?:
       | { kind: "ARCHIVE_ROLE"; role: AccessRole }
-      | { kind: "REVOKE_BINDING"; binding: AccessBinding }
+      | { kind: "REVOKE_BINDING"; binding: AccessBinding; scopeName: string }
       | { kind: "REVOKE_PLATFORM_MEMBERSHIP"; membership: Membership };
   };
   createBinding: () => Promise<void>;
-  revokeBinding: (binding: AccessBinding) => void;
+  revokeBinding: (binding: AccessBinding, scopeName: string) => void;
 }
 
 function deferred(): {
@@ -139,11 +139,12 @@ describe("AccessPage lifecycle confirmations", () => {
     expect(archive).toHaveBeenCalledWith(role);
     expect(setup.confirmation.value).toBeUndefined();
 
-    setup.revokeBinding(binding);
+    setup.revokeBinding(binding, "Продажи");
     expect(revoke).not.toHaveBeenCalled();
     expect(setup.confirmation.value).toEqual({
       kind: "REVOKE_BINDING",
       binding,
+      scopeName: "Продажи",
     });
     await setup.confirmMutation();
     expect(revoke).toHaveBeenCalledOnce();
