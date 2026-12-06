@@ -9,6 +9,102 @@ import {
   syntheticRuntimeConfig,
 } from "./synthetic-runtime-route";
 
+test("редактор роли сохраняет поиск и показывает выбранные полномочия", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  let writes = 0;
+  await page.route("https://kodex.test/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() !== "GET") {
+      writes++;
+      await route.abort();
+      return;
+    }
+    if (url.pathname === "/config/runtime-config.json") {
+      await route.fulfill({ json: syntheticRuntimeConfig() });
+      return;
+    }
+    if (url.pathname === "/e2e/fixtures/access-check.json") {
+      await route.fulfill({
+        json: {
+          roleEditor: true,
+          permissions: [
+            { key: "project.view", allowedScopes: ["PROJECT"], risk: "READ" },
+            { key: "agent.launch", allowedScopes: ["PROJECT"], risk: "WRITE" },
+          ],
+        },
+      });
+      return;
+    }
+    await forwardSyntheticStaticRequest(route);
+  });
+
+  await page.goto("/e2e/fixtures/access-check.html");
+  const editor = page.getByRole("dialog", {
+    name: "Новая пользовательская роль",
+  });
+  const name = editor.getByRole("textbox", { name: "Название" });
+  const search = editor.getByRole("searchbox", { name: "Найти полномочие" });
+  const viewProject = editor.getByRole("checkbox", {
+    name: /^Просматривать Проект/,
+  });
+  const launch = editor.getByRole("checkbox", {
+    name: /^Запускать ИИ-сотрудников/,
+  });
+  const scope = editor.getByRole("checkbox", {
+    name: /^Проект.*Все допустимые/,
+  });
+  await name.fill("Просмотр и запуск");
+  await search.fill("Просматривать");
+  await viewProject.check();
+  await search.fill("Запускать");
+  await launch.check();
+  await scope.check();
+  await search.fill("без подходящих полномочий");
+  await expect(editor.getByRole("status")).toHaveText(
+    "Подходящие полномочия не найдены",
+  );
+
+  const filter = editor.getByRole("button", { name: /^Выбранные/ });
+  await expect(filter).toHaveText("Выбранные (2)");
+  await filter.press("Enter");
+  await expect(filter).toHaveAttribute("aria-pressed", "true");
+  await expect(search).toHaveValue("");
+  await expect(viewProject).toBeChecked();
+  await expect(launch).toBeChecked();
+
+  await search.fill("Запускать");
+  await launch.press("Space");
+  await expect(filter).toHaveText("Выбранные (1)");
+  await expect(filter).toBeFocused();
+  await filter.press("Enter");
+  await expect(search).toHaveValue("без подходящих полномочий");
+  await expect(name).toHaveValue("Просмотр и запуск");
+  await expect(scope).toBeChecked();
+  await expect(
+    editor.getByRole("button", { name: "Создать роль v1" }),
+  ).toBeEnabled();
+
+  await filter.press("Enter");
+  await expect(search).toHaveValue("Запускать");
+  await editor.getByRole("button", { name: "Очистить поиск" }).click();
+  await expect(viewProject).toBeChecked();
+  await viewProject.press("Space");
+  await expect(filter).toHaveText("Выбранные (0)");
+  await expect(filter).toBeFocused();
+  await expect(editor.getByRole("status")).toHaveText(
+    "Полномочия пока не выбраны",
+  );
+  await expect(
+    editor.getByRole("button", { name: "Создать роль v1" }),
+  ).toBeDisabled();
+  await filter.press("Escape");
+  await expect(editor).toHaveCount(0);
+  expect(writes).toBe(0);
+});
+
 test("effective access shows applicable permissions and the narrow creation control opens the role binding", async ({
   page,
 }) => {

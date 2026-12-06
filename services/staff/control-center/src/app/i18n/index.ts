@@ -3750,6 +3750,8 @@ const ru = {
     roleEditor: {
       createTitle: "Новая пользовательская роль",
       searchPermissions: "Найти полномочие",
+      selectedPermissions: "Выбранные ({count})",
+      noSelectedPermissions: "Полномочия пока не выбраны",
       clearPermissionSearch: "Очистить поиск",
       noMatchingPermissions: "Подходящие полномочия не найдены",
       unknownPermission: "Недоступное полномочие",
@@ -9162,6 +9164,8 @@ const en = {
         "Which actions and work scenarios this role permits",
       permissions: "Permissions",
       searchPermissions: "Find a permission",
+      selectedPermissions: "Selected ({count})",
+      noSelectedPermissions: "No permissions selected yet",
       clearPermissionSearch: "Clear search",
       noMatchingPermissions: "No matching permissions",
       permissionsHint:

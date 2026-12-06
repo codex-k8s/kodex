@@ -32,17 +32,39 @@ const i18n = useI18n();
 const permissionMessages = computed(() =>
   i18n.tm("access.permissionsRegistry"),
 );
+const form = reactive({
+  name: "",
+  description: "",
+  permissionKeys: [] as string[],
+  allowedScopes: [] as AccessScopeKind[],
+  changeComment: "",
+});
 
-const permissionQuery = ref("");
+const permissionMode = ref<"catalog" | "selected">("catalog");
+const permissionQueries = reactive({ catalog: "", selected: "" });
+const permissionQuery = computed({
+  get: () => permissionQueries[permissionMode.value],
+  set: (query: string) => {
+    permissionQueries[permissionMode.value] = query;
+  },
+});
 const permissionSearch = ref<HTMLInputElement>();
+const selectedFilterButton = ref<HTMLButtonElement>();
+const selectedPermissions = computed(() =>
+  props.permissions.filter(({ key }) => form.permissionKeys.includes(key)),
+);
 const visiblePermissions = computed(() => {
+  const permissions =
+    permissionMode.value === "selected"
+      ? selectedPermissions.value
+      : props.permissions;
   const tokens = permissionQuery.value
     .trim()
     .toLocaleLowerCase(i18n.locale.value)
     .split(/\s+/)
     .filter(Boolean);
-  if (!tokens.length) return props.permissions;
-  return props.permissions.filter(({ key }) => {
+  if (!tokens.length) return permissions;
+  return permissions.filter(({ key }) => {
     const name = permissionMessage(permissionMessages.value, key, "name");
     const description = permissionMessage(
       permissionMessages.value,
@@ -59,13 +81,6 @@ function clearPermissionQuery(): void {
   permissionSearch.value?.focus();
 }
 
-const form = reactive({
-  name: "",
-  description: "",
-  permissionKeys: [] as string[],
-  allowedScopes: [] as AccessScopeKind[],
-  changeComment: "",
-});
 const unavailablePermissionKeys = computed(() =>
   form.permissionKeys.filter(
     (key) => !props.permissions.some((permission) => permission.key === key),
@@ -101,7 +116,9 @@ function reset(): void {
   form.permissionKeys = [...(version?.permissionKeys ?? [])];
   form.allowedScopes = [...(version?.allowedScopes ?? [])];
   form.changeComment = "";
-  permissionQuery.value = "";
+  permissionMode.value = "catalog";
+  permissionQueries.catalog = "";
+  permissionQueries.selected = "";
 }
 
 function togglePermission(key: string): void {
@@ -111,6 +128,16 @@ function togglePermission(key: string): void {
   form.allowedScopes = form.allowedScopes.filter((scope) =>
     compatibleScopes.value.includes(scope),
   );
+}
+
+function toggleVisiblePermission(key: string, event: Event): void {
+  if (
+    permissionMode.value === "selected" &&
+    event.currentTarget === document.activeElement
+  ) {
+    selectedFilterButton.value?.focus();
+  }
+  togglePermission(key);
 }
 
 function toggleScope(scope: AccessScopeKind): void {
@@ -200,17 +227,36 @@ watch(() => props.role, reset, { immediate: true });
             </button>
           </div>
         </div>
-        <label class="field">
-          <span>{{ $t("access.roleEditor.searchPermissions") }}</span>
-          <input
-            ref="permissionSearch"
-            v-model="permissionQuery"
-            name="access-role-permissions-search"
-            type="search"
+        <div class="permission-filters">
+          <label class="field">
+            <span>{{ $t("access.roleEditor.searchPermissions") }}</span>
+            <input
+              ref="permissionSearch"
+              v-model="permissionQuery"
+              name="access-role-permissions-search"
+              type="search"
+              :disabled="busy"
+              @keydown.enter.prevent
+            />
+          </label>
+          <button
+            ref="selectedFilterButton"
+            class="button permission-filter"
+            type="button"
             :disabled="busy"
-            @keydown.enter.prevent
-          />
-        </label>
+            :aria-pressed="permissionMode === 'selected'"
+            @click="
+              permissionMode =
+                permissionMode === 'selected' ? 'catalog' : 'selected'
+            "
+          >
+            {{
+              $t("access.roleEditor.selectedPermissions", {
+                count: selectedPermissions.length,
+              })
+            }}
+          </button>
+        </div>
         <div v-if="visiblePermissions.length" class="permission-catalog">
           <label
             v-for="permission in visiblePermissions"
@@ -222,7 +268,7 @@ watch(() => props.role, reset, { immediate: true });
               type="checkbox"
               :checked="form.permissionKeys.includes(permission.key)"
               :disabled="busy"
-              @change="togglePermission(permission.key)"
+              @change="toggleVisiblePermission(permission.key, $event)"
             />
             <span>
               <strong>{{
@@ -243,11 +289,23 @@ watch(() => props.role, reset, { immediate: true });
             >
           </label>
         </div>
-        <div v-else-if="permissionQuery.trim()" class="permission-search-empty">
+        <div
+          v-else-if="permissionQuery.trim() || permissionMode === 'selected'"
+          class="permission-search-empty"
+        >
           <span role="status">{{
-            $t("access.roleEditor.noMatchingPermissions")
+            $t(
+              permissionQuery.trim()
+                ? "access.roleEditor.noMatchingPermissions"
+                : "access.roleEditor.noSelectedPermissions",
+            )
           }}</span>
-          <button type="button" class="button" @click="clearPermissionQuery">
+          <button
+            v-if="permissionQuery.trim()"
+            type="button"
+            class="button"
+            @click="clearPermissionQuery"
+          >
             {{ $t("access.roleEditor.clearPermissionSearch") }}
           </button>
         </div>
@@ -373,6 +431,21 @@ watch(() => props.role, reset, { immediate: true });
 }
 .role-fieldset legend {
   font-weight: 600;
+}
+.permission-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.permission-filters .field {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.permission-filter[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 .permission-search-empty {
   display: flex;
