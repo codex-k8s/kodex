@@ -5,7 +5,11 @@ import { useI18n } from "vue-i18n";
 import type { AppProblem } from "@/shared/api/problem";
 import IntegrationCredentialPreflightNotice from "./IntegrationCredentialPreflightNotice.vue";
 
-const props = defineProps<{ problem?: AppProblem; compact?: boolean }>();
+const props = defineProps<{
+  problem?: AppProblem;
+  compact?: boolean;
+  onRetry?: () => void;
+}>();
 const emit = defineEmits<{ retry: [] }>();
 const translator = useI18n();
 const heading = computed(() => {
@@ -64,7 +68,7 @@ const message = computed(() => {
       <small v-if="problem?.correlationId">{{ problem.correlationId }}</small>
     </div>
     <button
-      v-if="problem?.retryable && !compact"
+      v-if="problem?.retryable && !compact && onRetry"
       class="button button--secondary"
       type="button"
       @click="emit('retry')"
