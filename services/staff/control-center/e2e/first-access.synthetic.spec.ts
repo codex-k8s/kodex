@@ -1,16 +1,20 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import {
   forwardSyntheticStaticRequest,
   handleSyntheticRuntimeRequest,
 } from "./synthetic-runtime-route";
 
-test("first OIDC login waits for an assignment before loading the workspace", async ({
-  page,
-}, testInfo) => {
+async function prepareLoginPage(page: Page, initiallyAssigned: boolean) {
   const api: string[] = [];
   const failures: string[] = [];
-  let assigned = false;
+  let assigned = initiallyAssigned;
+  let authenticated = false;
   let authorizationCount = 0;
+  let initialRouteModuleRequested = false;
+  let releaseInitialRouteModule: () => void = () => undefined;
+  const waitForAuthorization = new Promise<void>((resolve) => {
+    releaseInitialRouteModule = resolve;
+  });
   const now = Date.now();
   const session = {
     generation: "11111111-1111-4111-8111-111111111111",
@@ -43,12 +47,21 @@ test("first OIDC login waits for an assignment before loading the workspace", as
     }
     if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
     if (!url.pathname.startsWith("/api/")) {
+      if (
+        initiallyAssigned &&
+        !authenticated &&
+        /^\/assets\/IntegrationsPage-[A-Za-z0-9_-]+\.js$/.test(url.pathname)
+      ) {
+        initialRouteModuleRequested = true;
+        await waitForAuthorization;
+      }
       await forwardSyntheticStaticRequest(route);
       return;
     }
     api.push(url.pathname);
     if (url.pathname === "/api/v1/session/authorization") {
       authorizationCount++;
+      releaseInitialRouteModule();
       const state = String(authorizationCount).repeat(43);
       await route.fulfill({
         json: {
@@ -58,6 +71,7 @@ test("first OIDC login waits for an assignment before loading the workspace", as
       return;
     }
     if (url.pathname === "/api/v1/session/callback") {
+      authenticated = assigned;
       await route.fulfill(
         assigned
           ? { headers: { etag: '"7"' }, json: session }
@@ -72,7 +86,7 @@ test("first OIDC login waits for an assignment before loading the workspace", as
       );
       return;
     }
-    if (!assigned) {
+    if (!authenticated) {
       await route.fulfill({
         status: 401,
         json: { status: 401, code: "UNAUTHENTICATED" },
@@ -112,8 +126,26 @@ test("first OIDC login waits for an assignment before loading the workspace", as
       json: { status: 503, code: "UNAVAILABLE", retryable: false },
     });
   });
+  return {
+    api,
+    failures,
+    get authorizationCount() {
+      return authorizationCount;
+    },
+    get initialRouteModuleRequested() {
+      return initialRouteModuleRequested;
+    },
+    allowAccess() {
+      assigned = true;
+    },
+  };
+}
 
-  await page.goto("/");
+test("first OIDC login waits for an assignment before loading the workspace", async ({
+  page,
+}, testInfo) => {
+  const login = await prepareLoginPage(page, false);
+  await page.goto("/organization/role-images");
   await page.getByRole("button", { name: "Войти", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Учётная запись создана" }),
@@ -122,20 +154,39 @@ test("first OIDC login waits for an assignment before loading the workspace", as
     page.getByText("Обратитесь к администратору, чтобы получить доступ."),
   ).toBeVisible();
   await expect(page.locator(".app-shell, .problem-notice")).toHaveCount(0);
-  expect(api.slice(api.indexOf("/api/v1/session/callback"))).toEqual([
-    "/api/v1/session/callback",
-  ]);
+  expect(
+    login.api.slice(login.api.indexOf("/api/v1/session/callback")),
+  ).toEqual(["/api/v1/session/callback"]);
   await page.screenshot({
     path: testInfo.outputPath("first-access-pending.png"),
   });
 
-  assigned = true;
+  login.allowAccess();
   await page.getByRole("button", { name: "Проверить доступ" }).click();
   await expect(page.locator(".app-shell")).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Учётная запись создана" }),
   ).toHaveCount(0);
-  expect(authorizationCount).toBe(2);
-  expect(failures).toEqual([]);
+  await expect(page).toHaveURL("https://kodex.test/");
+  expect(login.authorizationCount).toBe(2);
+  expect(login.failures).toEqual([]);
+  await page.unrouteAll({ behavior: "wait" });
+});
+
+test("OIDC login returns to the requested integration section", async ({
+  page,
+}) => {
+  const login = await prepareLoginPage(page, true);
+  await page.goto("/integrations?section=grants", {
+    waitUntil: "domcontentloaded",
+  });
+  await expect.poll(() => login.initialRouteModuleRequested).toBe(true);
+  await page.getByRole("button", { name: "Войти", exact: true }).click();
+  await expect(page.locator(".app-shell")).toBeVisible();
+  await expect(page).toHaveURL(
+    "https://kodex.test/integrations?section=grants",
+  );
+  expect(login.authorizationCount).toBe(1);
+  expect(login.failures).toEqual([]);
   await page.unrouteAll({ behavior: "wait" });
 });

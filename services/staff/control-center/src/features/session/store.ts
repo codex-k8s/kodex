@@ -31,6 +31,8 @@ import {
   SessionRenewalCoordinator,
 } from "./renewal-coordinator";
 
+import { recordLoginReturnPath, takeLoginReturnPath } from "./login-return";
+
 import { requestSignal } from "@/shared/api/client";
 import {
   beginOwnerAuthorization,
@@ -243,6 +245,7 @@ export const useSessionStore = defineStore("session", () => {
 
   async function redirectAuthorization(
     body: OwnerAuthorizationInput,
+    returnPath?: string,
   ): Promise<void> {
     const current = generation;
     await cancelRenewal();
@@ -259,6 +262,7 @@ export const useSessionStore = defineStore("session", () => {
     if (!state || !/^[A-Za-z0-9_-]{43}$/.test(state))
       throw new Error("Owner authorization state is unavailable");
     window.sessionStorage.setItem(authorizationStateKey, state);
+    recordLoginReturnPath(window.sessionStorage, { state, path: returnPath });
     window.location.assign(target);
   }
 
@@ -349,6 +353,7 @@ export const useSessionStore = defineStore("session", () => {
     authenticatedBootstrap.value = undefined;
     timing = undefined;
     window.sessionStorage.removeItem(authorizationStateKey);
+    recordLoginReturnPath(window.sessionStorage);
     window.sessionStorage.removeItem(sessionRevisionKey);
     window.sessionStorage.removeItem(environmentDraftReauthKey);
     window.sessionStorage.removeItem(
@@ -424,13 +429,14 @@ export const useSessionStore = defineStore("session", () => {
     }
   }
 
-  async function beginLogin(): Promise<void> {
+  async function beginLogin(returnPath?: string): Promise<void> {
     if (loginRedirectRequest) return await loginRedirectRequest;
     const current = ++generation;
     loginFailed.value = false;
     phase.value = "checking";
     problem.value = undefined;
     window.sessionStorage.removeItem(oidcReauthIntentStorageKey);
+    recordLoginReturnPath(window.sessionStorage);
     window.sessionStorage.removeItem(
       runtimeEnvironmentPolicyReauthCompletionStorageKey,
     );
@@ -438,7 +444,7 @@ export const useSessionStore = defineStore("session", () => {
     pendingEmailConfirmation.value = undefined;
     const pending = (async () => {
       try {
-        await redirectAuthorization({});
+        await redirectAuthorization({}, returnPath);
       } catch (error) {
         const normalized = asProblem(error);
         if (current === generation) {
@@ -671,6 +677,10 @@ export const useSessionStore = defineStore("session", () => {
       const input = authorizationCallback(callbackURL);
       if (input.state !== window.sessionStorage.getItem(authorizationStateKey))
         throw new AuthorizationCallbackError("mismatch");
+      const returnPath = takeLoginReturnPath(
+        window.sessionStorage,
+        input.state,
+      );
       const intent: OidcIntent = consumePendingBrowserIntent(
         window.sessionStorage,
       );
@@ -737,7 +747,7 @@ export const useSessionStore = defineStore("session", () => {
         );
         return { kind: intent.kind, returnPath: intent.returnPath };
       }
-      return { kind: "login" };
+      return returnPath ? { kind: "login", returnPath } : { kind: "login" };
     } catch (error) {
       const normalized =
         error instanceof AuthorizationCallbackError

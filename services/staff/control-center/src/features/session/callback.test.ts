@@ -34,6 +34,18 @@ describe("OIDC callback return", () => {
     expect(callbackReturnPath({ kind: "login" }, true)).toBe("/");
   });
 
+  it("возвращает только на разрешённый маршрутизатором экран после настройки", () => {
+    const path = "/integrations?section=grants";
+    const completion = { kind: "login", returnPath: path } as const;
+    expect(
+      callbackReturnPath(completion, true, (value) => value === path),
+    ).toBe(path);
+    expect(callbackReturnPath(completion, true, () => false)).toBe("/");
+    expect(callbackReturnPath(completion, false, () => true)).toBe(
+      "/onboarding",
+    );
+  });
+
   it("закрыто отклоняет любой re-auth callback без return path", () => {
     expect(() => callbackReturnPath({ kind: "runtime-secret" })).toThrow(
       "return path is unavailable",
