@@ -14,6 +14,7 @@ import (
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -45,9 +46,15 @@ func TestPersonalGitHubScopedPolicyComponent(t *testing.T) {
 			if connection.CredentialPolicy != entity.IntegrationCredentialInitiatorRequired {
 				t.Fatal("personal GitHub connection defaulted to shared credential")
 			}
+			project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Scoped personal project", Language: "en"}).Project
+			agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "scoped-personal-agent", "Scoped commenter")
+			if scenario.kind == "READ" {
+				assertPreparedConnectionGrantProjection(t, ctx, service, owner, *connection, true)
+			}
 			if scenario.kind == "READ_MANAGED" {
 				connection = rebindManagedGitHubScopedComponent(t, ctx, repository, service, owner, *connection)
 				disabled := execute(command.SetConnectionEnabled, owner, "managed-disable", &connection.Version, command.ConnectionInput{Ref: connection.Ref, Enabled: false}).Connection
+				assertPreparedConnectionGrantProjection(t, ctx, service, owner, *disabled, false)
 				policyOwner := owner
 				policyOwner.Permission = "platform.integrations.credential-policy.set"
 				_, policyErr := service.Execute(ctx, command.Command{Kind: command.SetIntegrationCredentialPolicy, Principal: policyOwner, Mutation: value.Mutation{IdempotencyKey: "managed-scope-shared-without-service", ExpectedVersion: &disabled.Version}, Payload: command.IntegrationCredentialPolicyInput{ConnectionRef: connection.Ref, Policy: entity.IntegrationCredentialProjectShared}})
@@ -118,8 +125,6 @@ func TestPersonalGitHubScopedPolicyComponent(t *testing.T) {
 				execute(command.CompletePersonalIntegrationCredentialTest, verifier, "verified-selected", nil, verified)
 			}
 
-			project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Scoped personal project", Language: "en"}).Project
-			agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "scoped-personal-agent", "Scoped commenter")
 			operation := "github.issue.comment.create"
 			if readScenario {
 				operation = "github.issue.read"
@@ -212,5 +217,38 @@ func TestPersonalGitHubScopedPolicyComponent(t *testing.T) {
 			}
 
 		})
+	}
+}
+
+// assertPreparedConnectionGrantProjection compares the authorized detail, catalog and grant
+// candidate before the initiator configures a personal key. Disabled connections may be absent from
+// the candidate list but must not be grantable.
+// assertPreparedConnectionGrantProjection сопоставляет разрешённые карточку, каталог и кандидата
+// выдачи до настройки личного ключа инициатором. Отключённое подключение может отсутствовать
+// среди кандидатов и не может получить признак готовности к выдаче.
+func assertPreparedConnectionGrantProjection(t *testing.T, ctx context.Context, service *platformservice.Service, reader value.Principal, connection entity.IntegrationConnection, ready bool) {
+	t.Helper()
+	reader.Permission = "platform.query.integration-connections.get"
+	detail, err := service.GetIntegrationConnection(ctx, reader, connection.Ref)
+	if err != nil || detail.State != connection.State || detail.State == "CONNECTED" || contains(detail.NextActions, "MANAGE_GRANTS") != ready {
+		t.Fatalf("personal connection detail grant readiness: %v, %v", detail.NextActions, err)
+	}
+	filter := query.Filter{Query: connection.Name}
+	reader.Permission = "platform.query.integration-connections.list"
+	listed, _, err := service.ListIntegrationConnections(ctx, reader, filter)
+	if err != nil || len(listed) != 1 || listed[0].Ref != detail.Ref || listed[0].Version != detail.Version || contains(listed[0].NextActions, "MANAGE_GRANTS") != ready {
+		t.Fatalf("personal connection list differs from detail: count=%d, err=%v", len(listed), err)
+	}
+	reader.Permission = "platform.query.integration-grant-candidates.connections.list"
+	candidates, err := service.ListIntegrationGrantConnectionCandidates(ctx, reader, query.IntegrationCandidates{Purpose: "GRANT", Filter: filter})
+	if err != nil || len(candidates.Items) > 1 || ready && len(candidates.Items) != 1 {
+		t.Fatalf("personal grant candidate count: count=%d, err=%v", len(candidates.Items), err)
+	}
+	if len(candidates.Items) == 1 {
+		candidate := candidates.Items[0]
+		if candidate.ConnectionRef != detail.Ref || candidate.Pins.ConnectionVersion != detail.Version ||
+			candidate.Grantable != ready || (candidate.Reason == "READY") != ready {
+			t.Fatalf("personal grant candidate differs from detail: reason=%s, grantable=%t", candidate.Reason, candidate.Grantable)
+		}
 	}
 }

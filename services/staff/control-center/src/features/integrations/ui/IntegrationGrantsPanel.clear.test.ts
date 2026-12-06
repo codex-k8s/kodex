@@ -72,7 +72,12 @@ const connection: IntegrationConnection = {
   definitionDigest: "a".repeat(64),
   publicConfiguration: { owner: "team", repository: "repo" },
 };
-const pins = { connectionVersion: 3, contextDigest: "b".repeat(64) };
+const pins = {
+  connectionVersion: connection.version,
+  definitionVersion: connection.definitionVersion,
+  definitionDigest: connection.definitionDigest,
+  contextDigest: "b".repeat(64),
+};
 const connectionCandidate: IntegrationGrantConnectionCandidate = {
   connectionRef: connection.ref,
   name: connection.name,
@@ -128,6 +133,7 @@ interface State {
   issueGrants(): Promise<void>;
   mayConfirm: Ref<boolean>;
   mayRetry: Ref<boolean>;
+  canAdvanceFromConnection: Ref<boolean>;
   review: Ref<
     | {
         recipients: {
@@ -139,6 +145,11 @@ interface State {
     | undefined
   >;
   selection: Ref<IntegrationGrantSelection | undefined>;
+  loadConnections(
+    query: string,
+    cursor: undefined,
+    signal: AbortSignal,
+  ): Promise<unknown>;
   loadProjects(
     query: string,
     cursor: undefined,
@@ -320,6 +331,58 @@ it("сохраняет весь выбор и pins при новом объек�
     });
   } finally {
     panel.unmount();
+  }
+});
+
+it("разрешает переход для готового личного подключения с точными версией и правом", async () => {
+  const { props, state, unmount } = await controlledPanel();
+  try {
+    const personal = {
+      ...connection,
+      state: "NOT_CONNECTED",
+      credentialPolicy: "INITIATOR_REQUIRED",
+    } satisfies IntegrationConnection;
+    props.selectedConnection = personal;
+    expect(state.canAdvanceFromConnection.value).toBe(true);
+
+    props.selectedConnection = { ...personal, nextActions: [] };
+    expect(state.canAdvanceFromConnection.value).toBe(false);
+
+    props.selectedConnection = personal;
+    loaders.connections.mockResolvedValueOnce({
+      items: [
+        {
+          ...connectionCandidate,
+          pins: { ...pins, definitionDigest: "c".repeat(64) },
+        },
+      ],
+    });
+    await state.loadConnections("", undefined, new AbortController().signal);
+    expect(state.canAdvanceFromConnection.value).toBe(true);
+
+    loaders.connections.mockResolvedValueOnce({
+      items: [
+        {
+          ...connectionCandidate,
+          pins: {
+            ...pins,
+            connectionVersion: 4,
+            definitionDigest: "c".repeat(64),
+          },
+        },
+      ],
+    });
+    props.selectedConnection = { ...personal, version: 4 };
+    await vi.waitFor(() =>
+      expect(loaders.connections).toHaveBeenLastCalledWith(
+        personal.ref,
+        undefined,
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(state.canAdvanceFromConnection.value).toBe(false);
+  } finally {
+    unmount();
   }
 });
 

@@ -50,9 +50,9 @@ func TestValidateIntegrationConfigurationUsesClosedTypedSchema(t *testing.T) {
 }
 
 // TestConnectionActionsAreServerOwnedAndPermissionAware checks ordered connection actions follow
-// explicit management/grant permissions and connected, testing or disabled lifecycle state.
+// explicit management/grant permissions, configuration readiness and connection lifecycle.
 // TestConnectionActionsAreServerOwnedAndPermissionAware проверяет порядок действий соединения по
-// явным правам управления и разрешений и состоянию подключения, тестирования либо отключения.
+// явным правам управления и разрешений, готовности конфигурации и состоянию подключения.
 func TestConnectionActionsAreServerOwnedAndPermissionAware(t *testing.T) {
 	t.Parallel()
 	connected := entity.IntegrationConnection{CredentialPolicy: entity.IntegrationCredentialProjectShared, Enabled: true, State: "CONNECTED", MaskedCredentialsState: "CONFIGURED", CredentialSecretKey: "token"}
@@ -64,6 +64,20 @@ func TestConnectionActionsAreServerOwnedAndPermissionAware(t *testing.T) {
 	}
 	if got := connectionActions(connected, true, true); !reflect.DeepEqual(got, []string{"OPEN", "EDIT", "CONFIGURE_CREDENTIAL", "TEST", "DISABLE", "MANAGE_GRANTS"}) {
 		t.Fatalf("platform integration manager actions: %v", got)
+	}
+	personal := entity.IntegrationConnection{
+		CredentialPolicy: entity.IntegrationCredentialInitiatorRequired, Enabled: true,
+		State: "NOT_CONNECTED", GrantConfigurationReady: true,
+	}
+	if got := connectionActions(personal, true, true); !reflect.DeepEqual(got, []string{"OPEN", "EDIT", "DISABLE", "MANAGE_GRANTS"}) {
+		t.Fatalf("prepared personal connection actions: %v", got)
+	}
+	if got := connectionActions(personal, false, false); !reflect.DeepEqual(got, []string{"OPEN"}) {
+		t.Fatalf("prepared personal connection granted read-only actor management: %v", got)
+	}
+	personal.GrantConfigurationReady = false
+	if got := connectionActions(personal, true, true); !reflect.DeepEqual(got, []string{"OPEN", "EDIT", "DISABLE"}) {
+		t.Fatalf("unprepared personal connection actions: %v", got)
 	}
 	testingState := entity.IntegrationConnection{Enabled: true, State: "TESTING", MaskedCredentialsState: "CONFIGURED", CredentialSecretKey: "token"}
 	if got := connectionActions(testingState, true, true); !reflect.DeepEqual(got, []string{"OPEN", "EDIT", "DISABLE"}) {

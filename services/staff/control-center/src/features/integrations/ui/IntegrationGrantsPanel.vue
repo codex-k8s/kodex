@@ -38,7 +38,8 @@ import KubernetesGrantScopeField from "./KubernetesGrantScopeField.vue";
 import { kubernetesGrantScopeFields } from "../kubernetes-grant-scope";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
-import { asProblem } from "@/shared/api/problem";
+import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { idempotencyKey } from "@/shared/api/mutation";
 import { requestSignal } from "@/shared/api/client";
 import {
@@ -57,6 +58,8 @@ import {
 const props = defineProps<{
   grants: readonly IntegrationGrantPresentation[];
   selectedConnection?: IntegrationConnection;
+  connectionLoading?: boolean;
+  connectionProblem?: AppProblem;
   projectRef: string;
   targetKind: "AGENT" | "WORKFLOW";
   targetRef: string;
@@ -86,6 +89,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   selectConnection: [connectionRef: string];
+  "retry-connection": [];
+  "manage-connection": [connection: IntegrationConnection];
   "update:projectRef": [value: string];
   "update:targetKind": [value: "AGENT" | "WORKFLOW"];
   "update:targetRef": [value: string];
@@ -149,14 +154,18 @@ const currentGrant = computed(() => {
       grant.version === candidate.currentGrantVersion,
   );
 });
-const connectionRows = ref(
-  new Map<string, IntegrationGrantConnectionCandidate>(),
-);
+const verifiedConnectionCandidate =
+  shallowRef<IntegrationGrantConnectionCandidate>();
 const connectionCandidateLoading = ref(false);
 const connectionCandidate = computed(() => {
   const selected = props.selectedConnection;
-  const candidate = selected && connectionRows.value.get(selected.ref);
-  return candidate?.pins.connectionVersion === selected?.version
+  const candidate = verifiedConnectionCandidate.value;
+  return selected &&
+    candidate?.connectionRef === selected.ref &&
+    candidate.pins.connectionVersion === selected.version &&
+    candidate.definitionKey === selected.definitionKey &&
+    candidate.pins.definitionVersion === selected.definitionVersion &&
+    candidate.pins.definitionDigest === selected.definitionDigest
     ? candidate
     : undefined;
 });
@@ -233,6 +242,7 @@ let projectGeneration = 0;
 let recipientGeneration = 0;
 let capabilityGeneration = 0;
 const connectionLoader = connectionCandidates({ purpose: "GRANT" });
+const selectedConnectionLoader = connectionCandidates({ purpose: "GRANT" });
 watch(
   [
     () => props.selectedConnection?.ref,
@@ -240,20 +250,18 @@ watch(
   ],
   (_identity, _previous, onCleanup) => {
     const selected = props.selectedConnection;
+    verifiedConnectionCandidate.value = undefined;
+    connectionCandidateLoading.value = false;
     if (!selected) return;
     const controller = new AbortController();
     onCleanup(() => controller.abort());
     connectionCandidateLoading.value = true;
-    void connectionLoader(selected.name, undefined, controller.signal, 40)
+    void selectedConnectionLoader(selected.ref, undefined, controller.signal)
       .then((page) => {
         if (controller.signal.aborted) return;
-        const candidate = page.items.find(
-          (item) =>
-            item.connectionRef === selected.ref &&
-            item.pins.connectionVersion === selected.version,
+        verifiedConnectionCandidate.value = page.items.find(
+          (item) => item.connectionRef === selected.ref,
         );
-        if (candidate)
-          connectionRows.value.set(candidate.connectionRef, candidate);
       })
       .catch(() => {
         // Селектор остаётся явным способом повторить авторитетное чтение.
@@ -578,10 +586,6 @@ async function loadConnections(
 ): Promise<AsyncEntityOptionPage> {
   const page = await connectionLoader(query, cursor, signal, pageSize);
   if (signal.aborted) return { items: [] };
-  if (!cursor) connectionRows.value.clear();
-  page.items.forEach((item) =>
-    connectionRows.value.set(item.connectionRef, item),
-  );
   return {
     items: page.items.map((item) => ({
       ref: item.connectionRef,
@@ -687,7 +691,15 @@ const selectedCapability = computed(
 const canManageSelected = computed(
   () =>
     !!props.selectedConnection &&
+    !props.connectionLoading &&
+    !props.connectionProblem &&
     connectionAllows(props.selectedConnection, "MANAGE_GRANTS"),
+);
+const canAdvanceFromConnection = computed(
+  () =>
+    canManageSelected.value &&
+    !connectionCandidateLoading.value &&
+    connectionCandidate.value?.grantable === true,
 );
 
 type ReviewStatus = "pending" | "existing" | "issued" | "failed" | "unknown";
@@ -965,7 +977,7 @@ async function prepareReview(): Promise<void> {
     !operation ||
     !scope ||
     !project ||
-    !connectionCandidate.value ||
+    !canAdvanceFromConnection.value ||
     wizardBusy.value
   )
     return;
@@ -1379,15 +1391,52 @@ function goBack(): void {
               @update:model-value="changeConnection"
             />
           </label>
-          <p v-if="connectionCandidateLoading" role="status">
-            {{ t("common.loading") }}
-          </p>
           <p
-            v-else-if="selectedConnection && !connectionCandidate?.grantable"
+            v-if="connectionLoading || connectionCandidateLoading"
             role="status"
           >
-            {{ t("integrationsRedesign.resourceScopeMissing") }}
+            {{ t("common.loading") }}
           </p>
+          <ProblemNotice
+            v-else-if="connectionProblem"
+            :problem="connectionProblem"
+            @retry="emit('retry-connection')"
+          />
+          <template v-else-if="selectedConnection && !connectionCandidate">
+            <p role="status">{{ wizardLabel("connectionRecheck") }}</p>
+            <button
+              type="button"
+              class="button"
+              @click="emit('retry-connection')"
+            >
+              {{ t("common.retry") }}
+            </button>
+          </template>
+          <template
+            v-else-if="
+              selectedConnection &&
+              (!canManageSelected || !connectionCandidate?.grantable)
+            "
+          >
+            <p role="status">
+              {{
+                !canManageSelected
+                  ? wizardLabel("connectionGrantUnavailable")
+                  : t(
+                      `integrationCandidates.${connectionCandidate?.reason ?? "CONNECTION_UNAVAILABLE"}`,
+                    )
+              }}
+            </p>
+            <button
+              v-if="connectionAllows(selectedConnection, 'EDIT')"
+              type="button"
+              class="button"
+              @click="emit('manage-connection', selectedConnection)"
+            >
+              {{ wizardLabel("openConnection") }}
+            </button>
+            <p v-else>{{ wizardLabel("chooseAnotherConnection") }}</p>
+          </template>
           <p v-else-if="!selectedConnection">
             {{ t("integrationsRedesign.chooseConnectionHint") }}
           </p>
@@ -1645,6 +1694,16 @@ function goBack(): void {
           </ul>
         </div>
         <p v-if="wizardProblem" role="alert">{{ wizardProblem }}</p>
+        <p
+          v-else-if="
+            wizardStep > 0 &&
+            !connectionCandidateLoading &&
+            !canAdvanceFromConnection
+          "
+          role="alert"
+        >
+          {{ wizardLabel("connectionGrantUnavailable") }}
+        </p>
       </div>
       <template #actions>
         <button
@@ -1662,10 +1721,9 @@ function goBack(): void {
           type="button"
           :disabled="
             wizardBusy ||
-            !canManageSelected ||
-            (wizardStep === 0
-              ? !connectionCandidate?.grantable
-              : !projectCandidate?.grantable || !selectedRecipients.length)
+            !canAdvanceFromConnection ||
+            (wizardStep === 1 &&
+              (!projectCandidate?.grantable || !selectedRecipients.length))
           "
           @click="wizardStep += 1"
         >
@@ -1675,12 +1733,7 @@ function goBack(): void {
           v-else-if="wizardStep === 2"
           class="button button--primary"
           type="button"
-          :disabled="
-            wizardBusy ||
-            !canManageSelected ||
-            !selection ||
-            !connectionCandidate
-          "
+          :disabled="wizardBusy || !canAdvanceFromConnection || !selection"
           @click="prepareReview"
         >
           {{ reviewing ? t("common.loading") : t("common.next") }}

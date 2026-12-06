@@ -1356,6 +1356,12 @@ type IntegrationConnection struct {
 	CreatedAt, UpdatedAt                                                    time.Time
 	NextActions                                                             []string
 	LifecycleState                                                          string
+
+	// GrantConfigurationReady supplies a grant management hint for enabled prepared connections.
+	// Receipts and public contracts omit this read-only projection.
+	// GrantConfigurationReady позволяет предложить управление разрешениями готового активного
+	// подключения. Квитанции и публичные контракты не содержат эту проекцию чтения.
+	GrantConfigurationReady bool `json:"-"`
 }
 
 // IntegrationDefinitionConfigurationBinding is the authoritative addressed-read projection of binding

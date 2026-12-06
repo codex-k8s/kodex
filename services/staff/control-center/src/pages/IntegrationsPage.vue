@@ -789,6 +789,8 @@ watch(
 );
 const grantConnectionRef = ref("");
 const wizardConnectionRef = ref("");
+const wizardConnectionLoading = ref(false);
+const wizardConnectionProblem = ref<AppProblem>();
 const grantWizardOpen = ref(false);
 const formSubmitted = ref(false);
 const configurationMode = ref<"FORM" | "YAML">("FORM");
@@ -1116,7 +1118,9 @@ const credentialProblemKey = computed(() => {
   }
 });
 const grantConnection = computed(() =>
-  wizardConnectionRef.value
+  wizardConnectionRef.value &&
+  !wizardConnectionLoading.value &&
+  !wizardConnectionProblem.value
     ? platform.connections[wizardConnectionRef.value]
     : undefined,
 );
@@ -1638,6 +1642,8 @@ let grantSelectionGeneration = 0;
 async function selectGrantConnection(connectionRef: string): Promise<void> {
   const generation = ++grantSelectionGeneration;
   wizardConnectionRef.value = connectionRef;
+  wizardConnectionLoading.value = !!connectionRef;
+  wizardConnectionProblem.value = undefined;
   grant.capabilityKey = "";
   grant.projectRef = "";
   grant.targetKind = "AGENT";
@@ -1645,11 +1651,14 @@ async function selectGrantConnection(connectionRef: string): Promise<void> {
   if (!connectionRef) return;
   try {
     const connection = await platform.readConnection(connectionRef);
-    if (generation !== grantSelectionGeneration) return;
-    platform.connections[connection.ref] = connection;
+    if (connection.ref !== connectionRef)
+      throw new Error("Integration connection readback reference mismatch");
   } catch (error) {
     if (generation === grantSelectionGeneration)
-      problem.value = asProblem(error);
+      wizardConnectionProblem.value = asProblem(error);
+  } finally {
+    if (generation === grantSelectionGeneration)
+      wizardConnectionLoading.value = false;
   }
 }
 
@@ -1668,6 +1677,11 @@ function beginGrantWizard(): void {
 function closeGrantWizard(): void {
   grantWizardOpen.value = false;
   void selectGrantConnection("");
+}
+
+function manageGrantConnection(connection: IntegrationConnection): void {
+  closeGrantWizard();
+  openConnectionDetails(connection);
 }
 
 async function loadGrantFilterConnections(
@@ -2062,6 +2076,8 @@ onBeforeUnmount(() => {
             :filter-connection-ref="grantConnectionRef"
             :load-filter-connections="loadGrantFilterConnections"
             :wizard-open="grantWizardOpen"
+            :connection-loading="wizardConnectionLoading"
+            :connection-problem="wizardConnectionProblem"
             :read-connection="platform.readConnection"
             :write-grant="saveGrant"
             :project-name="grantProjectName"
@@ -2078,6 +2094,8 @@ onBeforeUnmount(() => {
             @close-wizard="closeGrantWizard"
             @filter-connection="selectGrantFilter"
             @select-connection="selectGrantConnection"
+            @retry-connection="selectGrantConnection(wizardConnectionRef)"
+            @manage-connection="manageGrantConnection"
             @update:search="searchGrantList"
             @more="loadConnections(true)"
             @update:project-ref="grant.projectRef = $event"
