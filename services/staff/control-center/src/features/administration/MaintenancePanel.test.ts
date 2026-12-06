@@ -1,5 +1,13 @@
+import { renderToString } from "@vue/server-renderer";
 import { createI18n } from "vue-i18n";
-import { defineComponent, h, nextTick, reactive, ssrContextKey } from "vue";
+import {
+  createSSRApp,
+  defineComponent,
+  h,
+  nextTick,
+  reactive,
+  ssrContextKey,
+} from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { MaintenanceState } from "@/shared/api/generated/openapi/types.gen";
@@ -26,6 +34,34 @@ afterEach(() => {
   vi.useRealTimers();
   mocks.refreshMaintenance.mockReset();
 });
+
+async function renderVersion(enabled: boolean, version: number) {
+  const state = { enabled, version, changedAt: "2026-12-05T00:00:00Z" };
+  const app = createSSRApp({ render: () => h(MaintenancePanel, { state }) });
+  app.use(createI18n({ legacy: false, locale: "ru", missingWarn: false }));
+  return renderToString(app);
+}
+
+it("даёт скопировать подтверждённую версию режима", async () => {
+  const html = await renderVersion(true, 42);
+  expect(html).toMatch(/<code\b[^>]*>42<\/code>/);
+  expect(html).toContain('aria-label="administration.maintenance.copyVersion"');
+});
+
+it("скрывает версию после окончания режима обслуживания", async () => {
+  const html = await renderVersion(false, 42);
+  expect(html).not.toContain("maintenance-version-value");
+  expect(html).not.toContain("administration.maintenance.copyVersion");
+});
+
+it.each([0, Number.MAX_SAFE_INTEGER + 1])(
+  "закрывает копирование для неподтверждённой версии %s",
+  async (version) => {
+    const html = await renderVersion(true, version);
+    expect(html).toMatch(/<code\b[^>]*>—<\/code>/);
+    expect(html).not.toContain("administration.maintenance.copyVersion");
+  },
+);
 
 it("перечитывает режим с пустой очередью после сигнала и восстановления сокета", async () => {
   vi.useFakeTimers();

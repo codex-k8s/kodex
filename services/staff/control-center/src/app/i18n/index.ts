@@ -4404,6 +4404,10 @@ const ru = {
         "Выполняющиеся запуски могут завершиться. Очередь продолжит работу после выхода из режима обслуживания.",
       active: "Уже начали исполнение",
       queued: "Ожидают исполнения",
+      version: "Версия режима для сверки очереди",
+      copyVersion: "Скопировать версию режима обслуживания",
+      versionCopied: "Версия скопирована",
+      versionCopyFailed: "Не удалось скопировать. Выделите номер вручную.",
       enable: "Включить обслуживание",
       resume: "Выключить обслуживание",
       enableConfirm:
@@ -9782,6 +9786,10 @@ const en = {
         "Active runs can finish. Queued runs will resume when maintenance ends.",
       active: "Already started",
       queued: "Waiting to start",
+      version: "Maintenance version for queue verification",
+      copyVersion: "Copy maintenance version",
+      versionCopied: "Version copied",
+      versionCopyFailed: "Copy failed. Select the number manually.",
       enable: "Enable maintenance",
       resume: "End maintenance",
       enableConfirm:
