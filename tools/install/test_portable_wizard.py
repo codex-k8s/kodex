@@ -1,6 +1,6 @@
 """Проверки CLI, профилей и безопасного повторного запуска мастера."""
 
-from contextlib import nullcontext, redirect_stderr
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 import copy
 import io
 import json
@@ -189,6 +189,30 @@ class WizardTest(unittest.TestCase):
             target.assert_not_called()
         self.assertFalse((self.state / "installation.json").exists())
         self.assertFalse((self.state / "preflight.json").exists())
+
+    def test_interactive_plan_exports_profile_without_applying_and_reuses_the_same_file(self):
+        candidate = self.candidate | {
+            "renderSHA256": self.config["render_sha256"], "releaseLockSHA256": "1" * 64, "images": [],
+        }
+        self.saved_preflight(plan=candidate)
+        output = io.StringIO()
+        with patch.object(wizard, "render_options", return_value=self.config), \
+             patch.object(wizard, "target_state", return_value=TARGET), \
+             patch.object(wizard, "plan", return_value=candidate), \
+             patch.object(wizard, "reconcile") as apply, \
+             patch.object(wizard, "ask", side_effect=["+", "+", ""]), redirect_stdout(output):
+            self.assertEqual(wizard.interactive(self.config, self.state), {"status": "PLANNED"})
+        apply.assert_not_called()
+        archive = self.state / "portable-profile.json"
+        self.assertEqual(wizard.read_portable_profile(archive), wizard.portable_profile_for(self.config, candidate))
+        self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
+        self.assertIn(str(self.state / "preflight.json"), output.getvalue())
+        self.assertEqual(output.getvalue().count(str(archive)), 2)
+        saved = archive.read_bytes()
+        with patch.object(wizard, "plan", return_value=candidate | {"sourceSHA": "2" * 40}):
+            with self.assertRaisesRegex(wizard.Rejected, "PORTABLE_PROFILE_EXPORT_CONFLICT"):
+                wizard.export_profile(self.config, self.state)
+        self.assertEqual(archive.read_bytes(), saved)
 
     def test_portable_restore_collects_only_target_specific_inputs(self):
         config = self.stage_render("external", "external")
