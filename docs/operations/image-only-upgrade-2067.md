@@ -4,8 +4,8 @@ title: Обновление immutable images без повторного bootstr
 type: runbook
 status: approved
 owner: developer
-version: 1.6.0
-updated: 2026-12-05
+version: 1.7.0
+updated: 2026-12-06
 ---
 
 # Обновление immutable images без повторного bootstrap
@@ -50,6 +50,63 @@ Goose. Вариант `backup` соответствует штатным пра�
 в режиме `apply` до inventory и изменений Kubernetes; проверка и последующее
 исполнение используют один приватный снимок render. Обновление выполняется
 через `upgrade` с проверенной completion receipt. Режим `plan` остаётся чтением.
+
+## Имена тегов и публикация в GitHub
+
+Номер следует [Semantic Versioning](https://semver.org/). В имени Git-тега
+используется префикс `v`, номер предварительной сборки `N` начинается с 1.
+
+| Назначение | Формат | Пример | Обнаружение обновлений |
+| --- | --- | --- | --- |
+| Ранняя отметка исходного кода | `vX.Y.Z-prealpha.N` | `v0.1.0-prealpha.1` | За пределами `stable` и `rc` |
+| Кандидат в релиз | `vX.Y.Z-rc.N` | `v0.1.0-rc.1` | Канал `rc` |
+| Стабильный релиз | `vX.Y.Z` | `v0.1.0` | Каналы `stable` и `rc` |
+
+Издатель выбирает проверенный коммит в `main`, создаёт подписанный
+аннотированный тег командой `git tag -s`, проверяет его через `git tag -v`
+и отправляет точную ссылку `refs/tags/<имя>`. Подписанный тег закрепляет
+коммит. Повторная сборка получает новый номер `N`.
+[GitHub Docs — подпись тегов](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-tags).
+
+В GitHub оформление выпуска находится в **Releases → Draft a new release**.
+В **Choose a tag** выбирают уже опубликованный тег. Для prealpha и RC
+используют **Set as a pre-release**. В GitHub CLI соответствующие параметры
+`--verify-tag` и `--prerelease`. Текст выпуска пишут в форме GitHub Release.
+Чтобы настроить категории и исключения автоматически создаваемых заметок,
+добавьте `.github/release.yml`. Имена тегов закреплены в таблице выше.
+[GitHub Docs — создание выпуска](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository),
+[настройка автозаметок](https://docs.github.com/en/repositories/releasing-projects-on-github/automatically-generated-release-notes).
+
+Администратор управляет созданием, изменением и удалением тегов через
+**Settings → Rules → Rulesets → New tag ruleset**. В **Target tags** можно
+выбрать шаблон `v*` и ограничить изменение и удаление выпускных тегов.
+Форматы `stable` и `rc` дополнительно проверяет установщик. Сборка и рендер
+production в этом репозитории запускаются отдельным `workflow_dispatch`
+с точным SHA и правилами соответствующего окружения.
+[GitHub Docs — правила тегов](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository).
+
+Подпись Git-тега проверяет исходный коммит. Установщик дополнительно
+проверяет Ed25519-подпись манифеста обновления и точный `release-lock.json`
+по закреплённому ключу выпуска, как описано ниже.
+
+### Проверка первого тега prealpha
+
+Тег `v0.1.0-prealpha.1` закрепляет коммит `44f883d99c2fd56c0471d690d35973dbee65f39c`.
+Для проверки SSH-подписи используйте публичный ключ с отпечатком
+`SHA256:aKQzL/K6MuP9YkEYO97lF8nWjQr7knGl9vIOHHNb8sQ`. Этот ключ предназначен
+для Git-подписи prealpha. Для отметки **Verified** у SSH-подписи публичный
+ключ должен быть зарегистрирован в аккаунте подписанта через
+**Settings → SSH and GPG keys → New SSH key → Signing Key**.
+[GitHub Docs — ключ подписи](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account).
+
+```bash
+verification_dir=$(mktemp -d)
+printf '%s\n' 'kodex-prealpha namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINJpOAzGtnppYK8lPnCWcifqz1bgOidaiddLBrrZMBYe' > "$verification_dir/allowed-signers"
+git fetch origin tag v0.1.0-prealpha.1
+git -c gpg.ssh.allowedSignersFile="$verification_dir/allowed-signers" tag -v v0.1.0-prealpha.1
+```
+
+[Тег на GitHub](https://github.com/codex-k8s/kodex/tree/v0.1.0-prealpha.1).
 
 ## Проверка релиза по тегу
 
