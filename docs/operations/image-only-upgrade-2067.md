@@ -297,15 +297,19 @@ kubectl --kubeconfig "$operator_kubeconfig" --context "$installation_context" \
 }
 ```
 
-Запустите `systemctl --user start kodex-update-check.service`, дождитесь
-проекции ConfigMap в том Control Plane, который обслуживает запросы, и
-откройте «Администрирование». Встроенное чтение ConfigMap обновляется без
-перезапуска контейнера. В браузере отображается состояние, прочитанное
-при открытии страницы. [Обновляемые монтирования ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically)
+Откройте «Администрирование» и запустите
+`systemctl --user start kodex-update-check.service`. Карточка обновится в
+открытом браузерном сеансе после того, как проекция ConfigMap станет
+доступна в обслуживающем Control Plane. Время зависит от доставки тома
+Kubernetes и очередной сверки WebSocket. Повтор одинакового результата
+сохраняет текущую карточку без дополнительных браузерных запросов.
+[Обновляемые монтирования ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically)
 
-Путь чтения использует существующие `GET /api/v1/administration` и
-`PlatformQueryService.GetAdministration`. Gateway передаёт проверенный
-контекст. Control Plane добавляет поле лишь после проверки
+При открытии страницы используется `GET /api/v1/administration`.
+Далее gateway запрашивает узкое наблюдение тем же
+`PlatformQueryService.GetAdministration` в проверенном контексте сессии.
+Наблюдение работает только пока открыто «Администрирование».
+Control Plane возвращает проекцию лишь после проверки
 `organization.manage` для организации без ограничения отдельным проектом.
 В объёме чтения только отметка времени, канал, две версии и код результата.
 Kubernetes не вызывается из этого запроса. Для чтения авторитетен свежий

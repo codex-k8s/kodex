@@ -6,5 +6,6 @@ export interface SessionReadyEnvelope {
   type: "SESSION_READY";
   requestRef: string;
   telegramChannelWatch?: boolean;
+  releaseUpdateWatch?: boolean;
   streams: StreamCursor[];
 }

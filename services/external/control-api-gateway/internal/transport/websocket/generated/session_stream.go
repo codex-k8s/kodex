@@ -6,17 +6,18 @@ type SessionStream interface {
 	isSessionStream()
 }
 
-func (SessionReadyEnvelope) isSessionStream()          {}
-func (TelegramChannelStatusEnvelope) isSessionStream() {}
-func (PlatformSnapshotEnvelope) isSessionStream()      {}
-func (PlatformCursorEnvelope) isSessionStream()        {}
-func (PlatformReadyEnvelope) isSessionStream()         {}
-func (PlatformResyncEnvelope) isSessionStream()        {}
-func (RunSnapshotEnvelope) isSessionStream()           {}
-func (RunEventEnvelope) isSessionStream()              {}
-func (RunReadyEnvelope) isSessionStream()              {}
-func (RunResyncEnvelope) isSessionStream()             {}
-func (RunUnsubscribedEnvelope) isSessionStream()       {}
-func (StreamHeartbeatEnvelope) isSessionStream()       {}
-func (StreamProblemEnvelope) isSessionStream()         {}
-func (SessionProblemEnvelope) isSessionStream()        {}
+func (SessionReadyEnvelope) isSessionStream()             {}
+func (TelegramChannelStatusEnvelope) isSessionStream()    {}
+func (ReleaseUpdateWatchStatusEnvelope) isSessionStream() {}
+func (PlatformSnapshotEnvelope) isSessionStream()         {}
+func (PlatformCursorEnvelope) isSessionStream()           {}
+func (PlatformReadyEnvelope) isSessionStream()            {}
+func (PlatformResyncEnvelope) isSessionStream()           {}
+func (RunSnapshotEnvelope) isSessionStream()              {}
+func (RunEventEnvelope) isSessionStream()                 {}
+func (RunReadyEnvelope) isSessionStream()                 {}
+func (RunResyncEnvelope) isSessionStream()                {}
+func (RunUnsubscribedEnvelope) isSessionStream()          {}
+func (StreamHeartbeatEnvelope) isSessionStream()          {}
+func (StreamProblemEnvelope) isSessionStream()            {}
+func (SessionProblemEnvelope) isSessionStream()           {}
