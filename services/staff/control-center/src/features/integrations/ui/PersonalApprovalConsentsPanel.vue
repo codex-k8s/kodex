@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { RefreshCw, ShieldCheck, Trash2 } from "@lucide/vue";
-import { onMounted, onBeforeUnmount, useId } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, useId } from "vue";
 import { useI18n } from "vue-i18n";
 import { usePersonalApprovalConsents } from "../personal-approval-consents";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import SafeStructuredData from "@/shared/ui/SafeStructuredData.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
+import type { IntegrationApprovalConsent } from "@/shared/api/generated/openapi/types.gen";
 const model = usePersonalApprovalConsents();
 const { items, nextPageToken, loading, busyRef, problem } = model;
 const { t } = useI18n();
 const id = useId();
+const table = ref<HTMLTableElement>();
 onMounted(() => {
   window.addEventListener("pagehide", model.suspend);
   void model.load();
@@ -17,6 +19,29 @@ onMounted(() => {
 onBeforeUnmount(() => window.removeEventListener("pagehide", model.suspend));
 function values(raw: string): unknown {
   return JSON.parse(raw);
+}
+
+async function revoke(item: IntegrationApprovalConsent, event: MouseEvent) {
+  const control = event.currentTarget;
+  const wasFocused = control === document.activeElement;
+  await model.revoke(item);
+  if (
+    !wasFocused ||
+    !items.value.some((row) => row.ref === item.ref && row.state === "REVOKED")
+  )
+    return;
+
+  await nextTick();
+  if (
+    document.activeElement !== document.body &&
+    document.activeElement !== control
+  )
+    return;
+  table.value
+    ?.querySelector<HTMLElement>(
+      `[data-consent-ref="${item.ref}"] [data-consent-status]`,
+    )
+    ?.focus();
 }
 </script>
 <template>
@@ -37,7 +62,7 @@ function values(raw: string): unknown {
         <RefreshCw :size="17" aria-hidden="true" />
       </button>
     </header>
-    <ProblemNotice v-if="problem" :problem="problem" />
+    <ProblemNotice v-if="problem" :problem="problem" @retry="model.load()" />
     <div
       v-if="items.length"
       class="personal-consents__table-wrap"
@@ -46,7 +71,11 @@ function values(raw: string): unknown {
       :aria-labelledby="`${id}-title`"
       :aria-busy="loading"
     >
-      <table class="personal-consents__table" :aria-labelledby="`${id}-title`">
+      <table
+        ref="table"
+        class="personal-consents__table"
+        :aria-labelledby="`${id}-title`"
+      >
         <thead>
           <tr>
             <th scope="col">{{ t("integrationConsents.connection") }}</th>
@@ -82,7 +111,7 @@ function values(raw: string): unknown {
                 />
               </details>
             </td>
-            <td>
+            <td data-consent-status tabindex="-1">
               <StatusBadge
                 :state="item.state"
                 :tone="item.state === 'EXHAUSTED' ? 'warning' : undefined"
@@ -107,10 +136,10 @@ function values(raw: string): unknown {
                 v-if="item.state !== 'REVOKED'"
                 class="icon-button personal-consents__revoke"
                 type="button"
-                :disabled="loading || !!busyRef || !!problem"
+                :aria-disabled="loading || !!busyRef || !!problem"
                 :title="t('integrationConsents.revoke')"
                 :aria-label="t('integrationConsents.revoke')"
-                @click="model.revoke(item)"
+                @click="revoke(item, $event)"
               >
                 <Trash2 :size="17" aria-hidden="true" />
               </button>
@@ -199,6 +228,10 @@ function values(raw: string): unknown {
 }
 .personal-consents__revoke {
   color: var(--danger);
+}
+.personal-consents__revoke[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.45;
 }
 .personal-consents__table time {
   display: block;
