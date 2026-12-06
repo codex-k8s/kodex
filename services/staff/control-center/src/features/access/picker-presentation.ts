@@ -23,9 +23,14 @@ export function createPickerLabels(translate: (key: string) => string) {
   });
 }
 
-// accessSubjectOption сохраняет ссылку и отображаемое имя участника.
+// accessSubjectOption показывает имя и идентификатор, по которому различаются одноимённые участники.
 export function accessSubjectOption(subject: AccessSubject): AsyncEntityOption {
-  return { ref: subject.ref, title: subject.displayName };
+  return {
+    ref: subject.ref,
+    title: subject.displayName,
+    meta: subject.ref,
+    tooltip: subject.ref,
+  };
 }
 
 // accessRoleOption показывает версию и область роли, сохраняя точную ссылку выбора.

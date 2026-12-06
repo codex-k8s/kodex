@@ -301,6 +301,10 @@ watch(
             :disabled="busy || Boolean(binding)"
             @update:model-value="form.subjectRef = selection($event)"
           />
+          <small v-if="selectedSubject" class="binding-subject-identifier">
+            {{ $t("access.participants.subjectIdentifier") }}
+            <code>{{ selectedSubject.ref }}</code>
+          </small>
         </div>
         <div class="field field--wide">
           <span>{{ $t("access.bindingEditor.role") }}</span>
@@ -446,6 +450,10 @@ watch(
   display: grid;
   gap: 18px;
   width: min(760px, 80vw);
+}
+.binding-subject-identifier {
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .binding-explanation {
   padding: 12px;

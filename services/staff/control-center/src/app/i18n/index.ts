@@ -3616,6 +3616,7 @@ const ru = {
       searchEmpty: "Подходящие участники не найдены",
       searchEmptyHint: "Измените запрос или очистите поле поиска.",
       selectedSubject: "Выбранный участник",
+      subjectIdentifier: "Идентификатор",
       selectSubject: "Показать участника: {name}",
       selectHint:
         "Выберите участника в списке, чтобы увидеть его роли и назначения.",
@@ -9021,6 +9022,7 @@ const en = {
       searchEmpty: "No matching participants",
       searchEmptyHint: "Change the query or clear the search field.",
       selectedSubject: "Selected participant",
+      subjectIdentifier: "Identifier",
       selectSubject: "Show participant: {name}",
       selectHint: "Select a participant to inspect roles and assignments.",
       details: "Details",
