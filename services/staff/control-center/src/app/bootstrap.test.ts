@@ -29,7 +29,9 @@ describe("bootstrap Control Center", () => {
     expect(authGateSource).toContain('role="status"');
     expect(authGateSource).toContain("<ProblemNotice");
     expect(authGateSource).toContain('@click="startLogin"');
-    expect(authGateSource).toContain("session.beginLogin().catch");
+    expect(authGateSource).toContain(
+      "beginLogin(router.options.history.location)",
+    );
     expect(authGateSource).toContain('@retry="retryAuthentication"');
   });
 

@@ -1,11 +1,15 @@
 <script setup lang="ts">
+import { useRouter } from "vue-router";
+
 import { useSessionStore } from "@/features/session/store";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 
 const session = useSessionStore();
+const router = useRouter();
 
 function startLogin(): void {
-  void session.beginLogin().catch(() => {
+  // История знает открытый адрес, пока маршрутизатор ещё загружает страницу.
+  void session.beginLogin(router.options.history.location).catch(() => {
     // Store уже сохранил авторитетное состояние ошибки для пользователя.
   });
 }

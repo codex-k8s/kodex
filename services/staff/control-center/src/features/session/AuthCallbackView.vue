@@ -23,6 +23,15 @@ async function restartLogin(): Promise<void> {
   }
 }
 
+function matchesApplicationRoute(path: string): boolean {
+  const route = router.resolve(path);
+  return (
+    !!route.name &&
+    !route.meta.public &&
+    !route.matched.some((record) => record.redirect)
+  );
+}
+
 onMounted(async () => {
   try {
     const completion = await session.completeLogin();
@@ -35,6 +44,7 @@ onMounted(async () => {
       callbackReturnPath(
         completion,
         platform.bootstrap?.onboardingComplete ?? false,
+        matchesApplicationRoute,
       ),
     );
   } catch (error) {

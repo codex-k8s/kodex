@@ -2,6 +2,7 @@ import { createSSRApp } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { createI18n } from "vue-i18n";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createMemoryHistory, createRouter } from "vue-router";
 
 import type { SessionPhase } from "@/features/session/store";
 import type { AppProblem } from "@/shared/api/problem";
@@ -20,6 +21,7 @@ vi.mock("@/features/session/store", () => ({
 
 async function renderGate(): Promise<string> {
   const app = createSSRApp(AuthGate);
+  app.use(createRouter({ history: createMemoryHistory(), routes: [] }));
   app.use(
     createI18n({
       legacy: false,

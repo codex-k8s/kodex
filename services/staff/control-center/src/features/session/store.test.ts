@@ -463,16 +463,25 @@ describe("BFF session lifecycle", () => {
       }),
     );
     const session = useSessionStore();
-    const first = session.beginLogin();
-    const second = session.beginLogin();
+    const first = session.beginLogin("/integrations?section=grants");
+    const second = session.beginLogin("/projects");
     await vi.advanceTimersByTimeAsync(0);
     expect(api.beginOwnerAuthorization).toHaveBeenCalledOnce();
     expect(session.phase).toBe("checking");
     complete({ data: { authorizationUrl } });
     await Promise.all([first, second]);
-    expect(assign).toHaveBeenCalledOnce();
+    expect(assign).toHaveBeenCalledExactlyOnceWith(authorizationUrl);
+    expect(api.beginOwnerAuthorization.mock.calls[0]?.[0]).toMatchObject({
+      body: {},
+    });
     expect(values.get("kodex.session.authorization-state")).toBe(state);
     expect([...values.values()].join(" ")).not.toContain("access_token");
+    callback();
+    expect(await session.completeLogin()).toEqual({
+      kind: "login",
+      returnPath: "/integrations?section=grants",
+    });
+    expect(values.has("kodex.session.login-return")).toBe(false);
   });
   test("показывает ошибку redirect без автоматического повтора", async () => {
     const failure = { kind: "unavailable", retryable: true };
