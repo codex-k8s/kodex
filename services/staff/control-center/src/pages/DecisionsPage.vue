@@ -45,6 +45,10 @@ import { useGateProjects } from "@/features/workboard/gate-projects";
 import GateProjectFilter from "@/features/workboard/components/GateProjectFilter.vue";
 import { gateScopeKey } from "@/features/workboard/gate-scope";
 import {
+  workflowRecoveryAnalysisUnavailable,
+  workflowRecoveryQuestion,
+} from "@/features/workboard/workflow-recovery-question";
+import {
   decisionActionLayout,
   decisionHistory,
   decisionInbox,
@@ -69,6 +73,7 @@ import type {
 } from "@/shared/ui/attachment-composer";
 import PageFrame from "@/shared/ui/PageFrame.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
@@ -91,7 +96,8 @@ function setBundleVerified(gate: OwnerGate, verified: boolean): void {
 }
 const platform = usePlatformStore();
 const route = useRoute();
-const { locale, t } = useI18n();
+const i18n = useI18n();
+const { locale, t } = i18n;
 const projectFilter = ref(
   typeof route.query.projectRef === "string" ? route.query.projectRef : "",
 );
@@ -339,6 +345,11 @@ const selected = computed(() => {
   }
   return visibleItems.value.find((item) => item.gate.ref === selectedRef.value);
 });
+const selectedRecovery = computed(() =>
+  selected.value?.hasQuestion
+    ? workflowRecoveryQuestion(selected.value.gate)
+    : undefined,
+);
 const selectedActions = computed(() =>
   selected.value
     ? decisionActionLayout(selected.value.gate)
@@ -490,14 +501,31 @@ function decisionTitle(gate: OwnerGate): string {
 
 function decisionQuestion(item: DecisionInboxItem): string {
   if (item.gate.kubernetesChild) return t("kubernetesChildGate.question");
-  if (!item.gate.integrationIntent)
-    return item.hasQuestion
-      ? serverMessage(item.gate.contextSummary)
-      : t("decisions.questionUnavailable");
-  return t("decisions.integrationQuestion", {
-    connection: item.gate.integrationIntent.connectionName,
-    risk: t(`decisions.integrationRisk.${integrationRisk(item.gate)}`),
+  if (item.gate.integrationIntent)
+    return t("decisions.integrationQuestion", {
+      connection: item.gate.integrationIntent.connectionName,
+      risk: t(`decisions.integrationRisk.${integrationRisk(item.gate)}`),
+    });
+  if (!item.hasQuestion) return t("decisions.questionUnavailable");
+  const recovery = workflowRecoveryQuestion(item.gate);
+  if (!recovery) return serverMessage(item.gate.contextSummary);
+  const reasonKey = `decisions.workflowRecovery.reasons.${recovery.reason}`;
+  const context = t("decisions.workflowRecovery.context", {
+    episode: recovery.episode,
+    step: recovery.step,
+    attempt:
+      recovery.attempt === "0"
+        ? t("decisions.workflowRecovery.notStarted")
+        : t("decisions.workflowRecovery.attempt", { number: recovery.attempt }),
+    reason: i18n.te(reasonKey)
+      ? t(reasonKey)
+      : t("decisions.workflowRecovery.unknownReason", {
+          code: recovery.reason,
+        }),
   });
+  return item.gate.allowedDecisions.includes("APPROVE")
+    ? `${context} ${t("decisions.workflowRecovery.retry")}`
+    : context;
 }
 
 function projectPath(item: DecisionInboxItem): string | undefined {
@@ -1166,6 +1194,17 @@ const serverMessage = useServerMessage();
             <p>
               {{ decisionQuestion(selected) }}
             </p>
+            <template v-if="selectedRecovery?.analysis.trim()">
+              <h4>{{ $t("decisions.workflowRecovery.analysis") }}</h4>
+              <SafeMarkdown
+                :content="
+                  selectedRecovery.analysis ===
+                  workflowRecoveryAnalysisUnavailable
+                    ? $t('decisions.workflowRecovery.analysisUnavailable')
+                    : selectedRecovery.analysis
+                "
+              />
+            </template>
           </section>
           <section class="decision-copy decision-copy--consequences">
             <h3>{{ $t("decisions.consequences") }}</h3>
@@ -1626,6 +1665,9 @@ const serverMessage = useServerMessage();
 .decision-copy p {
   margin-top: 7px;
   line-height: 1.5;
+}
+.decision-copy h4 {
+  margin: 12px 0 0;
 }
 .decision-copy--consequences {
   margin-top: 16px;

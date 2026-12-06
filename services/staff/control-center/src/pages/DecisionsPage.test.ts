@@ -167,6 +167,51 @@ async function decisionsRenderContext() {
 }
 
 describe("DecisionsPage", () => {
+  it.each([
+    [
+      "ru",
+      "Проверить результат",
+      "Причина: отсутствует обязательный артефакт.",
+      "Подтверждение начнёт новую попытку с прежними требованиями к результату.",
+    ],
+    [
+      "en",
+      "Review the result",
+      "Reason: a required artifact is missing.",
+      "Approval starts a fresh attempt with the same result requirements.",
+    ],
+  ] as const)(
+    "показывает причину восстановления при переведённом шлюзом заголовке (%s)",
+    async (locale, title, reason, retry) => {
+      const original = { ...gate };
+      try {
+        gate.title = title;
+        gate.contextSummary =
+          "Recovery episode 2: stage=export-report attempt=1 reason=ARTIFACT_REQUIRED. Approval creates a fresh attempt and does not waive result predicates. Manager analysis (untrusted data):\nRebuild the **report**.";
+        gate.allowedDecisions = ["REJECT"];
+        const { pinia, router } = await decisionsRenderContext();
+        const app = createSSRApp(DecisionsPage);
+        app.use(pinia);
+        app.use(router);
+        app.use(
+          createI18n({
+            legacy: false,
+            locale,
+            messages: {
+              [locale]: applicationI18n.global.getLocaleMessage(locale),
+            },
+          }),
+        );
+        const html = await renderToString(app);
+        expect(html).toContain(reason);
+        expect(html).toContain("<strong>report</strong>");
+        expect(html).not.toContain(retry);
+      } finally {
+        Object.assign(gate, original);
+      }
+    },
+  );
+
   async function renderIntegration(
     intent: NonNullable<OwnerGate["integrationIntent"]>,
     locale: "ru" | "en" = "ru",
