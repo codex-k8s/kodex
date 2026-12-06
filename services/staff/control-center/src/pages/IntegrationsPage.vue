@@ -23,6 +23,7 @@ import {
 import { readCredentialDelivery } from "@/features/integrations/credential-delivery";
 import { loadExactIntegrationDefinition } from "@/features/integrations/definition-lookup";
 import IntegrationCatalogPanel from "@/features/integrations/ui/IntegrationCatalogPanel.vue";
+import { useIntegrationPackageDescription } from "@/features/integrations/ui/package-description";
 import {
   gitLabScopeForm,
   changeGitLabScopeField,
@@ -120,6 +121,7 @@ import {
 
 const serverMessage = useServerMessage();
 const { t, locale } = useI18n();
+const packageDescription = useIntegrationPackageDescription();
 const fieldPrefix = `integration-connection-${useId()}`;
 const platform = usePlatformStore();
 const route = useRoute();
@@ -2579,7 +2581,7 @@ onBeforeUnmount(() => {
               {{
                 boundCredentialDefinition
                   ? $t("integrations.boundCredentialDefinition")
-                  : selectedDefinition.description
+                  : packageDescription(selectedDefinition)
               }}
             </p>
             <details class="manifest-summary__operations">

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Copy, Info, FileCode2, Plus, Search, ShieldCheck } from "@lucide/vue";
-import { ref, useId } from "vue";
+import { computed, ref, useId } from "vue";
 import IntegrationFieldSchema from "./IntegrationFieldSchema.vue";
 import { useI18n } from "vue-i18n";
 import ConfigurationCopyDialog from "@/features/managed-configurations/ConfigurationCopyDialog.vue";
@@ -11,6 +11,7 @@ import {
 import type { ManagedConfiguration } from "@/shared/api/generated/openapi/types.gen";
 
 import type { IntegrationPackagePresentation } from "@/features/integrations/ui/model";
+import { useIntegrationPackageDescription } from "@/features/integrations/ui/package-description";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
@@ -39,6 +40,13 @@ const emit = defineEmits<{
 
 const i18n = useI18n();
 const { t } = i18n;
+const packageDescription = useIntegrationPackageDescription();
+const presentedPackages = computed(() =>
+  props.packages.map((item) => ({
+    ...item,
+    description: packageDescription(item.definition),
+  })),
+);
 const fieldPrefix = `integration-catalog-${useId()}`;
 const expandedKey = ref("");
 const copySource = ref<ConfigurationCopySource>();
@@ -141,7 +149,11 @@ function categoryLabel(category: string): string {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="item in packages" :key="item.key" class="package-row">
+          <tr
+            v-for="item in presentedPackages"
+            :key="item.key"
+            class="package-row"
+          >
             <td>
               <button
                 class="package-name"
@@ -155,7 +167,7 @@ function categoryLabel(category: string): string {
               </button>
             </td>
             <td>
-              <span class="package-description" :title="item.description">{{
+              <span class="package-description">{{
                 item.description || t("integrations.unavailable")
               }}</span>
             </td>
@@ -527,13 +539,16 @@ function categoryLabel(category: string): string {
   text-decoration: underline;
 }
 .package-name span:last-child,
-.package-description,
 .package-cell-text,
 .package-row small {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.package-description {
+  display: block;
+  overflow-wrap: anywhere;
 }
 .package-row small {
   margin-top: 3px;

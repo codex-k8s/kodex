@@ -1875,11 +1875,15 @@ for (const { width, height, part, title, navigationOnly } of [
       await page.getByRole("tab", { name: /Каталог/ }).click();
       const card = page.locator(".package-row");
       await expect(card).toHaveCount(1);
+      const description =
+        "Репозитории, задачи, pull requests и проверки GitHub в выбранной области доступа.";
+      await expect(card.locator(".package-description")).toHaveText(description);
       const beforeDetails = await card.boundingBox();
       await card
         .getByRole("button", { name: "Подробнее", exact: true })
         .click();
       await expect(page.getByRole("dialog")).toContainText("GITHUB_REPOSITORY");
+      await expect(page.getByRole("dialog")).toContainText(description);
       const afterDetails = await card.boundingBox();
       if (!beforeDetails || !afterDetails)
         throw new Error("Missing card geometry");
@@ -1902,6 +1906,7 @@ for (const { width, height, part, title, navigationOnly } of [
         exact: true,
       });
       await expect(connection).toBeVisible();
+      await expect(connection).toContainText(description);
       const owner = connection.getByRole("textbox", {
         name: "Владелец репозитория",
         exact: true,

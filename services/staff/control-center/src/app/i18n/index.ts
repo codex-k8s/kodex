@@ -3278,12 +3278,73 @@ const ru = {
     packageCategories: {
       communications: "Коммуникации",
       data: "Данные",
+      deployment: "Развёртывание",
       documentation: "Документация",
+      infrastructure: "Инфраструктура",
       observability: "Наблюдаемость",
       knowledge: "Знания",
       "source-control": "Разработка",
       testing: "Проверка",
       "work-management": "Задачи",
+    },
+    packageDescriptions: {
+      confluence:
+        "Поиск страниц и работа с черновиками в одном пространстве Confluence Cloud.",
+      "confluence-server-dc":
+        "Страницы и черновики в выбранном пространстве Confluence Server или Data Center.",
+      context7: "Поиск актуальной документации по библиотекам и фреймворкам.",
+      email:
+        "Чтение и отправка писем через личный или служебный почтовый ящик.",
+      github:
+        "Репозитории, задачи, pull requests и проверки GitHub в выбранной области доступа.",
+      gitlab:
+        "Репозитории, задачи, merge requests и CI в проектах или группах GitLab.",
+      "grafana-dashboard":
+        "Чтение выбранной панели Grafana и связанного источника Prometheus.",
+      "grafana-dashboard-annotations":
+        "Работа с аннотациями одной панели Grafana после проверки подключения.",
+      "grafana-organization":
+        "Чтение правил, аннотации и подавление оповещений в выбранной организации Grafana.",
+      "grafana-organization-rule-delete":
+        "Удаление правил Grafana в специально настроенной организации с управлением через API.",
+      "https-json":
+        "Чтение одного JSON-ресурса по HTTPS с разрешённого адреса.",
+      jira: "Задачи, комментарии и связи в одном проекте Jira Cloud.",
+      "jira-server-dc":
+        "Задачи и комментарии в выбранном проекте Jira Server или Data Center.",
+      "kubernetes-managed":
+        "Операции Kubernetes в разрешённых пространствах имён с настроенными согласованиями.",
+      loki: "Поиск журналов и чтение метрик с выбранного адреса Loki.",
+      "loki-ruler-namespace":
+        "Управление правилами в отдельно настроенном пространстве Loki с согласованием изменений.",
+      "loki-ruler-namespace-read":
+        "Чтение правил оповещения в выбранном пространстве Loki.",
+      mattermost:
+        "Подключение каналов Mattermost для взаимодействия с платформой.",
+      "openapi-mcp":
+        "Подключение опубликованных операций OpenAPI к MCP после настройки сетевого доступа.",
+      prometheus:
+        "Чтение метрик и запросы PromQL ко всему выбранному адресу Prometheus.",
+      sentry:
+        "Просмотр событий и изменение статуса ошибок в одном проекте Sentry Cloud.",
+      "sentry-organization":
+        "Релизы и оповещения по проектам выбранной организации Sentry Cloud.",
+      "sentry-self-hosted":
+        "Просмотр событий и изменение статуса ошибок в одном проекте собственного Sentry.",
+      "sentry-self-hosted-organization":
+        "Релизы и оповещения по проектам организации собственного Sentry.",
+      "ssh-compose":
+        "Проверка и развёртывание закреплённого Compose-релиза на выбранном SSH-сервере.",
+      "ssh-execute":
+        "Однократный запуск команды на заранее разрешённом SSH-сервере.",
+      "ssh-managed":
+        "Действия на SSH-серверах через управляемое подключение и выданные разрешения.",
+      synthetic:
+        "Тестовые операции чтения и записи в журнале без внешнего сервиса.",
+      telegram:
+        "Исходящие уведомления проекта через настроенного бота Telegram.",
+      thanos:
+        "Чтение метрик и запросы PromQL ко всему выбранному адресу Thanos.",
     },
     fieldTypes: {
       TEXT: "строка",
@@ -8725,12 +8786,69 @@ const en = {
     packageCategories: {
       communications: "Communications",
       data: "Data",
+      deployment: "Deployment",
       documentation: "Documentation",
+      infrastructure: "Infrastructure",
       observability: "Observability",
       knowledge: "Knowledge",
       "source-control": "Source control",
       testing: "Testing",
       "work-management": "Work management",
+    },
+    packageDescriptions: {
+      confluence:
+        "Search pages and work with drafts in one Confluence Cloud space.",
+      "confluence-server-dc":
+        "Pages and drafts in a selected Confluence Server or Data Center space.",
+      context7: "Find current documentation for libraries and frameworks.",
+      email: "Read and send email through a personal or service mailbox.",
+      github:
+        "GitHub repositories, issues, pull requests, and checks within the selected scope.",
+      gitlab:
+        "Repositories, issues, merge requests, and CI in GitLab projects or groups.",
+      "grafana-dashboard":
+        "Read a selected Grafana dashboard and its configured Prometheus data source.",
+      "grafana-dashboard-annotations":
+        "Work with annotations on one Grafana dashboard after verifying the connection.",
+      "grafana-organization":
+        "Read rules, manage annotations, and silence alerts in a selected Grafana organization.",
+      "grafana-organization-rule-delete":
+        "Delete rules in a Grafana organization configured for API-only management.",
+      "https-json":
+        "Read a single JSON resource from an allowed HTTPS address.",
+      jira: "Issues, comments, and links in one Jira Cloud project.",
+      "jira-server-dc":
+        "Issues and comments in a selected Jira Server or Data Center project.",
+      "kubernetes-managed":
+        "Kubernetes operations in authorized namespaces using the configured approvals.",
+      loki: "Search logs and read metrics from a selected Loki endpoint.",
+      "loki-ruler-namespace":
+        "Manage rules in a dedicated Loki namespace with approval for changes.",
+      "loki-ruler-namespace-read":
+        "Read alerting rules in a selected Loki namespace.",
+      mattermost: "Connect Mattermost channels to the platform.",
+      "openapi-mcp":
+        "Connect published OpenAPI operations to MCP after configuring network access.",
+      prometheus:
+        "Read metrics and run PromQL queries across a selected Prometheus endpoint.",
+      sentry:
+        "View events and change issue status in one Sentry Cloud project.",
+      "sentry-organization":
+        "Releases and alerts across projects in a selected Sentry Cloud organization.",
+      "sentry-self-hosted":
+        "View events and change issue status in one self-hosted Sentry project.",
+      "sentry-self-hosted-organization":
+        "Releases and alerts across projects in a self-hosted Sentry organization.",
+      "ssh-compose":
+        "Verify and deploy a pinned Compose release to a selected SSH server.",
+      "ssh-execute": "Run a one-time command on a preauthorized SSH server.",
+      "ssh-managed":
+        "Perform authorized actions on SSH servers through a managed connection.",
+      synthetic: "Test journal reads and writes without an external service.",
+      telegram:
+        "Send outbound project notifications through a configured Telegram bot.",
+      thanos:
+        "Read metrics and run PromQL queries across a selected Thanos endpoint.",
     },
     fieldTypes: {
       TEXT: "string",
