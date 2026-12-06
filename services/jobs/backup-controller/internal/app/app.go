@@ -287,9 +287,23 @@ func monitorReadiness(controller *runner.Runner, readiness *serviceruntime.Readi
 	}
 }
 
+// backupCycleController supplies the schedule check, backup and retention operations of the periodic cycle.
+// RU: backupCycleController предоставляет проверку расписания, копирование и хранение для периодического цикла.
+type backupCycleController interface {
+	// Due reports whether the latest verified backup is old enough for a new attempt.
+	// RU: Due сообщает, пора ли запускать новую попытку с учётом последней проверенной копии.
+	Due(context.Context, time.Duration) (bool, error)
+	// Backup returns the attempt identifier and any failure from the backup operation.
+	// RU: Backup возвращает идентификатор попытки и возможный сбой копирования.
+	Backup(context.Context) (string, error)
+	// Retain applies the configured retention policy after a successful backup.
+	// RU: Retain применяет настроенную политику хранения после успешного копирования.
+	Retain(context.Context, runner.Policy) error
+}
+
 // runBackupLoop schedules due backups, accounts for retention after success and reports degraded transitions.
 // RU: runBackupLoop запускает положенные по сроку копии, учитывает retention после успеха и сообщает о деградации.
-func runBackupLoop(controller *runner.Runner, metrics *serviceobservability.Metrics,
+func runBackupLoop(controller backupCycleController, metrics *serviceobservability.Metrics,
 	status *statusStore, logger *slog.Logger, config Config) serviceruntime.Worker {
 	return func(ctx context.Context) error {
 		interval := config.BackupInterval / 12
@@ -298,31 +312,43 @@ func runBackupLoop(controller *runner.Runner, metrics *serviceobservability.Metr
 		}
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		degraded := false
+		previousFailure := ""
 		for {
 			operation, cancel := context.WithTimeout(ctx, config.BackupTimeout)
 			due, err := controller.Due(operation, config.BackupInterval)
-			if err == nil && due {
-				status.set("running", "", true, false)
+			failureStage := previousFailure
+			switch {
+			case err != nil:
+				failureStage = "schedule_read"
+				status.set("degraded", "", failureStage, false, false)
+			case due:
+				status.set("running", "", previousFailure, true, false)
 				backupID, backupErr := controller.Backup(operation)
 				backupSucceeded := backupErr == nil
+				failureStage = runner.BackupFailureStage(backupErr)
 				if backupSucceeded {
-					backupErr = controller.Retain(operation, runner.Policy{
+					if err := controller.Retain(operation, runner.Policy{
 						MinimumAge: config.RetentionMinimumAge, Keep: config.RetentionKeep,
-					})
+					}); err != nil {
+						failureStage = "retention"
+					}
 				}
-				err = backupErr
-				status.set(map[bool]string{true: "degraded", false: "idle"}[err != nil], backupID, false, backupSucceeded)
-			} else if err == nil {
+				state := "idle"
+				if failureStage != "" {
+					state = "degraded"
+				}
+				status.set(state, backupID, failureStage, false, backupSucceeded)
+			default:
 				metrics.BackupFinished("skipped")
 			}
 			cancel()
-			if err != nil && !degraded {
-				degraded = true
-				logger.WarnContext(ctx, "backup controller cycle degraded", "error_class", "backup")
-			} else if err == nil && degraded {
-				degraded = false
-				logger.InfoContext(ctx, "backup controller cycle restored")
+			if previousFailure != failureStage {
+				if failureStage == "" {
+					logger.InfoContext(ctx, "backup controller cycle restored")
+				} else {
+					logger.WarnContext(ctx, "backup controller cycle degraded", "error_class", "backup", "failure_stage", failureStage)
+				}
+				previousFailure = failureStage
 			}
 			select {
 			case <-ctx.Done():

@@ -14,6 +14,7 @@ type statusSnapshot struct {
 	LastAttemptAt      time.Time `json:"lastAttemptAt,omitempty"`
 	LastSuccessAt      time.Time `json:"lastSuccessAt,omitempty"`
 	LastVerifiedBackup string    `json:"lastVerifiedBackup,omitempty"`
+	LastFailureStage   string    `json:"lastFailureStage,omitempty"`
 }
 
 // statusStore protects the technical status snapshot across worker and HTTP goroutines.
@@ -29,12 +30,13 @@ func newStatusStore() *statusStore {
 	return &statusStore{snapshot: statusSnapshot{State: "starting"}}
 }
 
-// set atomically records a cycle transition and timestamps only attempted or successful backups.
-// RU: set атомарно фиксирует переход цикла и обновляет время только попытки либо успешной копии.
-func (store *statusStore) set(state, backupID string, attempted, succeeded bool) {
+// set atomically records a cycle stage and changes the verified backup fields only after successful copying.
+// RU: set атомарно фиксирует этап цикла и меняет сведения о проверенной копии только после успешного копирования.
+func (store *statusStore) set(state, backupID, failureStage string, attempted, succeeded bool) {
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 	store.snapshot.State = state
+	store.snapshot.LastFailureStage = failureStage
 	now := time.Now().UTC()
 	if attempted {
 		store.snapshot.LastAttemptAt = now
