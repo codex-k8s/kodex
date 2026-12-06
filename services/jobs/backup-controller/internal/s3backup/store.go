@@ -191,21 +191,24 @@ func (repository *Repository) AcquireOperationLock(ctx context.Context, operatio
 	if errors.Is(err, ErrConflict) {
 		existingReceipt, existing, readErr := repository.loadOperationLock(ctx)
 		if readErr != nil {
-			return nil, readErr
+			return nil, &operationLockFailure{reason: "lock_readback", cause: readErr}
 		}
 		if now.Before(existing.ExpiresAt) {
-			return nil, errors.New("backup repository operation is already locked")
+			return nil, &operationLockFailure{reason: "lock_busy", cause: errOperationAlreadyLocked}
 		}
 		if deleteErr := repository.deleteExpiredOperationLock(ctx, existingReceipt); deleteErr != nil {
-			return nil, deleteErr
+			return nil, &operationLockFailure{reason: "lock_reclaim", cause: deleteErr}
 		}
 		receipt, err = repository.PutJSON(ctx, "locks/controller.json", document)
-		if errors.Is(err, ErrConflict) {
-			return nil, errors.New("backup repository operation is already locked")
+		if err != nil {
+			if errors.Is(err, ErrConflict) {
+				return nil, &operationLockFailure{reason: "lock_replace_conflict", cause: errOperationAlreadyLocked}
+			}
+			return nil, &operationLockFailure{reason: "lock_replace", cause: err}
 		}
 	}
 	if err != nil {
-		return nil, err
+		return nil, &operationLockFailure{reason: "lock_write", cause: err}
 	}
 	return &OperationLock{repository: repository, receipt: receipt}, nil
 }

@@ -182,8 +182,8 @@ func TestOperationLockIsExclusiveAndExactlyReleased(t *testing.T) {
 	if fake.lastIfNoMatch != "*" {
 		t.Fatalf("IfNoneMatch = %q", fake.lastIfNoMatch)
 	}
-	if _, err := repository.AcquireOperationLock(context.Background(), "restore", "restore", now, time.Hour); err == nil {
-		t.Fatal("second operation acquired the immutable lock")
+	if _, err := repository.AcquireOperationLock(context.Background(), "restore", "restore", now, time.Hour); OperationLockFailureReason(err) != "lock_busy" {
+		t.Fatal("second operation did not report the active lock")
 	}
 	if err := lock.Release(context.Background()); err != nil {
 		t.Fatal(err)
@@ -274,7 +274,7 @@ func TestOperationLockExpiredReplacementLosesRaceSafely(t *testing.T) {
 		_, hookErr = repository.PutJSON(ctx, "locks/controller.json", competitor)
 	}
 	if _, err := repository.AcquireOperationLock(ctx, "restore", "losing-attempt",
-		now.Add(10*time.Minute), time.Hour); err == nil || err.Error() != "backup repository operation is already locked" {
+		now.Add(10*time.Minute), time.Hour); OperationLockFailureReason(err) != "lock_replace_conflict" || err.Error() != "backup repository operation is already locked" {
 		t.Fatalf("expired lock replacement race error = %v", err)
 	}
 	if hookErr != nil {
