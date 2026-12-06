@@ -221,7 +221,7 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	}
 
 	t.Run("project purge removes its preparation and preserves another project", func(t *testing.T) {
-		prepareProject := func(key, instance string) (*entity.Project, string) {
+		prepareProject := func(key, instance string) (*entity.Project, runtimecontract.RuntimeImagePreparationWork) {
 			t.Helper()
 			project := execute(command.CreateProject, owner, key, nil, command.ProjectInput{Name: "Synthetic " + key, Language: "en"}).Project
 			agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, key+"-agent", "Synthetic employee")
@@ -231,7 +231,7 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 			if preparation == nil || preparation.RunRef != run.Ref {
 				t.Fatalf("queued run in fixture %s did not receive its exact preparation", key)
 			}
-			return project, preparation.TaskRef
+			return project, *preparation
 		}
 		readPreparation := func(ref string) (string, string) {
 			t.Helper()
@@ -242,15 +242,15 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 			return state, digest
 		}
 		project, ownPreparation := prepareProject("purge-owned-project", primary)
-		if state, _ := readPreparation(ownPreparation); state != "OPEN" {
+		if state, _ := readPreparation(ownPreparation.TaskRef); state != "OPEN" {
 			t.Fatal("owned preparation is not open")
 		}
 		trashed := execute(command.TrashProject, owner, "trash-owned-project", &project.Version, command.ProjectLifecycleInput{Ref: project.Ref}).Project
-		if state, _ := readPreparation(ownPreparation); state != "CANCELLED" {
+		if state, _ := readPreparation(ownPreparation.TaskRef); state != "CANCELLED" {
 			t.Fatal("project trash did not close the owned preparation")
 		}
 		_, foreignPreparation := prepareProject("purge-foreign-project", successor)
-		foreignState, foreignDigest := readPreparation(foreignPreparation)
+		foreignState, foreignDigest := readPreparation(foreignPreparation.TaskRef)
 		if foreignState != "OPEN" || len(foreignDigest) != 32 {
 			t.Fatal("the second project did not retain an open preparation")
 		}
@@ -259,20 +259,28 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 		if err != nil || len(candidates) != 1 || candidates[0].ProjectRef != project.Ref {
 			t.Fatalf("read exact pending project purge: %v", err)
 		}
-		inventory, err := repository.ProjectPurgeInventory(ctx, candidates[0])
-		if err != nil || len(inventory) != 0 {
-			t.Fatalf("expected no external effects for queued projects: %v", err)
+		candidate := candidates[0]
+		inventory, err := repository.ProjectPurgeInventory(ctx, candidate)
+		if err != nil || len(inventory) != 1 || inventory[0].Kind != "PVC" || inventory[0].Version != ownPreparation.Scope.SessionRef {
+			t.Fatalf("expected only the computed PVC of the owned queued session: %v", err)
 		}
-		if err := repository.FinalizeProjectPurge(ctx, candidates[0], inventory); err != nil {
+		// The disposable worker never allocates a PVC. Verify the computed name and its owner before finalizing.
+		// Одноразовый исполнитель не выделяет PVC. Перед завершением проверяем вычисленное имя и владельца.
+		var unallocated bool
+		if err := pool.QueryRow(ctx, queryFileOwnerUnallocatedPVC, candidate.OrganizationID, candidate.ProjectID,
+			inventory[0].Version, inventory[0].Target).Scan(&unallocated); err != nil || !unallocated {
+			t.Fatal("disposable workspace PVC tuple changed", err)
+		}
+		if err := repository.FinalizeProjectPurge(ctx, candidate, inventory); err != nil {
 			t.Fatal("finalize project purge with image preparations", err)
 		}
-		if err := repository.FinalizeProjectPurge(ctx, candidates[0], inventory); err != nil {
+		if err := repository.FinalizeProjectPurge(ctx, candidate, inventory); err != nil {
 			t.Fatal("replay completed project purge", err)
 		}
-		if state, _ := readPreparation(ownPreparation); state != "" {
+		if state, _ := readPreparation(ownPreparation.TaskRef); state != "" {
 			t.Fatal("purged project retained its preparation")
 		}
-		if state, digest := readPreparation(foreignPreparation); state != foreignState || digest != foreignDigest {
+		if state, digest := readPreparation(foreignPreparation.TaskRef); state != foreignState || digest != foreignDigest {
 			t.Fatal("project purge changed a foreign preparation")
 		}
 	})
