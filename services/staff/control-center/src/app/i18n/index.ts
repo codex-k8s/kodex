@@ -2428,15 +2428,18 @@ const ru = {
     agentsCount: "сотрудников: {count}",
     sourceTitle: "Исходный Dockerfile",
     sourceHelp:
-      "При сохранении создаётся неизменяемая ревизия. Платформа добавляет защищённые команды запуска Kodex.",
+      "При сборке платформа добавляет защищённые команды запуска Kodex.",
     dockerfile: "Полный Dockerfile",
     localDraft: "Локальный черновик",
     generationLabel: "Поколение {generation}",
     createHelp:
-      "Создание сохраняет исходный Dockerfile как первое неизменяемое поколение.",
+      "Исходный Dockerfile сохранится в первой ревизии. Сборка сразу попадёт в очередь.",
+    saveAndBuildHelp:
+      "Сборка новой ревизии попадёт в очередь сразу после сохранения.",
     immutableRevisionHelp:
-      "Сохранение создаёт новое поколение; уже собранные поколения и их хеши не изменяются.",
-    createRevision: "Создать ревизию",
+      "В истории доступны исходный Dockerfile и контрольная сумма каждой ревизии.",
+    createAndBuild: "Создать и собрать",
+    saveAndBuild: "Сохранить и собрать",
     requestBuild: "Собрать",
     rebuild: "Пересобрать",
     rebuildConfirm:
@@ -2444,10 +2447,9 @@ const ru = {
     cancelBuild: "Остановить сборку",
     cancelBuildConfirm:
       "Остановить эту сборку? Рецепт образа останется доступен для повторной сборки.",
-    restore: "Восстановить",
-    confirmArchive:
-      "Архивировать этот образ? Новые сборки станут недоступны до восстановления.",
-    confirmRestore: "Восстановить этот образ?",
+    restoreAndBuild: "Восстановить и собрать",
+    confirmArchive: "Архивировать образ и отменить его незавершённые сборки?",
+    confirmRestore: "Восстановить образ и поставить сборку в очередь?",
     buildHistory: "История сборок",
     buildHistoryHelp:
       "Этапы, ход выполнения и безопасная диагностика каждой попытки сборки.",
@@ -6793,16 +6795,17 @@ const en = {
     recommended: "Recommended",
     agentsCount: "employees: {count}",
     sourceTitle: "Source Dockerfile",
-    sourceHelp:
-      "The platform must persist an immutable revision and append the protected Kodex runtime contract.",
+    sourceHelp: "Kodex adds protected runtime commands during the build.",
     dockerfile: "Full Dockerfile",
     localDraft: "Local draft",
     generationLabel: "Generation {generation}",
     createHelp:
-      "Creating an image saves the source Dockerfile as the first immutable generation.",
+      "The first revision saves the source Dockerfile. The build is queued immediately.",
+    saveAndBuildHelp: "Saving queues a build for the new revision.",
     immutableRevisionHelp:
-      "Saving creates a new generation; previously built generations and digests remain immutable.",
-    createRevision: "Create revision",
+      "The history contains the source Dockerfile and checksum for each revision.",
+    createAndBuild: "Create and build",
+    saveAndBuild: "Save and build",
     requestBuild: "Build",
     rebuild: "Rebuild",
     rebuildConfirm:
@@ -6810,10 +6813,9 @@ const en = {
     cancelBuild: "Stop build",
     cancelBuildConfirm:
       "Stop this build? The image recipe will remain available for another build.",
-    restore: "Restore",
-    confirmArchive:
-      "Archive this image? New builds will be unavailable until it is restored.",
-    confirmRestore: "Restore this image?",
+    restoreAndBuild: "Restore and build",
+    confirmArchive: "Archive this image and cancel its unfinished builds?",
+    confirmRestore: "Restore this image and queue a build?",
     buildHistory: "Build history",
     buildHistoryHelp:
       "Authoritative attempt, stage, progress and safe diagnostics from the API.",

@@ -906,7 +906,7 @@ onBeforeUnmount(() => {
             @click="confirmationAction = 'RESTORE'"
           >
             <RotateCcw :size="16" aria-hidden="true" />
-            {{ t("roleImages.restore") }}
+            {{ t("roleImages.restoreAndBuild") }}
           </button>
           <button
             v-if="!admissionFailure && canPromoteRoleImage(recipe, artifact)"
@@ -1197,7 +1197,7 @@ onBeforeUnmount(() => {
                   historicalDockerfileBase
                     ? t("roleImages.historicalDockerfileBase")
                     : recipe
-                      ? t("roleImages.immutableRevisionHelp")
+                      ? t("roleImages.saveAndBuildHelp")
                       : t("roleImages.createHelp")
                 }}
               </p>
@@ -1208,7 +1208,9 @@ onBeforeUnmount(() => {
                 @click="save"
               >
                 {{
-                  recipe ? t("roleImages.createRevision") : t("common.create")
+                  recipe
+                    ? t("roleImages.saveAndBuild")
+                    : t("roleImages.createAndBuild")
                 }}
               </button>
             </div>
@@ -1714,7 +1716,7 @@ onBeforeUnmount(() => {
           {{
             confirmationAction === "ARCHIVE"
               ? t("common.archive")
-              : t("roleImages.restore")
+              : t("roleImages.restoreAndBuild")
           }}
         </button>
       </template>
