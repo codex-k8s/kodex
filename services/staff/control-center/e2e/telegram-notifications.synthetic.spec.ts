@@ -169,8 +169,9 @@ test("WebSocket обновляет подписку и сохраняет чер
   version = 2;
   signal(watch, "CHANGED");
   await expect.poll(() => reads).toBeGreaterThan(before);
+  await expect(page.getByRole("alert")).toContainText("Подписка изменилась");
   await expect(
-    page.getByRole("button", { name: "Сохранить канал" }),
+    page.getByRole("button", { name: "Сохранить изменения" }),
   ).toBeDisabled();
   await expect(hours).toHaveValue("24");
   watch.socket.close();
