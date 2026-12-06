@@ -154,6 +154,7 @@ if [[ "$test_pattern" == --personal-credentials-catalog ]]; then
   test_pattern=--review-qa-upgrade
 fi
 volume_owner=false
+personal_owner_current_schema=false
 owner_test='^TestWorkspaceWriterOwnerComponent$'
 owner_timeout=120s
 # Текущий SSH-профиль использует normal full schema и прежний exact native consumer.
@@ -319,6 +320,7 @@ if [[ "$test_pattern" == --personal-credentials-shared-regression ]]; then
 fi
 if [[ "$test_pattern" == --personal-credentials-upgrade ]]; then
   volume_owner=true
+  personal_owner_current_schema=true
   owner_test='^TestPersonalIntegrationCredentialsComponent$'
   upgrade_test='^TestPersonalIntegrationCredentialMigration$'
   test_pattern=--review-qa-upgrade
@@ -588,6 +590,10 @@ if [[ "$test_pattern" == --review-qa-upgrade ]]; then
   )
   if [[ "$volume_owner" == true ]]; then
     # Native upgrade проверен выше; release-verifiers прежних схем не расширяются.
+    if [[ "$personal_owner_current_schema" == true ]]; then
+      # Проверка владельца загружает текущий каталог интеграций после исторической проверки точной версии.
+      (cd -- "$repository_root/services/internal/control-plane" && run_migration up)
+    fi
     psql "$admin_dsn" --no-password -v ON_ERROR_STOP=1 \
       -c 'CREATE DATABASE control_plane_component_template WITH TEMPLATE control_plane OWNER control_plane_owner' >/dev/null
     (
