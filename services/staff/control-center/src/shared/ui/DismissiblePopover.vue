@@ -34,6 +34,7 @@ const props = withDefaults(
     closeOnOutside?: boolean;
     block?: boolean;
     contained?: boolean;
+    preserveTabOrder?: boolean;
     teleportTo?: string;
     maxHeight?: number;
   }>(),
@@ -137,6 +138,17 @@ function handlePointerDown(event: PointerEvent): void {
   requestClose("outside");
 }
 
+function closeWhenFocusLeaves(event: FocusEvent): void {
+  if (!props.open || !props.preserveTabOrder) return;
+  const next = event.relatedTarget;
+  if (
+    next instanceof Node &&
+    (anchor.value?.contains(next) || panel.value?.contains(next))
+  )
+    return;
+  requestClose("outside");
+}
+
 function handleKeydown(event: KeyboardEvent): void {
   if (!props.open || event.key !== "Escape" || !props.closeOnEscape) return;
   event.preventDefault();
@@ -218,10 +230,11 @@ onBeforeUnmount(() => {
     ref="anchor"
     class="dismissible-popover__anchor"
     :class="{ 'dismissible-popover__anchor--block': block }"
+    @focusout="closeWhenFocusLeaves"
   >
     <slot name="trigger" :open="open" :toggle="toggle" :attrs="triggerAttrs" />
   </span>
-  <Teleport :to="teleportTarget">
+  <Teleport :to="teleportTarget" :disabled="preserveTabOrder">
     <div
       v-if="open"
       :id="popoverId"
@@ -235,6 +248,7 @@ onBeforeUnmount(() => {
       :aria-label="ariaLabel"
       :style="panelStyle"
       tabindex="-1"
+      @focusout="closeWhenFocusLeaves"
     >
       <slot :close="() => requestClose('programmatic')" />
     </div>

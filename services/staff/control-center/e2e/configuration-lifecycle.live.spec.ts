@@ -830,7 +830,7 @@ test("UI lifecycle шаблона и Synthetic IntegrationDefinition без Git"
     await page.locator(".current-user-menu__trigger").click();
     await page
       .locator(".current-user-menu__languages")
-      .getByRole("button", { name: "EN", exact: true })
+      .getByRole("button", { name: "English", exact: true })
       .click();
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect(
@@ -841,7 +841,7 @@ test("UI lifecycle шаблона и Synthetic IntegrationDefinition без Git"
     await page.locator(".current-user-menu__trigger").click();
     await page
       .locator(".current-user-menu__languages")
-      .getByRole("button", { name: "RU", exact: true })
+      .getByRole("button", { name: "Русский", exact: true })
       .click();
     await expect(page.locator("html")).toHaveAttribute("lang", "ru");
     expect(blockedMutation).toBe("");

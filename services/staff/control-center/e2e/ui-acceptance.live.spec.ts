@@ -561,7 +561,7 @@ test("широкая UI-приёмка сохраняет независимые
           await page.locator(".current-user-menu__trigger").click();
           await page
             .getByRole("button", {
-              name: nextLocale.toUpperCase(),
+              name: nextLocale === "ru" ? "Русский" : "English",
               exact: true,
             })
             .click();
