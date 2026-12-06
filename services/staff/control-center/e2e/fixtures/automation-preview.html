@@ -27,7 +27,8 @@
       ).json();
       const submitted = ref();
       const editorOpen = ref(true);
-      const history = new URLSearchParams(location.search).has("history");
+      const options = new URLSearchParams(location.search);
+      const history = options.has("history");
       const app = createApp({
         setup() {
           if (history) {
@@ -52,7 +53,15 @@
                 },
               });
             });
-            return () => h("main", [h(AutomationsWorkspace, { projectRef })]);
+            return () =>
+              h("main", [
+                h(AutomationsWorkspace, {
+                  projectRef,
+                  initialScheduleRef: options.has("direct-link")
+                    ? schedule.ref
+                    : undefined,
+                }),
+              ]);
           }
           return () =>
             h("main", [

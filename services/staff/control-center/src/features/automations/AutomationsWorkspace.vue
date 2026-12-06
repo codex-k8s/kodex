@@ -63,6 +63,7 @@ const locale = i18n.locale;
 
 const search = ref("");
 const state = ref<ScheduleFilter>("CURRENT");
+const stateManuallySelected = ref(false);
 const scheduleRefs = ref<string[]>([]);
 const nextPageToken = ref<string>();
 const listLoading = ref(false);
@@ -198,7 +199,7 @@ function scopedSchedule(ref: string): Schedule | undefined {
 }
 watch(
   () => [props.projectRef, props.initialScheduleRef],
-  async (_value, _previous, cleanup) => {
+  async (_value, previous, cleanup) => {
     if (!props.initialScheduleRef) return;
     const controller = new AbortController();
     cleanup(() => controller.abort());
@@ -214,6 +215,17 @@ watch(
       )
         throw new Error("Schedule link scope mismatch");
       replaceSchedule(schedule);
+      const current = scopedSchedule(schedule.ref);
+      // Первый переход подстраивает изначальный фильтр под открытую запись.
+      if (
+        previous === undefined &&
+        current &&
+        !stateManuallySelected.value &&
+        !search.value.trim() &&
+        !scheduleMatchesFilter(current, state.value)
+      ) {
+        state.value = current.state;
+      }
       selectedRef.value = schedule.ref;
     } catch (error) {
       if (!controller.signal.aborted) problem.value = asProblem(error);
@@ -717,6 +729,7 @@ onBeforeUnmount(() => {
           v-model="state"
           name="automation-state"
           :aria-label="$t('common.status')"
+          @change="stateManuallySelected = true"
         >
           <option value="CURRENT">{{ custom.currentStates }}</option>
           <option value="ALL">{{ custom.allStates }}</option>
