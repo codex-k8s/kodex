@@ -4,8 +4,8 @@ title: Опциональный профиль внешней инфрастру
 type: runbook
 status: approved
 owner: sre
-version: 1.8.2
-updated: 2026-12-05
+version: 1.8.3
+updated: 2026-12-06
 ---
 
 # Опциональный профиль внешней инфраструктуры
@@ -52,7 +52,18 @@ Trusted base и readiness могут использовать promoted pull endp
 и `base-registry-client.crt/key`; проверка TLS и прежний узкий registry ACL сохраняются.
 SHA конфигурации закрепляется в Pod template BuildKit: обновление TOML требует
 нового daemon Pod, одного изменения смонтированного файла недостаточно.
-Формат проверен по [BuildKit v0.30.0](https://github.com/moby/buildkit/blob/v0.30.0/docs/buildkitd.toml.md).
+Формат проверен по [BuildKit v0.35.1](https://github.com/moby/buildkit/blob/v0.35.1/docs/buildkitd.toml.md).
+
+Для замены версии BuildKit используйте `runner-policy-transition.mjs`. При
+`prepare` передайте `--buildkit-image` и
+`--role-image-builder-image` с точными дайджестами. Первый указывает на
+официальный образ демона, второй на опубликованный образ приложения с
+совместимым `buildctl`. Если базовый образ сотрудника остаётся прежним,
+передайте его действующий дайджест в `--runner-digest`. Фаза
+`role-image-builder` сначала обновляет демон и проверяет его готовность,
+затем обновляет клиент. Возобновление проверяет обе готовые спецификации.
+После прерывания повторно снимите фактическое состояние той же поставки и
+постройте план незавершённой фазы.
 
 Fresh material содержит source/promoted aliases отдельно для node pull и BuildKit
 base reader. Каждая identity сохраняет собственный credential. Для существующего

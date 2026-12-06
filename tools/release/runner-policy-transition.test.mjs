@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fingerprint } from "./scoped-release.mjs";
-import { policyBase, policyDigest, preparePolicy, requireIdle, planBuildKitSpec, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue } from "./runner-policy-model.mjs";
+import { policyBase, policyDigest, preparePolicy, requireIdle, planBuildKitSpec, prepareBuildKitUpgrade, requireBuildKitDeployment, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue } from "./runner-policy-model.mjs";
 import { planToolsMetadata } from "./policy-tools-metadata.mjs";
 import { planReaderRecovery, requireCompatibleReaderBeforeMaintenance, requireDrainedInventory, samePlan } from "./runner-policy-transition.mjs";
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync } from "node:fs";
@@ -240,6 +240,74 @@ test("BuildKit отклоняет несовпадающий pin, проекци
     assert.throws(() => planBuildKitSpec(d, prior, next), code);
   }
   assert.throws(() => planBuildKitSpec(deployment("kodex-buildkit"), next, next), /BASE_PROJECTION/);
+});
+
+test("обновление BuildKit закрепляет точные образы и все поддержанные источники настройки клиента", () => {
+  const { policy, parameters, catalog } = fixtures();
+  const nextDigest = "d".repeat(64);
+  const daemonImage = `moby/buildkit:v0.35.1@sha256:${nextDigest}`;
+  const workerRepository = "registry.local.kodex/kodex/role-image-builder";
+  const workerImage = `${workerRepository}@sha256:${"5".repeat(64)}`;
+  const builderKey = "ROLE_IMAGE_BUILDER_EXPECTED_BUILDER_SHA256";
+  for (const source of ["envFrom", "literal", "policy"]) {
+    const daemon = deployment("kodex-buildkit"), worker = deployment("role-image-builder");
+    worker.metadata.uid = "22222222-2222-4222-8222-222222222222";
+    const app = worker.spec.template.spec.containers[0];
+    app.image = `${workerRepository}@sha256:${"6".repeat(64)}`;
+    app.envFrom = [{configMapRef:{name:"role-image-builder-runtime"}}];
+    const runtimeConfig = { kind:"ConfigMap", metadata:metadata("role-image-builder-runtime"),
+      data:{[builderKey]:policy.data.builderSHA256} };
+    if (source === "literal") app.env.push({ name:builderKey, value:policy.data.builderSHA256 });
+    if (source === "policy") app.env.push({ name:builderKey,
+      valueFrom:{configMapKeyRef:{name:policyBase,key:"builderSHA256"}} });
+    const bundle = preparePolicy(policy, parameters, catalog, oldDigest, undefined, undefined, undefined, {}, daemonImage);
+    bundle.buildKit = prepareBuildKitUpgrade(policy, bundle, daemon, worker, daemonImage, workerImage, runtimeConfig);
+    const { daemon:daemonPin, worker:workerPin } = bundle.buildKit;
+    const newPolicy = bundle.resources[0];
+    assert.equal(newPolicy.data.builderSHA256, nextDigest);
+    assert.equal(newPolicy.data.trustedRoleBaseDigest, oldDigest);
+    assert.equal(Boolean(bundle.buildKit.legacyConfig), source === "envFrom");
+
+    requireBuildKitDeployment(daemon, daemonPin, "previous");
+    requireBuildKitDeployment(worker, workerPin, "previous");
+    daemon.spec = planBuildKitSpec(daemon, policy, newPolicy, undefined, daemonImage);
+    requireBuildKitDeployment(daemon, daemonPin, "next");
+    assert.throws(() => requireBuildKitDeployment(worker, workerPin, "next"), /BUILDKIT_UPGRADE_DEPLOYMENT_CHANGED/);
+    worker.spec = planDeployment(worker, bundle, "role-image-builder", readerImage).next;
+    requireBuildKitDeployment(worker, workerPin, "next");
+    const switched = worker.spec.template.spec.containers[0];
+    assert.equal(switched.image, workerImage);
+    assert.deepEqual(switched.envFrom, app.envFrom);
+    const expected = source === "literal" ? {name:builderKey,value:nextDigest} :
+      {name:builderKey,valueFrom:{configMapKeyRef:{name:newPolicy.metadata.name,key:"builderSHA256"}}};
+    assert.deepEqual(switched.env.find(entry => entry.name === builderKey), expected);
+    assert.deepEqual(planDeployment(worker, bundle, "role-image-builder", readerImage).next, worker.spec);
+    assert.deepEqual(planBuildKitSpec(daemon, policy, newPolicy, undefined, daemonImage), daemon.spec);
+    const drift = structuredClone(worker);
+    drift.spec.template.spec.containers[0].env.find(entry => entry.name === builderKey).value = "0".repeat(64);
+    assert.throws(() => requireBuildKitDeployment(drift, workerPin, "either"), /BUILDKIT_UPGRADE_DEPLOYMENT_CHANGED/);
+    assert.throws(() => requireBuildKitDeployment({...worker,metadata:{...worker.metadata,uid:daemon.metadata.uid}},
+      workerPin, "next"), /BUILDKIT_UPGRADE_DEPLOYMENT_CHANGED/);
+  }
+});
+
+test("план BuildKit требует прежнюю настройку и новый образ клиента из того же репозитория", () => {
+  const { policy, parameters, catalog } = fixtures();
+  const daemon = deployment("kodex-buildkit"), worker = deployment("role-image-builder");
+  const daemonImage = `moby/buildkit:v0.35.1@sha256:${"d".repeat(64)}`;
+  const workerRepository = "registry.local.kodex/kodex/role-image-builder";
+  const workerImage = `${workerRepository}@sha256:${"5".repeat(64)}`;
+  worker.spec.template.spec.containers[0].image = `${workerRepository}@sha256:${"6".repeat(64)}`;
+  worker.spec.template.spec.containers[0].envFrom = [{configMapRef:{name:"role-image-builder-runtime"}}];
+  const config = { kind:"ConfigMap", metadata:metadata("role-image-builder-runtime"),
+    data:{ROLE_IMAGE_BUILDER_EXPECTED_BUILDER_SHA256:"0".repeat(64)} };
+  const bundle = preparePolicy(policy, parameters, catalog, oldDigest, undefined, undefined, undefined, {}, daemonImage);
+  assert.throws(() => prepareBuildKitUpgrade(policy, bundle, daemon, worker, daemonImage, workerImage, config),
+    /EXACT_BUILDER_CONFIG_SOURCE_REQUIRED/);
+  assert.throws(() => prepareBuildKitUpgrade(policy, bundle, daemon, worker, daemonImage,
+    workerImage.replace("registry.local.kodex", "foreign.example.invalid"), config), /EXACT_BUILDER_IMAGE_PAIR_REQUIRED/);
+  assert.throws(() => preparePolicy(policy, parameters, catalog, oldDigest, undefined, undefined, undefined, {},
+    daemonImage.replace("moby/buildkit", "foreign.example.invalid/buildkit")), /NEW_EXACT_BUILDKIT_IMAGE_REQUIRED/);
 });
 
 test("reader pause and policy switch cannot silently resume old binary or old configuration", () => {

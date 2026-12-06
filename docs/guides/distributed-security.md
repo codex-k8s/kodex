@@ -4,8 +4,8 @@ title: Безопасность распределенных сервисов и
 type: guide
 status: approved
 owner: architect
-version: 1.7.90
-updated: 2026-11-22
+version: 1.7.91
+updated: 2026-12-06
 ---
 
 # Безопасность распределенных сервисов и служебного состояния
@@ -2397,6 +2397,13 @@ listener ports. Наличие Service, Ready endpoints и исходящего 
   считается готовностью пути. `privileged: true` допустим только при
   обязательном `hostUsers: false` и namespace-root: кластерный host user
   namespace, `newuidmap` и `noProcessSandbox` запрещены.
+- Смена образа BuildKit закрепляет UID и полные исходные и целевые Pod specs
+  демона и клиента. Клиент получает ожидаемый дайджест демона из той же
+  immutable policy, что и admission, или из равного значения в локальной
+  проекции Pod. Унаследованная конфигурация проверяется по UID и отпечатку до
+  первого изменения. Закрытый шлюз, пауза admission и отсутствие активных
+  работ сохраняются до готовности обоих Deployment. Повтор после прерывания
+  читает фактический spec и принимает только исходный или целевой отпечаток.
 - Admission evidence до owner verdict хранится как immutable OCI artifact в
   отдельном repository с собственным server-side mTLS/application authorizer.
   Он разрешает write только admission owner, exact OCI upload methods и

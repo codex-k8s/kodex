@@ -58,6 +58,8 @@ spec:
               valueFrom: {fieldRef: {fieldPath: "metadata.annotations['kodex.dev/trusted-role-base-repository']"}}
             - name: ROLE_IMAGE_BUILDER_INPUT_REPOSITORY
               valueFrom: {configMapKeyRef: {name: kodex-image-admission-policy, key: roleImageInputRepository}}
+            - name: ROLE_IMAGE_BUILDER_EXPECTED_BUILDER_SHA256
+              valueFrom: {configMapKeyRef: {name: kodex-image-admission-policy, key: builderSHA256}}
             - name: ROLE_IMAGE_BUILDER_TRUSTED_ROLE_BASE_DIGEST
               valueFrom: {fieldRef: {fieldPath: "metadata.annotations['kodex.dev/trusted-role-base-digest']"}}
             - name: ROLE_IMAGE_BUILDER_ROLE_RUNTIME_CONTRACT_REVISION

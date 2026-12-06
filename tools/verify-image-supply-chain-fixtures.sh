@@ -280,6 +280,8 @@ jq -e '
   .spec.template.metadata.annotations."kodex.dev/frontend-sha256" ==
     "0000000000000000000000000000000000000000000000000000000000000000" and
   (.spec.template.spec.containers[] | select(.name == "role-image-builder") |
+    ([.env[] | select(.name == "ROLE_IMAGE_BUILDER_EXPECTED_BUILDER_SHA256")] ==
+      [{name:"ROLE_IMAGE_BUILDER_EXPECTED_BUILDER_SHA256",valueFrom:{configMapKeyRef:{name:"kodex-image-admission-policy",key:"builderSHA256"}}}]) and
     any(.env[];
       .name == "ROLE_IMAGE_BUILDER_TRUSTED_ROLE_BASE_REPOSITORY" and
       .valueFrom.fieldRef.fieldPath ==
@@ -311,7 +313,7 @@ buildkit_deployment=$(yq -o=json -I=0 '
 jq -e '
   .spec.template.spec.hostUsers == false and
   (.spec.template.spec.containers[] | select(.name == "buildkitd") |
-    .image == "moby/buildkit:v0.30.0@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f" and
+    .image == "moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c" and
     .securityContext.privileged == true and
     .securityContext.runAsUser == 0 and
     .securityContext.runAsGroup == 0 and
