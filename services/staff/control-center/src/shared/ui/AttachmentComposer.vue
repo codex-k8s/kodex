@@ -57,6 +57,7 @@ const props = withDefaults(
 );
 const emit = defineEmits<{
   change: [state: AttachmentComposerState];
+  detachExternal: [reference: string];
 }>();
 
 const { locale, t } = useI18n();
@@ -261,6 +262,8 @@ function detachExisting(reference: string): void {
   existingRefs.value = existingRefs.value.filter(
     (candidate) => candidate !== reference,
   );
+  if (props.externalSelections.some((item) => item.ref === reference))
+    emit("detachExternal", reference);
 }
 
 function clear(): void {

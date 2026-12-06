@@ -2651,6 +2651,7 @@ const ru = {
       "Набор полей задан опубликованной версией Процесса и проверяется сервером.",
     inputFiles: "Входные файлы",
     inputFilesHint: "Прикрепить можно доступные файлы текущего Проекта.",
+    removeInputFiles: "Снять вложения",
     chooseTargetBeforeFiles:
       "Сначала выберите ИИ-сотрудника или Процесс — затем мы проверим доступность файлов.",
     filesCapabilityRequired:
@@ -2664,7 +2665,6 @@ const ru = {
       SESSION_UNAVAILABLE: "Вложения для продолжения этой сессии недоступны.",
     },
     fileReady: "Проверен и готов",
-    noInputFiles: "Входные файлы не выбраны.",
     manageFiles: "Открыть файлы Проекта",
     sessionPolicy: "Продолжение работы",
     newSession: "Новая сессия",
@@ -8099,6 +8099,7 @@ const en = {
       "The published Process version defines these fields and the server validates them.",
     inputFiles: "Input files",
     inputFilesHint: "Attach available files from the current Project.",
+    removeInputFiles: "Remove attachments",
     chooseTargetBeforeFiles:
       "Choose an AI employee or Process first, then file availability will be checked.",
     filesCapabilityRequired:
@@ -8114,7 +8115,6 @@ const en = {
         "Attachments are unavailable for continuing this session.",
     },
     fileReady: "Validated and ready",
-    noInputFiles: "No input files selected.",
     manageFiles: "Open Project files",
     sessionPolicy: "Work continuation",
     newSession: "New session",

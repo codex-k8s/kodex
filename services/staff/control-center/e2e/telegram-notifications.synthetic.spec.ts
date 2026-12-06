@@ -297,6 +297,11 @@ test("форма запуска сохраняет общий и личный к
 
   const fixture = "/e2e/fixtures/telegram-notifications.html?launch=";
   await page.goto(fixture + first);
+  const files = page.getByRole("region", { name: "Входные файлы" });
+  await expect(
+    files.getByText("Не всем исполнителям предоставлена возможность «Файлы»."),
+  ).toHaveCount(1);
+  await expect(files.getByRole("button")).toHaveCount(0);
   const notifications = page.getByRole("region", { name: "Уведомления" });
   const projectTelegram = notifications.getByRole("checkbox", {
     name: "Telegram проекта",

@@ -295,6 +295,7 @@ const sessionMode = ref<"NEW" | "CONTINUE">("NEW");
 const selectedArtifactItems = ref<Artifact[]>([]);
 const selectedSession = ref<Run>();
 const attachmentComposer = ref<AttachmentComposerHandle>();
+const attachmentHeading = ref<HTMLElement>();
 const attachmentState = ref<AttachmentComposerState>({
   count: 0,
   uploadedCount: 0,
@@ -423,6 +424,9 @@ const targetSupportsFiles = computed(
   () => attachmentEligibility.value?.eligible === true,
 );
 const attachmentEligibilityMessage = computed(() => {
+  if (!selectedTarget.value) return t("runs.chooseTargetBeforeFiles");
+  if (sessionMode.value === "CONTINUE" && !selectedSession.value)
+    return t("runs.chooseSession");
   if (attachmentEligibilityBusy.value) return t("common.loading");
   if (attachmentEligibility.value && !targetSupportsFiles.value) {
     return t(
@@ -430,11 +434,6 @@ const attachmentEligibilityMessage = computed(() => {
     );
   }
   return t("runs.inputFilesHint");
-});
-const attachmentEmptyMessage = computed(() => {
-  if (!selectedTarget.value) return t("runs.chooseTargetBeforeFiles");
-  if (!targetSupportsFiles.value) return attachmentEligibilityMessage.value;
-  return t("runs.noInputFiles");
 });
 watch(
   () =>
@@ -584,6 +583,18 @@ const sessionPickerLabels = computed<NewRunSessionPickerLabels>(() => ({
   },
 }));
 
+function clearInputFiles(): void {
+  selectedArtifactItems.value = [];
+  attachmentComposer.value?.clear();
+  filePickerOpen.value = false;
+}
+
+async function removeUnavailableInputFiles(): Promise<void> {
+  clearInputFiles();
+  await nextTick();
+  attachmentHeading.value?.focus();
+}
+
 function resetTargetContext(): void {
   for (const key of Object.keys(inputValues))
     Reflect.deleteProperty(inputValues, key);
@@ -592,12 +603,10 @@ function resetTargetContext(): void {
   for (const field of selectedWorkflow.value?.inputFields ?? []) {
     if (field.valueType === "BOOLEAN") booleanInputValues[field.key] = false;
   }
-  selectedArtifactItems.value = [];
-  attachmentComposer.value?.clear();
+  clearInputFiles();
   selectedSession.value = undefined;
   sessionMode.value = "NEW";
   form.sessionRef = "";
-  filePickerOpen.value = false;
   sessionPickerOpen.value = false;
 }
 
@@ -659,6 +668,14 @@ function clearSession(): void {
 function confirmArtifacts(artifacts: Artifact[]): void {
   selectedArtifactItems.value = artifacts;
   filePickerOpen.value = false;
+}
+
+async function detachSelectedArtifact(reference: string): Promise<void> {
+  selectedArtifactItems.value = selectedArtifactItems.value.filter(
+    (artifact) => artifact.ref !== reference,
+  );
+  await nextTick();
+  attachmentHeading.value?.focus();
 }
 
 function inputComponentType(field: WorkflowInputField): string {
@@ -1108,20 +1125,38 @@ watch(
           >
             <header class="section-heading section-heading--split">
               <div>
-                <h2 id="new-run-files-title">
+                <h2
+                  id="new-run-files-title"
+                  ref="attachmentHeading"
+                  tabindex="-1"
+                >
                   {{ $t("runs.inputFiles") }}
-                  <span class="count-badge">{{ attachmentState.count }}</span>
+                  <span v-if="attachmentState.count" class="count-badge">{{
+                    attachmentState.count
+                  }}</span>
                 </h2>
-                <p>{{ attachmentEligibilityMessage }}</p>
+                <p v-if="!attachmentEligibilityProblem" role="status">
+                  {{ attachmentEligibilityMessage }}
+                </p>
               </div>
               <button
+                v-if="targetSupportsFiles"
                 class="button"
                 type="button"
-                :disabled="!targetSupportsFiles"
+                :disabled="busy"
                 @click="filePickerOpen = true"
               >
                 <Files :size="17" aria-hidden="true" />
                 {{ $t("runs.newRun.files.choose") }}
+              </button>
+              <button
+                v-else-if="attachmentState.count"
+                class="button"
+                type="button"
+                :disabled="busy"
+                @click="removeUnavailableInputFiles"
+              >
+                {{ $t("runs.removeInputFiles") }}
               </button>
             </header>
             <ProblemNotice
@@ -1131,21 +1166,15 @@ watch(
             />
 
             <AttachmentComposer
+              v-show="targetSupportsFiles"
               ref="attachmentComposer"
               :purpose="attachmentPurpose"
               :project-ref="projectRef"
               :external-selections="attachmentSelections"
               :disabled="busy || !targetSupportsFiles"
               @change="attachmentState = $event"
+              @detach-external="detachSelectedArtifact"
             />
-
-            <div
-              v-if="attachmentState.count === 0"
-              class="selected-files-empty"
-            >
-              <Files :size="22" aria-hidden="true" />
-              <span>{{ attachmentEmptyMessage }}</span>
-            </div>
             <RouterLink
               class="files-manage-link"
               :to="`/projects/${projectRef}/files`"
@@ -1214,7 +1243,7 @@ watch(
                 {{ form.title || $t("runs.newRun.titleWillBeSuggested") }}
               </dd>
             </div>
-            <div>
+            <div v-if="targetSupportsFiles || attachmentState.count">
               <dt>{{ $t("runs.inputFiles") }}</dt>
               <dd>{{ attachmentState.count }}</dd>
             </div>
@@ -1558,16 +1587,6 @@ watch(
   border-color: var(--border);
   background: var(--panel);
   color: var(--text);
-}
-.selected-files-empty {
-  display: flex;
-  min-height: 76px;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  border: 1px dashed var(--border-strong);
-  border-radius: 7px;
-  color: var(--text-secondary);
 }
 .files-manage-link {
   width: fit-content;
