@@ -408,7 +408,10 @@ def verify_portable_plan(profile, config, candidate):
 def export_profile(config, state):
     profile = portable_profile_for(config, plan(config, state))
     filename = state / "portable-profile.json"
-    write_json(filename, profile)
+    if filename.exists() or filename.is_symlink():
+        require(read_portable_profile(filename) == profile, "PORTABLE_PROFILE_EXPORT_CONFLICT")
+    else:
+        write_json(filename, profile)
     return {"status": "PROFILE_EXPORTED", "path": str(filename)}
 
 
@@ -691,7 +694,7 @@ def show_receipt(receipt):
     print(f"  Ревизия {candidate['sourceSHA']}")
     print(f"  SHA-256 render\n    {candidate['renderSHA256']}")
     print(f"  SHA-256 ведомости поставки\n    {candidate['releaseLockSHA256']}")
-    print(f"  Образы в плане — {len(candidate['images'])}. Полный список в журнале плана.")
+    print(f"  Образы в плане — {len(candidate['images'])}.")
     print("  Миграции " + ", ".join(f"{name}={version}" for name, version in sorted(candidate["schemaHeads"].items())))
     storage = receipt["preflight"]
     if storage["storageClasses"]:
@@ -731,6 +734,20 @@ def show_receipt(receipt):
     print("  Проверьте вход и доступность внешних систем из Pod после установки.")
 
 
+def installation_action(label, config, state):
+    print("+ — сохранить переносимый профиль.")
+    while (action := ask(label)) == "+":
+        try:
+            exported = export_profile(config, state)
+        except Rejected as error:
+            if str(error) != "PORTABLE_PROFILE_EXPORT_CONFLICT":
+                raise
+            print("Другой профиль уже сохранён. Для нового экспорта используйте отдельный рабочий каталог.")
+        else:
+            print(f"Переносимый профиль сохранён в {exported['path']}.")
+    return action
+
+
 def interactive(config, state, *, portable_profile=None):
     saved = state / "installation.json"
     if config is None:
@@ -749,11 +766,12 @@ def interactive(config, state, *, portable_profile=None):
     if not saved.exists():
         write_json(saved, config)
     show_receipt(receipt)
+    print(f"  Квитанция проверки со списком образов — {state / 'preflight.json'}")
     marker = state / "preimage" / "apply-started.sha256"
     if marker.exists() or marker.is_symlink():
         print("\n3/3  Результат предыдущей попытки")
         print("1 — сверить установку. 2 — проверить возможность продолжения. Enter — завершить.")
-        action = ask("Действие")
+        action = installation_action("Действие", config, state)
         if action == "1":
             return check_installed(config, state)
         if action != "2":
@@ -769,12 +787,12 @@ def interactive(config, state, *, portable_profile=None):
     if target_state(config)["hasInstallation"]:
         print("\n3/3  Проверка действующей установки")
         print("Для изменения установленной версии используйте её инструкцию обновления.")
-        if ask("Enter — завершить, 1 — сверить фактическую установку") == "1":
+        if installation_action("Enter — завершить, 1 — сверить фактическую установку", config, state) == "1":
             return check_installed(config, state)
         return {"status": "PLANNED"}
     print("\n3/3  Применение")
     print(f"План сохранён в {saved}. Enter завершает мастер без изменений в кластере.")
-    if ask(f"Для применения введите имя контекста {config['context']}") != config["context"]:
+    if installation_action(f"Для применения введите имя контекста {config['context']}", config, state) != config["context"]:
         return {"status": "PLANNED"}
     return reconcile(config, state)
 
@@ -793,7 +811,16 @@ def run(args, state):
         import readline  # Позволяет исправить уже введённый путь в терминале.
 
         readline.set_auto_history(False)
-        return interactive(config, state, portable_profile=profile)
+        result = interactive(config, state, portable_profile=profile)
+        verified = {
+            "APPLIED_AND_READ_BACK": "Платформа установлена. Штатная сверка завершена.",
+            "RESUMED_AND_READ_BACK": "Установка продолжена. Штатная сверка завершена.",
+            "READ_BACK": "Штатная сверка подтвердила состояние установки.",
+        }.get(result["status"])
+        if verified:
+            print(f"\n{verified}\n  Ревизия {result['sourceSHA']}")
+            print("  Миграции " + ", ".join(f"{name}={version}" for name, version in sorted(result["schemaHeads"].items())))
+        return result
     require(config is not None, "CONFIGURATION_REQUIRED")
     config = render_options(config)
     if args.phase == "preflight":
@@ -830,6 +857,7 @@ def main():
         help_text = DEPENDENCY_FAILURE_HELP.get(str(error)) or {
             "RENDER_FILE_UNAVAILABLE": "Проверьте путь к render.yaml и права чтения файла.",
             "RENDER_DIGEST_MISMATCH": "Сверьте SHA-256 с ведомостью поставки используемого render.",
+            "PORTABLE_PROFILE_EXPORT_CONFLICT": "Для другого переносимого профиля используйте новый рабочий каталог.",
             "KUBECONFIG_FILE_UNAVAILABLE": "Укажите читаемый kubeconfig текущего пользователя с правами 0600.",
             "OIDC_CA_FILE_UNAVAILABLE": "Укажите читаемый PEM-файл с CA внешнего OIDC.",
             "KUBECONFIG_CONTEXT_MISMATCH": "Укажите активный контекст выбранного kubeconfig.",
