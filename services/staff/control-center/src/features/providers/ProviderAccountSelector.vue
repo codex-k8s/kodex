@@ -47,7 +47,10 @@ const resolved = ref<Record<string, ProviderAccount>>({});
 const resolvingSelection = ref(false);
 const failedSelection = ref(new Set<string>());
 const freshness = ref(Date.now());
-const refreshGeneration = ref(0);
+const refreshRequest = ref({ background: false });
+function refreshSelection(background = false): void {
+  refreshRequest.value = { background };
+}
 const contextKey = computed(() => usageContextKey(props.usageContext));
 function current(account: ProviderAccount): boolean {
   return hasCurrentUsage(account, props.usageContext, freshness.value);
@@ -146,9 +149,9 @@ watch(
     definitionKey,
     () => selectedRefs.value.join("|"),
     contextKey,
-    refreshGeneration,
+    refreshRequest,
   ],
-  async ([key, , context], previous, cleanup) => {
+  async ([key, selection, context, request], previous, cleanup) => {
     const refs = [...selectedRefs.value];
     const controller = new AbortController();
     cleanup(() => controller.abort());
@@ -156,12 +159,19 @@ watch(
       resolved.value = {};
       failedSelection.value = new Set();
     }
-    emit("submission-allowed-change", false);
+    freshness.value = Date.now();
+    const renewingCurrentSelection =
+      request.background &&
+      key === previous[0] &&
+      selection === previous[1] &&
+      context === previous[2] &&
+      selectionEligible.value;
+    if (!renewingCurrentSelection) emit("submission-allowed-change", false);
     if (!key || !refs.length) {
       resolvingSelection.value = false;
       return;
     }
-    resolvingSelection.value = true;
+    resolvingSelection.value = !renewingCurrentSelection;
     const results = await Promise.allSettled(
       refs.map(async (ref) => {
         const account = await loadProviderAccount(
@@ -236,18 +246,24 @@ watch(selectedAccounts, (accounts, _previous, cleanup) => {
     freshness.value = Date.now();
     return;
   }
-  const refreshBeforeExpiry = remaining > 2_500;
-  const timer = setTimeout(
+  // Срок текущего подтверждения действует, даже если его продление задержалось.
+  const expiryTimer = setTimeout(
     () => {
       freshness.value = Date.now();
-      if (refreshBeforeExpiry) refreshGeneration.value += 1;
     },
-    Math.min(
-      2_147_483_647,
-      refreshBeforeExpiry ? remaining - 2_000 : remaining,
-    ),
+    Math.min(2_147_483_647, remaining),
   );
-  cleanup(() => clearTimeout(timer));
+  const renewalTimer =
+    remaining > 2_500
+      ? setTimeout(
+          () => refreshSelection(true),
+          Math.min(2_147_483_647, remaining - 2_000),
+        )
+      : undefined;
+  cleanup(() => {
+    clearTimeout(expiryTimer);
+    clearTimeout(renewalTimer);
+  });
 });
 watch(
   () => [props.definitionKey, props.disabled, route.fullPath],
@@ -379,7 +395,7 @@ function changeWeight(accountRef: string, event: Event): void {
       type="button"
       class="button button--ghost"
       :disabled="resolvingSelection || disabled"
-      @click="refreshGeneration++"
+      @click="refreshSelection()"
     >
       {{ $t("providerUsage.refresh") }}
     </button>
