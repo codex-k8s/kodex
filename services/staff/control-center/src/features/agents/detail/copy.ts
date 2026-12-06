@@ -165,7 +165,7 @@ const ru: AgentDetailCopy = {
     searchModel: "Найти модель",
     searchProfile: "Найти runtime-профиль",
     providerProfiles: "Готовых профилей",
-    providerModels: "Модели в профилях",
+    providerModels: "Модели профилей",
     modelProfiles: "Профилей с этой моделью",
   },
   instructions: {

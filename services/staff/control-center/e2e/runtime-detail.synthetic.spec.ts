@@ -469,7 +469,7 @@ for (const width of [1440, 390, 2900]) {
     });
     await expect(
       providerPicker.getByRole("option", { name: /openai-codex/ }),
-    ).toHaveText(/Модели в профилях: model-synthetic · Готовых профилей: 2/);
+    ).toHaveText(/Модели профилей: model-synthetic · Готовых профилей: 2/);
     await providerSearch.fill("model-alternative");
     await expect(providerPicker.getByRole("option")).toHaveCount(1);
     await expect(providerPicker.getByRole("option").first()).toHaveText(
