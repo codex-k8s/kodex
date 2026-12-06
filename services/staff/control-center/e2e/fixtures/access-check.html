@@ -15,6 +15,7 @@
       import BindingEditorDialog from "../../src/features/access/components/BindingEditorDialog.vue";
       import BindingsPanel from "../../src/features/access/components/BindingsPanel.vue";
       import EffectiveAccessPanel from "../../src/features/access/components/EffectiveAccessPanel.vue";
+      import RoleEditorDialog from "../../src/features/access/components/RoleEditorDialog.vue";
       import "../../src/app/styles/base.css";
 
       await loadRuntimeConfig();
@@ -36,6 +37,7 @@
           const effective = ref();
           const simulation = ref();
           const creating = ref(false);
+          const editingRole = ref(fixture.roleEditor === true);
           async function query(input) {
             const response = await fetch("/fixture/effective", {
               method: "POST",
@@ -52,8 +54,21 @@
             });
             simulation.value = await response.json();
           }
-          return () =>
-            h("main", [
+          return () => {
+            if (fixture.roleEditor) {
+              return h("main", [
+                editingRole.value
+                  ? h(RoleEditorDialog, {
+                      permissions: props.permissions,
+                      versions: [],
+                      onClose: () => {
+                        editingRole.value = false;
+                      },
+                    })
+                  : null,
+              ]);
+            }
+            return h("main", [
               h(EffectiveAccessPanel, {
                 ...props,
                 initialProjectRef: fixture.project.ref,
@@ -80,6 +95,7 @@
                   })
                 : null,
             ]);
+          };
         },
       })
         .use(i18n)
