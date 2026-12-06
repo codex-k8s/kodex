@@ -1,6 +1,15 @@
-import { reactive, type Ref } from "vue";
+import {
+  defineComponent,
+  reactive,
+  ssrContextKey,
+  type Ref,
+  type SetupContext,
+} from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { captureSetupState } from "@/test-utils/setup-harness";
+import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
+import { createDeferred } from "@/test-utils/create-deferred";
+import { AppProblem } from "@/shared/api/problem";
 import { providerUsageFixture } from "@/test-utils/provider-usage-fixture";
 import type {
   ProviderAccount,
@@ -98,5 +107,138 @@ describe("контекстный account selector", () => {
     expect(state.submissionAllowed.value).toBe(true);
     state.freshness.value = Date.parse("2100-01-01T00:00:00Z");
     expect(state.submissionAllowed.value).toBe(false);
+  });
+});
+
+function mountSelection() {
+  const props = reactive({
+    modelValue: [{ accountRef: "account-one", weight: 1 }],
+    definitionKey: "openai-codex",
+    policyMode: "FIXED",
+    usageContext: { ...context },
+    disabled: false,
+  });
+  const submission = vi.fn<(allowed: boolean) => void>();
+  let state!: {
+    resolved: Ref<Record<string, ProviderAccount>>;
+    submissionAllowed: Ref<boolean>;
+  };
+  const source = ProviderAccountSelector as unknown as {
+    setup(value: typeof props, context: SetupContext): typeof state;
+  };
+  const app = createNoopRenderer().createApp(
+    defineComponent({
+      emits: ["submission-allowed-change", "eligibility-state-change"],
+      setup(_props, context) {
+        state = source.setup(props, context);
+        return () => null;
+      },
+    }),
+    { onSubmissionAllowedChange: submission },
+  );
+  app.provide(ssrContextKey, {});
+  app.mount({});
+  return { props, state, submission, unmount: () => app.unmount() };
+}
+
+function currentAccount(selectedContext = context): ProviderAccount {
+  return {
+    ...account(selectedContext),
+    usage: providerUsageFixture(selectedContext, {
+      observedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 10_000).toISOString(),
+    }),
+  };
+}
+
+describe("фоновое продление проверки учётной записи", () => {
+  it("сохраняет допуск до исходного срока и закрывает его, если чтение задержалось", async () => {
+    vi.useFakeTimers();
+    const pending = createDeferred<ProviderAccount>();
+    api.loadProviderAccount
+      .mockResolvedValueOnce(currentAccount())
+      .mockReturnValueOnce(pending.promise);
+    const { state, submission, unmount } = mountSelection();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state.submissionAllowed.value).toBe(true);
+      submission.mockClear();
+
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(api.loadProviderAccount).toHaveBeenCalledTimes(2);
+      expect(state.submissionAllowed.value).toBe(true);
+      expect(submission).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(state.submissionAllowed.value).toBe(false);
+      expect(submission).toHaveBeenLastCalledWith(false);
+
+      pending.resolve(currentAccount());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state.submissionAllowed.value).toBe(true);
+      expect(submission).toHaveBeenLastCalledWith(true);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("закрывает допуск и удаляет прежние данные после авторитетного отказа", async () => {
+    vi.useFakeTimers();
+    api.loadProviderAccount
+      .mockResolvedValueOnce(currentAccount())
+      .mockRejectedValueOnce(
+        new AppProblem({
+          kind: "forbidden",
+          code: "FORBIDDEN",
+          status: 403,
+          retryable: false,
+        }),
+      );
+    const { state, unmount } = mountSelection();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state.submissionAllowed.value).toBe(true);
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(state.submissionAllowed.value).toBe(false);
+      expect(state.resolved.value).toEqual({});
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("отменяет продление при смене контекста и игнорирует поздний ответ", async () => {
+    vi.useFakeTimers();
+    const previous = createDeferred<ProviderAccount>();
+    const latest = createDeferred<ProviderAccount>();
+    api.loadProviderAccount
+      .mockResolvedValueOnce(currentAccount())
+      .mockReturnValueOnce(previous.promise)
+      .mockReturnValueOnce(latest.promise);
+    const { props, state, unmount } = mountSelection();
+    try {
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(state.submissionAllowed.value).toBe(true);
+      const previousSignal = api.loadProviderAccount.mock
+        .calls[1]?.[1] as AbortSignal;
+      expect(previousSignal.aborted).toBe(false);
+
+      props.usageContext = { ...context, model: "model-two" };
+      await vi.advanceTimersByTimeAsync(0);
+      expect(previousSignal.aborted).toBe(true);
+      expect(state.submissionAllowed.value).toBe(false);
+      previous.resolve(currentAccount());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state.submissionAllowed.value).toBe(false);
+      expect(state.resolved.value).toEqual({});
+
+      latest.resolve(currentAccount(props.usageContext));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state.submissionAllowed.value).toBe(true);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
   });
 });
