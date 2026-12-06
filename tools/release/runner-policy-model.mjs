@@ -307,7 +307,7 @@ export function prepareBuildKitUpgrade(previousPolicy, bundle, daemon, worker, d
   if (entries.length === 0) {
     requireStaging(runtimeConfig, target);
     requireValue(runtimeConfig.kind === "ConfigMap" && runtimeConfig.metadata.name === builderRuntimeConfigName &&
-      fingerprint(app.envFrom) === fingerprint([{configMapRef:{name:builderRuntimeConfigName}}]) &&
+      fingerprint(app.envFrom ?? []) === fingerprint([{configMapRef:{name:builderRuntimeConfigName}}]) &&
       runtimeConfig.data?.[builderDigestKey] === previousPolicy.data.builderSHA256, "EXACT_BUILDER_CONFIG_SOURCE_REQUIRED");
     legacyConfig = { uid: runtimeConfig.metadata.uid, dataSHA256: fingerprint(runtimeConfig.data) };
   } else {
