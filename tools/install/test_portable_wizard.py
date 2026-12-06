@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import yaml
 
@@ -200,7 +200,7 @@ class WizardTest(unittest.TestCase):
              patch.object(wizard, "target_state", return_value=TARGET), \
              patch.object(wizard, "plan", return_value=candidate), \
              patch.object(wizard, "reconcile") as apply, \
-             patch.object(wizard, "ask", side_effect=["+", "+", ""]), redirect_stdout(output):
+             patch.object(wizard, "ask", side_effect=["+", "+", "fixtuer", ""]), redirect_stdout(output):
             self.assertEqual(wizard.interactive(self.config, self.state), {"status": "PLANNED"})
         apply.assert_not_called()
         archive = self.state / "portable-profile.json"
@@ -208,11 +208,52 @@ class WizardTest(unittest.TestCase):
         self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
         self.assertIn(str(self.state / "preflight.json"), output.getvalue())
         self.assertEqual(output.getvalue().count(str(archive)), 2)
+        self.assertIn("Имя не совпало", output.getvalue())
         saved = archive.read_bytes()
         with patch.object(wizard, "plan", return_value=candidate | {"sourceSHA": "2" * 40}):
             with self.assertRaisesRegex(wizard.Rejected, "PORTABLE_PROFILE_EXPORT_CONFLICT"):
                 wizard.export_profile(self.config, self.state)
         self.assertEqual(archive.read_bytes(), saved)
+
+    def test_interactive_installed_menu_retries_invalid_choice(self):
+        self.saved_preflight()
+        result = {"status": "READ_BACK"}
+        output = io.StringIO()
+        with patch.object(wizard, "render_options", return_value=self.config), \
+             patch.object(wizard, "load_preflight") as load, \
+             patch.object(wizard, "show_receipt"), \
+             patch.object(wizard, "target_state", return_value=TARGET | {"hasInstallation": True}), \
+             patch.object(wizard, "ask", side_effect=["2", "1"]), \
+             patch.object(wizard, "check_installed", return_value=result) as readback, \
+             patch.object(wizard, "reconcile") as apply, redirect_stdout(output):
+            self.assertEqual(wizard.interactive(self.config, self.state), result)
+        load.assert_called_once_with(self.config, self.state)
+        readback.assert_called_once_with(self.config, self.state)
+        apply.assert_not_called()
+        self.assertIn("Введите номер из списка", output.getvalue())
+
+    def test_interactive_resume_retries_menu_and_context_before_continuing(self):
+        self.saved_interrupted_installation()
+        proof = {"status": wizard.RESUME_READY}
+        result = {"status": "RESUMED_AND_READ_BACK"}
+        for confirmation, expected in (("", proof), (self.config["context"], result)):
+            with self.subTest(confirmation=confirmation):
+                output = io.StringIO()
+                with patch.object(wizard, "render_options", return_value=self.config), \
+                     patch.object(wizard, "load_preflight") as load, \
+                     patch.object(wizard, "show_receipt"), \
+                     patch.object(wizard, "ask", side_effect=["3", "2", "fixtuer", confirmation]), \
+                     patch.object(wizard, "resume_installation", side_effect=[proof, result]) as resume, \
+                     patch.object(wizard, "reconcile") as apply, redirect_stdout(output):
+                    self.assertEqual(wizard.interactive(self.config, self.state), expected)
+                expected_calls = [call(self.config, self.state, check_only=True)]
+                if confirmation:
+                    expected_calls.append(call(self.config, self.state))
+                self.assertEqual(resume.call_args_list, expected_calls)
+                load.assert_called_once_with(self.config, self.state)
+                apply.assert_not_called()
+                self.assertIn("Введите номер из списка", output.getvalue())
+                self.assertIn("Имя не совпало", output.getvalue())
 
     def test_portable_restore_collects_only_target_specific_inputs(self):
         config = self.stage_render("external", "external")
