@@ -492,17 +492,20 @@ func snapshotGeneration(t *testing.T, ctx context.Context, r *Repository, sessio
 }
 
 // TestAssistantSessionResumeComponent preserves exact native state and accepts only the current continuation notice in both assistant scopes.
+// Each scope owns an isolated database, so its archive scheduler cannot claim a task left by the other scenario.
 // These owner/storage receipts are synthetic; native byte custody is qualified separately by the real OpenCode harness.
 // TestAssistantSessionResumeComponent сохраняет точное нативное состояние и принимает только текущее уведомление о продолжении в обеих областях помощника.
+// Каждая область использует одноразовую базу, поэтому её планировщик архивов не захватывает задачу другого сценария.
 // Owner/storage receipts синтетические; сохранность native bytes отдельно проверяет harness настоящего OpenCode.
 func TestAssistantSessionResumeComponent(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
-	defer cancel()
-	pool := newIsolatedAssistantComponentPool(t, ctx)
-	defer pool.Close()
-	r, service, owner, worker, _ := prepareAssistantSessionResumeRepository(t, ctx, pool)
 	for _, scope := range []string{"SYSTEM", "PROJECT"} {
 		t.Run(scope, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+			defer cancel()
+			pool := newIsolatedAssistantComponentPool(t, ctx)
+			defer pool.Close()
+			r, service, owner, worker, _ := prepareAssistantSessionResumeRepository(t, ctx, pool)
+
 			invoke := func(kind command.Kind, actor value.Principal, key string, payload any) command.Result {
 				t.Helper()
 				result, err := service.Execute(ctx, command.Command{Kind: kind, Principal: actor, Mutation: value.Mutation{IdempotencyKey: "native-assistant-" + scope + key}, Payload: payload})
