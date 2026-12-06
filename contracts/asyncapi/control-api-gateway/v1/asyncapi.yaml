@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: Kodex browser session stream
-  version: 3.1.0
+  version: 3.2.0
   description: |
     Один защищённый owner-scoped WebSocket обслуживает bounded platform
     snapshots и набор точных Run subscriptions одной browser session. Gateway
@@ -13,6 +13,10 @@ info:
     gateway подтверждает готовность без повторной передачи каталогов. Gap,
     смена scope и незавершённый bootstrap всегда требуют нового полного snapshot.
     Ошибка или gap одного Run не закрывает и не повреждает остальные streams.
+    Редактор Telegram может наблюдать одну выбранную область. Шлюз сверяет
+    разрешённую текущему пользователю проекцию подписки и истории в цикле соединения и сообщает
+    только смену состояния. Редактор читает изменившиеся данные через точные
+    авторизованные HTTP операции. Остальные соединения не получают этот сигнал.
 defaultContentType: application/json
 servers:
   owner:
@@ -51,6 +55,9 @@ channels:
       sessionResume: { $ref: "#/components/messages/SessionResume" }
       subscribeRun: { $ref: "#/components/messages/SubscribeRun" }
       unsubscribeRun: { $ref: "#/components/messages/UnsubscribeRun" }
+      watchTelegramChannel: { $ref: "#/components/messages/WatchTelegramChannel" }
+      unwatchTelegramChannel: { $ref: "#/components/messages/UnwatchTelegramChannel" }
+      telegramChannelStatus: { $ref: "#/components/messages/TelegramChannelStatus" }
       sessionReady: { $ref: "#/components/messages/SessionReady" }
       platformSnapshot: { $ref: "#/components/messages/PlatformSnapshot" }
       platformCursor: { $ref: "#/components/messages/PlatformCursor" }
@@ -72,7 +79,9 @@ operations:
       - { $ref: "#/channels/sessionStream/messages/sessionResume" }
       - { $ref: "#/channels/sessionStream/messages/subscribeRun" }
       - { $ref: "#/channels/sessionStream/messages/unsubscribeRun" }
-    summary: Инициализировать browser session и изменять bounded Run subscriptions.
+      - { $ref: "#/channels/sessionStream/messages/watchTelegramChannel" }
+      - { $ref: "#/channels/sessionStream/messages/unwatchTelegramChannel" }
+    summary: Инициализировать сессию и менять наблюдения запусков и редактора Telegram.
     x-authority: VERIFIED_OWNER_SESSION_AND_EXACT_CONTROL_PLANE_RUN_ELIGIBILITY
     x-rate-limit: OWNER_SESSION_AND_RUN_SCOPED
   publishSessionStream:
@@ -80,6 +89,7 @@ operations:
     channel: { $ref: "#/channels/sessionStream" }
     messages:
       - { $ref: "#/channels/sessionStream/messages/sessionReady" }
+      - { $ref: "#/channels/sessionStream/messages/telegramChannelStatus" }
       - { $ref: "#/channels/sessionStream/messages/platformSnapshot" }
       - { $ref: "#/channels/sessionStream/messages/platformCursor" }
       - { $ref: "#/channels/sessionStream/messages/platformReady" }
@@ -105,7 +115,11 @@ operations:
       runCatchUp: controlplane.v1.PlatformQueryService.ListRunEvents
       liveWakeSignal: CORE_NATS_CONTROL_PLANE_PLATFORM_AND_RUN_EVENTS
       durableRunSource: CONTROL_PLANE_RUN_EVENT_STORE
+      telegramChannelStatus: VERIFIED_SESSION_PROJECT_AUDIENCE_AND_AUTHORIZED_TELEGRAM_READBACK
+      telegramChannelScope: ONE_WATCH_PER_CONNECTION_REPLACED_BY_NEW_REQUEST
+      telegramChannelReconnect: ONLY_AFTER_SESSION_READY_CAPABILITY_AND_NEW_WATCH
     x-delivery:
+      telegramChannelStatus: PER_CONNECTION_CHANGE_NOTIFICATION_WITH_AUTHORIZED_REREAD_ON_REJOIN
       mode: AT_LEAST_ONCE
       orderingKey: streamKind+streamRef
       cursorField: cursor
@@ -150,6 +164,18 @@ components:
       name: unsubscribe_run
       contentType: application/json
       payload: { $ref: "#/components/schemas/UnsubscribeRunEnvelope" }
+    WatchTelegramChannel:
+      name: watch_telegram_channel
+      contentType: application/json
+      payload: { $ref: "#/components/schemas/WatchTelegramChannelEnvelope" }
+    UnwatchTelegramChannel:
+      name: unwatch_telegram_channel
+      contentType: application/json
+      payload: { $ref: "#/components/schemas/UnwatchTelegramChannelEnvelope" }
+    TelegramChannelStatus:
+      name: telegram_channel_status
+      contentType: application/json
+      payload: { $ref: "#/components/schemas/TelegramChannelStatusEnvelope" }
     SessionReady:
       name: session_ready
       contentType: application/json
@@ -268,6 +294,38 @@ components:
         type: { type: string, const: UNSUBSCRIBE_RUN }
         requestRef: { $ref: "#/components/schemas/OpaqueRef" }
         runRef: { $ref: "#/components/schemas/OpaqueRef" }
+    TelegramChannelAudience:
+      type: string
+      enum: [PROJECT, PERSONAL]
+    TelegramChannelWatchStatus:
+      type: string
+      enum: [READY, CHANGED, FORBIDDEN, UNAVAILABLE]
+    WatchTelegramChannelEnvelope:
+      type: object
+      additionalProperties: false
+      required: [type, requestRef, projectRef, audience]
+      properties:
+        type: { type: string, const: WATCH_TELEGRAM_CHANNEL }
+        requestRef: { $ref: "#/components/schemas/OpaqueRef" }
+        projectRef: { $ref: "#/components/schemas/OpaqueRef" }
+        audience: { $ref: "#/components/schemas/TelegramChannelAudience" }
+    UnwatchTelegramChannelEnvelope:
+      type: object
+      additionalProperties: false
+      required: [type, requestRef]
+      properties:
+        type: { type: string, const: UNWATCH_TELEGRAM_CHANNEL }
+        requestRef: { $ref: "#/components/schemas/OpaqueRef" }
+    TelegramChannelStatusEnvelope:
+      type: object
+      additionalProperties: false
+      required: [type, requestRef, projectRef, audience, status]
+      properties:
+        type: { type: string, const: TELEGRAM_CHANNEL_STATUS }
+        requestRef: { $ref: "#/components/schemas/OpaqueRef" }
+        projectRef: { $ref: "#/components/schemas/OpaqueRef" }
+        audience: { $ref: "#/components/schemas/TelegramChannelAudience" }
+        status: { $ref: "#/components/schemas/TelegramChannelWatchStatus" }
     SessionReadyEnvelope:
       type: object
       additionalProperties: false
@@ -275,6 +333,9 @@ components:
       properties:
         type: { type: string, const: SESSION_READY }
         requestRef: { $ref: "#/components/schemas/OpaqueRef" }
+        telegramChannelWatch:
+          type: boolean
+          description: Gateway принимает WATCH_TELEGRAM_CHANNEL после подтверждения готовности сессии.
         streams:
           type: array
           maxItems: 33

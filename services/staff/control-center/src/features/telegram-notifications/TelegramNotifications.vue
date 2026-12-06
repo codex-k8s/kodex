@@ -2,6 +2,7 @@
 import { computed, shallowRef, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { TelegramSubscription } from "@/shared/api/generated/openapi/types.gen";
+import { useRealtimeStore } from "@/features/realtime/store";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import { telegramSubscriptionStateMessages } from "./messages";
@@ -52,6 +53,8 @@ const {
   maxEffects,
   events,
   refresh,
+  reconcile,
+  reportWatchFailure,
   save,
   more,
   chooseConnection,
@@ -61,6 +64,22 @@ const {
   undefined,
   () => props.audience,
   () => personalConnection.value,
+  () => props.active,
+);
+
+const realtime = useRealtimeStore();
+watch(
+  [() => props.projectRef, () => props.audience, () => props.active],
+  ([project, audience, active], _previous, onCleanup) => {
+    if (!project || !active) return;
+    onCleanup(
+      realtime.watchTelegramChannel(project, audience, (status) => {
+        if (status === "READY" || status === "CHANGED") reconcile();
+        else reportWatchFailure(status === "FORBIDDEN");
+      }),
+    );
+  },
+  { immediate: true, flush: "sync" },
 );
 
 const selectedConnection = computed(() => {
@@ -160,11 +179,12 @@ const deliveryState = {
         </p>
       </div>
       <PersonalTelegramDestination
-        v-if="audience === 'PERSONAL' && active && canManage"
+        v-if="audience === 'PERSONAL' && canManage"
         :key="projectRef"
         :project-ref="projectRef"
+        :active="active"
         @connection="updatePersonalConnection"
-        @changed="refresh()"
+        @changed="reconcile()"
         @saving="savingDestination = $event"
       />
       <p v-if="!canManage">

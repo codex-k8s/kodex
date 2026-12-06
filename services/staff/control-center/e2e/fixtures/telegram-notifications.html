@@ -80,6 +80,7 @@
           query: { targetType: "AGENT", targetRef: "agt_notification_fixture" },
         });
       }
+      if (params.has("watch")) useRealtimeStore(pinia).openPlatform();
       app.mount("#app");
     </script>
   </body>

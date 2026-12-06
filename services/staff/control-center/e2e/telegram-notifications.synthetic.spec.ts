@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type WebSocketRoute } from "@playwright/test";
 import type {
   IntegrationConnection,
   PersonalTelegramDestination,
@@ -61,6 +61,121 @@ const unknown: InteractionDeliveryView = {
   completedAt: "2026-11-14T12:01:00Z",
   receiptRef: "",
 };
+
+test("WebSocket обновляет подписку и сохраняет черновик редактора Telegram", async ({
+  page,
+}) => {
+  await installSyntheticCsrf(page.context(), "t");
+  const failures: string[] = [];
+  let version = 1;
+  let reads = 0;
+  let watches = 0;
+  let current: { socket: WebSocketRoute; requestRef: string } | undefined;
+  await page.routeWebSocket("**/session/stream*", (socket) => {
+    socket.onMessage((wire) => {
+      const message = JSON.parse(String(wire));
+      if (message.type === "SESSION_RESUME") {
+        socket.send(
+          JSON.stringify({
+            type: "PLATFORM_READY",
+            requestRef: message.requestRef,
+            streamKind: "PLATFORM",
+            streamRef: "PLATFORM",
+            cursor: 0,
+            availableKinds: [],
+          }),
+        );
+        socket.send(
+          JSON.stringify({
+            type: "SESSION_READY",
+            requestRef: message.requestRef,
+            telegramChannelWatch: true,
+            streams: [
+              { streamKind: "PLATFORM", streamRef: "PLATFORM", cursor: 0 },
+            ],
+          }),
+        );
+      } else if (message.type === "WATCH_TELEGRAM_CHANNEL") {
+        expect(message).toMatchObject({
+          projectRef: "prj_fixture01",
+          audience: "PROJECT",
+        });
+        current = { socket, requestRef: message.requestRef };
+        watches++;
+        signal(current, "READY");
+      }
+    });
+  });
+  function signal(
+    watch: NonNullable<typeof current>,
+    status: "READY" | "CHANGED",
+  ) {
+    watch.socket.send(
+      JSON.stringify({
+        type: "TELEGRAM_CHANNEL_STATUS",
+        requestRef: watch.requestRef,
+        projectRef: "prj_fixture01",
+        audience: "PROJECT",
+        status,
+      }),
+    );
+  }
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+    if (
+      url.pathname === "/api/v1/session/ticket" &&
+      request.method() === "POST"
+    )
+      return route.fulfill({
+        json: {
+          ticket: "t".repeat(43),
+          expiresAt: new Date(Date.now() + 30000).toISOString(),
+        },
+      });
+    if (request.method() === "GET") {
+      if (url.pathname.endsWith("/telegram-subscription")) {
+        reads++;
+        return route.fulfill({
+          json: { subscription: subscription(version, true), canManage: true },
+        });
+      }
+      if (url.pathname.endsWith("/interaction-deliveries"))
+        return route.fulfill({ json: { items: [] } });
+      if (url.pathname === "/api/v1/integration-connections")
+        return route.fulfill({ json: { items: [connection] } });
+    }
+    if (url.pathname.startsWith("/api/")) {
+      failures.push(`Unexpected request ${url.pathname}`);
+      return route.abort();
+    }
+    return route.fulfill({
+      response: await route.fetch({
+        url: `http://127.0.0.1:43122${url.pathname}${url.search}`,
+      }),
+    });
+  });
+  await page.goto("/e2e/fixtures/telegram-notifications.html?watch=1");
+  await expect.poll(() => watches).toBe(1);
+  const hours = page.getByLabel("Срок, часов (1–168)");
+  await expect(hours).toBeEnabled();
+  await hours.fill("24");
+  const watch = current;
+  if (!watch) throw new Error("Synthetic channel watch did not open");
+  const before = reads;
+  version = 2;
+  signal(watch, "CHANGED");
+  await expect.poll(() => reads).toBeGreaterThan(before);
+  await expect(
+    page.getByRole("button", { name: "Сохранить канал" }),
+  ).toBeDisabled();
+  await expect(hours).toHaveValue("24");
+  watch.socket.close();
+  await expect.poll(() => watches).toBe(2);
+  await expect(hours).toHaveValue("24");
+  expect(failures).toEqual([]);
+});
 
 test("форма запуска сохраняет общий и личный каналы по проекту и передаёт точный выбор", async ({
   page,

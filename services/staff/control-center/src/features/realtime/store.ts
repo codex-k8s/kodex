@@ -23,6 +23,8 @@ import type {
   SpeechTranscriptionAvailability,
 } from "@/shared/api/generated/openapi/types.gen";
 import type { PlatformResourceKind } from "@/shared/api/generated/asyncapi/PlatformResourceKind";
+import type { TelegramChannelWatchStatus } from "@/shared/api/generated/asyncapi/TelegramChannelWatchStatus";
+import type { TelegramChannelAudience } from "@/shared/api/generated/asyncapi/TelegramChannelAudience";
 import type { StreamKind } from "@/shared/api/generated/asyncapi/StreamKind";
 import { csrfToken } from "@/shared/api/mutation";
 import { runtimeConfig } from "@/shared/config/runtime";
@@ -65,8 +67,17 @@ interface SessionConnection {
   requestRef?: string;
   resumeRunRefs?: Set<string>;
   resumeReady?: boolean;
+  telegramChannelWatchSupported?: boolean;
   attempt: number;
   stopped: boolean;
+}
+
+interface TelegramChannelWatch {
+  projectRef: string;
+  audience: TelegramChannelAudience;
+  notify: (status: TelegramChannelWatchStatus) => void;
+  socket?: WebSocket;
+  requestRef?: string;
 }
 
 type PlatformKind = PlatformResourceKind;
@@ -230,6 +241,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
   const screenRunConsumer = Symbol("run-screen");
   const session: SessionConnection = { attempt: 0, stopped: false };
   let platformWanted = false;
+  let telegramChannel: TelegramChannelWatch | undefined;
   let platformSnapshotReady = false;
   let platformBootstrapCursor: number | undefined;
   const platform = usePlatformStore();
@@ -279,6 +291,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     // Бюджет ограничивает последовательные отказы, а не успешные восстановления.
     session.attempt = 0;
     clearResumeTimer();
+    subscribeTelegramChannel();
     for (const [runRef, active] of activeRuns)
       if (active.recoveryPending) scheduleRunRecovery(runRef);
   }
@@ -323,6 +336,50 @@ export const useRealtimeStore = defineStore("realtime", () => {
       return false;
     session.socket.send(JSON.stringify(value));
     return true;
+  }
+
+  function subscribeTelegramChannel(): void {
+    const watch = telegramChannel;
+    const socket = session.socket;
+    if (
+      !watch ||
+      !socket ||
+      watch.socket === socket ||
+      !session.telegramChannelWatchSupported ||
+      !sessionResumeConfirmed()
+    )
+      return;
+    const ref = requestRef();
+    if (
+      send({
+        type: "WATCH_TELEGRAM_CHANNEL",
+        requestRef: ref,
+        projectRef: watch.projectRef,
+        audience: watch.audience,
+      })
+    ) {
+      watch.socket = socket;
+      watch.requestRef = ref;
+    }
+  }
+
+  function watchTelegramChannel(
+    projectRef: string,
+    audience: TelegramChannelAudience,
+    notify: TelegramChannelWatch["notify"],
+  ): () => void {
+    const watch: TelegramChannelWatch = { projectRef, audience, notify };
+    telegramChannel = watch;
+    subscribeTelegramChannel();
+    return () => {
+      if (telegramChannel !== watch) return;
+      telegramChannel = undefined;
+      if (watch.socket === session.socket && watch.requestRef)
+        send({
+          type: "UNWATCH_TELEGRAM_CHANNEL",
+          requestRef: watch.requestRef,
+        });
+    };
   }
 
   function subscribeRun(runRef: string): void {
@@ -914,9 +971,34 @@ export const useRealtimeStore = defineStore("realtime", () => {
         failProtocol(socket, "INVALID_SESSION_READY");
       else {
         session.resumeReady = true;
+        session.telegramChannelWatchSupported =
+          envelope.telegramChannelWatch === true;
         session.resumeRunRefs = undefined;
         completeSessionResume();
       }
+      return;
+    }
+    if (envelope.type === "TELEGRAM_CHANNEL_STATUS") {
+      const watch = telegramChannel;
+      if (
+        !watch ||
+        watch.socket !== socket ||
+        watch.requestRef !== envelope.requestRef
+      )
+        return;
+      const status = envelope.status;
+      if (
+        watch.projectRef !== envelope.projectRef ||
+        watch.audience !== envelope.audience ||
+        (status !== "READY" &&
+          status !== "CHANGED" &&
+          status !== "FORBIDDEN" &&
+          status !== "UNAVAILABLE")
+      ) {
+        failProtocol(socket, "INVALID_TELEGRAM_CHANNEL_STATUS");
+        return;
+      }
+      watch.notify(status);
       return;
     }
     // Heartbeat не имеет requestRef: его область задают текущий socket и
@@ -1008,6 +1090,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
       });
       session.resumeRunRefs = new Set(runs.map(({ runRef }) => runRef));
       session.resumeReady = false;
+      session.telegramChannelWatchSupported = false;
       send({
         type: "SESSION_RESUME",
         requestRef: sessionRequestRef,
@@ -1183,6 +1266,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
 
   function closeAll(): void {
     session.stopped = true;
+    telegramChannel = undefined;
     clearRunRecoveries();
     activeRuns.clear();
     runConsumers.clear();
@@ -1252,6 +1336,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     platformState,
     platformSequence,
     maintenanceChangeSequence,
+    watchTelegramChannel,
     openRun,
     closeRun,
     acquireRun,
