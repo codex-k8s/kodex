@@ -26,7 +26,7 @@ const { t } = useI18n();
 const emit = defineEmits<{
   create: [];
   edit: [binding: AccessBinding];
-  revoke: [binding: AccessBinding];
+  revoke: [binding: AccessBinding, scopeName: string];
   "manage-membership": [binding: AccessBinding];
   search: [query: string, includeRevoked: boolean, pageSize: number];
   more: [query: string, includeRevoked: boolean, pageSize: number];
@@ -279,7 +279,7 @@ function isDirect(binding: AccessBinding): boolean {
               :disabled="binding.state !== 'ACTIVE'"
               :title="$t('access.revoke')"
               :aria-label="$t('access.revoke')"
-              @click="emit('revoke', binding)"
+              @click="emit('revoke', binding, resourceName(binding))"
             >
               <Trash2 :size="17" aria-hidden="true" />
             </button>

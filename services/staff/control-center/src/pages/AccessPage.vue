@@ -100,7 +100,7 @@ const mutationBusy = ref(false);
 const mutationProblem = ref<AppProblem>();
 const confirmation = ref<
   | { kind: "ARCHIVE_ROLE"; role: AccessRole }
-  | { kind: "REVOKE_BINDING"; binding: AccessBinding }
+  | { kind: "REVOKE_BINDING"; binding: AccessBinding; scopeName: string }
   | { kind: "REVOKE_MEMBERSHIP"; membership: Membership }
   | { kind: "REVOKE_PLATFORM_MEMBERSHIP"; membership: Membership }
 >();
@@ -322,9 +322,9 @@ function archiveRole(role: AccessRole): void {
   confirmation.value = { kind: "ARCHIVE_ROLE", role };
 }
 
-function revokeBinding(binding: AccessBinding): void {
+function revokeBinding(binding: AccessBinding, scopeName = ""): void {
   mutationProblem.value = undefined;
-  confirmation.value = { kind: "REVOKE_BINDING", binding };
+  confirmation.value = { kind: "REVOKE_BINDING", binding, scopeName };
 }
 
 function editMembership(membership: Membership): void {
@@ -811,6 +811,54 @@ onMounted(() => {
                   })
         }}
       </p>
+      <dl
+        v-if="confirmation.kind === 'REVOKE_BINDING'"
+        class="confirmation-binding"
+      >
+        <div>
+          <dt>{{ $t("access.bindingEditor.subject") }}</dt>
+          <dd>
+            {{ confirmation.binding.subject.displayName }}
+            <code>{{ confirmation.binding.subject.ref }}</code>
+          </dd>
+        </div>
+        <div>
+          <dt>{{ $t("access.bindingEditor.role") }}</dt>
+          <dd>
+            {{ confirmation.binding.roleVersion.name }}
+            <small>
+              {{
+                $t("access.roleEditor.revision", {
+                  revision: confirmation.binding.roleVersion.revision,
+                })
+              }}
+            </small>
+          </dd>
+        </div>
+        <div>
+          <dt>{{ $t("access.bindingEditor.scope") }}</dt>
+          <dd>
+            {{
+              confirmation.scopeName ||
+              $t(`access.scope.values.${confirmation.binding.scope.kind}`)
+            }}
+            <small v-if="confirmation.scopeName">
+              {{ $t(`access.scope.values.${confirmation.binding.scope.kind}`) }}
+            </small>
+            <code
+              v-if="
+                confirmation.binding.scope.resourceRef ||
+                confirmation.binding.scope.projectRef
+              "
+            >
+              {{
+                confirmation.binding.scope.resourceRef ||
+                confirmation.binding.scope.projectRef
+              }}
+            </code>
+          </dd>
+        </div>
+      </dl>
       <ProblemNotice
         v-if="mutationProblem"
         :problem="mutationProblem"
@@ -874,5 +922,27 @@ onMounted(() => {
 }
 .confirmation-copy {
   margin: 0;
+}
+.confirmation-binding {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0 0;
+}
+.confirmation-binding > div {
+  display: grid;
+  grid-template-columns: minmax(0, 7rem) minmax(0, 1fr);
+  gap: 12px;
+}
+.confirmation-binding dt {
+  color: var(--muted);
+}
+.confirmation-binding dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.confirmation-binding small,
+.confirmation-binding code {
+  display: block;
+  color: var(--muted);
 }
 </style>
