@@ -32,6 +32,12 @@ RESUME_READY = "PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED"
 RESUME_MODES = {"resume-plan", "resume"}
 PORTABLE_FIELDS = {"schema", "identity", "tls", "render_sha256", "source_sha", "release_lock_sha256", "options"}
 RENDER_SIZE_LIMIT = 32 * 1024 * 1024
+KUBECONFIG_SIZE_LIMIT = 4 * 1024 * 1024
+OIDC_CA_SIZE_LIMIT = 1024 * 1024
+CONNECTION_FILE_HELP = {
+    "KUBECONFIG_FILE_UNAVAILABLE": "Укажите читаемый kubeconfig текущего пользователя с правами 0600.",
+    "OIDC_CA_FILE_UNAVAILABLE": "Укажите читаемый PEM-файл с CA внешнего OIDC.",
+}
 HEX = re.compile(r"[0-9a-f]{64}")
 UID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 IDENTITY = {"bundled": "Встроенный Keycloak", "external": "Внешний провайдер входа (OIDC)"}
@@ -108,7 +114,8 @@ def input_bytes(config, name, limit, *, private=False):
     try:
         return read_file(path_of(config[name]), limit, private=private)
     except (OSError, Rejected):
-        raise Rejected(f"{name.upper()}_FILE_UNAVAILABLE") from None
+        field = name.removesuffix("_file").upper()
+        raise Rejected(f"{field}_FILE_UNAVAILABLE") from None
 
 
 def sync_directory(path):
@@ -340,7 +347,7 @@ def kubectl(config, *args):
 
 @contextmanager
 def sealed_connection(config):
-    kube_digest = checksum(input_bytes(config, "kubeconfig", 4 * 1024 * 1024, private=True))
+    kube_digest = checksum(input_bytes(config, "kubeconfig", KUBECONFIG_SIZE_LIMIT, private=True))
     # kubectl переносит referenced CA/client TLS в приватный снимок. Его stdout не попадает в журнал.
     flattened = kubectl_bytes(config, "config", "view", "--minify", "--flatten", "--raw", "-o", "json")
     require(len(flattened) <= 8 * 1024 * 1024, "KUBECONFIG_SNAPSHOT_REJECTED")
@@ -353,9 +360,9 @@ def sealed_connection(config):
     server = urlsplit(cluster["server"])
     require(server.scheme == "https" and server.hostname and server.username is None and server.password is None and
             not cluster.get("insecure-skip-tls-verify"), "KUBERNETES_TLS_REQUIRED")
-    require(checksum(input_bytes(config, "kubeconfig", 4 * 1024 * 1024, private=True)) == kube_digest,
+    require(checksum(input_bytes(config, "kubeconfig", KUBECONFIG_SIZE_LIMIT, private=True)) == kube_digest,
             "CONNECTION_MATERIAL_CHANGED")
-    ca = input_bytes(config, "oidc_ca_file", 1024 * 1024) if "oidc_ca_file" in config else None
+    ca = input_bytes(config, "oidc_ca_file", OIDC_CA_SIZE_LIMIT) if "oidc_ca_file" in config else None
     with tempfile.TemporaryDirectory(prefix="kodex-connection-") as temporary:
         folder = Path(temporary)
         kube = folder / "kubeconfig.json"
@@ -757,6 +764,17 @@ def collect_render(expected_digest=None):
                 return render, entered_digest
 
 
+def collect_connection_file(name, label, limit, *, private=False):
+    while True:
+        value = ask(label)
+        try:
+            input_bytes({name: value}, name, limit, private=private)
+        except Rejected as error:
+            print(CONNECTION_FILE_HELP[str(error)])
+        else:
+            return value
+
+
 def collect(portable_profile=None):
     print("\n1/3  Профиль и целевой кластер")
     if portable_profile is None:
@@ -771,10 +789,17 @@ def collect(portable_profile=None):
     render, render_sha256 = collect_render(
         portable_profile["render_sha256"] if portable_profile is not None else None
     )
-    target = {"render": render, "kubeconfig": ask("Абсолютный путь к kubeconfig"),
-              "context": ask("Имя контекста Kubernetes")}
+    target = {
+        "render": render,
+        "kubeconfig": collect_connection_file(
+            "kubeconfig", "Абсолютный путь к kubeconfig", KUBECONFIG_SIZE_LIMIT, private=True,
+        ),
+        "context": ask("Имя контекста Kubernetes"),
+    }
     if identity == "external":
-        target["oidc_ca_file"] = ask("Абсолютный путь к CA внешнего OIDC")
+        target["oidc_ca_file"] = collect_connection_file(
+            "oidc_ca_file", "Абсолютный путь к CA внешнего OIDC", OIDC_CA_SIZE_LIMIT,
+        )
     if tls == "external":
         target.update(zip(INGRESS, [ask("Namespace выделенного ingress"), ask("Имя ingress-контроллера"),
                                     ask("Имя ingress Service")], strict=True))
@@ -980,13 +1005,12 @@ def main():
         print(json.dumps(result, ensure_ascii=False))
         return 1 if result.get("status") == "STORAGE_PROBE_FAILED" else 0
     except (Rejected, storage_probe.ProbeError) as error:
-        print(f"Portable wizard rejected: {error}", file=sys.stderr)
-        help_text = DEPENDENCY_FAILURE_HELP.get(str(error)) or {
+        code = str(error)
+        print(f"Portable wizard rejected: {code}", file=sys.stderr)
+        help_text = DEPENDENCY_FAILURE_HELP.get(code) or CONNECTION_FILE_HELP.get(code) or {
             "RENDER_FILE_UNAVAILABLE": "Проверьте путь к render.yaml и права чтения файла.",
             "RENDER_DIGEST_MISMATCH": "Сверьте SHA-256 с ведомостью поставки используемого render.",
             "PORTABLE_PROFILE_EXPORT_CONFLICT": "Для другого переносимого профиля используйте новый рабочий каталог.",
-            "KUBECONFIG_FILE_UNAVAILABLE": "Укажите читаемый kubeconfig текущего пользователя с правами 0600.",
-            "OIDC_CA_FILE_UNAVAILABLE": "Укажите читаемый PEM-файл с CA внешнего OIDC.",
             "KUBECONFIG_CONTEXT_MISMATCH": "Укажите активный контекст выбранного kubeconfig.",
             "KUBECONFIG_VIEW_FAILED": "Проверьте контекст и пути к CA и клиентским сертификатам в kubeconfig.",
             "KUBERNETES_TLS_REQUIRED": "Используйте HTTPS для API Kubernetes с проверкой его сертификата.",
@@ -1017,7 +1041,7 @@ def main():
             "PORTABLE_PROFILE_REJECTED": "Используйте неизменённый portable-profile.json, полученный при экспорте.",
             "PORTABLE_PROFILE_PLAN_MISMATCH": "Сверьте исходную ревизию, ведомость поставки и параметры render.",
             "PORTABLE_TARGET_INPUTS_REJECTED": "Оставьте в целевом JSON только локальные пути, контекст и настройки входа.",
-        }.get(str(error))
+        }.get(code)
         if help_text:
             print(help_text, file=sys.stderr)
         if isinstance(error, storage_probe.ProbeError) and (state / storage_probe.ACTIVE).is_file():
