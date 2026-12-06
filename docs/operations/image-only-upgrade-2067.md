@@ -4,7 +4,7 @@ title: Обновление immutable images без повторного bootstr
 type: runbook
 status: approved
 owner: developer
-version: 1.7.0
+version: 1.7.1
 updated: 2026-12-06
 ---
 
@@ -188,6 +188,8 @@ node tools/release/check-update.mjs prepare --tag v0.1.0-rc.1 \
 допуск изменений выполняются отдельными командами. Для текущей проверки
 нужны Node.js, Git, `flock` из util-linux и штатный валидатор release lock.
 
+### Подтверждение установленной версии
+
 Если точный тег установки ещё неизвестен, снимите профиль и текущие версии
 трёх схем штатной командой чтения. Для этого используется отдельный kubeconfig
 оператора установки с доступом к готовым компонентам и локальным PostgreSQL
@@ -236,6 +238,8 @@ python3 -B tools/install/capture_release_installation.py \
 после отдельного обновления компонента. Для проверки релизов можно использовать
 обычный снимок с фактическими схемами и неизвестным тегом. После подтверждения
 нового снимка укажите его путь в конфигурации расписания.
+
+### Запуск проверки релизов
 
 ```bash
 node tools/release/check-update.mjs record --channel stable \

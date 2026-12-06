@@ -7,8 +7,9 @@ import StatusBadge from "@/shared/ui/StatusBadge.vue";
 const props = defineProps<{ update: ReleaseUpdateStatus }>();
 const { locale, t } = useI18n();
 const titleId = useId();
-const checkGuideURL =
-  "https://github.com/codex-k8s/kodex/blob/main/docs/operations/image-only-upgrade-2067.md#периодическое-обнаружение-релиза";
+const releaseGuideURL =
+  "https://github.com/codex-k8s/kodex/blob/main/docs/operations/image-only-upgrade-2067.md";
+const checkGuideURL = `${releaseGuideURL}#периодическое-обнаружение-релиза`;
 const tones = {
   NOT_CHECKED: "neutral",
   REPORT_UNAVAILABLE: "warning",
@@ -33,11 +34,32 @@ const checkedAtLabel = computed(() => {
     timeStyle: "short",
   }).format(date);
 });
-const showCheckGuide = computed(() =>
-  ["NOT_CHECKED", "REPORT_UNAVAILABLE", "CHECK_FAILED", "STALE_CHECK"].includes(
-    props.update.status,
-  ),
-);
+const guide = computed(() => {
+  const { status, currentTag, candidateTag } = props.update;
+  if (status === "SAME_SCHEMA_CANDIDATE" && currentTag && candidateTag)
+    return {
+      href: `${releaseGuideURL}#подготовка-выбранного-релиза-оператором`,
+      label: t("administration.releaseUpdate.prepareGuide"),
+    };
+  if (status === "INSTALLED_VERSION_UNKNOWN" && !currentTag && candidateTag)
+    return {
+      href: `${releaseGuideURL}#подтверждение-установленной-версии`,
+      label: t("administration.releaseUpdate.confirmVersionGuide"),
+    };
+  if (
+    [
+      "NOT_CHECKED",
+      "REPORT_UNAVAILABLE",
+      "CHECK_FAILED",
+      "STALE_CHECK",
+    ].includes(status)
+  )
+    return {
+      href: checkGuideURL,
+      label: t("administration.releaseUpdate.checkGuide"),
+    };
+  return undefined;
+});
 </script>
 
 <template>
@@ -80,8 +102,8 @@ const showCheckGuide = computed(() =>
         </dd>
       </div>
     </dl>
-    <a v-if="showCheckGuide" :href="checkGuideURL" class="release-update-guide">
-      {{ t("administration.releaseUpdate.checkGuide") }}
+    <a v-if="guide" :href="guide.href" class="release-update-guide">
+      {{ guide.label }}
     </a>
   </section>
 </template>

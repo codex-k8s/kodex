@@ -4423,6 +4423,8 @@ const ru = {
       checkedAt: "Последняя проверка",
       unknownVersion: "Не определена",
       checkGuide: "Как настроить проверку релизов",
+      prepareGuide: "Как подготовить обновление",
+      confirmVersionGuide: "Как подтвердить установленную версию",
       status: {
         NOT_CHECKED: "Результата проверки пока нет.",
         REPORT_UNAVAILABLE: "Результат проверки недоступен.",
@@ -9799,6 +9801,8 @@ const en = {
       checkedAt: "Last checked",
       unknownVersion: "Unknown",
       checkGuide: "How to set up release checks",
+      prepareGuide: "How to prepare the update",
+      confirmVersionGuide: "How to verify the installed version",
       status: {
         NOT_CHECKED: "No check result yet.",
         REPORT_UNAVAILABLE: "The check result is unavailable.",
