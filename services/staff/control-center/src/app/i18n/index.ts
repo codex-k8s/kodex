@@ -3384,6 +3384,11 @@ const ru = {
       pending: "Готово к выдаче",
       retry: "Повторить оставшиеся",
       connectionChanged: "Подключение изменилось. Проверьте параметры заново.",
+      connectionRecheck: "Не удалось подтвердить актуальное подключение.",
+      connectionGrantUnavailable:
+        "Выдача разрешений для этого подключения сейчас недоступна.",
+      openConnection: "Открыть подключение",
+      chooseAnotherConnection: "Выберите другое подключение.",
       checkFailed: "Не удалось подтвердить разрешение для получателя.",
       results: "Результаты выдачи",
     },
@@ -8772,6 +8777,11 @@ const en = {
       pending: "Ready to issue",
       retry: "Retry remaining",
       connectionChanged: "The connection changed. Review the settings again.",
+      connectionRecheck: "Could not confirm the current connection.",
+      connectionGrantUnavailable:
+        "Grants cannot be issued for this connection right now.",
+      openConnection: "Open connection",
+      chooseAnotherConnection: "Choose another connection.",
       checkFailed: "Could not confirm the grant for this recipient.",
       results: "Issuance results",
     },

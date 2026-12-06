@@ -2675,13 +2675,14 @@ func (repository *Repository) ListIntegrationConnections(ctx context.Context, pr
 		})
 }
 
-// scanConnection decodes public configuration/capability JSON and credential-revision metadata,
-// attaching the revision only when both its reference and creation time exist. It exposes OPEN
-// initially; NoRows becomes NotFound and scan/JSON corruption becomes Unavailable without reading
-// secret values.
-// scanConnection декодирует public configuration/capability JSON и метаданные credential revision,
-// добавляя ревизию лишь при наличии ссылки и времени создания. Изначально предлагает OPEN; NoRows
-// даёт NotFound, ошибки scan/JSON дают Unavailable, значения секретов не читает.
+// scanConnection decodes public configuration/capability JSON, grant configuration readiness
+// and credential-revision metadata. It attaches a revision only with its reference and creation
+// time. It initially exposes OPEN, maps NoRows to NotFound, and maps scan or JSON corruption to
+// Unavailable without reading secret values.
+// scanConnection декодирует public configuration/capability JSON, готовность конфигурации для
+// разрешений и метаданные credential revision. Добавляет ревизию при наличии ссылки и времени
+// создания. Изначально предлагает OPEN, преобразует NoRows в NotFound, а ошибки scan или JSON
+// в Unavailable. Значения секретов не читает.
 func scanConnection(row rowScanner) (entity.IntegrationConnection, error) {
 	var item entity.IntegrationConnection
 	var configuration, capabilities, approvalMinimumPolicies []byte
@@ -2695,7 +2696,7 @@ func scanConnection(row rowScanner) (entity.IntegrationConnection, error) {
 		&credential.Ref, &credential.Revision,
 		&credential.SecretRef, &credential.SecretUID, &credential.SecretResourceVersion,
 		&credential.ContentSHA256, &credentialCreatedAt,
-		&item.CredentialPolicy, &approvalMinimumPolicies,
+		&item.CredentialPolicy, &approvalMinimumPolicies, &item.GrantConfigurationReady,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return entity.IntegrationConnection{}, errs.ErrNotFound
@@ -2736,13 +2737,13 @@ type connectionQuerier interface {
 }
 
 // connectionActions builds ordered connection/grant hints from supplied management flags,
-// enabled/testing/credential state and approval requirements. Disabled connections stop at
-// edit/enable/delete; grant management requires CONNECTED, while test/configure hints preserve
-// their existing guards. No provider call or access evaluation occurs.
+// enabled/testing/credential state and approval requirements. Connected resources keep grant
+// management for revocation. A prepared connection can offer the same action before personal
+// credentials are verified. The grant candidate and writer each validate their exact scope.
 // connectionActions строит упорядоченные подсказки connection/grant по management flags,
-// enabled/testing/credential и требованиям одобрения. Отключённый connection ограничен
-// edit/enable/delete; управление grants требует CONNECTED, test/configure сохраняют прежние
-// условия. Не вызывает провайдера и не проверяет доступ.
+// enabled/testing/credential и требованиям одобрения. Подключённые ресурсы предлагают управление
+// разрешениями для отзыва. Готовая конфигурация предлагает то же действие до проверки личного
+// ключа. Кандидат и операция выдачи проверяют точную область по своим правилам.
 func connectionActions(item entity.IntegrationConnection, manageConnection, manageGrants bool) []string {
 	actions := []string{"OPEN"}
 	if !manageConnection && !manageGrants {
@@ -2766,7 +2767,7 @@ func connectionActions(item entity.IntegrationConnection, manageConnection, mana
 	if manageConnection {
 		actions = append(actions, "DISABLE")
 	}
-	if manageGrants && item.State == "CONNECTED" {
+	if manageGrants && (item.State == "CONNECTED" || item.GrantConfigurationReady) {
 		actions = append(actions, "MANAGE_GRANTS")
 	}
 	return actions
