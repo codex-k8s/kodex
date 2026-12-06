@@ -7,6 +7,8 @@ import StatusBadge from "@/shared/ui/StatusBadge.vue";
 const props = defineProps<{ update: ReleaseUpdateStatus }>();
 const { locale, t } = useI18n();
 const titleId = useId();
+const checkGuideURL =
+  "https://github.com/codex-k8s/kodex/blob/main/docs/operations/image-only-upgrade-2067.md#периодическое-обнаружение-релиза";
 const tones = {
   NOT_CHECKED: "neutral",
   REPORT_UNAVAILABLE: "warning",
@@ -31,6 +33,11 @@ const checkedAtLabel = computed(() => {
     timeStyle: "short",
   }).format(date);
 });
+const showCheckGuide = computed(() =>
+  ["NOT_CHECKED", "REPORT_UNAVAILABLE", "CHECK_FAILED", "STALE_CHECK"].includes(
+    props.update.status,
+  ),
+);
 </script>
 
 <template>
@@ -73,6 +80,9 @@ const checkedAtLabel = computed(() => {
         </dd>
       </div>
     </dl>
+    <a v-if="showCheckGuide" :href="checkGuideURL" class="release-update-guide">
+      {{ t("administration.releaseUpdate.checkGuide") }}
+    </a>
   </section>
 </template>
 
@@ -103,5 +113,9 @@ const checkedAtLabel = computed(() => {
 }
 .release-update-panel dd {
   overflow-wrap: anywhere;
+}
+.release-update-guide {
+  justify-self: start;
+  color: var(--accent);
 }
 </style>
