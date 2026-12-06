@@ -51,6 +51,9 @@ func TestBackupReportsLockFailure(t *testing.T) {
 	if backupID == "" || BackupFailureStage(err) != "lock_acquire" {
 		t.Fatalf("denied repository lock yielded backup %q and stage %q", backupID, BackupFailureStage(err))
 	}
+	if s3backup.OperationLockFailureReason(err) != "lock_write" {
+		t.Fatal("backup error wrapping lost the repository lock diagnostic")
+	}
 	if strings.Contains(err.Error(), privateMarker) {
 		t.Fatal("backup returned native S3 details")
 	}

@@ -312,43 +312,50 @@ func runBackupLoop(controller backupCycleController, metrics *serviceobservabili
 		}
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		previousFailure := ""
+		var previousFailure backupCycleFailure
 		for {
 			operation, cancel := context.WithTimeout(ctx, config.BackupTimeout)
 			due, err := controller.Due(operation, config.BackupInterval)
-			failureStage := previousFailure
+			failure := previousFailure
 			switch {
 			case err != nil:
-				failureStage = "schedule_read"
-				status.set("degraded", "", failureStage, false, false)
+				failure = backupCycleFailure{stage: "schedule_read"}
+				status.set("degraded", "", failure, false, false)
 			case due:
 				status.set("running", "", previousFailure, true, false)
 				backupID, backupErr := controller.Backup(operation)
 				backupSucceeded := backupErr == nil
-				failureStage = runner.BackupFailureStage(backupErr)
+				failure = backupCycleFailure{stage: runner.BackupFailureStage(backupErr)}
+				if failure.stage == "lock_acquire" {
+					failure.reason = s3backup.OperationLockFailureReason(backupErr)
+				}
 				if backupSucceeded {
 					if err := controller.Retain(operation, runner.Policy{
 						MinimumAge: config.RetentionMinimumAge, Keep: config.RetentionKeep,
 					}); err != nil {
-						failureStage = "retention"
+						failure.stage = "retention"
 					}
 				}
 				state := "idle"
-				if failureStage != "" {
+				if failure.stage != "" {
 					state = "degraded"
 				}
-				status.set(state, backupID, failureStage, false, backupSucceeded)
+				status.set(state, backupID, failure, false, backupSucceeded)
 			default:
 				metrics.BackupFinished("skipped")
 			}
 			cancel()
-			if previousFailure != failureStage {
-				if failureStage == "" {
+			if previousFailure != failure {
+				if failure.stage == "" {
 					logger.InfoContext(ctx, "backup controller cycle restored")
 				} else {
-					logger.WarnContext(ctx, "backup controller cycle degraded", "error_class", "backup", "failure_stage", failureStage)
+					attributes := []slog.Attr{slog.String("error_class", "backup"), slog.String("failure_stage", failure.stage)}
+					if failure.reason != "" {
+						attributes = append(attributes, slog.String("failure_reason", failure.reason))
+					}
+					logger.LogAttrs(ctx, slog.LevelWarn, "backup controller cycle degraded", attributes...)
 				}
-				previousFailure = failureStage
+				previousFailure = failure
 			}
 			select {
 			case <-ctx.Done():
