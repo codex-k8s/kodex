@@ -4,8 +4,8 @@ title: Backup, retention и restore drill
 type: runbook
 status: approved
 owner: sre
-version: 1.5.2
-updated: 2026-10-25
+version: 1.5.3
+updated: 2026-12-06
 ---
 
 # Backup, retention и restore drill
@@ -70,6 +70,26 @@ rollout Deployment и появление verified backup через `/status`.
 5. Для retention убедиться, что хотя бы один сохранённый backup имеет валидный
    `restore-drills/<restoreId>.json`. При его отсутствии outcome `protected` —
    ожидаемый закрытый отказ удаления.
+
+В `/status` поле `lastFailureStage` показывает этап последнего сбоя цикла.
+Тот же код появляется в `failure_stage` структурированного предупреждения.
+`lastVerifiedBackup` и `lastSuccessAt` указывают на последнюю подтверждённую
+копию, в том числе когда сбой произошёл позднее на этапе хранения. Поле сбоя
+очищается после успешного цикла. Ожидание следующего срока сохраняет его.
+
+| Этап | Что проверить |
+| --- | --- |
+| `schedule_read` | Доступность каталога подтверждённых копий для проверки расписания. |
+| `lock_acquire`, `lock_release` | Получение или освобождение блокировки репозитория. |
+| `workspace`, `attempt_record` | Рабочий каталог и запись неизменяемой метки попытки. |
+| `database_snapshot`, `database_store` | Получение снимка PostgreSQL и сохранение дампа и схемы. |
+| `object_copy` | Чтение закреплённых версий объектов и копирование в репозиторий. |
+| `manifest_store`, `payload_verify`, `receipt_ensure` | Запись манифеста, независимое перечитывание и запись квитанции проверки. |
+| `retention` | Проверка правил хранения после подтверждения новой копии. |
+| `unknown` | Состояние зависимостей, метрики цикла и версия образа контроллера. |
+
+Готовность отвечает за доступность рабочего пути контроллера. Состояние
+`degraded` в `/status` может появиться при успешном `/readyz`.
 
 ## Owner-gated restore drill
 

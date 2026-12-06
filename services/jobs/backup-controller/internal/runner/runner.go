@@ -123,6 +123,12 @@ func (runner *Runner) Check(ctx context.Context) error {
 // Backup locks the repository, snapshots each source, copies exact objects and publishes verification after readback.
 // RU: Backup блокирует репозиторий, снимает копии источников и публикует проверку только после точного перечитывания.
 func (runner *Runner) Backup(ctx context.Context) (backupID string, resultErr error) {
+	stage := "lock_acquire"
+	defer func() {
+		if resultErr != nil {
+			resultErr = &backupOperationFailure{stage: stage, cause: resultErr}
+		}
+	}()
 	startedAt := runner.now()
 	backupID = newBackupID(startedAt)
 	lock, err := runner.repository.AcquireOperationLock(ctx, "backup", backupID, startedAt, operationLockTTL)
@@ -131,7 +137,11 @@ func (runner *Runner) Backup(ctx context.Context) (backupID string, resultErr er
 		return backupID, err
 	}
 	defer func() {
-		resultErr = errors.Join(resultErr, releaseOperationLock(ctx, lock))
+		releaseErr := releaseOperationLock(ctx, lock)
+		if resultErr == nil && releaseErr != nil {
+			stage = "lock_release"
+		}
+		resultErr = errors.Join(resultErr, releaseErr)
 		if resultErr == nil {
 			runner.observer.BackupFinished("success")
 			runner.observer.SetLastSuccessfulBackup(runner.now())
@@ -146,11 +156,13 @@ func (runner *Runner) Backup(ctx context.Context) (backupID string, resultErr er
 				FailureClass: "backup", FailedAt: runner.now(),
 			})
 	}()
+	stage = "workspace"
 	directory := filepath.Join(runner.workDirectory, backupID)
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return backupID, errors.New("create backup attempt workspace")
 	}
 	defer os.RemoveAll(directory)
+	stage = "attempt_record"
 	if _, err := runner.repository.PutJSON(ctx, path.Join("backups", backupID, "attempt.json"), attemptDocument{
 		SchemaVersion: 1, Kind: "kodex-backup-attempt", BackupID: backupID, StartedAt: startedAt,
 	}); err != nil {
@@ -158,11 +170,13 @@ func (runner *Runner) Backup(ctx context.Context) (backupID string, resultErr er
 	}
 	databases := make([]manifest.Database, 0, len(runner.credentials.Databases))
 	for _, database := range runner.credentials.Databases {
+		stage = "database_snapshot"
 		snapshot, err := runner.postgres.Backup(ctx, database, directory)
 		if err != nil {
 			runner.observer.DatabaseCompleted("backup", "error")
 			return backupID, err
 		}
+		stage = "database_store"
 		dump, err := runner.repository.PutFile(ctx, path.Join("backups", backupID, "postgres", database.Name+".dump"),
 			"application/vnd.postgresql.custom", snapshot.DumpPath, snapshot.DumpDigest, snapshot.DumpSize)
 		if err != nil {
@@ -176,6 +190,7 @@ func (runner *Runner) Backup(ctx context.Context) (backupID string, resultErr er
 			return backupID, fmt.Errorf("store PostgreSQL schema %s: %w", database.Name, err)
 		}
 		runner.observer.DatabaseCompleted("backup", "success")
+		stage = "workspace"
 		if err := os.Remove(snapshot.DumpPath); err != nil {
 			return backupID, fmt.Errorf("remove PostgreSQL dump workspace %s: failed", database.Name)
 		}
@@ -189,6 +204,7 @@ func (runner *Runner) Backup(ctx context.Context) (backupID string, resultErr er
 			SnapshotFinished: snapshot.FinishedAt, Dump: dump, Schema: schema,
 		})
 	}
+	stage = "object_copy"
 	objects, err := runner.repository.CopyPlatformObjects(ctx, backupID, directory, runner.credentials.ObjectStores)
 	for range objects {
 		runner.observer.ObjectCompleted("backup", "success")
@@ -197,6 +213,7 @@ func (runner *Runner) Backup(ctx context.Context) (backupID string, resultErr er
 		runner.observer.ObjectCompleted("backup", "error")
 		return backupID, err
 	}
+	stage = "manifest_store"
 	completedAt := runner.now()
 	value := manifest.Manifest{
 		SchemaVersion: manifest.SchemaVersion, Kind: "kodex-backup", BackupID: backupID,
@@ -212,12 +229,14 @@ func (runner *Runner) Backup(ctx context.Context) (backupID string, resultErr er
 	if err != nil {
 		return backupID, fmt.Errorf("store immutable backup manifest: %w", err)
 	}
+	stage = "payload_verify"
 	if err := runner.repository.Verify(ctx, value, manifestReceipt, directory); err != nil {
 		return backupID, fmt.Errorf("independent backup readback: %w", err)
 	}
 	verification := manifest.Verification{SchemaVersion: manifest.SchemaVersion, Kind: "kodex-backup-verification",
 		BackupID: backupID, Manifest: manifestReceipt, VerifiedAt: runner.now(),
 		ObjectCount: len(databases)*2 + len(objects) + 1}
+	stage = "receipt_ensure"
 	if err := runner.repository.EnsureVerification(ctx, value, manifestReceipt, verification); err != nil {
 		return backupID, fmt.Errorf("store backup verification receipt: %w", err)
 	}
