@@ -20,7 +20,7 @@ import {
   UserRound,
   Wrench,
 } from "@lucide/vue";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import {
@@ -258,11 +258,26 @@ function groupToolWorking(items: readonly PresentedTranscriptItem[]): boolean {
     );
   });
 }
-function expandableMessage(item: RunActivityItem): boolean {
+function showMessageSummary(
+  item: (typeof displayItems.value)[number],
+): boolean {
   return Boolean(
     item.summary &&
+    !item.artifact &&
+    !compactServiceRow(item) &&
+    (!item.serviceHistory ||
+      ["FAILED", "CANCELLED"].includes(item.state ?? "")),
+  );
+}
+function expandableMessage(item: (typeof displayItems.value)[number]): boolean {
+  return Boolean(
+    item.summary &&
+    showMessageSummary(item) &&
     item.summary.length > (item.phase === "COMMENTARY" ? 240 : 1200),
   );
+}
+function collapsedMessage(item: (typeof displayItems.value)[number]): boolean {
+  return expandableMessage(item) && !expanded.value[item.id];
 }
 const nativeTools = new Set([
   "CODEX_SHELL",
@@ -588,6 +603,19 @@ function toolLabel(toolCall: NonNullable<RunActivityItem["toolCall"]>): string {
 }
 const log = ref<HTMLElement>();
 const expanded = ref<Record<string, boolean>>({});
+const messageIdPrefix = `run-transcript-message-${useId()}`;
+
+function messageBodyId(id: string): string {
+  return `${messageIdPrefix}-${id}`;
+}
+
+async function toggleMessage(id: string): Promise<void> {
+  expanded.value[id] = !expanded.value[id];
+  if (!expanded.value[id]) return;
+  await nextTick();
+  document.getElementById(messageBodyId(id))?.focus();
+}
+
 const unread = ref(false);
 const following = ref(true);
 const historicalLimit = ref(50);
@@ -1230,38 +1258,31 @@ function bytes(value: number): string {
                       "
                       :content="toolPreview(item.toolCall, item.working) ?? ''"
                       class="run-transcript__preview"
+                      preview
                     />
                   </template>
                   <template v-else>
                     <SafeMarkdown
-                      v-if="
-                        item.summary &&
-                        !item.artifact &&
-                        !compactServiceRow(item) &&
-                        (!item.serviceHistory ||
-                          ['FAILED', 'CANCELLED'].includes(item.state ?? ''))
-                      "
-                      :content="item.summary"
+                      v-if="showMessageSummary(item)"
+                      :id="messageBodyId(item.id)"
+                      :content="item.summary ?? ''"
                       class="run-activity-item__message"
+                      :preview="collapsedMessage(item)"
+                      :tabindex="expandableMessage(item) ? -1 : undefined"
                       :class="{
                         'run-activity-item__message--collapsed':
-                          expandableMessage(item) && !expanded[item.id],
+                          collapsedMessage(item),
                         'run-activity-item__message--commentary':
-                          item.phase === 'COMMENTARY' &&
-                          expandableMessage(item) &&
-                          !expanded[item.id],
+                          item.phase === 'COMMENTARY' && collapsedMessage(item),
                       }"
                     />
                     <button
-                      v-if="
-                        !item.artifact &&
-                        expandableMessage(item) &&
-                        !item.serviceHistory
-                      "
+                      v-if="expandableMessage(item)"
                       type="button"
                       class="run-activity-item__expand"
+                      :aria-controls="messageBodyId(item.id)"
                       :aria-expanded="Boolean(expanded[item.id])"
-                      @click="expanded[item.id] = !expanded[item.id]"
+                      @click="toggleMessage(item.id)"
                     >
                       {{
                         $t(

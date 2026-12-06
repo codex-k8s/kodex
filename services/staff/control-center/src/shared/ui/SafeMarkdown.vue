@@ -18,6 +18,7 @@ const props = defineProps<{
   content: string;
   literal?: boolean;
   hideEffectMarker?: boolean;
+  preview?: boolean;
 }>();
 const opaqueRefPattern =
   /\b(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}\b/g;
@@ -99,7 +100,7 @@ function parseInline(source: string): InlineToken[] {
         } else {
           const href = safeHref(match[3] ?? "");
           tokens.push(
-            href
+            href && !props.preview
               ? { type: "link", text: safeText(match[2]), href }
               : { type: "text", text: safeText(match[2]) },
           );
@@ -290,6 +291,7 @@ const serverMessage = useServerMessage();
         </component>
         <pre
           v-else-if="block.type === 'code'"
+          :tabindex="preview ? -1 : undefined"
         ><code>{{ block.text }}</code></pre>
         <component
           :is="block.type === 'ordered-list' ? 'ol' : 'ul'"
@@ -307,7 +309,7 @@ const serverMessage = useServerMessage();
         <div
           v-else-if="block.type === 'table'"
           class="markdown-table-wrap"
-          tabindex="0"
+          :tabindex="preview ? -1 : 0"
         >
           <table>
             <thead>

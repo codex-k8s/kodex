@@ -5,6 +5,47 @@ import {
   handleSyntheticRuntimeRequest,
 } from "./synthetic-runtime-route";
 
+test("Свёрнутое сообщение не переносит фокус к скрытой ссылке", async ({
+  page,
+}) => {
+  const failures: string[] = [];
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+    await forwardSyntheticStaticRequest(route);
+  });
+  await page.goto("/e2e/fixtures/run-graph.html?messagePreview=1");
+  await page.getByRole("button", { name: "Ход работы всего запуска" }).click();
+  const dialog = page.getByRole("dialog", { name: "Ход работы всего запуска" });
+  const preview = dialog.locator(".run-activity-item__message").filter({
+    hasText: "Последняя ссылка",
+  });
+  const toggle = dialog.getByRole("button", { name: "Показать полностью" });
+  await expect(preview.getByRole("link")).toHaveCount(0);
+  await expect(preview.locator(".markdown-table-wrap")).toHaveAttribute(
+    "tabindex",
+    "-1",
+  );
+  await expect(preview.locator("pre")).toHaveAttribute("tabindex", "-1");
+  await preview.focus();
+  await page.keyboard.press("Tab");
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(preview).toBeFocused();
+  await expect(preview.locator(".markdown-table-wrap")).toHaveAttribute(
+    "tabindex",
+    "0",
+  );
+  await page.keyboard.press("Tab");
+  await expect(
+    preview.getByRole("link", { name: "Последняя ссылка" }),
+  ).toBeFocused();
+  await dialog.getByRole("button", { name: "Свернуть" }).click();
+  await expect(preview.getByRole("link")).toHaveCount(0);
+  expect(failures).toEqual([]);
+});
+
 test("Фрагмент чтения запрашивается при раскрытии и исчезает при закрытии", async ({
   page,
 }) => {

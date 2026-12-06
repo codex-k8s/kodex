@@ -14,6 +14,7 @@ import type {
 const params = new URLSearchParams(location.search);
 const large = params.has("large");
 const fileRead = params.has("fileRead");
+const messagePreview = params.has("messagePreview");
 const nodes = ref<RunNode[]>([]);
 const edges = ref<RunEdge[]>([]);
 const selectedRef = ref("coordinator_0");
@@ -154,7 +155,18 @@ const entries = ref<PresentedRunEvent[]>(
         phase: "COMMENTARY",
         source: { origin: "ORDINARY" },
         revision: 1,
-        text: `Запись ${String(index + 1).padStart(2, "0")}`,
+        text:
+          messagePreview && index === 0
+            ? [
+                ...Array.from(
+                  { length: 32 },
+                  (_, line) => `Учебный абзац ${String(line + 1)}.`,
+                ),
+                "[Последняя ссылка](#test-message)",
+                "| Название | Результат |\n| --- | --- |\n| Учебная строка | Готово |",
+                "```text\nСтрока для проверки\n```",
+              ].join("\n\n")
+            : `Запись ${String(index + 1).padStart(2, "0")}`,
       },
       graphRevision: 1,
       occurredAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),

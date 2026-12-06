@@ -518,6 +518,23 @@ const chatLog = ref<HTMLElement>();
 const chatFollowing = ref(true);
 const chatUnread = ref(false);
 const expandedHistoryMessages = ref<Record<string, boolean>>({});
+const historyMessageIdPrefix = `assistant-history-message-${useId()}`;
+
+function historyMessageId(turnRef: string): string {
+  return `${historyMessageIdPrefix}-${turnRef}`;
+}
+
+function historyMessageCollapsed(turn: AssistantTurn): boolean {
+  return turn.content.length > 1200 && !expandedHistoryMessages.value[turn.ref];
+}
+
+async function toggleHistoryMessage(turnRef: string): Promise<void> {
+  expandedHistoryMessages.value[turnRef] =
+    !expandedHistoryMessages.value[turnRef];
+  if (!expandedHistoryMessages.value[turnRef]) return;
+  await nextTick();
+  document.getElementById(historyMessageId(turnRef))?.focus();
+}
 let followLatestAfterLoad = false;
 let chatResizeObserver: ResizeObserver | undefined;
 let latestRestoreTimer: number | undefined;
@@ -2460,11 +2477,13 @@ onBeforeUnmount(() => {
                           !turnHasPublishedMessage(turn) &&
                           turn.plan?.state !== 'APPLIED'
                         "
+                        :id="historyMessageId(turn.ref)"
                         :content="transcriptTurnContent(turn)"
+                        :preview="historyMessageCollapsed(turn)"
+                        :tabindex="turn.content.length > 1200 ? -1 : undefined"
                         :class="{
                           'assistant-transcript-message--collapsed':
-                            turn.content.length > 1200 &&
-                            !expandedHistoryMessages[turn.ref],
+                            historyMessageCollapsed(turn),
                         }"
                       />
                       <button
@@ -2475,13 +2494,11 @@ onBeforeUnmount(() => {
                         "
                         type="button"
                         class="button button--ghost"
+                        :aria-controls="historyMessageId(turn.ref)"
                         :aria-expanded="
                           Boolean(expandedHistoryMessages[turn.ref])
                         "
-                        @click="
-                          expandedHistoryMessages[turn.ref] =
-                            !expandedHistoryMessages[turn.ref]
-                        "
+                        @click="toggleHistoryMessage(turn.ref)"
                       >
                         {{
                           $t(
