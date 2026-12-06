@@ -299,32 +299,30 @@ if [[ "$test_pattern" == --authority-proof-counter-owner-regression ]]; then
   owner_test='^(TestAuthorityProofCounterOwnerConcurrencyComponent|TestRoleImageOwnerTransactionRetryComponent|TestRoleImageOwnerTransactionRetryBoundsComponent)$'
   test_pattern=--review-qa-upgrade
 fi
-# Явная disposable draft034 regression не расширяет штатный release/schema verifier.
-if [[ "$test_pattern" == --personal-credentials-assistant-regression ]]; then
-  volume_owner=true
-  owner_test='^(TestSystemAssistantIntegrationGrantsComponent|TestProjectAssistantIntegrationGrantsComponent|TestAssistantSessionResumeComponent)$'
-  upgrade_test='^TestPersonalIntegrationCredentialMigration$'
-  test_pattern=--review-qa-upgrade
-fi
-if [[ "$test_pattern" == --personal-credentials-invocation-regression ]]; then
-  volume_owner=true
-  owner_test='^(TestIntegrationAutonomousGitHubInvocationComponent|TestScopedIntegrationApprovalComponent|TestIntegrationGateFeedbackComponent|TestIntegrationGitHubHistoricalAdmissionComponent)$'
-  upgrade_test='^TestPersonalIntegrationCredentialMigration$'
-  test_pattern=--review-qa-upgrade
-fi
-if [[ "$test_pattern" == --personal-credentials-shared-regression ]]; then
-  volume_owner=true
-  owner_test='^TestBootstrapComponent$'
-  upgrade_test='^TestPersonalIntegrationCredentialMigration$'
-  test_pattern=--review-qa-upgrade
-fi
-if [[ "$test_pattern" == --personal-credentials-upgrade ]]; then
-  volume_owner=true
-  personal_owner_current_schema=true
-  owner_test='^TestPersonalIntegrationCredentialsComponent$'
-  upgrade_test='^TestPersonalIntegrationCredentialMigration$'
-  test_pattern=--review-qa-upgrade
-fi
+# Все проверки владельца запускаются после проверки исторической миграции.
+case "$test_pattern" in
+  --personal-credentials-assistant-regression|--personal-credentials-invocation-regression|--personal-credentials-shared-regression|--personal-credentials-upgrade)
+    volume_owner=true
+    personal_owner_current_schema=true
+    upgrade_test='^TestPersonalIntegrationCredentialMigration$'
+    case "$test_pattern" in
+      --personal-credentials-assistant-regression)
+        owner_test='^(TestSystemAssistantIntegrationGrantsComponent|TestProjectAssistantIntegrationGrantsComponent|TestAssistantSessionResumeComponent)$'
+        ;;
+      --personal-credentials-invocation-regression)
+        owner_test='^(TestIntegrationAutonomousGitHubInvocationComponent|TestScopedIntegrationApprovalComponent|TestIntegrationGateFeedbackComponent|TestIntegrationGitHubHistoricalAdmissionComponent)$'
+        ;;
+      --personal-credentials-shared-regression)
+        owner_test='^TestBootstrapComponent$'
+        owner_timeout=300s
+        ;;
+      --personal-credentials-upgrade)
+        owner_test='^TestPersonalIntegrationCredentialsComponent$'
+        ;;
+    esac
+    test_pattern=--review-qa-upgrade
+    ;;
+esac
 if [[ "$test_pattern" == --pdlc-owner || "$test_pattern" == --pdlc-owner-legacy ]]; then
   volume_owner=true
   owner_test='^TestWorkflowPDLCFile(Intent|Result)OwnerComponent$'

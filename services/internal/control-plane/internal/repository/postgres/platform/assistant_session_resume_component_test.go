@@ -491,18 +491,21 @@ func snapshotGeneration(t *testing.T, ctx context.Context, r *Repository, sessio
 	return generation
 }
 
-// TestAssistantSessionResumeComponent preserves exact native state for both assistant scopes without replaying old model input.
+// TestAssistantSessionResumeComponent preserves exact native state and accepts only the current continuation notice in both assistant scopes.
+// Each scope owns an isolated database, so its archive scheduler cannot claim a task left by the other scenario.
 // These owner/storage receipts are synthetic; native byte custody is qualified separately by the real OpenCode harness.
-// TestAssistantSessionResumeComponent сохраняет exact native state обоих assistant scopes без повторной подачи старого model input.
+// TestAssistantSessionResumeComponent сохраняет точное нативное состояние и принимает только текущее уведомление о продолжении в обеих областях помощника.
+// Каждая область использует одноразовую базу, поэтому её планировщик архивов не захватывает задачу другого сценария.
 // Owner/storage receipts синтетические; сохранность native bytes отдельно проверяет harness настоящего OpenCode.
 func TestAssistantSessionResumeComponent(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
-	defer cancel()
-	pool := newIsolatedAssistantComponentPool(t, ctx)
-	defer pool.Close()
-	r, service, owner, worker, _ := prepareAssistantSessionResumeRepository(t, ctx, pool)
 	for _, scope := range []string{"SYSTEM", "PROJECT"} {
 		t.Run(scope, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+			defer cancel()
+			pool := newIsolatedAssistantComponentPool(t, ctx)
+			defer pool.Close()
+			r, service, owner, worker, _ := prepareAssistantSessionResumeRepository(t, ctx, pool)
+
 			invoke := func(kind command.Kind, actor value.Principal, key string, payload any) command.Result {
 				t.Helper()
 				result, err := service.Execute(ctx, command.Command{Kind: kind, Principal: actor, Mutation: value.Mutation{IdempotencyKey: "native-assistant-" + scope + key}, Payload: payload})
@@ -541,8 +544,25 @@ func TestAssistantSessionResumeComponent(t *testing.T) {
 			second := claim("claim-second")
 			raw, err := json.Marshal(second["nativeSession"])
 			got, decodeErr := runtimecontract.DecodeNativeSessionCheckpoint(raw)
-			if err != nil || decodeErr != nil || got != *checkpoint || len(runtimeRevisionSessionContext(second["sessionContext"])) != 0 {
-				t.Fatal("assistant lost exact native binding or replayed old context", decodeErr)
+			if err != nil || decodeErr != nil || got != *checkpoint {
+				t.Fatal("assistant lost exact native checkpoint binding")
+			}
+			messages := runtimeRevisionSessionContext(second["sessionContext"])
+			if len(messages) != 1 || strings.Contains(messages[0].Content, "Сохранить исходные байты") {
+				t.Fatal("assistant continuation replayed prior input or omitted the current notice")
+			}
+			input := runtimecontract.RunnerInput{
+				Mode:                          runtimecontract.RunnerModeTurn,
+				RuntimeRevisionRef:            stringMap(second, "runtimeRevisionRef"),
+				SessionRef:                    stringMap(second, "sessionRef"),
+				TurnRef:                       stringMap(second, "turnRef"),
+				Attempt:                       int32(runtimeRevisionMapInt64(second, "attempt")),
+				Capabilities:                  runtimeRevisionStringSlice(second["capabilities"]),
+				PromptServiceTemplateRevision: stringMap(second, "promptServiceTemplateRevision"),
+				SessionContext:                messages,
+			}
+			if notice, err := runtimecontract.ValidateRuntimeSessionContext(input); err != nil || !notice {
+				t.Fatal("assistant continuation did not deliver the current owner-sealed notice")
 			}
 			var priorTask string
 			if pool.QueryRow(ctx, `SELECT safe_snapshot->>'task' FROM control_plane.runtime_revisions WHERE ref=$1`, stringMap(first, "runtimeRevisionRef")).Scan(&priorTask) != nil || priorTask != original {
