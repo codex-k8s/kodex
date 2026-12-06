@@ -49,6 +49,7 @@ export interface AgentDetailCopy {
     searchModel: string;
     searchProfile: string;
     providerProfiles: string;
+    providerModels: string;
     modelProfiles: string;
   };
   instructions: {
@@ -144,7 +145,7 @@ const ru: AgentDetailCopy = {
   runtime: {
     title: "Модель и среда выполнения",
     profile: "Runtime-профиль",
-    catalogRef: "Единый выбор из авторитетного runtime catalog",
+    catalogRef: "Провайдеры, модели и профили из каталога Kodex",
     overlay: "Overlay config.toml",
     overlayHelp:
       "Черновик проверяется сервером и применяется только после публикации.",
@@ -164,6 +165,7 @@ const ru: AgentDetailCopy = {
     searchModel: "Найти модель",
     searchProfile: "Найти runtime-профиль",
     providerProfiles: "Готовых профилей",
+    providerModels: "Модели профилей",
     modelProfiles: "Профилей с этой моделью",
   },
   instructions: {
@@ -265,7 +267,7 @@ const en: AgentDetailCopy = {
   runtime: {
     title: "Model and runtime environment",
     profile: "Runtime profile",
-    catalogRef: "One selection from the authoritative runtime catalog",
+    catalogRef: "Providers, models, and profiles from the Kodex catalog",
     overlay: "config.toml overlay",
     overlayHelp:
       "The draft is validated by the server and only applies after publication.",
@@ -285,6 +287,7 @@ const en: AgentDetailCopy = {
     searchModel: "Find model",
     searchProfile: "Find runtime profile",
     providerProfiles: "Ready profiles",
+    providerModels: "Models in profiles",
     modelProfiles: "Profiles with this model",
   },
   instructions: {

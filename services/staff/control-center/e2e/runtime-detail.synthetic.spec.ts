@@ -220,6 +220,30 @@ for (const width of [1440, 390, 2900]) {
                 provider: "openai-codex",
                 model: "model-synthetic",
               },
+              {
+                ref: "runtime_synthetic_another",
+                name: "Профиль каталога 2",
+                revision: "runtime-revision-2",
+                ready: true,
+                provider: "openai-codex",
+                model: "model-synthetic",
+              },
+              {
+                ref: "runtime_synthetic_unavailable",
+                name: "Недоступный профиль",
+                revision: "runtime-revision-unavailable",
+                ready: false,
+                provider: "openai-codex",
+                model: "model-unavailable",
+              },
+              {
+                ref: "runtime_alternative",
+                name: "Профиль каталога",
+                revision: "runtime-alternative-revision",
+                ready: true,
+                provider: "alternative-provider",
+                model: "model-alternative",
+              },
             ],
           },
         });
@@ -433,6 +457,31 @@ for (const width of [1440, 390, 2900]) {
     await expect(
       page.getByText("current-model", { exact: true }),
     ).toBeVisible();
+    const providerTrigger = page.getByRole("button", {
+      name: "Выберите провайдера",
+    });
+    await providerTrigger.click();
+    const providerPicker = page.getByRole("dialog", {
+      name: "Выберите провайдера",
+    });
+    const providerSearch = providerPicker.getByRole("combobox", {
+      name: "Найти провайдера",
+    });
+    await expect(
+      providerPicker.getByRole("option", { name: /openai-codex/ }),
+    ).toHaveText(/Модели профилей: model-synthetic · Готовых профилей: 2/);
+    await providerSearch.fill("model-alternative");
+    await expect(providerPicker.getByRole("option")).toHaveCount(1);
+    await expect(providerPicker.getByRole("option").first()).toHaveText(
+      /alternative-provider.*model-alternative/,
+    );
+    await providerSearch.fill("openai-codex");
+    await expect(providerPicker.getByRole("option")).toHaveCount(1);
+    await expect(providerPicker.getByRole("option").first()).toHaveText(
+      /openai-codex/,
+    );
+    await providerSearch.press("Escape");
+    await expect(providerTrigger).toBeFocused();
     const editor = page.locator(".overlay-panel > .code-editor .cm-content");
     await expect(editor).toBeVisible();
     await editor.fill("[context]\nprune = false");

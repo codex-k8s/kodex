@@ -33,6 +33,7 @@ import type {
 } from "./code-editor";
 import {
   readyRuntimes,
+  runtimeModels,
   runtimeProviders,
   runtimeRefForSelection,
   runtimeSelectionByRef,
@@ -161,14 +162,21 @@ const matchingRuntimes = computed(() =>
   ),
 );
 const providerOptions = computed<AsyncEntityOption[]>(() =>
-  providers.value.map((provider) => ({
-    ref: provider,
-    title: provider,
-    description: `${copy.value.runtime.providerProfiles}: ${String(
-      availableRuntimes.value.filter((item) => item.provider === provider)
-        .length,
-    )}`,
-  })),
+  providers.value.map((provider) => {
+    const profiles = availableRuntimes.value.filter(
+      (runtime) => runtime.provider === provider,
+    );
+    const models = runtimeModels(profiles, provider);
+    const description = `${copy.value.runtime.providerModels}: ${models.join(", ")}`;
+    const meta = `${copy.value.runtime.providerProfiles}: ${String(profiles.length)}`;
+    return {
+      ref: provider,
+      title: provider,
+      description,
+      meta,
+      tooltip: `${description} · ${meta}`,
+    };
+  }),
 );
 const runtimeOptions = computed<AsyncEntityOption[]>(() =>
   matchingRuntimes.value.map((runtime) => ({
