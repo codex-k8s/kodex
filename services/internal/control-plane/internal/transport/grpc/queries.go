@@ -625,8 +625,17 @@ func (server *Server) GetIntegrationConnection(ctx context.Context, request *con
 // principal for this exact method.
 // GetAdministration возвращает административное состояние, полученное из домена с principal,
 // проверенным для точного метода.
-func (server *Server) GetAdministration(ctx context.Context, _ *controlplanev1.GetAdministrationRequest) (*controlplanev1.GetAdministrationResponse, error) {
+func (server *Server) GetAdministration(ctx context.Context, request *controlplanev1.GetAdministrationRequest) (*controlplanev1.GetAdministrationResponse, error) {
 	return queryResponse(ctx, controlplanev1.PlatformQueryService_GetAdministration_FullMethodName, func(p value.Principal) (*controlplanev1.GetAdministrationResponse, error) {
+		if request.GetReleaseUpdateOnly() {
+			observation, err := server.service.GetReleaseUpdateObservation(ctx, p)
+			if err != nil {
+				return nil, err
+			}
+			return &controlplanev1.GetAdministrationResponse{ReleaseUpdateObservation: &controlplanev1.ReleaseUpdateObservation{
+				Report: castReleaseUpdate(observation.Report), ValidUntil: timestamp(observation.ValidUntil),
+			}}, nil
+		}
 		item, err := server.service.GetAdministration(ctx, p)
 		if err != nil {
 			return nil, err

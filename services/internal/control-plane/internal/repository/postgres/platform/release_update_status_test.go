@@ -79,6 +79,11 @@ func TestAdministrationReleaseUpdateComponent(t *testing.T) {
 		t.Fatal("owner did not see the new projection", err)
 	}
 
+	observation, err := service.GetReleaseUpdateObservation(ctx, owner)
+	if err != nil || observation.Report != *status.ReleaseUpdate {
+		t.Fatal("narrow authorized read differed from administration", err)
+	}
+
 	member := owner
 	const memberRef = "usr_release_status_member"
 	if err := pool.QueryRow(ctx, `INSERT INTO control_plane.subjects (organization_id,ref,issuer,external_subject_digest,display_name)
@@ -105,6 +110,10 @@ VALUES ($1::uuid,$2,'verified-oidc-subject',repeat('c',64),'Release status membe
 		state, err := service.GetAdministration(ctx, actor)
 		if state.ReleaseUpdate != nil || (err != nil && !errors.Is(err, errs.ErrForbidden) && !errors.Is(err, errs.ErrNotFound)) {
 			t.Fatal("restricted actor received the release observation or an unexpected error", err)
+		}
+		observed, err := service.GetReleaseUpdateObservation(ctx, actor)
+		if observed != (platformrepo.ReleaseUpdateObservation{}) || (!errors.Is(err, errs.ErrForbidden) && !errors.Is(err, errs.ErrNotFound)) {
+			t.Fatal("narrow observation disclosed data without organization eligibility", err)
 		}
 	}
 

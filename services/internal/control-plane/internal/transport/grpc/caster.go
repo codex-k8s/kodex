@@ -1215,15 +1215,21 @@ func castOverview(value repository.Overview) *controlplanev1.Overview {
 	return result
 }
 
+// castReleaseUpdate maps the fields shared by the complete and narrow authorized views.
+// castReleaseUpdate отображает поля полного и узкого защищённых представлений.
+func castReleaseUpdate(update repository.ReleaseUpdate) *controlplanev1.ReleaseUpdateStatus {
+	return &controlplanev1.ReleaseUpdateStatus{
+		Status: update.Status, Channel: update.Channel, CheckedAt: timestamp(update.CheckedAt),
+		CurrentTag: update.CurrentTag, CandidateTag: update.CandidateTag,
+	}
+}
+
 // castAdministration projects observed core/profile/assistant status and ordered optional adapter/incident lists; it neither performs readiness probes nor executes administration actions.
 // castAdministration отображает наблюдённые состояние ядра, профиль и помощника и упорядоченные списки необязательных адаптеров и инцидентов; готовность не проверяет и административные действия не выполняет.
 func castAdministration(value repository.Administration) *controlplanev1.AdministrationState {
 	result := &controlplanev1.AdministrationState{Profile: value.Profile, CoreReady: value.CoreReady, CoreSummary: value.CoreSummary, Assistant: castAssistant(value.Assistant), ObservedAt: timestamp(value.ObservedAt)}
 	if update := value.ReleaseUpdate; update != nil {
-		result.ReleaseUpdate = &controlplanev1.ReleaseUpdateStatus{
-			Status: update.Status, Channel: update.Channel, CheckedAt: timestamp(update.CheckedAt),
-			CurrentTag: update.CurrentTag, CandidateTag: update.CandidateTag,
-		}
+		result.ReleaseUpdate = castReleaseUpdate(*update)
 	}
 	if maintenance := value.Maintenance; maintenance != nil {
 		result.Maintenance = &controlplanev1.MaintenanceState{

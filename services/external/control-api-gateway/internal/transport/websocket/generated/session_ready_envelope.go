@@ -6,5 +6,6 @@ type SessionReadyEnvelope struct {
 	Type                 string         `json:"type"`
 	RequestRef           string         `json:"requestRef"`
 	TelegramChannelWatch bool           `json:"telegramChannelWatch,omitempty"`
+	ReleaseUpdateWatch   bool           `json:"releaseUpdateWatch,omitempty"`
 	Streams              []StreamCursor `json:"streams"`
 }

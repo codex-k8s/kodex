@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/securefile"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -51,28 +53,52 @@ func (repository *Repository) ConfigureReleaseUpdateStatus(path string) {
 	repository.releaseUpdateStatusFile = path
 }
 
-// administrationReleaseUpdate discloses the observation only to an active organization administrator.
-// It retains a finite access deadline through the file read and never exposes the projection to project-scoped callers.
-// administrationReleaseUpdate выдаёт наблюдение только действующему администратору организации.
-// Метод соблюдает срок доступа до конца чтения и закрывает проекцию для запросов из области проекта.
-func (repository *Repository) administrationReleaseUpdate(ctx context.Context, current scope) *platformrepo.ReleaseUpdate {
-	if current.authorityProjectID != "" {
-		return nil
+// GetReleaseUpdateObservation resolves the owner scope and exposes the same protected report as the complete administration query.
+// GetReleaseUpdateObservation разрешает область владельца и выдаёт ту же защищённую проекцию, что полное чтение администрирования.
+func (repository *Repository) GetReleaseUpdateObservation(ctx context.Context, principal value.Principal) (platformrepo.ReleaseUpdateObservation, error) {
+	current, err := repository.resolveScope(ctx, principal)
+	if err != nil {
+		return platformrepo.ReleaseUpdateObservation{}, err
 	}
-	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	return repository.authorizedReleaseUpdate(ctx, current)
+}
+
+// administrationReleaseUpdate keeps the protected report optional for callers of the complete administration query.
+// administrationReleaseUpdate сохраняет необязательное поле защищённой проекции при полном чтении администрирования.
+func (repository *Repository) administrationReleaseUpdate(ctx context.Context, current scope) *platformrepo.ReleaseUpdate {
+	observation, err := repository.authorizedReleaseUpdate(ctx, current)
 	if err != nil {
 		return nil
 	}
+	return &observation.Report
+}
+
+// authorizedReleaseUpdate applies organization eligibility and rechecks the permission deadline after reading the configured file.
+// authorizedReleaseUpdate проверяет полномочие организации и его срок после чтения настроенного файла.
+func (repository *Repository) authorizedReleaseUpdate(ctx context.Context, current scope) (platformrepo.ReleaseUpdateObservation, error) {
+	if current.authorityProjectID != "" {
+		return platformrepo.ReleaseUpdateObservation{}, errs.ErrNotFound
+	}
+	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return platformrepo.ReleaseUpdateObservation{}, errs.ErrUnavailable
+	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	deadline, err := repository.requireAccessUntil(ctx, tx, current, "organization.manage", organizationTarget(current.organizationRef))
-	if err != nil || tx.Commit(ctx) != nil {
-		return nil
+	if err != nil {
+		return platformrepo.ReleaseUpdateObservation{}, err
 	}
-	status := readReleaseUpdateStatus(repository.releaseUpdateStatusFile)
-	if ctx.Err() != nil || (!deadline.IsZero() && !time.Now().Before(deadline)) {
-		return nil
+	if tx.Commit(ctx) != nil {
+		return platformrepo.ReleaseUpdateObservation{}, errs.ErrUnavailable
 	}
-	return &status
+	report := readReleaseUpdateStatus(repository.releaseUpdateStatusFile)
+	if ctx.Err() != nil {
+		return platformrepo.ReleaseUpdateObservation{}, errs.ErrUnavailable
+	}
+	if !deadline.IsZero() && !time.Now().Before(deadline) {
+		return platformrepo.ReleaseUpdateObservation{}, errs.ErrNotFound
+	}
+	return platformrepo.ReleaseUpdateObservation{Report: report, ValidUntil: deadline}, nil
 }
 
 // readReleaseUpdateStatus reads the current projection once and treats a missing optional mount as an initial check state.

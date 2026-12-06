@@ -3852,9 +3852,14 @@ message CompleteOnboardingRequest {
 message CompleteOnboardingResponse {
   BootstrapState state = 1;
 }
-message GetAdministrationRequest {}
+message GetAdministrationRequest {
+  // Выбирает только защищённое наблюдение о релизах для процедур чтения gateway.
+  bool release_update_only = 1;
+}
 message GetAdministrationResponse {
   AdministrationState state = 1;
+  // Для узкого чтения поле state отсутствует.
+  ReleaseUpdateObservation release_update_observation = 2;
 }
 message ListAuditEventsRequest {
   string project_ref = 1;
@@ -10532,6 +10537,12 @@ message ReleaseUpdateStatus {
   google.protobuf.Timestamp checked_at = 3;
   string current_tag = 4;
   string candidate_tag = 5;
+}
+
+// ReleaseUpdateObservation закрепляет результат и предельный срок текущего допуска к чтению.
+message ReleaseUpdateObservation {
+  ReleaseUpdateStatus report = 1;
+  google.protobuf.Timestamp valid_until = 2;
 }
 
 message PreviewRunFileReadRequest {

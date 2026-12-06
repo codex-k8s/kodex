@@ -98,6 +98,9 @@ var (
 // Повторяется типизированный контракт, а не исполняемая логика; универсальный
 // dispatcher потерял бы отдельные типы запросов и ответов каждого метода.
 type queryClient interface {
+	// GetAdministration supplies only the owner-verified release projection to this watch.
+	// GetAdministration предоставляет наблюдению только проверенную владельцем проекцию релиза.
+	GetAdministration(context.Context, *controlplanev1.GetAdministrationRequest, ...grpc.CallOption) (*controlplanev1.GetAdministrationResponse, error)
 	// GetTelegramSubscription reads the current user's eligible subscription for exactly one project and audience.
 	// GetTelegramSubscription читает доступную текущему пользователю подписку одного проекта и выбранной области.
 	GetTelegramSubscription(context.Context, *controlplanev1.GetTelegramSubscriptionRequest, ...grpc.CallOption) (*controlplanev1.GetTelegramSubscriptionResponse, error)
@@ -353,6 +356,8 @@ type sessionMultiplexer struct {
 	runRefreshOffset        int
 	telegramChannel         *telegramChannelWatch
 	lastTelegramChannelRead time.Time
+	releaseUpdate           *releaseUpdateWatch
+	lastReleaseUpdateRead   time.Time
 }
 
 // ServeHTTP adapts the standard handler interface to ServeSessionHTTP without adding a second authentication or stream implementation.
@@ -506,7 +511,7 @@ func (multiplexer *sessionMultiplexer) initialize(resume generated.SessionResume
 		run := multiplexer.runs[runRef]
 		streams = append(streams, generated.StreamCursor{StreamKind: generated.StreamKindRun, StreamRef: runRef, Cursor: run.cursor})
 	}
-	if !multiplexer.send(generated.SessionReadyEnvelope{Type: "SESSION_READY", RequestRef: resume.RequestRef, Streams: streams, TelegramChannelWatch: true}) {
+	if !multiplexer.send(generated.SessionReadyEnvelope{Type: "SESSION_READY", RequestRef: resume.RequestRef, Streams: streams, TelegramChannelWatch: true, ReleaseUpdateWatch: true}) {
 		return errOutboundOverflow
 	}
 	return nil
@@ -587,6 +592,16 @@ func (multiplexer *sessionMultiplexer) applyCommand(command sessionCommand) bool
 	case unwatchTelegramChannelCommand:
 		if watch := multiplexer.telegramChannel; watch != nil && watch.selector.RequestRef == value.RequestRef {
 			multiplexer.telegramChannel = nil
+		}
+		return true
+	case watchReleaseUpdateCommand:
+		if watch := multiplexer.releaseUpdate; watch == nil || watch.requestRef != value.RequestRef {
+			multiplexer.releaseUpdate = &releaseUpdateWatch{requestRef: value.RequestRef}
+		}
+		return multiplexer.refreshReleaseUpdate(time.Now())
+	case unwatchReleaseUpdateCommand:
+		if watch := multiplexer.releaseUpdate; watch != nil && watch.requestRef == value.RequestRef {
+			multiplexer.releaseUpdate = nil
 		}
 		return true
 	default:
@@ -1062,7 +1077,7 @@ func (multiplexer *sessionMultiplexer) heartbeat(now time.Time) bool {
 	}
 	bootstrap, _ := multiplexer.server.query.GetBootstrapState(multiplexer.ctx, &controlplanev1.GetBootstrapStateRequest{})
 	availability := multiplexer.server.projectSpeechAvailability(multiplexer.ctx, bootstrap.GetState().GetSpeechTranscription())
-	if !multiplexer.refreshTelegramChannel(now) {
+	if !multiplexer.refreshTelegramChannel(now) || !multiplexer.refreshReleaseUpdate(now) {
 		return false
 	}
 	if multiplexer.platformAvailable && !multiplexer.send(generated.StreamHeartbeatEnvelope{
@@ -1208,9 +1223,14 @@ func sessionWriter(ctx context.Context, connection *websocket.Conn, frames <-cha
 		case <-ctx.Done():
 			return
 		case frame := <-frames:
-			payload, err := json.Marshal(frame.value)
+			value, disclosureDeadline := releaseUpdateWriteBounds(frame.value, time.Now())
+			payload, err := json.Marshal(value)
 			if err == nil && len(payload) <= maximumFrameBytes {
-				bounded, cancel := context.WithTimeout(ctx, writeTimeout)
+				deadline := time.Now().Add(writeTimeout)
+				if !disclosureDeadline.IsZero() && disclosureDeadline.Before(deadline) {
+					deadline = disclosureDeadline
+				}
+				bounded, cancel := context.WithDeadline(ctx, deadline)
 				err = connection.Write(bounded, websocket.MessageText, payload)
 				cancel()
 			} else if err == nil {
@@ -1300,8 +1320,8 @@ func readSessionCommand(ctx context.Context, connection *websocket.Conn) (sessio
 	return decodeSessionCommand(payload)
 }
 
-// decodeSessionCommand selects known run and Telegram watch commands, then applies unknown-field/trailing-value rejection and reference/cursor checks. It does not consume authority or reject duplicate JSON keys by itself.
-// decodeSessionCommand выбирает известные команды наблюдения запусков и Telegram, затем отклоняет неизвестные поля, лишнее значение и неверные ссылки и курсоры. Полномочия не расходуются, повторные JSON-ключи сами по себе не запрещаются.
+// decodeSessionCommand selects known run, Telegram and release watch commands, then applies unknown-field/trailing-value rejection and reference/cursor checks. It does not consume authority or reject duplicate JSON keys by itself.
+// decodeSessionCommand выбирает известные команды наблюдения запусков, Telegram и проверок релиза, затем отклоняет неизвестные поля, лишнее значение и неверные ссылки и курсоры. Полномочия не расходуются, повторные JSON-ключи сами по себе не запрещаются.
 func decodeSessionCommand(payload []byte) (sessionCommand, error) {
 	var header struct {
 		Type string `json:"type"`
@@ -1335,6 +1355,18 @@ func decodeSessionCommand(payload []byte) (sessionCommand, error) {
 			return nil, errors.New("unwatch Telegram channel command is invalid")
 		}
 		return unwatchTelegramChannelCommand{value}, nil
+	case "WATCH_RELEASE_UPDATE":
+		value, decodeErr := decodeClosed[generated.WatchReleaseUpdateEnvelope](payload)
+		if decodeErr != nil || !safeRef.MatchString(value.RequestRef) {
+			return nil, errors.New("watch release update command is invalid")
+		}
+		return watchReleaseUpdateCommand{value}, nil
+	case "UNWATCH_RELEASE_UPDATE":
+		value, decodeErr := decodeClosed[generated.UnwatchReleaseUpdateEnvelope](payload)
+		if decodeErr != nil || !safeRef.MatchString(value.RequestRef) {
+			return nil, errors.New("unwatch release update command is invalid")
+		}
+		return unwatchReleaseUpdateCommand{value}, nil
 	default:
 		return nil, errors.New("unknown session command")
 	}

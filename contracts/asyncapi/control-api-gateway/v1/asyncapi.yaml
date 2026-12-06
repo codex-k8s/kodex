@@ -58,6 +58,9 @@ channels:
       watchTelegramChannel: { $ref: "#/components/messages/WatchTelegramChannel" }
       unwatchTelegramChannel: { $ref: "#/components/messages/UnwatchTelegramChannel" }
       telegramChannelStatus: { $ref: "#/components/messages/TelegramChannelStatus" }
+      watchReleaseUpdate: { $ref: "#/components/messages/WatchReleaseUpdate" }
+      unwatchReleaseUpdate: { $ref: "#/components/messages/UnwatchReleaseUpdate" }
+      releaseUpdateWatchStatus: { $ref: "#/components/messages/ReleaseUpdateWatchStatus" }
       sessionReady: { $ref: "#/components/messages/SessionReady" }
       platformSnapshot: { $ref: "#/components/messages/PlatformSnapshot" }
       platformCursor: { $ref: "#/components/messages/PlatformCursor" }
@@ -81,7 +84,10 @@ operations:
       - { $ref: "#/channels/sessionStream/messages/unsubscribeRun" }
       - { $ref: "#/channels/sessionStream/messages/watchTelegramChannel" }
       - { $ref: "#/channels/sessionStream/messages/unwatchTelegramChannel" }
-    summary: Инициализировать сессию и менять наблюдения запусков и редактора Telegram.
+      - { $ref: "#/channels/sessionStream/messages/watchReleaseUpdate" }
+      - { $ref: "#/channels/sessionStream/messages/unwatchReleaseUpdate" }
+    summary: Инициализировать сессию и менять наблюдения открытых экранов.
+    description: Для наблюдения о релизе Control Plane повторно проверяет полномочие organization.manage.
     x-authority: VERIFIED_OWNER_SESSION_AND_EXACT_CONTROL_PLANE_RUN_ELIGIBILITY
     x-rate-limit: OWNER_SESSION_AND_RUN_SCOPED
   publishSessionStream:
@@ -90,6 +96,7 @@ operations:
     messages:
       - { $ref: "#/channels/sessionStream/messages/sessionReady" }
       - { $ref: "#/channels/sessionStream/messages/telegramChannelStatus" }
+      - { $ref: "#/channels/sessionStream/messages/releaseUpdateWatchStatus" }
       - { $ref: "#/channels/sessionStream/messages/platformSnapshot" }
       - { $ref: "#/channels/sessionStream/messages/platformCursor" }
       - { $ref: "#/channels/sessionStream/messages/platformReady" }
@@ -176,6 +183,18 @@ components:
       name: telegram_channel_status
       contentType: application/json
       payload: { $ref: "#/components/schemas/TelegramChannelStatusEnvelope" }
+    WatchReleaseUpdate:
+      name: watch_release_update
+      contentType: application/json
+      payload: { $ref: "#/components/schemas/WatchReleaseUpdateEnvelope" }
+    UnwatchReleaseUpdate:
+      name: unwatch_release_update
+      contentType: application/json
+      payload: { $ref: "#/components/schemas/UnwatchReleaseUpdateEnvelope" }
+    ReleaseUpdateWatchStatus:
+      name: release_update_watch_status
+      contentType: application/json
+      payload: { $ref: "#/components/schemas/ReleaseUpdateWatchStatusEnvelope" }
     SessionReady:
       name: session_ready
       contentType: application/json
@@ -326,6 +345,59 @@ components:
         projectRef: { $ref: "#/components/schemas/OpaqueRef" }
         audience: { $ref: "#/components/schemas/TelegramChannelAudience" }
         status: { $ref: "#/components/schemas/TelegramChannelWatchStatus" }
+    ReleaseUpdateWatchOutcome:
+      type: string
+      enum: [READY, FORBIDDEN, UNAVAILABLE, UNSUPPORTED]
+    ReleaseUpdateReport:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum:
+            - NOT_CHECKED
+            - REPORT_UNAVAILABLE
+            - CHECK_FAILED
+            - STALE_CHECK
+            - NO_RELEASE_TAGS
+            - NO_NEWER_RELEASE
+            - INSTALLED_VERSION_UNKNOWN
+            - PROFILE_MISMATCH
+            - SCHEMA_CHANGE_REQUIRES_PLAN
+            - SAME_SCHEMA_CANDIDATE
+        channel: { type: string, enum: [stable, rc] }
+        checkedAt: { $ref: "#/components/schemas/Timestamp" }
+        currentTag: { type: string, minLength: 6, maxLength: 42 }
+        candidateTag: { type: string, minLength: 6, maxLength: 42 }
+    WatchReleaseUpdateEnvelope:
+      type: object
+      additionalProperties: false
+      required: [type, requestRef]
+      properties:
+        type: { type: string, const: WATCH_RELEASE_UPDATE }
+        requestRef: { $ref: "#/components/schemas/OpaqueRef" }
+    UnwatchReleaseUpdateEnvelope:
+      type: object
+      additionalProperties: false
+      required: [type, requestRef]
+      properties:
+        type: { type: string, const: UNWATCH_RELEASE_UPDATE }
+        requestRef: { $ref: "#/components/schemas/OpaqueRef" }
+    ReleaseUpdateWatchStatusEnvelope:
+      type: object
+      additionalProperties: false
+      required: [type, requestRef, outcome]
+      properties:
+        type: { type: string, const: RELEASE_UPDATE_WATCH_STATUS }
+        requestRef: { $ref: "#/components/schemas/OpaqueRef" }
+        outcome: { $ref: "#/components/schemas/ReleaseUpdateWatchOutcome" }
+        report:
+          $ref: "#/components/schemas/ReleaseUpdateReport"
+          description: Присутствует только при READY. Состав совпадает с защищённой HTTP проекцией.
+        validUntil:
+          $ref: "#/components/schemas/Timestamp"
+          description: Предельный срок допуска к показу. Присутствует только при READY и ограниченном сроке.
     SessionReadyEnvelope:
       type: object
       additionalProperties: false
@@ -336,6 +408,9 @@ components:
         telegramChannelWatch:
           type: boolean
           description: Gateway принимает WATCH_TELEGRAM_CHANNEL после подтверждения готовности сессии.
+        releaseUpdateWatch:
+          type: boolean
+          description: Gateway принимает WATCH_RELEASE_UPDATE после подтверждения готовности сессии.
         streams:
           type: array
           maxItems: 33

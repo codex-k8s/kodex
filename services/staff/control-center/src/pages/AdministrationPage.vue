@@ -3,13 +3,15 @@ import ReleaseUpdatePanel from "@/features/administration/ReleaseUpdatePanel.vue
 import MaintenancePanel from "@/features/administration/MaintenancePanel.vue";
 import BrandingPanel from "@/features/branding/BrandingPanel.vue";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 
 import {
   assistantEffectiveRuntimeState,
   latestAssistantSnapshot,
 } from "@/features/assistant/model";
 import { usePlatformStore } from "@/features/platform/store";
+import { useRealtimeStore } from "@/features/realtime/store";
+import type { ReleaseUpdateStatus } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import PageFrame from "@/shared/ui/PageFrame.vue";
@@ -17,10 +19,18 @@ import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
 const platform = usePlatformStore();
+const realtime = useRealtimeStore();
+const observedReleaseUpdate = ref<ReleaseUpdateStatus | null>();
+let stopReleaseUpdate: (() => void) | undefined;
 const ownerInstructions = ref("");
 const busy = ref(false);
 const problem = ref<AppProblem>();
 const state = computed(() => platform.administration);
+const releaseUpdate = computed(() =>
+  observedReleaseUpdate.value === undefined
+    ? state.value?.releaseUpdate
+    : observedReleaseUpdate.value,
+);
 const currentAssistant = computed(() =>
   state.value
     ? latestAssistantSnapshot(state.value.assistant, platform.assistant)
@@ -44,7 +54,13 @@ async function save(): Promise<void> {
   }
 }
 
-onMounted(() => void load());
+onMounted(() => {
+  stopReleaseUpdate = realtime.watchReleaseUpdate((report) => {
+    observedReleaseUpdate.value = report;
+  });
+  void load();
+});
+onUnmounted(() => stopReleaseUpdate?.());
 </script>
 
 <template>
@@ -102,9 +118,9 @@ onMounted(() => void load());
         </div>
         <div class="administration-grid">
           <ReleaseUpdatePanel
-            v-if="state.releaseUpdate"
+            v-if="releaseUpdate"
             class="administration-release-update"
-            :update="state.releaseUpdate"
+            :update="releaseUpdate"
           />
           <MaintenancePanel
             v-if="state.maintenance"
