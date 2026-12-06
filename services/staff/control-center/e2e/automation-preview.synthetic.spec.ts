@@ -376,6 +376,12 @@ for (const width of [390, 2900]) {
       await editor
         .getByLabel("Задача", { exact: true })
         .fill("Введённая задача");
+      const missedRuns = editor.getByRole("combobox", {
+        name: "Пропущенные запуски",
+      });
+      await expect(missedRuns).toHaveValue("COALESCE");
+      await missedRuns.selectOption({ label: "Восполнять по одному" });
+      await expect(missedRuns).toHaveValue("CATCH_UP_ONE");
       await page.keyboard.press("Escape");
       await discard
         .getByRole("button", { name: "Продолжить редактирование" })
@@ -386,6 +392,7 @@ for (const width of [390, 2900]) {
       await expect(editor.getByLabel("Задача", { exact: true })).toHaveValue(
         "Введённая задача",
       );
+      await expect(missedRuns).toHaveValue("CATCH_UP_ONE");
 
       await editor.getByRole("button", { name: "Отмена", exact: true }).click();
       await discard
@@ -394,6 +401,7 @@ for (const width of [390, 2900]) {
       await expect(editor).toHaveCount(0);
       await expect(page.locator("#submitted")).toHaveText("");
       await reopen.click();
+      await expect(missedRuns).toHaveValue("COALESCE");
 
       await expect(page.getByLabel("Задача", { exact: true })).toHaveValue(
         "Сохранённая задача",
