@@ -3446,6 +3446,46 @@ const ru = {
     historyEmptyTextAll: "Пока нет завершённых решений.",
     question: "Решение человека",
     fullQuestion: "Что нужно решить",
+    workflowRecovery: {
+      context:
+        "Восстановление {episode}, этап {step}. {attempt} Причина: {reason}.",
+      attempt: "Попытка {number}.",
+      notStarted: "Этап ещё не запускался.",
+      retry:
+        "Подтверждение начнёт новую попытку с прежними требованиями к результату.",
+      analysis: "Разбор менеджера",
+      analysisUnavailable: "Запуск менеджера для разбора не состоялся.",
+      unknownReason: "код {code}",
+      reasons: {
+        RESULT_INVALID: "результат не прошёл проверку",
+        ARTIFACT_REQUIRED: "отсутствует обязательный артефакт",
+        DISPATCH_CONFIGURATION_UNAVAILABLE:
+          "настройки запуска этапа недоступны",
+        OWNER_CHANGES_REQUESTED: "владелец запросил изменения",
+        CAPTURE_CONTINUATION_UNAVAILABLE:
+          "не удалось продолжить сбор результатов",
+        EXECUTION_FAILED: "выполнение этапа завершилось ошибкой",
+        RECEIPT_REQUIRED: "отсутствует подтверждение действия интеграции",
+        RECEIPT_LINEAGE_INVALID:
+          "не удалось подтвердить, каким запуском выполнено действие",
+        RECEIPT_LINEAGE_AMBIGUOUS:
+          "найдено несколько подтверждений одного действия",
+        RECEIPT_SCOPE_MISMATCH:
+          "действие выполнено за пределами ожидаемой области",
+        RECEIPT_INVALID: "подтверждение действия не прошло проверку",
+        PULL_REQUEST_REQUIRED: "отсутствует подходящий открытый pull request",
+        REVIEW_SUBJECT_MISMATCH:
+          "проверка относится к другой версии результата",
+        CHANGES_REQUIRED: "по итогам проверки нужны изменения",
+        RELEASE_REQUIRED: "не подтверждено слияние проверенного pull request",
+        DEPLOYMENT_UNSUPPORTED: "этот способ развёртывания не поддерживается",
+        REPOSITORY_FILE_REQUIRED: "отсутствует обязательный файл в репозитории",
+        REPOSITORY_FILE_CONTENT_MISMATCH:
+          "файл в репозитории не совпал с ожидаемой версией",
+        PR_COMMENT_REQUIRED:
+          "отсутствует обязательный комментарий к pull request",
+      },
+    },
     questionUnavailable:
       "Авторитетный текст вопроса не передан API. Откройте запуск для проверки контекста.",
     consequencesUnavailable:
@@ -8852,6 +8892,45 @@ const en = {
     historyEmptyTextAll: "There are no completed decisions yet.",
     question: "Human decision",
     fullQuestion: "What needs to be decided",
+    workflowRecovery: {
+      context: "Recovery {episode}, stage {step}. {attempt} Reason: {reason}.",
+      attempt: "Attempt {number}.",
+      notStarted: "The stage has yet to start.",
+      retry:
+        "Approval starts a fresh attempt with the same result requirements.",
+      analysis: "Manager analysis",
+      analysisUnavailable: "The manager run for this analysis did not start.",
+      unknownReason: "code {code}",
+      reasons: {
+        RESULT_INVALID: "the result failed validation",
+        ARTIFACT_REQUIRED: "a required artifact is missing",
+        DISPATCH_CONFIGURATION_UNAVAILABLE:
+          "the stage configuration is unavailable",
+        OWNER_CHANGES_REQUESTED: "the owner requested changes",
+        CAPTURE_CONTINUATION_UNAVAILABLE:
+          "result collection could not continue",
+        EXECUTION_FAILED: "the stage failed during execution",
+        RECEIPT_REQUIRED: "the integration action has no confirmation",
+        RECEIPT_LINEAGE_INVALID:
+          "the run that performed the action could not be verified",
+        RECEIPT_LINEAGE_AMBIGUOUS:
+          "multiple confirmations were found for the action",
+        RECEIPT_SCOPE_MISMATCH:
+          "the action was performed outside the expected scope",
+        RECEIPT_INVALID: "the action confirmation failed validation",
+        PULL_REQUEST_REQUIRED: "a qualifying open pull request is missing",
+        REVIEW_SUBJECT_MISMATCH:
+          "the review covers a different version of the result",
+        CHANGES_REQUIRED: "the review requires changes",
+        RELEASE_REQUIRED:
+          "the merge of the reviewed pull request could not be verified",
+        DEPLOYMENT_UNSUPPORTED: "this deployment method is unsupported",
+        REPOSITORY_FILE_REQUIRED: "a required repository file is missing",
+        REPOSITORY_FILE_CONTENT_MISMATCH:
+          "the repository file did not match the expected version",
+        PR_COMMENT_REQUIRED: "a required pull request comment is missing",
+      },
+    },
     questionUnavailable:
       "The authoritative question was not provided by the API. Open the run to inspect its context.",
     consequencesUnavailable:
