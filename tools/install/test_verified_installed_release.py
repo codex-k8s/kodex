@@ -1,0 +1,186 @@
+"""Проверяет подписанные stable и RC вместе с точным чтением установленного выпуска."""
+from copy import deepcopy
+from dataclasses import replace
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import yaml
+
+import capture_release_installation as snapshot
+from deployment_profile import Rejected, fingerprint
+from test_capture_release_installation import HEADS, InstallationState, TARGET
+from verified_installed_release import VERIFIER, WORKLOADS, load_verified_release, verify_release_images
+
+SOURCE = "a" * 40
+DIGEST = "sha256:" + "b" * 64
+REGISTRY = {"push": "push.example.invalid", "node_pull": "pull.example.invalid", "repository_prefix": "kodex"}
+PROFILE = {"version": 1, "identity": {"mode": "bundled"}, "public_tls": {"mode": "managed"}}
+
+
+class ReleaseState(InstallationState):
+    """Использует прежние наблюдения и добавляет точную установочную декларацию."""
+    def __init__(self, release, drift=False):
+        super().__init__()
+        self.release = release
+        self.drift = drift
+        self.installation_reads = 0
+        self.discovered = False
+
+    def discover(self, resources):
+        if resources != self.release.resources:
+            raise AssertionError("Unexpected resource set")
+        self.discovered = True
+
+    def get(self, resource):
+        if not self.discovered or resource != self.release.installation:
+            raise AssertionError("Unexpected installation read")
+        self.installation_reads += 1
+        value = deepcopy(resource)
+        value["metadata"].update(uid="10000000-0000-0000-0000-000000000057",
+                                 resourceVersion="new" if self.drift and self.installation_reads == 2 else "original")
+        return value
+
+
+class VerifiedInstalledReleaseTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.key = self.root / "signer-private.pem"
+        self.public = self.root / "signer.pem"
+        self.openssl("genpkey", "-algorithm", "ED25519", "-out", self.key)
+        self.openssl("pkey", "-in", self.key, "-pubout", "-out", self.public)
+        self.signer = hashlib.sha256(self.openssl("pkey", "-pubin", "-in", self.public, "-outform", "DER")).hexdigest()
+        components = json.loads(VERIFIER.with_name("images.json").read_text())["images"]
+        self.refs = {entry["component"]: self.ref(entry["component"]) for entry in components}
+        self.lock = {"schema_version": 2, "profile": "web-only", "schema_heads": HEADS, "source_sha": SOURCE,
+                     "build_run_id": "local", "registry": REGISTRY,
+                     "images": [{"component": component, "repository": f"kodex/{component}", "digest": DIGEST,
+                                 "pull_ref": ref} for component, ref in self.refs.items()],
+                     "external_images": [{"component": "admission-tools", "digest": DIGEST,
+                                          "pull_ref": self.ref("admission-tools")}],
+                     "role_image_input": {"repository": "kodex/role-image-inputs", "manifest_digest": DIGEST,
+                                          "payload_sha256": "c" * 64, "source_sha256": "d" * 64,
+                                          "pull_ref": self.ref("role-image-inputs")}}
+        self.assets = self.root / "assets"
+        self.assets.mkdir()
+        self.lock_path = self.assets / "release-lock.json"
+        self.lock_path.write_text(json.dumps(self.lock))
+        self.lock_sha = hashlib.sha256(self.lock_path.read_bytes()).hexdigest()
+        installation = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {
+            "name": "kodex-installation-profile", "namespace": "kodex-system",
+            "labels": {"app.kubernetes.io/part-of": "kodex", "app.kubernetes.io/managed-by": "kodex-install"}},
+            "data": {"source.sha": SOURCE, "release-lock.sha256": self.lock_sha, "schema-heads.json": json.dumps(HEADS),
+                     "profile.json": json.dumps(PROFILE), "profile.sha256": fingerprint(PROFILE)}}
+        self.resources = [installation, *({"apiVersion": "apps/v1", "kind": "Deployment",
+                                          "metadata": {"name": name, "namespace": "kodex-system"},
+                                          "spec": {"template": {"spec": {"containers": [{"name": name, "image": self.refs[name]}]}}}}
+                                         for name in WORKLOADS)]
+        self.render = self.root / "render.yaml"
+        self.evidence = self.root / "evidence.json"
+
+    @staticmethod
+    def ref(component):
+        return f"pull.example.invalid/kodex/{component}@{DIGEST}"
+
+    @staticmethod
+    def openssl(*command):
+        return subprocess.run(["openssl", *map(str, command)], capture_output=True, check=True, timeout=10).stdout
+
+    def signed(self, tag):
+        manifest = self.assets / "release-manifest.json"
+        signature = self.assets / "release-manifest.sig"
+        manifest.write_text(json.dumps({"schema": "kodex.update-manifest/v1", "repository": "codex-k8s/kodex",
+                                        "sourceSHA": SOURCE, "profile": "web-only", "tag": tag,
+                                        "schemaHeads": HEADS, "releaseLockSHA256": self.lock_sha}, separators=(",", ":")))
+        self.openssl("pkeyutl", "-sign", "-rawin", "-inkey", self.key, "-in", manifest, "-out", signature)
+        return manifest, signature
+
+    def write_evidence(self, tag):
+        self.signed(tag)
+        self.render.write_text(yaml.safe_dump_all(self.resources))
+        self.evidence.touch(mode=0o600)
+        self.evidence.write_text(json.dumps({"tag": tag, "directory": str(self.assets), "publicKey": str(self.public),
+                                              "signerSHA256": self.signer, "render": str(self.render),
+                                              "renderSHA256": hashlib.sha256(self.render.read_bytes()).hexdigest()}))
+
+    def test_signed_stable_and_rc_are_used_after_readback(self):
+        for tag, next_tag in (("v1.2.3", "v1.2.4"), ("v1.2.3-rc.2", "v1.2.3-rc.3")):
+            with self.subTest(tag=tag):
+                self.write_evidence(tag)
+                release = load_verified_release(str(self.evidence), None)
+                state = ReleaseState(release)
+                with patch.object(snapshot.bootstrap_completion, "verify_jobs") as verify_jobs, \
+                     patch.object(snapshot, "verify_readback") as verify:
+                    captured = snapshot.capture(state, TARGET, release)
+                verify_jobs.assert_called_once_with(state, release.resources)
+                verify.assert_called_once_with(state, release.resources, None, require_workload_readiness=True)
+                self.assertEqual(state.installation_reads, 2)
+                self.assertEqual(captured, {"profile": "web-only", "schemaHeads": HEADS, "tag": tag})
+                output = self.root / f"installed-{tag}.json"
+                snapshot.save_snapshot(output, captured)
+                manifest, signature = self.signed(next_tag)
+                check = subprocess.run(["node", str(VERIFIER), "verify", "--manifest", str(manifest),
+                                        "--signature", str(signature), "--public-key", str(self.public),
+                                        "--release-lock", str(self.lock_path), "--tag", next_tag, "--source-sha", SOURCE,
+                                        "--signer-sha256", self.signer, "--installed", str(output)],
+                                       capture_output=True, check=True, timeout=15)
+                self.assertEqual(json.loads(check.stdout)["status"], "SAME_SCHEMA_CANDIDATE")
+
+    def test_rejects_replaced_signature_lock_and_render(self):
+        tag = "v1.2.3"
+        for filename, code in (("release-manifest.sig", "RELEASE_SNAPSHOT_SIGNED_PACKAGE_REJECTED"),
+                               ("release-lock.json", "RELEASE_SNAPSHOT_RELEASE_LOCK_MISMATCH"),
+                               ("render.yaml", "RELEASE_SNAPSHOT_RENDER_DIGEST_MISMATCH")):
+            with self.subTest(filename=filename):
+                self.lock_path.write_text(json.dumps(self.lock))
+                self.write_evidence(tag)
+                path = self.render if filename == "render.yaml" else self.assets / filename
+                path.write_bytes(b"not release evidence")
+                with self.assertRaisesRegex(Rejected, f"^{code}$"):
+                    load_verified_release(str(self.evidence), None)
+
+    def test_rejects_live_installation_drift_before_writing(self):
+        self.write_evidence("v1.2.3")
+        release = load_verified_release(str(self.evidence), None)
+        wrong_profile = replace(release, snapshot=release.snapshot | {"profile": "web-with-mattermost"})
+        wrong_schema = replace(release, snapshot=release.snapshot | {"schemaHeads": HEADS | {"control-plane": 7}})
+        for selected, drift, code in ((wrong_profile, False, "RELEASE_SNAPSHOT_SIGNED_INSTALLATION_DRIFT"),
+                                      (wrong_schema, False, "RELEASE_SNAPSHOT_SIGNED_INSTALLATION_DRIFT"),
+                                      (release, True, "RELEASE_SNAPSHOT_CHANGED")):
+            with self.subTest(code=code, drift=drift):
+                state = ReleaseState(selected, drift=drift)
+                with patch.object(snapshot.bootstrap_completion, "verify_jobs"), \
+                     patch.object(snapshot, "verify_readback") as verify:
+                    with self.assertRaisesRegex(Rejected, f"^{code}$"):
+                        snapshot.capture(state, TARGET, selected)
+                self.assertEqual(verify.call_count, int(drift))
+
+    def test_stock_readiness_failure_blocks_the_known_tag(self):
+        self.write_evidence("v1.2.3")
+        release = load_verified_release(str(self.evidence), None)
+        state = ReleaseState(release)
+        with patch.object(snapshot.bootstrap_completion, "verify_jobs"), \
+             patch.object(snapshot, "verify_readback", side_effect=Rejected("LIVE_WORKLOAD_NOT_READY")):
+            with self.assertRaisesRegex(Rejected, "^LIVE_WORKLOAD_NOT_READY$"):
+                snapshot.capture(state, TARGET, release)
+        self.assertEqual(state.installation_reads, 1)
+
+    def test_rejects_core_and_other_platform_images_outside_lock(self):
+        core = self.resources[1]["spec"]["template"]["spec"]["containers"][0]
+        original = core["image"]
+        core["image"] = self.ref("control-api-gateway")
+        with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_CORE_IMAGE_MISMATCH$"):
+            verify_release_images(self.resources, self.lock)
+        core["image"] = original
+        template = self.resources[1]["spec"]["template"]["spec"]
+        template["initContainers"] = [{"image": self.ref("backup-controller").replace("pull.", "drift.")}]
+        with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_LOCKED_IMAGE_MISMATCH$"):
+            verify_release_images(self.resources, self.lock)
+
+
+if __name__ == "__main__":
+    unittest.main()

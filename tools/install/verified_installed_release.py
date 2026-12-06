@@ -1,0 +1,135 @@
+"""Связывает подписанный выпуск с точным рендером уже установленной платформы."""
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+import yaml
+
+import bootstrap_completion
+from deployment_profile import read_render_profile, require
+from portable_state import verify_resource
+from portable_wizard import path_of, read_file, read_json, unique_fields
+
+NAMESPACE = "kodex-system"
+WORKLOADS = ("control-plane", "control-api-gateway", "runtime-controller", "staff-control-center")
+CONTROLLED_WORKLOADS = {"Deployment", "StatefulSet", "DaemonSet", "CronJob"}
+EVIDENCE_FIELDS = {"tag", "directory", "publicKey", "signerSHA256", "render", "renderSHA256"}
+ASSET_LIMITS = {"release-manifest.json": 8192, "release-manifest.sig": 64, "release-lock.json": 262144}
+VERIFIER = Path(__file__).resolve().parents[1] / "release" / "check-update.mjs"
+
+
+@dataclass(frozen=True)
+class VerifiedInstallationRelease:
+    """Проверенные исходные данные для ещё не выполненного чтения установки."""
+    snapshot: dict
+    resources: list
+    installation: dict
+
+
+def pod_spec(resource):
+    """Возвращает предписанный шаблон для контроллера с действующим workload."""
+    if resource["kind"] == "CronJob":
+        return resource["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    return resource["spec"]["template"]["spec"]
+
+
+def verify_release_images(resources, lock):
+    """Проверяет основные образы и все ссылки рендера в репозиториях выпуска."""
+    components = {item["component"]: item["pull_ref"] for item in lock["images"]}
+    expected = {name: components[name] for name in WORKLOADS}
+    allowed = {*components.values(), *(item["pull_ref"] for item in lock["external_images"])}
+    repository_prefix = lock["registry"]["repository_prefix"] + "/"
+    component_names = {*components, *(item["component"] for item in lock["external_images"])}
+    observed = set()
+    for resource in resources:
+        if resource["kind"] not in CONTROLLED_WORKLOADS:
+            # Завершённые bootstrap Jobs могут сохранить образы предыдущего выпуска.
+            continue
+        spec = pod_spec(resource)
+        name = resource["metadata"]["name"]
+        if resource["kind"] == "Deployment" and name in expected:
+            containers = [item["image"] for item in spec["containers"] if item["name"] == name]
+            require(resource["metadata"]["namespace"] == NAMESPACE and name not in observed and
+                    containers == [expected[name]], "RELEASE_SNAPSHOT_CORE_IMAGE_MISMATCH")
+            observed.add(name)
+        for container in (*spec.get("containers", []), *spec.get("initContainers", [])):
+            image = container["image"]
+            reference, _, image_digest = image.rpartition("@")
+            require(reference and image_digest.startswith("sha256:") and
+                    bootstrap_completion.hex_value(image_digest[7:]) and image_digest[7:] != "0" * 64,
+                    "RELEASE_SNAPSHOT_IMAGE_PIN_REQUIRED")
+            repository = reference.partition("/")[2]
+            name = reference.rsplit("/", 1)[-1].partition(":")[0]
+            if repository.startswith(repository_prefix) or name in component_names:
+                require(image in allowed, "RELEASE_SNAPSHOT_LOCKED_IMAGE_MISMATCH")
+    require(observed == set(expected), "RELEASE_SNAPSHOT_CORE_IMAGE_SET_MISMATCH")
+
+
+def verify_package(evidence, declaration):
+    """Проверяет один неизменяемый снимок подписи, lock и публичного ключа."""
+    directory = path_of(evidence["directory"])
+    require(directory.resolve() == directory and directory.is_dir(), "RELEASE_SNAPSHOT_PACKAGE_PATH_REJECTED")
+    assets = {name: read_file(directory / name, limit) for name, limit in ASSET_LIMITS.items()}
+    key = read_file(path_of(evidence["publicKey"]), 4096)
+    heads = json.loads(declaration["schema-heads.json"], object_pairs_hook=unique_fields)
+    require(bootstrap_completion.digest(assets["release-lock.json"]) == declaration["release-lock.sha256"],
+            "RELEASE_SNAPSHOT_RELEASE_LOCK_MISMATCH")
+    lock = json.loads(assets["release-lock.json"], object_pairs_hook=unique_fields)
+    with tempfile.TemporaryDirectory(prefix="kodex-installed-release-") as temporary:
+        folder = Path(temporary)
+        for name, content in assets.items():
+            (folder / name).write_bytes(content)
+        (folder / "public.pem").write_bytes(key)
+        (folder / "initial.json").write_text(json.dumps({"profile": lock["profile"], "schemaHeads": heads, "tag": None}),
+                                            encoding="utf-8")
+        result = subprocess.run(["node", str(VERIFIER), "verify",
+                                 "--manifest", str(folder / "release-manifest.json"),
+                                 "--signature", str(folder / "release-manifest.sig"),
+                                 "--public-key", str(folder / "public.pem"),
+                                 "--release-lock", str(folder / "release-lock.json"),
+                                 "--tag", evidence["tag"], "--signer-sha256", evidence["signerSHA256"],
+                                 "--source-sha", declaration["source.sha"], "--installed", str(folder / "initial.json")],
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False)
+    require(result.returncode == 0 and 0 < len(result.stdout) <= 8192, "RELEASE_SNAPSHOT_SIGNED_PACKAGE_REJECTED")
+    report = json.loads(result.stdout, object_pairs_hook=unique_fields)
+    manifest = report["candidate"]
+    require(report["status"] == "INSTALLED_VERSION_UNKNOWN" and manifest["schemaHeads"] == heads and
+            manifest["sourceSHA"] == declaration["source.sha"] and
+            manifest["releaseLockSHA256"] == declaration["release-lock.sha256"], "RELEASE_SNAPSHOT_PACKAGE_PINS_MISMATCH")
+    return {"profile": manifest["profile"], "schemaHeads": heads, "tag": manifest["tag"]}, lock
+
+
+def load_verified_release(evidence_path, completion):
+    """Связывает доказательство подписанного выпуска с точными байтами рендера."""
+    evidence = read_json(path_of(evidence_path))
+    require(isinstance(evidence, dict) and set(evidence) == EVIDENCE_FIELDS and
+            all(isinstance(value, str) and value for value in evidence.values()), "RELEASE_SNAPSHOT_EVIDENCE_REJECTED")
+    raw = read_file(path_of(evidence["render"]), 32 << 20)
+    render_sha = bootstrap_completion.digest(raw)
+    require(render_sha == evidence["renderSHA256"], "RELEASE_SNAPSHOT_RENDER_DIGEST_MISMATCH")
+    bootstrap_completion.verify_render_pin(completion, render_sha)
+    resources = list(filter(None, yaml.safe_load_all(raw)))
+    read_render_profile(resources)
+    installation = next(row for row in resources if row["kind"] == "ConfigMap" and
+                        row["metadata"]["name"] == "kodex-installation-profile")
+    require(installation["metadata"].get("labels", {}).get("app.kubernetes.io/managed-by") == "kodex-install",
+            "RELEASE_SNAPSHOT_INSTALLATION_OWNER_REQUIRED")
+    snapshot, lock = verify_package(evidence, installation["data"])
+    verify_release_images(resources, lock)
+    return VerifiedInstallationRelease(snapshot, resources, installation)
+
+
+def read_installation_identity(state, release):
+    """Закрепляет текущий объект профиля между двумя наблюдениями готовой установки."""
+    actual = state.get(release.installation)
+    require(actual is not None and actual.get("data") == release.installation["data"],
+            "RELEASE_SNAPSHOT_INSTALLATION_DRIFT")
+    verify_resource(release.installation, actual)
+    metadata = actual["metadata"]
+    revision = metadata.get("resourceVersion")
+    require(not metadata.get("deletionTimestamp") and bootstrap_completion.uuid_value(metadata.get("uid")) and
+            isinstance(revision, str) and 0 < len(revision) <= 128 and revision.isprintable(),
+            "RELEASE_SNAPSHOT_INSTALLATION_IDENTITY_REQUIRED")
+    return metadata["uid"], revision
