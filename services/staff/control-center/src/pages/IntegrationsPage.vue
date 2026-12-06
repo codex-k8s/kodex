@@ -662,38 +662,43 @@ async function openDetailsAction(
   else if (action === "CREDENTIAL") await openCredential(connection);
   else openGrants(connection);
 }
-watch(
-  () => [route.query.connectionRef, route.query.invocationRef],
-  async ([connectionRef, invocationRef]) => {
-    const current = ++detailsGeneration;
-    if (
-      typeof connectionRef !== "string" ||
-      !/^[A-Za-z0-9_-]{8,128}$/.test(connectionRef) ||
-      (invocationRef !== undefined &&
-        (typeof invocationRef !== "string" ||
-          !/^[A-Za-z0-9_-]{8,128}$/.test(invocationRef)))
-    ) {
-      detailsConnection.value = undefined;
-      detailsProblem.value = undefined;
-      return;
-    }
-    if (detailsConnection.value?.ref === connectionRef) return;
+async function loadRouteConnection(): Promise<void> {
+  const { connectionRef, invocationRef } = route.query;
+  const current = ++detailsGeneration;
+  if (
+    typeof connectionRef !== "string" ||
+    !/^[A-Za-z0-9_-]{8,128}$/.test(connectionRef) ||
+    (invocationRef !== undefined &&
+      (typeof invocationRef !== "string" ||
+        !/^[A-Za-z0-9_-]{8,128}$/.test(invocationRef)))
+  ) {
     detailsConnection.value = undefined;
     detailsProblem.value = undefined;
-    try {
-      const connection = await platform.readConnection(connectionRef);
-      if (current !== detailsGeneration) return;
-      if (
-        connection.ref !== connectionRef ||
-        (invocationRef !== undefined && connection.definitionKey !== "email")
-      )
-        throw new Error("Integration connection route mismatch");
-      detailsConnection.value = connection;
-    } catch (error) {
-      if (current === detailsGeneration)
-        detailsProblem.value = asProblem(error);
-    }
-  },
+    return;
+  }
+  if (detailsConnection.value?.ref === connectionRef) return;
+  detailsConnection.value = undefined;
+  detailsProblem.value = undefined;
+  try {
+    const connection = await platform.readConnection(connectionRef);
+    if (current !== detailsGeneration) return;
+    if (
+      connection.ref !== connectionRef ||
+      (invocationRef !== undefined && connection.definitionKey !== "email")
+    )
+      throw new Error("Integration connection route mismatch");
+    detailsConnection.value = connection;
+  } catch (error) {
+    if (current === detailsGeneration) detailsProblem.value = asProblem(error);
+  }
+}
+async function retryRouteConnection(): Promise<void> {
+  if (detailsProblem.value?.retryable && !detailsConnection.value)
+    await loadRouteConnection();
+}
+watch(
+  () => [route.query.connectionRef, route.query.invocationRef],
+  loadRouteConnection,
   { immediate: true },
 );
 async function refreshConnectionDetails(): Promise<void> {
@@ -1884,6 +1889,7 @@ onBeforeUnmount(() => {
         <ProblemNotice
           v-if="detailsProblem && !detailsConnection"
           :problem="detailsProblem"
+          @retry="retryRouteConnection"
         />
         <IntegrationSectionTabs
           :active="activeSection"

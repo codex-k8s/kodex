@@ -102,7 +102,7 @@ describe("authoritative UI states and accessibility", () => {
         kind: status === 403 ? "forbidden" : "conflict",
         detail: "raw-provider-secret-must-not-render",
       });
-      const html = await render(AsyncState, { problem });
+      const html = await render(AsyncState, { problem, onRetry: vi.fn() });
 
       expect(html).toContain('role="alert"');
       expect(html).toContain(expected);

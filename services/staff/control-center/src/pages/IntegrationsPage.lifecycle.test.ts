@@ -1,4 +1,5 @@
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
+import { createDeferred } from "@/test-utils/create-deferred";
 import { memoryStorage } from "@/test-utils/memory-storage";
 import { readFile } from "node:fs/promises";
 
@@ -19,6 +20,7 @@ import { usePlatformStore } from "@/features/platform/store";
 import IntegrationsPage from "@/pages/IntegrationsPage.vue";
 import EmailMailboxConfigurationPanel from "@/features/integrations/ui/EmailMailboxConfigurationPanel.vue";
 import * as mailboxApi from "@/features/integrations/email-mailbox-api";
+import { AppProblem } from "@/shared/api/problem";
 import {
   confirmationState,
   resolveConfirmation,
@@ -101,7 +103,9 @@ interface IntegrationsSetup {
   refreshTestFeedback: (connection?: IntegrationConnection) => void;
   submit: () => Promise<void>;
   detailsConnection: { value?: IntegrationConnection };
+  detailsProblem: { value?: AppProblem };
   openConnectionDetails: (connection: IntegrationConnection) => void;
+  retryRouteConnection: () => Promise<void>;
 }
 
 const unmounts: Array<() => void> = [];
@@ -143,6 +147,73 @@ describe("IntegrationsPage lifecycle", () => {
     resolveConfirmation(false);
     vi.clearAllMocks();
   });
+
+  it.each([false, true])(
+    "повтор читает только выбранное подключение (адрес изменился: %s)",
+    async (navigateAway) => {
+      const pinia = createPinia();
+      const platform = usePlatformStore(pinia);
+      const current = connection("connection_current", ["OPEN"]);
+      const other = connection("connection_other", ["OPEN"]);
+      const pending = createDeferred<IntegrationConnection>();
+      vi.spyOn(platform, "loadIntegrations").mockResolvedValue();
+      vi.spyOn(platform, "loadProjects").mockResolvedValue();
+      const read = vi
+        .spyOn(platform, "readConnection")
+        .mockRejectedValueOnce(
+          new AppProblem({
+            status: 503,
+            code: "UNAVAILABLE",
+            kind: "unavailable",
+            retryable: true,
+          }),
+        )
+        .mockReturnValueOnce(pending.promise)
+        .mockResolvedValue(other);
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: "/integrations", component: IntegrationsPage }],
+      });
+      await router.push({
+        path: "/integrations",
+        query: { connectionRef: current.ref },
+      });
+      const state = mountedPage((app) => {
+        app.use(pinia);
+        app.use(router);
+        app.use(
+          createI18n({
+            legacy: false,
+            locale: "ru",
+            missingWarn: false,
+            messages: { ru: {} },
+          }),
+        );
+      });
+      await vi.waitFor(() =>
+        expect(state.detailsProblem.value?.retryable).toBe(true),
+      );
+
+      const retry = state.retryRouteConnection();
+      await state.retryRouteConnection();
+      expect(read.mock.calls.map(([ref]) => ref)).toEqual([
+        current.ref,
+        current.ref,
+      ]);
+      if (navigateAway) {
+        await router.replace({ query: { connectionRef: other.ref } });
+        await vi.waitFor(() =>
+          expect(state.detailsConnection.value?.ref).toBe(other.ref),
+        );
+      }
+      pending.resolve(current);
+      await retry;
+      const expected = navigateAway ? other.ref : current.ref;
+      expect(router.currentRoute.value.query.connectionRef).toBe(expected);
+      expect(state.detailsConnection.value?.ref).toBe(expected);
+      expect(state.detailsProblem.value).toBeUndefined();
+    },
+  );
 
   it("сначала завершает query открытия, затем монтирует busy-панель без leave confirmation", async () => {
     const pinia = createPinia();

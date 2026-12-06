@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 
-import { createSSRApp, h } from "vue";
+import { createSSRApp, h, type VNode } from "vue";
 import { renderToString } from "@vue/server-renderer";
 import { createI18n } from "vue-i18n";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { AppProblem } from "@/shared/api/problem";
+import AsyncState from "@/shared/ui/AsyncState.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 
 const source = readFileSync(
@@ -13,41 +14,79 @@ const source = readFileSync(
   "utf8",
 );
 
-describe("ProblemNotice", () => {
-  it("отличает используемый объект от конфликта версии", async () => {
-    const app = createSSRApp({
-      render: () =>
-        h(ProblemNotice, {
-          problem: new AppProblem({
-            status: 409,
-            code: "RESOURCE_IN_USE",
-            retryable: false,
-            kind: "conflict",
-            title: "Сначала уберите связанные назначения",
-          }),
-        }),
-    });
-    app.use(
-      createI18n({
-        legacy: false,
-        locale: "ru",
-        messages: {
-          ru: {
-            common: {
-              resourceInUse: "Объект используется",
-              conflict: "Состояние изменилось",
-              retry: "Повторить",
-            },
+function renderNotice(vnode: VNode): Promise<string> {
+  const app = createSSRApp({ render: () => vnode });
+  app.use(
+    createI18n({
+      legacy: false,
+      locale: "ru",
+      messages: {
+        ru: {
+          common: {
+            resourceInUse: "Объект используется",
+            conflict: "Состояние изменилось",
+            unavailable: "Временно недоступно",
+            retry: "Повторить",
           },
         },
+      },
+    }),
+  );
+  return renderToString(app);
+}
+
+describe("ProblemNotice", () => {
+  it("отличает используемый объект от конфликта версии", async () => {
+    const html = await renderNotice(
+      h(ProblemNotice, {
+        problem: new AppProblem({
+          status: 409,
+          code: "RESOURCE_IN_USE",
+          retryable: false,
+          kind: "conflict",
+          title: "Сначала уберите связанные назначения",
+        }),
       }),
     );
-
-    const html = await renderToString(app);
 
     expect(html).toContain("Объект используется");
     expect(html).toContain("Сначала уберите связанные назначения");
     expect(html).not.toContain("Состояние изменилось");
+  });
+
+  it.each([ProblemNotice, AsyncState])(
+    "показывает повтор временной ошибки только при наличии обработчика",
+    async (component) => {
+      const problem = new AppProblem({
+        status: 503,
+        code: "UNAVAILABLE",
+        retryable: true,
+        kind: "unavailable",
+        title: "Сервис недоступен",
+      });
+      const noAction = await renderNotice(h(component, { problem }));
+      expect(noAction).toContain("Сервис недоступен");
+      expect(noAction).not.toContain("Повторить");
+      const onRetry = vi.fn();
+      const withAction = await renderNotice(h(component, { problem, onRetry }));
+      expect(withAction).toContain("Повторить");
+      expect(onRetry).not.toHaveBeenCalled();
+    },
+  );
+
+  it("сохраняет компактную ошибку без кнопки повтора", async () => {
+    const problem = new AppProblem({
+      status: 503,
+      code: "UNAVAILABLE",
+      retryable: true,
+      kind: "unavailable",
+      title: "Сервис недоступен",
+    });
+    const html = await renderNotice(
+      h(ProblemNotice, { problem, compact: true, onRetry: vi.fn() }),
+    );
+    expect(html).toContain("Сервис недоступен");
+    expect(html).not.toContain("Повторить");
   });
 
   it("не даёт длинной диагностике схлопнуть контейнер", () => {

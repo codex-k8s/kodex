@@ -8,8 +8,8 @@ defineProps<{
   empty?: boolean;
   emptyTitle?: string;
   emptyText?: string;
+  onRetry?: () => void;
 }>();
-const emit = defineEmits<{ retry: [] }>();
 </script>
 
 <template>
@@ -21,11 +21,7 @@ const emit = defineEmits<{ retry: [] }>();
   >
     <span /><span /><span />
   </div>
-  <ProblemNotice
-    v-else-if="problem"
-    :problem="problem"
-    @retry="emit('retry')"
-  />
+  <ProblemNotice v-else-if="problem" :problem="problem" v-bind="{ onRetry }" />
   <section v-else-if="empty" class="empty-state">
     <div class="empty-state__icon" aria-hidden="true">
       <slot name="empty-icon">+</slot>
