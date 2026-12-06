@@ -3,6 +3,7 @@
 package observability
 
 import (
+	"sync"
 	"time"
 
 	shared "github.com/codex-k8s/kodex/libs/go/observability"
@@ -12,6 +13,8 @@ import (
 // Metrics groups counters and timestamps for backup, restore, object and retention outcomes.
 // RU: Metrics объединяет счётчики и временные метки копирования, восстановления, объектов и хранения.
 type Metrics struct {
+	backupTimeMutex  sync.Mutex
+	backupTimeUnix   int64
 	backupRuns       *prometheus.CounterVec
 	databaseActions  *prometheus.CounterVec
 	objectActions    *prometheus.CounterVec
@@ -99,10 +102,16 @@ func (metrics *Metrics) RestoreFinished(outcome string) {
 	metrics.restoreRuns.WithLabelValues(normalizeOutcome(outcome)).Inc()
 }
 
-// SetLastSuccessfulBackup stores the Unix timestamp of the most recent verified backup.
-// RU: SetLastSuccessfulBackup сохраняет Unix-время последней проверенной копии.
+// SetLastSuccessfulBackup advances the verified backup gauge across concurrent readiness and schedule observations.
+// RU: SetLastSuccessfulBackup продвигает метрику проверенной копии при конкурентном наблюдении из readiness и расписания.
 func (metrics *Metrics) SetLastSuccessfulBackup(value time.Time) {
-	metrics.lastBackup.Set(float64(value.Unix()))
+	unix := value.Unix()
+	metrics.backupTimeMutex.Lock()
+	defer metrics.backupTimeMutex.Unlock()
+	if unix > metrics.backupTimeUnix {
+		metrics.backupTimeUnix = unix
+		metrics.lastBackup.Set(float64(unix))
+	}
 }
 
 // SetLastVerifiedRestore stores the Unix timestamp of the last successful restore drill.

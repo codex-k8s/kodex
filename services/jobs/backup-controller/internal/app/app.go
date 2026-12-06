@@ -290,12 +290,12 @@ func monitorReadiness(controller *runner.Runner, readiness *serviceruntime.Readi
 // backupCycleController supplies the schedule check, backup and retention operations of the periodic cycle.
 // RU: backupCycleController предоставляет проверку расписания, копирование и хранение для периодического цикла.
 type backupCycleController interface {
-	// Due reports whether the latest verified backup is old enough for a new attempt.
-	// RU: Due сообщает, пора ли запускать новую попытку с учётом последней проверенной копии.
-	Due(context.Context, time.Duration) (bool, error)
-	// Backup returns the attempt identifier and any failure from the backup operation.
-	// RU: Backup возвращает идентификатор попытки и возможный сбой копирования.
-	Backup(context.Context) (string, error)
+	// Schedule reads the due verdict and latest verified backup together.
+	// RU: Schedule читает решение о сроке и последнюю проверенную копию вместе.
+	Schedule(context.Context, time.Duration) (runner.BackupSchedule, error)
+	// Backup returns the attempt identifier and verified completion evidence on success.
+	// RU: Backup возвращает идентификатор попытки и при успехе свидетельство проверенного завершения.
+	Backup(context.Context) (runner.BackupResult, error)
 	// Retain applies the configured retention policy after a successful backup.
 	// RU: Retain применяет настроенную политику хранения после успешного копирования.
 	Retain(context.Context, runner.Policy) error
@@ -312,18 +312,20 @@ func runBackupLoop(controller backupCycleController, metrics *serviceobservabili
 		}
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		var previousFailure backupCycleFailure
+		var previousFailure, operationFailure backupCycleFailure
 		for {
 			operation, cancel := context.WithTimeout(ctx, config.BackupTimeout)
-			due, err := controller.Due(operation, config.BackupInterval)
-			failure := previousFailure
+			schedule, err := controller.Schedule(operation, config.BackupInterval)
+			failure := operationFailure
 			switch {
 			case err != nil:
 				failure = backupCycleFailure{stage: "schedule_read"}
-				status.set("degraded", "", failure, false, false)
-			case due:
-				status.set("running", "", previousFailure, true, false)
-				backupID, backupErr := controller.Backup(operation)
+				status.record(failure, false, runner.BackupResult{})
+			case schedule.Due:
+				if status.record(operationFailure, true, schedule.Latest) {
+					metrics.SetLastSuccessfulBackup(schedule.Latest.CompletedAt)
+				}
+				backup, backupErr := controller.Backup(operation)
 				backupSucceeded := backupErr == nil
 				failure = backupCycleFailure{stage: runner.BackupFailureStage(backupErr)}
 				if failure.stage == "lock_acquire" {
@@ -336,12 +338,16 @@ func runBackupLoop(controller backupCycleController, metrics *serviceobservabili
 						failure.stage = "retention"
 					}
 				}
-				state := "idle"
-				if failure.stage != "" {
-					state = "degraded"
-				}
-				status.set(state, backupID, failure, false, backupSucceeded)
+				operationFailure = failure
+				status.record(failure, false, backup)
 			default:
+				if operationFailure.reason == s3backup.LockFailureBusy && schedule.Latest.VerifiedAfter(status.lastVerifiedAt()) {
+					operationFailure = backupCycleFailure{}
+				}
+				failure = operationFailure
+				if status.record(failure, false, schedule.Latest) {
+					metrics.SetLastSuccessfulBackup(schedule.Latest.CompletedAt)
+				}
 				metrics.BackupFinished("skipped")
 			}
 			cancel()

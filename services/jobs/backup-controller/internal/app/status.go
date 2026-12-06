@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/codex-k8s/kodex/services/jobs/backup-controller/internal/runner"
 )
 
 // statusSnapshot is the JSON projection of the current cycle and last verified backup.
@@ -38,22 +40,36 @@ func newStatusStore() *statusStore {
 	return &statusStore{snapshot: statusSnapshot{State: "starting"}}
 }
 
-// set atomically records a cycle stage and changes the verified backup fields only after successful copying.
-// RU: set атомарно фиксирует этап цикла и меняет сведения о проверенной копии только после успешного копирования.
-func (store *statusStore) set(state, backupID string, failure backupCycleFailure, attempted, succeeded bool) {
+// record publishes the cycle state and accepts only newer verified backup evidence.
+// RU: record обновляет состояние цикла и принимает только более свежие сведения о проверенной копии.
+func (store *statusStore) record(failure backupCycleFailure, attempted bool, backup runner.BackupResult) bool {
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
-	store.snapshot.State = state
+	switch {
+	case attempted:
+		store.snapshot.State = "running"
+		store.snapshot.LastAttemptAt = time.Now().UTC()
+	case failure.stage != "":
+		store.snapshot.State = "degraded"
+	default:
+		store.snapshot.State = "idle"
+	}
 	store.snapshot.LastFailureStage = failure.stage
 	store.snapshot.LastFailureReason = failure.reason
-	now := time.Now().UTC()
-	if attempted {
-		store.snapshot.LastAttemptAt = now
+	if !backup.VerifiedAfter(store.snapshot.LastSuccessAt) {
+		return false
 	}
-	if succeeded {
-		store.snapshot.LastSuccessAt = now
-		store.snapshot.LastVerifiedBackup = backupID
-	}
+	store.snapshot.LastSuccessAt = backup.CompletedAt
+	store.snapshot.LastVerifiedBackup = backup.BackupID
+	return true
+}
+
+// lastVerifiedAt returns the time of the latest accepted evidence for contention recovery checks.
+// RU: lastVerifiedAt возвращает время последнего принятого свидетельства для проверки восстановления после занятости.
+func (store *statusStore) lastVerifiedAt() time.Time {
+	store.mutex.RLock()
+	defer store.mutex.RUnlock()
+	return store.snapshot.LastSuccessAt
 }
 
 // initialize seeds status from authoritative startup readback before HTTP serving begins.

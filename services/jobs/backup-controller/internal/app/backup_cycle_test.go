@@ -25,27 +25,30 @@ import (
 // cycleFixture controls the effects of each due check while the real scheduler owns its ticker, logs and status.
 // RU: cycleFixture управляет исходами проверок расписания, сохраняя реальные таймер, журнал и статус планировщика.
 type cycleFixture struct {
-	due          func() (bool, error)
-	failingLock  func(context.Context) (string, error)
+	schedule     func() (runner.BackupSchedule, error)
+	failingLock  func(context.Context) (runner.BackupResult, error)
 	retentionErr error
 	backups      int
 	retentions   int
 }
 
-// Due delegates to the scenario, which verifies the preceding poll before starting the next one.
-// RU: Due передаёт управление сценарию, который проверяет предыдущий обход перед началом нового.
-func (fixture *cycleFixture) Due(context.Context, time.Duration) (bool, error) {
-	return fixture.due()
+// Schedule delegates to the scenario, which verifies the preceding poll before starting the next one.
+// RU: Schedule передаёт управление сценарию, который проверяет предыдущий обход перед началом нового.
+func (fixture *cycleFixture) Schedule(context.Context, time.Duration) (runner.BackupSchedule, error) {
+	return fixture.schedule()
 }
 
 // Backup runs the first lock failures through the real repository and allocates synthetic verified IDs after them.
 // RU: Backup проводит первые сбои блокировки через настоящий репозиторий, затем выдаёт синтетические ID проверенных копий.
-func (fixture *cycleFixture) Backup(ctx context.Context) (string, error) {
+func (fixture *cycleFixture) Backup(ctx context.Context) (runner.BackupResult, error) {
 	fixture.backups++
 	if fixture.backups <= 2 {
 		return fixture.failingLock(ctx)
 	}
-	return fmt.Sprintf("verified-%d", fixture.backups), nil
+	return runner.BackupResult{
+		BackupID:    fmt.Sprintf("verified-%d", fixture.backups),
+		CompletedAt: time.Unix(int64(100+fixture.backups), 0).UTC(),
+	}, nil
 }
 
 // Retain injects the configured failure after the first verified copy and succeeds on the next attempt.
@@ -88,9 +91,9 @@ func TestBackupCyclePublishesClosedFailureStage(t *testing.T) {
 	}
 	stepIndex := 0
 	fixture := &cycleFixture{retentionErr: backendErr, failingLock: source.Backup}
-	fixture.due = func() (bool, error) {
+	fixture.schedule = func() (runner.BackupSchedule, error) {
 		if stepIndex == len(steps) {
-			return false, nil
+			return runner.BackupSchedule{}, nil
 		}
 		step := steps[stepIndex]
 		response := httptest.NewRecorder()
@@ -113,7 +116,7 @@ func TestBackupCyclePublishesClosedFailureStage(t *testing.T) {
 			cancel()
 		}
 		stepIndex++
-		return step.due, step.err
+		return runner.BackupSchedule{Due: step.due}, step.err
 	}
 	var log bytes.Buffer
 	worker := runBackupLoop(fixture, metrics, status, slog.New(slog.NewJSONHandler(&log, nil)), Config{
@@ -137,6 +140,88 @@ func TestBackupCyclePublishesClosedFailureStage(t *testing.T) {
 	}
 	if strings.Contains(log.String(), privateMarker) {
 		t.Fatal("log exposed a backend diagnostic")
+	}
+}
+
+// TestBackupCycleAdoptsOnlyVerifiedCatalogueEvidence separates schedule recovery, fresh readback and unresolved operation failures.
+// RU: TestBackupCycleAdoptsOnlyVerifiedCatalogueEvidence различает восстановление чтения, свежую копию и незакрытые ошибки операций.
+func TestBackupCycleAdoptsOnlyVerifiedCatalogueEvidence(t *testing.T) {
+	t.Parallel()
+	status := newStatusStore()
+	oldest := runner.BackupResult{BackupID: "verified-startup", CompletedAt: time.Unix(100, 0).UTC()}
+	peer := runner.BackupResult{BackupID: "verified-peer", CompletedAt: time.Unix(101, 0).UTC()}
+	latest := runner.BackupResult{BackupID: "verified-latest", CompletedAt: time.Unix(104, 0).UTC()}
+	status.initialize(oldest.BackupID, oldest.CompletedAt)
+	registry := sharedobservability.NewMetrics("backup_catalog_fixture", "test", nil)
+	metrics, err := serviceobservability.New(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics.SetLastSuccessfulBackup(oldest.CompletedAt)
+	source := newCycleLockFailureRunner(t, metrics)
+	fixture := &cycleFixture{retentionErr: errors.New("fixture retention refused"), failingLock: source.Backup}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	steps := []struct {
+		state       string
+		stage       string
+		backupID    string
+		observation runner.BackupResult
+		due         bool
+		readError   bool
+	}{
+		{state: "idle", backupID: oldest.BackupID, readError: true},
+		{state: "degraded", stage: "schedule_read", backupID: oldest.BackupID, observation: oldest},
+		{state: "idle", backupID: oldest.BackupID, observation: oldest, due: true},
+		{state: "degraded", stage: "lock_acquire", backupID: oldest.BackupID, observation: peer},
+		{state: "degraded", stage: "lock_acquire", backupID: peer.BackupID, observation: oldest},
+		{state: "degraded", stage: "lock_acquire", backupID: peer.BackupID, observation: oldest, due: true},
+		{state: "degraded", stage: "lock_acquire", backupID: peer.BackupID, observation: peer, due: true},
+		{state: "degraded", stage: "retention", backupID: "verified-3", readError: true},
+		{state: "degraded", stage: "schedule_read", backupID: "verified-3", observation: latest},
+		{state: "degraded", stage: "retention", backupID: latest.BackupID, observation: latest},
+	}
+	stepIndex := 0
+	var lastAttempt time.Time
+	fixture.schedule = func() (runner.BackupSchedule, error) {
+		step := steps[stepIndex]
+		response := httptest.NewRecorder()
+		status.ServeHTTP(response, httptest.NewRequest("GET", "/status", nil))
+		var snapshot statusSnapshot
+		if err := json.Unmarshal(response.Body.Bytes(), &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		if snapshot.State != step.state || snapshot.LastFailureStage != step.stage || snapshot.LastVerifiedBackup != step.backupID {
+			t.Fatalf("poll %d returned unexpected backup status: %+v", stepIndex, snapshot)
+		}
+		if stepIndex > 0 && !steps[stepIndex-1].due && !snapshot.LastAttemptAt.Equal(lastAttempt) {
+			t.Fatalf("poll %d changed the attempt timestamp while reading the catalogue", stepIndex)
+		}
+		lastAttempt = snapshot.LastAttemptAt
+		stepIndex++
+		if stepIndex == len(steps) {
+			cancel()
+		}
+		if step.readError {
+			return runner.BackupSchedule{}, errors.New("fixture catalogue unavailable")
+		}
+		return runner.BackupSchedule{Due: step.due, Latest: step.observation}, nil
+	}
+	worker := runBackupLoop(fixture, metrics, status, slog.New(slog.DiscardHandler), Config{
+		BackupInterval: 120 * time.Millisecond,
+		BackupTimeout:  time.Second,
+	})
+	if err := worker(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("backup cycle did not complete: %v", err)
+	}
+	if fixture.backups != 3 || fixture.retentions != 1 || stepIndex != len(steps) {
+		t.Fatalf("observation triggered unexpected work: %d backups, %d retention calls, %d polls", fixture.backups, fixture.retentions, stepIndex)
+	}
+	metrics.SetLastSuccessfulBackup(peer.CompletedAt)
+	response := httptest.NewRecorder()
+	registry.PrometheusHandler().ServeHTTP(response, httptest.NewRequest("GET", "/metrics", nil))
+	if !strings.Contains(response.Body.String(), "kodex_backup_controller_last_successful_backup_timestamp_seconds 104\n") {
+		t.Fatal("an older concurrent observation regressed the verified backup metric")
 	}
 }
 
