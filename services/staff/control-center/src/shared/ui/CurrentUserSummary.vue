@@ -42,7 +42,7 @@ const accessibleLabel = computed(() =>
   <DismissiblePopover
     v-model:open="open"
     :ariaLabel="accessibleLabel"
-    role="menu"
+    preserve-tab-order
     placement="bottom-end"
     width="sm"
   >
@@ -83,12 +83,13 @@ const accessibleLabel = computed(() =>
               type="button"
               :class="{ 'segmented-control__active': locale === value }"
               :aria-pressed="locale === value"
+              :lang="value"
               @click="
                 emit('changeLocale', value);
                 close();
               "
             >
-              {{ value === "ru" ? "RU" : "EN" }}
+              {{ value === "ru" ? "Русский" : "English" }}
             </button>
           </div>
         </fieldset>

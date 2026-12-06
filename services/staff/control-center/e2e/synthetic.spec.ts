@@ -893,6 +893,41 @@ for (const { width, height, part, title, navigationOnly } of [
     }
     await page.goto("/");
     await expect(page.locator("main h1")).toBeVisible();
+    if (width === 1440 && part === "CORE_ENV") {
+      const profile = page.getByRole("button", {
+        name: "Тестовый владелец, роль: Владелец",
+      });
+      const panel = page.getByRole("dialog", { name: /Тестовый владелец/ });
+      const russian = panel.getByRole("button", { name: "Русский" });
+      await profile.focus();
+      await page.keyboard.press("Enter");
+      await expect(russian).toBeFocused();
+      await expect(russian).toHaveAttribute("aria-pressed", "true");
+      await page.keyboard.press("Tab");
+      await expect(
+        panel.getByRole("button", { name: "English" }),
+      ).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(
+        panel.getByRole("link", { name: "Мои аккаунты моделей" }),
+      ).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(panel.getByRole("button", { name: "Выйти" })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(panel).toBeHidden();
+      await expect(
+        page
+          .getByRole("navigation", { name: "Основная навигация" })
+          .getByRole("link", { name: "Главная", exact: true }),
+      ).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(profile).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(russian).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await expect(profile).toBeFocused();
+    }
     await expect(page.locator("header .realtime-status")).toHaveAttribute(
       "data-presentation-state",
       "live",
