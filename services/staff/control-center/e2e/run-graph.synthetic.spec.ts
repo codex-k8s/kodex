@@ -28,11 +28,21 @@ test("Свёрнутое сообщение не переносит фокус �
     "-1",
   );
   await expect(preview.locator("pre")).toHaveAttribute("tabindex", "-1");
-  await preview.focus();
-  await page.keyboard.press("Tab");
+  await dialog.getByRole("combobox").focus();
+  for (let step = 0; step < 8; step++) {
+    await page.keyboard.press("Tab");
+    expect(
+      await preview.evaluate((element) =>
+        element.contains(document.activeElement),
+      ),
+    ).toBe(false);
+    if (await toggle.evaluate((element) => element === document.activeElement))
+      break;
+  }
   await expect(toggle).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(preview).toBeFocused();
+  const collapse = dialog.getByRole("button", { name: "Свернуть" });
+  await expect(collapse).toBeFocused();
   await expect(preview.locator(".markdown-table-wrap")).toHaveAttribute(
     "tabindex",
     "0",
@@ -41,7 +51,10 @@ test("Свёрнутое сообщение не переносит фокус �
   await expect(
     preview.getByRole("link", { name: "Последняя ссылка" }),
   ).toBeFocused();
-  await dialog.getByRole("button", { name: "Свернуть" }).click();
+  await page.keyboard.press("Shift+Tab");
+  await expect(collapse).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(toggle).toBeFocused();
   await expect(preview.getByRole("link")).toHaveCount(0);
   expect(failures).toEqual([]);
 });

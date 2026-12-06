@@ -528,13 +528,6 @@ function historyMessageCollapsed(turn: AssistantTurn): boolean {
   return turn.content.length > 1200 && !expandedHistoryMessages.value[turn.ref];
 }
 
-async function toggleHistoryMessage(turnRef: string): Promise<void> {
-  expandedHistoryMessages.value[turnRef] =
-    !expandedHistoryMessages.value[turnRef];
-  if (!expandedHistoryMessages.value[turnRef]) return;
-  await nextTick();
-  document.getElementById(historyMessageId(turnRef))?.focus();
-}
 let followLatestAfterLoad = false;
 let chatResizeObserver: ResizeObserver | undefined;
 let latestRestoreTimer: number | undefined;
@@ -2475,16 +2468,13 @@ onBeforeUnmount(() => {
                       <SafeMarkdown
                         v-if="
                           !turnHasPublishedMessage(turn) &&
-                          turn.plan?.state !== 'APPLIED'
+                          turn.plan?.state !== 'APPLIED' &&
+                          historyMessageCollapsed(turn)
                         "
                         :id="historyMessageId(turn.ref)"
                         :content="transcriptTurnContent(turn)"
-                        :preview="historyMessageCollapsed(turn)"
-                        :tabindex="turn.content.length > 1200 ? -1 : undefined"
-                        :class="{
-                          'assistant-transcript-message--collapsed':
-                            historyMessageCollapsed(turn),
-                        }"
+                        preview
+                        class="assistant-transcript-message--collapsed"
                       />
                       <button
                         v-if="
@@ -2498,7 +2488,10 @@ onBeforeUnmount(() => {
                         :aria-expanded="
                           Boolean(expandedHistoryMessages[turn.ref])
                         "
-                        @click="toggleHistoryMessage(turn.ref)"
+                        @click="
+                          expandedHistoryMessages[turn.ref] =
+                            !expandedHistoryMessages[turn.ref]
+                        "
                       >
                         {{
                           $t(
@@ -2508,6 +2501,15 @@ onBeforeUnmount(() => {
                           )
                         }}
                       </button>
+                      <SafeMarkdown
+                        v-if="
+                          !turnHasPublishedMessage(turn) &&
+                          turn.plan?.state !== 'APPLIED' &&
+                          !historyMessageCollapsed(turn)
+                        "
+                        :id="historyMessageId(turn.ref)"
+                        :content="transcriptTurnContent(turn)"
+                      />
                       <AssistantPlanRecord
                         v-if="turn.plan"
                         :plan="turn.plan"

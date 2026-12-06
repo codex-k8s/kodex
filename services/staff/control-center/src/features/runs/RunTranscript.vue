@@ -609,13 +609,6 @@ function messageBodyId(id: string): string {
   return `${messageIdPrefix}-${id}`;
 }
 
-async function toggleMessage(id: string): Promise<void> {
-  expanded.value[id] = !expanded.value[id];
-  if (!expanded.value[id]) return;
-  await nextTick();
-  document.getElementById(messageBodyId(id))?.focus();
-}
-
 const unread = ref(false);
 const following = ref(true);
 const historicalLimit = ref(50);
@@ -1263,17 +1256,14 @@ function bytes(value: number): string {
                   </template>
                   <template v-else>
                     <SafeMarkdown
-                      v-if="showMessageSummary(item)"
+                      v-if="collapsedMessage(item)"
                       :id="messageBodyId(item.id)"
                       :content="item.summary ?? ''"
-                      class="run-activity-item__message"
-                      :preview="collapsedMessage(item)"
-                      :tabindex="expandableMessage(item) ? -1 : undefined"
+                      class="run-activity-item__message run-activity-item__message--collapsed"
+                      preview
                       :class="{
-                        'run-activity-item__message--collapsed':
-                          collapsedMessage(item),
                         'run-activity-item__message--commentary':
-                          item.phase === 'COMMENTARY' && collapsedMessage(item),
+                          item.phase === 'COMMENTARY',
                       }"
                     />
                     <button
@@ -1282,7 +1272,7 @@ function bytes(value: number): string {
                       class="run-activity-item__expand"
                       :aria-controls="messageBodyId(item.id)"
                       :aria-expanded="Boolean(expanded[item.id])"
-                      @click="toggleMessage(item.id)"
+                      @click="expanded[item.id] = !expanded[item.id]"
                     >
                       {{
                         $t(
@@ -1292,6 +1282,12 @@ function bytes(value: number): string {
                         )
                       }}
                     </button>
+                    <SafeMarkdown
+                      v-if="showMessageSummary(item) && !collapsedMessage(item)"
+                      :id="messageBodyId(item.id)"
+                      :content="item.summary ?? ''"
+                      class="run-activity-item__message"
+                    />
                     <SafeMarkdown
                       v-if="
                         item.progress && !item.artifact && !item.serviceHistory
