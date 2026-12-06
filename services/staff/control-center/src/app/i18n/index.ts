@@ -450,10 +450,14 @@ const ru = {
     memoryEntry: "Запись памяти",
     newMemory: "Новая запись памяти",
     maxLength: "Не более {max} символов",
-    emptySkills:
-      "В этом Проекте пока нет навыков. Создайте первый навык, чтобы сотрудники могли им пользоваться.",
-    emptyMemory:
-      "В этом Проекте пока нет записей памяти Kodex. Создайте первую запись для повторного использования знаний.",
+    emptySkills: "Навыков пока нет.",
+    emptyMemory: "Записей памяти Kodex пока нет.",
+    emptyStates: {
+      ARCHIVED: "В архиве пока пусто.",
+      EXPIRED: "Нет записей с истёкшим сроком хранения.",
+      PURGED: "Удалённых записей пока нет.",
+    },
+    queryTooLong: "Запрос слишком длинный. Сократите его до {max} байт.",
     emptySearch: "По вашему запросу ничего не найдено.",
     clearSearch: "Очистить поиск",
     state: "Состояние",
@@ -5988,10 +5992,14 @@ const en = {
     memoryEntry: "Memory entry",
     newMemory: "New memory entry",
     maxLength: "No more than {max} characters",
-    emptySkills:
-      "This project has no skills yet. Create the first skill for agents to use.",
-    emptyMemory:
-      "This project has no Kodex memory entries yet. Create the first entry to reuse knowledge.",
+    emptySkills: "No skills yet.",
+    emptyMemory: "No Kodex memory entries yet.",
+    emptyStates: {
+      ARCHIVED: "Nothing in the archive yet.",
+      EXPIRED: "No entries past their retention date.",
+      PURGED: "No deleted entries yet.",
+    },
+    queryTooLong: "The query is too long. Shorten it to {max} bytes.",
     emptySearch: "No results match your search.",
     clearSearch: "Clear search",
     state: "State",
