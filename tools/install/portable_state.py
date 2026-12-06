@@ -544,22 +544,33 @@ class State:
         require(not claims and all(any(c.get('type')in('Complete','Failed')and c.get('status')=='True'for c in j.get('status',{}).get('conditions',[]))for j in jobs), 'ADMISSION_WORK_MUST_BE_DRAINED')
 
 
+SCHEMA_TARGETS = {
+    'control-plane': ('kodex-postgresql-0', 'control_plane'),
+    'internal-rpc-authority': ('kodex-postgresql-0', 'internal_rpc_authority'),
+    'email-bridge': ('email-bridge-postgresql-0', 'email_bridge'),
+}
+
+
+def read_schema_head(state, component):
+    """Читает голову миграций компонента через его PostgreSQL socket."""
+    pod, database = SCHEMA_TARGETS[component]
+    raw = state.call(['-n', 'kodex-system', 'exec', pod, '--', 'psql', '-XqAt', '-U', 'postgres',
+                      '-d', database, '-v', 'ON_ERROR_STOP=1', '-c',
+                      'SELECT max(version_id) FROM public.goose_db_version WHERE is_applied']).strip()
+    require(raw.isdigit() and len(raw) <= 16, 'LIVE_SCHEMA_DRIFT')
+    version = int(raw)
+    require(0 < version < 1 << 53, 'LIVE_SCHEMA_DRIFT')
+    return version
+
+
 def verify_schemas(state, resources, schema_heads=None):
     records = [r for r in resources if r['kind'] == 'ConfigMap' and r['metadata']['name'] == 'kodex-installation-profile']
     require(len(records) == 1, 'INSTALLATION_PROFILE_REQUIRED')
     expected = json.loads(records[0]['data']['schema-heads.json']) if schema_heads is None else schema_heads
-    require(set(expected) == {'control-plane', 'internal-rpc-authority', 'email-bridge'}, 'SCHEMA_PIN_SET_REJECTED')
-    targets = {'control-plane': ('kodex-postgresql-0', 'control_plane'),
-               'internal-rpc-authority': ('kodex-postgresql-0', 'internal_rpc_authority'),
-               'email-bridge': ('email-bridge-postgresql-0', 'email_bridge')}
-    for component, (pod, database) in targets.items():
+    require(set(expected) == set(SCHEMA_TARGETS), 'SCHEMA_PIN_SET_REJECTED')
+    for component in SCHEMA_TARGETS:
         require(type(expected[component]) is int and expected[component] > 0, 'SCHEMA_PIN_REJECTED')
-        # Только чтение одного migration head через локальный PostgreSQL socket.
-        # Пароли/DSN/дампы не читаются, никаких down или SQL repair.
-        raw = state.call(['-n', 'kodex-system', 'exec', pod, '--', 'psql', '-XqAt', '-U', 'postgres',
-                          '-d', database, '-v', 'ON_ERROR_STOP=1', '-c',
-                          'SELECT max(version_id) FROM public.goose_db_version WHERE is_applied'])
-        require(raw.strip().isdigit() and int(raw.strip()) == expected[component], 'LIVE_SCHEMA_DRIFT')
+        require(read_schema_head(state, component) == expected[component], 'LIVE_SCHEMA_DRIFT')
 
 
 def verify_readback(state, resources, completion=None):

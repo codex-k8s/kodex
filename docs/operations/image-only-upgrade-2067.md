@@ -188,14 +188,37 @@ node tools/release/check-update.mjs prepare --tag v0.1.0-rc.1 \
 допуск изменений выполняются отдельными командами. Для текущей проверки
 нужны Node.js, Git, `flock` из util-linux и штатный валидатор release lock.
 
+Если точный тег установки ещё неизвестен, снимите профиль и текущие версии
+трёх схем штатной командой чтения. Для этого используется отдельный kubeconfig
+оператора установки с доступом к готовым компонентам и локальным PostgreSQL
+socket. У пользователя расписания остаётся доступ только к снимку и своей
+проекции результата.
+
+```bash
+snapshot_dir=$(mktemp -d)
+installation_snapshot="$snapshot_dir/installation-release.json"
+python3 -B tools/install/capture_release_installation.py \
+  --kubeconfig "$installation_kubeconfig" --context "$installation_context" \
+  --cluster-uid "$cluster_uid" --namespace-uid "$namespace_uid" \
+  --output "$installation_snapshot"
+```
+
+Команда подтверждает готовность и одинаковый профиль компонентов, дважды
+сверяет головы схем и проверяет те же UID и ревизии объектов. Снимок получает
+фактические версии из PostgreSQL и `tag: null`. Повтор с совпадающими
+байтами использует тот же файл. Для обновившейся установки укажите новый
+приватный файл. Если тег установки подтверждён, источник этого тега
+по-прежнему нужно связать с проверенным выпуском. При неизвестном установленном
+теге статус кандидата будет `INSTALLED_VERSION_UNKNOWN`.
+
 ```bash
 node tools/release/check-update.mjs record --channel stable \
   --public-key release-key.pem --signer-sha256 "$release_signer_sha" \
-  --installed installation-release.json --state-dir "$update_state_dir"
+  --installed "$installation_snapshot" --state-dir "$update_state_dir"
 
 node tools/release/check-update.mjs status --channel stable \
   --signer-sha256 "$release_signer_sha" \
-  --installed installation-release.json --state-dir "$update_state_dir"
+  --installed "$installation_snapshot" --state-dir "$update_state_dir"
 ```
 
 Файл сохраняет время последней завершённой проверки, установленный тег
