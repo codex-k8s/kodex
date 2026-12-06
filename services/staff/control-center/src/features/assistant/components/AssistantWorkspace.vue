@@ -520,8 +520,8 @@ const chatUnread = ref(false);
 const expandedHistoryMessages = ref<Record<string, boolean>>({});
 const historyMessageIdPrefix = `assistant-history-message-${useId()}`;
 
-function historyMessageId(turnRef: string): string {
-  return `${historyMessageIdPrefix}-${turnRef}`;
+function historyMessageId(index: number): string {
+  return `${historyMessageIdPrefix}-${index}`;
 }
 
 function historyMessageCollapsed(turn: AssistantTurn): boolean {
@@ -2414,7 +2414,10 @@ onBeforeUnmount(() => {
                     transcriptSubscriptions.retry(transcriptProblem.runRef)
                   "
                 />
-                <template v-for="entry in chatTimeline" :key="entry.id">
+                <template
+                  v-for="(entry, entryIndex) in chatTimeline"
+                  :key="entry.id"
+                >
                   <RunActivityView
                     v-if="entry.kind === 'ACTIVITY'"
                     :events="entry.events"
@@ -2471,7 +2474,7 @@ onBeforeUnmount(() => {
                           turn.plan?.state !== 'APPLIED' &&
                           historyMessageCollapsed(turn)
                         "
-                        :id="historyMessageId(turn.ref)"
+                        :id="historyMessageId(entryIndex)"
                         :content="transcriptTurnContent(turn)"
                         preview
                         class="assistant-transcript-message--collapsed"
@@ -2484,7 +2487,7 @@ onBeforeUnmount(() => {
                         "
                         type="button"
                         class="button button--ghost"
-                        :aria-controls="historyMessageId(turn.ref)"
+                        :aria-controls="historyMessageId(entryIndex)"
                         :aria-expanded="
                           Boolean(expandedHistoryMessages[turn.ref])
                         "
@@ -2507,7 +2510,7 @@ onBeforeUnmount(() => {
                           turn.plan?.state !== 'APPLIED' &&
                           !historyMessageCollapsed(turn)
                         "
-                        :id="historyMessageId(turn.ref)"
+                        :id="historyMessageId(entryIndex)"
                         :content="transcriptTurnContent(turn)"
                       />
                       <AssistantPlanRecord

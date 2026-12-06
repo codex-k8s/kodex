@@ -605,8 +605,8 @@ const log = ref<HTMLElement>();
 const expanded = ref<Record<string, boolean>>({});
 const messageIdPrefix = `run-transcript-message-${useId()}`;
 
-function messageBodyId(id: string): string {
-  return `${messageIdPrefix}-${id}`;
+function messageBodyId(section: number, group: number, item: number): string {
+  return `${messageIdPrefix}-${section}-${group}-${item}`;
 }
 
 const unread = ref(false);
@@ -731,7 +731,10 @@ function bytes(value: number): string {
     @scroll.passive="onScroll"
   >
     <ModelMeasurements :items="props.items" />
-    <template v-for="section in sections" :key="String(section.historical)">
+    <template
+      v-for="(section, sectionIndex) in sections"
+      :key="String(section.historical)"
+    >
       <component
         :is="section.historical ? 'details' : 'section'"
         v-if="section.groups.length"
@@ -759,7 +762,10 @@ function bytes(value: number): string {
           }}
         </button>
         <ol class="run-activity-list">
-          <template v-for="group in section.groups" :key="group.id">
+          <template
+            v-for="(group, groupIndex) in section.groups"
+            :key="group.id"
+          >
             <li v-if="group.tools" class="run-transcript__tool-group">
               <details>
                 <summary>
@@ -806,7 +812,7 @@ function bytes(value: number): string {
             </li>
             <template v-else>
               <li
-                v-for="item in group.items"
+                v-for="(item, itemIndex) in group.items"
                 :key="item.id"
                 class="run-activity-item"
                 :class="[
@@ -1257,7 +1263,7 @@ function bytes(value: number): string {
                   <template v-else>
                     <SafeMarkdown
                       v-if="collapsedMessage(item)"
-                      :id="messageBodyId(item.id)"
+                      :id="messageBodyId(sectionIndex, groupIndex, itemIndex)"
                       :content="item.summary ?? ''"
                       class="run-activity-item__message run-activity-item__message--collapsed"
                       preview
@@ -1270,7 +1276,9 @@ function bytes(value: number): string {
                       v-if="expandableMessage(item)"
                       type="button"
                       class="run-activity-item__expand"
-                      :aria-controls="messageBodyId(item.id)"
+                      :aria-controls="
+                        messageBodyId(sectionIndex, groupIndex, itemIndex)
+                      "
                       :aria-expanded="Boolean(expanded[item.id])"
                       @click="expanded[item.id] = !expanded[item.id]"
                     >
@@ -1284,7 +1292,7 @@ function bytes(value: number): string {
                     </button>
                     <SafeMarkdown
                       v-if="showMessageSummary(item) && !collapsedMessage(item)"
-                      :id="messageBodyId(item.id)"
+                      :id="messageBodyId(sectionIndex, groupIndex, itemIndex)"
                       :content="item.summary ?? ''"
                       class="run-activity-item__message"
                     />
