@@ -156,7 +156,7 @@ const entries = ref<PresentedRunEvent[]>(
         source: { origin: "ORDINARY" },
         revision: 1,
         text:
-          messagePreview && index === 0
+          messagePreview && index === 50
             ? [
                 ...Array.from(
                   { length: 32 },
