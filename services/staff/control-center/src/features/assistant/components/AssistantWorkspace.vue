@@ -518,6 +518,16 @@ const chatLog = ref<HTMLElement>();
 const chatFollowing = ref(true);
 const chatUnread = ref(false);
 const expandedHistoryMessages = ref<Record<string, boolean>>({});
+const historyMessageIdPrefix = `assistant-history-message-${useId()}`;
+
+function historyMessageId(index: number): string {
+  return `${historyMessageIdPrefix}-${String(index)}`;
+}
+
+function historyMessageCollapsed(turn: AssistantTurn): boolean {
+  return turn.content.length > 1200 && !expandedHistoryMessages.value[turn.ref];
+}
+
 let followLatestAfterLoad = false;
 let chatResizeObserver: ResizeObserver | undefined;
 let latestRestoreTimer: number | undefined;
@@ -2404,7 +2414,10 @@ onBeforeUnmount(() => {
                     transcriptSubscriptions.retry(transcriptProblem.runRef)
                   "
                 />
-                <template v-for="entry in chatTimeline" :key="entry.id">
+                <template
+                  v-for="(entry, entryIndex) in chatTimeline"
+                  :key="entry.id"
+                >
                   <RunActivityView
                     v-if="entry.kind === 'ACTIVITY'"
                     :events="entry.events"
@@ -2458,14 +2471,13 @@ onBeforeUnmount(() => {
                       <SafeMarkdown
                         v-if="
                           !turnHasPublishedMessage(turn) &&
-                          turn.plan?.state !== 'APPLIED'
+                          turn.plan?.state !== 'APPLIED' &&
+                          historyMessageCollapsed(turn)
                         "
+                        :id="historyMessageId(entryIndex)"
                         :content="transcriptTurnContent(turn)"
-                        :class="{
-                          'assistant-transcript-message--collapsed':
-                            turn.content.length > 1200 &&
-                            !expandedHistoryMessages[turn.ref],
-                        }"
+                        preview
+                        class="assistant-transcript-message--collapsed"
                       />
                       <button
                         v-if="
@@ -2475,6 +2487,7 @@ onBeforeUnmount(() => {
                         "
                         type="button"
                         class="button button--ghost"
+                        :aria-controls="historyMessageId(entryIndex)"
                         :aria-expanded="
                           Boolean(expandedHistoryMessages[turn.ref])
                         "
@@ -2491,6 +2504,15 @@ onBeforeUnmount(() => {
                           )
                         }}
                       </button>
+                      <SafeMarkdown
+                        v-if="
+                          !turnHasPublishedMessage(turn) &&
+                          turn.plan?.state !== 'APPLIED' &&
+                          !historyMessageCollapsed(turn)
+                        "
+                        :id="historyMessageId(entryIndex)"
+                        :content="transcriptTurnContent(turn)"
+                      />
                       <AssistantPlanRecord
                         v-if="turn.plan"
                         :plan="turn.plan"
