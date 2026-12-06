@@ -6,6 +6,7 @@ import type {
   TelegramSubscriptionInput,
   InteractionDeliveryView,
 } from "../src/shared/api/generated/openapi/types.gen";
+import { isRecord } from "../src/shared/lib/exact-object";
 import { handleSyntheticRuntimeRequest } from "./synthetic-runtime-route";
 import { installSyntheticCsrf } from "./fixtures/browser-session";
 
@@ -73,7 +74,9 @@ test("WebSocket обновляет подписку и сохраняет чер
   let current: { socket: WebSocketRoute; requestRef: string } | undefined;
   await page.routeWebSocket("**/session/stream*", (socket) => {
     socket.onMessage((wire) => {
-      const message = JSON.parse(String(wire));
+      const message: unknown = JSON.parse(String(wire));
+      if (!isRecord(message) || typeof message.requestRef !== "string")
+        throw new Error("Synthetic realtime message has no request reference");
       if (message.type === "SESSION_RESUME") {
         socket.send(
           JSON.stringify({
@@ -174,7 +177,7 @@ test("WebSocket обновляет подписку и сохраняет чер
     page.getByRole("button", { name: "Сохранить изменения" }),
   ).toBeDisabled();
   await expect(hours).toHaveValue("24");
-  watch.socket.close();
+  await watch.socket.close();
   await expect.poll(() => watches).toBe(2);
   await expect(hours).toHaveValue("24");
   expect(failures).toEqual([]);
