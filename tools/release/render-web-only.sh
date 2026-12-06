@@ -533,7 +533,6 @@ FRONTEND_SHA256="$frontend_sha256" yq -i '
     .data.policySHA256 = "0000000000000000000000000000000000000000000000000000000000000000" |
     .data.trustedRoleBaseRepository = strenv(TRUSTED_ROLE_BASE_REPOSITORY) |
     .data.trustedRoleBaseDigest = strenv(AGENT_RUNNER_DIGEST) |
-    .data.builderSHA256 = "0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f" |
     .data.frontendSHA256 = strenv(FRONTEND_SHA256) |
     .data.toolchainSHA256 = strenv(LOCK_DIGEST) |
     .data.roleRuntimeContractRevision = "5" |
@@ -587,6 +586,13 @@ admission_policy_json=$(yq -o=json -I=0 '
 ' "$rendered")
 [[ -n "$admission_policy_json" && "$admission_policy_json" != "null" ]] ||
   fail 'image admission policy projection is absent'
+builder_sha256=$(jq -er '.builderSHA256 | select(test("^[a-f0-9]{64}$"))' <<<"$admission_policy_json")
+builder_image=$(yq -r '
+  select(.kind == "Deployment" and .metadata.name == "kodex-buildkit") |
+  .spec.template.spec.containers[] | select(.name == "buildkitd") | .image
+' "$rendered")
+[[ "$builder_image" =~ ^moby/buildkit:v[0-9]+\.[0-9]+\.[0-9]+@sha256:"$builder_sha256"$ ]] ||
+  fail 'BuildKit deployment image does not match the admission policy'
 ADMISSION_POLICY_JSON="$admission_policy_json" yq -i '
   with(select(
     .apiVersion == "supplychain.kodex.dev/v1alpha1" and

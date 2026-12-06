@@ -5,8 +5,12 @@ export const policyBase = "kodex-image-admission-policy";
 export const namespace = "kodex-system";
 export const toolsDigestAnnotation = "kodex.dev/admission-tools-sha256";
 export const buildKitDeploymentName = "kodex-buildkit";
+export const builderRuntimeConfigName = "role-image-builder-runtime";
+const builderDigestKey = "ROLE_IMAGE_BUILDER_EXPECTED_BUILDER_SHA256";
 const digestPattern = /^sha256:[a-f0-9]{64}$/;
 const imagePattern = /^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$/;
+const buildKitImagePattern = /^moby\/buildkit:v[0-9]+\.[0-9]+\.[0-9]+@sha256:([a-f0-9]{64})$/;
+const roleBuilderImagePattern = /^[a-z0-9][a-z0-9.:-]*\/kodex\/role-image-builder@sha256:[a-f0-9]{64}$/;
 const requireValue = (value, code) => { if (!value) throw new Error(code); };
 
 // Один и тот же exact переход используется при записи policy и проверке её происхождения.
@@ -62,7 +66,7 @@ export function requireIdle(state, now = Date.now()) {
 }
 
 // Конфигурационная фаза сохраняет прежнюю policy и опубликованные привязки.
-export function preparePolicy(policy, parameters, catalog, runnerDigest, authorityIssuerImage, nodeReadbackImage, target, admissionImages = {}) {
+export function preparePolicy(policy, parameters, catalog, runnerDigest, authorityIssuerImage, nodeReadbackImage, target, admissionImages = {}, buildKitImage) {
   [policy, parameters, catalog].forEach(resource => requireStaging(resource, target));
   requireValue(policy.kind === "ConfigMap" && policy.immutable === true && policy.metadata.labels["kodex.dev/owner-intent"] === "true" &&
     parameters.kind === "ImageAdmissionPolicyParameters" && parameters.metadata.name === policy.metadata.name &&
@@ -76,10 +80,13 @@ export function preparePolicy(policy, parameters, catalog, runnerDigest, authori
       admissionImages[key].split("@")[0] === policy.data[key].split("@")[0]) &&
       keys.some(key => admissionImages[key] !== policy.data[key]), "NEW_EXACT_ADMISSION_IMAGE_PAIR_REQUIRED");
   }
+  const builderSHA256 = buildKitImagePattern.exec(buildKitImage ?? "")?.[1];
+  requireValue(buildKitImage === undefined || builderSHA256 && builderSHA256 !== policy.data.builderSHA256,
+    "NEW_EXACT_BUILDKIT_IMAGE_REQUIRED");
   requireValue(catalog.kind === "ConfigMap" && typeof catalog.data?.["catalog.json"] === "string" &&
     Object.keys(catalog.data).length === 1 && digestPattern.test(runnerDigest) &&
     (runnerDigest !== policy.data.trustedRoleBaseDigest || authorityIssuerImage !== undefined || nodeReadbackImage !== undefined ||
-      replaceAdmissionImages), "NEW_RUNNER_AND_EXACT_CATALOG_REQUIRED");
+      replaceAdmissionImages || builderSHA256), "NEW_RUNNER_AND_EXACT_CATALOG_REQUIRED");
   const runnerChange = runnerDigest !== policy.data.trustedRoleBaseDigest;
   requireValue(!runnerChange || nodeReadbackImage !== undefined, "NEW_RUNNER_NODE_READBACK_IMAGE_REQUIRED");
   const issuerChange = authorityIssuerImage !== undefined;
@@ -92,6 +99,7 @@ export function preparePolicy(policy, parameters, catalog, runnerDigest, authori
   requireValue(Number.isSafeInteger(revision) && revision > 0 && revision < Number.MAX_SAFE_INTEGER, "POLICY_REVISION_INVALID");
   const data = { ...policy.data, policyRevision: String(revision + 1), trustedRoleBaseDigest: runnerDigest,
     ...(issuerChange ? {authorityIssuerImage} : {}), ...(nodeReadbackChange ? {nodeReadbackImage} : {}),
+    ...(builderSHA256 ? {builderSHA256} : {}),
     ...(replaceAdmissionImages ? { toolsImage: admissionImages.toolsImage, admissionImage: admissionImages.admissionImage } : {}) };
   data.policySHA256 = policyDigest(data);
   const name = `${policyBase}-${data.policySHA256.slice(0, 32)}`;
@@ -130,17 +138,22 @@ function application(deployment, target) {
 }
 
 // Проекция readiness повторяет exact pin действующего сборщика. Сохранённая новая основа допускает перепланирование.
-export function planBuildKitSpec(deployment, previousPolicy, nextPolicy, target) {
+export function planBuildKitSpec(deployment, previousPolicy, nextPolicy, target, buildKitImage) {
   const { next, app } = application(deployment, target);
   const policy = nextPolicy.data;
   const pod = next.template.spec;
   const annotations = next.template.metadata.annotations;
   const digestKey = "kodex.dev/trusted-role-base-digest";
   const digest = annotations?.[digestKey];
+  const observedBuilderSHA256 = buildKitImagePattern.exec(app.image ?? "")?.[1];
+  const targetBuilderSHA256 = buildKitImagePattern.exec(buildKitImage ?? "")?.[1];
   requireValue(deployment.metadata.name === buildKitDeploymentName &&
     pod.serviceAccountName === buildKitDeploymentName && pod.hostUsers === false &&
-    /^[a-f0-9]{64}$/.test(policy.builderSHA256 ?? "") && imagePattern.test(app.image ?? "") &&
-    app.image.endsWith(`@sha256:${policy.builderSHA256}`), "EXACT_BUILDKIT_DEPLOYMENT_REQUIRED");
+    observedBuilderSHA256 && (buildKitImage === undefined
+      ? observedBuilderSHA256 === policy.builderSHA256
+      : targetBuilderSHA256 === policy.builderSHA256 &&
+        (observedBuilderSHA256 === previousPolicy.data.builderSHA256 || app.image === buildKitImage)),
+    "EXACT_BUILDKIT_DEPLOYMENT_REQUIRED");
   requireValue(policy.trustedRoleBaseRepository === previousPolicy.data.trustedRoleBaseRepository &&
     annotations?.["kodex.dev/trusted-role-base-repository"] === policy.trustedRoleBaseRepository &&
     /^[a-f0-9]{64}$/.test(policy.frontendSHA256 ?? "") &&
@@ -159,6 +172,7 @@ export function planBuildKitSpec(deployment, previousPolicy, nextPolicy, target)
       fingerprint(entries[0].valueFrom) === fingerprint(reference), "BUILDKIT_DOWNWARD_CONFIG_REQUIRED");
   }
   annotations[digestKey] = policy.trustedRoleBaseDigest;
+  if (buildKitImage !== undefined) app.image = buildKitImage;
   return next;
 }
 
@@ -192,6 +206,36 @@ function switchPolicyEnvironment(app, key, field, bundle, expected) {
   requireValue(entries[0].value === undefined && fingerprint(entries[0].valueFrom) ===
     fingerprint({configMapKeyRef:{name:bundle.previous.policyName,key:field}}), "EXACT_POLICY_CONFIG_REQUIRED");
   entries[0].valueFrom.configMapKeyRef.name = bundle.resources[0].metadata.name;
+}
+
+function builderDigestEnvironment(policyName) {
+  return { name: builderDigestKey, valueFrom: { configMapKeyRef: { name: policyName, key: "builderSHA256" } } };
+}
+
+// Переход старого envFrom допускается после проверки его точной ConfigMap.
+// После перехода значение берётся из той же immutable policy, что и у допуска.
+function switchBuilderDigest(app, bundle) {
+  const entries = app.env.filter(item => item.name === builderDigestKey);
+  const previous = builderDigestEnvironment(bundle.previous.policyName);
+  const next = builderDigestEnvironment(bundle.resources[0].metadata.name);
+  const nextDigest = bundle.resources[0].data.builderSHA256;
+  const previousDigest = bundle.buildKit?.previousBuilderSHA256 ?? nextDigest;
+  if (!entries.length) {
+    if (bundle.buildKit) {
+      requireValue(bundle.buildKit.legacyConfig, "EXACT_BUILDER_CONFIG_SOURCE_REQUIRED");
+      app.env.push(next);
+    }
+    return;
+  }
+  if (entries.length === 1 && typeof entries[0].value === "string") {
+    requireValue([previousDigest, nextDigest].some(value =>
+      fingerprint(entries[0]) === fingerprint({name:builderDigestKey,value})), "EXACT_BUILDER_CONFIG_SOURCE_REQUIRED");
+    entries[0].value = nextDigest;
+    return;
+  }
+  requireValue(entries.length === 1 && [fingerprint(previous), fingerprint(next)].includes(fingerprint(entries[0])),
+    "EXACT_BUILDER_CONFIG_SOURCE_REQUIRED");
+  entries[0].valueFrom.configMapKeyRef.name = next.valueFrom.configMapKeyRef.name;
 }
 
 export function planDeployment(deployment, bundle, phase, readerImage, target) {
@@ -235,6 +279,8 @@ export function planDeployment(deployment, bundle, phase, readerImage, target) {
         requireValue(entries.length === 1 && entries[0].value === undefined &&
           entries[0].valueFrom?.fieldRef?.fieldPath === `metadata.annotations['kodex.dev/trusted-role-base-${suffix.toLowerCase()}']`, "BUILDER_DOWNWARD_CONFIG_REQUIRED");
       }
+      switchBuilderDigest(app, bundle);
+      if (bundle.buildKit) app.image = bundle.buildKit.worker.image;
       next.template.metadata.annotations["kodex.dev/trusted-role-base-digest"] = policy.data.trustedRoleBaseDigest;
     }
   }
@@ -243,6 +289,48 @@ export function planDeployment(deployment, bundle, phase, readerImage, target) {
     { op: "test", path: "/metadata/resourceVersion", value: deployment.metadata.resourceVersion },
     { op: "replace", path: "/spec", value: next },
   ], afterSHA256: fingerprint(next) };
+}
+
+// Обе исходные и обе целевые спецификации закрепляются до первого внешнего
+// действия. Изменение образа, источника переменной или UID требует нового плана.
+export function prepareBuildKitUpgrade(previousPolicy, bundle, daemon, worker, daemonImage, workerImage, runtimeConfig, target) {
+  const old = application(daemon, target).app;
+  const app = application(worker, target).app;
+  requireValue(daemon.metadata.name === buildKitDeploymentName && worker.metadata.name === "role-image-builder" &&
+    buildKitImagePattern.test(old.image ?? "") && old.image.endsWith(`@sha256:${previousPolicy.data.builderSHA256}`) &&
+    roleBuilderImagePattern.test(app.image ?? "") && roleBuilderImagePattern.test(workerImage ?? "") &&
+    workerImage !== app.image && workerImage.split("@")[0] === app.image.split("@")[0] &&
+    buildKitImagePattern.exec(daemonImage ?? "")?.[1] === bundle.resources[0].data.builderSHA256 &&
+    bundle.resources[0].data.builderSHA256 !== previousPolicy.data.builderSHA256, "EXACT_BUILDER_IMAGE_PAIR_REQUIRED");
+  const entries = app.env.filter(item => item.name === builderDigestKey);
+  let legacyConfig;
+  if (entries.length === 0) {
+    requireStaging(runtimeConfig, target);
+    requireValue(runtimeConfig.kind === "ConfigMap" && runtimeConfig.metadata.name === builderRuntimeConfigName &&
+      fingerprint(app.envFrom ?? []) === fingerprint([{configMapRef:{name:builderRuntimeConfigName}}]) &&
+      runtimeConfig.data?.[builderDigestKey] === previousPolicy.data.builderSHA256, "EXACT_BUILDER_CONFIG_SOURCE_REQUIRED");
+    legacyConfig = { uid: runtimeConfig.metadata.uid, dataSHA256: fingerprint(runtimeConfig.data) };
+  } else {
+    const literal = { name: builderDigestKey, value: previousPolicy.data.builderSHA256 };
+    requireValue(entries.length === 1 && [fingerprint(literal), fingerprint(builderDigestEnvironment(previousPolicy.metadata.name))].includes(fingerprint(entries[0])),
+      "EXACT_BUILDER_CONFIG_SOURCE_REQUIRED");
+  }
+  const buildKit = { previousBuilderSHA256: previousPolicy.data.builderSHA256,
+    worker: { uid: worker.metadata.uid, image: workerImage, previousSHA256: fingerprint(worker.spec) },
+    daemon: { uid: daemon.metadata.uid, image: daemonImage, previousSHA256: fingerprint(daemon.spec) }, ...(legacyConfig ? {legacyConfig} : {}) };
+  buildKit.daemon.nextSHA256 = fingerprint(planBuildKitSpec(daemon, previousPolicy, bundle.resources[0], target, daemonImage));
+  buildKit.worker.nextSHA256 = fingerprint(planDeployment(worker, { ...bundle, buildKit }, "role-image-builder", undefined, target).next);
+  return buildKit;
+}
+
+// Сверяет полный spec действующего ресурса с одним из закреплённых состояний.
+export function requireBuildKitDeployment(deployment, pin, state) {
+  const digest = fingerprint(deployment.spec);
+  requireValue(["previous", "next", "either"].includes(state) && deployment.metadata.uid === pin.uid &&
+    /^[a-f0-9]{64}$/.test(pin.previousSHA256 ?? "") && /^[a-f0-9]{64}$/.test(pin.nextSHA256 ?? "") &&
+    pin.previousSHA256 !== pin.nextSHA256 && (state === "previous" ? digest === pin.previousSHA256 :
+      state === "next" ? digest === pin.nextSHA256 : [pin.previousSHA256, pin.nextSHA256].includes(digest)),
+    "BUILDKIT_UPGRADE_DEPLOYMENT_CHANGED");
 }
 
 export function planBinding(binding, role, bundle, target) {

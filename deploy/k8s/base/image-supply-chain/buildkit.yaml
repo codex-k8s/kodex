@@ -33,7 +33,7 @@ spec:
       terminationGracePeriodSeconds: 60
       containers:
         - name: buildkitd
-          image: moby/buildkit:v0.30.0@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f
+          image: moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
           imagePullPolicy: IfNotPresent
           args:
             - --config=/var/run/config/kodex/buildkit/buildkitd.toml

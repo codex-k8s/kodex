@@ -27,7 +27,7 @@ data:
   buildType: https://github.com/moby/buildkit/blob/master/docs/attestations/slsa-definitions.md
   trustedRoleBaseRepository: kodex-image-registry.kodex-system.svc.cluster.local:5000/kodex/agent-runner
   trustedRoleBaseDigest: sha256:0000000000000000000000000000000000000000000000000000000000000000
-  builderSHA256: "0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f"
+  builderSHA256: "baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c"
   frontendSHA256: "0000000000000000000000000000000000000000000000000000000000000000"
   toolchainSHA256: "0000000000000000000000000000000000000000000000000000000000000000"
   roleRuntimeContractRevision: "3"

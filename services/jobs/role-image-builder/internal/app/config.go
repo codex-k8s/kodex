@@ -97,7 +97,7 @@ func loadConfig() (Config, error) {
 		TrustedRoleBaseDigest:        "sha256:0000000000000000000000000000000000000000000000000000000000000000",
 		FrontendRepository:           "kodex-image-registry.kodex-system.svc.cluster.local:5000/kodex/dockerfile",
 		StagingRepository:            "kodex-image-registry-push.kodex-system.svc.cluster.local:5001/staging/role-images",
-		ExpectedBuilderSHA256:        "0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f",
+		ExpectedBuilderSHA256:        "baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c",
 		ExpectedFrontendSHA256:       "0000000000000000000000000000000000000000000000000000000000000000",
 		ExpectedToolchainSHA256:      "0000000000000000000000000000000000000000000000000000000000000000",
 		RoleRuntimeContractRevision:  1,
