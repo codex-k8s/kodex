@@ -105,6 +105,8 @@ const platformKinds = new Set<PlatformKind>([
 
 const platformStreamRef = "PLATFORM";
 const clientReconnectCloseCode = 4000;
+const fastReconnectLimit = 6;
+export const gatewayRecoveryIntervalMs = 30_000;
 export const webSocketHandshakeTimeoutMs = 10_000;
 export const sessionResumeTimeoutMs = 30_000;
 
@@ -297,7 +299,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   function markOffline(): void {
-    session.attempt += 1;
+    session.attempt = Math.min(session.attempt + 1, fastReconnectLimit);
     if (platformWanted) {
       Object.assign(platformState, {
         state: "offline",
@@ -315,16 +317,20 @@ export const useRealtimeStore = defineStore("realtime", () => {
     }
   }
 
-  function scheduleReconnect(): void {
+  function scheduleReconnect(gatewayUnavailable = false): void {
     if (documentRequestSignal().aborted || session.stopped || !hasConsumers())
       return;
-    if (session.attempt >= 6) {
+    const exhausted = session.attempt >= fastReconnectLimit;
+    markOffline();
+    if (session.timer !== undefined) window.clearTimeout(session.timer);
+    session.timer = undefined;
+    if (exhausted && !gatewayUnavailable) {
       session.stopped = true;
       return;
     }
-    if (session.timer !== undefined) window.clearTimeout(session.timer);
-    markOffline();
-    const delay = Math.min(10_000, 500 * 2 ** Math.min(session.attempt, 5));
+    const delay = exhausted
+      ? gatewayRecoveryIntervalMs
+      : Math.min(10_000, 500 * 2 ** Math.min(session.attempt, 5));
     session.timer = window.setTimeout(() => {
       session.timer = undefined;
       void connect();
@@ -1036,6 +1042,8 @@ export const useRealtimeStore = defineStore("realtime", () => {
     for (const runRef of activeRuns.keys())
       state[runRef] = { state: "connecting", attempt: session.attempt };
 
+    if (session.timer !== undefined) window.clearTimeout(session.timer);
+    session.timer = undefined;
     const controller = new AbortController();
     session.ticketController = controller;
     let ticket: string;
@@ -1054,7 +1062,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
         markOffline();
         if (problem.status === 401 || problem.status === 403)
           notifyAuthoritativeUnauthorized();
-      } else scheduleReconnect();
+      } else scheduleReconnect([502, 503, 504].includes(problem.status));
       return;
     } finally {
       if (session.ticketController === controller)

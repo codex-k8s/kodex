@@ -6,6 +6,7 @@ import type {
   RunEvent,
   RunGraph,
 } from "@/shared/api/generated/openapi/types.gen";
+import { AppProblem } from "@/shared/api/problem";
 
 vi.mock("@/shared/config/runtime", () => ({
   runtimeConfig: () => ({ realtimeUrl: "wss://kodex.example/api/v1" }),
@@ -25,6 +26,7 @@ import { useAccessStore } from "@/features/access/store";
 import { useProvidersStore } from "@/features/providers/store";
 import { workflowRetrySnapshot } from "@/test/workflow-retry-snapshot";
 import {
+  gatewayRecoveryIntervalMs,
   useRealtimeStore,
   webSocketHandshakeTimeoutMs,
   sessionResumeTimeoutMs,
@@ -886,67 +888,126 @@ describe("browser-session realtime multiplexer", () => {
     },
   );
 
-  it("при reconnect на том же cursor сохраняет полный кэш без повторного snapshot", async () => {
-    const store = useRealtimeStore();
-    const providers = useProvidersStore();
-    store.openPlatform();
-    await flushProcessing();
-    const first = socketAt(0);
-    first.open();
-    first.message({
-      type: "PLATFORM_SNAPSHOT",
-      requestRef: requestRef(first),
-      streamKind: "PLATFORM",
-      streamRef: "PLATFORM",
-      cursor: 3,
-      mode: "BOOTSTRAP",
-      kind: "PROVIDER_ACCOUNT",
-      snapshot: {
-        catalog: {
-          accounts: [{ ref: "pacc_primary", version: 1 }],
-          page: {},
-          nextActions: [],
-          providerDefinitions: [],
-          providerDefinitionsPage: {},
-          runtimes: [],
+  it.each([
+    {
+      scenario: "обычный reconnect",
+      gatewayOutage: false,
+      unauthorized: false,
+    },
+    {
+      scenario: "длительная недоступность шлюза",
+      gatewayOutage: true,
+      unauthorized: false,
+    },
+    {
+      scenario: "отзыв сессии после простоя",
+      gatewayOutage: true,
+      unauthorized: true,
+    },
+  ])(
+    "восстанавливает текущую подписку только при действующей сессии: $scenario",
+    async ({ gatewayOutage, unauthorized }) => {
+      const store = useRealtimeStore();
+      const providers = useProvidersStore();
+      store.openPlatform();
+      await flushProcessing();
+      const first = socketAt(0);
+      first.open();
+      first.message({
+        type: "PLATFORM_SNAPSHOT",
+        requestRef: requestRef(first),
+        streamKind: "PLATFORM",
+        streamRef: "PLATFORM",
+        cursor: 3,
+        mode: "BOOTSTRAP",
+        kind: "PROVIDER_ACCOUNT",
+        snapshot: {
+          catalog: {
+            accounts: [{ ref: "pacc_primary", version: 1 }],
+            page: {},
+            nextActions: [],
+            providerDefinitions: [],
+            providerDefinitionsPage: {},
+            runtimes: [],
+          },
         },
-      },
-    });
-    first.message({
-      type: "PLATFORM_READY",
-      requestRef: requestRef(first),
-      streamKind: "PLATFORM",
-      streamRef: "PLATFORM",
-      cursor: 3,
-      availableKinds: ["PROVIDER_ACCOUNT"],
-    });
-    await flushProcessing();
+      });
+      first.message({
+        type: "PLATFORM_READY",
+        requestRef: requestRef(first),
+        streamKind: "PLATFORM",
+        streamRef: "PLATFORM",
+        cursor: 3,
+        availableKinds: ["PROVIDER_ACCOUNT"],
+      });
+      await flushProcessing();
 
-    first.close(1006, "CONNECTION_LOST");
-    runScheduled();
-    await flushProcessing();
-    const second = socketAt(1);
-    second.open();
-    expect(resumeRequest(second)).toMatchObject({
-      platformAfterSequence: 3,
-      platformSnapshotRequired: false,
-    });
-    second.message({
-      type: "PLATFORM_READY",
-      requestRef: requestRef(second),
-      streamKind: "PLATFORM",
-      streamRef: "PLATFORM",
-      cursor: 3,
-    });
-    await flushProcessing();
+      first.close(1006, "CONNECTION_LOST");
+      if (gatewayOutage) {
+        ticketApi.requestRealtimeTicket.mockRejectedValue(
+          new AppProblem({
+            status: 502,
+            code: "GATEWAY_UNAVAILABLE",
+            retryable: true,
+            kind: "unavailable",
+          }),
+        );
+        for (const delay of [1000, 2000, 4000, 8000, 10_000, 10_000]) {
+          runScheduled(delay);
+          await flushProcessing();
+        }
+        expect(FakeWebSocket.instances).toHaveLength(1);
+        expect(store.platformState).toMatchObject({
+          state: "offline",
+          attempt: 6,
+        });
+        expect([...scheduled.values()].map(({ delay }) => delay)).toEqual([
+          gatewayRecoveryIntervalMs,
+        ]);
+        if (unauthorized) {
+          ticketApi.requestRealtimeTicket.mockRejectedValue(
+            new AppProblem({
+              status: 401,
+              code: "AUTHENTICATION_REQUIRED",
+              retryable: false,
+              kind: "unauthorized",
+            }),
+          );
+        } else
+          ticketApi.requestRealtimeTicket.mockResolvedValue("r".repeat(43));
+      }
+      runScheduled();
+      await flushProcessing();
+      if (unauthorized) {
+        expect(FakeWebSocket.instances).toHaveLength(1);
+        expect(store.platformState.state).toBe("offline");
+        expect(scheduled.size).toBe(0);
+        store.closeAll();
+        return;
+      }
+      const second = socketAt(1);
+      second.open();
+      expect(resumeRequest(second)).toMatchObject({
+        platformAfterSequence: 3,
+        platformSnapshotRequired: false,
+      });
+      second.message({
+        type: "PLATFORM_READY",
+        requestRef: requestRef(second),
+        streamKind: "PLATFORM",
+        streamRef: "PLATFORM",
+        cursor: 3,
+      });
+      await flushProcessing();
 
-    expect(second.readyState).toBe(FakeWebSocket.OPEN);
-    expect(store.platformState.state).toBe("live");
-    expect(providers.accounts.map((item) => item.ref)).toEqual([
-      "pacc_primary",
-    ]);
-    store.closeAll();
-  });
+      expect(second.readyState).toBe(FakeWebSocket.OPEN);
+      expect(store.platformState.state).toBe("live");
+      expect(providers.accounts.map((item) => item.ref)).toEqual([
+        "pacc_primary",
+      ]);
+      store.closeAll();
+    },
+  );
 
   it("закрывает initial session при PLATFORM_READY без полного bootstrap", async () => {
     const store = useRealtimeStore();
