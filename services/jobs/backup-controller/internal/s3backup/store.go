@@ -194,7 +194,7 @@ func (repository *Repository) AcquireOperationLock(ctx context.Context, operatio
 			return nil, &operationLockFailure{reason: "lock_readback", cause: readErr}
 		}
 		if now.Before(existing.ExpiresAt) {
-			return nil, &operationLockFailure{reason: "lock_busy", cause: errOperationAlreadyLocked}
+			return nil, &operationLockFailure{reason: LockFailureBusy, cause: errOperationAlreadyLocked}
 		}
 		if deleteErr := repository.deleteExpiredOperationLock(ctx, existingReceipt); deleteErr != nil {
 			return nil, &operationLockFailure{reason: "lock_reclaim", cause: deleteErr}

@@ -47,9 +47,9 @@ func TestBackupReportsLockFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	controller := &Runner{repository: repository, observer: metrics, now: time.Now}
-	backupID, err := controller.Backup(t.Context())
-	if backupID == "" || BackupFailureStage(err) != "lock_acquire" {
-		t.Fatalf("denied repository lock yielded backup %q and stage %q", backupID, BackupFailureStage(err))
+	backup, err := controller.Backup(t.Context())
+	if backup.BackupID == "" || !backup.CompletedAt.IsZero() || BackupFailureStage(err) != "lock_acquire" {
+		t.Fatalf("denied repository lock yielded backup %q and stage %q", backup.BackupID, BackupFailureStage(err))
 	}
 	if s3backup.OperationLockFailureReason(err) != "lock_write" {
 		t.Fatal("backup error wrapping lost the repository lock diagnostic")

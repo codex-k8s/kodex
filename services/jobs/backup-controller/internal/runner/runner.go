@@ -122,7 +122,7 @@ func (runner *Runner) Check(ctx context.Context) error {
 
 // Backup locks the repository, snapshots each source, copies exact objects and publishes verification after readback.
 // RU: Backup блокирует репозиторий, снимает копии источников и публикует проверку только после точного перечитывания.
-func (runner *Runner) Backup(ctx context.Context) (backupID string, resultErr error) {
+func (runner *Runner) Backup(ctx context.Context) (result BackupResult, resultErr error) {
 	stage := "lock_acquire"
 	defer func() {
 		if resultErr != nil {
@@ -130,11 +130,12 @@ func (runner *Runner) Backup(ctx context.Context) (backupID string, resultErr er
 		}
 	}()
 	startedAt := runner.now()
-	backupID = newBackupID(startedAt)
+	backupID := newBackupID(startedAt)
+	result.BackupID = backupID
 	lock, err := runner.repository.AcquireOperationLock(ctx, "backup", backupID, startedAt, operationLockTTL)
 	if err != nil {
 		runner.observer.BackupFinished("error")
-		return backupID, err
+		return result, err
 	}
 	defer func() {
 		releaseErr := releaseOperationLock(ctx, lock)
@@ -144,9 +145,10 @@ func (runner *Runner) Backup(ctx context.Context) (backupID string, resultErr er
 		resultErr = errors.Join(resultErr, releaseErr)
 		if resultErr == nil {
 			runner.observer.BackupFinished("success")
-			runner.observer.SetLastSuccessfulBackup(runner.now())
+			runner.observer.SetLastSuccessfulBackup(result.CompletedAt)
 			return
 		}
+		result.CompletedAt = time.Time{}
 		runner.observer.BackupFinished("error")
 		failureContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
@@ -159,14 +161,14 @@ func (runner *Runner) Backup(ctx context.Context) (backupID string, resultErr er
 	stage = "workspace"
 	directory := filepath.Join(runner.workDirectory, backupID)
 	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return backupID, errors.New("create backup attempt workspace")
+		return result, errors.New("create backup attempt workspace")
 	}
 	defer os.RemoveAll(directory)
 	stage = "attempt_record"
 	if _, err := runner.repository.PutJSON(ctx, path.Join("backups", backupID, "attempt.json"), attemptDocument{
 		SchemaVersion: 1, Kind: "kodex-backup-attempt", BackupID: backupID, StartedAt: startedAt,
 	}); err != nil {
-		return backupID, fmt.Errorf("record backup attempt: %w", err)
+		return result, fmt.Errorf("record backup attempt: %w", err)
 	}
 	databases := make([]manifest.Database, 0, len(runner.credentials.Databases))
 	for _, database := range runner.credentials.Databases {
@@ -174,28 +176,28 @@ func (runner *Runner) Backup(ctx context.Context) (backupID string, resultErr er
 		snapshot, err := runner.postgres.Backup(ctx, database, directory)
 		if err != nil {
 			runner.observer.DatabaseCompleted("backup", "error")
-			return backupID, err
+			return result, err
 		}
 		stage = "database_store"
 		dump, err := runner.repository.PutFile(ctx, path.Join("backups", backupID, "postgres", database.Name+".dump"),
 			"application/vnd.postgresql.custom", snapshot.DumpPath, snapshot.DumpDigest, snapshot.DumpSize)
 		if err != nil {
 			runner.observer.DatabaseCompleted("backup", "error")
-			return backupID, fmt.Errorf("store PostgreSQL dump %s: %w", database.Name, err)
+			return result, fmt.Errorf("store PostgreSQL dump %s: %w", database.Name, err)
 		}
 		schema, err := runner.repository.PutFile(ctx, path.Join("backups", backupID, "postgres", database.Name+".schema.sql"),
 			"application/sql", snapshot.SchemaPath, snapshot.SchemaDigest, snapshot.SchemaSize)
 		if err != nil {
 			runner.observer.DatabaseCompleted("backup", "error")
-			return backupID, fmt.Errorf("store PostgreSQL schema %s: %w", database.Name, err)
+			return result, fmt.Errorf("store PostgreSQL schema %s: %w", database.Name, err)
 		}
 		runner.observer.DatabaseCompleted("backup", "success")
 		stage = "workspace"
 		if err := os.Remove(snapshot.DumpPath); err != nil {
-			return backupID, fmt.Errorf("remove PostgreSQL dump workspace %s: failed", database.Name)
+			return result, fmt.Errorf("remove PostgreSQL dump workspace %s: failed", database.Name)
 		}
 		if err := os.Remove(snapshot.SchemaPath); err != nil {
-			return backupID, fmt.Errorf("remove PostgreSQL schema workspace %s: failed", database.Name)
+			return result, fmt.Errorf("remove PostgreSQL schema workspace %s: failed", database.Name)
 		}
 		databases = append(databases, manifest.Database{
 			Name: snapshot.Name, Engine: "postgresql", ServerVersion: snapshot.ServerVersion,
@@ -211,7 +213,7 @@ func (runner *Runner) Backup(ctx context.Context) (backupID string, resultErr er
 	}
 	if err != nil {
 		runner.observer.ObjectCompleted("backup", "error")
-		return backupID, err
+		return result, err
 	}
 	stage = "manifest_store"
 	completedAt := runner.now()
@@ -223,24 +225,25 @@ func (runner *Runner) Backup(ctx context.Context) (backupID string, resultErr er
 		DatabaseCount: len(databases), PlatformObjectCount: len(objects),
 	}
 	if err := value.Validate(); err != nil {
-		return backupID, err
+		return result, err
 	}
 	manifestReceipt, err := runner.repository.PutJSON(ctx, path.Join("backups", backupID, "manifest.json"), value)
 	if err != nil {
-		return backupID, fmt.Errorf("store immutable backup manifest: %w", err)
+		return result, fmt.Errorf("store immutable backup manifest: %w", err)
 	}
 	stage = "payload_verify"
 	if err := runner.repository.Verify(ctx, value, manifestReceipt, directory); err != nil {
-		return backupID, fmt.Errorf("independent backup readback: %w", err)
+		return result, fmt.Errorf("independent backup readback: %w", err)
 	}
 	verification := manifest.Verification{SchemaVersion: manifest.SchemaVersion, Kind: "kodex-backup-verification",
 		BackupID: backupID, Manifest: manifestReceipt, VerifiedAt: runner.now(),
 		ObjectCount: len(databases)*2 + len(objects) + 1}
 	stage = "receipt_ensure"
 	if err := runner.repository.EnsureVerification(ctx, value, manifestReceipt, verification); err != nil {
-		return backupID, fmt.Errorf("store backup verification receipt: %w", err)
+		return result, fmt.Errorf("store backup verification receipt: %w", err)
 	}
-	return backupID, nil
+	result.CompletedAt = completedAt
+	return result, nil
 }
 
 // Verify rechecks a manifest and all versioned payloads before ensuring its independent verification receipt.
@@ -432,18 +435,37 @@ func (runner *Runner) RestoreDrill(ctx context.Context, approval configspec.Rest
 	return nil
 }
 
-// Due compares the newest verified backup completion with the configured interval.
-// RU: Due сравнивает завершение последней проверенной копии с заданным интервалом.
-func (runner *Runner) Due(ctx context.Context, interval time.Duration) (bool, error) {
-	values, _, err := runner.repository.Catalog(ctx)
+// BackupResult identifies an attempt and carries its immutable manifest time after successful verification and release.
+// RU: BackupResult идентифицирует попытку и содержит время неизменяемого манифеста после успешной проверки и освобождения блокировки.
+type BackupResult struct {
+	BackupID    string
+	CompletedAt time.Time
+}
+
+// VerifiedAfter reports whether the result carries a verified backup newer than the supplied observation.
+// RU: VerifiedAfter определяет, содержит ли результат проверенную копию новее переданного наблюдения.
+func (result BackupResult) VerifiedAfter(observed time.Time) bool {
+	return result.BackupID != "" && result.CompletedAt.After(observed)
+}
+
+// BackupSchedule joins the due verdict to the exact latest verified backup read in the same catalogue operation.
+// RU: BackupSchedule связывает решение о сроке с последней проверенной копией, прочитанной в той же операции каталога.
+type BackupSchedule struct {
+	Due    bool
+	Latest BackupResult
+}
+
+// Schedule compares the latest verified manifest time with the interval and returns the evidence used for that decision.
+// RU: Schedule сравнивает время последнего проверенного манифеста с интервалом и возвращает свидетельство этого решения.
+func (runner *Runner) Schedule(ctx context.Context, interval time.Duration) (BackupSchedule, error) {
+	backupID, completedAt, _, err := runner.Readback(ctx)
 	if err != nil {
-		return false, err
+		return BackupSchedule{}, err
 	}
-	if len(values) == 0 {
-		return true, nil
-	}
-	sort.Slice(values, func(i, j int) bool { return values[i].CompletedAt.After(values[j].CompletedAt) })
-	return !runner.now().Before(values[0].CompletedAt.Add(interval)), nil
+	return BackupSchedule{
+		Due:    completedAt.IsZero() || !runner.now().Before(completedAt.Add(interval)),
+		Latest: BackupResult{BackupID: backupID, CompletedAt: completedAt},
+	}, nil
 }
 
 // Readback derives latest backup and drill times from the verified repository catalog.
