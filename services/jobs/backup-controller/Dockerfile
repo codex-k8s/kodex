@@ -8,6 +8,21 @@ ARG VERSION=dev
 
 WORKDIR /workspace
 
+COPY libs/go/grpcserver/go.mod libs/go/grpcserver/go.mod
+COPY libs/go/httpserver/go.mod libs/go/httpserver/go.mod
+COPY libs/go/objectstorage/go.mod libs/go/objectstorage/go.mod
+COPY libs/go/observability/go.mod libs/go/observability/go.mod
+COPY libs/go/securefile/go.mod libs/go/securefile/go.mod
+COPY libs/go/serviceruntime/go.mod libs/go/serviceruntime/go.mod
+COPY services/jobs/backup-controller/go.mod services/jobs/backup-controller/go.sum services/jobs/backup-controller/
+
+WORKDIR /workspace/services/jobs/backup-controller
+
+RUN test "$(go env GOVERSION)" = "go1.26.11"
+RUN go mod download
+
+WORKDIR /workspace
+
 COPY libs/go/grpcserver/ libs/go/grpcserver/
 COPY libs/go/httpserver/ libs/go/httpserver/
 COPY libs/go/objectstorage/ libs/go/objectstorage/
@@ -18,9 +33,10 @@ COPY services/jobs/backup-controller/ services/jobs/backup-controller/
 
 WORKDIR /workspace/services/jobs/backup-controller
 
-RUN test "$(go env GOVERSION)" = "go1.26.11"
-RUN go mod download
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false \
+RUN --mount=type=tmpfs,target=/tmp,size=4294967296 \
+    export GOCACHE=/tmp/go-build-cache GOTMPDIR=/tmp/go-tmp \
+ && mkdir -p "$GOCACHE" "$GOTMPDIR" \
+ && CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false \
     -ldflags="-s -w -X main.version=${VERSION}" \
     -o /out/backup-controller ./cmd/backup-controller
 
