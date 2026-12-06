@@ -867,8 +867,12 @@ describe("публичное состояние образа помощника"
   });
   it("сохраняет архив и активный build lifecycle", async () => {
     recipe.state = "ARCHIVED";
-    expect(await summary()).toContain('data-state="ARCHIVED"');
+    recipe.nextActions.push("RESTORE");
+    const archived = await summary();
+    expect(archived).toContain('data-state="ARCHIVED"');
+    expect(archived).toContain("Восстановить и собрать");
     recipe.state = "ACTIVE";
+    recipe.nextActions = ["OPEN"];
     build.stage = "SOLVING";
     expect(await summary()).toContain('data-state="SOLVING"');
   });
