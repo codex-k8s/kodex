@@ -24,6 +24,16 @@ EXTERNAL = {"version": 1, "identity": {
     "public_tls": {"mode": "external", "trusted_proxy_cidrs": ["192.0.2.18/32", "2001:db8::18/128"]}}
 
 
+FIXTURE_RSA_MODULUS = (
+    "vg-tz6UXJU26r7NUhK3-iVQOyBuAbxaXyrd9IZ-CADKiDQWRTABQ-OaXT-vqUebpYd56tJmMAB"
+    "tAFO8YwLnq1fuBGzJxPmXn-"
+    "5Pq0UfTb9ca1CXOpSX3urPxfcAEqnjewgKWtkOv9JK6Ed1_2ascUCwrgnJf2p8E2SJRFAFqx9X"
+    "LWz6MqtT28h_oao68QR75hxRAualFT9WVB37mgr5wFCoe-Jpujs3HNJwgTf2YPOA4HkKdCcYQt"
+    "OJE1_nR0adH6V_uV3du5LyHHSxX75tmbcEnAD8B_V0fz5O5pu9rXubuY3Wn-"
+    "Mgg_gonZCEjQ913lB7pIfJi8Z5ujDTvSjt8Tw"
+)
+
+
 class ExternalIdentityPreflightTest(unittest.TestCase):
     def setUp(self):
         identity = EXTERNAL["identity"]
@@ -31,7 +41,8 @@ class ExternalIdentityPreflightTest(unittest.TestCase):
                           "authorization_endpoint": identity["authorization_url"],
                           "token_endpoint": identity["token_url"], "end_session_endpoint": identity["issuer"] + "/logout",
                           "code_challenge_methods_supported": ["S256"], "response_types_supported": ["code"]}
-        self.jwks = {"keys": [{"kty": "RSA", "alg": "RS256", "kid": "fixture", "n": "AQ", "e": "AQAB"}]}
+        self.jwks = {"keys": [{"kty": "RSA", "alg": "RS256", "use": "sig", "kid": "fixture",
+                               "n": FIXTURE_RSA_MODULUS, "e": "AQAB"}]}
         self.address = ipaddress.ip_address("192.0.2.17")
 
     def test_external_identity_uses_pinned_address_and_verified_tls(self):
@@ -81,6 +92,30 @@ class ExternalIdentityPreflightTest(unittest.TestCase):
         ):
             with self.subTest(code=code), self.assertRaisesRegex(Rejected, f"^{code}$"):
                 preflight.verify_documents(EXTERNAL, discovery, jwks)
+
+
+    def test_external_signing_keys_require_exact_distinct_public_material(self):
+        signing = self.jwks["keys"][0]
+        encryption = signing | {"kid": "encryption", "alg": "RSA-OAEP", "use": "enc"}
+        rotated = signing | {"kid": "next-release"}
+        preflight.verify_documents(EXTERNAL, self.discovery, {"keys": [signing, encryption, rotated]})
+
+        for keys in (
+            [{name: value for name, value in signing.items() if name != "alg"}],
+            [{name: value for name, value in signing.items() if name != "use"}],
+            [signing | {"n": 123}],
+            [signing | {"n": "AQ"}],
+            [signing | {"e": "Ag"}],
+            [signing | {"e": "AQAB=="}],
+            [signing | {"kid": 17}],
+            [signing | {"x5u": "https://id.example.invalid/keys.pem"}],
+            [signing | {"kty": "oct"}],
+            [signing, encryption | {"kid": signing["kid"]}],
+            [signing | {"kid": str(index)} for index in range(17)],
+            [signing, rotated | {"n": "AQ"}],
+        ):
+            with self.subTest(case=keys), self.assertRaisesRegex(Rejected, "^OIDC_SIGNING_KEYS_REQUIRED$"):
+                preflight.verify_documents(EXTERNAL, self.discovery, {"keys": keys})
 
 
 class ProfileTest(unittest.TestCase):
