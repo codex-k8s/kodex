@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,99 @@ import (
 // workflowFileProvenanceFixtureVersion selects the installed schema with an exact release catalog proof.
 // workflowFileProvenanceFixtureVersion выбирает установленную схему с точным доказательством каталога поставки.
 const workflowFileProvenanceFixtureVersion int64 = 20261121000200
+
+// runtimeImagePurgeFixtureVersion selects the current full migration history after closing the image-preparation purge graph.
+// runtimeImagePurgeFixtureVersion выбирает полную текущую историю миграций после замыкания графа удаления подготовки образа.
+const runtimeImagePurgeFixtureVersion int64 = 20261206000100
+
+// currentWorkspaceCatalogPinJSON stores the exact disposable catalog and history pins shared with the PostgreSQL harness.
+// currentWorkspaceCatalogPinJSON хранит точные отпечатки одноразовой схемы и истории для общей оснастки PostgreSQL.
+//
+//go:embed testdata/current_workspace_catalog.json
+var currentWorkspaceCatalogPinJSON []byte
+
+// queryCurrentWorkspaceHistoryDigest reads the ordered Goose history identity without changing catalogue or owner state.
+// queryCurrentWorkspaceHistoryDigest читает отпечаток упорядоченной истории Goose без изменения каталога или состояния владельца.
+//
+//go:embed testdata/sql/current_workspace_history_digest.sql
+var queryCurrentWorkspaceHistoryDigest string
+
+// workspaceCatalogPin binds a supported fixture to its canonical and backup catalogues and the complete ordered migration history.
+// workspaceCatalogPin связывает поддерживаемую фикстуру с каноническим и резервным каталогами и полной упорядоченной историей миграций.
+type workspaceCatalogPin struct {
+	Version             int64  `json:"version"`
+	CatalogDigest       string `json:"catalogDigest"`
+	BackupCatalogDigest string `json:"backupCatalogDigest"`
+	HistoryDigest       string `json:"historyDigest"`
+}
+
+// currentWorkspaceCatalogPin validates the immutable fixture before any of its digests can attest a schema.
+// currentWorkspaceCatalogPin проверяет неизменяемую фикстуру до использования её отпечатков для доказательства схемы.
+func currentWorkspaceCatalogPin(t *testing.T) workspaceCatalogPin {
+	t.Helper()
+	var pin workspaceCatalogPin
+	if err := json.Unmarshal(currentWorkspaceCatalogPinJSON, &pin); err != nil || pin.Version != runtimeImagePurgeFixtureVersion {
+		t.Fatal("current workspace catalog fixture is invalid", err)
+	}
+	for _, digest := range []string{pin.CatalogDigest, pin.BackupCatalogDigest, pin.HistoryDigest} {
+		if len(digest) != 64 {
+			t.Fatal("current workspace catalog digest length is invalid")
+		}
+		if _, err := hex.DecodeString(digest); err != nil {
+			t.Fatal("current workspace catalog digest is invalid", err)
+		}
+	}
+	return pin
+}
+
+// usesWorkspaceReleaseCatalog selects only the two registered fixtures verified through the full catalogue projection.
+// usesWorkspaceReleaseCatalog выбирает только две зарегистрированные фикстуры, проверяемые по полному каталогу.
+func usesWorkspaceReleaseCatalog(version int64) bool {
+	return version == workflowFileProvenanceFixtureVersion || version == runtimeImagePurgeFixtureVersion
+}
+
+// matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.
+// matchesWorkspaceReleaseCatalog сравнивает фактический каталог с его точной исторической или актуальной фикстурой.
+func matchesWorkspaceReleaseCatalog(t *testing.T, proof map[string]any, version int64, backup bool) bool {
+	t.Helper()
+	if version == workflowFileProvenanceFixtureVersion {
+		return proof["schemaMatches"] == true
+	}
+	if version != runtimeImagePurgeFixtureVersion {
+		t.Fatal("workspace catalog fixture version is unknown")
+	}
+	pin := currentWorkspaceCatalogPin(t)
+	want := pin.CatalogDigest
+	if backup {
+		want = pin.BackupCatalogDigest
+	}
+	catalog, ok := proof["schemaCatalog"].(map[string]any)
+	digest, digestOK := catalog["catalogDigest"].(string)
+	if !ok || !digestOK || len(digest) != 64 {
+		t.Fatal("workspace catalog proof omitted its actual digest")
+	}
+	if _, err := hex.DecodeString(digest); err != nil {
+		t.Fatal("workspace catalog proof digest is invalid", err)
+	}
+	return digest == want
+}
+
+// matchesWorkspaceReleaseHistory checks the full ordered Goose history for the selected disposable release.
+// matchesWorkspaceReleaseHistory проверяет полную упорядоченную историю Goose для заданной одноразовой схемы.
+func matchesWorkspaceReleaseHistory(t *testing.T, ctx context.Context, conn *pgx.Conn, proof map[string]any, version int64) bool {
+	t.Helper()
+	if version == workflowFileProvenanceFixtureVersion {
+		return proof["historyMatches"] == true
+	}
+	if version != runtimeImagePurgeFixtureVersion {
+		t.Fatal("workspace history fixture version is unknown")
+	}
+	var actual string
+	if err := conn.QueryRow(ctx, queryCurrentWorkspaceHistoryDigest).Scan(&actual); err != nil {
+		t.Fatal("read current disposable workspace history", err)
+	}
+	return actual == currentWorkspaceCatalogPin(t).HistoryDigest
+}
 
 // readComponentSchemaProof reads one bounded JSON row from trusted schema-proof SQL on a disposable database.
 // readComponentSchemaProof читает одну ограниченную строку JSON доверенной SQL-проверки схемы в одноразовой БД.
@@ -42,24 +136,24 @@ func readComponentSchemaProof(ctx context.Context, conn *pgx.Conn, source string
 	return proof, nil
 }
 
-// assertWorkflowFileProvenanceCatalog uses the release proof for 051 to distinguish the canonical catalog from an intentional schema mutation.
-// assertWorkflowFileProvenanceCatalog отличает канонический каталог 051 от намеренного изменения схемы штатной проверкой поставки.
-func assertWorkflowFileProvenanceCatalog(t *testing.T, ctx context.Context, conn *pgx.Conn, matches bool) {
+// assertWorkspaceReleaseCatalog distinguishes the exact historical or current catalogue from an intentional schema mutation.
+// assertWorkspaceReleaseCatalog отличает точный исторический или текущий каталог от намеренного изменения схемы.
+func assertWorkspaceReleaseCatalog(t *testing.T, ctx context.Context, conn *pgx.Conn, version int64, matches bool) {
 	t.Helper()
 	source, err := os.ReadFile("../../../../../../../tools/release/workflow-file-provenance-migration-postcondition.sql")
 	if err != nil {
-		t.Fatal("read exact 051 catalog proof", err)
+		t.Fatal("read exact workspace catalog proof", err)
 	}
 	proof, err := readComponentSchemaProof(ctx, conn, string(source))
 	if err != nil || proof["profile"] != "WORKFLOW_FILE_PROVENANCE_051" ||
-		proof["gooseVersion"] != float64(workflowFileProvenanceFixtureVersion) ||
+		proof["gooseVersion"] != float64(version) ||
 		proof["database"] != conn.Config().Database || proof["readOnly"] != "on" ||
 		proof["serverVersionNum"] != float64(180003) || proof["backupQualification"] != "NONE" ||
-		proof["historyMatches"] != true || proof["publicSequenceSafe"] != true {
-		t.Fatal("exact 051 catalog proof identity mismatch", err)
+		proof["publicSequenceSafe"] != true || !matchesWorkspaceReleaseHistory(t, ctx, conn, proof, version) {
+		t.Fatal("exact workspace catalog proof identity mismatch", err)
 	}
-	if proof["schemaMatches"] != matches {
-		t.Fatalf("051 catalog match: got %v; want %t", proof["schemaMatches"], matches)
+	if actual := matchesWorkspaceReleaseCatalog(t, proof, version, false); actual != matches {
+		t.Fatalf("workspace catalog match: got %t; want %t", actual, matches)
 	}
 	if !matches {
 		return
@@ -72,14 +166,14 @@ func assertWorkflowFileProvenanceCatalog(t *testing.T, ctx context.Context, conn
 	}
 	authority, err := readComponentSchemaProof(ctx, conn, string(authoritySQL))
 	if err != nil || authority["database"] != conn.Config().Database || authority["readOnly"] != "on" ||
-		authority["gooseVersion"] != float64(workflowFileProvenanceFixtureVersion) {
+		authority["gooseVersion"] != float64(version) {
 		t.Fatal("project purge authority proof identity mismatch", err)
 	}
 	for _, field := range []string{"tableOwners", "runtimeRolesUnprivileged", "runtimeRead", "runtimeMutationDenied",
 		"runtimeColumnMutationDenied", "runtimeGrantOptionDenied", "publicPrivilegesRevoked", "ownerWrite",
 		"authorizationFunction", "contextsEmpty"} {
 		if authority[field] != true {
-			t.Errorf("051 project purge authority rejected: %s", field)
+			t.Errorf("workspace project purge authority rejected: %s", field)
 		}
 	}
 }
@@ -163,7 +257,7 @@ func workspaceComponentSchemaVersion(t *testing.T, ctx context.Context, conn *pg
 	switch version {
 	case 20261027000100, 20261028000100, 20261029000100, 20261029000200, 20261029000300, 20261030000100,
 		20261105000100, 20261106000100, 20261107000100, 20261108000100, 20261109000100, 20261110000100, 20261110000200, 20261111000100, 20261111000200, 20261112000100, 20261113000100,
-		workflowFileProvenanceFixtureVersion:
+		workflowFileProvenanceFixtureVersion, runtimeImagePurgeFixtureVersion:
 	default:
 		t.Fatal("unregistered disposable workspace schema")
 	}

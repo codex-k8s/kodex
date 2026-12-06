@@ -1,9 +1,9 @@
--- Синтетически возвращаем исчезнувшую SERVER_DAG boundary, не меняя роль/ACL.
+-- Синтетически удаляем проверку входа этапа SERVER_DAG, сохраняя владельца и ACL.
 DO $fixture$
 DECLARE definition text; target regprocedure; prefix text; first_pos integer; last_pos integer;
  closing CONSTANT text := E'              ) END\n              AND EXISTS';
 BEGIN
- IF (SELECT max(version_id) FROM public.goose_db_version WHERE is_applied) = 20261121000200 THEN
+ IF (SELECT max(version_id) FROM public.goose_db_version WHERE is_applied) >= 20261121000200 THEN
    target := 'control_plane.runtime_file_source_visible_revision(uuid,uuid,uuid,uuid,uuid,text,text,uuid,uuid)'::regprocedure;
  ELSE
    target := 'control_plane.runtime_file_source_visible(uuid,uuid,uuid,uuid,uuid,text,text,uuid)'::regprocedure;

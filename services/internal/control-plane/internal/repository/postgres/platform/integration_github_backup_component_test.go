@@ -89,7 +89,7 @@ func TestIntegrationGitHubBackupSchemaProofComponent(t *testing.T) {
 		filename, profile, catalogField = "integration-resource-policies-backup-migration-postcondition.sql", "INTEGRATION_RESOURCE_POLICIES_BACKUP_V2", "integrationPolicyFunctions"
 	case 20261108000100:
 		filename, profile, catalogField = "authority-proof-counter-backup-migration-postcondition.sql", "AUTHORITY_PROOF_COUNTER_BACKUP_V1", "githubPRCatalog"
-	case workflowFileProvenanceFixtureVersion:
+	case workflowFileProvenanceFixtureVersion, runtimeImagePurgeFixtureVersion:
 		applyCanonicalBackupFixtureACL(t, ctx, admin)
 		filename, profile, catalogField = "workflow-file-provenance-backup-migration.sql", "WORKFLOW_FILE_PROVENANCE_BACKUP_051", "schemaMatches"
 	}
@@ -98,22 +98,29 @@ func TestIntegrationGitHubBackupSchemaProofComponent(t *testing.T) {
 		t.Fatal("read shipped GitHub backup schema proof")
 	}
 	backupField := "backupReaderCatalog"
-	releaseCatalog := version == workflowFileProvenanceFixtureVersion
+	releaseCatalog := usesWorkspaceReleaseCatalog(version)
 	currentResourcePolicies := version >= 20261109000100 && !releaseCatalog
 	if releaseCatalog {
 		backupField = "schemaMatches"
 	} else if currentResourcePolicies {
 		backupField = "backupReaderReady"
 	}
+	proofField := func(proof map[string]any, field string) any {
+		if releaseCatalog && field == "schemaMatches" {
+			return matchesWorkspaceReleaseCatalog(t, proof, version, true)
+		}
+		return proof[field]
+	}
 	proof, err := readComponentSchemaProof(ctx, admin, string(source))
-	if err != nil || proof["profile"] != profile || proof["gooseVersion"] != float64(version) || proof[catalogField] != true || proof[backupField] != true {
+	if err != nil || proof["profile"] != profile || proof["gooseVersion"] != float64(version) ||
+		proofField(proof, catalogField) != true || proofField(proof, backupField) != true {
 		t.Fatal("native GitHub successor did not preserve the full backup schema", err)
 	}
 	_, artifactPredecessorObserved := proof["artifactPredecessorApplied"].(bool)
 	if releaseCatalog && (proof["database"] != runtime.Database || proof["readOnly"] != "on" ||
 		proof["serverVersionNum"] != float64(180003) || proof["backupQualification"] != "CANONICAL_BACKUP" ||
-		proof["historyMatches"] != true || proof["publicSequenceSafe"] != true || !artifactPredecessorObserved) {
-		t.Fatal("exact 051 backup catalog proof identity mismatch")
+		!matchesWorkspaceReleaseHistory(t, ctx, admin, proof, version) || proof["publicSequenceSafe"] != true || !artifactPredecessorObserved) {
+		t.Fatal("exact workspace backup catalog proof identity mismatch")
 	}
 	if currentResourcePolicies {
 		for _, field := range []string{"migrationTablesReady", "integrationPolicyColumns", "integrationPolicyConstraints", "integrationPolicyFunctions", "integrationPolicyGuards", "integrationPolicyPrivileges", "workspaceGuards", "backupReaderConfigured", "backupReaderSafe"} {
@@ -152,7 +159,7 @@ func TestIntegrationGitHubBackupSchemaProofComponent(t *testing.T) {
 		t.Helper()
 		restored, err := readComponentSchemaProof(ctx, admin, string(source))
 		if err != nil || restored["profile"] != profile || restored["gooseVersion"] != float64(version) ||
-			restored[catalogField] != true || restored[backupField] != true {
+			proofField(restored, catalogField) != true || proofField(restored, backupField) != true {
 			t.Fatal("backup counterfactual changed the canonical schema", err)
 		}
 	}
@@ -168,7 +175,7 @@ func TestIntegrationGitHubBackupSchemaProofComponent(t *testing.T) {
 		proof, proofErr := readComponentSchemaProof(ctx, admin, statement)
 		rollbackErr := tx.Rollback(ctx)
 		var rejected *pgconn.PgError
-		if rollbackErr != nil || admin.PgConn().TxStatus() != 'I' || proofErr == nil && proof[probe.rejectedField] != false ||
+		if rollbackErr != nil || admin.PgConn().TxStatus() != 'I' || proofErr == nil && proofField(proof, probe.rejectedField) != false ||
 			proofErr != nil && (releaseCatalog || !errors.As(proofErr, &rejected) || rejected.Code != "P0001") {
 			t.Fatalf("backup schema accepted drift or did not roll back: predicate=%s SQLSTATE=%v rollback=%v", probe.rejectedField, proofErr, rollbackErr)
 		}
@@ -176,8 +183,8 @@ func TestIntegrationGitHubBackupSchemaProofComponent(t *testing.T) {
 			verifyRestoredCatalog()
 		}
 	}
-	// On 051 each rollback has an idle-session readback. Recheck the full fingerprint once after all probes.
-	// На 051 каждый откат подтверждается состоянием idle. Полный отпечаток перепроверяется после всех сценариев.
+	// With the full catalogue each rollback has an idle-session readback. Recheck the exact fingerprint after all probes.
+	// При полной проверке каталога каждый откат подтверждается состоянием idle. Точный отпечаток перепроверяется после всех сценариев.
 	if releaseCatalog {
 		verifyRestoredCatalog()
 	}

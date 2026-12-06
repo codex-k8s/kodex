@@ -71,8 +71,8 @@ func TestServerWorkflowMigrationProofComponent(t *testing.T) {
 			// Профили031+ отклоняют эти изменения до inverse projection; старые профили сохраняют
 			// явные false-поля. Другая ошибка SQL либо transport не считается успехом проверки.
 			version := workspaceComponentSchemaVersion(t, ctx, conn)
-			if version == workflowFileProvenanceFixtureVersion {
-				assertWorkflowFileProvenanceCatalog(t, ctx, conn, fixture.name == "canonical")
+			if usesWorkspaceReleaseCatalog(version) {
+				assertWorkspaceReleaseCatalog(t, ctx, conn, version, fixture.name == "canonical")
 				return
 			}
 
