@@ -1877,7 +1877,9 @@ for (const { width, height, part, title, navigationOnly } of [
       await expect(card).toHaveCount(1);
       const description =
         "Репозитории, задачи, pull requests и проверки GitHub в выбранной области доступа.";
-      await expect(card.locator(".package-description")).toHaveText(description);
+      await expect(card.locator(".package-description")).toHaveText(
+        description,
+      );
       const beforeDetails = await card.boundingBox();
       await card
         .getByRole("button", { name: "Подробнее", exact: true })
