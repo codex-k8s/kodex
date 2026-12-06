@@ -1,10 +1,12 @@
 """Read-only проверка переносимого render и внешних зависимостей без credentials."""
 import argparse
+import base64
 import hashlib
 import http.client
 import ipaddress
 import json
 from pathlib import Path
+import re
 import socket
 import ssl
 import subprocess
@@ -18,6 +20,7 @@ from deployment_profile import Rejected, require, https_endpoint, read_render_pr
 
 
 PREFLIGHT_REJECTION = "Portable preflight rejected"
+SIGNING_KEYS_REQUIRED = "OIDC_SIGNING_KEYS_REQUIRED"
 DEPENDENCY_FAILURE_HELP = {
     "OIDC_DNS_FAILED": "Проверьте, что имя провайдера OIDC разрешается на машине оператора.",
     "OIDC_DNS_OUTSIDE_ALLOWLIST": "Сверьте все A и AAAA записи провайдера OIDC с разрешёнными адресами в профиле.",
@@ -32,7 +35,8 @@ DEPENDENCY_FAILURE_HELP = {
     "OIDC_ENDPOINT_AUTHORITY_MISMATCH": "Сверьте адреса входа, обмена токеном и выхода с именем сервера issuer.",
     "OIDC_ENDPOINT_CONFIG_DRIFT": "Сверьте адреса входа и обмена токеном в профиле и discovery провайдера.",
     "OIDC_PKCE_CODE_REQUIRED": "Проверьте поддержку кода авторизации и PKCE с методом S256.",
-    "OIDC_SIGNING_KEYS_REQUIRED": "Проверьте, что JWKS содержит открытый ключ подписи RS256.",
+    SIGNING_KEYS_REQUIRED: ("Проверьте, что JWKS содержит до 16 ключей с уникальными идентификаторами "
+                            "и действительными параметрами открытых ключей RS256 для подписи."),
     "KUBERNETES_READ_FAILED": "Проверьте доступ к API Kubernetes и права чтения настроенных ресурсов прокси.",
     "INSECURE_FORWARDED_HEADERS_REJECTED": "Отключите доверие заголовкам от произвольных адресов и укажите точные адреса прокси.",
     "TRUSTED_PROXY_CONFIG_DRIFT": "Сверьте доверенные адреса прокси в профиле и в настройках ingress.",
@@ -89,10 +93,41 @@ def verify_documents(profile, discovery, jwks):
     require(isinstance(methods, list) and "S256" in methods and all(isinstance(item, str) for item in methods) and
             isinstance(response_types, list) and "code" in response_types and
             all(isinstance(item, str) for item in response_types), "OIDC_PKCE_CODE_REQUIRED")
-    require(isinstance(jwks.get("keys"), list) and 0 < len(jwks["keys"]) <= 32 and
-            all(isinstance(key, dict) for key in jwks["keys"]) and
-            any(k.get("kty") == "RSA" and k.get("use", "sig") == "sig" and k.get("alg", "RS256") == "RS256"
-                and k.get("kid") and k.get("n") and k.get("e") for k in jwks["keys"]), "OIDC_SIGNING_KEYS_REQUIRED")
+    verify_signing_keys(jwks)
+
+
+def jwk_unsigned(value):
+    """Декодирует беззнаковый параметр RSA в формате JWK."""
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        return 0
+    try:
+        return int.from_bytes(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)), "big")
+    except ValueError:
+        return 0
+
+
+def verify_signing_keys(jwks):
+    """Проверяет параметры подписи и уникальность kid до запуска рабочего проверяющего."""
+    keys = jwks.get("keys")
+    require(set(jwks) == {"keys"} and isinstance(keys, list) and 0 < len(keys) <= 16,
+            SIGNING_KEYS_REQUIRED)
+    seen = set()
+    signing_key_found = False
+    for key in keys:
+        require(isinstance(key, dict), SIGNING_KEYS_REQUIRED)
+        key_id = key.get("kid")
+        require(isinstance(key_id, str) and key_id and key_id not in seen, SIGNING_KEYS_REQUIRED)
+        seen.add(key_id)
+        if key.get("alg") != "RS256" or key.get("use") != "sig":
+            continue
+        require(key.get("kty") == "RSA" and key.get("d") is None and key.get("x5u") is None,
+                SIGNING_KEYS_REQUIRED)
+        modulus = jwk_unsigned(key.get("n"))
+        exponent = jwk_unsigned(key.get("e"))
+        require(1024 <= modulus.bit_length() <= 4096 and modulus % 2 == 1
+                and 3 <= exponent < 2**31 and exponent % 2 == 1, SIGNING_KEYS_REQUIRED)
+        signing_key_found = True
+    require(signing_key_found, SIGNING_KEYS_REQUIRED)
 
 
 def verify_external_identity(profile, ca_file):
