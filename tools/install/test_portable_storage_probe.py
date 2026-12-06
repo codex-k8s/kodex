@@ -219,7 +219,7 @@ class StorageProbeTest(unittest.TestCase):
         with patch.object(wizard, "ask", side_effect=["!", "", ""]), \
              patch.object(wizard, "probe_storage", return_value=probe_result) as launch, \
              patch("sys.stdout", stdout):
-            self.assertEqual(wizard.installation_action("Действие", {"context": "fixture"}, self.state, receipt), "")
+            self.assertEqual(wizard.installation_action({"context": "fixture"}, self.state, receipt, options=("1",)), "")
         launch.assert_called_once_with({"context": "fixture"}, self.state, "original")
         self.assertIn("Маркер записан и прочитан", stdout.getvalue())
 

@@ -837,15 +837,27 @@ def show_receipt(receipt):
     print("  Проверьте вход и доступность внешних систем из Pod после установки.")
 
 
-def installation_action(label, config, state, receipt):
-    print("+ — сохранить переносимый профиль. ! — проверить выдачу временного тома.")
+def installation_action(config, state, receipt, *, options=None):
+    if options is None:
+        label = "Имя контекста"
+        choices = (config["context"],)
+        invalid = "Имя не совпало. Повторите ввод или нажмите Enter."
+    else:
+        label = "Действие"
+        choices = options
+        invalid = "Введите номер из списка или нажмите Enter."
+    if receipt is not None:
+        print("+ — сохранить переносимый профиль. ! — проверить выдачу временного тома.")
     while True:
         action = ask(label)
+        if not action or action in choices:
+            return action
+        if receipt is None or action not in ("!", "+"):
+            print(invalid)
+            continue
         if action == "!":
             interactive_storage_probe(config, state, receipt)
             continue
-        if action != "+":
-            return action
         try:
             exported = export_profile(config, state)
         except Rejected as error:
@@ -879,7 +891,7 @@ def interactive(config, state, *, portable_profile=None):
     if marker.exists() or marker.is_symlink():
         print("\n3/3  Результат предыдущей попытки")
         print("1 — сверить установку. 2 — проверить возможность продолжения. Enter — завершить.")
-        action = installation_action("Действие", config, state, receipt)
+        action = installation_action(config, state, receipt, options=("1", "2"))
         if action == "1":
             return check_installed(config, state)
         if action != "2":
@@ -889,21 +901,21 @@ def interactive(config, state, *, portable_profile=None):
             return proof
         print("Начальные задачи выполнены. Подтверждена готовность к запуску рабочих компонентов.")
         print("Перед продолжением сохраните отдельную резервную копию данных.")
-        print(f"Для продолжения введите имя контекста {config['context']}.")
-        if ask("Имя контекста") != config["context"]:
+        print(f"Для продолжения введите имя контекста {config['context']}. Enter — завершить.")
+        if installation_action(config, state, None) != config["context"]:
             return proof
         return resume_installation(config, state)
     if target_state(config)["hasInstallation"]:
         print("\n3/3  Проверка действующей установки")
         print("Для изменения установленной версии используйте её инструкцию обновления.")
         print("1 — сверить фактическую установку. Enter — завершить.")
-        if installation_action("Действие", config, state, receipt) == "1":
+        if installation_action(config, state, receipt, options=("1",)) == "1":
             return check_installed(config, state)
         return {"status": "PLANNED"}
     print("\n3/3  Применение")
     print(f"План сохранён в {saved}. Enter завершает мастер без изменений в кластере.")
     print(f"Для применения введите имя контекста {config['context']}.")
-    if installation_action("Имя контекста", config, state, receipt) != config["context"]:
+    if installation_action(config, state, receipt) != config["context"]:
         return {"status": "PLANNED"}
     return reconcile(config, state)
 
