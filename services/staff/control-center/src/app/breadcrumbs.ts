@@ -28,14 +28,19 @@ export interface BreadcrumbLabels {
   environment: string;
   newEnvironment: string;
   secrets: string;
+  organizationSecrets: string;
+  assistantEnvironment: string;
   members: string;
   roleImages: string;
+  organizationImages: string;
   roleImage: string;
+  roleImageEditor: string;
   newRoleImage: string;
   integrations: string;
   decisions: string;
   administration: string;
   providers: string;
+  personalProviders: string;
   access: string;
   audit: string;
 }
@@ -239,6 +244,22 @@ export function buildBreadcrumbs(
       ];
     case "runtime-secrets":
       return [...project, current(labels.secrets)];
+    case "system-runtime-secrets":
+      return [current(labels.organizationSecrets)];
+    case "system-assistant-environment":
+      return [current(labels.assistantEnvironment)];
+    case "system-role-images":
+      return [current(labels.organizationImages)];
+    case "system-role-image-new":
+    case "system-role-image":
+      return [
+        { label: labels.organizationImages, path: "/organization/role-images" },
+        current(
+          context.routeName === "system-role-image-new"
+            ? labels.newRoleImage
+            : labels.roleImageEditor,
+        ),
+      ];
     case "role-images":
       return [...project, current(labels.roleImages)];
     case "role-image-new":
@@ -281,6 +302,8 @@ export function buildBreadcrumbs(
         { label: labels.administration, path: "/administration" },
         current(labels.providers),
       ];
+    case "personal-provider-accounts":
+      return [current(labels.personalProviders)];
     case "audit":
       return [
         { label: labels.administration, path: "/administration" },

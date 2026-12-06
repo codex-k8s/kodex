@@ -27,9 +27,13 @@ const labels: BreadcrumbLabels = {
   environment: "Окружение",
   newEnvironment: "Новое окружение",
   secrets: "Секреты",
+  organizationSecrets: "Общесистемные секреты",
+  assistantEnvironment: "Окружение помощника",
   members: "Участники",
   roleImages: "Образы ИИ-сотрудников",
+  organizationImages: "Общесистемные образы",
   roleImage: "Образ ИИ-сотрудника",
+  roleImageEditor: "Настройка образа",
   newRoleImage: "Новый образ",
   integrations: "Интеграции",
   decisions: "Решения",
@@ -37,6 +41,7 @@ const labels: BreadcrumbLabels = {
   access: "Участники и доступ",
   audit: "Аудит и диагностика",
   providers: "Учётные записи моделей",
+  personalProviders: "Мои аккаунты моделей",
 };
 
 describe("breadcrumbs", () => {
@@ -48,8 +53,22 @@ describe("breadcrumbs", () => {
     ["organization-environments", "Окружения"],
     ["organization-secrets", "Секреты"],
     ["organization-members", "Участники"],
+    ["system-runtime-secrets", "Общесистемные секреты"],
+    ["system-assistant-environment", "Окружение помощника"],
+    ["system-role-images", "Общесистемные образы"],
+    ["personal-provider-accounts", "Мои аккаунты моделей"],
   ])("показывает глобальный каталог %s", (routeName, label) => {
     expect(buildBreadcrumbs({ routeName }, labels)).toEqual([{ label }]);
+  });
+
+  it.each([
+    ["system-role-image-new", "Новый образ"],
+    ["system-role-image", "Настройка образа"],
+  ])("ведёт из %s в общесистемный каталог образов", (routeName, label) => {
+    expect(buildBreadcrumbs({ routeName }, labels)).toEqual([
+      { label: "Общесистемные образы", path: "/organization/role-images" },
+      { label },
+    ]);
   });
 
   it.each(["configuration-catalog", "configuration"])(
