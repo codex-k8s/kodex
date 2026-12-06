@@ -56,7 +56,7 @@ output_directory=$GOBIN
 export GOENV=off GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 GOFLAGS='' GOMAXPROCS=4
 export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
 export GOPRIVATE='' GONOPROXY='' GONOSUMDB='' GOINSECURE='' GOAUTH=off
-[ "$(go env GOVERSION)" = go1.26.10 ] || fail GO_TOOLCHAIN_MISMATCH
+[ "$(go env GOVERSION)" = go1.26.11 ] || fail GO_TOOLCHAIN_MISMATCH
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/kodex-go-tool.XXXXXXXX") || fail TEMPORARY_DIRECTORY_FAILED
 trap 'rm -rf "$scratch"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -100,7 +100,7 @@ version_at_least() {
 }
 
 run_go MODULE_INITIALIZATION_FAILED mod init kodex.local/runner-tool
-run_go MODULE_SELECTION_FAILED mod edit -go=1.26.10 "-require=$module@$version"
+run_go MODULE_SELECTION_FAILED mod edit -go=1.26.11 "-require=$module@$version"
 if [ -n "$kubernetes_staging" ]; then
   set -- mod edit
   for staging_module in $kubernetes_staging; do
@@ -143,7 +143,7 @@ run_go TOOL_BUILD_FAILED "$@" "$package"
 run_go BUILD_METADATA_FAILED version -m "$scratch/$binary"
 cp "$scratch/go-output" "$scratch/metadata"
 awk -v module="$module" -v version="$version" -v package="$package" '
-  NR == 1 {if ($NF != "go1.26.10") exit 1}
+  NR == 1 {if ($NF != "go1.26.11") exit 1}
   $1 == "path" && $2 == package {path = 1}
   $1 == "mod" && $2 == module && $3 == version {selected = 1}
   $1 == "=>" {exit 1}

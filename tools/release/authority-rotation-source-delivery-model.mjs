@@ -1,7 +1,7 @@
 import {materializeAuthorityJobDefaults} from './authority-job-defaults.mjs';
 import {fingerprint} from './scoped-release.mjs';
 
-export const authorityGoImage='docker.io/library/golang:1.26.10-alpine@sha256:87c65a688975c0b1d4585d204874c45ca78354670e3a5f11368c5a492303d696';
+export const authorityGoImage='docker.io/library/golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab';
 export const authorityModule='services/internal/internal-rpc-authority';
 const sourceCommand=['/workspace/tools/dev/run-go-hot-reload.sh'];
 const jobCommand=['/workspace/tools/dev/run-go-command.sh'];

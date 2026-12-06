@@ -1,6 +1,6 @@
 module github.com/codex-k8s/kodex/tools/managed-ssh-helper
 
-go 1.26.10
+go 1.26.11
 
 require (
 	github.com/codex-k8s/kodex/libs/go/managedssh v0.0.0

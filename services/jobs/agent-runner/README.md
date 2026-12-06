@@ -226,13 +226,13 @@ fixture image (скачивание внутри теста запрещено):
 ```sh
 executor_fixture_dir=$(mktemp -d /tmp/kodex-executor-fixture.XXXXXX)
 trap 'rm -rf "$executor_fixture_dir"' EXIT
-CGO_ENABLED=0 GOTOOLCHAIN=go1.26.10 \
+CGO_ENABLED=0 GOTOOLCHAIN=go1.26.11 \
   go -C services/jobs/agent-runner test -c \
   -o "$executor_fixture_dir/executor.test" ./internal/managedworkspace
 chmod 0555 "$executor_fixture_dir/executor.test"
 KODEX_TEST_EXECUTOR_CONTAINERS=1 \
 KODEX_TEST_EXECUTOR_BINARY="$executor_fixture_dir/executor.test" \
-GOTOOLCHAIN=go1.26.10 go -C services/jobs/agent-runner test -count=1 \
+GOTOOLCHAIN=go1.26.11 go -C services/jobs/agent-runner test -count=1 \
   -timeout=180s -run '^TestNativeExecutorSIGTERMQuiescence$' -v ./internal/opencode
 ```
 
@@ -249,7 +249,7 @@ SHA256 `7df4e4136301f16589b0f30bf91a61380fca5f8ef22dd36570f5ebe1d4ec802c`:
 
 ```sh
 KODEX_TEST_OPENCODE_BINARY=/absolute/private/path/opencode \
-GOTOOLCHAIN=go1.26.10 go -C services/jobs/agent-runner test -race -count=1 \
+GOTOOLCHAIN=go1.26.11 go -C services/jobs/agent-runner test -race -count=1 \
   -timeout=120s -v ./internal/opencode \
   -run '^TestNative(AbortClosesInterruptedToolBeforeExport|LifecycleCancellationRetainsJoinedExport)$'
 ```
@@ -260,7 +260,7 @@ Model/MCP в этой проверке synthetic; hosted credentials и внеш
 
 ## Обновление зависимостей полного образа
 
-Compiler и builder stages закреплены на Go1.26.10; Node.js24.22.1 задаётся
+Compiler и builder stages закреплены на Go1.26.11; Node.js24.22.1 задаётся
 через digest образа. Обновление выполняется согласованно с host installer,
 встроенным Go guard и release capability tools. `build-go-tool.sh` пересобирает
 CLI с нижними границами уязвимых зависимостей только для уже присутствующих

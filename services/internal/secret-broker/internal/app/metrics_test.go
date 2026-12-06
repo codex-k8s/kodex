@@ -41,7 +41,8 @@ func TestMetricsSubsystemProducesValidPrometheusNames(t *testing.T) {
 func TestSecretBrokerOwnerOperationsIncludeFailureAndRecovery(t *testing.T) {
 	t.Parallel()
 	operations := controlplaneclient.SecretBrokerOperations()
-	if len(operations) != 43 ||
+	if len(operations) != 44 ||
+		operations["platform.runtime.kubernetes.file.prepare"] != controlplanev1.ManagedKubernetesOwnerService_PrepareManagedKubernetesFileInput_FullMethodName ||
 		operations["platform.runtime.kubernetes.health.begin"] != controlplanev1.ManagedKubernetesOwnerService_BeginManagedKubernetesHealthProbe_FullMethodName ||
 		operations["platform.runtime.kubernetes.health.complete"] != controlplanev1.ManagedKubernetesOwnerService_CompleteManagedKubernetesHealthProbe_FullMethodName ||
 		operations["platform.runtime.kubernetes.setup.resolve"] != controlplanev1.ManagedKubernetesIdentitySetupService_ResolveManagedKubernetesIdentityUpload_FullMethodName ||

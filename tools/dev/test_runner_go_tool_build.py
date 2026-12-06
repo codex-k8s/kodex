@@ -20,7 +20,7 @@ with (root / "calls").open("a") as stream:
         "private":os.environ.get("GOPRIVATE"), "insecure":os.environ.get("GOINSECURE"),
         "gomaxprocs":os.environ.get("GOMAXPROCS")}) + "\n")
 if args == ["env", "GOVERSION"]:
-    print(os.environ.get("FIXTURE_GO_VERSION", "go1.26.10")); sys.exit()
+    print(os.environ.get("FIXTURE_GO_VERSION", "go1.26.11")); sys.exit()
 if args[:2] == ["mod", "init"]:
     for name in ("identity", "constraints", "dependencies"):
         (root / name).unlink(missing_ok=True)
@@ -63,7 +63,7 @@ if args == ["mod", "verify"]:
 if args[:1] == ["build"]:
     pathlib.Path(args[args.index("-o") + 1]).write_text("synthetic binary"); sys.exit()
 if args[:2] == ["version", "-m"]:
-    print(args[-1], os.environ.get("FIXTURE_BINARY_GO", "go1.26.10"))
+    print(args[-1], os.environ.get("FIXTURE_BINARY_GO", "go1.26.11"))
     module, version = json.loads((root / "identity").read_text())
     print("\tpath\t" + (root / "package").read_text())
     print("\tmod\t" + module + "\t" + os.environ.get("FIXTURE_BINARY_VERSION", version) + "\th1:fixture")

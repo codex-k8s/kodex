@@ -1,6 +1,6 @@
 module github.com/codex-k8s/kodex/libs/go/controlplaneapi
 
-go 1.26.10
+go 1.26.11
 
 require (
 	google.golang.org/grpc v1.83.2

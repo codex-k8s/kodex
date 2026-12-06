@@ -1,6 +1,6 @@
 module github.com/codex-k8s/kodex/services/external/egress-gateway
 
-go 1.26.10
+go 1.26.11
 
 replace github.com/codex-k8s/kodex/libs/go/serviceruntime => ../../../libs/go/serviceruntime
 

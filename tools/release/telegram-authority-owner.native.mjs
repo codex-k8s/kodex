@@ -43,7 +43,7 @@ for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{cleanup();proc
 try{
  assert.equal(statfsSync(directory).type,0x01021994,'native overlay directory must use tmpfs');
  const source=readFileSync(join(root,relative),'utf8');assert.equal(sha(source),expectedSHA,'native overlay source pin changed');assert.equal(source.split(marker).length,2,'native overlay marker is not unique');
- const go=process.env.KODEX_NATIVE_GO??'go';assert.match(run(go,['version']),/^go version go1\.26\.10 /,'native proof requires Go1.26.10');
+ const go=process.env.KODEX_NATIVE_GO??'go';assert.match(run(go,['version']),/^go version go1\.26\.11 /,'native proof requires Go1.26.11');
  for(const key of ['GOCACHE','GOTMPDIR','TMPDIR']){const path=process.env[key];assert.ok(path&&resolve(path).startsWith('/tmp/'),`${key} must use a private RAM directory`);const info=statSync(path);assert.ok(info.isDirectory()&&info.uid===process.getuid()&&(info.mode&0o077)===0,`${key} must be owned mode0700`);assert.equal(statfsSync(path).type,0x01021994,`${key} must use tmpfs`);}
  const overlayPath=join(directory,'overlay.json'),copied=join(directory,'rotation_operation_component_test.go'),output=join(directory,'wire.json');
  const helper=`
@@ -102,7 +102,7 @@ func captureTelegramOwnerWire(t *testing.T, ctx context.Context, connection *pgx
    registry:{sourceRevision:proof.currentStatus.registryRevision,sourceDigestSHA256:proof.currentStatus.registrySourceDigestSHA256}};
   validateAuthorityDistributePrecondition(proof.beforeObserver,rotation);
   validateAuthorityDistributePostcondition(proof.beforeObserver,proof.afterObserver,rotation);
-  summary={schema:'kodex.authority-distribute-status-native-proof/v1',result:'PASS',go:'1.26.10',postgres:image,oldDefinitionSHA256:proof.before.definitionSHA256,newDefinitionSHA256:proof.after.definitionSHA256,
+  summary={schema:'kodex.authority-distribute-status-native-proof/v1',result:'PASS',go:'1.26.11',postgres:image,oldDefinitionSHA256:proof.before.definitionSHA256,newDefinitionSHA256:proof.after.definitionSHA256,
    functionIdentityRetained:true,observerSQLSHA256:sha(readFileSync(join(root,'tools/release/authority-distribute-status-migration-state.sql'))),ledgerSHA256:proof.ledgerSHA256,negativeBindings:proof.negativeBindings,operationPublications:0,actualReadbacks:0,wireSHA256:sha(wireBytes),elapsedMS:Date.now()-started};
  }else{
  assert.deepEqual(Object.keys(proof).sort(),['goDTO','lateSQL','sqlRaw']);
@@ -110,7 +110,7 @@ func captureTelegramOwnerWire(t *testing.T, ctx context.Context, connection *pgx
  assert.match(proof.sqlRaw.previousNotAfter,/\.[0-9]{1,6}\+00:00$/);assert.match(proof.goDTO.previousNotAfter,/Z$/);
  validateTelegramOwnerHistory(proof.sqlRaw,proof.goDTO);validateTelegramOwnerHistory(proof.goDTO,proof.lateSQL);
  assert.equal(sha(readFileSync(join(root,relative))),expectedSHA,'source Go changed');
- summary={schema:'kodex.telegram-authority-owner-native-proof/v1',result:'PASS',go:'1.26.10',postgres:image,sourceSHA256:expectedSHA,wireSHA256:sha(wireBytes),representations:['SQL_RAW','ACTUAL_GO_DTO_JSON','LATE_SQL'],elapsedMS:Date.now()-started};
+ summary={schema:'kodex.telegram-authority-owner-native-proof/v1',result:'PASS',go:'1.26.11',postgres:image,sourceSHA256:expectedSHA,wireSHA256:sha(wireBytes),representations:['SQL_RAW','ACTUAL_GO_DTO_JSON','LATE_SQL'],elapsedMS:Date.now()-started};
  }
 }finally{cleanup();}
 console.log(JSON.stringify({...summary,containerJoined:true}));

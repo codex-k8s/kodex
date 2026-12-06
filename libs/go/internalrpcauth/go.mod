@@ -1,6 +1,6 @@
 module github.com/codex-k8s/kodex/libs/go/internalrpcauth
 
-go 1.26.10
+go 1.26.11
 
 require (
 	github.com/gowebpki/jcs v1.0.1

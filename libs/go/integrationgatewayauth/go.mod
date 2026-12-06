@@ -1,6 +1,6 @@
 module github.com/codex-k8s/kodex/libs/go/integrationgatewayauth
 
-go 1.26.10
+go 1.26.11
 
 require (
 	github.com/codex-k8s/kodex/libs/go/internalrpcauth v0.0.0

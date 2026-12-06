@@ -8,14 +8,14 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-BUILDER = 'docker.io/library/golang:1.26.10-alpine@sha256:87c65a688975c0b1d4585d204874c45ca78354670e3a5f11368c5a492303d696'
+BUILDER = 'docker.io/library/golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab'
 STALE = 'docker.io/library/golang:1.26.6-alpine@sha256:' + 'a' * 64
 
 
 def dockerfile(builder=BUILDER, checked=True):
     """Минимальный synthetic stage не собирает исходники и не получает credentials."""
     return (f'FROM {builder} AS build\nENV GOTOOLCHAIN=local\n' +
-            ('RUN test "$(go env GOVERSION)" = "go1.26.10"\n' if checked else ''))
+            ('RUN test "$(go env GOVERSION)" = "go1.26.11"\n' if checked else ''))
 
 
 class Tests(unittest.TestCase):
@@ -25,7 +25,7 @@ class Tests(unittest.TestCase):
             root = Path(temporary)
             for name in ('scripts', 'libs/go', 'services/synthetic', 'infra/admission-tools', 'bin'):
                 (root / name).mkdir(parents=True, exist_ok=True)
-            (root / 'go.mod').write_text('module example.invalid/synthetic\n\ngo 1.26.10\n')
+            (root / 'go.mod').write_text('module example.invalid/synthetic\n\ngo 1.26.11\n')
             target = root / 'scripts/check-go-toolchain.sh'
             target.write_bytes((ROOT / 'scripts/check-go-toolchain.sh').read_bytes())
             (root / 'services/synthetic/Dockerfile').write_text(dockerfile())
@@ -33,7 +33,7 @@ class Tests(unittest.TestCase):
             selected.parent.mkdir(parents=True, exist_ok=True)
             selected.write_text(content)
             go = root / 'bin/go'
-            go.write_text('#!/bin/sh\n[ "$#" -eq 2 ] && [ "$1" = env ] && [ "$2" = GOVERSION ] || exit 91\nprintf "go1.26.10\\n"\n')
+            go.write_text('#!/bin/sh\n[ "$#" -eq 2 ] && [ "$1" = env ] && [ "$2" = GOVERSION ] || exit 91\nprintf "go1.26.11\\n"\n')
             go.chmod(0o700)
             rg = shutil.which('rg')
             self.assertIsNotNone(rg)

@@ -28,12 +28,12 @@ with (root / "calls").open("a") as out: out.write(json.dumps(args) + "\n")
 if pathlib.Path(sys.argv[0]).name == "apk":
     assert args == ["add", "--no-cache", "ca-certificates", "git"]; sys.exit()
 if args == ["env", "GOVERSION"]:
-    print(os.environ.get("FIXTURE_GO", "go1.26.10")); sys.exit()
+    print(os.environ.get("FIXTURE_GO", "go1.26.11")); sys.exit()
 if args[:2] == ["mod", "init"]:
     sys.exit()
 if args[:2] == ["mod", "edit"]:
     requirements = [a.removeprefix("-require=").rsplit("@", 1) for a in args if a.startswith("-require=")]
-    if "-go=1.26.10" in args:
+    if "-go=1.26.11" in args:
         assert len(requirements) == 1
         (root / "identity").write_text(json.dumps(requirements[0]))
         (root / "staging").write_text("{}")
@@ -88,14 +88,14 @@ if args[:1] == ["build"]:
     assert os.environ["GOSUMDB"] == "sum.golang.org"
     target = pathlib.Path(args[args.index("-o") + 1])
     runtime = {"gh": "gh version 2.95.0",
-               "kubectl": '{\n  "clientVersion": {\n    "gitVersion": "v1.36.2",\n    "goVersion": "go1.26.10"\n  }\n}',
-               "helm": "v4.2.1 go1.26.10"}[binary]
+               "kubectl": '{\n  "clientVersion": {\n    "gitVersion": "v1.36.2",\n    "goVersion": "go1.26.11"\n  }\n}',
+               "helm": "v4.2.1 go1.26.11"}[binary]
     target.write_text("#!" + sys.executable + "\nimport os, sys\n"
                       + "print(" + repr(runtime) + " if not os.environ.get('FIXTURE_RUNTIME_WRONG') else 'wrong')\n"
                       + "sys.exit(1 if os.environ.get('FIXTURE_RUNTIME_FAIL') else 0)\n")
     sys.exit()
 if args[:2] == ["version", "-m"]:
-    print(args[-1] + ": " + os.environ.get("FIXTURE_BINARY_GO", "go1.26.10"))
+    print(args[-1] + ": " + os.environ.get("FIXTURE_BINARY_GO", "go1.26.11"))
     print("\tpath\t" + (root / "package").read_text())
     print("\tmod\t" + module + "\t" + os.environ.get("FIXTURE_BINARY_VERSION", version) + "\th1:synthetic")
     deps = json.loads((root / "dependencies").read_text())
@@ -190,7 +190,7 @@ class PlatformCLI(unittest.TestCase):
         self.assertNotIn("runner-build", self.stage)
         self.assertNotIn("toolchain-build", self.stage)
         self.assertIn("ENV GOTOOLCHAIN=local", dockerfile.split(" AS build\n", 1)[1].split("\nFROM ", 1)[0])
-        self.assertIn("golang:1.26.10-alpine@sha256:", dockerfile.splitlines()[0])
+        self.assertIn("golang:1.26.11-alpine@sha256:", dockerfile.splitlines()[0])
         self.assertIn("COPY --from=platform-cli-build --chmod=0555 /out/kodex-platform/ /usr/local/bin/", dockerfile)
         for removed in ("cli/cli/releases/download/", "https://dl.k8s.io/release/",
                         "https://get.helm.sh/", "gh_arch", "kubectl_arch", "helm_arch"):

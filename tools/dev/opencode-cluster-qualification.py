@@ -69,7 +69,7 @@ def build_environment(environ):
     """Синтетическая Go-сборка не наследует credentials и настройки чужих профилей."""
     allowed = ('PATH', 'HOME', 'TMPDIR', 'XDG_CACHE_HOME', 'GOPATH', 'GOMODCACHE', 'GOCACHE')
     result = {key: environ[key] for key in allowed if key in environ}
-    result.update(GOENV='off', GOWORK='off', GOTOOLCHAIN='go1.26.10', CGO_ENABLED='0', GOOS='linux', GOARCH='amd64')
+    result.update(GOENV='off', GOWORK='off', GOTOOLCHAIN='go1.26.11', CGO_ENABLED='0', GOOS='linux', GOARCH='amd64')
     return result
 
 

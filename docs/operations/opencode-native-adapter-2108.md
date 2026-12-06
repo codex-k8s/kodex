@@ -4,8 +4,8 @@ title: Квалификация нативного адаптера OpenCode
 type: runbook
 status: approved
 owner: developer
-version: 1.0.0
-updated: 2026-11-11
+version: 1.0.1
+updated: 2026-12-06
 ---
 
 # Нативный адаптер OpenCode
@@ -82,7 +82,7 @@ LITELLM transport добавляет квалифицированный read/wri
 
 ```sh
 KODEX_TEST_OPENCODE_BINARY=/absolute/path/to/qualified/opencode \
-  GOTOOLCHAIN=go1.26.10 GOMAXPROCS=2 make test-opencode-native
+  GOTOOLCHAIN=go1.26.11 GOMAXPROCS=2 make test-opencode-native
 ```
 
 Требуется Linux amd64 для закреплённого baseline asset. Без явно выбранного

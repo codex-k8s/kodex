@@ -29,7 +29,7 @@ func TestMainFailsOnCancelledLifecycleFailure(t *testing.T) {
 		t.Fatal("create isolated app port")
 	}
 	files := map[string][]byte{
-		"go.mod":              []byte("module github.com/codex-k8s/kodex/services/external/integration-gateway\n\ngo 1.26.10\n"),
+		"go.mod":              []byte("module github.com/codex-k8s/kodex/services/external/integration-gateway\n\ngo 1.26.11\n"),
 		"main.go":             source,
 		"internal/app/app.go": []byte("package app\nimport(\"context\";\"errors\")\nfunc Run(context.Context,context.Context,string)error{go func(){select{}}();return errors.Join(context.Canceled,errors.New(\"synthetic unjoined work\"))}\n"),
 	}
