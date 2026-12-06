@@ -144,7 +144,9 @@ test("WebSocket обновляет подписку и сохраняет чер
       if (url.pathname.endsWith("/interaction-deliveries"))
         return route.fulfill({ json: { items: [] } });
       if (url.pathname === "/api/v1/integration-connections")
-        return route.fulfill({ json: { items: [connection] } });
+        return route.fulfill({
+          json: { items: [connection], nextPageToken: "" },
+        });
     }
     if (url.pathname.startsWith("/api/")) {
       failures.push(`Unexpected request ${url.pathname}`);
