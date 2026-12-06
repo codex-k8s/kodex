@@ -45,6 +45,14 @@ class WizardTest(unittest.TestCase):
                        "render_sha256": "f" * 64}
         self.candidate = {"status": "PLANNED", "sourceSHA": "1" * 40, "schemaHeads": HEADS, "storage": STORAGE}
 
+    def stage_contexts(self, path, current, *names):
+        wizard.write_json(path, {
+            "apiVersion": "v1", "kind": "Config", "current-context": current,
+            "clusters": [{"name": "synthetic", "cluster": {"server": "https://127.0.0.1:9"}}],
+            "users": [{"name": "synthetic", "user": {}}],
+            "contexts": [{"name": name, "context": {"cluster": "synthetic", "user": "synthetic"}} for name in names],
+        })
+
     def stage_render(self, identity, tls):
         profile = {"version": 1, "identity": copy.deepcopy((BUNDLED if identity == "bundled" else EXTERNAL)["identity"]),
                    "public_tls": copy.deepcopy((BUNDLED if tls == "managed" else EXTERNAL)["public_tls"])}
@@ -261,7 +269,7 @@ class WizardTest(unittest.TestCase):
         profile = wizard.portable_profile_for(config, candidate)
         different = self.state / "different-render.yaml"
         different.write_text("kind: List\n")
-        Path(config["kubeconfig"]).touch(mode=0o600)
+        self.stage_contexts(Path(config["kubeconfig"]), "default", "default", "disposable")
         Path(config["oidc_ca_file"]).touch(mode=0o600)
         answers = [str(different), config["render"], "relative-kubeconfig", config["kubeconfig"],
                    "disposable", str(self.state / "missing-ca.pem"), config["oidc_ca_file"],
@@ -286,7 +294,7 @@ class WizardTest(unittest.TestCase):
         render.write_text("kind: List\nitems: []\n")
         digest = wizard.checksum(render.read_bytes())
         kubeconfig = self.state / "kubeconfig-fixture"
-        kubeconfig.touch(mode=0o600)
+        self.stage_contexts(kubeconfig, "disposable", "disposable")
         public_kubeconfig = self.state / "public-kubeconfig-fixture"
         public_kubeconfig.touch(mode=0o600)
         public_kubeconfig.chmod(0o644)
@@ -308,6 +316,34 @@ class WizardTest(unittest.TestCase):
         self.assertTrue(any("файл render.yaml недоступен" in message.lower() for message in messages))
         self.assertTrue(any("64 строчных шестнадцатеричных" in message for message in messages))
         self.assertTrue(any("отличается от суммы файла" in message for message in messages))
+
+    def test_interactive_context_selection_retries_and_uses_current_context(self):
+        malformed = self.state / "malformed"
+        malformed.touch(mode=0o600)
+        malformed.write_text("invalid: [")
+        empty = self.state / "empty"
+        self.stage_contexts(empty, "")
+        kubeconfig = Path(self.config["kubeconfig"])
+        unsafe_name = "bad\x1b[2J\x00extra"
+        self.stage_contexts(kubeconfig, "fixture", "alternate", "fixture", unsafe_name)
+        answers = [str(malformed), str(empty), str(kubeconfig), "fixutre", ""]
+        with patch.object(wizard, "ask", side_effect=answers) as ask, patch("builtins.print") as output:
+            target = wizard.collect_kubernetes_target()
+        self.assertEqual(target, {"context": "fixture", "kubeconfig": str(kubeconfig)})
+        self.assertEqual(ask.call_args_list, [call("Абсолютный путь к kubeconfig")] * 3 +
+                         [call("Имя контекста Kubernetes (Enter — fixture)")] * 2)
+        output.assert_any_call("  alternate")
+        output.assert_any_call("  fixture")
+        output.assert_any_call("Контекст с таким именем отсутствует в выбранном kubeconfig.")
+        self.assertFalse(any("extra" in item.args[0] for item in output.call_args_list))
+
+    def test_interactive_context_without_valid_current_requires_an_explicit_choice(self):
+        kubeconfig = Path(self.config["kubeconfig"])
+        self.stage_contexts(kubeconfig, "missing", "alternate")
+        with patch.object(wizard, "ask", side_effect=[str(kubeconfig), "", "alternate"]) as ask, patch("builtins.print"):
+            target = wizard.collect_kubernetes_target()
+        self.assertEqual(target["context"], "alternate")
+        self.assertEqual(ask.call_args_list[1:], [call("Имя контекста Kubernetes")] * 2)
 
     def test_tampered_render_and_wrong_profile_rejected(self):
         valid = self.stage_render("bundled", "managed")
