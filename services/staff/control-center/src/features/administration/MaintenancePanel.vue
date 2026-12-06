@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Copy } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
@@ -21,6 +22,20 @@ const saving = ref(false);
 const refreshing = ref(false);
 const uncertain = ref(false);
 const problem = ref<AppProblem>();
+const copyingVersion = ref(false);
+const copiedVersion = ref<{ version: number; copied: boolean }>();
+const maintenanceVersion = computed(() => {
+  const { enabled, version } = props.state;
+  if (
+    enabled &&
+    !saving.value &&
+    !uncertain.value &&
+    Number.isSafeInteger(version) &&
+    version > 0
+  )
+    return version;
+  return undefined;
+});
 const actionLabel = computed(() =>
   t(
     props.state.enabled
@@ -32,6 +47,23 @@ let refreshTimer: ReturnType<typeof setTimeout>;
 let refreshRequested = false;
 let mounted = true;
 let expectedMode: boolean | undefined;
+
+async function copyMaintenanceVersion(): Promise<void> {
+  const version = maintenanceVersion.value;
+  if (version === undefined || copyingVersion.value) return;
+  copiedVersion.value = undefined;
+  copyingVersion.value = true;
+  let copied: boolean;
+  try {
+    await navigator.clipboard.writeText(String(version));
+    copied = true;
+  } catch {
+    copied = false;
+  }
+  copyingVersion.value = false;
+  if (mounted && maintenanceVersion.value === version)
+    copiedVersion.value = { version, copied };
+}
 
 function scheduleRefresh(): void {
   if (!mounted || !refreshRequested || refreshing.value || saving.value) return;
@@ -169,6 +201,35 @@ onBeforeUnmount(() => {
         <dt>{{ $t("administration.maintenance.queued") }}</dt>
         <dd>{{ state.queuedRuns ?? "—" }}</dd>
       </div>
+      <div>
+        <dt>{{ $t("administration.maintenance.version") }}</dt>
+        <dd class="maintenance-version-value">
+          <code>{{ maintenanceVersion ?? "—" }}</code>
+          <button
+            v-if="maintenanceVersion !== undefined"
+            class="icon-button"
+            type="button"
+            :aria-label="$t('administration.maintenance.copyVersion')"
+            :title="$t('administration.maintenance.copyVersion')"
+            :disabled="copyingVersion"
+            @click="copyMaintenanceVersion"
+          >
+            <Copy :size="16" aria-hidden="true" />
+          </button>
+          <span
+            v-if="copiedVersion && copiedVersion.version === maintenanceVersion"
+            class="maintenance-copy-feedback"
+          >
+            {{
+              $t(
+                copiedVersion.copied
+                  ? "administration.maintenance.versionCopied"
+                  : "administration.maintenance.versionCopyFailed",
+              )
+            }}
+          </span>
+        </dd>
+      </div>
     </dl>
     <ProblemNotice v-if="problem" :problem="problem" compact />
     <footer>
@@ -212,6 +273,16 @@ onBeforeUnmount(() => {
 }
 .maintenance-panel dd {
   font-weight: 600;
+}
+.maintenance-version-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.maintenance-copy-feedback {
+  font-size: 0.875rem;
+  font-weight: 400;
 }
 .maintenance-panel footer {
   display: flex;
