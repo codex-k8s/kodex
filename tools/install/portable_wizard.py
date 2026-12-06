@@ -781,18 +781,21 @@ def interactive(config, state, *, portable_profile=None):
             return proof
         print("Начальные задачи выполнены. Подтверждена готовность к запуску рабочих компонентов.")
         print("Перед продолжением сохраните отдельную резервную копию данных.")
-        if ask(f"Для продолжения введите имя контекста {config['context']}") != config["context"]:
+        print(f"Для продолжения введите имя контекста {config['context']}.")
+        if ask("Имя контекста") != config["context"]:
             return proof
         return resume_installation(config, state)
     if target_state(config)["hasInstallation"]:
         print("\n3/3  Проверка действующей установки")
         print("Для изменения установленной версии используйте её инструкцию обновления.")
-        if installation_action("Enter — завершить, 1 — сверить фактическую установку", config, state) == "1":
+        print("1 — сверить фактическую установку. Enter — завершить.")
+        if installation_action("Действие", config, state) == "1":
             return check_installed(config, state)
         return {"status": "PLANNED"}
     print("\n3/3  Применение")
     print(f"План сохранён в {saved}. Enter завершает мастер без изменений в кластере.")
-    if installation_action(f"Для применения введите имя контекста {config['context']}", config, state) != config["context"]:
+    print(f"Для применения введите имя контекста {config['context']}.")
+    if installation_action("Имя контекста", config, state) != config["context"]:
         return {"status": "PLANNED"}
     return reconcile(config, state)
 
