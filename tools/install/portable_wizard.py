@@ -21,6 +21,7 @@ import yaml
 import bootstrap_completion
 import clamav_profile
 import image_policy_inputs
+import portable_storage_probe as storage_probe
 from portable_preflight import DEPENDENCY_FAILURE_HELP, PREFLIGHT_REJECTION
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -110,8 +111,16 @@ def input_bytes(config, name, limit, *, private=False):
         raise Rejected(f"{name.upper()}_FILE_UNAVAILABLE") from None
 
 
-def write_json(path, value):
-    require(not path.exists() and not path.is_symlink(), "RECEIPT_ALREADY_EXISTS")
+def sync_directory(path):
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def write_json(path, value, *, replace=False):
+    require(not path.is_symlink() and (replace or not path.exists()), "RECEIPT_ALREADY_EXISTS")
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
         temporary = Path(stream.name)
         try:
@@ -120,6 +129,7 @@ def write_json(path, value):
             stream.flush()
             os.fsync(stream.fileno())
             os.replace(temporary, path)
+            sync_directory(path.parent)
         finally:
             temporary.unlink(missing_ok=True)
 
@@ -522,6 +532,99 @@ def load_preflight(config, state):
     return receipt
 
 
+
+def probe_image(config, candidate):
+    raw = verified_render(config)
+    require(candidate["renderSHA256"] == config["render_sha256"], "PREFLIGHT_PLAN_MISMATCH")
+    images = [container["image"] for resource in yaml.safe_load_all(raw) if resource is not None and
+              resource["kind"] == "StatefulSet" and resource["metadata"].get("namespace") == "kodex-system" and
+              resource["metadata"]["name"] == "kodex-postgresql"
+              for container in resource["spec"]["template"]["spec"]["containers"] if container["name"] == "postgresql"]
+    require(len(images) == 1 and images[0] in candidate["images"] and storage_probe.IMAGE.fullmatch(images[0]),
+            "STORAGE_PROBE_IMAGE_UNAVAILABLE")
+    return images[0]
+
+
+def probe_storage(config, state, selected=None):
+    receipt = load_preflight(config, state)
+    journal = state / storage_probe.ACTIVE
+    recovering = journal.exists() or journal.is_symlink()
+    with sealed_connection(config) as (pinned, fingerprints):
+        cluster_uid = namespace_uid(pinned, "kube-system")
+        connection = fingerprints | {"clusterUID": cluster_uid}
+        require(all(receipt["target"][key] == value for key, value in connection.items()),
+                "STORAGE_PROBE_TARGET_CHANGED")
+        kube = storage_probe.Kubernetes(pinned)
+        if recovering:
+            data = read_json(journal)
+            require(data["connection"] == connection and (selected is None or selected == data["storageClass"]),
+                    "STORAGE_PROBE_RECOVERY_MISMATCH")
+        else:
+            candidate = receipt["plan"]
+            image = probe_image(config, candidate)
+            storage = check_storage(pinned, candidate["storage"])
+            verify_storage_receipt(receipt["preflight"], storage)
+            classes = storage["storageClassUIDs"]
+            if selected is None and len(classes) == 1:
+                selected, = classes
+            require(selected in classes, "STORAGE_PROBE_CLASS_SELECTION_REQUIRED")
+            resource = kube.get("StorageClass", selected)
+            require(resource is not None, "STORAGE_PROBE_CLASS_CHANGED")
+            settings = storage_probe.source_settings(resource, selected, classes[selected],
+                                                     storage["storageClassDetails"][selected])
+            data = storage_probe.new_attempt(connection, selected, classes[selected], settings)
+            write_json(journal, data)
+        probe = storage_probe.Probe(kube, journal, data, lambda path, value: write_json(path, value, replace=True))
+        if not recovering:
+            try:
+                probe.measure(settings, image)
+            except storage_probe.ProbeError as error:
+                probe.fail(str(error))
+            except KeyboardInterrupt:
+                probe.fail("STORAGE_PROBE_INTERRUPTED")
+                raise
+        result = probe.finish(recovered=recovering)
+        archived = state / f"storage-probe-{data['attempt']}.json"
+        require(not archived.exists() and not archived.is_symlink(), "RECEIPT_ALREADY_EXISTS")
+        os.rename(journal, archived)
+        sync_directory(state)
+        return result | {"receipt": str(archived)}
+
+
+def interactive_storage_probe(config, state, receipt):
+    if (state / storage_probe.ACTIVE).exists():
+        print("Будет проверена и очищена предыдущая проба. Новая проба не начнётся.")
+        selected = None
+    else:
+        details = receipt["preflight"].get("storageClassDetails", {})
+        choices = {name: name for name, row in sorted(details.items()) if row["reclaimPolicy"] == "Delete" and
+                   row["provisioner"] not in (None, "", "kubernetes.io/no-provisioner")}
+        if not choices:
+            print("В плане нет подходящего динамического класса с политикой удаления Delete.")
+            return
+        selected = next(iter(choices)) if len(choices) == 1 else choose("Класс хранения", choices)
+        print(f"Мастер создаст в контексте {config['context']} временный том 64 МиБ для класса {selected}. "
+              "После записи и чтения пробные ресурсы будут удалены.")
+    if ask("Enter — продолжить, любой текст — вернуться"):
+        return
+    print("Проверка хранилища выполняется. Это может занять несколько минут.", flush=True)
+    try:
+        result = probe_storage(config, state, selected)
+    except (Rejected, storage_probe.ProbeError) as error:
+        print(f"Проба остановлена ({error}).")
+        if (state / storage_probe.ACTIVE).exists():
+            print(f"Квитанция для повторной сверки — {state / storage_probe.ACTIVE}")
+        return
+    summary = {"STORAGE_PROBE_PASSED": "Маркер записан и прочитан. Пробные ресурсы удалены.",
+               "STORAGE_PROBE_FAILED": "Пробные ресурсы удалены. Запись и чтение не подтверждены.",
+               "STORAGE_PROBE_CLEANED_UP": "Сверка и очистка предыдущей пробы завершены."}
+    print(summary[result["status"]])
+    if result["failure"]:
+        failure = result["failure"]
+        print(f"Этап {failure['stage']} ({failure['code']}).")
+    print(f"Квитанция — {result['receipt']}")
+
+
 def reconcile(config, state):
     receipt = load_preflight(config, state)
     preimage = state / "preimage"
@@ -734,9 +837,15 @@ def show_receipt(receipt):
     print("  Проверьте вход и доступность внешних систем из Pod после установки.")
 
 
-def installation_action(label, config, state):
-    print("+ — сохранить переносимый профиль.")
-    while (action := ask(label)) == "+":
+def installation_action(label, config, state, receipt):
+    print("+ — сохранить переносимый профиль. ! — проверить выдачу временного тома.")
+    while True:
+        action = ask(label)
+        if action == "!":
+            interactive_storage_probe(config, state, receipt)
+            continue
+        if action != "+":
+            return action
         try:
             exported = export_profile(config, state)
         except Rejected as error:
@@ -745,7 +854,6 @@ def installation_action(label, config, state):
             print("Другой профиль уже сохранён. Для нового экспорта используйте отдельный рабочий каталог.")
         else:
             print(f"Переносимый профиль сохранён в {exported['path']}.")
-    return action
 
 
 def interactive(config, state, *, portable_profile=None):
@@ -771,7 +879,7 @@ def interactive(config, state, *, portable_profile=None):
     if marker.exists() or marker.is_symlink():
         print("\n3/3  Результат предыдущей попытки")
         print("1 — сверить установку. 2 — проверить возможность продолжения. Enter — завершить.")
-        action = installation_action("Действие", config, state)
+        action = installation_action("Действие", config, state, receipt)
         if action == "1":
             return check_installed(config, state)
         if action != "2":
@@ -789,18 +897,19 @@ def interactive(config, state, *, portable_profile=None):
         print("\n3/3  Проверка действующей установки")
         print("Для изменения установленной версии используйте её инструкцию обновления.")
         print("1 — сверить фактическую установку. Enter — завершить.")
-        if installation_action("Действие", config, state) == "1":
+        if installation_action("Действие", config, state, receipt) == "1":
             return check_installed(config, state)
         return {"status": "PLANNED"}
     print("\n3/3  Применение")
     print(f"План сохранён в {saved}. Enter завершает мастер без изменений в кластере.")
     print(f"Для применения введите имя контекста {config['context']}.")
-    if installation_action("Имя контекста", config, state) != config["context"]:
+    if installation_action("Имя контекста", config, state, receipt) != config["context"]:
         return {"status": "PLANNED"}
     return reconcile(config, state)
 
 
 def run(args, state):
+    require(args.storage_class is None or args.phase == "probe-storage", "STORAGE_PROBE_ARGUMENTS_REJECTED")
     require(args.portable_profile is None or (args.config is None and args.phase in (None, "restore-profile")),
             "PORTABLE_PROFILE_ARGUMENTS_REJECTED")
     require((args.phase == "restore-profile") == (args.target_inputs is not None) and
@@ -831,6 +940,8 @@ def run(args, state):
         result = preflight(config, state)
         write_json(state / "preflight.json", result)
         return result["preflight"]
+    if args.phase == "probe-storage":
+        return probe_storage(config, state, args.storage_class)
     if args.phase in RESUME_MODES:
         return resume_installation(config, state, check_only=args.phase == "resume-plan")
     actions = {"plan": plan, "apply": reconcile, "readback": check_installed, "export-profile": export_profile}
@@ -844,8 +955,9 @@ def main():
     parser.add_argument("--portable-profile", help="Переносимый JSON для восстановления настроек")
     parser.add_argument("--target-inputs", help="Приватный JSON с параметрами целевой среды для restore-profile")
     parser.add_argument("--phase", choices=("plan", "preflight", "apply", "readback", "resume-plan", "resume",
-                                            "export-profile", "restore-profile"),
+                                            "export-profile", "restore-profile", "probe-storage"),
                         help="Режим без TUI. restore-profile требует --portable-profile и --target-inputs")
+    parser.add_argument("--storage-class", help="Динамический класс из проверенного плана для probe-storage")
     args = parser.parse_args()
     os.umask(0o077)
     try:
@@ -854,8 +966,8 @@ def main():
         with lock_directory(state):
             result = run(args, state)
         print(json.dumps(result, ensure_ascii=False))
-        return 0
-    except Rejected as error:
+        return 1 if result.get("status") == "STORAGE_PROBE_FAILED" else 0
+    except (Rejected, storage_probe.ProbeError) as error:
         print(f"Portable wizard rejected: {error}", file=sys.stderr)
         help_text = DEPENDENCY_FAILURE_HELP.get(str(error)) or {
             "RENDER_FILE_UNAVAILABLE": "Проверьте путь к render.yaml и права чтения файла.",
@@ -872,6 +984,13 @@ def main():
             "PREFLIGHT_RECEIPT_REQUIRED": "Перед применением выполните preflight в этом же каталоге.",
             "PREFLIGHT_TARGET_MISMATCH": "Сверьте целевой кластер. Для изменившейся цели создайте новый план.",
             "PREFLIGHT_PLAN_MISMATCH": "План изменился. Повторите предварительную проверку в новом приватном каталоге.",
+            "STORAGE_PROBE_ARGUMENTS_REJECTED": "Параметр --storage-class используется только с --phase probe-storage.",
+            "STORAGE_PROBE_CLASS_SELECTION_REQUIRED": "Укажите --storage-class из списка в квитанции preflight.json.",
+            "STORAGE_PROBE_CLASS_UNSUPPORTED": "Для пробы нужен динамический класс с политикой удаления Delete.",
+            "STORAGE_PROBE_TARGET_CHANGED": "Сверьте контекст, UID кластера и TLS-снимок с preflight.json.",
+            "STORAGE_PROBE_RECOVERY_MISMATCH": "Для очистки используйте исходный кластер и класс из активной квитанции.",
+            "STORAGE_PROBE_IMAGE_UNAVAILABLE": "Используйте точный штатный render с закреплённым образом PostgreSQL.",
+            "STORAGE_PROBE_CREATE_UNCONFIRMED": "Результат создания неопределён. Повторите пробу с тем же каталогом для контрольного чтения.",
             "STORAGE_CLASS_MISSING": "Сверьте классы хранения в журнале плана с классами в целевом кластере.",
             "PREFLIGHT_STORAGE_MISMATCH": "Классы хранения изменились. Сверьте их и повторите предварительную проверку.",
             "READBACK_TARGET_MISMATCH": "Сверьте UID кластера и пространства имён с квитанцией предварительной проверки.",
@@ -889,6 +1008,8 @@ def main():
         }.get(str(error))
         if help_text:
             print(help_text, file=sys.stderr)
+        if isinstance(error, storage_probe.ProbeError) and (state / storage_probe.ACTIVE).is_file():
+            print(f"Пробная операция требует сверки. Квитанция — {state / storage_probe.ACTIVE}", file=sys.stderr)
         return 1
     except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
         print("Portable wizard rejected: INPUT_OR_DEPENDENCY_FAILED", file=sys.stderr)
