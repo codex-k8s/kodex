@@ -4416,6 +4416,7 @@ const ru = {
       candidate: "Найденная версия",
       checkedAt: "Последняя проверка",
       unknownVersion: "Не определена",
+      checkGuide: "Как настроить проверку релизов",
       status: {
         NOT_CHECKED: "Результата проверки пока нет.",
         REPORT_UNAVAILABLE: "Результат проверки недоступен.",
@@ -9787,6 +9788,7 @@ const en = {
       candidate: "Detected version",
       checkedAt: "Last checked",
       unknownVersion: "Unknown",
+      checkGuide: "How to set up release checks",
       status: {
         NOT_CHECKED: "No check result yet.",
         REPORT_UNAVAILABLE: "The check result is unavailable.",
