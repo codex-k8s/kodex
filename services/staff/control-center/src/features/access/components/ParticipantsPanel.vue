@@ -356,6 +356,12 @@ onBeforeUnmount(() => searchScheduler.cancel());
             <div class="participant-detail__body">
               <dl>
                 <div>
+                  <dt>{{ $t("access.participants.subjectIdentifier") }}</dt>
+                  <dd>
+                    <code>{{ selectedSubject.ref }}</code>
+                  </dd>
+                </div>
+                <div>
                   <dt>{{ $t("access.participants.platformRole") }}</dt>
                   <dd>
                     {{

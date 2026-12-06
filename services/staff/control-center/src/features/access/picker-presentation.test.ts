@@ -74,6 +74,8 @@ describe("подписи и выбор в элементах доступа", ()
     expect(accessSubjectOption(subject)).toEqual({
       ref: "subject",
       title: "Участник",
+      meta: "subject",
+      tooltip: "subject",
     });
     const translate = (key: string) =>
       ({

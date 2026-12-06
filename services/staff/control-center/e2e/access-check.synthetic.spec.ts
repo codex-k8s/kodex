@@ -155,6 +155,16 @@ test("effective access shows applicable permissions and the narrow creation cont
               active: true,
               oidcGroupRefs: [],
             },
+            ...[
+              "usr_fixture_same_name_first",
+              "usr_fixture_same_name_second",
+            ].map((ref) => ({
+              ref,
+              kind: "USER",
+              displayName: "Одноимённый участник",
+              active: true,
+              oidcGroupRefs: [],
+            })),
           ],
         },
       });
@@ -230,8 +240,21 @@ test("effective access shows applicable permissions and the narrow creation cont
   const create = page.getByRole("button", { name: "Создать", exact: true });
   await expect(create).toHaveCSS("white-space", "nowrap");
   await create.click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await expect(page.getByRole("dialog").locator("h2")).toContainText("привязк");
+  const binding = page.getByRole("dialog", { name: "Новая привязка роли" });
+  await expect(binding).toBeVisible();
+  await binding.getByRole("button", { name: "Субъект", exact: true }).click();
+  const first = page.getByRole("option", {
+    name: "Одноимённый участник usr_fixture_same_name_first",
+  });
+  const second = page.getByRole("option", {
+    name: "Одноимённый участник usr_fixture_same_name_second",
+  });
+  await expect(first).toBeVisible();
+  await expect(second).toBeVisible();
+  await second.click();
+  await expect(binding.locator(".binding-subject-identifier code")).toHaveText(
+    "usr_fixture_same_name_second",
+  );
   expect(queries).toBe(4);
   await page.unrouteAll({ behavior: "wait" });
 });
