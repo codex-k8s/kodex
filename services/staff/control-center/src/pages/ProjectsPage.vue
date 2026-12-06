@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, useId, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  reactive,
+  ref,
+  useId,
+  watch,
+} from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { usePlatformStore } from "@/features/platform/store";
@@ -78,6 +86,7 @@ const listProblem = ref<AppProblem>();
 const pageToken = ref<string>();
 const scrollRoot = ref<HTMLElement>();
 const listRoot = ref<HTMLElement>();
+const trashToggle = ref<HTMLButtonElement>();
 const sentinel = ref<HTMLElement>();
 const query = computed(() =>
   typeof route.query.q === "string" ? route.query.q : "",
@@ -296,18 +305,20 @@ function toggleTrash(): void {
 async function confirmLifecycle(): Promise<void> {
   const target = lifecycleTarget.value;
   if (!target || lifecycleBusy.value) return;
-  if (
-    lifecycleAction.value === "PURGE" &&
-    purgeConfirmation.value !== target.name
-  )
-    return;
+  const action = lifecycleAction.value;
+  if (action === "PURGE" && purgeConfirmation.value !== target.name) return;
+
+  const location = route.fullPath;
+  const rowIndex = items.value.findIndex(
+    (project) => project.ref === target.ref,
+  );
   lifecycleBusy.value = true;
   lifecycleProblem.value = undefined;
   try {
-    if (lifecycleAction.value === "PURGE") {
+    if (action === "PURGE") {
       const changed = await purgeProjectFromTrash(target);
       platform.trashedProjects[changed.ref] = changed;
-    } else if (lifecycleAction.value === "RESTORE") {
+    } else if (action === "RESTORE") {
       const changed = await restoreProjectFromTrash(target);
       Reflect.deleteProperty(platform.trashedProjects, changed.ref);
       platform.projects[changed.ref] = changed;
@@ -318,7 +329,29 @@ async function confirmLifecycle(): Promise<void> {
     }
     lifecycleTarget.value = undefined;
     purgeConfirmation.value = "";
-    applyRealtimeSnapshot();
+    if (
+      action !== "PURGE" &&
+      route.fullPath === location &&
+      query.value.trim()
+    ) {
+      items.value = items.value.filter((project) => project.ref !== target.ref);
+      void load();
+    } else {
+      applyRealtimeSnapshot();
+    }
+
+    await nextTick();
+    if (
+      route.fullPath === location &&
+      document.activeElement === document.body
+    ) {
+      const rows = listRoot.value?.querySelectorAll(".project-list__item");
+      const index = Math.min(Math.max(rowIndex, 0), (rows?.length ?? 0) - 1);
+      const next = rows?.[index]?.querySelector<HTMLElement>(
+        "a[href], button:not([disabled])",
+      );
+      (next ?? trashToggle.value)?.focus({ preventScroll: true });
+    }
   } catch (error) {
     const failure = asProblem(error);
     lifecycleProblem.value = failure;
@@ -355,6 +388,7 @@ onBeforeUnmount(() => {
     <template #actions>
       <button
         v-if="canViewTrash"
+        ref="trashToggle"
         class="button"
         type="button"
         @click="toggleTrash"
@@ -460,10 +494,10 @@ onBeforeUnmount(() => {
             lifecycleAction === 'RESTORE' ? 'button--primary' : 'button--danger'
           "
           type="button"
+          :aria-disabled="lifecycleBusy || undefined"
           :disabled="
-            lifecycleBusy ||
-            (lifecycleAction === 'PURGE' &&
-              purgeConfirmation !== lifecycleTarget.name)
+            lifecycleAction === 'PURGE' &&
+            purgeConfirmation !== lifecycleTarget.name
           "
           @click="confirmLifecycle"
         >
@@ -530,6 +564,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .projects-list-footer {
   display: flex;
   min-height: 48px;
