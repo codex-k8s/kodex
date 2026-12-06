@@ -573,7 +573,7 @@ def verify_schemas(state, resources, schema_heads=None):
         require(read_schema_head(state, component) == expected[component], 'LIVE_SCHEMA_DRIFT')
 
 
-def verify_readback(state, resources, completion=None):
+def verify_readback(state, resources, completion=None, *, require_workload_readiness=False):
     import provider_sandbox_profile
     import ssh_identity_profile
     import ssh_qualification_profile
@@ -582,7 +582,7 @@ def verify_readback(state, resources, completion=None):
     ssh_identity_profile.validate_render(resources)
     ssh_qualification_profile.validate_render(resources)
     image_policy_inputs.validate_render(resources)
-    verify_resource_set(state, resources, completion)
+    verify_resource_set(state, resources, completion, require_workload_readiness=require_workload_readiness)
 
 
 def verify_workload_ready(resource):
