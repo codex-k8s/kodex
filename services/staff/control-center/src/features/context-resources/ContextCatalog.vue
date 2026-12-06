@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ChevronRight, Plus, RefreshCw, Search, X } from "@lucide/vue";
-import { onBeforeUnmount, ref, useId, watch } from "vue";
+import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import type { ContextResourceState } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
@@ -29,7 +29,26 @@ const pageSize = useAdaptiveCursorPageSize({
   maximum: 100,
 });
 const query = ref("");
+const searchInput = ref<HTMLInputElement>();
 const state = ref<ContextResourceState>("ACTIVE");
+const maximumQueryBytes = 256;
+const searchText = computed(() => query.value.trim());
+const queryTooLong = computed(
+  () => new TextEncoder().encode(searchText.value).length > maximumQueryBytes,
+);
+const stateOptions = computed<ContextResourceState[]>(() =>
+  props.kind === "skills"
+    ? ["ACTIVE", "ARCHIVED", "PURGED"]
+    : ["ACTIVE", "ARCHIVED", "EXPIRED", "PURGED"],
+);
+const emptyMessage = computed(() => {
+  if (searchText.value) return "contextResources.emptySearch";
+  if (state.value !== "ACTIVE")
+    return `contextResources.emptyStates.${state.value}`;
+  return props.kind === "skills"
+    ? "contextResources.emptySkills"
+    : "contextResources.emptyMemory";
+});
 const total = ref(0);
 const cursor = ref("");
 const loading = ref(false);
@@ -39,6 +58,10 @@ let controller: AbortController | undefined;
 let generation = 0;
 const cursors = new Set<string>();
 const projectNames = ref<Record<string, string>>({});
+function clearSearch(): void {
+  query.value = "";
+  searchInput.value?.focus();
+}
 function title(item: ContextItem): string {
   const revision =
     "draftRevision" in item
@@ -58,7 +81,7 @@ function retention(item: ContextItem): string {
     : "";
 }
 async function load(more = false): Promise<void> {
-  if (more && (loading.value || !cursor.value)) return;
+  if (queryTooLong.value || (more && (loading.value || !cursor.value))) return;
   controller?.abort();
   const active = new AbortController();
   controller = active;
@@ -70,7 +93,7 @@ async function load(more = false): Promise<void> {
     const page = await listContext(props.kind, {
       projectRef: props.projectRef,
       agentRef: props.agentRef,
-      query: query.value.trim(),
+      query: searchText.value,
       state: state.value,
       pageToken: token,
       pageSize: pageSize.value,
@@ -107,10 +130,11 @@ watch(
     props.kind,
     props.projectRef,
     props.agentRef,
-    query.value,
+    searchText.value,
     state.value,
   ],
   () => {
+    if (!stateOptions.value.includes(state.value)) state.value = "ACTIVE";
     controller?.abort();
     generation += 1;
     if (timer) clearTimeout(timer);
@@ -118,8 +142,8 @@ watch(
     cursor.value = "";
     total.value = 0;
     problem.value = undefined;
-    loading.value = true;
-    timer = setTimeout(() => void load(), 500);
+    loading.value = !queryTooLong.value;
+    if (!queryTooLong.value) timer = setTimeout(() => void load(), 500);
   },
   { immediate: true },
 );
@@ -143,18 +167,23 @@ useCursorInfiniteScroll({
     <header class="context-toolbar">
       <label class="context-search"
         ><Search :size="18" aria-hidden="true" /><input
+          ref="searchInput"
           v-model="query"
           :id="`${fieldPrefix}-search`"
           :name="`${fieldPrefix}-search`"
           type="search"
           :aria-label="$t('common.search')"
           :placeholder="$t('common.search')"
+          :aria-invalid="queryTooLong"
+          :aria-describedby="
+            queryTooLong ? `${fieldPrefix}-query-limit` : undefined
+          "
           maxlength="500" /><button
           v-if="query"
           type="button"
           :title="$t('contextResources.clearSearch')"
           :aria-label="$t('contextResources.clearSearch')"
-          @click="query = ''"
+          @click="clearSearch"
         >
           <X :size="15" aria-hidden="true" /></button
       ></label>
@@ -164,11 +193,7 @@ useCursorInfiniteScroll({
         :name="`${fieldPrefix}-state`"
         :aria-label="$t('contextResources.state')"
       >
-        <option
-          v-for="value in ['ACTIVE', 'ARCHIVED', 'EXPIRED', 'PURGED']"
-          :key="value"
-          :value="value"
-        >
+        <option v-for="value in stateOptions" :key="value" :value="value">
           {{ $t(`contextResources.states.${value}`) }}
         </option>
       </select>
@@ -177,7 +202,7 @@ useCursorInfiniteScroll({
       }}</span>
       <button
         class="icon-button"
-        :disabled="loading"
+        :disabled="loading || queryTooLong"
         :title="$t('vfs.refresh')"
         :aria-label="$t('vfs.refresh')"
         @click="load()"
@@ -198,6 +223,14 @@ useCursorInfiniteScroll({
         ><Plus :size="18" />{{ $t("common.create") }}</RouterLink
       >
     </header>
+    <p
+      v-if="queryTooLong"
+      :id="`${fieldPrefix}-query-limit`"
+      class="context-catalog__empty"
+      role="status"
+    >
+      {{ $t("contextResources.queryTooLong", { max: maximumQueryBytes }) }}
+    </p>
     <ProblemNotice v-if="problem" :problem="problem" @retry="load()" />
     <p v-if="loading" role="status">{{ $t("common.loading") }}</p>
     <div ref="scrollRoot" class="context-catalog__scroll">
@@ -293,18 +326,10 @@ useCursorInfiniteScroll({
         </table>
       </div>
       <p
-        v-if="!loading && !problem && !items.length"
+        v-if="!loading && !problem && !queryTooLong && !items.length"
         class="context-catalog__empty"
       >
-        {{
-          $t(
-            query
-              ? "contextResources.emptySearch"
-              : kind === "skills"
-                ? "contextResources.emptySkills"
-                : "contextResources.emptyMemory",
-          )
-        }}
+        {{ $t(emptyMessage) }}
       </p>
       <div
         v-if="cursor"
