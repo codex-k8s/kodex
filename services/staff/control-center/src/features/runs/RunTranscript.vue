@@ -606,7 +606,7 @@ const expanded = ref<Record<string, boolean>>({});
 const messageIdPrefix = `run-transcript-message-${useId()}`;
 
 function messageBodyId(section: number, group: number, item: number): string {
-  return `${messageIdPrefix}-${section}-${group}-${item}`;
+  return [messageIdPrefix, section, group, item].join("-");
 }
 
 const unread = ref(false);

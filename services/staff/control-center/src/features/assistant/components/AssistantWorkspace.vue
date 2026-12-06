@@ -521,7 +521,7 @@ const expandedHistoryMessages = ref<Record<string, boolean>>({});
 const historyMessageIdPrefix = `assistant-history-message-${useId()}`;
 
 function historyMessageId(index: number): string {
-  return `${historyMessageIdPrefix}-${index}`;
+  return `${historyMessageIdPrefix}-${String(index)}`;
 }
 
 function historyMessageCollapsed(turn: AssistantTurn): boolean {
