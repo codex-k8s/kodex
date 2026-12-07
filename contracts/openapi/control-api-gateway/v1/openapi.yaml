@@ -24610,8 +24610,8 @@ components:
             - SAME_SCHEMA_CANDIDATE
         channel: { type: string, enum: [stable, rc] }
         checkedAt: { $ref: "#/components/schemas/Timestamp" }
-        currentTag: { type: string, minLength: 6, maxLength: 42 }
-        candidateTag: { type: string, minLength: 6, maxLength: 42 }
+        currentTag: { type: string, minLength: 1, maxLength: 1024 }
+        candidateTag: { type: string, minLength: 1, maxLength: 1024 }
 
     ProviderFinancialDisplayAccount:
       type: object

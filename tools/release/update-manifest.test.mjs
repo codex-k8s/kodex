@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { assessUpdate, latestUpdateTag, readUpdateTagSnapshot, updateManifestSchema, verifyUpdateManifest } from "./update-manifest.mjs";
+import { assessUpdate, isUpdateTag, latestUpdateTag, readUpdateTagSnapshot, updateManifestSchema, updateTagKind, verifyUpdateManifest } from "./update-manifest.mjs";
 import { recordUpdateCheck, updateCheckContext } from "./update-check-status.mjs";
 import { updateAssets } from "./update-release-source.mjs";
 
@@ -79,6 +79,26 @@ test("stable и RC выбирают старший допустимый тег �
   assert.equal(latestUpdateTag(["v1.8.0-rc.10"], "stable"), undefined);
   assert.throws(() => latestUpdateTag(["v1.7.0", "v1.7.0"], "stable"), /UPDATE_TAG_LIST_REPEATED/);
   assert.throws(() => latestUpdateTag([], "latest"), /UPDATE_CHANNEL_REJECTED/);
+});
+
+test("выбор точного тега сохраняет Git ref и не меняет порядок каналов", () => {
+  const name = "preview/team#12";
+  const [shaA, shaB, shaC] = ["a", "b", "c"].map((digit) => digit.repeat(40));
+  const snapshot = shaA + "\trefs/tags/v1.6.1\n" +
+    shaB + "\trefs/tags/" + name + "\n" +
+    shaC + "\trefs/tags/" + name + "^{}\n";
+  assert.deepEqual(readUpdateTagSnapshot(snapshot, "rc", name), { tag: name, sourceSHA: shaC });
+  assert.equal(readUpdateTagSnapshot(snapshot, "rc", "missing"), null);
+  assert.deepEqual(readUpdateTagSnapshot(snapshot, "rc"), { tag: "v1.6.1", sourceSHA: shaA });
+  assert.equal(updateTagKind(name), "candidate");
+  assert.equal(updateTagKind("v1.6.1-prealpha.1"), "candidate");
+  assert.equal(updateTagKind("v1.6.1-rc.2"), "candidate");
+  assert.equal(updateTagKind("v1.6.1"), "stable");
+  for (const invalid of ["../preview", "preview//team", "preview/.git", "bad\nref", "preview.lock", "x*"]) {
+    assert.equal(isUpdateTag(invalid), false);
+    assert.throws(() => readUpdateTagSnapshot(snapshot, "rc", invalid), /UPDATE_RELEASE_TAG_REJECTED/);
+  }
+  assert.equal(verifyUpdateManifest({ ...fixture(undefined, { tag: name }), observedTag: name }).tag, name);
 });
 
 test("снимок Git различает аннотированный тег и commit и отвергает неполные строки", () => {
@@ -170,7 +190,7 @@ test("штатная команда проверяет release-lock и печа�
   assert.equal(linked.stdout, "");
 });
 
-function stageFixture(t, channel, candidateTag, input, behavior = "") {
+function stageFixture(t, channel, candidateTag, input, behavior = "", explicit = false) {
   const directory = mkdtempSync(join(tmpdir(), "kodex-update-stage-test-"));
   t.after(() => rmSync(directory, { force: true, recursive: true }));
   const output = join(directory, "output");
@@ -181,7 +201,7 @@ function stageFixture(t, channel, candidateTag, input, behavior = "") {
   const installedPath = join(directory, "installed");
   const keyPath = join(directory, "public-key");
   const installBytes = Buffer.from(JSON.stringify(installed));
-  const context = updateCheckContext(channel, input.expectedKeySHA256, installBytes, installed);
+  const context = updateCheckContext(channel, input.expectedKeySHA256, installBytes, installed, explicit ? candidateTag : undefined);
   const candidate = {
     tag: candidateTag,
     sourceSHA,
@@ -192,7 +212,7 @@ function stageFixture(t, channel, candidateTag, input, behavior = "") {
   writeFileSync(tags, sourceSHA + "\trefs/tags/" + candidateTag + "\n");
   writeFileSync(git, `#!${process.execPath}\nprocess.stdout.write(require("node:fs").readFileSync(${JSON.stringify(tags)}));\n`, { mode: 0o700 });
   for (const [key, { name }] of Object.entries(updateAssets)) {
-    writeFileSync(join(directory, name), input[key]);
+    writeFileSync(join(directory, name), input[key], { mode: 0o600 });
   }
   const preload = join(directory, "stub-fetch.mjs");
   writeFileSync(preload, `
@@ -218,13 +238,14 @@ function stageFixture(t, channel, candidateTag, input, behavior = "") {
   `);
   const cli = fileURLToPath(new URL("./check-update.mjs", import.meta.url));
   const verification = {
+    ...(explicit ? { tag: candidateTag } : {}),
     channel, installed: installedPath,
     "public-key": keyPath, "signer-sha256": input.expectedKeySHA256,
     "candidate-tag": candidate.tag, "candidate-source-sha": candidate.sourceSHA,
     "candidate-lock-sha256": candidate.releaseLockSHA256,
   };
   return {
-    output, context, candidate, installedPath,
+    output, context, candidate, installedPath, directory,
     record: (now = Date.now, status = "SAME_SCHEMA_CANDIDATE") =>
       recordUpdateCheck(state, context, async () => ({ status, candidate }), now),
     run: (changes = {}) => spawnSync(process.execPath, [
@@ -285,6 +306,25 @@ test("оператор сохраняет точные проверенные а
     assert.notEqual(JSON.parse(retry.stdout).directory, result.directory);
     assert.deepEqual(readFileSync(result.receipt), receiptBytes);
   }
+});
+
+test("выбранный prealpha проходит stage из локального подписанного комплекта", async (t) => {
+  const name = "v0.1.0-prealpha.1";
+  const input = { ...fixture(undefined, { tag: name }), observedTag: name };
+  const manifest = verifyUpdateManifest(input);
+  assert.equal(assessUpdate(manifest, { ...installed, tag: null }, { explicit: true }), "SAME_SCHEMA_CANDIDATE");
+  assert.equal(assessUpdate(manifest, { ...installed, profile: "web-with-mattermost" }, { explicit: true }), "PROFILE_MISMATCH");
+  const scenario = stageFixture(t, "rc", name, input, "", true);
+  await scenario.record();
+  const stagedProcess = scenario.run({ bundle: scenario.directory });
+  assert.equal(stagedProcess.status, 0, stagedProcess.stderr);
+  const staged = JSON.parse(stagedProcess.stdout);
+  assert.equal(staged.tag, name);
+  const verifiedLock = join(scenario.output, "verified.json");
+  const verified = scenario.verify(staged, verifiedLock);
+  assert.equal(verified.status, 0, verified.stderr);
+  assert.deepEqual(readFileSync(verifiedLock), input.releaseLock);
+  assert.equal(scenario.run({ tag: "different" }).status, 1);
 });
 
 test("передача рендереру отклоняет drift снимка, квитанции и подписи до записи lock", async (t) => {
@@ -464,7 +504,8 @@ test("издатель готовит stable и RC с точными байта�
     assert.equal(result.stdout, "");
     assert.deepEqual(readdirSync(output).sort(), completed);
   }
-  rejected(prepare({ tag: "v1.07.0" }), "UPDATE_RELEASE_TAG_REJECTED");
+  rejected(prepare({ tag: "preview/../invalid" }), "UPDATE_RELEASE_TAG_REJECTED");
+  rejected(prepare({ tag: "v1.07.0" }), "UPDATE_LOCAL_TAG_REJECTED");
   rejected(prepare({ tag: "v1.8.0" }), "UPDATE_LOCAL_TAG_REJECTED");
   rejected(prepare({}, Buffer.concat([lock, Buffer.from(" ")])), "UPDATE_LOCK_DIGEST_MISMATCH");
   const ambiguous = Buffer.from(lock.toString("utf8").replace('"profile":', '"profile": "invalid", "profile":'));

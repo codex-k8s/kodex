@@ -1,4 +1,4 @@
-import { latestUpdateTag, updateLockLimit, updateManifestLimit, updateRepository } from "./update-manifest.mjs";
+import { isUpdateTag, updateLockLimit, updateManifestLimit, updateRepository } from "./update-manifest.mjs";
 
 const origin = "https://github.com";
 const releaseAssetOrigin = "https://release-assets.githubusercontent.com";
@@ -32,7 +32,7 @@ async function readAssetBytes(response, limit) {
 
 async function fetchReleaseAsset(tag, file, limit, fetcher, signal) {
   const request = { redirect: "manual", signal };
-  const path = "/" + updateRepository + "/releases/download/" + tag + "/" + file;
+  const path = "/" + updateRepository + "/releases/download/" + tag.split("/").map(encodeURIComponent).join("/") + "/" + file;
   const response = await fetcher(new URL(path, origin), request);
   if (response.status !== 302) return readAssetBytes(response, limit);
 
@@ -52,7 +52,7 @@ async function fetchReleaseAsset(tag, file, limit, fetcher, signal) {
 // URL строится из закрытых значений. Один redirect ведёт на выделенный
 // GitHub origin, а загрузки используют общий срок и отдельные лимиты байтов.
 export async function readPublishedUpdate(tag, { fetcher = fetch, signal = AbortSignal.timeout(10000) } = {}) {
-  if (latestUpdateTag([tag], "rc") !== tag) throw new Error("UPDATE_RELEASE_TAG_REJECTED");
+  if (!isUpdateTag(tag)) throw new Error("UPDATE_RELEASE_TAG_REJECTED");
   const controller = new AbortController();
   const deadline = AbortSignal.any([signal, controller.signal]);
   const downloads = Object.entries(updateAssets).map(async ([key, { name, limit }]) => [

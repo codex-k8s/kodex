@@ -28,6 +28,20 @@ test("загрузка получает три точных артефакта, 
   assert.equal(calls.size, 4);
 });
 
+test("точный тег с вложенным именем кодируется в пределах GitHub Release", async () => {
+  const requests = [];
+  await readPublishedUpdate("preview/team#12", {
+    fetcher: (url) => {
+      requests.push(url);
+      return new Response(Buffer.from("fixture"));
+    },
+  });
+  assert.equal(requests.length, 3);
+  assert.ok(requests.every((url) => url.origin === "https://github.com" &&
+    url.pathname.startsWith("/codex-k8s/kodex/releases/download/preview/team%2312/") &&
+    !url.search && !url.hash));
+});
+
 test("перенаправление за разрешённый origin и второе перенаправление блокируются", async () => {
   for (const target of [
     "https://example.invalid/fixture",
