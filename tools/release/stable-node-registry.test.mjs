@@ -45,10 +45,23 @@ test("node identity requires exact Kubernetes Docker cluster role and no alterna
     Config: { Labels: { "k3d.cluster": "fixture", "k3d.role": "agent" }, Cmd: ["agent"], Env: ["K3S_TOKEN=SENTINEL_PRIVATE"] }, State: { Running: true } };
   const proof = validateNodeContainer(node, container, "fixture");
   assert.equal(JSON.stringify(proof).includes("SENTINEL"), false);
+  for (const args of [
+    ["--disable-default-registry-endpoint", "--node-label=fixture=true"],
+    ["--disable-default-registry-endpoint=true"],
+  ]) {
+    const changed = structuredClone(container);
+    changed.Config.Cmd.push(...args);
+    assert.notEqual(validateNodeContainer(node, changed, "fixture").commandSHA256, proof.commandSHA256);
+  }
   for (const mutate of [
     c => { c.Config.Labels["k3d.cluster"] = "fixture-foreign"; },
     c => { c.Config.Cmd.push("--config=/foreign"); },
+    c => { c.Config.Cmd.push("--private-registry=/foreign"); },
+    c => { c.Config.Cmd.push("--disable-default-registry-endpoint=false"); },
+    c => { c.Config.Cmd.push("--disable-default-registry-endpoint", "false"); },
+    c => { c.Config.Cmd.push("--disable-default-registry-endpoint=true", "--disable-default-registry-endpoint=0"); },
     c => { c.Config.Env.push("K3S_PRIVATE_REGISTRY=/foreign"); },
+    c => { c.Config.Env.push("K3S_DISABLE_DEFAULT_REGISTRY_ENDPOINT=false"); },
     c => { c.State.Running = false; },
   ]) {
     const changed = structuredClone(container); mutate(changed);
