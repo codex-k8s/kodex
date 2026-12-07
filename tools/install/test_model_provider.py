@@ -207,7 +207,7 @@ class ModelProviderTests(unittest.TestCase):
             directory = Path(temporary)
             inventory = json.loads((ROOT / 'tools/release/images.json').read_text())['images']
             lock = {'role_base_runtime_engine': 'opencode', 'schema_version': 2, 'profile': 'web-only', 'source_sha': 'b' * 40, 'build_run_id': 'local',
-                    'registry': {'push': 'push.example.invalid', 'node_pull': 'pull.example.invalid', 'repository_prefix': 'kodex'},
+                    'registry': {'push': 'ghcr.io', 'node_pull': 'pull.example.invalid', 'repository_prefix': 'kodex'},
                     'images': [{'component': item['component'], 'repository': 'kodex/' + item['component'],
                                 'digest': 'sha256:' + 'c' * 64,
                                 'pull_ref': 'pull.example.invalid/kodex/' + item['component'] + '@sha256:' + 'c' * 64} for item in inventory],
@@ -256,7 +256,8 @@ class ModelProviderTests(unittest.TestCase):
                 self.assertTrue(any(item.get('configMap', {}).get('name') == projections[0]['metadata']['name'] for item in pod['volumes']))
             policy = next(json.loads(item['data']['policy.json']) for item in resources if item['kind'] == 'ConfigMap' and item['metadata']['name'].startswith('egress-gateway-policy-'))
             self.assertEqual(policy['spec']['modelProviderCatalog'], catalog)
-            for host in ('gateway.example.invalid', 'second.example.invalid', 'api.z.ai'):
+            for host in ('gateway.example.invalid', 'second.example.invalid', 'api.z.ai',
+                         'ghcr.io', 'pkg-containers.githubusercontent.com'):
                 self.assertIn({'hostname': host, 'port': 443}, policy['spec']['destinations'])
             from referencing import Registry, Resource
             import jsonschema

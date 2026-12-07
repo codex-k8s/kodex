@@ -29,16 +29,20 @@ mkdir -p "$work/docker"
 umask 077
 export REGCTL_CONFIG="$work/regctl.json"
 export DOCKER_CONFIG="$work/docker"
+trap 'rm -f -- "$REGCTL_CONFIG" "$REGCTL_CONFIG.next" "$DOCKER_CONFIG/config.json"' EXIT
+source_config=/identity/source/config.json
+destination_config=/identity/destination/config.json
 
 credential() {
   config_file=$1
   registry=$2
-  encoded=$(jq -er --arg registry "$registry" '
+  encoded=$(jq -ers --arg registry "$registry" '
+    if length == 1 then .[0] else error("invalid registry credential") end |
     . as $root |
     ($root.credsStore // "") == "" and (($root.credHelpers // {}) | length) == 0 and
     ($root.auths | length) == 1 and ($root.auths[$registry].auth | type == "string") |
     if . then $root.auths[$registry].auth else error("invalid registry credential") end
-  ' "$config_file") || fail 'registry credential is invalid'
+  ' "$config_file" 2>/dev/null) || fail 'registry credential is invalid'
   decoded=$(printf '%s' "$encoded" | base64 -d 2>/dev/null) || fail 'registry credential is invalid'
   case "$decoded" in
     *:*) ;;
@@ -49,17 +53,31 @@ credential() {
   test -n "$username" && test -n "$password" || fail 'registry credential is empty'
 }
 
-credential /identity/source/config.json "$RELEASE_SOURCE_REGISTRY"
-credential /identity/destination/config.json "$destination_registry"
+# Пустой auths явно выбирает анонимное чтение только из источника.
+source_anonymous=false
+if jq -es 'length == 1 and (.[0] | type == "object" and keys == ["auths"] and .auths == {})' \
+  "$source_config" >/dev/null 2>&1; then
+  source_anonymous=true
+else
+  credential "$source_config" "$RELEASE_SOURCE_REGISTRY"
+fi
+credential "$destination_config" "$destination_registry"
 jq -es '
   {auths: (reduce .[] as $config ({}; . + $config.auths))}
-' /identity/source/config.json /identity/destination/config.json >"$DOCKER_CONFIG/config.json" ||
+' "$source_config" "$destination_config" >"$DOCKER_CONFIG/config.json" ||
   fail 'merge registry credentials'
-jq -e --arg source "$RELEASE_SOURCE_REGISTRY" --arg destination "$destination_registry" '
-  (.auths | keys | sort) == ([$source, $destination] | sort)
+jq -e --arg source "$RELEASE_SOURCE_REGISTRY" --arg destination "$destination_registry" \
+  --argjson anonymous "$source_anonymous" '
+  (.auths | keys | sort) == (if $anonymous then [$destination] else ([$source, $destination] | sort) end)
 ' "$DOCKER_CONFIG/config.json" >/dev/null || fail 'merged registry credential scope is invalid'
 
-regctl registry set "$RELEASE_SOURCE_REGISTRY" --tls enabled >/dev/null
+if [ "$source_anonymous" = true ]; then
+  # Анонимный токен GHCR выдаётся на конкретный репозиторий. Проверяем
+  # доступ при чтении закреплённого образа, с обычной проверкой TLS.
+  regctl registry set "$RELEASE_SOURCE_REGISTRY" --tls enabled --skip-check >/dev/null
+else
+  regctl registry set "$RELEASE_SOURCE_REGISTRY" --tls enabled >/dev/null
+fi
 # regctl принимает PEM как значения флагов, а не пути. Не передаём private key
 # через argv: дополняем изолированный config напрямую из bounded mount.
 jq --arg registry "$destination_registry" \
@@ -114,5 +132,4 @@ copy_exact "$AGENT_RUNNER_SOURCE_REF" "${AGENT_RUNNER_DESTINATION_REPOSITORY:-ko
 copy_exact "$ROLE_BASE_DOCUMENTS_SOURCE_REF" kodex/role-base-documents "$ROLE_BASE_DOCUMENTS_DIGEST"
 copy_exact "$ROLE_IMAGE_INPUT_SOURCE_REF" kodex/role-image-inputs "$ROLE_IMAGE_INPUT_MANIFEST_DIGEST"
 
-rm -f "$REGCTL_CONFIG" "$DOCKER_CONFIG/config.json"
 printf 'Release artifact materialization completed\n'
