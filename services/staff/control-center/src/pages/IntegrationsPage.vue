@@ -461,7 +461,7 @@ async function loadCatalogPage(more = false): Promise<void> {
         category,
         request.signal,
       );
-      if (request.signal.aborted || generation !== catalogGeneration) return;
+      if (generation !== catalogGeneration) return;
       catalogDescriptionMatches.value = matches;
       catalogCursors.clear();
     }

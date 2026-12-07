@@ -4,20 +4,23 @@ import { useI18n } from "vue-i18n";
 const descriptionPath = "integrationsRedesign.packageDescriptions";
 
 export function useIntegrationPackageDescriptions() {
-  const { t, te, tm, locale } = useI18n();
+  const i18n = useI18n();
 
   return {
-    description(definition: IntegrationDefinition): string {
+    description: (definition: IntegrationDefinition): string => {
       const key = `${descriptionPath}.${definition.key}`;
-      return definition.builtIn && te(key) ? t(key) : definition.description;
+      return definition.builtIn && i18n.te(key)
+        ? i18n.t(key)
+        : definition.description;
     },
-    matchingKeys(query: string): string[] {
-      const needle = query.trim().toLocaleLowerCase(locale.value);
+    matchingKeys: (query: string): string[] => {
+      const needle = query.trim().toLocaleLowerCase(i18n.locale.value);
       if (!needle) return [];
-      return Object.keys(tm(descriptionPath)).filter((key) => {
+      return Object.keys(i18n.tm(descriptionPath)).filter((key) => {
         const path = `${descriptionPath}.${key}`;
         return (
-          te(path) && t(path).toLocaleLowerCase(locale.value).includes(needle)
+          i18n.te(path) &&
+          i18n.t(path).toLocaleLowerCase(i18n.locale.value).includes(needle)
         );
       });
     },
