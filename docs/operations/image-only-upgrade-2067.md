@@ -172,7 +172,11 @@ release_output_dir=$(mktemp -d)
 При результате `RELEASE_ACQUIRED` используйте `directory` как каталог
 проверенного комплекта, а `releaseLockSHA256` передайте рендереру
 `tools/release/render-web-only.sh` через `--lock-sha256`. Передайте `--lock`
-с путём к `release-lock.json` из этого каталога и параметры целевого кластера.
+с путём к `release-lock.json` из этого каталога. Выполняйте рендер в чистом
+checkout коммита `sourceSHA`, с `--profile` из результата получения и с
+`--deployment-profile` целевого кластера. Профиль установки формирует
+декларацию с закреплёнными источником, lock и версиями схем. Подготовка
+профиля и параметры рендера описаны в [инструкции переносимой установки](../runbooks/portable-install.md#render-и-применение).
 Для preflight и установки добавьте к штатной команде `--portable-release`
 параметры `--signed-tag "$release_tag" --signed-bundle "$release_bundle"`,
 где `release_bundle` содержит абсолютный путь из `directory`. Установщик

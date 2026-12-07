@@ -204,7 +204,9 @@ from deployment_profile import Rejected
 try:
     verify_acquired_render(Path(sys.argv[2]), Path(sys.argv[3]),
                            fresh=sys.argv[4] in ("apply", "preflight-install"))
-except (Rejected, OSError, TypeError, ValueError, KeyError, yaml.YAMLError):
+except Rejected as error:
+    raise SystemExit(f'Portable release failed: {error}') from None
+except (OSError, TypeError, ValueError, KeyError, yaml.YAMLError):
     raise SystemExit('Portable release failed: SIGNED_RELEASE_RENDER_REJECTED') from None
 PYRELEASE
 fi
