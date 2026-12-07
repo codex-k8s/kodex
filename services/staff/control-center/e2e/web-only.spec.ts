@@ -378,8 +378,11 @@ async function exerciseAttachmentComposer(
       .getByRole("button", {
         name: `Убрать загруженный файл «${failedName}» из вложений`,
       })
-      .click();
+      .press("Enter");
     await expect(failedItem).toHaveCount(0);
+    await expect(
+      composer.locator(".attachment-composer__picker"),
+    ).toBeFocused();
   } finally {
     await page.unroute("**/api/v1/**", rejectFirstUpload);
   }
