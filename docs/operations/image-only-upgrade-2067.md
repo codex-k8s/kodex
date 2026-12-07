@@ -4,8 +4,8 @@ title: Обновление immutable images без повторного bootstr
 type: runbook
 status: approved
 owner: developer
-version: 1.7.2
-updated: 2026-12-06
+version: 1.8.0
+updated: 2026-12-07
 ---
 
 # Обновление immutable images без повторного bootstrap
@@ -125,15 +125,19 @@ node tools/release/check-update.mjs discover --channel rc
 манифесте `kodex.update-manifest/v1`. Поля манифеста включают `repository`,
 `tag`, `sourceSHA`, `profile`, `schemaHeads` и `releaseLockSHA256`.
 Подписываются точные байты компактного UTF-8 JSON. Отделённая подпись Ed25519
-передаётся в виде 64 байт. Публичный ключ PEM и SHA-256 его SPKI DER
-берутся из локальной доверенной конфигурации оператора.
+передаётся в виде 64 байт. Публичный ключ издателя поставляется в
+`tools/release/publisher-key.pem`. Проверяющий код закрепляет SHA-256 его
+SPKI DER и сверяет отпечаток перед проверкой подписи. Используйте доверенный
+дистрибутив установщика из официального репозитория. Пользователю достаточно
+доступа на чтение к публичному выпуску и его реестру образов. Для частного
+издателя передайте пару `--public-key` и `--signer-sha256`, полученную из
+доверенной конфигурации своей организации.
 
 ```bash
 node tools/release/check-update.mjs verify \
   --tag "$release_tag" --source-sha "$release_source" \
   --manifest release-manifest.json --signature release-manifest.sig \
-  --release-lock release-lock.json --public-key release-key.pem \
-  --signer-sha256 "$release_signer_sha" --installed installation-release.json
+  --release-lock release-lock.json --installed installation-release.json
 ```
 
 Для прямой проверки опубликованного релиза используется `poll`. Команда
@@ -143,7 +147,6 @@ node tools/release/check-update.mjs verify \
 
 ```bash
 node tools/release/check-update.mjs poll --channel stable \
-  --public-key release-key.pem --signer-sha256 "$release_signer_sha" \
   --installed installation-release.json
 ```
 
@@ -155,6 +158,27 @@ node tools/release/check-update.mjs poll --channel stable \
 
 Воспроизводимая проверка на синтетических релизах доступна через
 `make test-release-update-discovery`.
+
+### Получение выпуска для чистой установки
+
+Запустите получение с точным тегом. Установленный кластер и аккаунт GitHub
+для этого шага не требуются. Кандидаты, включая prealpha, выбираются явно.
+
+```bash
+release_output_dir=$(mktemp -d)
+./install.sh --signed-release --tag "$release_tag" --output-parent "$release_output_dir"
+```
+
+При результате `RELEASE_ACQUIRED` используйте `directory` как каталог
+проверенного комплекта, а `releaseLockSHA256` передайте рендереру
+`tools/release/render-web-only.sh` через `--lock-sha256`. Передайте `--lock`
+с путём к `release-lock.json` из этого каталога и параметры целевого кластера.
+Для preflight и установки добавьте к штатной команде `--portable-release`
+параметры `--signed-tag "$release_tag" --signed-bundle "$release_bundle"`,
+где `release_bundle` содержит абсолютный путь из `directory`. Установщик
+перепроверит подпись, точную ссылку тега, совпадение источника, lock, версий
+схем и закреплённых образов в снимке рендера до записи в Kubernetes.
+Установочные параметры и зависимости кластера задаёт его оператор.
 
 ### Подготовка артефактов издателем
 
@@ -178,7 +202,11 @@ node tools/release/check-update.mjs prepare --tag v0.1.0-rc.1 \
 коммита, проверяет три файла штатным читателем и перечитывает ссылку тега.
 Повтор создаёт отдельный
 каталог. Для выпуска приложите все три файла к GitHub Release с этим тегом.
-Закрытый ключ остаётся на рабочем месте издателя.
+Закрытый ключ остаётся у издателя. Храните резервную копию ключа в защищённом
+хранилище издателя. Для плановой смены ключа сначала доставьте обновлённый
+установщик с новым закреплённым открытым ключом, затем публикуйте выпуски с
+новой подписью. Ключ из скачанного комплекта сам по себе не является
+источником доверия.
 
 ## Периодическое обнаружение релиза
 
@@ -271,6 +299,10 @@ node tools/release/check-update.mjs status --channel stable \
 Для настройки на узле оператора подготовить каталог статуса и положить
 юниты в `~/.config/systemd/user/`. Файл `~/.config/kodex/release-update.env`
 содержит абсолютные пути и параметры конкретной установки.
+Для официального источника в `KODEX_UPDATE_PUBLIC_KEY` укажите файл
+`tools/release/publisher-key.pem` из доверенной поставки. Его отпечаток для
+`KODEX_UPDATE_SIGNER_SHA256` вычисляется командой
+`openssl pkey -pubin -in tools/release/publisher-key.pem -outform DER | sha256sum`.
 
 ```dotenv
 KODEX_UPDATE_NODE=/usr/bin/node

@@ -10,12 +10,17 @@ usage() {
   printf '%s\n' \
     "Usage: $0 [--env-file <path>] [--components <comma-list|all>] [--non-interactive]" \
     'Components: host,cert-manager,identity,trust,management,registry,arc,secrets,platform' \
+    'Verified release: install.sh --signed-release --tag <tag> --output-parent <private-directory>' \
     'Interactive installation: install.sh --portable-wizard --help' \
     'Local delivery: install.sh --portable-release --help' >&2
 }
 
 repository_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # Явно выбранный локальный delivery path не читает legacy GitHub bootstrap env.
+if [[ "${1:-}" == --signed-release ]]; then
+  shift
+  exec node "$repository_root/tools/release/check-update.mjs" acquire "$@"
+fi
 if [[ "${1:-}" == --portable-release ]]; then
   shift
   exec "$repository_root/tools/install/portable-release.sh" "$@"
