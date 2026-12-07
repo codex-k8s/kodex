@@ -258,7 +258,7 @@ def prepare(args):
     index.write_text(json.dumps({
         "schema": "kodex.official-oci-stage/v1", "tag": args.tag, "source_sha": source,
         "lock_sha256": lock_hash, "archive_sha256": archives,
-    }) + "\\n")
+    }) + "\n")
     print(f"Stage SHA-256 {file_digest(index)}", flush=True)
 
 
@@ -284,7 +284,7 @@ def main():
             with tempfile.TemporaryDirectory(prefix="kodex-official-oci-") as directory:
                 publish(args, Path(directory))
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
-        parser.exit(1, f"Official OCI publication rejected: {error}\\n")
+        parser.exit(1, f"Official OCI publication rejected: {error}\n")
 
 
 if __name__ == "__main__":
