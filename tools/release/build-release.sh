@@ -12,12 +12,14 @@ usage() {
     '  --registry-push <host[:port][/prefix]> --node-pull <host[:port][/prefix]>' \
     '  [--repository-prefix <path>] [--build-proxy <url> --build-no-proxy <list>]' \
     '  [--profile <web-only|web-with-mattermost>] [--build-run-id <digits>]' \
-    '  [--parallelism <1..4>] [--build-recipe-source-sha <40-hex>] [--role-base-runtime-engine opencode]' >&2
+    '  [--parallelism <1..4>] [--build-recipe-source-sha <40-hex>] [--role-base-runtime-engine opencode]' \
+    '  [--authority-build-directory <new-private-directory>]' >&2
 }
 
 source_sha=""
 build_recipe_source_sha=""
 build_recipe=null
+authority_build_directory=""
 output=""
 registry_push=""
 node_pull=""
@@ -34,6 +36,7 @@ while (($# > 0)); do
     --role-base-runtime-engine) role_base_runtime_engine="${2:-}"; shift 2 ;;
     --source-sha) source_sha="${2:-}"; shift 2 ;;
     --build-recipe-source-sha) build_recipe_source_sha="${2:-}"; shift 2 ;;
+    --authority-build-directory) authority_build_directory="${2:?authority build directory is required}"; shift 2 ;;
     --output) output="${2:-}"; shift 2 ;;
     --registry-push) registry_push="${2:-}"; shift 2 ;;
     --node-pull) node_pull="${2:-}"; shift 2 ;;
@@ -68,6 +71,21 @@ registry_push_host=${registry_push%%/*}
 [[ "$repository_prefix" =~ ^[a-z0-9][a-z0-9._/-]*$ && "$repository_prefix" != */ && "$repository_prefix" != *//* ]] ||
   fail 'repository prefix is invalid'
 [[ "$build_run_id" == local || "$build_run_id" =~ ^[0-9]+$ ]] || fail 'build run ID is invalid'
+if [[ -n "$authority_build_directory" ]]; then
+  case "$node_pull:$repository_prefix" in
+    registry.local.kodex:kodex|kodex-image-registry-pull.kodex-system.svc.cluster.local:kodex) ;;
+    *) fail 'authority publisher requires a supported immutable pull registry and repository' ;;
+  esac
+  authority_build_parent=$(dirname -- "$authority_build_directory")
+  authority_build_parent_resolved=$(realpath -e -- "$authority_build_parent") ||
+    fail 'authority build output parent must exist'
+  [[ "$authority_build_directory" == /* && "$authority_build_directory" != */ &&
+     "$authority_build_directory" != *","* && "$authority_build_directory" != *$'\n'* &&
+     "$authority_build_parent" == "$authority_build_parent_resolved" &&
+     -d "$authority_build_parent" && ! -e "$authority_build_directory" && ! -L "$authority_build_directory" ]] ||
+    fail 'authority build directory must be a new absolute path without symlinks'
+  command -v python3 >/dev/null 2>&1 || fail 'python3 is required to verify the authority archive'
+fi
 if [[ -n "$build_proxy" || -n "$build_no_proxy" ]]; then
   [[ "$build_proxy" =~ ^https?://[^[:space:]]+$ && -n "$build_no_proxy" ]] ||
     fail 'build proxy and no-proxy must be configured together'
@@ -107,6 +125,7 @@ if [[ -n "$build_proxy" ]]; then
 fi
 
 temporary_directory=$(mktemp -d)
+authority_build_stage=""
 build_pids=()
 cleanup() {
   # Контекст нельзя удалять, пока дочерняя сборка продолжает его читать.
@@ -115,6 +134,9 @@ cleanup() {
     for build_pid in "${build_pids[@]}"; do wait "$build_pid" 2>/dev/null || true; done
   fi
   rm -rf -- "$temporary_directory"
+  if [[ -n "$authority_build_stage" ]]; then
+    rm -rf -- "$authority_build_stage"
+  fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -123,6 +145,17 @@ metadata_directory="$temporary_directory/metadata"
 source_context="$temporary_directory/source"
 mkdir -p "$metadata_directory" "$source_context"
 git -C "$repository_root" archive "$source_sha" | tar -x -C "$source_context"
+authority_source_context="$source_context"
+if [[ -n "$authority_build_directory" ]]; then
+  authority_build_stage=$(mktemp -d "$authority_build_parent/.kodex-authority-build.XXXXXXXX")
+  authority_archive="$authority_build_stage/internal-rpc-authority.oci.tar"
+  if [[ -n "$build_recipe_source_sha" ]]; then
+    # Архив издателя строится из точного исходного контекста до подмены рецепта runner.
+    authority_source_context="$temporary_directory/authority-source"
+    mkdir "$authority_source_context"
+    cp -a -- "$source_context/." "$authority_source_context/"
+  fi
+fi
 if [[ -n "$build_recipe_source_sha" ]]; then
   release_tools_directory=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   release_tools_root=$(git -C "$release_tools_directory" rev-parse --show-toplevel)
@@ -165,7 +198,8 @@ wait_build_batch() {
 
 build_component() {
   local component="$1" dockerfile="$2" target="$3" destination agent_runner_digest
-  local -a target_options=() component_options=()
+  local component_context="$source_context"
+  local -a target_options=() component_options=() output_options=()
   [[ "$component" =~ ^[a-z0-9-]+$ ]] || fail 'invalid component name'
   "$repository_root/tools/release/validate-image-dockerfile-path.sh" "$dockerfile" ||
     fail "invalid Dockerfile path for $component"
@@ -199,17 +233,27 @@ build_component() {
     [[ "$agent_runner_digest" =~ ^sha256:[a-f0-9]{64}$ ]] || fail 'agent-runner digest is unavailable for role base'
     component_options=(--opt "build-arg:AGENT_RUNNER_IMAGE=$registry_push/$repository_prefix/$role_base_component@$agent_runner_digest")
   fi
+  output_options=(--output "type=image,name=$destination,push=true")
+  if [[ "$component" == internal-rpc-authority && -n "$authority_build_stage" ]]; then
+    component_context="$authority_source_context"
+    component_options+=(--opt platform=linux/amd64)
+    # Оба экспортёра получают один граф и используют одинаковые OCI media types.
+    output_options=(
+      --output "type=image,name=$destination,push=true,oci-mediatypes=true"
+      --output "type=oci,name=registry.local.kodex/kodex/$component:$source_sha,dest=$authority_archive,oci-mediatypes=true"
+    )
+  fi
   exec "$buildctl_path" --addr "$buildkit_host" build \
     --frontend dockerfile.v0 \
-    --local context="$source_context" \
-    --local dockerfile="$source_context/$(dirname -- "$dockerfile")" \
+    --local context="$component_context" \
+    --local dockerfile="$component_context/$(dirname -- "$dockerfile")" \
     --opt filename="$(basename -- "$dockerfile")" \
     --opt "build-arg:SOURCE_SHA=$source_sha" \
     --opt "build-arg:VERSION=$source_sha" \
     "${target_options[@]}" \
     "${component_options[@]}" \
     "${proxy_frontend_options[@]}" \
-    --output "type=image,name=$destination,push=true" \
+    "${output_options[@]}" \
     --metadata-file "$metadata_directory/$component.json"
 }
 
@@ -258,8 +302,33 @@ while IFS= read -r component; do
   mv "$images_json.next" "$images_json"
 done < <(jq -r '.images[].component' "$manifest")
 
+if [[ -n "$authority_build_stage" ]]; then
+  authority_digest=$(jq -er '.[] | select(.component == "internal-rpc-authority") | .digest' "$images_json")
+  authority_dockerfile=$(jq -er '.images[] | select(.component == "internal-rpc-authority") | .dockerfile' "$manifest")
+  archive_sha256=$(sha256sum "$authority_archive" | cut -d ' ' -f 1)
+  context_sha256=$(git -C "$repository_root" archive "$source_sha" | sha256sum | cut -d ' ' -f 1)
+  chmod 0600 -- "$authority_archive"
+  (umask 077; jq -n --arg source "$source_sha" --arg context "$context_sha256" --arg digest "$authority_digest" \
+    --arg archive "$archive_sha256" --arg dockerfile "$authority_dockerfile" \
+    '{schema:"kodex.stable-local-build/v1",component:"internal-rpc-authority",
+      sourceSHA:$source,contextSHA256:$context,imageDigest:$digest,archiveSHA256:$archive,dockerfile:$dockerfile,
+      target:"",admission:"NOT_RUN",publication:"NOT_RUN",nodePull:"NOT_RUN"}' >"$authority_build_stage/build.json")
+  # Квитанция относится к тому же дайджесту, который попадёт в release lock.
+  python3 "$repository_root/tools/dev/verify-platform-image-archive.py" --stable \
+    "$authority_build_stage/build.json" "$authority_archive" "$authority_build_stage/verified.oci.tar" ||
+    fail 'authority archive does not match the release image'
+  chmod 0600 -- "$authority_build_stage/verified.oci.tar"
+  mv -fT -- "$authority_build_stage/verified.oci.tar" "$authority_archive"
+fi
+
 schema_heads=$(python3 "$repository_root/tools/release/schema-heads.py" \
   --repository "$repository_root" --source-sha "$source_sha")
+if [[ -n "$authority_build_stage" ]]; then
+  mv -nT -- "$authority_build_stage" "$authority_build_directory"
+  [[ ! -e "$authority_build_stage" ]] || fail 'authority build destination changed'
+  authority_build_stage=""
+  printf 'Authority build archive and receipt created: %s\n' "$authority_build_directory"
+fi
 jq -n \
   --argjson schema_heads "$schema_heads" \
   --argjson build_recipe "$build_recipe" \
