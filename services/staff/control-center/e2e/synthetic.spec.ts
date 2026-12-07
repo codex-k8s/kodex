@@ -626,9 +626,15 @@ for (const { width, height, part, title, navigationOnly } of [
       nextPageToken: "",
     };
     const installIntegrationBase = async () => {
-      await page.route("**/api/v1/integration-definitions**", (route) =>
-        route.fulfill({ json: integrationDefinitions }),
-      );
+      await page.route("**/api/v1/integration-definitions**", (route) => {
+        const query = new URL(route.request().url()).searchParams.get("query");
+        return route.fulfill({
+          json:
+            query === "pull requests"
+              ? { ...integrationDefinitions, items: [] }
+              : integrationDefinitions,
+        });
+      });
       await page.route("**/api/v1/integration-connections**", (route) =>
         route.fulfill({ json: integrationConnections }),
       );
@@ -1880,6 +1886,19 @@ for (const { width, height, part, title, navigationOnly } of [
       await expect(card.locator(".package-description")).toHaveText(
         description,
       );
+      const search = page.getByRole("searchbox", { name: /Найти пакет/ });
+      const localizedSearch = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).searchParams.get("query") === "pull requests",
+      );
+      await search.fill("pull requests");
+      await localizedSearch;
+      await expect(card).toHaveCount(1);
+      await expect(card.locator(".package-description")).toHaveText(
+        description,
+      );
+      await search.clear();
+      await expect(card).toHaveCount(1);
       const beforeDetails = await card.boundingBox();
       await card
         .getByRole("button", { name: "Подробнее", exact: true })

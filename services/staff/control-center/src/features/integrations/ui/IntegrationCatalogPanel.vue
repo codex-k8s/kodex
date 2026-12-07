@@ -11,7 +11,7 @@ import {
 import type { ManagedConfiguration } from "@/shared/api/generated/openapi/types.gen";
 
 import type { IntegrationPackagePresentation } from "@/features/integrations/ui/model";
-import { useIntegrationPackageDescription } from "@/features/integrations/ui/package-description";
+import { useIntegrationPackageDescriptions } from "@/features/integrations/ui/package-description";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
@@ -40,7 +40,7 @@ const emit = defineEmits<{
 
 const i18n = useI18n();
 const { t } = i18n;
-const packageDescription = useIntegrationPackageDescription();
+const { description: packageDescription } = useIntegrationPackageDescriptions();
 const presentedPackages = computed(() =>
   props.packages.map((item) => ({
     ...item,

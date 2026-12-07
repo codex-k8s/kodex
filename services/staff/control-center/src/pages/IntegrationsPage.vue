@@ -21,9 +21,12 @@ import {
   type PendingCredentialSetup,
 } from "@/features/integrations/connection-setup";
 import { readCredentialDelivery } from "@/features/integrations/credential-delivery";
-import { loadExactIntegrationDefinition } from "@/features/integrations/definition-lookup";
+import {
+  loadExactIntegrationDefinition,
+  loadShippedIntegrationDefinitions,
+} from "@/features/integrations/definition-lookup";
 import IntegrationCatalogPanel from "@/features/integrations/ui/IntegrationCatalogPanel.vue";
-import { useIntegrationPackageDescription } from "@/features/integrations/ui/package-description";
+import { useIntegrationPackageDescriptions } from "@/features/integrations/ui/package-description";
 import {
   gitLabScopeForm,
   changeGitLabScopeField,
@@ -121,7 +124,8 @@ import {
 
 const serverMessage = useServerMessage();
 const { t, locale } = useI18n();
-const packageDescription = useIntegrationPackageDescription();
+const { description: packageDescription, matchingKeys } =
+  useIntegrationPackageDescriptions();
 const fieldPrefix = `integration-connection-${useId()}`;
 const platform = usePlatformStore();
 const route = useRoute();
@@ -367,11 +371,21 @@ const kubernetesOperation = computed(() => {
 const catalogSearch = ref("");
 const catalogCategory = ref("");
 const catalogDefinitions = ref<IntegrationDefinition[]>([]);
+const catalogDescriptionMatches = ref<IntegrationDefinition[]>([]);
+const visibleCatalogDefinitions = computed(() => {
+  const items = new Map(
+    catalogDefinitions.value.map((item) => [item.key, item]),
+  );
+  for (const item of catalogDescriptionMatches.value) {
+    if (!items.has(item.key)) items.set(item.key, item);
+  }
+  return [...items.values()];
+});
 const catalogListRoot = ref<HTMLElement>();
 const catalogPageSize = useAdaptiveCursorPageSize({
   container: catalogListRoot,
   itemSelector: ".package-row",
-  itemCount: () => catalogDefinitions.value.length,
+  itemCount: () => visibleCatalogDefinitions.value.length,
   estimatedItemHeight: 64,
   estimatedColumns: 1,
 });
@@ -394,6 +408,7 @@ function applyCatalogSnapshot(): boolean {
   catalogGeneration += 1;
   catalogCursors.clear();
   setSnapshotValue(catalogDefinitions, Object.values(platform.definitions));
+  catalogDescriptionMatches.value = [];
   catalogNextPageToken.value = platform.integrationDefinitionNextPageToken;
   catalogLoading.value = false;
   catalogProblem.value = undefined;
@@ -412,6 +427,8 @@ async function loadCatalogPage(more = false): Promise<void> {
   const request = new AbortController();
   catalogController = request;
   const generation = ++catalogGeneration;
+  const query = catalogSearch.value.trim();
+  const category = catalogCategory.value || undefined;
   catalogLoading.value = true;
   catalogProblem.value = undefined;
   try {
@@ -419,8 +436,8 @@ async function loadCatalogPage(more = false): Promise<void> {
       await unwrap(
         listIntegrationDefinitions({
           query: {
-            query: catalogSearch.value.trim(),
-            category: catalogCategory.value || undefined,
+            query,
+            category,
             pageSize: catalogPageSize.value,
             pageToken: more ? catalogNextPageToken.value : undefined,
           },
@@ -437,7 +454,17 @@ async function loadCatalogPage(more = false): Promise<void> {
       (more && page.nextPageToken && catalogCursors.has(page.nextPageToken))
     )
       throw new Error("Invalid integration catalog page");
-    if (!more) catalogCursors.clear();
+    if (!more) {
+      const received = new Set(items.map((item) => item.key));
+      const matches = await loadShippedIntegrationDefinitions(
+        matchingKeys(query).filter((key) => !received.has(key)),
+        category,
+        request.signal,
+      );
+      if (request.signal.aborted || generation !== catalogGeneration) return;
+      catalogDescriptionMatches.value = matches;
+      catalogCursors.clear();
+    }
     if (page.nextPageToken) catalogCursors.add(page.nextPageToken);
     catalogDefinitions.value = items;
     catalogNextPageToken.value = page.nextPageToken || undefined;
@@ -450,7 +477,12 @@ async function loadCatalogPage(more = false): Promise<void> {
   }
 }
 watch(
-  () => [activeSection.value, catalogSearch.value, catalogCategory.value],
+  () => [
+    activeSection.value,
+    catalogSearch.value,
+    catalogCategory.value,
+    locale.value,
+  ],
   (_value, previous) => {
     catalogController?.abort();
     catalogGeneration += 1;
@@ -458,6 +490,7 @@ watch(
     if (activeSection.value !== "CATALOG") return;
     if (applyCatalogSnapshot()) return;
     catalogDefinitions.value = [];
+    catalogDescriptionMatches.value = [];
     catalogNextPageToken.value = undefined;
     catalogProblem.value = undefined;
     catalogLoading.value = true;
@@ -489,6 +522,7 @@ watch(
     catalogGeneration += 1;
     catalogCursors.clear();
     catalogDefinitions.value = [];
+    catalogDescriptionMatches.value = [];
     catalogNextPageToken.value = undefined;
     catalogLoading.value = false;
     catalogProblem.value = undefined;
@@ -904,7 +938,10 @@ const packages = computed(() =>
 );
 const categories = computed(() => integrationCategories(packages.value));
 const visiblePackages = computed(() =>
-  buildIntegrationPackages(catalogDefinitions.value, canCreateConnection.value),
+  buildIntegrationPackages(
+    visibleCatalogDefinitions.value,
+    canCreateConnection.value,
+  ),
 );
 const allGrants = computed(() => flattenIntegrationGrants(connections.value));
 const visibleGrants = computed(() =>
@@ -927,7 +964,9 @@ const selectedDefinition = computed(
     (createDefinition.value?.key === form.definitionKey
       ? createDefinition.value
       : undefined) ??
-    catalogDefinitions.value.find((item) => item.key === form.definitionKey) ??
+    visibleCatalogDefinitions.value.find(
+      (item) => item.key === form.definitionKey,
+    ) ??
     platform.definitions[form.definitionKey],
 );
 const configurationDefinition = computed(() => {
@@ -1155,7 +1194,9 @@ function openConnection(
 ): void {
   const definition =
     selected ??
-    catalogDefinitions.value.find((item) => item.key === definitionKey) ??
+    visibleCatalogDefinitions.value.find(
+      (item) => item.key === definitionKey,
+    ) ??
     platform.definitions[definitionKey];
   if (!canCreateConnection.value || !definition?.available) return;
   createDefinition.value = selected;
