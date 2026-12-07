@@ -435,9 +435,6 @@ python3 "$repository_root/tools/install/kubernetes_api_profile.py" --render "$re
 case "$clamav_storage_profile" in shared-rwx|node-local-rwo) ;; *) fail 'ClamAV storage profile is invalid' ;; esac
 case "$clamav_mode" in enabled|disabled) ;; *) fail 'ClamAV mode is invalid' ;; esac
 case "$artifact_antivirus_mode" in required|disabled) ;; *) fail 'Artifact antivirus mode is invalid' ;; esac
-if [[ "$clamav_mode" == disabled || "$artifact_antivirus_mode" == disabled || "$clamav_storage_profile" != shared-rwx ]]; then
-  python3 "$repository_root/tools/install/clamav_profile.py" --render "$rendered" --mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --storage-profile "$clamav_storage_profile"
-fi
 
 if [[ "$disable_observability" == true ]]; then
   yq -i '
@@ -454,6 +451,11 @@ if [[ "$disable_observability" == true ]]; then
       )
     )
   ' "$rendered"
+fi
+
+# Имя и аннотация Job ClamAV закрепляют шаблон CronJob после настройки OTEL.
+if [[ "$clamav_mode" == disabled || "$artifact_antivirus_mode" == disabled || "$clamav_storage_profile" != shared-rwx ]]; then
+  python3 "$repository_root/tools/install/clamav_profile.py" --render "$rendered" --mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --storage-profile "$clamav_storage_profile"
 fi
 
 INGRESS_CLASS="$ingress_class" \

@@ -9,6 +9,7 @@ import tempfile
 import tomllib
 import unittest
 from unittest.mock import patch
+import clamav_profile
 import registry_source as registry
 
 def fixture():
@@ -297,9 +298,11 @@ class RegistrySource(unittest.TestCase):
             render = directory / 'render.yaml'
             source.write_text(json.dumps(lock))
             command = [str(root / 'tools/release/render-web-only.sh'), '--lock', str(source), '--lock-sha256', hashlib.sha256(source.read_bytes()).hexdigest(), '--output', str(render), '--public-host', 'console.example.invalid', '--public-origin', 'https://console.example.invalid', '--oidc-issuer', 'https://sso.example.invalid/realms/test', '--oidc-jwks-url', 'https://sso.example.invalid/realms/test/protocol/openid-connect/certs', '--oidc-connect-address', 'keycloak.kodex-identity.svc:8443', '--oidc-tls-server-name', 'sso.example.invalid', '--promoted-pull-host', 'kodex-image-registry-pull.kodex-system.svc.cluster.local', '--kubernetes-api-service-cidr', '192.0.2.10/32', '--kubernetes-api-endpoint-cidrs', '192.0.2.11/32', '--kubernetes-api-endpoint-ports', '6443', '--ingress-class', 'nginx', '--cluster-issuer', 'test-issuer', '--ingress-namespace', 'ingress-nginx', '--ingress-pod-name', 'ingress-nginx', '--oidc-namespace', 'kodex-identity', '--oidc-pod-name', 'keycloak', '--oidc-pod-component', 'identity', '--oidc-target-port', '8443', '--disable-observability']
-            result = subprocess.run(command, cwd=root, capture_output=True, timeout=150, env={**os.environ, 'GOMAXPROCS': '2', 'GOFLAGS': '-p=1', 'GOWORK': 'off'})
+            local_clamav = [*command, '--clamav-storage-profile', 'node-local-rwo']
+            result = subprocess.run(local_clamav, cwd=root, capture_output=True, timeout=150, env={**os.environ, 'GOMAXPROCS': '2', 'GOFLAGS': '-p=1', 'GOWORK': 'off'})
             self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode()[-3000:])
             resources = [item for item in registry.yaml.safe_load_all(render.read_text()) if item]
+            self.assertEqual(clamav_profile.transform(resources, storage_profile='node-local-rwo'), resources)
             self.assertTrue(any(item['apiVersion'] == 'monitoring.coreos.com/v1' for item in resources))
             for name in ['control-plane-exact-runtime-paths','secret-broker-exact-runtime-paths']:
                 policy=registry.one(resources,'NetworkPolicy',name)
