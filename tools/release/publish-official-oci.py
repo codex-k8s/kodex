@@ -162,7 +162,7 @@ def publish_image(regctl, component, digest, archive, tag, temporary, environmen
     content = command([regctl, "manifest", "get", source, "--format", "raw-body"],
                       capture_output=True, env=environment).stdout
     require(hashlib.sha256(content).hexdigest() == digest[7:], "OCI root digest mismatch")
-    inspect = [regctl, "manifest", "head", remote, "--format", "{{.Digest}}"]
+    inspect = [regctl, "manifest", "head", remote, "--require-digest"]
     observed = subprocess.run(inspect, capture_output=True, text=True, timeout=60, env=environment)
     if observed.returncode == 0:
         require(observed.stdout.strip() == digest, "Published release tag already has a different digest")

@@ -103,10 +103,10 @@ while IFS= read -r deployment_id; do
     "$statuses"
   if jq -e --arg environment "$environment" \
     --arg run_path "/actions/runs/$GITHUB_RUN_ID/job/" '
-      any(.[];
-        .environment == $environment and
-        (.state == "waiting" or .state == "queued" or .state == "in_progress") and
-        (.log_url | type == "string" and contains($run_path)))
+      sort_by(.created_at, .id) | last |
+      .environment == $environment and
+      (.state == "waiting" or .state == "queued" or .state == "in_progress") and
+      (.log_url | type == "string" and contains($run_path))
     ' "$statuses" >/dev/null; then
     matching_deployments=$((matching_deployments + 1))
   fi
