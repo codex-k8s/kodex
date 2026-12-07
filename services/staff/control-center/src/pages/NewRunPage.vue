@@ -670,12 +670,10 @@ function confirmArtifacts(artifacts: Artifact[]): void {
   filePickerOpen.value = false;
 }
 
-async function detachSelectedArtifact(reference: string): Promise<void> {
+function detachSelectedArtifact(reference: string): void {
   selectedArtifactItems.value = selectedArtifactItems.value.filter(
     (artifact) => artifact.ref !== reference,
   );
-  await nextTick();
-  attachmentHeading.value?.focus();
 }
 
 function inputComponentType(field: WorkflowInputField): string {
