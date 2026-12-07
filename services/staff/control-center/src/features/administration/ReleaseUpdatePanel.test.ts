@@ -59,6 +59,20 @@ describe("ReleaseUpdatePanel", () => {
     );
   });
 
+  it("показывает prealpha как кандидата при явно выбранном теге", async () => {
+    const html = await render({
+      status: "SAME_SCHEMA_CANDIDATE",
+      channel: "rc",
+      candidateTag: "v0.1.0-prealpha.1",
+    });
+
+    expect(html).toContain("v0.1.0-prealpha.1");
+    expect(html).toContain("Кандидат");
+    expect(html).not.toContain("Стабильный релиз");
+    expect(html).toContain("Как подготовить обновление");
+    expect(html).toContain("Как установить по тегу");
+  });
+
   it("ведёт к подтверждению установленной версии при неизвестном теге", async () => {
     const update: ReleaseUpdateStatus = {
       status: "INSTALLED_VERSION_UNKNOWN",
@@ -77,7 +91,6 @@ describe("ReleaseUpdatePanel", () => {
   });
 
   it.each<ReleaseUpdateStatus>([
-    { status: "SAME_SCHEMA_CANDIDATE", candidateTag: "v0.1.1" },
     { status: "SAME_SCHEMA_CANDIDATE", currentTag: "v0.1.0" },
     { status: "INSTALLED_VERSION_UNKNOWN" },
     {

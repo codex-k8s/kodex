@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { latestUpdateTag } from "./update-manifest.mjs";
+import { isUpdateTag, latestUpdateTag, updateTagKind } from "./update-manifest.mjs";
 
 const statusSchema = "kodex.update-check-status/v1";
 const statusFile = "update-check-status.json";
@@ -40,15 +40,18 @@ export function updateDiagnosticCode(error) {
   return matchesExactly(message, diagnosticPattern) ? message : "UPDATE_INPUT_REJECTED";
 }
 
-export function updateCheckContext(channel, signerSHA256, installationBytes, installation) {
+export function updateCheckContext(channel, signerSHA256, installationBytes, installation, selectedTag) {
   latestUpdateTag([], channel);
+  if (selectedTag !== undefined && !validTag(selectedTag, channel))
+    throw new Error("UPDATE_RELEASE_TAG_REJECTED");
   if (!matchesExactly(signerSHA256, digestPattern) || !Buffer.isBuffer(installationBytes))
     throw new Error("UPDATE_CHECK_IDENTITY_REJECTED");
   return {
     channel,
     signerSHA256,
     installationSHA256: createHash("sha256").update(installationBytes).digest("hex"),
-    currentTag: validTag(installation?.tag) ? installation.tag : null,
+    currentTag: isUpdateTag(installation?.tag) ? installation.tag : null,
+    ...(selectedTag === undefined ? {} : { selectedTag }),
   };
 }
 
@@ -70,7 +73,7 @@ function exactKeys(value, keys) {
 }
 
 function validTag(value, channel = "rc") {
-  return typeof value === "string" && value.length < 60 && latestUpdateTag([value], channel) === value;
+  return isUpdateTag(value) && (channel !== "stable" || updateTagKind(value) === "stable");
 }
 
 function candidateSummary(candidate) {
@@ -82,8 +85,10 @@ function candidateSummary(candidate) {
 }
 
 function validReport(report) {
+  const selection = report?.selectedTag;
+  const optionalFields = selection === undefined ? [] : ["selectedTag"];
   if (
-    !exactKeys(report, ["schema", "checkedAt", "status", "channel", "signerSHA256", "installationSHA256", "currentTag", "candidate", "errorCode"]) ||
+    !exactKeys(report, ["schema", "checkedAt", "status", "channel", "signerSHA256", "installationSHA256", "currentTag", "candidate", "errorCode", ...optionalFields]) ||
     report.schema !== statusSchema ||
     typeof report.checkedAt !== "string" ||
     !Number.isFinite(Date.parse(report.checkedAt)) ||
@@ -91,7 +96,8 @@ function validReport(report) {
     (report.channel !== "stable" && report.channel !== "rc") ||
     !matchesExactly(report.signerSHA256, digestPattern) ||
     !matchesExactly(report.installationSHA256, digestPattern) ||
-    (report.currentTag !== null && !validTag(report.currentTag))
+    (report.currentTag !== null && !isUpdateTag(report.currentTag)) ||
+    (selection !== undefined && !validTag(selection, report.channel))
   ) return false;
   if (report.status === "CHECK_FAILED") {
     return report.candidate === null && matchesExactly(report.errorCode, diagnosticPattern);
@@ -101,6 +107,8 @@ function validReport(report) {
   return candidateStatuses.has(report.status) &&
     exactKeys(report.candidate, ["tag", "sourceSHA", "releaseLockSHA256"]) &&
     validTag(report.candidate.tag, report.channel) &&
+    (selection === undefined ? latestUpdateTag([report.candidate.tag], report.channel) === report.candidate.tag :
+      selection === report.candidate.tag) &&
     matchesExactly(report.candidate.sourceSHA, sourcePattern) &&
     matchesExactly(report.candidate.releaseLockSHA256, digestPattern);
 }
@@ -231,7 +239,8 @@ export function readUpdateCheck(path, context, now = Date.now) {
   if (!report) return { status: "NOT_CHECKED" };
   const lastCheckedAt = report.checkedAt;
   if (report.channel !== context.channel || report.signerSHA256 !== context.signerSHA256 ||
-      report.installationSHA256 !== context.installationSHA256 || report.currentTag !== context.currentTag)
+      report.installationSHA256 !== context.installationSHA256 || report.currentTag !== context.currentTag ||
+      report.selectedTag !== context.selectedTag)
     return { status: "CONFIGURATION_CHANGED", lastCheckedAt };
   const age = now() - Date.parse(lastCheckedAt);
   if (age < 0 || age > maximumStatusAgeMs) return { status: "STALE_CHECK", lastCheckedAt };

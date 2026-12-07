@@ -48,6 +48,25 @@ func TestReleaseUpdateProjection(t *testing.T) {
 	}
 }
 
+// TestExplicitReleaseUpdateProjection confirms manual selection works without an ordered installed version.
+// TestExplicitReleaseUpdateProjection проверяет ручной выбор при отсутствии упорядочиваемой установленной версии.
+func TestExplicitReleaseUpdateProjection(t *testing.T) {
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	name := "preview/team#12"
+	report := releaseProjection{
+		Schema: releaseProjectionSchema, CheckedAt: now.Format(releaseProjectionTimeFormat),
+		Status: "SAME_SCHEMA_CANDIDATE", Channel: "rc", CandidateTag: name, SelectedTag: name,
+	}
+	if result := decodeReleaseUpdateStatus(encodeReleaseProjectionFixture(t, report), now); result.Status != report.Status || result.CandidateTag != name {
+		t.Fatal("explicit release observation was lost")
+	}
+
+	report.SelectedTag = "different"
+	if result := decodeReleaseUpdateStatus(encodeReleaseProjectionFixture(t, report), now); result.Status != "REPORT_UNAVAILABLE" {
+		t.Fatal("mismatched explicit release observation was accepted")
+	}
+}
+
 // TestAdministrationReleaseUpdateComponent reads a real projected file through the normal owner query and denies member and project-scoped disclosure.
 // TestAdministrationReleaseUpdateComponent читает проекцию штатным запросом владельца и закрывает её для участника и области проекта.
 func TestAdministrationReleaseUpdateComponent(t *testing.T) {

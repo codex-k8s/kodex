@@ -89,7 +89,7 @@ def verify_package(evidence, declaration):
                                  "--signature", str(folder / "release-manifest.sig"),
                                  "--public-key", str(folder / "public.pem"),
                                  "--release-lock", str(folder / "release-lock.json"),
-                                 "--tag", evidence["tag"], "--signer-sha256", evidence["signerSHA256"],
+                                 "--tag=" + evidence["tag"], "--signer-sha256", evidence["signerSHA256"],
                                  "--source-sha", declaration["source.sha"], "--installed", str(folder / "initial.json")],
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False)
     require(result.returncode == 0 and 0 < len(result.stdout) <= 8192, "RELEASE_SNAPSHOT_SIGNED_PACKAGE_REJECTED")

@@ -6,7 +6,8 @@ export const updateLockLimit = 262144;
 
 export const updateRepository = "codex-k8s/kodex";
 const schemaNames = ["control-plane", "internal-rpc-authority", "email-bridge"];
-const tagPattern = /^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-rc\.([1-9][0-9]{0,8}))?$/u;
+const tagPattern = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.([1-9][0-9]*))?$/u;
+export const updateTagLimit = 1024;
 const sha256Pattern = /^(?!0{64}$)[a-f0-9]{64}$/u;
 const sha1Pattern = /^(?!0{40}$)[a-f0-9]{40}$/u;
 
@@ -14,19 +15,37 @@ function requireValue(condition, code) {
   if (!condition) throw new Error(code);
 }
 
+// Допускает точное имя refs/tags с теми же ограничениями на сегменты,
+// что и Git. Ограничение длины совпадает с форматом снимка источника.
+export function isUpdateTag(tag) {
+  return typeof tag === "string" && tag.length > 0 && Buffer.byteLength(tag) <= updateTagLimit &&
+    tag.isWellFormed() && !tag.includes("@{") && !tag.includes("..") &&
+    !tag.endsWith(".") && !/[~^:?*\[\\\u0000-\u0020\u007f]/u.test(tag) &&
+    tag.split("/").every((part) => part.length > 0 && !part.startsWith(".") && !part.endsWith(".lock"));
+}
+
 function releaseVersion(tag) {
-  if (typeof tag !== "string") return undefined;
+  if (!isUpdateTag(tag)) return undefined;
   const match = tagPattern.exec(tag);
-  if (!match || match[0] !== tag) return undefined;
+  if (!match) return undefined;
   const [, major, minor, patch, candidate] = match;
-  return { numbers: [Number(major), Number(minor), Number(patch)], candidate: candidate ? Number(candidate) : undefined };
+  return { numbers: [BigInt(major), BigInt(minor), BigInt(patch)], candidate: candidate ? BigInt(candidate) : undefined };
+}
+
+export function updateTagKind(tag) {
+  if (!isUpdateTag(tag)) return undefined;
+  const version = releaseVersion(tag);
+  return version && version.candidate === undefined ? "stable" : "candidate";
 }
 
 function compareVersions(left, right) {
   for (const [index, value] of left.numbers.entries()) {
-    if (value !== right.numbers[index]) return value - right.numbers[index];
+    if (value !== right.numbers[index]) return value < right.numbers[index] ? -1 : 1;
   }
-  return (left.candidate ?? 1_000_000_000) - (right.candidate ?? 1_000_000_000);
+  if (left.candidate === right.candidate) return 0;
+  if (left.candidate === undefined) return 1;
+  if (right.candidate === undefined) return -1;
+  return left.candidate < right.candidate ? -1 : 1;
 }
 
 // Выбирает тег из полного снимка. Теги остальных схем именования игнорируются,
@@ -49,7 +68,9 @@ export function latestUpdateTag(tags, channel) {
 
 // git ls-remote возвращает отдельный peeled ref для аннотированного тега.
 // Срез от неизвестного или оборванного источника не выдается за пустой список.
-export function readUpdateTagSnapshot(raw, channel) {
+export function readUpdateTagSnapshot(raw, channel, selectedTag) {
+  requireValue(channel === "stable" || channel === "rc", "UPDATE_CHANNEL_REJECTED");
+  requireValue(selectedTag === undefined || isUpdateTag(selectedTag), "UPDATE_RELEASE_TAG_REJECTED");
   requireValue(typeof raw === "string" && raw.length <= 1024 * 1024 &&
     (!raw || raw.endsWith("\n")), "UPDATE_GIT_REFS_REJECTED");
   const tags = new Map();
@@ -57,17 +78,17 @@ export function readUpdateTagSnapshot(raw, channel) {
   for (const line of raw ? raw.slice(0, -1).split("\n") : []) {
     const [sha, ref, extra] = line.split("\t");
     requireValue(validHex(sha, sha1Pattern) && ref?.startsWith("refs/tags/") &&
-      ref.length <= 1034 && !/[\u0000-\u0020\u007f]/u.test(ref) && extra === undefined, "UPDATE_GIT_REFS_REJECTED");
+      Buffer.byteLength(ref) <= updateTagLimit + 13 && extra === undefined, "UPDATE_GIT_REFS_REJECTED");
     const isPeeled = ref.endsWith("^{}");
     const tag = ref.slice("refs/tags/".length, isPeeled ? -3 : undefined);
-    requireValue(tag.length && !tag.includes("^"), "UPDATE_GIT_REFS_REJECTED");
+    requireValue(isUpdateTag(tag), "UPDATE_GIT_REFS_REJECTED");
     const index = isPeeled ? peeled : tags;
     requireValue(!index.has(tag), "UPDATE_GIT_REFS_REJECTED");
     index.set(tag, sha);
   }
   requireValue([...peeled.keys()].every((tag) => tags.has(tag)), "UPDATE_GIT_REFS_REJECTED");
-  const tag = latestUpdateTag([...tags.keys()], channel);
-  return tag ? { tag, sourceSHA: peeled.get(tag) ?? tags.get(tag) } : null;
+  const tag = selectedTag ?? latestUpdateTag([...tags.keys()], channel);
+  return tag && tags.has(tag) ? { tag, sourceSHA: peeled.get(tag) ?? tags.get(tag) } : null;
 }
 
 function exactKeys(value, keys) {
@@ -123,7 +144,7 @@ export function verifyUpdateManifest({ bytes, signature, publicKeyPEM, expectedK
   const manifest = signedManifest(bytes, signature, publicKeyPEM, expectedKeySHA256);
   requireValue(exactKeys(manifest, ["schema", "repository", "tag", "sourceSHA", "profile", "schemaHeads", "releaseLockSHA256"]) &&
     manifest.schema === updateManifestSchema && manifest.repository === updateRepository &&
-    releaseVersion(manifest.tag) && validHex(manifest.sourceSHA, sha1Pattern) &&
+    isUpdateTag(manifest.tag) && validHex(manifest.sourceSHA, sha1Pattern) &&
     ["web-only", "web-with-mattermost"].includes(manifest.profile) && validSchemaHeads(manifest.schemaHeads) &&
     validHex(manifest.releaseLockSHA256, sha256Pattern), "UPDATE_MANIFEST_REJECTED");
   requireValue(manifest.tag === observedTag && manifest.sourceSHA === observedSourceSHA, "UPDATE_TAG_SOURCE_MISMATCH");
@@ -142,11 +163,16 @@ export function assertUpdateInstallation(installed) {
 }
 
 // Сравнение версий не подменяет допуск смены схемы, применение образов или readiness установки.
-export function assessUpdate(manifest, installed) {
+export function assessUpdate(manifest, installed, { explicit = false } = {}) {
   assertUpdateInstallation(installed);
-  const current = releaseVersion(installed.tag);
-  if (!current) return "INSTALLED_VERSION_UNKNOWN";
-  if (compareVersions(releaseVersion(manifest.tag), current) <= 0) return "NO_NEWER_RELEASE";
+  if (explicit) {
+    if (installed.tag === manifest.tag) return "NO_NEWER_RELEASE";
+  } else {
+    const current = releaseVersion(installed.tag);
+    const candidate = releaseVersion(manifest.tag);
+    if (!current || !candidate) return "INSTALLED_VERSION_UNKNOWN";
+    if (compareVersions(candidate, current) <= 0) return "NO_NEWER_RELEASE";
+  }
   if (installed.profile !== manifest.profile) return "PROFILE_MISMATCH";
   if (schemaNames.some((name) => installed.schemaHeads[name] !== manifest.schemaHeads[name])) return "SCHEMA_CHANGE_REQUIRES_PLAN";
   return "SAME_SCHEMA_CANDIDATE";

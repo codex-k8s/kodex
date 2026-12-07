@@ -11,7 +11,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import {
-  assertUpdateInstallation, assessUpdate, latestUpdateTag, readUpdateTagSnapshot, updateLockLimit, updateManifestLimit,
+  assertUpdateInstallation, assessUpdate, isUpdateTag, latestUpdateTag, readUpdateTagSnapshot, updateLockLimit, updateManifestLimit, updateTagKind,
   updateManifestSchema, updateRepository, verifyUpdateManifest,
 } from "./update-manifest.mjs";
 
@@ -58,13 +58,15 @@ function readBoundedFile(path, limit, privateFile = false) {
   }
 }
 
-function options(names, args) {
+function options(names, args, optional = []) {
   const { values, tokens } = parseArgs({
     args,
     tokens: true,
-    options: Object.fromEntries(names.map((name) => [name, { type: "string" }])),
+    options: Object.fromEntries([...names, ...optional].map((name) => [name, { type: "string" }])),
   });
-  if (Object.keys(values).length !== names.length || tokens.length !== names.length) throw new Error("UPDATE_INPUT_REQUIRED");
+  if (!names.every((name) => Object.hasOwn(values, name)) || tokens.length !== Object.keys(values).length)
+    throw new Error("UPDATE_INPUT_REQUIRED");
+  if (values.bundle !== undefined && values.tag === undefined) throw new Error("UPDATE_INPUT_REQUIRED");
   return values;
 }
 
@@ -110,8 +112,8 @@ function check(values, source, files, installation) {
   });
   const installed = installation ?? readInstallation(values.installed).snapshot;
   validateReleaseLock(releaseLock, manifest);
-  const status = assessUpdate(manifest, installed);
-  const currentTag = status === "INSTALLED_VERSION_UNKNOWN" ? null : installed.tag;
+  const status = assessUpdate(manifest, installed, { explicit: values.channel !== undefined && values.tag !== undefined });
+  const currentTag = isUpdateTag(installed.tag) ? installed.tag : null;
   return { status, currentTag, candidate: manifest };
 }
 
@@ -210,7 +212,7 @@ function syncDirectory(directory) {
 
 function prepareRelease(values) {
   const tag = values.tag;
-  if (latestUpdateTag([tag], "rc") !== tag) throw new Error("UPDATE_RELEASE_TAG_REJECTED");
+  if (!isUpdateTag(tag)) throw new Error("UPDATE_RELEASE_TAG_REJECTED");
   const parent = privateOutputParent(values["output-parent"]);
   const ref = ["show-ref", "--verify", "--hash", "--", "refs/tags/" + tag];
   const tagObject = readLocalRevision(ref);
@@ -240,7 +242,7 @@ function prepareRelease(values) {
   const { signature, publicKeyPEM } = signReleaseManifest(bytes, values["private-key"], expectedKeySHA256);
   const files = { bytes, signature, releaseLock };
 
-  const directory = mkdtempSync(join(parent, "kodex-update-" + tag + "-"));
+  const directory = mkdtempSync(join(parent, "kodex-update-"));
   try {
     const readback = writeReleaseAssets(directory, files);
     verifyUpdateManifest({
@@ -255,30 +257,35 @@ function prepareRelease(values) {
 }
 
 async function checkPublishedRelease(values, installation) {
-  const source = discover(values.channel);
+  const source = discover(values.channel, values.tag);
   if (source.status === "NO_RELEASE_TAGS") return source;
   const { outcome } = await readVerifiedPublishedRelease(values, installation, source);
   return outcome;
 }
 
 async function readVerifiedPublishedRelease(values, installation, source) {
-  const files = await readPublishedUpdate(source.tag);
+  const files = values.bundle === undefined
+    ? await readPublishedUpdate(source.tag)
+    : readVerifiedReleaseAssets(privateOutputParent(values.bundle));
   // Повторное чтение обнаруживает изменение тега или новый релиз во время загрузки.
-  const current = discover(values.channel);
+  const current = discover(values.channel, values.tag);
   if (current.tag !== source.tag || current.sourceSHA !== source.sourceSHA) throw new Error("UPDATE_TAG_CHANGED");
   return { files, outcome: check(values, source, files, installation) };
 }
 
 // Источник определён платформой. Системные и пользовательские git-настройки,
 // redirects и интерактивный ввод исключены из проверки публичного репозитория.
-function discover(channel) {
+function discover(channel, selectedTag) {
   latestUpdateTag([], channel);
+  if (selectedTag !== undefined && (!isUpdateTag(selectedTag) ||
+      (channel === "stable" && updateTagKind(selectedTag) !== "stable"))) throw new Error("UPDATE_RELEASE_TAG_REJECTED");
+  const selectedRef = selectedTag === undefined ? [] : ["refs/tags/" + selectedTag, "refs/tags/" + selectedTag + "^{}"];
   const directory = mkdtempSync(join(tmpdir(), "kodex-update-tags-"));
   try {
     const result = spawnSync("git", [
       "-c", "http.sslVerify=true", "-c", "http.followRedirects=false",
       "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
-      "ls-remote", "--tags", "https://github.com/" + updateRepository + ".git",
+      "ls-remote", "--tags", "https://github.com/" + updateRepository + ".git", ...selectedRef,
     ], {
       cwd: directory,
       env: {
@@ -293,7 +300,8 @@ function discover(channel) {
       timeout: 10000,
     });
     if (result.status !== 0) throw new Error("UPDATE_GIT_READ_FAILED");
-    const observed = readUpdateTagSnapshot(result.stdout, channel);
+    const observed = readUpdateTagSnapshot(result.stdout, channel, selectedTag);
+    if (!observed && selectedTag !== undefined) throw new Error("UPDATE_SELECTED_TAG_NOT_FOUND");
     return observed ? { status: "TAG_DISCOVERED", ...observed } : { status: "NO_RELEASE_TAGS" };
   } finally {
     rmSync(directory, { force: true, recursive: true });
@@ -316,7 +324,7 @@ function selectedCandidate(values, outcome) {
 
 function checkContext(values, installation) {
   return updateCheckContext(
-    values.channel, values["signer-sha256"], installation.bytes, installation.snapshot,
+    values.channel, values["signer-sha256"], installation.bytes, installation.snapshot, values.tag,
   );
 }
 
@@ -364,13 +372,13 @@ async function stageRelease(values) {
     return report;
   };
   const candidate = readSelection().candidate;
-  const source = discover(context.channel);
+  const source = discover(context.channel, context.selectedTag);
   if (source.tag !== candidate.tag || source.sourceSHA !== candidate.sourceSHA)
     throw new Error("UPDATE_TAG_CHANGED");
   const { files, outcome } = await readVerifiedPublishedRelease(values, installation.snapshot, source);
   selectedCandidate(values, outcome);
 
-  const directory = mkdtempSync(join(parent, "kodex-update-staged-" + candidate.tag + "-"));
+  const directory = mkdtempSync(join(parent, "kodex-update-staged-"));
   try {
     const readback = writeReleaseAssets(directory, files);
     selectedCandidate(values, check(values, source, readback, installation.snapshot));
@@ -402,6 +410,12 @@ async function stageRelease(values) {
   }
 }
 
+// Читает три исходных файла из закреплённого каталога оператора.
+function readVerifiedReleaseAssets(directory) {
+  return Object.fromEntries(Object.entries(updateAssets).map(([key, { name, limit }]) =>
+    [key, readBoundedFile(join(directory, name), limit, true)]));
+}
+
 // Повторно проверяет сохранённый выбор без сети и передаёт рендереру байты
 // подписанного lock. Квитанция и её digest не выдают прав на применение.
 function verifyStagedRelease(values) {
@@ -413,10 +427,10 @@ function verifyStagedRelease(values) {
   const installation = readInstallation(values.installed);
   const context = checkContext(values, installation);
   const source = { tag: values["candidate-tag"], sourceSHA: values["candidate-source-sha"] };
-  if (latestUpdateTag([source.tag], context.channel) !== source.tag)
+  if (context.selectedTag === undefined ? latestUpdateTag([source.tag], context.channel) !== source.tag :
+      source.tag !== context.selectedTag)
     throw new Error("UPDATE_CANDIDATE_SELECTION_REJECTED");
-  const files = Object.fromEntries(Object.entries(updateAssets).map(([key, { name, limit }]) =>
-    [key, readBoundedFile(join(directory, name), limit, true)]));
+  const files = readVerifiedReleaseAssets(directory);
   const candidate = selectedCandidate(values, check(values, source, files, installation.snapshot));
   const checkedAt = receipt?.checkedAt;
   const checkedTime = typeof checkedAt === "string" ? Date.parse(checkedAt) : NaN;
@@ -447,22 +461,25 @@ function main([command, ...args]) {
     return prepareRelease(options(["tag", "release-lock", "release-lock-sha256", "private-key", "signer-sha256", "output-parent"], args));
   }
   if (command === "record")
-    return runRecordedCheck(options([...scheduledOptions, "public-key"], args));
+    return runRecordedCheck(options([...scheduledOptions, "public-key"], args, ["tag", "bundle"]));
   if (command === "stage") {
     return stageRelease(options([
       ...scheduledOptions, "public-key", "output-parent",
       "candidate-tag", "candidate-source-sha", "candidate-lock-sha256",
-    ], args));
+    ], args, ["tag", "bundle"]));
   }
   if (command === "verify-stage") {
     return verifyStagedRelease(options([
       "channel", "installed", "public-key", "signer-sha256", "directory", "stage-sha256", "output-lock",
       "candidate-tag", "candidate-source-sha", "candidate-lock-sha256",
-    ], args));
+    ], args, ["tag"]));
   }
-  if (command === "status") return readRecordedCheck(options(scheduledOptions, args));
-  if (command === "discover") return discover(options(["channel"], args).channel);
-  if (command === "poll") return checkPublishedRelease(options(["channel", "public-key", "signer-sha256", "installed"], args));
+  if (command === "status") return readRecordedCheck(options(scheduledOptions, args, ["tag"]));
+  if (command === "discover") {
+    const values = options(["channel"], args, ["tag"]);
+    return discover(values.channel, values.tag);
+  }
+  if (command === "poll") return checkPublishedRelease(options(["channel", "public-key", "signer-sha256", "installed"], args, ["tag", "bundle"]));
   if (command === "select") {
     const values = options(["tags", "channel"], args);
     const tags = JSON.parse(readBoundedFile(values.tags, 1024 * 1024).toString("utf8"));

@@ -99,8 +99,11 @@ export function publishUpdateStatus(report, target, request = kubectlRequest) {
     channel: report.channel,
     currentTag: report.currentTag ?? "",
     candidateTag: report.status === "NO_NEWER_RELEASE" ? "" : (report.candidate?.tag ?? ""),
+    ...(report.selectedTag ? { selectedTag: report.selectedTag } : {}),
   };
-  const content = JSON.stringify(projected);
+  // Строковое экранирование совпадает с encoding/json читателя проекции.
+  const content = JSON.stringify(projected).replace(/[<>&\u2028\u2029]/gu,
+    (character) => "\\u" + character.charCodeAt(0).toString(16).padStart(4, "0"));
   const read = () => requireConfigMap(request(target, ["get", "configmap", configMapName, "-o", "json"]), target);
   const before = read();
   const previous = before.data?.[statusKey];

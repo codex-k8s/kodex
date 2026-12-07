@@ -1,4 +1,4 @@
-"""Проверяет подписанные stable и RC вместе с точным чтением установленного выпуска."""
+"""Проверяет подписанные стабильные теги и кандидаты вместе с точным чтением установленного выпуска."""
 from copy import deepcopy
 from dataclasses import replace
 import hashlib
@@ -129,6 +129,16 @@ class VerifiedInstalledReleaseTest(unittest.TestCase):
                                         "--signer-sha256", self.signer, "--installed", str(output)],
                                        capture_output=True, check=True, timeout=15)
                 self.assertEqual(json.loads(check.stdout)["status"], "SAME_SCHEMA_CANDIDATE")
+
+    def test_exact_candidate_tag_is_preserved_in_installation_snapshot(self):
+        tag = "-prealpha/desktop"
+        self.write_evidence(tag)
+        release = load_verified_release(str(self.evidence), None)
+        state = ReleaseState(release)
+        with patch.object(snapshot.bootstrap_completion, "verify_jobs"), \
+             patch.object(snapshot, "verify_readback"):
+            captured = snapshot.capture(state, TARGET, release)
+        self.assertEqual(captured, {"profile": "web-only", "schemaHeads": HEADS, "tag": tag})
 
     def test_rejects_replaced_signature_lock_and_render(self):
         tag = "v1.2.3"

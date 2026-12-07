@@ -1,4 +1,5 @@
 import { isRecord } from "@/shared/lib/exact-object";
+import { isUpdateTag } from "@/shared/lib/release-update-tag";
 import type { ReleaseUpdateStatus } from "@/shared/api/generated/openapi/types.gen";
 
 const reportFields = new Set([
@@ -39,15 +40,6 @@ function utcTime(value: unknown): number {
     : Number.NaN;
 }
 
-function validOptionalTag(value: unknown): boolean {
-  return (
-    value === undefined ||
-    (typeof value === "string" &&
-      value.length <= 42 &&
-      /^v\d+\.\d+\.\d+(?:-rc\.\d+)?$/u.test(value))
-  );
-}
-
 function isReleaseReport(value: unknown): value is ReleaseUpdateStatus {
   return (
     isRecord(value) &&
@@ -58,8 +50,8 @@ function isReleaseReport(value: unknown): value is ReleaseUpdateStatus {
       value.channel === "rc") &&
     (value.checkedAt === undefined ||
       Number.isFinite(utcTime(value.checkedAt))) &&
-    validOptionalTag(value.currentTag) &&
-    validOptionalTag(value.candidateTag)
+    (value.currentTag === undefined || isUpdateTag(value.currentTag)) &&
+    (value.candidateTag === undefined || isUpdateTag(value.candidateTag))
   );
 }
 

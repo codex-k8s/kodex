@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/codex-k8s/kodex/libs/go/securefile"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
@@ -26,15 +27,44 @@ const (
 	releaseProjectionMaxAge = 2 * time.Hour
 	// releaseProjectionMaxBytes bounds reading the optional Kubernetes projection.
 	// releaseProjectionMaxBytes ограничивает чтение необязательной проекции Kubernetes.
-	releaseProjectionMaxBytes = 2048
+	releaseProjectionMaxBytes = 20 * 1024
 	// releaseProjectionTimeFormat is the millisecond UTC encoding emitted by the monitor.
 	// releaseProjectionTimeFormat задаёт формат UTC с миллисекундами от проверяющей команды.
 	releaseProjectionTimeFormat = "2006-01-02T15:04:05.000Z"
 )
 
-// releaseProjectionTag matches the release naming rules with numeric components bounded to nine digits.
-// releaseProjectionTag проверяет формат релизного тега и ограничивает компоненты девятью цифрами.
-var releaseProjectionTag = regexp.MustCompile(`^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-rc\.[1-9][0-9]{0,8})?$`)
+// releaseProjectionVersionPattern describes the ordered base version shared by stable and RC tags.
+// releaseProjectionVersionPattern задаёт упорядочиваемую базовую версию для стабильных тегов и RC.
+const releaseProjectionVersionPattern = `v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)`
+
+// stableReleaseProjectionTag identifies the only tag form shown as a stable release.
+// stableReleaseProjectionTag определяет единственный формат тега стабильного релиза.
+var stableReleaseProjectionTag = regexp.MustCompile("^" + releaseProjectionVersionPattern + "$")
+
+// orderedReleaseProjectionTag restricts automatic comparison to stable and numbered release candidates.
+// orderedReleaseProjectionTag ограничивает автоматическое сравнение стабильными тегами и нумерованными RC.
+var orderedReleaseProjectionTag = regexp.MustCompile("^" + releaseProjectionVersionPattern + `(-rc\.[1-9][0-9]*)?$`)
+
+// validReleaseProjectionTag accepts a bounded exact Git tag name, including hierarchical tags.
+// validReleaseProjectionTag принимает ограниченное по длине точное имя Git-тега, включая составные имена.
+func validReleaseProjectionTag(tag string) bool {
+	if len(tag) == 0 || len(tag) > 1024 || !utf8.ValidString(tag) ||
+		strings.Contains(tag, "..") || strings.Contains(tag, "@{") || strings.HasSuffix(tag, ".") ||
+		strings.ContainsAny(tag, "~^:?*[\\") {
+		return false
+	}
+	for _, character := range tag {
+		if character <= ' ' || character == '\u007f' {
+			return false
+		}
+	}
+	for _, part := range strings.Split(tag, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
+}
 
 // releaseProjection is the on-disk contract; request data cannot select or replace the file.
 // releaseProjection описывает контракт файла, который нельзя выбрать или заменить из запроса.
@@ -45,6 +75,7 @@ type releaseProjection struct {
 	Channel      string `json:"channel"`
 	CurrentTag   string `json:"currentTag"`
 	CandidateTag string `json:"candidateTag"`
+	SelectedTag  string `json:"selectedTag,omitempty"`
 }
 
 // ConfigureReleaseUpdateStatus selects the read-only projection before the repository starts serving requests.
@@ -149,21 +180,37 @@ func decodeReleaseUpdateStatus(data []byte, now time.Time) platformrepo.ReleaseU
 // validReleaseProjection ограничивает канал, формат тегов и сочетания полей состояниями проверяющей команды.
 func validReleaseProjection(report releaseProjection) bool {
 	if (report.Channel != "stable" && report.Channel != "rc") ||
-		(report.CurrentTag != "" && !releaseProjectionTag.MatchString(report.CurrentTag)) ||
-		(report.CandidateTag != "" &&
-			(!releaseProjectionTag.MatchString(report.CandidateTag) ||
-				(report.Channel == "stable" && strings.Contains(report.CandidateTag, "-rc.")))) {
+		(report.CurrentTag != "" && !validReleaseProjectionTag(report.CurrentTag)) ||
+		(report.CandidateTag != "" && !validReleaseProjectionTag(report.CandidateTag)) ||
+		(report.SelectedTag != "" && !validReleaseProjectionTag(report.SelectedTag)) {
 		return false
 	}
+	if report.Channel == "stable" &&
+		((report.CandidateTag != "" && !stableReleaseProjectionTag.MatchString(report.CandidateTag)) ||
+			(report.SelectedTag != "" && !stableReleaseProjectionTag.MatchString(report.SelectedTag))) {
+		return false
+	}
+	if report.CandidateTag != "" {
+		if report.SelectedTag != "" && report.CandidateTag != report.SelectedTag {
+			return false
+		}
+		if report.SelectedTag == "" && !orderedReleaseProjectionTag.MatchString(report.CandidateTag) {
+			return false
+		}
+	}
 	switch report.Status {
-	case "CHECK_FAILED", "NO_RELEASE_TAGS":
+	case "CHECK_FAILED":
 		return report.CandidateTag == ""
+	case "NO_RELEASE_TAGS":
+		return report.CandidateTag == "" && report.SelectedTag == ""
 	case "NO_NEWER_RELEASE":
-		return report.CurrentTag != "" && report.CandidateTag == ""
+		return report.CurrentTag != "" && report.CandidateTag == "" &&
+			(report.SelectedTag == "" || report.SelectedTag == report.CurrentTag)
 	case "INSTALLED_VERSION_UNKNOWN":
-		return report.CurrentTag == "" && report.CandidateTag != ""
+		return !orderedReleaseProjectionTag.MatchString(report.CurrentTag) && report.CandidateTag != "" && report.SelectedTag == ""
 	case "PROFILE_MISMATCH", "SCHEMA_CHANGE_REQUIRES_PLAN", "SAME_SCHEMA_CANDIDATE":
-		return report.CurrentTag != "" && report.CandidateTag != "" && report.CurrentTag != report.CandidateTag
+		return report.CandidateTag != "" && report.CurrentTag != report.CandidateTag &&
+			(orderedReleaseProjectionTag.MatchString(report.CurrentTag) || report.SelectedTag == report.CandidateTag)
 	default:
 		return false
 	}

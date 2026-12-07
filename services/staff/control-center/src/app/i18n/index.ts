@@ -4528,6 +4528,9 @@ const ru = {
       channels: { stable: "Стабильный", rc: "С релиз-кандидатами" },
       current: "Установленная версия",
       candidate: "Найденная версия",
+      stableVersion: "Стабильный релиз",
+      candidateVersion: "Кандидат",
+      tagGuide: "Как установить по тегу",
       checkedAt: "Последняя проверка",
       unknownVersion: "Не определена",
       checkGuide: "Как настроить проверку релизов",
@@ -4541,7 +4544,7 @@ const ru = {
         NO_RELEASE_TAGS: "В выбранном канале пока нет релизов.",
         NO_NEWER_RELEASE: "В выбранном канале нет более новой версии.",
         INSTALLED_VERSION_UNKNOWN:
-          "Релиз проверен. Установленная версия неизвестна.",
+          "Релиз проверен. Автоматическое сравнение версий недоступно.",
         PROFILE_MISMATCH:
           "Найденный релиз предназначен для другого профиля установки.",
         SCHEMA_CHANGE_REQUIRES_PLAN:
@@ -10009,6 +10012,9 @@ const en = {
       channels: { stable: "Stable", rc: "Including release candidates" },
       current: "Installed version",
       candidate: "Detected version",
+      stableVersion: "Stable release",
+      candidateVersion: "Candidate",
+      tagGuide: "How to install by tag",
       checkedAt: "Last checked",
       unknownVersion: "Unknown",
       checkGuide: "How to set up release checks",
@@ -10022,7 +10028,7 @@ const en = {
         NO_RELEASE_TAGS: "No releases in the selected channel yet.",
         NO_NEWER_RELEASE: "No newer version in the selected channel.",
         INSTALLED_VERSION_UNKNOWN:
-          "Release verified. The installed version is unknown.",
+          "Release verified. Automatic version comparison is unavailable.",
         PROFILE_MISMATCH:
           "The detected release is for a different installation profile.",
         SCHEMA_CHANGE_REQUIRES_PLAN:
