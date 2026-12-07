@@ -453,11 +453,6 @@ if [[ "$disable_observability" == true ]]; then
   ' "$rendered"
 fi
 
-# Имя и аннотация Job ClamAV закрепляют шаблон CronJob после настройки OTEL.
-if [[ "$clamav_mode" == disabled || "$artifact_antivirus_mode" == disabled || "$clamav_storage_profile" != shared-rwx ]]; then
-  python3 "$repository_root/tools/install/clamav_profile.py" --render "$rendered" --mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --storage-profile "$clamav_storage_profile"
-fi
-
 INGRESS_CLASS="$ingress_class" \
 CLUSTER_ISSUER="$cluster_issuer" \
 INGRESS_NAMESPACE="$ingress_namespace" \
@@ -915,5 +910,10 @@ fi
 
 python3 "$repository_root/tools/install/image_policy_inputs.py" --render "$output" --mode "$image_policy_inputs_mode" ||
   fail 'image policy inputs render rejected'
+
+# Имя и аннотация Job ClamAV закрепляют шаблон CronJob после всех преобразований.
+if [[ "$clamav_mode" == disabled || "$artifact_antivirus_mode" == disabled || "$clamav_storage_profile" != shared-rwx ]]; then
+  python3 "$repository_root/tools/install/clamav_profile.py" --render "$output" --mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --storage-profile "$clamav_storage_profile"
+fi
 
 printf 'Web-only render created: %s\n' "$output"
