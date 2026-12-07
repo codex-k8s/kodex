@@ -1,9 +1,10 @@
 import { createSSRApp, h } from "vue";
 import { renderToString } from "@vue/server-renderer";
 import { createI18n } from "vue-i18n";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import AttachmentComposer from "@/shared/ui/AttachmentComposer.vue";
+import * as draftStore from "@/shared/api/attachment-set-store";
 
 const messages = {
   ru: {
@@ -90,5 +91,42 @@ describe("AttachmentComposer", () => {
     expect(html).toContain("Добавить файлы");
     expect(html).toContain("Выбрать загруженные");
     expect(html).not.toContain("disabled");
+  });
+
+  it("блокирует снятие выбранного файла во время отправки", async () => {
+    const store = vi.spyOn(draftStore, "createAttachmentSetDraftStore");
+    store.mockReturnValue({
+      state: () => ({ busy: false, references: ["attached-file"] }),
+      reconcile: () => Promise.resolve(),
+      retry: () => Promise.resolve(),
+      finalize: () => Promise.resolve(undefined),
+      reset: () => undefined,
+    });
+
+    try {
+      const app = createSSRApp({
+        render: () =>
+          h(AttachmentComposer, {
+            projectRef: "project_1",
+            purpose: "RUN_INPUT",
+            disabled: true,
+            externalSelections: [
+              {
+                ref: "attached-file",
+                name: "fixture.txt",
+                mediaType: "text/plain",
+                size: 12,
+              },
+            ],
+          }),
+      });
+      app.use(createI18n({ legacy: false, locale: "ru", messages }));
+      const html = await renderToString(app);
+      expect(html).toMatch(
+        /<button[^>]*attachment-composer__remove[^>]*disabled[^>]*aria-label="Убрать файл «fixture\.txt» из текущих вложений"/,
+      );
+    } finally {
+      store.mockRestore();
+    }
   });
 });

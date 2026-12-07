@@ -9,7 +9,14 @@ import {
   Upload,
   X,
 } from "@lucide/vue";
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  watch,
+} from "vue";
 import { useI18n } from "vue-i18n";
 
 import {
@@ -62,6 +69,9 @@ const emit = defineEmits<{
 
 const { locale, t } = useI18n();
 const input = ref<HTMLInputElement>();
+const addFilesButton = ref<HTMLButtonElement>();
+const existingFilesButton = ref<HTMLButtonElement>();
+const queueRoot = ref<HTMLElement>();
 const dragDepth = ref(0);
 const existingPickerOpen = ref(false);
 const existingRefs = ref<string[]>([]);
@@ -239,12 +249,36 @@ function handleDrop(event: DragEvent): void {
     enqueue(event.dataTransfer.files);
 }
 
-function remove(key: string): void {
-  queue.remove(key);
+async function removeAttachment(
+  event: MouseEvent,
+  update: () => void,
+  fallback: HTMLButtonElement | undefined,
+): Promise<void> {
+  if (effectivelyDisabled.value) return;
+
+  const control = event.currentTarget;
+  const wasFocused = control === document.activeElement;
+  const selector = ".attachment-composer__remove";
+  const controls = queueRoot.value
+    ? Array.from(queueRoot.value.querySelectorAll<HTMLButtonElement>(selector))
+    : [];
+  const index = controls.findIndex((button) => button === control);
+  update();
+
+  if (!wasFocused || index < 0) return;
+  await nextTick();
+  if (document.activeElement !== document.body) return;
+
+  const remaining =
+    queueRoot.value?.querySelectorAll<HTMLButtonElement>(selector);
+  const neighbor = remaining?.item(Math.min(index, remaining.length - 1));
+  const focusTarget = neighbor ?? fallback ?? addFilesButton.value;
+  if (focusTarget && !focusTarget.disabled)
+    focusTarget.focus({ preventScroll: true });
 }
 
 function retry(key: string): void {
-  queue.retry(key);
+  if (!effectivelyDisabled.value) queue.retry(key);
 }
 
 function updateExistingRefs(value: string | null | readonly string[]): void {
@@ -282,7 +316,7 @@ async function finalize(): Promise<string | undefined> {
 }
 
 function retrySync(): void {
-  void attachmentSetStore.retry();
+  if (!effectivelyDisabled.value) void attachmentSetStore.retry();
 }
 
 onBeforeUnmount(clear);
@@ -315,6 +349,7 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
     />
 
     <button
+      ref="addFilesButton"
       class="attachment-composer__picker"
       type="button"
       :disabled="effectivelyDisabled"
@@ -327,6 +362,7 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
 
     <button
       v-if="existingLoader"
+      ref="existingFilesButton"
       class="attachment-composer__existing-toggle"
       type="button"
       :disabled="effectivelyDisabled"
@@ -373,6 +409,7 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
 
     <div
       v-if="existingSelections.length || items.length"
+      ref="queueRoot"
       class="attachment-composer__queue"
     >
       <article
@@ -396,11 +433,18 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
           {{ t("attachments.existing.detachHint") }}
         </span>
         <button
-          class="icon-button"
+          class="icon-button attachment-composer__remove"
           type="button"
+          :disabled="effectivelyDisabled"
           :aria-label="t('attachments.detach', { name: item.name })"
           :title="t('attachments.detach', { name: item.name })"
-          @click="detachExisting(item.ref)"
+          @click="
+            removeAttachment(
+              $event,
+              () => detachExisting(item.ref),
+              existingFilesButton,
+            )
+          "
         >
           <X :size="15" aria-hidden="true" />
         </button>
@@ -444,6 +488,7 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
           v-if="item.state === 'FAILED'"
           class="icon-button"
           type="button"
+          :disabled="effectivelyDisabled"
           :aria-label="t('attachments.retry', { name: item.name })"
           :title="t('attachments.retry', { name: item.name })"
           @click="retry(item.key)"
@@ -451,11 +496,18 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
           <RotateCcw :size="15" aria-hidden="true" />
         </button>
         <button
-          class="icon-button"
+          class="icon-button attachment-composer__remove"
           type="button"
+          :disabled="effectivelyDisabled"
           :aria-label="t('attachments.remove', { name: item.name })"
           :title="t('attachments.remove', { name: item.name })"
-          @click="remove(item.key)"
+          @click="
+            removeAttachment(
+              $event,
+              () => queue.remove(item.key),
+              addFilesButton,
+            )
+          "
         >
           <X :size="15" aria-hidden="true" />
         </button>
@@ -484,7 +536,12 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
     </p>
     <div v-if="syncError" class="attachment-composer__sync-error" role="alert">
       <span>{{ syncError }}</span>
-      <button class="button" type="button" @click="retrySync">
+      <button
+        class="button"
+        type="button"
+        :disabled="effectivelyDisabled"
+        @click="retrySync"
+      >
         {{ t("common.retry") }}
       </button>
     </div>
