@@ -76,8 +76,11 @@ class VerifiedInstalledReleaseTest(unittest.TestCase):
             "data": {"source.sha": SOURCE, "release-lock.sha256": self.lock_sha, "schema-heads.json": json.dumps(HEADS),
                      "profile.json": json.dumps(PROFILE), "profile.sha256": fingerprint(PROFILE)}}
         self.resources = [installation, *({"apiVersion": "apps/v1", "kind": "Deployment",
-                                          "metadata": {"name": name, "namespace": "kodex-system"},
-                                          "spec": {"template": {"spec": {"containers": [{"name": name, "image": self.refs[name]}]}}}}
+                                          "metadata": {"name": name, "namespace": "kodex-system",
+                                                       "labels": {"kodex.dev/profile": "web-only"}},
+                                          "spec": {"template": {
+                                              "metadata": {"labels": {"kodex.dev/profile": "web-only"}},
+                                              "spec": {"containers": [{"name": name, "image": self.refs[name]}]}}}}
                                          for name in WORKLOADS)]
         self.render = self.root / "render.yaml"
         self.evidence = self.root / "evidence.json"
@@ -139,6 +142,12 @@ class VerifiedInstalledReleaseTest(unittest.TestCase):
         self.render.touch(mode=0o600)
         self.render.write_text(yaml.safe_dump_all(self.resources))
         verify_acquired_render(self.render, receipt, fresh=True)
+        workload_profile = self.resources[1]["spec"]["template"]["metadata"]["labels"]
+        workload_profile["kodex.dev/profile"] = "web-with-mattermost"
+        self.render.write_text(yaml.safe_dump_all(self.resources))
+        with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_PROFILE_MISMATCH$"):
+            verify_acquired_render(self.render, receipt, fresh=True)
+        workload_profile["kodex.dev/profile"] = "web-only"
         self.resources[0]["data"]["source.sha"] = "e" * 40
         self.render.write_text(yaml.safe_dump_all(self.resources))
         with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_PACKAGE_PINS_MISMATCH$"):

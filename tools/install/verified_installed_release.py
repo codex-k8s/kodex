@@ -54,6 +54,10 @@ def verify_release_images(resources, lock, *, fresh=False):
             containers = [item["image"] for item in spec["containers"] if item["name"] == name]
             require(resource["metadata"]["namespace"] == NAMESPACE and name not in observed and
                     containers == [expected[name]], "RELEASE_SNAPSHOT_CORE_IMAGE_MISMATCH")
+            profile = resource["metadata"].get("labels", {}).get("kodex.dev/profile")
+            template = resource["spec"]["template"].get("metadata", {})
+            require(profile == lock["profile"] == template.get("labels", {}).get("kodex.dev/profile"),
+                    "RELEASE_SNAPSHOT_PROFILE_MISMATCH")
             observed.add(name)
         for container in (*spec.get("containers", []), *spec.get("initContainers", [])):
             image = container["image"]
