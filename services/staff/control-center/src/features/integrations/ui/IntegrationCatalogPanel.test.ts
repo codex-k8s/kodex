@@ -112,6 +112,43 @@ function githubDefinition(): IntegrationDefinition {
 }
 
 describe("IntegrationCatalogPanel", () => {
+  it.each([
+    ["ru", "Инфраструктура", "Репозитории, задачи, pull requests"],
+    ["en", "Infrastructure", "GitHub repositories, issues, pull requests"],
+  ] as const)(
+    "показывает описание штатного пакета и подпись категории для %s",
+    async (locale, categoryLabel, description) => {
+      const definitions = [
+        { ...githubDefinition(), category: "infrastructure" },
+        {
+          ...githubDefinition(),
+          key: "other-package",
+          description: "Описание неизвестного пакета из манифеста",
+        },
+      ];
+      const app = createSSRApp({
+        render: () =>
+          h(IntegrationCatalogPanel, {
+            packages: buildIntegrationPackages(definitions, true),
+            categories: ["infrastructure"],
+            search: "",
+            category: "",
+          }),
+      });
+      app.use(
+        createI18n({
+          legacy: false,
+          locale,
+          messages: { [locale]: i18n.global.getLocaleMessage(locale) },
+        }),
+      );
+      const html = await renderToString(app);
+      expect(html).toContain(categoryLabel);
+      expect(html).toContain(description);
+      expect(html).toContain("Описание неизвестного пакета из манифеста");
+    },
+  );
+
   it("переводит категорию документации в строке пакета и фильтре", async () => {
     const definition = { ...githubDefinition(), category: "documentation" };
     const app = createSSRApp({

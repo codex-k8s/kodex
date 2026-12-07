@@ -10,7 +10,10 @@ vi.mock("@/shared/api/client", () => ({
   requestSignal: (signal: AbortSignal) => signal,
 }));
 
-import { loadExactIntegrationDefinition } from "./definition-lookup";
+import {
+  loadExactIntegrationDefinition,
+  loadShippedIntegrationDefinitions,
+} from "./definition-lookup";
 
 const definition = {
   nextActions: ["COPY"],
@@ -72,5 +75,33 @@ describe("точный поиск схемы интеграции", () => {
       loadExactIntegrationDefinition("github", signal),
     ).rejects.toThrow("cursor repeated");
     expect(sdk.list).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("поиск пакетов по локализованным описаниям", () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it("читает страницы выбранной категории и возвращает только встроенные совпадения", async () => {
+    sdk.list
+      .mockResolvedValueOnce(
+        page([{ ...definition, key: "missing", builtIn: false }], "next"),
+      )
+      .mockResolvedValueOnce(page([definition]));
+    const signal = new AbortController().signal;
+    await expect(
+      loadShippedIntegrationDefinitions(["github", "missing"], "code", signal),
+    ).resolves.toEqual([definition]);
+    expect(sdk.list).toHaveBeenNthCalledWith(2, {
+      query: { category: "code", pageSize: 100, pageToken: "next" },
+      signal,
+    });
+  });
+
+  it("не запрашивает каталог при пустом наборе ключей", async () => {
+    const signal = new AbortController().signal;
+    await expect(
+      loadShippedIntegrationDefinitions([], undefined, signal),
+    ).resolves.toEqual([]);
+    expect(sdk.list).not.toHaveBeenCalled();
   });
 });

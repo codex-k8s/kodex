@@ -34,3 +34,34 @@ export async function loadExactIntegrationDefinition(
   }
   throw new Error("Integration definition is unavailable");
 }
+
+export async function loadShippedIntegrationDefinitions(
+  keys: readonly string[],
+  category: string | undefined,
+  signal: AbortSignal,
+): Promise<IntegrationDefinition[]> {
+  const remaining = new Set(keys);
+  const matches: IntegrationDefinition[] = [];
+  const seen = new Set<string>();
+  let pageToken: string | undefined;
+
+  while (remaining.size && !signal.aborted) {
+    const page = (
+      await unwrap(
+        listIntegrationDefinitions({
+          query: { category, pageSize: 100, pageToken },
+          signal: requestSignal(signal),
+        }),
+      )
+    ).data;
+    for (const item of page.items) {
+      if (item.builtIn && remaining.delete(item.key)) matches.push(item);
+    }
+    pageToken = page.nextPageToken || undefined;
+    if (!pageToken || !remaining.size) break;
+    if (seen.has(pageToken))
+      throw new Error("Integration definition cursor repeated");
+    seen.add(pageToken);
+  }
+  return matches;
+}
