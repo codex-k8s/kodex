@@ -121,22 +121,8 @@ def transform(resources, config, lock):
     if edge not in policy['spec']['egress']:
         policy['spec']['egress'].append(edge)
     promoted_registry.bind(result, lock)
-    admission = one(result, 'ConfigMap', 'kodex-image-admission-policy')
-    pull_host = admission['data']['pullRegistryHost']
     if config['schema'] == 'kodex.registry-source/v3':
         bind_promoted_ingress(result, config, edge)
-    internal = 'kodex-image-registry-pull.kodex-system.svc.cluster.local'
-    if pull_host.endswith('.svc.cluster.local'):
-        require(pull_host == internal)
-        service = one(result, 'Service', 'kodex-image-registry-pull')
-        ports = service['spec']['ports']
-        require(any((p.get('port') == 5000 and p.get('targetPort') == 'registry' for p in ports)))
-        desired = {'name': 'internal-https', 'port': 443, 'targetPort': 'registry', 'protocol': 'TCP'}
-        existing = [p for p in ports if p.get('port') == 443]
-        require(not existing or existing == [desired])
-        if not existing:
-            ports.append(desired)
-        result = [r for r in result if not (r.get('kind') == 'IngressRouteTCP' and r.get('metadata', {}).get('name') == 'kodex-image-registry-pull' and (r['metadata'].get('namespace') == 'kodex-system'))]
     encoded = json.dumps(config, sort_keys=True, separators=(',', ':'))
     name = 'kodex-release-source-' + hashlib.sha256(encoded.encode()).hexdigest()[:16]
     record = {'apiVersion': 'v1', 'kind': 'ConfigMap', 'metadata': {'name': name, 'namespace': 'kodex-system', 'labels': {'app.kubernetes.io/part-of': 'kodex'}}, 'immutable': True, 'data': {'configuration.json': encoded}}
