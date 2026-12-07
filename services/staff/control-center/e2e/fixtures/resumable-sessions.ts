@@ -206,16 +206,15 @@ export async function checkResumableSessions(
     "Продолжение 70",
   );
   await expect.poll(() => attachmentReads.includes(run(70).ref)).toBe(true);
-  const attachmentNotice = page
-    .getByRole("region", { name: /^Входные файлы/ })
-    .getByRole("paragraph");
+  const files = page.getByRole("region", { name: /^Входные файлы/ });
+  const attachmentNotice = files.getByRole("status");
   await expect(attachmentNotice).toHaveText(
     "Не всем исполнителям предоставлена возможность «Файлы».",
   );
   await expect(attachmentNotice).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Выбрать файлы", exact: true }),
-  ).toBeDisabled();
+    files.getByRole("button", { name: "Выбрать файлы", exact: true }),
+  ).toHaveCount(0);
   let previews = 0;
   const pin = {
     digest: "b".repeat(64),
