@@ -47,6 +47,26 @@ def bind_buildkit_registry(resources, host):
     require(annotations.get('kodex.dev/buildkit-config-sha256') in (None, old_sha, sha))
     annotations['kodex.dev/buildkit-config-sha256'] = sha
 
+def bind_internal_pull_service(resources, host):
+    """Направляет HTTPS внутреннего имени в существующий TLS endpoint pull-реестра."""
+    if not host.endswith('.svc.cluster.local'):
+        return
+    require(host == 'kodex-image-registry-pull.kodex-system.svc.cluster.local')
+    service = one(resources, 'Service', 'kodex-image-registry-pull')
+    ports = service['spec']['ports']
+    require(any(port.get('port') == 5000 and port.get('targetPort') == 'registry' for port in ports))
+    desired = {'name': 'internal-https', 'port': 443, 'targetPort': 'registry', 'protocol': 'TCP'}
+    existing = [port for port in ports if port.get('port') == 443]
+    require(not existing or existing == [desired])
+    if not existing:
+        require(all(port.get('name') != desired['name'] for port in ports))
+        ports.append(desired)
+    resources[:] = [
+        resource for resource in resources
+        if (resource.get('kind'), resource.get('metadata', {}).get('namespace'), resource.get('metadata', {}).get('name'))
+        != ('IngressRouteTCP', 'kodex-system', 'kodex-image-registry-pull')
+    ]
+
 def bind(resources, lock):
     previous_runtime_profile = copy.deepcopy(resources)
     policy = one(resources, 'ConfigMap', 'kodex-image-admission-policy')
@@ -70,6 +90,7 @@ def bind(resources, lock):
     require(all((isinstance(v['digest'], str) and re.fullmatch('sha256:[a-f0-9]{64}', v['digest']) and (v['digest'] != 'sha256:' + '0' * 64) for v in [agent, control])))
     require(agent['digest'] == data['trustedRoleBaseDigest'])
     data['trustedRoleBaseRepository'] = promoted_base
+    bind_internal_pull_service(resources, host)
     bind_buildkit_registry(resources, host)
     for name in ('control-plane', 'role-image-builder', 'kodex-buildkit'):
         consumer = one(resources, 'Deployment', name)

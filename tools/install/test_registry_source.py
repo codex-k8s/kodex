@@ -311,6 +311,11 @@ class RegistrySource(unittest.TestCase):
             resources = [item for item in registry.yaml.safe_load_all(render.read_text()) if item]
             self.assertEqual(clamav_profile.transform(resources, storage_profile='node-local-rwo'), resources)
             self.assertTrue(any(item['apiVersion'] == 'monitoring.coreos.com/v1' for item in resources))
+            pull_service = registry.one(resources, 'Service', 'kodex-image-registry-pull')
+            self.assertIn({'name': 'internal-https', 'port': 443, 'targetPort': 'registry', 'protocol': 'TCP'},
+                          pull_service['spec']['ports'])
+            self.assertFalse(any(item['kind'] == 'IngressRouteTCP' and item['metadata']['name'] == 'kodex-image-registry-pull'
+                                 for item in resources))
             egress = next(json.loads(item['data']['policy.json']) for item in resources
                           if item['kind'] == 'ConfigMap' and item['metadata']['name'].startswith('egress-gateway-policy-'))
             self.assertIn({'hostname': host, 'port': 443}, egress['spec']['destinations'])
