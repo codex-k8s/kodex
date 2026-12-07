@@ -246,6 +246,12 @@ function stageFixture(t, channel, candidateTag, input, behavior = "", explicit =
   };
   return {
     output, context, candidate, installedPath, directory,
+    acquire: (changes = {}, useDefaultTrust = false) => spawnSync(process.execPath, [
+      "--import", preload, cli, "acquire",
+      ...Object.entries({ tag: candidateTag, "output-parent": output,
+        ...useDefaultTrust ? {} : { "public-key": keyPath, "signer-sha256": input.expectedKeySHA256 }, ...changes })
+        .flatMap(([name, value]) => ["--" + name, value]),
+    ], { env: { ...process.env, PATH: directory + ":" + process.env.PATH }, encoding: "utf8", timeout: 10000 }),
     record: (now = Date.now, status = "SAME_SCHEMA_CANDIDATE") =>
       recordUpdateCheck(state, context, async () => ({ status, candidate }), now),
     run: (changes = {}) => spawnSync(process.execPath, [
@@ -325,6 +331,31 @@ test("выбранный prealpha проходит stage из локальног
   assert.equal(verified.status, 0, verified.stderr);
   assert.deepEqual(readFileSync(verifiedLock), input.releaseLock);
   assert.equal(scenario.run({ tag: "different" }).status, 1);
+});
+
+test("новая установка получает подписанные файлы без прежнего установочного снимка", (t) => {
+  const name = "v0.1.0-prealpha.1";
+  const input = fixture(undefined, { tag: name });
+  const scenario = stageFixture(t, "rc", name, input);
+  const wrongPublisher = scenario.acquire({}, true);
+  assert.equal(wrongPublisher.status, 1);
+  assert.equal(wrongPublisher.stderr.trim(), "UPDATE_SIGNATURE_REJECTED");
+  assert.deepEqual(readdirSync(scenario.output), []);
+  const selected = scenario.acquire({ bundle: scenario.directory });
+  assert.equal(selected.status, 0, selected.stderr);
+  const receipt = JSON.parse(selected.stdout);
+  assert.equal(receipt.status, "RELEASE_ACQUIRED");
+  assert.equal(receipt.tag, name);
+  assert.equal(receipt.sourceSHA, sourceSHA);
+  assert.equal(statSync(receipt.directory).mode & 0o777, 0o700);
+  for (const [key, { name: asset }] of Object.entries(updateAssets)) {
+    assert.deepEqual(readFileSync(join(receipt.directory, asset)), input[key]);
+  }
+  const moved = stageFixture(t, "rc", tag, fixture(), "moved");
+  const changedTag = moved.acquire();
+  assert.equal(changedTag.status, 1);
+  assert.equal(changedTag.stderr.trim(), "UPDATE_TAG_CHANGED");
+  assert.deepEqual(readdirSync(moved.output), []);
 });
 
 test("передача рендереру отклоняет drift снимка, квитанции и подписи до записи lock", async (t) => {

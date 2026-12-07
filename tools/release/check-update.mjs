@@ -24,6 +24,8 @@ import {
   updateDiagnosticCode,
 } from "./update-check-status.mjs";
 
+const publisherKey = fileURLToPath(new URL("./publisher-key.pem", import.meta.url));
+const publisherKeySHA256 = "9a48c2edb57997016357e1416fe3368d03ee0221e089a0b5f538ed01fb5b9177";
 const validator = fileURLToPath(new URL("./validate-release-lock.sh", import.meta.url));
 const schemaHeadReader = fileURLToPath(new URL("./schema-heads.py", import.meta.url));
 const localGitEnvironment = {
@@ -101,7 +103,19 @@ function readInstallation(path) {
   return { bytes, snapshot };
 }
 
-function check(values, source, files, installation) {
+// Ключ выпуска закреплён в доверенной поставке установщика и не читается из архива.
+function verificationOptions(required, args, optional = []) {
+  const values = options(required, args, [...optional, "public-key", "signer-sha256"]);
+  if ((values["public-key"] === undefined) !== (values["signer-sha256"] === undefined))
+    throw new Error("UPDATE_SIGNER_REJECTED");
+  return {
+    "public-key": publisherKey,
+    "signer-sha256": publisherKeySHA256,
+    ...values,
+  };
+}
+
+function verifyRelease(values, source, files) {
   const { releaseLock } = files;
   const manifest = verifyUpdateManifest({
     ...files,
@@ -110,8 +124,13 @@ function check(values, source, files, installation) {
     observedTag: source.tag,
     observedSourceSHA: source.sourceSHA,
   });
-  const installed = installation ?? readInstallation(values.installed).snapshot;
   validateReleaseLock(releaseLock, manifest);
+  return manifest;
+}
+
+function check(values, source, files, installation) {
+  const manifest = verifyRelease(values, source, files);
+  const installed = installation ?? readInstallation(values.installed).snapshot;
   const status = assessUpdate(manifest, installed, { explicit: values.channel !== undefined && values.tag !== undefined });
   const currentTag = isUpdateTag(installed.tag) ? installed.tag : null;
   return { status, currentTag, candidate: manifest };
@@ -263,13 +282,36 @@ async function checkPublishedRelease(values, installation) {
   return outcome;
 }
 
-async function readVerifiedPublishedRelease(values, installation, source) {
+// Свежая установка получает подписанные pins без вымышленного снимка прежней установки.
+async function acquireRelease(values) {
+  const parent = privateOutputParent(values["output-parent"]);
+  const source = discover("rc", values.tag);
+  const files = await readExactReleaseAssets(values, source);
+  const manifest = verifyRelease(values, source, files);
+  const directory = mkdtempSync(join(parent, "kodex-release-"));
+  try {
+    verifyRelease(values, source, writeReleaseAssets(directory, files));
+    syncDirectory(directory);
+    syncDirectory(parent);
+    return { status: "RELEASE_ACQUIRED", directory, ...manifest };
+  } catch (error) {
+    rmSync(directory, { force: true, recursive: true });
+    throw error;
+  }
+}
+
+async function readExactReleaseAssets(values, source) {
   const files = values.bundle === undefined
     ? await readPublishedUpdate(source.tag)
     : readVerifiedReleaseAssets(privateOutputParent(values.bundle));
   // Повторное чтение обнаруживает изменение тега или новый релиз во время загрузки.
-  const current = discover(values.channel, values.tag);
+  const current = discover(values.channel ?? "rc", values.tag);
   if (current.tag !== source.tag || current.sourceSHA !== source.sourceSHA) throw new Error("UPDATE_TAG_CHANGED");
+  return files;
+}
+
+async function readVerifiedPublishedRelease(values, installation, source) {
+  const files = await readExactReleaseAssets(values, source);
   return { files, outcome: check(values, source, files, installation) };
 }
 
@@ -308,7 +350,7 @@ function discover(channel, selectedTag) {
   }
 }
 
-const scheduledOptions = ["channel", "signer-sha256", "installed", "state-dir"];
+const scheduledOptions = ["channel", "installed", "state-dir"];
 const installationChanged = "UPDATE_INSTALLATION_CHANGED";
 const sameSchemaCandidate = "SAME_SCHEMA_CANDIDATE";
 
@@ -457,36 +499,42 @@ function verifyStagedRelease(values) {
 }
 
 function main([command, ...args]) {
+  if (command === "acquire") {
+    return acquireRelease(verificationOptions(["tag", "output-parent"], args, ["bundle"]));
+  }
   if (command === "prepare") {
     return prepareRelease(options(["tag", "release-lock", "release-lock-sha256", "private-key", "signer-sha256", "output-parent"], args));
   }
   if (command === "record")
-    return runRecordedCheck(options([...scheduledOptions, "public-key"], args, ["tag", "bundle"]));
+    return runRecordedCheck(verificationOptions(scheduledOptions, args, ["tag", "bundle"]));
   if (command === "stage") {
-    return stageRelease(options([
-      ...scheduledOptions, "public-key", "output-parent",
+    return stageRelease(verificationOptions([
+      ...scheduledOptions, "output-parent",
       "candidate-tag", "candidate-source-sha", "candidate-lock-sha256",
     ], args, ["tag", "bundle"]));
   }
   if (command === "verify-stage") {
-    return verifyStagedRelease(options([
-      "channel", "installed", "public-key", "signer-sha256", "directory", "stage-sha256", "output-lock",
+    return verifyStagedRelease(verificationOptions([
+      "channel", "installed", "directory", "stage-sha256", "output-lock",
       "candidate-tag", "candidate-source-sha", "candidate-lock-sha256",
     ], args, ["tag"]));
   }
-  if (command === "status") return readRecordedCheck(options(scheduledOptions, args, ["tag"]));
+  if (command === "status") {
+    const values = options(scheduledOptions, args, ["tag", "signer-sha256"]);
+    return readRecordedCheck({ "signer-sha256": publisherKeySHA256, ...values });
+  }
   if (command === "discover") {
     const values = options(["channel"], args, ["tag"]);
     return discover(values.channel, values.tag);
   }
-  if (command === "poll") return checkPublishedRelease(options(["channel", "public-key", "signer-sha256", "installed"], args, ["tag", "bundle"]));
+  if (command === "poll") return checkPublishedRelease(verificationOptions(["channel", "installed"], args, ["tag", "bundle"]));
   if (command === "select") {
     const values = options(["tags", "channel"], args);
     const tags = JSON.parse(readBoundedFile(values.tags, 1024 * 1024).toString("utf8"));
     return { tag: latestUpdateTag(tags, values.channel) ?? null };
   }
   if (command === "verify") {
-    return checkLocalFiles(options(["manifest", "signature", "public-key", "signer-sha256", "tag", "source-sha", "release-lock", "installed"], args));
+    return checkLocalFiles(verificationOptions(["manifest", "signature", "tag", "source-sha", "release-lock", "installed"], args));
   }
   throw new Error("UPDATE_COMMAND_REJECTED");
 }

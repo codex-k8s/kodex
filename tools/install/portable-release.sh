@@ -5,6 +5,8 @@ set -euo pipefail
 # Ни токен GitHub, ни изменение Variables/Secrets/runner policy здесь не нужны.
 fail() { printf 'Portable release failed: %s\n' "$*" >&2; exit 1; }
 mode=""
+signed_tag=""
+signed_bundle=""
 context=""
 kubeconfig=""
 expected_cluster_uid=""
@@ -52,6 +54,8 @@ while (($#)); do
     --migration-adoption-dossier) [[ -n "${2:-}" ]] || fail 'migration adoption dossier is required'; migration_adoption_dossier="${2:-}"; shift 2 ;;
     --assistant-readback-transport) assistant_readback_transport="${2:-}"; shift 2 ;;
     --mode) mode="${2:-}"; shift 2 ;;
+    --signed-tag) [[ -n "${2:-}" ]] || fail 'signed release tag is required'; signed_tag="$2"; shift 2 ;;
+    --signed-bundle) [[ -n "${2:-}" ]] || fail 'signed release bundle is required'; signed_bundle="$2"; shift 2 ;;
     --context) context="${2:-}"; shift 2 ;;
     --expected-cluster-uid) expected_cluster_uid="${2:-}"; shift 2 ;;
     --expected-installation-namespace) expected_installation_namespace="${2:-}"; shift 2 ;;
@@ -85,6 +89,7 @@ while (($#)); do
     --help)
       printf '%s\n' '  [--kubeconfig <absolute-file> --migration-adoption-dossier <absolute-private-json>; migrated-schema adoption]'
       printf '%s\n' '  [--assistant-readback-transport api-proxy|port-forward; default api-proxy]'
+      printf '%s\n' '  [--signed-tag <tag> --signed-bundle <private-directory>; verify publisher and render before applying]'
       printf '%s\n' '  [--expected-cluster-uid <kube-system UID>; checks the target before each phase]'
       printf '%s\n' '  [--expected-installation-namespace <kodex-system UID|absent>; absent only for apply]'
       printf '%s\n' '  [--parked-queue-receipt <private-json> --parked-queue-sha256 <64-hex>; guarded same-schema upgrade/readback]'
@@ -185,6 +190,26 @@ temporary=$(mktemp -d)
 trap 'rm -rf -- "$temporary"' EXIT
 cp -- "$render" "$temporary/render.yaml"
 [[ "$(sha256sum "$temporary/render.yaml" | awk '{print $1}')" == "$expected_sha" ]] || fail 'render digest mismatch'
+if [[ -n "$signed_tag$signed_bundle" ]]; then
+  [[ -n "$signed_tag" && "$signed_bundle" == /* && -z "$component_image_profile" ]] || fail 'exact signed release bundle and tag are required'
+  node "$root/tools/release/check-update.mjs" acquire --tag="$signed_tag" \
+    --bundle "$signed_bundle" --output-parent "$temporary" >"$temporary/signed-release.json"
+  python3 -B - "$root/tools/install" "$temporary/render.yaml" "$temporary/signed-release.json" "$mode" <<'PYRELEASE'
+import sys
+from pathlib import Path
+import yaml
+sys.path.insert(0, sys.argv[1])
+from verified_installed_release import verify_acquired_render
+from deployment_profile import Rejected
+try:
+    verify_acquired_render(Path(sys.argv[2]), Path(sys.argv[3]),
+                           fresh=sys.argv[4] in ("apply", "preflight-install"))
+except Rejected as error:
+    raise SystemExit(f'Portable release failed: {error}') from None
+except (OSError, TypeError, ValueError, KeyError, yaml.YAMLError):
+    raise SystemExit('Portable release failed: SIGNED_RELEASE_RENDER_REJECTED') from None
+PYRELEASE
+fi
 if [[ "$mode" == apply ]]; then
   # Проверяем тот же private snapshot до inventory и любых установочных effects.
   yq -N -o=json -I=0 'select(.apiVersion == "batch/v1" and .kind == "Job" and

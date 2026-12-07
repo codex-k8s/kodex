@@ -1,4 +1,4 @@
-"""Связывает подписанный выпуск с точным рендером уже установленной платформы."""
+"""Связывает подписанный выпуск с точным рендером для установки и последующего чтения."""
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -35,7 +35,7 @@ def pod_spec(resource):
     return resource["spec"]["template"]["spec"]
 
 
-def verify_release_images(resources, lock):
+def verify_release_images(resources, lock, *, fresh=False):
     """Проверяет основные образы и все ссылки рендера в репозиториях выпуска."""
     components = {item["component"]: item["pull_ref"] for item in lock["images"]}
     expected = {name: components[name] for name in WORKLOADS}
@@ -43,8 +43,9 @@ def verify_release_images(resources, lock):
     repository_prefix = lock["registry"]["repository_prefix"] + "/"
     component_names = {*components, *(item["component"] for item in lock["external_images"])}
     observed = set()
+    kinds = CONTROLLED_WORKLOADS | {"Job"} if fresh else CONTROLLED_WORKLOADS
     for resource in resources:
-        if resource["kind"] not in CONTROLLED_WORKLOADS:
+        if resource["kind"] not in kinds:
             # Завершённые bootstrap Jobs могут сохранить образы предыдущего выпуска.
             continue
         spec = pod_spec(resource)
@@ -53,6 +54,10 @@ def verify_release_images(resources, lock):
             containers = [item["image"] for item in spec["containers"] if item["name"] == name]
             require(resource["metadata"]["namespace"] == NAMESPACE and name not in observed and
                     containers == [expected[name]], "RELEASE_SNAPSHOT_CORE_IMAGE_MISMATCH")
+            profile = resource["metadata"].get("labels", {}).get("kodex.dev/profile")
+            template = resource["spec"]["template"].get("metadata", {})
+            require(profile == lock["profile"] == template.get("labels", {}).get("kodex.dev/profile"),
+                    "RELEASE_SNAPSHOT_PROFILE_MISMATCH")
             observed.add(name)
         for container in (*spec.get("containers", []), *spec.get("initContainers", [])):
             image = container["image"]
@@ -101,6 +106,34 @@ def verify_package(evidence, declaration):
     return {"profile": manifest["profile"], "schemaHeads": heads, "tag": manifest["tag"]}, lock
 
 
+def verified_render_installation(resources):
+    """Возвращает единственную декларацию установки из проверенного профиля рендера."""
+    read_render_profile(resources)
+    installations = [row for row in resources if row["kind"] == "ConfigMap" and
+                     row["metadata"]["name"] == "kodex-installation-profile" and
+                     row["metadata"].get("namespace") == NAMESPACE]
+    require(len(installations) == 1 and installations[0]["metadata"].get("labels", {}).get(
+            "app.kubernetes.io/managed-by") == "kodex-install", "RELEASE_SNAPSHOT_INSTALLATION_OWNER_REQUIRED")
+    return installations[0]
+
+
+def verify_acquired_render(render, receipt, *, fresh=False):
+    """Связывает приватные снимки рендера и lock после проверки издателя CLI-командой acquire."""
+    observation = read_json(receipt)
+    require(observation["status"] == "RELEASE_ACQUIRED", "RELEASE_BUNDLE_ACQUISITION_REQUIRED")
+    directory = path_of(observation["directory"])
+    lock_raw = read_file(directory / "release-lock.json", ASSET_LIMITS["release-lock.json"], private=True)
+    lock = json.loads(lock_raw, object_pairs_hook=unique_fields)
+    resources = list(filter(None, yaml.safe_load_all(read_file(render, 32 << 20, private=True))))
+    declaration = verified_render_installation(resources)["data"]
+    heads = json.loads(declaration["schema-heads.json"], object_pairs_hook=unique_fields)
+    require(declaration["source.sha"] == observation["sourceSHA"] == lock["source_sha"] and
+            declaration["release-lock.sha256"] == observation["releaseLockSHA256"] ==
+            bootstrap_completion.digest(lock_raw) and heads == observation["schemaHeads"] == lock["schema_heads"],
+            "RELEASE_SNAPSHOT_PACKAGE_PINS_MISMATCH")
+    verify_release_images(resources, lock, fresh=fresh)
+
+
 def load_verified_release(evidence_path, completion):
     """Связывает доказательство подписанного выпуска с точными байтами рендера."""
     evidence = read_json(path_of(evidence_path))
@@ -111,11 +144,7 @@ def load_verified_release(evidence_path, completion):
     require(render_sha == evidence["renderSHA256"], "RELEASE_SNAPSHOT_RENDER_DIGEST_MISMATCH")
     bootstrap_completion.verify_render_pin(completion, render_sha)
     resources = list(filter(None, yaml.safe_load_all(raw)))
-    read_render_profile(resources)
-    installation = next(row for row in resources if row["kind"] == "ConfigMap" and
-                        row["metadata"]["name"] == "kodex-installation-profile")
-    require(installation["metadata"].get("labels", {}).get("app.kubernetes.io/managed-by") == "kodex-install",
-            "RELEASE_SNAPSHOT_INSTALLATION_OWNER_REQUIRED")
+    installation = verified_render_installation(resources)
     snapshot, lock = verify_package(evidence, installation["data"])
     verify_release_images(resources, lock)
     return VerifiedInstallationRelease(snapshot, resources, installation)
