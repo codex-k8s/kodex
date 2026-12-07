@@ -9,8 +9,9 @@ import subprocess
 import tempfile
 import unittest
 
-SCRIPT = (Path(__file__).resolve().parents[2] /
-          'deploy/k8s/base/image-supply-chain/release-artifact-materializer.sh')
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / 'deploy/k8s/base/image-supply-chain/release-artifact-materializer.sh'
+GENERATOR = ROOT / 'tools/install/generate-material.sh'
 SOURCE = 'registry.synthetic.test'
 DESTINATION = 'kodex-image-registry-promotion.kodex-system.svc.cluster.local:5003'
 DIGEST = 'sha256:' + '1' * 64
@@ -60,6 +61,37 @@ def registry_config(host):
 
 
 class MaterializerCredentialsTest(unittest.TestCase):
+    def test_generator_creates_only_anonymous_source_config(self):
+        text = GENERATOR.read_text()
+        start = text.index('create_release_source_credential() {')
+        stop = text.index('internal_pull_host=', start)
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            script = ('set -euo pipefail\numask 077\noutput_directory="$1"\n'
+                      'release_registry_anonymous=true\n'
+                      'create_registry_credential() { exit 19; }\n' +
+                      text[start:stop] + '\ncreate_release_source_credential\n')
+            result = subprocess.run(['/bin/bash', '-s', '--', temporary], input=script, text=True,
+                                    capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            source = output / 'registry/release-source'
+            self.assertEqual([path.name for path in source.iterdir()], ['dockerconfig.json'])
+            config = source / 'dockerconfig.json'
+            self.assertEqual(json.loads(config.read_text()), {'auths': {}})
+            self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+
+    def test_generator_rejects_anonymous_with_credential_file_before_writes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / 'material'
+            result = subprocess.run(['/bin/bash', str(GENERATOR), '--output-directory', str(output),
+                                     '--release-registry-host', SOURCE, '--promoted-pull-host',
+                                     'pull.synthetic.test', '--release-registry-anonymous',
+                                     '--release-registry-username-file', '/fixture-user'],
+                                    text=True, capture_output=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('anonymous release registry access conflicts with credential files', result.stderr)
+            self.assertFalse(output.exists())
+
     def execute_materializer(self, source, destination, expected_hosts, readback=DIGEST):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

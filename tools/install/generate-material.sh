@@ -10,12 +10,14 @@ usage() {
   printf '%s\n' \
     "Usage: $0 --output-directory <new-directory>" \
     '  --release-registry-host <dns> --promoted-pull-host <dns>' \
+    '  [--release-registry-anonymous]' \
     '  [--release-registry-username-file <path> --release-registry-password-file <path>]' \
     '  [--secret-draft-keyring-file <exact-private-retained-file>]' >&2
 }
 
 output_directory=""
 release_registry_host=""
+release_registry_anonymous=false
 promoted_pull_host=""
 release_registry_username_file=""
 release_registry_password_file=""
@@ -24,6 +26,7 @@ while (($# > 0)); do
   case "$1" in
     --output-directory) output_directory="${2:-}"; shift 2 ;;
     --release-registry-host) release_registry_host="${2:-}"; shift 2 ;;
+    --release-registry-anonymous) release_registry_anonymous=true; shift ;;
     --promoted-pull-host) promoted_pull_host="${2:-}"; shift 2 ;;
     --release-registry-username-file) release_registry_username_file="${2:-}"; shift 2 ;;
     --release-registry-password-file) release_registry_password_file="${2:-}"; shift 2 ;;
@@ -45,6 +48,8 @@ valid_dns_name "$promoted_pull_host" || fail 'promoted pull host is invalid'
 [[ "$release_registry_host" != "$promoted_pull_host" ]] ||
   fail 'release registry and promoted pull hosts must differ'
 if [[ -n "$release_registry_username_file" || -n "$release_registry_password_file" ]]; then
+  [[ "$release_registry_anonymous" == false ]] ||
+    fail 'anonymous release registry access conflicts with credential files'
   [[ -f "$release_registry_username_file" && -s "$release_registry_username_file" &&
     ! -L "$release_registry_username_file" ]] || fail 'release registry username file is invalid'
   [[ -f "$release_registry_password_file" && -s "$release_registry_password_file" &&
@@ -319,6 +324,17 @@ create_registry_credential() {
   chmod 0600 "$directory"/*
 }
 
+create_release_source_credential() {
+  if [[ "$release_registry_anonymous" == true ]]; then
+    local directory="$output_directory/registry/release-source"
+    mkdir -p "$directory"
+    printf '%s\n' '{"auths":{}}' >"$directory/dockerconfig.json"
+  else
+    create_registry_credential release-source "$release_registry_host" \
+      "$release_registry_username_file" "$release_registry_password_file"
+  fi
+}
+
 internal_pull_host=kodex-image-registry.kodex-system.svc.cluster.local:5000
 internal_promotion_host=kodex-image-registry-promotion.kodex-system.svc.cluster.local:5003
 internal_staging_host=kodex-image-registry-staging-read.kodex-system.svc.cluster.local:5004
@@ -339,8 +355,7 @@ for name in staging-read evidence-probe evidence-admission evidence-promotion ad
   create_registry_credential "$name" "$internal_staging_host"
 done
 create_registry_credential promotion "$internal_promotion_host"
-create_registry_credential release-source "$release_registry_host" \
-  "$release_registry_username_file" "$release_registry_password_file"
+create_release_source_credential
 
 # Staging-read registry принимает разные application identities. Общий ACL
 # содержит только их bcrypt-записи и не раздаёт потребителям общий пароль.
