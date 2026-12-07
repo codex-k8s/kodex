@@ -71,7 +71,13 @@ jq -e --arg source "$RELEASE_SOURCE_REGISTRY" --arg destination "$destination_re
   (.auths | keys | sort) == (if $anonymous then [$destination] else ([$source, $destination] | sort) end)
 ' "$DOCKER_CONFIG/config.json" >/dev/null || fail 'merged registry credential scope is invalid'
 
-regctl registry set "$RELEASE_SOURCE_REGISTRY" --tls enabled >/dev/null
+if [ "$source_anonymous" = true ]; then
+  # Анонимный токен GHCR выдаётся на конкретный репозиторий. Проверяем
+  # доступ при чтении закреплённого образа, с обычной проверкой TLS.
+  regctl registry set "$RELEASE_SOURCE_REGISTRY" --tls enabled --skip-check >/dev/null
+else
+  regctl registry set "$RELEASE_SOURCE_REGISTRY" --tls enabled >/dev/null
+fi
 # regctl принимает PEM как значения флагов, а не пути. Не передаём private key
 # через argv: дополняем изолированный config напрямую из bounded mount.
 jq --arg registry "$destination_registry" \

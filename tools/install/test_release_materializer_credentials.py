@@ -30,7 +30,11 @@ import sys
 configuration = Path(os.environ["REGCTL_CONFIG"])
 docker = Path(os.environ["DOCKER_CONFIG"]) / "config.json"
 if sys.argv[1:3] == ["registry", "set"]:
-    assert sys.argv[3:] == [os.environ["RELEASE_SOURCE_REGISTRY"], "--tls", "enabled"]
+    source = os.environ["RELEASE_SOURCE_REGISTRY"]
+    flags = [source, "--tls", "enabled"]
+    if source not in json.loads(docker.read_text())["auths"]:
+        flags.append("--skip-check")
+    assert sys.argv[3:] == flags
     configuration.write_text("{}")
 elif sys.argv[1:3] == ["image", "copy"]:
     auths = json.loads(docker.read_text())["auths"]
