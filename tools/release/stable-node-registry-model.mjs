@@ -43,7 +43,14 @@ export function validateNodeContainer(node, container, cluster) {
     ["server", "agent"].includes(container.Config.Labels["k3d.role"]) &&
     new RegExp(`^k3d-${cluster}-${container.Config.Labels["k3d.role"]}-[0-9]+$`).test(node.metadata.name) &&
     container.Name === `/${node.metadata.name}` && container.State?.Running === true, "NODE_MIRROR_CONTAINER_IDENTITY_INVALID");
-  requireValue(!(container.Config.Cmd ?? []).some(value => /^--(?:config|private-registry|disable-default-registry-endpoint)(?:=|$)/.test(value)) &&
+  const command = container.Config.Cmd ?? [];
+  const fallbackFlag = "--disable-default-registry-endpoint";
+  const unsupportedOverride = command.some((arg, index) => {
+    if (/^--(?:config|private-registry)(?:=|$)/.test(arg)) return true;
+    if (arg === fallbackFlag) return index + 1 < command.length && !command[index + 1].startsWith("-");
+    return arg.startsWith(fallbackFlag + "=") && arg !== fallbackFlag + "=true";
+  });
+  requireValue(!unsupportedOverride &&
     !(container.Config.Env ?? []).some(value => /^K3S_(?:CONFIG_FILE|PRIVATE_REGISTRY|DISABLE_DEFAULT_REGISTRY_ENDPOINT)=/.test(value)),
     "NODE_MIRROR_RUNTIME_OVERRIDE_UNSUPPORTED");
   requireValue(node.status?.conditions?.some(c => c.type === "Ready" && c.status === "True"), "NODE_MIRROR_NODE_NOT_READY");
