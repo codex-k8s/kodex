@@ -297,9 +297,16 @@ class RegistrySource(unittest.TestCase):
             source = directory / 'lock.json'
             render = directory / 'render.yaml'
             source.write_text(json.dumps(lock))
-            command = [str(root / 'tools/release/render-web-only.sh'), '--lock', str(source), '--lock-sha256', hashlib.sha256(source.read_bytes()).hexdigest(), '--output', str(render), '--public-host', 'console.example.invalid', '--public-origin', 'https://console.example.invalid', '--oidc-issuer', 'https://sso.example.invalid/realms/test', '--oidc-jwks-url', 'https://sso.example.invalid/realms/test/protocol/openid-connect/certs', '--oidc-connect-address', 'keycloak.kodex-identity.svc:8443', '--oidc-tls-server-name', 'sso.example.invalid', '--promoted-pull-host', 'kodex-image-registry-pull.kodex-system.svc.cluster.local', '--kubernetes-api-service-cidr', '192.0.2.10/32', '--kubernetes-api-endpoint-cidrs', '192.0.2.11/32', '--kubernetes-api-endpoint-ports', '6443', '--ingress-class', 'nginx', '--cluster-issuer', 'test-issuer', '--ingress-namespace', 'ingress-nginx', '--ingress-pod-name', 'ingress-nginx', '--oidc-namespace', 'kodex-identity', '--oidc-pod-name', 'keycloak', '--oidc-pod-component', 'identity', '--oidc-target-port', '8443', '--disable-observability']
+            command = [str(root / 'tools/release/render-web-only.sh'), '--lock', str(source), '--lock-sha256', hashlib.sha256(source.read_bytes()).hexdigest(), '--output', str(render), '--public-host', 'console.example.invalid', '--public-origin', 'https://console.example.invalid', '--oidc-issuer', 'https://sso.example.invalid/realms/test', '--oidc-jwks-url', 'https://sso.example.invalid/realms/test/protocol/openid-connect/certs', '--oidc-connect-address', 'keycloak.kodex-identity.svc:8443', '--oidc-tls-server-name', 'sso.example.invalid', '--promoted-pull-host', 'kodex-image-registry-pull.kodex-system.svc.cluster.local', '--kubernetes-api-service-cidr', '192.0.2.10/32', '--kubernetes-api-endpoint-cidrs', '192.0.2.11/32', '--kubernetes-api-endpoint-ports', '6443', '--ingress-class', 'nginx', '--cluster-issuer', 'test-issuer', '--ingress-namespace', 'ingress-nginx', '--ingress-pod-name', 'ingress-nginx', '--oidc-namespace', 'kodex-identity', '--oidc-pod-name', 'keycloak', '--oidc-pod-component', 'identity', '--oidc-target-port', '8443']
             local_clamav = [*command, '--clamav-storage-profile', 'node-local-rwo']
-            result = subprocess.run(local_clamav, cwd=root, capture_output=True, timeout=150, env={**os.environ, 'GOMAXPROCS': '2', 'GOFLAGS': '-p=1', 'GOWORK': 'off'})
+            without_monitors = [*local_clamav, '--disable-monitoring-resources']
+            result = subprocess.run(without_monitors, cwd=root, capture_output=True, timeout=150, env={**os.environ, 'GOMAXPROCS': '2', 'GOFLAGS': '-p=1', 'GOWORK': 'off'})
+            self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode()[-3000:])
+            resources = [item for item in registry.yaml.safe_load_all(render.read_text()) if item]
+            self.assertEqual(clamav_profile.transform(resources, storage_profile='node-local-rwo'), resources)
+            self.assertFalse(any(item['apiVersion'] == 'monitoring.coreos.com/v1' for item in resources))
+            without_exporters = [*local_clamav, '--disable-observability']
+            result = subprocess.run(without_exporters, cwd=root, capture_output=True, timeout=150, env={**os.environ, 'GOMAXPROCS': '2', 'GOFLAGS': '-p=1', 'GOWORK': 'off'})
             self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode()[-3000:])
             resources = [item for item in registry.yaml.safe_load_all(render.read_text()) if item]
             self.assertEqual(clamav_profile.transform(resources, storage_profile='node-local-rwo'), resources)
@@ -319,7 +326,7 @@ class RegistrySource(unittest.TestCase):
             self.assertTrue(any(c['name']=='skill-scanner'for c in registry.one(resources,'Deployment','control-plane')['spec']['template']['spec']['containers']))
             self.assertFalse(registry.one(resources,'CronJob','clamav-db-updater')['spec'].get('suspend',False))
             disabled=directory/'disabled.yaml'
-            disabled_command=[str(disabled)if arg==str(render)else arg for arg in command]+['--clamav-mode','disabled','--artifact-antivirus-mode','disabled']
+            disabled_command=[str(disabled)if arg==str(render)else arg for arg in command]+['--disable-observability','--clamav-mode','disabled','--artifact-antivirus-mode','disabled']
             disabled_result=subprocess.run(disabled_command,cwd=root,capture_output=True,timeout=150,env={**os.environ,'GOMAXPROCS':'2','GOFLAGS':'-p=1','GOWORK':'off'})
             self.assertEqual(disabled_result.returncode,0,(disabled_result.stdout+disabled_result.stderr).decode()[-1000:])
             disabled_resources=[item for item in registry.yaml.safe_load_all(disabled.read_text())if item]

@@ -87,8 +87,8 @@ test-web-only-release:
 	@timeout 30s python3 -B tools/install/test_authority_registry.py
 	@timeout 30s python3 -B tools/install/test_observability_profile.py
 	timeout 60 python3 -B tools/release/build-recipe-test.py
-	# Контур выполняет два рендера с отдельным лимитом 150 секунд на каждый.
-	timeout 330 python3 -B tools/install/test_registry_source.py
+	# Контур выполняет три рендера с отдельным лимитом 150 секунд на каждый.
+	timeout 480 python3 -B tools/install/test_registry_source.py
 	@timeout 600s python3 -B tools/install/test_model_provider.py
 	@timeout 30s node --test tools/release/build-release-inventory.test.mjs tools/release/build-release-pool.test.mjs
 	@timeout 120s python3 -B tools/install/test_deployment_profile.py
