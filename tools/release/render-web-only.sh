@@ -693,6 +693,7 @@ egress_policy=$(yq -r 'select(.kind == "ConfigMap" and (.metadata.name | test("^
   jq -cS --arg revision "$egress_revision" --arg hostname "$release_source_hostname" --arg mattermost "$mattermost_host" '
     .metadata.revision = $revision |
     .spec.destinations = ((.spec.destinations + [{hostname:$hostname,port:443}] +
+      (if $hostname == "ghcr.io" then [{hostname:"pkg-containers.githubusercontent.com",port:443}] else [] end) +
       (if $mattermost == "" then [] else [{hostname:$mattermost,port:443}] end)) |
       unique_by([.hostname,.port]) | sort_by(.hostname,.port))
   ')

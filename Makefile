@@ -65,6 +65,7 @@ test-native-integration-egress: check-go-toolchain
 test-web-only-release:
 	@$(MAKE) --no-print-directory test-portable-wizard
 	@$(MAKE) --no-print-directory test-release-update-discovery
+	@timeout 30s python3 -B tools/install/test_release_materializer_credentials.py
 	@timeout 30s python3 -B tools/install/test_image_policy_inputs.py
 	@timeout 30s python3 -B tools/install/test_native_integration_egress.py
 	@timeout 30s python3 -B tools/install/test_observability_qualification.py

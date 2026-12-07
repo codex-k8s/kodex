@@ -311,6 +311,11 @@ class RegistrySource(unittest.TestCase):
             resources = [item for item in registry.yaml.safe_load_all(render.read_text()) if item]
             self.assertEqual(clamav_profile.transform(resources, storage_profile='node-local-rwo'), resources)
             self.assertTrue(any(item['apiVersion'] == 'monitoring.coreos.com/v1' for item in resources))
+            egress = next(json.loads(item['data']['policy.json']) for item in resources
+                          if item['kind'] == 'ConfigMap' and item['metadata']['name'].startswith('egress-gateway-policy-'))
+            self.assertIn({'hostname': host, 'port': 443}, egress['spec']['destinations'])
+            self.assertNotIn({'hostname': 'pkg-containers.githubusercontent.com', 'port': 443},
+                             egress['spec']['destinations'])
             for name in ['control-plane-exact-runtime-paths','secret-broker-exact-runtime-paths']:
                 policy=registry.one(resources,'NetworkPolicy',name)
                 self.assertIn({'to':[{'ipBlock':{'cidr':'192.0.2.11/32'}}],'ports':[{'protocol':'TCP','port':6443}]},policy['spec']['egress'])
