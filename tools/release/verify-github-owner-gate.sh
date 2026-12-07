@@ -3,7 +3,7 @@ set -euo pipefail
 
 fail() { printf 'GitHub owner gate verification failed: %s\n' "$*" >&2; exit 1; }
 usage() {
-  printf 'Usage: %s --workflow <path> --environment <name> --workflow-sha <40-hex> --owner-actor-id <numeric-id> --source-sha <40-hex> --mode build|render --output <path>\n' "$0" >&2
+  printf 'Usage: %s --workflow <path> --environment <name> --workflow-sha <40-hex> --owner-actor-id <numeric-id> --source-sha <40-hex> --mode build|render|publish --output <path>\n' "$0" >&2
 }
 
 workflow=""
@@ -28,14 +28,16 @@ while (($# > 0)); do
 done
 
 [[ "$workflow" == .github/workflows/build-release.yml ||
-  "$workflow" == .github/workflows/deploy-production.yml ]] ||
+  "$workflow" == .github/workflows/deploy-production.yml ||
+  "$workflow" == .github/workflows/publish-official-oci.yml ]] ||
   fail "workflow path is not allowlisted"
 [[ "$workflow_sha" =~ ^[a-f0-9]{40}$ ]] || fail "workflow SHA must be exact lowercase 40-hex"
 [[ "$owner_actor_id" =~ ^[1-9][0-9]*$ ]] || fail "owner actor ID is invalid"
 [[ "$source_sha" =~ ^[a-f0-9]{40}$ ]] || fail "source SHA must be exact lowercase 40-hex"
 case "$workflow:$environment:$mode" in
   .github/workflows/build-release.yml:production-build:build | \
-    .github/workflows/deploy-production.yml:production:render) ;;
+    .github/workflows/deploy-production.yml:production:render | \
+    .github/workflows/publish-official-oci.yml:production-build:publish) ;;
   *) fail "workflow, environment and mode combination is not allowlisted" ;;
 esac
 [[ -n "$output" ]] || fail "output path is required"
@@ -81,7 +83,9 @@ run_actor_id=$(jq -r '.actor.id' "$temporary_directory/run.json")
 triggering_actor_id=$(jq -r '.triggering_actor.id' "$temporary_directory/run.json")
 [[ "$run_actor_id" == "$owner_actor_id" && "$triggering_actor_id" == "$owner_actor_id" ]] ||
   fail "workflow dispatch and rerun actor are not the owner-authorized identity"
-if [[ "$workflow_head_sha" != "$source_sha" ]]; then
+# Публикация переносит артефакты уже подписанного тега. Собственные шаги
+# build и render по-прежнему выполняются только для точного main SHA.
+if [[ "$mode" != publish && "$workflow_head_sha" != "$source_sha" ]]; then
   fail "requested source SHA is not the exact workflow main SHA"
 fi
 github_api_get "repos/$GITHUB_REPOSITORY/commits/$source_sha" "$temporary_directory/commit.json"

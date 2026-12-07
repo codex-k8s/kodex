@@ -1,0 +1,65 @@
+name: Публикация официальных образов в GHCR
+run-name: Публикация OCI ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Точный аннотированный тег выпуска
+        required: true
+        type: string
+      release_id:
+        description: Идентификатор закрытого черновика выпуска
+        required: true
+        type: string
+      stage_sha256:
+        description: SHA-256 закрытого указателя на комплект OCI
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: official-oci-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'codex-k8s/kodex' && github.ref == 'refs/heads/main'
+    environment: production-build
+    permissions:
+      actions: read
+      contents: write
+      deployments: read
+      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Получить проверенный код публикации
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Установить закреплённый regctl
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --proto '=https' --max-time 120 \
+            -o "$RUNNER_TEMP/regctl" \
+            https://github.com/regclient/regclient/releases/download/v0.11.5/regctl-linux-amd64
+          printf '%s  %s\n' c93aa7638749f5aaac1a8e01787321889c78f0101809bb2880343478d0ba0467 "$RUNNER_TEMP/regctl" |
+            sha256sum --check --status
+          chmod 700 "$RUNNER_TEMP/regctl"
+
+      - name: Перенести OCI без изменения дайджестов
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          KODEX_BUILD_OWNER_ACTOR_ID: ${{ vars.KODEX_BUILD_OWNER_ACTOR_ID }}
+          STAGE_SHA256: ${{ inputs.stage_sha256 }}
+        run: |
+          python3 -B tools/release/publish-official-oci.py publish \
+            --tag "$RELEASE_TAG" --release-id "$RELEASE_ID" \
+            --stage-sha256 "$STAGE_SHA256" --regctl "$RUNNER_TEMP/regctl"
