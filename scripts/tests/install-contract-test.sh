@@ -389,7 +389,7 @@ if rg -Fq -- 'wait --for=condition=Complete' "$repository_root/tools/install/dep
 fi
 full_wait_line=$(first_install_contract_line '^wait_authority_projections all$') ||
   fail 'full authority readback barrier is absent'
-assistant_wait_line=$(first_install_contract_line '^wait_system_assistant$') ||
+assistant_wait_line=$(first_install_contract_line '^[[:space:]]*wait_system_assistant$') ||
   fail 'system assistant readback barrier is absent'
 [[ "$publisher_apply_line" -lt "$bootstrap_wait_line" &&
   "$bootstrap_wait_line" -lt "$workloads_start_line" &&

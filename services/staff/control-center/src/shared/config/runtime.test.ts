@@ -104,6 +104,28 @@ describe("runtime config", () => {
       "Runtime same-origin URL is invalid",
     );
   });
+
+  it.each(["https://control.kodex.test", "https://inside.kodex.test"])(
+    "сохраняет точный адрес возврата после выхода для %s",
+    async (origin) => {
+      vi.stubGlobal("location", { origin });
+      const endSessionUrl = `${validConfig.oidc.authority}/protocol/openid-connect/logout`;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>().mockResolvedValue(
+          jsonResponse({
+            ...validConfig,
+            oidc: { ...validConfig.oidc, endSessionUrl },
+          }),
+        ),
+      );
+      const { loadRuntimeConfig } = await import("./runtime");
+
+      await expect(loadRuntimeConfig()).resolves.toMatchObject({
+        oidc: { endSessionUrl, postLogoutRedirectUri: `${origin}/` },
+      });
+    },
+  );
 });
 
 function jsonResponse(value: unknown): Response {

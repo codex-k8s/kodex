@@ -33,7 +33,7 @@ DEPENDENCY_FAILURE_HELP = {
     "OIDC_URL_REJECTED": "Проверьте HTTPS-адреса провайдера OIDC в профиле и его discovery.",
     "OIDC_DISCOVERY_MISMATCH": "Сверьте issuer и адрес JWKS в профиле и discovery провайдера.",
     "OIDC_ENDPOINT_AUTHORITY_MISMATCH": "Сверьте адреса входа, обмена токеном и выхода с именем сервера issuer.",
-    "OIDC_ENDPOINT_CONFIG_DRIFT": "Сверьте адреса входа и обмена токеном в профиле и discovery провайдера.",
+    "OIDC_ENDPOINT_CONFIG_DRIFT": "Сверьте настроенные адреса входа, обмена токеном и выхода с discovery провайдера.",
     "OIDC_PKCE_CODE_REQUIRED": "Проверьте поддержку кода авторизации и PKCE с методом S256.",
     SIGNING_KEYS_REQUIRED: ("Проверьте, что JWKS содержит до 16 ключей с уникальными идентификаторами "
                             "и действительными параметрами открытых ключей RS256 для подписи."),
@@ -84,10 +84,15 @@ def verify_documents(profile, discovery, jwks):
     require(discovery.get("issuer") == identity["issuer"] and discovery.get("jwks_uri") == identity["jwks_url"],
             "OIDC_DISCOVERY_MISMATCH")
     issuer = https_endpoint(identity["issuer"])
-    for key in ("authorization_endpoint", "token_endpoint", "end_session_endpoint"):
+    endpoints = ("authorization_endpoint", "token_endpoint")
+    if "end_session_url" in identity:
+        endpoints += ("end_session_endpoint",)
+    for key in endpoints:
         require(https_endpoint(discovery.get(key)).netloc == issuer.netloc, "OIDC_ENDPOINT_AUTHORITY_MISMATCH")
     require(discovery.get("authorization_endpoint") == identity["authorization_url"] and
-            discovery.get("token_endpoint") == identity["token_url"], "OIDC_ENDPOINT_CONFIG_DRIFT")
+            discovery.get("token_endpoint") == identity["token_url"] and
+            ("end_session_url" not in identity or discovery.get("end_session_endpoint") == identity["end_session_url"]),
+            "OIDC_ENDPOINT_CONFIG_DRIFT")
     methods = discovery.get("code_challenge_methods_supported")
     response_types = discovery.get("response_types_supported")
     require(isinstance(methods, list) and "S256" in methods and all(isinstance(item, str) for item in methods) and
@@ -223,6 +228,8 @@ def main():
                           and resource["metadata"]["name"] == "kodex-installation-profile")
             print(json.dumps({"status": "PLANNED", "renderSHA256": args.sha256,
                               "identityMode": profile["identity"]["mode"], "publicTLSMode": profile["public_tls"]["mode"],
+                              "modelProvider": profile.get("model_provider", "configured"),
+                              "loginOrigins": profile.get("login_origins", []),
                               "sourceSHA": record["source.sha"], "releaseLockSHA256": record["release-lock.sha256"],
                               "schemaHeads": json.loads(record["schema-heads.json"]), **summarize_resources(resources)}))
             return

@@ -4,6 +4,7 @@ export interface OidcRuntimeConfig {
   clientId: string;
   redirectUri: string;
   postLogoutRedirectUri: string;
+  endSessionUrl?: string;
   scope: string;
 }
 
@@ -61,17 +62,19 @@ function browserOrigin(): URL {
 function sameOriginUrl(
   value: string,
   origin: URL,
-  websocket: boolean = false,
+  options: { websocket?: boolean; preserveTrailingSlash?: boolean } = {},
 ): string {
   const parsed = new URL(value, origin);
   if (parsed.origin !== origin.origin || parsed.username || parsed.password) {
     throw new Error("Runtime same-origin URL is invalid");
   }
-  if (websocket) parsed.protocol = "wss:";
-  if (parsed.protocol !== (websocket ? "wss:" : "https:")) {
+  if (options.websocket) parsed.protocol = "wss:";
+  if (parsed.protocol !== (options.websocket ? "wss:" : "https:")) {
     throw new Error("Runtime same-origin URL protocol is invalid");
   }
-  return parsed.toString().replace(/\/$/, "");
+  return options.preserveTrailingSlash
+    ? parsed.href
+    : parsed.href.replace(/\/$/, "");
 }
 
 function parseConfig(value: unknown): RuntimeConfig {
@@ -91,6 +94,7 @@ function parseConfig(value: unknown): RuntimeConfig {
     "clientId",
     "redirectUri",
     "postLogoutRedirectUri",
+    "endSessionUrl",
     "scope",
   ]);
   const timeout = value.requestTimeoutMs;
@@ -110,7 +114,7 @@ function parseConfig(value: unknown): RuntimeConfig {
   const realtimeUrl = sameOriginUrl(
     requiredString(value, "realtimeUrl"),
     origin,
-    true,
+    { websocket: true },
   );
   const redirectUri = sameOriginUrl(
     requiredString(value.oidc, "redirectUri"),
@@ -119,7 +123,14 @@ function parseConfig(value: unknown): RuntimeConfig {
   const postLogoutRedirectUri = sameOriginUrl(
     requiredString(value.oidc, "postLogoutRedirectUri"),
     origin,
+    { preserveTrailingSlash: true },
   );
+  const authority = exactUrl(requiredString(value.oidc, "authority"), ["https:"]);
+  const endSessionUrl = Object.hasOwn(value.oidc, "endSessionUrl")
+    ? exactUrl(requiredString(value.oidc, "endSessionUrl"), ["https:"])
+    : undefined;
+  if (endSessionUrl && new URL(endSessionUrl).origin !== new URL(authority).origin)
+    throw new Error("Runtime OIDC logout origin is invalid");
   return {
     revision,
     environment: requiredString(value, "environment"),
@@ -127,10 +138,11 @@ function parseConfig(value: unknown): RuntimeConfig {
     realtimeUrl,
     requestTimeoutMs: timeout,
     oidc: {
-      authority: exactUrl(requiredString(value.oidc, "authority"), ["https:"]),
+      authority,
       clientId: requiredString(value.oidc, "clientId"),
       redirectUri,
       postLogoutRedirectUri,
+      ...(endSessionUrl ? { endSessionUrl } : {}),
       scope: requiredString(value.oidc, "scope"),
     },
   };

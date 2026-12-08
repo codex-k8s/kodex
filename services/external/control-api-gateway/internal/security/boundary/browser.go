@@ -48,24 +48,26 @@ type SessionMetadata struct {
 
 // BeginAuthorization starts a server-owned login transaction only when both login and family support exist, forwarding the exact purpose and fresh-login flag.
 // BeginAuthorization запускает серверную транзакцию входа только при наличии поддержки входов и семейств, передавая точные цель и признак свежего входа.
-func (boundary *Boundary) BeginAuthorization(ctx context.Context, purpose *SessionPurpose, fresh bool) (string, string, error) {
-	if boundary.logins == nil || boundary.families == nil {
+func (boundary *Boundary) BeginAuthorization(ctx context.Context, origin string, purpose *SessionPurpose, fresh bool) (string, string, error) {
+	logins := boundary.loginsAt(origin)
+	if logins == nil || boundary.families == nil {
 		return "", "", ErrSessionValidationUnavailable
 	}
-	return boundary.logins.Start(ctx, purpose, fresh)
+	return logins.Start(ctx, purpose, fresh)
 }
 
 // CompleteAuthorization validates the binding-cookie shape, exchanges the login once, creates or reloads its family, verifies token identity and current CSRF, and rejects revocation before returning cookies and metadata. Failures after family creation do not transactionally undo earlier writes.
 // CompleteAuthorization проверяет формат binding-cookie, обменивает вход один раз, создаёт либо читает семейство, проверяет личность токена и текущий CSRF, отклоняет отзыв перед возвратом cookies и метаданных. Ошибка после создания семейства не откатывает предыдущие записи общей транзакцией.
-func (boundary *Boundary) CompleteAuthorization(ctx context.Context, cookie, state, code string) (session.Claims, string, string, SessionMetadata, error) {
-	if boundary.logins == nil || boundary.families == nil {
+func (boundary *Boundary) CompleteAuthorization(ctx context.Context, origin, cookie, state, code string) (session.Claims, string, string, SessionMetadata, error) {
+	logins := boundary.loginsAt(origin)
+	if logins == nil || boundary.families == nil {
 		return session.Claims{}, "", "", SessionMetadata{}, ErrSessionValidationUnavailable
 	}
 	id, binding, ok := strings.Cut(cookie, ".")
 	if !ok || len(cookie) != 80 {
 		return session.Claims{}, "", "", SessionMetadata{}, ErrUnauthenticated
 	}
-	transaction, tokens, err := boundary.logins.Exchange(ctx, id, binding, state, code)
+	transaction, tokens, err := logins.Exchange(ctx, id, binding, state, code)
 	if err != nil {
 		return session.Claims{}, "", "", SessionMetadata{}, err
 	}
@@ -80,7 +82,7 @@ func (boundary *Boundary) CompleteAuthorization(ctx context.Context, cookie, sta
 			family, csrf, err = boundary.families.CreateWithCSRF(ctx, tokens, elevation)
 		}
 		if err == nil {
-			err = boundary.logins.Complete(ctx, transaction, family.ID, csrf)
+			err = logins.Complete(ctx, transaction, family.ID, csrf)
 		}
 	}
 	if err != nil {
@@ -102,6 +104,15 @@ func (boundary *Boundary) CompleteAuthorization(ctx context.Context, cookie, sta
 		return session.Claims{}, "", "", SessionMetadata{}, ErrUnauthenticated
 	}
 	return claims, encoded, csrf, boundary.familyMetadata(family), nil
+}
+
+// loginsAt resolves the middleware-checked origin to its dedicated provider redirect and state scope.
+// loginsAt связывает проверенный Origin с выделенным адресом возврата провайдера и областью OAuth-состояния.
+func (boundary *Boundary) loginsAt(origin string) *session.Logins {
+	if origin == boundary.browserOrigin {
+		return boundary.logins
+	}
+	return boundary.browserLogins[origin]
 }
 
 // SessionMetadata reads authenticated context, rechecks current family generation/CSRF when applicable, and otherwise computes the ordinary cookie's two-thirds renewal point. It returns no bearer or refresh token.

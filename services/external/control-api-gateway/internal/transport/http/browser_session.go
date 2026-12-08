@@ -69,7 +69,7 @@ func (server *Server) BeginOwnerAuthorization(w http.ResponseWriter, r *http.Req
 		fresh = body.FreshAuthentication != nil && *body.FreshAuthentication
 		purpose = sessionPurposeMap(body.Purpose)
 	}
-	authorization, cookie, err := server.boundary.BeginAuthorization(r.Context(), purpose, fresh)
+	authorization, cookie, err := server.boundary.BeginAuthorization(r.Context(), r.Header.Get("Origin"), purpose, fresh)
 	if err != nil {
 		writeSessionProblem(w, err)
 		return
@@ -97,7 +97,7 @@ func (server *Server) CompleteOwnerAuthorization(w http.ResponseWriter, r *http.
 		writeLocalProblem(w, http.StatusUnauthorized, "UNAUTHENTICATED", false)
 		return
 	}
-	claims, encoded, csrf, metadata, err := server.boundary.CompleteAuthorization(r.Context(), cookie.Value, body.State, body.Code)
+	claims, encoded, csrf, metadata, err := server.boundary.CompleteAuthorization(r.Context(), r.Header.Get("Origin"), cookie.Value, body.State, body.Code)
 	if errors.Is(err, oidcverifier.ErrAccessPending) {
 		w.Header().Set("Cache-Control", "no-store")
 		writeLocalProblem(w, http.StatusForbidden, oidcverifier.AccessPendingReason, false)

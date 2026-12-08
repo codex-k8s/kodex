@@ -21,6 +21,48 @@ type loginProviderFixture struct {
 	tokens    oidcverifier.BrowserTokens
 }
 
+// TestLoginStateIsIsolatedByOrigin checks that a copied state and binding cookie cannot consume another origin's transaction.
+// TestLoginStateIsIsolatedByOrigin проверяет, что скопированные state и cookie не расходуют транзакцию другого адреса.
+func TestLoginStateIsIsolatedByOrigin(t *testing.T) {
+	t.Parallel()
+	families, _, tokens := familyFixture(t, refreshFunc(func(context.Context, string) (oidcverifier.BrowserTokens, error) {
+		return oidcverifier.BrowserTokens{}, nil
+	}))
+	primaryProvider := &loginProviderFixture{tokens: tokens}
+	secondaryProvider := &loginProviderFixture{tokens: tokens}
+	primary, err := NewLogins(t.Context(), families.store, primaryProvider, families.keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondary, err := NewLogins(t.Context(), families.store, secondaryProvider, families.keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondary = secondary.ForAdditionalOrigin("https://inside.example.test")
+	for _, trial := range []struct {
+		owner, other *Logins
+		provider     *loginProviderFixture
+	}{{primary, secondary, primaryProvider}, {secondary, primary, secondaryProvider}} {
+		_, cookie, err := trial.owner.Start(t.Context(), nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, binding, ok := strings.Cut(cookie, ".")
+		if !ok {
+			t.Fatal("login cookie does not carry its binding")
+		}
+		if _, _, err := trial.other.Exchange(t.Context(), id, binding, trial.provider.state, "fixture"); err == nil {
+			t.Fatal("another origin accepted the login transaction")
+		}
+		if _, _, err := trial.owner.Exchange(t.Context(), id, binding, trial.provider.state, "fixture"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if primaryProvider.calls != 1 || secondaryProvider.calls != 1 {
+		t.Fatal("only the correct origin may exchange its code")
+	}
+}
+
 // AuthorizationURL records state/nonce/challenge/fresh parameters and returns a reserved example-domain URL without contacting an identity service.
 // AuthorizationURL записывает state, nonce, challenge и fresh parameters и возвращает URL зарезервированного example-домена без обращения к identity service.
 func (p *loginProviderFixture) AuthorizationURL(state, nonce, challenge string, fresh bool) (string, error) {

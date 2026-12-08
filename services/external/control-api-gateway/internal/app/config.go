@@ -49,6 +49,7 @@ type Config struct {
 	OIDCAuthorityMode                 string        `env:"CONTROL_API_GATEWAY_OIDC_AUTHORITY_MODE"`
 	OIDCAudience                      string        `env:"CONTROL_API_GATEWAY_OIDC_AUDIENCE"`
 	OIDCBrowserOrigin                 string        `env:"CONTROL_API_GATEWAY_OIDC_BROWSER_ORIGIN"`
+	OIDCAdditionalBrowserOrigins      string        `env:"CONTROL_API_GATEWAY_OIDC_ADDITIONAL_BROWSER_ORIGINS"`
 	OIDCBrowserClientID               string        `env:"CONTROL_API_GATEWAY_OIDC_BROWSER_CLIENT_ID" envDefault:"kodex-control-center"`
 	OIDCAuthorizationURL              string        `env:"CONTROL_API_GATEWAY_OIDC_AUTHORIZATION_URL"`
 	OIDCTokenURL                      string        `env:"CONTROL_API_GATEWAY_OIDC_TOKEN_URL"`
@@ -173,6 +174,28 @@ func (config Config) validate() error {
 	if !browserOriginAllowed {
 		return errors.New("control API OIDC browser origin is invalid")
 	}
+	browserOrigins := map[string]bool{config.OIDCBrowserOrigin: true}
+	for _, origin := range config.additionalBrowserOrigins() {
+		if browserOrigins[origin] {
+			return errors.New("control API OIDC browser origin is duplicated")
+		}
+		parsed, err := url.Parse(origin)
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || origin != "https://"+parsed.Host ||
+			parsed.User != nil || parsed.Port() != "" || strings.ContainsAny(parsed.Host, "*%") {
+			return errors.New("control API OIDC additional browser origin is invalid")
+		}
+		browserOrigins[origin] = true
+	}
+	if len(browserOrigins) > 1 {
+		if len(browserOrigins) != len(origins) {
+			return errors.New("control API OIDC browser origins do not match the origin allowlist")
+		}
+		for _, origin := range origins {
+			if !browserOrigins[origin] {
+				return errors.New("control API OIDC browser origins do not match the origin allowlist")
+			}
+		}
+	}
 	if config.RequestTimeout < time.Second || config.RequestTimeout > time.Minute || config.RPCTimeout < time.Second || config.RPCTimeout > 10*time.Second || config.StartupTimeout < time.Second || config.ShutdownTimeout < config.RequestTimeout || config.ReadinessInterval < time.Second || config.NATSReplicas < 1 || config.NATSReplicas > 5 || config.RateLimit == 0 || config.MaximumRateKeys < 100 || config.PreAuthConcurrency < 1 || config.MaximumHTTPConcurrency < 2 || config.PerSubjectHTTPConcurrency >= config.MaximumHTTPConcurrency || config.MaximumWebSocketConcurrency < 2 || config.PerSubjectWebSocketConcurrency >= config.MaximumWebSocketConcurrency {
 		return errors.New("control API bounded configuration is invalid")
 	}
@@ -182,6 +205,15 @@ func (config Config) validate() error {
 // origins splits the configured comma-delimited allowlist without trimming, sorting, deduplicating or validating entries; load-time validation owns eligibility.
 // origins делит настроенный allowlist по запятым без обрезки, сортировки, удаления повторов и проверки entries; допустимость проверяется при загрузке.
 func (config Config) origins() []string { return strings.Split(config.AllowedOrigins, ",") }
+
+// additionalBrowserOrigins reads the explicit secondary OIDC origins supplied by the deployment profile.
+// additionalBrowserOrigins читает дополнительные адреса входа, явно заданные профилем установки.
+func (config Config) additionalBrowserOrigins() []string {
+	if config.OIDCAdditionalBrowserOrigins == "" {
+		return nil
+	}
+	return strings.Split(config.OIDCAdditionalBrowserOrigins, ",")
+}
 
 // legacyWebSocketDeadline accepts an absent cutoff or canonical UTC-Z RFC3339 text no more than twenty-four hours ahead of the supplied clock. An already expired absolute cutoff remains valid data and is not reset to a fresh window.
 // legacyWebSocketDeadline допускает отсутствие cutoff либо канонический UTC-Z RFC3339 текст не более чем на двадцать четыре часа впереди переданных часов. Уже истёкший абсолютный cutoff остаётся допустимыми данными и не сбрасывается на новое окно.

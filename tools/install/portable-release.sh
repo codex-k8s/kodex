@@ -46,6 +46,7 @@ completion_origin=""
 allow_reconciled_completion=false
 completion_arguments=()
 assistant_readback_transport=api-proxy
+require_model_readiness=false
 assistant_readback_arguments=()
 
 while (($#)); do
@@ -53,6 +54,7 @@ while (($#)); do
     --kubeconfig) [[ -n "${2:-}" ]] || fail 'explicit kubeconfig is required'; kubeconfig="${2:-}"; shift 2 ;;
     --migration-adoption-dossier) [[ -n "${2:-}" ]] || fail 'migration adoption dossier is required'; migration_adoption_dossier="${2:-}"; shift 2 ;;
     --assistant-readback-transport) assistant_readback_transport="${2:-}"; shift 2 ;;
+    --require-model-readiness) require_model_readiness=true; shift ;;
     --mode) mode="${2:-}"; shift 2 ;;
     --signed-tag) [[ -n "${2:-}" ]] || fail 'signed release tag is required'; signed_tag="$2"; shift 2 ;;
     --signed-bundle) [[ -n "${2:-}" ]] || fail 'signed release bundle is required'; signed_bundle="$2"; shift 2 ;;
@@ -89,6 +91,7 @@ while (($#)); do
     --help)
       printf '%s\n' '  [--kubeconfig <absolute-file> --migration-adoption-dossier <absolute-private-json>; migrated-schema adoption]'
       printf '%s\n' '  [--assistant-readback-transport api-proxy|port-forward; default api-proxy]'
+      printf '%s\n' '  [--require-model-readiness; readback after provider authorization in a deferred profile]'
       printf '%s\n' '  [--signed-tag <tag> --signed-bundle <private-directory>; verify publisher and render before applying]'
       printf '%s\n' '  [--expected-cluster-uid <kube-system UID>; checks the target before each phase]'
       printf '%s\n' '  [--expected-installation-namespace <kodex-system UID|absent>; absent only for apply]'
@@ -117,6 +120,10 @@ done
 case "$mode" in plan|preflight|preflight-install|apply|upgrade|resume-authority-bootstrap|resume-authority-published|resume-workloads|readback) ;; *) fail 'mode is invalid' ;; esac
 case "$assistant_readback_transport" in api-proxy|port-forward) ;; *) fail 'assistant readback transport is invalid' ;; esac
 assistant_readback_arguments=(--assistant-readback-transport "$assistant_readback_transport")
+if [[ "$require_model_readiness" == true ]]; then
+  [[ "$mode" == readback ]] || fail 'explicit model readiness requires readback'
+  assistant_readback_arguments+=(--require-model-readiness)
+fi
 if [[ "$mode" == upgrade ]]; then
   [[ -n "$completion_receipt" && "$completion_sha" =~ ^[a-f0-9]{64}$ && "$allow_reconciled_completion" == true ]] || fail 'upgrade requires an explicit forward migration completion receipt'
 fi

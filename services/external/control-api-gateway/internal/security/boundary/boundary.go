@@ -167,6 +167,7 @@ type RevocationStore interface {
 type Config struct {
 	BrowserOrigin string
 	Logins        *session.Logins
+	BrowserLogins map[string]*session.Logins
 	Families      *session.Families
 	Origins       []string
 	Verifier      OIDCVerifier
@@ -181,6 +182,7 @@ type Config struct {
 type Boundary struct {
 	browserOrigin string
 	logins        *session.Logins
+	browserLogins map[string]*session.Logins
 	families      *session.Families
 	origins       map[string]struct{}
 	verifier      OIDCVerifier
@@ -213,7 +215,14 @@ func New(config Config) (*Boundary, error) {
 			return nil, errors.New("OIDC browser origin is not permitted")
 		}
 	}
-	return &Boundary{browserOrigin: config.BrowserOrigin, logins: config.Logins, families: config.Families, origins: origins, verifier: config.Verifier, sessions: config.Sessions, revocations: config.Revocations, limiter: config.Limiter, timeout: config.Timeout, now: time.Now}, nil
+	browserLogins := make(map[string]*session.Logins, len(config.BrowserLogins))
+	for origin, logins := range config.BrowserLogins {
+		if _, ok := origins[origin]; !ok || origin == config.BrowserOrigin || config.Logins == nil || logins == nil {
+			return nil, errors.New("OIDC additional browser origin is not permitted")
+		}
+		browserLogins[origin] = logins
+	}
+	return &Boundary{browserOrigin: config.BrowserOrigin, logins: config.Logins, browserLogins: browserLogins, families: config.Families, origins: origins, verifier: config.Verifier, sessions: config.Sessions, revocations: config.Revocations, limiter: config.Limiter, timeout: config.Timeout, now: time.Now}, nil
 }
 
 // Middleware rejects stopping/foreign-origin traffic, handles preflight, bounds pre-auth and subject concurrency, and installs verified application grants and identity. Only explicit session PUT renews cookies; mutations require Origin/CSRF and realtime retains the request lifetime instead of the ordinary HTTP timeout.
@@ -226,8 +235,12 @@ func (boundary *Boundary) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		origin := request.Header.Get("Origin")
+		if len(boundary.browserLogins) != 0 && len(request.Header.Values("Origin")) > 1 {
+			writeProblem(writer, http.StatusForbidden, "ORIGIN_REJECTED", false)
+			return
+		}
 		if origin != "" {
-			if !boundary.AllowsOrigin(origin) {
+			if !boundary.AllowsOrigin(origin) || len(boundary.browserLogins) != 0 && origin != "https://"+request.Host {
 				writeProblem(writer, http.StatusForbidden, "ORIGIN_REJECTED", false)
 				return
 			}
@@ -256,7 +269,7 @@ func (boundary *Boundary) Middleware(next http.Handler) http.Handler {
 		}
 		if request.Method == http.MethodPost && (request.URL.Path == "/api/v1/session/authorization" || request.URL.Path == "/api/v1/session/callback") {
 			defer releasePreAuth()
-			if origin == "" || origin != boundary.browserOrigin {
+			if len(request.Header.Values("Origin")) != 1 || origin != boundary.browserOrigin && boundary.browserLogins[origin] == nil {
 				writeProblem(writer, http.StatusForbidden, "ORIGIN_REJECTED", false)
 				return
 			}
