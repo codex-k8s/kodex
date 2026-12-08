@@ -619,6 +619,8 @@ kubectl(){ printf 'unexpected query/delete' >&2; exit 91; }
 set -euo pipefail
 migration_adoption=true
 profile_mode=portable
+provider_mode=deferred
+assistant_status=DEFERRED
 repository_root=/synthetic
 context=synthetic
 render_file=/synthetic/render.yaml
@@ -630,7 +632,10 @@ timeout(){ shift; "$@"; }
                 result = subprocess.run(['bash'], input=script, capture_output=True, text=True, timeout=5,
                     env={**os.environ, 'mode': mode, 'reject_phase': rejected})
                 self.assertEqual(result.returncode, 1 if rejected else 0, result.stderr)
-                self.assertEqual(result.stdout.splitlines(), expected)
+                lines = result.stdout.splitlines()
+                self.assertEqual(lines if rejected else lines[:-1], expected)
+                if not rejected:
+                    self.assertEqual(json.loads(lines[-1]), {"modelProvider": "deferred", "assistantReadiness": "DEFERRED"})
 
 
 class PreparedRenderFreshGuardTests(unittest.TestCase):
