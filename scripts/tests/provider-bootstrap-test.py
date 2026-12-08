@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Изолированная оснастка publisher: Kubernetes/SQL здесь синтетические."""
 import base64
+from contextlib import redirect_stdout
 import copy
 import importlib.util
+import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("publisher", ROOT / "tools/install/provider-bootstrap.py")
@@ -73,6 +77,30 @@ class Memory(p.Operator):
 
 
 class Tests(unittest.TestCase):
+    def test_explicit_deferred_modes_accept_confirmed_absence_only(self):
+        for mode in ("verify-metadata", "recover"):
+            for case in ("absent", "read-failure", "configured"):
+                args = ["provider-bootstrap.py", mode, "--context", "synthetic"]
+                if case != "configured":
+                    args += ["--allow-absent"]
+                with self.subTest(mode=mode, case=case), patch.object(sys, "argv", args), \
+                        patch.object(p, "Operator") as factory, redirect_stdout(io.StringIO()) as output:
+                    operator = factory.return_value
+                    operator.call.return_value = b"synthetic\n"
+                    operator.get.return_value = None
+                    if case == "read-failure":
+                        operator.get.side_effect = p.Rejected("synthetic read failure")
+                    if case == "absent":
+                        self.assertEqual(p.main(), 0)
+                        self.assertEqual(output.getvalue(), "DEFERRED\n")
+                    else:
+                        with self.assertRaises(p.Rejected):
+                            p.main()
+                        self.assertEqual(output.getvalue(), "")
+                    operator.call.assert_called_once_with(["config", "current-context"])
+                    operator.get.assert_called_once_with("configmap", p.META, "kodex-system", absent=True)
+                    operator.recover.assert_not_called()
+
     def legacy(self):
         value = stored()
         value["metadata"]["name"] = "runtime-provider-openai-default-r1"

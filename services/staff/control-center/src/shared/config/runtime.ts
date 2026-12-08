@@ -4,6 +4,7 @@ export interface OidcRuntimeConfig {
   clientId: string;
   redirectUri: string;
   postLogoutRedirectUri: string;
+  endSessionUrl?: string;
   scope: string;
 }
 
@@ -91,6 +92,7 @@ function parseConfig(value: unknown): RuntimeConfig {
     "clientId",
     "redirectUri",
     "postLogoutRedirectUri",
+    "endSessionUrl",
     "scope",
   ]);
   const timeout = value.requestTimeoutMs;
@@ -120,6 +122,12 @@ function parseConfig(value: unknown): RuntimeConfig {
     requiredString(value.oidc, "postLogoutRedirectUri"),
     origin,
   );
+  const authority = exactUrl(requiredString(value.oidc, "authority"), ["https:"]);
+  const endSessionUrl = Object.hasOwn(value.oidc, "endSessionUrl")
+    ? exactUrl(requiredString(value.oidc, "endSessionUrl"), ["https:"])
+    : undefined;
+  if (endSessionUrl && new URL(endSessionUrl).origin !== new URL(authority).origin)
+    throw new Error("Runtime OIDC logout origin is invalid");
   return {
     revision,
     environment: requiredString(value, "environment"),
@@ -127,10 +135,11 @@ function parseConfig(value: unknown): RuntimeConfig {
     realtimeUrl,
     requestTimeoutMs: timeout,
     oidc: {
-      authority: exactUrl(requiredString(value.oidc, "authority"), ["https:"]),
+      authority,
       clientId: requiredString(value.oidc, "clientId"),
       redirectUri,
       postLogoutRedirectUri,
+      ...(endSessionUrl ? { endSessionUrl } : {}),
       scope: requiredString(value.oidc, "scope"),
     },
   };

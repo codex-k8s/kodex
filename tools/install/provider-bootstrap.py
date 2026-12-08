@@ -333,10 +333,16 @@ def main():
     parser.add_argument("--account-key")
     parser.add_argument("--auth-file")
     parser.add_argument("--preserve-current", action="store_true")
+    parser.add_argument("--allow-absent", action="store_true")
     args = parser.parse_args()
+    require(not args.allow_absent or (args.mode in ("verify-metadata", "recover") and not args.auth_file))
+    probe = Operator(args.context)
+    require(probe.call(["config", "current-context"]).decode().strip() == args.context)
     if args.account_key is None:
-        probe = Operator(args.context)
         metadata = probe.get("configmap", META, "kodex-system", absent=True)
+        if metadata is None and args.allow_absent:
+            print("DEFERRED")
+            return 0
         if args.mode == "seed" and probe.owner_state() == "FRESH":
             args.account_key = bootstrap_key(read_private_auth(args.auth_file))
         else:
@@ -344,7 +350,6 @@ def main():
     require(args.context and re.fullmatch(r"[a-z][a-z0-9_-]{1,95}", args.account_key))
     require((args.mode in ("seed", "import")) == bool(args.auth_file))
     operator = Operator(args.context, args.account_key)
-    require(operator.call(["config", "current-context"]).decode().strip() == args.context)
     if args.mode == "seed":
         operator.seed(args.auth_file)
     elif args.mode == "verify-metadata":

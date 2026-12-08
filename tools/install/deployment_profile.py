@@ -63,20 +63,41 @@ def exact_hosts(values):
 
 
 def validate(profile):
-    exact_keys(profile, ("version", "identity", "public_tls"))
+    require(isinstance(profile, dict), "PROFILE_FIELDS_REJECTED")
+    optional = tuple(key for key in ("model_provider", "login_origins") if key in profile)
+    exact_keys(profile, ("version", "identity", "public_tls", *optional))
     require(type(profile["version"]) is int and profile["version"] == 1, "PROFILE_VERSION_REJECTED")
+    require(profile.get("model_provider", "configured") in ("configured", "deferred"), "MODEL_PROVIDER_MODE_REJECTED")
+    if "login_origins" in profile:
+        origins = profile["login_origins"]
+        require(isinstance(origins, list) and 1 <= len(origins) <= 8, "LOGIN_ORIGINS_REJECTED")
+        for value in origins:
+            parsed = https_endpoint(value)
+            host = parsed.hostname
+            require(value == "https://" + host and len(host) <= 253 and all(
+                re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                for label in host.split(".")) and not host.split(".")[-1].isdigit(), "LOGIN_ORIGIN_REJECTED")
+        require(len(set(origins)) == len(origins), "LOGIN_ORIGIN_DUPLICATE")
     identity = profile["identity"]
     require(isinstance(identity, dict), "IDENTITY_MODE_REJECTED")
     if identity.get("mode") == "bundled":
         exact_keys(identity, ("mode",))
     else:
+        endpoints = ("authorization_url", "token_url")
+        if "end_session_url" in identity:
+            endpoints += ("end_session_url",)
         exact_keys(identity, ("mode", "issuer", "jwks_url", "connect_host", "endpoint_cidrs",
-                              "client_id", "audience", "scope", "authorization_url", "token_url"))
+                              "client_id", "audience", "scope", *endpoints))
+        require(len(profile.get("login_origins", [])) <= 1 or "end_session_url" in identity,
+                "OIDC_LOGOUT_ENDPOINT_REQUIRED")
         require(identity["mode"] == "external", "IDENTITY_MODE_REJECTED")
         issuer, jwks = https_endpoint(identity["issuer"]), https_endpoint(identity["jwks_url"])
         require(issuer.netloc == jwks.netloc and jwks.path not in ("", "/"), "OIDC_AUTHORITY_MISMATCH")
-        for key in ("authorization_url", "token_url"):
-            require(https_endpoint(identity[key]).netloc == issuer.netloc, "OIDC_AUTHORITY_MISMATCH")
+        for key in endpoints:
+            endpoint = https_endpoint(identity[key])
+            require(endpoint.netloc == issuer.netloc, "OIDC_AUTHORITY_MISMATCH")
+            if key == "end_session_url":
+                require(endpoint.path not in ("", "/"), "OIDC_LOGOUT_ENDPOINT_REQUIRED")
         host = identity["connect_host"]
         require(isinstance(host, str) and re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", host)
                 and "." in host, "OIDC_CONNECT_HOST_REJECTED")
@@ -122,6 +143,22 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def load_profile(path):
+    """Читает ограниченный профиль без повторяющихся имён полей."""
+    with Path(path).open("rb") as stream:
+        raw = stream.read(32769)
+    require(len(raw) <= 32768, "PROFILE_SIZE_REJECTED")
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result, "DUPLICATE_PROFILE_FIELD")
+            result[key] = value
+        return result
+
+    return validate(json.loads(raw, object_pairs_hook=unique_object))
+
+
 def transform(resources, profile, public_host):
     """Преобразует новый release render; не служит live patch или сменой режима.
 
@@ -135,6 +172,11 @@ def transform(resources, profile, public_host):
             and "." in public_host, "PUBLIC_HOST_REJECTED")
     result = copy.deepcopy(resources)
     identity = profile["identity"]
+    primary = "https://" + public_host
+    origins = profile.get("login_origins", [primary])
+    require(origins[0] == primary, "PRIMARY_LOGIN_ORIGIN_MISMATCH")
+    multi_origin = len(origins) > 1
+    external_identity = identity["mode"] == "external"
     routes = [r for r in result if r.get("kind") == "Ingress" and
               r.get("metadata", {}).get("name") in
               ("staff-control-center", "staff-control-center-api", "staff-control-center-public-assets")]
@@ -143,7 +185,7 @@ def transform(resources, profile, public_host):
         require(route["metadata"].get("namespace") == "kodex-system" and
                 len(route.get("spec", {}).get("rules", [])) == 1 and
                 route["spec"]["rules"][0].get("host") == public_host, "PUBLIC_HOST_MISMATCH")
-    if identity["mode"] == "external":
+    if external_identity:
         # Разрешается только замена двух exact OIDC egress edges, не общая сеть.
         policies = [r for r in result if r.get("kind") == "NetworkPolicy" and
                     r["metadata"]["name"] in ("control-plane-exact-runtime-paths", "control-api-gateway-exact-runtime-paths")]
@@ -156,6 +198,7 @@ def transform(resources, profile, public_host):
             matches[0].clear()
             matches[0].update(to=[{"ipBlock": {"cidr": c}} for c in identity["endpoint_cidrs"]],
                               ports=[{"protocol": "TCP", "port": 443}])
+    if external_identity or multi_origin:
         gateways = [r for r in result if r.get("kind") == "Deployment" and
                     r["metadata"]["name"] == "control-api-gateway" and r["metadata"].get("namespace") == "kodex-system"]
         require(len(gateways) == 1, "OIDC_GATEWAY_REQUIRED")
@@ -166,21 +209,39 @@ def transform(resources, profile, public_host):
             "CONTROL_API_GATEWAY_OIDC_AUTHORIZATION_URL": identity["authorization_url"],
             "CONTROL_API_GATEWAY_OIDC_TOKEN_URL": identity["token_url"],
             "CONTROL_API_GATEWAY_OIDC_BROWSER_SCOPE": identity["scope"],
-        }
+        } if external_identity else {}
         env = containers[0].setdefault("env", [])
+        if multi_origin:
+            allowed = [entry for entry in env if entry.get("name") == "CONTROL_API_GATEWAY_ALLOWED_ORIGINS"]
+            require(len(allowed) == 1, "OIDC_ORIGIN_ALLOWLIST_REQUIRED")
+            allowed[0].pop("valueFrom", None)
+            allowed[0]["value"] = ",".join(origins)
+            additions["CONTROL_API_GATEWAY_OIDC_ADDITIONAL_BROWSER_ORIGINS"] = ",".join(origins[1:])
         require(not any(e.get("name") in additions for e in env), "OIDC_GATEWAY_CONFIG_COLLISION")
         env.extend({"name": name, "value": value} for name, value in additions.items())
         # Direct PKCE browser OIDC не зависит от bundled OAuth2 Proxy.
         for route in routes:
             route["metadata"].setdefault("annotations", {}).pop(
                 "traefik.ingress.kubernetes.io/router.middlewares", None)
+            if multi_origin:
+                rule = route["spec"]["rules"][0]
+                route["spec"]["rules"] = [{**copy.deepcopy(rule), "host": urlsplit(origin).hostname}
+                                         for origin in origins]
+                if profile["public_tls"]["mode"] == "managed":
+                    tls = route["spec"]["tls"]
+                    require(len(tls) == 1 and tls[0]["hosts"] == [public_host], "PUBLIC_ROUTE_TLS_HOST_REJECTED")
+                    tls[0]["hosts"] = [urlsplit(origin).hostname for origin in origins]
         runtime = [r for r in result if r.get("kind") == "ConfigMap" and
                    "runtime-config.json" in r.get("data", {}) and
                    r["metadata"]["name"].startswith("staff-control-center-runtime")]
         require(len(runtime) == 1, "FRONTEND_RUNTIME_REQUIRED")
         cm = runtime[0]
         config = json.loads(cm["data"]["runtime-config.json"])
-        config["oidc"].update(authority=identity["issuer"], clientId=identity["client_id"], scope=identity["scope"])
+        if external_identity:
+            config["oidc"].update(authority=identity["issuer"], clientId=identity["client_id"], scope=identity["scope"])
+        if multi_origin:
+            config["oidc"]["endSessionUrl"] = (identity["end_session_url"] if external_identity
+                                               else config["oidc"]["authority"] + "/protocol/openid-connect/logout")
         config.pop("revision", None)
         config["revision"] = fingerprint(config)
         cm["data"]["runtime-config.json"] = json.dumps(config, separators=(",", ":")) + "\n"
@@ -199,17 +260,23 @@ def transform(resources, profile, public_host):
                         volume["configMap"]["name"] = new_name
                         references += 1
         require(references == 1, "FRONTEND_RUNTIME_REFERENCE_REJECTED")
-    if profile["public_tls"]["mode"] == "external":
+    if multi_origin or profile["public_tls"]["mode"] == "external":
         certs = [r for r in result if r.get("kind") == "Certificate" and
                  r["metadata"]["name"] == "staff-control-center-public"]
         require(len(certs) == 1 and certs[0]["metadata"].get("namespace") == "kodex-system",
                 "PUBLIC_CERTIFICATE_SET_REJECTED")
+        if multi_origin and profile["public_tls"]["mode"] == "managed":
+            require(certs[0]["spec"]["dnsNames"] == [public_host], "PUBLIC_CERTIFICATE_HOST_REJECTED")
+            certs[0]["spec"]["dnsNames"] = [urlsplit(origin).hostname for origin in origins]
+    if profile["public_tls"]["mode"] == "external":
         result.remove(certs[0])
         proxies = profile["public_tls"]["trusted_proxy_cidrs"]
+        forwarded_headers = {"X-Forwarded-Proto": "https"}
+        # Второй адрес берётся из точного Host маршрута, без доверия входному X-Forwarded-Host.
+        forwarded_headers["X-Forwarded-Host"] = "" if multi_origin else public_host
         for name, spec in (
             ("external-proxy-source", {"ipAllowList": {"sourceRange": proxies}}),
-            ("external-proxy-origin", {"headers": {"customRequestHeaders": {
-                "X-Forwarded-Proto": "https", "X-Forwarded-Host": public_host}}}),
+            ("external-proxy-origin", {"headers": {"customRequestHeaders": forwarded_headers}}),
         ):
             require(not any(r.get("kind") == "Middleware" and r["metadata"]["name"] == name
                             for r in result), "PROXY_MIDDLEWARE_COLLISION")
@@ -374,15 +441,7 @@ def main():
     parser.add_argument("--release-lock")
     args = parser.parse_args()
     try:
-        raw = Path(args.profile).read_bytes()
-        require(len(raw) <= 32768, "PROFILE_SIZE_REJECTED")
-        def unique_object(pairs):
-            result = {}
-            for key, value in pairs:
-                require(key not in result, "DUPLICATE_PROFILE_FIELD")
-                result[key] = value
-            return result
-        profile = validate(json.loads(raw, object_pairs_hook=unique_object))
+        profile = load_profile(args.profile)
         if args.command == "render":
             import yaml
             require(args.input and args.output and args.public_host, "RENDER_ARGUMENTS_REQUIRED")

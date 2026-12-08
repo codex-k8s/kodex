@@ -13,6 +13,7 @@ usage() {
   printf '%s\n' \
     "Usage: $0 --context <exact-context> --mode apply|readback|retire-initial-passwords" \
     '  --public-origin <https-origin> --grafana-origin <https-origin>' \
+    '  [--login-profile <deployment-profile.json>]' \
     '  --headlamp-origin <https-origin> [--management-surfaces all|control-center-grafana|control-center]' \
     '  [--namespace identity] [--deployment sso]' \
     '  [--realm kodex] [--admin-secret keycloak-admin-client]' \
@@ -25,6 +26,7 @@ usage() {
 expected_context=""
 mode=""
 public_origin=""
+login_profile=""
 grafana_origin=""
 headlamp_origin=""
 management_surfaces=all
@@ -41,6 +43,7 @@ while (($# > 0)); do
     --context) expected_context="${2:-}"; shift 2 ;;
     --mode) mode="${2:-}"; shift 2 ;;
     --public-origin) public_origin="${2:-}"; shift 2 ;;
+    --login-profile) login_profile="${2:-}"; shift 2 ;;
     --grafana-origin) grafana_origin="${2:-}"; shift 2 ;;
     --headlamp-origin) headlamp_origin="${2:-}"; shift 2 ;;
     --management-surfaces) management_surfaces="${2:-}"; shift 2 ;;
@@ -74,6 +77,31 @@ done
 for command_name in base64 jq kubectl python3 stat; do
   command -v "$command_name" >/dev/null 2>&1 || fail "$command_name is required"
 done
+login_origins=$(jq -cn --arg origin "$public_origin" '[$origin]')
+if [[ -n "$login_profile" ]]; then
+  login_origins=$(python3 -B - "$repository_root/tools/install" "$login_profile" "$public_origin" <<'PYLOGIN'
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from deployment_profile import load_profile
+
+try:
+    profile = load_profile(sys.argv[2])
+    origins = profile.get("login_origins", [sys.argv[3]])
+    if profile["identity"]["mode"] != "bundled" or origins[0] != sys.argv[3]:
+        raise ValueError()
+    print(json.dumps(origins, separators=(",", ":")))
+except (OSError, ValueError, TypeError, KeyError):
+    raise SystemExit("Keycloak login profile is invalid") from None
+PYLOGIN
+  )
+fi
+jq -e --arg grafana "$grafana_origin" --arg headlamp "$headlamp_origin" \
+  'all(.[]; . != $grafana and . != $headlamp)' <<<"$login_origins" >/dev/null ||
+  fail 'management origins must be unique'
+login_callbacks=$(jq -c 'map(. + "/auth/callback")' <<<"$login_origins")
+login_logout_uris=$(jq -r 'if length == 1 then .[0] + "/*" else map(. + "/") | join("##") end' <<<"$login_origins")
 [[ "$(kubectl config current-context)" == "$expected_context" ]] || fail 'current Kubernetes context mismatch'
 kubectl -n "$namespace" get deployment "$deployment" >/dev/null 2>&1 || fail 'Keycloak deployment is absent'
 kubectl -n "$namespace" rollout status "deployment/$deployment" --timeout=300s >/dev/null ||
@@ -529,7 +557,7 @@ if [[ "$mode" == apply ]]; then
     keycloak_request create clients -r "$realm" -s clientId=kodex-control-center >/dev/null
   fi
   control_center_id=$(find_client_id kodex-control-center)
-  client_attributes=$(jq -cn --arg logout "$public_origin/*" '{
+  client_attributes=$(jq -cn --arg logout "$login_logout_uris" '{
     "pkce.code.challenge.method":"S256",
     "post.logout.redirect.uris":$logout,
     "access.token.lifespan":"3600"
@@ -538,8 +566,8 @@ if [[ "$mode" == apply ]]; then
     -s enabled=true -s publicClient=true -s bearerOnly=false -s protocol=openid-connect \
     -s standardFlowEnabled=true -s implicitFlowEnabled=false \
     -s directAccessGrantsEnabled=false -s serviceAccountsEnabled=false \
-    -s "redirectUris=[\"$public_origin/auth/callback\"]" \
-    -s "webOrigins=[\"$public_origin\"]" -s "attributes=$client_attributes" >/dev/null
+    -s "redirectUris=$login_callbacks" \
+    -s "webOrigins=$login_origins" -s "attributes=$client_attributes" >/dev/null
 
   if ! find_scope_id kodex.owner >/dev/null 2>&1; then
     keycloak_request create client-scopes -r "$realm" -s name=kodex.owner \
@@ -641,12 +669,13 @@ if [[ -n "$smtp_realm_file" ]]; then
 fi
 control_center_id=$(find_client_id kodex-control-center)
 client_json=$(keycloak_request get "clients/$control_center_id" -r "$realm")
-jq -e --arg origin "$public_origin" '
+jq -e --argjson origins "$login_origins" --argjson callbacks "$login_callbacks" --arg logout "$login_logout_uris" '
   .enabled == true and .publicClient == true and .standardFlowEnabled == true and
   .implicitFlowEnabled == false and .directAccessGrantsEnabled == false and
   .attributes."pkce.code.challenge.method" == "S256" and
   .attributes."access.token.lifespan" == "3600" and
-  .redirectUris == [($origin + "/auth/callback")] and .webOrigins == [$origin] and
+  (.redirectUris | sort) == ($callbacks | sort) and (.webOrigins | sort) == ($origins | sort) and
+  .attributes."post.logout.redirect.uris" == $logout and
   (.optionalClientScopes | index("kodex.owner") != null)
 ' <<<"$client_json" >/dev/null || fail 'Control Center OIDC client readback failed'
 

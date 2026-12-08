@@ -87,7 +87,9 @@ def verify_documents(profile, discovery, jwks):
     for key in ("authorization_endpoint", "token_endpoint", "end_session_endpoint"):
         require(https_endpoint(discovery.get(key)).netloc == issuer.netloc, "OIDC_ENDPOINT_AUTHORITY_MISMATCH")
     require(discovery.get("authorization_endpoint") == identity["authorization_url"] and
-            discovery.get("token_endpoint") == identity["token_url"], "OIDC_ENDPOINT_CONFIG_DRIFT")
+            discovery.get("token_endpoint") == identity["token_url"] and
+            ("end_session_url" not in identity or discovery.get("end_session_endpoint") == identity["end_session_url"]),
+            "OIDC_ENDPOINT_CONFIG_DRIFT")
     methods = discovery.get("code_challenge_methods_supported")
     response_types = discovery.get("response_types_supported")
     require(isinstance(methods, list) and "S256" in methods and all(isinstance(item, str) for item in methods) and
@@ -223,6 +225,8 @@ def main():
                           and resource["metadata"]["name"] == "kodex-installation-profile")
             print(json.dumps({"status": "PLANNED", "renderSHA256": args.sha256,
                               "identityMode": profile["identity"]["mode"], "publicTLSMode": profile["public_tls"]["mode"],
+                              "modelProvider": profile.get("model_provider", "configured"),
+                              "loginOrigins": profile.get("login_origins", []),
                               "sourceSHA": record["source.sha"], "releaseLockSHA256": record["release-lock.sha256"],
                               "schemaHeads": json.loads(record["schema-heads.json"]), **summarize_resources(resources)}))
             return

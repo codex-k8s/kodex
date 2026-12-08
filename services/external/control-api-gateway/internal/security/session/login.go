@@ -70,6 +70,7 @@ type Logins struct {
 	keys      *Store
 	lifecycle context.Context
 	now       func() time.Time
+	origin    string
 }
 
 // NewLogins checks lifecycle/storage/provider/current-key dependencies and retains them with the wall clock without reading a record or contacting the provider.
@@ -79,6 +80,24 @@ func NewLogins(lifecycle context.Context, store FamilyStorage, provider LoginPro
 		return nil, errors.New("OIDC login configuration is invalid")
 	}
 	return &Logins{store: store, provider: provider, keys: keys, lifecycle: lifecycle, now: time.Now}, nil
+}
+
+// ForAdditionalOrigin scopes new login records to another configured origin without changing the primary origin's pending records.
+// ForAdditionalOrigin привязывает новые записи входа к дополнительному адресу, сохраняя незавершённые входы на основном адресе.
+func (logins *Logins) ForAdditionalOrigin(origin string) *Logins {
+	copy := *logins
+	copy.origin = origin
+	return &copy
+}
+
+// stateAAD binds additional-origin records to that exact origin and keeps primary records compatible with older replicas.
+// stateAAD связывает записи дополнительных адресов с точным адресом и сохраняет совместимость основного адреса со старыми репликами.
+func (logins *Logins) stateAAD(id string) string {
+	aad := "browser-login-v1:" + id
+	if logins.origin != "" {
+		aad += ":" + logins.origin
+	}
+	return aad
 }
 
 // Start validates optional purpose, generates separate state/nonce/verifier/binding secrets, requests a PKCE-S256 URL with fresh login for any purpose, then persists PENDING before returning URL plus ID/binding cookie value. A failed persistence returns neither usable redirect nor binding.
@@ -182,7 +201,7 @@ func (logins *Logins) write(ctx context.Context, transaction LoginTransaction) (
 	if err != nil {
 		return LoginTransaction{}, ErrReauthentication
 	}
-	sealed, err := logins.keys.sealState(plain, "browser-login-v1:"+transaction.ID)
+	sealed, err := logins.keys.sealState(plain, logins.stateAAD(transaction.ID))
 	if err != nil {
 		return LoginTransaction{}, err
 	}
@@ -204,7 +223,7 @@ func (logins *Logins) read(ctx context.Context, id string) (LoginTransaction, er
 	if err != nil {
 		return LoginTransaction{}, err
 	}
-	plain, err := logins.keys.openState(record.Ciphertext, "browser-login-v1:"+id)
+	plain, err := logins.keys.openState(record.Ciphertext, logins.stateAAD(id))
 	if err != nil {
 		return LoginTransaction{}, ErrReauthentication
 	}

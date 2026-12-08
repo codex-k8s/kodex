@@ -9,6 +9,7 @@ fail() {
 usage() {
   printf '%s\n' '  [--kubeconfig <absolute-file> --migration-adoption-dossier <absolute-private-json>; migrated-schema adoption]' >&2
   printf '%s\n' '  [--assistant-readback-transport api-proxy|port-forward; default api-proxy]' >&2
+  printf '%s\n' '  [--require-model-readiness; readback after provider authorization in a deferred profile]' >&2
   printf '%s\n' \
     "Usage: $0 --context <exact-context> --mode defer-public-tls|prepare-preflight|preflight|apply|upgrade|resume-authority-bootstrap|resume-authority-published|resume-workloads|readback" \
     '  --render <exact-release.yaml> --public-tls-mode deferred|enabled|external' \
@@ -51,6 +52,7 @@ component_arguments=()
 completion_arguments=()
 completion_output=""
 assistant_readback_transport=api-proxy
+require_model_readiness=false
 # Upgrade и его preflight сохраняют опубликованную проекцию без seed Secret.
 email_projection_arguments=()
 
@@ -59,6 +61,7 @@ while (($# > 0)); do
     --kubeconfig) [[ -n "${2:-}" ]] || fail 'explicit kubeconfig is required'; kubeconfig="${2:-}"; shift 2 ;;
     --migration-adoption-dossier) [[ -n "${2:-}" ]] || fail 'migration adoption dossier is required'; migration_adoption_dossier="${2:-}"; shift 2 ;;
     --assistant-readback-transport) assistant_readback_transport="${2:-}"; shift 2 ;;
+    --require-model-readiness) require_model_readiness=true; shift ;;
     --bootstrap-completion-receipt) completion_receipt="${2:-}"; completion_arguments+=("$1" "${2:-}"); shift 2 ;;
     --bootstrap-completion-sha256) completion_sha="${2:-}"; completion_arguments+=("$1" "${2:-}"); shift 2 ;;
     --allow-reconciled-bootstrap-completion) allow_reconciled_completion=true; completion_arguments+=("$1"); shift ;;
@@ -91,6 +94,7 @@ fi
 [[ "$mode" != upgrade || ${#completion_arguments[@]} -gt 0 ]] || fail 'upgrade requires verified completion receipt'
 [[ -z "$completion_output" || "$mode" == apply ]] || fail 'completion capture output requires fresh apply'
 [[ -n "$context" ]] || fail 'exact Kubernetes context is required'
+[[ "$require_model_readiness" != true || "$mode" == readback ]] || fail 'explicit model readiness requires readback'
 case "$assistant_readback_transport" in api-proxy|port-forward) ;; *) fail 'assistant readback transport is invalid' ;; esac
 case "$mode" in
   defer-public-tls|prepare-preflight|preflight|apply|upgrade|resume-authority-bootstrap|resume-authority-published|resume-workloads|readback) ;;
@@ -216,7 +220,13 @@ python3 -B "$repository_root/tools/install/ssh_qualification_profile.py" --check
 python3 "$repository_root/tools/install/clamav_profile.py" --check --mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --storage-profile "$clamav_storage_profile" --render "$render_file"
 python3 "$repository_root/tools/install/native_integration_egress.py" --check --render "$render_file"
 python3 "$repository_root/tools/install/observability_qualification.py" --check --render "$render_file"
-profile_mode=$(yq -r 'select(.kind == "ConfigMap" and .metadata.name == "kodex-installation-profile") | .data."profile.json"' "$render_file" | jq -r '.public_tls.mode' 2>/dev/null || true)
+installation_profile=$(yq -r 'select(.kind == "ConfigMap" and .metadata.name == "kodex-installation-profile") | .data."profile.json"' "$render_file")
+profile_mode=$(jq -r '.public_tls.mode' <<<"$installation_profile")
+provider_mode=configured
+if [[ -n "$installation_profile" ]]; then
+  provider_mode=$(jq -r '.model_provider // "configured"' <<<"$installation_profile")
+fi
+case "$provider_mode" in configured|deferred) ;; *) fail 'model provider mode is invalid' ;; esac
 if [[ "$profile_mode" == external || "$public_tls_mode" == external ]]; then
   [[ "$profile_mode" == external && "$public_tls_mode" == external ]] || fail 'public TLS profile input conflict'
 fi
@@ -267,12 +277,10 @@ secret_name=runtime-execution-client-tls
 kubectl --context "$context" -n "$runtime_namespace" get secret "$secret_name" >/dev/null 2>&1 ||
   fail "installation runtime Secret is absent: $secret_name"
 
-verify_provider_credential() {
-  python3 "$repository_root/tools/install/provider-bootstrap.py" verify-metadata \
-    --context "$context" >/dev/null || fail 'provider credential metadata contract is invalid'
-}
-
-verify_provider_credential
+provider_arguments=()
+[[ "$provider_mode" != deferred ]] || provider_arguments+=(--allow-absent)
+provider_metadata=$(python3 "$repository_root/tools/install/provider-bootstrap.py" verify-metadata \
+  --context "$context" "${provider_arguments[@]}") || fail 'provider credential metadata contract is invalid'
 
 materializer_job_name=release-artifact-materializer
 if ((${#completion_arguments[@]})); then
@@ -976,7 +984,7 @@ apply_workloads_after_authority() {
   fi
   kubectl --context "$context" -n "$namespace" rollout status deployment/control-plane --timeout=15m >/dev/null ||
     fail 'control plane is unavailable before provider bootstrap'
-  python3 "$repository_root/tools/install/provider-bootstrap.py" recover --context "$context"
+  python3 "$repository_root/tools/install/provider-bootstrap.py" recover --context "$context" "${provider_arguments[@]}"
   for dependency in egress-gateway kodex-image-registry-promotion; do
     kubectl --context "$context" -n "$namespace" rollout status "deployment/$dependency" \
       --timeout=15m >/dev/null || fail "release materializer dependency failed: $dependency"
@@ -1157,7 +1165,17 @@ wait_trust_material
 wait_authority_projections all
 wait_workloads
 verify_runtime_namespace_boundary
-wait_system_assistant
+assistant_pod=""
+if [[ "$provider_metadata" == DEFERRED ]]; then
+  assistant_pod=$(kubectl --context "$context" -n "$runtime_namespace" get pod system-assistant-warm \
+    --ignore-not-found --request-timeout=10s -o name) || fail 'system assistant state readback failed'
+fi
+if [[ "$provider_metadata" != DEFERRED || "$require_model_readiness" == true || -n "$assistant_pod" ]]; then
+  wait_system_assistant
+  assistant_status=READY
+else
+  assistant_status=DEFERRED
+fi
 if ((${#completion_arguments[@]})); then
   python3 "$repository_root/tools/install/authority_registry.py" verify-bootstrap \
     --render "$render_file" --context "$context" "${completion_arguments[@]}"
@@ -1197,5 +1215,6 @@ if [[ -n "${profile_mode:-}" ]]; then
   timeout 180s python3 "$repository_root/tools/install/portable_state.py" readback \
     --context "$context" --render "$render_file" "${completion_arguments[@]}"
 fi
+printf '{"modelProvider":"%s","assistantReadiness":"%s"}\n' "$provider_mode" "$assistant_status"
 printf 'Kodex platform deployment completed: %s render_sha256=%s\n' \
   "$mode" "$(sha256sum "$render_file" | awk '{print $1}')"

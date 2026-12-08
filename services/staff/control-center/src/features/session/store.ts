@@ -841,6 +841,16 @@ export const useSessionStore = defineStore("session", () => {
             }),
           );
           setUnauthenticated();
+          const oidc = runtimeConfig().oidc;
+          if (oidc.endSessionUrl) {
+            const endSession = new URL(oidc.endSessionUrl);
+            endSession.searchParams.set("client_id", oidc.clientId);
+            endSession.searchParams.set(
+              "post_logout_redirect_uri",
+              oidc.postLogoutRedirectUri,
+            );
+            window.location.assign(endSession.href);
+          }
           return;
         } catch (error) {
           const normalized = asProblem(error);

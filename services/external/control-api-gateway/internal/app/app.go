@@ -108,22 +108,27 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	if err != nil {
 		return err
 	}
-	browserOIDC, err := oidc.BrowserClientConfigured(oidcauth.BrowserClientConfig{
-		ClientID: config.OIDCBrowserClientID, RedirectURI: config.OIDCBrowserOrigin + "/auth/callback",
-		AuthorizationURL: config.OIDCAuthorizationURL, TokenURL: config.OIDCTokenURL, Scope: config.OIDCBrowserScope,
-	})
+	mode, _ := oidcauth.ParseAuthorityMode(config.OIDCAuthorityMode)
+	browserProviderAt := func(origin string) (browserIdentityProvider, error) {
+		client, err := oidc.BrowserClientConfigured(oidcauth.BrowserClientConfig{
+			ClientID: config.OIDCBrowserClientID, RedirectURI: origin + "/auth/callback",
+			AuthorizationURL: config.OIDCAuthorizationURL, TokenURL: config.OIDCTokenURL, Scope: config.OIDCBrowserScope,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if mode == oidcauth.PlatformManagedAuthorityMode {
+			return oidcplatform.New(oidc, client, control.OIDCSessions, config.RPCTimeout)
+		}
+		return client, nil
+	}
+	browserProvider, err := browserProviderAt(config.OIDCBrowserOrigin)
 	if err != nil {
 		return err
 	}
-	var browserProvider browserIdentityProvider = browserOIDC
 	var credentialVerifier boundary.OIDCVerifier = oidc
-	mode, _ := oidcauth.ParseAuthorityMode(config.OIDCAuthorityMode)
-	if mode == oidcauth.PlatformManagedAuthorityMode {
-		provider, providerErr := oidcplatform.New(oidc, browserOIDC, control.OIDCSessions, config.RPCTimeout)
-		if providerErr != nil {
-			return providerErr
-		}
-		browserProvider, credentialVerifier = provider, provider
+	if provider, ok := browserProvider.(*oidcplatform.Provider); ok {
+		credentialVerifier = provider
 	}
 	families, err := session.NewFamilies(lifecycle, browserState, browserProvider, sessions)
 	if err != nil {
@@ -133,7 +138,19 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	if err != nil {
 		return err
 	}
-	security, err := boundary.New(boundary.Config{BrowserOrigin: config.OIDCBrowserOrigin, Logins: logins, Families: families, Origins: config.origins(), Verifier: credentialVerifier, Sessions: sessions, Revocations: revocations, Limiter: limiter, Timeout: config.RequestTimeout})
+	additionalLogins := make(map[string]*session.Logins)
+	for _, origin := range config.additionalBrowserOrigins() {
+		provider, err := browserProviderAt(origin)
+		if err != nil {
+			return err
+		}
+		originLogins, err := session.NewLogins(lifecycle, browserState, provider, sessions)
+		if err != nil {
+			return err
+		}
+		additionalLogins[origin] = originLogins.ForAdditionalOrigin(origin)
+	}
+	security, err := boundary.New(boundary.Config{BrowserOrigin: config.OIDCBrowserOrigin, Logins: logins, BrowserLogins: additionalLogins, Families: families, Origins: config.origins(), Verifier: credentialVerifier, Sessions: sessions, Revocations: revocations, Limiter: limiter, Timeout: config.RequestTimeout})
 	if err != nil {
 		return err
 	}

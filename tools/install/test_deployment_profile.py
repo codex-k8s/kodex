@@ -134,6 +134,47 @@ class ProfileTest(unittest.TestCase):
             self.assertEqual(transform(resources, BUNDLED, "app.example.invalid")[:-1], before)
             self.assertEqual(resources, before)
 
+    def test_two_public_origins_share_only_the_native_gateway_routes(self):
+        primary = "https://app.example.invalid"
+        secondary = "https://inside.example.invalid"
+        options = BUNDLED | {"login_origins": [primary, secondary], "model_provider": "deferred"}
+        resources = self.renders["web-only"]
+        rendered = transform(resources, options, "app.example.invalid")
+        for route in [r for r in rendered if r["kind"] == "Ingress" and r["metadata"]["name"].startswith("staff-control-center")]:
+            self.assertEqual([rule["host"] for rule in route["spec"]["rules"]],
+                             ["app.example.invalid", "inside.example.invalid"])
+            self.assertEqual(route["spec"]["tls"][0]["hosts"], ["app.example.invalid", "inside.example.invalid"])
+            self.assertNotIn("traefik.ingress.kubernetes.io/router.middlewares", route["metadata"]["annotations"])
+        certificate = next(r for r in rendered if r["kind"] == "Certificate"
+                           and r["metadata"]["name"] == "staff-control-center-public")
+        self.assertEqual(certificate["spec"]["dnsNames"], ["app.example.invalid", "inside.example.invalid"])
+        gateway = next(r for r in rendered if r["kind"] == "Deployment" and r["metadata"]["name"] == "control-api-gateway")
+        container = next(c for c in gateway["spec"]["template"]["spec"]["containers"] if c["name"] == "control-api-gateway")
+        env = {entry["name"]: entry.get("value") for entry in container["env"]}
+        self.assertEqual(env["CONTROL_API_GATEWAY_ALLOWED_ORIGINS"], primary + "," + secondary)
+        self.assertEqual(env["CONTROL_API_GATEWAY_OIDC_ADDITIONAL_BROWSER_ORIGINS"], secondary)
+        self.assertEqual(json.loads(rendered[-1]["data"]["profile.json"]), options)
+        with self.assertRaises(Rejected):
+            transform(resources, options | {"login_origins": [secondary, primary]}, "app.example.invalid")
+        for alternative in ([primary, primary], [primary, secondary + "/"], [primary, "https://*.example.invalid"]):
+            with self.subTest(alternative=alternative), self.assertRaises(Rejected):
+                validate(options | {"login_origins": alternative})
+
+    def test_external_proxy_keeps_the_selected_host_for_dual_origin(self):
+        options = EXTERNAL | {"login_origins": ["https://app.example.invalid", "https://inside.example.invalid"]}
+        with self.assertRaisesRegex(Rejected, "OIDC_LOGOUT_ENDPOINT_REQUIRED"):
+            validate(options)
+        end_session = "https://id.example.invalid/logout"
+        options["identity"] = EXTERNAL["identity"] | {"end_session_url": end_session}
+        rendered = transform(self.renders["web-only"], options, "app.example.invalid")
+        middleware = next(r for r in rendered if r["kind"] == "Middleware"
+                          and r["metadata"]["name"] == "external-proxy-origin")
+        self.assertEqual(middleware["spec"]["headers"]["customRequestHeaders"],
+                         {"X-Forwarded-Proto": "https", "X-Forwarded-Host": ""})
+        config = next(r for r in rendered if r["kind"] == "ConfigMap"
+                      and r["metadata"]["name"].startswith("staff-control-center-runtime-profile"))
+        self.assertEqual(json.loads(config["data"]["runtime-config.json"])["oidc"]["endSessionUrl"], end_session)
+
     def test_modes_are_independent(self):
         for identity in (BUNDLED["identity"], EXTERNAL["identity"]):
             for tls in (BUNDLED["public_tls"], EXTERNAL["public_tls"]):
