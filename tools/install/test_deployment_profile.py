@@ -93,6 +93,18 @@ class ExternalIdentityPreflightTest(unittest.TestCase):
             with self.subTest(code=code), self.assertRaisesRegex(Rejected, f"^{code}$"):
                 preflight.verify_documents(EXTERNAL, discovery, jwks)
 
+    def test_only_explicit_logout_endpoint_is_required(self):
+        no_logout = {key: value for key, value in self.discovery.items() if key != "end_session_endpoint"}
+        preflight.verify_documents(EXTERNAL, no_logout, self.jwks)
+        with_logout = EXTERNAL | {"identity": EXTERNAL["identity"] | {
+            "end_session_url": self.discovery["end_session_endpoint"],
+        }}
+        preflight.verify_documents(with_logout, self.discovery, self.jwks)
+        with self.assertRaisesRegex(Rejected, "OIDC_ENDPOINT_CONFIG_DRIFT"):
+            preflight.verify_documents(with_logout, self.discovery | {
+                "end_session_endpoint": self.discovery["end_session_endpoint"] + "-other",
+            }, self.jwks)
+
 
     def test_external_signing_keys_require_exact_distinct_public_material(self):
         signing = self.jwks["keys"][0]
