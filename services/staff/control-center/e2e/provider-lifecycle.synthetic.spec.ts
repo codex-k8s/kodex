@@ -19,22 +19,51 @@ test.afterEach(async ({ page }) => {
 test("редакции предложения принадлежат точному аккаунту и сохраняют явный нулевой тариф", async ({
   page,
 }) => {
-  await install(page);
+  const fixture = await install(page);
   const accountRef = "pacc_lifecycle";
+  const modelId = "synthetic/model-coder";
+  const definitionKey = "opencode-synthetic";
   const digest = "a".repeat(64);
+  let exactReads = 0;
   const base = `/api/v1/provider-accounts/${accountRef}/model-offers`;
   let offer: ProviderModelOffer | undefined;
   const writeKeys = new Set<string>();
   await page.route("**/api/v1/model-capabilities?**", async (route) => {
-    expect(
-      new URL(route.request().url()).searchParams.get("providerAccountRef"),
-    ).toBe(accountRef);
+    const query = new URL(route.request().url()).searchParams;
+    expect(route.request().method()).toBe("GET");
+    expect(query.get("providerAccountRef")).toBe(accountRef);
+    expect(query.get("providerDefinitionKey")).toBe(definitionKey);
+    const exact = query.has("query");
+    if (exact) {
+      expect(query.get("query")).toBe(modelId);
+      exactReads++;
+    }
+    const expired = exact && exactReads === 1;
     await route.fulfill({
       json: {
-        items: [],
+        items: exact
+          ? [
+              {
+                id: modelId,
+                providerDefinitionKey: definitionKey,
+                reasoningEfforts: [],
+                defaultReasoningEffort: "",
+                available: true,
+                eligibleProviderAccountRefs: [accountRef],
+                readinessBlockers: [],
+              },
+            ]
+          : [],
         catalogDigest: digest,
         catalogRevision: `mcat_${digest}`,
-        total: 0,
+        catalogStatus: {
+          state: expired ? "EXPIRED" : "READY",
+          observedAt: "2000-01-01T00:00:00Z",
+          expiresAt: expired ? "2001-01-01T00:00:00Z" : "2099-01-01T00:00:00Z",
+          source: "REMOTE_API",
+          failure: "NONE",
+        },
+        total: exact ? 1 : 0,
       },
     });
   });
@@ -91,9 +120,7 @@ test("редакции предложения принадлежат точно�
     name: "Модели аккаунта Учётная запись проверки",
   });
   await dialog.getByRole("button", { name: "Добавить вручную" }).click();
-  await dialog
-    .getByLabel("ID модели на endpoint")
-    .fill("synthetic/model-coder");
+  await dialog.getByLabel("ID модели на endpoint").fill(modelId);
   await dialog.getByLabel("Название предложения").fill("Тариф для проверки");
   await dialog
     .getByRole("combobox", { name: "Тарифы", exact: true })
@@ -106,6 +133,46 @@ test("редакции предложения принадлежат точно�
   await expect(
     dialog.getByText("0 USD / 1 млн токенов", { exact: true }),
   ).toBeVisible();
+  await expect(
+    dialog.getByText("Модель не допущена для этого аккаунта", { exact: true }),
+  ).toBeVisible();
+  const checkModel = dialog.getByRole("button", {
+    name: "Проверить допуск модели",
+  });
+  await checkModel.click();
+  await expect(
+    dialog.getByText("Допуск для этого аккаунта не подтверждён", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await checkModel.click();
+  await expect(
+    dialog.getByText("Модель допущена для этого аккаунта", { exact: true }),
+  ).toBeVisible();
+  expect(exactReads).toBe(2);
+  expect(fixture.writes).toEqual([]);
+
+  await dialog
+    .getByRole("button", { name: "Проверить сейчас", exact: true })
+    .click();
+  await expect(dialog).toHaveCount(0);
+  const authorization = page.getByRole("dialog", {
+    name: "Авторизация: Учётная запись проверки",
+  });
+  await expect(
+    authorization.getByText(
+      /Проверяется доступность каталога с текущими учётными данными/,
+    ),
+  ).toBeVisible();
+  expect(fixture.writes.map((write) => write.path)).toEqual([
+    `/api/v1/provider-accounts/${accountRef}/verification`,
+  ]);
+  await authorization
+    .getByRole("button", { name: "Закрыть", exact: true })
+    .last()
+    .click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByText(/Тариф для проверки.*synthetic\/model-coder/).click();
   await dialog.getByRole("button", { name: "Архивировать" }).click();
   await expect.poll(() => offer?.archived).toBe(true);
   await page.reload();
@@ -115,6 +182,7 @@ test("редакции предложения принадлежат точно�
   await dialog.getByText(/Тариф для проверки.*synthetic\/model-coder/).click();
   await expect(dialog.getByText(/Редакция 2.*В архиве/)).toBeVisible();
   expect(writeKeys.size).toBe(2);
+  expect(fixture.failures).toEqual([]);
   await page.unrouteAll({ behavior: "wait" });
 });
 

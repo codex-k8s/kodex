@@ -106,6 +106,13 @@ const revokeAccount = ref<ProviderAccount>();
 const impactAccount = ref<ProviderAccount>();
 const settingsAccount = ref<ProviderAccount>();
 const offersAccount = ref<ProviderAccount>();
+const currentOffersAccount = computed(() => {
+  const selected = offersAccount.value;
+  return selected
+    ? (accounts.value.find((account) => account.ref === selected.ref) ??
+        selected)
+    : undefined;
+});
 const authorizationRecoveryPending = ref(false);
 const authorizationMethod = ref<ProviderAuthorizationMethod>("DEVICE_CODE");
 const apiKey = ref("");
@@ -371,6 +378,16 @@ function openAuthorization(account: ProviderAccount): void {
   apiKey.value = "";
   replacingApiKey.value = false;
   localProblem.value = undefined;
+}
+
+function checkAuthorization(account: ProviderAccount): void {
+  if (
+    !accountAllows(account, "REFRESH_AUTHORIZATION") ||
+    busyRefs.value.includes(account.ref)
+  )
+    return;
+  openAuthorization(account);
+  void refreshAuthorization();
 }
 
 function closeAuthorization(): void {
@@ -796,10 +813,7 @@ onBeforeUnmount(() => {
                       :title="$t('providers.checkAuthorization')"
                       :aria-label="$t('providers.checkAuthorization')"
                       :disabled="busyRefs.includes(account.ref)"
-                      @click="
-                        openAuthorization(account);
-                        refreshAuthorization();
-                      "
+                      @click="checkAuthorization(account)"
                     >
                       <RefreshCw :size="18" aria-hidden="true" />
                     </button>
@@ -937,18 +951,25 @@ onBeforeUnmount(() => {
     />
 
     <ModalDialog
-      v-if="offersAccount"
+      v-if="currentOffersAccount && !authorizationAccount"
       :title="
-        $t('modelDiscovery.offer.exactTitle', { name: offersAccount.name })
+        $t('modelDiscovery.offer.exactTitle', {
+          name: currentOffersAccount.name,
+        })
       "
       size="lg"
       @close="closeOffers"
     >
       <ProviderModelOffersPanel
-        :key="offersAccount.ref"
-        :account-ref="offersAccount.ref"
-        :definition-key="offersAccount.definitionKey"
+        :key="currentOffersAccount.ref"
+        :account-ref="currentOffersAccount.ref"
+        :definition-key="currentOffersAccount.definitionKey"
         :initial-model-id="modelId"
+        :can-verify-account="
+          accountAllows(currentOffersAccount, 'REFRESH_AUTHORIZATION')
+        "
+        :verification="currentOffersAccount.verification"
+        @verify-account="checkAuthorization(currentOffersAccount)"
       />
     </ModalDialog>
 

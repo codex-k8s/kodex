@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import type {
+  ModelCapability,
   ModelCapabilityPage,
   ModelDiscoveryModel,
   ModelDiscoveryPage,
+  ProviderAccountVerification,
+  ProviderModelCatalogStatus,
   ProviderModelOffer,
   ProviderModelOfferPage,
   ProviderModelOfferSpec,
@@ -15,7 +18,13 @@ import {
   loadProviderModelOffers,
   reviseProviderModelOffer,
 } from "./api";
-import { loadModelCatalog } from "./model-catalog";
+import {
+  accountCatalogCurrent,
+  accountModelAvailable,
+  loadModelCatalog,
+  resolveAccountModel,
+  type AccountModelSnapshot,
+} from "./model-catalog";
 import { loadModelDiscovery } from "./model-discovery-api";
 import { defaultModelDiscoveryFilters } from "./model-discovery-filters";
 import { importedOfferSpec, newOfferSpec } from "./model-offer";
@@ -26,7 +35,10 @@ const props = defineProps<{
   accountRef: string;
   definitionKey: string;
   initialModelId?: string;
+  canVerifyAccount: boolean;
+  verification?: ProviderAccountVerification;
 }>();
+const emit = defineEmits<{ "verify-account": [] }>();
 const lifetime = new AbortController();
 onBeforeUnmount(() => lifetime.abort());
 
@@ -34,6 +46,10 @@ const offerPage = ref<ProviderModelOfferPage>();
 const observedPage = ref<ModelCapabilityPage>();
 const offerProblem = ref<AppProblem>();
 const observationProblem = ref<AppProblem>();
+const exactModel = ref<{ id: string; snapshot: AccountModelSnapshot }>();
+const checkingModel = ref("");
+const exactProblem = ref<{ id: string; problem: AppProblem }>();
+const catalogTime = ref(Date.now());
 const editProblem = ref<AppProblem>();
 const discoveryProblem = ref<AppProblem>();
 const discoveryPage = ref<ModelDiscoveryPage>();
@@ -84,7 +100,12 @@ async function load(): Promise<void> {
 }
 
 async function observe(more = false): Promise<void> {
-  if (observing.value) return;
+  if (observing.value || checkingModel.value) return;
+  if (!more) {
+    observedPage.value = undefined;
+    exactModel.value = undefined;
+    exactProblem.value = undefined;
+  }
   observing.value = true;
   observationProblem.value = undefined;
   try {
@@ -101,6 +122,7 @@ async function observe(more = false): Promise<void> {
       ? { ...page, items: [...previous.items, ...page.items] }
       : page;
   } catch (error) {
+    observedPage.value = undefined;
     if (!lifetime.signal.aborted) observationProblem.value = asProblem(error);
   } finally {
     observing.value = false;
@@ -111,6 +133,79 @@ onMounted(() => {
   void load();
   void observe();
 });
+
+watch(
+  () => [
+    observedPage.value?.catalogStatus?.expiresAt,
+    exactModel.value?.snapshot.catalogStatus.expiresAt,
+  ],
+  (expiries, _previous, onCleanup) => {
+    const deadlines = expiries.map((value) => Date.parse(value ?? ""));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function updateCatalogTime(): void {
+      const now = Date.now();
+      catalogTime.value = now;
+      const deadline = Math.min(...deadlines.filter((time) => time > now));
+      if (Number.isFinite(deadline))
+        timer = setTimeout(
+          updateCatalogTime,
+          Math.min(2_147_483_647, deadline - now),
+        );
+    }
+    updateCatalogTime();
+    onCleanup(() => clearTimeout(timer));
+  },
+);
+
+function admissionLabel(
+  status: ProviderModelCatalogStatus | undefined,
+  model: ModelCapability | undefined,
+  exact: boolean,
+): string {
+  if (!accountCatalogCurrent(status, catalogTime.value) || (!model && !exact))
+    return "modelDiscovery.offer.admissionUnknown";
+  return accountModelAvailable(model, props.accountRef)
+    ? "modelDiscovery.offer.admissionAllowed"
+    : "modelDiscovery.offer.admissionDenied";
+}
+
+function offerAdmissionLabel(modelId: string): string {
+  if (exactProblem.value?.id === modelId)
+    return "modelDiscovery.offer.admissionUnknown";
+  if (exactModel.value?.id === modelId)
+    return admissionLabel(
+      exactModel.value.snapshot.catalogStatus,
+      exactModel.value.snapshot.model,
+      true,
+    );
+  const page = observedPage.value;
+  return admissionLabel(
+    page?.catalogStatus,
+    page?.items.find((item) => item.id === modelId),
+    !!page && !page.nextPageToken,
+  );
+}
+
+async function checkModel(modelId: string): Promise<void> {
+  if (checkingModel.value || observing.value) return;
+  checkingModel.value = modelId;
+  exactModel.value = undefined;
+  exactProblem.value = undefined;
+  try {
+    const snapshot = await resolveAccountModel(
+      props.definitionKey,
+      props.accountRef,
+      modelId,
+      lifetime.signal,
+    );
+    if (!lifetime.signal.aborted) exactModel.value = { id: modelId, snapshot };
+  } catch (error) {
+    if (!lifetime.signal.aborted)
+      exactProblem.value = { id: modelId, problem: asProblem(error) };
+  } finally {
+    checkingModel.value = "";
+  }
+}
 
 async function findImportedOffers(more = false): Promise<void> {
   if (!providerId.value || discovering.value) return;
@@ -231,6 +326,11 @@ function archive(offer: ProviderModelOffer): void {
 <template>
   <section class="provider-model-offers">
     <p>{{ $t("modelDiscovery.offer.hint") }}</p>
+    <div v-if="verification" class="provider-model-offers__verification">
+      <strong>{{ $t("providerLifecycle.verification") }}</strong>
+      <p>{{ $t(`providerLifecycle.reasons.${verification.safeReason}`) }}</p>
+      <p>{{ $t("providerLifecycle.verificationScope") }}</p>
+    </div>
     <details>
       <summary>{{ $t("modelDiscovery.account") }}</summary>
       <p v-if="observing" role="status">{{ $t("common.loading") }}</p>
@@ -251,25 +351,27 @@ function archive(offer: ProviderModelOffer): void {
         <ul>
           <li v-for="model in observedPage.items" :key="model.id">
             <code>{{ model.id }}</code> ·
-            {{
-              $t(
-                model.available
-                  ? "providerUsage.allowed"
-                  : "providerUsage.denied",
-              )
-            }}
+            {{ $t(admissionLabel(observedPage.catalogStatus, model, true)) }}
           </li>
         </ul>
         <button
           v-if="observedPage.nextPageToken"
           type="button"
           class="button"
-          :disabled="observing"
+          :disabled="observing || !!checkingModel"
           @click="observe(true)"
         >
           {{ $t("modelDiscovery.more") }}
         </button>
       </template>
+      <button
+        type="button"
+        class="button"
+        :disabled="observing || !!checkingModel"
+        @click="observe()"
+      >
+        {{ $t("modelDiscovery.offer.refreshAdmission") }}
+      </button>
     </details>
 
     <p v-if="loading" role="status">{{ $t("common.loading") }}</p>
@@ -364,6 +466,38 @@ function archive(offer: ProviderModelOffer): void {
             {{ offer.spec.title }} · <code>{{ offer.modelId }}</code> ·
             {{ offer.plan }}
           </summary>
+          <p role="status">
+            {{
+              $t(
+                checkingModel === offer.modelId
+                  ? "common.loading"
+                  : offerAdmissionLabel(offer.modelId),
+              )
+            }}
+          </p>
+          <ProblemNotice
+            v-if="exactProblem?.id === offer.modelId"
+            :problem="exactProblem.problem"
+          />
+          <div class="provider-model-offers__actions">
+            <button
+              type="button"
+              class="button"
+              :disabled="observing || !!checkingModel"
+              @click="checkModel(offer.modelId)"
+            >
+              {{ $t("modelDiscovery.offer.checkAdmission") }}
+            </button>
+            <button
+              v-if="canVerifyAccount"
+              type="button"
+              class="button"
+              :disabled="!!changes"
+              @click="emit('verify-account')"
+            >
+              {{ $t("providers.checkAuthorization") }}
+            </button>
+          </div>
           <p>
             {{
               $t(
@@ -428,6 +562,9 @@ function archive(offer: ProviderModelOffer): void {
   flex-wrap: wrap;
   align-items: end;
   gap: 0.5rem;
+}
+.provider-model-offers__verification p {
+  margin-block: 0.25rem 0;
 }
 .provider-model-offers__actions label {
   display: grid;
