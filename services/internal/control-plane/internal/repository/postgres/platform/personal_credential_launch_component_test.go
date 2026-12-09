@@ -184,4 +184,35 @@ FROM control_plane.sessions source WHERE source.ref=$4`, projectResult.Project.R
 	if !found {
 		t.Fatal("disabled required grant did not report unavailable Connection")
 	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal("release preflight Connection locks", err)
+	}
+	owner.Permission = "platform.command.integrations.enable"
+	retired, err := service.Execute(ctx, command.Command{Kind: command.SetConnectionEnabled, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "personal-launch-retire-alternative", ExpectedVersion: &disabled.Connection.Version},
+		Payload:  command.ConnectionInput{Ref: missing.Ref, Enabled: false}})
+	if err != nil || retired.Connection == nil {
+		t.Fatal("disable replaced personal Connection", err)
+	}
+
+	recheck, err := r.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recheck.Rollback(ctx)
+	issues, err = r.personalLaunchCredentialIssues(ctx, recheck, current, projectID,
+		[]personalLaunchTarget{{AgentRef: agent.Ref, Capabilities: []string{"gitlab.project.metadata.read"}}}, personalLaunchContext{source: "CONTROL_CENTER"})
+	if err != nil || len(issues) != 1 || issues[0].ConnectionRef != connection.Ref || issues[0].Problem != entity.IntegrationCredentialRevoked {
+		t.Fatalf("preflight must check the replacement's credential without asking for the retired Connection: issues=%+v err=%v", issues, err)
+	}
+
+	var otherProjectID string
+	if err := recheck.QueryRow(ctx, "SELECT id::text FROM control_plane.projects WHERE organization_id=$1::uuid AND ref=$2", current.organizationID, otherProject.Project.Ref).Scan(&otherProjectID); err != nil {
+		t.Fatal(err)
+	}
+	issues, err = r.personalLaunchCredentialIssues(ctx, recheck, current, otherProjectID,
+		[]personalLaunchTarget{{AgentRef: otherAgent.Ref, Capabilities: []string{"gitlab.project.metadata.read"}}}, personalLaunchContext{source: "CONTROL_CENTER"})
+	if err != nil || len(issues) != 1 || issues[0].ConnectionRef != missing.Ref || issues[0].Problem != entity.IntegrationCredentialConnectionUnavailable {
+		t.Fatalf("another employee without a replacement must still see the unavailable Connection: issues=%+v err=%v", issues, err)
+	}
 }
