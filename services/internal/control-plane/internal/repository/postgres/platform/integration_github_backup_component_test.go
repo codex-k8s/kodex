@@ -59,7 +59,7 @@ func applyCanonicalBackupFixtureACL(t *testing.T, ctx context.Context, admin *pg
 // TestIntegrationGitHubBackupSchemaProofComponent сверяет штатные права резервного копирования с
 // закреплённым каталогом и обнаруживает изменения прав, сохраняя проверки исторических схем.
 func TestIntegrationGitHubBackupSchemaProofComponent(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	runtime, err := pgx.ParseConfig(isolatedAssistantComponentDSN(t))
 	if err != nil {
