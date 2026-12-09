@@ -331,11 +331,12 @@ func workspaceComponentSchemaVersion(t *testing.T, ctx context.Context, conn *pg
 	if err := conn.QueryRow(ctx, "SELECT max(version_id) FROM public.goose_db_version WHERE is_applied").Scan(&version); err != nil {
 		t.Fatal("read disposable workspace schema")
 	}
+	if usesWorkspaceReleaseCatalog(version) {
+		return version
+	}
 	switch version {
 	case 20261027000100, 20261028000100, 20261029000100, 20261029000200, 20261029000300, 20261030000100,
-		20261105000100, 20261106000100, 20261107000100, 20261108000100, 20261109000100, 20261110000100, 20261110000200, 20261111000100, 20261111000200, 20261112000100, 20261113000100,
-		workflowFileProvenanceFixtureVersion, runtimeImagePurgeFixtureVersion, workflowConfluenceFixtureVersion,
-		chatDeliveryFixtureVersion, chatResumeFixtureVersion, chatPinsFixtureVersion:
+		20261105000100, 20261106000100, 20261107000100, 20261108000100, 20261109000100, 20261110000100, 20261110000200, 20261111000100, 20261111000200, 20261112000100, 20261113000100:
 	default:
 		t.Fatal("unregistered disposable workspace schema")
 	}
