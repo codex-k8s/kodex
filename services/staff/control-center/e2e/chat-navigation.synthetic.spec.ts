@@ -1127,7 +1127,8 @@ test("две вкладки сохраняют проекты и деревья 
   await expect(second).toHaveURL(
     new RegExp(`/projects/${beta.project.ref}/runs$`),
   );
-  await Promise.all([first.reload(), second.reload()]);
+  await first.reload();
+  await second.reload();
   await expect(firstResize).toHaveAttribute("aria-valuenow", "362");
   await expect(secondResize).toHaveAttribute("aria-valuenow", "310");
   await expect(
@@ -1195,14 +1196,11 @@ test("две вкладки сохраняют проекты и деревья 
       exact: true,
     }),
   ).toHaveCSS("opacity", "1");
-  const reopened = await context.newPage();
-  await reopened.setViewportSize({ width: 1440, height: 900 });
-  await reopened.goto(`/projects/${beta.project.ref}/runs`);
+  await second.evaluate(() => sessionStorage.clear());
+  await second.goto(`/projects/${beta.project.ref}/runs`);
+  await expect(secondResize).toHaveAttribute("aria-valuenow", "362");
   await expect(
-    reopened.getByRole("separator", { name: "Ширина левой панели" }),
-  ).toHaveAttribute("aria-valuenow", "362");
-  await expect(
-    reopened.getByRole("heading", { name: "Запуски", exact: true, level: 1 }),
+    second.getByRole("heading", { name: "Запуски", exact: true, level: 1 }),
   ).toBeVisible();
   expect(unexpected).toEqual([]);
   expect(exceptions).toEqual([]);
