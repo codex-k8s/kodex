@@ -1,11 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { webcrypto } from "node:crypto";
 
-import type { AssistantConversation } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  AssistantConversation,
+  AssistantPlan,
+} from "@/shared/api/generated/openapi/types.gen";
 
 const mocks = vi.hoisted(() => ({
   addAssistantTurn: vi.fn(),
   cancelAssistantTurn: vi.fn(),
   archiveAssistantConversation: vi.fn(),
+  applyAssistantPlan: vi.fn(),
+  rejectAssistantPlan: vi.fn(),
   getSystemAssistant: vi.fn(),
   listAssistantConversations: vi.fn(),
   signal: new AbortController().signal,
@@ -18,11 +24,11 @@ vi.mock("@/shared/api/generated/openapi/sdk.gen", () => ({
   addAssistantTurn: mocks.addAssistantTurn,
   cancelAssistantTurn: mocks.cancelAssistantTurn,
   archiveAssistantConversation: mocks.archiveAssistantConversation,
-  applyAssistantPlan: vi.fn(),
+  applyAssistantPlan: mocks.applyAssistantPlan,
   createAssistantConversation: vi.fn(),
   getSystemAssistant: mocks.getSystemAssistant,
   listAssistantConversations: mocks.listAssistantConversations,
-  rejectAssistantPlan: vi.fn(),
+  rejectAssistantPlan: mocks.rejectAssistantPlan,
   updateAssistantConversationTitle: vi.fn(),
   updateAssistantPlanDraft: vi.fn(),
   validateAssistantPlan: vi.fn(),
@@ -33,9 +39,11 @@ vi.mock("@/shared/api/problem", () => ({
 }));
 import {
   appendTurn,
+  applyPlanDraft,
   archiveConversation,
   cancelAssistantTurn,
   readConversations,
+  rejectPlanDraft,
 } from "@/features/assistant/api";
 
 function conversation(
@@ -113,12 +121,70 @@ describe("assistant api mutation reconciliation", () => {
     });
     vi.stubGlobal("crypto", {
       randomUUID: () => "stable-assistant-idempotency-key",
+      subtle: webcrypto.subtle,
     });
   });
 
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it("повторяет решение о редакции тем же ключом после потери ответа и разделяет подтверждение и отказ", async () => {
+    const plan = {
+      ref: "plan_fixture",
+      revision: 3,
+      version: 7,
+    } as AssistantPlan;
+    const response = { data: {} };
+    mocks.applyAssistantPlan
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Response lost"), { retryable: true }),
+      )
+      .mockResolvedValue(response);
+    mocks.rejectAssistantPlan.mockResolvedValue(response);
+
+    await applyPlanDraft(plan);
+    await applyPlanDraft(plan);
+    await rejectPlanDraft(plan);
+    await rejectPlanDraft(plan);
+    await applyPlanDraft({ ...plan, version: 8 });
+
+    const header = (
+      sdk: typeof mocks.applyAssistantPlan,
+      index: number,
+      version = 7,
+    ) => {
+      const request = sdk.mock.calls[index]?.[0] as
+        | {
+            path: { planRef: string };
+            body: { revision: number };
+            headers: Record<string, string>;
+          }
+        | undefined;
+      expect(request?.path).toEqual({ planRef: plan.ref });
+      expect(request?.body).toEqual({ revision: plan.revision });
+      expect(request?.headers["If-Match"]).toBe(`"${String(version)}"`);
+      return request?.headers["Idempotency-Key"];
+    };
+    expect(header(mocks.applyAssistantPlan, 0)).toMatch(
+      /^assistant-plan-apply-[a-f0-9]{64}$/,
+    );
+    expect(header(mocks.applyAssistantPlan, 1)).toBe(
+      header(mocks.applyAssistantPlan, 0),
+    );
+    expect(header(mocks.applyAssistantPlan, 2)).toBe(
+      header(mocks.applyAssistantPlan, 0),
+    );
+    expect(header(mocks.applyAssistantPlan, 3, 8)).not.toBe(
+      header(mocks.applyAssistantPlan, 0),
+    );
+    expect(header(mocks.rejectAssistantPlan, 0)).not.toBe(
+      header(mocks.applyAssistantPlan, 0),
+    );
+    expect(header(mocks.rejectAssistantPlan, 0)).toBe(
+      header(mocks.rejectAssistantPlan, 1),
+    );
   });
 
   it("передаёт project/cursor/pageSize и возвращает nextPageToken истории", async () => {

@@ -745,11 +745,9 @@ test.describe("web-only fresh installation", () => {
     await expect(
       page.getByRole("button", { name: "Контекст узла" }),
     ).toHaveCount(0);
-    await page
-      .getByRole("button", { name: "Ход работы всего запуска" })
-      .click();
+    await page.getByRole("button", { name: "Ход работы" }).click();
     const activity = page.getByRole("dialog", {
-      name: "Ход работы всего запуска",
+      name: "Ход работы",
     });
     await expect(activity).toBeVisible();
     const artifact = activity
@@ -2576,11 +2574,9 @@ test.describe("web-only fresh installation", () => {
         },
       )
       .toEqual(visibleSessionEdgeTypes);
-    await page
-      .getByRole("button", { name: "Ход работы всего запуска" })
-      .click();
+    await page.getByRole("button", { name: "Ход работы" }).click();
     const activityDrawer = page.getByRole("dialog", {
-      name: "Ход работы всего запуска",
+      name: "Ход работы",
     });
     await expect(activityDrawer).toBeVisible();
     await activityDrawer
@@ -2681,11 +2677,9 @@ test.describe("web-only fresh installation", () => {
     await expectRunState(page, /Выполняется|Завершён/);
     await waitForTerminalSuccess(page);
     await assertNoDuplicateGraphNodes(page);
-    await page
-      .getByRole("button", { name: "Ход работы всего запуска" })
-      .click();
+    await page.getByRole("button", { name: "Ход работы" }).click();
     await expect(
-      page.getByRole("dialog", { name: "Ход работы всего запуска" }),
+      page.getByRole("dialog", { name: "Ход работы" }),
     ).toContainText(/решение/i);
   });
 
@@ -3280,7 +3274,7 @@ test.describe("web-only fresh installation", () => {
     await expect(graphToolbar).toBeVisible();
     await expect(legend).toBeVisible();
     await expect(
-      graphToolbar.getByRole("button", { name: "Ход работы всего запуска" }),
+      graphToolbar.getByRole("button", { name: "Ход работы" }),
     ).toBeVisible();
     await expect(
       graphToolbar.getByRole("button", { name: "Список узлов" }),

@@ -21,6 +21,7 @@ import { useI18n } from "vue-i18n";
 
 import {
   createAttachmentArtifactLoader,
+  restoreAttachmentArtifact,
   type AttachmentArtifactPickerItem,
 } from "@/shared/api/attachment-artifacts";
 import { createAttachmentSetDraftStore } from "@/shared/api/attachment-set-store";
@@ -31,6 +32,7 @@ import {
 } from "@/shared/api/attachment-sets";
 import type { AttachmentSetPurpose } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem } from "@/shared/api/problem";
+import { useTabValue } from "@/shared/lib/tab-state";
 import AsyncEntityPicker, {
   type AsyncEntityPickerLabels,
 } from "@/shared/ui/AsyncEntityPicker.vue";
@@ -49,11 +51,14 @@ const props = withDefaults(
   defineProps<{
     purpose: AttachmentSetPurpose;
     disabled?: boolean;
+    additionsDisabled?: boolean;
     compact?: boolean;
     reservedBytes?: number;
     projectRef?: string;
     loadExisting?: AsyncEntityLoader<AttachmentArtifactPickerItem>;
     externalSelections?: readonly ExistingAttachmentSelection[];
+    draftOwner?: string;
+    draftContext?: string;
   }>(),
   {
     disabled: false,
@@ -85,6 +90,9 @@ const scopeAvailable = computed(() =>
 const effectivelyDisabled = computed(
   () => props.disabled || !scopeAvailable.value,
 );
+const cannotAdd = computed(
+  () => effectivelyDisabled.value || props.additionsDisabled,
+);
 const attachmentSetStore = createAttachmentSetDraftStore({
   projectRef: () => props.projectRef,
   purpose: () => props.purpose,
@@ -100,7 +108,7 @@ const queue = createAttachmentUploadQueue({
       file,
       request,
     ),
-  disabled: () => effectivelyDisabled.value,
+  disabled: () => cannotAdd.value,
   reservedBytes: () => props.reservedBytes,
   classifyFailure: (error) => {
     const scanState = attachmentTerminalScanState(error);
@@ -116,6 +124,32 @@ const queue = createAttachmentUploadQueue({
   },
 });
 const { items, state: uploadState } = queue;
+const restored = ref(false);
+const restoring = ref(false);
+const reattach = ref(false);
+const draft = useTabValue(
+  () => (props.draftContext ? (props.draftOwner ?? "") : ""),
+  () => JSON.stringify([props.projectRef, props.purpose, props.draftContext]),
+  "attachment-draft",
+  { refs: [] as string[], incomplete: false },
+  (value) => {
+    if (
+      !value ||
+      typeof value !== "object" ||
+      !("refs" in value) ||
+      !Array.isArray(value.refs)
+    )
+      return { refs: [], incomplete: false };
+    const refs = value.refs.filter(
+      (ref): ref is string =>
+        typeof ref === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(ref),
+    );
+    return {
+      refs: [...new Set(refs)],
+      incomplete: "incomplete" in value && value.incomplete === true,
+    };
+  },
+);
 const dragActive = computed(() => dragDepth.value > 0);
 const existingLoader = computed(() => {
   if (props.loadExisting) return props.loadExisting;
@@ -162,11 +196,21 @@ const state = computed<AttachmentComposerState>(() => ({
   count: selectionState.value.count,
   uploadedCount: selectionState.value.uploadedCount,
   totalBytes: selectionState.value.totalBytes,
-  busy: selectionState.value.busy || draftState.value.busy,
+  ...(props.draftContext
+    ? {
+        fileNames: [
+          ...existingSelections.value.map((item) => item.name),
+          ...items.value.map((item) => item.name),
+        ],
+        fileRefs: selectionState.value.references,
+      }
+    : {}),
+  busy: restoring.value || selectionState.value.busy || draftState.value.busy,
   hasErrors: selectionState.value.hasErrors || Boolean(draftState.value.error),
   overLimit: selectionState.value.overLimit,
   ready:
     selectionState.value.ready &&
+    !restoring.value &&
     !draftState.value.busy &&
     !draftState.value.error &&
     synchronized.value,
@@ -199,7 +243,7 @@ watch(
   },
   { immediate: true },
 );
-watch(effectivelyDisabled, (disabled) => {
+watch(cannotAdd, (disabled) => {
   if (!disabled) queue.process();
 });
 watch(
@@ -224,6 +268,58 @@ watch(
   () => props.reservedBytes,
   () => queue.process(),
 );
+watch(
+  () =>
+    [
+      props.draftOwner,
+      props.draftContext,
+      props.projectRef,
+      props.purpose,
+    ] as const,
+  async ([owner, context, project], _, onCleanup) => {
+    if (!owner || !context) return;
+    const saved = draft.value;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    restored.value = false;
+    restoring.value = true;
+    reattach.value = saved.incomplete;
+    clearLocal();
+    const selections = new Map<string, AttachmentArtifactPickerItem>();
+    for (const reference of saved.refs) {
+      try {
+        const item = await restoreAttachmentArtifact(
+          reference,
+          project,
+          controller.signal,
+        );
+        selections.set(item.artifact.ref, item);
+      } catch {
+        if (controller.signal.aborted) return;
+        reattach.value = true;
+      }
+    }
+    if (controller.signal.aborted) return;
+    knownExisting.value = selections;
+    existingRefs.value = [...selections.keys()];
+    restoring.value = false;
+    restored.value = true;
+  },
+  { immediate: true },
+);
+const stopDraftTracking = watch(
+  [() => selectionState.value.references, items, reattach, restored],
+  ([references, queued, needsReattach, loaded]) => {
+    if (!(props.draftOwner && props.draftContext && loaded)) return;
+    draft.value = {
+      refs: references.filter(
+        (ref) => !props.externalSelections.some((item) => item.ref === ref),
+      ),
+      incomplete:
+        needsReattach || queued.some((item) => item.state !== "UPLOADED"),
+    };
+  },
+);
 
 function enqueue(files: Iterable<File>): void {
   queue.enqueue(files);
@@ -236,7 +332,7 @@ function handleInput(event: Event): void {
 }
 
 function handleDragEnter(): void {
-  if (!effectivelyDisabled.value) dragDepth.value += 1;
+  if (!cannotAdd.value) dragDepth.value += 1;
 }
 
 function handleDragLeave(): void {
@@ -245,7 +341,7 @@ function handleDragLeave(): void {
 
 function handleDrop(event: DragEvent): void {
   dragDepth.value = 0;
-  if (!effectivelyDisabled.value && event.dataTransfer?.files)
+  if (!cannotAdd.value && event.dataTransfer?.files)
     enqueue(event.dataTransfer.files);
 }
 
@@ -254,7 +350,7 @@ async function removeAttachment(
   update: () => void,
   fallback: HTMLButtonElement | undefined,
 ): Promise<void> {
-  if (effectivelyDisabled.value) return;
+  if (cannotAdd.value) return;
 
   const control = event.currentTarget;
   const wasFocused = control === document.activeElement;
@@ -278,7 +374,7 @@ async function removeAttachment(
 }
 
 function retry(key: string): void {
-  if (!effectivelyDisabled.value) queue.retry(key);
+  if (!cannotAdd.value) queue.retry(key);
 }
 
 function updateExistingRefs(value: string | null | readonly string[]): void {
@@ -300,13 +396,21 @@ function detachExisting(reference: string): void {
     emit("detachExternal", reference);
 }
 
-function clear(): void {
+function clearLocal(): void {
   queue.clear();
   dragDepth.value = 0;
   existingPickerOpen.value = false;
   existingRefs.value = [];
   knownExisting.value = new Map();
   attachmentSetStore.reset();
+}
+
+function clear(): void {
+  clearLocal();
+  reattach.value = false;
+  if (props.draftOwner && props.draftContext) {
+    draft.value = { refs: [], incomplete: false };
+  }
 }
 
 async function finalize(): Promise<string | undefined> {
@@ -319,7 +423,10 @@ function retrySync(): void {
   if (!effectivelyDisabled.value) void attachmentSetStore.retry();
 }
 
-onBeforeUnmount(clear);
+onBeforeUnmount(() => {
+  stopDraftTracking();
+  clearLocal();
+});
 
 defineExpose<AttachmentComposerHandle>({ clear, finalize });
 </script>
@@ -337,6 +444,16 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
     @dragleave.prevent="handleDragLeave"
     @drop.prevent="handleDrop"
   >
+    <p v-if="reattach" class="attachment-composer__restore" role="status">
+      {{ $t("attachments.reattachDraft") }}
+      <button
+        class="button button--ghost"
+        type="button"
+        @click="reattach = false"
+      >
+        {{ $t("common.close") }}
+      </button>
+    </p>
     <input
       ref="input"
       class="sr-only"
@@ -344,37 +461,45 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
       type="file"
       multiple
       :aria-label="t('attachments.add')"
-      :disabled="effectivelyDisabled"
+      :disabled="cannotAdd"
       @change="handleInput"
     />
 
-    <button
-      ref="addFilesButton"
-      class="attachment-composer__picker"
-      type="button"
-      :disabled="effectivelyDisabled"
-      @click="input?.click()"
+    <div
+      v-if="!compact || !additionsDisabled"
+      class="attachment-composer__controls"
     >
-      <Paperclip :size="17" aria-hidden="true" />
-      <span>{{ t("attachments.add") }}</span>
-      <small>{{ t("attachments.dropHint") }}</small>
-    </button>
-
-    <button
-      v-if="existingLoader"
-      ref="existingFilesButton"
-      class="attachment-composer__existing-toggle"
-      type="button"
-      :disabled="effectivelyDisabled"
-      :aria-expanded="existingPickerOpen"
-      @click="existingPickerOpen = !existingPickerOpen"
-    >
-      <FolderOpen :size="17" aria-hidden="true" />
-      <span>{{ t("attachments.existing.choose") }}</span>
-    </button>
+      <button
+        ref="addFilesButton"
+        class="attachment-composer__picker"
+        type="button"
+        :disabled="cannotAdd"
+        @click="input?.click()"
+      >
+        <Paperclip :size="17" aria-hidden="true" />
+        <span>{{ t("attachments.add") }}</span>
+        <small :class="{ 'sr-only': compact }">{{
+          t("attachments.dropHint")
+        }}</small>
+      </button>
+      <button
+        v-if="existingLoader"
+        ref="existingFilesButton"
+        class="attachment-composer__existing-toggle"
+        type="button"
+        :disabled="cannotAdd"
+        :aria-expanded="existingPickerOpen"
+        @click="existingPickerOpen = !existingPickerOpen"
+      >
+        <FolderOpen :size="17" aria-hidden="true" />
+        <span>{{ t("attachments.existing.choose") }}</span>
+      </button>
+    </div>
 
     <div
-      v-if="existingPickerOpen && existingLoader"
+      v-if="
+        existingPickerOpen && existingLoader && (!compact || !additionsDisabled)
+      "
       class="attachment-composer__existing-picker"
     >
       <header>
@@ -385,7 +510,7 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
         :model-value="existingRefs"
         :load-items="existingLoader"
         :labels="existingPickerLabels"
-        :disabled="effectivelyDisabled"
+        :disabled="cannotAdd"
         multiple
         @update:model-value="updateExistingRefs"
         @select="rememberExisting"
@@ -564,7 +689,24 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
   background: var(--surface);
 }
 .attachment-composer--compact {
-  padding: 7px;
+  gap: 5px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
+.attachment-composer__controls {
+  display: grid;
+  gap: 8px;
+}
+.attachment-composer--compact .attachment-composer__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.attachment-composer--compact .attachment-composer__picker {
+  min-height: 34px;
+  padding: 6px 9px;
 }
 .attachment-composer--dragging {
   border-color: var(--accent);

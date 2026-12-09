@@ -921,11 +921,25 @@ for (const { width, height, part, title, navigationOnly } of [
       await expect(panel.getByRole("button", { name: "Выйти" })).toBeFocused();
       await page.keyboard.press("Tab");
       await expect(panel).toBeHidden();
+      const modes = page.getByRole("group", { name: "Режим навигации" });
+      const platformMode = modes.getByRole("button", {
+        name: "Платформа",
+        exact: true,
+      });
+      const chatMode = modes.getByRole("button", { name: "Чаты", exact: true });
+      await expect(platformMode).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(chatMode).toBeFocused();
+      await page.keyboard.press("Tab");
       await expect(
         page
           .getByRole("navigation", { name: "Основная навигация" })
           .getByRole("link", { name: "Главная", exact: true }),
       ).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(chatMode).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(platformMode).toBeFocused();
       await page.keyboard.press("Shift+Tab");
       await expect(profile).toBeFocused();
       await page.keyboard.press("Enter");

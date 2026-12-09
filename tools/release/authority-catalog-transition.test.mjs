@@ -3,10 +3,11 @@ import test from 'node:test';
 import {readFileSync,mkdtempSync,writeFileSync,rmSync,symlinkSync,linkSync,chmodSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {catalogPolicySource,catalogPolicyTransition,validateCatalogPolicy,readCatalogTarget,verifyCatalogTransition,parseAuthorityPrivateJSON,readAuthorityPrivateJSON,openCatalogProjectionJournal,validateCatalogProjectionEvents} from './authority-catalog-transition.mjs';
+import {catalogPolicySource,catalogPolicyTransition,validateCatalogPolicy,readCatalogTarget,verifyCatalogTransition,parseAuthorityPrivateJSON,readAuthorityPrivateJSON,openCatalogProjectionJournal,validateCatalogProjectionEvents,authorityPolicySource,authorityPolicyTransitionConfiguration,authorityPolicyReadbackContract,verifyCatalogAdmission} from './authority-catalog-transition.mjs';
 import {renderAuthorityPolicyEnvironment} from './authority-policy-environment.mjs';
-import {createRegistryCAS,deriveCanonicalRegistryAdvance,validateRotationPolicy,validatePredecessorPolicy,createCanonicalRotationTemplate,createRotationJob} from './authority-rotation-transition.mjs';
-import {planCatalogPolicyProjection,projectionPatch,projectionMatches} from './control-plane-policy-projection.mjs';
+import {createRegistryCAS,deriveCanonicalRegistryAdvance,validateRotationPolicy,validatePredecessorPolicy,createCanonicalRotationTemplate,createRotationJob,advanceWorkChatAuthorityRegistry,deriveRegistryRotationIdentity} from './authority-rotation-transition.mjs';
+import {planCatalogPolicyProjection,projectionPatch,projectionMatches,readWorkChatPolicyProjection} from './control-plane-policy-projection.mjs';
+import {workChatAuthorityTransition,workChatRegistrySource} from './authority-work-chat-transition.mjs';
 import {fingerprint} from './scoped-release.mjs';
 
 import {fixture,uid,image,metadata} from './fixtures/authority-catalog-synthetic.mjs';
@@ -101,6 +102,52 @@ function existingProjection(f){
   f.deployment.spec.template.spec.volumes.push({name:'control-plane-environment-policy',configMap:{name,defaultMode:292}});
   return old;
 }
+
+test('110→121 требует точные исходники, прежних получателей и отдельный закрытый API scope',()=>{
+  const f=fixture(),profile=workChatAuthorityTransition;
+  const transition={...f.target.transition,profile};
+  assert.deepEqual(authorityPolicyTransitionConfiguration(profile),{
+    profile,predecessorRevision:110,desiredRevision:121,registeredReadbackCount:18,
+  });
+  assert.equal(authorityPolicyReadbackContract(profile).expectedReadbackCount,16);
+  for(const [role,revision] of [['predecessor',110],['desired',121]]){
+    const source=authorityPolicySource(role,profile);
+    const {raw}=renderAuthorityPolicyEnvironment(source.raw,transition.environment);
+    const validate=role==='predecessor'?validatePredecessorPolicy:validateRotationPolicy;
+    assert.equal(validate(raw,transition).revision,revision);
+    assert.throws(()=>validate(raw+'\n',transition),/WORK_CHAT_POLICY_RENDER_CHANGED/);
+    assert.throws(()=>validate(raw,{...transition,environment:{...transition.environment,oidcIssuer:'https://wrong.example.invalid/realms/kodex'}}),/WORK_CHAT_POLICY_RENDER_CHANGED/);
+  }
+  assert.throws(()=>verifyCatalogAdmission({proof:{authorityTransition:catalogPolicyTransition}},transition),/WORK_CHAT_POLICY_ADMISSION_PROFILE_REQUIRED/);
+  const old=workChatRegistrySource(),next=advanceWorkChatAuthorityRegistry(old,old);
+  assert.equal(deriveRegistryRotationIdentity(next.raw).sourceRevision,next.previous.sourceRevision+1);
+  assert.throws(()=>advanceWorkChatAuthorityRegistry(old.replace('artifact-retention','other-runtime'),old),/WORK_CHAT_REGISTRY_PREDECESSOR_REJECTED/);
+  assert.throws(()=>advanceWorkChatAuthorityRegistry(old,old+'\n'),/WORK_CHAT_REGISTRY_PREDECESSOR_REJECTED/);
+});
+
+test('110→121 создаёт новую immutable projection и проверяет точный mount перед открытием API',()=>{
+  const f=fixture(),profile=workChatAuthorityTransition;
+  const transition={...f.target.transition,profile};
+  f.previous=renderAuthorityPolicyEnvironment(authorityPolicySource('predecessor',profile).raw,transition.environment);
+  f.desired=renderAuthorityPolicyEnvironment(authorityPolicySource('desired',profile).raw,transition.environment);
+  f.registry.data['authority-policy.json']=f.desired.raw;
+  const input={transition,target:f.target.target};
+  assert.throws(()=>planCatalogPolicyProjection(f.deployment,f.registry,f.target.configMaps,input),/WORK_CHAT_IMMUTABLE_PREDECESSOR_REQUIRED/);
+  const previous=existingProjection(f),plan=planCatalogPolicyProjection(f.deployment,f.registry,f.target.configMaps,{...input,existingProjection:previous});
+  const changed=applyPatch(f.deployment,projectionPatch(f.deployment,plan));
+  const next=structuredClone(plan.projection);
+  next.metadata.uid=uid(60);
+  const read=(kind,name)=>{
+    assert.equal(kind,'configmap');
+    assert.equal(name,next.metadata.name);
+    return next;
+  };
+  assert.equal(plan.predecessor.uid,previous.metadata.uid);
+  assert.equal(readWorkChatPolicyProjection(changed,f.desired.raw,transition,read),next.metadata.uid);
+  assert.throws(()=>readWorkChatPolicyProjection(f.deployment,f.desired.raw,transition,read),/WORK_CHAT_PROJECTION_READBACK_REJECTED/);
+  next.data['policy.json']=f.previous.raw;
+  assert.throws(()=>readWorkChatPolicyProjection(changed,f.desired.raw,transition,read),/WORK_CHAT_PROJECTION_READBACK_REJECTED/);
+});
 
 test('existing immutable105 projection is preserved while pointer moves forward exactly once',()=>{
   const f=fixture(),old=existingProjection(f),before=structuredClone(old);f.registry.data['authority-policy.json']=f.desired.raw;

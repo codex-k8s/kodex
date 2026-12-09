@@ -65,6 +65,10 @@ project, session или attempt; их разрешает сервер из те�
 в успешный бизнес-результат. Тест HTTP callback включает фактическую сериализацию
 runner, оба источника измерений, duplicate/unknown/alias/mixed payload и чужую revision.
 
+Текущий runtime переведён на [OpenCode 2.4.6](opencode-native-adapter-2108.md).
+Приведённые ниже результаты относятся к прежнему V1 и сохраняют историю
+квалификации. Инструкции V1 не применяются при текущем запуске.
+
 ## Решение об upstream
 
 Используется официальный приватный headless server OpenCode **1.19.5**,

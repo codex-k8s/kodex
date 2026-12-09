@@ -7,6 +7,11 @@ WHERE session.organization_id = $1::uuid
   AND session.target_type = $4
   AND session.target_ref = $5
   AND session.state = 'ACTIVE'
+  AND NOT EXISTS (
+    SELECT 1 FROM control_plane.session_storage storage
+    WHERE storage.session_id = session.id AND storage.organization_id = session.organization_id
+      AND storage.native_checkpoint IS NOT NULL AND storage.native_checkpoint->>'version' <> $7
+  )
   AND EXISTS (
     SELECT 1 FROM control_plane.provider_accounts account
     WHERE account.id = session.provider_account_id AND account.organization_id = session.organization_id

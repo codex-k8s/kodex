@@ -8,6 +8,7 @@ const props = defineProps<{
   sensitive?: boolean;
   disabled?: boolean;
   readonly?: boolean;
+  chat?: boolean;
   modelModifiers?: { trim?: boolean };
 }>();
 const emit = defineEmits<{ "update:modelValue": [text: string] }>();
@@ -64,10 +65,16 @@ function insert(text: string): void {
   target.scrollTop = scrollTop;
   target.scrollLeft = scrollLeft;
 }
-defineExpose({ focus: () => field.value?.focus() });
+function focusAt(position: number): void {
+  const element = field.value;
+  if (!element) return;
+  element.focus({ preventScroll: true });
+  element.setSelectionRange(position, position);
+}
+defineExpose({ focus: () => field.value?.focus(), focusAt });
 </script>
 <template>
-  <span class="voice-textarea" :class="{ 'voice-textarea--enabled': enabled }">
+  <span class="voice-textarea" :class="{ 'voice-textarea--chat': chat }">
     <textarea
       ref="field"
       v-bind="attrs"
@@ -78,13 +85,16 @@ defineExpose({ focus: () => field.value?.focus() });
       :readonly="readonly"
       @input="update"
     />
-    <VoiceInputButton
-      class="voice-textarea__action"
-      :sensitive="sensitive"
-      :disabled="disabled"
-      :readonly="readonly"
-      @transcript="insert"
-    />
+    <span class="voice-textarea__actions">
+      <VoiceInputButton
+        :sensitive="sensitive"
+        :disabled="disabled"
+        :readonly="readonly"
+        :show-unavailable="chat"
+        @transcript="insert"
+      />
+      <slot name="actions" />
+    </span>
   </span>
 </template>
 <style scoped>
@@ -101,9 +111,39 @@ defineExpose({ focus: () => field.value?.focus() });
 .voice-textarea:has(.voice-input > button) textarea {
   padding-bottom: 50px;
 }
-.voice-textarea__action {
+.voice-textarea__actions {
   position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   bottom: 9px;
   right: 18px;
+}
+.voice-textarea--chat .voice-textarea__actions {
+  inset-inline-end: 8px;
+  bottom: 8px;
+}
+.voice-textarea--chat:has(.voice-input > button) textarea {
+  padding-inline-end: 102px;
+  padding-bottom: 10px;
+}
+.voice-textarea--chat:has(
+    .voice-input[data-state="requesting"],
+    .voice-input[data-state="recording"],
+    .voice-input[data-state="transcribing"]
+  )
+  textarea {
+  padding-inline-end: min(190px, 60%);
+}
+.voice-textarea--chat :deep(.voice-input__error) {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 2;
+  width: max-content;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
 }
 </style>

@@ -11,7 +11,6 @@ import {
   Bot,
   Clock,
   CircleDot,
-  Download,
   FileText,
   Globe,
   Image as ImageIcon,
@@ -20,7 +19,7 @@ import {
   UserRound,
   Wrench,
 } from "@lucide/vue";
-import { computed, nextTick, onMounted, ref, useId, watch } from "vue";
+import { computed, inject, nextTick, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import {
@@ -32,19 +31,30 @@ import {
   integrationToolAdmissionBlocked,
   isTranscriptNearBottom,
   isUnboundRunCancellation,
+  ordinaryChatItem,
   presentRunTranscriptItems,
   type RunActivityItem,
+  type RunChatReadingPosition,
   type PresentedTranscriptItem,
 } from "@/features/runs/run-activity";
 import {
   presentRuntimeText,
   runtimeProgressKey,
 } from "@/features/runs/runtime-text";
-import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  Artifact,
+  WorkMessage,
+  WorkMessageRecipient,
+} from "@/shared/api/generated/openapi/types.gen";
+import ResultFileCard from "@/features/files/ResultFileCard.vue";
+import ChatMessageAttachments from "@/features/files/ChatMessageAttachments.vue";
+import { chatAgentAvatarLookup } from "@/shared/lib/avatar";
+import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import SafeStructuredData from "@/shared/ui/SafeStructuredData.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
+import { isExecutionControl, pendingMessage } from "./work-messages";
 
 const props = withDefaults(
   defineProps<{
@@ -54,12 +64,44 @@ const props = withDefaults(
     activeItemId?: string | null;
     closedExecutionKeys?: readonly string[];
     chronological?: boolean;
+    conversation?: boolean;
+    debug?: boolean;
+    readingPosition?: RunChatReadingPosition;
+    commandBusy?: boolean;
+    recipientScope?: string;
+    labelRecipient?: (
+      recipient: Pick<WorkMessageRecipient, "sessionRef" | "title">,
+    ) => string;
+    artifactProjectRef?: string;
   }>(),
   { embedded: false, groupTools: true, closedExecutionKeys: () => [] },
 );
-const emit = defineEmits<{ download: [artifact: Artifact] }>();
+const emit = defineEmits<{
+  download: [artifact: Artifact];
+  readingPosition: [position: RunChatReadingPosition];
+  cancelMessage: [message: WorkMessage];
+  editMessage: [message: WorkMessage];
+  clarifyMessage: [message: WorkMessage];
+}>();
 const { locale, n, t } = useI18n();
+const chatAvatarUrl = inject(chatAgentAvatarLookup, () => undefined);
 const serverMessage = useServerMessage();
+function showAuthorAvatar(item: RunActivityItem): boolean {
+  return (
+    props.conversation &&
+    !item.toolCall &&
+    (item.kind === "initiator" ||
+      item.kind === "agent" ||
+      item.messageKind === "FINAL_MESSAGE" ||
+      Boolean(item.workMessage))
+  );
+}
+function authorContext(item: RunActivityItem): string | undefined {
+  const prefix = `${item.actor} · `;
+  return item.contextLabel?.startsWith(prefix)
+    ? item.contextLabel.slice(prefix.length)
+    : item.contextLabel;
+}
 const activeItemId = computed(() =>
   props.activeItemId === undefined
     ? activeTranscriptItemId(props.items, props.closedExecutionKeys)
@@ -70,79 +112,87 @@ const displayItems = computed(() =>
     props.items.filter((item) => !item.modelMeasurement),
     activeItemId.value,
     props.closedExecutionKeys,
-  ).map((item) => {
-    const fileRead = item.toolCall && fileReadPage(item.toolCall);
-    const catalog =
-      item.toolCall && configurationCatalogActivity(item.toolCall);
-    const metadata =
-      item.toolCall && !fileRead && !catalog
-        ? toolMetadata(item.toolCall)
+  )
+    .filter(
+      (item) =>
+        !props.conversation ||
+        props.debug ||
+        ordinaryChatItem(item) ||
+        item.working,
+    )
+    .map((item) => {
+      const fileRead = item.toolCall && fileReadPage(item.toolCall);
+      const catalog =
+        item.toolCall && configurationCatalogActivity(item.toolCall);
+      const metadata =
+        item.toolCall && !fileRead && !catalog
+          ? toolMetadata(item.toolCall)
+          : undefined;
+      const toolResult = item.toolCall
+        ? {
+            fileRead,
+            catalog,
+            metadata,
+            response:
+              fileRead || catalog || metadata
+                ? undefined
+                : toolResponse(item.toolCall),
+          }
         : undefined;
-    const toolResult = item.toolCall
-      ? {
-          fileRead,
-          catalog,
-          metadata,
-          response:
-            fileRead || catalog || metadata
-              ? undefined
-              : toolResponse(item.toolCall),
-        }
-      : undefined;
-    const text = (
-      value: string | undefined,
-      messageKind = item.messageKind,
-    ) => {
-      const key = runtimeProgressKey(value);
-      return key
-        ? t(key)
-        : presentRuntimeText(value, serverMessage, messageKind);
-    };
-    const summaryText = (entry: RunActivityItem) => {
-      const key =
-        entry.kind === "system" && !entry.phase
-          ? assistantFailureMessageKey(entry.summary, entry.state)
-          : undefined;
-      return key ? t(key) : text(entry.summary, entry.messageKind);
-    };
-    const completedServiceHistory = item.completedServiceHistory?.map(
-      (step) => ({
-        ...step,
-        summary: summaryText(step),
-        progress: text(step.progress, step.messageKind),
-      }),
-    );
-    if (item.phase) {
-      const key =
-        item.phase === "FINAL"
-          ? assistantFailureMessageKey(item.summary, item.state)
-          : undefined;
+      const text = (
+        value: string | undefined,
+        messageKind = item.messageKind,
+      ) => {
+        const key = runtimeProgressKey(value);
+        return key
+          ? t(key)
+          : presentRuntimeText(value, serverMessage, messageKind);
+      };
+      const summaryText = (entry: RunActivityItem) => {
+        const key =
+          entry.kind === "system" && !entry.phase
+            ? assistantFailureMessageKey(entry.summary, entry.state)
+            : undefined;
+        return key ? t(key) : text(entry.summary, entry.messageKind);
+      };
+      const completedServiceHistory = item.completedServiceHistory?.map(
+        (step) => ({
+          ...step,
+          summary: summaryText(step),
+          progress: text(step.progress, step.messageKind),
+        }),
+      );
+      if (item.phase) {
+        const key =
+          item.phase === "FINAL"
+            ? assistantFailureMessageKey(item.summary, item.state)
+            : undefined;
+        return {
+          ...item,
+          toolResult,
+          summary: key ? t(key) : item.summary,
+          completedServiceHistory,
+          compactIntegrationSuccess: false,
+        };
+      }
+      const summary = summaryText(item);
+      const progress = text(item.progress);
+      const compactIntegrationSuccess = isStandaloneIntegrationSuccess(item);
       return {
         ...item,
         toolResult,
-        summary: key ? t(key) : item.summary,
-        completedServiceHistory,
-        compactIntegrationSuccess: false,
+        summary,
+        progress,
+        compactIntegrationSuccess,
+        serviceHistory: compactIntegrationSuccess
+          ? [{ ...item, summary, progress }]
+          : item.serviceHistory?.map((step) => ({
+              ...step,
+              summary: summaryText(step),
+              progress: text(step.progress, step.messageKind),
+            })),
       };
-    }
-    const summary = summaryText(item);
-    const progress = text(item.progress);
-    const compactIntegrationSuccess = isStandaloneIntegrationSuccess(item);
-    return {
-      ...item,
-      toolResult,
-      summary,
-      progress,
-      compactIntegrationSuccess,
-      serviceHistory: compactIntegrationSuccess
-        ? [{ ...item, summary, progress }]
-        : item.serviceHistory?.map((step) => ({
-            ...step,
-            summary: summaryText(step),
-            progress: text(step.progress, step.messageKind),
-          })),
-    };
-  }),
+    }),
 );
 
 // Самостоятельная квитанция сохраняет свои pins: с соседним tool не объединяется.
@@ -610,8 +660,9 @@ function messageBodyId(section: number, group: number, item: number): string {
 }
 
 const unread = ref(false);
-const following = ref(true);
-const historicalLimit = ref(50);
+const following = ref(props.readingPosition?.following ?? true);
+const historicalLimit = ref(props.readingPosition?.limit ?? 50);
+let restoreOffset = following.value ? undefined : props.readingPosition?.offset;
 
 const sections = computed(() =>
   (props.chronological ? [false] : [false, true]).map((historical) => {
@@ -667,23 +718,56 @@ async function showEarlier(): Promise<void> {
     if (!element.contains(document.activeElement))
       element.focus({ preventScroll: true });
     element.scrollTop = previousTop + element.scrollHeight - previousHeight;
+    saveReadingPosition();
   }
 }
 
+function saveReadingPosition(): void {
+  const previous = props.readingPosition;
+  const element = log.value;
+  if (!previous || !element || restoreOffset !== undefined) return;
+  const next = {
+    offset: element.scrollTop,
+    limit: historicalLimit.value,
+    following: following.value,
+  };
+  if (
+    next.offset === previous.offset &&
+    next.limit === previous.limit &&
+    next.following === previous.following
+  )
+    return;
+  emit("readingPosition", next);
+}
 function onScroll(): void {
   const element = log.value;
   if (!element) return;
   following.value = isTranscriptNearBottom(element);
   if (following.value) unread.value = false;
+  saveReadingPosition();
 }
 function latest(): void {
+  restoreOffset = undefined;
   following.value = true;
   unread.value = false;
   log.value?.scrollTo({ top: log.value.scrollHeight });
+  saveReadingPosition();
+}
+function restoreReadingPosition(): boolean {
+  const element = log.value;
+  if (
+    restoreOffset === undefined ||
+    !element ||
+    displayItems.value.length === 0
+  )
+    return false;
+  element.scrollTop = restoreOffset;
+  restoreOffset = undefined;
+  return true;
 }
 watch(
   () =>
-    props.items.map((item) => [
+    displayItems.value.map((item) => [
       item.id,
       item.revision,
       item.summary,
@@ -695,11 +779,16 @@ watch(
     const follow = following.value;
     if (!follow) unread.value = true;
     await nextTick();
+    if (restoreReadingPosition()) {
+      unread.value = false;
+      return;
+    }
     if (follow && following.value) latest();
   },
 );
 onMounted(() => {
-  if (!props.embedded) latest();
+  if (props.embedded) return;
+  if (!restoreReadingPosition() && following.value) latest();
 });
 
 function time(value: string): string {
@@ -709,28 +798,22 @@ function time(value: string): string {
     second: "2-digit",
   });
 }
-function bytes(value: number): string {
-  const scale = value >= 1048576 ? 1048576 : value >= 1024 ? 1024 : 1;
-  return new Intl.NumberFormat(locale.value, {
-    style: "unit",
-    unit: scale === 1048576 ? "megabyte" : scale === 1024 ? "kilobyte" : "byte",
-    unitDisplay: "short",
-    maximumFractionDigits: 1,
-  }).format(value / scale);
-}
 </script>
 
 <template>
   <section
     ref="log"
     class="run-transcript"
-    :class="{ 'run-transcript--embedded': embedded }"
+    :class="{
+      'run-transcript--embedded': embedded,
+      'run-transcript--conversation': conversation,
+    }"
     :role="embedded ? undefined : 'log'"
     :aria-live="embedded ? undefined : 'polite'"
     tabindex="-1"
     @scroll.passive="onScroll"
   >
-    <ModelMeasurements :items="props.items" />
+    <ModelMeasurements v-if="!conversation || debug" :items="props.items" />
     <template
       v-for="(section, sectionIndex) in sections"
       :key="String(section.historical)"
@@ -806,6 +889,8 @@ function bytes(value: number): string {
                   embedded
                   :group-tools="false"
                   :active-item-id="null"
+                  :conversation="conversation"
+                  :debug="debug"
                   @download="emit('download', $event)"
                 />
               </details>
@@ -829,20 +914,39 @@ function bytes(value: number): string {
                 ]"
                 :data-message-kind="item.messageKind"
                 :data-phase="item.phase"
-                :data-turn-ref="item.execution?.turnRef"
-                :data-attempt="item.execution?.attempt"
+                :data-turn-ref="
+                  !conversation || debug ? item.execution?.turnRef : undefined
+                "
+                :data-attempt="
+                  !conversation || debug ? item.execution?.attempt : undefined
+                "
               >
                 <span
                   v-if="!item.artifact && !compactServiceRow(item)"
                   class="run-activity-item__icon"
+                  :class="{
+                    'run-activity-item__icon--avatar': showAuthorAvatar(item),
+                  }"
                   aria-hidden="true"
                 >
+                  <ChatAvatar
+                    v-if="showAuthorAvatar(item)"
+                    :name="item.actor || $t('runs.platformActor')"
+                    :image-url="
+                      item.avatarAgentRef
+                        ? chatAvatarUrl(item.avatarAgentRef)
+                        : undefined
+                    "
+                  />
                   <component
                     :is="toolIcon(item)"
-                    v-if="item.toolCall"
+                    v-else-if="item.toolCall"
                     :size="17"
                   />
-                  <UserRound v-else-if="item.kind === 'initiator'" :size="17" />
+                  <UserRound
+                    v-else-if="item.kind === 'initiator' || item.workMessage"
+                    :size="17"
+                  />
                   <MessageSquare
                     v-else-if="item.phase === 'COMMENTARY'"
                     :size="17"
@@ -865,7 +969,7 @@ function bytes(value: number): string {
                       v-if="
                         item.contextLabel && item.contextLabel !== item.actor
                       "
-                      >{{ item.contextLabel }}</span
+                      >{{ authorContext(item) }}</span
                     >
                     <span v-if="item.phase" class="run-transcript__phase">{{
                       $t(`runs.messagePhases.${item.phase}`)
@@ -1170,6 +1274,7 @@ function bytes(value: number): string {
                   </header>
                   <small
                     v-if="
+                      (!conversation || debug) &&
                       item.execution &&
                       !item.artifact &&
                       !item.phase &&
@@ -1185,43 +1290,24 @@ function bytes(value: number): string {
                     }}</small
                   >
                   <component
-                    :is="isWorkspaceReceipt(item) ? 'details' : 'div'"
+                    :is="
+                      (!conversation || debug) && isWorkspaceReceipt(item)
+                        ? 'details'
+                        : 'div'
+                    "
                     v-if="item.artifact"
                     :class="{ 'run-file-receipt': isWorkspaceReceipt(item) }"
                   >
-                    <summary v-if="isWorkspaceReceipt(item)">
+                    <summary
+                      v-if="
+                        (!conversation || debug) && isWorkspaceReceipt(item)
+                      "
+                    >
                       {{ $t("runs.workspaceReceipt") }}
                     </summary>
-                    <section class="run-file-event">
-                      <FileText
-                        class="run-file-event__icon"
-                        :size="20"
-                        aria-hidden="true"
-                      />
-                      <div class="run-file-event__body">
-                        <strong
-                          class="run-file-event__name"
-                          :title="item.artifact.fileName"
-                          >{{ item.artifact.fileName }}</strong
-                        >
-                        <div class="run-file-event__metadata">
-                          <small>{{ bytes(item.artifact.sizeBytes) }}</small>
-                          <StatusBadge :state="item.artifact.scanState" />
-                        </div>
-                      </div>
-                      <button
-                        v-if="item.artifact.nextActions.includes('DOWNLOAD')"
-                        type="button"
-                        class="button button--ghost run-file-event__download"
-                        :aria-label="`${$t('common.download')}: ${item.artifact.fileName}`"
-                        :title="$t('common.download')"
-                        @click="emit('download', item.artifact)"
-                      >
-                        <Download :size="18" aria-hidden="true" />
-                      </button>
-                    </section>
+                    <ResultFileCard :artifact="item.artifact" />
                     <details
-                      v-if="item.artifact"
+                      v-if="item.artifact && (!conversation || debug)"
                       class="run-file-event__details"
                     >
                       <summary>{{ $t("runs.toolDetails") }}</summary>
@@ -1234,14 +1320,108 @@ function bytes(value: number): string {
                           item.artifact.revision
                         }}
                       </p>
-                      <small v-if="item.execution">{{
-                        $t("runs.transcriptTurn", {
-                          turn: item.execution.turnNumber,
-                          attempt: item.execution.attempt,
-                        })
-                      }}</small>
+                      <small
+                        v-if="item.execution && (!conversation || debug)"
+                        >{{
+                          $t("runs.transcriptTurn", {
+                            turn: item.execution.turnNumber,
+                            attempt: item.execution.attempt,
+                          })
+                        }}</small
+                      >
                     </details>
                   </component>
+                  <details v-if="item.workMessage" class="run-message-delivery">
+                    <summary>
+                      {{
+                        $t("runs.delivery.recipients", {
+                          count: item.workMessage.recipients.length,
+                        })
+                      }}
+                      <span v-if="item.workMessage.recipients.length === 1">
+                        ·
+                        {{
+                          $t(
+                            `runs.delivery.states.${item.workMessage.recipients[0]?.state}`,
+                          )
+                        }}
+                      </span>
+                    </summary>
+                    <ul>
+                      <li
+                        v-for="recipient in item.workMessage.recipients"
+                        :key="recipient.sessionRef"
+                      >
+                        {{ labelRecipient?.(recipient) ?? recipient.title }} ·
+                        {{ $t(`runs.delivery.states.${recipient.state}`) }}
+                        <small
+                          v-if="
+                            recipient.reason && recipient.state === 'FAILED'
+                          "
+                        >
+                          {{
+                            $t(
+                              `runs.delivery.reasons.${recipient.reason}`,
+                              $t("runs.delivery.reasons.UNKNOWN"),
+                            )
+                          }}
+                        </small>
+                      </li>
+                    </ul>
+                    <button
+                      v-if="
+                        item.workMessage.mine &&
+                        !isExecutionControl(item.workMessage.mode) &&
+                        pendingMessage(item.workMessage)
+                      "
+                      type="button"
+                      class="button button--ghost"
+                      :disabled="commandBusy"
+                      @click="emit('cancelMessage', item.workMessage)"
+                    >
+                      {{ $t("runs.delivery.cancel") }}
+                    </button>
+                    <button
+                      v-if="
+                        item.workMessage.mine &&
+                        item.workMessage.text &&
+                        item.workMessage.recipients.every(
+                          (recipient) => recipient.state === 'CANCELLED',
+                        )
+                      "
+                      type="button"
+                      class="button button--ghost"
+                      :disabled="commandBusy"
+                      @click="emit('editMessage', item.workMessage)"
+                    >
+                      {{ $t("runs.delivery.edit") }}
+                    </button>
+                    <button
+                      v-if="
+                        item.workMessage.mine &&
+                        item.workMessage.recipients.some(
+                          (recipient) =>
+                            recipient.state === 'DELIVERED' &&
+                            (!recipientScope ||
+                              recipient.sessionRef === recipientScope),
+                        )
+                      "
+                      type="button"
+                      class="button button--ghost"
+                      :disabled="commandBusy"
+                      @click="emit('clarifyMessage', item.workMessage)"
+                    >
+                      {{ $t("runs.delivery.clarify") }}
+                    </button>
+                  </details>
+                  <ChatMessageAttachments
+                    v-if="
+                      item.workMessage?.attachmentSetRef && artifactProjectRef
+                    "
+                    :attachment-set-ref="item.workMessage.attachmentSetRef"
+                    :project-ref="artifactProjectRef"
+                    purpose="SESSION_TURN"
+                  />
                   <template v-if="item.toolCall">
                     <p
                       v-if="integrationToolAdmissionBlocked(item.toolCall)"
@@ -1303,7 +1483,10 @@ function bytes(value: number): string {
                       :content="item.progress"
                     />
                     <details
-                      v-if="item.serviceHistory || item.completedServiceHistory"
+                      v-if="
+                        (!conversation || debug) &&
+                        (item.serviceHistory || item.completedServiceHistory)
+                      "
                       class="run-transcript__service-history"
                     >
                       <summary>
@@ -1357,7 +1540,7 @@ function bytes(value: number): string {
         </ol>
       </component>
     </template>
-    <p v-if="!items.length" class="run-transcript__empty">
+    <p v-if="!displayItems.length" class="run-transcript__empty">
       {{ $t("runs.noNodeActivity") }}
     </p>
     <button
@@ -1426,6 +1609,21 @@ function bytes(value: number): string {
   background: var(--panel);
   color: var(--muted);
 }
+.run-transcript--conversation
+  .run-activity-item:has(.run-activity-item__icon--avatar) {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.run-transcript--conversation
+  .run-activity-item--initiator:has(.run-activity-item__icon--avatar) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.run-activity-item__icon--avatar {
+  --chat-avatar-size: 32px;
+  align-self: end;
+  width: auto;
+  height: auto;
+  background: transparent;
+}
 .run-activity-item__content {
   min-width: 0;
   padding: 10px 12px;
@@ -1437,6 +1635,24 @@ function bytes(value: number): string {
 .run-activity-item--initiator > article {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+.run-transcript--conversation .run-activity-item--initiator {
+  grid-template-columns: minmax(0, 1fr) auto;
+  max-width: min(86%, 760px);
+  justify-self: end;
+}
+.run-transcript--conversation .run-activity-item--initiator > article {
+  grid-row: 1;
+  grid-column: 1;
+}
+.run-transcript--conversation
+  .run-activity-item--initiator
+  > .run-activity-item__icon {
+  grid-row: 1;
+  grid-column: 2;
+}
+.run-transcript--conversation .run-activity-item--agent {
+  max-width: min(92%, 760px);
 }
 .run-activity-item--agent > article {
   border-left: 3px solid var(--success);

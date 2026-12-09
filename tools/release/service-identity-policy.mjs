@@ -11,22 +11,6 @@ const trustedControllerReads = new Map([
   ["platform.role-images.admission.recovery-terminal.get", "/controlplane.v1.RoleImageService/GetImageAdmissionRecoveryTerminal"],
   ["platform.role-images.supply-work.get", "/controlplane.v1.RoleImageService/GetImageSupplyWorkAvailability"],
 ]);
-// Шлюз trusted-cluster вызывает только эти методы напрямую по mTLS и с учётными данными пользователя.
-const trustedWebOrganization = new Map([
-  ["platform.command.artifact-scanning.set", "/controlplane.v1.PlatformCommandService/SetArtifactScanning"],
-  ["platform.query.run-file-reads.get", "/controlplane.v1.PlatformQueryService/PreviewRunFileRead"],
-  ["platform.command.integration-definition-sources.preview.apply", "/controlplane.v1.PlatformCommandService/ApplyIntegrationDefinitionGitSourcePreview"],
-  ["platform.query.branding.get", "/controlplane.v1.PlatformQueryService/GetBranding"],
-  ["platform.command.branding.update", "/controlplane.v1.PlatformCommandService/UpdateBranding"],
-  ["platform.command.maintenance.set", "/controlplane.v1.PlatformCommandService/SetMaintenanceMode"],
-  ["platform.integrations.operation-approvals.set", "/controlplane.v1.PlatformCommandService/SetIntegrationOperationApprovals"],
-]);
-// Выделенные операции личного канала требуют проверенного пользователя и точного проекта.
-const trustedWebPersonalTelegram = new Map([
-  ["platform.query.telegram-personal-destination.get", "/controlplane.v1.PlatformQueryService/GetPersonalTelegramDestination"],
-  ["platform.command.telegram-personal-destination.configure", "/controlplane.v1.PlatformCommandService/ConfigurePersonalTelegramDestination"],
-  ["platform.command.telegram-personal-destination.revoke", "/controlplane.v1.PlatformCommandService/RevokePersonalTelegramDestination"],
-]);
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
   if (value !== null && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
@@ -45,18 +29,21 @@ export function buildServicePolicy(source, classification) {
   for (const record of classification.operations) {
     const local = record.trusted_binding;
     if (local) {
-      const projectMethod = trustedWebPersonalTelegram.get(record.operation_id);
-      const webMethod = projectMethod ?? trustedWebOrganization.get(record.operation_id);
       const expected = {
-        actor_mode: webMethod ? "USER_CREDENTIAL_REQUIRED" : "SERVICE_OWNER_RESOLVED",
-        caller_spiffe_id: "spiffe://kodex.local/ns/kodex-system/sa/" + (webMethod ? "control-api-gateway" : "image-admission-controller"),
-        full_method: webMethod ?? trustedControllerReads.get(record.operation_id),
+        actor_mode: "SERVICE_OWNER_RESOLVED",
+        caller_spiffe_id: "spiffe://kodex.local/ns/kodex-system/sa/image-admission-controller",
+        full_method: trustedControllerReads.get(record.operation_id),
         operation_id: record.operation_id,
         permission: record.operation_id,
-        project_required: projectMethod !== undefined,
+        project_required: false,
       };
+      if (record.operation_id === "platform.command.artifact-scanning.set") {
+        expected.actor_mode = "USER_CREDENTIAL_REQUIRED";
+        expected.caller_spiffe_id = "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway";
+        expected.full_method = "/controlplane.v1.PlatformCommandService/SetArtifactScanning";
+      }
       if (!expected.full_method || record.actor_mode !== expected.actor_mode || record.source_binding_sha256 !== undefined ||
-          JSON.stringify(canonical(local)) !== JSON.stringify(canonical(expected)) || record.trusted_binding_sha256 !== bindingDigest(local)) throw new Error("trusted controller read classification rejected");
+          JSON.stringify(canonical(local)) !== JSON.stringify(canonical(expected)) || record.trusted_binding_sha256 !== bindingDigest(local)) throw new Error("trusted operation classification rejected");
     }
     if (typeof record.operation_id !== "string" || records.has(record.operation_id) || (!local && !/^[a-f0-9]{64}$/.test(record.source_binding_sha256)) || (!localModes.has(record.actor_mode) && record.actor_mode !== "PRESERVE_DELEGATION")) throw new Error("service operation classification rejected");
     records.set(record.operation_id,record);
@@ -65,7 +52,7 @@ export function buildServicePolicy(source, classification) {
   const seen = new Set();
   for (const record of records.values()) {
     if (!record.trusted_binding) continue;
-    if (source.policy.operation_bindings.some(binding => binding.operation_id === record.operation_id)) throw new Error("trusted controller read has protected authority");
+    if (source.policy.operation_bindings.some(binding => binding.operation_id === record.operation_id)) throw new Error("trusted operation has protected authority");
     bindings.push(structuredClone(record.trusted_binding)); seen.add(record.operation_id);
   }
   for (const binding of source.policy.operation_bindings.filter((value) => value.target_spiffe_id === target)) {

@@ -192,8 +192,18 @@ func StartMCPProxy(ctx context.Context, input model.Input, token string, require
 			return
 		}
 
+		if request.URL.Path == "/v1/executions/"+input.LeaseRef+"/delivery-access" &&
+			subtle.ConstantTimeCompare([]byte(request.Header.Get("Authorization")), []byte("Bearer "+localToken)) == 1 {
+			fileClient.ServeSessionDeliveryAccess(writer, request, input)
+			return
+		}
+
 		if request.Method == http.MethodGet && request.URL.Path != "/mcp" && subtle.ConstantTimeCompare([]byte(request.Header.Get("Authorization")), []byte("Bearer "+localToken)) == 1 {
-			fileClient.ServeCatalogFile(writer, request, input)
+			if request.URL.RawQuery == "" {
+				fileClient.ServeNativeAttachment(writer, request, input)
+			} else {
+				fileClient.ServeCatalogFile(writer, request, input)
+			}
 			return
 		}
 		if request.URL.Path != "/mcp" || request.URL.RawQuery != "" ||

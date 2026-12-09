@@ -33,7 +33,7 @@ func (repository *Repository) authorizeSessionTurnTarget(ctx context.Context, tx
 		return errs.ErrInvalid
 	}
 	var projectID, projectRef, targetType, targetRef string
-	if err := tx.QueryRow(ctx, queryCommandsAddsessionturnSelectSessionsOrganizationIdRefState, current.organizationID, payload.SessionRef, current.actorID).Scan(&projectID, &projectRef, &targetType, &targetRef); err != nil {
+	if err := tx.QueryRow(ctx, queryCommandsAddsessionturnSelectSessionsOrganizationIdRefState, current.organizationID, payload.SessionRef, current.actorID).Scan(&projectID, &projectRef, &targetType, &targetRef, nil); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.ErrNotFound
 		}

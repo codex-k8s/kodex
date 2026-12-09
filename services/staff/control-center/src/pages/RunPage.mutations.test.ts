@@ -8,25 +8,71 @@ import {
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { createI18n } from "vue-i18n";
+import { i18n as applicationI18n } from "@/app/i18n";
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
-import type { OwnerGate, Run } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  LogicalWorkSession,
+  OwnerGate,
+  Run,
+  WorkMessageMode,
+} from "@/shared/api/generated/openapi/types.gen";
 import RunPage from "./RunPage.vue";
 
-const { loadAttachmentEligibility } = vi.hoisted(() => ({
+const {
+  loadAssignedAgent,
+  loadAttachmentEligibility,
+  readLogicalChat,
+  readChatRecipient,
+  preflightWorkMessages,
+  sendWorkMessage,
+} = vi.hoisted(() => ({
+  loadAssignedAgent: vi.fn(),
   loadAttachmentEligibility: vi.fn(),
+  readLogicalChat: vi.fn(),
+  readChatRecipient: vi.fn(),
+  preflightWorkMessages: vi.fn(),
+  sendWorkMessage: vi.fn(),
 }));
+vi.mock("@/shared/locale", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/locale")>()),
+  currentLocale: () => "ru",
+}));
+vi.mock("@/features/agents/catalog/api", () => ({ loadAssignedAgent }));
 vi.mock("@/features/new-run/attachment-eligibility", () => ({
   loadAttachmentEligibility,
 }));
+vi.mock("@/features/runs/logical-chat", () => ({
+  readLogicalChat,
+  readChatRecipient,
+}));
+vi.mock("@/features/runs/work-messages", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/features/runs/work-messages")>();
+  const { ref } = await import("vue");
+  return {
+    ...actual,
+    useWorkMessages: () => ({
+      items: ref([]),
+      busy: ref(false),
+      problem: ref(),
+      preflight: preflightWorkMessages,
+      send: sendWorkMessage,
+      refresh: vi.fn(),
+      cancel: vi.fn(),
+    }),
+  };
+});
 
 const disposers: Array<() => void> = [];
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
   vi.unstubAllGlobals();
 });
-async function page() {
+async function page(runState: Run["state"] = "SUCCEEDED") {
+  preflightWorkMessages.mockReset().mockResolvedValue({ recipients: [] });
+  sendWorkMessage.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
@@ -52,10 +98,21 @@ async function page() {
       displayName: "Agent",
       version: 1,
     },
-    state: "SUCCEEDED",
+    state: runState,
     nextActions: ["ADD_TURN"],
   } as Run;
   platform.runs[run.ref] = run;
+  readLogicalChat.mockReset().mockResolvedValue({
+    work: {
+      rootRunRef: run.ref,
+      executionRootRefs: [run.ref],
+      sessions: [
+        { sessionRef: run.sessionRef, runRef: run.ref, state: run.state },
+      ],
+    },
+    executions: [],
+  });
+  readChatRecipient.mockReset().mockResolvedValue(run);
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: "/runs/:runRef", component: RunPage }],
@@ -72,10 +129,19 @@ async function page() {
     turn: Ref<string>;
     busy: Ref<boolean>;
     canAttachToTurn: Ref<boolean>;
+    broadcastSessionLimitExceeded: Ref<boolean>;
+    addressedRecipients: Ref<LogicalWorkSession[]>;
+    continuationNotice: Ref<{ message: string; action: string } | undefined>;
+    startAgain: Ref<{ path: object; label: string } | undefined>;
+    staleEnvironmentLink: Ref<object | undefined>;
+    refreshContinuationTarget(): Promise<void>;
+    showContinuationSessions(): void;
     turnAttachmentComposer: Ref<
       { finalize(): Promise<string>; clear(): void } | undefined
     >;
     continueRun(): Promise<void>;
+    submitChat(mode?: WorkMessageMode): Promise<void>;
+    addRecipient(sessionRef: string): Promise<void>;
     comments: Ref<Record<string, string>>;
     gateAttachmentComposers: Map<
       string,
@@ -130,6 +196,288 @@ it("обновляет авторитетные nextActions при открыт�
   await vi.waitFor(() => expect(loadRun).toHaveBeenCalledWith("run_one"));
 });
 
+it("фиксирует по одному адресату на сотрудника и сохраняет явную старую сессию", async () => {
+  const { state, router } = await page("RUNNING");
+  const session = (
+    sessionRef: string,
+    agentRef: string,
+    second: string,
+  ): LogicalWorkSession => ({
+    sessionRef,
+    agentRef,
+    runRef: `run_${sessionRef}`,
+    title: "Сотрудник",
+    state: "RUNNING",
+    lastUsedAt: `2026-12-09T12:00:${second}Z`,
+  });
+  const recent = session("ses_recent", "agt_one", "30");
+  const old = session("ses_older", "agt_one", "10");
+  const other = session("ses_other", "agt_two", "20");
+  readLogicalChat.mockResolvedValue({
+    work: {
+      rootRunRef: "run_one",
+      executionRootRefs: ["run_one"],
+      sessions: [recent, other, old],
+    },
+    executions: [],
+  });
+  preflightWorkMessages.mockResolvedValue({
+    recipients: [recent, other].map(({ sessionRef, title }) => ({
+      sessionRef,
+      title,
+      state: "ACCEPTED",
+    })),
+  });
+  await router.replace({ query: { chat: "1" } });
+  await vi.waitFor(() =>
+    expect(
+      state.addressedRecipients.value.map((entry) => entry.sessionRef),
+    ).toEqual([recent.sessionRef, other.sessionRef]),
+  );
+  expect(preflightWorkMessages).toHaveBeenCalledExactlyOnceWith(
+    "STEER",
+    [],
+    expect.any(AbortSignal),
+  );
+  state.turn.value = "Общий текст";
+  await state.submitChat();
+  expect(sendWorkMessage).toHaveBeenCalledWith(
+    "STEER",
+    "Общий текст",
+    [recent.sessionRef, other.sessionRef],
+    expect.any(String),
+    undefined,
+  );
+
+  await state.addRecipient(recent.sessionRef);
+  await state.addRecipient(old.sessionRef);
+  await state.addRecipient(other.sessionRef);
+  expect(
+    state.addressedRecipients.value.map((entry) => entry.sessionRef),
+  ).toEqual([old.sessionRef, other.sessionRef]);
+  await router.replace({ query: { chat: "1", sessionRef: old.sessionRef } });
+  await vi.waitFor(() =>
+    expect(state.addressedRecipients.value).toEqual([old]),
+  );
+  expect(readChatRecipient).toHaveBeenCalledWith(
+    expect.any(Object),
+    old.sessionRef,
+    "org_synthetic",
+    expect.any(AbortSignal),
+  );
+});
+
+it.each(["ru", "en"] as const)(
+  "выводит лимит и подсказку @ в локали %s",
+  (locale) => {
+    const hint = applicationI18n.global.t(
+      "runs.delivery.broadcastSessionLimit",
+      { limit: 50, mention: "@" },
+      { locale },
+    );
+
+    expect(hint).toContain("50");
+    expect(hint).toContain("@");
+  },
+);
+
+it.each([true, false])(
+  "при 51 сессии блокирует только общую отправку, повторяющиеся сотрудники: %s",
+  async (repeatedEmployee) => {
+    const { state, router, send } = await page("RUNNING");
+    const sessions: LogicalWorkSession[] = Array.from(
+      { length: 51 },
+      (_, index) => ({
+        sessionRef: `session_${String(index)}`,
+        agentRef: repeatedEmployee ? "agent_one" : `agent_${String(index)}`,
+        runRef: `run_${String(index)}`,
+        title: `Сессия ${String(index)}`,
+        state: "RUNNING",
+        lastUsedAt: "2026-12-09T12:00:00Z",
+      }),
+    );
+    readLogicalChat.mockResolvedValue({
+      work: { rootRunRef: "run_one", executionRootRefs: ["run_one"], sessions },
+      executions: [],
+    });
+
+    await router.replace({ query: { chat: "1" } });
+    await vi.waitFor(() =>
+      expect(state.broadcastSessionLimitExceeded.value).toBe(true),
+    );
+    state.turn.value = "Черновик для выбранной сессии";
+    await state.submitChat();
+    expect(state.addressedRecipients.value).toEqual([]);
+    expect(preflightWorkMessages).not.toHaveBeenCalled();
+    expect(sendWorkMessage).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+
+    await state.addRecipient("session_50");
+    expect(state.broadcastSessionLimitExceeded.value).toBe(false);
+    expect(
+      state.addressedRecipients.value.map((entry) => entry.sessionRef),
+    ).toEqual(["session_50"]);
+    await state.submitChat();
+    expect(sendWorkMessage).toHaveBeenCalledExactlyOnceWith(
+      "STEER",
+      "Черновик для выбранной сессии",
+      ["session_50"],
+      expect.any(String),
+      undefined,
+    );
+    expect(preflightWorkMessages).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  ["STORAGE_NOT_LIVE", "ARCHIVED", "runs.chatStorageArchived", "REFRESH"],
+  ["STORAGE_NOT_LIVE", "PURGED", "runs.chatStoragePurged", "START_NEW"],
+  [
+    "SESSION_ACCOUNT_UNAVAILABLE",
+    "LIVE",
+    "runs.chatAccountUnavailable",
+    "REFRESH",
+  ],
+  ["EARLIER_EXECUTION", "LIVE", "runs.chatEarlierExecution", "REFRESH"],
+  ["UNSUPPORTED_NATIVE_VERSION", "LIVE", "runs.chatPriorVersion", "START_NEW"],
+  ["NO_SESSION_BLOCKER", "LIVE", "runs.chatNoContinuation", "START_NEW"],
+] as const)(
+  "показывает точную причину и действие продолжения для %s/%s",
+  async (reason, storageState, message, action) => {
+    const { state, platform } = await page(
+      reason === "EARLIER_EXECUTION" ? "QUEUED" : "SUCCEEDED",
+    );
+    const run = platform.runs.run_one;
+    if (!run) throw new Error("Synthetic run is missing");
+    readChatRecipient.mockResolvedValueOnce({
+      ...run,
+      nextActions: ["OPEN"],
+      sessionReadiness: { sessionRef: run.sessionRef, storageState, reason },
+    });
+    state.openActivity();
+
+    await vi.waitFor(() =>
+      expect(state.continuationNotice.value).toEqual({ message, action }),
+    );
+    if (action === "START_NEW") {
+      expect(state.startAgain.value).toEqual({
+        path: {
+          name: "new-run",
+          params: { projectRef: "project_one" },
+          query: { chat: "1", targetType: "AGENT", targetRef: "agent_one" },
+        },
+        label: "runs.new",
+      });
+      return;
+    }
+
+    await state.refreshContinuationTarget();
+    await vi.waitFor(() => {
+      expect(readChatRecipient).toHaveBeenCalledTimes(2);
+      expect(state.continuationNotice.value).toBeUndefined();
+    });
+  },
+);
+
+it.each([true, false])(
+  "показывает переход к точному окружению только при доступе к сотруднику: %s",
+  async (canViewAgent) => {
+    const { state, platform, send } = await page();
+    const run = platform.runs.run_one;
+    if (!run) throw new Error("Synthetic run is missing");
+    readChatRecipient.mockResolvedValueOnce({
+      ...run,
+      nextActions: ["OPEN"],
+      sessionReadiness: {
+        sessionRef: run.sessionRef,
+        storageState: "LIVE",
+        reason: "DEFAULT_ROLE_IMAGE_STALE",
+      },
+    });
+    loadAssignedAgent.mockReset();
+    if (canViewAgent) loadAssignedAgent.mockResolvedValue({});
+    else loadAssignedAgent.mockRejectedValue(new Error("Agent access denied"));
+    state.openActivity();
+    await vi.waitFor(() => {
+      expect(loadAssignedAgent).toHaveBeenCalledExactlyOnceWith(
+        "project_one",
+        "agent_one",
+        expect.any(AbortSignal),
+      );
+      expect(state.continuationNotice.value).toEqual({
+        message: "runtime.environmentDefaultImageStale",
+        action: canViewAgent ? "ENVIRONMENT" : "REFRESH",
+      });
+    });
+    expect(state.staleEnvironmentLink.value).toEqual(
+      canViewAgent
+        ? {
+            name: "agent",
+            params: { projectRef: "project_one", agentRef: "agent_one" },
+            query: { tab: "environment" },
+          }
+        : undefined,
+    );
+    state.turn.value = "Сохранённый черновик";
+    await state.continueRun();
+    expect(send).not.toHaveBeenCalled();
+    expect(state.turn.value).toBe("Сохранённый черновик");
+  },
+);
+
+it("предлагает новый запуск при сбое проверки доступа точной сессии даже с ADD_TURN", async () => {
+  const { state, platform } = await page("FAILED");
+  const run = platform.runs.run_one;
+  if (!run) throw new Error("Synthetic run is missing");
+  const failed = { ...run, safeErrorCode: "RUNTIME_DELIVERY_ACCESS_DENIED" };
+  platform.runs[run.ref] = failed;
+  readChatRecipient.mockResolvedValueOnce(failed);
+  state.openActivity();
+
+  await vi.waitFor(() =>
+    expect(state.continuationNotice.value).toEqual({
+      message: "serverMessages.RUNTIME_DELIVERY_ACCESS_DENIED",
+      action: "START_NEW",
+    }),
+  );
+  expect(state.startAgain.value).toMatchObject({
+    path: {
+      name: "new-run",
+      params: { projectRef: "project_one" },
+      query: { chat: "1", targetType: "AGENT", targetRef: "agent_one" },
+    },
+    label: "runs.new",
+  });
+  state.turn.value = "Черновик выбранной сессии";
+
+  await state.refreshContinuationTarget();
+  await vi.waitFor(() => {
+    expect(readChatRecipient).toHaveBeenCalledTimes(2);
+    expect(state.canAttachToTurn.value).toBe(true);
+    expect(state.continuationNotice.value).toBeUndefined();
+  });
+  expect(state.turn.value).toBe("Черновик выбранной сессии");
+});
+
+it("позволяет заново выбрать сессию из недоступного маршрута без отправки", async () => {
+  const { state, router, send } = await page();
+  await router.replace({ query: { chat: "1", sessionRef: "missing_session" } });
+
+  await vi.waitFor(() =>
+    expect(state.continuationNotice.value).toEqual({
+      message: "runs.chatSessionUnavailable",
+      action: "SESSIONS",
+    }),
+  );
+  expect(readChatRecipient).not.toHaveBeenCalled();
+  expect(state.startAgain.value).toBeUndefined();
+  state.showContinuationSessions();
+
+  await vi.waitFor(() => expect(readChatRecipient).toHaveBeenCalledOnce());
+  expect(router.currentRoute.value.query).toEqual({ chat: "1" });
+  expect(send).not.toHaveBeenCalled();
+});
+
 it("фиксирует текст до ожидания вложений и отклоняет повторный submit", async () => {
   const { state, send } = await page();
   state.openActivity();
@@ -149,11 +497,15 @@ it("фиксирует текст до ожидания вложений и от
   finish("attachments_one");
   await saving;
   expect(send).toHaveBeenCalledOnce();
-  expect(send).toHaveBeenCalledWith("session_one", {
-    runRef: "run_one",
-    task: "Первый текст",
-    attachmentSetRef: "attachments_one",
-  });
+  expect(send).toHaveBeenCalledWith(
+    "session_one",
+    {
+      runRef: "run_one",
+      task: "Первый текст",
+      attachmentSetRef: "attachments_one",
+    },
+    expect.any(String),
+  );
 });
 
 it("не отправляет continuation после смены Run во время finalize", async () => {
@@ -192,13 +544,17 @@ it("после отзыва права сбрасывает вложения и 
   });
   realtime.platformSequence++;
   await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(false));
-  expect(clear).toHaveBeenCalledOnce();
+  expect(clear).not.toHaveBeenCalled();
   await state.continueRun();
   expect(finalize).not.toHaveBeenCalled();
-  expect(send).toHaveBeenCalledWith("session_one", {
-    runRef: "run_one",
-    task: "Текст после отзыва",
-  });
+  expect(send).toHaveBeenCalledWith(
+    "session_one",
+    {
+      runRef: "run_one",
+      task: "Текст после отзыва",
+    },
+    expect.any(String),
+  );
 });
 
 it("сохраняет исходные version/comment решения при ожидании вложений", async () => {

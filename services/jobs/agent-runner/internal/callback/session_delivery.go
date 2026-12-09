@@ -1,0 +1,107 @@
+package callback
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+
+	"github.com/codex-k8s/kodex/libs/go/internalrpcauth"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/model"
+)
+
+// ClaimSessionDelivery requests one owner-claimed input using this execution's ticket and bindings.
+// ClaimSessionDelivery запрашивает одно намерение владельца с ticket и привязками текущего исполнения.
+func (client *Client) ClaimSessionDelivery(ctx context.Context, input model.Input) (runtimecontract.SessionDeliveryIntent, bool, error) {
+	response, err := client.sessionDeliveryRequest(ctx, input, "delivery-claim", nil)
+	if err != nil {
+		return runtimecontract.SessionDeliveryIntent{}, false, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusNoContent {
+		return runtimecontract.SessionDeliveryIntent{}, false, nil
+	}
+	var intent runtimecontract.SessionDeliveryIntent
+	raw, err := io.ReadAll(io.LimitReader(response.Body, runtimecontract.MaximumSessionDeliveryWireBytes+1))
+	defer clear(raw)
+	if err != nil || len(raw) > runtimecontract.MaximumSessionDeliveryWireBytes || response.StatusCode != http.StatusOK ||
+		internalrpcauth.DecodeStrictJSON(raw, &intent) != nil || intent.SessionRef != input.SessionRef || intent.ClaimToken == "" {
+		return runtimecontract.SessionDeliveryIntent{}, false, errors.New("owner session delivery claim was rejected")
+	}
+	return intent, true, nil
+}
+
+// ConfirmSessionDelivery submits a receipt for the exact owner claim without interpreting ambiguous HTTP responses.
+// ConfirmSessionDelivery отправляет квитанцию той же записи владельца, сохраняя неопределённость ответа HTTP.
+func (client *Client) ConfirmSessionDelivery(ctx context.Context, input model.Input, receipt runtimecontract.SessionDeliveryReceipt) error {
+	response, err := client.sessionDeliveryRequest(ctx, input, "delivery-receipt", receipt)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		return errors.New("owner session delivery receipt was rejected")
+	}
+	return nil
+}
+
+// ServeSessionDeliveryAccess resolves a bounded broker request via the exact execution ticket.
+// ServeSessionDeliveryAccess проверяет краткий запрос брокера с ticket текущего исполнения.
+func (client *Client) ServeSessionDeliveryAccess(writer http.ResponseWriter, request *http.Request, input model.Input) {
+	if request.Method != http.MethodPost || request.URL.RawQuery != "" || request.URL.RawPath != "" || request.URL.ForceQuery ||
+		request.URL.Path != "/v1/executions/"+input.LeaseRef+"/delivery-access" {
+		http.NotFound(writer, request)
+		return
+	}
+	var access runtimecontract.SessionDeliveryAccessRequest
+	raw, err := io.ReadAll(io.LimitReader(request.Body, 8<<10+1))
+	if err != nil || len(raw) > 8<<10 || internalrpcauth.DecodeStrictJSON(raw, &access) != nil || !access.Valid() {
+		http.Error(writer, "invalid model file authorization request", http.StatusBadRequest)
+		return
+	}
+	response, err := client.sessionDeliveryRequest(request.Context(), input, "delivery-access", access)
+	if err != nil {
+		http.Error(writer, "model file authorization is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer response.Body.Close()
+	switch response.StatusCode {
+	case http.StatusNoContent, http.StatusForbidden:
+		writer.WriteHeader(response.StatusCode)
+	default:
+		http.Error(writer, "model file authorization is unavailable", http.StatusServiceUnavailable)
+	}
+}
+
+// sessionDeliveryRequest posts to the exact callback path and does not inherit caller headers.
+// sessionDeliveryRequest отправляет запрос на точный callback path без пользовательских заголовков.
+func (client *Client) sessionDeliveryRequest(ctx context.Context, input model.Input, method string, payload any) (*http.Response, error) {
+	var raw []byte
+	if payload != nil {
+		var err error
+		raw, err = json.Marshal(payload)
+		if err != nil || len(raw) > 8<<10 {
+			return nil, errors.New("invalid session delivery receipt")
+		}
+		defer clear(raw)
+	}
+	endpoint := *client.base
+	endpoint.Path = "/v1/executions/" + url.PathEscape(input.LeaseRef) + "/" + method
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(raw))
+	if err != nil {
+		return nil, errors.New("invalid session delivery callback request")
+	}
+	request.Header.Set("Authorization", "Bearer "+client.token)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json")
+	bindExecutionHeaders(request, input, method)
+	response, err := client.http.Do(request)
+	if err != nil {
+		return nil, errors.New("session delivery callback is unavailable")
+	}
+	return response, nil
+}

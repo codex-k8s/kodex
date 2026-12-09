@@ -48,11 +48,10 @@ describe("NewRunPage layout", () => {
 
   it("передаёт выбор каналов для нового запуска и продолжения", () => {
     expect(source).toContain("readSubscription(ref, controller.signal)");
-    expect(
-      source.match(
-        /\.\.\.\(notificationSelection \? \{ notificationSelection \} : \{\}\)/g,
-      ),
-    ).toHaveLength(2);
+    expect(source).toContain(
+      "...(notificationSelection ? { notificationSelection } : {})",
+    );
+    expect(source.match(/\.\.\.attachmentsAndNotifications/g)).toHaveLength(2);
     expect(template).toContain("<NewRunNotificationChannels");
     expect(template.match(/{{ notificationSummary }}/g)).toHaveLength(2);
     expect(template).toContain("runs.newRun.configureNotifications");

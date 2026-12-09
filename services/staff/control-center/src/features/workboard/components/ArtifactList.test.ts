@@ -50,7 +50,7 @@ describe("ArtifactList bounded recent results", () => {
     );
   });
 
-  it("сохраняет все двадцать ссылок, включая служебные имена, без фиктивной пагинации", async () => {
+  it("сохраняет все двадцать карточек, включая служебные имена, без фиктивной пагинации", async () => {
     const artifacts = Array.from({ length: 20 }, (_, index) => artifact(index));
     const router = createRouter({
       history: createMemoryHistory(),
@@ -75,7 +75,6 @@ describe("ArtifactList bounded recent results", () => {
     const html = await renderToString(app);
     expect(html.match(/class="artifact-item"/g)).toHaveLength(20);
     for (const item of artifacts) {
-      expect(html).toContain(`artifactRef=${item.ref}`);
       expect(html).toContain(item.fileName);
     }
   });

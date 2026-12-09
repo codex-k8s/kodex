@@ -2,7 +2,9 @@ package imageinventory
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
@@ -49,6 +51,13 @@ func TestProbeHomeRejectsUnsafeTrees(t *testing.T) {
 			}
 			_ = os.Chmod(home, 0555)
 		},
+		"replace logger": func(t *testing.T, home string) {
+			logger := filepath.Join(home, probeLogPath)
+			parent := filepath.Dir(logger)
+			if os.Chmod(parent, 0700) != nil || os.Remove(logger) != nil || os.Symlink("/dev/zero", logger) != nil || os.Chmod(parent, 0555) != nil {
+				t.Fatal("cannot replace synthetic logger")
+			}
+		},
 		"oversized": func(t *testing.T, home string) {
 			_ = os.Chmod(home, 0700)
 			for index := range 33 {
@@ -94,5 +103,27 @@ func TestProbeHomeOnlyForOpenCode(t *testing.T) {
 	}
 	if probeNeedsHome("/tmp/opencode") {
 		t.Fatal("unregistered executable selected")
+	}
+}
+
+// TestPinnedNativeVersionInSealedHome proves the released executable can report its version in the
+// inventory layout. Host credentials and project files never become the probe environment.
+// TestPinnedNativeVersionInSealedHome проверяет версию релизного файла с закрытым HOME и пустым окружением проекта.
+func TestPinnedNativeVersionInSealedHome(t *testing.T) {
+	binary := os.Getenv("KODEX_TEST_OPENCODE_BINARY")
+	if binary == "" {
+		t.Skip("set KODEX_TEST_OPENCODE_BINARY to the pinned release executable")
+	}
+	home, cleanup, err := prepareProbeHome()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	command := exec.CommandContext(t.Context(), binary, "--version")
+	command.Dir = "/"
+	command.Env = []string{"HOME=" + home, "TMPDIR=" + home + "/tmp", "PATH=/usr/bin:/bin"}
+	version, err := command.CombinedOutput()
+	if err != nil || string(version) != "opencode v"+runtimecontract.OpenCodeVersion+"\n" {
+		t.Fatalf("pinned OpenCode version did not start in the sealed inventory HOME: %v / %q", err, strings.ReplaceAll(string(version), home, "<HOME>"))
 	}
 }

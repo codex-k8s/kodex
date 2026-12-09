@@ -100,6 +100,8 @@ beforeEach(() => {
   vi.stubGlobal("window", {
     setTimeout,
     clearTimeout,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
     location: { origin: "https://kodex.test" },
   });
   api.getRunGraph.mockResolvedValue({

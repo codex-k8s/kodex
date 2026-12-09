@@ -96,8 +96,8 @@ test("Допуск к настройке личной почты требует 
 });
 test("control-plane policy preserves exact bindings and excludes STT continuation",() => {
   const policy=buildServicePolicy(source,classification);
-  assert.equal(source.policy_revision,110);
-  assert.equal(policy.bindings.length,530);
+  assert.equal(source.policy_revision,121);
+  assert.equal(policy.bindings.length,546);
   for (const [operation, method, caller] of [
     ["platform.runtime.ssh-compose.claim", "/controlplane.v1.RuntimeWorkService/ClaimSSHComposeInvocations", "integration-gateway"],
     ["platform.runtime.ssh-compose.renew", "/controlplane.v1.RuntimeWorkService/RenewSSHComposeInvocation", "integration-gateway"],
@@ -120,8 +120,8 @@ test("control-plane policy preserves exact bindings and excludes STT continuatio
     assert.equal(bindings[0].actor_mode,"SERVICE_OWNER_RESOLVED");
     assert.equal(bindings[0].project_required,false);
   }
-  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,376);
-  assert.equal(policy.bindings.filter(b=>b.actor_mode==="SERVICE_OWNER_RESOLVED").length,154);
+  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,389);
+  assert.equal(policy.bindings.filter(b=>b.actor_mode==="SERVICE_OWNER_RESOLVED").length,157);
   for (const binding of policy.bindings.filter(b=>b.full_method.includes(".ManagedSSH"))) {
     assert.match(binding.operation_id,/^platform\.(integrations|runtime)\.ssh\./);
     assert.equal(binding.actor_mode,binding.operation_id.startsWith("platform.integrations.")?"USER_CREDENTIAL_REQUIRED":"SERVICE_OWNER_RESOLVED");
@@ -187,14 +187,42 @@ test("trusted controller READ pair cannot expand methods, caller or protected au
  ]) {
    const copy=structuredClone(classification), record=copy.operations.find(r=>r.trusted_binding && r.actor_mode==="SERVICE_OWNER_RESOLVED");
    mutate(record.trusted_binding); record.trusted_binding_sha256=bindingDigest(record.trusted_binding);
-   assert.throws(()=>buildServicePolicy(source,copy),/trusted controller read classification rejected/);
+   assert.throws(()=>buildServicePolicy(source,copy),/trusted operation classification rejected/);
  }
  const changed=structuredClone(source), record=classification.operations.find(r=>r.trusted_binding && r.actor_mode==="SERVICE_OWNER_RESOLVED");
  changed.policy.operation_bindings.push({...record.trusted_binding,target_spiffe_id:source.policy.operation_bindings.find(b=>b.target_workload_id==="control-plane").target_spiffe_id});
  assert.throws(()=>buildServicePolicy(changed,classification),/protected authority/);
 });
 
-test("trusted branding requires current browser credentials and exact gateway methods", () => {
+test("scanner settings require the exact trusted gateway operation", () => {
+  const operation = "platform.command.artifact-scanning.set";
+  const expected = {
+    operation_id: operation,
+    permission: operation,
+    full_method: "/controlplane.v1.PlatformCommandService/SetArtifactScanning",
+    caller_spiffe_id: "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
+    actor_mode: "USER_CREDENTIAL_REQUIRED",
+    project_required: false,
+  };
+  assert.deepEqual(buildServicePolicy(source, classification).bindings.filter(binding => binding.operation_id === operation), [expected]);
+  for (const [field, value] of [
+    ["full_method", "/controlplane.v1.PlatformCommandService/SetMaintenanceMode"],
+    ["caller_spiffe_id", "spiffe://kodex.local/ns/kodex-system/sa/runtime-controller"],
+    ["actor_mode", "SERVICE_OWNER_RESOLVED"],
+    ["project_required", true],
+  ]) {
+    const changed = structuredClone(classification);
+    const record = changed.operations.find(item => item.operation_id === operation);
+    record.trusted_binding[field] = value;
+    record.trusted_binding_sha256 = bindingDigest(record.trusted_binding);
+    assert.throws(() => buildServicePolicy(source, changed), /trusted operation classification rejected/);
+  }
+  const duplicated = structuredClone(source);
+  duplicated.policy.operation_bindings.push(expected);
+  assert.throws(() => buildServicePolicy(duplicated, classification), /protected authority/);
+});
+
+test("branding requires current browser credentials and exact gateway methods", () => {
   const local = buildServicePolicy(source, classification);
   for (const [operation, method] of [
     ["platform.query.branding.get", "/controlplane.v1.PlatformQueryService/GetBranding"],
@@ -210,14 +238,12 @@ test("trusted branding requires current browser credentials and exact gateway me
     }]);
     const changed = structuredClone(classification);
     const record = changed.operations.find(item => item.operation_id === operation);
-    record.trusted_binding.actor_mode = "SERVICE_OWNER_RESOLVED";
-    record.actor_mode = record.trusted_binding.actor_mode;
-    record.trusted_binding_sha256 = bindingDigest(record.trusted_binding);
-    assert.throws(() => buildServicePolicy(source, changed), /classification rejected/);
+    record.actor_mode = "SERVICE_OWNER_RESOLVED";
+    assert.throws(() => buildServicePolicy(source, changed), /actor classification rejected/);
   }
 });
 
-test("trusted personal Telegram requires browser credentials and an exact project", () => {
+test("personal Telegram requires browser credentials and an exact project", () => {
   const local = buildServicePolicy(source, classification);
   for (const [operation, method] of [
     ["platform.query.telegram-personal-destination.get", "/controlplane.v1.PlatformQueryService/GetPersonalTelegramDestination"],
@@ -232,11 +258,9 @@ test("trusted personal Telegram requires browser credentials and an exact projec
       actor_mode: "USER_CREDENTIAL_REQUIRED",
       project_required: true,
     }]);
-    const changed = structuredClone(classification);
-    const record = changed.operations.find(item => item.operation_id === operation);
-    record.trusted_binding.project_required = false;
-    record.trusted_binding_sha256 = bindingDigest(record.trusted_binding);
-    assert.throws(() => buildServicePolicy(source, changed), /classification rejected/);
+    const changed = structuredClone(source);
+    changed.policy.operation_bindings.find(item => item.operation_id === operation).project_required = false;
+    assert.throws(() => buildServicePolicy(changed, classification), /classification drift/);
   }
 });
 

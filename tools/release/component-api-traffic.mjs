@@ -3,11 +3,14 @@ import {isWorkflowFileProvenanceMigrationProfile,workflowFileProvenanceMigration
 import {readPersonalIntegrationsPinnedAuthority} from './personal-integrations-executor-source.mjs';
 import {isPersonalIntegrationsMigrationProfile,requirePersonalIntegrationsDeliveryPrerequisite} from './personal-integrations-migration-contract.mjs';
 import {execFileSync} from 'node:child_process';
+import {existsSync} from 'node:fs';
+import {setTimeout as delay} from 'node:timers/promises';
 import {resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {fingerprint,withPrivatePatchFile} from './scoped-release.mjs';
 import {catalogPolicyTransition,authorityPolicyTransitionConfiguration,authorityPolicyReadbackContract} from './authority-catalog-transition.mjs';
 import {telegramPolicyTransition} from './authority-telegram-transition.mjs';
+import {workChatAuthorityTransition} from './authority-work-chat-transition.mjs';
 import {resolveTelegramExecutorSource} from './telegram-executor-source.mjs';
 import {resolvePersonalIntegrationsExecutorSource,migrationInspectTimeoutMs} from './personal-integrations-executor-source.mjs';
 import {readPrivateJSON} from '../../infra/public-ingress/edge-plan.mjs';
@@ -83,6 +86,8 @@ function validateTerminal(proof,plan,now=Date.now()){
     digest(proof.authorityTargetSHA256)&&proof.authorityTargetSHA256!==proof.targetSHA256,
     'COMPONENT_API_TRAFFIC_AUTHORITY_TERMINAL_REQUIRED');
   const configuration=authorityPolicyTransitionConfiguration(plan.authorityTransition??catalogPolicyTransition);
+  requireValue(plan.authorityTransition===workChatAuthorityTransition?uuid(proof.projectionUID):proof.projectionUID===undefined,
+    'COMPONENT_API_TRAFFIC_AUTHORITY_PROJECTION_REQUIRED');
   requireValue(proof.policyRevision===configuration.desiredRevision&&uuid(proof.operationID)&&proof.targetSHA256===fingerprint(plan.target)&&
     proof.trafficPlanSHA256===plan.previousIsolationSHA256&&proof.serviceUID===plan.serviceUID&&
     Object.entries(readers).every(([key,value])=>proof[key]===value)&&Number.isSafeInteger(proof.actualReadbackCount)&&proof.actualReadbackCount>=readers.expectedReadbackCount&&proof.actualReadbackCount<=384&&
@@ -93,7 +98,7 @@ function validateTerminal(proof,plan,now=Date.now()){
 }
 function validate(plan){
   requireValue(!(plan?.migrationRestore||plan?.migrationRestoreProfile)||plan.authorityTransition===undefined,'COMPONENT_API_TRAFFIC_MIGRATION_PROFILE_INVALID');
-  requireValue(plan?.authorityTransition===undefined||plan.authorityTransition===telegramPolicyTransition,'COMPONENT_API_TRAFFIC_AUTHORITY_PROFILE_INVALID');
+  requireValue(plan?.authorityTransition===undefined||[telegramPolicyTransition,workChatAuthorityTransition].includes(plan.authorityTransition),'COMPONENT_API_TRAFFIC_AUTHORITY_PROFILE_INVALID');
   requireValue(plan?.schema==='kodex.component-api-traffic-plan/v1'&&['isolate','restore'].includes(plan.action)&&
     /^[a-f0-9]{40}$/.test(plan.sourceSHA??'')&&uuid(plan.maintenanceID)&&uuid(plan.serviceUID)&&/^[a-f0-9]{64}$/.test(plan.closePlanSHA256??'')&&
     plan.target?.schema==='kodex.portable-runner-target/v1'&&plan.target.resources?.some(r=>r.apiVersion==='v1'&&r.kind==='Service'&&r.name===name&&r.uid===plan.serviceUID)&&
@@ -206,7 +211,7 @@ export function planComponentAPITraffic({service,deployment,resources,target,obs
       'COMPONENT_API_TRAFFIC_READY_API_REQUIRED');
   }
   const plan={schema:'kodex.component-api-traffic-plan/v1',action,sourceSHA,target,maintenanceID:proof.maintenanceID,closePlanSHA256:proof.planSHA256,
-    ...(profile===telegramPolicyTransition?{authorityTransition:profile}:{}),
+    ...(profile===catalogPolicyTransition?{}:{authorityTransition:profile}),
     serviceUID:service.metadata.uid,beforeResourceVersion:service.metadata.resourceVersion,beforeSpec:structuredClone(service.spec),afterSpec:structuredClone(service.spec),
     beforeAnnotations:{...service.metadata.annotations},afterAnnotations:{...service.metadata.annotations},
     ...(adoptedIsolation?{adoptedIsolation}:{}),
@@ -262,11 +267,27 @@ export function componentAPITrafficStep({phase,plan,journal,get,slices,pods,gate
   return componentAPITrafficStep({phase:'status',plan,journal,get,slices,pods,gate,patch});
 }
 
+// Оператор отдельно запускает заранее закреплённый status Job после дорогой инвентаризации.
+async function waitForWorkChatStatus(path,intentID){
+  process.stderr.write(JSON.stringify({status:'WAITING_FOR_AUTHORITY_STATUS',intentID})+'\n');
+  const deadline=performance.now()+90000;
+  while(performance.now()<deadline){
+    if(existsSync(path)){
+      const events=readAuthorityPrivateText(path).split('\n').filter(Boolean).map(parseAuthorityPrivateJSON);
+      requireValue(events.every(row=>row.intentID===intentID)&&!events.some(row=>row.status==='FAILED'),
+        'WORK_CHAT_STATUS_WAIT_REJECTED');
+      if(events.some(row=>row.status==='SUCCEEDED'))return events;
+    }
+    await delay(250);
+  }
+  throw Error('WORK_CHAT_STATUS_WAIT_TIMEOUT');
+}
+
 async function main(args){
   const phase=args.shift(),options={};
   while(args.length){const k=args.shift();requireValue(['--action','--target','--plan','--evidence','--closed-plan','--closed-evidence',
     '--isolation-plan','--isolation-evidence','--authority-plan','--authority-evidence','--authority-status-plan','--authority-status-evidence',
-    '--approved-plan-sha','--kubeconfig','--context','--predecessor-executor-sha','--policy-transition','--authority-executor-sha','--authority-source-equivalent-sha','--migration-profile','--migration-source-sha','--migration-plan','--migration-evidence','--workflow-file-backup-stop-plan',
+    '--approved-plan-sha','--await-authority-status','--kubeconfig','--context','--predecessor-executor-sha','--policy-transition','--authority-executor-sha','--authority-source-equivalent-sha','--migration-profile','--migration-source-sha','--migration-plan','--migration-evidence','--workflow-file-backup-stop-plan',
     '--workflow-file-isolation-evidence','--workflow-file-unbound','--adopt-personal-isolation','--api-open-plan','--api-open-evidence','--application-source','--application-revision','--telegram-port-repair-plan','--telegram-port-repair-executor-sha'].includes(k)&&!Object.hasOwn(options,k)&&args.length,
     'COMPONENT_API_TRAFFIC_ARGUMENTS_INVALID');options[k]=args.shift();}
   requireValue(['plan','apply','status'].includes(phase)&&options['--plan']&&options['--closed-plan']&&options['--closed-evidence']&&
@@ -313,6 +334,10 @@ async function main(args){
   requireValue(!options['--telegram-port-repair-executor-sha']||selected&&options['--telegram-port-repair-plan']||options['--telegram-port-repair-executor-sha']===retained?.sourceCompatibility?.repairExecutor?.executorRevision,'TELEGRAM_EXECUTOR_SOURCE_REJECTED');
   requireValue(!options['--telegram-port-repair-plan']||selected||options['--telegram-port-repair-plan']===retained?.sourceCompatibility?.telegramPortRepair?.planPath,'TELEGRAM_EXECUTOR_SOURCE_REJECTED');
   const profile=options['--policy-transition']??retained?.authorityTransition;
+  const awaitAuthorityStatus=options['--await-authority-status'];
+  requireValue(awaitAuthorityStatus===undefined||awaitAuthorityStatus==='true'&&profile===workChatAuthorityTransition&&
+    (phase==='plan'&&options['--action']==='restore'||phase==='apply'&&retained?.action==='restore'),
+    'WORK_CHAT_STATUS_WAIT_SCOPE_REJECTED');
   const personalExecutorProfile=isPersonalIntegrationsMigrationProfile(options['--migration-profile']??retained?.migrationRestoreProfile);
   requireValue(!personalExecutorProfile||!options['--telegram-port-repair-plan']&&!options['--telegram-port-repair-executor-sha'],'PERSONAL_INTEGRATIONS_EXECUTOR_SOURCE_REJECTED');
   requireValue(!selected||phase==='plan'&&options['--action']==='restore'&&(profile===telegramPolicyTransition||personalExecutorProfile),'TELEGRAM_EXECUTOR_SOURCE_REJECTED');
@@ -334,7 +359,7 @@ async function main(args){
     requireValue(options['--isolation-evidence'],'COMPONENT_API_TRAFFIC_ARGUMENTS_INVALID');
     const plan=await readPrivateJSON(resolve(options['--isolation-plan']));previous={plan,events:readEvidence(options['--isolation-evidence'],header(plan))};
   }else requireValue(!options['--isolation-evidence'],'COMPONENT_API_TRAFFIC_ARGUMENTS_INVALID');
-  let terminal,verifiedPersonalAPI,rotationPlan,handoffWitness;
+  let terminal,verifiedPersonalAPI,verifiedWorkChatAPI,rotationPlan,handoffWitness;
   const readBaseline=expected=>{
     requireValue(options['--authority-plan']&&options['--authority-evidence']&&!options['--authority-status-plan']&&!options['--authority-status-evidence'],
       'COMPONENT_API_TRAFFIC_BASELINE_INPUT_REQUIRED');
@@ -420,30 +445,38 @@ async function main(args){
     }
     requireValue(['--authority-plan','--authority-evidence','--authority-status-plan','--authority-status-evidence'].every(k=>options[k]),
       'COMPONENT_API_TRAFFIC_AUTHORITY_TERMINAL_REQUIRED');
-    const {readCatalogAuthorityTerminal,readTelegramAuthorityTerminal}=await import('./authority-rotation-transition.mjs');
+    const {readCatalogAuthorityTerminal,readTelegramAuthorityTerminal,readWorkChatAuthorityTerminal}=await import('./authority-rotation-transition.mjs');
     const profile=previous?.plan?.authorityTransition??catalogPolicyTransition;
-    const readTerminal=profile===telegramPolicyTransition?readTelegramAuthorityTerminal:readCatalogAuthorityTerminal;
+    const readTerminal=profile===workChatAuthorityTransition?readWorkChatAuthorityTerminal
+      :profile===telegramPolicyTransition?readTelegramAuthorityTerminal:readCatalogAuthorityTerminal;
     requireValue(typeof readTerminal==='function','COMPONENT_API_TRAFFIC_AUTHORITY_TERMINAL_REQUIRED');
     const plan=readAuthorityPrivateJSON(options['--authority-plan']),freshPlan=readAuthorityPrivateJSON(options['--authority-status-plan']);
     requireValue(plan.policyTransition?.profile===profile&&plan.context===options['--context']&&plan.kubeconfig===options['--kubeconfig'],
       'COMPONENT_API_TRAFFIC_AUTHORITY_SOURCE_CHANGED');
     verifyAuthorityObserverSource(plan.revision,sourceSHA,authorityExecutorSHA,
       (old,current)=>run('git',['merge-base','--is-ancestor',old,current]));
-    return readTerminal({plan,freshPlan,
+    const statusPath=options['--authority-status-evidence'];
+    const statusEvidence=awaitAuthorityStatus?{readFreshEvents:()=>waitForWorkChatStatus(statusPath,freshPlan.intentID)}:
+      {freshEvents:readAuthorityPrivateText(statusPath).split('\n').filter(Boolean).map(parseAuthorityPrivateJSON)};
+    return readTerminal({plan,freshPlan,...statusEvidence,
       events:readAuthorityPrivateText(options['--authority-evidence']).split('\n').filter(Boolean).map(parseAuthorityPrivateJSON),
-      freshEvents:readAuthorityPrivateText(options['--authority-status-evidence']).split('\n').filter(Boolean).map(parseAuthorityPrivateJSON),
       // Getter сам читает актуальный admission и сверяет с исходным proof.
       // Второй полный inventory здесь не добавляет отдельной границы authority.
-      admissionProof:plan.maintenance.proof},kube);
+      admissionProof:plan.maintenance.proof},kube,{onVerifiedWorkChatAPI:snapshot=>{verifiedWorkChatAPI=snapshot;}});
   };
   const build=(target,action)=>{
     const d=deployment(),currentService=service();
     const personal=action==='restore'&&isPersonalIntegrationsMigrationProfile(migrationProfile);
     if(personal)requireValue(verifiedPersonalAPI&&same(d,verifiedPersonalAPI.deployment)&&same(currentService,verifiedPersonalAPI.isolation.service),
       'PERSONAL_INTEGRATIONS_API_TERMINAL_CHANGED');
-    // Exact OPEN inventory уже подтверждён вместе со свежим owner proof.
-    // CAS повторно читает Deployment, Service и его isolation endpoints.
-    const resources=personal?verifiedPersonalAPI.resources:readComponentServingInventory(kube,name,d.metadata.uid);
+    const workChat=action==='restore'&&profile===workChatAuthorityTransition;
+    if(workChat)requireValue(verifiedWorkChatAPI&&same(d,verifiedWorkChatAPI.deployment),
+      'WORK_CHAT_API_TERMINAL_CHANGED');
+    // Inventory обоих Deployment читается в одной проверке перед возвратом трафика.
+    // CAS повторно проверяет Deployment, Service и EndpointSlice.
+    const verified=personal?verifiedPersonalAPI:workChat?verifiedWorkChatAPI:undefined;
+    const resources=verified?.resources??readComponentServingInventory(kube,name,d.metadata.uid,{
+      batchScopedReads:profile===workChatAuthorityTransition});
     return {...planComponentAPITraffic({service:currentService,deployment:d,resources,
       target,observed,sourceSHA,action,closed,authorityTransition:profile,previous:previous?{...previous,slices:slices(),pods:pods(previous.plan)}:undefined,terminal,authorityExecutorSHA,authoritySourceEquivalentSHA,handoffWitness,
       ...(action==='isolate'?{migrationRestore:routineIsolation}:migrationProfile?{migrationRestoreProfile:migrationProfile,migrationSourceSHA}:{})}),...(sourceCompatibility?{sourceCompatibility}:{})};

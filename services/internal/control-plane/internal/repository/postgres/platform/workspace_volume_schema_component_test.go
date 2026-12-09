@@ -17,14 +17,65 @@ import (
 // workflowFileProvenanceFixtureVersion выбирает установленную схему с точным доказательством каталога поставки.
 const workflowFileProvenanceFixtureVersion int64 = 20261121000200
 
-// currentWorkspaceFixtureVersion закрепляет полную актуальную историю миграций в одноразовой базе.
-const currentWorkspaceFixtureVersion int64 = 20261209000100
+// runtimeImagePurgeFixtureVersion selects the migration history after closing the image-preparation purge graph.
+// runtimeImagePurgeFixtureVersion выбирает историю миграций после замыкания графа удаления подготовки образа.
+const runtimeImagePurgeFixtureVersion int64 = 20261206000100
 
-// currentWorkspaceCatalogPinJSON stores the exact disposable catalog and history pins shared with the PostgreSQL harness.
-// currentWorkspaceCatalogPinJSON хранит точные отпечатки одноразовой схемы и истории для общей оснастки PostgreSQL.
+// workflowConfluenceFixtureVersion pins the published workflow effect schema without chat tables.
+// workflowConfluenceFixtureVersion закрепляет опубликованную схему эффектов процесса до добавления чатов.
+const workflowConfluenceFixtureVersion int64 = 20261209000100
+
+// chatDeliveryFixtureVersion selects the full migration history including the chat delivery graph.
+// chatDeliveryFixtureVersion выбирает полную историю миграций с графом доставки сообщений.
+const chatDeliveryFixtureVersion int64 = 20261209000400
+
+// chatResumeFixtureVersion selects the schema that supports explicit and automatic session resume.
+// chatResumeFixtureVersion выбирает схему явного и автоматического возобновления сессий.
+const chatResumeFixtureVersion int64 = 20261209000500
+
+// chatPinsFixtureVersion selects the merged schema with the published Confluence effects and chat pins.
+// chatPinsFixtureVersion выбирает объединённую схему с опубликованными эффектами Confluence и закреплениями.
+const chatPinsFixtureVersion int64 = 20261209000600
+
+// workMessageCancelFixtureVersion selects the schema that preserves uncertain cancellation outcomes.
+// workMessageCancelFixtureVersion выбирает схему с отдельной причиной неопределённой отмены.
+const workMessageCancelFixtureVersion int64 = 20261209000700
+
+// imagePurgeCatalogPinJSON stores the exact catalog and history of the image-preparation predecessor.
+// imagePurgeCatalogPinJSON хранит точные каталог и историю предшествующей схемы подготовки образа.
+//
+//go:embed testdata/image_purge_workspace_catalog.json
+var imagePurgeCatalogPinJSON []byte
+
+// confluenceCatalogPinJSON stores the exact published Confluence schema and Goose history.
+// confluenceCatalogPinJSON хранит точные опубликованные схему Confluence и историю Goose.
 //
 //go:embed testdata/current_workspace_catalog.json
-var currentWorkspaceCatalogPinJSON []byte
+var confluenceCatalogPinJSON []byte
+
+// chatWorkspaceCatalogPinJSON stores the exact current catalog and history used by the PostgreSQL harness.
+// chatWorkspaceCatalogPinJSON хранит точные актуальные каталог и историю для оснастки PostgreSQL.
+//
+//go:embed testdata/chat_workspace_catalog.json
+var chatWorkspaceCatalogPinJSON []byte
+
+// chatResumeCatalogPinJSON stores the exact resume schema and history shared with the harness.
+// chatResumeCatalogPinJSON хранит точные схему и историю возобновления для общей оснастки.
+//
+//go:embed testdata/chat_resume_workspace_catalog.json
+var chatResumeCatalogPinJSON []byte
+
+// chatPinsCatalogPinJSON stores the exact merged head under both backup privilege profiles.
+// chatPinsCatalogPinJSON хранит точную итоговую схему для двух профилей резервного копирования.
+//
+//go:embed testdata/chat_pins_workspace_catalog.json
+var chatPinsCatalogPinJSON []byte
+
+// workMessageCancelCatalogPinJSON stores the cancellation schema under the two backup privilege profiles.
+// workMessageCancelCatalogPinJSON хранит схему отмены для двух профилей резервного копирования.
+//
+//go:embed testdata/work_message_cancel_workspace_catalog.json
+var workMessageCancelCatalogPinJSON []byte
 
 // queryCurrentWorkspaceHistoryDigest reads the ordered Goose history identity without changing catalogue or owner state.
 // queryCurrentWorkspaceHistoryDigest читает отпечаток упорядоченной истории Goose без изменения каталога или состояния владельца.
@@ -41,12 +92,29 @@ type workspaceCatalogPin struct {
 	HistoryDigest       string `json:"historyDigest"`
 }
 
-// currentWorkspaceCatalogPin validates the immutable fixture before any of its digests can attest a schema.
-// currentWorkspaceCatalogPin проверяет неизменяемую фикстуру до использования её отпечатков для доказательства схемы.
-func currentWorkspaceCatalogPin(t *testing.T) workspaceCatalogPin {
+// readWorkspaceCatalogPin validates the fixture for one exact migration before using its digests.
+// readWorkspaceCatalogPin проверяет фикстуру точной миграции до использования её отпечатков.
+func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 	t.Helper()
+	var raw []byte
+	switch version {
+	case runtimeImagePurgeFixtureVersion:
+		raw = imagePurgeCatalogPinJSON
+	case workflowConfluenceFixtureVersion:
+		raw = confluenceCatalogPinJSON
+	case chatDeliveryFixtureVersion:
+		raw = chatWorkspaceCatalogPinJSON
+	case chatResumeFixtureVersion:
+		raw = chatResumeCatalogPinJSON
+	case chatPinsFixtureVersion:
+		raw = chatPinsCatalogPinJSON
+	case workMessageCancelFixtureVersion:
+		raw = workMessageCancelCatalogPinJSON
+	default:
+		t.Fatal("workspace catalog fixture version is unknown")
+	}
 	var pin workspaceCatalogPin
-	if err := json.Unmarshal(currentWorkspaceCatalogPinJSON, &pin); err != nil || pin.Version != currentWorkspaceFixtureVersion {
+	if err := json.Unmarshal(raw, &pin); err != nil || pin.Version != version {
 		t.Fatal("current workspace catalog fixture is invalid", err)
 	}
 	for _, digest := range []string{pin.CatalogDigest, pin.BackupCatalogDigest, pin.HistoryDigest} {
@@ -60,10 +128,12 @@ func currentWorkspaceCatalogPin(t *testing.T) workspaceCatalogPin {
 	return pin
 }
 
-// usesWorkspaceReleaseCatalog selects only the two registered fixtures verified through the full catalogue projection.
-// usesWorkspaceReleaseCatalog выбирает только две зарегистрированные фикстуры, проверяемые по полному каталогу.
+// usesWorkspaceReleaseCatalog identifies registered fixtures whose whole catalogue can be verified.
+// usesWorkspaceReleaseCatalog выбирает зарегистрированные фикстуры с проверкой полного каталога.
 func usesWorkspaceReleaseCatalog(version int64) bool {
-	return version == workflowFileProvenanceFixtureVersion || version == currentWorkspaceFixtureVersion
+	return version == workflowFileProvenanceFixtureVersion || version == runtimeImagePurgeFixtureVersion ||
+		version == workflowConfluenceFixtureVersion || version == chatDeliveryFixtureVersion ||
+		version == chatResumeFixtureVersion || version == chatPinsFixtureVersion || version == workMessageCancelFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.
@@ -73,10 +143,7 @@ func matchesWorkspaceReleaseCatalog(t *testing.T, proof map[string]any, version 
 	if version == workflowFileProvenanceFixtureVersion {
 		return proof["schemaMatches"] == true
 	}
-	if version != currentWorkspaceFixtureVersion {
-		t.Fatal("workspace catalog fixture version is unknown")
-	}
-	pin := currentWorkspaceCatalogPin(t)
+	pin := readWorkspaceCatalogPin(t, version)
 	want := pin.CatalogDigest
 	if backup {
 		want = pin.BackupCatalogDigest
@@ -99,14 +166,12 @@ func matchesWorkspaceReleaseHistory(t *testing.T, ctx context.Context, conn *pgx
 	if version == workflowFileProvenanceFixtureVersion {
 		return proof["historyMatches"] == true
 	}
-	if version != currentWorkspaceFixtureVersion {
-		t.Fatal("workspace history fixture version is unknown")
-	}
+	pin := readWorkspaceCatalogPin(t, version)
 	var actual string
 	if err := conn.QueryRow(ctx, queryCurrentWorkspaceHistoryDigest).Scan(&actual); err != nil {
 		t.Fatal("read current disposable workspace history", err)
 	}
-	return actual == currentWorkspaceCatalogPin(t).HistoryDigest
+	return actual == pin.HistoryDigest
 }
 
 // readComponentSchemaProof reads one bounded JSON row from trusted schema-proof SQL on a disposable database.
@@ -256,7 +321,8 @@ func workspaceComponentSchemaVersion(t *testing.T, ctx context.Context, conn *pg
 	switch version {
 	case 20261027000100, 20261028000100, 20261029000100, 20261029000200, 20261029000300, 20261030000100,
 		20261105000100, 20261106000100, 20261107000100, 20261108000100, 20261109000100, 20261110000100, 20261110000200, 20261111000100, 20261111000200, 20261112000100, 20261113000100,
-		workflowFileProvenanceFixtureVersion, currentWorkspaceFixtureVersion:
+		workflowFileProvenanceFixtureVersion, runtimeImagePurgeFixtureVersion, workflowConfluenceFixtureVersion,
+		chatDeliveryFixtureVersion, chatResumeFixtureVersion, chatPinsFixtureVersion:
 	default:
 		t.Fatal("unregistered disposable workspace schema")
 	}

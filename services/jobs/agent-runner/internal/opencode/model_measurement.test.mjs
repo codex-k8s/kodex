@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import plugin from "./tool_identity.mjs";
+import { measuredModelRequest } from "./model_measurement.mjs";
 
 // Внешняя модель заменена контролируемым fetch только для проверки границ wrapper.
 // Отдельный native harness проверяет этот же hook внутри настоящего pinned OpenCode.
 async function fixture(api, send, run) {
-  const previous = { ...process.env }, previousFetch = globalThis.fetch;
+  const keys = ["KODEX_MODEL_MEASUREMENT_URL", "KODEX_MCP_PROXY_TOKEN", "KODEX_NATIVE_REVISION"];
+  const previous = Object.fromEntries(keys.map(key => [key, process.env[key]])), previousFetch = globalThis.fetch;
   const reports = [];
   const paths = { CHAT_COMPLETIONS: "/chat/completions", RESPONSES: "/responses", MESSAGES: "/messages" };
-  process.env.KODEX_MODEL_TRANSPORT = JSON.stringify({ provider_id: "synthetic", model_id: "tiny", base_url: "https://model.example.invalid/v1", api, route_kind: "DIRECT" });
   process.env.KODEX_MODEL_MEASUREMENT_URL = "http://127.0.0.1:19001/model-measurements";
   process.env.KODEX_MCP_PROXY_TOKEN = "a".repeat(64);
   process.env.KODEX_NATIVE_REVISION = "b".repeat(64);
@@ -19,16 +19,12 @@ async function fixture(api, send, run) {
     return new Response(null, { status: 204 });
   };
   try {
-    const hooks = await plugin();
-    const configuration = { provider: { synthetic: { options: { baseURL: "https://model.example.invalid/v1", fetch: send }, models: { tiny: {} } } } };
-    await hooks.config(configuration);
-    const headers = { headers: {} };
-    await hooks["chat.headers"]({agent:"compaction"}, headers);
-    const request = () => configuration.provider.synthetic.options.fetch("https://model.example.invalid/v1"+paths[api], { method:"POST", headers:headers.headers, body:JSON.stringify({ model:"tiny", stream:true }) });
+    const request = () => measuredModelRequest(send, "https://model.example.invalid/v1" + paths[api],
+      { method: "POST", headers: new Headers(), body: JSON.stringify({ model: "tiny", stream: true }) }, api, "COMPACTION");
     await run(request,reports);
   } finally {
     globalThis.fetch = previousFetch;
-    for (const key of ["KODEX_MODEL_TRANSPORT","KODEX_MODEL_MEASUREMENT_URL","KODEX_MCP_PROXY_TOKEN","KODEX_NATIVE_REVISION"]) {
+    for (const key of keys) {
       if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key];
     }
   }

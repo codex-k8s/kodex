@@ -85,7 +85,10 @@ Canonical consumers могут читать policy через exact immutable `c
 переходом она перебазируется штатным `provider_sandbox_profile.reconcile_policy` на policy,
 выбранную admission-controller. Сохраняется прежнее явное значение AppArmor,
 обновляются exact source digest, node readback image, runtime env/marker и Deny
-binding. Историческая image policy и её Jobs остаются неизменными. Промежуточный
+binding. Если включена подготовка образов, остановленный runtime-controller
+получает новый default runner вместе с новой runtime-проекцией. Его startup
+проверяет exact image в dry-run Pod под тем же Deny binding. Историческая
+image policy и её Jobs остаются неизменными. Промежуточный
 default readback не заменяет итоговый portable readback всей проекции; старый
 source или расходящиеся env/binding считаются drift.
 
@@ -94,8 +97,14 @@ Live-перенос выполняет `tools/install/provider_sandbox_transitio
 фактические старую и новую immutable policy, выбранный image-admission-controller,
 старую runtime-проекцию, runtime-controller, Deny binding и installation profile.
 Candidate получается только через `provider_sandbox_profile.py --reconcile-policy`;
-оба SHA закрепляются до `plan`. Профиль AppArmor при этом сохраняется. Другой
-image, sidecar, policy payload или дополнительный объект не входит в delta.
+оба SHA закрепляются до `plan`. При подготовке образов включите точную
+immutable ConfigMap прежнего default, если ссылка отличается от старой policy.
+После готовности runtime-controller `default-runner-transition.mjs` повторно
+проверяет согласованность проекции, обновляет Control Plane и подтверждает его
+стабилизацию. При откате держите API закрытым. Дождитесь завершения активных
+аренд и остановки Pod runtime-controller. Восстановите согласованные прежние
+binding и default runner в остановленном шаблоне, затем прежний default Control
+Plane. Подтвердите его стабилизацию перед возвращением реплик и трафика.
 
 После forward migration начальный installation profile может сохранять прежние
 schema heads. В этом случае передаются `--schema-heads-file` и
@@ -123,10 +132,9 @@ container и активный volume grant закрывают следующий
 Журнал хранит исходный UID и отклоняет новые и подменённые записи.
 Проверена официальная документация
 [Kubernetes Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/).
-При потерянном ответе используются прежний журнал,
-`readback`, затем явный `apply --resume --maintenance-confirmed`; stop/create не
-повторяются по одному отсутствующему ACK. После PASS выполняется отдельный
-`default-runner-transition.mjs`; он заново проверяет согласованность проекции.
+При потерянном ответе используйте прежний журнал, `readback` и явный
+`apply --resume --maintenance-confirmed`. Перед повторением остановки или
+создания проверьте фактическое состояние.
 
 Stop/ready читают lineage по исходному UID Deployment. Замена объекта до bridge
 или между CAS и readback закрывает операцию без перепривязки inventory.

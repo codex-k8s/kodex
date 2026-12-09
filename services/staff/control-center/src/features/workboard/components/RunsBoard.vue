@@ -1,295 +1,252 @@
 <script setup lang="ts">
-import { ArrowRight } from "@lucide/vue";
-import { computed, shallowRef } from "vue";
+import { ArrowRight, ChevronDown, ChevronRight } from "@lucide/vue";
+import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-
-import {
-  groupRuns,
-  runDefaultTaskTitleKey,
-  runListSummary,
-  type RunLane,
-} from "@/features/workboard/model";
-import type { AppProblem } from "@/shared/api/problem";
-import type { Run } from "@/shared/api/generated/openapi/types.gen";
-import { runPath } from "@/shared/routes";
-import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
+import type { LogicalWork } from "@/shared/api/generated/openapi/types.gen";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
-import SafeSummary from "@/shared/ui/SafeSummary.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
+import { logicalWorkPath } from "../logical-works";
 
 const props = defineProps<{
-  runs: Run[];
+  works: readonly LogicalWork[];
+  expanded: Readonly<Record<string, boolean>>;
+  projectNames?: Readonly<Record<string, string>>;
+  query?: string;
   hasMore?: boolean;
   loadingMore?: boolean;
-  preserveProject?: boolean;
-  columns?: Record<
-    RunLane,
-    { pageToken?: string; loading: boolean; problem?: AppProblem }
-  >;
 }>();
-const emit = defineEmits<{ more: [lane: RunLane] }>();
+const emit = defineEmits<{ more: []; expand: [ref: string, value: boolean] }>();
 const { locale, t } = useI18n();
-const dateFormatter = computed(
+const formatter = computed(
   () =>
     new Intl.DateTimeFormat(locale.value, {
       dateStyle: "medium",
       timeStyle: "short",
     }),
 );
-const lanes = computed(() => groupRuns(props.runs));
-const order: RunLane[] = ["QUEUED", "RUNNING", "WAITING_HUMAN", "TERMINAL"];
-const scrollRoot = shallowRef<HTMLElement | null>(null);
-const laneSentinels = Object.fromEntries(
-  order.map((lane) => [lane, shallowRef<HTMLElement | null>(null)]),
-) as Record<RunLane, ReturnType<typeof shallowRef<HTMLElement | null>>>;
-
-function canLoad(lane: RunLane): boolean {
-  const column = props.columns?.[lane];
-  return column
-    ? Boolean(column.pageToken) && !column.loading && !column.problem
-    : props.hasMore && !props.loadingMore;
+function isExpanded(work: LogicalWork): boolean {
+  return props.expanded[work.rootRunRef] ?? Boolean(props.query?.trim());
 }
-
-const visibleOrder = computed(() =>
-  order.filter((lane) => lanes.value[lane].length > 0 || canLoad(lane)),
-);
-
 function formattedDate(value: string): string {
   const date = new Date(value);
-  return Number.isNaN(date.valueOf())
+  return Number.isNaN(date.getTime())
     ? t("common.noData")
-    : dateFormatter.value.format(date);
+    : formatter.value.format(date);
 }
-
-function link(run: Run): string {
-  return runPath(run.ref, props.preserveProject ? run.projectRef : undefined);
-}
-
-function runTitle(run: Run): string {
-  const key = runDefaultTaskTitleKey(run);
-  return key ? t(key) : run.title;
-}
-
-for (const lane of order)
-  useCursorInfiniteScroll({
-    root: scrollRoot,
-    sentinel: laneSentinels[lane],
-    enabled: () => canLoad(lane),
-    loadMore: () => emit("more", lane),
-  });
 </script>
 
 <template>
-  <div ref="scrollRoot" class="runs-board" tabindex="0">
+  <div class="runs-board" tabindex="0" :aria-label="t('runs.title')">
     <table class="runs-board__table">
       <thead>
         <tr>
-          <th>{{ t("common.name") }}</th>
-          <th>{{ t("common.target") }}</th>
-          <th>{{ t("common.source") }}</th>
-          <th>{{ t("common.status") }}</th>
-          <th>{{ t("runs.createdAt") }}</th>
-          <th>
+          <th scope="col">{{ t("common.name") }}</th>
+          <th scope="col">{{ t("common.target") }}</th>
+          <th scope="col">{{ t("workboard.initiator") }}</th>
+          <th scope="col">{{ t("common.status") }}</th>
+          <th scope="col">{{ t("chatNavigation.lastUsed") }}</th>
+          <th scope="col">
             <span class="sr-only">{{ t("common.actions") }}</span>
           </th>
         </tr>
       </thead>
-      <tbody v-for="lane in visibleOrder" :key="lane">
-        <tr class="runs-board__group">
-          <th colspan="6" scope="rowgroup">
-            {{ t(`workboard.lanes.${lane}`) }}
-            <span>{{ lanes[lane].length }}</span>
-          </th>
-        </tr>
-        <tr v-for="run in lanes[lane]" :key="run.ref" class="run-table__row">
-          <td>
+      <tbody v-for="work in works" :key="work.rootRunRef">
+        <tr class="run-table__row">
+          <th scope="row">
             <div class="runs-board__identity">
-              <EntityIcon kind="RUN" :size="16" />
-              <div>
-                <RouterLink :to="link(run)" :title="runTitle(run)">{{
-                  runTitle(run)
-                }}</RouterLink>
-                <SafeSummary
-                  :content="runListSummary(run)"
-                  :fallback="
-                    run.state === 'FAILED'
-                      ? t('workboard.runFailedSummary')
-                      : run.target.displayName
-                  "
+              <button
+                v-if="work.sessions.length"
+                class="icon-button runs-board__toggle"
+                type="button"
+                :aria-expanded="isExpanded(work)"
+                :aria-label="
+                  t(
+                    isExpanded(work)
+                      ? 'chatNavigation.collapse'
+                      : 'chatNavigation.expand',
+                    { name: work.title },
+                  )
+                "
+                @click="emit('expand', work.rootRunRef, !isExpanded(work))"
+              >
+                <ChevronDown
+                  v-if="isExpanded(work)"
+                  :size="17"
+                  aria-hidden="true"
                 />
+                <ChevronRight v-else :size="17" aria-hidden="true" />
+              </button>
+              <span v-else class="runs-board__toggle" aria-hidden="true" />
+              <EntityIcon kind="RUN" :size="16" />
+              <div class="runs-board__text">
+                <RouterLink :to="logicalWorkPath(work)" :title="work.title">{{
+                  work.title
+                }}</RouterLink>
+                <small
+                  v-if="work.projectRef && projectNames?.[work.projectRef]"
+                  >{{ projectNames[work.projectRef] }}</small
+                >
               </div>
             </div>
-          </td>
-          <td :title="run.target.displayName">
-            {{ run.target.displayName }}
-          </td>
+          </th>
           <td>
-            <div class="runs-board__source">
-              <span>{{ t(`runs.source.${run.source}`) }}</span>
-              <small :title="run.initiator.displayName">{{
-                run.initiator.displayName
-              }}</small>
+            <div class="runs-board__target" :title="work.target.displayName">
+              <EntityIcon
+                :kind="work.target.type === 'WORKFLOW' ? 'WORKFLOW' : 'AGENT'"
+                :size="14"
+              />
+              <span>{{ work.target.displayName }}</span>
             </div>
           </td>
-          <td><StatusBadge :state="run.state" /></td>
           <td>
-            <time :datetime="run.createdAt">{{
-              formattedDate(run.createdAt)
+            <div class="runs-board__text">
+              <span>{{ work.initiatorName }}</span>
+              <small>{{ t(`runs.source.${work.source}`) }}</small>
+            </div>
+          </td>
+          <td><StatusBadge :state="work.state" /></td>
+          <td>
+            <time :datetime="work.lastUsedAt">{{
+              formattedDate(work.lastUsedAt)
             }}</time>
           </td>
           <td>
             <RouterLink
-              :to="link(run)"
+              :to="logicalWorkPath(work, undefined, true)"
               class="button button--ghost runs-board__action"
-              :aria-label="`${t('common.open')}: ${runTitle(run)}`"
-              :title="t('common.open')"
+              :aria-label="
+                t('chatNavigation.openWorkChat', { name: work.title })
+              "
+              :title="t('chatNavigation.openWorkChat', { name: work.title })"
               ><ArrowRight :size="17" aria-hidden="true"
             /></RouterLink>
           </td>
         </tr>
-        <tr
-          v-if="canLoad(lane)"
-          class="runs-board__sentinel-row"
-          aria-hidden="true"
-        >
-          <td colspan="6">
-            <span
-              :ref="
-                (element) =>
-                  (laneSentinels[lane].value = element as HTMLElement | null)
-              "
-              class="runs-board__sentinel"
-            />
-          </td>
-        </tr>
+        <template v-if="isExpanded(work)">
+          <tr
+            v-for="child in work.sessions"
+            :key="child.sessionRef"
+            class="run-table__row run-table__row--session"
+          >
+            <th scope="row" class="runs-board__child">
+              <div class="runs-board__identity">
+                <EntityIcon kind="AGENT" :size="14" />
+                <RouterLink
+                  :to="logicalWorkPath(work, child.sessionRef)"
+                  :title="child.title"
+                  >{{ child.title }}</RouterLink
+                >
+              </div>
+            </th>
+            <td colspan="2" />
+            <td><StatusBadge :state="child.state" /></td>
+            <td>
+              <time :datetime="child.lastUsedAt">{{
+                formattedDate(child.lastUsedAt)
+              }}</time>
+            </td>
+            <td>
+              <RouterLink
+                :to="logicalWorkPath(work, child.sessionRef)"
+                class="button button--ghost runs-board__action"
+                :aria-label="`${t('common.open')}: ${child.title}`"
+                :title="t('common.open')"
+                ><ArrowRight :size="17" aria-hidden="true"
+              /></RouterLink>
+            </td>
+          </tr>
+        </template>
       </tbody>
     </table>
+    <div v-if="hasMore || loadingMore" class="runs-board__pagination">
+      <button
+        class="button"
+        type="button"
+        :disabled="loadingMore"
+        @click="emit('more')"
+      >
+        {{ loadingMore ? t("common.loading") : t("chatNavigation.loadMore") }}
+      </button>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .runs-board {
-  width: 100%;
-  max-height: min(960px, calc(100vh - 300px));
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
+  position: relative;
+  overflow-x: auto;
 }
 .runs-board__table {
   width: 100%;
-  min-width: 900px;
   border-collapse: collapse;
-  table-layout: fixed;
-}
-.runs-board__table thead th,
-.runs-board__table tbody td {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--hairline);
   text-align: left;
-  vertical-align: middle;
+}
+.runs-board__table thead {
+  background: var(--hairline);
+}
+.runs-board__table th,
+.runs-board__table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--hairline);
 }
 .runs-board__table thead th {
-  position: sticky;
-  z-index: 2;
-  top: 0;
-  color: var(--subtle);
-  background: var(--panel);
-  font-size: 0.72rem;
-  font-weight: 600;
-}
-.runs-board__table thead th:nth-child(1) {
-  width: 39%;
-}
-.runs-board__table thead th:nth-child(2) {
-  width: 17%;
-}
-.runs-board__table thead th:nth-child(3) {
-  width: 16%;
-}
-.runs-board__table thead th:nth-child(4) {
-  width: 10%;
-}
-.runs-board__table thead th:nth-child(5) {
-  width: 14%;
-}
-.runs-board__table thead th:nth-child(6) {
-  width: 4%;
-}
-.runs-board__group th {
-  padding: 7px 12px;
-  border-bottom: 1px solid var(--hairline);
-  color: var(--text);
-  background: var(--panel);
   font-size: 0.78rem;
-  text-align: left;
+  color: var(--muted);
 }
-.runs-board__group span {
-  margin-left: 6px;
-  color: var(--subtle);
-  font-weight: 400;
+.runs-board__table td {
+  font-size: 0.85rem;
 }
-.run-table__row:hover {
-  background: var(--panel);
-}
-.run-table__row td {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.runs-board__table time {
   white-space: nowrap;
 }
-.runs-board__identity {
+.runs-board__identity,
+.runs-board__target {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-.runs-board__identity > div,
-.runs-board__source {
-  display: grid;
-  gap: 2px;
+  gap: 8px;
   min-width: 0;
 }
 .runs-board__identity a,
-.runs-board__identity :deep(.safe-summary),
-.runs-board__source span,
-.runs-board__source small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.runs-board__target > span:last-child,
+.runs-board__text > span,
+.runs-board__text small {
+  overflow-wrap: anywhere;
 }
 .runs-board__identity a {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  font-weight: 600;
-  text-decoration: none;
+  color: inherit;
 }
-.runs-board__identity a:hover {
-  color: var(--accent-strong);
-  text-decoration: underline;
+.runs-board__toggle {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
 }
-.runs-board__identity :deep(.safe-summary),
-.runs-board__source small {
-  color: var(--subtle);
-  font-size: 0.74rem;
+.runs-board__text {
+  display: grid;
+  gap: 2px;
+  min-width: 110px;
 }
-.runs-board__table time {
-  color: var(--subtle);
-  font-size: 0.72rem;
+.runs-board__text small {
+  color: var(--muted);
+}
+.runs-board__target :deep(.entity-icon),
+.runs-board__child :deep(.entity-icon) {
+  width: 25px;
+  height: 25px;
+}
+.runs-board__child .runs-board__identity {
+  margin-inline-start: 39px;
+  padding-inline-start: 16px;
+  border-inline-start: 1px solid var(--border);
+}
+.runs-board__child a {
+  font-weight: 500;
 }
 .runs-board__action {
-  width: 32px;
-  height: 32px;
-  padding: 0;
+  min-width: 32px;
 }
-.runs-board__sentinel-row td {
-  padding: 0;
-  border: 0;
-}
-.runs-board__sentinel {
-  display: block;
-  height: 1px;
+.runs-board__pagination {
+  display: flex;
+  justify-content: center;
+  padding: 10px;
 }
 </style>

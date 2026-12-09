@@ -351,85 +351,61 @@ export async function vfsRead(page: Page, pin: FixturePin, paginate = false) {
   }
 }
 
-export async function kanbanPages(page: Page, pin: FixturePin) {
+export async function logicalWorkPages(page: Page, pin: FixturePin) {
   if (pin.kind !== "PROJECT") throw new FixtureUnavailable("MISSING");
-  const states = [
-    ["QUEUED"],
-    ["RUNNING", "CANCELLING"],
-    ["WAITING_HUMAN"],
-    ["SUCCEEDED", "FAILED", "CANCELLED"],
-  ];
   const pages = new Map<string, Response>();
-  const pageKey = (lane: number, cursor: string) => `${String(lane)}:${cursor}`;
   const listener = (response: Response) => {
-    if (!exactRead(response, "/api/v1/runs", { projectRef: pin.ref })) return;
-    const params = new URL(response.url()).searchParams;
-    const requested = params.getAll("states").sort().join(",");
-    const lane = states.findIndex(
-      (value) => [...value].sort().join(",") === requested,
-    );
-    if (lane < 0) return;
-    const key = pageKey(lane, params.get("pageToken") ?? "");
-    if (!pages.has(key)) pages.set(key, response);
+    if (
+      !exactRead(response, "/api/v1/runs", {
+        projectRef: pin.ref,
+        logicalWorksOnly: "true",
+      })
+    )
+      return;
+    const cursor = new URL(response.url()).searchParams.get("pageToken") ?? "";
+    if (!pages.has(cursor)) pages.set(cursor, response);
   };
   page.on("response", listener);
   try {
     await visit(page, `/projects/${pin.ref}/runs`);
-    const groups = page.locator(".runs-board tbody");
-    await expect(groups).toHaveCount(states.length);
-    const readPage = async (lane: number, cursor: string) => {
-      const key = pageKey(lane, cursor);
-      if (!pages.has(key)) {
-        const sentinel = groups.nth(lane).locator(".runs-board__sentinel");
-        await expect
-          .poll(async () => pages.has(key) || (await sentinel.count()) > 0)
-          .toBe(true);
-        if (!pages.has(key)) await sentinel.scrollIntoViewIfNeeded();
-      }
-      await expect.poll(() => pages.has(key)).toBe(true);
-      const response = pages.get(key);
+    async function readPage(cursor: string) {
+      await expect.poll(() => pages.has(cursor)).toBe(true);
+      const response = pages.get(cursor);
       if (!response) throw new FixtureUnavailable("EMPTY_PAGE");
       checkCondition("HTTP_STATUS", response.status(), 200);
       const body = (await response.json()) as {
-        items: Array<{ ref: string; projectRef: string; state: string }>;
-        nextPageToken: string;
+        works: Array<{ rootRunRef: string; projectRef: string }>;
+        total: number;
+        nextPageToken?: string;
       };
       if (
-        !Array.isArray(body.items) ||
-        body.items.some(
-          (item) =>
-            item.projectRef !== pin.ref || !states[lane]?.includes(item.state),
-        )
+        !Array.isArray(body.works) ||
+        body.works.some((item) => item.projectRef !== pin.ref)
       )
-        throw new Error("Run catalog scope mismatch");
+        throw new Error("Work catalog scope mismatch");
       return body;
-    };
-    for (const [lane] of states.entries()) {
-      const first = await readPage(lane, "");
-      if (!first.items.length || !first.nextPageToken)
-        throw new FixtureUnavailable("EMPTY_PAGE");
-      const next = await readPage(lane, first.nextPageToken);
-      if (!next.items.length) throw new FixtureUnavailable("EMPTY_PAGE");
-      if (
-        next.items.some((item) =>
-          first.items.some((previous) => previous.ref === item.ref),
-        )
-      )
-        throw new Error("Run catalog page continuity failed");
-      for (const item of next.items) {
-        const href = `/projects/${encodeURIComponent(pin.ref)}/runs/${encodeURIComponent(item.ref)}`;
-        await expect(
-          groups
-            .nth(lane)
-            .locator(`.runs-board__identity a[href=${JSON.stringify(href)}]`),
-        ).toHaveCount(1);
-      }
     }
-    return {
-      independentCursors: states.length,
-      exactServerCursors: true,
-      ...(await geometry(page)),
-    };
+    const first = await readPage("");
+    if (!first.works.length || !first.nextPageToken)
+      throw new FixtureUnavailable("EMPTY_PAGE");
+    await page.locator(".runs-board__pagination button").click();
+    const next = await readPage(first.nextPageToken);
+    if (!next.works.length) throw new FixtureUnavailable("EMPTY_PAGE");
+    const roots = [...first.works, ...next.works].map(
+      (item) => item.rootRunRef,
+    );
+    if (new Set(roots).size !== roots.length)
+      throw new Error("Work catalog page continuity failed");
+    await expect(page.locator(".workboard-section__count")).toHaveText(
+      String(first.total),
+    );
+    for (const root of roots) {
+      const href = `/projects/${encodeURIComponent(pin.ref)}/runs/${encodeURIComponent(root)}`;
+      await expect(
+        page.locator(`.runs-board__identity a[href=${JSON.stringify(href)}]`),
+      ).toHaveCount(1);
+    }
+    return { exactServerCursors: true, ...(await geometry(page)) };
   } finally {
     page.off("response", listener);
   }

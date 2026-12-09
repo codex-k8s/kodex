@@ -18,6 +18,20 @@ var runtimeCallbackMethods = [...]string{
 	"POST provider-credential-refresh",
 }
 
+// runtimeSessionDeliveryMethods lists the private methods reserved for single-session work delivery.
+// runtimeSessionDeliveryMethods перечисляет закрытые методы доставки в отдельную сессию работы.
+var runtimeSessionDeliveryMethods = [...]string{
+	"POST delivery-access",
+	"POST delivery-claim",
+	"POST delivery-receipt",
+}
+
+// HasSessionDeliveryCallbacks selects work-session delivery paths for the exact managed engine.
+// HasSessionDeliveryCallbacks выбирает методы доставки работы для закреплённого движка.
+func HasSessionDeliveryCallbacks(input RunnerInput) bool {
+	return input.Provider == "opencode" && input.AssistantScope == AssistantScopeNone
+}
+
 // runtimeExecutionIdentity collects the scope, attempt, lease and revision fields required before computing an execution binding.
 // runtimeExecutionIdentity собирает область, попытку, аренду и ревизию, обязательные перед вычислением привязки исполнения.
 type runtimeExecutionIdentity struct {
@@ -59,6 +73,9 @@ func RuntimeExecutionBindingDigests(input RunnerInput) (string, string, error) {
 	materialization := input
 	materialization.ExecutionBindingDigest, materialization.MCPBindingDigest = "", ""
 	methods := runtimeCallbackMethods[:]
+	if HasSessionDeliveryCallbacks(input) {
+		methods = append(append([]string(nil), methods...), runtimeSessionDeliveryMethods[:]...)
+	}
 	if input.WorkspaceStorage != nil {
 		if input.WorkspaceStorage.ValidateForInput(input) != nil {
 			return "", "", errors.New("runtime workspace binding is invalid")

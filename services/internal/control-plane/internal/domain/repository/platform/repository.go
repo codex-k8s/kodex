@@ -11,11 +11,19 @@ import (
 	"io"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
+
+// WorkMessageInput contains user text and candidate session selectors for a single work.
+// WorkMessageInput содержит текст и селекторы сессий одной логической работы.
+type WorkMessageInput struct {
+	RunRef, Mode, Text, AttachmentSetRef string
+	SessionRefs                          []string
+}
 
 // BootstrapState provides installation/onboarding state, organization and actor/role views, assistant
 // readiness, project count and transcription availability; it is not a principal or evidence of a new
@@ -931,6 +939,36 @@ type Repository interface {
 	// ListRuns возвращает найденные доступные владельцу запуски с количеством, курсором и действиями, не
 	// произвольную историю вне области principal.
 	ListRuns(context.Context, value.Principal, query.Filter) ([]entity.Run, int64, string, error)
+	// ListLogicalWorks pages complete actor-visible work families by their stable original launch.
+	// ListLogicalWorks возвращает страницы полных доступных логических работ по исходному запуску.
+	ListLogicalWorks(context.Context, value.Principal, query.Filter) ([]entity.LogicalWork, int64, string, error)
+	// ListChatPins returns a versioned, access-filtered personal collection.
+	// ListChatPins возвращает версионную персональную коллекцию с текущей проверкой доступа.
+	ListChatPins(context.Context, value.Principal) (entity.ChatPinPage, error)
+	// ReplaceChatPins stores an ordered collection at the expected version for its current subject.
+	// ReplaceChatPins сохраняет порядок закреплений при ожидаемой версии текущего субъекта.
+	ReplaceChatPins(context.Context, value.Principal, value.Mutation, []entity.ChatPinIdentity) (entity.ChatPinPage, error)
+	// ListWorkMessages reads the authorized work's durable inputs in their persisted order.
+	// ListWorkMessages читает сохранённые сообщения доступной работы по порядку.
+	ListWorkMessages(context.Context, value.Principal, query.Filter) ([]entity.WorkMessage, error)
+	// SendWorkMessage records one immutable revision and a fixed set of eligible recipients.
+	// SendWorkMessage сохраняет одну неизменяемую редакцию и фиксированных адресатов.
+	SendWorkMessage(context.Context, value.Principal, value.Mutation, WorkMessageInput) (entity.WorkMessage, error)
+	// PreflightWorkMessageAttachments evaluates the message recipients without admitting input.
+	// PreflightWorkMessageAttachments проверяет получателей без приёма сообщения.
+	PreflightWorkMessageAttachments(context.Context, value.Principal, value.Mutation, WorkMessageInput) (entity.WorkMessageAttachmentPreflight, error)
+	// CancelWorkMessage requests cancellation under the message author's expected version.
+	// CancelWorkMessage запрашивает отмену от автора с ожидаемой версией.
+	CancelWorkMessage(context.Context, value.Principal, value.Mutation, string, string) (entity.WorkMessage, error)
+	// ClaimSessionDelivery resolves a pending recipient only under the exact live execution lease.
+	// ClaimSessionDelivery разрешает адресата только по точной действующей аренде исполнения.
+	ClaimSessionDelivery(context.Context, value.Principal, command.LeaseInput) (*runtimecontract.SessionDeliveryIntent, error)
+	// AuthorizeSessionDeliveries checks the exact lease and every native ID before use.
+	// AuthorizeSessionDeliveries проверяет точную аренду и каждый native ID перед использованием.
+	AuthorizeSessionDeliveries(context.Context, value.Principal, command.LeaseInput, string, []string) error
+	// RecordSessionDelivery persists the exact native observation from its fenced execution.
+	// RecordSessionDelivery сохраняет точное нативное наблюдение от действующей аренды.
+	RecordSessionDelivery(context.Context, value.Principal, command.LeaseInput, runtimecontract.SessionDeliveryReceipt) error
 	// GetRun resolves one eligible run with its current owner state and exact session/lineage/version
 	// metadata; a reference is not execution authority.
 	// GetRun разрешает допустимый запуск с текущим состоянием владельца и точными сессией, происхождением

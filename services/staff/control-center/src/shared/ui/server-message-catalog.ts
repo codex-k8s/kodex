@@ -113,6 +113,10 @@ export const serverTokenTranslations = {
     "Исполнение прервано. Причина недоступности не установлена.",
     "Execution was interrupted. The cause of unavailability is unknown.",
   ],
+  WORK_MESSAGE_PUMP: [
+    "Возобновление обработки ожидающих сообщений",
+    "Resuming pending messages",
+  ],
   RUNTIME_ENVIRONMENT_EVICTED: [
     "Окружение исполнения выселено. Причину следует проверить перед повторным запуском.",
     "The execution environment was evicted. Check the cause before retrying.",
@@ -327,6 +331,10 @@ export const serverTokenTranslations = {
   RUNTIME_ARTIFACT_INVALID: [
     "Не удалось проверить или сохранить файлы рабочего каталога",
     "Could not validate or save workspace files",
+  ],
+  RUNTIME_DELIVERY_ACCESS_DENIED: [
+    "Не удалось подтвердить доступ к сообщениям перед отправкой модели",
+    "Could not confirm message access before contacting the model",
   ],
   RUNTIME_WORKFLOW_INCOMPLETE: [
     "Процесс завершился до выполнения всех этапов",
@@ -1131,6 +1139,8 @@ export const serverTokenTranslations = {
   ],
   PROJECT_CREATED: ["Проект создан", "Project created"],
   PROJECT_UPDATED: ["Проект обновлён", "Project updated"],
+  PROJECT_ICON_CHANGED: ["Иконка проекта изменена", "Project icon changed"],
+  WORKFLOW_ICON_CHANGED: ["Иконка процесса изменена", "Workflow icon changed"],
   PROJECT_TRASHED: ["Проект перемещён в корзину", "Project moved to trash"],
   PROJECT_RESTORED: ["Проект восстановлен", "Project restored"],
   PROJECT_PURGE_REQUESTED: [

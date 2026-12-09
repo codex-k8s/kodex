@@ -1,0 +1,367 @@
+import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
+
+import {
+  cancelWorkMessage,
+  listWorkMessages,
+  preflightWorkMessageAttachments,
+  sendWorkMessage,
+} from "@/shared/api/generated/openapi/sdk.gen";
+import type {
+  WorkMessage,
+  WorkMessageMode,
+} from "@/shared/api/generated/openapi/types.gen";
+import { requestSignal } from "@/shared/api/client";
+import { mutateWithRetry } from "@/shared/api/mutation";
+import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
+import { asProblem, unwrap, type AppProblem } from "@/shared/api/problem";
+
+const pageSize = 200;
+const refreshIntervalMs = 4000;
+const modes = new Set<string>([
+  "STEER",
+  "QUEUE",
+  "INTERRUPT",
+  "STOP",
+  "RESUME",
+]);
+
+export function isExecutionControl(mode: WorkMessageMode): boolean {
+  return mode === "STOP" || mode === "RESUME";
+}
+
+export interface WorkMessageAttempt {
+  input: string;
+  key: string;
+  mode?: WorkMessageMode;
+  sessionRefs: string[];
+  attachmentSetRef?: string;
+}
+
+export function decodeWorkMessageAttempt(value: unknown): WorkMessageAttempt {
+  if (
+    value &&
+    typeof value === "object" &&
+    "input" in value &&
+    typeof value.input === "string" &&
+    "key" in value &&
+    typeof value.key === "string" &&
+    "mode" in value &&
+    typeof value.mode === "string" &&
+    modes.has(value.mode) &&
+    "sessionRefs" in value &&
+    Array.isArray(value.sessionRefs)
+  ) {
+    const sessionRefs = value.sessionRefs.filter(
+      (ref): ref is string => typeof ref === "string",
+    );
+    if (
+      sessionRefs.length &&
+      sessionRefs.length <= 50 &&
+      new Set(sessionRefs).size === sessionRefs.length
+    )
+      return {
+        input: value.input,
+        key: value.key,
+        mode: value.mode as WorkMessageMode,
+        sessionRefs,
+        ...("attachmentSetRef" in value &&
+        typeof value.attachmentSetRef === "string"
+          ? { attachmentSetRef: value.attachmentSetRef }
+          : {}),
+      };
+  }
+  return { input: "", key: "", sessionRefs: [] };
+}
+
+export function freezeWorkMessageAttempt(
+  previous: WorkMessageAttempt,
+  input: string,
+  mode: WorkMessageMode,
+  sessionRefs: string[],
+  createKey: () => string,
+  attachmentSetRef?: string,
+): WorkMessageAttempt {
+  if (
+    previous.input === input &&
+    previous.key &&
+    previous.mode === mode &&
+    previous.sessionRefs.length
+  )
+    return previous;
+  return {
+    input,
+    key: createKey(),
+    mode,
+    sessionRefs: [...sessionRefs],
+    ...(attachmentSetRef ? { attachmentSetRef } : {}),
+  };
+}
+
+interface WorkMessageContext {
+  owner: string;
+  rootRunRef: string;
+}
+
+export function pendingMessage(message: WorkMessage): boolean {
+  return message.recipients.some((recipient) =>
+    ["ACCEPTED", "WAIT_STEP", "WAIT_TASK", "CANCEL_PENDING"].includes(
+      recipient.state,
+    ),
+  );
+}
+
+function assertMessage(message: WorkMessage, workRef: string): void {
+  if (
+    message.rootRunRef !== workRef ||
+    !message.ref ||
+    !Number.isSafeInteger(message.sequence) ||
+    message.sequence < 1 ||
+    !Number.isSafeInteger(message.version) ||
+    message.version < 1 ||
+    new Set(message.recipients.map((entry) => entry.sessionRef)).size !==
+      message.recipients.length
+  )
+    throw new Error("Work message scope is invalid");
+}
+
+export function useWorkMessages(
+  context: () => WorkMessageContext | undefined,
+  activeWork: () => boolean,
+) {
+  const items = shallowRef<WorkMessage[]>([]);
+  const readProblem = shallowRef<AppProblem>();
+  const writeProblem = shallowRef<AppProblem>();
+  const problem = computed(() => writeProblem.value ?? readProblem.value);
+  const busy = ref(false);
+  const key = () => {
+    const value = context();
+    return value ? JSON.stringify(value) : "";
+  };
+  let reading: AbortController | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+  let forbidden = false;
+  let generation = 0;
+  const isCurrent = (expected: string, observed: number, signal: AbortSignal) =>
+    !disposed &&
+    !signal.aborted &&
+    generation === observed &&
+    key() === expected;
+
+  function schedule(): void {
+    clearTimeout(timer);
+    if (
+      disposed ||
+      forbidden ||
+      !key() ||
+      !(activeWork() || items.value.some(pendingMessage))
+    )
+      return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (document.visibilityState === "hidden") schedule();
+      else void refresh();
+    }, refreshIntervalMs);
+  }
+
+  async function refresh(): Promise<void> {
+    const scope = context();
+    const expected = key();
+    if (!scope || reading || disposed) return;
+    const request = new AbortController();
+    reading = request;
+    const signal = AbortSignal.any([request.signal, ownerRequestSignal()]);
+    try {
+      const readback: WorkMessage[] = [];
+      const refs = new Set<string>();
+      let afterSequence = 0;
+      let page: WorkMessage[];
+      do {
+        const { data } = await unwrap(
+          listWorkMessages({
+            path: { runRef: scope.rootRunRef },
+            query: { afterSequence, limit: pageSize },
+            signal: requestSignal(signal),
+          }),
+        );
+        page = data.items;
+        if (page.length > pageSize)
+          throw new Error("Work message page exceeds its limit");
+        for (const message of page) {
+          assertMessage(message, scope.rootRunRef);
+          if (message.sequence <= afterSequence || refs.has(message.ref))
+            throw new Error("Work message history is out of order");
+          afterSequence = message.sequence;
+          refs.add(message.ref);
+          readback.push(message);
+        }
+      } while (page.length === pageSize && !signal.aborted);
+      if (!signal.aborted && key() === expected) {
+        items.value = readback;
+        readProblem.value = undefined;
+        forbidden = false;
+      }
+    } catch (error) {
+      if (signal.aborted || key() !== expected) return;
+      const failure = asProblem(error);
+      if ([401, 403, 404].includes(failure.status)) {
+        items.value = [];
+        forbidden = true;
+      }
+      readProblem.value = failure;
+    } finally {
+      if (reading === request) {
+        reading = undefined;
+        if (!signal.aborted && key() === expected) schedule();
+      }
+    }
+  }
+
+  async function write(
+    action: (workRef: string) => Promise<WorkMessage>,
+  ): Promise<WorkMessage | undefined> {
+    const scope = context();
+    const expected = key();
+    if (!scope || busy.value || disposed) return undefined;
+    const ownerSignal = ownerRequestSignal();
+    const observed = generation;
+    busy.value = true;
+    writeProblem.value = undefined;
+    try {
+      const message = await action(scope.rootRunRef);
+      if (!isCurrent(expected, observed, ownerSignal)) return undefined;
+      assertMessage(message, scope.rootRunRef);
+      reading?.abort();
+      reading = undefined;
+      const messages = new Map(items.value.map((entry) => [entry.ref, entry]));
+      if (message.version >= (messages.get(message.ref)?.version ?? 0))
+        messages.set(message.ref, message);
+      items.value = [...messages.values()].sort(
+        (first, second) => first.sequence - second.sequence,
+      );
+      void refresh();
+      return message;
+    } catch (error) {
+      if (isCurrent(expected, observed, ownerSignal))
+        writeProblem.value = asProblem(error);
+      return undefined;
+    } finally {
+      if (isCurrent(expected, observed, ownerSignal)) busy.value = false;
+    }
+  }
+
+  function send(
+    mode: WorkMessageMode,
+    text: string,
+    sessionRefs: string[],
+    idempotencyKey: string,
+    attachmentSetRef?: string,
+  ) {
+    return write(
+      async (workRef) =>
+        (
+          await mutateWithRetry(
+            (headers) =>
+              sendWorkMessage({
+                path: { runRef: workRef },
+                body: {
+                  mode,
+                  text,
+                  sessionRefs,
+                  ...(attachmentSetRef ? { attachmentSetRef } : {}),
+                },
+                headers: { ...headers },
+                signal: requestSignal(),
+              }),
+            undefined,
+            idempotencyKey,
+          )
+        ).data,
+    );
+  }
+
+  async function preflight(
+    mode: WorkMessageMode,
+    sessionRefs: string[],
+    signal: AbortSignal,
+    attachmentSetRef?: string,
+  ) {
+    const scope = context();
+    if (!scope) throw new Error("Work attachment scope is unavailable");
+    const { data } = await mutateWithRetry((headers) =>
+      preflightWorkMessageAttachments({
+        path: { runRef: scope.rootRunRef },
+        body: {
+          mode,
+          sessionRefs,
+          ...(attachmentSetRef ? { attachmentSetRef } : {}),
+        },
+        headers: { ...headers },
+        signal: requestSignal(signal),
+      }),
+    );
+    signal.throwIfAborted();
+    const admitted = new Set(
+      data.recipients.map((recipient) => recipient.sessionRef),
+    );
+    if (
+      !data.reason &&
+      (admitted.size !== data.recipients.length ||
+        admitted.size > 50 ||
+        (sessionRefs.length > 0 &&
+          (admitted.size !== sessionRefs.length ||
+            sessionRefs.some((ref) => !admitted.has(ref)))))
+    )
+      throw new Error("Work attachment preflight recipients changed");
+    return data;
+  }
+
+  function cancel(message: WorkMessage) {
+    if (message.rootRunRef !== context()?.rootRunRef || !message.mine)
+      return Promise.resolve(undefined);
+    return write(
+      async (workRef) =>
+        (
+          await mutateWithRetry((headers) => {
+            const version = headers["If-Match"];
+            if (!version) throw new Error("Work message version is required");
+            return cancelWorkMessage({
+              path: { runRef: workRef, messageRef: message.ref },
+              headers: { ...headers, "If-Match": version },
+              signal: requestSignal(),
+            });
+          }, message.version)
+        ).data,
+    );
+  }
+
+  watch(
+    key,
+    () => {
+      generation++;
+      reading?.abort();
+      reading = undefined;
+      clearTimeout(timer);
+      items.value = [];
+      readProblem.value = undefined;
+      writeProblem.value = undefined;
+      busy.value = false;
+      forbidden = false;
+      void refresh();
+    },
+    { immediate: true, flush: "sync" },
+  );
+  watch(activeWork, schedule);
+  const focus = () => {
+    void refresh();
+  };
+  if (typeof window !== "undefined") window.addEventListener("focus", focus);
+  onScopeDispose(() => {
+    disposed = true;
+    reading?.abort();
+    clearTimeout(timer);
+    if (typeof window !== "undefined")
+      window.removeEventListener("focus", focus);
+  });
+  return { items, problem, busy, refresh, send, cancel, preflight };
+}

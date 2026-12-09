@@ -4,6 +4,7 @@ import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import PromptTargetPreview from "@/features/agents/detail/PromptTargetPreview.vue";
 import type { PromptTarget } from "@/features/agents/detail/prompt-context";
 import {
+  Bell,
   Bot,
   ChevronDown,
   Files,
@@ -28,6 +29,7 @@ import { useRoute, useRouter } from "vue-router";
 import {
   createArtifactPickerLoader,
   createSessionPickerLoader,
+  readNewRunTarget,
 } from "@/features/new-run/api";
 import { loadAttachmentEligibility } from "@/features/new-run/attachment-eligibility";
 import NewRunFilePicker, {
@@ -66,6 +68,10 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { runPath } from "@/shared/routes";
+import { idempotencyKey } from "@/shared/api/mutation";
+import { tabOwnerKey, tabString, useTabValue } from "@/shared/lib/tab-state";
+import ChatComposer from "@/shared/ui/ChatComposer.vue";
+import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import AttachmentComposer from "@/shared/ui/AttachmentComposer.vue";
@@ -86,6 +92,62 @@ const fieldNamePrefix = `new-run-${useId()}`;
 
 const projectRef = computed(() => String(route.params.projectRef));
 const project = computed(() => platform.projects[projectRef.value]);
+const chatLaunch = computed(() => route.query.chat === "1");
+const chatTargetLoading = ref(false);
+const chatTargetFailure = ref<"missing" | "access" | "ineligible">("missing");
+const chatTargetProblem = ref<AppProblem>();
+const chatTargetSpecified = computed(
+  () =>
+    (route.query.targetType === "AGENT" ||
+      route.query.targetType === "WORKFLOW") &&
+    typeof route.query.targetRef === "string" &&
+    Boolean(route.query.targetRef.trim()),
+);
+const launchOwner = () => {
+  const bootstrap = platform.bootstrap;
+  const user = bootstrap?.currentUser;
+  return tabOwnerKey(bootstrap?.organizationRef, user?.ref);
+};
+const launchContext = () =>
+  JSON.stringify([
+    projectRef.value,
+    route.query.targetType,
+    route.query.targetRef,
+    chatLaunch.value,
+  ]);
+const draftTask = useTabValue(
+  launchOwner,
+  launchContext,
+  "launch-task",
+  "",
+  tabString,
+);
+const draftTitle = useTabValue(
+  launchOwner,
+  launchContext,
+  "launch-title",
+  "",
+  tabString,
+);
+const launchReceipt = useTabValue(
+  launchOwner,
+  launchContext,
+  "launch-intent",
+  { input: "", key: "" },
+  (value) => {
+    if (
+      value &&
+      typeof value === "object" &&
+      "input" in value &&
+      "key" in value &&
+      typeof value.input === "string" &&
+      typeof value.key === "string"
+    ) {
+      return { input: value.input, key: value.key };
+    }
+    return { input: "", key: "" };
+  },
+);
 const currentUserName = computed(
   () => platform.bootstrap?.currentUser.displayName ?? t("common.noData"),
 );
@@ -296,6 +358,7 @@ const selectedArtifactItems = ref<Artifact[]>([]);
 const selectedSession = ref<Run>();
 const attachmentComposer = ref<AttachmentComposerHandle>();
 const attachmentHeading = ref<HTMLElement>();
+const chatMessageField = ref<{ focus: () => void }>();
 const attachmentState = ref<AttachmentComposerState>({
   count: 0,
   uploadedCount: 0,
@@ -308,15 +371,73 @@ const attachmentState = ref<AttachmentComposerState>({
 const filePickerOpen = ref(false);
 const sessionPickerOpen = ref(false);
 const selectedTargetValue = ref<Agent | Workflow>();
-const inputValues = reactive<Record<string, string | number>>({});
-const booleanInputValues = reactive<Record<string, boolean>>({});
 const form = reactive({
   targetType: "WORKFLOW" as NewRunTargetType,
   targetRef: "",
-  title: "",
-  task: "",
+  get title() {
+    return draftTitle.value;
+  },
+  set title(value: string) {
+    draftTitle.value = value;
+  },
+  get task() {
+    return draftTask.value;
+  },
+  set task(value: string) {
+    draftTask.value = value;
+  },
   sessionRef: "",
 });
+const workflowDraft = useTabValue<Record<string, string | number | boolean>>(
+  launchOwner,
+  () =>
+    JSON.stringify([
+      projectRef.value,
+      form.targetRef,
+      selectedTargetValue.value?.version,
+    ]),
+  "workflow-input",
+  {},
+  (value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return Object.fromEntries(
+      Object.entries(value).filter(
+        ([, field]) =>
+          typeof field === "string" ||
+          typeof field === "boolean" ||
+          (typeof field === "number" && Number.isFinite(field)),
+      ),
+    );
+  },
+);
+function updateWorkflowValue(
+  key: string,
+  value: string | number | boolean,
+): void {
+  workflowDraft.value = { ...workflowDraft.value, [key]: value };
+}
+function workflowValue(key: string): string | number | undefined {
+  const value = Object.hasOwn(workflowDraft.value, key)
+    ? workflowDraft.value[key]
+    : undefined;
+  return typeof value === "boolean" ? undefined : value;
+}
+function workflowBoolean(key: string): boolean {
+  return (
+    Object.hasOwn(workflowDraft.value, key) && workflowDraft.value[key] === true
+  );
+}
+function updateWorkflowInput(field: WorkflowInputField, event: Event): void {
+  const element = event.target as HTMLInputElement;
+  const value =
+    field.valueType === "NUMBER" && element.value
+      ? element.valueAsNumber
+      : element.value;
+  updateWorkflowValue(
+    field.key,
+    typeof value === "number" && !Number.isFinite(value) ? "" : value,
+  );
+}
 const continuationPreviewTarget = ref<PromptTarget>();
 const continuationPreview = ref<{ refresh: () => Promise<void> }>();
 const continuationPreviewBusy = ref(false);
@@ -404,6 +525,16 @@ const selectedWorkflow = computed(() =>
     ? (selectedTarget.value as Workflow | undefined)
     : undefined,
 );
+const chatTargetImage = computed(() => {
+  if (selectedWorkflow.value) return selectedWorkflow.value.iconContentPath;
+  const avatar = (selectedTarget.value as Agent | undefined)?.avatar;
+  return avatar?.source === "ARTIFACT" ? avatar.contentPath : undefined;
+});
+const coordinatorName = computed(() => {
+  const agent =
+    platform.agents[selectedWorkflow.value?.coordinatorAgentRef ?? ""];
+  return agent?.projectRef === projectRef.value ? agent.name : undefined;
+});
 const attachmentSelections = computed<ExistingAttachmentSelection[]>(() =>
   selectedArtifactItems.value.map((artifact) => ({
     ref: artifact.ref,
@@ -484,7 +615,7 @@ const workflowInputValid = computed(() => {
   if (sessionMode.value !== "NEW") return true;
   for (const field of selectedWorkflow.value?.inputFields ?? []) {
     if (!field.required || field.valueType === "BOOLEAN") continue;
-    const value = inputValues[field.key];
+    const value = workflowValue(field.key);
     if (value === undefined || String(value).trim() === "") return false;
   }
   return true;
@@ -501,6 +632,12 @@ const canSubmit = computed(
     (attachmentState.value.count === 0 || targetSupportsFiles.value) &&
     (sessionMode.value === "NEW" || Boolean(form.sessionRef)),
 );
+function submitChatOnEnter(event: KeyboardEvent): void {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  if (event.target instanceof HTMLTextAreaElement)
+    event.target.form?.requestSubmit();
+}
 
 const artifactLoader = computed(() =>
   createArtifactPickerLoader(projectRef.value),
@@ -592,18 +729,13 @@ function clearInputFiles(): void {
 async function removeUnavailableInputFiles(): Promise<void> {
   clearInputFiles();
   await nextTick();
-  attachmentHeading.value?.focus();
+  if (chatLaunch.value) chatMessageField.value?.focus();
+  else attachmentHeading.value?.focus();
 }
 
 function resetTargetContext(): void {
-  for (const key of Object.keys(inputValues))
-    Reflect.deleteProperty(inputValues, key);
-  for (const key of Object.keys(booleanInputValues))
-    Reflect.deleteProperty(booleanInputValues, key);
-  for (const field of selectedWorkflow.value?.inputFields ?? []) {
-    if (field.valueType === "BOOLEAN") booleanInputValues[field.key] = false;
-  }
-  clearInputFiles();
+  if (!chatLaunch.value) clearInputFiles();
+  else selectedArtifactItems.value = [];
   selectedSession.value = undefined;
   sessionMode.value = "NEW";
   form.sessionRef = "";
@@ -614,8 +746,6 @@ function resetProjectForm(): void {
   form.targetType = "WORKFLOW";
   form.targetRef = "";
   selectedTargetValue.value = undefined;
-  form.title = "";
-  form.task = "";
   resetTargetContext();
 }
 
@@ -686,10 +816,10 @@ function workflowInput(): Record<string, string | number | boolean> {
   const result: Record<string, string | number | boolean> = {};
   for (const field of selectedWorkflow.value?.inputFields ?? []) {
     if (field.valueType === "BOOLEAN") {
-      result[field.key] = booleanInputValues[field.key] ?? false;
+      result[field.key] = workflowBoolean(field.key);
       continue;
     }
-    const value = inputValues[field.key];
+    const value = workflowValue(field.key);
     if (value !== undefined && value !== "") result[field.key] = value;
   }
   return result;
@@ -703,6 +833,20 @@ async function submit(): Promise<void> {
     !selectedTarget.value
   )
     return;
+  const generation = loadGeneration;
+  const anchor = launchContext();
+  const current = () =>
+    generation === loadGeneration && anchor === launchContext();
+  const exactProject = projectRef.value;
+  const targetType = form.targetType;
+  const targetRef = form.targetRef;
+  const title = form.title.trim();
+  const task = form.task.trim();
+  const expectedWorkflowRevisionRef =
+    selectedWorkflow.value?.publishedRevisionRef;
+  const input = selectedWorkflow.value ? workflowInput() : undefined;
+  const session =
+    sessionMode.value === "CONTINUE" ? selectedSession.value : undefined;
   busy.value = true;
   problem.value = undefined;
   try {
@@ -715,66 +859,116 @@ async function submit(): Promise<void> {
         }
       : undefined;
     const attachmentSetRef = await attachmentComposer.value?.finalize();
-    const run =
-      sessionMode.value === "CONTINUE" && selectedSession.value
-        ? await platform.continueSession(selectedSession.value.sessionRef, {
-            runRef: selectedSession.value.ref,
-            task: form.task.trim(),
-            ...(attachmentSetRef ? { attachmentSetRef } : {}),
-            ...(notificationSelection ? { notificationSelection } : {}),
-          })
-        : await platform.launch({
-            projectRef: projectRef.value,
-            targetRef: form.targetRef,
-            targetType: form.targetType,
-            title: form.title.trim(),
-            task: form.task.trim(),
-            ...(selectedWorkflow.value ? { input: workflowInput() } : {}),
-            ...(attachmentSetRef ? { attachmentSetRef } : {}),
-            ...(notificationSelection ? { notificationSelection } : {}),
-          });
-    await router.push(runPath(run.ref, projectRef.value));
+    if (
+      !current() ||
+      targetRef !== form.targetRef ||
+      targetType !== form.targetType
+    )
+      return;
+    const attachmentsAndNotifications = {
+      ...(attachmentSetRef ? { attachmentSetRef } : {}),
+      ...(notificationSelection ? { notificationSelection } : {}),
+    };
+    const submission = {
+      projectRef: exactProject,
+      targetRef,
+      targetType,
+      title,
+      task,
+      ...(expectedWorkflowRevisionRef ? { expectedWorkflowRevisionRef } : {}),
+      ...(input ? { input } : {}),
+      ...attachmentsAndNotifications,
+    };
+    const fingerprint = JSON.stringify([session?.ref, submission]);
+    if (launchReceipt.value.input !== fingerprint || !launchReceipt.value.key)
+      launchReceipt.value = { input: fingerprint, key: idempotencyKey() };
+    const key = launchReceipt.value.key;
+    const run = session
+      ? await platform.continueSession(
+          session.sessionRef,
+          {
+            runRef: session.ref,
+            task,
+            ...attachmentsAndNotifications,
+          },
+          key,
+        )
+      : await platform.launch(submission, key);
+    if (!current()) return;
+    launchReceipt.value = { input: "", key: "" };
+    if (form.title.trim() === title) form.title = "";
+    if (form.task.trim() === task) form.task = "";
+    if (input && JSON.stringify(workflowInput()) === JSON.stringify(input))
+      workflowDraft.value = {};
+    await router.push({
+      path: runPath(run.ref, exactProject),
+      query: chatLaunch.value ? { chat: "1" } : {},
+    });
   } catch (error) {
-    problem.value = asProblem(error);
+    if (current()) problem.value = asProblem(error);
   } finally {
-    busy.value = false;
+    if (current()) busy.value = false;
   }
 }
 
 let loadGeneration = 0;
+let targetRead: AbortController | undefined;
+onScopeDispose(() => targetRead?.abort());
 async function load(): Promise<void> {
   const generation = ++loadGeneration;
-  resetProjectForm();
-  await platform.loadProject(projectRef.value);
-  if (generation !== loadGeneration) return;
-
+  targetRead?.abort();
+  const controller = new AbortController();
+  targetRead = controller;
+  const requestedProject = projectRef.value;
   const requestedType = route.query.targetType;
   const requestedRef = route.query.targetRef;
-  if (requestedType === "AGENT" || requestedType === "WORKFLOW") {
-    form.targetType = requestedType;
-  }
-  if (typeof requestedRef === "string") {
-    if (form.targetType === "AGENT") {
-      await platform.loadAgent(requestedRef);
-      const agent = platform.agents[requestedRef];
-      if (agent?.projectRef === projectRef.value && isEligibleAgent(agent)) {
-        selectedTargetValue.value = agent;
-        form.targetRef = agent.ref;
-      }
-    } else {
-      await platform.loadWorkflow(requestedRef);
-      const workflow = platform.workflows[requestedRef];
-      if (
-        workflow?.projectRef === projectRef.value &&
-        isEligibleWorkflow(workflow)
-      ) {
-        selectedTargetValue.value = workflow;
-        form.targetRef = workflow.ref;
-      }
+  const chat = chatLaunch.value;
+  const targetSpecified = chatTargetSpecified.value;
+  const current = () =>
+    generation === loadGeneration && !controller.signal.aborted;
+  chatTargetLoading.value = chat;
+  chatTargetFailure.value = "missing";
+  chatTargetProblem.value = undefined;
+  busy.value = false;
+  problem.value = undefined;
+  resetProjectForm();
+  try {
+    await platform.loadProject(requestedProject);
+    if (!current() || !canLaunch.value) return;
+    if (requestedType === "AGENT" || requestedType === "WORKFLOW")
+      form.targetType = requestedType;
+    if (typeof requestedRef !== "string" || (chat && !targetSpecified)) return;
+    const type = form.targetType;
+    const target = await readNewRunTarget(
+      type,
+      requestedRef,
+      controller.signal,
+    );
+    if (!current()) return;
+    if (target.ref !== requestedRef || target.projectRef !== requestedProject) {
+      chatTargetFailure.value = "access";
+      return;
     }
+    if (
+      !(type === "AGENT"
+        ? isEligibleAgent(target as Agent)
+        : isEligibleWorkflow(target as Workflow))
+    ) {
+      chatTargetFailure.value = "ineligible";
+      return;
+    }
+    selectedTargetValue.value = target;
+    form.targetRef = target.ref;
+    resetTargetContext();
+  } catch (error) {
+    if (!current() || !chat) return;
+    const failure = asProblem(error);
+    chatTargetFailure.value = "access";
+    if (failure.kind !== "not-found" && failure.kind !== "forbidden")
+      chatTargetProblem.value = failure;
+  } finally {
+    if (current()) chatTargetLoading.value = false;
   }
-  if (generation !== loadGeneration) return;
-  resetTargetContext();
 }
 
 watch(
@@ -782,7 +976,19 @@ watch(
   () => resetTargetContext(),
 );
 watch(
-  projectRef,
+  [projectRef, () => selectedWorkflow.value?.coordinatorAgentRef],
+  ([project, agentRef]) => {
+    if (agentRef && platform.agents[agentRef]?.projectRef !== project)
+      void platform.loadAgent(agentRef);
+  },
+);
+watch(
+  [
+    projectRef,
+    chatLaunch,
+    () => route.query.targetType,
+    () => route.query.targetRef,
+  ],
   () => {
     void load();
   },
@@ -801,15 +1007,67 @@ watch(
 </script>
 
 <template>
-  <PageFrame :title="$t('runs.new')" :subtitle="$t('runs.newRun.subtitle')">
+  <PageFrame
+    :class="{ 'new-run-chat': chatLaunch }"
+    :title="
+      chatLaunch ? (selectedTarget?.name ?? $t('runs.new')) : $t('runs.new')
+    "
+    :subtitle="chatLaunch ? project?.name : $t('runs.newRun.subtitle')"
+  >
+    <template v-if="chatLaunch && selectedTarget" #avatar>
+      <ChatAvatar
+        class="new-run-chat__avatar"
+        :name="selectedTarget.name"
+        :image-url="chatTargetImage"
+      />
+    </template>
     <AsyncState
-      :loading="platform.loading.project && !project"
+      :loading="(platform.loading.project && !project) || chatTargetLoading"
       :problem="project ? undefined : platform.problems.project"
       @retry="load"
     >
-      <form v-if="canLaunch" class="new-run-layout" @submit.prevent="submit">
+      <section
+        v-if="canLaunch && chatLaunch && !selectedTarget"
+        class="empty-state"
+      >
+        <h2>{{ $t("runs.newRun.chatTargetUnavailable") }}</h2>
+        <ProblemNotice
+          v-if="chatTargetProblem"
+          :problem="chatTargetProblem"
+          compact
+        />
+        <p v-else role="status">
+          {{ $t(`runs.newRun.chatTargetFailure.${chatTargetFailure}`) }}
+        </p>
+        <div class="launch-summary__actions">
+          <button
+            v-if="chatTargetSpecified"
+            class="button button--ghost"
+            type="button"
+            @click="load"
+          >
+            {{ $t("common.refresh") }}
+          </button>
+          <RouterLink
+            class="button"
+            :to="{ name: 'new-run', params: { projectRef } }"
+          >
+            {{ $t("runs.chooseTarget") }}
+          </RouterLink>
+        </div>
+      </section>
+      <form
+        v-else-if="canLaunch"
+        class="new-run-layout"
+        :class="{
+          'new-run-layout--chat': chatLaunch,
+          'new-run-layout--workflow': chatLaunch && selectedWorkflow,
+        }"
+        @submit.prevent="submit"
+      >
         <div class="new-run-main">
           <div
+            v-if="!chatLaunch"
             class="project-context"
             role="group"
             :aria-label="$t('runs.newRun.projectContextLabel')"
@@ -828,6 +1086,7 @@ watch(
           </div>
 
           <section
+            v-if="!chatLaunch"
             class="panel new-run-section"
             aria-labelledby="new-run-target-title"
           >
@@ -884,10 +1143,7 @@ watch(
                     $t("common.version", { version: selectedWorkflow.version })
                   }}
                   · {{ $t("workflows.coordinator") }}:
-                  {{
-                    platform.agents[selectedWorkflow.coordinatorAgentRef ?? ""]
-                      ?.name ?? $t("common.noData")
-                  }}
+                  {{ coordinatorName ?? $t("common.noData") }}
                 </small>
                 <small
                   v-else-if="selectedTarget && form.targetType === 'AGENT'"
@@ -964,7 +1220,8 @@ watch(
               >
                 <span>{{ field.label }}</span>
                 <VoiceTextarea
-                  v-model="inputValues[field.key]"
+                  :model-value="workflowValue(field.key)"
+                  @update:model-value="updateWorkflowValue(field.key, $event)"
                   :name="`${fieldNamePrefix}-workflow-${field.key}`"
                   :required="field.required"
                   maxlength="32768"
@@ -979,7 +1236,8 @@ watch(
               <label v-else-if="field.valueType === 'SELECT'" class="field">
                 <span>{{ field.label }}</span>
                 <select
-                  v-model="inputValues[field.key]"
+                  :value="workflowValue(field.key)"
+                  @change="updateWorkflowInput(field, $event)"
                   :name="`${fieldNamePrefix}-workflow-${field.key}`"
                   :required="field.required"
                 >
@@ -1001,7 +1259,13 @@ watch(
                 class="workflow-checkbox"
               >
                 <input
-                  v-model="booleanInputValues[field.key]"
+                  :checked="workflowBoolean(field.key)"
+                  @change="
+                    updateWorkflowValue(
+                      field.key,
+                      ($event.target as HTMLInputElement).checked,
+                    )
+                  "
                   :name="`${fieldNamePrefix}-workflow-${field.key}`"
                   type="checkbox"
                 />
@@ -1015,7 +1279,8 @@ watch(
               <label v-else class="field">
                 <span>{{ field.label }}</span>
                 <input
-                  v-model="inputValues[field.key]"
+                  :value="workflowValue(field.key)"
+                  @input="updateWorkflowInput(field, $event)"
                   :name="`${fieldNamePrefix}-workflow-${field.key}`"
                   :type="inputComponentType(field)"
                   :required="field.required"
@@ -1028,6 +1293,7 @@ watch(
 
           <div class="new-run-two-column">
             <section
+              v-if="!chatLaunch"
               class="panel new-run-section"
               aria-labelledby="new-run-session-title"
             >
@@ -1065,11 +1331,20 @@ watch(
               </div>
             </section>
 
-            <section
+            <component
+              :is="chatLaunch ? 'details' : 'section'"
               class="panel new-run-section new-run-section--notifications"
               aria-labelledby="new-run-notifications-title"
             >
-              <header class="section-heading">
+              <summary
+                v-if="chatLaunch"
+                id="new-run-notifications-title"
+                class="new-run-chat__notification-button"
+              >
+                <Bell :size="17" aria-hidden="true" />
+                {{ $t("runs.notifications") }}
+              </summary>
+              <header v-else class="section-heading">
                 <h2 id="new-run-notifications-title">
                   {{ $t("runs.notifications") }}
                 </h2>
@@ -1114,10 +1389,11 @@ watch(
                   {{ $t("vfs.refresh") }}
                 </button>
               </div>
-            </section>
+            </component>
           </div>
 
           <section
+            v-if="!chatLaunch"
             class="panel new-run-section"
             aria-labelledby="new-run-files-title"
           >
@@ -1166,6 +1442,7 @@ watch(
             <AttachmentComposer
               v-show="targetSupportsFiles"
               ref="attachmentComposer"
+              :key="launchContext()"
               :purpose="attachmentPurpose"
               :project-ref="projectRef"
               :external-selections="attachmentSelections"
@@ -1210,11 +1487,16 @@ watch(
           />
         </div>
 
-        <aside
+        <component
+          v-if="!chatLaunch || selectedWorkflow"
+          :is="chatLaunch ? 'details' : 'aside'"
           class="panel launch-summary"
           aria-labelledby="new-run-summary-title"
         >
-          <header class="section-heading">
+          <summary v-if="chatLaunch" id="new-run-summary-title">
+            {{ $t("runs.launchSummary") }}
+          </summary>
+          <header v-else class="section-heading">
             <h2 id="new-run-summary-title">{{ $t("runs.launchSummary") }}</h2>
           </header>
           <dl>
@@ -1228,24 +1510,51 @@ watch(
             </div>
             <div v-if="selectedWorkflow">
               <dt>{{ $t("workflows.coordinator") }}</dt>
-              <dd>
-                {{
-                  platform.agents[selectedWorkflow.coordinatorAgentRef ?? ""]
-                    ?.name ?? $t("common.noData")
-                }}
-              </dd>
+              <dd>{{ coordinatorName ?? $t("common.noData") }}</dd>
             </div>
-            <div v-if="sessionMode === 'NEW'">
+            <div v-if="!chatLaunch && sessionMode === 'NEW'">
               <dt>{{ $t("runs.runTitle") }}</dt>
               <dd>
                 {{ form.title || $t("runs.newRun.titleWillBeSuggested") }}
               </dd>
             </div>
+            <div v-if="chatLaunch && form.task.trim()">
+              <dt>{{ $t("runs.task") }}</dt>
+              <dd class="launch-summary__input">{{ form.task }}</dd>
+            </div>
+            <div
+              v-for="field in chatLaunch ? selectedWorkflow?.inputFields : []"
+              :key="field.key"
+            >
+              <dt>{{ field.label }}</dt>
+              <dd class="launch-summary__input">
+                {{
+                  field.valueType === "BOOLEAN"
+                    ? $t(
+                        workflowBoolean(field.key) ? "common.yes" : "common.no",
+                      )
+                    : (workflowValue(field.key) ?? $t("common.noData"))
+                }}
+              </dd>
+            </div>
             <div v-if="targetSupportsFiles || attachmentState.count">
               <dt>{{ $t("runs.inputFiles") }}</dt>
-              <dd>{{ attachmentState.count }}</dd>
+              <dd>
+                <ul
+                  v-if="chatLaunch && attachmentState.fileNames?.length"
+                  class="launch-summary__files"
+                >
+                  <li
+                    v-for="(file, index) in attachmentState.fileNames"
+                    :key="index"
+                  >
+                    {{ file }}
+                  </li>
+                </ul>
+                <template v-else>{{ attachmentState.count }}</template>
+              </dd>
             </div>
-            <div>
+            <div v-if="!chatLaunch">
               <dt>{{ $t("runs.sessionPolicy") }}</dt>
               <dd>
                 <template v-if="sessionMode === 'NEW'">
@@ -1261,10 +1570,10 @@ watch(
               <dd>{{ notificationSummary }}</dd>
             </div>
           </dl>
-          <p class="launch-summary__authority">
+          <p v-if="!chatLaunch" class="launch-summary__authority">
             {{ $t("runs.newRun.authorityHint") }}
           </p>
-          <div class="launch-summary__actions">
+          <div v-if="!chatLaunch" class="launch-summary__actions">
             <button
               class="button button--primary button--large"
               type="submit"
@@ -1280,7 +1589,66 @@ watch(
               {{ $t("common.cancel") }}
             </RouterLink>
           </div>
-        </aside>
+        </component>
+        <footer v-if="chatLaunch" class="new-run-chat__composer">
+          <ChatComposer
+            ref="chatMessageField"
+            v-model="form.task"
+            :name="`${fieldNamePrefix}-message`"
+            :label="$t('runs.task')"
+            :placeholder="$t('runs.newRun.taskPlaceholder')"
+            :maxlength="32768"
+            :disabled="busy"
+            :send-label="$t('common.send')"
+            :send-disabled="!canSubmit"
+            send-type="submit"
+            @keydown="submitChatOnEnter"
+          >
+            <template #attachments>
+              <div
+                v-show="targetSupportsFiles"
+                class="new-run-chat__attachments"
+              >
+                <AttachmentComposer
+                  ref="attachmentComposer"
+                  :key="launchContext()"
+                  :draft-owner="launchOwner()"
+                  :draft-context="launchContext()"
+                  :purpose="attachmentPurpose"
+                  :project-ref="projectRef"
+                  :external-selections="attachmentSelections"
+                  :disabled="busy || !targetSupportsFiles"
+                  compact
+                  @change="attachmentState = $event"
+                  @detach-external="detachSelectedArtifact"
+                />
+                <button
+                  type="button"
+                  class="button"
+                  :disabled="busy"
+                  @click="filePickerOpen = true"
+                >
+                  <Files :size="17" aria-hidden="true" />
+                  {{ $t("runs.newRun.files.choose") }}
+                </button>
+              </div>
+              <ProblemNotice
+                v-if="attachmentEligibilityProblem"
+                :problem="attachmentEligibilityProblem"
+                @retry="attachmentEligibilityReload++"
+              />
+              <button
+                v-if="!targetSupportsFiles && attachmentState.count"
+                class="button"
+                type="button"
+                :disabled="busy"
+                @click="removeUnavailableInputFiles"
+              >
+                {{ $t("runs.removeInputFiles") }}
+              </button>
+            </template>
+          </ChatComposer>
+        </footer>
       </form>
 
       <section v-else class="empty-state" role="status">
@@ -1325,6 +1693,102 @@ watch(
   display: grid;
   min-width: 0;
   gap: 14px;
+}
+.new-run-chat {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  background: var(--surface);
+}
+.new-run-chat :deep(.page-header) {
+  display: flex;
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px var(--page-frame-gutter);
+  border-bottom: 1px solid var(--border);
+}
+.new-run-chat :deep(.page-header h1) {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.new-run-chat :deep(.page-header__actions:empty) {
+  display: none;
+}
+.new-run-chat__avatar {
+  --chat-avatar-size: 40px;
+}
+.new-run-layout.new-run-layout--chat {
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  align-items: stretch;
+  gap: 0;
+  overflow: hidden;
+}
+.new-run-layout--chat .new-run-main {
+  align-content: start;
+  min-height: 0;
+  padding: 14px var(--page-frame-gutter);
+  overflow: auto;
+}
+.new-run-layout--chat .new-run-two-column {
+  grid-template-columns: minmax(0, 1fr);
+}
+.new-run-layout--chat .new-run-section--notifications {
+  display: block;
+  justify-self: end;
+  max-width: min(100%, 400px);
+  padding: 8px 12px;
+}
+.new-run-layout--chat details[open] > summary {
+  margin-bottom: 8px;
+}
+.new-run-chat__notification-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.new-run-layout.new-run-layout--workflow {
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 30%);
+}
+.new-run-layout--chat .launch-summary {
+  position: static;
+  display: block;
+  align-self: start;
+  max-height: 100%;
+  margin: 14px var(--page-frame-gutter) 0 0;
+  overflow: auto;
+}
+.new-run-layout--chat .launch-summary summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.new-run-chat__composer {
+  min-width: 0;
+  grid-column: 1 / -1;
+  padding: 10px var(--page-frame-gutter) 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.new-run-chat__attachments {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+@media (max-width: 900px) {
+  .new-run-layout.new-run-layout--workflow {
+    grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr);
+  }
+  .new-run-layout--chat .launch-summary {
+    max-height: 25dvh;
+    margin: 0 var(--page-frame-gutter) 8px;
+  }
 }
 .project-context {
   display: flex;
@@ -1726,5 +2190,16 @@ watch(
   .launch-summary dl div {
     grid-template-columns: 96px minmax(0, 1fr);
   }
+}
+.launch-summary__input {
+  max-height: 7em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.launch-summary__files {
+  margin: 0;
+  padding-inline-start: 18px;
+  overflow-wrap: anywhere;
 }
 </style>

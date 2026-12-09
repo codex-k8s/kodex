@@ -352,6 +352,18 @@ func (server *Server) route(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	switch parts[3] {
+	case "delivery-access":
+		if request.Method != http.MethodPost || request.URL.RawPath != "" || request.URL.ForceQuery {
+			http.NotFound(writer, request)
+			return
+		}
+		server.authorizeSessionDeliveries(writer, request, parts[2])
+	case "delivery-claim", "delivery-receipt":
+		if request.Method != http.MethodPost {
+			http.NotFound(writer, request)
+			return
+		}
+		server.sessionDelivery(writer, request, parts[2], parts[3])
 	case "workspace":
 		if request.Method != http.MethodPost {
 			http.NotFound(writer, request)

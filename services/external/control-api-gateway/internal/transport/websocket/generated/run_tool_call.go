@@ -12,5 +12,5 @@ type RunToolCall struct {
 	Revision       *int64           `json:"revision,omitempty"`
 	DurationMs     int64            `json:"durationMs"`
 	SafeResult     string           `json:"safeResult"`
-	AuditRef       string           `json:"auditRef"`
+	AuditRef       *string          `json:"auditRef,omitempty"`
 }

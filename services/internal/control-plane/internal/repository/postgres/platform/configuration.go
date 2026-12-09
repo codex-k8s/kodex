@@ -1817,6 +1817,12 @@ func (repository *Repository) applyAssistantPlanCommand(ctx context.Context, tx 
 				err = errs.ErrConflict
 			}
 		}
+		if planned.Kind == command.LaunchRun && err == nil {
+			launch := planned.Payload.(command.LaunchRunInput)
+			if launch.Target.Type == "WORKFLOW" && launch.ExpectedWorkflowRevisionRef == "" {
+				err = errs.ErrVersionMismatch
+			}
+		}
 		if err == nil {
 			outcome, err = repository.applyCommand(ctx, operationEffectsTx, operationScope, planned)
 		}
@@ -1826,7 +1832,7 @@ func (repository *Repository) applyAssistantPlanCommand(ctx context.Context, tx 
 					_ = effectTx.Rollback(ctx)
 					return commandOutcome{}, fmt.Errorf("rollback assistant plan operation effects: %w", errs.ErrUnavailable)
 				}
-				conflict, problem := assistantOperationConflict(operation)
+				conflict, problem := assistantOperationConflict(operation, err)
 				conflicts := []entity.AssistantPlanConflict{conflict}
 				if _, updateErr := effectTx.Exec(ctx, queryConfigurationMarkAssistantPlanStale, planID, []string{problem}); updateErr != nil {
 					_ = effectTx.Rollback(ctx)
@@ -1995,14 +2001,16 @@ func valueOrNil(value *int64) any {
 	return *value
 }
 
-// assistantOperationConflict projects LAUNCH_RUN conflicts as runtime READY/UNAVAILABLE and other
-// kinds as expected-version/CHANGED, preserving operation/target locators and a fixed safe problem
-// code. It does not inspect a provider or prove the underlying cause.
-// assistantOperationConflict проецирует LAUNCH_RUN conflicts как runtime READY/UNAVAILABLE,
-// остальные kinds как expected-version/CHANGED, сохраняя operation/target locators и фиксированный
-// безопасный problem code. Не проверяет провайдера и не доказывает исходную причину.
-func assistantOperationConflict(operation entity.AssistantPlanOperation) (entity.AssistantPlanConflict, string) {
+// assistantOperationConflict projects a changed workflow revision separately from a runtime
+// launch failure. It preserves the exact operation and target locators for the conflict receipt.
+// assistantOperationConflict различает изменение редакции процесса и неготовность запуска.
+// Сохраняет ссылки точной операции и цели для квитанции о конфликте.
+func assistantOperationConflict(operation entity.AssistantPlanOperation, cause error) (entity.AssistantPlanConflict, string) {
 	if operation.Type == "LAUNCH_RUN" {
+		if assistantString(operation.Input, "targetType") == "WORKFLOW" && errors.Is(cause, errs.ErrVersionMismatch) {
+			return entity.AssistantPlanConflict{OperationRef: operation.Key, TargetRef: operation.Target.Ref,
+				Field: "version", Expected: assistantString(operation.Input, assistantWorkflowLaunchRevisionField), Actual: "CHANGED"}, "operation-version-conflict"
+		}
 		return entity.AssistantPlanConflict{OperationRef: operation.Key, TargetRef: operation.Target.Ref,
 			Field: "runtime", Expected: "READY", Actual: "UNAVAILABLE"}, "operation-runtime-unavailable"
 	}

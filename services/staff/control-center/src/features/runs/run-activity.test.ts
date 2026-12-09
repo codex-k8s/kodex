@@ -9,6 +9,7 @@ import {
   executionKey,
   buildRunTranscriptItems,
   isTranscriptNearBottom,
+  ordinaryChatItem,
   publishedRunMessage,
   assistantTurnHasAuthoritativeActivity,
   assistantTurnIsEmptyTerminalReceipt,
@@ -32,6 +33,68 @@ import type {
   RunEvent,
   RunNode,
 } from "@/shared/api/generated/openapi/types.gen";
+
+it("скрывает в чате успешные служебные операции и сохраняет содержательную историю", () => {
+  const assignment: RunActivityItem = {
+    id: "delegation",
+    kind: "initiator",
+    actor: "Kodex",
+    eventType: "DELEGATION_CREATED",
+    messageKind: "USER_MESSAGE",
+    occurredAt: "2026-01-01T00:00:00Z",
+    historical: false,
+  };
+  const metadata: NonNullable<RunActivityItem["toolCall"]> = {
+    ref: "tcl_metadata",
+    tool: "propose_run_metadata",
+    state: "SUCCEEDED",
+    revision: 1,
+    durationMs: 1,
+    safeParameters: {},
+    safeResult: "",
+    auditRef: "aud_metadata",
+  };
+  const receipt: RunActivityItem = {
+    ...assignment,
+    kind: "tool",
+    eventType: "TOOL_CALL_RECORDED",
+    messageKind: "TOOL_CALL",
+    toolCall: metadata,
+  };
+  expect(ordinaryChatItem(assignment)).toBe(false);
+  expect(ordinaryChatItem({ ...assignment, eventType: "TURN_QUEUED" })).toBe(
+    true,
+  );
+  for (const tool of [
+    "propose_run_metadata",
+    "delegate_agent",
+    "get_execution_snapshot",
+  ]) {
+    const operation = { ...receipt, toolCall: { ...metadata, tool } };
+    expect(ordinaryChatItem(operation), tool).toBe(false);
+    expect(
+      ordinaryChatItem({
+        ...operation,
+        toolCall: { ...operation.toolCall, state: "FAILED" },
+      }),
+      tool,
+    ).toBe(true);
+    expect(
+      ordinaryChatItem({
+        ...operation,
+        toolCall: { ...operation.toolCall, state: "RUNNING" },
+      }),
+      tool,
+    ).toBe(true);
+  }
+  expect(ordinaryChatItem({ ...receipt, phase: "FINAL" })).toBe(true);
+  expect(
+    ordinaryChatItem({
+      ...receipt,
+      toolCall: { ...metadata, tool: "get_configuration_catalog" },
+    }),
+  ).toBe(true);
+});
 
 describe("закрытая локализация failed результата", () => {
   it.each([

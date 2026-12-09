@@ -326,12 +326,14 @@ func TestPlatformSignalOutsideScope(t *testing.T) {
 // catchUpQueryClient встраивает неиспользуемые generated-методы и задаёт упорядоченные тестовые события для проверок догоняющего чтения без настоящего RPC-клиента и event store.
 type catchUpQueryClient struct {
 	controlplanev1.PlatformQueryServiceClient
-	events []*controlplanev1.RunEvent
+	events         []*controlplanev1.RunEvent
+	requestedDebug bool
 }
 
 // ListRunEvents filters the fixture events after the requested sequence and reports their maximum as complete, ignoring context, root and limit; it does not emulate authorization or real pagination.
 // ListRunEvents отбирает тестовые события после заданного номера и сообщает их максимум как полный результат, игнорируя контекст, корень и предел; авторизация и настоящая пагинация не моделируются.
 func (client *catchUpQueryClient) ListRunEvents(_ context.Context, request *controlplanev1.ListRunEventsRequest, _ ...grpc.CallOption) (*controlplanev1.ListRunEventsResponse, error) {
+	client.requestedDebug = client.requestedDebug || request.GetDebug()
 	result := make([]*controlplanev1.RunEvent, 0, len(client.events))
 	current := int64(0)
 	for _, event := range client.events {
@@ -361,6 +363,34 @@ func TestReadCatchUpRestoresMissingEventsInOrder(t *testing.T) {
 	}
 	if latest != 4 || len(restored) != 3 || restored[0] != 2 || restored[1] != 3 || restored[2] != 4 {
 		t.Fatalf("unexpected catch-up result: latest=%d restored=%v", latest, restored)
+	}
+}
+
+// TestReadCatchUpAdvancesThroughRedactedHistory checks a cursor-only position is emitted in
+// order and websocket owner reads never request privileged event detail.
+// TestReadCatchUpAdvancesThroughRedactedHistory проверяет порядок закрытой позиции истории
+// и отсутствие запроса привилегированных данных в websocket.
+func TestReadCatchUpAdvancesThroughRedactedHistory(t *testing.T) {
+	redactedRef := "evt_redacted_" + strings.Repeat("a", 64)
+	client := &catchUpQueryClient{events: []*controlplanev1.RunEvent{
+		{Ref: redactedRef, Sequence: 2, Type: controlplanev1.RunEventType_RUN_EVENT_TYPE_RUN_METADATA_UPDATED, Summary: " "},
+		{Ref: "evt_visible01", Sequence: 3},
+	}}
+	var seen []string
+	cursor, err := readCatchUp(t.Context(), client, "run_fixture01", 1, func(event *controlplanev1.RunEvent) error {
+		projected, err := projectRunEvent(event, nil)
+		if err != nil {
+			return err
+		}
+		seen = append(seen, string(projected.Ref))
+		if projected.Ref == redactedRef &&
+			(projected.Message != nil || projected.Node != nil || projected.ToolCall != nil || projected.ModelMeasurement != nil) {
+			t.Fatal("redacted websocket frame gained private fields")
+		}
+		return nil
+	})
+	if err != nil || cursor != 3 || len(seen) != 2 || seen[0] != redactedRef || client.requestedDebug {
+		t.Fatalf("redacted websocket catch-up: cursor=%d count=%d debug=%t err=%v", cursor, len(seen), client.requestedDebug, err)
 	}
 }
 

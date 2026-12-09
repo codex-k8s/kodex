@@ -303,6 +303,53 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TrashedProjectPage" }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/projects/{projectRef}/icon:
+    put:
+      tags: [Projects]
+      operationId: setProjectIcon
+      description: Привязывает точную текущую версию разрешённого изображения проекта. Пустое тело-объект удаляет привязку.
+      parameters:
+        - { $ref: "#/components/parameters/ProjectRef" }
+        - { $ref: "#/components/parameters/IfMatch" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatResourceIconInput" }
+      responses:
+        "200":
+          description: Текущее состояние ресурса после изменения иконки
+          headers: { ETag: { $ref: "#/components/headers/ETag" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/projects/{projectRef}/workflows/{workflowRef}/icon:
+    put:
+      tags: [Workflows]
+      operationId: setWorkflowIcon
+      description: Привязывает точную текущую версию разрешённого изображения проекта. Пустое тело-объект удаляет привязку.
+      parameters:
+        - { $ref: "#/components/parameters/ProjectRef" }
+        - { $ref: "#/components/parameters/WorkflowRef" }
+        - { $ref: "#/components/parameters/IfMatch" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatResourceIconInput" }
+      responses:
+        "200":
+          description: Текущее состояние ресурса после изменения иконки
+          headers: { ETag: { $ref: "#/components/headers/ETag" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workflow" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/projects/{projectRef}:
     parameters: [{ $ref: "#/components/parameters/ProjectRef" }]
     get:
@@ -4606,11 +4653,50 @@ paths:
               schema: { $ref: "#/components/schemas/Workflow" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /api/v1/chat/pins:
+    get:
+      tags: [Runs]
+      operationId: listChatPins
+      description: Упорядоченные закрепления текущего пользователя с текущим доступом и названиями.
+      responses:
+        "200":
+          description: Закрепления пользователя
+          headers: { ETag: { $ref: "#/components/headers/ETag" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatPinPage" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [Runs]
+      operationId: replaceChatPins
+      description: Атомарно заменяет закрепления в заданном порядке для текущего пользователя.
+      parameters:
+        - { $ref: "#/components/parameters/IfMatch" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [items]
+              properties:
+                items: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/ChatPinIdentity" } }
+      responses:
+        "200":
+          description: Сохранённые закрепления
+          headers: { ETag: { $ref: "#/components/headers/ETag" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatPinPage" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/runs:
     get:
       tags: [Runs]
       operationId: listRuns
-      description: Обычный каталог Run либо один последний доступный Run на каждую возобновляемую Session. В resumable режиме total считает Session, states запрещён; owner проверяет текущие ADD_TURN authority и runtime. Изменение снимка курсора возвращает 412, после которого требуется первая страница.
+      description: Каталог запусков, логических работ или возобновляемых сессий. Счётчик total относится к выбранному виду каталога. В режиме возобновляемых сессий states запрещён, владелец проверяет право ADD_TURN и готовность среды исполнения. Изменение снимка курсора этого режима возвращает 412.
       parameters:
         - { $ref: "#/components/parameters/ProjectRefQuery" }
         - { $ref: "#/components/parameters/Query" }
@@ -4619,6 +4705,18 @@ paths:
         - name: resumableSessionsOnly
           in: query
           schema: { type: boolean, default: false }
+        - name: logicalWorksOnly
+          in: query
+          description: Возвращает логические работы в works и пустой items. Несовместимо с resumableSessionsOnly.
+          schema: { type: boolean, default: false }
+        - name: mineOnly
+          in: query
+          description: Отбирает работы, инициатором которых является текущий пользователь.
+          schema: { type: boolean, default: false }
+        - name: workRef
+          in: query
+          description: Точная ссылка на доступный запуск. Сервер возвращает логическую работу этого запуска. Параметр передаётся без поиска, фильтров и курсора.
+          schema: { $ref: "#/components/schemas/OpaqueRef" }
         - name: targetType
           in: query
           description: Только вместе с targetRef в resumable режиме; без пары каталог охватывает все доступные targets.
@@ -4748,6 +4846,114 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RunWorkspace" }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/runs/{runRef}/messages:
+    get:
+      tags: [Runs]
+      operationId: listWorkMessages
+      parameters:
+        - { $ref: "#/components/parameters/RunRef" }
+        - name: afterSequence
+          in: query
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200 }
+      responses:
+        "200":
+          description: Отправленные сообщения и состояние адресатов
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/WorkMessage" } }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [Runs]
+      operationId: sendWorkMessage
+      parameters:
+        - { $ref: "#/components/parameters/RunRef" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mode]
+              properties:
+                mode: { $ref: "#/components/schemas/WorkMessageMode" }
+                text: { type: string, maxLength: 32768 }
+                attachmentSetRef: { $ref: "#/components/schemas/OpaqueRef" }
+                sessionRefs:
+                  type: array
+                  maxItems: 50
+                  uniqueItems: true
+                  items: { $ref: "#/components/schemas/OpaqueRef" }
+      responses:
+        "202":
+          description: Намерение доставки получено платформой
+          headers: { ETag: { $ref: "#/components/headers/ETag" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkMessage" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/runs/{runRef}/messages/attachment-preflight:
+    post:
+      tags: [Runs]
+      operationId: preflightWorkMessageAttachments
+      parameters:
+        - { $ref: "#/components/parameters/RunRef" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mode]
+              properties:
+                mode: { $ref: "#/components/schemas/WorkMessageMode" }
+                attachmentSetRef: { $ref: "#/components/schemas/OpaqueRef" }
+                sessionRefs:
+                  type: array
+                  maxItems: 50
+                  uniqueItems: true
+                  items: { $ref: "#/components/schemas/OpaqueRef" }
+      responses:
+        "200":
+          description: Проверка допустимости вложений по адресатам
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkMessageAttachmentPreflight" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/runs/{runRef}/messages/{messageRef}/cancel:
+    post:
+      tags: [Runs]
+      operationId: cancelWorkMessage
+      parameters:
+        - { $ref: "#/components/parameters/RunRef" }
+        - name: messageRef
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/OpaqueRef" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "202":
+          description: Текущее состояние отмены по адресатам
+          headers: { ETag: { $ref: "#/components/headers/ETag" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkMessage" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/runs/{runRef}/events:
     get:
       tags: [Runs]
@@ -4762,6 +4968,10 @@ paths:
           in: query
           required: false
           schema: { type: integer, minimum: 1, maximum: 500, default: 200 }
+        - name: debug
+          in: query
+          description: Запрашивает безопасные диагностические сведения. Доступно владельцу и администратору организации.
+          schema: { type: boolean, default: false }
       responses:
         "200":
           description: Ordered catch-up events
@@ -13070,6 +13280,10 @@ components:
           integrationState,
         ]
       properties:
+        iconContentPath:
+          type: string
+          pattern: '^/api/v1/artifacts/[A-Za-z0-9_-]+/revisions/[A-Za-z0-9_-]+/content\?purpose=PREVIEW$'
+          description: Относительный маршрут точной разрешённой версии иконки.
         ref: { $ref: "#/components/schemas/OpaqueRef" }
         version: { type: integer, format: int64, minimum: 1 }
         name: { type: string, minLength: 1, maxLength: 120 }
@@ -13515,6 +13729,11 @@ components:
             type: string,
             pattern: "^/api/v1/agents/[A-Za-z0-9_-]+/avatar/content$",
           }
+    ChatResourceIconInput:
+      type: object
+      additionalProperties: false
+      properties:
+        artifactRef: { $ref: "#/components/schemas/OpaqueRef" }
     AgentAvatarInput:
       type: object
       additionalProperties: false
@@ -15860,7 +16079,7 @@ components:
       properties:
         managedBy: { type: string, enum: [git] }
         sourceRevision: { type: string, pattern: "^[a-f0-9]{40}$" }
-        engineVersion: { type: string, enum: ["1.19.5"] }
+        engineVersion: { type: string, enum: ["2.4.6"] }
         runtimePolicies:
           type: array
           maxItems: 128
@@ -18024,6 +18243,10 @@ components:
           cardSummary,
         ]
       properties:
+        iconContentPath:
+          type: string
+          pattern: '^/api/v1/artifacts/[A-Za-z0-9_-]+/revisions/[A-Za-z0-9_-]+/content\?purpose=PREVIEW$'
+          description: Относительный маршрут точной разрешённой версии иконки.
         executionMode: { type: string, enum: [MANAGER_DRIVEN, SERVER_DAG_V1] }
         reworkPolicy:
           type: string
@@ -18866,7 +19089,7 @@ components:
       type: object
       additionalProperties: false
       required:
-        [ref, tool, safeParameters, state, durationMs, safeResult, auditRef]
+        [ref, tool, safeParameters, state, durationMs, safeResult]
       properties:
         ref: { $ref: "#/components/schemas/OpaqueRef" }
         tool: { type: string, minLength: 1, maxLength: 120 }
@@ -18931,6 +19154,8 @@ components:
               SESSION_ACCOUNT_UNAVAILABLE,
               EARLIER_EXECUTION,
               NO_SESSION_BLOCKER,
+              UNSUPPORTED_NATIVE_VERSION,
+              DEFAULT_ROLE_IMAGE_STALE,
             ]
         latestArchiveTask:
           { $ref: "#/components/schemas/RunSessionArchiveTask" }
@@ -19068,6 +19293,9 @@ components:
         projectRef: { $ref: "#/components/schemas/OpaqueRef" }
         targetRef: { $ref: "#/components/schemas/OpaqueRef" }
         targetType: { type: string, enum: [AGENT, WORKFLOW] }
+        expectedWorkflowRevisionRef:
+          allOf: [{ $ref: "#/components/schemas/OpaqueRef" }]
+          description: Опубликованная редакция схемы, показанная человеку при запуске Процесса.
         title: { type: string, maxLength: 240 }
         task: { type: string, minLength: 1, maxLength: 32768 }
         input: { type: object, maxProperties: 100, additionalProperties: true }
@@ -19091,12 +19319,86 @@ components:
         task: { type: string, minLength: 1, maxLength: 32768 }
         attachmentSetRef: { $ref: "#/components/schemas/OpaqueRef" }
         notificationSelection: { $ref: "#/components/schemas/RunNotificationSelection" }
+    WorkMessageMode:
+      type: string
+      enum: [STEER, QUEUE, INTERRUPT, STOP, RESUME]
+    WorkMessage:
+      type: object
+      additionalProperties: false
+      required: [ref, rootRunRef, sequence, version, authorName, mode, createdAt, recipients, mine]
+      properties:
+        ref: { $ref: "#/components/schemas/OpaqueRef" }
+        rootRunRef: { $ref: "#/components/schemas/OpaqueRef" }
+        sequence: { type: integer, format: int64, minimum: 1 }
+        version: { type: integer, format: int64, minimum: 1 }
+        authorName: { type: string }
+        text: { type: string }
+        mode: { $ref: "#/components/schemas/WorkMessageMode" }
+        createdAt: { type: string, format: date-time }
+        recipients:
+          type: array
+          items: { $ref: "#/components/schemas/WorkMessageRecipient" }
+        mine: { type: boolean }
+        attachmentSetRef: { $ref: "#/components/schemas/OpaqueRef" }
+    WorkMessageAttachmentPreflight:
+      type: object
+      additionalProperties: false
+      required: [recipients]
+      properties:
+        reason: { type: string }
+        recipients:
+          type: array
+          items: { $ref: "#/components/schemas/WorkMessageRecipient" }
+    WorkMessageRecipient:
+      type: object
+      additionalProperties: false
+      required: [sessionRef, title, state]
+      properties:
+        sessionRef: { $ref: "#/components/schemas/OpaqueRef" }
+        title: { type: string }
+        state:
+          type: string
+          enum: [ACCEPTED, WAIT_STEP, WAIT_TASK, DELIVERED, FAILED, CANCEL_PENDING, CANCELLED, STOPPED, RESUMED]
+        reason: { type: string }
+    ChatPinKind:
+      type: string
+      enum: [PROJECT, AGENT, WORKFLOW, WORK, SESSION, PROJECT_AGENTS, PROJECT_WORKFLOWS, PROJECT_WORKS, WORK_SESSIONS]
+    ChatPinIdentity:
+      type: object
+      additionalProperties: false
+      required: [kind, ref]
+      properties:
+        kind: { $ref: "#/components/schemas/ChatPinKind" }
+        ref: { $ref: "#/components/schemas/OpaqueRef" }
+        projectRef: { $ref: "#/components/schemas/OpaqueRef" }
+        workRef: { $ref: "#/components/schemas/OpaqueRef" }
+    ChatPin:
+      type: object
+      additionalProperties: false
+      required: [kind, ref, title]
+      properties:
+        kind: { $ref: "#/components/schemas/ChatPinKind" }
+        ref: { $ref: "#/components/schemas/OpaqueRef" }
+        projectRef: { $ref: "#/components/schemas/OpaqueRef" }
+        workRef: { $ref: "#/components/schemas/OpaqueRef" }
+        title: { type: string }
+        projectName: { type: string }
+    ChatPinPage:
+      type: object
+      additionalProperties: false
+      required: [items, version]
+      properties:
+        items: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/ChatPin" } }
+        version: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
     RunPage:
       type: object
       additionalProperties: false
       required: [items, total]
       properties:
         items: { type: array, items: { $ref: "#/components/schemas/Run" } }
+        works:
+          type: array
+          items: { $ref: "#/components/schemas/LogicalWork" }
         total:
           {
             type: integer,
@@ -19105,6 +19407,48 @@ components:
             maximum: 9007199254740991,
           }
         nextPageToken: { type: string }
+    LogicalWork:
+      type: object
+      additionalProperties: false
+      required: [rootRunRef, latestRunRef, executionRootRefs, title, state, target, initiatorName, source, lastUsedAt, sessions]
+      properties:
+        rootRunRef: { $ref: "#/components/schemas/OpaqueRef" }
+        latestRunRef: { $ref: "#/components/schemas/OpaqueRef" }
+        executionRootRefs:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/OpaqueRef" }
+        projectRef: { $ref: "#/components/schemas/OpaqueRef" }
+        title: { type: string }
+        state: { $ref: "#/components/schemas/LogicalWorkRunState" }
+        target: { $ref: "#/components/schemas/RunTarget" }
+        initiatorName: { type: string }
+        source:
+          type: string
+          enum: [CONTROL_CENTER, SYSTEM_ASSISTANT, SCHEDULE, INTEGRATION, AGENT_DELEGATION, MATTERMOST]
+        lastUsedAt: { type: string, format: date-time }
+        sessions:
+          type: array
+          items: { $ref: "#/components/schemas/LogicalWorkSession" }
+    LogicalWorkSession:
+      type: object
+      additionalProperties: false
+      required: [sessionRef, runRef, title, state, lastUsedAt]
+      properties:
+        sessionRef: { $ref: "#/components/schemas/OpaqueRef" }
+        runRef: { $ref: "#/components/schemas/OpaqueRef" }
+        agentRef: { $ref: "#/components/schemas/OpaqueRef" }
+        title: { type: string }
+        state: { $ref: "#/components/schemas/LogicalWorkRunState" }
+        lastUsedAt: { type: string, format: date-time }
+        paused: { type: boolean }
+        lastMessageAt:
+          type: string
+          format: date-time
+          description: Время последнего доступного сообщения сотрудника или помощника в этой сессии.
+    LogicalWorkRunState:
+      type: string
+      enum: [QUEUED, RUNNING, WAITING_HUMAN, CANCELLING, SUCCEEDED, FAILED, CANCELLED]
     RunEventPage:
       type: object
       additionalProperties: false

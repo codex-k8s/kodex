@@ -428,6 +428,7 @@ func toolCapabilityMatches(tool, capability string, integration, configurationAs
 // values; до claim output выполняются свежие eligibility и materialization.
 type claimableExecution struct {
 	schedulingFits, schedulingPossible bool
+	workMessagePump                    bool
 
 	nodeID, nodeRef, runID, runRef, rootRunID, rootRunRef, projectID, projectRef                 string
 	initiatorRef, initiatorName, organizationRef, organizationName, projectName                  string
@@ -536,6 +537,9 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		return commandOutcome{}, err
 	}
 	terminalStorage = append(terminalStorage, preparationFailures...)
+	if err := repository.recoverIdleWorkMessages(ctx, tx, scope, payload.Limit); err != nil {
+		return commandOutcome{}, err
+	}
 	readinessChanged := false
 	capacityWaitingChanged := false
 	queryLimit := payload.Limit
@@ -584,7 +588,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			&candidate.rawEnvironmentValues, &candidate.rawSecretProjections, &candidate.rawEnvironmentTools,
 			&candidate.managedWorkspace, &candidate.rawResourcePolicy, &candidate.rawVolumePolicy, &candidate.rawNetworkPolicy, &candidate.rawKubernetesAccessProfile,
 			&candidate.resourcesDigest, &candidate.volumesDigest, &candidate.networkDigest, &candidate.rbacDigest,
-			&candidate.schedulingFits, &candidate.schedulingPossible); err != nil {
+			&candidate.schedulingFits, &candidate.schedulingPossible, &candidate.workMessagePump); err != nil {
 			return commandOutcome{}, fmt.Errorf("scan claimable execution: %v: %w", err, errs.ErrUnavailable)
 		}
 		claimable = append(claimable, candidate)
@@ -654,6 +658,13 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 					firstProjectID, firstProjectRef, firstRunRef = candidate.projectID, candidate.projectRef, candidate.runRef
 				}
 			}
+			continue
+		}
+		allowed, err := workMessageRuntimeClaimAllowed(ctx, tx, candidate.sessionID)
+		if err != nil {
+			return commandOutcome{}, err
+		}
+		if !allowed {
 			continue
 		}
 		admitted, err := admitServerWorkflowClaimTx(ctx, tx, scope, candidate.rootRunID)
@@ -928,6 +939,10 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			if candidate.workflowRef != "" {
 				workflowCapabilities = append([]string{}, candidate.workflowCapabilities...)
 			}
+			workflowContextRef := candidate.workflowRef
+			if candidate.workMessagePump {
+				workflowContextRef = ""
+			}
 			humanGateCapabilities := candidate.humanGateCapabilities
 			targetRef := agentRef
 			if targetKind == promptservice.TargetWorkflowStage {
@@ -948,7 +963,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			}
 			sort.Strings(toolNames)
 			structuredPromptVariables, err := promptStructuredVariables(
-				artifacts, environmentTools, environmentImage, runtimeEnvironmentRef, inputAttachmentSetRef, candidate.workflowRef,
+				artifacts, environmentTools, environmentImage, runtimeEnvironmentRef, inputAttachmentSetRef, workflowContextRef,
 			)
 			if err != nil {
 				return commandOutcome{}, errs.ErrConflict
@@ -961,7 +976,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 					"user.ref": candidate.initiatorRef, "user.name": candidate.initiatorName,
 					"organization.ref": candidate.organizationRef, "organization.name": candidate.organizationName,
 					"project.name": candidate.projectName, "agent.ref": agentRef, "agent.name": candidate.agentName,
-					"workflow.ref": candidate.workflowRef, "workflow.stage.key": candidate.workflowStepKey,
+					"workflow.ref": workflowContextRef, "workflow.stage.key": candidate.workflowStepKey,
 					"automation.ref": candidate.automationRef, "task": task, "node.ref": nodeRef,
 					"environment.ref": runtimeEnvironmentRef, "tools.summary": strings.Join(toolNames, ", "), "turn.ref": turnRef,
 				},
@@ -1187,6 +1202,9 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 				return commandOutcome{}, runtimeEligibilityDiagnostic(runtimeReasonRuntimeContext, err)
 			}
 			snapshot["contextSnapshot"] = contextSnapshot
+			if candidate.workMessagePump {
+				snapshot["workMessagePump"] = true
+			}
 			if provider == "opencode" {
 				delete(snapshot, "codexSessionID")
 				native, sourceErr := nativeSessionSource(ctx, tx, scope, snapshot)
@@ -1630,7 +1648,9 @@ func runtimeRevisionDigestFromSnapshot(values map[string]any) (string, error) {
 	if profileRevision == "" {
 		profileRevision = stringMap(values, "runtimeRevision")
 	}
+	pump, _ := values["workMessagePump"].(bool)
 	input := runtimecontract.RunnerInput{
+		WorkMessagePump:  pump,
 		RootInitiatorRef: stringMap(values, "rootInitiatorRef"), OrganizationRef: stringMap(values, "organizationRef"), RunRef: stringMap(values, "runRef"),
 		ProjectRef: stringMap(values, "projectRef"), NodeRef: stringMap(values, "nodeRef"),
 		SessionRef: stringMap(values, "sessionRef"), TurnRef: stringMap(values, "turnRef"),
@@ -2551,7 +2571,7 @@ func runtimeSafeErrorCode(code string) bool {
 		return true
 	}
 	switch code {
-	case "PROVIDER_AUTH_UNAVAILABLE", "PROVIDER_AUTH_REJECTED", "PROVIDER_UNAVAILABLE", "PROVIDER_RATE_LIMITED", "PROVIDER_REQUEST_REJECTED", "PROVIDER_RESPONSE_INVALID", "PROVIDER_EMPTY_RESULT", "PROVIDER_TOOL_INVALID", "PROVIDER_TOOL_LIMIT", "RUNTIME_PROFILE_UNSUPPORTED", runtimeInputInvalidCode, "RUNTIME_INPUT_TOO_LARGE", "RUNTIME_MCP_UNAVAILABLE", "RUNTIME_UNAVAILABLE", "RUNTIME_LIMIT_EXCEEDED", "RUNTIME_ARTIFACT_INVALID":
+	case "PROVIDER_AUTH_UNAVAILABLE", "PROVIDER_AUTH_REJECTED", "PROVIDER_UNAVAILABLE", "PROVIDER_RATE_LIMITED", "PROVIDER_REQUEST_REJECTED", "PROVIDER_RESPONSE_INVALID", "PROVIDER_EMPTY_RESULT", "PROVIDER_TOOL_INVALID", "PROVIDER_TOOL_LIMIT", "RUNTIME_PROFILE_UNSUPPORTED", runtimeInputInvalidCode, "RUNTIME_INPUT_TOO_LARGE", "RUNTIME_MCP_UNAVAILABLE", "RUNTIME_UNAVAILABLE", "RUNTIME_LIMIT_EXCEEDED", "RUNTIME_ARTIFACT_INVALID", runtimecontract.RuntimeDeliveryAccessDeniedCode:
 		return true
 	default:
 		return false

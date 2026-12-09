@@ -210,3 +210,113 @@ func TestRunSessionReadinessComponent(t *testing.T) {
 		t.Fatalf("graph readiness did not recover after fixture restoration: %v", err)
 	}
 }
+
+// TestRunSessionReadinessStaleDefaultBoundVersionComponent advances a synthetic environment
+// head while preserving a completed session's agent binding, then reads the same blocker through
+// both detail projections and confirms a real continuation remains ineligible.
+// TestRunSessionReadinessStaleDefaultBoundVersionComponent обновляет опубликованную версию
+// тестового окружения, сохраняя привязку сотрудника завершённой сессии, затем проверяет причину
+// в обеих проекциях и неизменный запрет команды продолжения.
+func TestRunSessionReadinessStaleDefaultBoundVersionComponent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	repository, service, owner, worker, err := newRunComponentFixture(t, ctx, pool, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execute := func(kind command.Kind, actor value.Principal, key string, payload any) command.Result {
+		t.Helper()
+		result, err := service.Execute(ctx, command.Command{Kind: kind, Principal: actor, Mutation: value.Mutation{IdempotencyKey: "stale-role-readiness-" + key}, Payload: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	project := execute(command.CreateProject, owner, "project", command.ProjectInput{Name: "Synthetic stale default role", Language: "en"}).Project
+	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "stale-role-agent", "Pinned role")
+	run := execute(command.LaunchRun, owner, "launch", command.LaunchRunInput{ProjectRef: project.Ref, Task: "Synthetic old default image", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
+	leases := execute(command.ClaimExecution, worker, "claim", command.LeaseInput{WorkloadInstance: "stale-role-readiness-runtime", Limit: 1}).RuntimeItems
+	if len(leases) != 1 {
+		t.Fatal("synthetic execution claim missing")
+	}
+	lease := leases[0]
+	execute(command.CompleteExecution, worker, "complete", command.CompleteExecutionInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), NativeSession: nativeCheckpointFixture("00000000-0000-4000-8000-000000000033", 1, strings.Repeat("a", 64), 128)})
+	before, err := service.GetRun(ctx, owner, run.Ref)
+	if err != nil || before.SessionReadiness == nil || before.SessionReadiness.Reason != "NO_SESSION_BLOCKER" || !containsString(before.NextActions, "ADD_TURN") {
+		t.Fatalf("synthetic old default must initially be eligible: %v", err)
+	}
+	previous := repository.roleImages
+	next := previous
+	next.DefaultImageReference = "registry.invalid/kodex/agent-runner@sha256:" + strings.Repeat("f", 64)
+	if err := repository.ConfigureRoleImages(next); err != nil {
+		t.Fatal(err)
+	}
+	next = repository.roleImages
+	// Создание сотрудника материализует артефакт нового default в том же проекте.
+	createLifecycleAgent(t, ctx, service, owner, project.Ref, "stale-role-current-artifact", "Current role artifact")
+	// Тестовый переход head эквивалентен публикации новой версии без выбора старого сотрудника
+	// в плане переноса. Снимок выполнения и binding оставляем прежними.
+	tag, err := pool.Exec(ctx, `
+		WITH revised AS (
+			INSERT INTO control_plane.runtime_environment_versions
+				(ref, organization_id, environment_set_id, version_number, parent_version_id,
+				 non_secret_values, secret_descriptors, role_image_artifact_id, selected_tools, core_digest,
+				 managed_workspace, resource_policy, volume_policy, network_policy, kubernetes_access_profile,
+				 resources_digest, volumes_digest, network_digest, rbac_digest, digest, created_by)
+			SELECT 'renvv_stale_role_current', v.organization_id, v.environment_set_id, v.version_number + 1, v.id,
+				v.non_secret_values, v.secret_descriptors, artifact.id, v.selected_tools, v.core_digest,
+				v.managed_workspace, v.resource_policy, v.volume_policy, v.network_policy, v.kubernetes_access_profile,
+				v.resources_digest, v.volumes_digest, v.network_digest, v.rbac_digest, repeat('f', 64), v.created_by
+			FROM control_plane.agents agent
+			JOIN control_plane.agent_runtime_environment_bindings binding ON binding.agent_id = agent.id
+			JOIN control_plane.runtime_environment_versions v ON v.id = binding.environment_version_id
+			JOIN control_plane.image_artifacts artifact ON artifact.organization_id = agent.organization_id
+				AND artifact.project_id = agent.project_id AND artifact.manifest_digest = $2
+				AND artifact.signature_identity = 'platform-owned-bootstrap'
+			WHERE agent.ref = $1
+			RETURNING id, environment_set_id
+		)
+		UPDATE control_plane.runtime_environment_sets environment
+		SET current_version_id = revised.id, version = environment.version + 1
+		FROM revised WHERE environment.id = revised.environment_set_id`, agent.Ref, next.DefaultImageDigest)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("prepare a current exact project head alongside the old binding: %v", err)
+	}
+	var boundDigest, headDigest string
+	if err := pool.QueryRow(ctx, `
+		SELECT bound_image.manifest_digest, head_image.manifest_digest
+		FROM control_plane.agents agent
+		JOIN control_plane.agent_runtime_environment_bindings binding ON binding.agent_id = agent.id
+		JOIN control_plane.runtime_environment_versions bound_version ON bound_version.id = binding.environment_version_id
+		JOIN control_plane.image_artifacts bound_image ON bound_image.id = bound_version.role_image_artifact_id
+		JOIN control_plane.runtime_environment_sets environment ON environment.id = binding.environment_set_id
+		JOIN control_plane.runtime_environment_versions head ON head.id = environment.current_version_id
+		JOIN control_plane.image_artifacts head_image ON head_image.id = head.role_image_artifact_id
+		WHERE agent.ref = $1`, agent.Ref).Scan(&boundDigest, &headDigest); err != nil || boundDigest != previous.DefaultImageDigest || headDigest != next.DefaultImageDigest || boundDigest == headDigest {
+		t.Fatalf("fixture did not preserve the old binding independently of the current head: %v", err)
+	}
+	stale, err := service.GetRun(ctx, owner, run.Ref)
+	if err != nil || stale.SessionReadiness == nil || stale.SessionReadiness.SessionRef != run.SessionRef ||
+		stale.SessionReadiness.StorageState != "LIVE" || stale.SessionReadiness.Reason != "DEFAULT_ROLE_IMAGE_STALE" ||
+		containsString(stale.NextActions, "ADD_TURN") {
+		t.Fatalf("exact stale bound image was not reported as blocking: %v, %#v", err, stale.SessionReadiness)
+	}
+	root, graph, err := service.GetRunGraphSnapshot(ctx, owner, run.Ref)
+	if err != nil || len(graph.Runs) != 1 || !reflect.DeepEqual(root.SessionReadiness, stale.SessionReadiness) ||
+		!reflect.DeepEqual(graph.Runs[0].SessionReadiness, stale.SessionReadiness) {
+		t.Fatalf("owner snapshot did not preserve the exact readiness: %v", err)
+	}
+	result, err := service.Execute(ctx, command.Command{Kind: command.AddSessionTurn, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "stale-role-cannot-continue"}, Payload: command.SessionTurnInput{SessionRef: run.SessionRef, RunRef: run.Ref, Task: "Continue the same work"}})
+	if !errors.Is(err, errs.ErrConflict) || result.Run != nil {
+		t.Fatalf("the read diagnostic changed the authoritative continuation conflict: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE control_plane.session_storage SET state = 'ERROR', version = version + 1 WHERE session_id = (SELECT id FROM control_plane.sessions WHERE ref = $1)", run.SessionRef); err != nil {
+		t.Fatal(err)
+	}
+	blocked, err := service.GetRun(ctx, owner, run.Ref)
+	if err != nil || blocked.SessionReadiness == nil || blocked.SessionReadiness.Reason != "STORAGE_NOT_LIVE" {
+		t.Fatalf("image diagnosis replaced an earlier session storage blocker: %v", err)
+	}
+}

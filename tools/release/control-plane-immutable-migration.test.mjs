@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { componentMigrationPublication, componentMigrationTarget, planComponentMigrationHandoff, componentServingInventory, readComponentServingInventory } from './portable-component-migration.mjs';
+import { componentMigrationPublication, componentMigrationTarget, planComponentMigrationHandoff, componentServingInventory, readComponentServingInventory, readComponentServingInventories, readCombinedComponentServingScope } from './portable-component-migration.mjs';
 import { activeDeploymentPods } from './stable-archive-transition.mjs';
 import { planImmutableControlPlaneMigration, validWorkflowFileProvenanceBackupMigrationPrecondition,
   validWorkflowFileProvenanceBackupMigrationPostcondition } from './control-plane-immutable-migration.mjs';
@@ -1910,9 +1910,10 @@ function retainedCLIJobFixture(bootstrap=false,canonicalBackup=false) {
  return {job,pod};
 }
 
-function servingMetadata(items) {
+function servingMetadata(items,withVersions=false) {
  return items.filter(r=>['Pod','ReplicaSet','Job'].includes(r.kind)).map(r=>[r.kind,r.metadata.name,r.metadata.uid,
-  r.metadata.labels?.['app.kubernetes.io/name']??'',r.metadata.namespace,JSON.stringify(r.metadata.ownerReferences??[])].join('\t')).join('\n')+'\n';
+  r.metadata.labels?.['app.kubernetes.io/name']??'',r.metadata.namespace,JSON.stringify(r.metadata.ownerReferences??[]),
+  ...(withVersions?[r.metadata.resourceVersion]:[])].join('\t')).join('\n')+'\n';
 }
 
 test('metadata-first serving read не читает многомегабайтные specs/annotations соседних workloads',()=>{
@@ -1959,6 +1960,111 @@ test('metadata/full-object races и bounds не скрывают UID, lineage, f
  }
 });
 
+test('Work Chat читает только закреплённые Pod/Job в ограниченных пакетах и повторяет discovery',()=>{
+ const retained=retainedCLIJobFixture(),owner={kind:'ReplicaSet',metadata:{name:'owned-rs',uid:'owned-rs',namespace:'kodex-system',
+  ownerReferences:[{kind:'Deployment',controller:true,uid:'deployment'}]}};
+ const owned=Array.from({length:6},(_,index)=>({kind:'Pod',metadata:{name:`owned-pod-${index}`,uid:`owned-pod-${index}`,namespace:'kodex-system',
+  labels:{'app.kubernetes.io/name':'mutated'},ownerReferences:[{kind:'ReplicaSet',controller:true,uid:'owned-rs'}]},status:{phase:'Running'}}));
+ const neighbor={kind:'Pod',metadata:{name:'neighbor',uid:'neighbor',namespace:'kodex-system'}};
+ const cluster=[owner,...owned,retained.job,retained.pod,neighbor],calls=[];
+ const fixture=scenario=>{
+  let metadataReads=0;
+  return args=>{
+   if(args.includes('replicasets,pods,jobs')) {
+    metadataReads++;
+    if(scenario==='metadata-drift'&&metadataReads===2) {
+     const changed=structuredClone(cluster);changed.find(r=>r.kind==='Job').metadata.uid='replacement';return servingMetadata(changed);
+    }
+    return servingMetadata(cluster);
+   }
+   const names=args.slice(args.indexOf('get')+1,args.indexOf('--ignore-not-found=true'));
+   calls.push(names);assert.ok(names.length<=6);
+   assert.ok(names.every(name=>name.startsWith('pod/owned-pod-')||name===`job/${retained.job.metadata.name}`||name==='pod/retained-pod'));
+   let items=structuredClone(cluster.filter(value=>names.includes(`${value.kind.toLowerCase()}/${value.metadata.name}`)));
+   if(scenario==='unexpected')items.push(neighbor);
+   const pod=items.find(r=>r.metadata.name==='owned-pod-0'),job=items.find(r=>r.kind==='Job');
+   if(scenario==='wrong-uid'&&pod)pod.metadata.uid='replacement';
+   if(scenario==='wrong-job-uid'&&job)job.metadata.uid='replacement';
+   if(scenario==='unknown'&&pod)pod.status.phase='Unknown';
+   if(scenario==='oversized'&&pod)pod.spec={synthetic:'x'.repeat(1<<20)};
+   if(scenario==='missing'&&pod)items=items.filter(r=>r!==pod);
+   if(scenario==='duplicate'&&pod)items.push(pod);
+   return JSON.stringify({apiVersion:'v1',kind:'List',items});
+  };
+ };
+ const inventory=readComponentServingInventory(fixture(),'control-plane','deployment',{workChatAuthorityRollout:true});
+ assert.deepEqual(activeDeploymentPods(inventory,'deployment').map(p=>p.metadata.uid).sort(),owned.map(p=>p.metadata.uid));
+ assert.deepEqual(calls.map(names=>names.length),[6,2]);
+ for(const [scenario,error] of Object.entries({unexpected:/METADATA_INVALID/,duplicate:/METADATA_INVALID/,
+  'wrong-uid':/POD_DISCOVERY_CHANGED/,'wrong-job-uid':/JOB_DISCOVERY_CHANGED/,unknown:/POD_STATE_UNKNOWN/,
+  oversized:/OBJECT_BOUND_EXCEEDED/,missing:/POD_DISCOVERY_CHANGED/,'metadata-drift':/POD_DISCOVERY_CHANGED/})){
+  assert.throws(()=>readComponentServingInventory(fixture(scenario),'control-plane','deployment',{workChatAuthorityRollout:true}),error,scenario);
+ }
+});
+
+test('Work Chat подтверждает CP и API одним pre/post discovery без повторного чтения Pod/Job',()=>{
+ const retained=retainedCLIJobFixture();
+ const scopes=[{name:'control-plane',deploymentUID:'cp',workChatAuthorityRollout:true},{name:'control-api-gateway',deploymentUID:'api'}];
+ const readers=scopes.flatMap(scope=>{
+  const set={kind:'ReplicaSet',metadata:{name:`${scope.deploymentUID}-rs`,namespace:'kodex-system',uid:`${scope.deploymentUID}-rs`,
+   ownerReferences:[{kind:'Deployment',controller:true,uid:scope.deploymentUID}]}};
+  const pod={kind:'Pod',metadata:{name:`${scope.deploymentUID}-pod`,namespace:'kodex-system',uid:`${scope.deploymentUID}-pod`,
+   labels:{'app.kubernetes.io/name':scope.name},ownerReferences:[{kind:'ReplicaSet',controller:true,uid:set.metadata.uid}]},status:{phase:'Running'}};
+  return [set,pod];
+ });
+ const cluster=[...readers,retained.job,retained.pod];
+ for(const drift of [false,true]){
+  let metadataReads=0;const batches=[];
+  const kube=args=>{
+   if(args.includes('replicasets,pods,jobs')) {
+    metadataReads++;
+    if(drift&&metadataReads===2) {
+     const changed=structuredClone(cluster);changed.find(r=>r.metadata.name==='api-pod').metadata.uid='replaced';return servingMetadata(changed);
+    }
+    return servingMetadata(cluster);
+   }
+   const names=args.slice(args.indexOf('get')+1,args.indexOf('--ignore-not-found=true'));
+   batches.push(names);
+   return JSON.stringify({apiVersion:'v1',kind:'List',items:cluster.filter(item=>names.includes(`${item.kind.toLowerCase()}/${item.metadata.name}`))});
+  };
+  if(drift)assert.throws(()=>readComponentServingInventories(kube,scopes),/POD_DISCOVERY_CHANGED/);
+  else assert.deepEqual(readComponentServingInventories(kube,scopes).map(({name,deploymentUID,inventory})=>
+   [name,...activeDeploymentPods(inventory,deploymentUID).map(p=>p.metadata.uid)]),[['control-plane','cp-pod'],['control-api-gateway','api-pod']]);
+  assert.equal(metadataReads,2);
+  assert.deepEqual(batches.flat().sort(),[`job/${retained.job.metadata.name}`,'pod/api-pod','pod/cp-pod','pod/retained-pod']);
+ }
+
+ // Изменение версии Pod при той же идентичности фиксируется до CAS, включая
+ // обновления после ожидания owner receipt. Соседние workload вне областей.
+ cluster.forEach((item,index)=>{item.metadata.resourceVersion=String(index+10);});
+ let metadataReads=0,batches=0,bumpFull=false;
+ const withVersions=args=>{
+  if(args.includes('replicasets,pods,jobs')) {
+   metadataReads++;
+   assert.ok(args.some(arg=>arg.includes('.metadata.resourceVersion')));
+   return servingMetadata(cluster,true);
+  }
+  batches++;
+  const names=args.slice(args.indexOf('get')+1,args.indexOf('--ignore-not-found=true'));
+  const selected=structuredClone(cluster.filter(item=>names.includes(`${item.kind.toLowerCase()}/${item.metadata.name}`)));
+  if(bumpFull)selected.find(item=>item.metadata.name==='api-pod').metadata.resourceVersion='999';
+  return JSON.stringify({apiVersion:'v1',kind:'List',items:selected});
+ };
+ const bound=readComponentServingInventories(withVersions,scopes,{scopeProof:true})
+  .map(({name,deploymentUID,scopeSHA256})=>({name,deploymentUID,scopeSHA256}));
+ assert.deepEqual(readCombinedComponentServingScope(withVersions,scopes),bound);
+ assert.equal(metadataReads,3); assert.equal(batches,1);
+ cluster.push({kind:'Pod',metadata:{name:'unrelated',namespace:'kodex-system',uid:'unrelated',resourceVersion:'200'}});
+ assert.deepEqual(readCombinedComponentServingScope(withVersions,scopes),bound);
+ cluster.find(item=>item.metadata.name==='api-pod').metadata.resourceVersion='201';
+ const changed=readCombinedComponentServingScope(withVersions,scopes);
+ assert.equal(changed[0].scopeSHA256,bound[0].scopeSHA256);
+ assert.notEqual(changed[1].scopeSHA256,bound[1].scopeSHA256);
+ assert.equal(metadataReads,5); assert.equal(batches,1);
+ bumpFull=true;
+ assert.throws(()=>readComponentServingInventories(withVersions,scopes,{scopeProof:true}),/POD_DISCOVERY_CHANGED/);
+});
+
 test('serving inventory исключает только exact завершённую CLI Job, сохраняя foreign guard',()=>{
  for(const [bootstrap,canonicalBackup] of [[false,false],[true,false],[false,true]]) {
   const {job,pod}=retainedCLIJobFixture(bootstrap,canonicalBackup),list={items:[job,pod]};
@@ -1980,6 +2086,26 @@ test('serving inventory исключает только exact завершённ
    const changed=structuredClone({job,pod});mutate(changed);
    assert.throws(()=>activeDeploymentPods(componentServingInventory({items:[changed.job,changed.pod]},'control-plane','deployment'),'deployment'),/STABLE_FOREIGN_SERVING_POD|COMPONENT_MIGRATION_POD_STATE_UNKNOWN/);
   }
+ }
+});
+
+test('authority rollout чата исключает доказанно завершённый штатный Job предыдущей миграции',()=>{
+ const original=retainedCLIJobFixture(), name='control-plane-migrate-work-chat-4c0d95';
+ original.job.metadata.name=original.pod.metadata.ownerReferences[0].name=name;
+ const serving=({job,pod},workChatAuthorityRollout=true)=>activeDeploymentPods(
+  componentServingInventory({items:[job,pod]},'control-plane','deployment',{workChatAuthorityRollout}),'deployment');
+ assert.deepEqual(serving(original),[]);
+ assert.throws(()=>serving(original,false),/STABLE_FOREIGN_SERVING_POD/);
+ for(const change of [
+  x=>{x.job.metadata.uid='foreign';},x=>{x.job.status.active=1;},
+  x=>{x.pod.status.containerStatuses[0].state= {running:{}};},
+  x=>{x.pod.status.reason='NodeLost';},
+  x=>{x.job.spec.template.spec.containers[0].args=x.pod.spec.containers[0].args=['shell'];},
+  x=>{x.job.spec.template.spec.serviceAccountName='foreign';},
+ ]){
+  const changed=structuredClone(original);
+  change(changed);
+  assert.throws(()=>serving(changed),/STABLE_FOREIGN_SERVING_POD|COMPONENT_MIGRATION_POD_STATE_UNKNOWN/);
  }
 });
 

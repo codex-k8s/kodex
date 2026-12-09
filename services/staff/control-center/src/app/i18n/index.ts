@@ -1139,6 +1139,9 @@ const ru = {
   },
   voice: {
     idle: "Голосовой ввод",
+    unavailable: "Голосовой режим недоступен.",
+    configurationHint: "Голосовой режим недоступен. Настройте распознавание речи в администрировании.",
+    unavailableWhileEditing: "Голосовой ввод недоступен, пока поле заблокировано.",
     requesting: "Ожидание разрешения микрофона",
     recording: "Идёт запись",
     transcribing: "Распознавание",
@@ -1624,6 +1627,38 @@ const ru = {
     quickActions: "Быстрые действия",
     createAgent: "Создать сотрудника",
     createWorkflow: "Создать Процесс",
+  },
+  chatNavigation: {
+    mode: "Режим навигации",
+    platform: "Платформа",
+    chats: "Чаты",
+    kodex: "Кодекс",
+    pinned: "Закреплённое",
+    agents: "Сотрудники",
+    workflows: "Процессы",
+    runs: "Запуски",
+    expand: "Раскрыть: {name}",
+    collapse: "Свернуть: {name}",
+    loadMore: "Показать ещё",
+    lastUsed: "Последнее использование",
+    openWorkChat: "Открыть чат: {name}",
+    uploadIcon: "Загрузить иконку",
+    removeIcon: "Удалить иконку",
+    invalidIcon: "Выберите изображение PNG, JPEG или WebP размером до 10 МБ.",
+    unavailableIcon:
+      "Файл загружен, но его пока нельзя использовать как иконку.",
+    mine: "Мои",
+    waiting: "Ждёт вас",
+    unread: "Непрочитанное",
+    sessions: "Сессии",
+    pin: "Закрепить: {name}",
+    unpin: "Открепить: {name}",
+    sidebarWidth: "Ширина левой панели",
+    reorderPin: "Переместить: {name}",
+    pinKeyboard: "Используйте клавиши со стрелками вверх и вниз.",
+    projectBranch: "{project} · {section}",
+    sessionBranch: "{work} · Сессии",
+    projectUnavailable: "Проект недоступен. Показаны все доступные проекты.",
   },
   workboard: {
     greeting: "Добрый день, {name}",
@@ -2548,7 +2583,88 @@ const ru = {
     publish: "Опубликовать Процесс",
   },
   runs: {
-    activityAll: "Ход работы всего запуска",
+    activityAll: "Ход работы",
+    tokenStatistics: "Статистика токенов",
+    delivery: {
+      everyone: "Всем участникам · {count}",
+      recipients: "Получатели · {count}",
+      sessionLabel: "{name} · сессия {index}",
+      chooseRecipient: "Выберите получателя",
+      broadcastSessionLimit:
+        "Общая рассылка поддерживает до {limit} сессий. Выберите получателей через {mention} или откройте нужную сессию.",
+      perEmployeeSession: "По одной последней доступной сессии на сотрудника.",
+      removeRecipient: "Убрать",
+      queue: "После текущего задания",
+      interrupt: "Прервать и отправить",
+      stop: "Остановить",
+      stopRequest: "Остановка исполнения",
+      resume: "Возобновить",
+      resumeRequest: "Возобновление исполнения",
+      paused: "На паузе",
+      cancel: "Отменить доставку",
+      retry: "Повторить отправку",
+      edit: "Вернуть текст в черновик",
+      clarify: "Отправить уточнение",
+      activeFilesUnavailable:
+        "Прикрепление файлов недоступно выбранным участникам.",
+      checkFiles: "Проверить вложения",
+      checkFilesQueue: "Проверить вложения для очереди",
+      checkFilesInterrupt: "Проверить вложения перед прерыванием",
+      checkingFiles: "Проверяем вложения и права получателей…",
+      attachmentRejected:
+        "Вложения недоступны для отправки. Проверьте состав файлов и получателей.",
+      attachmentChecked:
+        "Проверка вложений завершена. Подтвердите выбранное действие.",
+      states: {
+        ACCEPTED: "Принято платформой",
+        WAIT_STEP: "Ожидает следующего шага",
+        WAIT_TASK: "Ожидает завершения задания",
+        DELIVERED: "Доставлено в сессию",
+        FAILED: "Ошибка доставки",
+        CANCEL_PENDING: "Ожидает отмены",
+        CANCELLED: "Отменено",
+        STOPPED: "Остановлено",
+        RESUMED: "Возобновлено",
+      },
+      reasons: {
+        ATTACHMENT_ACCESS_DENIED: "У участника нет доступа к файлу.",
+        ATTACHMENT_FORMAT_UNSUPPORTED:
+          "Формат файла недоступен для этой доставки.",
+        ATTACHMENT_SESSION_UNAVAILABLE:
+          "Для сессии вложение сейчас недоступно.",
+        SESSION_REQUIRES_CONTINUATION:
+          "Выберите сессию участника. Чтобы выполнить процесс заново, создайте новый запуск.",
+        SESSION_STOP_PENDING: "Исполнитель ещё не подтвердил остановку.",
+        SESSION_NOT_PAUSED: "Сессия уже не на паузе.",
+        SESSION_NO_PENDING_DELIVERY: "В этой сессии нет ожидающих сообщений.",
+        SESSION_NOT_RESUMABLE: "Продолжить эту сессию сейчас невозможно.",
+        ACCESS_REVOKED: "Право отправки в эту сессию недоступно.",
+        DELIVERY_UNAVAILABLE: "Исполнитель не смог принять сообщение.",
+        CANCEL_OUTCOME_UNKNOWN: "Исход отмены сообщения неизвестен.",
+        UNKNOWN: "Сессия не подтвердила доставку.",
+      },
+    },
+    openFullChat: "Открыть чат",
+    chatPriorVersion: "Сессия создана прежней версией OpenCode.",
+    openGraph: "Граф запуска",
+    chatFilesUnavailable:
+      "Вложения недоступны для этой сессии. Можно отправить текст.",
+    chatSessionUnavailable: "Выбранная сессия недоступна в этой работе.",
+    chatGraphSessionUnavailable: "У выбранного узла нет доступной сессии.",
+    chatRecipientUnconfirmed: "Не удалось подтвердить сессию для отправки.",
+    chatNoSessions: "Для этой работы пока нет доступных сессий.",
+    chatStoragePurged: "Рабочие данные сессии удалены.",
+    chatStorageArchived: "Рабочие данные сессии находятся в архиве.",
+    chatStorageNotReady: "Хранилище сессии ещё не готово к продолжению.",
+    chatAccountUnavailable: "Модельная учётная запись сессии недоступна.",
+    chatEarlierExecution:
+      "В этой сессии есть незавершённое более раннее исполнение.",
+    chatSessionStopping: "Исполнитель ещё останавливается.",
+    chatDeliveryNotReady:
+      "Состояние сессии изменилось. Обновите список получателей.",
+    chatNoContinuation:
+      "Сессия завершена. Сервер не разрешил новый ход в этой сессии.",
+    debugMode: "Режим отладки",
     activityForNode: "Ход работы · {name}",
     activityNotStarted: "Этот узел ещё не начал работу.",
     activityOlder: "Показать более ранние записи",
@@ -2578,6 +2694,13 @@ const ru = {
       projectContextPreserved: "Контекст Проекта сохранён для этого запуска.",
       changeProject: "Выбрать другой Проект",
       targetHint: "Выберите ИИ-сотрудника или опубликованный Процесс.",
+      chatTargetUnavailable: "Цель чата недоступна",
+      chatTargetFailure: {
+        missing: "Выберите сотрудника или процесс этого проекта.",
+        access: "Выбранный сотрудник или процесс удалён или недоступен вам.",
+        ineligible:
+          "Запуск выбранного сотрудника или процесса сейчас недоступен.",
+      },
       targetTypeLabel: "Тип цели",
       titlePlaceholder: "Краткое понятное название",
       titleOptionalHint:
@@ -2941,6 +3064,17 @@ const ru = {
     preview: "Предпросмотр",
     openPreview: "Открыть",
     previewReady: "Предпросмотр готов к безопасной загрузке.",
+    resultCard: {
+      added: "Добавлен",
+      find: "Найти в файле",
+      protectedPreview: "Защищённый предпросмотр",
+      zoom: "Масштаб",
+      projectFiles: "Файлы проекта",
+      organizationFiles: "Хранилище организации",
+      location: "Расположение",
+      copyLocation: "Копировать путь",
+      copied: "Путь скопирован",
+    },
     previewUnavailable:
       "Для этого формата безопасный встроенный предпросмотр недоступен.",
     binding: "Прямой доступ сотрудников",
@@ -4646,6 +4780,8 @@ const ru = {
     },
   },
   attachments: {
+    reattachDraft:
+      "Часть вложений не удалось восстановить. Прикрепите эти файлы повторно.",
     add: "Добавить файлы",
     dropHint: "или перетащите сюда",
     drop: "Отпустите файлы для загрузки",
@@ -5102,6 +5238,8 @@ const ru = {
       open: "Открыть окружение сотрудника",
     },
     launchedRun: {
+      confirm: "Подтвердить запуск",
+      adjust: "Нет, подправь…",
       title: "Запуск сотрудника или процесса",
       result: "Результат запуска",
       loadFailed:
@@ -5118,6 +5256,8 @@ const ru = {
         "Несохранённые правки в форме пропадут. Вернуться в диалог и попросить помощника доработать план?",
       revisionRequest:
         "Подготовь новый вариант на основе варианта {variant}, ревизии {revision} «{summary}». Не заменяй предыдущий вариант. Мои замечания: ",
+      launchRevisionRequest:
+        "Доработай рецепт запуска «{summary}», вариант {variant}, план {planRef}, редакция {revision}. Мои замечания: ",
       revision: "Ревизия {revision} · операций: {count}",
       atomic:
         "Скрытых изменений нет. План применяется одной транзакцией или не применяется вовсе.",
@@ -5365,6 +5505,10 @@ const ru = {
       runSearchTarget: "Найти сотрудника или процесс",
       runTargetUnavailable:
         "Выбранный исполнитель недоступен для запуска в этом проекте. Выберите другого или попросите помощника изменить план.",
+      runPublicationChanged:
+        "Опубликованная редакция процесса изменилась. Проверьте поля и сохраните новую редакцию рецепта.",
+      runPublicationUnpinned:
+        "Рецепт не закреплён за опубликованной редакцией процесса. Сохраните новую редакцию рецепта.",
       runEnvironmentUnavailable:
         "Назначенное окружение сотрудника не готово к запуску:",
       runEnvironmentCheckFailed:
@@ -6663,6 +6807,9 @@ const en = {
   },
   voice: {
     idle: "Voice input",
+    unavailable: "Voice input is unavailable.",
+    configurationHint: "Voice input is unavailable. Set up speech transcription in Administration.",
+    unavailableWhileEditing: "Voice input is unavailable while the field is disabled.",
     requesting: "Waiting for microphone permission",
     recording: "Recording",
     transcribing: "Transcribing",
@@ -7291,6 +7438,39 @@ const en = {
     quickActions: "Quick actions",
     createAgent: "Create employee",
     createWorkflow: "Create Process",
+  },
+  chatNavigation: {
+    mode: "Navigation mode",
+    platform: "Platform",
+    chats: "Chats",
+    kodex: "Kodex",
+    pinned: "Pinned",
+    agents: "Employees",
+    workflows: "Workflows",
+    runs: "Runs",
+    expand: "Expand: {name}",
+    collapse: "Collapse: {name}",
+    loadMore: "Show more",
+    lastUsed: "Last used",
+    openWorkChat: "Open chat: {name}",
+    uploadIcon: "Upload icon",
+    removeIcon: "Remove icon",
+    invalidIcon: "Choose a PNG, JPEG or WebP image up to 10 MB.",
+    unavailableIcon:
+      "The file was uploaded. It is not available as an icon yet.",
+    mine: "Mine",
+    waiting: "Waiting for you",
+    unread: "Unread",
+    sessions: "Sessions",
+    pin: "Pin: {name}",
+    unpin: "Unpin: {name}",
+    sidebarWidth: "Sidebar width",
+    reorderPin: "Reorder: {name}",
+    pinKeyboard: "Use the Up and Down arrow keys.",
+    projectBranch: "{project} · {section}",
+    sessionBranch: "{work} · Sessions",
+    projectUnavailable:
+      "The project is unavailable. Showing all accessible projects.",
   },
   workboard: {
     greeting: "Good afternoon, {name}",
@@ -8073,7 +8253,90 @@ const en = {
   },
   runs: {
     ...ru.runs,
-    activityAll: "Entire run activity",
+    activityAll: "Activity",
+    tokenStatistics: "Token statistics",
+    delivery: {
+      everyone: "All participants · {count}",
+      recipients: "Recipients · {count}",
+      sessionLabel: "{name} · session {index}",
+      chooseRecipient: "Choose recipient",
+      broadcastSessionLimit:
+        "Broadcasts support up to {limit} sessions. Use {mention} to choose recipients or open a specific session.",
+      perEmployeeSession:
+        "Each employee receives the message in their latest available session.",
+      removeRecipient: "Remove",
+      queue: "After the current task",
+      interrupt: "Interrupt and send",
+      stop: "Stop",
+      stopRequest: "Execution stop",
+      resume: "Resume",
+      resumeRequest: "Execution resumed",
+      paused: "Paused",
+      cancel: "Cancel delivery",
+      retry: "Retry delivery",
+      edit: "Restore message draft",
+      clarify: "Send a clarification",
+      activeFilesUnavailable:
+        "Attachments are unavailable to the selected participants.",
+      checkFiles: "Check attachments",
+      checkFilesQueue: "Check attachments for the queue",
+      checkFilesInterrupt: "Check attachments before interrupting",
+      checkingFiles: "Checking attachments and recipients' permissions…",
+      attachmentRejected:
+        "Attachments cannot be sent. Review the files and recipients.",
+      attachmentChecked: "Attachments checked. Confirm the selected action.",
+      states: {
+        ACCEPTED: "Accepted by the platform",
+        WAIT_STEP: "Waiting for the next step",
+        WAIT_TASK: "Waiting for the task to finish",
+        DELIVERED: "Delivered to the session",
+        FAILED: "Delivery failed",
+        CANCEL_PENDING: "Waiting for cancellation",
+        CANCELLED: "Cancelled",
+        STOPPED: "Stopped",
+        RESUMED: "Resumed",
+      },
+      reasons: {
+        ATTACHMENT_ACCESS_DENIED: "This participant cannot access the file.",
+        ATTACHMENT_FORMAT_UNSUPPORTED:
+          "This file format is unavailable for this delivery.",
+        ATTACHMENT_SESSION_UNAVAILABLE:
+          "Attachments are currently unavailable for this session.",
+        SESSION_REQUIRES_CONTINUATION:
+          "Choose a participant session. To run the process again, start a new run.",
+        SESSION_STOP_PENDING: "The worker has not confirmed the stop yet.",
+        SESSION_NOT_PAUSED: "The session is no longer paused.",
+        SESSION_NO_PENDING_DELIVERY: "The session has no pending messages.",
+        SESSION_NOT_RESUMABLE: "This session cannot be resumed right now.",
+        ACCESS_REVOKED:
+          "You no longer have permission to send to this session.",
+        DELIVERY_UNAVAILABLE: "The worker could not accept this message.",
+        CANCEL_OUTCOME_UNKNOWN: "The outcome of message cancellation is unknown.",
+        UNKNOWN: "The session did not confirm delivery.",
+      },
+    },
+    openFullChat: "Open chat",
+    chatPriorVersion:
+      "This session was created by an earlier OpenCode version.",
+    openGraph: "Run graph",
+    chatFilesUnavailable:
+      "Attachments are unavailable for this session. You can send text.",
+    chatSessionUnavailable: "The selected session is unavailable in this work.",
+    chatGraphSessionUnavailable: "The selected node has no available session.",
+    chatRecipientUnconfirmed: "Could not verify the session for delivery.",
+    chatNoSessions: "This work has no available sessions yet.",
+    chatStoragePurged: "The session’s workspace data has been deleted.",
+    chatStorageArchived: "The session’s workspace data is archived.",
+    chatStorageNotReady: "The session’s storage is not ready to continue yet.",
+    chatAccountUnavailable:
+      "The model account bound to this session is unavailable.",
+    chatEarlierExecution:
+      "An earlier execution in this session is still pending.",
+    chatSessionStopping: "The worker is still stopping.",
+    chatDeliveryNotReady: "The session status changed. Refresh the recipients.",
+    chatNoContinuation:
+      "The session ended. The server has not enabled a new turn for it.",
+    debugMode: "Debug mode",
     activityForNode: "Activity · {name}",
     activityNotStarted: "This node hasn’t started yet.",
     activityOlder: "Show earlier entries",
@@ -8103,6 +8366,14 @@ const en = {
       projectContextPreserved: "The Project context is preserved for this run.",
       changeProject: "Choose another Project",
       targetHint: "Choose an AI employee or a published Process.",
+      chatTargetUnavailable: "Chat target is unavailable",
+      chatTargetFailure: {
+        missing: "Choose an employee or process in this project.",
+        access:
+          "The selected employee or process was removed or is unavailable to you.",
+        ineligible:
+          "The selected employee or process cannot be started right now.",
+      },
       targetTypeLabel: "Target type",
       titlePlaceholder: "A short, clear title",
       titleOptionalHint:
@@ -8466,6 +8737,17 @@ const en = {
     preview: "Preview",
     openPreview: "Open",
     previewReady: "Preview is ready for secure loading.",
+    resultCard: {
+      added: "Added",
+      find: "Find in file",
+      protectedPreview: "Protected preview",
+      zoom: "Zoom",
+      projectFiles: "Project files",
+      organizationFiles: "Organization storage",
+      location: "Location",
+      copyLocation: "Copy path",
+      copied: "Path copied",
+    },
     previewUnavailable:
       "A safe built-in preview is unavailable for this format.",
     binding: "Direct employee access",
@@ -10147,6 +10429,8 @@ const en = {
   },
   attachments: {
     ...ru.attachments,
+    reattachDraft:
+      "Some attachments could not be restored. Attach those files again.",
     add: "Add files",
     dropHint: "or drag them here",
     drop: "Drop files to upload",
@@ -10598,6 +10882,8 @@ const en = {
       open: "Open employee environment",
     },
     launchedRun: {
+      confirm: "Confirm launch",
+      adjust: "Request changes…",
       title: "Employee or workflow run",
       result: "Run result",
       loadFailed: "Could not read run status. Refresh to try again.",
@@ -10612,6 +10898,8 @@ const en = {
         "Unsaved form changes will be lost. Return to the conversation and ask the assistant to revise the plan?",
       revisionRequest:
         "Prepare a new variant based on variant {variant}, revision {revision} “{summary}”. Keep the previous variant available. My feedback: ",
+      launchRevisionRequest:
+        "Revise the launch recipe “{summary}”, variant {variant}, plan {planRef}, revision {revision}. My feedback: ",
       revision: "Revision {revision} · operations: {count}",
       atomic:
         "There are no hidden changes. The plan is applied in one transaction or not applied at all.",
@@ -10860,6 +11148,10 @@ const en = {
       runSearchTarget: "Find an employee or workflow",
       runTargetUnavailable:
         "The selected executor cannot be launched in this project. Choose another or ask the assistant to revise the plan.",
+      runPublicationChanged:
+        "The published workflow revision changed. Review the fields and save a new recipe revision.",
+      runPublicationUnpinned:
+        "The recipe has no pinned published workflow revision. Save a new recipe revision.",
       runEnvironmentUnavailable:
         "The employee's assigned environment is not ready to launch:",
       runEnvironmentCheckFailed:

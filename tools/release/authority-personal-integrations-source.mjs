@@ -8,7 +8,7 @@ import {fingerprint} from './scoped-release.mjs';
 
 const policySHA256 = '08417f7f073c6fdaf2f0a0d1d2d803fa3997acaec39dae84746251fa467681fb';
 const registrySHA256 = 'bd9e0e20e729e68839dfa540f9f71f73a70fddfce84cffe6e25ebc8d99549a00';
-const desiredPolicy = new URL('../../deploy/k8s/base/internal-rpc-authority-publisher/authority-policy.json', import.meta.url);
+const desiredPolicy = new URL('./fixtures/authority-policy-revision110.json', import.meta.url);
 const desiredRegistry = new URL('../../deploy/k8s/base/internal-rpc-authority-publisher/key-delivery-targets.yaml', import.meta.url);
 const newWorkload = 'artifact-retention';
 

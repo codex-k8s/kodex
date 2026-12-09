@@ -19,6 +19,7 @@ const props = defineProps<{
   deleteLabel: string;
   lifecycleAction?: "DELETE" | "RESTORE";
   lifecycleAvailable: boolean;
+  noLifecycle?: boolean;
   loading?: boolean;
   previewText?: string;
   unavailable?: boolean;
@@ -143,7 +144,12 @@ const textChunks = computed(() => {
         </div>
       </section>
 
-      <aside class="file-preview-dialog__details">
+      <aside
+        class="file-preview-dialog__details"
+        :class="{
+          'file-preview-dialog__details--with-location': $slots.location,
+        }"
+      >
         <div class="file-preview-dialog__identity">
           <FileTypeIcon :artifact="artifact" large />
           <div>
@@ -168,11 +174,15 @@ const textChunks = computed(() => {
             <dt>{{ labels.added }}</dt>
             <dd>{{ formatDate(artifact.createdAt) }}</dd>
           </div>
+          <div v-if="$slots.location" class="file-preview-dialog__location">
+            <slot name="location" />
+          </div>
         </dl>
       </aside>
     </div>
     <template #actions>
       <button
+        v-if="!noLifecycle"
         class="button"
         :class="lifecycleAction === 'RESTORE' ? '' : 'button--danger'"
         type="button"
@@ -378,6 +388,17 @@ const textChunks = computed(() => {
     border-right: 0;
   }
   .file-preview-dialog__details {
+    display: none;
+  }
+  .file-preview-dialog__details--with-location {
+    display: block;
+    padding: 0 12px;
+    border-top: 1px solid var(--border);
+  }
+  .file-preview-dialog__details--with-location .file-preview-dialog__identity,
+  .file-preview-dialog__details--with-location
+    dl
+    > div:not(.file-preview-dialog__location) {
     display: none;
   }
   .file-preview-dialog__safe {

@@ -10,8 +10,6 @@ export { runListSummary } from "@/shared/ui/run-summary";
 import { gateScopeKey, hasValidGateScope } from "./gate-scope";
 
 export type RunFilter = "ALL" | "ACTIVE" | "TERMINAL";
-export type RunView = "KANBAN" | "LIST";
-export type RunLane = "QUEUED" | "RUNNING" | "WAITING_HUMAN" | "TERMINAL";
 
 export type AttentionItem =
   | { kind: "GATE"; ref: string; run: Run | undefined; gate: OwnerGate }
@@ -88,32 +86,10 @@ export function isTerminalRun(run: Run): boolean {
   return !isActiveRun(run);
 }
 
-export function runLane(run: Run): RunLane {
-  if (run.state === "QUEUED") return "QUEUED";
-  if (run.state === "WAITING_HUMAN") return "WAITING_HUMAN";
-  if (run.state === "RUNNING" || run.state === "CANCELLING") return "RUNNING";
-  return "TERMINAL";
-}
-
-export function filterRuns(runs: Run[], filter: RunFilter): Run[] {
-  return [...runs]
-    .filter((run) => {
-      if (filter === "ACTIVE") return isActiveRun(run);
-      if (filter === "TERMINAL") return isTerminalRun(run);
-      return true;
-    })
-    .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-}
-
-export function groupRuns(runs: Run[]): Record<RunLane, Run[]> {
-  const lanes: Record<RunLane, Run[]> = {
-    QUEUED: [],
-    RUNNING: [],
-    WAITING_HUMAN: [],
-    TERMINAL: [],
-  };
-  for (const run of runs) lanes[runLane(run)].push(run);
-  return lanes;
+export function runFilterStates(filter: RunFilter): Run["state"][] | undefined {
+  if (filter === "ACTIVE") return [...activeStates];
+  if (filter === "TERMINAL") return ["SUCCEEDED", "FAILED", "CANCELLED"];
+  return undefined;
 }
 
 export function runExecutor(run: Run): string | undefined {

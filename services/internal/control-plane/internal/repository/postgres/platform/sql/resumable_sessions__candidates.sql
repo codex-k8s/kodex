@@ -13,6 +13,11 @@ WITH latest AS MATERIALIZED (
       AND run.target_type = session.target_type AND run.target_ref = session.target_ref
     WHERE session.organization_id = @organization_id::uuid
       AND session.state = 'ACTIVE' AND run.state = 'SUCCEEDED'
+      AND NOT EXISTS (
+          SELECT 1 FROM control_plane.session_storage storage
+          WHERE storage.session_id = session.id AND storage.organization_id = session.organization_id
+            AND storage.native_checkpoint IS NOT NULL AND storage.native_checkpoint->>'version' <> @native_version
+      )
       AND (@target_type = '' OR (session.target_type = @target_type AND session.target_ref = @target_ref))
       AND (@project_ref = '' OR project.ref = @project_ref)
       AND (@authority_project_id = '' OR project.id = NULLIF(@authority_project_id, '')::uuid)

@@ -328,6 +328,10 @@ func writeMessage(writer http.ResponseWriter, statusCode int, message proto.Mess
 			items = present
 		}
 		output := map[string]any{"items": items}
+		if pageField == "works" {
+			output["items"] = []any{}
+			output["works"] = items
+		}
 		// Only explicitly required OpenAPI pages receive a terminal cursor; optional pages retain field absence.
 		// Только явно требуемые OpenAPI-страницы получают terminal cursor; необязательные страницы сохраняют отсутствие поля.
 		if requiresTerminalCursor(message) {
@@ -436,6 +440,11 @@ func normalizeProtoJSONShape(value map[string]any, descriptor protoreflect.Messa
 			return errors.New("public message source is missing")
 		}
 	}
+	if descriptor.FullName() == "controlplane.v1.RunToolCall" {
+		if _, present := value["safeParameters"]; !present {
+			value["safeParameters"] = map[string]any{}
+		}
+	}
 	defer func() {
 		if normalizationErr != nil && descriptor.FullName() == "controlplane.v1.OwnerGate" {
 			normalizationErr = errOwnerGateShape
@@ -507,6 +516,9 @@ func normalizeProtoJSONShape(value map[string]any, descriptor protoreflect.Messa
 		current, exists := value[field.JSONName()]
 		if !exists {
 			if field.IsList() {
+				if descriptor.FullName() == "controlplane.v1.ListRunsResponse" && field.Name() == "works" {
+					continue
+				}
 				// Empty optional negative evidence is absent; mandatory results and false acceptance remain explicit.
 				// Пустые optional negative evidence отсутствуют; обязательные results и false acceptance остаются явными.
 				if descriptor.FullName() == "controlplane.v1.WorkflowAttemptResult" && field.Name() == "evidence" {
@@ -617,6 +629,17 @@ func normalizeProtoJSONShape(value map[string]any, descriptor protoreflect.Messa
 // requiredProtoScalarDefault supplies zero/empty defaults only for explicit message-and-field pairs required by the public contract. Other omitted scalars retain absence; financial optional fields deliberately remain omitted rather than inventing data.
 // requiredProtoScalarDefault задаёт нулевые и пустые defaults только для явных пар message/field публичного контракта. Остальные пропущенные scalar сохраняют отсутствие; необязательные финансовые поля намеренно не заполняются выдуманными данными.
 func requiredProtoScalarDefault(descriptor protoreflect.MessageDescriptor, field protoreflect.FieldDescriptor) (any, bool) {
+	if descriptor.FullName() == "controlplane.v1.WorkMessage" && field.JSONName() == "mine" {
+		return false, true
+	}
+	if descriptor.FullName() == "controlplane.v1.RunToolCall" {
+		switch field.JSONName() {
+		case "safeResult":
+			return "", true
+		case "durationMs":
+			return float64(0), true
+		}
+	}
 	if descriptor.FullName() == "controlplane.v1.GitHubDiscoveredRepository" && field.Kind() == protoreflect.BoolKind {
 		return false, true
 	}

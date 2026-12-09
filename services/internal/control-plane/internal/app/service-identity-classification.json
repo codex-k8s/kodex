@@ -333,15 +333,12 @@
     {
       "operation_id": "platform.command.branding.update",
       "actor_mode": "USER_CREDENTIAL_REQUIRED",
-      "trusted_binding": {
-        "actor_mode": "USER_CREDENTIAL_REQUIRED",
-        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
-        "full_method": "/controlplane.v1.PlatformCommandService/UpdateBranding",
-        "operation_id": "platform.command.branding.update",
-        "permission": "platform.command.branding.update",
-        "project_required": false
-      },
-      "trusted_binding_sha256": "2014f5cd9bd4263602908631aa85e0f82e17a21c03cbab3bc465ac7c3585b3d3"
+      "source_binding_sha256": "5aa020f95db361ebbdd3e98b5bb6d12c423f8105631f5b39f8e4e7135260e4bc"
+    },
+    {
+      "operation_id": "platform.command.chat-pins.replace",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "source_binding_sha256": "92e71e262352f1da31f134d1ecb2fecc9a2a3ee94a3303f914ee9e51198f81a6"
     },
     {
       "operation_id": "platform.command.config-overlays.create-draft",
@@ -461,15 +458,7 @@
     {
       "operation_id": "platform.command.integration-definition-sources.preview.apply",
       "actor_mode": "USER_CREDENTIAL_REQUIRED",
-      "trusted_binding": {
-        "actor_mode": "USER_CREDENTIAL_REQUIRED",
-        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
-        "full_method": "/controlplane.v1.PlatformCommandService/ApplyIntegrationDefinitionGitSourcePreview",
-        "operation_id": "platform.command.integration-definition-sources.preview.apply",
-        "permission": "platform.command.integration-definition-sources.preview.apply",
-        "project_required": false
-      },
-      "trusted_binding_sha256": "c3040bb2d0342ea52995139f274b7e19b37c6767e8418250c1cfd399d55ea7e4"
+      "source_binding_sha256": "7402c9892e9bb29468d7c5a17e49458d71581fc9d9155bbfe96f59dd762a67d1"
     },
     {
       "operation_id": "platform.command.integration-definition-sources.refresh",
@@ -569,15 +558,7 @@
     {
       "operation_id": "platform.command.maintenance.set",
       "actor_mode": "USER_CREDENTIAL_REQUIRED",
-      "trusted_binding": {
-        "actor_mode": "USER_CREDENTIAL_REQUIRED",
-        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
-        "full_method": "/controlplane.v1.PlatformCommandService/SetMaintenanceMode",
-        "operation_id": "platform.command.maintenance.set",
-        "permission": "platform.command.maintenance.set",
-        "project_required": false
-      },
-      "trusted_binding_sha256": "a55716db7d8f5296aaac61d1b997bf3409b68ad86458198cac68ec7e3d46060f"
+      "source_binding_sha256": "bcfcf583687687728f90f32c65a44608e3851e3c5b147c5b22d5635c36f83d52"
     },
     {
       "operation_id": "platform.command.managed-configurations.copy",
@@ -688,6 +669,11 @@
       "operation_id": "platform.command.projects.create",
       "source_binding_sha256": "c82ec709911ba6fe972069af480143e670f37f8bc106a370add6d2f7d94deb47",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.projects.icon.set",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "source_binding_sha256": "0b31e2838b90932c8f04cbd9ce414fddc03b5fa92fdf347831022ca9cab57fb9"
     },
     {
       "operation_id": "platform.command.projects.purge",
@@ -1107,33 +1093,27 @@
     {
       "operation_id": "platform.command.telegram-personal-destination.configure",
       "actor_mode": "USER_CREDENTIAL_REQUIRED",
-      "trusted_binding": {
-        "actor_mode": "USER_CREDENTIAL_REQUIRED",
-        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
-        "full_method": "/controlplane.v1.PlatformCommandService/ConfigurePersonalTelegramDestination",
-        "operation_id": "platform.command.telegram-personal-destination.configure",
-        "permission": "platform.command.telegram-personal-destination.configure",
-        "project_required": true
-      },
-      "trusted_binding_sha256": "9e19799f41d0a8fae4de6aac8016212c7fdace68ec65b89ad6c0cb54963f443a"
+      "source_binding_sha256": "42c38b2ac1eee462a2b86a8a9a611c2bfcfe85214b69cdab42d61ec2eeed94aa"
     },
     {
       "operation_id": "platform.command.telegram-personal-destination.revoke",
       "actor_mode": "USER_CREDENTIAL_REQUIRED",
-      "trusted_binding": {
-        "actor_mode": "USER_CREDENTIAL_REQUIRED",
-        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
-        "full_method": "/controlplane.v1.PlatformCommandService/RevokePersonalTelegramDestination",
-        "operation_id": "platform.command.telegram-personal-destination.revoke",
-        "permission": "platform.command.telegram-personal-destination.revoke",
-        "project_required": true
-      },
-      "trusted_binding_sha256": "f31999786ab5d6c319239c88eff2df33661891731b1cf7b34a23a8afb4ed8983"
+      "source_binding_sha256": "fa64d7e27fcd3a1bb6ab7a34033b583b7baac35047f4c491cde78d360e4575e1"
     },
     {
       "operation_id": "platform.command.telegram-subscription.configure",
       "source_binding_sha256": "ff3a59d838b17b2c1e2e75c20f515e247c44ff4f236e922c58268db11eadc9ee",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.work-messages.cancel",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "source_binding_sha256": "50f83f9b7246f5f0b72de8a8e47cfb756d9424a10cafdd3fcf79ec5029ceb640"
+    },
+    {
+      "operation_id": "platform.command.work-messages.send",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "source_binding_sha256": "a155630f34c1c42413cb05418c77cf86bbbfac7d7e9dec80b37719d3df47b2af"
     },
     {
       "operation_id": "platform.command.workflows.archive",
@@ -1144,6 +1124,11 @@
       "operation_id": "platform.command.workflows.create",
       "source_binding_sha256": "acf16272702f545e7b3490272475c782addb8681c100b322f4845c762734bf16",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.workflows.icon.set",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "source_binding_sha256": "52c4a6aab76b021e6ff9c9ee1d0e50494391aa8fbfde25fa282aec3c6cfe8ef3"
     },
     {
       "operation_id": "platform.command.workflows.publish",
@@ -1316,6 +1301,11 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.integrations.kubernetes.file.cleanup.repair",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "source_binding_sha256": "9c09917ac356f3b819317be2b3ba11e14e18e0d78968d50d1ef49d7503d98b77"
+    },
+    {
       "operation_id": "platform.integrations.kubernetes.file.get",
       "source_binding_sha256": "d3dd28665af1cbab1d2db3e631494c1bed0968b6b7fd5b18919490692a1a26ec",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
@@ -1418,15 +1408,7 @@
     {
       "operation_id": "platform.integrations.operation-approvals.set",
       "actor_mode": "USER_CREDENTIAL_REQUIRED",
-      "trusted_binding": {
-        "actor_mode": "USER_CREDENTIAL_REQUIRED",
-        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
-        "full_method": "/controlplane.v1.PlatformCommandService/SetIntegrationOperationApprovals",
-        "operation_id": "platform.integrations.operation-approvals.set",
-        "permission": "platform.integrations.operation-approvals.set",
-        "project_required": false
-      },
-      "trusted_binding_sha256": "75955aef4eb655650968cfd7ba3b5650841ac98d571179e3674946a49ed0e361"
+      "source_binding_sha256": "4ae7c13f7fb808f8371f385392d34e1eeadef8771fb903dfec749478663bcd61"
     },
     {
       "operation_id": "platform.integrations.ssh.setup.begin",
@@ -1671,20 +1653,17 @@
     {
       "operation_id": "platform.query.branding.get",
       "actor_mode": "USER_CREDENTIAL_REQUIRED",
-      "trusted_binding": {
-        "actor_mode": "USER_CREDENTIAL_REQUIRED",
-        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
-        "full_method": "/controlplane.v1.PlatformQueryService/GetBranding",
-        "operation_id": "platform.query.branding.get",
-        "permission": "platform.query.branding.get",
-        "project_required": false
-      },
-      "trusted_binding_sha256": "c108fe3a2b5739d0ecb4caf87ba251e94d24cc1aee140d316854b72f6afa9f05"
+      "source_binding_sha256": "6a7c778803bdcb84c73dd0ed7a72e185b4d6df5721c0efad508e1e90fd3af16e"
     },
     {
       "operation_id": "platform.query.capabilities.list",
       "source_binding_sha256": "e4026e98ccc69f1fb8c14322fa4915af43ffdad0042695bbabbf57c403f6ab60",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.chat-pins.list",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "source_binding_sha256": "19c1a86b39c4a7224e1e7ad37b6926acaad3cb2cd05ea3302967737bb5d0f02a"
     },
     {
       "operation_id": "platform.query.config-overlays.revisions.get",
@@ -1957,6 +1936,11 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.query.run-file-reads.get",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "source_binding_sha256": "e251be5b4c4342837f2fbdb47aa84d15ff40752f99c5cfe45f07607f8cd85efb"
+    },
+    {
       "operation_id": "platform.query.run-graph.get",
       "source_binding_sha256": "7ecf4c695d07ea351fccdc1dfd7f22237966ed0c9c73994c316582d53dc42751",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
@@ -2005,19 +1989,6 @@
       "operation_id": "platform.query.runtime-environments.readiness.get",
       "source_binding_sha256": "453179f4c5898de8b6721c927c92af5bbfe93a0361a54c5e6f2e6f23518c9752",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
-    },
-    {
-      "operation_id": "platform.query.run-file-reads.get",
-      "actor_mode": "USER_CREDENTIAL_REQUIRED",
-      "trusted_binding": {
-        "actor_mode": "USER_CREDENTIAL_REQUIRED",
-        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
-        "full_method": "/controlplane.v1.PlatformQueryService/PreviewRunFileRead",
-        "operation_id": "platform.query.run-file-reads.get",
-        "permission": "platform.query.run-file-reads.get",
-        "project_required": false
-      },
-      "trusted_binding_sha256": "4de74e13d9d44ed148f18d99aeaa29b8a380f370904d0d7b1bd76b6430adbb10"
     },
     {
       "operation_id": "platform.query.runtime-revisions.diff",
@@ -2112,15 +2083,7 @@
     {
       "operation_id": "platform.query.telegram-personal-destination.get",
       "actor_mode": "USER_CREDENTIAL_REQUIRED",
-      "trusted_binding": {
-        "actor_mode": "USER_CREDENTIAL_REQUIRED",
-        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
-        "full_method": "/controlplane.v1.PlatformQueryService/GetPersonalTelegramDestination",
-        "operation_id": "platform.query.telegram-personal-destination.get",
-        "permission": "platform.query.telegram-personal-destination.get",
-        "project_required": true
-      },
-      "trusted_binding_sha256": "6e8e66173beac8ef2be4ea26cc3d36a92ce5dd98017949da57ad7e3299a292f7"
+      "source_binding_sha256": "8a04e269a0d62498d03fc2c013be21efbbe7939f6f2c92a7baeafdf3e49e25b2"
     },
     {
       "operation_id": "platform.query.telegram-subscription.get",
@@ -2141,6 +2104,11 @@
       "operation_id": "platform.query.vfs.search",
       "source_binding_sha256": "82b382d9cb3fe883857a263366f5cbea89eb0dc5b6348f751df1d4de1b1d9f81",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.work-messages.list",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "source_binding_sha256": "2ba9c6ac4403ec65ab7d4dd472a3c2a971c7cbe59bc3109d24327ca8cd6f2b89"
     },
     {
       "operation_id": "platform.query.workflows.get",
@@ -2642,6 +2610,21 @@
       "operation_id": "platform.runtime.schedules.renew",
       "source_binding_sha256": "71e6954fa510828b4b7254d263ca6883c83e3e6eadd65cb4232e043c1fc0f480",
       "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.runtime.session-deliveries.authorize",
+      "actor_mode": "SERVICE_OWNER_RESOLVED",
+      "source_binding_sha256": "61e3060ebffb75debd1e8b171f14072af759a02c47f65566c04dd36a670888ee"
+    },
+    {
+      "operation_id": "platform.runtime.session-deliveries.claim",
+      "actor_mode": "SERVICE_OWNER_RESOLVED",
+      "source_binding_sha256": "54bb8b0c157bb45aef1ba242711029088948a47a22185e050a10df5ecbbd865c"
+    },
+    {
+      "operation_id": "platform.runtime.session-deliveries.record",
+      "actor_mode": "SERVICE_OWNER_RESOLVED",
+      "source_binding_sha256": "f613a960d89799a6124f0aa14a3cb597c39a5cdbbe7bb9277646662692b0e835"
     },
     {
       "operation_id": "platform.runtime.ssh-compose.claim",

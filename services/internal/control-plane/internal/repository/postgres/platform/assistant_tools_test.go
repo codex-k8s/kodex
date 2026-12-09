@@ -1017,12 +1017,45 @@ func TestAssistantOperationCommandBuildsWorkflowAndSystemAssistantRun(t *testing
 // проверки готовности нет.
 func TestAssistantOperationConflictClassifiesLaunchReadiness(t *testing.T) {
 	t.Parallel()
-	operation := entity.AssistantPlanOperation{Key: "launch", Type: "LAUNCH_RUN",
+	operation := entity.AssistantPlanOperation{Key: "launch", Type: "LAUNCH_RUN", Summary: "Launch the selected target",
 		Target: entity.AssistantPlanTarget{Kind: "AGENT", Ref: "agt_exact"}}
-	conflict, problem := assistantOperationConflict(operation)
+	conflict, problem := assistantOperationConflict(operation, errs.ErrConflict)
 	if problem != "operation-runtime-unavailable" || conflict.Field != "runtime" ||
 		conflict.Expected != "READY" || conflict.Actual != "UNAVAILABLE" || conflict.TargetRef != "agt_exact" {
 		t.Fatalf("unexpected launch conflict: problem=%q conflict=%#v", problem, conflict)
+	}
+}
+
+// TestAssistantWorkflowRecipeMatchesExactRevision verifies that a persisted recipe carries its
+// revision into the launch command and that a missing or superseded pin produces a version conflict.
+// TestAssistantWorkflowRecipeMatchesExactRevision проверяет передачу редакции из рецепта в команду
+// запуска и конфликт при отсутствии или смене опубликованной редакции.
+func TestAssistantWorkflowRecipeMatchesExactRevision(t *testing.T) {
+	t.Parallel()
+	operation := entity.AssistantPlanOperation{Key: "launch", Type: "LAUNCH_RUN", Summary: "Launch the selected target",
+		Target: entity.AssistantPlanTarget{Kind: "WORKFLOW", Ref: "wfl_exact01"},
+		Input: map[string]any{
+			"projectRef": "prj_exact01", "targetType": "WORKFLOW", "targetRef": "wfl_exact01",
+			"title": "Review", "task": "Synthetic workflow recipe", "input": map[string]any{},
+			assistantWorkflowLaunchRevisionField: "wfv_approved01", assistantWorkflowLaunchCoordinatorField: "agt_exact01",
+		},
+	}
+	planned, err := assistantOperationCommand(operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := planned.Payload.(command.LaunchRunInput)
+	if !assistantWorkflowLaunchRevisionMatches(input, "wfv_approved01") ||
+		assistantWorkflowLaunchRevisionMatches(input, "wfv_changed01") {
+		t.Fatalf("workflow recipe did not retain the exact approved revision: %s", input.ExpectedWorkflowRevisionRef)
+	}
+	if assistantWorkflowLaunchRevisionMatches(command.LaunchRunInput{}, "") {
+		t.Fatal("missing workflow publication pin was accepted")
+	}
+	conflict, problem := assistantOperationConflict(operation, errs.ErrVersionMismatch)
+	if problem != "operation-version-conflict" || conflict.Field != "version" ||
+		conflict.Expected != "wfv_approved01" || conflict.TargetRef != "wfl_exact01" {
+		t.Fatalf("workflow publication conflict was not classified precisely: %q, %#v", problem, conflict)
 	}
 }
 

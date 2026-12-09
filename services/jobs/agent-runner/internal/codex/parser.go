@@ -196,6 +196,8 @@ func CapacityFailure(code string) bool {
 // failed fallback, а одно отображение не является полной admission/retry policy.
 func TerminalPresentation(code string) (outcome, markdown, nextAction string) {
 	switch code {
+	case runtimecontract.RuntimeDeliveryAccessDeniedCode:
+		return "FAILED", "i18n:" + code, ""
 	case "unauthorized", "authentication_required", "authentication_expired":
 		return "BLOCKED", "i18n:PROVIDER_AUTHENTICATION_REQUIRED", "REAUTH_DEVICE_CODE"
 	case "usage_limit_exceeded":

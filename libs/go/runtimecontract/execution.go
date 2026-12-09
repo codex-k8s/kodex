@@ -238,6 +238,7 @@ type RunnerInput struct {
 	AssistantProfileRef               string                      `json:"assistant_profile_ref,omitempty"`
 	Instructions                      string                      `json:"instructions"`
 	Task                              string                      `json:"task,omitempty"`
+	WorkMessagePump                   bool                        `json:"work_message_pump,omitempty"`
 	BoundedInput                      map[string]any              `json:"bounded_input,omitempty"`
 	SessionContext                    []RunnerSessionMessage      `json:"session_context,omitempty"`
 	DelegationTargets                 []RunnerDelegationTarget    `json:"delegation_targets,omitempty"`
@@ -428,6 +429,10 @@ func (input RunnerInput) Validate() error {
 	}
 	if input.ProjectRef != "" && !opaqueReferencePattern.MatchString(input.ProjectRef) {
 		return errors.New("runner project binding is invalid")
+	}
+	if input.WorkMessagePump && (input.Mode != RunnerModeTurn || input.AssistantScope != AssistantScopeNone ||
+		input.Provider != "opencode" || input.NativeSession == nil || input.NativeSession.Version != OpenCodeVersion) {
+		return errors.New("runner work message delivery mode is invalid")
 	}
 	if input.Mode == RunnerModeTurn {
 		if !opaqueReferencePattern.MatchString(input.RunRef) || !opaqueReferencePattern.MatchString(input.NodeRef) ||

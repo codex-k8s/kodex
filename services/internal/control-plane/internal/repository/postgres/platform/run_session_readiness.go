@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/jackc/pgx/v5"
@@ -35,9 +36,10 @@ func attachRunSessionReadiness(ctx context.Context, runner queryRunner, scope sc
 	read := &entity.RunSessionReadiness{}
 	task := &entity.RunSessionArchiveTask{}
 	var accountAvailable, earlierExecution bool
+	var nativeVersion string
 	if err := runner.QueryRow(ctx, queryRunSessionReadiness, pgx.StrictNamedArgs{
 		"organization_id": scope.organizationID, "run_ref": run.Ref, "session_ref": run.SessionRef,
-	}).Scan(&read.SessionRef, &read.StorageState, &accountAvailable, &earlierExecution,
+	}).Scan(&read.SessionRef, &read.StorageState, &nativeVersion, &accountAvailable, &earlierExecution,
 		&task.Ref, &task.Kind, &task.State, &task.Attempt, &task.MaximumAttempts, &task.SafeErrorCode); err != nil {
 		return errs.ErrUnavailable
 	}
@@ -45,7 +47,9 @@ func attachRunSessionReadiness(ctx context.Context, runner queryRunner, scope sc
 		return errs.ErrUnavailable
 	}
 	read.Reason = "NO_SESSION_BLOCKER"
-	if read.StorageState != "LIVE" && read.StorageState != "UNTRACKED" {
+	if nativeVersion != "" && nativeVersion != runtimecontract.OpenCodeVersion {
+		read.Reason = "UNSUPPORTED_NATIVE_VERSION"
+	} else if read.StorageState != "LIVE" && read.StorageState != "UNTRACKED" {
 		read.Reason = "STORAGE_NOT_LIVE"
 	} else if !accountAvailable {
 		read.Reason = "SESSION_ACCOUNT_UNAVAILABLE"

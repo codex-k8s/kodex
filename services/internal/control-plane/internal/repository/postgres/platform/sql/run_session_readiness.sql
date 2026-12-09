@@ -1,6 +1,6 @@
 -- name: run_session_readiness :one
 -- Вызывается только после canonical GetRun eligibility в той же read-only tx.
-SELECT session.ref, COALESCE(storage.state, 'UNTRACKED'),
+SELECT session.ref, COALESCE(storage.state, 'UNTRACKED'), COALESCE(storage.native_checkpoint->>'version', ''),
        EXISTS (
            SELECT 1 FROM control_plane.provider_accounts account
            JOIN control_plane.provider_credential_revisions credential

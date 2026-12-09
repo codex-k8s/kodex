@@ -71,11 +71,11 @@ failure остаются FAIL. Эти исходы не доказывают per
 | `fixture-global-search-{project,agent,workflow,run}` | search-<kind>, соответствующий kind + query | Exact link route и detail GET данного ref |
 | `fixture-vfs-active`, `fixture-vfs-trash` | vfs-active ACTIVE / vfs-trash DELETED | Exact ref/version, selection/Escape, query/clear, counts/total |
 | `fixture-vfs-pagination` | vfs-active с cursor | Следующая disjoint страница, stable total, selection/search |
-| `fixture-kanban-pages` | project-primary, наполненные четыре колонки с cursors | Раздельные states/cursors каждой колонки, foreign scope/duplicate отклонены |
+| `fixture-logical-work-pages` | project-primary, доступные работы на нескольких страницах | Серверный курсор и счётчик корневых работ, граница проекта и отсутствие дубликатов |
 | `project-{0,1}-environment-inspector` | project pins + matching ENVIRONMENT | Выбор exact environment в выбранном проекте |
 | `configuration-history-{prompt-template,role-image,integration-definition}` | matching CONFIGURATION | Exact history без выбора первого произвольного каталожного объекта |
 | `project-eight-sections` | project pin | Восемь project routes |
-| `project-picker-async-search`, `kanban-independent-scroll`, `global-search-enter-clear` | прежние предусловия OPS-DOC-1260 | Ранее недоступные selector шаги широкого профиля |
+| `project-picker-async-search`, `logical-work-expand`, `global-search-enter-clear` | прежние предусловия OPS-DOC-1260 | Ранее недоступные selector шаги широкого профиля |
 
 Shared lists ≤6, expanded collections и keyboard/Escape/focus также остаются
 отдельными существующими readonly form IDs. Успешная пустая оболочка списка

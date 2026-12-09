@@ -75,6 +75,21 @@ test("Recreate закрыто требует все точные trusted hot lab
   assert.throws(()=>planDefaultRunner(values,nextRef,"33333333-3333-4333-8333-333333333333"));
  }
 });
+test("после co-switch sandbox меняется только default control-plane",()=>{
+ const values=["control-plane","runtime-controller"].map(deployment);
+ const runtime=values[1].spec.template.spec.containers[0];
+ runtime.env.find(entry=>entry.name==="RUNTIME_CONTROLLER_DEFAULT_ROLE_IMAGE_REFERENCE").value=nextRef;
+ const operationID="33333333-3333-4333-8333-333333333333";
+ assert.throws(()=>planDefaultRunner(values,nextRef,operationID),/DEFAULT_RUNNER_PREDECESSOR_MISMATCH/);
+ const plan=createDefaultRunnerPlan(values,nextRef,operationID,publicPolicy(),undefined,[],true);
+ assert.deepEqual(plan.operations.map(({name,changed})=>[name,changed]),[
+  ["runtime-controller",false],["control-plane",true],
+ ]);
+ const reversed=["control-plane","runtime-controller"].map(deployment);
+ reversed[0].spec.template.spec.containers[0].env.find(entry=>entry.name==="CONTROL_PLANE_DEFAULT_ROLE_IMAGE_REFERENCE").value=nextRef;
+ assert.throws(()=>planDefaultRunner(reversed,nextRef,"33333333-3333-4333-8333-333333333333"),/DEFAULT_RUNNER_PREDECESSOR_MISMATCH/);
+});
+
 test("обычный staging сохраняет RollingUpdate/maxUnavailable0 и не получает Recreate исключение",()=>{
  const values=["control-plane","runtime-controller"].map(name=>{
   const value=deployment(name);delete value.metadata.labels["kodex.dev/local-profile"];value.metadata.labels["kodex.dev/environment"]="staging";return value;

@@ -48,6 +48,14 @@ func TestProbeSandboxKernelPreservesFilesystem(t *testing.T) {
 	}
 	command := exec.Command(os.Args[0], "-test.run=^TestProbeSandboxKernelChild$")
 	command.Env = []string{"KODEX_PROBE_SANDBOX_TEST=restrict", "KODEX_PROBE_SANDBOX_FIXTURE=" + path}
+	if binary := os.Getenv("KODEX_TEST_OPENCODE_BINARY"); binary != "" {
+		home, cleanup, err := prepareProbeHome()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cleanup()
+		command.Env = append(command.Env, "KODEX_PROBE_BINARY="+binary, "KODEX_PROBE_HOME="+home)
+	}
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("kernel sandbox child failed: %v: %s", err, output)
@@ -104,6 +112,9 @@ func TestProbeSandboxKernelChild(t *testing.T) {
 		t.Fatal("descriptor fence rejected")
 	}
 	environment := []string{"KODEX_PROBE_SANDBOX_TEST=restricted", "KODEX_PROBE_SANDBOX_FIXTURE=" + os.Getenv("KODEX_PROBE_SANDBOX_FIXTURE")}
+	if binary := os.Getenv("KODEX_PROBE_BINARY"); binary != "" {
+		environment = append(environment, "KODEX_PROBE_BINARY="+binary, "KODEX_PROBE_HOME="+os.Getenv("KODEX_PROBE_HOME"))
+	}
 	if err := unix.Exec(os.Args[0], []string{os.Args[0], "-test.run=^TestProbeSandboxRestrictedExec$"}, environment); err != nil {
 		t.Fatal("restricted exec failed")
 	}
@@ -187,4 +198,17 @@ func TestProbeSandboxRestrictedExec(t *testing.T) {
 		t.Fatal("native null write rejected")
 	}
 	assertDenied("ioctl", unix.IoctlSetInt(int(file.Fd()), unix.TIOCEXCL, 1))
+	if binary := os.Getenv("KODEX_PROBE_BINARY"); binary != "" {
+		home := os.Getenv("KODEX_PROBE_HOME")
+		if !probeHomeValid(home, uint32(os.Geteuid())) {
+			t.Fatal("sealed home changed before restricted OpenCode")
+		}
+		command := exec.CommandContext(t.Context(), binary, "--version")
+		command.Dir = "/"
+		command.Env = []string{"HOME=" + home, "TMPDIR=" + home + "/tmp", "PATH=/usr/bin:/bin"}
+		output, err := command.CombinedOutput()
+		if err != nil || string(output) != "opencode v"+runtimecontract.OpenCodeVersion+"\n" {
+			t.Fatal("pinned OpenCode version did not run under the kernel sandbox")
+		}
+	}
 }

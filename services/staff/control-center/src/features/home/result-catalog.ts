@@ -6,7 +6,7 @@ import {
 import type { Artifact, Run } from "@/shared/api/generated/openapi/types.gen";
 import { requestSignal } from "@/shared/api/client";
 import { unwrap } from "@/shared/api/problem";
-import { runFilterStates } from "@/features/workboard/run-catalog";
+import { runFilterStates } from "@/features/workboard/model";
 import type { RunFilter } from "@/features/workboard/model";
 import { loadSessionCatalog } from "@/features/workboard/session-catalog";
 export interface HomeResultItem {

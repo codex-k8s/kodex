@@ -103,10 +103,11 @@ describe("AppShell navigation", () => {
     expect(source).toContain("platform.loadMoreSearch(searchPageSize.value)");
   });
 
-  it("оставляет Kodex только глобальным FAB и drawer", () => {
+  it("переиспользует помощника для drawer и полного чата", () => {
     expect(source).not.toContain("assistant-entry");
     expect(source).toContain("<AssistantWorkspace");
-    expect(source).not.toContain("openAssistantWorkspace");
+    expect(source).toContain(':embedded="embeddedAssistant"');
+    expect(source).toContain("<ChatNavigation");
   });
 
   it("сливает realtime-снимок помощника без повторной загрузки открытого чата", () => {

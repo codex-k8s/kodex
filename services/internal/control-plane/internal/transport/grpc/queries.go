@@ -314,6 +314,24 @@ func (server *Server) ListRuns(ctx context.Context, request *controlplanev1.List
 			}
 			filter.States = append(filter.States, enumSuffix(state, "RUN_STATE_"))
 		}
+		if request.GetLogicalWorksOnly() {
+			if filter.ResumableSessionsOnly || filter.TargetType != "" || filter.TargetRef != "" {
+				return nil, errs.ErrInvalid
+			}
+			filter.MineOnly = request.GetMineOnly()
+			filter.ResourceRef = request.GetWorkRef()
+			items, total, next, err := server.service.ListLogicalWorks(ctx, p, filter)
+			if err != nil {
+				return nil, err
+			}
+			return &controlplanev1.ListRunsResponse{
+				Works: castResponseItems(items, castLogicalWork), Total: total,
+				Page: &controlplanev1.PageInfo{NextPageToken: next}, MatchedRunRef: filter.ResourceRef,
+			}, nil
+		}
+		if request.GetMineOnly() || request.GetWorkRef() != "" {
+			return nil, errs.ErrInvalid
+		}
 		items, total, next, err := server.service.ListRuns(ctx, p, filter)
 		if err != nil {
 			return nil, err
@@ -364,7 +382,7 @@ func (server *Server) GetRunGraph(ctx context.Context, request *controlplanev1.G
 // последовательность и признак завершения.
 func (server *Server) ListRunEvents(ctx context.Context, request *controlplanev1.ListRunEventsRequest) (*controlplanev1.ListRunEventsResponse, error) {
 	return queryResponse(ctx, controlplanev1.PlatformQueryService_ListRunEvents_FullMethodName, func(p value.Principal) (*controlplanev1.ListRunEventsResponse, error) {
-		items, current, complete, err := server.service.ListRunEvents(ctx, p, query.Filter{ResourceRef: request.GetRunRef(), AfterSequence: request.GetAfterSequence(), Limit: request.GetLimit()})
+		items, current, complete, err := server.service.ListRunEvents(ctx, p, query.Filter{ResourceRef: request.GetRunRef(), AfterSequence: request.GetAfterSequence(), Limit: request.GetLimit(), Debug: request.GetDebug()})
 		if err != nil {
 			return nil, err
 		}

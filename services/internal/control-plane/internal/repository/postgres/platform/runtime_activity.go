@@ -284,7 +284,7 @@ func latestRuntimeActivity(ctx context.Context, tx pgx.Tx, current scope, lease 
 	var event entity.RunEvent
 	if err := rows.Scan(&event.Ref, &event.RunRef, &event.Sequence, &event.Type, &event.NodeRef, &event.EdgeRef,
 		&event.GateRef, &event.ArtifactRef, &event.Summary, &event.Progress, &event.RunState, &event.NodeState,
-		&delta, &event.Actor.Kind, &event.Actor.Ref, &event.Actor.Name, &event.MessageKind, &tool, &event.OccurredAt); err != nil {
+		&delta, &event.Actor.Kind, &event.Actor.Ref, &event.Actor.Name, &event.MessageKind, &tool, &event.OccurredAt, new(string)); err != nil {
 		return nil, errs.ErrUnavailable
 	}
 	if event.Sequence != sequence || json.Unmarshal(delta, &event.Delta) != nil || event.Delta.Run == nil ||

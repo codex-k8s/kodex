@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { i18n } from "@/app/i18n";
 import RunTranscript from "@/features/runs/RunTranscript.vue";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
+import { chatAgentAvatarLookup } from "@/shared/lib/avatar";
 import {
   executionKey,
   type RunActivityItem,
@@ -72,6 +73,42 @@ function title(html: string): string {
     )?.[1] ?? ""
   );
 }
+
+it("показывает в ленте точный аватар сотрудника и инициалы пользователя", async () => {
+  const items: RunActivityItem[] = [
+    {
+      id: "user-message",
+      actor: "Анна Петрова",
+      kind: "initiator",
+      phase: "USER",
+      occurredAt: "2026-10-04T10:00:00Z",
+      historical: false,
+      summary: "Проверь результат",
+    },
+    {
+      id: "agent-message",
+      actor: "Помощник проекта",
+      avatarAgentRef: "agent_example",
+      kind: "agent",
+      phase: "FINAL",
+      occurredAt: "2026-10-04T10:00:01Z",
+      historical: false,
+      summary: "Результат проверен",
+    },
+  ];
+  const image = "/api/v1/artifacts/avatar_fixture/content?purpose=PREVIEW";
+  const app = createSSRApp({
+    render: () =>
+      h(RunTranscript, { items, conversation: true, embedded: true }),
+  }).use(i18n);
+  app.provide(chatAgentAvatarLookup, (ref) =>
+    ref === "agent_example" ? image : undefined,
+  );
+  const html = await renderToString(app);
+  expect(html.match(/class="chat-avatar"/g)).toHaveLength(2);
+  expect(html).toContain(">АП</span>");
+  expect(html).toContain(`src="${image}"`);
+});
 
 it("generic root completion остаётся в закрытых details exact failed этапа, не отдельной карточкой", async () => {
   const execution = {
@@ -406,7 +443,7 @@ describe("RunTranscript: компактные файлы результата", 
       expect(details).not.toBeNull();
       const visible = html.replace(details?.[0] ?? "", "");
       expect(visible).toContain("result-fixture.md");
-      expect(visible).toContain('class="run-file-event__metadata"');
+      expect(visible).toContain('class="result-file__text"');
       expect(visible).toContain(locale === "ru" ? "Проверен" : "Clean");
       expect(visible).toMatch(/1[,.]2/);
       expect(visible).toContain(
@@ -516,9 +553,7 @@ describe("RunTranscript: компактные файлы результата", 
       expect(html).toContain("run-activity-item--file");
       expect(html).toContain('data-turn-ref="turn_fixture"');
       expect(html).toContain('data-attempt="1"');
-      expect(html).toContain(
-        'class="button button--ghost run-file-event__download',
-      );
+      expect(html).toContain('class="icon-button result-file__download');
       expect(html).not.toContain("Файл результата доступен");
     },
   );
@@ -529,9 +564,7 @@ describe("RunTranscript: компактные файлы результата", 
       const html = await fileHtml({ ...artifact, scanState, nextActions: [] });
       expect(html).toContain(`data-state="${scanState}"`);
       expect(html).not.toContain('data-state="CLEAN"');
-      expect(html).not.toContain(
-        'class="button button--ghost run-file-event__download',
-      );
+      expect(html).not.toContain('class="icon-button result-file__download');
     },
   );
 
@@ -549,7 +582,7 @@ describe("RunTranscript: компактные файлы результата", 
     });
     expect(html).toContain("&lt;img");
     expect(html).not.toContain("<img src=x");
-    expect(html).toContain('class="run-file-event__name"');
+    expect(html).toContain('class="result-file__name"');
   });
 });
 

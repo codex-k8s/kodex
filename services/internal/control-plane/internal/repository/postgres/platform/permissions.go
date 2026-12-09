@@ -410,6 +410,10 @@ func (repository *Repository) commandAccessTarget(ctx context.Context, tx pgx.Tx
 			return "", resolvedAccessTarget{}, err
 		}
 		return "access.manage", organization, nil
+	case command.ProjectIconInput:
+		return repository.resolveCommandTarget(ctx, tx, current, "project.manage", "PROJECT", payload.ProjectRef, payload.ProjectRef)
+	case command.WorkflowIconInput:
+		return repository.resolveCommandTarget(ctx, tx, current, "workflow.manage", "WORKFLOW", payload.WorkflowRef, payload.ProjectRef)
 	case command.ProjectInput:
 		if input.Kind == command.CreateProject {
 			return "project.create", organization, nil

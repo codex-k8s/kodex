@@ -173,8 +173,10 @@ describe("AssistantWorkspace layout", () => {
     expect(selector).toContain(
       ":aria-label=\"$t('assistant.projectProfile.scopeLabel')\"",
     );
-    expect(selector).toContain(':value="store.assistantScope"');
-    expect(selector).toContain(':disabled="store.busy || store.loading"');
+    expect(selector).toContain(':value="routeScope ?? store.assistantScope"');
+    expect(selector).toContain(
+      ':disabled="Boolean(routeScope) || store.busy || store.loading"',
+    );
     expect(selector).toContain('@change="selectAssistantScope"');
     expect(selector).toContain('<option value="SYSTEM">');
     expect(selector).toContain('<option value="PROJECT">');
@@ -209,7 +211,7 @@ describe("AssistantWorkspace layout", () => {
   });
   it("блокирует composer во время создания и связывает ввод с точным черновиком диалога", () => {
     const composer = template.match(
-      /<VoiceTextarea[^]*?name="assistant-message"[^]*?\/>/,
+      /<ChatComposer[^]*?name="assistant-message"[^]*?@keydown="handleComposerKeydown"\s*>/,
     )?.[0];
     expect(composer).toBeDefined();
     expect(composer).toContain(':key="currentDraftKey"');
@@ -397,8 +399,9 @@ describe("AssistantWorkspace layout", () => {
     expect(typingStyle).toContain("padding: 6px 10px");
     expect(typingStyle).toContain("border: 0");
     expect(source).toContain("activeUserTurn.value?.runRef");
+    expect(template).toContain('v-if="awaitingReply"');
     expect(template).toContain(
-      "'assistant-composer__field--active': awaitingReply",
+      'class="assistant-composer__send assistant-composer__send--stop"',
     );
   });
   it("объединяет owner-checked историю run в чат без отдельного cache и отпускает scoped subscriptions", () => {
@@ -583,7 +586,10 @@ describe("AssistantWorkspace layout", () => {
       template.indexOf("</footer>"),
     );
 
-    expect(attachmentComposer).toContain(':project-ref="projectRef"');
+    expect(attachmentComposer).toContain(':project-ref="attachmentProjectRef"');
+    expect(source).toContain(
+      "store.selectedConversation?.projectRef ?? props.projectRef",
+    );
     expect(attachmentComposer).toContain('purpose="ASSISTANT_MESSAGE"');
   });
 
@@ -684,17 +690,22 @@ describe("AssistantWorkspace layout", () => {
     );
   });
 
-  it("переключает открытый диалог только на realtime-снимок нового scope", () => {
-    expect(source).toMatch(
-      /watch\(contextIdentity,[\s\S]*if \(open\.value\) loadWorkspace\(\);\s*else store\.setContext\(props\.context, props\.projectRef\);/,
+  it("загружает точную область прямого чата и сохраняет realtime загрузку системного overlay", () => {
+    const loader = source.slice(
+      source.indexOf("function loadWorkspace("),
+      source.indexOf("async function show()"),
     );
-    expect(source).toContain("function hydrateFromRealtimeSnapshot(): boolean");
-    expect(source).toContain(
-      "store.setContext(props.context, props.projectRef)",
+    expect(loader).toContain("scope = props.routeScope");
+    expect(loader).toContain(
+      "store.setContext(props.context, props.projectRef, scope)",
     );
-    expect(source).not.toContain(
-      "await store.load(props.context, props.projectRef)",
+    expect(loader).toContain("if (props.routeScope)");
+    expect(loader).toContain("requestedConversationRef.value");
+    expect(loader).toContain('if (store.assistantScope === "PROJECT")');
+    expect(loader).toContain(
+      "void store.load(props.context, props.projectRef, true, scope)",
     );
+    expect(loader).toContain("else hydrateFromRealtimeSnapshot()");
     expect(source).not.toContain("platform.reloadPlatformKind(kind)");
   });
 
@@ -796,10 +807,10 @@ describe("AssistantWorkspace layout", () => {
   });
 
   it("изолирует черновики по диалогам и временно именует новый диалог", () => {
-    expect(source).toContain("const messageDrafts = new Map<string, string>()");
+    expect(source).toContain('"assistant-message-drafts"');
     expect(source).toContain("const currentDraftKey = computed(");
-    expect(source).toContain("messageDrafts.set(previous, message.value)");
-    expect(source).toContain('message.value = messageDrafts.get(next) ?? ""');
+    expect(source).toContain("readMessageDraft(currentDraftKey.value)");
+    expect(source).toContain("writeMessageDraft(currentDraftKey.value, value)");
     expect(source).toContain("temporaryConversationTitle(conversationRef)");
     expect(source).toContain("normalized.length < 12");
   });

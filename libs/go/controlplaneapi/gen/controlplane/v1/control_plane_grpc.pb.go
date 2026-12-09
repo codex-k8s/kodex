@@ -56,6 +56,8 @@ const (
 	PlatformQueryService_ListWorkflows_FullMethodName                                 = "/controlplane.v1.PlatformQueryService/ListWorkflows"
 	PlatformQueryService_GetWorkflow_FullMethodName                                   = "/controlplane.v1.PlatformQueryService/GetWorkflow"
 	PlatformQueryService_ListRuns_FullMethodName                                      = "/controlplane.v1.PlatformQueryService/ListRuns"
+	PlatformQueryService_ListChatPins_FullMethodName                                  = "/controlplane.v1.PlatformQueryService/ListChatPins"
+	PlatformQueryService_ListWorkMessages_FullMethodName                              = "/controlplane.v1.PlatformQueryService/ListWorkMessages"
 	PlatformQueryService_GetRun_FullMethodName                                        = "/controlplane.v1.PlatformQueryService/GetRun"
 	PlatformQueryService_GetRunGraph_FullMethodName                                   = "/controlplane.v1.PlatformQueryService/GetRunGraph"
 	PlatformQueryService_ListRunEvents_FullMethodName                                 = "/controlplane.v1.PlatformQueryService/ListRunEvents"
@@ -172,6 +174,8 @@ type PlatformQueryServiceClient interface {
 	ListWorkflows(ctx context.Context, in *ListWorkflowsRequest, opts ...grpc.CallOption) (*ListWorkflowsResponse, error)
 	GetWorkflow(ctx context.Context, in *GetWorkflowRequest, opts ...grpc.CallOption) (*GetWorkflowResponse, error)
 	ListRuns(ctx context.Context, in *ListRunsRequest, opts ...grpc.CallOption) (*ListRunsResponse, error)
+	ListChatPins(ctx context.Context, in *ListChatPinsRequest, opts ...grpc.CallOption) (*ListChatPinsResponse, error)
+	ListWorkMessages(ctx context.Context, in *ListWorkMessagesRequest, opts ...grpc.CallOption) (*ListWorkMessagesResponse, error)
 	GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error)
 	GetRunGraph(ctx context.Context, in *GetRunGraphRequest, opts ...grpc.CallOption) (*GetRunGraphResponse, error)
 	ListRunEvents(ctx context.Context, in *ListRunEventsRequest, opts ...grpc.CallOption) (*ListRunEventsResponse, error)
@@ -618,6 +622,26 @@ func (c *platformQueryServiceClient) ListRuns(ctx context.Context, in *ListRunsR
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListRunsResponse)
 	err := c.cc.Invoke(ctx, PlatformQueryService_ListRuns_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformQueryServiceClient) ListChatPins(ctx context.Context, in *ListChatPinsRequest, opts ...grpc.CallOption) (*ListChatPinsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListChatPinsResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_ListChatPins_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformQueryServiceClient) ListWorkMessages(ctx context.Context, in *ListWorkMessagesRequest, opts ...grpc.CallOption) (*ListWorkMessagesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListWorkMessagesResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_ListWorkMessages_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1368,6 +1392,8 @@ type PlatformQueryServiceServer interface {
 	ListWorkflows(context.Context, *ListWorkflowsRequest) (*ListWorkflowsResponse, error)
 	GetWorkflow(context.Context, *GetWorkflowRequest) (*GetWorkflowResponse, error)
 	ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error)
+	ListChatPins(context.Context, *ListChatPinsRequest) (*ListChatPinsResponse, error)
+	ListWorkMessages(context.Context, *ListWorkMessagesRequest) (*ListWorkMessagesResponse, error)
 	GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error)
 	GetRunGraph(context.Context, *GetRunGraphRequest) (*GetRunGraphResponse, error)
 	ListRunEvents(context.Context, *ListRunEventsRequest) (*ListRunEventsResponse, error)
@@ -1560,6 +1586,12 @@ func (UnimplementedPlatformQueryServiceServer) GetWorkflow(context.Context, *Get
 }
 func (UnimplementedPlatformQueryServiceServer) ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRuns not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) ListChatPins(context.Context, *ListChatPinsRequest) (*ListChatPinsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListChatPins not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) ListWorkMessages(context.Context, *ListWorkMessagesRequest) (*ListWorkMessagesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListWorkMessages not implemented")
 }
 func (UnimplementedPlatformQueryServiceServer) GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRun not implemented")
@@ -2454,6 +2486,42 @@ func _PlatformQueryService_ListRuns_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(PlatformQueryServiceServer).ListRuns(ctx, req.(*ListRunsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformQueryService_ListChatPins_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListChatPinsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).ListChatPins(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_ListChatPins_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).ListChatPins(ctx, req.(*ListChatPinsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformQueryService_ListWorkMessages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListWorkMessagesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).ListWorkMessages(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_ListWorkMessages_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).ListWorkMessages(ctx, req.(*ListWorkMessagesRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -3874,6 +3942,14 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _PlatformQueryService_ListRuns_Handler,
 		},
 		{
+			MethodName: "ListChatPins",
+			Handler:    _PlatformQueryService_ListChatPins_Handler,
+		},
+		{
+			MethodName: "ListWorkMessages",
+			Handler:    _PlatformQueryService_ListWorkMessages_Handler,
+		},
+		{
 			MethodName: "GetRun",
 			Handler:    _PlatformQueryService_GetRun_Handler,
 		},
@@ -4159,6 +4235,9 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
+	PlatformCommandService_ReplaceChatPins_FullMethodName                            = "/controlplane.v1.PlatformCommandService/ReplaceChatPins"
+	PlatformCommandService_SendWorkMessage_FullMethodName                            = "/controlplane.v1.PlatformCommandService/SendWorkMessage"
+	PlatformCommandService_CancelWorkMessage_FullMethodName                          = "/controlplane.v1.PlatformCommandService/CancelWorkMessage"
 	PlatformCommandService_CreateEmailMailboxDraft_FullMethodName                    = "/controlplane.v1.PlatformCommandService/CreateEmailMailboxDraft"
 	PlatformCommandService_SaveEmailMailboxDraft_FullMethodName                      = "/controlplane.v1.PlatformCommandService/SaveEmailMailboxDraft"
 	PlatformCommandService_ValidateEmailMailboxDraft_FullMethodName                  = "/controlplane.v1.PlatformCommandService/ValidateEmailMailboxDraft"
@@ -4213,6 +4292,8 @@ const (
 	PlatformCommandService_CompleteOnboarding_FullMethodName                         = "/controlplane.v1.PlatformCommandService/CompleteOnboarding"
 	PlatformCommandService_CreateProject_FullMethodName                              = "/controlplane.v1.PlatformCommandService/CreateProject"
 	PlatformCommandService_UpdateProject_FullMethodName                              = "/controlplane.v1.PlatformCommandService/UpdateProject"
+	PlatformCommandService_SetProjectIcon_FullMethodName                             = "/controlplane.v1.PlatformCommandService/SetProjectIcon"
+	PlatformCommandService_SetWorkflowIcon_FullMethodName                            = "/controlplane.v1.PlatformCommandService/SetWorkflowIcon"
 	PlatformCommandService_TrashProject_FullMethodName                               = "/controlplane.v1.PlatformCommandService/TrashProject"
 	PlatformCommandService_RestoreProject_FullMethodName                             = "/controlplane.v1.PlatformCommandService/RestoreProject"
 	PlatformCommandService_PurgeProject_FullMethodName                               = "/controlplane.v1.PlatformCommandService/PurgeProject"
@@ -4349,6 +4430,9 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type PlatformCommandServiceClient interface {
+	ReplaceChatPins(ctx context.Context, in *ReplaceChatPinsRequest, opts ...grpc.CallOption) (*ReplaceChatPinsResponse, error)
+	SendWorkMessage(ctx context.Context, in *SendWorkMessageRequest, opts ...grpc.CallOption) (*SendWorkMessageResponse, error)
+	CancelWorkMessage(ctx context.Context, in *CancelWorkMessageRequest, opts ...grpc.CallOption) (*CancelWorkMessageResponse, error)
 	CreateEmailMailboxDraft(ctx context.Context, in *CreateEmailMailboxDraftRequest, opts ...grpc.CallOption) (*CreateEmailMailboxDraftResponse, error)
 	SaveEmailMailboxDraft(ctx context.Context, in *SaveEmailMailboxDraftRequest, opts ...grpc.CallOption) (*SaveEmailMailboxDraftResponse, error)
 	ValidateEmailMailboxDraft(ctx context.Context, in *ValidateEmailMailboxDraftRequest, opts ...grpc.CallOption) (*ValidateEmailMailboxDraftResponse, error)
@@ -4403,6 +4487,8 @@ type PlatformCommandServiceClient interface {
 	CompleteOnboarding(ctx context.Context, in *CompleteOnboardingRequest, opts ...grpc.CallOption) (*CompleteOnboardingResponse, error)
 	CreateProject(ctx context.Context, in *CreateProjectRequest, opts ...grpc.CallOption) (*CreateProjectResponse, error)
 	UpdateProject(ctx context.Context, in *UpdateProjectRequest, opts ...grpc.CallOption) (*UpdateProjectResponse, error)
+	SetProjectIcon(ctx context.Context, in *SetProjectIconRequest, opts ...grpc.CallOption) (*SetProjectIconResponse, error)
+	SetWorkflowIcon(ctx context.Context, in *SetWorkflowIconRequest, opts ...grpc.CallOption) (*SetWorkflowIconResponse, error)
 	TrashProject(ctx context.Context, in *TrashProjectRequest, opts ...grpc.CallOption) (*TrashProjectResponse, error)
 	RestoreProject(ctx context.Context, in *RestoreProjectRequest, opts ...grpc.CallOption) (*RestoreProjectResponse, error)
 	PurgeProject(ctx context.Context, in *PurgeProjectRequest, opts ...grpc.CallOption) (*PurgeProjectResponse, error)
@@ -4548,6 +4634,36 @@ type platformCommandServiceClient struct {
 
 func NewPlatformCommandServiceClient(cc grpc.ClientConnInterface) PlatformCommandServiceClient {
 	return &platformCommandServiceClient{cc}
+}
+
+func (c *platformCommandServiceClient) ReplaceChatPins(ctx context.Context, in *ReplaceChatPinsRequest, opts ...grpc.CallOption) (*ReplaceChatPinsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReplaceChatPinsResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_ReplaceChatPins_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) SendWorkMessage(ctx context.Context, in *SendWorkMessageRequest, opts ...grpc.CallOption) (*SendWorkMessageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SendWorkMessageResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_SendWorkMessage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) CancelWorkMessage(ctx context.Context, in *CancelWorkMessageRequest, opts ...grpc.CallOption) (*CancelWorkMessageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelWorkMessageResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_CancelWorkMessage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *platformCommandServiceClient) CreateEmailMailboxDraft(ctx context.Context, in *CreateEmailMailboxDraftRequest, opts ...grpc.CallOption) (*CreateEmailMailboxDraftResponse, error) {
@@ -5084,6 +5200,26 @@ func (c *platformCommandServiceClient) UpdateProject(ctx context.Context, in *Up
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(UpdateProjectResponse)
 	err := c.cc.Invoke(ctx, PlatformCommandService_UpdateProject_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) SetProjectIcon(ctx context.Context, in *SetProjectIconRequest, opts ...grpc.CallOption) (*SetProjectIconResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetProjectIconResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_SetProjectIcon_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) SetWorkflowIcon(ctx context.Context, in *SetWorkflowIconRequest, opts ...grpc.CallOption) (*SetWorkflowIconResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetWorkflowIconResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_SetWorkflowIcon_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -6421,6 +6557,9 @@ func (c *platformCommandServiceClient) SetArtifactScanning(ctx context.Context, 
 // All implementations must embed UnimplementedPlatformCommandServiceServer
 // for forward compatibility.
 type PlatformCommandServiceServer interface {
+	ReplaceChatPins(context.Context, *ReplaceChatPinsRequest) (*ReplaceChatPinsResponse, error)
+	SendWorkMessage(context.Context, *SendWorkMessageRequest) (*SendWorkMessageResponse, error)
+	CancelWorkMessage(context.Context, *CancelWorkMessageRequest) (*CancelWorkMessageResponse, error)
 	CreateEmailMailboxDraft(context.Context, *CreateEmailMailboxDraftRequest) (*CreateEmailMailboxDraftResponse, error)
 	SaveEmailMailboxDraft(context.Context, *SaveEmailMailboxDraftRequest) (*SaveEmailMailboxDraftResponse, error)
 	ValidateEmailMailboxDraft(context.Context, *ValidateEmailMailboxDraftRequest) (*ValidateEmailMailboxDraftResponse, error)
@@ -6475,6 +6614,8 @@ type PlatformCommandServiceServer interface {
 	CompleteOnboarding(context.Context, *CompleteOnboardingRequest) (*CompleteOnboardingResponse, error)
 	CreateProject(context.Context, *CreateProjectRequest) (*CreateProjectResponse, error)
 	UpdateProject(context.Context, *UpdateProjectRequest) (*UpdateProjectResponse, error)
+	SetProjectIcon(context.Context, *SetProjectIconRequest) (*SetProjectIconResponse, error)
+	SetWorkflowIcon(context.Context, *SetWorkflowIconRequest) (*SetWorkflowIconResponse, error)
 	TrashProject(context.Context, *TrashProjectRequest) (*TrashProjectResponse, error)
 	RestoreProject(context.Context, *RestoreProjectRequest) (*RestoreProjectResponse, error)
 	PurgeProject(context.Context, *PurgeProjectRequest) (*PurgeProjectResponse, error)
@@ -6622,6 +6763,15 @@ type PlatformCommandServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedPlatformCommandServiceServer struct{}
 
+func (UnimplementedPlatformCommandServiceServer) ReplaceChatPins(context.Context, *ReplaceChatPinsRequest) (*ReplaceChatPinsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReplaceChatPins not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) SendWorkMessage(context.Context, *SendWorkMessageRequest) (*SendWorkMessageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SendWorkMessage not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) CancelWorkMessage(context.Context, *CancelWorkMessageRequest) (*CancelWorkMessageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelWorkMessage not implemented")
+}
 func (UnimplementedPlatformCommandServiceServer) CreateEmailMailboxDraft(context.Context, *CreateEmailMailboxDraftRequest) (*CreateEmailMailboxDraftResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateEmailMailboxDraft not implemented")
 }
@@ -6783,6 +6933,12 @@ func (UnimplementedPlatformCommandServiceServer) CreateProject(context.Context, 
 }
 func (UnimplementedPlatformCommandServiceServer) UpdateProject(context.Context, *UpdateProjectRequest) (*UpdateProjectResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateProject not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) SetProjectIcon(context.Context, *SetProjectIconRequest) (*SetProjectIconResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetProjectIcon not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) SetWorkflowIcon(context.Context, *SetWorkflowIconRequest) (*SetWorkflowIconResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetWorkflowIcon not implemented")
 }
 func (UnimplementedPlatformCommandServiceServer) TrashProject(context.Context, *TrashProjectRequest) (*TrashProjectResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method TrashProject not implemented")
@@ -7194,6 +7350,60 @@ func RegisterPlatformCommandServiceServer(s grpc.ServiceRegistrar, srv PlatformC
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&PlatformCommandService_ServiceDesc, srv)
+}
+
+func _PlatformCommandService_ReplaceChatPins_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReplaceChatPinsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).ReplaceChatPins(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_ReplaceChatPins_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).ReplaceChatPins(ctx, req.(*ReplaceChatPinsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_SendWorkMessage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SendWorkMessageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).SendWorkMessage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_SendWorkMessage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).SendWorkMessage(ctx, req.(*SendWorkMessageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_CancelWorkMessage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelWorkMessageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).CancelWorkMessage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_CancelWorkMessage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).CancelWorkMessage(ctx, req.(*CancelWorkMessageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _PlatformCommandService_CreateEmailMailboxDraft_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -8164,6 +8374,42 @@ func _PlatformCommandService_UpdateProject_Handler(srv interface{}, ctx context.
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(PlatformCommandServiceServer).UpdateProject(ctx, req.(*UpdateProjectRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_SetProjectIcon_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetProjectIconRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).SetProjectIcon(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_SetProjectIcon_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).SetProjectIcon(ctx, req.(*SetProjectIconRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_SetWorkflowIcon_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetWorkflowIconRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).SetWorkflowIcon(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_SetWorkflowIcon_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).SetWorkflowIcon(ctx, req.(*SetWorkflowIconRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -10469,6 +10715,18 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 	HandlerType: (*PlatformCommandServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
+			MethodName: "ReplaceChatPins",
+			Handler:    _PlatformCommandService_ReplaceChatPins_Handler,
+		},
+		{
+			MethodName: "SendWorkMessage",
+			Handler:    _PlatformCommandService_SendWorkMessage_Handler,
+		},
+		{
+			MethodName: "CancelWorkMessage",
+			Handler:    _PlatformCommandService_CancelWorkMessage_Handler,
+		},
+		{
 			MethodName: "CreateEmailMailboxDraft",
 			Handler:    _PlatformCommandService_CreateEmailMailboxDraft_Handler,
 		},
@@ -10683,6 +10941,14 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpdateProject",
 			Handler:    _PlatformCommandService_UpdateProject_Handler,
+		},
+		{
+			MethodName: "SetProjectIcon",
+			Handler:    _PlatformCommandService_SetProjectIcon_Handler,
+		},
+		{
+			MethodName: "SetWorkflowIcon",
+			Handler:    _PlatformCommandService_SetWorkflowIcon_Handler,
 		},
 		{
 			MethodName: "TrashProject",
@@ -13466,6 +13732,9 @@ const (
 	RuntimeWorkService_PreviewExecutionFile_FullMethodName                            = "/controlplane.v1.RuntimeWorkService/PreviewExecutionFile"
 	RuntimeWorkService_GetExecutionFileManifest_FullMethodName                        = "/controlplane.v1.RuntimeWorkService/GetExecutionFileManifest"
 	RuntimeWorkService_RenewExecution_FullMethodName                                  = "/controlplane.v1.RuntimeWorkService/RenewExecution"
+	RuntimeWorkService_ClaimSessionDelivery_FullMethodName                            = "/controlplane.v1.RuntimeWorkService/ClaimSessionDelivery"
+	RuntimeWorkService_AuthorizeSessionDeliveries_FullMethodName                      = "/controlplane.v1.RuntimeWorkService/AuthorizeSessionDeliveries"
+	RuntimeWorkService_RecordSessionDelivery_FullMethodName                           = "/controlplane.v1.RuntimeWorkService/RecordSessionDelivery"
 	RuntimeWorkService_ReportExecutionProgress_FullMethodName                         = "/controlplane.v1.RuntimeWorkService/ReportExecutionProgress"
 	RuntimeWorkService_CommitProviderCredentialRefresh_FullMethodName                 = "/controlplane.v1.RuntimeWorkService/CommitProviderCredentialRefresh"
 	RuntimeWorkService_CompleteExecution_FullMethodName                               = "/controlplane.v1.RuntimeWorkService/CompleteExecution"
@@ -13519,6 +13788,9 @@ type RuntimeWorkServiceClient interface {
 	PreviewExecutionFile(ctx context.Context, in *PreviewExecutionFileRequest, opts ...grpc.CallOption) (*PreviewExecutionFileResponse, error)
 	GetExecutionFileManifest(ctx context.Context, in *GetExecutionFileManifestRequest, opts ...grpc.CallOption) (*GetExecutionFileManifestResponse, error)
 	RenewExecution(ctx context.Context, in *RenewExecutionRequest, opts ...grpc.CallOption) (*RenewExecutionResponse, error)
+	ClaimSessionDelivery(ctx context.Context, in *ClaimSessionDeliveryRequest, opts ...grpc.CallOption) (*ClaimSessionDeliveryResponse, error)
+	AuthorizeSessionDeliveries(ctx context.Context, in *AuthorizeSessionDeliveriesRequest, opts ...grpc.CallOption) (*AuthorizeSessionDeliveriesResponse, error)
+	RecordSessionDelivery(ctx context.Context, in *RecordSessionDeliveryRequest, opts ...grpc.CallOption) (*RecordSessionDeliveryResponse, error)
 	ReportExecutionProgress(ctx context.Context, in *ReportExecutionProgressRequest, opts ...grpc.CallOption) (*ReportExecutionProgressResponse, error)
 	CommitProviderCredentialRefresh(ctx context.Context, in *CommitProviderCredentialRefreshRequest, opts ...grpc.CallOption) (*CommitProviderCredentialRefreshResponse, error)
 	CompleteExecution(ctx context.Context, in *CompleteExecutionRequest, opts ...grpc.CallOption) (*CompleteExecutionResponse, error)
@@ -13710,6 +13982,36 @@ func (c *runtimeWorkServiceClient) RenewExecution(ctx context.Context, in *Renew
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RenewExecutionResponse)
 	err := c.cc.Invoke(ctx, RuntimeWorkService_RenewExecution_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeWorkServiceClient) ClaimSessionDelivery(ctx context.Context, in *ClaimSessionDeliveryRequest, opts ...grpc.CallOption) (*ClaimSessionDeliveryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ClaimSessionDeliveryResponse)
+	err := c.cc.Invoke(ctx, RuntimeWorkService_ClaimSessionDelivery_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeWorkServiceClient) AuthorizeSessionDeliveries(ctx context.Context, in *AuthorizeSessionDeliveriesRequest, opts ...grpc.CallOption) (*AuthorizeSessionDeliveriesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AuthorizeSessionDeliveriesResponse)
+	err := c.cc.Invoke(ctx, RuntimeWorkService_AuthorizeSessionDeliveries_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeWorkServiceClient) RecordSessionDelivery(ctx context.Context, in *RecordSessionDeliveryRequest, opts ...grpc.CallOption) (*RecordSessionDeliveryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RecordSessionDeliveryResponse)
+	err := c.cc.Invoke(ctx, RuntimeWorkService_RecordSessionDelivery_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -14010,6 +14312,9 @@ type RuntimeWorkServiceServer interface {
 	PreviewExecutionFile(context.Context, *PreviewExecutionFileRequest) (*PreviewExecutionFileResponse, error)
 	GetExecutionFileManifest(context.Context, *GetExecutionFileManifestRequest) (*GetExecutionFileManifestResponse, error)
 	RenewExecution(context.Context, *RenewExecutionRequest) (*RenewExecutionResponse, error)
+	ClaimSessionDelivery(context.Context, *ClaimSessionDeliveryRequest) (*ClaimSessionDeliveryResponse, error)
+	AuthorizeSessionDeliveries(context.Context, *AuthorizeSessionDeliveriesRequest) (*AuthorizeSessionDeliveriesResponse, error)
+	RecordSessionDelivery(context.Context, *RecordSessionDeliveryRequest) (*RecordSessionDeliveryResponse, error)
 	ReportExecutionProgress(context.Context, *ReportExecutionProgressRequest) (*ReportExecutionProgressResponse, error)
 	CommitProviderCredentialRefresh(context.Context, *CommitProviderCredentialRefreshRequest) (*CommitProviderCredentialRefreshResponse, error)
 	CompleteExecution(context.Context, *CompleteExecutionRequest) (*CompleteExecutionResponse, error)
@@ -14099,6 +14404,15 @@ func (UnimplementedRuntimeWorkServiceServer) GetExecutionFileManifest(context.Co
 }
 func (UnimplementedRuntimeWorkServiceServer) RenewExecution(context.Context, *RenewExecutionRequest) (*RenewExecutionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RenewExecution not implemented")
+}
+func (UnimplementedRuntimeWorkServiceServer) ClaimSessionDelivery(context.Context, *ClaimSessionDeliveryRequest) (*ClaimSessionDeliveryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ClaimSessionDelivery not implemented")
+}
+func (UnimplementedRuntimeWorkServiceServer) AuthorizeSessionDeliveries(context.Context, *AuthorizeSessionDeliveriesRequest) (*AuthorizeSessionDeliveriesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AuthorizeSessionDeliveries not implemented")
+}
+func (UnimplementedRuntimeWorkServiceServer) RecordSessionDelivery(context.Context, *RecordSessionDeliveryRequest) (*RecordSessionDeliveryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RecordSessionDelivery not implemented")
 }
 func (UnimplementedRuntimeWorkServiceServer) ReportExecutionProgress(context.Context, *ReportExecutionProgressRequest) (*ReportExecutionProgressResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReportExecutionProgress not implemented")
@@ -14443,6 +14757,60 @@ func _RuntimeWorkService_RenewExecution_Handler(srv interface{}, ctx context.Con
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(RuntimeWorkServiceServer).RenewExecution(ctx, req.(*RenewExecutionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeWorkService_ClaimSessionDelivery_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ClaimSessionDeliveryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeWorkServiceServer).ClaimSessionDelivery(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeWorkService_ClaimSessionDelivery_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeWorkServiceServer).ClaimSessionDelivery(ctx, req.(*ClaimSessionDeliveryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeWorkService_AuthorizeSessionDeliveries_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AuthorizeSessionDeliveriesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeWorkServiceServer).AuthorizeSessionDeliveries(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeWorkService_AuthorizeSessionDeliveries_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeWorkServiceServer).AuthorizeSessionDeliveries(ctx, req.(*AuthorizeSessionDeliveriesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeWorkService_RecordSessionDelivery_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RecordSessionDeliveryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeWorkServiceServer).RecordSessionDelivery(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeWorkService_RecordSessionDelivery_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeWorkServiceServer).RecordSessionDelivery(ctx, req.(*RecordSessionDeliveryRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -14991,6 +15359,18 @@ var RuntimeWorkService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RenewExecution",
 			Handler:    _RuntimeWorkService_RenewExecution_Handler,
+		},
+		{
+			MethodName: "ClaimSessionDelivery",
+			Handler:    _RuntimeWorkService_ClaimSessionDelivery_Handler,
+		},
+		{
+			MethodName: "AuthorizeSessionDeliveries",
+			Handler:    _RuntimeWorkService_AuthorizeSessionDeliveries_Handler,
+		},
+		{
+			MethodName: "RecordSessionDelivery",
+			Handler:    _RuntimeWorkService_RecordSessionDelivery_Handler,
 		},
 		{
 			MethodName: "ReportExecutionProgress",

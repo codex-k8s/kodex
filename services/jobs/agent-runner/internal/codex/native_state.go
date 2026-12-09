@@ -128,15 +128,12 @@ func prepareNativeGeneration(input model.Input) (int64, error) {
 // captureNativeCheckpoint экспортирует лишь после join native writer и запечатывает проверенные metadata.
 // При ошибке private state и intent сохраняются; final text модели не даёт capture proof.
 func captureNativeCheckpoint(ctx context.Context, input model.Input, server *native.Server, sessionID string, generation int64, credentials ...string) (*nativeCaptureProof, error) {
-	if err := server.Stop(); err != nil {
-		return nil, err
-	}
 	relative, err := runtimecontract.NativeSessionExportPath(sessionID, generation)
 	if err != nil {
 		return nil, err
 	}
 	path := filepath.Join(input.WorkspaceRoot, filepath.FromSlash(relative))
-	export, err := server.Export(ctx, sessionID, path, credentials...)
+	export, err := server.WriteV2StateCheckpoint(ctx, sessionID, path, credentials...)
 	if err != nil {
 		return nil, err
 	}
@@ -169,4 +166,71 @@ func captureNativeCheckpoint(ctx context.Context, input model.Input, server *nat
 	}
 	proof.sealed = true
 	return proof, nil
+}
+
+// nativeWorkLocation uses a private, stable path for native session placement across Pods and HOME
+// replacement. The command executor never receives this mount or writes the location.
+// nativeWorkLocation закрепляет приватное размещение сессии между Pod и заменами HOME.
+// Command executor не получает этот mount и не записывает в каталог.
+func nativeWorkLocation(input model.Input) (string, error) {
+	root, err := openNativeStateRoot(input)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	const child = "location"
+	if err := root.Mkdir(child, 0o700); err == nil {
+		if root.Chmod(child, 0o700) != nil {
+			return "", runtimecontract.ErrNativeSession
+		}
+	} else if !errors.Is(err, os.ErrExist) {
+		return "", runtimecontract.ErrNativeSession
+	}
+	info, err := root.Lstat(child)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 || info.Mode()&os.ModeSetgid != 0 {
+		return "", runtimecontract.ErrNativeSession
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Geteuid()) {
+		return "", runtimecontract.ErrNativeSession
+	}
+	return filepath.Join(input.WorkspaceRoot, ".kodex", "state", "opencode", child), nil
+}
+
+// prepareNativeLiveData reserves a fresh provider-only SQLite directory under the exact generation.
+// An earlier private directory is retained for owner reconciliation and can never be attached here.
+// prepareNativeLiveData резервирует каталог SQLite точного поколения. Прежний каталог остаётся для сверки владельцем.
+func prepareNativeLiveData(input model.Input, generation int64) (string, error) {
+	if input.WorkspaceStorage == nil || input.WorkspaceStorage.ValidateForInput(input) != nil ||
+		(input.NativeSession == nil && generation != 1) ||
+		(input.NativeSession != nil && input.NativeSession.Generation+1 != generation) {
+		return "", runtimecontract.ErrNativeSession
+	}
+	root, err := openNativeStateRoot(input)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	parent := "checkpoints/g" + strconv.FormatInt(generation, 10)
+	info, err := root.Lstat(parent)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o750 || info.Mode()&os.ModeSetgid == 0 {
+		return "", runtimecontract.ErrNativeSession
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Geteuid()) || stat.Gid != 29000 {
+		return "", runtimecontract.ErrNativeSession
+	}
+	relative := parent + "/live"
+	if root.Mkdir(relative, 0o700) != nil || root.Chmod(relative, 0o700) != nil {
+		return "", runtimecontract.ErrNativeSession
+	}
+	directory, err := root.Open(parent)
+	if err != nil {
+		return "", runtimecontract.ErrNativeSession
+	}
+	defer directory.Close()
+	if directory.Sync() != nil {
+		return "", runtimecontract.ErrNativeSession
+	}
+	return filepath.Join(input.NativeStateRoot, filepath.FromSlash(relative)), nil
 }

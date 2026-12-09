@@ -132,6 +132,7 @@ func castRuntimeRevision(values map[string]any) *controlplanev1.RuntimeRevisionS
 	result := &controlplanev1.RuntimeRevisionSnapshot{Ref: mapString(values, "runtimeRevisionRef"), Version: mapInt64(values, "runtimeRevisionVersion"), OrganizationRef: mapString(values, "organizationRef"), RunRef: mapString(values, "runRef"), NodeRef: mapString(values, "nodeRef"), SessionRef: mapString(values, "sessionRef"), TurnRef: mapString(values, "turnRef"), Attempt: int32(mapInt64(values, "attempt")), AgentRef: agentRef, Instructions: instructions, InputDigest: mapString(values, "inputDigest"), RevisionDigest: mapString(values, "revisionDigest"),
 		AssistantScope: controlplanev1.AssistantScope(controlplanev1.AssistantScope_value["ASSISTANT_SCOPE_"+mapString(values, "assistantScope")]), AssistantProfileRef: mapString(values, "assistantProfileRef")}
 	result.RootInitiatorRef = mapString(values, "rootInitiatorRef")
+	result.WorkMessagePump, _ = values["workMessagePump"].(bool)
 	result.RoleDefinitionRef = mapString(values, "roleDefinitionRef")
 	result.EffectiveReasoningEffort = mapString(values, "effectiveReasoningEffort")
 	result.ReasoningMode = controlplanev1.RuntimeReasoningMode(controlplanev1.RuntimeReasoningMode_value["RUNTIME_REASONING_MODE_"+mapString(values, "reasoningMode")])

@@ -222,8 +222,13 @@ func (server *Server) ListRuns(w http.ResponseWriter, r *http.Request, p generat
 		return
 	}
 	resumable := boolValue(p.ResumableSessionsOnly)
+	logicalWorks := boolValue(p.LogicalWorksOnly)
+	mine := boolValue(p.MineOnly)
+	workRef := stringValue(p.WorkRef)
 	targetType, targetRef := stringValue(p.TargetType), stringValue(p.TargetRef)
-	if resumable && p.States != nil || (p.TargetType == nil) != (p.TargetRef == nil) ||
+	if logicalWorks && resumable || !logicalWorks && (mine || p.WorkRef != nil) ||
+		p.WorkRef != nil && (!effectiveCapabilityRef(workRef) || mine || p.States != nil || p.PageToken != nil || p.Query != nil) ||
+		resumable && p.States != nil || (p.TargetType == nil) != (p.TargetRef == nil) ||
 		p.TargetType != nil && (!resumable || !p.TargetType.Valid() || !effectiveCapabilityRef(targetRef)) {
 		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
 		return
@@ -245,12 +250,20 @@ func (server *Server) ListRuns(w http.ResponseWriter, r *http.Request, p generat
 			states = append(states, controlplanev1.RunState(value))
 		}
 	}
-	response, err := server.control.Query.ListRuns(r.Context(), &controlplanev1.ListRunsRequest{ProjectRef: stringValue(p.ProjectRef), Page: page(p.PageSize, p.PageToken), Query: stringValue(p.Query), States: states, ResumableSessionsOnly: resumable, TargetType: targetType, TargetRef: targetRef})
+	response, err := server.control.Query.ListRuns(r.Context(), &controlplanev1.ListRunsRequest{
+		ProjectRef: stringValue(p.ProjectRef), Page: page(p.PageSize, p.PageToken), Query: stringValue(p.Query), States: states,
+		ResumableSessionsOnly: resumable, TargetType: targetType, TargetRef: targetRef, LogicalWorksOnly: logicalWorks,
+		MineOnly: mine, WorkRef: workRef,
+	})
 	if err != nil {
 		writeRPCProblem(w, err)
 		return
 	}
-	if response == nil || !validCountedCatalogPage(response.GetTotal(), len(response.GetRuns()), response.GetPage()) ||
+	if logicalWorks {
+		writeLogicalWorkPage(w, response, stringValue(p.ProjectRef), workRef)
+		return
+	}
+	if response == nil || len(response.GetWorks()) != 0 || !validCountedCatalogPage(response.GetTotal(), len(response.GetRuns()), response.GetPage()) ||
 		resumable && !validResumableRunPage(response, stringValue(p.ProjectRef), targetType, targetRef, stringValue(p.PageToken), p.PageSize) {
 		writeLocalProblem(w, http.StatusBadGateway, "INVALID_UPSTREAM_RESPONSE", false)
 		return
@@ -286,7 +299,7 @@ func (server *Server) ListRunEvents(w http.ResponseWriter, r *http.Request, ref 
 	if p.Limit != nil {
 		limit = int32(*p.Limit)
 	}
-	response, err := server.control.Query.ListRunEvents(r.Context(), &controlplanev1.ListRunEventsRequest{RunRef: ref, AfterSequence: after, Limit: limit})
+	response, err := server.control.Query.ListRunEvents(r.Context(), &controlplanev1.ListRunEventsRequest{RunRef: ref, AfterSequence: after, Limit: limit, Debug: boolValue(p.Debug)})
 	if err != nil {
 		writeRPCProblem(w, err)
 		return

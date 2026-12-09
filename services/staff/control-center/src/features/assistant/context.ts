@@ -144,7 +144,11 @@ export function resolveAssistantContext(
     environment.state !== "DELETED"
       ? environment.name
       : undefined;
-  const routePath = route.fullPath.slice(0, 500);
+  const routePath = (
+    route.name === "chat-kodex" || route.name === "chat-project-assistant"
+      ? route.path
+      : route.fullPath
+  ).slice(0, 500);
   const selectedResource =
     route.name === "role-image"
       ? {

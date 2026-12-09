@@ -12,9 +12,9 @@ SELECT r.ref,COALESCE(p.ref,''),s.ref,root.ref,COALESCE(parent.ref,''),COALESCE(
          WHERE m.project_id=r.project_id AND m.subject_id=@actor_id::uuid AND m.active AND 'LAUNCH_RUNS'=ANY(m.permissions)
        ))
 FROM control_plane.runs r
-LEFT JOIN control_plane.projects p ON p.id=r.project_id
-JOIN control_plane.sessions s ON s.id=r.session_id
-JOIN control_plane.runs root ON root.id=r.root_run_id
+LEFT JOIN control_plane.projects p ON p.id=r.project_id AND p.organization_id=r.organization_id
+JOIN control_plane.sessions s ON s.id=r.session_id AND s.organization_id=r.organization_id
+JOIN control_plane.runs root ON root.id=r.root_run_id AND root.organization_id=r.organization_id
 LEFT JOIN control_plane.runs parent ON parent.id=r.parent_run_id
 LEFT JOIN control_plane.runs retry ON retry.id=r.retry_of_run_id
 JOIN control_plane.subjects sub ON sub.id=r.initiated_by
@@ -23,6 +23,7 @@ LEFT JOIN control_plane.workflows w ON r.target_type='WORKFLOW' AND w.ref=r.targ
 LEFT JOIN control_plane.agents sa ON r.target_type='SYSTEM_ASSISTANT' AND sa.system_key='system-assistant' AND sa.organization_id=r.organization_id
 LEFT JOIN control_plane.attachment_sets input_attachment_set ON input_attachment_set.id=r.input_attachment_set_id
 WHERE r.organization_id=@organization_id::uuid
+  AND (r.project_id IS NULL OR p.lifecycle = 'ACTIVE')
   AND (@project_ref='' OR p.ref=@project_ref)
   AND (@query='' OR
        strpos(lower(r.title),lower(@query)) > 0 OR
@@ -34,9 +35,9 @@ WHERE r.organization_id=@organization_id::uuid
   AND (@cursor_at::timestamptz IS NULL OR (r.created_at, r.ref) < (@cursor_at::timestamptz, @cursor_ref::text))
   AND (cardinality(@states::text[]) = 0 OR r.state = ANY(@states::text[]))
   AND (@authority_project_id='' OR r.project_id = NULLIF(@authority_project_id,'')::uuid)
-  AND (@role IN ('OWNER','ADMINISTRATOR') OR EXISTS (SELECT 1 FROM control_plane.catalog_access_targets target
+  AND EXISTS (SELECT 1 FROM control_plane.catalog_access_targets target
       WHERE target.organization_id=r.organization_id AND target.kind='RUN' AND target.id=r.id
         AND control_plane.catalog_resource_visible(r.organization_id, @actor_id::uuid, 'run.view', target.kind,
-            target.id, target.project_id, target.owner_id, target.related_ids, transaction_timestamp())))
+            target.id, target.project_id, target.owner_id, target.related_ids, transaction_timestamp()))
 ORDER BY r.created_at DESC, r.ref DESC
 LIMIT @limit

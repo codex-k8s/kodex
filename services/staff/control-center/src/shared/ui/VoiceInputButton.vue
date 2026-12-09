@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import { Check, LoaderCircle, Mic, RotateCcw, Square, X } from "@lucide/vue";
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  inject,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useId,
+  watch,
+} from "vue";
 import { routeLocationKey } from "vue-router";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import {
@@ -12,11 +20,34 @@ const props = defineProps<{
   disabled?: boolean;
   readonly?: boolean;
   sensitive?: boolean;
+  showUnavailable?: boolean;
 }>();
 const emit = defineEmits<{ transcript: [text: string] }>();
 const context = inject(voiceContextKey, undefined);
 const route = inject(routeLocationKey, undefined);
 const root = ref<HTMLElement>();
+const hintId = useId();
+const unavailableHint = computed(() => {
+  if (!context) return "voice.configurationHint";
+  if (context.available.value) return "voice.unavailableWhileEditing";
+  switch (context.unavailableReason?.value) {
+    case "STT_NOT_CONFIGURED":
+    case "STT_DISABLED":
+      return "voice.configurationHint";
+    case "STT_PERMISSION_DENIED":
+    case "STT_PERMISSION_INVALID":
+      return "voice.forbidden";
+    case "STT_MODEL_UNSUPPORTED":
+      return "voice.modelUnavailable";
+    case "STT_CREDENTIAL_UNAVAILABLE":
+      return "voice.credentialUnavailable";
+    case "STT_PROVIDER_DISABLED":
+    case "STT_PROVIDER_UNAVAILABLE":
+      return "voice.providerUnavailable";
+    default:
+      return "voice.unavailable";
+  }
+});
 const inheritedDisabled = ref(false);
 let observer: MutationObserver | undefined;
 onMounted(() => {
@@ -181,6 +212,20 @@ onBeforeUnmount(() => {
         <Check :size="21" stroke-width="2.5" />
       </button>
     </template>
+    <template v-else-if="showUnavailable && !sensitive">
+      <button
+        class="voice-input__button"
+        type="button"
+        aria-disabled="true"
+        :aria-label="$t('voice.idle')"
+        :aria-describedby="hintId"
+      >
+        <Mic :size="19" aria-hidden="true" />
+      </button>
+      <span :id="hintId" class="voice-input__hint" role="tooltip">
+        {{ $t(unavailableHint) }}
+      </span>
+    </template>
   </span>
 </template>
 <style scoped>
@@ -210,8 +255,31 @@ onBeforeUnmount(() => {
   background: var(--accent-soft);
   cursor: pointer;
 }
-.voice-input__button:disabled {
+.voice-input__button:disabled,
+.voice-input__button[aria-disabled="true"] {
   cursor: default;
+}
+.voice-input__button[aria-disabled="true"] {
+  color: var(--muted);
+}
+.voice-input__hint {
+  display: none;
+  position: absolute;
+  z-index: 3;
+  right: 0;
+  bottom: calc(100% + 6px);
+  width: max-content;
+  max-width: 220px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--surface);
+  font-size: 0.75rem;
+}
+.voice-input:hover .voice-input__hint,
+.voice-input:focus-within .voice-input__hint {
+  display: block;
 }
 .voice-input__button--progress svg {
   animation: voice-input-spin 0.8s linear infinite;

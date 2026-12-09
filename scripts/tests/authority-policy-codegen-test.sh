@@ -9,19 +9,20 @@ fail() {
 repository_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 temporary_directory=$(mktemp -d)
 trap 'rm -rf -- "$temporary_directory"' EXIT
-generated="$temporary_directory/authority-policy.json"
+generated="$temporary_directory/authority-policy-110.json"
 canonical="$repository_root/deploy/k8s/base/internal-rpc-authority-publisher/authority-policy.json"
+predecessor="$repository_root/tools/release/fixtures/authority-policy-revision110.json"
 candidate="$temporary_directory/authority-policy-111.json"
 
 (
   cd -- "$repository_root/libs/go/controlplaneclient"
   env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen \
-    --output "$generated" \
+    --output "$generated" --policy-revision 110 \
     --oidc-issuer '__KODEX_OIDC_ISSUER__' \
     --oidc-audience kodex-control-api
 )
 
-cmp -s "$generated" "$canonical" || fail 'generated policy differs from the canonical file'
+cmp -s "$generated" "$predecessor" || fail 'generated revision 110 differs from the frozen predecessor'
 (
   cd -- "$repository_root/libs/go/controlplaneclient"
   env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen \
@@ -61,7 +62,7 @@ jq -e '
     "platform.provider-credentials.readiness.check"
   ];
   .v == 1 and .policy.default_decision == "DENY" and
-  .policy_revision == 110 and .policy.authority_abi_version == 2 and
+  .policy_revision == 121 and .policy.authority_abi_version == 2 and
   ([
     .policy.operation_bindings[] |
     select(.full_method | startswith("/controlplane.v1.PersonalEmailMailboxService/"))
@@ -321,7 +322,7 @@ jq -e '
 
 jq -e '
   def nested_unary: {"mode":"UNARY_PROTO_SHA256","resource":"FORBIDDEN","version":"FORBIDDEN","attempt":"FORBIDDEN","idempotency":"FORBIDDEN"};
-  ([.policy.operation_bindings[] | select(.full_method | contains(".ManagedKubernetes"))] | length) == 56 and
+  ([.policy.operation_bindings[] | select(.full_method | contains(".ManagedKubernetes"))] | length) == 57 and
   ([.policy.operation_bindings[] |
     select(.operation_id | IN("platform.integrations.kubernetes.file.list", "platform.integrations.kubernetes.file.get")) |
     select(.caller_workload_id == "control-api-gateway" and .target_workload_id == "control-plane" and
@@ -531,5 +532,133 @@ jq -e --slurpfile predecessor "$integration_git_preview_candidate" '
      .policy.operation_bindings |= map(select(.operation_id != $operation)) |
      .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. != $operation))) == $predecessor[0])
 ' "$run_file_read_preview_candidate" >/dev/null || fail 'run file read preview policy changes a predecessor binding'
+
+chat_pins_candidate="$temporary_directory/authority-policy-118.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$chat_pins_candidate" --policy-revision 118 \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$run_file_read_preview_candidate" '
+  ["platform.query.chat-pins.list", "platform.command.chat-pins.replace"] as $operations |
+  .policy_revision == 118 and
+  ([.policy.operation_bindings[] | select(.operation_id as $op | $operations | index($op))] |
+    length == 2 and all(.[]; .caller_workload_id == "control-api-gateway" and
+      .target_workload_id == "control-plane" and
+      .authority_proof_producer_id == "control-plane.oidc" and
+      .authority_sources == ["OIDC_SESSION", "DOMAIN_STATE"] and
+      .permission == .operation_id and .project_required == false and
+      .request_profile.mode == "UNARY_PROTO_SHA256" and
+      .request_profile.resource == "FORBIDDEN" and .request_profile.attempt == "FORBIDDEN" and
+      (if .operation_id == "platform.query.chat-pins.list" then
+        .full_method == "/controlplane.v1.PlatformQueryService/ListChatPins" and
+        .request_profile.version == "FORBIDDEN" and .request_profile.idempotency == "FORBIDDEN"
+      else
+        .full_method == "/controlplane.v1.PlatformCommandService/ReplaceChatPins" and
+        .request_profile.version == "REQUIRED" and .request_profile.idempotency == "REQUIRED"
+      end))) and
+  ((.policy_revision = 117 |
+      .policy.operation_bindings |= map(select(.operation_id as $op | ($operations | index($op)) == null)) |
+      .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. as $op | ($operations | index($op)) == null))) == $predecessor[0])
+' "$chat_pins_candidate" >/dev/null || fail 'chat pin policy changes a predecessor binding'
+
+chat_icons_candidate="$temporary_directory/authority-policy-119.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$chat_icons_candidate" --policy-revision 119 \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$chat_pins_candidate" '
+  {"platform.command.projects.icon.set": "/controlplane.v1.PlatformCommandService/SetProjectIcon",
+   "platform.command.workflows.icon.set": "/controlplane.v1.PlatformCommandService/SetWorkflowIcon"} as $methods |
+  .policy_revision == 119 and
+  ([.policy.operation_bindings[] | select($methods[.operation_id] != null)] |
+    length == 2 and all(.[]; .caller_workload_id == "control-api-gateway" and
+      .target_workload_id == "control-plane" and
+      .authority_proof_producer_id == "control-plane.oidc" and
+      .authority_sources == ["OIDC_SESSION", "DOMAIN_STATE"] and
+      .full_method == $methods[.operation_id] and .permission == .operation_id and
+      .project_required == true and
+      .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"REQUIRED",version:"REQUIRED",
+        attempt:"FORBIDDEN",idempotency:"REQUIRED"})) and
+  ((.policy_revision = 118 |
+      .policy.operation_bindings |= map(select($methods[.operation_id] == null)) |
+      .policy.authority_proof_producers[].allowed_operation_ids |= map(select($methods[.] == null))) == $predecessor[0])
+' "$chat_icons_candidate" >/dev/null || fail 'chat icon policy changes a predecessor binding'
+
+work_message_candidate="$temporary_directory/authority-policy-120.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$work_message_candidate" --policy-revision 120 \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$chat_icons_candidate" '
+  {"platform.query.work-messages.list": ["/controlplane.v1.PlatformQueryService/ListWorkMessages", "FORBIDDEN", "FORBIDDEN"],
+   "platform.command.work-messages.send": ["/controlplane.v1.PlatformCommandService/SendWorkMessage", "FORBIDDEN", "REQUIRED"],
+   "platform.command.work-messages.cancel": ["/controlplane.v1.PlatformCommandService/CancelWorkMessage", "REQUIRED", "REQUIRED"]} as $user |
+  {"platform.runtime.session-deliveries.claim": "/controlplane.v1.RuntimeWorkService/ClaimSessionDelivery",
+   "platform.runtime.session-deliveries.record": "/controlplane.v1.RuntimeWorkService/RecordSessionDelivery"} as $runtime |
+  .policy_revision == 120 and
+  ([.policy.operation_bindings[] | select($user[.operation_id] != null)] |
+    length == 3 and all(.[]; .caller_workload_id == "control-api-gateway" and
+      .target_workload_id == "control-plane" and .authority_proof_producer_id == "control-plane.oidc" and
+      .authority_sources == ["OIDC_SESSION", "DOMAIN_STATE"] and
+      .full_method == $user[.operation_id][0] and .permission == .operation_id and
+      .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"REQUIRED",version:$user[.operation_id][1],
+        attempt:"FORBIDDEN",idempotency:$user[.operation_id][2]})) and
+  ([.policy.operation_bindings[] | select($runtime[.operation_id] != null)] |
+    length == 2 and all(.[]; .caller_workload_id == "runtime-controller" and
+      .target_workload_id == "control-plane" and .authority_proof_producer_id == "control-plane.runtime-controller" and
+      .authority_sources == ["DOMAIN_STATE"] and .full_method == $runtime[.operation_id] and
+      .permission == .operation_id and
+      .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"REQUIRED",version:"FORBIDDEN",
+        attempt:"FORBIDDEN",idempotency:"FORBIDDEN"})) and
+  ((.policy_revision = 119 |
+      .policy.operation_bindings |= map(select($user[.operation_id] == null and $runtime[.operation_id] == null)) |
+      .policy.authority_proof_producers[].allowed_operation_ids |= map(select($user[.] == null and $runtime[.] == null))) == $predecessor[0])
+' "$work_message_candidate" >/dev/null || fail 'work message policy changes a predecessor binding'
+
+native_access_candidate="$temporary_directory/authority-policy-121.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$native_access_candidate" \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$work_message_candidate" '
+  "platform.runtime.session-deliveries.authorize" as $operation |
+  .policy_revision == 121 and
+  ([.policy.operation_bindings[] | select(.operation_id == $operation)] |
+    length == 1 and all(.[]; .caller_workload_id == "runtime-controller" and
+      .target_workload_id == "control-plane" and .authority_proof_producer_id == "control-plane.runtime-controller" and
+      .authority_sources == ["DOMAIN_STATE"] and .full_method == "/controlplane.v1.RuntimeWorkService/AuthorizeSessionDeliveries" and
+      .permission == $operation and
+      .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"REQUIRED",version:"FORBIDDEN",
+        attempt:"FORBIDDEN",idempotency:"FORBIDDEN"})) and
+  ((.policy_revision = 120 |
+      .policy.operation_bindings |= map(select(.operation_id != $operation)) |
+      .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. != $operation))) == $predecessor[0])
+' "$native_access_candidate" >/dev/null || fail 'native access policy changes a predecessor binding'
+cmp -s "$native_access_candidate" "$canonical" || fail 'generated revision 121 differs from the canonical publisher file'
+
+# Настройки сканера входят в подписанную политику только при явном выборе ревизии 122.
+artifact_scanning_candidate="$temporary_directory/authority-policy-122.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$artifact_scanning_candidate" --policy-revision 122 \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile published "$canonical" '
+  "platform.command.artifact-scanning.set" as $operation |
+  .policy_revision == 122 and
+  ([.policy.operation_bindings[] | select(.operation_id == $operation)] ==
+    [$published[0].policy.operation_bindings[] | select(.operation_id == "platform.command.maintenance.set") |
+      .operation_id = $operation | .permission = $operation |
+      .full_method = "/controlplane.v1.PlatformCommandService/SetArtifactScanning"]) and
+  ([.policy.authority_proof_producers[] | .producer_id as $producer |
+    .allowed_operation_ids[] | select(. == $operation) | $producer] == ["control-plane.oidc"]) and
+  ((.policy_revision = 121 |
+      .policy.operation_bindings |= map(select(.operation_id != $operation)) |
+      .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. != $operation))) == $published[0])
+' "$artifact_scanning_candidate" >/dev/null || fail 'artifact scanning candidate changes the published policy beyond its exact binding'
 
 printf 'Authority policy codegen tests passed\n'

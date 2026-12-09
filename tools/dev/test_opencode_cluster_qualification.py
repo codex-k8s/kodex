@@ -102,7 +102,10 @@ class NativeQualificationSafetyTests(unittest.TestCase):
 
     def test_current_owner_instructions_regression_is_in_cluster_suite(self):
         import re
-        self.assertRegex('TestNativeCurrentInstructionsSurviveCompaction', native.TESTS)
+        for scenario in ('TestNativeV2MaterializedTemplatesOnWire',
+                         'TestNativeV2CompactionKeepsHistory',
+                         'TestNativeV2HardKillPreservesPendingSQLite'):
+            self.assertRegex(scenario, native.TESTS)
         self.assertIsNone(re.fullmatch(native.TESTS, 'TestUnselected'))
 
     def test_plan_accepts_explicit_target_and_builds_only_synthetic_inputs(self):

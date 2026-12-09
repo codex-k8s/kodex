@@ -56,6 +56,46 @@ const ReadBrandingOperation = "platform.query.branding.get"
 // UpdateBrandingOperation выбирает версионную замену оформления организации.
 const UpdateBrandingOperation = "platform.command.branding.update"
 
+// ListChatPinsOperation binds personal chat preferences to the signed current actor.
+// ListChatPinsOperation связывает персональные закрепления с проверенным субъектом.
+const ListChatPinsOperation = "platform.query.chat-pins.list"
+
+// ReplaceChatPinsOperation allows replacing only the actor's current version of chat pins.
+// ReplaceChatPinsOperation допускает замену версии закреплений текущего субъекта.
+const ReplaceChatPinsOperation = "platform.command.chat-pins.replace"
+
+// ListWorkMessagesOperation binds message history to an authorized work.
+// ListWorkMessagesOperation связывает историю сообщений с доступной работой.
+const ListWorkMessagesOperation = "platform.query.work-messages.list"
+
+// SendWorkMessageOperation admits one immutable input under the authenticated actor.
+// SendWorkMessageOperation принимает неизменяемое сообщение от проверенного субъекта.
+const SendWorkMessageOperation = "platform.command.work-messages.send"
+
+// CancelWorkMessageOperation requests versioned, author-bound cancellation.
+// CancelWorkMessageOperation запрашивает отмену автора по точной версии.
+const CancelWorkMessageOperation = "platform.command.work-messages.cancel"
+
+// ClaimSessionDeliveryOperation serves an input only to the active runner lease.
+// ClaimSessionDeliveryOperation выдаёт ввод только действующей аренде исполнения.
+const ClaimSessionDeliveryOperation = "platform.runtime.session-deliveries.claim"
+
+// RecordSessionDeliveryOperation binds native readback to a leased delivery.
+// RecordSessionDeliveryOperation связывает нативное наблюдение с доставкой по аренде.
+const RecordSessionDeliveryOperation = "platform.runtime.session-deliveries.record"
+
+// AuthorizeSessionDeliveriesOperation rechecks a leased native batch before model or resume.
+// AuthorizeSessionDeliveriesOperation проверяет нативный пакет текущей аренды перед моделью или возобновлением.
+const AuthorizeSessionDeliveriesOperation = "platform.runtime.session-deliveries.authorize"
+
+// SetProjectIconOperation sets one versioned project icon in the caller's exact project scope.
+// SetProjectIconOperation изменяет версионную иконку в точной области проекта.
+const SetProjectIconOperation = "platform.command.projects.icon.set"
+
+// SetWorkflowIconOperation selects one workflow icon mutation within its owning project.
+// SetWorkflowIconOperation выбирает изменение иконки процесса в проекте-владельце.
+const SetWorkflowIconOperation = "platform.command.workflows.icon.set"
+
 // SetMaintenanceModeOperation identifies the installation administrator's versioned admission change.
 // SetMaintenanceModeOperation обозначает версионное изменение допуска администратором установки.
 const SetMaintenanceModeOperation = "platform.command.maintenance.set"
@@ -94,6 +134,13 @@ func ControlAPIGatewayOperations() map[string]string {
 	return map[string]string{
 		ReadBrandingOperation:                                     controlplanev1.PlatformQueryService_GetBranding_FullMethodName,
 		UpdateBrandingOperation:                                   controlplanev1.PlatformCommandService_UpdateBranding_FullMethodName,
+		ListChatPinsOperation:                                     controlplanev1.PlatformQueryService_ListChatPins_FullMethodName,
+		ReplaceChatPinsOperation:                                  controlplanev1.PlatformCommandService_ReplaceChatPins_FullMethodName,
+		ListWorkMessagesOperation:                                 controlplanev1.PlatformQueryService_ListWorkMessages_FullMethodName,
+		SendWorkMessageOperation:                                  controlplanev1.PlatformCommandService_SendWorkMessage_FullMethodName,
+		CancelWorkMessageOperation:                                controlplanev1.PlatformCommandService_CancelWorkMessage_FullMethodName,
+		SetProjectIconOperation:                                   controlplanev1.PlatformCommandService_SetProjectIcon_FullMethodName,
+		SetWorkflowIconOperation:                                  controlplanev1.PlatformCommandService_SetWorkflowIcon_FullMethodName,
 		SetMaintenanceModeOperation:                               controlplanev1.PlatformCommandService_SetMaintenanceMode_FullMethodName,
 		SetArtifactScanningOperation:                              controlplanev1.PlatformCommandService_SetArtifactScanning_FullMethodName,
 		ReadPersonalTelegramDestinationOperation:                  controlplanev1.PlatformQueryService_GetPersonalTelegramDestination_FullMethodName,
@@ -597,6 +644,9 @@ func RuntimeOperations() map[string]string {
 		"platform.runtime.files.preview":                       controlplanev1.RuntimeWorkService_PreviewExecutionFile_FullMethodName,
 		"platform.runtime.files.manifest":                      controlplanev1.RuntimeWorkService_GetExecutionFileManifest_FullMethodName,
 		"platform.runtime.execution.renew":                     controlplanev1.RuntimeWorkService_RenewExecution_FullMethodName,
+		ClaimSessionDeliveryOperation:                          controlplanev1.RuntimeWorkService_ClaimSessionDelivery_FullMethodName,
+		RecordSessionDeliveryOperation:                         controlplanev1.RuntimeWorkService_RecordSessionDelivery_FullMethodName,
+		AuthorizeSessionDeliveriesOperation:                    controlplanev1.RuntimeWorkService_AuthorizeSessionDeliveries_FullMethodName,
 		"platform.runtime.execution.progress":                  controlplanev1.RuntimeWorkService_ReportExecutionProgress_FullMethodName,
 		"platform.runtime.provider-credential.refresh.commit":  controlplanev1.RuntimeWorkService_CommitProviderCredentialRefresh_FullMethodName,
 		"platform.runtime.execution.complete":                  controlplanev1.RuntimeWorkService_CompleteExecution_FullMethodName,
@@ -766,6 +816,8 @@ func ControlAPIGatewayProjectRequiredOperations() map[string]struct{} {
 		"platform.query.membership-candidates.list":                         {},
 		"platform.query.template-variables.list":                            {},
 		"platform.query.role-image-revisions.list":                          {},
+		SetProjectIconOperation:                                             {},
+		SetWorkflowIconOperation:                                            {},
 		"platform.command.projects.update":                                  {},
 		"platform.command.projects.trash":                                   {},
 		"platform.command.memberships.add":                                  {},

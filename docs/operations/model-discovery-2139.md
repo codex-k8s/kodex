@@ -97,9 +97,11 @@ API также выдаёт `overlaySha256` от custom/retired bytes и `catalo
 Её закрытые схемы — `contracts/model-provider-discovery/v1/snapshot.schema.json` и `manifest.schema.json`. Их точные копии поставляются в assets; projection schema digest проверяется при загрузке. Все manifest/snapshot/custom/retired документы проходят duplicate-key rejection и полную local schema validation до typed decode, затем проверяются уникальность provider/model и protocol identities, semantic capability consistency и общий count. Один явный custom override может заменить upstream запись; повтор identity внутри одного overlay запрещён. Сетевой загрузчик схем отключён.
 
 `schema_sha256` относится к проверенному TypeScript исходнику upstream. Он закреплён в реестре поддержанных schema sources, но полный upstream JSON не валидируется через Zod: manifest/API явно содержат `upstream_schema_validation=NOT_PERFORMED`. Машинно проверяется только полная закрытая проекция Kodex, обозначенная `projection_schema` и `projection_schema_sha256`; менять проверенную upstream схему без отдельной квалификации нельзя.
-Текущая схема upstream не заменяет OpenCode1.19.5 ABI5/input10: SDK остаются
-`@ai-sdk/openai@3.0.88`, `@ai-sdk/anthropic@3.0.111`,
-`@ai-sdk/openai-compatible@2.0.41`.
+Профиль исполнения закреплён отдельно в [адаптере OpenCode 2.4.6](opencode-native-adapter-2108.md).
+Каталог поставляет сведения о моделях для настройки профиля.
+Поля SDK в каталоге сохраняют значения источника. Для признака настроенного
+маршрута Kodex сопоставляет известное имя SDK с поставляемым адаптером
+того же протокола и проверяет точные URL, путь и идентификатор модели.
 
 Обновление выполняется offline после отдельного bounded получения artifact
 и закреплённой схемы, без загрузки credentials:

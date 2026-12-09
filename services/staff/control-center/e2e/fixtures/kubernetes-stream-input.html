@@ -12,7 +12,8 @@
       import { i18n } from "../../src/app/i18n/index";
       import { loadRuntimeConfig } from "../../src/shared/config/runtime";
       import { configureApiClient } from "../../src/shared/api/client";
-      import RunSessionDetailsDialog from "../../src/features/runs/RunSessionDetailsDialog.vue";
+      import RunActivityDrawer from "../../src/features/runs/RunActivityDrawer.vue";
+      import ModalDialog from "../../src/shared/ui/ModalDialog.vue";
       import KubernetesToolPanel from "../../src/features/runs/KubernetesToolPanel.vue";
       import KubernetesCaptureHistoryPanel from "../../src/features/runs/KubernetesCaptureHistoryPanel.vue";
       import KubernetesStreamInputPanel from "../../src/features/runs/KubernetesStreamInputPanel.vue";
@@ -42,13 +43,21 @@
       createApp({
         render: () =>
           chat
-            ? h(RunSessionDetailsDialog, {
-                run,
-                node,
-                nodes: [node],
-                events: [],
-                artifacts: [],
-              })
+            ? h(
+                ModalDialog,
+                { title: `Ход работы · ${node.displayName}`, size: "xl" },
+                {
+                  default: () =>
+                    h(RunActivityDrawer, {
+                      open: true,
+                      run,
+                      nodes: [node],
+                      events: [],
+                      artifacts: [],
+                      initialNodeRef: node.ref,
+                    }),
+                },
+              )
             : h("main", { class: "stack" }, [
                 h(KubernetesToolPanel, { ...scope, showCaptures: false }),
                 h(KubernetesCaptureHistoryPanel, scope),

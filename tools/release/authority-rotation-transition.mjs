@@ -19,8 +19,10 @@ import {readSourceMigrationReceipt} from './authority-source-migration-receipt.m
 import {workloadPods} from '../dev/component-manifest.mjs';
 import {catalogPolicyTransition, catalogPolicySource, validateCatalogPolicy, isPortableAuthorityTransition, authorityPolicySource, validateAuthorityPolicy, authorityPolicyTransitionConfiguration, authorityPolicyReadbackContract, readAuthorityPrivateJSON, readCatalogTarget, catalogKubeconfig, verifyCatalogTransition, readCatalogMaintenance, verifyCatalogAdmission, writeAuthorityPrivatePlan, syncAuthorityJournalDirectory, parseAuthorityPrivateJSON, readAuthorityPrivateText} from './authority-catalog-transition.mjs';
 import {renderAuthorityPolicyEnvironment} from './authority-policy-environment.mjs';
+import {workChatAuthorityTransition,workChatRegistrySource} from './authority-work-chat-transition.mjs';
 import {personalIntegrationsAuthorityTransition,planPersonalIntegrationsAuthorityRegistry,validatePersonalIntegrationsAuthorityRegistry} from './authority-personal-integrations-source.mjs';
-import {isProvenStoppedPod} from './stable-archive-transition.mjs';
+import {activeDeploymentPods,isProvenStoppedPod} from './stable-archive-transition.mjs';
+import {componentServingReady,readCombinedComponentServingScope,readComponentServingInventories,readComponentServingInventory} from './portable-component-migration.mjs';
 
 const namespace='kodex-system';
 const rotationEvidenceRejected='ROTATION_EVIDENCE_REJECTED';
@@ -58,6 +60,15 @@ export function deriveCanonicalRegistryAdvance(liveRaw,canonicalRaw){
 export function canonicalRegistryMatches(raw,canonicalRaw){
  const actual=JSON.parse(run('yq',['-o=json','-I=0','.','-'],raw)),canonical=JSON.parse(run('yq',['-o=json','-I=0','.','-'],canonicalRaw));canonical.source_revision=actual.source_revision;
  return fingerprint(actual)===fingerprint(canonical);
+}
+export function advanceWorkChatAuthorityRegistry(liveRaw,sourceRaw){
+ requireValue(sourceRaw===workChatRegistrySource()&&canonicalRegistryMatches(liveRaw,sourceRaw),'WORK_CHAT_REGISTRY_PREDECESSOR_REJECTED');
+ const previous=deriveRegistryRotationIdentity(liveRaw),canonical=JSON.parse(run('yq',['-o=json','-I=0','.','-'],sourceRaw));
+ requireValue(Number.isSafeInteger(previous.sourceRevision)&&Number.isSafeInteger(previous.sourceRevision+1),'WORK_CHAT_REGISTRY_REVISION_REJECTED');
+ canonical.source_revision=previous.sourceRevision+1;
+ const raw=run('yq',['-o=yaml','.','-'],JSON.stringify(canonical))+'\n';
+ requireValue(canonicalRegistryMatches(raw,sourceRaw),'WORK_CHAT_REGISTRY_RENDER_REJECTED');
+ return {raw,previous};
 }
 export function validateRotationPolicy(raw,transition){
  if(transition!==undefined)return validateAuthorityPolicy(raw,'desired',transition);
@@ -304,6 +315,7 @@ export function validateRetiredCatalogOwnerState(state,plan,identity,readers,now
 }
 export async function readCatalogAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,catalogPolicyTransition);}
 export async function readTelegramAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,telegramPolicyTransition);}
+export async function readWorkChatAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,workChatAuthorityTransition);}
 export async function readTelegramAuthorityDelivered(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,telegramPolicyTransition,'delivered');}
 // Новые личные readers используют отдельный fixed owner/late custody protocol;
 // прежние Telegram helpers и admission predicates не расширяются.
@@ -315,16 +327,17 @@ export async function readPersonalIntegrationsAuthorityTerminal(input,kube,io={}
  const {readPersonalIntegrationsAuthorityLate}=await import('./personal-integrations-authority-late.mjs');
  return readPersonalIntegrationsAuthorityLate(input,kube,io,'terminal');
 }
-async function readPortableAuthorityTerminal({plan,events,freshPlan,freshEvents,admissionProof,now=Date.now()},kube,io,profile,purpose='terminal'){
+async function readPortableAuthorityTerminal({plan,events,freshPlan,freshEvents,readFreshEvents,admissionProof,now=Date.now()},kube,io,profile,purpose='terminal'){
  const configuration=authorityPolicyTransitionConfiguration(profile);
  if(profile===telegramPolicyTransition)requireValue(plan?.introducedReceiver?.sourceSHA===plan.revision&&plan.introducedReceiver.state==='PENDING_AUTHORITY','TELEGRAM_INTRODUCTION_REQUIRED');
  requireValue(plan?.action==='rotate'&&plan.policyTransition?.profile===profile&&freshPlan?.action==='status'&&freshPlan.policyTransition?.profile===profile&&
   freshPlan.context===plan.context&&freshPlan.kubeconfig===plan.kubeconfig&&freshPlan.source===plan.source&&freshPlan.revision===plan.revision&&
   freshPlan.cliImage===plan.cliImage&&Number.isFinite(now),'CATALOG_AUTHORITY_TERMINAL_INPUT_REJECTED');
- const original=validateCatalogAuthorityEvidence(plan,events,profile),fresh=validateCatalogAuthorityEvidence(freshPlan,freshEvents,profile);
- requireValue(original.jobUID&&fresh.jobUID&&events.some(row=>row.status==='APPLIED'&&row.operation==='REGISTRY_CAS')&&
-  events.some(row=>row.status==='APPLIED'&&row.operation==='PUBLISHER_RESTART')&&
-  freshEvents.some(row=>row.status==='SUCCEEDED'&&row.rotationStatus===(purpose==='delivered'?'DISTRIBUTING':'RETIRED')),'CATALOG_AUTHORITY_TERMINAL_RECEIPT_REQUIRED');
+ requireValue(!readFreshEvents||profile===workChatAuthorityTransition&&purpose==='terminal'&&
+  typeof io.onVerifiedWorkChatAPI==='function','WORK_CHAT_LATE_STATUS_SCOPE_REJECTED');
+ const original=validateCatalogAuthorityEvidence(plan,events,profile);
+ requireValue(original.jobUID&&events.some(row=>row.status==='APPLIED'&&row.operation==='REGISTRY_CAS')&&
+  events.some(row=>row.status==='APPLIED'&&row.operation==='PUBLISHER_RESTART'),'CATALOG_AUTHORITY_TERMINAL_RECEIPT_REQUIRED');
  requireValue((io.inspectSource??inspectSource)(plan.source).revision===plan.revision,'EXACT_SOURCE_REQUIRED');
  const get=(kind,name)=>parseAuthorityPrivateJSON(kube(['-n',namespace,'get',kind,name,'-o','json']));
  const target=readCatalogTarget(plan.policyTransition.targetProfile,plan.context,get,profile);
@@ -347,6 +360,38 @@ async function readPortableAuthorityTerminal({plan,events,freshPlan,freshEvents,
   'CATALOG_AUTHORITY_TERMINAL_REGISTRY_REJECTED');
  const readers=authorityReadbackContract(registry.data['key-delivery-targets.yaml']);
  requireValue(fingerprint(readers)===fingerprint(authorityPolicyReadbackContract(profile)),'CATALOG_AUTHORITY_TERMINAL_REGISTRY_REJECTED');
+ let projectionUID,workChatAPI,scopes,serving;
+ if(profile===workChatAuthorityTransition){
+  const {readWorkChatPolicyProjection}=await import('./control-plane-policy-projection.mjs');
+  const deployment=target.deployment;
+  projectionUID=readWorkChatPolicyProjection(deployment,registry.data['authority-policy.json'],plan.policyTransition,get);
+  const cpScope={name:'control-plane',deploymentUID:deployment.metadata.uid,workChatAuthorityRollout:true};
+  let pods;
+  if(io.onVerifiedWorkChatAPI){
+   const api=get('deployment','control-api-gateway');
+   scopes=[cpScope,{name:'control-api-gateway',deploymentUID:api.metadata.uid}];
+   serving=readComponentServingInventories(kube,scopes,{scopeProof:!!readFreshEvents});
+   const [cp,gateway]=serving;
+   pods=cp.inventory;
+   workChatAPI={deployment:api,resources:gateway.inventory};
+  }else{
+   pods=readComponentServingInventory(kube,cpScope.name,cpScope.deploymentUID,cpScope);
+  }
+  requireValue(componentServingReady(deployment,activeDeploymentPods(pods,deployment.metadata.uid),deployment.spec.replicas),
+   'WORK_CHAT_PROJECTION_ROLLOUT_INCOMPLETE');
+ }
+ if(readFreshEvents){
+  freshEvents=await readFreshEvents();
+  const scopeHashes=readCombinedComponentServingScope(kube,scopes);
+  requireValue(fingerprint(scopeHashes)===fingerprint(serving.map(({name,deploymentUID,scopeSHA256})=>({name,deploymentUID,scopeSHA256})))&&
+   fingerprint(get('deployment','control-plane'))===fingerprint(target.deployment)&&
+   fingerprint(get('configmap',registry.metadata.name))===fingerprint(registry)&&
+   fingerprint(get('deployment',publisher.metadata.name))===fingerprint(publisher),
+   'WORK_CHAT_STATUS_WAIT_SCOPE_CHANGED');
+ }
+ const fresh=validateCatalogAuthorityEvidence(freshPlan,freshEvents,profile);
+ requireValue(fresh.jobUID&&freshEvents.some(row=>row.status==='SUCCEEDED'&&
+  row.rotationStatus===(purpose==='delivered'?'DISTRIBUTING':'RETIRED')),'CATALOG_AUTHORITY_TERMINAL_RECEIPT_REQUIRED');
  const canonical=createCanonicalRotationTemplate(freshPlan.source,freshPlan.cliImage,true),expected=createRotationJob(canonical,freshPlan);
  const job=get('job',expected.metadata.name);
  verifyRotationJobReadback(job,expected);
@@ -373,7 +418,7 @@ async function readPortableAuthorityTerminal({plan,events,freshPlan,freshEvents,
    fingerprint(get('deployment',publisher.metadata.name))===fingerprint(publisher),'CATALOG_AUTHORITY_TERMINAL_TARGET_DRIFT');
   requireValue(Object.keys(state).every(key=>ownerFields.has(key)),'CATALOG_AUTHORITY_TERMINAL_LOG_REJECTED');
  }
- const ownerNow=profile===telegramPolicyTransition?(io.now??Date.now)():now;
+ const ownerNow=profile===telegramPolicyTransition||readFreshEvents?(io.now??Date.now)():now;
  if(purpose==='delivered'){
   requireValue(profile===telegramPolicyTransition&&classified.phase==='SUCCEEDED','TELEGRAM_AUTHORITY_DELIVERY_OWNER_REJECTED');
   const delivery=validateTelegramAuthorityDeliveryState(state,identity,plan.ownerOperationID,ownerNow);
@@ -384,9 +429,10 @@ async function readPortableAuthorityTerminal({plan,events,freshPlan,freshEvents,
  }
  requireValue(classified.phase==='SUCCEEDED','CATALOG_AUTHORITY_TERMINAL_OWNER_REJECTED');
  validateRetiredCatalogOwnerState(state,plan,identity,readers,ownerNow);
+ if(workChatAPI)io.onVerifiedWorkChatAPI(workChatAPI);
  const proof={policyRevision:configuration.desiredRevision,policySHA256:policy.sha256,operationID:state.operationId,registryRevision:identity.sourceRevision,
   registrySHA256:identity.sourceDigestSHA256,snapshotRevision:state.sourceRevision,snapshotSHA256:state.sourceDigestSHA256,
-  ...readers,actualReadbackCount:state.actualReadbackCount,observedAt:state.observedAt,
+  ...readers,actualReadbackCount:state.actualReadbackCount,observedAt:state.observedAt,...(projectionUID?{projectionUID}:{}),
   planSHA256:fingerprint(plan),freshPlanSHA256:fingerprint(freshPlan),...(ownerScope?{ownerScope}:{}),targetSHA256:admissionProof.targetSHA256,
   ...(admissionProof.targetSHA256!==plan.policyTransition.targetSHA256?{authorityTargetSHA256:plan.policyTransition.targetSHA256}:{}),
   trafficPlanSHA256:admissionProof.trafficPlanSHA256,serviceUID:admissionProof.serviceUID,...podProof};
@@ -408,7 +454,8 @@ export async function main(args,io={}){
  const loadedPlan=command==='plan'?null:readAuthorityPrivateJSON(options['--plan']);
  const profile=options['--policy-transition']??loadedPlan?.policyTransition?.profile;
  requireValue(profile===undefined||isRotationPortable(profile),'CATALOG_POLICY_TRANSITION_REQUIRED');
- const catalog=isRotationPortable(profile),personal=profile===personalIntegrationsAuthorityTransition;
+ const catalog=isRotationPortable(profile),personal=profile===personalIntegrationsAuthorityTransition, workChat=profile===workChatAuthorityTransition;
+ requireValue(!workChat||(command==='plan'?options['--action']:loadedPlan?.action)!=='abort','WORK_CHAT_AUTHORITY_ABORT_REJECTED');
  requireValue(personal||!['--personal-prerequisites','--migration-plan','--migration-evidence'].some(key=>options[key]),'PERSONAL_INTEGRATIONS_ROTATION_PROFILE_REQUIRED');
  requireValue(profile===telegramPolicyTransition||!['--introduced-plan','--introduced-evidence','--introduced-publication'].some(key=>options[key]),'TELEGRAM_INTRODUCTION_PROFILE_REQUIRED');
  requireValue(typeof options['--context']==='string'&&/^[A-Za-z0-9_.:@/-]{1,160}$/.test(options['--context'])&&(catalog||!/prod/i.test(options['--context'])),'EXACT_STAGING_CONTEXT_REQUIRED');
@@ -420,6 +467,10 @@ export async function main(args,io={}){
  const replace=value=>kubeInput(JSON.stringify(value),'replace','-f','-');
  if(!catalog)requireValue(kube('config','current-context').trim()===options['--context'],'CONTEXT_MISMATCH');
  const get=(kind,name)=>JSON.parse(kube('get',kind,...(name?[name]:[]),'-n',namespace,'-o','json'));
+ const readWorkChatPredecessor=async current=>{
+  const {readWorkChatPolicyProjection}=await import('./control-plane-policy-projection.mjs');
+  return readWorkChatPolicyProjection(current.deployment,current.registry.data['authority-policy.json'],current.transition,get,'predecessor');
+ };
  const ns=get('namespace',namespace);
  const targetProfile=catalog?(command==='plan'?readAuthorityPrivateJSON(options['--portable-target']):loadedPlan.policyTransition.targetProfile):undefined;
  if(catalog&&command!=='plan')requireValue(loadedPlan.kubeconfig===kubeconfig&&(!options['--portable-target']||fingerprint(readAuthorityPrivateJSON(options['--portable-target']))===fingerprint(targetProfile)),'CATALOG_AUTHORITY_TARGET_DRIFT');
@@ -487,6 +538,7 @@ export async function main(args,io={}){
     requireValue(options['--introduced-plan']&&options['--introduced-evidence']&&options['--introduced-publication'],'TELEGRAM_INTRODUCTION_REQUIRED');
     plan.introducedReceiver=await readIntroduction();
    }
+   if(workChat)plan.workChatPredecessorProjectionUID=await readWorkChatPredecessor(catalogTarget);
    const liveRegistry=get('configmap','internal-rpc-authority-publisher-target-registry');
    const registryFile=`${plan.source}/deploy/k8s/base/internal-rpc-authority-publisher/key-delivery-targets.yaml`;
    requireValue(!options['--registry-file']||options['--registry-file']===registryFile,'EXACT_ROTATION_REGISTRY_FILE_REQUIRED');
@@ -495,7 +547,11 @@ export async function main(args,io={}){
    const policyRaw=catalog?renderAuthorityPolicyEnvironment(sourcePolicyRaw,plan.policyTransition.environment).raw:sourcePolicyRaw;
    const desiredPolicy=validateRotationPolicy(policyRaw,plan.policyTransition),previousPolicy=validatePredecessorPolicy(liveRegistry.data?.['authority-policy.json'],plan.policyTransition);
    const registrySource=readFileSync(registryFile,'utf8');
-   const advance=personal?{raw:planPersonalIntegrationsAuthorityRegistry(liveRegistry.data?.['key-delivery-targets.yaml']).raw,previous:deriveRegistryRotationIdentity(liveRegistry.data?.['key-delivery-targets.yaml'])}:profile===telegramPolicyTransition?{raw:advanceTelegramRegistry(liveRegistry.data?.['key-delivery-targets.yaml'],registrySource),previous:deriveRegistryRotationIdentity(liveRegistry.data?.['key-delivery-targets.yaml'])}:deriveCanonicalRegistryAdvance(liveRegistry.data?.['key-delivery-targets.yaml'],registrySource);
+   const liveTargets=liveRegistry.data?.['key-delivery-targets.yaml'];
+   const advance=workChat?advanceWorkChatAuthorityRegistry(liveTargets,registrySource)
+     :personal?{raw:planPersonalIntegrationsAuthorityRegistry(liveTargets).raw,previous:deriveRegistryRotationIdentity(liveTargets)}
+     :profile===telegramPolicyTransition?{raw:advanceTelegramRegistry(liveTargets,registrySource),previous:deriveRegistryRotationIdentity(liveTargets)}
+     :deriveCanonicalRegistryAdvance(liveTargets,registrySource);
    const desiredData=structuredClone(liveRegistry.data);desiredData['key-delivery-targets.yaml']=advance.raw;desiredData['authority-policy.json']=policyRaw;
    requireValue(fingerprint(liveRegistry.data)!==fingerprint(desiredData),'ROTATION_REGISTRY_MUST_ADVANCE');
 	   const previousIdentity=advance.previous;
@@ -523,6 +579,7 @@ export async function main(args,io={}){
   const {validatePersonalIntegrationsOwnerScope}=await import('./personal-integrations-authority-owner.mjs');validatePersonalIntegrationsOwnerScope(plan.ownerScope,plan);
  }
  if(catalog&&planActionNeedsAdmission(plan.action))verifyCatalogAdmission(plan.maintenance,plan.policyTransition);
+ if(workChat&&plan.action==='rotate')requireValue(uuid.test(plan.workChatPredecessorProjectionUID??''),'WORK_CHAT_PREDECESSOR_PROJECTION_REQUIRED');
  if(profile===telegramPolicyTransition&&plan.action==='rotate')requireValue(plan.introducedReceiver?.schema==='kodex.telegram-introduced-receiver/v1'&&
   plan.introducedReceiver.state==='PENDING_AUTHORITY'&&plan.introducedReceiver.sourceSHA===plan.revision,'TELEGRAM_INTRODUCTION_REQUIRED');
  requireValue(plan.context===options['--context']&&plan.namespaceUID===ns.metadata.uid&&
@@ -576,7 +633,7 @@ export async function main(args,io={}){
    requireValue(fingerprint(fresh)===fingerprint(plan.maintenance),'CATALOG_API_ADMISSION_DRIFT');
  };
 	 if(command==='apply'){
-  requireValue(options['--confirm']===(personal?'APPLY-PERSONAL-INTEGRATIONS-AUTHORITY':profile===telegramPolicyTransition?'APPLY-PORTABLE-TELEGRAM-AUTHORITY':catalog?'APPLY-PORTABLE-CATALOG-AUTHORITY':'APPLY-STAGING-AUTHORITY-ROTATION'),'STAGING_CONFIRMATION_REQUIRED');
+  requireValue(options['--confirm']===(workChat?'APPLY-WORK-CHAT-AUTHORITY':personal?'APPLY-PERSONAL-INTEGRATIONS-AUTHORITY':profile===telegramPolicyTransition?'APPLY-PORTABLE-TELEGRAM-AUTHORITY':catalog?'APPLY-PORTABLE-CATALOG-AUTHORITY':'APPLY-STAGING-AUTHORITY-ROTATION'),'STAGING_CONFIRMATION_REQUIRED');
   requireValue(!kube('get','job',job.metadata.name,'-n',namespace,'--ignore-not-found','-o','json'),'EXISTING_OPERATION_REQUIRES_RESUME');
   if(catalog)syncAuthorityJournalDirectory(options['--evidence']);
   fd=openSync(options['--evidence'],'wx',0o600);if(catalog)syncAuthorityJournalDirectory(options['--evidence']);evidence({status:'INTENT',action:plan.action,planSHA256:fingerprint(plan)});
@@ -601,6 +658,11 @@ export async function main(args,io={}){
    let liveRegistry=get('configmap','internal-rpc-authority-publisher-target-registry');
    if(fingerprint(liveRegistry.data)!==plan.registry.desiredDataSHA256){
     await requireAdmission();
+    if(workChat){
+     const current=readCatalogTarget(targetProfile,options['--context'],get,profile);
+     verifyCatalogTransition(plan.policyTransition,current.transition);
+     requireValue(await readWorkChatPredecessor(current)===plan.workChatPredecessorProjectionUID,'WORK_CHAT_PREDECESSOR_PROJECTION_CHANGED');
+    }
     if(profile===telegramPolicyTransition)verifyTelegramIntroducedReceiver(plan.introducedReceiver,await readIntroduction(plan.introducedReceiver));
     const desired=createRegistryCAS(liveRegistry,plan);evidence({status:'INTENT',operation:'REGISTRY_CAS'});
     try{replace(desired);}

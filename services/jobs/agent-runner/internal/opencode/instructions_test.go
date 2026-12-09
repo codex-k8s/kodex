@@ -59,7 +59,7 @@ func TestCurrentInstructionsRejectUnsafeInputs(t *testing.T) {
 					t.Fatal("prepare linked current file")
 				}
 			case "oversize":
-				text = strings.Repeat("x", (1<<20)+1)
+				text = strings.Repeat("x", (10<<20)+1)
 			case "invalid_utf8":
 				text = string([]byte{0xff})
 			case "nul":

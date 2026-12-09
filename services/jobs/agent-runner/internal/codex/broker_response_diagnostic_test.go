@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -82,7 +83,7 @@ func TestBrokerResponseReadFailureCategories(t *testing.T) {
 	}{
 		{"schema", `{"version":3,"sequence":1,"kind":"PRIVATE_SENTINEL","unknown":"PRIVATE_SENTINEL"}`, "FRAME_SCHEMA", errProviderBrokerResponseInvalid},
 		{"duplicate key", `{"version":3,"sequence":1,"sequence":1,"kind":"PRIVATE_SENTINEL"}`, "FRAME_SCHEMA", errProviderBrokerResponseInvalid},
-		{"version", strings.Replace(activity, `"version":3`, `"version":2`, 1), "FRAME_VERSION", errProviderBrokerResponseInvalid},
+		{"version", strings.Replace(activity, `"version":`+strconv.Itoa(providerBrokerVersion), `"version":0`, 1), "FRAME_VERSION", errProviderBrokerResponseInvalid},
 		{"sequence", frame(2, brokerFrameActivity, message, nil), "FRAME_SEQUENCE", errProviderBrokerResponseInvalid},
 		{"kind", frame(1, "PRIVATE_SENTINEL", nil, nil), "FRAME_KIND", errProviderBrokerResponseInvalid},
 		{"activity", frame(1, brokerFrameActivity, nil, nil), "ACTIVITY_SCHEMA", errProviderBrokerResponseInvalid},

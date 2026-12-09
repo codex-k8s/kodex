@@ -93,6 +93,33 @@ describe("AttachmentComposer", () => {
     expect(html).not.toContain("disabled");
   });
 
+  it("оставляет выбранный файл без панели добавления при отозванном праве", async () => {
+    const app = createSSRApp({
+      render: () =>
+        h(AttachmentComposer, {
+          projectRef: "project_1",
+          purpose: "SESSION_TURN",
+          compact: true,
+          additionsDisabled: true,
+          externalSelections: [
+            {
+              ref: "attached-file",
+              name: "fixture.txt",
+              mediaType: "text/plain",
+              size: 12,
+            },
+          ],
+        }),
+    });
+    app.use(createI18n({ legacy: false, locale: "ru", messages }));
+
+    const html = await renderToString(app);
+
+    expect(html).toContain("fixture.txt");
+    expect(html).not.toContain("attachment-composer__controls");
+    expect(html).toContain("attachment-composer__remove");
+  });
+
   it("блокирует снятие выбранного файла во время отправки", async () => {
     const store = vi.spyOn(draftStore, "createAttachmentSetDraftStore");
     store.mockReturnValue({

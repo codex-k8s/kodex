@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -42,6 +43,20 @@ var queryResumableSessionCandidates string
 //
 //go:embed sql/resumable_sessions__get.sql
 var queryResumableSessionGet string
+
+// queryContinuationDefaultRoleImageStale confirms a stale platform bootstrap image on an exact
+// bound environment after the ordinary runtime-contract readiness check has failed.
+// queryContinuationDefaultRoleImageStale подтверждает устаревший bootstrap-образ в закреплённой
+// версии окружения после отказа обычной проверки контракта исполнения.
+//
+//go:embed sql/resumable_sessions__default_role_image_stale.sql
+var queryContinuationDefaultRoleImageStale string
+
+// continuationDefaultRoleImageStale is the read-side reason for an otherwise valid outdated
+// default image. It remains a conflict to all existing continuation eligibility callers.
+// continuationDefaultRoleImageStale задаёт причину чтения для пригодного ранее базового образа.
+// Для существующих проверок продолжения сохраняет отказ Conflict.
+var continuationDefaultRoleImageStale = fmt.Errorf("default role image is stale: %w", errs.ErrConflict)
 
 // applyContinuationEventAction Leaves nil events/runs unchanged, projects run identity, state and
 // actions into a temporary value and copies actions back only after continuation validation
@@ -84,7 +99,7 @@ func (repository *Repository) applyContinuationAction(ctx context.Context, runne
 	var item resumableSessionCandidate
 	err := tx.QueryRow(ctx, queryResumableSessionGet, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "actor_id": current.actorID,
-		"authority_project_id": current.authorityProjectID, "run_ref": run.Ref,
+		"authority_project_id": current.authorityProjectID, "run_ref": run.Ref, "native_version": runtimecontract.OpenCodeVersion,
 	}).Scan(&item.RunRef, &item.Version, &item.SessionID, &item.SessionRef, &item.ProjectID, &item.ProjectRef, &item.TargetType, &item.TargetRef, &item.AccountRef, &item.InputJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -92,7 +107,12 @@ func (repository *Repository) applyContinuationAction(ctx context.Context, runne
 	if err != nil {
 		return errs.ErrUnavailable
 	}
-	if err := repository.validateContinuationSnapshot(ctx, tx, current, item); err != nil {
+	readBlocker := run.SessionReadiness != nil && run.SessionReadiness.SessionRef == item.SessionRef &&
+		run.SessionReadiness.Reason == "NO_SESSION_BLOCKER"
+	if err := repository.validateContinuationSnapshot(ctx, tx, current, item, readBlocker); err != nil {
+		if readBlocker && errors.Is(err, continuationDefaultRoleImageStale) {
+			run.SessionReadiness.Reason = "DEFAULT_ROLE_IMAGE_STALE"
+		}
 		if continuationIneligible(err) {
 			return nil
 		}
@@ -236,7 +256,7 @@ func (repository *Repository) listResumableSessions(ctx context.Context, current
 	rows, err := tx.Query(ctx, queryResumableSessionCandidates, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "actor_id": current.actorID,
 		"project_ref": filter.ProjectRef, "authority_project_id": current.authorityProjectID,
-		"query": filter.Query, "limit": int32(maximumResumableSessionCandidates + 1),
+		"query": filter.Query, "limit": int32(maximumResumableSessionCandidates + 1), "native_version": runtimecontract.OpenCodeVersion,
 		"target_type": filter.TargetType, "target_ref": filter.TargetRef,
 		"role_runtime_contract_revision": repository.roleImages.RoleRuntimeContractRevision,
 		"role_runtime_contract_sha256":   repository.roleImages.RoleRuntimeContractSHA256,
@@ -336,8 +356,8 @@ func (repository *Repository) validatePreparedContinuationSnapshot(ctx context.C
 // validateContinuationSnapshot Без кэша проверяет текущие полномочия и готовность runtime цели,
 // совместимость закреплённого каталога сессии. Выполняет только проверку чтения; блокировки,
 // допуск и создание turn принадлежат командному пути.
-func (repository *Repository) validateContinuationSnapshot(ctx context.Context, tx pgx.Tx, current scope, candidate resumableSessionCandidate) error {
-	return repository.validateContinuationSnapshotCached(ctx, tx, current, candidate, nil)
+func (repository *Repository) validateContinuationSnapshot(ctx context.Context, tx pgx.Tx, current scope, candidate resumableSessionCandidate, readBlocker bool) error {
+	return repository.validateContinuationSnapshotCached(ctx, tx, current, candidate, nil, readBlocker)
 }
 
 // validateContinuationSnapshotCached Reuses or reads a target snapshot keyed by project ID, target
@@ -346,14 +366,14 @@ func (repository *Repository) validateContinuationSnapshot(ctx context.Context, 
 // validateContinuationSnapshotCached Повторно использует либо читает снимок цели по ID проекта,
 // типу и ссылке из кэша вызывающего, затем проверяет кандидата. Кэш должен оставаться в той же
 // транзакции и области полномочий.
-func (repository *Repository) validateContinuationSnapshotCached(ctx context.Context, tx pgx.Tx, current scope, candidate resumableSessionCandidate, cache *continuationValidationCache) error {
+func (repository *Repository) validateContinuationSnapshotCached(ctx context.Context, tx pgx.Tx, current scope, candidate resumableSessionCandidate, cache *continuationValidationCache, readBlocker bool) error {
 	targetKey := candidate.ProjectID + "\x00" + candidate.TargetType + "\x00" + candidate.TargetRef
 	if cache != nil {
 		if snapshot, ok := cache.targets[targetKey]; ok {
 			return repository.validateContinuationWithTargetSnapshot(ctx, tx, current, candidate, snapshot, cache)
 		}
 	}
-	snapshot := repository.readContinuationTargetSnapshot(ctx, tx, current, candidate)
+	snapshot := repository.readContinuationTargetSnapshot(ctx, tx, current, candidate, readBlocker)
 	if cache != nil {
 		cache.targets[targetKey] = snapshot
 	}
@@ -385,7 +405,7 @@ func (repository *Repository) validateContinuationWithTargetSnapshot(ctx context
 // опубликованный workflow с координатором, проверяет runtime-контракт всех агентов и получает
 // конфигурацию с overlay первого агента или координатора. Ошибка чтения помещается в снимок;
 // провайдер не вызывается и захват не создаётся.
-func (repository *Repository) readContinuationTargetSnapshot(ctx context.Context, tx pgx.Tx, current scope, candidate resumableSessionCandidate) continuationTargetSnapshot {
+func (repository *Repository) readContinuationTargetSnapshot(ctx context.Context, tx pgx.Tx, current scope, candidate resumableSessionCandidate, readBlocker bool) continuationTargetSnapshot {
 	failure := func(err error) continuationTargetSnapshot { return continuationTargetSnapshot{err: err} }
 	launch := command.Command{Kind: command.LaunchRun, Payload: command.LaunchRunInput{
 		ProjectRef: candidate.ProjectRef, Target: entity.RunTarget{Type: candidate.TargetType, Ref: candidate.TargetRef},
@@ -422,16 +442,26 @@ func (repository *Repository) readContinuationTargetSnapshot(ctx context.Context
 	default:
 		return failure(errs.ErrConflict)
 	}
-	var ready bool
-	if err := tx.QueryRow(ctx, queryCommandsLaunchrunValidateAgentRuntimeContract, pgx.StrictNamedArgs{
+	contract := pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "project_id": candidate.ProjectID, "agent_refs": agentRefs,
 		"role_runtime_contract_revision": repository.roleImages.RoleRuntimeContractRevision,
 		"role_runtime_contract_sha256":   repository.roleImages.RoleRuntimeContractSHA256,
 		"default_role_image_digest":      repository.roleImages.DefaultImageDigest,
-	}).Scan(&ready); err != nil {
+	}
+	var ready bool
+	if err := tx.QueryRow(ctx, queryCommandsLaunchrunValidateAgentRuntimeContract, contract).Scan(&ready); err != nil {
 		return failure(errs.ErrUnavailable)
 	}
 	if !ready {
+		if readBlocker {
+			var staleDefault bool
+			if err := tx.QueryRow(ctx, queryContinuationDefaultRoleImageStale, contract).Scan(&staleDefault); err != nil {
+				return failure(errs.ErrUnavailable)
+			}
+			if staleDefault {
+				return failure(continuationDefaultRoleImageStale)
+			}
+		}
 		return failure(errs.ErrConflict)
 	}
 	configuration, overlay, err := readRuntimeCatalogConfiguration(ctx, tx, current.organizationID, agentRefs[0], "")

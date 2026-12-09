@@ -58,7 +58,7 @@ export function assertArtifactRevision(
 }
 
 export async function readProjectArtifact(
-  projectRef: string,
+  projectRef: string | undefined,
   artifactRef: string,
   signal: AbortSignal,
 ): Promise<Artifact> {

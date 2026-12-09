@@ -21,6 +21,7 @@ const appendTurnMock = vi.hoisted(() => vi.fn());
 const cancelAssistantTurnMock = vi.hoisted(() => vi.fn());
 const archiveConversationMock = vi.hoisted(() => vi.fn());
 const applyPlanDraftMock = vi.hoisted(() => vi.fn());
+const rejectPlanDraftMock = vi.hoisted(() => vi.fn());
 const readAssistantMock = vi.hoisted(() => vi.fn());
 const readConversationsMock = vi.hoisted(() => vi.fn());
 const readProjectAssistantMock = vi.hoisted(() => vi.fn());
@@ -41,7 +42,7 @@ vi.mock("@/features/assistant/api", () => ({
   savePlanDraft: vi.fn(),
   validatePlanDraft: vi.fn(),
   applyPlanDraft: applyPlanDraftMock,
-  rejectPlanDraft: vi.fn(),
+  rejectPlanDraft: rejectPlanDraftMock,
 }));
 
 import { useAssistantStore } from "@/features/assistant/store";
@@ -195,6 +196,94 @@ describe("assistant workspace store", () => {
     assistantRef: profile.agentRef,
     assistantProfileRef: profile.ref,
     turns: [],
+  });
+
+  it("открывает черновик без выбора, owner-чтения списка справа или создания диалога", async () => {
+    const store = useAssistantStore();
+    readAssistantMock.mockResolvedValue(systemAssistant());
+    await store.load(context, undefined, true, "SYSTEM", null);
+    store.applyRealtimeSnapshot(systemAssistant(), [conversation()]);
+    expect(store.selectedConversation).toBeUndefined();
+    expect(store.conversations).toEqual([]);
+    expect(readConversationsMock).not.toHaveBeenCalled();
+    expect(createConversationMock).not.toHaveBeenCalled();
+
+    const created = { ...conversation(), projectRef: undefined };
+    createConversationMock.mockResolvedValue(created);
+    appendTurnMock.mockResolvedValue({ ...created, version: 3 });
+    await store.send("Первое сообщение");
+    expect(createConversationMock).toHaveBeenCalledOnce();
+    expect(appendTurnMock).toHaveBeenCalledWith(
+      created,
+      "Первое сообщение",
+      context,
+      undefined,
+      "QUEUE",
+    );
+    expect(store.selectedConversation?.ref).toBe(created.ref);
+  });
+
+  it("разрешает exact проектный диалог через owner с его pin и отправляет в сохранённом контексте", async () => {
+    const savedContext = {
+      ...context,
+      route: "/projects/prj_sales/agents/agt_sales",
+      entityKind: "AGENT",
+      entityRef: "agt_sales",
+    };
+    const exact = { ...projectConversation(), context: savedContext };
+    const other = { ...exact, ref: `${exact.ref}_different` };
+    readAssistantMock.mockResolvedValue(systemAssistant());
+    readProjectAssistantMock.mockResolvedValue(profile);
+    readProjectAssistantAgentMock.mockResolvedValue(projectAgent);
+    readConversationsMock
+      .mockResolvedValueOnce({ items: [other], nextPageToken: "page2" })
+      .mockResolvedValueOnce({ items: [exact] });
+    appendTurnMock.mockResolvedValue({ ...exact, version: 3 });
+    const store = useAssistantStore();
+    await store.load(context, profile.projectRef, true, "PROJECT", exact.ref);
+
+    expect(store.conversations.map((item) => item.ref)).toEqual([exact.ref]);
+    expect(readConversationsMock).toHaveBeenLastCalledWith(
+      profile.projectRef,
+      "page2",
+      expect.any(AbortSignal),
+      {
+        query: exact.ref,
+        state: "ACTIVE",
+        assistantScope: "PROJECT",
+        assistantRef: profile.agentRef,
+      },
+    );
+    await store.send("Продолжение");
+    expect(appendTurnMock).toHaveBeenCalledWith(
+      exact,
+      "Продолжение",
+      savedContext,
+      undefined,
+      "QUEUE",
+    );
+    expect(createConversationMock).not.toHaveBeenCalled();
+  });
+
+  it("не принимает неподходящий диалог и поздний ответ после возврата к черновику", async () => {
+    readAssistantMock.mockResolvedValue(systemAssistant());
+    const exact = conversation();
+    const wrong = { ...exact, assistantScope: "PROJECT" };
+    readConversationsMock.mockResolvedValue({ items: [wrong] });
+    const store = useAssistantStore();
+    await store.load(context, undefined, true, "SYSTEM", exact.ref);
+    expect(store.problem?.status).toBe(404);
+    await expect(store.send("Текст")).rejects.toThrow("unavailable");
+    expect(createConversationMock).not.toHaveBeenCalled();
+    const stale = deferred<ListAssistantConversationsResponse>();
+    readConversationsMock.mockReturnValueOnce(stale.promise);
+    const loading = store.load(context, undefined, true, "SYSTEM", exact.ref);
+    await Promise.resolve();
+    await store.load(context, undefined, true, "SYSTEM", null);
+    stale.resolve({ items: [exact] });
+    await loading;
+    expect(store.selectedConversation).toBeUndefined();
+    expect(store.problem).toBeUndefined();
   });
 
   it("разрешает новый диалог при фоновой сверке старой страницы, не подтверждая выбранное сообщение", async () => {
@@ -762,6 +851,7 @@ describe("assistant workspace store", () => {
     cancelAssistantTurnMock.mockReset();
     archiveConversationMock.mockReset();
     applyPlanDraftMock.mockReset();
+    rejectPlanDraftMock.mockReset();
     readAssistantMock.mockReset();
     readConversationsMock.mockReset();
     readProjectAssistantMock.mockReset();
@@ -2265,6 +2355,49 @@ describe("assistant workspace store", () => {
     expect(receipt.createdResourceRefs).toEqual([]);
     expect(store.selectedConversation?.turns[0]?.plan?.state).toBe("STALE");
     expect(store.sortedConversations[0]?.title).toBe("Настройка отдела продаж");
+  });
+
+  it("отклоняет чужую квитанцию и сохраняет исходную карточку после точного отказа", async () => {
+    const source = plan();
+    const store = useAssistantStore();
+    store.conversations = [conversation(source)];
+    store.selectedRef = source.conversationRef;
+    const response = {
+      plan: {
+        ref: source.ref,
+        state: "REJECTED",
+        revision: source.revision,
+        version: source.version + 1,
+      },
+      receipt: {
+        ref: "receipt_fixture",
+        planRef: source.ref,
+        planRevision: source.revision,
+        outcome: "REJECTED",
+        operationReceipts: [],
+        conflicts: [],
+        auditRefs: [],
+        createdResourceRefs: [],
+        createdAt: "2026-08-28T00:02:00Z",
+      },
+    };
+    rejectPlanDraftMock
+      .mockResolvedValueOnce({
+        ...response,
+        receipt: { ...response.receipt, planRevision: source.revision - 1 },
+      })
+      .mockResolvedValueOnce(response);
+
+    await expect(store.reject(source)).rejects.toBeInstanceOf(AppProblem);
+    expect(store.selectedConversation?.turns[0]?.plan).toEqual(source);
+    await expect(store.reject(source)).resolves.toEqual(response.receipt);
+    store.clearReceipt();
+    expect(store.selectedConversation?.turns[0]?.plan).toEqual({
+      ...source,
+      ...response.plan,
+      nextActions: [],
+      receipt: response.receipt,
+    });
   });
 
   it("не подменяет полный диалог ответом применения с одним ref", async () => {

@@ -1,0 +1,123 @@
+<script setup lang="ts">
+import { Send } from "@lucide/vue";
+import { ref } from "vue";
+
+import VoiceTextarea from "./VoiceTextarea.vue";
+
+const props = defineProps<{
+  modelValue: string;
+  name: string;
+  label: string;
+  placeholder?: string;
+  maxlength: number;
+  disabled?: boolean;
+  suggestionListId?: string;
+  sendLabel?: string;
+  sendDisabled?: boolean;
+  sendType?: "button" | "submit";
+}>();
+const emit = defineEmits<{
+  "update:modelValue": [value: string];
+  keydown: [event: KeyboardEvent];
+  caret: [offset: number];
+  send: [];
+}>();
+const field = ref<{ focus(): void; focusAt(position: number): void }>();
+function updateCaret(event: Event): void {
+  if (event.target instanceof HTMLTextAreaElement)
+    emit("caret", event.target.selectionStart);
+}
+defineExpose({
+  focus: () => field.value?.focus(),
+  focusAt: (position: number) => field.value?.focusAt(position),
+});
+</script>
+
+<template>
+  <div class="chat-composer">
+    <slot name="context" />
+    <div class="chat-composer__input">
+      <VoiceTextarea
+        ref="field"
+        :model-value="props.modelValue"
+        :name="name"
+        :aria-label="label"
+        :aria-controls="suggestionListId"
+        :aria-autocomplete="suggestionListId ? 'list' : undefined"
+        :placeholder="placeholder ?? label"
+        :maxlength="maxlength"
+        :disabled="disabled"
+        chat
+        rows="2"
+        @update:model-value="emit('update:modelValue', $event)"
+        @keydown="emit('keydown', $event)"
+        @keyup="updateCaret"
+        @input="updateCaret"
+        @click="updateCaret"
+        @select="updateCaret"
+      >
+        <template v-if="sendLabel" #actions>
+          <button
+            class="button button--primary chat-composer__send"
+            :type="sendType ?? 'button'"
+            :disabled="disabled || sendDisabled"
+            :aria-label="sendLabel"
+            :title="sendLabel"
+            @click="sendType !== 'submit' && emit('send')"
+          >
+            <Send :size="18" aria-hidden="true" />
+          </button>
+        </template>
+      </VoiceTextarea>
+    </div>
+    <div v-if="$slots.actions || $slots.meta" class="chat-composer__footer">
+      <div v-if="$slots.actions" class="chat-composer__actions">
+        <slot name="actions" />
+      </div>
+      <div v-if="$slots.meta" class="chat-composer__meta">
+        <slot name="meta" />
+      </div>
+    </div>
+    <slot name="attachments" />
+  </div>
+</template>
+
+<style scoped>
+.chat-composer {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+.chat-composer__input :deep(textarea) {
+  field-sizing: content;
+  min-height: 56px;
+  max-height: 180px;
+  resize: vertical;
+}
+.chat-composer__send {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  min-height: 0;
+  flex: 0 0 40px;
+  padding: 0;
+  place-items: center;
+  border-radius: 50%;
+}
+.chat-composer__footer,
+.chat-composer__actions,
+.chat-composer__meta {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.chat-composer__footer {
+  justify-content: space-between;
+}
+.chat-composer__meta {
+  justify-content: flex-end;
+  margin-inline-start: auto;
+}
+</style>

@@ -7,6 +7,11 @@ JOIN control_plane.projects project ON project.id = session.project_id
 JOIN control_plane.provider_accounts account ON account.id = session.provider_account_id
 WHERE run.organization_id = @organization_id::uuid AND run.ref = @run_ref
   AND session.state = 'ACTIVE' AND run.state = 'SUCCEEDED'
+      AND NOT EXISTS (
+          SELECT 1 FROM control_plane.session_storage storage
+          WHERE storage.session_id = session.id AND storage.organization_id = session.organization_id
+            AND storage.native_checkpoint IS NOT NULL AND storage.native_checkpoint->>'version' <> @native_version
+      )
   AND run.target_type = session.target_type AND run.target_ref = session.target_ref
   AND (@authority_project_id = '' OR project.id = NULLIF(@authority_project_id, '')::uuid)
   AND NOT EXISTS (SELECT 1 FROM control_plane.session_turns turn

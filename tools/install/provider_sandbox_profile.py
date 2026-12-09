@@ -16,6 +16,8 @@ SOURCE = 'kodex-image-admission-policy'
 BINDING = 'runtime-role-pod-exact-secret-projection'
 DEPLOYMENT = 'runtime-controller'
 ENV = 'RUNTIME_CONTROLLER_PROVIDER_APPARMOR_PROFILE'
+IMAGE_PREPARATION_ENV = 'RUNTIME_CONTROLLER_IMAGE_PREPARATION'
+DEFAULT_RUNNER_ENV = 'RUNTIME_CONTROLLER_DEFAULT_ROLE_IMAGE_REFERENCE'
 PREFIX = 'kodex-provider-sandbox-'
 LABEL = 'kodex.dev/provider-sandbox-profile'
 DIGEST = 'kodex.dev/provider-sandbox-profile-sha256'
@@ -173,6 +175,60 @@ def rebase(resources, previous):
     return transform(result, profile)
 
 
+def preparation_enabled(resources, namespace, container):
+    """Читает эффективный флаг из env или доказанных ConfigMap в namespace Pod."""
+    entries = container.get('env', [])
+    flags = [entry for entry in entries if entry.get('name') == IMAGE_PREPARATION_ENV]
+    if flags:
+        require(len(flags) == 1 and set(flags[0]) == {'name', 'value'} and flags[0]['value'] in ('true', 'false'),
+                'EXACT_IMAGE_PREPARATION_SETTING_REQUIRED')
+        return flags[0]['value'] == 'true'
+
+    value = 'false'
+    for source in container.get('envFrom', []):
+        require(isinstance(source, dict) and 'configMapRef' in source and set(source) <= {'configMapRef', 'prefix'},
+                'EXACT_IMAGE_PREPARATION_SOURCE_REQUIRED')
+        reference = source['configMapRef']
+        prefix = source.get('prefix', '')
+        require(isinstance(reference, dict) and set(reference) <= {'name', 'optional'} and
+                isinstance(reference.get('name'), str) and reference['name'] and
+                reference.get('optional', False) is False and isinstance(prefix, str),
+                'EXACT_IMAGE_PREPARATION_SOURCE_REQUIRED')
+        config = one(resources, 'ConfigMap', reference['name'], namespace)
+        data = config.get('data', {})
+        require(config.get('apiVersion') == 'v1' and not config['metadata'].get('deletionTimestamp') and
+                isinstance(data, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in data.items()),
+                'EXACT_IMAGE_PREPARATION_SOURCE_REQUIRED')
+        # При конфликте envFrom Kubernetes использует значение из последнего источника.
+        if IMAGE_PREPARATION_ENV.startswith(prefix):
+            value = data.get(IMAGE_PREPARATION_ENV[len(prefix):], value)
+    require(value in ('true', 'false'), 'EXACT_IMAGE_PREPARATION_SETTING_REQUIRED')
+    return value == 'true'
+
+
+def align_preparation_runner(resources, deployment, old_source, new_source):
+    """Переключает ссылку runtime-controller до dry-run Pod под новым Deny binding."""
+    old_image = old_source['data']['nodeReadbackImage']
+    next_image = new_source['data']['nodeReadbackImage']
+    if old_image == next_image:
+        return
+    apps = [c for c in deployment['spec']['template']['spec']['containers'] if c.get('name') == DEPLOYMENT]
+    require(len(apps) == 1, 'EXACT_RUNTIME_CONTROLLER_REQUIRED')
+    if not preparation_enabled(resources, deployment['metadata']['namespace'], apps[0]):
+        return
+    entries = apps[0].get('env', [])
+    defaults = [entry for entry in entries if entry.get('name') == DEFAULT_RUNNER_ENV]
+    require(len(defaults) == 1 and set(defaults[0]) == {'name', 'valueFrom'} and
+            set(defaults[0]['valueFrom']) == {'configMapKeyRef'}, 'EXACT_PREPARATION_DEFAULT_RUNNER_REQUIRED')
+    reference = defaults[0]['valueFrom']['configMapKeyRef']
+    require(set(reference) == {'name', 'key'} and reference['key'] == 'nodeReadbackImage',
+            'EXACT_PREPARATION_DEFAULT_RUNNER_REQUIRED')
+    predecessor = validate_source(one(resources, 'ConfigMap', reference['name']))
+    require(predecessor['data']['nodeReadbackImage'] == old_image and
+            old_image.partition('@')[0] == next_image.partition('@')[0], 'PREPARATION_DEFAULT_RUNNER_DRIFT')
+    reference['name'] = new_source['metadata']['name']
+
+
 def reconcile_policy(resources):
     """Переносит доказанную прежнюю runtime-проекцию на текущую policy без смены AppArmor.
 
@@ -204,6 +260,7 @@ def reconcile_policy(resources):
     require(reference['name'] == current['metadata']['name'] and
             deployment['spec']['template'].get('metadata', {}).get('annotations', {}).get(DIGEST) ==
             current['metadata']['annotations'][DIGEST], 'PROVIDER_PROFILE_DEPLOYMENT_DIGEST_DRIFT')
+    align_preparation_runner(result, deployment, old, source)
     desired = projection(source, profile)
     reference['name'] = desired['metadata']['name']
     binding['spec']['paramRef']['name'] = desired['metadata']['name']

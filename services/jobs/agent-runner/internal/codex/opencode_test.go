@@ -71,12 +71,12 @@ func TestOpenCodeConfigurationKeepsCredentialsOutOfConfigAndDeniesNativeTools(t 
 	if _, boundedByHiddenSteps := config["agent"]; boundedByHiddenSteps {
 		t.Fatal("managed turn acquired a hidden provider step ceiling")
 	}
-	permission := config["permission"].(map[string]any)
-	if permission["*"] != "deny" || permission["kodex_*"] != "allow" || config["share"] != "disabled" || config["autoupdate"] != false {
+	permission := nativeTestPermissions(config)
+	if permission["*"] != "deny" || permission["kodex_*"] != "allow" || config["share"] != "disabled" || config["update"] != "disable" {
 		t.Fatal("managed profile enabled an unsupported native capability")
 	}
-	providers := config["provider"].(map[string]any)
-	options := providers["test-gateway"].(map[string]any)["options"].(map[string]any)
+	providers := config["providers"].(map[string]any)
+	options := providers["test-gateway"].(map[string]any)["settings"].(map[string]any)
 	if options["apiKey"] != "{env:KODEX_MODEL_PROVIDER_API_KEY}" || options["baseURL"] != input.ModelProvider.BaseURL {
 		t.Fatal("credential source or provider endpoint changed")
 	}
@@ -168,11 +168,11 @@ func TestOpenCodeWorkspaceIsExplicitAndKeepsNativeToolsDenied(t *testing.T) {
 	if json.Unmarshal(raw, &config) != nil {
 		t.Fatal("invalid config")
 	}
-	workspace := config["mcp"].(map[string]any)["workspace"].(map[string]any)
-	if workspace["url"] != "http://127.0.0.1:12345/workspace/mcp" || workspace["timeout"] != float64(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds*1000) {
+	workspace := config["mcp"].(map[string]any)["servers"].(map[string]any)["workspace"].(map[string]any)
+	if workspace["url"] != "http://127.0.0.1:12345/workspace/mcp" || workspace["timeout"].(map[string]any)["execution"] != float64(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds*1000) {
 		t.Fatal("local catalog or timeout lost")
 	}
-	permission := config["permission"].(map[string]any)
+	permission := nativeTestPermissions(config)
 	if permission["*"] != "deny" || permission["workspace_*"] != nil || permission["bash"] != nil {
 		t.Fatal("native/wildcard local authority enabled")
 	}
@@ -207,10 +207,10 @@ func TestOpenCodeCoordinatorKeepsInstalledToolsUnexposed(t *testing.T) {
 	if json.Unmarshal(raw, &config) != nil {
 		t.Fatal("invalid coordinator configuration")
 	}
-	if config["mcp"].(map[string]any)["workspace"] != nil || runtimecontract.RuntimeWorkspaceCommandAllowed(input, "go") {
+	if config["mcp"].(map[string]any)["servers"].(map[string]any)["workspace"] != nil || runtimecontract.RuntimeWorkspaceCommandAllowed(input, "go") {
 		t.Fatal("coordinator received a file/command catalog")
 	}
-	permission := config["permission"].(map[string]any)
+	permission := nativeTestPermissions(config)
 	if permission["*"] != "deny" || permission["bash"] != nil || permission["workspace_*"] != nil {
 		t.Fatal("native authority expanded")
 	}
@@ -237,7 +237,7 @@ func TestOpenCodeReasoningProjection(t *testing.T) {
 		if json.Unmarshal(raw, &config) != nil {
 			t.Fatal("invalid configuration")
 		}
-		options := config["provider"].(map[string]any)[input.ModelProvider.ProviderID].(map[string]any)["models"].(map[string]any)[input.Model].(map[string]any)["options"].(map[string]any)
+		options := config["providers"].(map[string]any)[input.ModelProvider.ProviderID].(map[string]any)["models"].(map[string]any)[input.Model].(map[string]any)["settings"].(map[string]any)
 		if len(options) != 1 || options["reasoningEffort"] != "high" {
 			t.Fatal("model reasoning projection changed")
 		}
@@ -259,7 +259,7 @@ func TestOpenCodeConfigurationConsumesNativePreferences(t *testing.T) {
 		t.Fatal("native preferences rejected")
 	}
 	compaction := config["compaction"].(map[string]any)
-	if compaction["auto"] != false || compaction["prune"] != false {
+	if compaction["auto"] != false || compaction["background"] != false {
 		t.Fatal("native preferences lost")
 	}
 	input.ConfigOverlay = "[cache]\nno_store = true\nrequired = false"
@@ -292,7 +292,7 @@ func TestOpenCodeContextWindowMaterializationReducesOnlyNativeLimit(t *testing.T
 	if json.Unmarshal(original, &a) != nil || json.Unmarshal(lowered, &b) != nil {
 		t.Fatal("native materialization is invalid")
 	}
-	limits := b["provider"].(map[string]any)[input.ModelProvider.ProviderID].(map[string]any)["models"].(map[string]any)[input.Model].(map[string]any)["limit"].(map[string]any)
+	limits := b["providers"].(map[string]any)[input.ModelProvider.ProviderID].(map[string]any)["models"].(map[string]any)[input.Model].(map[string]any)["limit"].(map[string]any)
 	if limits["context"] != float64(16384) || limits["output"] != float64(1024) {
 		t.Fatal("native effective limit changed output or ignored overlay")
 	}
@@ -308,4 +308,15 @@ func TestOpenCodeContextWindowMaterializationReducesOnlyNativeLimit(t *testing.T
 	if _, err := OpenCodeConfiguration(input, "http://127.0.0.1:12345/mcp"); err == nil {
 		t.Fatal("adapter accepted an upsize")
 	}
+}
+
+// nativeTestPermissions flattens the generated V2 rules for simple assertions on their exact entries.
+// nativeTestPermissions преобразует native V2 rules для проверки конкретных записей в тестах.
+func nativeTestPermissions(config map[string]any) map[string]any {
+	permissions := map[string]any{}
+	for _, raw := range config["permissions"].([]any) {
+		rule := raw.(map[string]any)
+		permissions[rule["action"].(string)] = rule["effect"]
+	}
+	return permissions
 }

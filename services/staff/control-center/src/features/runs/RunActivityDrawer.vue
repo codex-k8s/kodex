@@ -1,16 +1,22 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
+import { useI18n } from "vue-i18n";
 
 import {
   buildRunActivityItems,
   ordinaryRunActiveTranscriptItemId,
+  ordinaryChatItem,
   type PresentedRunEvent,
+  type RunActivityItem,
+  type RunChatReadingPosition,
 } from "@/features/runs/run-activity";
 import { indexVisibleRunSessionOwnership } from "@/features/runs/run-session-graph";
 import type {
   Artifact,
+  LogicalWorkSession,
   Run,
   RunNode,
+  WorkMessage,
 } from "@/shared/api/generated/openapi/types.gen";
 import RunTranscript from "@/features/runs/RunTranscript.vue";
 
@@ -24,21 +30,64 @@ const props = withDefaults(
     artifacts: Artifact[];
     initiatorSummary?: string;
     initialNodeRef?: string;
+    selection?: string;
+    workSessions?: LogicalWorkSession[];
+    labelSession?: (
+      session: Pick<LogicalWorkSession, "sessionRef" | "title">,
+    ) => string;
+    otherExecutions?: {
+      run: Run;
+      nodes: RunNode[];
+      events: PresentedRunEvent[];
+    }[];
+    debug?: boolean;
+    readingPosition?: RunChatReadingPosition;
+    workMessages?: WorkMessage[];
+    commandBusy?: boolean;
+    hideHistory?: boolean;
   }>(),
   {
     initiatorSummary: undefined,
     activityRuns: () => [],
     initialNodeRef: undefined,
+    selection: undefined,
+    otherExecutions: () => [],
+    workMessages: () => [],
   },
 );
 const contextField = `run-activity-context-${useId()}`;
-const emit = defineEmits<{ download: [artifact: Artifact] }>();
-const selectedNodeRef = ref("");
+const emit = defineEmits<{
+  download: [artifact: Artifact];
+  selectSession: [nodeRef: string | undefined];
+  readingPosition: [position: RunChatReadingPosition];
+  cancelMessage: [message: WorkMessage];
+  editMessage: [message: WorkMessage];
+  clarifyMessage: [message: WorkMessage];
+}>();
+const { t } = useI18n();
+const localSelection = ref("");
+const selectedNodeRef = computed(() =>
+  props.workSessions ? (props.selection ?? "") : localSelection.value,
+);
+function selectSession(event: Event): void {
+  const ref = (event.target as HTMLSelectElement).value;
+  if (!props.workSessions) localSelection.value = ref;
+  emit("selectSession", ref || undefined);
+}
 const sessionNodes = computed(() =>
   props.nodes.filter((node) => node.type === "AGENT_EXECUTION"),
 );
 const sessionLabels = computed(
   () => new Map(sessionNodes.value.map((node) => [node.ref, node.displayName])),
+);
+const workSessionLabels = computed(
+  () =>
+    new Map(
+      props.workSessions?.map((session) => [
+        session.sessionRef,
+        props.labelSession?.(session) ?? session.title,
+      ]),
+    ),
 );
 const sessionOwnership = computed(() =>
   indexVisibleRunSessionOwnership(props.nodes),
@@ -58,35 +107,90 @@ const notStarted = computed(() => {
 const artifactsByRef = computed(
   () => new Map(props.artifacts.map((artifact) => [artifact.ref, artifact])),
 );
-const items = computed(() =>
-  buildRunActivityItems(
+function applyArtifact(item: RunActivityItem): Artifact | undefined {
+  return (
+    item.artifact ??
+    (item.artifactRef ? artifactsByRef.value.get(item.artifactRef) : undefined)
+  );
+}
+const items = computed(() => {
+  const rootItems = buildRunActivityItems(
     props.run,
     props.nodes,
     props.events,
     props.initiatorSummary,
-  ).map((item) => ({
-    ...item,
-    contextLabel:
-      !props.initialNodeRef && sessionNodes.value.length > 1 && item.nodeRef
-        ? sessionLabels.value.get(
-            sessionOwnership.value.get(item.nodeRef) ?? "",
-          )
-        : undefined,
-    artifact:
-      item.artifact ??
-      (item.artifactRef
-        ? artifactsByRef.value.get(item.artifactRef)
-        : undefined),
-  })),
+  );
+  const relatedItems = props.otherExecutions.flatMap(({ run, nodes, events }) =>
+    buildRunActivityItems(run, nodes, events),
+  );
+  const sentMessages = props.workMessages.map(
+    (message): RunActivityItem => ({
+      id: message.ref,
+      kind: "initiator",
+      actor: message.authorName,
+      occurredAt: message.createdAt,
+      summary:
+        message.mode === "STOP"
+          ? t("runs.delivery.stopRequest")
+          : message.mode === "RESUME"
+            ? t("runs.delivery.resumeRequest")
+            : message.text,
+      phase: "USER",
+      messageKind: "USER_MESSAGE",
+      workMessage: message,
+      revision: message.version,
+      historical: false,
+    }),
+  );
+  const allItems = [...rootItems, ...relatedItems, ...sentMessages];
+  return [...new Map(allItems.map((item) => [item.id, item])).values()].map(
+    (item) => ({
+      ...item,
+      contextLabel:
+        props.workSessions && item.execution
+          ? workSessionLabels.value.get(item.execution.sessionRef)
+          : !props.initialNodeRef &&
+              sessionNodes.value.length > 1 &&
+              item.nodeRef
+            ? sessionLabels.value.get(
+                sessionOwnership.value.get(item.nodeRef) ?? "",
+              )
+            : undefined,
+      artifact: applyArtifact(item),
+    }),
+  );
+});
+const choices = computed(() =>
+  props.workSessions
+    ? props.workSessions.map((session) => ({
+        ref: session.sessionRef,
+        title: workSessionLabels.value.get(session.sessionRef) ?? session.title,
+        state: session.state,
+      }))
+    : sessionNodes.value.map((node) => ({
+        ref: node.ref,
+        title: node.displayName,
+        state: node.state,
+      })),
 );
 const filteredItems = computed(() =>
   selectedNodeRef.value
-    ? items.value.filter(
-        (item) =>
-          item.nodeRef &&
-          sessionOwnership.value.get(item.nodeRef) === selectedNodeRef.value,
+    ? items.value.filter((item) =>
+        props.workSessions
+          ? item.workMessage?.recipients.some(
+              (entry) => entry.sessionRef === selectedNodeRef.value,
+            ) ||
+            item.execution?.sessionRef === selectedNodeRef.value ||
+            item.artifact?.sessionRef === selectedNodeRef.value
+          : item.nodeRef &&
+            sessionOwnership.value.get(item.nodeRef) === selectedNodeRef.value,
       )
     : items.value,
+);
+const visibleCount = computed(() =>
+  props.debug
+    ? filteredItems.value.length
+    : filteredItems.value.filter(ordinaryChatItem).length,
 );
 const activeRun = computed(() => {
   const node = props.nodes.find((entry) => entry.ref === selectedNodeRef.value);
@@ -96,6 +200,7 @@ const activeRun = computed(() => {
     : props.activityRuns.find((entry) => entry.ref === runRef);
 });
 const activeItemId = computed(() => {
+  if (props.workSessions) return undefined;
   if (!selectedNodeRef.value && props.run.source !== "SYSTEM_ASSISTANT") {
     if (props.run.state !== "RUNNING") return null;
     // Общая лента выбирает последний exact кандидат, а не состояние coordinator.
@@ -134,9 +239,9 @@ const activeItemId = computed(() => {
 });
 
 watch(
-  () => props.initialNodeRef,
-  (nodeRef) => {
-    selectedNodeRef.value = nodeRef ?? "";
+  () => [props.initialNodeRef, props.selection] as const,
+  ([initialNodeRef, selection]) => {
+    localSelection.value = selection ?? initialNodeRef ?? "";
   },
   { immediate: true },
 );
@@ -145,32 +250,36 @@ watch(
 <template>
   <section v-if="open" class="run-activity-drawer">
     <div
-      v-if="!initialNodeRef && sessionNodes.length > 1"
+      v-if="
+        !hideHistory &&
+        !initialNodeRef &&
+        (choices.length > 1 || Boolean(workSessions && selectedNodeRef))
+      "
       class="run-activity-drawer__tools"
     >
       <label class="run-activity-drawer__session-filter">
         <span>{{ $t("runs.sessionFilter") }}</span>
         <select
-          v-model="selectedNodeRef"
+          :value="selectedNodeRef"
           :id="contextField"
           :name="contextField"
+          @change="selectSession"
         >
           <option value="">{{ $t("runs.allSessions") }}</option>
           <option
-            v-for="node in sessionNodes"
-            :key="node.ref"
-            :value="node.ref"
+            v-for="session in choices"
+            :key="session.ref"
+            :value="session.ref"
           >
-            {{ node.displayName }} · {{ $t(`states.${node.state}`) }}
+            {{ session.title }} · {{ $t(`states.${session.state}`) }}
           </option>
         </select>
       </label>
-      <span>{{
-        $t("runs.activityItemCount", { count: filteredItems.length })
-      }}</span>
+      <span>{{ $t("runs.activityItemCount", { count: visibleCount }) }}</span>
     </div>
 
-    <p v-if="notStarted" class="run-activity-drawer__empty" role="status">
+    <div v-if="hideHistory" class="run-activity-drawer__body" />
+    <p v-else-if="notStarted" class="run-activity-drawer__empty" role="status">
       {{ $t("runs.activityNotStarted") }}
     </p>
     <RunTranscript
@@ -179,8 +288,19 @@ watch(
       class="run-activity-drawer__body"
       :items="filteredItems"
       :active-item-id="activeItemId"
+      :debug="debug"
+      :reading-position="readingPosition"
+      :command-busy="commandBusy"
+      :artifact-project-ref="run.projectRef"
+      :recipient-scope="workSessions ? selectedNodeRef || undefined : undefined"
+      :label-recipient="labelSession"
+      conversation
       chronological
       @download="emit('download', $event)"
+      @reading-position="emit('readingPosition', $event)"
+      @cancel-message="emit('cancelMessage', $event)"
+      @edit-message="emit('editMessage', $event)"
+      @clarify-message="emit('clarifyMessage', $event)"
     />
     <footer v-if="$slots.composer" class="run-activity-drawer__composer">
       <slot name="composer" />

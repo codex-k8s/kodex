@@ -2654,6 +2654,16 @@ func testSessionProviderAffinityAfterPolicyMutation(
 	if err != nil || continued.Run == nil {
 		t.Fatalf("continue provider affinity Session: run=%#v err=%v", continued.Run, err)
 	}
+	work, total, _, err := service.ListLogicalWorks(ctx, owner, query.Filter{ProjectRef: project.Project.Ref, ResourceRef: launched.Run.Ref})
+	if err != nil || total != 1 || len(work) != 1 || work[0].LatestRunRef != continued.Run.Ref ||
+		len(work[0].ExecutionRootRefs) != 2 || len(work[0].Sessions) != 1 || work[0].Sessions[0].SessionRef != launched.Run.SessionRef ||
+		work[0].Sessions[0].RunRef != continued.Run.Ref {
+		t.Fatalf("cross-root CONTINUES did not preserve logical work and session: total=%d err=%v", total, err)
+	}
+	_, totalBeforeRetry, _, err := service.ListLogicalWorks(ctx, owner, query.Filter{ProjectRef: project.Project.Ref})
+	if err != nil {
+		t.Fatal(err)
+	}
 	testResumableSessionCatalog(t, ctx, service, owner, *launched.Run, false)
 
 	restored := false
@@ -2710,6 +2720,14 @@ func testSessionProviderAffinityAfterPolicyMutation(
 		Payload:  command.RunCommandInput{RunRef: failedContinuation.Ref}})
 	if err != nil || continued.Run == nil {
 		t.Fatalf("retry continuation after fresh observation: %v", err)
+	}
+	work, total, _, err = service.ListLogicalWorks(ctx, owner, query.Filter{ProjectRef: project.Project.Ref, ResourceRef: continued.Run.Ref})
+	if err != nil || total != 1 || len(work) != 1 || work[0].RootRunRef != launched.Run.Ref ||
+		work[0].LatestRunRef != continued.Run.Ref || len(work[0].ExecutionRootRefs) != 3 {
+		t.Fatalf("retry became a new logical work: total=%d err=%v", total, err)
+	}
+	if _, total, _, err := service.ListLogicalWorks(ctx, owner, query.Filter{ProjectRef: project.Project.Ref}); err != nil || total != totalBeforeRetry {
+		t.Fatalf("retry changed the count of independent works: before=%d after=%d err=%v", totalBeforeRetry, total, err)
 	}
 
 	recovered, err := service.Execute(ctx, command.Command{Kind: command.ClaimExecution, Principal: worker,

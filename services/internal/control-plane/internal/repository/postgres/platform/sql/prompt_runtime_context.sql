@@ -1,6 +1,6 @@
 -- name: prompt_runtime_context :one
 SELECT COALESCE(project.language, 'en'), agent.version,
-       CASE WHEN root.target_type = 'WORKFLOW' THEN root.target_ref ELSE '' END,
+       CASE WHEN root.target_type = 'WORKFLOW' AND NOT root.work_message_pump THEN root.target_ref ELSE '' END,
        COALESCE(version.ref, ''), COALESCE(version.version_number, 0), version.spec
 FROM control_plane.run_nodes node
 JOIN control_plane.runs run ON run.id = node.run_id

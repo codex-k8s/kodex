@@ -7,10 +7,11 @@ import RunsPage from "../../src/pages/RunsPage.vue";
 import AssistantWorkspace from "../../src/features/assistant/components/AssistantWorkspace.vue";
 import AutomationsWorkspace from "../../src/features/automations/AutomationsWorkspace.vue";
 import { usePlatformStore } from "../../src/features/platform/store";
-import { runLaneStates } from "../../src/features/workboard/run-board";
-import type { Schedule } from "../../src/shared/api/generated/openapi/types.gen";
+import type {
+  BootstrapState,
+  Schedule,
+} from "../../src/shared/api/generated/openapi/types.gen";
 import { selectProjectRef } from "../../src/shared/project-context";
-import { syntheticCatalogRun } from "./catalog-run";
 const route = useRoute();
 const source = ref("FROM scratch\n");
 const projectRef = computed(() =>
@@ -21,19 +22,12 @@ const projectRef = computed(() =>
 const runsProject = projectRef.value;
 if (runsProject && route.path.endsWith("/runs")) {
   selectProjectRef(runsProject);
-  usePlatformStore().applyPlatformSnapshot("RUN", runsProject, {
-    catalog: {
-      runs: Object.values(runLaneStates).flatMap(([state], lane) =>
-        Array.from({ length: 20 }, (_, index) => ({
-          ...syntheticCatalogRun(lane * 100 + index, runsProject),
-          state,
-        })),
-      ),
-      page: { nextPageToken: "fixture_more" },
-      gates: [],
-      gatesPage: {},
-    },
-  });
+  usePlatformStore().bootstrap = {
+    organizationRef: "org_fixture",
+    platformRole: "OWNER",
+    currentUser: { ref: "user_fixture", displayName: "Fixture" },
+    speechTranscription: { available: false, reason: "STT_NOT_CONFIGURED" },
+  } as BootstrapState;
 }
 const automationProject = projectRef.value;
 const automationItems = (

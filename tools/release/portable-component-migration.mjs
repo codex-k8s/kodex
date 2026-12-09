@@ -297,7 +297,7 @@ export function planComponentMigrationHandoff(publication, deployments, source, 
 // Общий namespace inventory сохраняет Deployment descendants даже при дрейфе labels.
 // Чужой Pod из serving selector исключается только как подтверждённая завершённая
 // repo-owned CLI Job; labels, terminal phase или имя Job по отдельности недостаточны.
-export function componentServingInventory(list, name, deploymentUID) {
+export function componentServingInventory(list, name, deploymentUID, {workChatAuthorityRollout=false}={}) {
   requireValue(Array.isArray(list?.items) && [...names,'internal-rpc-authority-publisher','backup-controller'].includes(name), 'COMPONENT_MIGRATION_POD_INVENTORY_INVALID');
   const sets=list.items.filter(r => r.kind === 'ReplicaSet');
   const owners=new Set(sets.filter(r => r.metadata?.ownerReferences?.some(o =>
@@ -313,8 +313,11 @@ export function componentServingInventory(list, name, deploymentUID) {
       j.metadata.uid === refs[0].uid && j.metadata.name === refs[0].name);
     if (matches.length !== 1) return false;
     const job=matches[0], labels=job.metadata.labels ?? {}, spec=job.spec?.template?.spec, main=spec?.containers?.[0];
+    const workChatMigration=workChatAuthorityRollout&&
+      /^control-plane-(?:migrate-|migration-check-|check-notifications-)[a-z0-9]+(?:-[a-z0-9]+)*$/.test(job.metadata.name)&&
+      ['up','check'].includes(main?.args?.[0]);
     const migration=labels['app.kubernetes.io/component'] === 'migration' &&
-      (job.metadata.name === 'control-plane-migrate' || /^control-plane-(?:migrate-|migration-check-)[0-9]{14}(?:-[a-z0-9-]+)?$/.test(job.metadata.name)) &&
+      (workChatMigration || job.metadata.name === 'control-plane-migrate' || /^control-plane-(?:migrate-|migration-check-)[0-9]{14}(?:-[a-z0-9-]+)?$/.test(job.metadata.name)) &&
       spec?.serviceAccountName === 'control-plane-migrator' && main?.name === 'migrate' &&
       main.args?.length === 1 && (['up','check'].includes(main.args[0]) ||
         main.args[0] === 'up-github-repository-scope-backup-compatible' &&
@@ -402,15 +405,36 @@ export function verifyComponentServingJobDiscovery(pin,owner,job,{scopeProof=fal
   return job;
 }
 
-export function readComponentServingInventory(kube,name,deploymentUID,{scopeProof=false}={}) {
-  const metadata=()=>scopeComponentNamespaceMetadata(readComponentNamespaceMetadata(kube,scopeProof),name,deploymentUID);
-  const first=metadata(), items=first.filter(r => r.kind === 'ReplicaSet'), jobs=new Map();
-  const full=(kind,resourceName) => {
-    requireValue(['pod','job'].includes(kind) && validName(resourceName), 'COMPONENT_MIGRATION_METADATA_INVALID');
-    const text=kube(['-n','kodex-system','get',kind,resourceName,'--ignore-not-found=true','-o','jsonpath={@}']);
-    requireValue(Buffer.byteLength(text) < 1 << 20, 'COMPONENT_MIGRATION_OBJECT_BOUND_EXCEEDED');
-    return text.trim() ? JSON.parse(text) : undefined;
-  };
+// Пакет читает только имена из подтверждённой области первого discovery.
+// Шесть объектов с прежним лимитом 1 МиБ помещаются в буфер клиента 8 МиБ.
+function readScopedComponentObjects(kube,pins) {
+  const batchSize=6, objectLimit=1<<20, objects=new Map();
+  for(let offset=0;offset<pins.length;offset+=batchSize) {
+    const batch=pins.slice(offset,offset+batchSize);
+    requireValue(batch.every(pin=>['Pod','Job'].includes(pin.kind)&&validName(pin.metadata.name)), 'COMPONENT_MIGRATION_METADATA_INVALID');
+    const names=batch.map(pin=>`${pin.kind.toLowerCase()}/${pin.metadata.name}`);
+    const expected=new Set(names);
+    const text=kube(['-n','kodex-system','get',...names,'--ignore-not-found=true','-o','jsonpath={@}']);
+    requireValue(Buffer.byteLength(text)<(batch.length+1)*objectLimit, 'COMPONENT_MIGRATION_OBJECT_BOUND_EXCEEDED');
+    if(!text.trim())continue;
+    const value=JSON.parse(text);
+    const list=value?.apiVersion==='v1'&&value.kind==='List';
+    requireValue(list?Array.isArray(value.items)&&!value.metadata?.continue&&!value.metadata?.remainingItemCount:batch.length===1,
+      'COMPONENT_MIGRATION_METADATA_INVALID');
+    for(const object of list?value.items:[value]) {
+      requireValue(['Pod','Job'].includes(object?.kind)&&validName(object.metadata?.name), 'COMPONENT_MIGRATION_METADATA_INVALID');
+      const key=`${object.kind.toLowerCase()}/${object.metadata.name}`;
+      requireValue(expected.delete(key), 'COMPONENT_MIGRATION_METADATA_INVALID');
+      requireValue(Buffer.byteLength(JSON.stringify(object))<objectLimit, 'COMPONENT_MIGRATION_OBJECT_BOUND_EXCEEDED');
+      objects.set(key,object);
+    }
+  }
+  return objects;
+}
+
+// Привязывает полные объекты к первому discovery и восстанавливает только нужных владельцев Job.
+function verifiedComponentObjects(first,full,scopeProof) {
+  const items=first.filter(r=>r.kind==='ReplicaSet'),jobs=new Map();
   for (const pin of first.filter(r => r.kind === 'Pod')) {
     const pod=full('pod',pin.metadata.name);
     verifyComponentServingPodDiscovery(pin,pod,{scopeProof});
@@ -424,9 +448,63 @@ export function readComponentServingInventory(kube,name,deploymentUID,{scopeProo
       jobs.set(owner.name,job);
     }
   }
+  return [...items,...[...jobs.values()].filter(Boolean)];
+}
+
+export function readComponentServingInventory(kube,name,deploymentUID,{scopeProof=false,workChatAuthorityRollout=false,batchScopedReads=workChatAuthorityRollout}={}) {
+  const metadata=()=>scopeComponentNamespaceMetadata(readComponentNamespaceMetadata(kube,scopeProof),name,deploymentUID);
+  const first=metadata();
+  const scopedObjects=batchScopedReads?readScopedComponentObjects(kube,first.filter(r=>r.kind==='Pod'||r.kind==='Job')):undefined;
+  const full=(kind,resourceName) => {
+    requireValue(['pod','job'].includes(kind) && validName(resourceName), 'COMPONENT_MIGRATION_METADATA_INVALID');
+    if(scopedObjects)return scopedObjects.get(`${kind}/${resourceName}`);
+    const text=kube(['-n','kodex-system','get',kind,resourceName,'--ignore-not-found=true','-o','jsonpath={@}']);
+    requireValue(Buffer.byteLength(text) < 1 << 20, 'COMPONENT_MIGRATION_OBJECT_BOUND_EXCEEDED');
+    return text.trim() ? JSON.parse(text) : undefined;
+  };
+  const items=verifiedComponentObjects(first,full,scopeProof);
   requireValue(fingerprint(metadata()) === fingerprint(first), 'COMPONENT_MIGRATION_POD_DISCOVERY_CHANGED');
-  const inventory=componentServingInventory({items:[...items,...[...jobs.values()].filter(Boolean)]},name,deploymentUID);
+  const inventory=componentServingInventory({items},name,deploymentUID,{workChatAuthorityRollout});
   return scopeProof?{...inventory,scopeSHA256:fingerprint(first)}:inventory;
+}
+
+// Оба чтения восстановления Work Chat используют одну и ту же закрытую пару областей.
+function verifyCombinedComponentServingScopes(scopes) {
+  requireValue(Array.isArray(scopes)&&scopes.length===2&&new Set(scopes.map(scope=>scope?.name)).size===2&&
+    scopes.every(scope=>scope&&['control-plane','control-api-gateway'].includes(scope.name)&&typeof scope.deploymentUID==='string'&&scope.deploymentUID&&
+      (scope.workChatAuthorityRollout===undefined||scope.name==='control-plane'&&scope.workChatAuthorityRollout===true))&&
+    scopes[0].deploymentUID!==scopes[1].deploymentUID, 'COMPONENT_MIGRATION_POD_INVENTORY_INVALID');
+}
+
+function readCombinedComponentServingMetadata(kube,scopes,scopeProof) {
+  const items=readComponentNamespaceMetadata(kube,scopeProof);
+  return scopes.map(scope=>scopeComponentNamespaceMetadata(items,scope.name,scope.deploymentUID));
+}
+
+// Восстановление Work Chat сверяет две области одним pre/post discovery.
+// Полные объекты читаются только по дедуплицированному набору имён обеих областей.
+export function readComponentServingInventories(kube,scopes,{scopeProof=false}={}) {
+  verifyCombinedComponentServingScopes(scopes);
+  requireValue(typeof scopeProof==='boolean', 'COMPONENT_MIGRATION_POD_INVENTORY_INVALID');
+  const scoped=readCombinedComponentServingMetadata(kube,scopes,scopeProof);
+  const pins=new Map(scoped.flat().filter(pin=>pin.kind==='Pod'||pin.kind==='Job').map(pin=>[`${pin.kind}/${pin.metadata.name}`,pin]));
+  const objects=readScopedComponentObjects(kube,[...pins.values()]);
+  const results=scoped.map(pins=>verifiedComponentObjects(pins,(kind,resourceName)=>objects.get(`${kind}/${resourceName}`),scopeProof));
+  const second=readCombinedComponentServingMetadata(kube,scopes,scopeProof);
+  return scopes.map((scope,index)=>{
+    const {name,deploymentUID,workChatAuthorityRollout}=scope;
+    const scopeSHA256=fingerprint(scoped[index]);
+    requireValue(fingerprint(second[index])===scopeSHA256, 'COMPONENT_MIGRATION_POD_DISCOVERY_CHANGED');
+    return {name,deploymentUID,inventory:componentServingInventory({items:results[index]},name,deploymentUID,{workChatAuthorityRollout}),
+      ...(scopeProof?{scopeSHA256}:{})};
+  });
+}
+
+// После ожидания owner receipt проверяет версии и область объектов, закреплённых полным inventory.
+export function readCombinedComponentServingScope(kube,scopes) {
+  verifyCombinedComponentServingScopes(scopes);
+  const scoped=readCombinedComponentServingMetadata(kube,scopes,true);
+  return scopes.map(({name,deploymentUID},index)=>({name,deploymentUID,scopeSHA256:fingerprint(scoped[index])}));
 }
 
 // Pending reader не получает READY, но его наблюдаемый Pod проверяется

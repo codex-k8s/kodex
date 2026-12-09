@@ -1,6 +1,7 @@
 import { artifactContentAdmitted } from "@/shared/api/artifact-admission";
 import { requestSignal } from "@/shared/api/client";
 import {
+  getArtifact,
   listArtifacts,
   listOrganizationArtifacts,
 } from "@/shared/api/generated/openapi/sdk.gen";
@@ -39,6 +40,23 @@ function toPickerItem(artifact: Artifact): AttachmentArtifactPickerItem {
     id: artifact.ref,
     label: artifact.fileName,
   };
+}
+
+export async function restoreAttachmentArtifact(
+  ref: string,
+  projectRef: string | undefined,
+  signal: AbortSignal,
+): Promise<AttachmentArtifactPickerItem> {
+  const { data } = await unwrap(
+    getArtifact({
+      path: { artifactRef: ref },
+      signal: combinedSignal(signal),
+    }),
+  );
+  signal.throwIfAborted();
+  if (data.ref !== ref || data.projectRef !== projectRef || !isAttachable(data))
+    throw new Error("Attachment is outside the current draft scope");
+  return toPickerItem(data);
 }
 
 export function createAttachmentArtifactLoader(

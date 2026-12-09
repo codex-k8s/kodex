@@ -1,5 +1,9 @@
 import { requestSignal } from "@/shared/api/client";
-import { listArtifacts } from "@/shared/api/generated/openapi/sdk.gen";
+import {
+  getAgent,
+  getWorkflow,
+  listArtifacts,
+} from "@/shared/api/generated/openapi/sdk.gen";
 import { unwrap } from "@/shared/api/problem";
 import type { AsyncEntityLoader } from "@/shared/ui/async-entity-picker";
 import {
@@ -18,6 +22,21 @@ function combinedSignal(signal: AbortSignal): AbortSignal {
 function optionalQuery(query: string): string | undefined {
   const value = query.trim();
   return value || undefined;
+}
+
+export async function readNewRunTarget(
+  type: NewRunTargetType,
+  ref: string,
+  signal: AbortSignal,
+) {
+  const options = {
+    signal: combinedSignal(signal),
+    cache: "no-store" as const,
+  };
+  return type === "AGENT"
+    ? (await unwrap(getAgent({ path: { agentRef: ref }, ...options }))).data
+    : (await unwrap(getWorkflow({ path: { workflowRef: ref }, ...options })))
+        .data;
 }
 
 export function createArtifactPickerLoader(

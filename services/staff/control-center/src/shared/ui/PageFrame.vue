@@ -5,6 +5,7 @@ defineProps<{ title: string; subtitle?: string; eyebrow?: string }>();
 <template>
   <main class="page-frame" tabindex="-1">
     <header class="page-header">
+      <slot name="avatar" />
       <div class="page-header__copy">
         <p v-if="eyebrow" class="eyebrow">{{ eyebrow }}</p>
         <h1 :title="title">{{ title }}</h1>

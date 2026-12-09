@@ -57,9 +57,8 @@ const riskOperations = [
 ];
 
 function checkRiskContract(api, policy) {
-  // Ревизия 110 добавляет операции личной почты и служебный допуск ART.
-  // Все четыре операции оценки риска требуют OIDC-сессию и доменное полномочие.
-  assert.equal(policy.policy_revision, 110, 'RISK_POLICY_REVISION');
+  // Текущая политика сохраняет доступ OIDC и доменное полномочие для всех четырёх операций оценки риска.
+  assert.equal(policy.policy_revision, 121, 'RISK_POLICY_REVISION');
   for (const [permission, operation, method] of riskOperations) {
     const bindings = policy.policy.operation_bindings.filter(item => item.operation_id === permission);
     assert.equal(bindings.length, 1, 'RISK_METHOD_EXACT_CALLER');

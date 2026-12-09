@@ -6,9 +6,7 @@ import {
   decisionHistory,
   decisionInbox,
   decisionUrgency,
-  filterRuns,
   groupDecisionInbox,
-  groupRuns,
   homeCapabilityCoverage,
   projectRuntimeEnvironments,
   projectSchedules,
@@ -386,43 +384,6 @@ describe("workboard model", () => {
     );
 
     expect(values.map((item) => item.ref)).toEqual(["newer", "older"]);
-  });
-
-  it("группирует состояния в четыре канонические колонки", () => {
-    const grouped = groupRuns([
-      run("queued", "QUEUED"),
-      run("running", "RUNNING"),
-      run("cancelling", "CANCELLING"),
-      run("gate", "WAITING_HUMAN"),
-      run("success", "SUCCEEDED"),
-      run("failed", "FAILED"),
-    ]);
-
-    expect(grouped.QUEUED.map((item) => item.ref)).toEqual(["queued"]);
-    expect(grouped.RUNNING.map((item) => item.ref)).toEqual([
-      "running",
-      "cancelling",
-    ]);
-    expect(grouped.WAITING_HUMAN.map((item) => item.ref)).toEqual(["gate"]);
-    expect(grouped.TERMINAL.map((item) => item.ref)).toEqual([
-      "success",
-      "failed",
-    ]);
-  });
-
-  it("фильтрует активные и terminal запуски без изменения исходного массива", () => {
-    const source = [
-      run("old", "SUCCEEDED", { createdAt: "2026-08-27T10:00:00Z" }),
-      run("new", "RUNNING", { createdAt: "2026-08-28T10:00:00Z" }),
-    ];
-
-    expect(filterRuns(source, "ACTIVE").map((item) => item.ref)).toEqual([
-      "new",
-    ]);
-    expect(filterRuns(source, "TERMINAL").map((item) => item.ref)).toEqual([
-      "old",
-    ]);
-    expect(source.map((item) => item.ref)).toEqual(["old", "new"]);
   });
 
   it("не выдаёт workflow target за фактического исполнителя", () => {
