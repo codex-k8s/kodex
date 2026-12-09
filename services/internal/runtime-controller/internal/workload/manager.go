@@ -368,7 +368,7 @@ func (manager *Manager) RunAsLeader(ctx context.Context, run func(context.Contex
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return errors.New("runtime leadership lost")
+		return ErrLeadershipLost
 	}
 }
 
@@ -394,7 +394,9 @@ func LeadershipDone(ctx context.Context) <-chan struct{} {
 }
 
 // runWithLeadership removes inherited cancellation while retaining leadership values, then explicitly links lifecycle and leadership completion with distinct cancel causes for the synchronous worker.
+// After the worker has joined, losing leadership while the service is still active fails the group and keeps any independent worker failure.
 // runWithLeadership убирает наследуемую отмену, сохраняя значения лидерства, затем явно связывает завершение жизненного цикла и лидерства с разными причинами отмены синхронного работника.
+// После завершения работника потеря лидерства при активном сервисе приводит к ошибке рабочей группы и сохраняет самостоятельную ошибку работника.
 func runWithLeadership(lifecycle, leadership context.Context, run func(context.Context) error) error {
 	ctx, cancel := context.WithCancelCause(context.WithValue(context.WithoutCancel(leadership), leadershipContextKey{}, leadership))
 	defer cancel(context.Canceled)
@@ -402,7 +404,14 @@ func runWithLeadership(lifecycle, leadership context.Context, run func(context.C
 	defer stopLifecycle()
 	stopLeadership := context.AfterFunc(leadership, func() { cancel(ErrLeadershipLost) })
 	defer stopLeadership()
-	return run(ctx)
+	err := run(ctx)
+	if lifecycle.Err() == nil && leadership.Err() != nil {
+		if err == nil || err == context.Canceled || err == ErrLeadershipLost {
+			return ErrLeadershipLost
+		}
+		return errors.Join(ErrLeadershipLost, err)
+	}
+	return err
 }
 
 // CleanupStaleTurns paginates managed turn Pods and dependent policy/ticket/projection resources, retains hashes of Pods marked with the current controller and joins cleanup failures; successful deletes are not rolled back and session PVCs are untouched.
