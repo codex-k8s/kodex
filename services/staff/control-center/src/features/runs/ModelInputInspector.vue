@@ -148,125 +148,132 @@ onBeforeUnmount(clear);
   <button class="button button--ghost" type="button" @click="show">
     {{ $t("modelMeasurements.inputInspector.title") }}
   </button>
-  <ModalDialog
-    v-if="open"
-    :title="$t('modelMeasurements.inputInspector.title')"
-    size="xl"
-    @close="close"
-  >
-    <div class="model-input-inspector stack">
-      <label v-if="entries.length" class="model-input-inspector__select">
-        {{ $t("modelMeasurements.inputInspector.request") }}
-        <select v-model="selected">
-          <option
-            v-for="(entry, index) in entries"
-            :key="entry.ref"
-            :value="entry.ref"
+  <Teleport to="body">
+    <ModalDialog
+      v-if="open"
+      :title="$t('modelMeasurements.inputInspector.title')"
+      size="xl"
+      @close="close"
+    >
+      <div class="model-input-inspector stack">
+        <label v-if="entries.length" class="model-input-inspector__select">
+          {{ $t("modelMeasurements.inputInspector.request") }}
+          <select v-model="selected">
+            <option
+              v-for="(entry, index) in entries"
+              :key="entry.ref"
+              :value="entry.ref"
+            >
+              {{ dateFormatter.format(new Date(entry.occurredAt)) }} ·
+              {{ $t(`modelMeasurements.${entry.phase}`) }} ·
+              {{ entries.length - index }}
+            </option>
+          </select>
+        </label>
+        <div v-if="selected" class="model-input-inspector__actions">
+          <button
+            class="button button--secondary"
+            type="button"
+            :aria-pressed="formed"
+            @click="formed = true"
           >
-            {{ dateFormatter.format(new Date(entry.occurredAt)) }} ·
-            {{ $t(`modelMeasurements.${entry.phase}`) }} ·
-            {{ entries.length - index }}
-          </option>
-        </select>
-      </label>
-      <div v-if="selected" class="model-input-inspector__actions">
-        <button
-          class="button button--secondary"
-          type="button"
-          :aria-pressed="formed"
-          @click="formed = true"
-        >
-          {{ $t("modelMeasurements.inputInspector.formed") }}
-        </button>
-        <button
-          class="button button--secondary"
-          type="button"
-          :aria-pressed="!formed"
-          @click="formed = false"
-        >
-          {{ $t("modelMeasurements.inputInspector.sent") }}
-        </button>
-      </div>
-      <p v-if="loading" role="status">{{ $t("common.loading") }}</p>
-      <ProblemNotice v-else-if="problem" :problem="problem" @retry="load" />
-      <p v-else-if="!document?.text" role="status">
-        {{
-          $t(
-            `modelMeasurements.inputInspector.${document?.metadata.status ?? "NOT_CAPTURED"}`,
-          )
-        }}
-      </p>
-      <button
-        v-if="problem?.code === 'FRESH_AUTHENTICATION_REQUIRED'"
-        type="button"
-        class="button button--secondary"
-        @click="reauthenticate"
-      >
-        {{ $t("runtimeSecrets.reauthenticate") }}
-      </button>
-      <template v-if="document?.text && !loading">
-        <p>
+            {{ $t("modelMeasurements.inputInspector.formed") }}
+          </button>
+          <button
+            class="button button--secondary"
+            type="button"
+            :aria-pressed="!formed"
+            @click="formed = false"
+          >
+            {{ $t("modelMeasurements.inputInspector.sent") }}
+          </button>
+        </div>
+        <p v-if="loading" role="status">{{ $t("common.loading") }}</p>
+        <ProblemNotice v-else-if="problem" :problem="problem" @retry="load" />
+        <p v-else-if="!document?.text" role="status">
           {{
             $t(
-              formed
-                ? "modelMeasurements.inputInspector.formedBoundary"
-                : "modelMeasurements.inputInspector.sentBoundary",
+              `modelMeasurements.inputInspector.${document?.metadata.status ?? "NOT_CAPTURED"}`,
             )
           }}
         </p>
-        <dl class="model-input-inspector__metadata">
-          <dt>{{ $t("modelMeasurements.inputInspector.model") }}</dt>
-          <dd>
-            {{ document.metadata.provider }} · {{ document.metadata.model }}
-          </dd>
-          <dt>{{ $t("modelMeasurements.inputInspector.revision") }}</dt>
-          <dd>{{ document.metadata.runtimeRevisionRef }}</dd>
-          <dt>{{ $t("modelMeasurements.inputInspector.request") }}</dt>
-          <dd>
-            {{ document.metadata.requestRef }} ·
+        <button
+          v-if="problem?.code === 'FRESH_AUTHENTICATION_REQUIRED'"
+          type="button"
+          class="button button--secondary"
+          @click="reauthenticate"
+        >
+          {{ $t("runtimeSecrets.reauthenticate") }}
+        </button>
+        <template v-if="document?.text && !loading">
+          <p>
             {{
               $t(
-                `modelMeasurements.inputInspector.kinds.${document.metadata.kind}`,
+                formed
+                  ? "modelMeasurements.inputInspector.formedBoundary"
+                  : "modelMeasurements.inputInspector.sentBoundary",
               )
             }}
-          </dd>
-          <dt>{{ $t("modelMeasurements.inputInspector.session") }}</dt>
-          <dd>
-            {{ document.metadata.sessionRef }} · {{ document.metadata.turnRef }}
-          </dd>
-        </dl>
-        <div class="model-input-inspector__actions">
-          <label
-            ><input v-model="raw" type="checkbox" />
-            {{ $t("modelMeasurements.inputInspector.raw") }}</label
-          >
-          <input
-            v-if="!raw"
-            v-model="search"
-            type="search"
-            :aria-label="$t('modelMeasurements.inputInspector.search')"
-            :placeholder="$t('modelMeasurements.inputInspector.search')"
-          />
-          <button type="button" class="button button--secondary" @click="copy">
-            {{
-              $t(
-                copied
-                  ? "modelMeasurements.inputInspector.copied"
-                  : "modelMeasurements.inputInspector.copy",
-              )
-            }}
-          </button>
-        </div>
-        <pre v-if="raw">{{ document.text }}</pre>
-        <template v-else>
-          <details v-for="section in sections" :key="section.name">
-            <summary>{{ section.name }}</summary>
-            <pre>{{ section.text }}</pre>
-          </details>
+          </p>
+          <dl class="model-input-inspector__metadata">
+            <dt>{{ $t("modelMeasurements.inputInspector.model") }}</dt>
+            <dd>
+              {{ document.metadata.provider }} · {{ document.metadata.model }}
+            </dd>
+            <dt>{{ $t("modelMeasurements.inputInspector.revision") }}</dt>
+            <dd>{{ document.metadata.runtimeRevisionRef }}</dd>
+            <dt>{{ $t("modelMeasurements.inputInspector.request") }}</dt>
+            <dd>
+              {{ document.metadata.requestRef }} ·
+              {{
+                $t(
+                  `modelMeasurements.inputInspector.kinds.${document.metadata.kind}`,
+                )
+              }}
+            </dd>
+            <dt>{{ $t("modelMeasurements.inputInspector.session") }}</dt>
+            <dd>
+              {{ document.metadata.sessionRef }} ·
+              {{ document.metadata.turnRef }}
+            </dd>
+          </dl>
+          <div class="model-input-inspector__actions">
+            <label
+              ><input v-model="raw" type="checkbox" />
+              {{ $t("modelMeasurements.inputInspector.raw") }}</label
+            >
+            <input
+              v-if="!raw"
+              v-model="search"
+              type="search"
+              :aria-label="$t('modelMeasurements.inputInspector.search')"
+              :placeholder="$t('modelMeasurements.inputInspector.search')"
+            />
+            <button
+              type="button"
+              class="button button--secondary"
+              @click="copy"
+            >
+              {{
+                $t(
+                  copied
+                    ? "modelMeasurements.inputInspector.copied"
+                    : "modelMeasurements.inputInspector.copy",
+                )
+              }}
+            </button>
+          </div>
+          <pre v-if="raw">{{ document.text }}</pre>
+          <template v-else>
+            <details v-for="section in sections" :key="section.name">
+              <summary tabindex="0">{{ section.name }}</summary>
+              <pre>{{ section.text }}</pre>
+            </details>
+          </template>
         </template>
-      </template>
-    </div>
-  </ModalDialog>
+      </div>
+    </ModalDialog>
+  </Teleport>
 </template>
 
 <style scoped>

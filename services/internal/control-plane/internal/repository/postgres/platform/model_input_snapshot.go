@@ -46,9 +46,36 @@ func (repository *Repository) CleanupExpiredModelInputSnapshots(ctx context.Cont
 //go:embed sql/model_input_snapshot_read.sql
 var modelInputSnapshotRead string
 
+// modelInputSnapshotAccess applies the history lifecycle rule to the exact run in the current read snapshot.
+// modelInputSnapshotAccess применяет правило истории к точному запуску в текущем снимке чтения.
+//
+//go:embed sql/model_input_snapshot_access.sql
+var modelInputSnapshotAccess string
+
 const modelInputPageSize = 30
 
-var formedPromptSecrets = regexp.MustCompile(`(?i)\b((?:authorization|proxy.authorization|cookie|set.cookie|api[ _-]?key|credential|(?:access|refresh|bot|session)[ _-]?token|password|passwd|secret|client[ _-]?secret|kodex[ _-]?diagnostic[ _-]?secret)["']?\s*[:=]\s*)(?:Bearer\s+|Basic\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,;}\]]+)|\b(?:Bearer\s+[A-Za-z0-9._~+\/=:-]+|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b|(?s:-----BEGIN [^-]+PRIVATE KEY-----.*?-----END [^-]+PRIVATE KEY-----)`)
+var formedPromptSecrets = regexp.MustCompile(`(?i)\b((?:authorization|proxy.authorization|cookie|set.cookie|api[ _-]?key|credential|(?:access|refresh|bot|session)[ _-]?token|password|passwd|secret|client[ _-]?secret|kodex[ _-]?diagnostic[ _-]?secret)\s*[:=]\s*)(?:Bearer\s+|Basic\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,;}\]]+)|\b(?:Bearer\s+[A-Za-z0-9._~+\/=:-]+|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b|(?s:-----BEGIN [^-]+PRIVATE KEY-----.*?-----END [^-]+PRIVATE KEY-----)`)
+
+// formedPromptQuotedSecrets masks credentials rendered in JSON or fenced JSON text.
+// formedPromptQuotedSecrets маскирует реквизиты в отрендеренном JSON и текстовых блоках JSON.
+var formedPromptQuotedSecrets = regexp.MustCompile(`(?i)(["'](?:authorization|proxy[ _-]?authorization|cookie|set[ _-]?cookie|[x _-]*api[ _-]?key|(?:(?:access|refresh|bot|session|id)[ _-]?)?token|password|passwd|(?:client[ _-]?)?secret|private[ _-]?key|credentials?|signature|kodex[ _-]?diagnostic[ _-]?secret)["']\s*:\s*)(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*')`)
+
+// formedPromptCookieLine removes the complete credential list from a copied cookie header.
+// formedPromptCookieLine удаляет весь список реквизитов из скопированного заголовка cookie.
+var formedPromptCookieLine = regexp.MustCompile(`(?i)\b(?:cookie|set[-_ ]cookie)\s*:[^\r\n]+`)
+
+// formedPromptURLSecrets removes signed URL values and inline data from projected template text.
+// formedPromptURLSecrets удаляет значения из подписанных ссылок и встроенное содержимое в тексте шаблонов.
+var formedPromptURLSecrets = regexp.MustCompile(`(?i)([?&][^\s&=#]*(?:signature|credential|token|api[_-]?key|password|secret)[^\s&=#]*=)[^\s&#"'<>]+|\bdata:[^;,\s]+(?:;[^,\s]+)?,[^\s"'<>]+`)
+
+// redactFormedPromptText preserves surrounding prose while removing recognizable credential and binary values.
+// redactFormedPromptText сохраняет текст вокруг распознаваемых реквизитов и двоичных значений.
+func redactFormedPromptText(text string) string {
+	text = formedPromptQuotedSecrets.ReplaceAllString(text, `${1}"[REDACTED]"`)
+	text = formedPromptCookieLine.ReplaceAllString(text, "[REDACTED]")
+	text = formedPromptSecrets.ReplaceAllString(text, "[REDACTED]")
+	return formedPromptURLSecrets.ReplaceAllString(text, "${1}[REDACTED]")
+}
 
 // recordModelInputSnapshot resolves current execution authority and appends content outside the runtime event and audit payloads.
 // recordModelInputSnapshot разрешает текущие полномочия исполнения и сохраняет содержимое вне событий и полезной нагрузки аудита.
@@ -112,7 +139,19 @@ func (repository *Repository) GetRunModelInputs(ctx context.Context, principal v
 		return entity.ModelInputRead{}, errs.ErrForbidden
 	}
 	_, target, err := repository.resolveCommandTarget(ctx, tx, current, "run.view", "RUN", filter.RunRef, "")
-	if err != nil || repository.requireAccess(ctx, tx, current, "run.view", target) != nil {
+	if err != nil {
+		return entity.ModelInputRead{}, concealAccessDenial(err, errs.ErrNotFound)
+	}
+	if err := repository.requireAccess(ctx, tx, current, "run.view", target); err != nil {
+		return entity.ModelInputRead{}, concealAccessDenial(err, errs.ErrNotFound)
+	}
+	var active bool
+	if err := tx.QueryRow(ctx, modelInputSnapshotAccess, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "run_id": target.resourceID,
+	}).Scan(&active); err != nil {
+		return entity.ModelInputRead{}, errs.ErrUnavailable
+	}
+	if !active {
 		return entity.ModelInputRead{}, errs.ErrNotFound
 	}
 	if err := repository.requireAccess(ctx, tx, current, "prompt.full.view", target); err != nil {
@@ -210,9 +249,9 @@ func redactFormedPrompt(value any) any {
 	case map[string]any:
 		result := make(map[string]any, len(decoded))
 		for key, child := range decoded {
-			redactedKey := formedPromptSecrets.ReplaceAllString(key, "[REDACTED]")
+			redactedKey := redactFormedPromptText(key)
 			name := strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(key))
-			if contains([]string{"authorization", "proxyauthorization", "cookie", "setcookie", "apikey", "xapikey", "accesstoken", "refreshtoken", "sessiontoken", "password", "passwd", "clientsecret", "secret", "privatekey", "credentials", "kodexdiagnosticsecret"}, name) {
+			if contains([]string{"authorization", "proxyauthorization", "cookie", "setcookie", "apikey", "xapikey", "token", "bottoken", "accesstoken", "refreshtoken", "sessiontoken", "idtoken", "password", "passwd", "clientsecret", "secret", "privatekey", "credential", "credentials", "signature", "kodexdiagnosticsecret"}, name) {
 				result[redactedKey] = "[REDACTED]"
 				continue
 			}
@@ -226,7 +265,7 @@ func redactFormedPrompt(value any) any {
 		}
 		return result
 	case string:
-		return formedPromptSecrets.ReplaceAllString(decoded, "[REDACTED]")
+		return redactFormedPromptText(decoded)
 	default:
 		return decoded
 	}

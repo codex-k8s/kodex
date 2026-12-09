@@ -50,3 +50,14 @@ test("marks oversized and excessively nested requests without showing a prefix",
   for (let depth = 0; depth < 60; depth++) structure = { child: structure };
   assert.deepEqual(sanitizeModelInput(structure), { status: "STRUCTURE_LIMIT" });
 });
+
+test("masks copied credentials and binary data inside tool result text", () => {
+  const credential = 'tool excerpt:\n' + '```json\n{"token":"fixture-plain-token","api_key":"fixture-inline-key","state":"ok"}\n```';
+  const file = 'linked image (data:image/png;base64,ZW1iZWRkZWQtYnl0ZXM=)';
+  const {status, json} = sanitizeModelInput({messages:[{role:"tool", content: `${credential}\n${file}`}]}, {});
+  assert.equal(status, "CAPTURED");
+  assert.doesNotMatch(json, /fixture-plain-token|fixture-inline-key|ZW1iZWRkZWQtYnl0ZXM/);
+  const content = JSON.parse(json).messages[0].content;
+  assert.match(content, /"state":"ok"/);
+  assert.match(content, /INLINE_DATA [0-9]+ bytes sha256:[a-f0-9]{64}/);
+});

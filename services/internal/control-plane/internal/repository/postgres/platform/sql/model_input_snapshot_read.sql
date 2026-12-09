@@ -14,8 +14,17 @@ SELECT m.request_ref, m.phase, m.request_kind,
            WHERE entry.key IN ('instructions', 'promptSnapshot', 'promptSlots', 'promptTemplateRef',
                'promptTemplateDigest', 'promptMaterializationDigest', 'promptAuthority',
                'effectiveReasoningEffort', 'reasoningMode', 'capabilities', 'attachmentContext',
-               'knowledgeArtifactRefs', 'environmentTools', 'workspacePolicy', 'runtimeContext')
-       ) ELSE NULL END
+               'knowledgeArtifactRefs', 'environmentTools', 'workspacePolicy', 'contextSnapshot')
+       ) || COALESCE((
+           SELECT jsonb_build_object('continuationNotice', jsonb_build_object(
+               'templateRef', notice.template_ref, 'templateDigest', notice.template_digest,
+               'serviceTemplateRevision', notice.service_template_revision, 'diffDigest', notice.diff_digest,
+               'materializationDigest', notice.materialization_digest, 'content', notice.content))
+           FROM control_plane.session_continuation_notices notice
+           WHERE notice.organization_id = revision.organization_id AND notice.current_runtime_revision_id = revision.id
+             AND notice.session_id = revision.session_id AND notice.turn_id = revision.turn_id
+             AND notice.node_id = revision.node_id AND notice.attempt = revision.attempt
+       ), '{}'::jsonb) ELSE NULL END
 FROM control_plane.model_input_snapshot_parts m
 JOIN control_plane.runs run ON run.id = m.run_id AND run.organization_id = m.organization_id
 JOIN control_plane.runtime_revisions revision ON revision.id = m.runtime_revision_id

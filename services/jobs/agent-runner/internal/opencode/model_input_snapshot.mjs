@@ -7,6 +7,8 @@ const maximumCaptureBytes = 2 * 1024 * 1024;
 const chunkBytes = 32 * 1024;
 const sensitiveName = /^(?:authorization|proxyauthorization|cookie|setcookie|apikey|xapikey|token|bottoken|accesstoken|refreshtoken|sessiontoken|idtoken|password|passwd|secret|clientsecret|privatekey|credentials?|signature|kodexdiagnosticsecret)$/;
 const sensitivePart = /\b(?:(?:authorization|proxy[_ -]?authorization|api[_ -]?key|(?:access|refresh|bot|session|id)[_ -]?token|password|passwd|credentials?|client[_ -]?secret|secret|kodex[_ -]?diagnostic[_ -]?secret)\s*[:=]\s*)(?:(?:Bearer|Basic)\s+)?(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s,;\]}]+)|\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+\/=:-]+|\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{12,})\b|-----BEGIN [^-]+PRIVATE KEY-----[\s\S]*?-----END [^-]+PRIVATE KEY-----/giu;
+const quotedValue = /(["'])([a-z0-9._ -]{1,60})\1(\s*:\s*)("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*')/giu;
+const inlineData = /\bdata:([^;,\s]+)(?:;[^,\s]+)?,[^\s"'<>]+/giu;
 const cookieLine = /\b(?:cookie|set[-_ ]cookie)\s*:\s*[^\r\n]+/giu;
 const jwt = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/gu;
 const binaryFields = new Set(["data", "b64_json", "file_data", "base64", "bytes_base64"]);
@@ -36,8 +38,11 @@ export function sanitizeModelInput(body, headers, knownValues = []) {
   const cleanText = value => {
     let clean = value;
     for (const secret of secrets) clean = clean.replaceAll(secret, redacted);
-    return clean.replace(sensitivePart, redacted).replace(cookieLine, redacted).replace(jwt, redacted)
-      .replace(signedQuery, `$1${redacted}`);
+    return clean.replace(quotedValue, (matched, quote, field, separator, literal) =>
+      sensitiveName.test(normalizedName(field)) ? `${quote}${field}${quote}${separator}${literal[0]}${redacted}${literal[0]}` : matched)
+      .replace(sensitivePart, redacted).replace(cookieLine, redacted).replace(jwt, redacted)
+      .replace(signedQuery, `$1${redacted}`)
+      .replace(inlineData, (data) => `[INLINE_DATA ${Buffer.byteLength(data)} bytes sha256:${digest(data)}]`);
   };
 
   const visit = (value, depth, name) => {

@@ -266,7 +266,8 @@ func verifyDiagnosticModelInput(t *testing.T, ctx context.Context, service *serv
 	filter.PartIndex = 0
 	filter.Formed = true
 	read, err = service.GetRunModelInputs(ctx, owner, filter)
-	if err != nil || read.Selected == nil || read.Selected.RuntimeRevisionRef == "" || !bytes.Contains(read.Part, []byte(`"promptSnapshot"`)) {
+	if err != nil || read.Selected == nil || read.Selected.RuntimeRevisionRef == "" || !bytes.Contains(read.Part, []byte(`"promptSnapshot"`)) ||
+		!bytes.Contains(read.Part, []byte(`"contextSnapshot"`)) {
 		t.Fatalf("historical Kodex assembly was unavailable: %v", err)
 	}
 	if _, err := service.GetRunModelInputs(ctx, progress, filter); err == nil {

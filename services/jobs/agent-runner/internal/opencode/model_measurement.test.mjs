@@ -4,7 +4,7 @@ import { measuredModelRequest } from "./model_measurement.mjs";
 
 // Внешняя модель заменена контролируемым fetch только для проверки границ wrapper.
 // Отдельный native harness проверяет этот же hook внутри настоящего pinned OpenCode.
-async function fixture(api, send, run) {
+async function fixture(api, send, run, snapshot) {
   const keys = ["KODEX_MODEL_MEASUREMENT_URL", "KODEX_MCP_PROXY_TOKEN", "KODEX_NATIVE_REVISION"];
   const previous = Object.fromEntries(keys.map(key => [key, process.env[key]])), previousFetch = globalThis.fetch;
   const reports = [];
@@ -13,6 +13,7 @@ async function fixture(api, send, run) {
   process.env.KODEX_MCP_PROXY_TOKEN = "a".repeat(64);
   process.env.KODEX_NATIVE_REVISION = "b".repeat(64);
   globalThis.fetch = async (url, init) => {
+    if (new URL(url).pathname === "/model-inputs" && snapshot) return snapshot.handle(init);
     assert.equal(String(url), process.env.KODEX_MODEL_MEASUREMENT_URL);
     assert.equal(init.headers.Authorization, "Bearer " + "a".repeat(64));
     reports.push(JSON.parse(init.body));
@@ -20,7 +21,7 @@ async function fixture(api, send, run) {
   };
   try {
     const request = () => measuredModelRequest(send, "https://model.example.invalid/v1" + paths[api],
-      { method: "POST", headers: new Headers(), body: JSON.stringify({ model: "tiny", stream: true }) }, api, "COMPACTION");
+      { method: "POST", headers: new Headers(), body: JSON.stringify({ model: "tiny", stream: true }) }, api, "COMPACTION", snapshot?.body, snapshot ? "compaction" : undefined);
     await run(request,reports);
   } finally {
     globalThis.fetch = previousFetch;
@@ -72,4 +73,22 @@ test("oversized SSE не становится успешным полным из
   assert.equal(await(await request()).text(),content);assert.equal(reports.length,1);
   assert.equal(reports[0].outcome,"FAILED");assert.equal(reports[0].completeness,"PARTIAL");assert.equal(reports[0].ttft_ms,undefined);
  });
+});
+
+test("диагностика не удерживает терминальный ответ и измерение", {timeout: 2000}, async () => {
+  const sink = Promise.withResolvers();
+  let captureStarted = false;
+  try {
+    await fixture("CHAT_COMPLETIONS", async () => new Response("known answer"), async (request, reports) => {
+      const response = await request();
+      assert.equal(await response.text(), "known answer");
+      assert.equal(captureStarted, true);
+      assert.equal(reports.length, 1);
+    }, {
+      body: {messages: [{role: "user", content: "synthetic"}]},
+      handle: () => { captureStarted = true; return sink.promise; },
+    });
+  } finally {
+    sink.resolve(new Response(null, {status: 204}));
+  }
 });
