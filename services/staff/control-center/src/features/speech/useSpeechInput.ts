@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { usePlatformStore } from "@/features/platform/store";
 import { useSessionStore } from "@/features/session/store";
 import { readSpeechAvailability, transcribeAudio } from "@/shared/api/speech";
@@ -18,6 +18,10 @@ export function useSpeechInput(): void {
   let mounted = false;
   provide(voiceContextKey, {
     available,
+    unavailableReason: computed(() => {
+      const state = platform.bootstrap?.speechTranscription;
+      return state?.available === false ? state.reason : undefined;
+    }),
     transcribe(audio, signal) {
       if (!lease.available)
         throw new Error("Speech transcription eligibility expired");

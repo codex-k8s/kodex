@@ -191,6 +191,8 @@ function creationWorkspace() {
       nextTick,
       store,
       props: { live: true },
+      route: { fullPath: "/projects/project_one" },
+      requestedConversationRef: ref(null),
       assistantRuntimeState: ref("READY"),
       projectAssistantCanRun: ref(true),
       canCreateConversation: ref(true),

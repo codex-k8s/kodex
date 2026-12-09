@@ -41,7 +41,7 @@ import type {
   AssistantScope,
   ListAssistantConversationsResponse,
 } from "@/shared/api/generated/openapi/types.gen";
-import { asProblem, type AppProblem } from "@/shared/api/problem";
+import { asProblem, AppProblem } from "@/shared/api/problem";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 
 const realtimeHistoryPageLimit = 10;
@@ -109,6 +109,7 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
   let realtimeReadController: AbortController | undefined;
   let realtimeReadRevision = 0;
   let realtimeReadAgain = false;
+  let routedRef: string | null | undefined;
 
   const conversationCreationReady = computed(() => {
     if (
@@ -256,6 +257,7 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
   }
 
   function selectMatchingConversation(): void {
+    if (routedRef !== undefined) return;
     const currentContext = context.value;
     if (!currentContext) return;
     // Ручной выбор пользователя важнее контекста открытого экрана. Диалог
@@ -271,6 +273,67 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
       )?.ref ?? sortedConversations.value[0]?.ref;
   }
 
+  async function readRoutedConversation(
+    ref: string,
+    signal: AbortSignal,
+  ): Promise<AssistantConversation> {
+    const sourceProject = projectRef.value;
+    const assistantRef = activeAssistantRef.value;
+    const scope = assistantScope.value;
+    if (ref && assistantRef) {
+      for (const state of ["ACTIVE", "CLOSED", "ARCHIVED"] as const) {
+        const cursors = new Set<string>();
+        let cursor: string | undefined;
+        do {
+          const page = await readConversations(sourceProject, cursor, signal, {
+            query: ref,
+            state,
+            assistantScope: scope,
+            assistantRef,
+          });
+          const exact = page.items.find((item) => item.ref === ref);
+          if (
+            exact &&
+            exact.state === state &&
+            matchesAssistantPin(exact) &&
+            (!sourceProject || exact.projectRef === sourceProject)
+          )
+            return exact;
+          if (cursor) cursors.add(cursor);
+          cursor = page.nextPageToken;
+          if (cursor && (cursors.has(cursor) || cursors.size >= 5))
+            throw new AppProblem({
+              status: 502,
+              code: "INVALID_CATALOG_CURSOR",
+              retryable: true,
+              kind: "unavailable",
+            });
+        } while (cursor && !signal.aborted);
+      }
+    }
+    throw new AppProblem({
+      status: 404,
+      code: "NOT_FOUND",
+      retryable: false,
+      kind: "not-found",
+    });
+  }
+
+  function showRoutedConversation(conversation: AssistantConversation): void {
+    conversations.value = [
+      mergeConversation(selectedConversation.value, conversation, true),
+    ];
+    selectedRef.value = conversation.ref;
+  }
+
+  function leaveRoutedConversation(): void {
+    if (routedRef === undefined) return;
+    routedRef = undefined;
+    cancelReads();
+    conversations.value = [];
+    selectedRef.value = undefined;
+  }
+
   async function load(
     nextContext: AssistantContextDescriptor,
     nextProjectRef?: string,
@@ -280,8 +343,10 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
         ? assistantScope.value
         : restoreAssistantScope(nextProjectRef)
       : "SYSTEM",
+    conversationRef?: string | null,
   ): Promise<void> {
     cancelReads();
+    routedRef = conversationRef;
     const current = ++generation;
     const scopeChanged =
       projectRef.value !== nextProjectRef ||
@@ -303,12 +368,14 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
             )
           : undefined)
       : undefined;
-    if (scopeChanged) {
+    if (scopeChanged || routedRef !== undefined) {
       pendingCreatedConversationVersions.clear();
       conversations.value = [];
       selectedRef.value = undefined;
-      projectAssistant.value = undefined;
-      projectAssistantAgent.value = undefined;
+      if (scopeChanged) {
+        projectAssistant.value = undefined;
+        projectAssistantAgent.value = undefined;
+      }
       historyOwnerLoaded = false;
       historyReadDepth = 1;
     }
@@ -336,13 +403,26 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
           projectAssistantAgent.value = agent;
         } catch (error) {
           if (current !== generation) return;
-          if (asProblem(error).status !== 404) throw error;
+          if (asProblem(error).status !== 404 || conversationRef != null)
+            throw error;
           projectAssistant.value = undefined;
           projectAssistantAgent.value = undefined;
           conversations.value = [];
           selectedRef.value = undefined;
           return;
         }
+      }
+      if (routedRef !== undefined) {
+        historyQuery.value = "";
+        historyState.value = "ACTIVE";
+        const assistantValue = assistant.value ?? (await readAssistant(signal));
+        if (current !== generation) return;
+        assistant.value = assistantValue;
+        if (conversationRef != null) {
+          const exact = await readRoutedConversation(conversationRef, signal);
+          if (current === generation) showRoutedConversation(exact);
+        }
+        return;
       }
       const request = captureHistoryRequest(nextProjectRef);
       const [assistantValue, firstPage] = await Promise.all([
@@ -679,6 +759,21 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
   ): void {
     if (projectRef.value !== sourceProjectRef) return;
     if (assistantValue) assistant.value = assistantValue;
+    if (routedRef !== undefined) {
+      if (!routedRef || foregroundLoading.value || busy.value) return;
+      const incoming = values.find(
+        (item) =>
+          item.ref === routedRef &&
+          matchesAssistantPin(item) &&
+          (!sourceProjectRef || item.projectRef === sourceProjectRef),
+      );
+      if (incoming && selectedConversation.value?.state === incoming.state) {
+        showRoutedConversation(incoming);
+      } else {
+        refreshPartialHistory();
+      }
+      return;
+    }
     const scoped = sourceProjectRef
       ? values.filter((value) => value.projectRef === sourceProjectRef)
       : values;
@@ -811,6 +906,7 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
     const sourceAssistant = activeAssistantRef.value;
     const sourceProfile = projectAssistant.value?.ref;
     const retainedRef = selectedRef.value;
+    const exactRef = routedRef;
     const filter = {
       query: historyQuery.value,
       state: historyState.value,
@@ -839,6 +935,13 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
       problem.value = undefined;
     void (async () => {
       try {
+        if (exactRef !== undefined) {
+          if (exactRef) {
+            const exact = await readRoutedConversation(exactRef, signal);
+            if (isCurrent()) showRoutedConversation(exact);
+          }
+          return;
+        }
         const items = new Map<string, AssistantConversation>();
         const cursors = new Set<string>();
         let cursor: string | undefined;
@@ -1000,40 +1103,47 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
       selectedConversation.value.state !== "ACTIVE"
     )
       throw new Error("Assistant conversation is read-only");
+    if (routedRef != null && selectedConversation.value?.ref !== routedRef)
+      throw new Error("Requested assistant conversation is unavailable");
+    const currentProject = projectRef.value;
+    const currentScope = assistantScope.value;
+    const routeSelected = routedRef !== undefined;
+    const requestedContext =
+      (routeSelected ? selectedConversation.value?.context : undefined) ??
+      context.value;
+    if (!requestedContext) throw new Error("Assistant context is unavailable");
     await runMutation(async () => {
+      const current = generation;
       let conversation = selectedConversation.value;
       if (!conversation) {
-        if (!context.value) throw new Error("Assistant context is unavailable");
         conversation = await createConversation(
-          context.value,
-          projectRef.value,
-          assistantScope.value,
+          requestedContext,
+          currentProject,
+          currentScope,
         );
+        if (current !== generation) return;
+        if (
+          !matchesAssistantPin(conversation) ||
+          (currentProject && currentProject !== conversation.projectRef)
+        )
+          throw new Error("Created assistant conversation scope mismatch");
+        if (routeSelected) routedRef = conversation.ref;
         upsertConversation(conversation);
         pendingCreatedConversationVersions.set(
           conversation.ref,
           conversation.version,
         );
       }
-      if (!context.value) throw new Error("Assistant context is unavailable");
       if (sessionStorageBlocker.value)
         throw new Error("Assistant session storage is unavailable");
-      const appended = attachmentSetRef
-        ? await appendTurn(
-            conversation,
-            normalized,
-            context.value,
-            attachmentSetRef,
-            deliveryMode,
-          )
-        : await appendTurn(
-            conversation,
-            normalized,
-            context.value,
-            undefined,
-            deliveryMode,
-          );
-      upsertConversation(appended, false);
+      const appended = await appendTurn(
+        conversation,
+        normalized,
+        requestedContext,
+        attachmentSetRef,
+        deliveryMode,
+      );
+      if (current === generation) upsertConversation(appended, false);
     });
   }
 
@@ -1226,7 +1336,8 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
       const agent = await readProjectAssistantAgent(profile);
       if (isCurrentProfileScope()) projectAssistantAgent.value = agent;
     });
-    if (isCurrentProfileScope()) await load(targetContext, targetProject);
+    if (isCurrentProfileScope())
+      await load(targetContext, targetProject, true, "PROJECT", routedRef);
   }
 
   return {
@@ -1267,6 +1378,7 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
     setHistoryPageSize,
     cancelReads,
     load,
+    leaveRoutedConversation,
     setContext,
     applyRealtimeSnapshot,
     clearRealtimeState,

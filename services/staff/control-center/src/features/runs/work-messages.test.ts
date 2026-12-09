@@ -12,12 +12,13 @@ const view = vi.hoisted(() => ({
   list: vi.fn(),
   send: vi.fn(),
   cancel: vi.fn(),
+  preflight: vi.fn(),
 }));
 vi.mock("@/shared/api/generated/openapi/sdk.gen", () => ({
   listWorkMessages: view.list,
   sendWorkMessage: view.send,
   cancelWorkMessage: view.cancel,
-  preflightWorkMessageAttachments: vi.fn(),
+  preflightWorkMessageAttachments: view.preflight,
 }));
 vi.mock("@/shared/api/client", () => ({
   requestSignal: (signal: AbortSignal) => signal,
@@ -51,6 +52,40 @@ function message(rootRunRef: string): WorkMessage {
 }
 
 describe("Адресная доставка в чате", () => {
+  it("при пустом списке принимает выбор адресатов владельца и проверяет точный явный список", async () => {
+    view.list.mockResolvedValue({
+      data: { items: [] },
+      response: new Response(null, { status: 200 }),
+    });
+    const preview = { recipients: message("run_first").recipients };
+    view.preflight.mockReset().mockResolvedValue({ data: preview });
+    const scope = effectScope();
+    const chat = scope.run(() =>
+      useWorkMessages(
+        () => ({ owner: "owner_first", rootRunRef: "run_first" }),
+        () => false,
+      ),
+    );
+    if (!chat) throw new Error("Chat scope is unavailable");
+    const signal = new AbortController().signal;
+    try {
+      await expect(chat.preflight("STEER", [], signal)).resolves.toEqual(
+        preview,
+      );
+      await expect(
+        chat.preflight("STEER", ["ses_other"], signal),
+      ).rejects.toThrow("recipients changed");
+      view.preflight.mockResolvedValueOnce({
+        data: { recipients: [...preview.recipients, ...preview.recipients] },
+      });
+      await expect(chat.preflight("STEER", [], signal)).rejects.toThrow(
+        "recipients changed",
+      );
+    } finally {
+      scope.stop();
+    }
+  });
+
   it("при сетевом повторе сохраняет ключ и список адресатов, принятый при отправке", () => {
     const nextKey = vi
       .fn()

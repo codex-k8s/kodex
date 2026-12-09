@@ -6,6 +6,7 @@ import {
   FileStack,
   FolderKanban,
   Gauge,
+  GripVertical,
   Home,
   KeyRound,
   Layers3,
@@ -214,6 +215,112 @@ const pickedProject = computed(() =>
   pickerRef.value ? platform.projects[pickerRef.value] : undefined,
 );
 const sidebar = ref<HTMLElement>();
+const sidebarWidthMin = 264;
+const sidebarWidthMax = 448;
+const sidebarWidthStep = 12;
+const sidebarWidthDefault = 310;
+function clampSidebarWidth(width: number): number {
+  return Math.min(
+    sidebarWidthMax,
+    Math.max(sidebarWidthMin, Math.round(width)),
+  );
+}
+const sidebarWidthStorage: Pick<Storage, "getItem" | "setItem"> = {
+  getItem(key) {
+    try {
+      const current = window.sessionStorage.getItem(key);
+      if (current !== null) return current;
+    } catch {
+      // Настройка браузера остаётся доступной при запрете sessionStorage.
+    }
+    let initial = String(sidebarWidthDefault);
+    try {
+      initial = window.localStorage.getItem(key) ?? initial;
+    } catch {
+      // В приватном режиме сохраняем текущую ширину в памяти вкладки.
+    }
+    try {
+      window.sessionStorage.setItem(key, initial);
+    } catch {
+      // Ширина этой вкладки доступна до её закрытия.
+    }
+    return initial;
+  },
+  setItem(key, value) {
+    try {
+      window.sessionStorage.setItem(key, value);
+    } finally {
+      window.localStorage.setItem(key, value);
+    }
+  },
+};
+const sidebarWidth = useTabValue(
+  tabOwner,
+  () => "",
+  "navigation.width",
+  sidebarWidthDefault,
+  (value) =>
+    typeof value === "number" && Number.isFinite(value)
+      ? clampSidebarWidth(value)
+      : sidebarWidthDefault,
+  () => sidebarWidthStorage,
+);
+const sidebarDrag = ref<{
+  id: number;
+  owner: string;
+  startX: number;
+  startWidth: number;
+  width: number;
+}>();
+const displayedSidebarWidth = computed(
+  () => sidebarDrag.value?.width ?? sidebarWidth.value,
+);
+watch(tabOwner, () => {
+  sidebarDrag.value = undefined;
+});
+function startSidebarResize(event: PointerEvent): void {
+  if (
+    event.button !== 0 ||
+    !navigationReady.value ||
+    sidebarDrag.value ||
+    !(event.currentTarget instanceof HTMLElement)
+  )
+    return;
+  event.preventDefault();
+  event.currentTarget.focus({ preventScroll: true });
+  event.currentTarget.setPointerCapture(event.pointerId);
+  sidebarDrag.value = {
+    id: event.pointerId,
+    owner: tabOwner(),
+    startX: event.clientX,
+    startWidth: sidebarWidth.value,
+    width: sidebarWidth.value,
+  };
+}
+function moveSidebarResize(event: PointerEvent): void {
+  const drag = sidebarDrag.value;
+  if (!drag || drag.id !== event.pointerId) return;
+  drag.width = clampSidebarWidth(drag.startWidth + event.clientX - drag.startX);
+}
+function finishSidebarResize(event: PointerEvent, commit: boolean): void {
+  const drag = sidebarDrag.value;
+  if (!drag || drag.id !== event.pointerId) return;
+  if (commit && drag.owner === tabOwner()) sidebarWidth.value = drag.width;
+  sidebarDrag.value = undefined;
+}
+function keyboardSidebarResize(event: KeyboardEvent): void {
+  if (!navigationReady.value || sidebarDrag.value) return;
+  const widths: Partial<Record<string, number>> = {
+    ArrowLeft: sidebarWidth.value - sidebarWidthStep,
+    ArrowRight: sidebarWidth.value + sidebarWidthStep,
+    Home: sidebarWidthMin,
+    End: sidebarWidthMax,
+  };
+  const target = widths[event.key];
+  if (typeof target !== "number") return;
+  event.preventDefault();
+  sidebarWidth.value = clampSidebarWidth(target);
+}
 const sidebarScope = () =>
   JSON.stringify([navigationMode.value, pickerRef.value]);
 const sidebarScroll = useTabValue(
@@ -258,9 +365,13 @@ function rememberSidebarScroll(): void {
   if (!pendingSidebarScroll && sidebar.value)
     sidebarScroll.value = sidebar.value.scrollTop;
 }
+const chatLaunch = computed(
+  () => route.name === "new-run" && route.query.chat === "1",
+);
 const fullBleedRunWorkspace = computed(
   () =>
     embeddedAssistant.value ||
+    chatLaunch.value ||
     route.name === "run" ||
     route.name === "project-run",
 );
@@ -749,7 +860,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app-shell" @keydown.esc="mobileOpen = false">
+  <div
+    class="app-shell"
+    :style="{ '--sidebar-width': `${displayedSidebarWidth}px` }"
+    @keydown.esc="mobileOpen = false"
+  >
     <a class="skip-link" href="#main-content">{{
       $t("common.skipToContent")
     }}</a>
@@ -1029,13 +1144,38 @@ onBeforeUnmount(() => {
         </RouterLink>
       </div>
     </aside>
+    <div
+      v-if="navigationReady"
+      class="sidebar-resize"
+      :class="{ 'sidebar-resize--active': sidebarDrag }"
+      role="separator"
+      aria-orientation="vertical"
+      :aria-label="$t('chatNavigation.sidebarWidth')"
+      aria-controls="primary-navigation"
+      :aria-valuemin="sidebarWidthMin"
+      :aria-valuemax="sidebarWidthMax"
+      :aria-valuenow="displayedSidebarWidth"
+      tabindex="0"
+      @pointerdown="startSidebarResize"
+      @pointermove="moveSidebarResize"
+      @pointerup="finishSidebarResize($event, true)"
+      @pointercancel="finishSidebarResize($event, false)"
+      @lostpointercapture="finishSidebarResize($event, false)"
+      @keydown="keyboardSidebarResize"
+    >
+      <GripVertical :size="14" aria-hidden="true" />
+    </div>
 
     <div
       id="main-content"
       class="app-content"
       :class="{ 'app-content--run-workspace': fullBleedRunWorkspace }"
     >
-      <nav class="breadcrumbs" :aria-label="$t('app.breadcrumbs')">
+      <nav
+        v-if="!embeddedAssistant && !chatLaunch"
+        class="breadcrumbs"
+        :aria-label="$t('app.breadcrumbs')"
+      >
         <ol>
           <li v-for="item in breadcrumbs" :key="`${item.path}:${item.label}`">
             <RouterLink v-if="item.path" :to="item.path" :title="item.label">{{
@@ -1101,6 +1241,44 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.sidebar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-gutter: stable;
+}
+.sidebar-resize {
+  position: fixed;
+  inset-block: var(--topbar-height) 0;
+  inset-inline-start: var(--sidebar-width);
+  z-index: 21;
+  display: grid;
+  place-items: center;
+  width: 10px;
+  color: var(--subtle);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.sidebar-resize > svg {
+  padding-block: 4px;
+  box-sizing: content-box;
+  pointer-events: none;
+  transform: translateX(-4px);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.sidebar-resize:hover > svg,
+.sidebar-resize--active > svg,
+.sidebar-resize:focus-visible > svg {
+  color: var(--accent-strong);
+  border-color: var(--accent);
+}
+@media (max-width: 900px) {
+  .sidebar-resize {
+    display: none;
+  }
+}
 .app-navigation-mode {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -11,7 +11,12 @@ import { createI18n } from "vue-i18n";
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
-import type { OwnerGate, Run } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  LogicalWorkSession,
+  OwnerGate,
+  Run,
+  WorkMessageMode,
+} from "@/shared/api/generated/openapi/types.gen";
 import RunPage from "./RunPage.vue";
 
 const {
@@ -19,11 +24,15 @@ const {
   loadAttachmentEligibility,
   readLogicalChat,
   readChatRecipient,
+  preflightWorkMessages,
+  sendWorkMessage,
 } = vi.hoisted(() => ({
   loadAssignedAgent: vi.fn(),
   loadAttachmentEligibility: vi.fn(),
   readLogicalChat: vi.fn(),
   readChatRecipient: vi.fn(),
+  preflightWorkMessages: vi.fn(),
+  sendWorkMessage: vi.fn(),
 }));
 vi.mock("@/features/agents/catalog/api", () => ({ loadAssignedAgent }));
 vi.mock("@/features/new-run/attachment-eligibility", () => ({
@@ -33,6 +42,23 @@ vi.mock("@/features/runs/logical-chat", () => ({
   readLogicalChat,
   readChatRecipient,
 }));
+vi.mock("@/features/runs/work-messages", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/features/runs/work-messages")>();
+  const { ref } = await import("vue");
+  return {
+    ...actual,
+    useWorkMessages: () => ({
+      items: ref([]),
+      busy: ref(false),
+      problem: ref(),
+      preflight: preflightWorkMessages,
+      send: sendWorkMessage,
+      refresh: vi.fn(),
+      cancel: vi.fn(),
+    }),
+  };
+});
 
 const disposers: Array<() => void> = [];
 afterEach(() => {
@@ -40,6 +66,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 async function page(runState: Run["state"] = "SUCCEEDED") {
+  preflightWorkMessages.mockReset().mockResolvedValue({ recipients: [] });
+  sendWorkMessage.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
@@ -96,6 +124,7 @@ async function page(runState: Run["state"] = "SUCCEEDED") {
     turn: Ref<string>;
     busy: Ref<boolean>;
     canAttachToTurn: Ref<boolean>;
+    addressedRecipients: Ref<LogicalWorkSession[]>;
     continuationNotice: Ref<{ message: string; action: string } | undefined>;
     startAgain: Ref<{ path: object; label: string } | undefined>;
     staleEnvironmentLink: Ref<object | undefined>;
@@ -105,6 +134,8 @@ async function page(runState: Run["state"] = "SUCCEEDED") {
       { finalize(): Promise<string>; clear(): void } | undefined
     >;
     continueRun(): Promise<void>;
+    submitChat(mode?: WorkMessageMode): Promise<void>;
+    addRecipient(sessionRef: string): Promise<void>;
     comments: Ref<Record<string, string>>;
     gateAttachmentComposers: Map<
       string,
@@ -157,6 +188,77 @@ it("обновляет авторитетные nextActions при открыт�
   state.openActivity();
 
   await vi.waitFor(() => expect(loadRun).toHaveBeenCalledWith("run_one"));
+});
+
+it("фиксирует по одному адресату на сотрудника и сохраняет явную старую сессию", async () => {
+  const { state, router } = await page("RUNNING");
+  const session = (
+    sessionRef: string,
+    agentRef: string,
+    second: string,
+  ): LogicalWorkSession => ({
+    sessionRef,
+    agentRef,
+    runRef: `run_${sessionRef}`,
+    title: "Сотрудник",
+    state: "RUNNING",
+    lastUsedAt: `2026-12-09T12:00:${second}Z`,
+  });
+  const recent = session("ses_recent", "agt_one", "30");
+  const old = session("ses_older", "agt_one", "10");
+  const other = session("ses_other", "agt_two", "20");
+  readLogicalChat.mockResolvedValue({
+    work: {
+      rootRunRef: "run_one",
+      executionRootRefs: ["run_one"],
+      sessions: [recent, other, old],
+    },
+    executions: [],
+  });
+  preflightWorkMessages.mockResolvedValue({
+    recipients: [recent, other].map(({ sessionRef, title }) => ({
+      sessionRef,
+      title,
+      state: "ACCEPTED",
+    })),
+  });
+  await router.replace({ query: { chat: "1" } });
+  await vi.waitFor(() =>
+    expect(
+      state.addressedRecipients.value.map((entry) => entry.sessionRef),
+    ).toEqual([recent.sessionRef, other.sessionRef]),
+  );
+  expect(preflightWorkMessages).toHaveBeenCalledExactlyOnceWith(
+    "STEER",
+    [],
+    expect.any(AbortSignal),
+  );
+  state.turn.value = "Общий текст";
+  await state.submitChat();
+  expect(sendWorkMessage).toHaveBeenCalledWith(
+    "STEER",
+    "Общий текст",
+    [recent.sessionRef, other.sessionRef],
+    expect.any(String),
+    undefined,
+  );
+
+  await state.addRecipient(recent.sessionRef);
+  await state.addRecipient(old.sessionRef);
+  await state.addRecipient(other.sessionRef);
+  expect(
+    state.addressedRecipients.value.map((entry) => entry.sessionRef),
+  ).toEqual([old.sessionRef, other.sessionRef]);
+  await router.replace({ query: { chat: "1", sessionRef: old.sessionRef } });
+  await vi.waitFor(() =>
+    expect(state.addressedRecipients.value).toEqual([old]),
+  );
+  expect(readChatRecipient).toHaveBeenCalledWith(
+    expect.any(Object),
+    old.sessionRef,
+    "org_synthetic",
+    expect.any(AbortSignal),
+  );
 });
 
 it.each([

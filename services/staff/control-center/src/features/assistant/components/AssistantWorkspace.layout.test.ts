@@ -586,7 +586,10 @@ describe("AssistantWorkspace layout", () => {
       template.indexOf("</footer>"),
     );
 
-    expect(attachmentComposer).toContain(':project-ref="projectRef"');
+    expect(attachmentComposer).toContain(':project-ref="attachmentProjectRef"');
+    expect(source).toContain(
+      "store.selectedConversation?.projectRef ?? props.projectRef",
+    );
     expect(attachmentComposer).toContain('purpose="ASSISTANT_MESSAGE"');
   });
 
@@ -696,9 +699,9 @@ describe("AssistantWorkspace layout", () => {
     expect(loader).toContain(
       "store.setContext(props.context, props.projectRef, scope)",
     );
-    expect(loader).toContain(
-      'if (props.routeScope || store.assistantScope === "PROJECT")',
-    );
+    expect(loader).toContain("if (props.routeScope)");
+    expect(loader).toContain("requestedConversationRef.value");
+    expect(loader).toContain('if (store.assistantScope === "PROJECT")');
     expect(loader).toContain(
       "void store.load(props.context, props.projectRef, true, scope)",
     );

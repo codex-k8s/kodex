@@ -74,7 +74,7 @@ describe("закрепления в навигации", () => {
       const pins = scope.run(() => useChatPins(() => "owner_fixture"));
       if (!pins) throw new Error("Missing pin scope");
       await vi.waitFor(() => expect(pins.page.value?.version).toBe(3));
-      pins.move(branch, -1);
+      const moving = pins.move(branch, -1);
       expect(pins.page.value?.items).toEqual([work, branch]);
       expect(replaceChatPins).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -102,6 +102,7 @@ describe("закрепления в навигации", () => {
         }),
       );
       complete(result({ version: 4, items: [branch, work] }));
+      await moving;
       await vi.waitFor(() => expect(pins.page.value?.version).toBe(4));
       expect(pins.page.value?.items).toEqual([branch, work]);
     } finally {

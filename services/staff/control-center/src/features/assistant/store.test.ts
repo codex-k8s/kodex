@@ -198,6 +198,94 @@ describe("assistant workspace store", () => {
     turns: [],
   });
 
+  it("открывает черновик без выбора, owner-чтения списка справа или создания диалога", async () => {
+    const store = useAssistantStore();
+    readAssistantMock.mockResolvedValue(systemAssistant());
+    await store.load(context, undefined, true, "SYSTEM", null);
+    store.applyRealtimeSnapshot(systemAssistant(), [conversation()]);
+    expect(store.selectedConversation).toBeUndefined();
+    expect(store.conversations).toEqual([]);
+    expect(readConversationsMock).not.toHaveBeenCalled();
+    expect(createConversationMock).not.toHaveBeenCalled();
+
+    const created = { ...conversation(), projectRef: undefined };
+    createConversationMock.mockResolvedValue(created);
+    appendTurnMock.mockResolvedValue({ ...created, version: 3 });
+    await store.send("Первое сообщение");
+    expect(createConversationMock).toHaveBeenCalledOnce();
+    expect(appendTurnMock).toHaveBeenCalledWith(
+      created,
+      "Первое сообщение",
+      context,
+      undefined,
+      "QUEUE",
+    );
+    expect(store.selectedConversation?.ref).toBe(created.ref);
+  });
+
+  it("разрешает exact проектный диалог через owner с его pin и отправляет в сохранённом контексте", async () => {
+    const savedContext = {
+      ...context,
+      route: "/projects/prj_sales/agents/agt_sales",
+      entityKind: "AGENT",
+      entityRef: "agt_sales",
+    };
+    const exact = { ...projectConversation(), context: savedContext };
+    const other = { ...exact, ref: `${exact.ref}_different` };
+    readAssistantMock.mockResolvedValue(systemAssistant());
+    readProjectAssistantMock.mockResolvedValue(profile);
+    readProjectAssistantAgentMock.mockResolvedValue(projectAgent);
+    readConversationsMock
+      .mockResolvedValueOnce({ items: [other], nextPageToken: "page2" })
+      .mockResolvedValueOnce({ items: [exact] });
+    appendTurnMock.mockResolvedValue({ ...exact, version: 3 });
+    const store = useAssistantStore();
+    await store.load(context, profile.projectRef, true, "PROJECT", exact.ref);
+
+    expect(store.conversations.map((item) => item.ref)).toEqual([exact.ref]);
+    expect(readConversationsMock).toHaveBeenLastCalledWith(
+      profile.projectRef,
+      "page2",
+      expect.any(AbortSignal),
+      {
+        query: exact.ref,
+        state: "ACTIVE",
+        assistantScope: "PROJECT",
+        assistantRef: profile.agentRef,
+      },
+    );
+    await store.send("Продолжение");
+    expect(appendTurnMock).toHaveBeenCalledWith(
+      exact,
+      "Продолжение",
+      savedContext,
+      undefined,
+      "QUEUE",
+    );
+    expect(createConversationMock).not.toHaveBeenCalled();
+  });
+
+  it("не принимает неподходящий диалог и поздний ответ после возврата к черновику", async () => {
+    readAssistantMock.mockResolvedValue(systemAssistant());
+    const exact = conversation();
+    const wrong = { ...exact, assistantScope: "PROJECT" };
+    readConversationsMock.mockResolvedValue({ items: [wrong] });
+    const store = useAssistantStore();
+    await store.load(context, undefined, true, "SYSTEM", exact.ref);
+    expect(store.problem?.status).toBe(404);
+    await expect(store.send("Текст")).rejects.toThrow("unavailable");
+    expect(createConversationMock).not.toHaveBeenCalled();
+    const stale = deferred<ListAssistantConversationsResponse>();
+    readConversationsMock.mockReturnValueOnce(stale.promise);
+    const loading = store.load(context, undefined, true, "SYSTEM", exact.ref);
+    await Promise.resolve();
+    await store.load(context, undefined, true, "SYSTEM", null);
+    stale.resolve({ items: [exact] });
+    await loading;
+    expect(store.selectedConversation).toBeUndefined();
+    expect(store.problem).toBeUndefined();
+  });
+
   it("разрешает новый диалог при фоновой сверке старой страницы, не подтверждая выбранное сообщение", async () => {
     const selected = projectConversation();
     const older = { ...selected, ref: "cnv_older_project" };

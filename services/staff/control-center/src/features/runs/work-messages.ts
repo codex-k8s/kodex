@@ -306,9 +306,11 @@ export function useWorkMessages(
     );
     if (
       !data.reason &&
-      (admitted.size !== sessionRefs.length ||
-        data.recipients.length !== sessionRefs.length ||
-        sessionRefs.some((ref) => !admitted.has(ref)))
+      (admitted.size !== data.recipients.length ||
+        admitted.size > 50 ||
+        (sessionRefs.length > 0 &&
+          (admitted.size !== sessionRefs.length ||
+            sessionRefs.some((ref) => !admitted.has(ref)))))
     )
       throw new Error("Work attachment preflight recipients changed");
     return data;

@@ -8,6 +8,7 @@ const emit = defineEmits<{ toggle: [] }>();
 <template>
   <button
     class="icon-button chat-pin-button"
+    :class="{ 'chat-pin-button--available': !pinned }"
     type="button"
     :disabled="disabled"
     :aria-label="
@@ -33,5 +34,14 @@ const emit = defineEmits<{ toggle: [] }>();
   width: 23px;
   min-height: 28px;
   padding: 0;
+}
+.chat-pin-button--available {
+  opacity: 0;
+  pointer-events: none;
+}
+:global(.chat-pin-reveal:hover .chat-pin-button--available),
+:global(.chat-pin-reveal:focus-within .chat-pin-button--available) {
+  opacity: 1;
+  pointer-events: auto;
 }
 </style>

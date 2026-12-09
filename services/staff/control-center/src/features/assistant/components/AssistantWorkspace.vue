@@ -2,8 +2,6 @@
 import { createRuntimeResourceCatalogs } from "@/features/runtime/resource-catalog-api";
 import {
   Activity,
-  ArrowUp,
-  Bot,
   Check,
   ChevronDown,
   EllipsisVertical,
@@ -13,17 +11,16 @@ import {
   Pencil,
   Plus,
   RotateCcw,
-  Send,
   Settings,
   Sparkles,
   Square,
   Zap,
   Trash2,
-  UserRound,
   X,
 } from "@lucide/vue";
 import {
   computed,
+  inject,
   nextTick,
   onBeforeUnmount,
   onMounted,
@@ -140,6 +137,12 @@ import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
 import ChatComposer from "@/shared/ui/ChatComposer.vue";
+import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
+import { chatAgentAvatarLookup } from "@/shared/lib/avatar";
+import {
+  assistantChatPath,
+  assistantChatSelection,
+} from "@/features/assistant/chat-route";
 import { tabOwnerKey, useTabValue } from "@/shared/lib/tab-state";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import { runPath } from "@/shared/routes";
@@ -192,6 +195,23 @@ const route = useRoute();
 const router = useRouter();
 const assistantFormActive = computed(() => route.query.assistantForm === "1");
 const store = useAssistantStore();
+const lookupAvatar = inject(chatAgentAvatarLookup, () => undefined);
+const systemAvatar = ref<{ agentRef: string; path?: string }>();
+const assistantName = computed(() =>
+  props.routeScope === "PROJECT" || store.assistantScope === "PROJECT"
+    ? (store.projectAssistant?.name ?? t("assistant.projectProfile.title"))
+    : (store.assistant?.name ?? "Kodex"),
+);
+const assistantAvatar = computed(() => {
+  const agent = store.projectAssistantAgent;
+  if (agent?.ref && agent.ref === store.activeAssistantRef)
+    return agent.avatar?.contentPath ?? agent.avatarUrl;
+  if (systemAvatar.value?.agentRef === store.activeAssistantRef)
+    return systemAvatar.value?.path;
+  return store.activeAssistantRef
+    ? lookupAvatar(store.activeAssistantRef)
+    : undefined;
+});
 const titleFieldName = `assistant-conversation-title-${useId()}`;
 const platform = usePlatformStore();
 const realtime = useRealtimeStore();
@@ -426,6 +446,9 @@ const emptyAttachments: AttachmentComposerState = {
 };
 const attachmentState = ref(emptyAttachments);
 const artifactCapability = "platform.artifact.manage";
+const attachmentProjectRef = computed(
+  () => store.selectedConversation?.projectRef ?? props.projectRef,
+);
 const systemAttachmentOwner = computed(() => {
   const identity = platform.bootstrap;
   const assistant = store.assistant;
@@ -439,7 +462,7 @@ const systemAttachmentOwner = computed(() => {
   return JSON.stringify([
     identity.organizationRef,
     identity.currentUser.ref,
-    props.projectRef,
+    attachmentProjectRef.value,
     assistant.ref,
     assistant.version,
   ]);
@@ -463,6 +486,11 @@ watch(
           signal: requestSignal(controller.signal),
         }),
       );
+      if (!controller.signal.aborted && agent.ref === ref && agent.system)
+        systemAvatar.value = {
+          agentRef: agent.ref,
+          path: agent.avatar?.contentPath ?? agent.avatarUrl,
+        };
       eligible =
         agent.ref === ref &&
         agent.system &&
@@ -471,7 +499,7 @@ watch(
           (capability) => capability.key === artifactCapability,
         );
     } catch {
-      // Текст остаётся доступен, пока право работы с файлами не подтверждено.
+      if (!controller.signal.aborted) systemAvatar.value = undefined;
     }
     if (!controller.signal.aborted)
       eligibleSystemAttachmentOwner.value = eligible ? owner : "";
@@ -546,7 +574,8 @@ const checkedContext = computed(() => {
   return !store.loading &&
     !store.problem &&
     conversation &&
-    conversationMatchesContext(conversation, props.context)
+    (props.routeScope ||
+      conversationMatchesContext(conversation, props.context))
     ? conversation.context
     : undefined;
 });
@@ -575,6 +604,8 @@ const contextTitle = computed(() => {
   ) {
     return t(`managed.kinds.${kind}`);
   }
+  if (props.routeScope)
+    return checkedContext.value?.entityName || props.context.entityName;
   const routeLabelKey = assistantContextRouteLabelKey(route.name);
   return assistantContextTitle(
     props.context,
@@ -668,6 +699,9 @@ const canCreateConversation = computed(() =>
     : assistantRuntimeState.value === "READY" &&
       Boolean(store.assistant?.nextActions.includes("CREATE_CONVERSATION")),
 );
+const requestedConversationRef = computed(() =>
+  props.routeScope ? assistantChatSelection(route.query.conversationRef) : null,
+);
 const canSend = computed(
   () =>
     props.live &&
@@ -676,6 +710,8 @@ const canSend = computed(
     !startingConversation.value &&
     assistantRuntimeState.value === "READY" &&
     !store.sessionStorageBlocker &&
+    (requestedConversationRef.value === null ||
+      store.selectedConversation?.ref === requestedConversationRef.value) &&
     (store.assistantScope === "PROJECT"
       ? projectAssistantCanRun.value
       : Boolean(store.assistant?.nextActions.includes("ADD_TURN"))) &&
@@ -706,6 +742,8 @@ const composerDisabled = computed(
         store.assistantScope !== props.routeScope ||
         (store.loading && !store.historyRefreshing)),
     ) ||
+    (requestedConversationRef.value !== null &&
+      store.selectedConversation?.ref !== requestedConversationRef.value) ||
     store.selectedConversation?.state === "ARCHIVED" ||
     store.selectedConversation?.state === "CLOSED",
 );
@@ -751,8 +789,8 @@ const contextIdentity = computed(() =>
 );
 const currentDraftKey = computed(
   () =>
-    store.selectedRef ??
-    `${store.assistantScope}:${store.activeAssistantRef ?? "unconfigured"}:context:${contextIdentity.value}`,
+    (props.routeScope ? requestedConversationRef.value : store.selectedRef) ??
+    `${props.routeScope ?? store.assistantScope}:${store.activeAssistantRef ?? "unconfigured"}:context:${contextIdentity.value}`,
 );
 const draftOwner = () => {
   const bootstrap = platform.bootstrap;
@@ -949,9 +987,19 @@ function hydrateFromRealtimeSnapshot(): boolean {
 }
 
 function loadWorkspace(scope = props.routeScope): void {
-  if (props.routeScope && !draftOwner()) return;
+  if (props.routeScope) {
+    if (!draftOwner()) return;
+    void store.load(
+      props.context,
+      props.projectRef,
+      true,
+      props.routeScope,
+      requestedConversationRef.value,
+    );
+    return;
+  }
   store.setContext(props.context, props.projectRef, scope);
-  if (props.routeScope || store.assistantScope === "PROJECT") {
+  if (store.assistantScope === "PROJECT") {
     void store.load(props.context, props.projectRef, true, scope);
   } else hydrateFromRealtimeSnapshot();
 }
@@ -1123,6 +1171,10 @@ function chooseConversation(ref?: string): void {
 
 async function startConversation(): Promise<void> {
   if (!canStartConversation.value) return;
+  if (props.routeScope) {
+    await openAssistantDraft();
+    return;
+  }
   startingConversation.value = true;
   const generation = prefillGeneration.value;
   const isCurrent = () => open.value && generation === prefillGeneration.value;
@@ -1139,6 +1191,15 @@ async function startConversation(): Promise<void> {
   }
   await nextTick();
   if (isCurrent()) composer.value?.focus();
+}
+
+async function openAssistantDraft(): Promise<void> {
+  if (!props.routeScope) return;
+  const path = assistantChatPath(props.routeScope, props.projectRef);
+  if (route.fullPath !== path) await router.push(path);
+  else loadWorkspace();
+  await nextTick();
+  composer.value?.focus();
 }
 
 function updateMessage(value: string): void {
@@ -1241,6 +1302,8 @@ async function moveConversationToTrash(
     titleEditing.value = false;
     openPlanRef.value = undefined;
     attachmentComposer.value?.clear();
+    if (props.routeScope && requestedConversationRef.value === conversation.ref)
+      await openAssistantDraft();
   }
 }
 
@@ -1248,7 +1311,12 @@ async function restoreConversationFromTrash(
   conversation: NonNullable<typeof store.selectedConversation>,
 ): Promise<void> {
   openConversationMenu.value = undefined;
-  await handleStoreMutation(() => store.restoreFromTrash(conversation));
+  if (
+    (await handleStoreMutation(() => store.restoreFromTrash(conversation))) &&
+    props.routeScope &&
+    requestedConversationRef.value === conversation.ref
+  )
+    loadWorkspace();
 }
 
 async function purgeConversationFromTrash(
@@ -1263,8 +1331,11 @@ async function purgeConversationFromTrash(
     }))
   )
     return;
-  if (await handleStoreMutation(() => store.purgeFromTrash(conversation)))
+  if (await handleStoreMutation(() => store.purgeFromTrash(conversation))) {
     writeMessageDraft(conversation.ref, "");
+    if (props.routeScope && requestedConversationRef.value === conversation.ref)
+      await openAssistantDraft();
+  }
 }
 
 async function emptyConversationTrash(): Promise<void> {
@@ -1298,6 +1369,9 @@ async function send(
   const draftKey = currentDraftKey.value;
   const owner = draftOwner();
   const generation = prefillGeneration.value;
+  const scope = props.routeScope;
+  const isNewRoutedDialogue = scope && requestedConversationRef.value === null;
+  const originPath = route.fullPath;
   const isCurrent = () =>
     open.value &&
     owner === draftOwner() &&
@@ -1323,8 +1397,25 @@ async function send(
   writeMessageDraft(draftKey, "");
   if (!isCurrent()) return;
   attachmentComposer.value?.clear();
+  if (
+    isNewRoutedDialogue &&
+    route.fullPath === originPath &&
+    store.selectedConversation
+  ) {
+    await router.push(
+      assistantChatPath(
+        scope,
+        props.projectRef,
+        store.selectedConversation.ref,
+      ),
+    );
+  }
   await nextTick();
-  if (isCurrent()) {
+  if (
+    isCurrent() ||
+    (isNewRoutedDialogue &&
+      route.query.conversationRef === store.selectedConversation?.ref)
+  ) {
     scrollToLatest();
     composer.value?.focus();
   }
@@ -1341,8 +1432,10 @@ function openAssistantSettings(): void {
 }
 
 async function prepareEnvironmentResourceNavigation(): Promise<boolean> {
-  await close();
-  if (open.value) return false;
+  if (!props.routeScope) {
+    await close();
+    if (open.value) return false;
+  }
   settingsOpen.value = false;
   return true;
 }
@@ -1377,8 +1470,10 @@ async function openProjectAssistantEditor(tab = "instructions"): Promise<void> {
   const profile = store.projectAssistant;
   if (!profile) return;
   settingsOpen.value = false;
-  await close();
-  if (open.value) return;
+  if (!props.routeScope) {
+    await close();
+    if (open.value) return;
+  }
   void router.push({
     name: "agent",
     params: { projectRef: profile.projectRef, agentRef: profile.agentRef },
@@ -1390,8 +1485,10 @@ async function openAssistantTurnRun(runRef: string): Promise<void> {
   const conversation = store.selectedConversation;
   if (!conversation?.turns.some((turn) => turn.runRef === runRef)) return;
   const target = runPath(runRef, conversation.projectRef);
-  await close();
-  if (open.value) return;
+  if (!props.routeScope) {
+    await close();
+    if (open.value) return;
+  }
   await router.push(target);
 }
 
@@ -1402,7 +1499,8 @@ async function saveAssistantInstructions(): Promise<void> {
   settingsProblem.value = undefined;
   try {
     await platform.updateAssistantInstructions(assistantInstructions.value);
-    await store.load(props.context, props.projectRef, false);
+    if (props.routeScope) loadWorkspace();
+    else await store.load(props.context, props.projectRef, false);
   } catch (error) {
     settingsProblem.value = error instanceof AppProblem ? error : undefined;
     if (!(error instanceof AppProblem)) throw error;
@@ -1784,9 +1882,19 @@ function documentPointerDown(event: PointerEvent): void {
 }
 
 watch(
-  [contextIdentity, () => props.routeScope, draftOwner],
-  ([, scope, owner], [, previousScope, previousOwner]) => {
-    if (previousOwner && owner !== previousOwner) store.clearRealtimeState();
+  [
+    contextIdentity,
+    () => props.routeScope,
+    draftOwner,
+    requestedConversationRef,
+  ],
+  ([, scope, owner, ref], [, previousScope, previousOwner, previousRef]) => {
+    if (ref !== previousRef) ++prefillGeneration.value;
+    if (previousOwner && owner !== previousOwner) {
+      store.clearRealtimeState();
+      systemAvatar.value = undefined;
+    }
+    if (previousScope && !scope) store.leaveRoutedConversation();
     pendingProjectMove.value = undefined;
     contextOpen.value = false;
     integrationImportOpen.value = false;
@@ -1873,7 +1981,7 @@ watch(
     chatFollowing.value = true;
     chatUnread.value = false;
     expandedHistoryMessages.value = {};
-    if (store.selectedConversation?.ref)
+    if (!props.routeScope && store.selectedConversation?.ref)
       persistAssistantConversationRef(
         store.projectRef,
         store.selectedConversation.ref,
@@ -2000,7 +2108,10 @@ onBeforeUnmount(() => {
   <div
     v-if="open"
     class="assistant-overlay"
-    :class="{ 'assistant-overlay--embedded': embedded }"
+    :class="{
+      'assistant-overlay--embedded': embedded,
+      'assistant-overlay--routed': routeScope,
+    }"
     role="presentation"
     :inert="
       integrationImportOpen ||
@@ -2040,19 +2151,19 @@ onBeforeUnmount(() => {
       @keydown="handleKeydown"
     >
       <header class="assistant-drawer__header">
-        <span class="assistant-drawer__mark" aria-hidden="true">
-          <Bot :size="21" />
-        </span>
+        <ChatAvatar
+          class="assistant-drawer__mark"
+          :name="assistantName"
+          :image-url="assistantAvatar"
+        />
         <div class="assistant-drawer__identity">
-          <strong>{{
-            store.assistantScope === "PROJECT"
-              ? (store.projectAssistant?.name ??
-                $t("assistant.projectProfile.title"))
-              : "Kodex"
-          }}</strong>
-          <span>{{ contextTitle }}</span>
+          <strong>{{ assistantName }}</strong>
+          <span v-if="contextTitle">{{ contextTitle }}</span>
         </div>
-        <label v-if="projectRef" class="assistant-scope-selector">
+        <label
+          v-if="projectRef && !routeScope"
+          class="assistant-scope-selector"
+        >
           <span class="sr-only">{{
             $t("assistant.projectProfile.scopeLabel")
           }}</span>
@@ -2087,7 +2198,7 @@ onBeforeUnmount(() => {
           <Plus :size="19" aria-hidden="true" />
           <span>{{ $t("assistant.newConversation") }}</span>
         </button>
-        <div ref="historyMenu" class="assistant-history">
+        <div v-if="!routeScope" ref="historyMenu" class="assistant-history">
           <button
             class="icon-button assistant-history__toggle"
             type="button"
@@ -2176,6 +2287,7 @@ onBeforeUnmount(() => {
       </header>
 
       <nav
+        v-if="!routeScope"
         ref="desktopHistory"
         class="assistant-conversation-sidebar"
         :aria-label="$t('assistant.history')"
@@ -2358,6 +2470,7 @@ onBeforeUnmount(() => {
             </p>
             <button
               type="button"
+              v-if="!routeScope || contextTitle"
               class="assistant-context-strip"
               :aria-label="$t('assistant.context')"
               :aria-expanded="contextOpen"
@@ -2392,7 +2505,7 @@ onBeforeUnmount(() => {
               <template #header
                 ><strong>{{ contextTitle }}</strong></template
               >
-              <p>{{ context.route }}</p>
+              <p v-if="!routeScope">{{ context.route }}</p>
               <p v-if="checkedContext" class="assistant-context-details">
                 <span v-if="checkedContextKind">{{
                   $t(`assistant.contextKind.${checkedContextKind}`)
@@ -2473,7 +2586,39 @@ onBeforeUnmount(() => {
                 >
                   <Trash2 :size="16" />
                 </button>
-                <StatusBadge v-else :state="store.selectedConversation.state" />
+                <template v-else>
+                  <StatusBadge :state="store.selectedConversation.state" />
+                  <button
+                    v-if="
+                      routeScope &&
+                      store.selectedConversation.state === 'ARCHIVED'
+                    "
+                    type="button"
+                    class="icon-button"
+                    :aria-label="$t('assistant.restoreConversation')"
+                    :title="$t('assistant.restoreConversation')"
+                    @click="
+                      restoreConversationFromTrash(store.selectedConversation)
+                    "
+                  >
+                    <RotateCcw :size="16" aria-hidden="true" />
+                  </button>
+                  <button
+                    v-if="
+                      routeScope &&
+                      store.selectedConversation.state === 'ARCHIVED'
+                    "
+                    type="button"
+                    class="icon-button"
+                    :aria-label="$t('assistant.purgeConversation')"
+                    :title="$t('assistant.purgeConversation')"
+                    @click="
+                      purgeConversationFromTrash(store.selectedConversation)
+                    "
+                  >
+                    <Trash2 :size="16" aria-hidden="true" />
+                  </button>
+                </template>
               </template>
             </section>
 
@@ -2489,7 +2634,7 @@ onBeforeUnmount(() => {
               <ProblemNotice
                 v-if="store.problem"
                 :problem="store.problem"
-                @retry="store.load(context, projectRef)"
+                @retry="loadWorkspace()"
               />
               <div
                 v-else-if="store.loading && !store.selectedConversation"
@@ -2500,7 +2645,10 @@ onBeforeUnmount(() => {
                 <p>{{ $t("common.loading") }}</p>
               </div>
               <div
-                v-else-if="!store.selectedConversation?.turns.length"
+                v-else-if="
+                  !store.selectedConversation?.turns.length &&
+                  (!routeScope || providerAccountRequired)
+                "
                 class="assistant-empty-state"
               >
                 <Sparkles :size="28" aria-hidden="true" />
@@ -2538,7 +2686,7 @@ onBeforeUnmount(() => {
                   </div>
                 </template>
               </div>
-              <template v-else>
+              <template v-else-if="store.selectedConversation?.turns.length">
                 <ProblemNotice
                   v-if="transcriptProblem"
                   :problem="transcriptProblem.problem"
@@ -2579,10 +2727,13 @@ onBeforeUnmount(() => {
                         "
                       >
                         <span class="assistant-message__author">
-                          <component
-                            :is="turn.role === 'USER' ? UserRound : Bot"
-                            :size="16"
-                            aria-hidden="true"
+                          <ChatAvatar
+                            :name="turnAuthor(turn)"
+                            :image-url="
+                              turn.role === 'ASSISTANT'
+                                ? assistantAvatar
+                                : undefined
+                            "
                           />
                           <strong>{{ turnAuthor(turn) }}</strong>
                         </span>
@@ -2895,6 +3046,11 @@ onBeforeUnmount(() => {
                 :maxlength="32768"
                 :label="$t('assistant.message')"
                 :disabled="composerDisabled"
+                :send-label="
+                  awaitingReply ? $t('assistant.queue') : $t('assistant.send')
+                "
+                :send-disabled="!canSend || !message.trim()"
+                @send="send('QUEUE')"
                 @update:model-value="updateMessage"
                 @keydown="handleComposerKeydown"
               >
@@ -2909,30 +3065,6 @@ onBeforeUnmount(() => {
                     @click="stopActiveTurn"
                   >
                     <Square :size="17" fill="currentColor" aria-hidden="true" />
-                  </button>
-                  <button
-                    class="assistant-composer__send"
-                    type="button"
-                    :aria-label="
-                      awaitingReply
-                        ? $t('assistant.queue')
-                        : $t('assistant.send')
-                    "
-                    :disabled="!canSend || !message.trim()"
-                    :title="
-                      awaitingReply
-                        ? $t('assistant.queue')
-                        : $t('assistant.send')
-                    "
-                    @click="send('QUEUE')"
-                  >
-                    <Send v-if="!awaitingReply" :size="19" aria-hidden="true" />
-                    <ArrowUp
-                      v-else
-                      :size="20"
-                      stroke-width="2.5"
-                      aria-hidden="true"
-                    />
                   </button>
                   <button
                     v-if="awaitingReply"
@@ -2955,24 +3087,24 @@ onBeforeUnmount(() => {
                     :draft-context="currentDraftKey"
                     compact
                     purpose="ASSISTANT_MESSAGE"
-                    :project-ref="projectRef"
+                    :project-ref="attachmentProjectRef"
                     :disabled="composerDisabled"
                     @change="attachmentState = $event"
                   />
                 </template>
+                <template #meta>
+                  <button
+                    v-if="projectRef"
+                    class="assistant-composer__protected-link"
+                    type="button"
+                    @click="openPlainSecretForm"
+                  >
+                    <KeyRound :size="15" aria-hidden="true" />
+                    {{ $t("assistant.openSecretForm") }}
+                  </button>
+                  <small v-if="!routeScope">{{ $t("assistant.audit") }}</small>
+                </template>
               </ChatComposer>
-              <div class="assistant-composer__meta">
-                <button
-                  v-if="projectRef"
-                  class="assistant-composer__protected-link"
-                  type="button"
-                  @click="openPlainSecretForm"
-                >
-                  <KeyRound :size="15" aria-hidden="true" />
-                  {{ $t("assistant.openSecretForm") }}
-                </button>
-                <small>{{ $t("assistant.audit") }}</small>
-              </div>
             </footer>
           </div>
         </div>
@@ -3563,10 +3695,13 @@ onBeforeUnmount(() => {
   display: none;
 }
 @media (min-width: 1001px) {
-  .assistant-drawer:not(.assistant-drawer--plan) {
+  .assistant-overlay:not(.assistant-overlay--routed)
+    > .assistant-drawer:not(.assistant-drawer--plan) {
     padding-left: 280px;
   }
-  .assistant-drawer:not(.assistant-drawer--plan) > .assistant-drawer__header {
+  .assistant-overlay:not(.assistant-overlay--routed)
+    > .assistant-drawer:not(.assistant-drawer--plan)
+    > .assistant-drawer__header {
     margin-left: -280px;
     height: 72px;
   }
@@ -4049,6 +4184,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 .assistant-message__author {
+  --chat-avatar-size: 24px;
   display: inline-flex;
   align-items: center;
   gap: 6px;

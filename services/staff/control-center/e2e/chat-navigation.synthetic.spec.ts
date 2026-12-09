@@ -47,7 +47,7 @@ const assistant: SystemAssistant = {
   ownerInstructions: "",
   runtimeState: "READY",
   readinessSummary: "",
-  nextActions: [],
+  nextActions: ["CREATE_CONVERSATION", "ADD_TURN"],
 };
 const systemAgent: Agent = {
   ref: assistant.ref,
@@ -121,6 +121,7 @@ const coordinator: Agent = {
   projectRef: alpha.project.ref,
   name: "Координатор проверки",
   system: false,
+  nextActions: ["LAUNCH"],
 };
 const workflow: Workflow = {
   ref: "workflow_launch_fixture",
@@ -271,6 +272,7 @@ const workFixture: LogicalWork = {
     {
       sessionRef: workflowRun.sessionRef,
       runRef: workflowRun.ref,
+      agentRef: coordinator.ref,
       title: coordinatorNode.displayName,
       state: workflowRun.state,
       lastUsedAt: workflowRun.createdAt,
@@ -328,7 +330,7 @@ async function installChatNavigationFixture(
   ).map((scope) => {
     const project = scope === "PROJECT" ? alpha.project : undefined;
     return {
-      ref: `conversation_${scope.toLowerCase()}`,
+      ref: `cnv_${scope.toLowerCase()}`,
       version: 1,
       title: scope === "PROJECT" ? "Проектный диалог" : "Системный диалог",
       state: "ACTIVE",
@@ -669,7 +671,14 @@ async function installChatNavigationFixture(
                 (conversation) =>
                   conversation.projectRef === (projectRef ?? undefined) &&
                   conversation.assistantScope ===
-                    url.searchParams.get("assistantScope"),
+                    url.searchParams.get("assistantScope") &&
+                  conversation.state ===
+                    (url.searchParams.get("state") ?? "ACTIVE") &&
+                  (!url.searchParams.get("assistantRef") ||
+                    conversation.assistantRef ===
+                      url.searchParams.get("assistantRef")) &&
+                  (!url.searchParams.get("query") ||
+                    conversation.ref === url.searchParams.get("query")),
               )
             : [],
         },
@@ -1004,6 +1013,28 @@ test("две вкладки сохраняют проекты и деревья 
   ]);
   const firstSidebar = first.locator("#primary-navigation");
   const secondSidebar = second.locator("#primary-navigation");
+  const firstResize = first.getByRole("separator", {
+    name: "Ширина левой панели",
+  });
+  const secondResize = second.getByRole("separator", {
+    name: "Ширина левой панели",
+  });
+  await expect(firstResize).toHaveAttribute("aria-valuenow", "310");
+  await expect(firstSidebar).toHaveCSS("scrollbar-width", "thin");
+  await firstResize.press("ArrowRight");
+  await expect(firstResize).toHaveAttribute("aria-valuenow", "322");
+  const grip = await firstResize.boundingBox();
+  if (!grip) throw new Error("Sidebar resize handle is unavailable");
+  await first.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await first.mouse.down();
+  await first.mouse.move(
+    grip.x + grip.width / 2 + 40,
+    grip.y + grip.height / 2,
+    { steps: 4 },
+  );
+  await first.mouse.up();
+  await expect(firstSidebar).toHaveCSS("width", "362px");
+  await expect(secondResize).toHaveAttribute("aria-valuenow", "310");
   const firstChat = firstSidebar.getByRole("navigation", { name: "Чаты" });
   const secondChat = secondSidebar.getByRole("navigation", { name: "Чаты" });
   const firstWork = firstChat.getByRole("link", {
@@ -1015,6 +1046,8 @@ test("две вкладки сохраняют проекты и деревья 
 
   await firstSidebar.getByRole("button", { name: "Чаты", exact: true }).click();
   await expect(firstWork).toBeVisible();
+  await expect(firstWork).toHaveCSS("min-height", "44px");
+  await expect(firstWork.locator(".chat-avatar")).toBeVisible();
   await expect(firstWork.getByTitle("Непрочитанное")).toBeVisible();
   await firstChat
     .getByRole("button", { name: "Сотрудники", exact: true })
@@ -1025,9 +1058,16 @@ test("две вкладки сохраняют проекты и деревья 
   await firstChat
     .getByRole("button", { name: `Раскрыть: ${alpha.work.title}`, exact: true })
     .click();
+  const firstSession = firstChat.getByRole("link", {
+    name: /^Сессия Альфа(?: Непрочитанное)?$/,
+  });
+  await expect(firstSession).toBeVisible();
+  await expect(firstSession.locator(".chat-avatar")).toBeVisible();
   await expect(
-    firstChat.getByRole("link", { name: /^Сессия Альфа(?: Непрочитанное)?$/ }),
-  ).toBeVisible();
+    firstSession
+      .locator("..")
+      .getByRole("button", { name: /^(Раскрыть|Свернуть):/ }),
+  ).toHaveCount(0);
   await expect(
     secondSidebar.getByRole("button", { name: "Платформа", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
@@ -1048,12 +1088,33 @@ test("две вкладки сохраняют проекты и деревья 
   await secondChat
     .getByRole("button", { name: "Процессы", exact: true })
     .click();
+  const pinAlpha = firstChat.getByRole("button", {
+    name: `Закрепить: ${alpha.work.title}`,
+    exact: true,
+  });
   await firstChat
-    .getByRole("button", {
-      name: `Закрепить: ${alpha.work.title}`,
-      exact: true,
-    })
-    .click();
+    .getByRole("button", { name: `Свернуть: ${alpha.work.title}`, exact: true })
+    .blur();
+  await first.mouse.move(900, 600);
+  for (const title of [
+    alpha.project.name,
+    "Сотрудники",
+    alpha.work.title,
+    "Сессия Альфа",
+  ]) {
+    await expect(
+      firstChat.getByRole("button", {
+        name: `Закрепить: ${title}`,
+        exact: true,
+      }),
+    ).toHaveCSS("opacity", "0");
+  }
+  await pinAlpha.focus();
+  await expect(pinAlpha).toHaveCSS("opacity", "1");
+  await pinAlpha.blur();
+  await firstWork.hover();
+  await expect(pinAlpha).toHaveCSS("opacity", "1");
+  await pinAlpha.click();
   await expect(
     secondChat.getByRole("link", { name: /Работа Альфа.*Альфа/ }),
   ).toBeVisible();
@@ -1067,6 +1128,8 @@ test("две вкладки сохраняют проекты и деревья 
     new RegExp(`/projects/${beta.project.ref}/runs$`),
   );
   await Promise.all([first.reload(), second.reload()]);
+  await expect(firstResize).toHaveAttribute("aria-valuenow", "362");
+  await expect(secondResize).toHaveAttribute("aria-valuenow", "310");
   await expect(
     firstSidebar.getByRole("button", { name: "Чаты", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
@@ -1099,8 +1162,98 @@ test("две вкладки сохраняют проекты и деревья 
     secondChat.getByRole("link", { name: /Работа Альфа.*Альфа/ }),
   ).toBeVisible();
   expect(pinWrites()).toBe(1);
+  await secondWork.hover();
+  await secondChat
+    .getByRole("button", { name: `Закрепить: ${beta.work.title}`, exact: true })
+    .click();
+  const firstPins = firstChat.locator(".chat-navigation__pin-item");
+  const secondPins = secondChat.locator(".chat-navigation__pin-item");
+  await expect(firstPins.nth(1)).toContainText(beta.work.title);
+  const alphaGrip = firstChat.getByRole("button", {
+    name: `Переместить: ${alpha.work.title}`,
+    exact: true,
+  });
+  const betaGrip = firstChat.getByRole("button", {
+    name: `Переместить: ${beta.work.title}`,
+    exact: true,
+  });
+  await first.bringToFront();
+  await betaGrip.press("ArrowUp");
+  await expect(firstPins.first()).toContainText(beta.work.title);
+  await expect(betaGrip).toBeFocused();
+  await expect(secondPins.first()).toContainText(beta.work.title);
+  await alphaGrip.dragTo(firstPins.first(), {
+    targetPosition: { x: 30, y: 6 },
+  });
+  await expect(firstPins.first()).toContainText(alpha.work.title);
+  await expect(secondPins.first()).toContainText(alpha.work.title);
+  expect(pinWrites()).toBe(4);
+  await first.mouse.move(900, 600);
+  await expect(
+    firstPins.first().getByRole("button", {
+      name: `Открепить: ${alpha.work.title}`,
+      exact: true,
+    }),
+  ).toHaveCSS("opacity", "1");
+  const reopened = await context.newPage();
+  await reopened.setViewportSize({ width: 1440, height: 900 });
+  await reopened.goto(`/projects/${beta.project.ref}/runs`);
+  await expect(
+    reopened.getByRole("separator", { name: "Ширина левой панели" }),
+  ).toHaveAttribute("aria-valuenow", "362");
+  await expect(
+    reopened.getByRole("heading", { name: "Запуски", exact: true, level: 1 }),
+  ).toBeVisible();
   expect(unexpected).toEqual([]);
   expect(exceptions).toEqual([]);
+});
+
+test("выбор сотрудника и процесса раскрывает прежние сессии и открывает новый черновик", async ({
+  context,
+  page,
+}) => {
+  const { unexpected, launches } = await installChatNavigationFixture(
+    context,
+    "ACTIVITY",
+  );
+  const projectPath = `/projects/${alpha.project.ref}`;
+  await page.goto(`${projectPath}/runs`);
+  const sidebar = page.locator("#primary-navigation");
+  const chat = sidebar.getByRole("navigation", { name: "Чаты" });
+  await sidebar.getByRole("button", { name: "Чаты", exact: true }).click();
+
+  for (const [kind, target] of [
+    ["AGENT", coordinator],
+    ["WORKFLOW", workflow],
+  ] as const) {
+    const link = chat.getByRole("link", { name: target.name, exact: true });
+    const targetBranch = link.locator("../..");
+    const disclose = targetBranch.getByRole("button", {
+      name: `Раскрыть: ${target.name}`,
+      exact: true,
+    });
+    const historical = targetBranch
+      .getByRole("link", { name: new RegExp(workFixture.title) })
+      .first();
+    await expect(disclose).toHaveAttribute("aria-expanded", "false");
+    await expect(historical).toHaveCount(0);
+    await link.click();
+    await expect(page).toHaveURL(
+      `${projectPath}/runs/new?chat=1&targetType=${kind}&targetRef=${target.ref}`,
+    );
+    await expect(
+      targetBranch.getByRole("button", {
+        name: `Свернуть: ${target.name}`,
+        exact: true,
+      }),
+    ).toHaveAttribute("aria-expanded", "true");
+    await expect(historical).toHaveAttribute(
+      "href",
+      `${projectPath}/runs/${priorRun.ref}?chat=1&sessionRef=${workflowRun.sessionRef}`,
+    );
+  }
+  expect(launches).toEqual([]);
+  expect(unexpected).toEqual([]);
 });
 
 test("Ход работы собирает логическую историю и продолжает выбранную сессию", async ({
@@ -1128,6 +1281,55 @@ test("Ход работы собирает логическую историю �
   await expect(
     activity.getByText("Ответ участника", { exact: true }),
   ).toBeVisible();
+  const input = activity.getByRole("textbox", {
+    name: "Дополнительное задание",
+  });
+  const microphone = activity.getByRole("button", {
+    name: "Голосовой ввод",
+    exact: true,
+  });
+  const send = activity.getByRole("button", { name: "Отправить", exact: true });
+  await expect(microphone).toBeDisabled();
+  await microphone.focus();
+  await expect(activity.getByRole("tooltip")).toContainText(
+    "Настройте распознавание речи в администрировании.",
+  );
+  const fieldBounds = await input.boundingBox();
+  const micBounds = await microphone.boundingBox();
+  const sendBounds = await send.boundingBox();
+  if (!fieldBounds || !micBounds || !sendBounds)
+    throw new Error("Chat composer controls are not rendered");
+  expect(micBounds.x).toBeGreaterThan(fieldBounds.x + fieldBounds.width / 2);
+  expect(sendBounds.x).toBeGreaterThan(micBounds.x);
+  for (const control of [micBounds, sendBounds]) {
+    expect(control.y).toBeGreaterThan(fieldBounds.y);
+    expect(control.y + control.height).toBeLessThan(
+      fieldBounds.y + fieldBounds.height,
+    );
+    expect(control.x + control.width).toBeLessThan(
+      fieldBounds.x + fieldBounds.width,
+    );
+  }
+  const debug = activity.getByRole("checkbox", { name: "Режим отладки" });
+  await expect(debug).toBeVisible();
+  expect((await debug.boundingBox())?.y ?? 0).toBeGreaterThan(
+    sendBounds.y + sendBounds.height,
+  );
+  await input.fill("@");
+  const suggestion = activity
+    .getByRole("list", { name: "Выберите получателя" })
+    .getByRole("button")
+    .first();
+  await expect(suggestion).toBeVisible();
+  await expect(suggestion.locator(".chat-avatar")).toBeVisible();
+  await input.press("ArrowDown");
+  await expect(suggestion).toBeFocused();
+  await suggestion.press("Enter");
+  await expect(input).toHaveValue("");
+  await expect(input).toBeFocused();
+  await activity
+    .getByRole("button", { name: "Все сессии", exact: true })
+    .click();
   const sessions = activity.getByRole("combobox", { name: "Сессия" });
   await sessions.focus();
   await sessions.selectOption(participantRun.sessionRef);
@@ -1135,9 +1337,6 @@ test("Ход работы собирает логическую историю �
   await expect(
     activity.getByText("Ранний ответ координатора", { exact: true }),
   ).toHaveCount(0);
-  const input = activity.getByRole("textbox", {
-    name: "Дополнительное задание",
-  });
   await input.fill("Отправить только этому участнику");
   await activity
     .getByRole("button", { name: "После текущего задания" })
@@ -1210,6 +1409,11 @@ test("Ход работы собирает логическую историю �
 
   completeWork();
   await page.goto(`${path}?chat=1`);
+  const graphLink = page.getByRole("link", {
+    name: "Граф запуска",
+    exact: true,
+  });
+  await expect(graphLink).toHaveAttribute("title", "Граф запуска");
   const allInput = page.getByRole("textbox", {
     name: "Дополнительное задание",
   });
@@ -1248,6 +1452,27 @@ test("чат запускает точную опубликованную ред
   await page.goto(`/projects/${alpha.project.ref}/runs`);
   const sidebar = page.locator("#primary-navigation");
   await sidebar.getByRole("button", { name: "Чаты", exact: true }).click();
+  await expect(
+    sidebar.getByRole("button", { name: `Раскрыть: ${coordinator.name}` }),
+  ).toHaveCount(0);
+  await sidebar
+    .getByRole("navigation", { name: "Чаты" })
+    .getByRole("link", { name: coordinator.name, exact: true })
+    .click();
+  const draft = page.getByRole("main");
+  await expect(
+    draft.getByRole("heading", { name: coordinator.name }),
+  ).toBeVisible();
+  await expect(draft.locator(".chat-avatar")).toHaveText("КП");
+  await expect(draft.getByRole("textbox", { name: "Задание" })).toBeVisible();
+  await expect(draft.getByText("Уведомления", { exact: true })).toBeVisible();
+  await expect(draft.getByText("Что запустить", { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(
+    draft.getByText("Название запуска", { exact: true }),
+  ).toHaveCount(0);
+  expect(launches).toHaveLength(0);
   await sidebar
     .getByRole("navigation", { name: "Чаты" })
     .getByRole("link", { name: workflow.name, exact: true })
@@ -1280,7 +1505,7 @@ test("чат запускает точную опубликованную ред
   const publish = page.getByRole("checkbox", { name: "Публиковать результат" });
   const deadline = page.getByLabel("Дата проверки");
   const ticket = page.getByRole("textbox", { name: "Задача проверки" });
-  const launch = page.getByRole("button", { name: "Запустить", exact: true });
+  const launch = page.getByRole("button", { name: "Отправить", exact: true });
   await taskField.fill(task);
   await expect(launch).toBeDisabled();
   await brief.fill(input.brief);
@@ -1298,9 +1523,8 @@ test("чат запускает точную опубликованную ред
   await expect(publish).toBeChecked();
   await expect(deadline).toHaveValue(input.deadline);
   await expect(ticket).toHaveValue(input.ticket);
-  const summary = page.getByRole("complementary", {
-    name: "Что будет запущено",
-  });
+  const summary = page.locator(".new-run-chat details.launch-summary");
+  await summary.getByText("Что будет запущено", { exact: true }).click();
   await expect(summary).toContainText(coordinator.name);
   await expect(summary).toContainText(input.ticket);
   await expect(launch).toBeEnabled();
@@ -1336,7 +1560,7 @@ test("чат запускает точную опубликованную ред
   expect(exceptions).toEqual([]);
 });
 
-test("прямые чаты помощников восстанавливают область и черновик по истории браузера", async ({
+test("черновики помощников и открытые слева диалоги восстанавливаются по истории браузера", async ({
   context,
   page,
 }) => {
@@ -1349,63 +1573,69 @@ test("прямые чаты помощников восстанавливают 
   page.on("console", (message) => {
     if (message.type() === "error") errors.push(message.text());
   });
-  await page.addInitScript((projectRef) => {
-    sessionStorage.setItem(
-      `kodex.assistant.workspace.scope.${projectRef}`,
-      "SYSTEM",
-    );
-  }, alpha.project.ref);
   const projectPath = `/projects/${alpha.project.ref}/chats/assistant`;
   const panel = page.locator(".assistant-drawer");
-  const scope = panel.locator('select[name="assistant-scope"]');
+  const sidebar = page.locator("#primary-navigation");
   const composer = panel.locator('textarea[name="assistant-message"]');
   const projectDraft = "Уточнение к работе проекта";
   const systemDraft = "Вопрос общесистемному помощнику";
 
   await page.goto(projectPath);
-  await expect(scope).toHaveValue("PROJECT");
-  await expect(scope).toBeDisabled();
-  await expect(panel).toHaveAttribute(
-    "data-conversation-ref",
-    "conversation_project",
-  );
-  await composer.fill(projectDraft);
-  await page
-    .locator("#primary-navigation")
-    .getByRole("link", { name: "Кодекс", exact: true })
-    .click();
-  await expect(page).toHaveURL(/\/chats\/kodex$/u);
-  await expect(panel).toHaveAttribute(
-    "data-conversation-ref",
-    "conversation_system",
-  );
+  await expect(
+    panel.getByText("Помощник Альфа", { exact: true }),
+  ).toBeVisible();
+  await expect(panel.locator('select[name="assistant-scope"]')).toHaveCount(0);
+  await expect(panel.locator(".assistant-conversation-sidebar")).toHaveCount(0);
+  await expect(
+    page.getByRole("navigation", { name: "Навигационная цепочка" }),
+  ).toHaveCount(0);
+  await expect(panel).not.toHaveAttribute("data-conversation-ref", /./);
   await expect(composer).toHaveValue("");
-  await composer.fill(systemDraft);
+  await composer.fill(projectDraft);
 
+  const projectDialog = sidebar.getByRole("link", {
+    name: "Проектный диалог",
+    exact: true,
+  });
+  await expect(projectDialog).toHaveCount(0);
+  // «Все Проекты» сохраняет отдельную ветку проекта в каждом разделе.
+  await sidebar
+    .getByRole("button", { name: "Альфа", exact: true })
+    .first()
+    .click();
+  await sidebar
+    .getByRole("button", { name: "Раскрыть: Помощник Альфа" })
+    .click();
+  await projectDialog.click();
+  await expect(page).toHaveURL(`${projectPath}?conversationRef=cnv_project`);
+  await expect(panel).toHaveAttribute("data-conversation-ref", "cnv_project");
+  await expect(composer).toHaveValue("");
   await page.goBack();
   await expect(page).toHaveURL(projectPath);
-  await expect(scope).toHaveValue("PROJECT");
-  await expect(panel).toHaveAttribute(
-    "data-conversation-ref",
-    "conversation_project",
-  );
   await expect(composer).toHaveValue(projectDraft);
   await page.goForward();
+  await expect(panel).toHaveAttribute("data-conversation-ref", "cnv_project");
+
+  await sidebar.getByRole("link", { name: "Кодекс", exact: true }).click();
   await expect(page).toHaveURL(/\/chats\/kodex$/u);
-  await expect(panel).toHaveAttribute(
-    "data-conversation-ref",
-    "conversation_system",
-  );
-  await expect(composer).toHaveValue(systemDraft);
+  await expect(panel).not.toHaveAttribute("data-conversation-ref", /./);
+  await expect(composer).toHaveValue("");
+  await composer.fill(systemDraft);
+  await sidebar.getByRole("button", { name: "Раскрыть: Кодекс" }).click();
+  await sidebar
+    .getByRole("link", { name: "Системный диалог", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/chats\/kodex\?conversationRef=cnv_system$/u);
+  await expect(panel).toHaveAttribute("data-conversation-ref", "cnv_system");
   await page.reload();
+  await expect(panel).toHaveAttribute("data-conversation-ref", "cnv_system");
+
+  await panel
+    .getByRole("button", { name: "Новый диалог", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/chats\/kodex$/u);
+  await expect(panel).not.toHaveAttribute("data-conversation-ref", /./);
   await expect(composer).toHaveValue(systemDraft);
-  expect(
-    await page.evaluate(
-      (projectRef) =>
-        sessionStorage.getItem(`kodex.assistant.workspace.scope.${projectRef}`),
-      alpha.project.ref,
-    ),
-  ).toBe("SYSTEM");
   expect(unexpected).toEqual([]);
   expect(errors).toEqual([]);
 });
@@ -1426,7 +1656,9 @@ test("рецепт проектного помощника открываетс�
   page.on("console", (message) => {
     if (message.type() === "error") errors.push(message.text());
   });
-  await page.goto(`/projects/${alpha.project.ref}/chats/assistant`);
+  await page.goto(
+    `/projects/${alpha.project.ref}/chats/assistant?conversationRef=cnv_project`,
+  );
   const workspace = page.locator("#assistant-workspace");
   await expect(workspace.getByText("Подготовь запуск процесса")).toBeVisible();
   await expect(page.getByRole("status", { name: "Подключено" })).toBeVisible();

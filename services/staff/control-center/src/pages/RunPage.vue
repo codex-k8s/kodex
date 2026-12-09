@@ -5,10 +5,11 @@ import { downloadBlob } from "@/shared/ui/download-blob";
 import { useServerMessage } from "@/shared/ui/server-message";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
-import { Bot, ListChecks, Sparkles } from "@lucide/vue";
+import { Bot, ListChecks, Sparkles, Workflow } from "@lucide/vue";
 import {
   type ComponentPublicInstance,
   computed,
+  inject,
   nextTick,
   onBeforeUnmount,
   onMounted,
@@ -66,10 +67,12 @@ import type {
   RunGraph,
   RunNode,
   WorkMessage,
+  WorkMessageAttachmentPreflight,
   WorkMessageMode,
 } from "@/shared/api/generated/openapi/types.gen";
 import { AppProblem, asProblem } from "@/shared/api/problem";
 import { runPath } from "@/shared/routes";
+import { chatAgentAvatarLookup } from "@/shared/lib/avatar";
 import { runListSummary } from "@/shared/ui/run-summary";
 import { idempotencyKey } from "@/shared/api/mutation";
 import { decodeRunChatReadingPosition } from "@/features/runs/run-activity";
@@ -77,12 +80,17 @@ import { tabOwnerKey, tabString, useTabValue } from "@/shared/lib/tab-state";
 import { readChatRecipient } from "@/features/runs/logical-chat";
 import { useLogicalRunChat } from "@/features/runs/logical-chat-state";
 import {
+  hasRepeatedChatRecipients,
+  selectChatRecipients,
+} from "@/features/runs/chat-recipients";
+import {
   useWorkMessages,
   decodeWorkMessageAttempt,
   freezeWorkMessageAttempt,
   isExecutionControl,
 } from "@/features/runs/work-messages";
 import ChatComposer from "@/shared/ui/ChatComposer.vue";
+import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import WorkflowReworkPreviewPanel from "@/features/workflows/WorkflowReworkPreviewPanel.vue";
 import RepositoryBundleManifest from "@/features/workboard/RepositoryBundleManifest.vue";
@@ -477,14 +485,55 @@ const graphTargetRetry = ref(0);
 const recipientRetry = ref(0);
 const graphTargetLoading = ref(false);
 const targetReadLoading = ref(false);
+const participants = computed(() => logicalChat.value?.work.sessions ?? []);
+const defaultRecipientScope = computed(() => {
+  if (
+    !activityVisible.value ||
+    unresolvedGraphTarget.value ||
+    selectedChatSessionRef.value ||
+    chatRecipients.value.length ||
+    !hasRepeatedChatRecipients(participants.value)
+  )
+    return "";
+  return JSON.stringify([
+    runTabOwner(),
+    logicalChat.value?.work.rootRunRef,
+    participants.value.map((session) => [
+      session.sessionRef,
+      session.runRef,
+      session.state,
+      session.paused,
+    ]),
+  ]);
+});
+const defaultRecipientProof = ref<{
+  scope: string;
+  refs: string[];
+  preview: WorkMessageAttachmentPreflight;
+}>();
+const defaultRecipientProblem = ref<AppProblem>();
+const resolvingDefaultRecipients = computed(
+  () =>
+    Boolean(defaultRecipientScope.value) &&
+    defaultRecipientProof.value?.scope !== defaultRecipientScope.value,
+);
+const addressedRecipients = computed(() => {
+  if (unresolvedGraphTarget.value) return [];
+  if (selectedChatSessionRef.value)
+    return selectChatRecipients(participants.value, [
+      selectedChatSessionRef.value,
+    ]);
+  if (chatRecipients.value.length)
+    return selectChatRecipients(participants.value, chatRecipients.value);
+  if (!defaultRecipientScope.value) return participants.value;
+  const proof = defaultRecipientProof.value;
+  return proof?.scope === defaultRecipientScope.value
+    ? selectChatRecipients(participants.value, proof.refs)
+    : [];
+});
 const targetedChatSession = computed(() => {
   if (!activityVisible.value || unresolvedGraphTarget.value) return undefined;
-  const sessions = logicalChat.value?.work.sessions ?? [];
-  const selectedRef =
-    selectedChatSessionRef.value ??
-    (chatRecipients.value.length === 1 ? chatRecipients.value[0] : undefined);
-  if (selectedRef)
-    return sessions.find((session) => session.sessionRef === selectedRef);
+  const sessions = addressedRecipients.value;
   return sessions.length === 1 ? sessions[0] : undefined;
 });
 const targetedChatScope = computed(() => {
@@ -647,19 +696,6 @@ const pendingContinuation = useTabValue(
     return { input: "", key: "" };
   },
 );
-const participants = computed(() => logicalChat.value?.work.sessions ?? []);
-const addressedRecipients = computed(() => {
-  if (unresolvedGraphTarget.value || unresolvedSession.value) return [];
-  if (selectedChatSessionRef.value)
-    return participants.value.filter(
-      (session) => session.sessionRef === selectedChatSessionRef.value,
-    );
-  if (chatRecipients.value.length)
-    return participants.value.filter((session) =>
-      chatRecipients.value.includes(session.sessionRef),
-    );
-  return participants.value;
-});
 function activeDeliveryState(state: string): boolean {
   return ["QUEUED", "RUNNING", "WAITING_HUMAN"].includes(state);
 }
@@ -687,7 +723,8 @@ const continuationNotice = computed<
     !logicalChat.value ||
     logicalChatLoading.value ||
     graphTargetLoading.value ||
-    targetReadLoading.value
+    targetReadLoading.value ||
+    resolvingDefaultRecipients.value
   )
     return undefined;
   if (unresolvedGraphTarget.value || unresolvedSession.value)
@@ -769,6 +806,33 @@ const workMessages = useWorkMessages(
   () =>
     participants.value.some((session) => activeDeliveryState(session.state)),
 );
+watch(
+  [defaultRecipientScope, recipientRetry],
+  async ([scope], _, onCleanup) => {
+    defaultRecipientProof.value = undefined;
+    defaultRecipientProblem.value = undefined;
+    if (!scope) return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
+    try {
+      const preview = await workMessages.preflight("STEER", [], signal);
+      if (signal.aborted || defaultRecipientScope.value !== scope) return;
+      const refs = preview.recipients.map((recipient) => recipient.sessionRef);
+      if (
+        preview.reason ||
+        !refs.length ||
+        selectChatRecipients(participants.value, refs).length !== refs.length
+      )
+        throw new Error("Work message recipient selection is unavailable");
+      defaultRecipientProof.value = { scope, refs, preview };
+    } catch (error) {
+      if (!signal.aborted && defaultRecipientScope.value === scope)
+        defaultRecipientProblem.value = asProblem(error);
+    }
+  },
+  { immediate: true },
+);
 const attachmentTargetKey = computed(() => {
   const work = logicalChat.value?.work;
   return canDeliverWorkMessage.value && work?.projectRef
@@ -828,6 +892,11 @@ watch(
     attachmentPreflightProblem.value = undefined;
     attachmentProof.value = undefined;
     if (!key) return;
+    const defaults = defaultRecipientProof.value;
+    if (defaults && defaults.scope === defaultRecipientScope.value) {
+      attachmentAccess.value = defaults.preview;
+      return;
+    }
     const controller = new AbortController();
     onCleanup(() => controller.abort());
     try {
@@ -973,12 +1042,19 @@ function recipientLabel(session: {
     index: index + 1,
   });
 }
+const chatAvatarUrl = inject(chatAgentAvatarLookup, () => undefined);
+function recipientAvatar(agentRef?: string): string | undefined {
+  return agentRef ? chatAvatarUrl(agentRef) : undefined;
+}
 async function addRecipient(sessionRef: string): Promise<void> {
   if (!participants.value.some((session) => session.sessionRef === sessionRef))
     return;
   const pattern = mention.value;
   if (!chatRecipients.value.includes(sessionRef))
-    chatRecipients.value = [...chatRecipients.value, sessionRef];
+    chatRecipients.value = selectChatRecipients(participants.value, [
+      ...chatRecipients.value,
+      sessionRef,
+    ]).map((session) => session.sessionRef);
   if (!pattern) return;
   turn.value =
     turn.value.slice(0, pattern.start) + turn.value.slice(pattern.end);
@@ -993,9 +1069,16 @@ function mentionKey(event: KeyboardEvent): void {
     mentionDismissed.value = mentionToken.value;
     return;
   }
-  if (event.key === "ArrowDown" && !event.altKey && !event.shiftKey) {
+  if (
+    (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+    !event.altKey &&
+    !event.shiftKey
+  ) {
     event.preventDefault();
-    mentionList.value?.querySelector<HTMLButtonElement>("button")?.focus();
+    const options =
+      mentionList.value?.querySelectorAll<HTMLButtonElement>("button");
+    if (options?.length)
+      options.item(event.key === "ArrowUp" ? options.length - 1 : 0).focus();
   }
 }
 function mentionListKey(event: KeyboardEvent): void {
@@ -1007,6 +1090,9 @@ function mentionListKey(event: KeyboardEvent): void {
     event.stopPropagation();
     mentionDismissed.value = mentionToken.value;
     chatComposer.value?.focus();
+  } else if (event.key === "Home" || event.key === "End") {
+    event.preventDefault();
+    (event.key === "Home" ? options[0] : options.at(-1))?.focus();
   } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
     event.preventDefault();
     if (event.key === "ArrowUp" && index <= 0) chatComposer.value?.focus();
@@ -1052,6 +1138,7 @@ async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
   )
     return;
   const retrying = retryWorkMode.value === mode;
+  if (resolvingDefaultRecipients.value && !retrying) return;
   const control = isExecutionControl(mode);
   const recipients =
     mode === "RESUME"
@@ -1236,7 +1323,8 @@ watch(
 );
 function retryActivityRead(): void {
   if (logicalChatProblem.value) void refreshLogicalChat();
-  else if (targetReadProblem.value) recipientRetry.value++;
+  else if (targetReadProblem.value || defaultRecipientProblem.value)
+    recipientRetry.value++;
   else if (graphTargetProblem.value) graphTargetRetry.value++;
 }
 async function refreshContinuationTarget(): Promise<void> {
@@ -1246,7 +1334,11 @@ async function refreshContinuationTarget(): Promise<void> {
   await refreshLogicalChat();
   if (!chat || logicalChatKey.value !== chat) return;
   if (node && graphChatNodeRef.value === node) graphTargetRetry.value++;
-  else if (target && targetedChatScope.value === target) recipientRetry.value++;
+  else if (
+    (target && targetedChatScope.value === target) ||
+    defaultRecipientScope.value
+  )
+    recipientRetry.value++;
 }
 const gateDialogOpen = ref(false);
 const hasAuthoritativeSnapshot = computed(() =>
@@ -1805,6 +1897,24 @@ onBeforeUnmount(() => {
           <StatusBadge :state="resultOutcomeState" />
         </span>
       </div>
+      <RouterLink
+        v-if="fullChat && run"
+        class="icon-button"
+        :aria-label="$t('runs.openGraph')"
+        :title="$t('runs.openGraph')"
+        :to="runPath(runRef, routeProjectRef ?? run.projectRef)"
+      >
+        <Workflow :size="18" aria-hidden="true" />
+      </RouterLink>
+      <RouterLink
+        v-if="
+          fullChat && continuationNotice?.action === 'START_NEW' && startAgain
+        "
+        class="button button--ghost"
+        :to="startAgain.path"
+      >
+        {{ $t(startAgain.label) }}
+      </RouterLink>
       <span v-if="run" class="run-connection" role="status">{{
         $t(streamStatusKey)
       }}</span>
@@ -2103,43 +2213,31 @@ onBeforeUnmount(() => {
             <template #composer>
               <ProblemNotice
                 v-if="
-                  logicalChatProblem || targetReadProblem || graphTargetProblem
+                  logicalChatProblem ||
+                  targetReadProblem ||
+                  graphTargetProblem ||
+                  defaultRecipientProblem
                 "
                 :problem="
-                  logicalChatProblem ?? targetReadProblem ?? graphTargetProblem
+                  logicalChatProblem ??
+                  targetReadProblem ??
+                  graphTargetProblem ??
+                  defaultRecipientProblem
                 "
                 compact
                 @retry="retryActivityRead"
               />
               <p
                 v-if="
-                  logicalChatLoading || graphTargetLoading || targetReadLoading
+                  logicalChatLoading ||
+                  graphTargetLoading ||
+                  targetReadLoading ||
+                  (resolvingDefaultRecipients && !defaultRecipientProblem)
                 "
                 role="status"
               >
                 {{ $t("common.loading") }}
               </p>
-              <div class="run-chat-actions">
-                <RouterLink
-                  v-if="fullChat"
-                  class="button button--ghost"
-                  :to="runPath(runRef, routeProjectRef ?? run.projectRef)"
-                >
-                  {{ $t("runs.openGraph") }}
-                </RouterLink>
-                <label v-if="canDebug">
-                  <input v-model="debugMode" type="checkbox" />
-                  {{ $t("runs.debugMode") }}
-                </label>
-                <button
-                  v-if="!fullChat"
-                  class="button button--ghost"
-                  type="button"
-                  @click="openFullChat"
-                >
-                  {{ $t("runs.openFullChat") }}
-                </button>
-              </div>
               <ProblemNotice
                 v-if="workMessages.problem.value"
                 :problem="workMessages.problem.value"
@@ -2152,14 +2250,7 @@ onBeforeUnmount(() => {
               >
                 <span role="status">{{ $t(continuationNotice.message) }}</span>
                 <RouterLink
-                  v-if="continuationNotice.action === 'START_NEW' && startAgain"
-                  class="button button--ghost"
-                  :to="startAgain.path"
-                >
-                  {{ $t(startAgain.label) }}
-                </RouterLink>
-                <RouterLink
-                  v-else-if="
+                  v-if="
                     continuationNotice.action === 'ENVIRONMENT' &&
                     staleEnvironmentLink
                   "
@@ -2177,7 +2268,9 @@ onBeforeUnmount(() => {
                   {{ $t("runs.allSessions") }}
                 </button>
                 <button
-                  v-else
+                  v-else-if="
+                    continuationNotice.action !== 'START_NEW' || !startAgain
+                  "
                   class="button button--ghost"
                   type="button"
                   @click="refreshContinuationTarget"
@@ -2197,6 +2290,25 @@ onBeforeUnmount(() => {
                   @keydown="mentionKey"
                   :label="$t('runs.continueTask')"
                   :maxlength="8000"
+                  send-type="submit"
+                  :send-label="
+                    $t(
+                      canDeliverWorkMessage &&
+                        turnAttachmentState.count > 0 &&
+                        activeAttachmentProof?.mode !== 'STEER'
+                        ? 'runs.delivery.checkFiles'
+                        : 'common.send',
+                    )
+                  "
+                  :send-disabled="
+                    resolvingDefaultRecipients ||
+                    (canDeliverWorkMessage
+                      ? !nativeInputReady || !attachmentModeAvailable('STEER')
+                      : !turn.trim() ||
+                        !activityTarget?.nextActions.includes('ADD_TURN') ||
+                        Boolean(sessionStorageBlocker) ||
+                        !turnAttachmentState.ready)
+                  "
                   :disabled="
                     busy ||
                     workMessages.busy.value ||
@@ -2214,7 +2326,13 @@ onBeforeUnmount(() => {
                     "
                     #context
                   >
-                    <details class="run-chat-recipients">
+                    <details
+                      v-if="!resolvingDefaultRecipients"
+                      class="run-chat-recipients"
+                      :open="
+                        Boolean(selectedChatSessionRef || chatRecipients.length)
+                      "
+                    >
                       <summary>
                         {{
                           selectedChatSessionRef || chatRecipients.length
@@ -2226,11 +2344,22 @@ onBeforeUnmount(() => {
                               })
                         }}
                       </summary>
+                      <p
+                        v-if="defaultRecipientScope"
+                        class="run-chat-delivery-notice"
+                      >
+                        {{ $t("runs.delivery.perEmployeeSession") }}
+                      </p>
                       <ul>
                         <li
                           v-for="session in addressedRecipients"
                           :key="session.sessionRef"
+                          class="run-chat-recipient"
                         >
+                          <ChatAvatar
+                            :name="session.title"
+                            :image-url="recipientAvatar(session.agentRef)"
+                          />
                           {{ recipientLabel(session) }}
                           <span v-if="session.paused">
                             · {{ $t("runs.delivery.paused") }}</span
@@ -2274,10 +2403,14 @@ onBeforeUnmount(() => {
                         :key="candidate.sessionRef"
                       >
                         <button
-                          class="button button--ghost"
+                          class="button button--ghost run-chat-recipient"
                           type="button"
                           @click="addRecipient(candidate.sessionRef)"
                         >
+                          <ChatAvatar
+                            :name="candidate.title"
+                            :image-url="recipientAvatar(candidate.agentRef)"
+                          />
                           {{ recipientLabel(candidate) }}
                         </button>
                       </li>
@@ -2292,32 +2425,6 @@ onBeforeUnmount(() => {
                       @click="submitChat(retryWorkMode)"
                     >
                       {{ $t("runs.delivery.retry") }}
-                    </button>
-                    <button
-                      class="button button--primary"
-                      type="submit"
-                      :disabled="
-                        busy ||
-                        workMessages.busy.value ||
-                        checkingAttachments ||
-                        (canDeliverWorkMessage
-                          ? !nativeInputReady ||
-                            !attachmentModeAvailable('STEER')
-                          : !turn.trim() ||
-                            !activityTarget?.nextActions.includes('ADD_TURN') ||
-                            Boolean(sessionStorageBlocker) ||
-                            !turnAttachmentState.ready)
-                      "
-                    >
-                      {{
-                        $t(
-                          canDeliverWorkMessage &&
-                            turnAttachmentState.count > 0 &&
-                            activeAttachmentProof?.mode !== "STEER"
-                            ? "runs.delivery.checkFiles"
-                            : "common.send",
-                        )
-                      }}
                     </button>
                     <button
                       v-if="hasActiveDeliveryTarget"
@@ -2385,6 +2492,20 @@ onBeforeUnmount(() => {
                     >
                       {{ $t("runs.delivery.resume") }}
                     </button>
+                  </template>
+                  <template v-if="canDebug || !fullChat" #meta>
+                    <button
+                      v-if="!fullChat"
+                      class="button button--ghost"
+                      type="button"
+                      @click="openFullChat"
+                    >
+                      {{ $t("runs.openFullChat") }}
+                    </button>
+                    <label v-if="canDebug" class="run-chat-debug">
+                      <input v-model="debugMode" type="checkbox" />
+                      {{ $t("runs.debugMode") }}
+                    </label>
                   </template>
                   <template #attachments>
                     <AttachmentComposer
@@ -2493,8 +2614,28 @@ onBeforeUnmount(() => {
 }
 .run-chat-recipients ul,
 .run-chat-mentions {
+  display: grid;
+  gap: 4px;
   margin: 4px 0;
-  padding-inline-start: 18px;
+  padding: 0;
+  list-style: none;
+}
+.run-chat-mentions {
+  max-height: 12rem;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.run-chat-recipient {
+  --chat-avatar-size: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-align: start;
+}
+.run-chat-mentions .run-chat-recipient {
+  width: 100%;
 }
 .run-chat-delivery-notice {
   margin: 0;
@@ -2510,6 +2651,12 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 8px;
   justify-content: space-between;
+}
+.run-chat-debug {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
 }
 .run-statuses,
 .run-statuses > span {

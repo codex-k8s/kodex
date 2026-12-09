@@ -1,30 +1,35 @@
 <script setup lang="ts">
-import { ChevronDown, ChevronRight, CircleAlert } from "@lucide/vue";
-import { ref, watch } from "vue";
+import { ChevronDown, ChevronRight, CircleAlert, Pin } from "@lucide/vue";
+import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
 
-const props = defineProps<{
+defineProps<{
   title: string;
   path?: string;
   extra?: string;
-  icon?: "PROJECT" | "AGENT" | "WORKFLOW" | "RUN";
-  image?: string;
+  groupIcon?: "PROJECT" | "AGENT" | "WORKFLOW" | "RUN" | "PINNED";
+  image?: string | null;
   expanded?: boolean;
+  actionable?: boolean;
   state?: string;
   unread?: boolean;
 }>();
 const emit = defineEmits<{ expand: []; open: [] }>();
-const brokenImage = ref(false);
-watch(
-  () => props.image,
-  () => {
-    brokenImage.value = false;
-  },
-);
+function openLink(event: MouseEvent): void {
+  if (
+    !event.defaultPrevented &&
+    event.button === 0 &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey
+  )
+    emit("open");
+}
 </script>
 
 <template>
-  <div class="chat-nav-row">
+  <div class="chat-nav-row chat-pin-reveal">
     <button
       v-if="path && expanded !== undefined"
       class="icon-button chat-nav-row__toggle"
@@ -57,20 +62,12 @@ watch(
         "
         :title="extra ? `${title} · ${extra}` : title"
         @click="
-          emit('open');
+          openLink($event);
           navigate($event);
         "
       >
         <span class="nav-link__label">
-          <img
-            v-if="image && !brokenImage"
-            class="chat-nav-row__image"
-            :src="image"
-            alt=""
-            loading="lazy"
-            @error="brokenImage = true"
-          />
-          <EntityIcon v-else-if="icon" :kind="icon" :size="15" />
+          <ChatAvatar :name="title" :image-url="image" />
           <span
             >{{ title }}<small v-if="extra">{{ extra }}</small></span
           >
@@ -104,13 +101,17 @@ watch(
         />
       </a>
     </RouterLink>
-    <button
+    <component
+      :is="expanded !== undefined || actionable ? 'button' : 'div'"
       v-else
-      class="nav-link chat-nav-row__link chat-nav-row__branch"
-      type="button"
+      class="nav-link chat-nav-row__link"
+      :class="{ 'chat-nav-row__branch': expanded !== undefined || actionable }"
+      :type="expanded !== undefined || actionable ? 'button' : undefined"
       :aria-expanded="expanded"
-      :title="title"
-      @click="emit('expand')"
+      :title="extra ? title + ' · ' + extra : title"
+      @click="
+        expanded !== undefined ? emit('expand') : actionable && emit('open')
+      "
     >
       <span class="nav-link__label">
         <ChevronDown v-if="expanded === true" :size="14" aria-hidden="true" />
@@ -119,20 +120,14 @@ watch(
           :size="14"
           aria-hidden="true"
         />
-        <img
-          v-if="image && !brokenImage"
-          class="chat-nav-row__image"
-          :src="image"
-          alt=""
-          loading="lazy"
-          @error="brokenImage = true"
-        />
-        <EntityIcon v-else-if="icon" :kind="icon" :size="15" />
+        <Pin v-if="groupIcon === 'PINNED'" :size="16" aria-hidden="true" />
+        <EntityIcon v-else-if="groupIcon" :kind="groupIcon" :size="16" />
+        <ChatAvatar v-else :name="title" :image-url="image" />
         <span
           >{{ title }}<small v-if="extra">{{ extra }}</small></span
         >
       </span>
-    </button>
+    </component>
     <slot />
   </div>
 </template>
@@ -143,6 +138,7 @@ watch(
   align-items: center;
   gap: 2px;
   min-width: 0;
+  --chat-avatar-size: 30px;
 }
 .chat-nav-row__toggle {
   width: 23px;
@@ -154,9 +150,9 @@ watch(
   flex: 1 1 auto;
   gap: 4px;
   min-width: 0;
-  min-height: 34px;
+  min-height: 44px;
   margin: 0;
-  padding: 5px 6px;
+  padding: 5px 7px;
   font-size: 0.84rem;
 }
 .chat-nav-row__branch {
@@ -177,17 +173,15 @@ watch(
   color: var(--muted);
   text-overflow: ellipsis;
 }
-.chat-nav-row__image {
-  width: 20px;
-  height: 20px;
-  object-fit: cover;
-  border-radius: 5px;
-}
 .chat-nav-row__link :deep(.entity-icon) {
   width: 20px;
   height: 20px;
   border: 0;
   background: transparent;
+}
+.chat-nav-row__link:not(a):not(button):hover {
+  background: transparent;
+  color: var(--muted);
 }
 .chat-nav-row__waiting {
   color: var(--warning);

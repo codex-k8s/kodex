@@ -88,10 +88,11 @@ const chatAvatarUrl = inject(chatAgentAvatarLookup, () => undefined);
 const serverMessage = useServerMessage();
 function showAuthorAvatar(item: RunActivityItem): boolean {
   return (
-    props.conversation === true &&
+    props.conversation &&
     !item.toolCall &&
     (item.kind === "initiator" ||
       item.kind === "agent" ||
+      item.messageKind === "FINAL_MESSAGE" ||
       Boolean(item.workMessage))
   );
 }

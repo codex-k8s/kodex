@@ -119,17 +119,35 @@ export function useChatPins(owner: () => string) {
     );
   }
 
-  function move(identity: ChatPinIdentity, direction: -1 | 1): void {
-    if (!page.value) return;
+  async function reorder(
+    sourceKey: string,
+    anchorKey: string,
+    after: boolean,
+  ): Promise<void> {
+    if (!page.value || sourceKey === anchorKey) return;
     const items = page.value.items.map(pinIdentity);
-    const from = items.findIndex((item) => pinKey(item) === pinKey(identity));
-    const to = from + direction;
+    const from = items.findIndex((item) => pinKey(item) === sourceKey);
+    const anchor = items.findIndex((item) => pinKey(item) === anchorKey);
+    if (from < 0 || anchor < 0) return;
+    const boundary = anchor + (after ? 1 : 0);
+    const to = boundary - (from < boundary ? 1 : 0);
     const selected = items[from];
-    const neighbor = items[to];
-    if (!selected || !neighbor) return;
-    items[from] = neighbor;
-    items[to] = selected;
-    void save(items);
+    if (!selected || from === to) return;
+    items.splice(from, 1);
+    items.splice(to, 0, selected);
+    await save(items);
+  }
+
+  async function move(
+    identity: ChatPinIdentity,
+    direction: -1 | 1,
+  ): Promise<void> {
+    const source = pinKey(identity);
+    const items = page.value?.items ?? [];
+    const from = items.findIndex((item) => pinKey(item) === source);
+    if (from < 0) return;
+    const neighbor = items[from + direction];
+    if (neighbor) await reorder(source, pinKey(neighbor), direction === 1);
   }
 
   const focus = () => {
@@ -165,5 +183,14 @@ export function useChatPins(owner: () => string) {
       window.removeEventListener("focus", focus);
   });
 
-  return { page, problem, loading, saving, toggle, move, reload: () => load() };
+  return {
+    page,
+    problem,
+    loading,
+    saving,
+    toggle,
+    move,
+    reorder,
+    reload: () => load(),
+  };
 }

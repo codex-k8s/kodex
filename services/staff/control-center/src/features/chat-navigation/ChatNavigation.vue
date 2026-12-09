@@ -1,10 +1,22 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowUp } from "@lucide/vue";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { GripVertical } from "@lucide/vue";
+import {
+  computed,
+  effectScope,
+  nextTick,
+  onBeforeUnmount,
+  ref,
+  shallowReactive,
+  useId,
+  watch,
+} from "vue";
 import { useI18n } from "vue-i18n";
 import { loadProject, searchProjects } from "@/features/projects/api";
 import { usePlatformStore } from "@/features/platform/store";
-import { logicalWorkPath } from "@/features/workboard/logical-works";
+import {
+  logicalWorkPath,
+  useLogicalWorks,
+} from "@/features/workboard/logical-works";
 import { asProblem } from "@/shared/api/problem";
 import type {
   ChatPin,
@@ -17,7 +29,8 @@ import {
   useTabValue,
 } from "@/shared/lib/tab-state";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
-import EntityIcon from "@/shared/ui/EntityIcon.vue";
+import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
+import AssistantChatBranch from "./AssistantChatBranch.vue";
 import ChatNavRow from "./ChatNavRow.vue";
 import { resourceIconPath } from "./entity-icon-api";
 import ChatProjectSection from "./ChatProjectSection.vue";
@@ -27,7 +40,6 @@ import {
   chatNodeKey,
   chatSections,
   compareLastUse,
-  systemChatPath,
   targetChatPath,
   type ChatSection,
 } from "./model";
@@ -66,12 +78,116 @@ const {
   problem: pinsProblem,
   toggle,
   move,
+  reorder,
   reload: reloadPins,
 } = useChatPins(owner);
 const pinned = computed(
   () => new Set<string>(page.value?.items.map(pinKey) ?? []),
 );
 const pinDisabled = computed(() => saving.value || !page.value);
+const pinKeyboardHint = useId();
+const draggingPin = ref<string>();
+const pinDrop = ref<{ key: string; after: boolean }>();
+function clearPinDrag(): void {
+  draggingPin.value = undefined;
+  pinDrop.value = undefined;
+}
+function startPinDrag(event: DragEvent, pin: ChatPin): void {
+  if (pinDisabled.value || !event.dataTransfer) {
+    event.preventDefault();
+    return;
+  }
+  draggingPin.value = pinKey(pin);
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData("text/plain", draggingPin.value);
+}
+function markPinDrop(event: DragEvent, pin: ChatPin): void {
+  const key = pinKey(pin);
+  if (!draggingPin.value || pinDisabled.value) return;
+  if (key === draggingPin.value) {
+    pinDrop.value = undefined;
+    return;
+  }
+  if (!(event.currentTarget instanceof HTMLElement)) return;
+  const row = event.currentTarget.getBoundingClientRect();
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+  const after = event.clientY > row.top + row.height / 2;
+  if (pinDrop.value?.key !== key || pinDrop.value.after !== after)
+    pinDrop.value = { key, after };
+}
+function completePinDrop(event: DragEvent, pin: ChatPin): void {
+  const source = draggingPin.value;
+  const destination = pinDrop.value;
+  clearPinDrag();
+  if (!source || pinDisabled.value || destination?.key !== pinKey(pin)) return;
+  event.preventDefault();
+  void reorder(source, destination.key, destination.after);
+}
+async function keyboardPinMove(
+  event: KeyboardEvent,
+  pin: ChatPin,
+): Promise<void> {
+  const grip = event.currentTarget;
+  if (
+    pinDisabled.value ||
+    !(grip instanceof HTMLButtonElement) ||
+    (event.key !== "ArrowUp" && event.key !== "ArrowDown")
+  )
+    return;
+  event.preventDefault();
+  const hadFocus = document.activeElement === grip;
+  await move(pin, event.key === "ArrowUp" ? -1 : 1);
+  await nextTick();
+  if (hadFocus && grip.isConnected && document.activeElement === document.body)
+    grip.focus({ preventScroll: true });
+}
+
+const projectWorkCatalogs = shallowReactive(
+  new Map<
+    string,
+    {
+      catalog: ReturnType<typeof useLogicalWorks>;
+      stop: () => void;
+    }
+  >(),
+);
+function ensureProjectWorks(projectRef: string): void {
+  if (!owner() || projectWorkCatalogs.has(projectRef)) return;
+  const scope = effectScope(true);
+  const catalog = scope.run(() => {
+    const current = useLogicalWorks(
+      owner,
+      () => ({ projectRef }),
+      () => 20,
+    );
+    watch(
+      () => [
+        platform.realtimeSnapshot("RUN", projectRef),
+        ...platform
+          .realtimeRuns(projectRef)
+          .map((run) => `${run.ref}:${run.state}`),
+      ],
+      () => current.invalidate(),
+    );
+    return current;
+  });
+  if (catalog)
+    projectWorkCatalogs.set(projectRef, { catalog, stop: () => scope.stop() });
+}
+function clearProjectWorks(): void {
+  for (const work of projectWorkCatalogs.values()) work.stop();
+  projectWorkCatalogs.clear();
+}
+watch(
+  owner,
+  () => {
+    clearPinDrag();
+    clearProjectWorks();
+  },
+  { flush: "sync" },
+);
+onBeforeUnmount(clearProjectWorks);
 const unavailableProject = ref(false);
 const { items, cursor, loading, problem, load } = useChatTreePage(
   () => (owner() ? JSON.stringify([owner(), props.projectRef]) : ""),
@@ -122,10 +238,6 @@ const selectedProjectIcon = computed(() =>
     ? resourceIconPath(projects.value[0]?.iconContentPath)
     : undefined,
 );
-const selectedIconFailed = ref(false);
-watch(selectedProjectIcon, () => {
-  selectedIconFailed.value = false;
-});
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch(
   () =>
@@ -214,11 +326,47 @@ function pinTitle(pin: ChatPin): string {
       })
     : pin.title;
 }
-function pinIcon(pin: ChatPin) {
-  if (pin.kind === "AGENT" || pin.kind === "SESSION") return "AGENT";
-  if (pin.kind === "WORKFLOW") return "WORKFLOW";
-  if (pin.kind === "WORK" || pin.kind === "WORK_SESSIONS") return "RUN";
-  return "PROJECT";
+const sectionIcons = {
+  agents: "AGENT",
+  workflows: "WORKFLOW",
+  runs: "RUN",
+} as const;
+function pinGroupIcon(pin: ChatPin) {
+  if (pin.kind === "WORK_SESSIONS") return "AGENT";
+  const section = chatSections.find(
+    (category) => branchKinds[category] === pin.kind,
+  );
+  return section ? sectionIcons[section] : undefined;
+}
+function agentImage(agentRef?: string): string | undefined {
+  const agent = agentRef ? platform.agents[agentRef] : undefined;
+  return agent?.avatar?.contentPath ?? agent?.avatarUrl;
+}
+function pinImage(pin: ChatPin): string | undefined {
+  if (pin.kind === "PROJECT") {
+    const project =
+      platform.projects[pin.ref] ??
+      projects.value.find((candidate) => candidate.ref === pin.ref);
+    return resourceIconPath(project?.iconContentPath);
+  }
+  if (pin.kind === "AGENT") return agentImage(pin.ref);
+  if (pin.kind === "WORKFLOW")
+    return resourceIconPath(platform.workflows[pin.ref]?.iconContentPath);
+  if (!pin.projectRef || (pin.kind !== "WORK" && pin.kind !== "SESSION"))
+    return;
+  const workRef = pin.kind === "WORK" ? pin.ref : pin.workRef;
+  const work = projectWorkCatalogs
+    .get(pin.projectRef)
+    ?.catalog.items.value.find((candidate) => candidate.rootRunRef === workRef);
+  if (pin.kind === "SESSION")
+    return agentImage(
+      work?.sessions.find((session) => session.sessionRef === pin.ref)
+        ?.agentRef,
+    );
+  const target = work?.target ?? platform.runs[pin.ref]?.target;
+  return target?.type === "WORKFLOW"
+    ? resourceIconPath(platform.workflows[target.ref]?.iconContentPath)
+    : agentImage(target?.ref);
 }
 function openPin(pin: ChatPin): void {
   const section = chatSections.find(
@@ -235,6 +383,17 @@ function openPin(pin: ChatPin): void {
       emit("selectProject", pin.projectRef);
     }
     setExpanded(chatNodeKey("WORK", pin.ref), true);
+  } else if (
+    pin.projectRef &&
+    (pin.kind === "AGENT" || pin.kind === "WORKFLOW")
+  ) {
+    const section = pin.kind === "AGENT" ? "agents" : "workflows";
+    if (!props.projectRef || props.projectRef === pin.projectRef) {
+      setExpanded(sectionKey(section), true);
+      setExpanded(pinKey(branchIdentity(pin.projectRef, section)), true);
+      setExpanded(pinKey(pin), true);
+      ensureProjectWorks(pin.projectRef);
+    }
   }
   useNode(pinKey(pin), pin.projectRef);
 }
@@ -242,17 +401,22 @@ function openPin(pin: ChatPin): void {
 
 <template>
   <nav class="chat-navigation" :aria-label="$t('chatNavigation.chats')">
-    <ChatNavRow
-      :title="$t('chatNavigation.kodex')"
-      :path="systemChatPath"
-      icon="AGENT"
+    <AssistantChatBranch
+      scope="SYSTEM"
+      :entry-title="$t('chatNavigation.kodex')"
+      :assistant-ref="platform.assistant?.ref"
+      :image-url="agentImage(platform.assistant?.ref)"
     />
     <ChatNavRow
       :title="$t('chatNavigation.pinned')"
-      :expanded="expanded.pinned ?? true"
+      group-icon="PINNED"
+      :expanded="page?.items.length ? (expanded.pinned ?? true) : undefined"
       @expand="setExpanded('pinned', !(expanded.pinned ?? true))"
     />
-    <div v-if="expanded.pinned ?? true" class="chat-navigation__group">
+    <div
+      v-if="!page?.items.length || (expanded.pinned ?? true)"
+      class="chat-navigation__group"
+    >
       <ProblemNotice
         v-if="pinsProblem"
         :problem="pinsProblem"
@@ -262,54 +426,66 @@ function openPin(pin: ChatPin): void {
         {{ $t("common.loading") }}
       </p>
       <p v-else-if="page?.items.length === 0">{{ $t("common.empty") }}</p>
-      <ChatNavRow
-        v-for="(pin, index) in page?.items ?? []"
-        :key="pinKey(pin)"
-        :title="pinTitle(pin)"
-        :extra="pin.projectName !== pin.title ? pin.projectName : undefined"
-        :path="pinnedPath(pin)"
-        :icon="pinIcon(pin)"
-        @open="openPin(pin)"
-        @expand="openPin(pin)"
+      <p
+        v-if="(page?.items.length ?? 0) > 1"
+        :id="pinKeyboardHint"
+        class="sr-only"
       >
-        <button
-          class="icon-button chat-navigation__action"
-          type="button"
-          :title="$t('chatNavigation.movePinUp', { name: pinTitle(pin) })"
-          :aria-label="$t('chatNavigation.movePinUp', { name: pinTitle(pin) })"
-          :disabled="pinDisabled || index === 0"
-          @click="move(pin, -1)"
-        >
-          <ArrowUp :size="13" aria-hidden="true" />
-        </button>
-        <button
-          class="icon-button chat-navigation__action"
-          type="button"
-          :title="$t('chatNavigation.movePinDown', { name: pinTitle(pin) })"
-          :aria-label="
-            $t('chatNavigation.movePinDown', { name: pinTitle(pin) })
-          "
-          :disabled="pinDisabled || index === (page?.items.length ?? 0) - 1"
-          @click="move(pin, 1)"
-        >
-          <ArrowDown :size="13" aria-hidden="true" />
-        </button>
-        <ChatPinButton
+        {{ $t("chatNavigation.pinKeyboard") }}
+      </p>
+      <div
+        v-for="pin in page?.items ?? []"
+        :key="pinKey(pin)"
+        class="chat-navigation__pin-item"
+        :class="{
+          'chat-navigation__pin-item--drop-before':
+            pinDrop?.key === pinKey(pin) && !pinDrop.after,
+          'chat-navigation__pin-item--drop-after':
+            pinDrop?.key === pinKey(pin) && pinDrop.after,
+        }"
+        @dragover="markPinDrop($event, pin)"
+        @drop="completePinDrop($event, pin)"
+      >
+        <ChatNavRow
           :title="pinTitle(pin)"
-          :pinned="true"
-          :disabled="pinDisabled"
-          @toggle="toggle(pin)"
-        />
-      </ChatNavRow>
+          :extra="pin.projectName !== pin.title ? pin.projectName : undefined"
+          :path="pinnedPath(pin)"
+          :group-icon="pinGroupIcon(pin)"
+          :image="pinImage(pin)"
+          actionable
+          @open="openPin(pin)"
+        >
+          <button
+            v-if="(page?.items.length ?? 0) > 1"
+            class="icon-button chat-navigation__drag"
+            type="button"
+            :title="$t('chatNavigation.reorderPin', { name: pinTitle(pin) })"
+            :aria-label="
+              $t('chatNavigation.reorderPin', { name: pinTitle(pin) })
+            "
+            :aria-describedby="pinKeyboardHint"
+            :aria-disabled="pinDisabled"
+            :draggable="!pinDisabled"
+            @dragstart="startPinDrag($event, pin)"
+            @dragend="clearPinDrag"
+            @keydown="keyboardPinMove($event, pin)"
+          >
+            <GripVertical :size="16" aria-hidden="true" />
+          </button>
+          <ChatPinButton
+            :title="pinTitle(pin)"
+            :pinned="true"
+            :disabled="pinDisabled"
+            @toggle="toggle(pin)"
+          />
+        </ChatNavRow>
+      </div>
     </div>
-    <div v-if="projectRef && projects[0]" class="chat-navigation__project">
-      <img
-        v-if="selectedProjectIcon && !selectedIconFailed"
-        :src="selectedProjectIcon"
-        alt=""
-        @error="selectedIconFailed = true"
-      />
-      <EntityIcon v-else kind="PROJECT" :size="15" />
+    <div
+      v-if="projectRef && projects[0]"
+      class="chat-navigation__project chat-pin-reveal"
+    >
+      <ChatAvatar :name="projects[0].name" :image-url="selectedProjectIcon" />
       <span class="chat-navigation__project-name" :title="projects[0].name">{{
         projects[0].name
       }}</span>
@@ -330,6 +506,7 @@ function openPin(pin: ChatPin): void {
     <template v-for="section in chatSections" :key="section">
       <ChatNavRow
         :title="$t(`chatNavigation.${section}`)"
+        :group-icon="sectionIcons[section]"
         :expanded="expanded[sectionKey(section)] ?? true"
         @expand="
           setExpanded(
@@ -358,7 +535,6 @@ function openPin(pin: ChatPin): void {
             v-if="!projectRef"
             :title="project.name"
             :image="resourceIconPath(project.iconContentPath)"
-            icon="PROJECT"
             :expanded="
               Boolean(expanded[pinKey(branchIdentity(project.ref, section))])
             "
@@ -395,6 +571,8 @@ function openPin(pin: ChatPin): void {
             :read-through="readThrough"
             :pinned="pinned"
             :pin-disabled="pinDisabled"
+            :work-catalog="projectWorkCatalogs.get(project.ref)?.catalog"
+            @load-works="ensureProjectWorks(project.ref)"
             @expand="setExpanded"
             @open="useNode($event, project.ref)"
             @read="markRead"
@@ -430,18 +608,12 @@ function openPin(pin: ChatPin): void {
   justify-content: space-between;
   align-items: center;
   gap: 6px;
+  min-height: 44px;
   margin: 5px 0;
-  padding-inline-start: 6px;
+  padding-inline-start: 7px;
+  --chat-avatar-size: 30px;
   color: var(--muted);
   font-size: 0.79rem;
-}
-.chat-navigation__project > img,
-.chat-navigation__project :deep(.entity-icon) {
-  flex: 0 0 20px;
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
-  object-fit: cover;
 }
 .chat-navigation__project-name {
   flex: 1 1 auto;
@@ -449,11 +621,36 @@ function openPin(pin: ChatPin): void {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.chat-navigation__action {
-  flex: 0 0 18px;
-  width: 18px;
-  min-height: 28px;
+.chat-navigation__drag {
+  flex: 0 0 24px;
+  width: 24px;
+  min-height: 34px;
   padding: 0;
+  color: var(--muted);
+  cursor: grab;
+}
+.chat-navigation__drag:active {
+  cursor: grabbing;
+}
+.chat-navigation__pin-item {
+  position: relative;
+}
+.chat-navigation__pin-item--drop-before::before,
+.chat-navigation__pin-item--drop-after::after {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 1;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px;
+  pointer-events: none;
+  content: "";
+}
+.chat-navigation__pin-item--drop-before::before {
+  top: 0;
+}
+.chat-navigation__pin-item--drop-after::after {
+  bottom: 0;
 }
 .chat-navigation p {
   margin: 4px 6px;

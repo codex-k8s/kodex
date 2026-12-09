@@ -1,4 +1,5 @@
 import type { InjectionKey, Ref } from "vue";
+import type { SpeechTranscriptionAvailability } from "@/shared/api/generated/openapi/types.gen";
 
 export type VoiceState =
   | "idle"
@@ -8,6 +9,9 @@ export type VoiceState =
   | "error";
 export interface VoiceContext {
   available: Readonly<Ref<boolean>>;
+  unavailableReason?: Readonly<
+    Ref<SpeechTranscriptionAvailability["reason"] | undefined>
+  >;
   transcribe(audio: Blob, signal: AbortSignal): Promise<string>;
 }
 export const voiceContextKey: InjectionKey<VoiceContext> =
