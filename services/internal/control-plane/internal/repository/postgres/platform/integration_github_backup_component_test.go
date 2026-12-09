@@ -54,8 +54,10 @@ func applyCanonicalBackupFixtureACL(t *testing.T, ctx context.Context, admin *pg
 	}
 }
 
-// TestIntegrationGitHubBackupSchemaProofComponent proves the native successor with intact backup SELECT, then rejects a public function grant and a missing table grant without weakening the historical validators.
-// TestIntegrationGitHubBackupSchemaProofComponent подтверждает native successor с сохранёнными backup SELECT, затем отклоняет публичное разрешение функции и отсутствие табличного grant, не ослабляя исторические проверки.
+// TestIntegrationGitHubBackupSchemaProofComponent verifies the installed backup ACL against the pinned
+// catalogue and rejects privilege drift while keeping the legacy schema probes for historical fixtures.
+// TestIntegrationGitHubBackupSchemaProofComponent сверяет штатные права резервного копирования с
+// закреплённым каталогом и обнаруживает изменения прав, сохраняя проверки исторических схем.
 func TestIntegrationGitHubBackupSchemaProofComponent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
@@ -65,7 +67,10 @@ func TestIntegrationGitHubBackupSchemaProofComponent(t *testing.T) {
 	}
 	admin := evidenceRetentionAdministrator(t, ctx, runtime)
 	version := workspaceComponentSchemaVersion(t, ctx, admin)
-	if _, err := admin.Exec(ctx, queryIntegrationGitHubBackupFixture); err != nil {
+	releaseCatalog := usesWorkspaceReleaseCatalog(version)
+	if releaseCatalog {
+		applyCanonicalBackupFixtureACL(t, ctx, admin)
+	} else if _, err := admin.Exec(ctx, queryIntegrationGitHubBackupFixture); err != nil {
 		t.Fatal("prepare isolated backup SELECT fixture")
 	}
 	filename, profile, catalogField := "github-autonomous-backup-migration-postcondition.sql", "GITHUB_AUTONOMOUS_PDLC_BACKUP_V1", "githubHistoricalCatalog"
@@ -89,9 +94,8 @@ func TestIntegrationGitHubBackupSchemaProofComponent(t *testing.T) {
 		filename, profile, catalogField = "integration-resource-policies-backup-migration-postcondition.sql", "INTEGRATION_RESOURCE_POLICIES_BACKUP_V2", "integrationPolicyFunctions"
 	case 20261108000100:
 		filename, profile, catalogField = "authority-proof-counter-backup-migration-postcondition.sql", "AUTHORITY_PROOF_COUNTER_BACKUP_V1", "githubPRCatalog"
-	case workflowFileProvenanceFixtureVersion, runtimeImagePurgeFixtureVersion, workflowConfluenceFixtureVersion,
-		chatDeliveryFixtureVersion, chatResumeFixtureVersion, chatPinsFixtureVersion:
-		applyCanonicalBackupFixtureACL(t, ctx, admin)
+	}
+	if releaseCatalog {
 		filename, profile, catalogField = "workflow-file-provenance-backup-migration.sql", "WORKFLOW_FILE_PROVENANCE_BACKUP_051", "schemaMatches"
 	}
 	source, err := os.ReadFile("../../../../../../../tools/release/" + filename)
@@ -99,7 +103,6 @@ func TestIntegrationGitHubBackupSchemaProofComponent(t *testing.T) {
 		t.Fatal("read shipped GitHub backup schema proof")
 	}
 	backupField := "backupReaderCatalog"
-	releaseCatalog := usesWorkspaceReleaseCatalog(version)
 	currentResourcePolicies := version >= 20261109000100 && !releaseCatalog
 	if releaseCatalog {
 		backupField = "schemaMatches"
@@ -141,18 +144,27 @@ func TestIntegrationGitHubBackupSchemaProofComponent(t *testing.T) {
 	}
 	// Каждая мутация живёт в собственной rollback transaction, чтобы старый CHECK не
 	// маскировал следующие ACL/trigger counterfactuals.
-	probes := []struct{ statement, rejectedField string }{
+	// schemaProbe pairs a mutation with the schema predicate that must reject it.
+	// schemaProbe связывает изменение с условием проверки каталога, которое должно его отклонить.
+	type schemaProbe struct{ statement, rejectedField string }
+	probes := []schemaProbe{
 		{"GRANT EXECUTE ON FUNCTION control_plane.integration_github_legacy_capabilities(text,text,text,text) TO PUBLIC", catalogField},
 		{"REVOKE SELECT ON control_plane.session_workspace_storage FROM kodex_backup_reader", backupField},
 	}
 	if releaseCatalog {
-		probes = append(probes, struct{ statement, rejectedField string }{"ALTER TABLE control_plane.integration_invocations DISABLE TRIGGER email_mailbox_gate_valid", catalogField}, struct{ statement, rejectedField string }{queryIntegrationGitHubOldWriteConstraint, catalogField})
+		probes = append(probes,
+			schemaProbe{"ALTER TABLE control_plane.integration_invocations DISABLE TRIGGER email_mailbox_gate_valid", catalogField},
+			schemaProbe{queryIntegrationGitHubOldWriteConstraint, catalogField},
+			schemaProbe{"REVOKE USAGE ON SCHEMA control_plane FROM kodex_backup_reader", catalogField},
+			schemaProbe{"ALTER DEFAULT PRIVILEGES FOR ROLE control_plane_owner IN SCHEMA control_plane REVOKE USAGE, SELECT ON SEQUENCES FROM kodex_backup_reader", catalogField},
+			schemaProbe{"REVOKE USAGE ON SEQUENCE control_plane.oidc_identity_session_revisions FROM kodex_backup_reader", catalogField},
+		)
 	} else if currentResourcePolicies {
-		probes = append(probes, struct{ statement, rejectedField string }{"ALTER TABLE control_plane.integration_invocations DISABLE TRIGGER email_mailbox_gate_valid", "integrationPolicyGuards"}, struct{ statement, rejectedField string }{queryIntegrationGitHubOldWriteConstraint, "integrationPolicyConstraints"})
+		probes = append(probes, schemaProbe{"ALTER TABLE control_plane.integration_invocations DISABLE TRIGGER email_mailbox_gate_valid", "integrationPolicyGuards"}, schemaProbe{queryIntegrationGitHubOldWriteConstraint, "integrationPolicyConstraints"})
 	} else if version >= 20261029000200 {
 		probes = append(probes,
-			struct{ statement, rejectedField string }{"ALTER TABLE control_plane.integration_invocations DISABLE TRIGGER email_mailbox_gate_valid", "githubAutonomousWrites"},
-			struct{ statement, rejectedField string }{queryIntegrationGitHubOldWriteConstraint, "githubAutonomousWrites"})
+			schemaProbe{"ALTER TABLE control_plane.integration_invocations DISABLE TRIGGER email_mailbox_gate_valid", "githubAutonomousWrites"},
+			schemaProbe{queryIntegrationGitHubOldWriteConstraint, "githubAutonomousWrites"})
 	}
 	statement := strings.ReplaceAll(string(source), "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;", "")
 	statement = strings.TrimSuffix(strings.TrimSpace(statement), "ROLLBACK;")
