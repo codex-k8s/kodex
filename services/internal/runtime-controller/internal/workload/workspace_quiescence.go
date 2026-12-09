@@ -118,13 +118,7 @@ func (manager *Manager) PendingWorkspaceQuiescence(ctx context.Context) ([]Works
 			result = append(result, value)
 			continue
 		}
-		unreachable := pod.Status.Phase == corev1.PodUnknown || pod.Status.Reason == "NodeLost"
-		for _, condition := range pod.Status.Conditions {
-			if condition.Type == corev1.PodReady && condition.Status == corev1.ConditionUnknown {
-				unreachable = true
-			}
-		}
-		if unreachable {
+		if workspacePodStatusUnreachable(pod) {
 			value.BlockReason = "POD_UNREACHABLE"
 			result = append(result, value)
 			continue
@@ -240,7 +234,7 @@ func (manager *Manager) ReleaseWorkspacePod(ctx context.Context, value Workspace
 // workspaceStoppedBeforeMain доказывает остановку deleting owned Pod до первого main start.
 // Обязательны explicit failed init termination и waiting main statuses без IDs, restarts и prior start.
 func workspaceStoppedBeforeMain(pod *corev1.Pod) bool {
-	if pod == nil || pod.DeletionTimestamp == nil || pod.Status.Phase != corev1.PodFailed || len(pod.Spec.InitContainers) != 2 || (len(pod.Spec.Containers) != 3 && (len(pod.Spec.Containers) != 4 || pod.Spec.Containers[3].Name != workspaceExecutorName)) ||
+	if workspacePodStatusUnreachable(pod) || pod.DeletionTimestamp == nil || pod.Status.Phase != corev1.PodFailed || len(pod.Spec.InitContainers) != 2 || (len(pod.Spec.Containers) != 3 && (len(pod.Spec.Containers) != 4 || pod.Spec.Containers[3].Name != workspaceExecutorName)) ||
 		len(pod.Status.InitContainerStatuses) != 2 || len(pod.Status.ContainerStatuses) != len(pod.Spec.Containers) {
 		return false
 	}
@@ -260,7 +254,7 @@ func workspaceStoppedBeforeMain(pod *corev1.Pod) bool {
 					return false
 				}
 			} else {
-				if status.State.Terminated == nil || status.ContainerID == "" {
+				if !workspaceContainerExited(status) {
 					return false
 				}
 				if status.State.Terminated.ExitCode != 0 {

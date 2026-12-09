@@ -128,11 +128,12 @@ func TestManagedWorkspaceV2ObserverIncludesEveryWriter(t *testing.T) {
 	if !manager.workspaceStoragePodMatches(input, pod) {
 		t.Fatal("V2 observer omitted managed writer")
 	}
+	pod.Status.Phase = corev1.PodSucceeded
 	for _, container := range pod.Spec.InitContainers {
-		pod.Status.InitContainerStatuses = append(pod.Status.InitContainerStatuses, corev1.ContainerStatus{Name: container.Name, ContainerID: "containerd://synthetic-init", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}})
+		pod.Status.InitContainerStatuses = append(pod.Status.InitContainerStatuses, stoppedWorkspaceContainerFixture(container.Name))
 	}
 	for _, container := range pod.Spec.Containers {
-		pod.Status.ContainerStatuses = append(pod.Status.ContainerStatuses, corev1.ContainerStatus{Name: container.Name, ContainerID: "containerd://synthetic-main", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}})
+		pod.Status.ContainerStatuses = append(pod.Status.ContainerStatuses, stoppedWorkspaceContainerFixture(container.Name))
 	}
 	if !workspaceAllContainersTerminated(pod) {
 		t.Fatal("positive exact all-container stop rejected")
