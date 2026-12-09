@@ -398,6 +398,10 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 		if errors.Is(err, native.ErrAuthentication) {
 			return result, ErrProviderAuthentication
 		}
+		if errors.Is(err, native.ErrQuotaExceeded) {
+			result.Outcome, result.FailureCode = "FAILED", "usage_limit_exceeded"
+			return result, nil
+		}
 		return result, err
 	}
 	result.Outcome, result.FinalMessage = "SUCCEEDED", redact(turn.FinalText)

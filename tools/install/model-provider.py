@@ -134,8 +134,12 @@ def validate_provider(value):
                 or model['id'].strip() != model['id'] or any(ord(c) < 32 or ord(c) == 127 for c in model['id'])):
             raise ValueError()
         reasoning = model.get('reasoning_effort')
-        if reasoning is not None and (value.get('api') != 'CHAT_COMPLETIONS'
-                                     or reasoning['default_effort'] not in reasoning['allowed_efforts']):
+        if reasoning is None:
+            continue
+        api = value.get('api')
+        allowed = reasoning['allowed_efforts']
+        if (api not in ('CHAT_COMPLETIONS', 'RESPONSES') or reasoning['default_effort'] not in allowed
+                or api == 'CHAT_COMPLETIONS' and not set(allowed) <= {'low', 'medium', 'high'}):
             raise ValueError()
     return value
 

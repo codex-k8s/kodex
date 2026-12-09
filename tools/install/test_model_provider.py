@@ -81,7 +81,7 @@ class ModelProviderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             MODULE.extend_with_zai_coding_plan(extended, changed_egress, False)
 
-    def test_exact_chat_completion_reasoning_effort_policy(self):
+    def test_exact_chat_and_responses_reasoning_effort_policy(self):
         value = fixture()
         provider = value['providers'][0]
         provider['api'] = 'CHAT_COMPLETIONS'
@@ -94,7 +94,19 @@ class ModelProviderTests(unittest.TestCase):
             MODULE.validate_configuration(value)
         policy['default_effort'] = 'high'
         provider['api'] = 'RESPONSES'
-        with self.assertRaises(ValueError):
+        policy.update(allowed_efforts=['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], default_effort='none')
+        self.assertEqual(MODULE.validate_configuration(value), value)
+        for api in ('CHAT_COMPLETIONS', 'MESSAGES', None):
+            with self.subTest(api=api):
+                if api is None:
+                    del provider['api']
+                else:
+                    provider['api'] = api
+                with self.assertRaises(ValueError):
+                    MODULE.validate_configuration(value)
+        provider['api'] = 'RESPONSES'
+        policy.update(allowed_efforts=['adaptive'], default_effort='adaptive')
+        with self.assertRaises(MODULE.jsonschema.ValidationError):
             MODULE.validate_configuration(value)
 
     def assert_role_catalog_authority(self, resources, expected_component):

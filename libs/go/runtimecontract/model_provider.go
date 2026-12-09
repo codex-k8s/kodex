@@ -362,8 +362,11 @@ func (config ModelProviderConfiguration) ValidateRuntimePreferences(model, overl
 	if _, err := config.ResolveRuntimeModelCache(model, overlay); err != nil {
 		return err
 	}
-	if selected.ReasoningEffort != nil && !selected.ReasoningEffort.Allows(effort) {
-		return ErrModelProviderConfiguration
+	if selected.ReasoningEffort != nil {
+		if !selected.ReasoningEffort.Allows(effort) {
+			return ErrModelProviderConfiguration
+		}
+		return nil
 	}
 	if effort == "" {
 		return nil

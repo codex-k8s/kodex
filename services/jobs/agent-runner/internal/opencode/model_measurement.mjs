@@ -18,7 +18,7 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
   const ref = "request_" + randomBytes(24).toString("hex");
   const occurredAt = Date.now();
   const started = performance.now();
-  let ttft, terminal = false, malformed = false, pending = "", sent;
+  let ttft, terminal = false, providerFailed = false, malformed = false, pending = "", sent;
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const finish = (outcome) => {
     if (sent) return sent;
@@ -51,6 +51,7 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
     } else if (api === "RESPONSES") {
       generated = ["response.output_text.delta", "response.reasoning_text.delta", "response.reasoning_summary_text.delta", "response.function_call_arguments.delta"].includes(value.type) && content(value.delta);
       if (value.type === "response.completed") terminal = true;
+      if (value.type === "error" || value.type === "response.failed") providerFailed = true;
     } else if (api === "MESSAGES") {
       generated = value.type === "content_block_delta" && (content(value.delta?.text) || content(value.delta?.thinking) || content(value.delta?.partial_json));
       if (value.type === "message_stop") terminal = true;
@@ -92,20 +93,20 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
         const {done,value} = await reader.read();
         if (done) {
           if (pending.trim()) malformed = true;
-          await finish(terminal && !malformed ? "COMPLETED" : "FAILED");
+          await finish(terminal && !malformed && !providerFailed ? "COMPLETED" : "FAILED");
           controller.close(); return;
         }
         observe(value);
         controller.enqueue(value);
       } catch (error) {
         await reader.cancel().catch(() => {});
-        await finish(init.signal?.aborted ? "CANCELLED" : "FAILED");
+        await finish(init.signal?.aborted && !providerFailed ? "CANCELLED" : "FAILED");
         controller.error(error);
       }
     },
     async cancel(reason) {
       try { await reader.cancel(reason); }
-      finally { await finish(terminal && !malformed ? "COMPLETED" : "CANCELLED"); }
+      finally { await finish(providerFailed ? "FAILED" : terminal && !malformed ? "COMPLETED" : "CANCELLED"); }
     },
   }, { highWaterMark: 0 });
   return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });

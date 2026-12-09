@@ -182,6 +182,41 @@ func TestModelReasoningEffortPolicyPinsExactQualification(t *testing.T) {
 	}
 }
 
+// TestResponsesReasoningEffortRequiresExactModelPolicy checks that additional Responses settings need a qualified, deployment-owned model.
+// TestResponsesReasoningEffortRequiresExactModelPolicy проверяет привязку дополнительных уровней Responses к квалифицированной модели из конфигурации установки.
+func TestResponsesReasoningEffortRequiresExactModelPolicy(t *testing.T) {
+	config := modelProviderFixture()
+	config.API = runtimecontract.ModelAPIResponses
+	choices := []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+	config.Models[0].ReasoningEffort = &runtimecontract.ModelReasoningEffortPolicy{AllowedEfforts: choices, DefaultEffort: "none"}
+	digest, err := config.Digest()
+	if err != nil || !config.MatchesReasoningQualification("model-a", digest, "none", choices) {
+		t.Fatal("exact Responses profile rejected", err)
+	}
+	for _, effort := range choices {
+		if err := config.ValidateRuntimePreferences("model-a", "", effort, runtimecontract.ReasoningSupported); err != nil {
+			t.Fatalf("approved Responses effort %q rejected: %v", effort, err)
+		}
+	}
+	for _, effort := range []string{"", "adaptive", "MAX"} {
+		if config.ValidateRuntimePreferences("model-a", "", effort, runtimecontract.ReasoningSupported) == nil {
+			t.Fatalf("unapproved Responses effort %q accepted", effort)
+		}
+	}
+	for _, api := range []string{"", runtimecontract.ModelAPIChatCompletions, runtimecontract.ModelAPIMessages} {
+		candidate := config
+		candidate.API = api
+		if candidate.Validate() == nil {
+			t.Fatalf("Responses-only policy accepted for API %q", api)
+		}
+	}
+	config.Models[0].ReasoningEffort = nil
+	if config.Validate() != nil || config.ValidateRuntimePreferences("model-a", "", "xhigh", runtimecontract.ReasoningSupported) == nil ||
+		config.MatchesReasoningQualification("model-a", digest, "none", choices) {
+		t.Fatal("unqualified model accepted additional effort or its former qualification")
+	}
+}
+
 // TestRuntimeRevisionDigestPinsModelProvider prevents transport changes from reusing a revision digest.
 // TestRuntimeRevisionDigestPinsModelProvider запрещает смену transport при прежнем revision digest.
 func TestRuntimeRevisionDigestPinsModelProvider(t *testing.T) {

@@ -67,6 +67,20 @@ test("отмена и повторный HTTP attempt имеют отдельн�
  });
 });
 
+test("явный отказ внутри Responses сохраняется как ошибка после закрытия потока SDK", async () => {
+  const payload = {type: "error", code: "insufficient_quota", message: "synthetic private detail"};
+  const content = `event: error\ndata: ${JSON.stringify(payload)}\n\n`;
+  await fixture("RESPONSES", async () => new Response(content, {headers: {"content-type": "text/event-stream"}}), async (request, reports) => {
+    const reader = (await request()).body.getReader();
+    assert.equal(new TextDecoder().decode((await reader.read()).value), content);
+    await reader.cancel();
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].outcome, "FAILED");
+    assert.equal(reports[0].completeness, "PARTIAL");
+    assert.ok(!JSON.stringify(reports[0]).includes(payload.message));
+  });
+});
+
 test("oversized SSE не становится успешным полным измерением и не меняет исходный поток",async()=>{
  const content="data: "+"x".repeat(1048577)+"\n\ndata: [DONE]\n\n";
  await fixture("CHAT_COMPLETIONS",async()=>new Response(content,{headers:{"content-type":"text/event-stream"}}),async(request,reports)=>{

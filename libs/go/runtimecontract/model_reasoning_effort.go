@@ -2,8 +2,8 @@ package runtimecontract
 
 import "slices"
 
-// ModelReasoningEffortPolicy allows only the reviewed Chat Completions effort values for one deployment-owned model.
-// ModelReasoningEffortPolicy разрешает только проверенные степени рассуждений Chat Completions для одной модели из конфигурации установки.
+// ModelReasoningEffortPolicy allows only the reviewed effort values of the configured API for one deployment-owned model.
+// ModelReasoningEffortPolicy разрешает только проверенные степени рассуждений выбранного API для одной модели из конфигурации установки.
 type ModelReasoningEffortPolicy struct {
 	AllowedEfforts []string `json:"allowed_efforts"`
 	DefaultEffort  string   `json:"default_effort"`
@@ -12,11 +12,19 @@ type ModelReasoningEffortPolicy struct {
 // validFor checks the implemented protocol and requires an explicit default within a unique supported set.
 // validFor проверяет реализованный протокол и требует явное значение по умолчанию из уникального поддерживаемого набора.
 func (policy ModelReasoningEffortPolicy) validFor(api string) bool {
-	if api != ModelAPIChatCompletions || len(policy.AllowedEfforts) < 1 || len(policy.AllowedEfforts) > 3 || !policy.Allows(policy.DefaultEffort) {
+	supported := []string{"low", "medium", "high"}
+	switch api {
+	case ModelAPIResponses:
+		supported = append(supported, "none", "minimal", "xhigh", "max")
+	case ModelAPIChatCompletions:
+	default:
+		return false
+	}
+	if len(policy.AllowedEfforts) > len(supported) || !policy.Allows(policy.DefaultEffort) {
 		return false
 	}
 	for index, effort := range policy.AllowedEfforts {
-		if (effort != "low" && effort != "medium" && effort != "high") || slices.Contains(policy.AllowedEfforts[:index], effort) {
+		if !slices.Contains(supported, effort) || slices.Contains(policy.AllowedEfforts[:index], effort) {
 			return false
 		}
 	}
