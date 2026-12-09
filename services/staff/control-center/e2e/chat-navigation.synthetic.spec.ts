@@ -1202,6 +1202,7 @@ test("две вкладки сохраняют проекты и деревья 
   await expect(
     second.getByRole("heading", { name: "Запуски", exact: true, level: 1 }),
   ).toBeVisible();
+  await context.unrouteAll({ behavior: "wait" });
   expect(unexpected).toEqual([]);
   expect(exceptions).toEqual([]);
 });
