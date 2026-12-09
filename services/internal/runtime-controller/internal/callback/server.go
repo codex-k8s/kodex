@@ -1344,6 +1344,10 @@ func decodeMCPToolCallParams(raw json.RawMessage) (mcpToolCallParams, error) {
 	return params, nil
 }
 
+// createProjectAssistantMemoryNote names an owner-approved note in the exact project assistant's memory.
+// createProjectAssistantMemoryNote обозначает согласуемую запись в памяти конкретного помощника проекта.
+const createProjectAssistantMemoryNote = "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE"
+
 // proposeAssistantPlan validates assistant proposal shape and bounded operations,
 // normalizes supported locators, assigns ordinal refs and clears caller versions
 // for owner-hydrated targets before a lease-fenced proposal RPC. Returned plan/
@@ -1376,6 +1380,9 @@ func (server *Server) proposeAssistantPlan(ctx context.Context, input runtimecon
 			return nil, normalizeErr
 		}
 		kind, _ := operation["type"].(string)
+		if kind == createProjectAssistantMemoryNote && len(rawOperations) != 1 {
+			return nil, invalidAssistantPlan("operation_scope")
+		}
 		if kind == "CREATE_PROJECT_ASSISTANT" && !input.IsSystemAssistant() {
 			return nil, invalidAssistantPlan("operation_scope")
 		}
@@ -1741,6 +1748,7 @@ func assistantOperationTitle(kind string, parameters map[string]any, entityName 
 		"CHANGE_PROJECT_ASSISTANT_INTEGRATION_GRANT": "Изменить права интеграции помощника проекта",
 	}
 	labels["PREPARE_PROJECT_ASSISTANT_INTEGRATION_CONNECTION"] = "Подготовить подключение помощника Проекта"
+	labels[createProjectAssistantMemoryNote] = "Сохранить в памяти помощника проекта"
 	label := labels[kind]
 	if strings.TrimSpace(name) == "" {
 		return label
@@ -1782,6 +1790,8 @@ func assistantProjectUpdateSummary(parameters map[string]any, projectName string
 // выполнения и не обход owner version/approval gate.
 func assistantServerHydratedOperation(kind string) bool {
 	switch kind {
+	case createProjectAssistantMemoryNote:
+		return true
 	case "CREATE_SYSTEM_ASSISTANT_ROLE_IMAGE_RECIPE", "UPDATE_SYSTEM_ASSISTANT_ROLE_IMAGE_RECIPE", "PREPARE_ASSISTANT_RUNTIME_CONFIGURATION", "PREPARE_AGENT_RUNTIME_CONFIGURATION", "CHANGE_SYSTEM_ASSISTANT_INTEGRATION_GRANT", "CHANGE_PROJECT_ASSISTANT_INTEGRATION_GRANT", "PREPARE_PROJECT_ASSISTANT_INTEGRATION_CONNECTION":
 		return true
 	case "CREATE_PROJECT", "CREATE_PROJECT_FILE", "CREATE_PROJECT_FILE_REVISION", "CREATE_AGENT", "CREATE_PROJECT_ASSISTANT", "CREATE_WORKFLOW", "CREATE_INTEGRATION_CONNECTION", "CREATE_SCHEDULE", "CREATE_RUNTIME_ENVIRONMENT_DRAFT", "CREATE_ROLE_IMAGE_RECIPE", "UPDATE_ROLE_IMAGE_RECIPE", "UPDATE_PROJECT", "UPDATE_AGENT", "CREATE_INSTRUCTION_DRAFT", "BIND_AGENT_RUNTIME_ENVIRONMENT", "CHANGE_CAPABILITY", "CHANGE_INTEGRATION_GRANT", "UPDATE_WORKFLOW", "PREPARE_RUNTIME_ENVIRONMENT_REVISION", "UPDATE_INTEGRATION_CONNECTION", "UPDATE_SCHEDULE", "PUBLISH_INTEGRATION_DEFINITION", "UPDATE_SYSTEM_ASSISTANT_INSTRUCTIONS":
@@ -1804,6 +1814,14 @@ func assistantConfigurationParametersAllowed(input runtimecontract.RunnerInput, 
 		return projectAssistantLocatorParametersAllowed(input, kind, parameters)
 	}
 	switch kind {
+	case createProjectAssistantMemoryNote:
+		if input.AssistantScope != runtimecontract.AssistantScopeProject || input.ProjectRef == "" || input.AgentRef == "" || parameters["agentRef"] != input.AgentRef ||
+			!onlyKeys(parameters, "agentRef", "noteTitle", "note", "retentionUntil") || !assistantRequiredStrings(parameters, "noteTitle", "note", "retentionUntil") {
+			return false
+		}
+		title, note := parameters["noteTitle"].(string), parameters["note"].(string)
+		_, err := time.Parse(time.RFC3339, parameters["retentionUntil"].(string))
+		return err == nil && assistantPlanTextWithinLimit(title, 160) && len(note) <= 8000 && utf8.ValidString(note) && !strings.ContainsRune(title+note, 0)
 	case "CREATE_PROJECT_FILE_REVISION":
 		if !assistantFileRevisionContextAllowed(input) || !onlyKeys(parameters, "artifactRef", "mediaType", "contentEncoding", "content") ||
 			!assistantRequiredStrings(parameters, "artifactRef", "mediaType") {
@@ -2129,6 +2147,9 @@ func assistantOperationTargetContext(input runtimecontract.RunnerInput, kind str
 // контекста. Текущие target refs и versions не назначаются;
 // владелец разрешает и авторизует их до применения.
 func assistantServerTarget(kind string, parameters map[string]any, context *runtimecontract.RunnerAssistantContext) map[string]any {
+	if kind == createProjectAssistantMemoryNote {
+		return map[string]any{"kind": "AGENT", "name": parameters["noteTitle"]}
+	}
 	if kind == "CREATE_PROJECT_FILE_REVISION" {
 		ref, _ := parameters["artifactRef"].(string)
 		if strings.TrimSpace(ref) == "" {

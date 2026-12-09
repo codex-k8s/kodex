@@ -705,6 +705,7 @@ const (
 	AssistantContextDescriptorAllowedOperationsCREATEINTEGRATIONCONNECTION                  AssistantContextDescriptorAllowedOperations = "CREATE_INTEGRATION_CONNECTION"
 	AssistantContextDescriptorAllowedOperationsCREATEPROJECT                                AssistantContextDescriptorAllowedOperations = "CREATE_PROJECT"
 	AssistantContextDescriptorAllowedOperationsCREATEPROJECTASSISTANT                       AssistantContextDescriptorAllowedOperations = "CREATE_PROJECT_ASSISTANT"
+	AssistantContextDescriptorAllowedOperationsCREATEPROJECTASSISTANTMEMORYNOTE             AssistantContextDescriptorAllowedOperations = "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE"
 	AssistantContextDescriptorAllowedOperationsCREATEPROJECTFILE                            AssistantContextDescriptorAllowedOperations = "CREATE_PROJECT_FILE"
 	AssistantContextDescriptorAllowedOperationsCREATEPROJECTFILEREVISION                    AssistantContextDescriptorAllowedOperations = "CREATE_PROJECT_FILE_REVISION"
 	AssistantContextDescriptorAllowedOperationsCREATEROLEIMAGERECIPE                        AssistantContextDescriptorAllowedOperations = "CREATE_ROLE_IMAGE_RECIPE"
@@ -755,6 +756,8 @@ func (e AssistantContextDescriptorAllowedOperations) Valid() bool {
 	case AssistantContextDescriptorAllowedOperationsCREATEPROJECT:
 		return true
 	case AssistantContextDescriptorAllowedOperationsCREATEPROJECTASSISTANT:
+		return true
+	case AssistantContextDescriptorAllowedOperationsCREATEPROJECTASSISTANTMEMORYNOTE:
 		return true
 	case AssistantContextDescriptorAllowedOperationsCREATEPROJECTFILE:
 		return true
@@ -915,6 +918,7 @@ const (
 	AssistantPlanOperationTypeCREATEINTEGRATIONCONNECTION                  AssistantPlanOperationType = "CREATE_INTEGRATION_CONNECTION"
 	AssistantPlanOperationTypeCREATEPROJECT                                AssistantPlanOperationType = "CREATE_PROJECT"
 	AssistantPlanOperationTypeCREATEPROJECTASSISTANT                       AssistantPlanOperationType = "CREATE_PROJECT_ASSISTANT"
+	AssistantPlanOperationTypeCREATEPROJECTASSISTANTMEMORYNOTE             AssistantPlanOperationType = "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE"
 	AssistantPlanOperationTypeCREATEPROJECTFILE                            AssistantPlanOperationType = "CREATE_PROJECT_FILE"
 	AssistantPlanOperationTypeCREATEPROJECTFILEREVISION                    AssistantPlanOperationType = "CREATE_PROJECT_FILE_REVISION"
 	AssistantPlanOperationTypeCREATEROLEIMAGERECIPE                        AssistantPlanOperationType = "CREATE_ROLE_IMAGE_RECIPE"
@@ -965,6 +969,8 @@ func (e AssistantPlanOperationType) Valid() bool {
 	case AssistantPlanOperationTypeCREATEPROJECT:
 		return true
 	case AssistantPlanOperationTypeCREATEPROJECTASSISTANT:
+		return true
+	case AssistantPlanOperationTypeCREATEPROJECTASSISTANTMEMORYNOTE:
 		return true
 	case AssistantPlanOperationTypeCREATEPROJECTFILE:
 		return true

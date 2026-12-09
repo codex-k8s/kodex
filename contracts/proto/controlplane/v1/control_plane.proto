@@ -2025,6 +2025,8 @@ message AssistantPlanOperation {
     TYPE_CREATE_PROJECT_FILE_REVISION = 33;
     // Подготовить атомарную модель и overlay обычного сотрудника точного проекта.
     TYPE_PREPARE_AGENT_RUNTIME_CONFIGURATION = 34;
+    // Создать и привязать запись к проектному помощнику после утверждения точного плана.
+    TYPE_CREATE_PROJECT_ASSISTANT_MEMORY_NOTE = 35;
   }
   enum Action {
     ACTION_UNSPECIFIED = 0;

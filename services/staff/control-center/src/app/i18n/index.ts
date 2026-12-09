@@ -5255,6 +5255,10 @@ const ru = {
     },
     planEditor: {
       back: "Вернуться к диалогу",
+      memoryRetention: "Срок хранения в памяти до {date}.",
+      memoryVisibility:
+        "Запись доступна пользователям с правом просмотра этого помощника.",
+      memoryHistory: "Текст предложения сохранится в истории согласования.",
       unsavedRevisionConfirm:
         "Несохранённые правки в форме пропадут. Вернуться в диалог и попросить помощника доработать план?",
       revisionRequest:
@@ -10900,6 +10904,10 @@ const en = {
     },
     planEditor: {
       back: "Back to conversation",
+      memoryRetention: "Keep in memory until {date}.",
+      memoryVisibility:
+        "People who can view this assistant can read the memory note.",
+      memoryHistory: "The proposed text stays in the approval history.",
       unsavedRevisionConfirm:
         "Unsaved form changes will be lost. Return to the conversation and ask the assistant to revise the plan?",
       revisionRequest:

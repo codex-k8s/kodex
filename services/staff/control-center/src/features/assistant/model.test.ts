@@ -42,6 +42,41 @@ import type {
 import { i18n } from "@/app/i18n";
 import { appliedFilePlanFixture } from "./project-file-plan.fixtures";
 
+it("показывает точную заметку в плане памяти помощника проекта", () => {
+  const plan = appliedFilePlanFixture();
+  const parameters = {
+    agentRef: "agt_helper",
+    projectRef: "prj_fixture",
+    noteTitle: "Ревизия документа",
+    note: "Первая строка\nВторая строка",
+    retentionUntil: "2026-12-11T00:00:00Z",
+  };
+  plan.operations = [
+    {
+      ...plan.operations[0]!,
+      type: "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE",
+      action: "CREATE",
+      target: {
+        kind: "AGENT",
+        ref: parameters.agentRef,
+        name: "Помощник проекта",
+        version: 3,
+      },
+      expectedVersion: 3,
+      parameters,
+      before: {},
+      after: parameters,
+    },
+  ];
+  const operations = editableOperations(plan.operations);
+  expect(friendlyPlanOperationType(operations[0]!)).toBe(
+    "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE",
+  );
+  expect(operationInputs(operations)[0]?.parameters).toEqual(parameters);
+  operations[0]!.value.target.ref = "agt_foreign";
+  expect(friendlyPlanOperationType(operations[0]!)).toBeUndefined();
+});
+
 describe("assistant terminal card edit hints", () => {
   it("fallback первой APPLIED markdown-карточки использует ту же проекцию, не raw turn.content", () => {
     const workspace = readFileSync(

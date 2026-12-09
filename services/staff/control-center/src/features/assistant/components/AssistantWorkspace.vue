@@ -1758,6 +1758,7 @@ async function applyPlan(): Promise<void> {
         kinds.add("ARTIFACT");
         break;
       case "CREATE_AGENT":
+      case "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE":
       case "UPDATE_AGENT":
       case "PREPARE_ASSISTANT_RUNTIME_CONFIGURATION":
       case "PREPARE_AGENT_RUNTIME_CONFIGURATION":
