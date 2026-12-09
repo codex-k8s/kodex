@@ -14,9 +14,15 @@ func TestRedactFormedPromptText(t *testing.T) {
 	text := "Fixture code block:\n" +
 		"```json\n{\"token\":\"fixture-plain-token\",\"api_key\":\"fixture-inline-key\",\"state\":\"ok\"}\n```\n" +
 		"https://example.test/a?token=fixture-signed-url&display=1\n" +
-		"data:image/png;base64,fixture-inline-file"
+		"data:image/png;base64,fixture-inline-file\n" +
+		"eyJfixtureHeader.fixturePayload.fixtureSignature\n" +
+		"xoxb-fixture-chat-token\n" +
+		"Basic Zml4dHVyZTpiYXNpYw"
 	clean := redactFormedPromptText(text)
-	for _, marker := range []string{"fixture-plain-token", "fixture-inline-key", "fixture-signed-url", "fixture-inline-file"} {
+	for _, marker := range []string{
+		"fixture-plain-token", "fixture-inline-key", "fixture-signed-url", "fixture-inline-file",
+		"fixtureSignature", "fixture-chat-token", "Zml4dHVyZTpiYXNpYw",
+	} {
 		if strings.Contains(clean, marker) {
 			t.Error("synthetic credential or file content survived redaction")
 		}

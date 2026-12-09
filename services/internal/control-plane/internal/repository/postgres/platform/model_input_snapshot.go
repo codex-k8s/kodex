@@ -54,7 +54,13 @@ var modelInputSnapshotAccess string
 
 const modelInputPageSize = 30
 
-var formedPromptSecrets = regexp.MustCompile(`(?i)\b((?:authorization|proxy.authorization|cookie|set.cookie|api[ _-]?key|credential|(?:access|refresh|bot|session)[ _-]?token|password|passwd|secret|client[ _-]?secret|kodex[ _-]?diagnostic[ _-]?secret)\s*[:=]\s*)(?:Bearer\s+|Basic\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,;}\]]+)|\b(?:Bearer\s+[A-Za-z0-9._~+\/=:-]+|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b|(?s:-----BEGIN [^-]+PRIVATE KEY-----.*?-----END [^-]+PRIVATE KEY-----)`)
+// formedPromptSecrets matches inline authentication and common standalone credentials.
+// formedPromptSecrets распознаёт реквизиты в строках аутентификации и распространённые отдельные токены.
+var formedPromptSecrets = regexp.MustCompile(`(?i)\b((?:authorization|proxy.authorization|cookie|set.cookie|api[ _-]?key|credentials?|(?:access|refresh|bot|session|id)[ _-]?token|password|passwd|secret|client[ _-]?secret|kodex[ _-]?diagnostic[ _-]?secret)\s*[:=]\s*)(?:Bearer\s+|Basic\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,;}\]]+)|\b(?:(?:Bearer|Basic)\s+[A-Za-z0-9._~+\/=:-]+|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{12,})\b|(?s:-----BEGIN [^-]+PRIVATE KEY-----.*?-----END [^-]+PRIVATE KEY-----)`)
+
+// formedPromptJWT matches compact signed tokens copied without an authorization label.
+// formedPromptJWT распознаёт компактные подписанные токены, скопированные без пометки авторизации.
+var formedPromptJWT = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
 
 // formedPromptQuotedSecrets masks credentials rendered in JSON or fenced JSON text.
 // formedPromptQuotedSecrets маскирует реквизиты в отрендеренном JSON и текстовых блоках JSON.
@@ -74,6 +80,7 @@ func redactFormedPromptText(text string) string {
 	text = formedPromptQuotedSecrets.ReplaceAllString(text, `${1}"[REDACTED]"`)
 	text = formedPromptCookieLine.ReplaceAllString(text, "[REDACTED]")
 	text = formedPromptSecrets.ReplaceAllString(text, "[REDACTED]")
+	text = formedPromptJWT.ReplaceAllString(text, "[REDACTED]")
 	return formedPromptURLSecrets.ReplaceAllString(text, "${1}[REDACTED]")
 }
 
