@@ -486,12 +486,22 @@ const recipientRetry = ref(0);
 const graphTargetLoading = ref(false);
 const targetReadLoading = ref(false);
 const participants = computed(() => logicalChat.value?.work.sessions ?? []);
+const broadcastSessionLimit = 50;
+const broadcastSessionLimitExceeded = computed(
+  () =>
+    activityVisible.value &&
+    !unresolvedGraphTarget.value &&
+    !selectedChatSessionRef.value &&
+    !chatRecipients.value.length &&
+    participants.value.length > broadcastSessionLimit,
+);
 const defaultRecipientScope = computed(() => {
   if (
     !activityVisible.value ||
     unresolvedGraphTarget.value ||
     selectedChatSessionRef.value ||
     chatRecipients.value.length ||
+    broadcastSessionLimitExceeded.value ||
     !hasRepeatedChatRecipients(participants.value)
   )
     return "";
@@ -518,7 +528,8 @@ const resolvingDefaultRecipients = computed(
     defaultRecipientProof.value?.scope !== defaultRecipientScope.value,
 );
 const addressedRecipients = computed(() => {
-  if (unresolvedGraphTarget.value) return [];
+  if (unresolvedGraphTarget.value || broadcastSessionLimitExceeded.value)
+    return [];
   if (selectedChatSessionRef.value)
     return selectChatRecipients(participants.value, [
       selectedChatSessionRef.value,
@@ -1138,7 +1149,11 @@ async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
   )
     return;
   const retrying = retryWorkMode.value === mode;
-  if (resolvingDefaultRecipients.value && !retrying) return;
+  if (
+    !retrying &&
+    (broadcastSessionLimitExceeded.value || resolvingDefaultRecipients.value)
+  )
+    return;
   const control = isExecutionControl(mode);
   const recipients =
     mode === "RESUME"
@@ -2244,8 +2259,20 @@ onBeforeUnmount(() => {
                 compact
                 @retry="workMessages.refresh"
               />
+              <p
+                v-if="broadcastSessionLimitExceeded"
+                class="run-chat-delivery-notice"
+                role="status"
+              >
+                {{
+                  $t("runs.delivery.broadcastSessionLimit", {
+                    limit: broadcastSessionLimit,
+                    mention: "@",
+                  })
+                }}
+              </p>
               <div
-                v-if="continuationNotice"
+                v-else-if="continuationNotice"
                 class="run-chat-actions run-chat-actions--notice"
               >
                 <span role="status">{{ $t(continuationNotice.message) }}</span>
@@ -2301,6 +2328,7 @@ onBeforeUnmount(() => {
                     )
                   "
                   :send-disabled="
+                    broadcastSessionLimitExceeded ||
                     resolvingDefaultRecipients ||
                     (canDeliverWorkMessage
                       ? !nativeInputReady || !attachmentModeAvailable('STEER')
@@ -2327,7 +2355,10 @@ onBeforeUnmount(() => {
                     #context
                   >
                     <details
-                      v-if="!resolvingDefaultRecipients"
+                      v-if="
+                        !broadcastSessionLimitExceeded &&
+                        !resolvingDefaultRecipients
+                      "
                       class="run-chat-recipients"
                       :open="
                         Boolean(selectedChatSessionRef || chatRecipients.length)

@@ -2590,6 +2590,8 @@ const ru = {
       recipients: "Получатели · {count}",
       sessionLabel: "{name} · сессия {index}",
       chooseRecipient: "Выберите получателя",
+      broadcastSessionLimit:
+        "Общая рассылка поддерживает до {limit} сессий. Выберите получателей через {mention} или откройте нужную сессию.",
       perEmployeeSession: "По одной последней доступной сессии на сотрудника.",
       removeRecipient: "Убрать",
       queue: "После текущего задания",
@@ -2692,6 +2694,13 @@ const ru = {
       projectContextPreserved: "Контекст Проекта сохранён для этого запуска.",
       changeProject: "Выбрать другой Проект",
       targetHint: "Выберите ИИ-сотрудника или опубликованный Процесс.",
+      chatTargetUnavailable: "Цель чата недоступна",
+      chatTargetFailure: {
+        missing: "Выберите сотрудника или процесс этого проекта.",
+        access: "Выбранный сотрудник или процесс удалён или недоступен вам.",
+        ineligible:
+          "Запуск выбранного сотрудника или процесса сейчас недоступен.",
+      },
       targetTypeLabel: "Тип цели",
       titlePlaceholder: "Краткое понятное название",
       titleOptionalHint:
@@ -8251,7 +8260,10 @@ const en = {
       recipients: "Recipients · {count}",
       sessionLabel: "{name} · session {index}",
       chooseRecipient: "Choose recipient",
-      perEmployeeSession: "Each employee receives the message in their latest available session.",
+      broadcastSessionLimit:
+        "Broadcasts support up to {limit} sessions. Use {mention} to choose recipients or open a specific session.",
+      perEmployeeSession:
+        "Each employee receives the message in their latest available session.",
       removeRecipient: "Remove",
       queue: "After the current task",
       interrupt: "Interrupt and send",
@@ -8354,6 +8366,14 @@ const en = {
       projectContextPreserved: "The Project context is preserved for this run.",
       changeProject: "Choose another Project",
       targetHint: "Choose an AI employee or a published Process.",
+      chatTargetUnavailable: "Chat target is unavailable",
+      chatTargetFailure: {
+        missing: "Choose an employee or process in this project.",
+        access:
+          "The selected employee or process was removed or is unavailable to you.",
+        ineligible:
+          "The selected employee or process cannot be started right now.",
+      },
       targetTypeLabel: "Target type",
       titlePlaceholder: "A short, clear title",
       titleOptionalHint:

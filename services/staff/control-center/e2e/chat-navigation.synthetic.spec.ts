@@ -1434,6 +1434,53 @@ test("Ход работы собирает логическую историю �
   expect(errors).toEqual([]);
 });
 
+test("недоступная цель чата объясняет отказ и восстанавливает черновик после проверки", async ({
+  context,
+  page,
+}) => {
+  const { unexpected, launches } = await installChatNavigationFixture(
+    context,
+    "LAUNCH",
+  );
+  const newRunRoute = `/projects/${alpha.project.ref}/runs/new`;
+  const targetRoute = `${newRunRoute}?chat=1&targetType=AGENT&targetRef=${coordinator.ref}`;
+  let accessible = true;
+  await context.route(`**/api/v1/agents/${coordinator.ref}`, (route) =>
+    accessible
+      ? route.fallback()
+      : route.fulfill({
+          status: 404,
+          json: { status: 404, code: "NOT_FOUND", title: "Not found" },
+        }),
+  );
+  await page.goto(targetRoute);
+  const chat = page.getByRole("main");
+  const input = chat.getByRole("textbox", { name: "Задание" });
+  await input.fill("Черновик для выбранного сотрудника");
+  accessible = false;
+  await page.reload();
+  await expect(
+    chat.getByRole("heading", { name: "Цель чата недоступна" }),
+  ).toBeVisible();
+  await expect(
+    chat.getByText(
+      "Выбранный сотрудник или процесс удалён или недоступен вам.",
+    ),
+  ).toBeVisible();
+  await expect(input).toHaveCount(0);
+  await expect(
+    chat.getByRole("button", { name: "Отправить", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    chat.getByRole("link", { name: "Выберите доступную цель" }),
+  ).toHaveAttribute("href", newRunRoute);
+  accessible = true;
+  await chat.getByRole("button", { name: "Обновить", exact: true }).click();
+  await expect(input).toHaveValue("Черновик для выбранного сотрудника");
+  expect(launches).toHaveLength(0);
+  expect(unexpected).toEqual([]);
+});
+
 test("чат запускает точную опубликованную редакцию процесса один раз", async ({
   context,
   page,

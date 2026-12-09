@@ -8,6 +8,7 @@ import {
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { createI18n } from "vue-i18n";
+import { i18n as applicationI18n } from "@/app/i18n";
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
@@ -33,6 +34,10 @@ const {
   readChatRecipient: vi.fn(),
   preflightWorkMessages: vi.fn(),
   sendWorkMessage: vi.fn(),
+}));
+vi.mock("@/shared/locale", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/locale")>()),
+  currentLocale: () => "ru",
 }));
 vi.mock("@/features/agents/catalog/api", () => ({ loadAssignedAgent }));
 vi.mock("@/features/new-run/attachment-eligibility", () => ({
@@ -124,6 +129,7 @@ async function page(runState: Run["state"] = "SUCCEEDED") {
     turn: Ref<string>;
     busy: Ref<boolean>;
     canAttachToTurn: Ref<boolean>;
+    broadcastSessionLimitExceeded: Ref<boolean>;
     addressedRecipients: Ref<LogicalWorkSession[]>;
     continuationNotice: Ref<{ message: string; action: string } | undefined>;
     startAgain: Ref<{ path: object; label: string } | undefined>;
@@ -260,6 +266,68 @@ it("фиксирует по одному адресату на сотрудни�
     expect.any(AbortSignal),
   );
 });
+
+it.each(["ru", "en"] as const)(
+  "выводит лимит и подсказку @ в локали %s",
+  (locale) => {
+    const hint = applicationI18n.global.t(
+      "runs.delivery.broadcastSessionLimit",
+      { limit: 50, mention: "@" },
+      { locale },
+    );
+
+    expect(hint).toContain("50");
+    expect(hint).toContain("@");
+  },
+);
+
+it.each([true, false])(
+  "при 51 сессии блокирует только общую отправку, повторяющиеся сотрудники: %s",
+  async (repeatedEmployee) => {
+    const { state, router, send } = await page("RUNNING");
+    const sessions: LogicalWorkSession[] = Array.from(
+      { length: 51 },
+      (_, index) => ({
+        sessionRef: `session_${String(index)}`,
+        agentRef: repeatedEmployee ? "agent_one" : `agent_${String(index)}`,
+        runRef: `run_${String(index)}`,
+        title: `Сессия ${String(index)}`,
+        state: "RUNNING",
+        lastUsedAt: "2026-12-09T12:00:00Z",
+      }),
+    );
+    readLogicalChat.mockResolvedValue({
+      work: { rootRunRef: "run_one", executionRootRefs: ["run_one"], sessions },
+      executions: [],
+    });
+
+    await router.replace({ query: { chat: "1" } });
+    await vi.waitFor(() =>
+      expect(state.broadcastSessionLimitExceeded.value).toBe(true),
+    );
+    state.turn.value = "Черновик для выбранной сессии";
+    await state.submitChat();
+    expect(state.addressedRecipients.value).toEqual([]);
+    expect(preflightWorkMessages).not.toHaveBeenCalled();
+    expect(sendWorkMessage).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+
+    await state.addRecipient("session_50");
+    expect(state.broadcastSessionLimitExceeded.value).toBe(false);
+    expect(
+      state.addressedRecipients.value.map((entry) => entry.sessionRef),
+    ).toEqual(["session_50"]);
+    await state.submitChat();
+    expect(sendWorkMessage).toHaveBeenCalledExactlyOnceWith(
+      "STEER",
+      "Черновик для выбранной сессии",
+      ["session_50"],
+      expect.any(String),
+      undefined,
+    );
+    expect(preflightWorkMessages).not.toHaveBeenCalled();
+  },
+);
 
 it.each([
   ["STORAGE_NOT_LIVE", "ARCHIVED", "runs.chatStorageArchived", "REFRESH"],

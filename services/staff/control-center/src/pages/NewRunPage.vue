@@ -29,6 +29,7 @@ import { useRoute, useRouter } from "vue-router";
 import {
   createArtifactPickerLoader,
   createSessionPickerLoader,
+  readNewRunTarget,
 } from "@/features/new-run/api";
 import { loadAttachmentEligibility } from "@/features/new-run/attachment-eligibility";
 import NewRunFilePicker, {
@@ -92,6 +93,16 @@ const fieldNamePrefix = `new-run-${useId()}`;
 const projectRef = computed(() => String(route.params.projectRef));
 const project = computed(() => platform.projects[projectRef.value]);
 const chatLaunch = computed(() => route.query.chat === "1");
+const chatTargetLoading = ref(false);
+const chatTargetFailure = ref<"missing" | "access" | "ineligible">("missing");
+const chatTargetProblem = ref<AppProblem>();
+const chatTargetSpecified = computed(
+  () =>
+    (route.query.targetType === "AGENT" ||
+      route.query.targetType === "WORKFLOW") &&
+    typeof route.query.targetRef === "string" &&
+    Boolean(route.query.targetRef.trim()),
+);
 const launchOwner = () => {
   const bootstrap = platform.bootstrap;
   const user = bootstrap?.currentUser;
@@ -901,43 +912,63 @@ async function submit(): Promise<void> {
 }
 
 let loadGeneration = 0;
+let targetRead: AbortController | undefined;
+onScopeDispose(() => targetRead?.abort());
 async function load(): Promise<void> {
   const generation = ++loadGeneration;
+  targetRead?.abort();
+  const controller = new AbortController();
+  targetRead = controller;
+  const requestedProject = projectRef.value;
+  const requestedType = route.query.targetType;
+  const requestedRef = route.query.targetRef;
+  const chat = chatLaunch.value;
+  const targetSpecified = chatTargetSpecified.value;
+  const current = () =>
+    generation === loadGeneration && !controller.signal.aborted;
+  chatTargetLoading.value = chat;
+  chatTargetFailure.value = "missing";
+  chatTargetProblem.value = undefined;
   busy.value = false;
   problem.value = undefined;
   resetProjectForm();
-  await platform.loadProject(projectRef.value);
-  if (generation !== loadGeneration) return;
-
-  const requestedType = route.query.targetType;
-  const requestedRef = route.query.targetRef;
-  if (requestedType === "AGENT" || requestedType === "WORKFLOW") {
-    form.targetType = requestedType;
-  }
-  if (typeof requestedRef === "string") {
-    if (form.targetType === "AGENT") {
-      await platform.loadAgent(requestedRef);
-      if (generation !== loadGeneration) return;
-      const agent = platform.agents[requestedRef];
-      if (agent?.projectRef === projectRef.value && isEligibleAgent(agent)) {
-        selectedTargetValue.value = agent;
-        form.targetRef = agent.ref;
-      }
-    } else {
-      await platform.loadWorkflow(requestedRef);
-      if (generation !== loadGeneration) return;
-      const workflow = platform.workflows[requestedRef];
-      if (
-        workflow?.projectRef === projectRef.value &&
-        isEligibleWorkflow(workflow)
-      ) {
-        selectedTargetValue.value = workflow;
-        form.targetRef = workflow.ref;
-      }
+  try {
+    await platform.loadProject(requestedProject);
+    if (!current() || !canLaunch.value) return;
+    if (requestedType === "AGENT" || requestedType === "WORKFLOW")
+      form.targetType = requestedType;
+    if (typeof requestedRef !== "string" || (chat && !targetSpecified)) return;
+    const type = form.targetType;
+    const target = await readNewRunTarget(
+      type,
+      requestedRef,
+      controller.signal,
+    );
+    if (!current()) return;
+    if (target.ref !== requestedRef || target.projectRef !== requestedProject) {
+      chatTargetFailure.value = "access";
+      return;
     }
+    if (
+      !(type === "AGENT"
+        ? isEligibleAgent(target as Agent)
+        : isEligibleWorkflow(target as Workflow))
+    ) {
+      chatTargetFailure.value = "ineligible";
+      return;
+    }
+    selectedTargetValue.value = target;
+    form.targetRef = target.ref;
+    resetTargetContext();
+  } catch (error) {
+    if (!current() || !chat) return;
+    const failure = asProblem(error);
+    chatTargetFailure.value = "access";
+    if (failure.kind !== "not-found" && failure.kind !== "forbidden")
+      chatTargetProblem.value = failure;
+  } finally {
+    if (current()) chatTargetLoading.value = false;
   }
-  if (generation !== loadGeneration) return;
-  resetTargetContext();
 }
 
 watch(
@@ -991,12 +1022,42 @@ watch(
       />
     </template>
     <AsyncState
-      :loading="platform.loading.project && !project"
+      :loading="(platform.loading.project && !project) || chatTargetLoading"
       :problem="project ? undefined : platform.problems.project"
       @retry="load"
     >
+      <section
+        v-if="canLaunch && chatLaunch && !selectedTarget"
+        class="empty-state"
+      >
+        <h2>{{ $t("runs.newRun.chatTargetUnavailable") }}</h2>
+        <ProblemNotice
+          v-if="chatTargetProblem"
+          :problem="chatTargetProblem"
+          compact
+        />
+        <p v-else role="status">
+          {{ $t(`runs.newRun.chatTargetFailure.${chatTargetFailure}`) }}
+        </p>
+        <div class="launch-summary__actions">
+          <button
+            v-if="chatTargetSpecified"
+            class="button button--ghost"
+            type="button"
+            @click="load"
+          >
+            {{ $t("common.refresh") }}
+          </button>
+          <RouterLink
+            class="button"
+            :to="{ name: 'new-run', params: { projectRef } }"
+          >
+            {{ $t("runs.chooseTarget") }}
+          </RouterLink>
+        </div>
+      </section>
       <form
-        v-if="canLaunch"
+        v-else-if="canLaunch"
         class="new-run-layout"
         :class="{
           'new-run-layout--chat': chatLaunch,
