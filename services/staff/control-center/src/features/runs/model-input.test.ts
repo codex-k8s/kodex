@@ -2,10 +2,11 @@ import { webcrypto } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 
 const sdk = vi.hoisted(() => ({ getRunModelInputs: vi.fn() }));
-vi.mock("@/shared/api/generated/openapi/sdk.gen", () => sdk);
-vi.mock("@/shared/api/client", () => ({
-  requestSignal: (signal: AbortSignal) => signal,
+const api = vi.hoisted(() => ({
+  requestSignal: vi.fn((signal: AbortSignal) => signal),
 }));
+vi.mock("@/shared/api/generated/openapi/sdk.gen", () => sdk);
+vi.mock("@/shared/api/client", () => api);
 
 import { readModelInput, type ModelInputRequest } from "./model-input";
 
@@ -78,13 +79,49 @@ it("собирает большие снимки по частям и прове
   const result = await readModelInput(request, false, signal);
   expect(result.text).toBe(text);
   expect(result.sections).toEqual(JSON.parse(text));
+  const firstRequestContext = api.requestSignal.mock.calls[0]?.[0];
+  expect(firstRequestContext).toBeInstanceOf(AbortSignal);
   expect(sdk.getRunModelInputs).toHaveBeenNthCalledWith(1, {
     path: { runRef },
     query: { requestRef, partIndex: 0, formed: false },
     cache: "no-store",
-    signal,
+    signal: firstRequestContext,
   });
   expect(sdk.getRunModelInputs).toHaveBeenCalledTimes(metadata.partCount);
+});
+
+it("даёт каждой части отдельный таймаут, сохраняя общий контекст загрузки", async () => {
+  const deadlines: AbortController[] = [];
+  api.requestSignal.mockImplementation((parent) => {
+    const deadline = new AbortController();
+    deadlines.push(deadline);
+    return AbortSignal.any([parent, deadline.signal]);
+  });
+  await mockParts((index) => {
+    if (index === 1) deadlines[0]?.abort(new Error("First request timeout"));
+    return {};
+  });
+  const result = await readModelInput(
+    request,
+    false,
+    new AbortController().signal,
+  );
+  expect(result.text).toBe(text);
+  expect(deadlines).toHaveLength(metadata.partCount);
+  expect(
+    new Set(api.requestSignal.mock.calls.map(([parent]) => parent)).size,
+  ).toBe(1);
+});
+
+it("отмена общего запроса прерывает загрузку последующих частей", async () => {
+  const controller = new AbortController();
+  await mockParts((index) => {
+    if (index === 1) controller.abort(new Error("Run route changed"));
+    return {};
+  });
+  await expect(
+    readModelInput(request, false, controller.signal),
+  ).rejects.toThrow("Run route changed");
 });
 
 it("отклоняет части другой редакции", async () => {

@@ -456,7 +456,7 @@ function removeStep(index: number) {
     step.position = position + 1;
   });
 }
-async function load() {
+async function load(preserveDraft = false) {
   const current = ++loadGeneration;
   const project = projectRef.value;
   const target = workflowRef.value;
@@ -469,7 +469,7 @@ async function load() {
     if (current !== loadGeneration) return;
     if (workflow.value && workflow.value.projectRef !== project)
       throw new Error("Workflow project scope mismatch");
-    if (workflow.value) {
+    if (workflow.value && !preserveDraft) {
       Object.assign(form, workflowEditorInput(workflow.value));
       savedForm.value = JSON.stringify(form);
     }
@@ -998,7 +998,12 @@ onBeforeUnmount(() => {
                         <legend>
                           {{ $t("workflows.requiredCapabilities") }}
                         </legend>
-                        <div v-if="publishedStep(step.position)?.agentRef">
+                        <div
+                          v-if="
+                            workflow.publishedRevisionRef &&
+                            publishedStep(step.position)?.agentRef
+                          "
+                        >
                           <button
                             type="button"
                             class="button button--secondary"
@@ -1020,8 +1025,12 @@ onBeforeUnmount(() => {
                             :agent-ref="publishedStep(step.position)!.agentRef!"
                             :project-ref="projectRef"
                             :workflow-ref="workflowRef"
+                            :workflow-version-ref="
+                              workflow.publishedRevisionRef
+                            "
                             :step-key="publishedStep(step.position)!.ref"
                             mode="READ"
+                            @refresh="load(true)"
                           />
                         </div>
                         <EffectiveCapabilityCatalog

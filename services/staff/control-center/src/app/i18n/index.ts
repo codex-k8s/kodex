@@ -198,6 +198,8 @@ const ru = {
     currentScope:
       "Доступность рассчитана по текущим настройкам, вашим правам и состоянию среды исполнения.",
     publishedStep: "Возможности опубликованного этапа",
+    publishedStepChanged:
+      "Опубликованная редакция процесса изменилась. Обновите карточку, чтобы увидеть актуальные возможности.",
     workspaceAccess:
       "Для записи в локальную копию в запуске требуется управляемая рабочая область.",
     environmentPolicy: "Настройки окружения",
@@ -5900,6 +5902,8 @@ const en = {
     currentScope:
       "Availability reflects the current settings, your permissions, and runtime readiness.",
     publishedStep: "Published step capabilities",
+    publishedStepChanged:
+      "The published workflow revision changed. Refresh the workflow to see the current capabilities.",
     workspaceAccess:
       "Writing to a local copy during a run requires a managed workspace.",
     environmentPolicy: "Environment settings",

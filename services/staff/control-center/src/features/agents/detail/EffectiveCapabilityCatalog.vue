@@ -20,6 +20,7 @@ const props = defineProps<{
   agentVersion?: number;
   projectRef?: string;
   workflowRef?: string;
+  workflowVersionRef?: string;
   stepKey?: string;
   mode: "GRANTS" | "REQUIREMENTS" | "READ";
   selectedKeys?: readonly string[];
@@ -110,7 +111,7 @@ async function load(more = false) {
       return;
     }
     problem.value = value;
-    if (value.status === 412) emit("refresh");
+    if (value.status === 412 && !props.workflowRef) emit("refresh");
   } finally {
     if (current === generation) loading.value = false;
   }
@@ -133,6 +134,7 @@ watch(
     props.agentVersion,
     props.projectRef,
     props.workflowRef,
+    props.workflowVersionRef,
     props.stepKey,
     query.value,
   ],
@@ -198,7 +200,17 @@ useCursorInfiniteScroll({
     <p v-if="page" class="secondary-copy">
       {{ $t("capabilityAuthority.total") }}: {{ page.total }}
     </p>
-    <ProblemNotice v-if="problem" :problem="problem" @retry="load()" />
+    <div v-if="workflowRef && problem?.status === 412" role="status">
+      <p>{{ $t("capabilityAuthority.publishedStepChanged") }}</p>
+      <button
+        class="button button--secondary"
+        type="button"
+        @click="emit('refresh')"
+      >
+        {{ $t("common.refresh") }}
+      </button>
+    </div>
+    <ProblemNotice v-else-if="problem" :problem="problem" @retry="load()" />
     <p v-else-if="loading && !page" role="status">{{ $t("common.loading") }}</p>
     <p v-else-if="page && !items.length">{{ $t("common.empty") }}</p>
     <div ref="rows" class="effective-capabilities__rows">

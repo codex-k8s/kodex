@@ -118,7 +118,7 @@ describe("авторитетные возможности сотрудника",
       ),
     ).rejects.toThrow("Invalid effective capability");
   });
-  it("связывает опубликованный step и не принимает неполную пару", async () => {
+  it("связывает опубликованный этап и не принимает неполную область", async () => {
     await expect(
       loadEffectiveCapabilities(
         { ...scope, workflowRef: "workflow-one" },
@@ -139,7 +139,12 @@ describe("авторитетные возможности сотрудника",
     });
     await expect(
       loadEffectiveCapabilities(
-        { ...scope, workflowRef: "workflow-one", stepKey: "step-one" },
+        {
+          ...scope,
+          workflowRef: "workflow-one",
+          workflowVersionRef: "workflow-version-one",
+          stepKey: "step-one",
+        },
         "",
         undefined,
         undefined,
@@ -147,6 +152,34 @@ describe("авторитетные возможности сотрудника",
       ),
     ).resolves.toMatchObject({ stepKey: "step-one" });
   });
+  it.each([undefined, "cursor"])(
+    "отклоняет ответ другой опубликованной ревизии для страницы %s",
+    async (cursor) => {
+      const stepScope = {
+        ...scope,
+        workflowRef: "workflow-one",
+        workflowVersionRef: "workflow-version-one",
+        stepKey: "step-one",
+      };
+      api.getAgentEffectiveCapabilities.mockResolvedValue({
+        data: {
+          ...page(),
+          workflowRef: stepScope.workflowRef,
+          workflowVersionRef: "workflow-version-two",
+          stepKey: stepScope.stepKey,
+        },
+      });
+      await expect(
+        loadEffectiveCapabilities(
+          stepScope,
+          "",
+          cursor,
+          cursor ? "a".repeat(64) : undefined,
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({ status: 412, code: "VERSION_MISMATCH" });
+    },
+  );
   it("принимает только организационную проекцию для системного помощника", async () => {
     const systemScope = { agentRef: "assistant-system", projectRef: "" };
     const load = () =>

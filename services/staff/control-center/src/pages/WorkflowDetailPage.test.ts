@@ -120,6 +120,7 @@ function mount() {
     needsFirstStep: Ref<boolean>;
     canLaunch: Ref<boolean>;
     problem: Ref<AppProblem | undefined>;
+    load: (preserveDraft?: boolean) => Promise<void>;
     save: () => Promise<void>;
     command: (action: "VALIDATE" | "PUBLISH" | "ARCHIVE") => Promise<void>;
   };
@@ -305,6 +306,30 @@ it("связывает кнопку сохранения с ограничени
   expect(source).toMatch(
     /:disabled="\s*busy \|\| !validStepText \|\| !validCompletionText \|\| !validDAG\s*"/,
   );
+});
+
+it("обновляет опубликованный снимок возможностей и сохраняет локальный черновик", async () => {
+  const state = mount();
+  await vi.waitFor(() => expect(state.form.name).toBe(workflow.name));
+  state.form.purpose = "Локальный черновик";
+  store.loadWorkflow.mockImplementationOnce(() => {
+    store.workflows[workflow.ref] = {
+      ...workflow,
+      state: "PUBLISHED",
+      publishedRevisionRef: "revision_new",
+      purpose: "Другая опубликованная задача",
+    };
+    return Promise.resolve();
+  });
+
+  await state.load(true);
+
+  expect(store.loadWorkflow).toHaveBeenLastCalledWith(workflow.ref);
+  expect(store.workflows[workflow.ref]?.publishedRevisionRef).toBe(
+    "revision_new",
+  );
+  expect(state.form.purpose).toBe("Локальный черновик");
+  expect(state.dirty.value).toBe(true);
 });
 
 it("не применяет rework policy к изменившемуся режиму после подтверждения", async () => {

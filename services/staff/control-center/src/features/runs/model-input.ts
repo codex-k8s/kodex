@@ -1,6 +1,7 @@
 import { requestSignal } from "@/shared/api/client";
 import { getRunModelInputs } from "@/shared/api/generated/openapi/sdk.gen";
 import type { ModelInputSnapshot } from "@/shared/api/generated/openapi/types.gen";
+import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import { unwrap } from "@/shared/api/problem";
 
 const chunkBytes = 32 * 1024;
@@ -22,19 +23,20 @@ export async function readModelInput(
   signal: AbortSignal,
 ): Promise<ModelInputDocument> {
   const { runRef, requestRef, sessionRef, turnRef, phase } = request;
-  const active = requestSignal(signal);
+  const active = AbortSignal.any([signal, ownerRequestSignal()]);
   const readPart = async (partIndex: number) => {
+    const partSignal = requestSignal(active);
     const response = (
       await unwrap(
         getRunModelInputs({
           path: { runRef },
           query: { requestRef, formed, partIndex },
           cache: "no-store",
-          signal: active,
+          signal: partSignal,
         }),
       )
     ).data;
-    active.throwIfAborted();
+    partSignal.throwIfAborted();
     if (
       response.selected?.requestRef !== requestRef ||
       response.selected.sessionRef !== sessionRef ||
