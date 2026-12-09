@@ -44,6 +44,8 @@ import { appliedFilePlanFixture } from "./project-file-plan.fixtures";
 
 it("показывает точную заметку в плане памяти помощника проекта", () => {
   const plan = appliedFilePlanFixture();
+  const [original] = plan.operations;
+  if (!original) throw new Error("Synthetic operation is missing");
   const parameters = {
     agentRef: "agt_helper",
     projectRef: "prj_fixture",
@@ -53,7 +55,7 @@ it("показывает точную заметку в плане памяти 
   };
   plan.operations = [
     {
-      ...plan.operations[0]!,
+      ...original,
       type: "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE",
       action: "CREATE",
       target: {
@@ -69,12 +71,14 @@ it("показывает точную заметку в плане памяти 
     },
   ];
   const operations = editableOperations(plan.operations);
-  expect(friendlyPlanOperationType(operations[0]!)).toBe(
+  const [operation] = operations;
+  if (!operation) throw new Error("Editable operation is missing");
+  expect(friendlyPlanOperationType(operation)).toBe(
     "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE",
   );
   expect(operationInputs(operations)[0]?.parameters).toEqual(parameters);
-  operations[0]!.value.target.ref = "agt_foreign";
-  expect(friendlyPlanOperationType(operations[0]!)).toBeUndefined();
+  operation.value.target.ref = "agt_foreign";
+  expect(friendlyPlanOperationType(operation)).toBeUndefined();
 });
 
 describe("assistant terminal card edit hints", () => {
