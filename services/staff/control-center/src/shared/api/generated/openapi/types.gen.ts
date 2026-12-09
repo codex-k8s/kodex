@@ -3993,6 +3993,10 @@ export type RunInput = {
      * Опубликованная редакция схемы, показанная человеку при запуске Процесса.
      */
     expectedWorkflowRevisionRef?: OpaqueRef;
+    /**
+     * Опубликованная настройка с единственным FIXED аккаунтом для пробного запуска сотрудника в новой сессии, без вложений, входных параметров и уведомлений. Устаревшая настройка отклоняется до создания запуска.
+     */
+    expectedAgentRuntimeConfigurationRef?: OpaqueRef;
     title?: string;
     task: string;
     input?: {

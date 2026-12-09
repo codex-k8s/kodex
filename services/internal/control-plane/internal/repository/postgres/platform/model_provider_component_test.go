@@ -413,11 +413,44 @@ func TestAlternativeProviderAccountLaunchComponent(t *testing.T) {
 	secondary := accountCandidate(secondaryRef, second.DefinitionKey())
 	secondary.RuntimeProfileRef, secondary.Model = modelProviderProfileKey(second, second.Models[0].ID), second.Models[0].ID
 	primaryProfile := modelProviderProfileKey(first, first.Models[0].ID)
-	published, err := service.Execute(ctx, command.Command{Kind: command.PublishAgentRuntimeConfig, Principal: owner,
-		Mutation: value.Mutation{IdempotencyKey: "alternative-account-policy", ExpectedVersion: &view.AgentVersion},
+	primaryCandidate := accountCandidate(primaryRef, first.DefinitionKey())
+	fixed, err := service.Execute(ctx, command.Command{Kind: command.PublishAgentRuntimeConfig, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "single-fixed-account-policy", ExpectedVersion: &view.AgentVersion},
 		Payload: command.AgentRuntimeConfigurationInput{
 			AgentRef: agent.Ref, RuntimeProfileRef: primaryProfile, Model: first.Models[0].ID,
-			ProviderPolicyMode: "FIXED", ProviderAccounts: []entity.ProviderAccountCandidate{accountCandidate(primaryRef, first.DefinitionKey()), secondary},
+			ProviderPolicyMode: "FIXED", ProviderAccounts: []entity.ProviderAccountCandidate{primaryCandidate},
+		}})
+	if err != nil || fixed.RuntimeConfiguration == nil {
+		t.Fatal("publish single fixed route", err)
+	}
+	trialPayload := command.LaunchRunInput{
+		ProjectRef: project.Project.Ref, Task: "Return a synthetic result.",
+		Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, ExpectedAgentRuntimeConfigurationRef: view.Configuration.Ref,
+	}
+	if rejected, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "stale-fixed-account-trial"}, Payload: trialPayload}); !errors.Is(err, errs.ErrVersionMismatch) || rejected.Run != nil {
+		t.Fatal("stale test configuration created a run", err)
+	}
+	trialPayload.ExpectedAgentRuntimeConfigurationRef = fixed.RuntimeConfiguration.Configuration.Ref
+	trial, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "single-fixed-account-trial"}, Payload: trialPayload})
+	if err != nil || trial.Run == nil {
+		t.Fatal("exact test configuration failed to launch", err)
+	}
+	var trialAccount string
+	if err := pool.QueryRow(ctx, `SELECT a.ref FROM control_plane.sessions s JOIN control_plane.provider_accounts a ON a.id=s.provider_account_id WHERE s.ref=$1`, trial.Run.SessionRef).Scan(&trialAccount); err != nil || trialAccount != primaryRef {
+		t.Fatal("test launch selected another account", err)
+	}
+	if _, err := service.Execute(ctx, command.Command{Kind: command.CancelRun, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "cancel-single-fixed-account-trial", ExpectedVersion: &trial.Run.Version},
+		Payload:  command.RunCommandInput{RunRef: trial.Run.Ref, Reason: "End the synthetic test before claiming its execution."}}); err != nil {
+		t.Fatal("cancel fixed account test fixture", err)
+	}
+	published, err := service.Execute(ctx, command.Command{Kind: command.PublishAgentRuntimeConfig, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "alternative-account-policy", ExpectedVersion: &fixed.RuntimeConfiguration.AgentVersion},
+		Payload: command.AgentRuntimeConfigurationInput{
+			AgentRef: agent.Ref, RuntimeProfileRef: primaryProfile, Model: first.Models[0].ID,
+			ProviderPolicyMode: "FIXED", ProviderAccounts: []entity.ProviderAccountCandidate{primaryCandidate, secondary},
 		}})
 	if err != nil || published.RuntimeConfiguration == nil {
 		t.Fatal("publish alternative route", err)
@@ -425,6 +458,13 @@ func TestAlternativeProviderAccountLaunchComponent(t *testing.T) {
 	assigned := published.RuntimeConfiguration.Configuration.ProviderPolicy.AccountCandidates
 	if len(assigned) != 2 || assigned[0].AccountRef != primaryRef || assigned[1].Model != secondary.Model {
 		t.Fatalf("lost route order or model: %+v", assigned)
+	}
+	if rejected, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "reject-alternative-model-trial"}, Payload: command.LaunchRunInput{
+			ProjectRef: project.Project.Ref, Task: "Return a synthetic result.", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref},
+			ExpectedAgentRuntimeConfigurationRef: published.RuntimeConfiguration.Configuration.Ref,
+		}}); !errors.Is(err, errs.ErrConflict) || rejected.Run != nil {
+		t.Fatal("profile with an alternative account was accepted for a model test", err)
 	}
 	launch := func(key string) (command.Result, error) {
 		return service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,

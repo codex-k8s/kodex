@@ -19579,6 +19579,9 @@ components:
         expectedWorkflowRevisionRef:
           allOf: [{ $ref: "#/components/schemas/OpaqueRef" }]
           description: Опубликованная редакция схемы, показанная человеку при запуске Процесса.
+        expectedAgentRuntimeConfigurationRef:
+          allOf: [{ $ref: "#/components/schemas/OpaqueRef" }]
+          description: Опубликованная настройка с единственным FIXED аккаунтом для пробного запуска сотрудника в новой сессии, без вложений, входных параметров и уведомлений. Устаревшая настройка отклоняется до создания запуска.
         title: { type: string, maxLength: 240 }
         task: { type: string, minLength: 1, maxLength: 32768 }
         input: { type: object, maxProperties: 100, additionalProperties: true }

@@ -1873,6 +1873,16 @@ const ru = {
     modelHelp: "Проверяется сервером вместе с provider account policy",
     accountPolicy: "Политика учётных записей",
     accountPolicyHelp: "Выбор авторизованной записи для новых сессий",
+    modelTest: {
+      title: "Пробный запуск модели",
+      confirm: "Запрос выполняется через сотрудника и может расходовать токены. Используйте тестового сотрудника без инструментов и с тестовым аккаунтом.",
+      blocked: "Нужен готовый сотрудник с опубликованными настройками, без инструментов, внешнего доступа и подключённых данных.",
+      route: "Провайдер {provider}, модель {model}, аккаунт {account}",
+      start: "Отправить тестовый запрос",
+      open: "Открыть пробный запуск",
+      verified: "HTTP-запрос модели подтверждён",
+      unverified: "Запрос по выбранной конфигурации пока не подтверждён",
+    },
     personalAccountHelp:
       "Для запуска сотрудника нужен личный аккаунт выбранного провайдера.",
     policy: {
@@ -7700,6 +7710,16 @@ const en = {
     modelHelp: "Validated by the server with the provider account policy",
     accountPolicy: "Account policy",
     accountPolicyHelp: "Selects an authorized account for new sessions",
+    modelTest: {
+      title: "Model test run",
+      confirm: "This runs through the agent and may consume tokens. Use a test agent without tools and a test account.",
+      blocked: "A ready agent with published settings, without tools, external access, or connected data is required.",
+      route: "Provider {provider}, model {model}, account {account}",
+      start: "Send test request",
+      open: "Open test run",
+      verified: "Model HTTP request verified",
+      unverified: "Request on the selected configuration is unverified",
+    },
     personalAccountHelp:
       "The person launching this agent needs a personal account with the selected provider.",
     policy: {

@@ -1969,6 +1969,9 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 	if source == "" {
 		source = "CONTROL_CENTER"
 	}
+	if payload.ExpectedAgentRuntimeConfigurationRef != "" && (source != "CONTROL_CENTER" || payload.Target.Type != "AGENT" || payload.SessionRef != "" || payload.AttachmentSetRef != "" || len(payload.Input) != 0 || payload.Notifications != nil) {
+		return commandOutcome{}, errs.ErrInvalid
+	}
 	if !contains([]string{"CONTROL_CENTER", "SYSTEM_ASSISTANT", "SCHEDULE", "INTEGRATION", "AGENT_DELEGATION", "MATTERMOST"}, source) {
 		return commandOutcome{}, errs.ErrInvalid
 	}
@@ -2081,6 +2084,19 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		providerAccountID, err := repository.preflightModelAccountsForLaunch(ctx, tx, scope.organizationID, targetAgentRefs, personalSubjectID)
 		if err != nil {
 			return commandOutcome{}, err
+		}
+		if payload.ExpectedAgentRuntimeConfigurationRef != "" {
+			// Блокировка агента уже взята выбором аккаунта и удерживается до завершения транзакции.
+			configuration, _, err := readRuntimeCatalogConfiguration(ctx, tx, scope.organizationID, payload.Target.Ref, "")
+			if err != nil {
+				return commandOutcome{}, err
+			}
+			if configuration.Ref != payload.ExpectedAgentRuntimeConfigurationRef {
+				return commandOutcome{}, errs.ErrVersionMismatch
+			}
+			if configuration.ProviderPolicy.Mode != "FIXED" || len(configuration.ProviderPolicy.AccountCandidates) != 1 || configuration.ProviderPolicy.AccountCandidates[0].RuntimeProfileRef != "" {
+				return commandOutcome{}, errs.ErrConflict
+			}
 		}
 		if err := tx.QueryRow(ctx, queryCommandsLaunchrunInsertSessionsRefProjectIdTargetRef, sessionRef, scope.organizationID, projectID, payload.Target.Type, payload.Target.Ref, providerAccountID, scope.actorID).Scan(&sessionID); err != nil {
 			return commandOutcome{}, fmt.Errorf("insert run session: %w", errs.ErrUnavailable)

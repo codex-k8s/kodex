@@ -1366,14 +1366,15 @@ type RunNotificationSelection struct {
 }
 
 // LaunchRunInput proposes exact project/target/session plus task/title/source, bounded attachment
-// context, structured input and an optional expected published workflow revision. The owner checks
-// this revision under project scope and assigns actor/root ownership outside the payload.
+// context, structured input and an optional expected published workflow or agent runtime revision.
+// The owner checks the reference under project scope and assigns actor/root ownership outside the payload.
 // LaunchRunInput предлагает точные проект, цель, сессию, задачу, название, источник, контекст вложений
-// и структурированный ввод, а также ожидаемую опубликованную редакцию процесса. Владелец сверяет
-// редакцию в области проекта и назначает actor и root ownership вне payload.
+// и структурированный ввод, а также ожидаемую опубликованную редакцию процесса или среды сотрудника.
+// Владелец сверяет ссылку в области проекта и назначает actor и root ownership вне payload.
 type LaunchRunInput struct {
 	ProjectRef, Title, TitleSource, Task, SessionRef, Source, AttachmentSetRef, AttachmentPurpose string
 	ExpectedWorkflowRevisionRef                                                                   string `json:",omitempty"`
+	ExpectedAgentRuntimeConfigurationRef                                                          string `json:",omitempty"`
 	Target                                                                                        entity.RunTarget
 	Input                                                                                         map[string]any
 	Notifications                                                                                 *RunNotificationSelection `json:",omitempty"`

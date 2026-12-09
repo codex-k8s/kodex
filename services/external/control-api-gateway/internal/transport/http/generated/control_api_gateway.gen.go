@@ -20025,6 +20025,9 @@ type RunGraph struct {
 type RunInput struct {
 	AttachmentSetRef *OpaqueRef `json:"attachmentSetRef,omitempty"`
 
+	// ExpectedAgentRuntimeConfigurationRef Опубликованная настройка с единственным FIXED аккаунтом для пробного запуска сотрудника в новой сессии, без вложений, входных параметров и уведомлений. Устаревшая настройка отклоняется до создания запуска.
+	ExpectedAgentRuntimeConfigurationRef *OpaqueRef `json:"expectedAgentRuntimeConfigurationRef,omitempty"`
+
 	// ExpectedWorkflowRevisionRef Опубликованная редакция схемы, показанная человеку при запуске Процесса.
 	ExpectedWorkflowRevisionRef *OpaqueRef                `json:"expectedWorkflowRevisionRef,omitempty"`
 	Input                       *map[string]interface{}   `json:"input,omitempty"`

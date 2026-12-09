@@ -3199,6 +3199,7 @@ message LaunchRunRequest {
   string attachment_set_ref = 10;
   RunNotificationSelection notification_selection = 11;
   string expected_workflow_revision_ref = 12;
+  string expected_agent_runtime_configuration_ref = 13;
 }
 message LaunchRunResponse {
   Run run = 1;

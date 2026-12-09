@@ -28604,20 +28604,21 @@ func (x *RunNotificationSelection) GetExplicitPersonal() bool {
 }
 
 type LaunchRunRequest struct {
-	state                       protoimpl.MessageState    `protogen:"open.v1"`
-	Mutation                    *MutationContext          `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
-	ProjectRef                  string                    `protobuf:"bytes,2,opt,name=project_ref,json=projectRef,proto3" json:"project_ref,omitempty"`
-	Target                      *RunTarget                `protobuf:"bytes,3,opt,name=target,proto3" json:"target,omitempty"`
-	Title                       string                    `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
-	Task                        string                    `protobuf:"bytes,5,opt,name=task,proto3" json:"task,omitempty"`
-	Input                       *structpb.Struct          `protobuf:"bytes,6,opt,name=input,proto3" json:"input,omitempty"`
-	SessionRef                  string                    `protobuf:"bytes,8,opt,name=session_ref,json=sessionRef,proto3" json:"session_ref,omitempty"`
-	Source                      RunSource                 `protobuf:"varint,9,opt,name=source,proto3,enum=controlplane.v1.RunSource" json:"source,omitempty"`
-	AttachmentSetRef            string                    `protobuf:"bytes,10,opt,name=attachment_set_ref,json=attachmentSetRef,proto3" json:"attachment_set_ref,omitempty"`
-	NotificationSelection       *RunNotificationSelection `protobuf:"bytes,11,opt,name=notification_selection,json=notificationSelection,proto3" json:"notification_selection,omitempty"`
-	ExpectedWorkflowRevisionRef string                    `protobuf:"bytes,12,opt,name=expected_workflow_revision_ref,json=expectedWorkflowRevisionRef,proto3" json:"expected_workflow_revision_ref,omitempty"`
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	state                                protoimpl.MessageState    `protogen:"open.v1"`
+	Mutation                             *MutationContext          `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
+	ProjectRef                           string                    `protobuf:"bytes,2,opt,name=project_ref,json=projectRef,proto3" json:"project_ref,omitempty"`
+	Target                               *RunTarget                `protobuf:"bytes,3,opt,name=target,proto3" json:"target,omitempty"`
+	Title                                string                    `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
+	Task                                 string                    `protobuf:"bytes,5,opt,name=task,proto3" json:"task,omitempty"`
+	Input                                *structpb.Struct          `protobuf:"bytes,6,opt,name=input,proto3" json:"input,omitempty"`
+	SessionRef                           string                    `protobuf:"bytes,8,opt,name=session_ref,json=sessionRef,proto3" json:"session_ref,omitempty"`
+	Source                               RunSource                 `protobuf:"varint,9,opt,name=source,proto3,enum=controlplane.v1.RunSource" json:"source,omitempty"`
+	AttachmentSetRef                     string                    `protobuf:"bytes,10,opt,name=attachment_set_ref,json=attachmentSetRef,proto3" json:"attachment_set_ref,omitempty"`
+	NotificationSelection                *RunNotificationSelection `protobuf:"bytes,11,opt,name=notification_selection,json=notificationSelection,proto3" json:"notification_selection,omitempty"`
+	ExpectedWorkflowRevisionRef          string                    `protobuf:"bytes,12,opt,name=expected_workflow_revision_ref,json=expectedWorkflowRevisionRef,proto3" json:"expected_workflow_revision_ref,omitempty"`
+	ExpectedAgentRuntimeConfigurationRef string                    `protobuf:"bytes,13,opt,name=expected_agent_runtime_configuration_ref,json=expectedAgentRuntimeConfigurationRef,proto3" json:"expected_agent_runtime_configuration_ref,omitempty"`
+	unknownFields                        protoimpl.UnknownFields
+	sizeCache                            protoimpl.SizeCache
 }
 
 func (x *LaunchRunRequest) Reset() {
@@ -28723,6 +28724,13 @@ func (x *LaunchRunRequest) GetNotificationSelection() *RunNotificationSelection 
 func (x *LaunchRunRequest) GetExpectedWorkflowRevisionRef() string {
 	if x != nil {
 		return x.ExpectedWorkflowRevisionRef
+	}
+	return ""
+}
+
+func (x *LaunchRunRequest) GetExpectedAgentRuntimeConfigurationRef() string {
+	if x != nil {
+		return x.ExpectedAgentRuntimeConfigurationRef
 	}
 	return ""
 }
@@ -102060,7 +102068,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\bcomplete\x18\x03 \x01(\bR\bcomplete\"j\n" +
 	"\x18RunNotificationSelection\x12!\n" +
 	"\fchannel_refs\x18\x01 \x03(\tR\vchannelRefs\x12+\n" +
-	"\x11explicit_personal\x18\x02 \x01(\bR\x10explicitPersonal\"\xbd\x04\n" +
+	"\x11explicit_personal\x18\x02 \x01(\bR\x10explicitPersonal\"\x95\x05\n" +
 	"\x10LaunchRunRequest\x12<\n" +
 	"\bmutation\x18\x01 \x01(\v2 .controlplane.v1.MutationContextR\bmutation\x12\x1f\n" +
 	"\vproject_ref\x18\x02 \x01(\tR\n" +
@@ -102075,7 +102083,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x12attachment_set_ref\x18\n" +
 	" \x01(\tR\x10attachmentSetRef\x12`\n" +
 	"\x16notification_selection\x18\v \x01(\v2).controlplane.v1.RunNotificationSelectionR\x15notificationSelection\x12C\n" +
-	"\x1eexpected_workflow_revision_ref\x18\f \x01(\tR\x1bexpectedWorkflowRevisionRefJ\x04\b\a\x10\bR\rartifact_refs\"l\n" +
+	"\x1eexpected_workflow_revision_ref\x18\f \x01(\tR\x1bexpectedWorkflowRevisionRef\x12V\n" +
+	"(expected_agent_runtime_configuration_ref\x18\r \x01(\tR$expectedAgentRuntimeConfigurationRefJ\x04\b\a\x10\bR\rartifact_refs\"l\n" +
 	"\x11LaunchRunResponse\x12&\n" +
 	"\x03run\x18\x01 \x01(\v2\x14.controlplane.v1.RunR\x03run\x12/\n" +
 	"\x05graph\x18\x02 \x01(\v2\x19.controlplane.v1.RunGraphR\x05graph\"\xa8\x03\n" +
