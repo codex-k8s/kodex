@@ -17,5 +17,24 @@ JOIN control_plane.integration_grants grant_row ON grant_row.organization_id=age
 JOIN control_plane.integration_connections connection ON connection.id=grant_row.connection_id
  AND connection.organization_id=grant_row.organization_id
 WHERE connection.credential_policy='INITIATOR_REQUIRED'
+  -- A retired Connection is still reported when it is the only explicit route for the step.
+  -- Отключённое подключение остаётся причиной отказа, если у этапа нет действующей замены.
+  AND (target.all_capabilities OR connection.enabled OR NOT EXISTS (
+    SELECT 1
+    FROM control_plane.integration_grants replacement
+    JOIN control_plane.integration_connections active_connection
+      ON active_connection.id=replacement.connection_id
+     AND active_connection.organization_id=replacement.organization_id
+    WHERE replacement.organization_id=grant_row.organization_id
+      AND replacement.target_kind=grant_row.target_kind
+      AND replacement.target_ref=grant_row.target_ref
+      AND replacement.capability_key=grant_row.capability_key
+      AND replacement.enabled
+      AND replacement.definition_version=active_connection.definition_version
+      AND replacement.definition_digest=active_connection.definition_digest
+      AND active_connection.id<>connection.id
+      AND active_connection.credential_policy='INITIATOR_REQUIRED'
+      AND control_plane.integration_connection_configuration_ready(active_connection.id)
+  ))
 ORDER BY connection.ref,grant_row.capability_key,connection.version,grant_current
 LIMIT 257;
