@@ -91,8 +91,14 @@ async function refresh(): Promise<void> {
       current.configuration,
       lifetime.signal,
     );
-    if (!lifetime.signal.aborted)
-      trial.value = { ...result, configuration: current.configuration };
+    if (!lifetime.signal.aborted) {
+      trial.value = {
+        run: result.run,
+        verified: result.verified,
+        configuration: current.configuration,
+      };
+      problem.value = result.diagnosticProblem;
+    }
   } catch (error) {
     if (!lifetime.signal.aborted) problem.value = asProblem(error);
   } finally {

@@ -1,13 +1,18 @@
-import { getRun, listRunEvents } from "@/shared/api/generated/openapi/sdk.gen";
+import {
+  getRun,
+  getRunModelInputs,
+  listRunEvents,
+} from "@/shared/api/generated/openapi/sdk.gen";
 import type {
   AgentRuntimeConfiguration,
+  ModelInputSnapshot,
   Run,
   RunEvent,
   RunInput,
   RuntimeRevisionDiff,
 } from "@/shared/api/generated/openapi/types.gen";
 import { requestSignal } from "@/shared/api/client";
-import { unwrap } from "@/shared/api/problem";
+import { asProblem, type AppProblem, unwrap } from "@/shared/api/problem";
 import { loadRuntimeRevisionDiff } from "@/features/runs/runtime-revision-diff";
 
 export function fixedModelAccount(configuration: AgentRuntimeConfiguration) {
@@ -42,6 +47,7 @@ export function matchesModelRequest(
   configuration: AgentRuntimeConfiguration,
   revision: RuntimeRevisionDiff,
   events: RunEvent[],
+  snapshots: ModelInputSnapshot[],
 ): boolean {
   const { current, previous, changes } = revision;
   if (
@@ -61,6 +67,24 @@ export function matchesModelRequest(
   ) => changes.find((change) => change.component === key)?.current;
   const config = component("RUNTIME_CONFIGURATION");
   const policy = component("PROVIDER_POLICY");
+  const provider = component("PROVIDER")?.ref;
+  if (!provider) return false;
+  const requestRefs = new Set(
+    snapshots
+      .filter(
+        (snapshot) =>
+          snapshot.status === "CAPTURED" &&
+          snapshot.phase === "NORMAL" &&
+          snapshot.kind === "primary" &&
+          snapshot.runtimeRevisionRef === current.ref &&
+          snapshot.sessionRef === current.sessionRef &&
+          snapshot.turnRef === current.turnRef &&
+          snapshot.model === configuration.model &&
+          snapshot.provider === provider &&
+          /^request_[a-f0-9]{48}$/.test(snapshot.requestRef),
+      )
+      .map((snapshot) => snapshot.requestRef),
+  );
   return (
     config?.ref === configuration.ref &&
     config.version === configuration.version &&
@@ -79,7 +103,8 @@ export function matchesModelRequest(
         execution.attempt === current.attempt &&
         modelMeasurement?.source === "HTTP_REQUEST" &&
         modelMeasurement.phase === "NORMAL" &&
-        modelMeasurement.outcome === "COMPLETED",
+        modelMeasurement.outcome === "COMPLETED" &&
+        requestRefs.has(modelMeasurement.ref),
     )
   );
 }
@@ -88,7 +113,7 @@ export async function inspectModelTest(
   created: Run,
   configuration: AgentRuntimeConfiguration,
   signal: AbortSignal,
-) {
+): Promise<{ run: Run; verified: boolean; diagnosticProblem?: AppProblem }> {
   const run = (
     await unwrap(
       getRun({
@@ -105,24 +130,39 @@ export async function inspectModelTest(
   )
     throw new Error("Model test run identity mismatch");
   if (run.state !== "SUCCEEDED") return { run, verified: false };
-  const [revision, history] = await Promise.all([
-    loadRuntimeRevisionDiff(run.ref, run.sessionRef, signal),
-    unwrap(
-      listRunEvents({
-        path: { runRef: run.ref },
-        query: { debug: true, limit: 500 },
-        signal: requestSignal(signal),
-        cache: "no-store",
-      }),
-    ),
-  ]);
-  return {
-    run,
-    verified: matchesModelRequest(
+  const active = requestSignal(signal);
+  try {
+    const [revision, history, snapshots] = await Promise.all([
+      loadRuntimeRevisionDiff(run.ref, run.sessionRef, active),
+      unwrap(
+        listRunEvents({
+          path: { runRef: run.ref },
+          query: { debug: true, limit: 500 },
+          signal: active,
+          cache: "no-store",
+        }),
+      ),
+      // Список содержит метаданные. Параметр requestRef запросил бы содержимое.
+      unwrap(
+        getRunModelInputs({
+          path: { runRef: run.ref },
+          signal: active,
+          cache: "no-store",
+        }),
+      ),
+    ]);
+    return {
       run,
-      configuration,
-      revision,
-      history.data.items,
-    ),
-  };
+      verified: matchesModelRequest(
+        run,
+        configuration,
+        revision,
+        history.data.items,
+        snapshots.data.items,
+      ),
+    };
+  } catch (error) {
+    active.throwIfAborted();
+    return { run, verified: false, diagnosticProblem: asProblem(error) };
+  }
 }
