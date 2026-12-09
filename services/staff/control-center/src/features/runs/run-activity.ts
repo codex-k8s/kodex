@@ -87,14 +87,21 @@ export function decodeRunChatReadingPosition(
   return { offset: 0, limit: 50, following: true };
 }
 
+const chatServiceTools = new Set([
+  "propose_run_metadata",
+  "delegate_agent",
+  "get_execution_snapshot",
+]);
+
 export function ordinaryChatItem(item: RunActivityItem): boolean {
   if (item.modelMeasurement) return false;
   if (
     (item.eventType === "DELEGATION_CREATED" &&
       item.messageKind === "USER_MESSAGE") ||
     (item.eventType === "TOOL_CALL_RECORDED" &&
-      item.toolCall?.tool === "propose_run_metadata" &&
-      item.toolCall.state === "SUCCEEDED")
+      !item.phase &&
+      item.toolCall?.state === "SUCCEEDED" &&
+      chatServiceTools.has(item.toolCall.tool))
   )
     return false;
   if (

@@ -34,7 +34,7 @@ import type {
   RunNode,
 } from "@/shared/api/generated/openapi/types.gen";
 
-it("скрывает машинное назначение и успешное обновление метаданных в чате", () => {
+it("скрывает в чате успешные служебные операции и сохраняет содержательную историю", () => {
   const assignment: RunActivityItem = {
     id: "delegation",
     kind: "initiator",
@@ -62,14 +62,36 @@ it("скрывает машинное назначение и успешное �
     toolCall: metadata,
   };
   expect(ordinaryChatItem(assignment)).toBe(false);
-  expect(ordinaryChatItem(receipt)).toBe(false);
   expect(ordinaryChatItem({ ...assignment, eventType: "TURN_QUEUED" })).toBe(
     true,
   );
+  for (const tool of [
+    "propose_run_metadata",
+    "delegate_agent",
+    "get_execution_snapshot",
+  ]) {
+    const operation = { ...receipt, toolCall: { ...metadata, tool } };
+    expect(ordinaryChatItem(operation), tool).toBe(false);
+    expect(
+      ordinaryChatItem({
+        ...operation,
+        toolCall: { ...operation.toolCall, state: "FAILED" },
+      }),
+      tool,
+    ).toBe(true);
+    expect(
+      ordinaryChatItem({
+        ...operation,
+        toolCall: { ...operation.toolCall, state: "RUNNING" },
+      }),
+      tool,
+    ).toBe(true);
+  }
+  expect(ordinaryChatItem({ ...receipt, phase: "FINAL" })).toBe(true);
   expect(
     ordinaryChatItem({
       ...receipt,
-      toolCall: { ...metadata, state: "FAILED" },
+      toolCall: { ...metadata, tool: "get_configuration_catalog" },
     }),
   ).toBe(true);
 });
