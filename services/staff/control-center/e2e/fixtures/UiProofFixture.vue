@@ -281,7 +281,7 @@ async function loadPage(_query: string, cursor: string | undefined) {
         selected = typeof $event === 'string' ? $event : null
       "
     />
-    <RunsBoard :runs="[]" />
+    <RunsBoard :works="[]" :expanded="{}" />
     <header id="ui-proof-assistant-launcher" />
     <AssistantWorkspace
       launcher-target="#ui-proof-assistant-launcher"

@@ -16,8 +16,8 @@ test("Свёрнутое сообщение не переносит фокус �
     await forwardSyntheticStaticRequest(route);
   });
   await page.goto("/e2e/fixtures/run-graph.html?messagePreview=1");
-  await page.getByRole("button", { name: "Ход работы всего запуска" }).click();
-  const dialog = page.getByRole("dialog", { name: "Ход работы всего запуска" });
+  await page.getByRole("button", { name: "Ход работы" }).click();
+  const dialog = page.getByRole("dialog", { name: "Ход работы" });
   const preview = dialog.locator(".run-activity-item__message").filter({
     hasText: "Последняя ссылка",
   });
@@ -94,8 +94,8 @@ test("Фрагмент чтения запрашивается при раскр
     await forwardSyntheticStaticRequest(route);
   });
   await page.goto("/e2e/fixtures/run-graph.html?fileRead=1");
-  await page.getByRole("button", { name: "Ход работы всего запуска" }).click();
-  const dialog = page.getByRole("dialog", { name: "Ход работы всего запуска" });
+  await page.getByRole("button", { name: "Ход работы" }).click();
+  const dialog = page.getByRole("dialog", { name: "Ход работы" });
   const details = dialog.getByLabel("Подробности: Чтение файла");
   await details.click();
   const open = dialog.getByRole("button", { name: "Показать фрагмент" });
@@ -132,19 +132,13 @@ for (const large of [false, true]) {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
-      if (
-        url.origin !== "https://kodex.test" ||
-        url.pathname.startsWith("/api/")
-      ) {
+      if (await handleSyntheticRuntimeRequest(route, url, errors)) return;
+      if (url.pathname.startsWith("/api/")) {
         errors.push(`Unexpected request ${url.origin}${url.pathname}`);
         await route.abort();
         return;
       }
-      await route.fulfill({
-        response: await route.fetch({
-          url: `http://127.0.0.1:43122${url.pathname}${url.search}`,
-        }),
-      });
+      await forwardSyntheticStaticRequest(route);
     });
     await page.goto(`/e2e/fixtures/run-graph.html${large ? "?large=1" : ""}`);
     const toolbar = page.getByRole("toolbar");
@@ -202,11 +196,9 @@ for (const large of [false, true]) {
         nodeDialog.getByText("Запись 02", { exact: true }),
       ).toHaveCount(0);
       await page.keyboard.press("Escape");
-      await page
-        .getByRole("button", { name: "Ход работы всего запуска" })
-        .click();
+      await page.getByRole("button", { name: "Ход работы" }).click();
       const dialog = page.getByRole("dialog", {
-        name: "Ход работы всего запуска",
+        name: "Ход работы",
       });
       await expect(dialog.getByText("Запись 01", { exact: true })).toHaveCount(
         0,

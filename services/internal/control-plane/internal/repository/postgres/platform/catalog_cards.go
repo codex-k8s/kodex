@@ -117,6 +117,14 @@ func projectProjectCards(ctx context.Context, runner queryRunner, current scope,
 	if len(byRef) != 0 {
 		return errs.ErrNotFound
 	}
+	rows.Close()
+	icons, err := chatIconPaths(ctx, runner, current, "PROJECT", refs)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		item.IconContentPath = icons[item.Ref]
+	}
 	return nil
 }
 
@@ -209,6 +217,14 @@ func projectWorkflowCards(ctx context.Context, runner queryRunner, current scope
 	}
 	if len(byRef) != 0 {
 		return errs.ErrNotFound
+	}
+	rows.Close()
+	icons, err := chatIconPaths(ctx, runner, current, "WORKFLOW", refs)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		item.IconContentPath = icons[item.Ref]
 	}
 	return nil
 }

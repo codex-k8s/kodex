@@ -22,16 +22,20 @@ import (
 // несвязанных метаданных обновления в тестах карточек.
 const cardActivityTime = "2026-09-06T10:00:00Z"
 
+// catalogIconPath pins a synthetic immutable revision through card envelopes.
+// catalogIconPath закрепляет синтетическую неизменяемую версию во всех оболочках карточек.
+const catalogIconPath = "/api/v1/artifacts/art_fixture01/revisions/arv_fixture01/content?purpose=PREVIEW"
+
 // catalogCardFixtures builds project, agent and workflow cards with literal owner data and
 // deliberately nonlocal workflow summary counts.
 // catalogCardFixtures создаёт карточки проекта, агента и workflow с буквальными данными владельца
 // и счётчиками сводки workflow, намеренно отличными от локальных steps.
 func catalogCardFixtures() (*cp.Project, *cp.Agent, *cp.Workflow) {
 	activity := timestamppb.New(time.Date(2026, 9, 6, 10, 0, 0, 0, time.UTC))
-	project := &cp.Project{Ref: "prj_fixture01", Version: 4, IntegrationState: "NONE", LastActivityAt: activity,
+	project := &cp.Project{IconContentPath: catalogIconPath, Ref: "prj_fixture01", Version: 4, IntegrationState: "NONE", LastActivityAt: activity,
 		UpdatedAt: timestamppb.New(activity.AsTime().Add(-time.Hour))}
 	agent := &cp.Agent{Ref: "agt_fixture01", Version: 4, ProjectRef: project.Ref, CurrentRunRef: "TYPE_literal_run01"}
-	workflow := &cp.Workflow{Ref: "wfl_fixture01", Version: 4, ProjectRef: project.Ref,
+	workflow := &cp.Workflow{IconContentPath: catalogIconPath, Ref: "wfl_fixture01", Version: 4, ProjectRef: project.Ref,
 		DraftVersion: &cp.WorkflowVersion{Ref: "wfv_fixture01", Version: 2, Revision: 2, State: cp.WorkflowState_WORKFLOW_STATE_DRAFT}}
 	workflowReadinessFixture(workflow)
 	// Числа намеренно отличаются от длины локальных steps: это owner projection.
@@ -46,6 +50,15 @@ func catalogCardFixtures() (*cp.Project, *cp.Agent, *cp.Workflow) {
 // наличие активности без создания отсутствующих ссылок выполнения либо времён.
 func assertCatalogCard(t *testing.T, name protoreflect.FullName, value map[string]any, empty bool) {
 	t.Helper()
+	if name != "controlplane.v1.Agent" {
+		if empty {
+			if _, present := value["iconContentPath"]; present {
+				t.Fatal("missing icon reference was fabricated")
+			}
+		} else if value["iconContentPath"] != catalogIconPath {
+			t.Fatal("exact icon location changed")
+		}
+	}
 	switch name {
 	case "controlplane.v1.Project":
 		if value["integrationState"] != "NONE" {
@@ -126,6 +139,8 @@ func TestCatalogCardsPreserveEveryProducerResponseEnvelope(t *testing.T) {
 					project, agent, workflow := catalogCardFixtures()
 					if empty {
 						project.LastActivityAt = nil
+						project.IconContentPath = ""
+						workflow.IconContentPath = ""
 						agent.CurrentRunRef = ""
 						workflow.CardSummary = &cp.WorkflowCardSummary{}
 					}
@@ -150,7 +165,7 @@ func TestCatalogCardsPreserveEveryProducerResponseEnvelope(t *testing.T) {
 		}
 		return true
 	})
-	for name, expected := range map[protoreflect.FullName]int{"controlplane.v1.Project": 8, "controlplane.v1.Agent": 16, "controlplane.v1.Workflow": 7} {
+	for name, expected := range map[protoreflect.FullName]int{"controlplane.v1.Project": 9, "controlplane.v1.Agent": 16, "controlplane.v1.Workflow": 8} {
 		if counts[name] != expected {
 			t.Fatalf("response envelope inventory changed for %s: %d", name, counts[name])
 		}

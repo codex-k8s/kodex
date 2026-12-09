@@ -57,15 +57,12 @@ func (repository *Repository) attachGraphRuns(ctx context.Context, tx pgx.Tx, cu
 	values := make([]entity.Run, 0, len(keys))
 	byRef := make(map[string]entity.Run, len(keys))
 	for _, ref := range keys {
-		item, err := repository.readRunWithIncidents(ctx, tx, current, ref)
+		item, err := repository.readRunProjection(ctx, tx, current, ref, true)
 		if err != nil {
 			return err
 		}
 		if item.Ref != ref || item.ProjectRef != projectRef {
 			return errs.ErrUnavailable
-		}
-		if err := attachRunSessionReadiness(ctx, tx, current, &item); err != nil {
-			return err
 		}
 		values = append(values, item)
 		byRef[item.Ref] = item

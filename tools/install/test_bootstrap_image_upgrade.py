@@ -438,6 +438,41 @@ class ImageUpgradeTests(unittest.TestCase):
         with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
             upgrade.validate(forward | {'schema': upgrade.SCHEMA})
 
+    def test_merged_chat_forward_installation_accepts_exact_published_predecessors(self):
+        _, _, _, _, profile, _, _ = self.prepared(upgrade.CURRENT_IMAGE_SCHEMA)
+        forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
+        forward['schema'] = upgrade.SCHEMA
+        for predecessor in (upgrade.RUNTIME_IMAGE_PURGE_SCHEMA, upgrade.WORKFLOW_CONFLUENCE_IMAGE_SCHEMA,
+                            upgrade.CHAT_PINS_IMAGE_SCHEMA):
+            with self.subTest(predecessor=predecessor):
+                forward['from_schema_heads'] = forward['from_schema_heads'] | {'control-plane': predecessor}
+                self.assertEqual(upgrade.validate(forward), forward)
+        for invalid in (upgrade.RUNTIME_IMAGE_PREPARATION_SCHEMA, upgrade.CHAT_RESUME_IMAGE_SCHEMA,
+                        upgrade.CURRENT_IMAGE_SCHEMA):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
+                upgrade.validate(forward | {'from_schema_heads': forward['from_schema_heads'] | {'control-plane': invalid}})
+
+    def test_chat_pins_schema_is_still_available_with_its_original_proofs(self):
+        version = upgrade.CHAT_PINS_IMAGE_SCHEMA
+        _, _, _, _, profile, state, _ = self.prepared(version)
+        state.kubeconfig = None
+        self.assertEqual(upgrade.validate(profile), profile)
+        expected = {
+            'plain': '5864f7d8c177ac567031ba10190d58829dfdbc33346a85927476c4c6aec4833c',
+            'backup': '1a4d7f632c65cfd71aba1750a9685e77c45774ad591b99f46732aa061358624c',
+        }
+        for mode, digest in expected.items():
+            raw = json.dumps({
+                'database': 'control_plane', 'readOnly': 'on', 'serverVersionNum': 180003,
+                'gooseVersion': version, 'historySHA256': '5a040d2ddd6c93924e6a946a5542af6c70b0ba910a5262cb5d9f4871ec1f20c9',
+                'catalogSHA256': digest, 'publicSequenceSafe': True,
+            }).encode()
+            with self.subTest(mode=mode), patch.object(upgrade.subprocess, 'run', return_value=SimpleNamespace(
+                    returncode=0, stdout=raw)):
+                self.assertEqual(upgrade.schema_proof(state, mode, version), upgrade.sha(raw))
+                with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_CATALOG_REJECTED'):
+                    upgrade.schema_proof(state, mode, upgrade.CURRENT_IMAGE_SCHEMA)
+
     def test_operation_approval_schema_admits_only_the_proved_forward_edge(self):
         _, _, _, _, profile, state, _ = self.prepared(upgrade.GIT_PREVIEW_IMAGE_SCHEMA)
         state.kubeconfig = None
@@ -490,7 +525,7 @@ class ImageUpgradeTests(unittest.TestCase):
             upgrade.validate(forward)
 
     def test_project_purge_image_preparation_requires_the_exact_predecessor(self):
-        _, _, _, _, profile, _, _ = self.prepared(upgrade.CURRENT_IMAGE_SCHEMA)
+        _, _, _, _, profile, _, _ = self.prepared(upgrade.RUNTIME_IMAGE_PURGE_SCHEMA)
         forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
         forward['schema'] = upgrade.SCHEMA
         forward['from_schema_heads'] = forward['from_schema_heads'] | {

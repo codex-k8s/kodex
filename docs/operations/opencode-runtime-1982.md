@@ -18,18 +18,18 @@ session/overlay readers не поддерживаются. Модели OpenAI �
 
 Канонические API/version pins, native sessions, compaction, managed tools,
 checkpoint/export/import, context/cache и сквозные lifecycle matrices описаны
-в [OPS-OPENCODE-NATIVE-2108](opencode-native-sessions-2108.md).
+в [адаптере OpenCode 2.4.6](opencode-native-adapter-2108.md).
 [Чистая установка](../runbooks/fresh-install.md) определяет inventory,
 ownership plan/apply и защиту соседних ресурсов. Старые данные в новую
 установку не переносятся; новая история сохраняется по native checkpoint policy.
 
 ## Проверка версии в inventory
 
-OpenCode1.19.5 создаёт XDG-каталоги даже до обработки `--version`.
-Поэтому inventory-parent заранее создаёт отдельный пустой HOME вне `/image`,
-включая private tmp, и делает все каталоги доступными только для чтения.
-Дочерняя проба принимает только ограниченное дерево root-owned каталогов без
-файлов, ссылок и права записи. После завершения или отказа parent удаляет HOME.
+OpenCode 2.4.6 открывает журнал ещё до обработки `--version`.
+Inventory-parent заранее создаёт отдельный HOME вне `/image`. Каталоги
+доступны только для чтения. Дочерняя проба разрешает ровно одну ссылку
+`.local/share/opencode/log/opencode.log` на `/dev/null`, уже допущенный
+Landlock. После завершения или отказа parent удаляет HOME.
 
 Существующие UID/GID10001, пустые capabilities/groups, Landlock/seccomp,
 закрытый реестр аргументов, двухсекундный deadline и ограниченный вывод

@@ -145,6 +145,29 @@ function delegationEvent(): RunEvent {
 }
 
 describe("reduceRunEvent", () => {
+  it("продвигает курсор закрытой истории без изменения запуска", () => {
+    const current = projection();
+    const event: RunEvent = {
+      ref: `evt_redacted_${"0".repeat(64)}`,
+      runRef: rootRunRef,
+      sequence: 2,
+      graphRevision: 3,
+      type: "RUN_METADATA_UPDATED",
+      summary: " ",
+      occurredAt: "1970-01-01T00:00:00Z",
+      run: {
+        ...delegationEvent().run,
+        version: 1,
+        state: "QUEUED",
+      },
+    };
+    expect(reduceRunEvent(current, event)).toBe("applied");
+    expect(current.graphs[rootRunRef]?.sequence).toBe(2);
+    expect(current.graphs[rootRunRef]?.revision).toBe(3);
+    expect(current.runs[rootRunRef]).toEqual(rootRun());
+    expect(current.events[rootRunRef]).toEqual({});
+    expect(current.graphs[rootRunRef]?.nodes).toEqual([rootNode()]);
+  });
   it("атомарно добавляет server-owned node и edge", () => {
     const state = projection();
     const outcome = reduceRunEvent(state, delegationEvent());

@@ -55,6 +55,17 @@ export const router = createRouter({
       component: lazyPage(() => import("@/pages/HomePage.vue")),
     },
     {
+      path: "/chats/kodex",
+      name: "chat-kodex",
+      component: { render: () => null },
+    },
+    {
+      path: "/projects/:projectRef/chats/assistant",
+      name: "chat-project-assistant",
+      component: { render: () => null },
+      meta: { projectScoped: true },
+    },
+    {
       path: "/onboarding",
       name: "onboarding",
       component: lazyPage(() => import("@/pages/OnboardingPage.vue")),

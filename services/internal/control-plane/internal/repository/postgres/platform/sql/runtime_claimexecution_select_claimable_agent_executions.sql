@@ -70,6 +70,7 @@ SELECT n.id::text,
            LIMIT 1
        ), '{}'::text[]),
        CASE
+           WHEN r.work_message_pump AND r.target_type='WORKFLOW' THEN '{}'::text[]
            WHEN workflow_version.spec->>'ExecutionMode'='SERVER_DAG_V1'
             AND n.workflow_step_key LIKE 'workflow.coordinator.exception.%'
                THEN ARRAY['platform.artifact.manage']::text[]
@@ -444,6 +445,7 @@ SELECT n.id::text,
                  AND control_plane.integration_connection_configuration_ready(connection.id)))
            ), '[]'::jsonb),
            CASE
+               WHEN r.work_message_pump AND r.target_type='WORKFLOW' THEN '[]'::jsonb
                WHEN workflow_version.spec->>'ExecutionMode'='SERVER_DAG_V1'
                 AND n.workflow_step_key LIKE 'workflow.coordinator.exception.%' THEN '[]'::jsonb
                WHEN a.system_key IS DISTINCT FROM 'system-assistant'
@@ -586,7 +588,8 @@ SELECT n.id::text,
        runtime_environment.network_digest,
        runtime_environment.rbac_digest,
        scheduling.fits,
-       scheduling.possible
+       scheduling.possible,
+       r.work_message_pump
 FROM control_plane.run_nodes n
 JOIN control_plane.runs r ON r.id = n.run_id
 JOIN control_plane.runs root ON root.id = r.root_run_id
@@ -758,6 +761,7 @@ WHERE n.organization_id = $1::uuid
   AND (workspace_storage.id IS NULL OR ($5='SESSION_WORKSPACE_V2' AND workspace_storage.state IN ('EMPTY','CHECKPOINT_READY','RESTORED')))
   AND n.type = 'AGENT_EXECUTION'
   AND n.state = 'QUEUED'
+  AND NOT EXISTS (SELECT 1 FROM control_plane.work_message_pauses pause WHERE pause.session_id=s.id)
   AND r.state IN ('RUNNING', 'QUEUED')
   AND ((workflow_version.spec->>'ExecutionMode' IS DISTINCT FROM 'SERVER_DAG_V1' AND n.owner_rework_gate_id IS NULL) OR NOT EXISTS (
       SELECT 1 FROM control_plane.owner_gates own_gate

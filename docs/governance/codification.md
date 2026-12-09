@@ -10,6 +10,9 @@ updated: 2026-11-17
 
 # Кодификация документов и задач
 
+- `OPS-CHAT-NAVIGATION-001` — [Логическая работа, история и закрепления](../operations/unified-chat-navigation.md).
+- `ACC-DOC-2487` — [Локальная приёмка единого чата](../acceptance/unified-chat-local.md).
+
 - `OPS-DOC-2145-CAPTURE-RETENTION` — [Сохранённый Kubernetes OUTPUT: discovery и восстановление cleanup](../operations/kubernetes-capture-retention-2145.md).
 
 - `OPS-DOC-GITHUB-SCOPE-2033` — [Личные репозитории GitHub и область подключения](../operations/github-repository-scope-2033.md).

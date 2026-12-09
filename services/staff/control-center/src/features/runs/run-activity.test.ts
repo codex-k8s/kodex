@@ -9,6 +9,7 @@ import {
   executionKey,
   buildRunTranscriptItems,
   isTranscriptNearBottom,
+  ordinaryChatItem,
   publishedRunMessage,
   assistantTurnHasAuthoritativeActivity,
   assistantTurnIsEmptyTerminalReceipt,
@@ -32,6 +33,46 @@ import type {
   RunEvent,
   RunNode,
 } from "@/shared/api/generated/openapi/types.gen";
+
+it("скрывает машинное назначение и успешное обновление метаданных в чате", () => {
+  const assignment: RunActivityItem = {
+    id: "delegation",
+    kind: "initiator",
+    actor: "Kodex",
+    eventType: "DELEGATION_CREATED",
+    messageKind: "USER_MESSAGE",
+    occurredAt: "2026-01-01T00:00:00Z",
+    historical: false,
+  };
+  const metadata: NonNullable<RunActivityItem["toolCall"]> = {
+    ref: "tcl_metadata",
+    tool: "propose_run_metadata",
+    state: "SUCCEEDED",
+    revision: 1,
+    durationMs: 1,
+    safeParameters: {},
+    safeResult: "",
+    auditRef: "aud_metadata",
+  };
+  const receipt: RunActivityItem = {
+    ...assignment,
+    kind: "tool",
+    eventType: "TOOL_CALL_RECORDED",
+    messageKind: "TOOL_CALL",
+    toolCall: metadata,
+  };
+  expect(ordinaryChatItem(assignment)).toBe(false);
+  expect(ordinaryChatItem(receipt)).toBe(false);
+  expect(ordinaryChatItem({ ...assignment, eventType: "TURN_QUEUED" })).toBe(
+    true,
+  );
+  expect(
+    ordinaryChatItem({
+      ...receipt,
+      toolCall: { ...metadata, state: "FAILED" },
+    }),
+  ).toBe(true);
+});
 
 describe("закрытая локализация failed результата", () => {
   it.each([

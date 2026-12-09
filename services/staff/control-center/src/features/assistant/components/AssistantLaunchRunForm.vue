@@ -12,6 +12,10 @@ import {
   prepareAssistantWorkflowInput,
 } from "@/features/assistant/run-input";
 import { watchAssistantExecutionTarget } from "@/features/assistant/execution-target-readback";
+import {
+  launchWorkflowPublication,
+  readLaunchRecipeDetails,
+} from "@/features/assistant/launch-recipe";
 import { environmentReadinessMessage } from "@/features/runtime/environment-readiness-message";
 import {
   isEligibleAgent,
@@ -29,19 +33,21 @@ import { unwrap } from "@/shared/api/problem";
 import { useI18n } from "vue-i18n";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import SafeStructuredData from "@/shared/ui/SafeStructuredData.vue";
+import { formatAttachmentSize } from "@/shared/ui/attachment-composer";
 
 const props = defineProps<{
   operation: EditablePlanOperation;
   projectRef?: string;
   disabled: boolean;
 }>();
-const { t } = useI18n();
+const { locale, t } = useI18n();
 const fieldPrefix = `assistant-launch-${useId()}`;
 const workflowInputName = (key: string) => `${fieldPrefix}-input-${key}`;
 const emit = defineEmits<{
   valid: [value: boolean];
+  publicationReady: [value: boolean];
   dirty: [];
-  parameter: [key: string, value: string | Record<string, unknown>];
+  parameter: [key: string, value: string | Record<string, unknown> | undefined];
   target: [
     value: { kind: string; ref?: string; name: string; version?: number },
   ];
@@ -61,6 +67,66 @@ const {
   workflow,
   selectedOption,
 } = useAssistantExecutionSelection(() => props.operation, selected);
+
+const attachmentSetRef = computed(() => stringParameter("attachmentSetRef"));
+const workflowPublication = computed(() =>
+  launchWorkflowPublication(
+    workflow.value?.ref === targetRef.value &&
+      workflow.value.projectRef === props.projectRef
+      ? workflow.value
+      : undefined,
+    stringParameter("expectedWorkflowRevisionRef"),
+    stringParameter("coordinatorAgentRef"),
+  ),
+);
+const coordinatorRef = computed(() =>
+  workflowPublication.value === "CURRENT"
+    ? stringParameter("coordinatorAgentRef")
+    : undefined,
+);
+watch(
+  () =>
+    targetType.value !== "WORKFLOW" || workflowPublication.value === "CURRENT",
+  (ready) => emit("publicationReady", ready),
+  { immediate: true },
+);
+const recipeDetails =
+  ref<Awaited<ReturnType<typeof readLaunchRecipeDetails>>>();
+const recipeLoading = ref(false);
+const recipeRetry = ref(0);
+watch(
+  [
+    () => props.projectRef,
+    targetType,
+    coordinatorRef,
+    attachmentSetRef,
+    recipeRetry,
+  ],
+  async ([projectRef, type, coordinatorRef, files], _, onCleanup) => {
+    recipeDetails.value = undefined;
+    recipeLoading.value = Boolean(projectRef && type);
+    if (!projectRef || !type) return;
+    const request = new AbortController();
+    onCleanup(() => request.abort());
+    try {
+      const details = await readLaunchRecipeDetails(
+        {
+          projectRef,
+          targetType: type,
+          coordinatorRef,
+          attachmentSetRef: files || undefined,
+        },
+        request.signal,
+      );
+      if (!request.signal.aborted) recipeDetails.value = details;
+    } catch (error) {
+      if (!request.signal.aborted) throw error;
+    } finally {
+      if (!request.signal.aborted) recipeLoading.value = false;
+    }
+  },
+  { immediate: true },
+);
 
 watch(
   () => JSON.stringify([props.operation.value.ref, parameter("input")]),
@@ -145,6 +211,13 @@ watch(workflow, (current) => {
 });
 
 const inputProblems = computed(() => preparedWorkflowInput().problems);
+const summaryInput = computed(() => preparedWorkflowInput().value);
+function summaryValue(value: unknown): string {
+  if (typeof value === "boolean") return t(value ? "common.yes" : "common.no");
+  if (typeof value === "number" || typeof value === "string")
+    return String(value);
+  return t("common.noData");
+}
 const valid = computed(() => {
   if (
     !props.projectRef ||
@@ -155,7 +228,8 @@ const valid = computed(() => {
     selected.value.target.projectRef !== props.projectRef ||
     !stringParameter("title").trim() ||
     !stringParameter("task").trim() ||
-    !inputObject()
+    !inputObject() ||
+    (attachmentSetRef.value && !recipeDetails.value?.files)
   )
     return false;
   return (
@@ -168,12 +242,18 @@ function changed(key: string, value: string): void {
   emit("parameter", key, value);
   emit("dirty");
 }
+function clearWorkflowPublication(): void {
+  emit("parameter", "expectedWorkflowRevisionRef", undefined);
+  emit("parameter", "coordinatorAgentRef", undefined);
+}
 function setTargetType(event: Event): void {
   const value = (event.target as HTMLSelectElement).value;
   if (value !== "AGENT" && value !== "WORKFLOW") return;
+  clearWorkflowPublication();
   emit("parameter", "targetType", value);
   emit("parameter", "targetRef", "");
   emit("parameter", "input", {});
+  if (attachmentSetRef.value) emit("parameter", "attachmentSetRef", "");
   emit("target", { kind: value, name: "" });
   selected.value = undefined;
   rawInput.value = {};
@@ -182,6 +262,7 @@ function setTargetType(event: Event): void {
 function setTargetRef(value: string | null | readonly string[]): void {
   if (value !== null && typeof value !== "string") return;
   const ref = value ?? "";
+  if (ref !== targetRef.value) clearWorkflowPublication();
   emit("parameter", "targetRef", ref);
   if (!ref) {
     selected.value = undefined;
@@ -198,6 +279,7 @@ function selectTarget(option: ExecutionTargetPickerOption): void {
       : !isEligibleWorkflow(option.target as Workflow))
   )
     return;
+  if (option.ref !== targetRef.value) clearWorkflowPublication();
   selected.value = option;
   emit("target", {
     kind: option.targetType,
@@ -267,6 +349,23 @@ const { load: loadPage, change: setWorkflowInput } =
       />
       <small v-if="targetProblem" class="field-error" role="alert">
         {{ $t("assistant.planEditor.runTargetUnavailable") }}
+      </small>
+      <small
+        v-if="
+          !disabled &&
+          targetType === 'WORKFLOW' &&
+          ['UNPINNED', 'STALE'].includes(workflowPublication)
+        "
+        class="field-error"
+        role="status"
+      >
+        {{
+          $t(
+            workflowPublication === "STALE"
+              ? "assistant.planEditor.runPublicationChanged"
+              : "assistant.planEditor.runPublicationUnpinned",
+          )
+        }}
       </small>
       <small
         v-if="selectedEnvironment && !selectedEnvironment.ready"
@@ -387,6 +486,72 @@ const { load: loadPage, change: setWorkflowInput } =
       <summary>{{ $t("assistant.planEditor.runAdditionalInput") }}</summary>
       <SafeStructuredData :value="inputObject() ?? {}" literal />
     </details>
+    <aside
+      v-if="projectRef && targetType"
+      class="panel assistant-launch-summary"
+      :aria-labelledby="`${fieldPrefix}-summary`"
+    >
+      <h3 :id="`${fieldPrefix}-summary`">{{ $t("runs.launchSummary") }}</h3>
+      <dl>
+        <div>
+          <dt>{{ $t("app.project") }}</dt>
+          <dd>
+            {{
+              recipeDetails?.projectName ??
+              $t(recipeLoading ? "common.loading" : "common.noData")
+            }}
+          </dd>
+        </div>
+        <div>
+          <dt>{{ $t("common.target") }}</dt>
+          <dd>{{ selected?.title ?? $t("common.noData") }}</dd>
+        </div>
+        <div v-if="targetType === 'WORKFLOW'">
+          <dt>{{ $t("workflows.coordinator") }}</dt>
+          <dd>
+            {{
+              recipeDetails?.coordinatorName ??
+              $t(recipeLoading ? "common.loading" : "common.noData")
+            }}
+          </dd>
+        </div>
+        <div v-if="stringParameter('task').trim()">
+          <dt>{{ $t("runs.task") }}</dt>
+          <dd>{{ stringParameter("task") }}</dd>
+        </div>
+        <div v-for="field in workflow?.inputFields" :key="field.key">
+          <dt>{{ field.label }}</dt>
+          <dd>{{ summaryValue(summaryInput[field.key]) }}</dd>
+        </div>
+        <div>
+          <dt>{{ $t("runs.inputFiles") }}</dt>
+          <dd>
+            <ul v-if="recipeDetails?.files?.length">
+              <li v-for="file in recipeDetails.files" :key="file.position">
+                {{ file.displayName }} ·
+                {{ formatAttachmentSize(file.sizeBytes, locale) }}
+              </li>
+            </ul>
+            <template v-else-if="!attachmentSetRef || recipeDetails?.files">
+              {{ $t("runs.newRun.files.selectionEmpty") }}
+            </template>
+            <template v-else-if="recipeLoading">{{
+              $t("common.loading")
+            }}</template>
+            <template v-else>
+              <span role="status">{{ $t("runs.chatFilesUnavailable") }}</span>
+              <button
+                type="button"
+                class="button button--ghost"
+                @click="recipeRetry++"
+              >
+                {{ $t("common.retry") }}
+              </button>
+            </template>
+          </dd>
+        </div>
+      </dl>
+    </aside>
     <p v-if="!valid" class="field-error" role="status">
       {{ $t("assistant.planEditor.runNotReady") }}
     </p>
@@ -401,6 +566,27 @@ const { load: loadPage, change: setWorkflowInput } =
   display: grid;
   gap: 12px;
   min-width: 0;
+}
+.assistant-launch-summary dl {
+  display: grid;
+  gap: 8px;
+}
+.assistant-launch-summary dl > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, 0.6fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.assistant-launch-summary dt {
+  color: var(--muted);
+}
+.assistant-launch-summary dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.assistant-launch-summary ul {
+  margin: 0;
+  padding-inline-start: 1.1rem;
 }
 .assistant-launch-form .field {
   min-width: 0;

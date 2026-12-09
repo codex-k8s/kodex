@@ -1,7 +1,6 @@
 import { createPinia } from "pinia";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { transpileModule } from "typescript";
 import { createSSRApp } from "vue";
 import { createI18n } from "vue-i18n";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -61,8 +60,9 @@ function messages() {
       runtimeProgress: {
         workloadScheduled: "Задание передано исполнителю",
       },
-      activityAll: "Ход работы всего запуска",
+      activityAll: "Ход работы",
       activityForNode: "Ход работы · {name}",
+      tokenStatistics: "Статистика токенов",
       activity: "Ход работы",
       context: "Контекст узла",
       workspaceTools: "Инструменты запуска",
@@ -277,189 +277,6 @@ describe("RunPage runtime presentation", () => {
     );
   });
 
-  function transcriptReader() {
-    const source = readFileSync(
-      new URL("./RunPage.vue", import.meta.url),
-      "utf8",
-    );
-    const body = source.slice(
-      source.indexOf("let transcriptScope:"),
-      source.indexOf("const gateDialogOpen"),
-    );
-    const owner = new AbortController();
-    const pending: Array<{
-      resolve: () => void;
-      signal: AbortSignal;
-      ref: string;
-    }> = [];
-    const history: Record<string, number> = {};
-    const run = {
-      value: {
-        ref: "run_fixture",
-        rootRunRef: "run_fixture",
-        projectRef: "project_fixture",
-      },
-    };
-    const routeProjectRef = { value: undefined as string | undefined };
-    const graph = { value: { runRef: "run_fixture", sequence: 13 } };
-    const activityOpen = { value: false };
-    const transcriptReadProblem = { value: undefined as unknown };
-    const loadRunTranscript = vi.fn(
-      (ref: string, signal: AbortSignal) =>
-        new Promise<void>((resolve) => pending.push({ ref, signal, resolve })),
-    );
-    const runs: Record<string, typeof run.value> = { run_fixture: run.value };
-    const loadGraphRunMetadata = vi.fn((ref: string) => {
-      runs[ref] = { ...run.value, ref };
-      return Promise.resolve();
-    });
-    const platform = {
-      bootstrap: { organizationRef: "org_fixture" },
-      runs,
-      loadGraphRunMetadata,
-      runTranscriptSequence: (ref: string) => history[ref] ?? 0,
-      loadRunTranscript,
-    };
-    const output = transpileModule(
-      body + "\n({refreshTranscriptHistory, closeTranscriptRead});",
-      {},
-    ).outputText;
-    const api = runInNewContext(output, {
-      run,
-      routeProjectRef,
-      graph,
-      platform,
-      activityOpen,
-      transcriptReadProblem,
-      ownerRequestSignal: () => owner.signal,
-      AbortController,
-      AbortSignal,
-      asProblem,
-    }) as { refreshTranscriptHistory(): void; closeTranscriptRead(): void };
-    return {
-      api,
-      run,
-      routeProjectRef,
-      graph,
-      platform,
-      history,
-      activityOpen,
-      owner,
-      pending,
-      loadRunTranscript,
-      transcriptReadProblem,
-      source,
-    };
-  }
-
-  it("открытый modal догружает пропущенную историю после readiness snapshot, без повторного graph read", async () => {
-    const state = transcriptReader();
-    state.api.refreshTranscriptHistory();
-    expect(state.loadRunTranscript).not.toHaveBeenCalled();
-    state.history.run_fixture = 2;
-    state.activityOpen.value = true;
-    state.api.refreshTranscriptHistory();
-    expect(state.loadRunTranscript).toHaveBeenCalledTimes(1);
-    expect(state.pending[0]?.ref).toBe("run_fixture");
-    state.history.run_fixture = 13;
-    state.pending[0]?.resolve();
-    await vi.waitFor(() => state.api.refreshTranscriptHistory());
-    expect(state.loadRunTranscript).toHaveBeenCalledTimes(1);
-    expect(state.source).toContain(':problem="transcriptProblem"');
-    expect(state.source).toContain("closeTranscriptRead();");
-  });
-
-  it("на дочернем маршруте привязывает историю к метаданным корневого запуска", async () => {
-    const state = transcriptReader();
-    state.run.value = { ...state.run.value, ref: "run_child" };
-    delete state.platform.runs.run_fixture;
-    state.activityOpen.value = true;
-    state.api.refreshTranscriptHistory();
-
-    expect(state.platform.loadGraphRunMetadata).toHaveBeenCalledWith(
-      "run_fixture",
-      "run_child",
-      expect.any(AbortSignal),
-    );
-    expect(state.loadRunTranscript).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(state.pending[0]?.ref).toBe("run_fixture"));
-    state.history.run_fixture = 13;
-    state.pending[0]?.resolve();
-    state.api.closeTranscriptRead();
-  });
-
-  it("объединяет graph cursor изменения в один inflight и дочитывает последний cursor", async () => {
-    const state = transcriptReader();
-    state.activityOpen.value = true;
-    state.api.refreshTranscriptHistory();
-    state.graph.value.sequence = 14;
-    state.api.refreshTranscriptHistory();
-    state.graph.value.sequence = 15;
-    state.api.refreshTranscriptHistory();
-    expect(state.loadRunTranscript).toHaveBeenCalledTimes(1);
-    state.history.run_fixture = 13;
-    state.pending[0]?.resolve();
-    await vi.waitFor(() =>
-      expect(state.loadRunTranscript).toHaveBeenCalledTimes(2),
-    );
-    state.history.run_fixture = 15;
-    state.pending[1]?.resolve();
-    await vi.waitFor(() => state.api.refreshTranscriptHistory());
-    expect(state.loadRunTranscript).toHaveBeenCalledTimes(2);
-  });
-
-  it.each(["close", "route", "project", "owner"] as const)(
-    "отменяет собственный read при %s и не применяет old completion",
-    async (change) => {
-      const state = transcriptReader();
-      state.activityOpen.value = true;
-      state.api.refreshTranscriptHistory();
-      if (change === "close") state.activityOpen.value = false;
-      else if (change === "route") {
-        state.run.value = {
-          ref: "run_newfixture",
-          rootRunRef: "run_newfixture",
-          projectRef: "project_fixture",
-        };
-        state.graph.value = { runRef: "run_newfixture", sequence: 0 };
-      } else if (change === "project")
-        state.routeProjectRef.value = "project_foreign";
-      else state.owner.abort();
-      state.api.refreshTranscriptHistory();
-      expect(state.pending[0]?.signal.aborted).toBe(true);
-      state.pending[0]?.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      state.api.refreshTranscriptHistory();
-      expect(state.loadRunTranscript).toHaveBeenCalledTimes(1);
-      state.api.closeTranscriptRead();
-    },
-  );
-
-  it("ошибка history не создаёт repeat loop; covered/foreign/malformed snapshots не читаются", async () => {
-    const state = transcriptReader();
-    state.activityOpen.value = true;
-    state.loadRunTranscript.mockRejectedValueOnce(
-      new Error("Synthetic history unavailable"),
-    );
-    state.api.refreshTranscriptHistory();
-    await vi.waitFor(() =>
-      expect(state.transcriptReadProblem.value).toBeDefined(),
-    );
-    for (let i = 0; i < 3; i++) state.api.refreshTranscriptHistory();
-    expect(state.loadRunTranscript).toHaveBeenCalledTimes(1);
-    state.api.closeTranscriptRead();
-    state.history.run_fixture = 13;
-    state.api.refreshTranscriptHistory();
-    expect(state.loadRunTranscript).toHaveBeenCalledTimes(1);
-    state.history.run_fixture = 0;
-    state.graph.value.runRef = "run_foreignfixture";
-    state.api.refreshTranscriptHistory();
-    state.graph.value = { runRef: "run_fixture", sequence: -1 };
-    state.api.refreshTranscriptHistory();
-    expect(state.loadRunTranscript).toHaveBeenCalledTimes(1);
-  });
-
   it.each(["ERROR", "PURGED", "late ERROR"] as const)(
     "не продолжает сессию при %s и сохраняет ввод после async подготовки",
     async (state) => {
@@ -482,15 +299,17 @@ describe("RunPage runtime presentation", () => {
         return Promise.resolve("attach_fixture");
       });
       const clear = vi.fn();
-      const context = {
-        run: {
-          value: {
-            ref: "run_fixture",
-            sessionRef: "ses_fixture",
-            projectRef: "prj_fixture",
-            nextActions: ["ADD_TURN"],
-          },
+      const activityTarget = {
+        value: {
+          ref: "run_fixture",
+          sessionRef: "ses_fixture",
+          projectRef: "prj_fixture",
+          nextActions: ["ADD_TURN"],
         },
+      };
+      const context = {
+        activityTarget,
+        runRef: { value: "run_fixture" },
         sessionStorageBlocker,
         runSessionStorageBlocker: () => sessionStorageBlocker.value,
         turn,
@@ -513,8 +332,8 @@ describe("RunPage runtime presentation", () => {
       expect(turn.value).toBe("Сохранённый ввод");
       expect(busy.value).toBe(false);
       expect(finalize).toHaveBeenCalledTimes(state === "late ERROR" ? 1 : 0);
-      expect(source).toContain(
-        "runSessionStorageBlocker(run.value, platform.bootstrap?.organizationRef)",
+      expect(source).toMatch(
+        /runSessionStorageBlocker\(\s*activityTarget.value,\s*platform.bootstrap\?\.organizationRef/,
       );
       expect(source).toContain("Boolean(sessionStorageBlocker)");
     },
@@ -662,14 +481,10 @@ describe("RunPage runtime presentation", () => {
     expect(html).toContain("Ход работы · Аналитик");
     expect(html).toContain("run-workspace");
     expect(html).toContain("run-canvas-summary");
-    expect(html).toContain("run-canvas-summary__heading");
-    expect(html).toMatch(
-      /class="run-canvas-summary__toggle[^"]*"[^>]*aria-expanded="false"[^>]*aria-controls="run-canvas-summary-details"/,
-    );
-    expect(html).toContain('id="run-canvas-summary-details"');
-    expect(html).not.toContain("run-canvas-summary__details--expanded");
+    expect(html).toContain("Статистика токенов");
+    expect(html).not.toContain("run-canvas-summary__toggle");
     expect(html).toContain("История запуска завершена");
-    expect(html).toContain("· #1");
+    expect(html).not.toContain("· #1");
     expect(html).not.toContain("Данные поступают в реальном времени");
     expect(html).toContain("token-usage");
     expect(html).toContain(new Intl.NumberFormat("ru").format(1700));
@@ -736,9 +551,11 @@ describe("RunPage runtime presentation", () => {
     );
     const failedHtml = await renderToString(failedApp);
     expect(failedHtml).toMatch(
-      /Запуск завершён с ошибкой: обязательный дочерний процесс не выполнен\. <code[^>]*>REQUIRED_WORKFLOW_FAILED<\/code>/,
+      /Запуск завершён с ошибкой: обязательный дочерний процесс не выполнен\./,
     );
-    expect(failedHtml).not.toContain("REQUIRED_WORKFLOW_FAILED <code>");
+    expect(failedHtml).not.toMatch(
+      /<code[^>]*>REQUIRED_WORKFLOW_FAILED<\/code>/,
+    );
     expect(failedHtml).not.toContain("i18n:REQUIRED_WORKFLOW_FAILED");
     currentRun.sessionReadiness = {
       sessionRef: currentRun.sessionRef,

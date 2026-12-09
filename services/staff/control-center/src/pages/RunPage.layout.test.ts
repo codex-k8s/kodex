@@ -81,11 +81,11 @@ describe("RunPage layout при открытом ходе работы", () => {
         expect(4 * 44 + 2).toBeLessThanOrEqual(width - 16);
       }
     }
-    expect(mobile).toContain("max-height: max(46px, calc(100% - 280px))");
+    expect(source).toContain("runs.tokenStatistics");
   });
   it("показывает ход выбранного узла и всего запуска в общей модали", () => {
     expect(source).toMatch(
-      /<ModalDialog\s+v-if="activityOpen"[^]*?size="xl"[^]*?<RunActivityDrawer/,
+      /<component\s+:is="fullChat \? 'section' : ModalDialog"\s+v-if="activityVisible"[^]*?<RunActivityDrawer/,
     );
     expect(source).toContain("runs.activityForNode");
     expect(source).toContain("runs.activityAll");

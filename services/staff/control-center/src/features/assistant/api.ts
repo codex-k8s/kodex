@@ -361,11 +361,13 @@ export async function validatePlanDraft(
 export async function applyPlanDraft(
   plan: AssistantPlan,
 ): Promise<AssistantPlanApplicationResponse> {
+  const key = await planDecisionKey(plan, "apply");
   return (
-    await mutate(
+    await mutateWithRetry(
       (headers) =>
         applyAssistantPlan(planRevisionMutationOptions(plan, headers)),
       plan.version,
+      key,
     )
   ).data;
 }
@@ -373,13 +375,32 @@ export async function applyPlanDraft(
 export async function rejectPlanDraft(
   plan: AssistantPlan,
 ): Promise<AssistantPlanDecisionResponse> {
+  const key = await planDecisionKey(plan, "reject");
   return (
-    await mutate(
+    await mutateWithRetry(
       (headers) =>
         rejectAssistantPlan(planRevisionMutationOptions(plan, headers)),
       plan.version,
+      key,
     )
   ).data;
+}
+
+async function planDecisionKey(
+  plan: AssistantPlan,
+  action: "apply" | "reject",
+): Promise<string> {
+  const signal = requestSignal();
+  const identity = JSON.stringify([plan.ref, plan.revision, plan.version]);
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(identity),
+  );
+  signal.throwIfAborted();
+  const hex = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  return `assistant-plan-${action}-${hex}`;
 }
 
 // Собирает прежние параметры точной ревизии внутри mutation callback. SDK-операция, version

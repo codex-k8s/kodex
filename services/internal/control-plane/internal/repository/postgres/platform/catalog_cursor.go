@@ -56,7 +56,7 @@ func decodeCatalogCursor(current scope, kind string, filter query.Filter) (strin
 	}
 	var cursor catalogCursor
 	maximumPositionLength := 96
-	if kind == "ARTIFACT" {
+	if kind == "ARTIFACT" || kind == logicalWorkCatalogKind {
 		maximumPositionLength = 256
 	}
 	if json.Unmarshal(raw, &cursor) != nil || cursor.Version != 1 || cursor.Scope != catalogScope(current, kind, filter) || cursor.Ref == "" || len(cursor.Ref) > maximumPositionLength || strings.ContainsAny(cursor.Ref, "\x00\n\r") {

@@ -109,6 +109,7 @@ func TestAvatarLifecycleComponent(t *testing.T) {
 	assertAvatarUpdateError(t, ctx, service, owner, agent, avatarArtifactContentURL(foreignArtifact.Ref), "avatar-reject-foreign", domainerrs.ErrInvalid)
 
 	first := uploadAvatarFixture(t, ctx, service, owner, primary.Ref, "agent-avatar.png", "image/png", avatarPNG(t), "avatar-first")
+	testProjectAndWorkflowIcon(t, ctx, service, owner, primary, agent.Ref, first, foreignArtifact)
 	updated := setAvatar(t, ctx, service, owner, agent, first, "avatar-apply-first")
 	if updated.AvatarURL != avatarArtifactContentURL(first.Ref) || updated.Avatar.ArtifactRef != first.Ref ||
 		updated.Avatar.ArtifactRevision != first.Revision || updated.Avatar.Source != "ARTIFACT" {

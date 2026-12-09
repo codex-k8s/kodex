@@ -19,7 +19,7 @@ kubernetes_plan_consumer_required=false
 ssh_gateway_consumer_directory=""
 ssh_gateway_consumer_required=false
 ssh_current_schema_required=false
-test_pattern=${1:-${KODEX_CONTROL_PLANE_TEST_FILTER:-'^(TestSentryObservabilityPersonalProfilesComponent|TestAuthorityProofCounterOwnerConcurrencyComponent|TestRoleImageOwnerTransactionRetryComponent|TestRoleImageOwnerTransactionRetryBoundsComponent|TestInstructionCommandProjectionComponent|TestIntegrationAutonomousGitHubInvocationComponent|TestIntegrationGitHubHistoricalAdmissionComponent|TestIntegrationGitHubBackupSchemaProofComponent|TestBootstrapComponent|TestConcurrentBootstrapComponent|TestWorkerGrantInstancesComponent|TestTrustedWorkloadGenerationComponent|TestServiceCredentialColdStartComponent|TestNativeSessionOwnerComponent|TestWorkspaceWriterOwnerComponent|TestWorkspaceUnboundStopOwnerComponent|TestWorkflowWorkspaceOwnerComponent|TestModelDiscoveryEligibilityComponent|TestModelProviderBootstrapComponent|TestModelProviderCatalogComponent|TestPersonalModelAccountLaunchComponent|TestModelCatalogBootstrapMethodComponent|TestAssistantCredentialScopesComponent|TestAssistantParallelLifecycleComponent|TestProjectAssistantProfilesComponent|TestOrganizationRoleImagesComponent|TestOrganizationRuntimeEnvironmentComponent|TestOrganizationRuntimeSecretComponent|TestAssistantSystemRunProjectScopeComponent|TestArtifactOptionalRuntimeComponent|TestRuntimeResourceQueueComponent|TestRuntimeImagePreparationComponent|TestRuntimeTerminalStorageComponent|TestRuntimeSecretDraftReadinessComponent|TestRuntimeOverloadCompletionComponent|TestIntegrationGateFeedbackComponent|TestWorkflowMetadataDraftComponent|TestDeletedEnvironmentSecretRetentionComponent|TestHistoricalEnvironmentSecretAdmissionComponent|TestHistoricalSecretRecoveryConcurrencyComponent|TestWorkflowGateDecisionsComponent|TestCompletionReceiptComponent|TestNativeCompletionCapabilityRevokeComponent|TestUsageCompletenessComponent|TestRepositoryBundlePublicationComponent|TestPersonalGitHubScopedPolicyComponent|TestRepositoryBundlePersonalCredentialComponent|TestCommitAckArtifactComponent|TestOwnerGateExpiryComponent|TestOwnerGateServerCompletionComponent|TestOwnerGateExpiryMigrationProofComponent|TestProjectPurgeAuthorityComponent|TestProjectPurgeAuthorityMigrationProofComponent|TestServerWorkflowMigrationProofComponent|TestOverviewEligibilityComponent|TestWorkflowExceptionContextComponent|TestWorkflowExceptionContextMigrationProofComponent)$'}}
+test_pattern=${1:-${KODEX_CONTROL_PLANE_TEST_FILTER:-'^(TestSentryObservabilityPersonalProfilesComponent|TestAuthorityProofCounterOwnerConcurrencyComponent|TestRoleImageOwnerTransactionRetryComponent|TestRoleImageOwnerTransactionRetryBoundsComponent|TestInstructionCommandProjectionComponent|TestIntegrationAutonomousGitHubInvocationComponent|TestIntegrationGitHubHistoricalAdmissionComponent|TestIntegrationGitHubBackupSchemaProofComponent|TestBootstrapComponent|TestConcurrentBootstrapComponent|TestWorkerGrantInstancesComponent|TestTrustedWorkloadGenerationComponent|TestServiceCredentialColdStartComponent|TestNativeSessionOwnerComponent|TestWorkspaceWriterOwnerComponent|TestWorkspaceUnboundStopOwnerComponent|TestWorkflowWorkspaceOwnerComponent|TestModelDiscoveryEligibilityComponent|TestModelProviderBootstrapComponent|TestModelProviderCatalogComponent|TestPersonalModelAccountLaunchComponent|TestModelCatalogBootstrapMethodComponent|TestAssistantCredentialScopesComponent|TestAssistantParallelLifecycleComponent|TestProjectAssistantProfilesComponent|TestOrganizationRoleImagesComponent|TestOrganizationRuntimeEnvironmentComponent|TestOrganizationRuntimeSecretComponent|TestAssistantSystemRunProjectScopeComponent|TestArtifactOptionalRuntimeComponent|TestRuntimeResourceQueueComponent|TestRuntimeImagePreparationComponent|TestRuntimeTerminalStorageComponent|TestRuntimeSecretDraftReadinessComponent|TestRuntimeOverloadCompletionComponent|TestIntegrationGateFeedbackComponent|TestWorkflowMetadataDraftComponent|TestDeletedEnvironmentSecretRetentionComponent|TestHistoricalEnvironmentSecretAdmissionComponent|TestHistoricalSecretRecoveryConcurrencyComponent|TestWorkflowGateDecisionsComponent|TestCompletionReceiptComponent|TestNativeCompletionCapabilityRevokeComponent|TestUsageCompletenessComponent|TestRepositoryBundlePublicationComponent|TestPersonalGitHubScopedPolicyComponent|TestRepositoryBundlePersonalCredentialComponent|TestCommitAckArtifactComponent|TestOwnerGateExpiryComponent|TestOwnerGateServerCompletionComponent|TestOwnerGateExpiryMigrationProofComponent|TestProjectPurgeAuthorityComponent|TestProjectPurgeAuthorityMigrationProofComponent|TestServerWorkflowMigrationProofComponent|TestOverviewEligibilityComponent|TestWorkflowExceptionContextComponent|TestWorkflowExceptionContextMigrationProofComponent|TestRootRunCursorComponent|TestWorkMessageResumeComponent|TestCoordinatorWorkMessageResumeComponent|TestWorkflowConfluencePersonalGateComponent)$'}}
 
 # Оба закрытых upgrade-сценария используют одну и ту же отдельную пустую БД.
 upgrade_timeout=180s
@@ -638,7 +638,7 @@ fi
     fail 'current SSH owner profile requires schema 051'
   fi
   case "$schema_version" in
-    20261124000100|20261125000100|20261125000200|20261125000300|20261201000100|20261202000100|20261202000200|20261202000300|20261202000400|20261202000500|20261202000600|20261202000700|20261202000800|20261203000100|20261204000100|20261204000200|20261204000300|20261205000100|20261205000200|20261205000300|20261205000400|20261206000100|20261209000100)
+    20261124000100|20261125000100|20261125000200|20261125000300|20261201000100|20261202000100|20261202000200|20261202000300|20261202000400|20261202000500|20261202000600|20261202000700|20261202000800|20261203000100|20261204000100|20261204000200|20261204000300|20261205000100|20261205000200|20261205000300|20261205000400|20261206000100|20261209000100|20261209000300|20261209000400|20261209000500|20261209000600|20261209000700)
       schema_proof=workflow-file-provenance-migration-postcondition.sql
       schema_verifier=validateCurrentMigrationFixture
       expected_history=$(printf '0\n'; find "$repository_root/services/internal/control-plane/cmd/cli/migrations" -maxdepth 1 -name '*.sql' -printf '%f\n' | cut -d_ -f1 | sort)
@@ -722,11 +722,14 @@ fi
         20261205000300: "a4f9d3c88f4e6352c8156fde941744de3967a14a2e5ecd54f8db108ce02e11fe",
         20261205000400: "e64f6090d9f79f74d821fb01038786d220ef6c3600f1efabdf7d227f987799b6",
       };
-      const pin = JSON.parse(readFileSync(process.argv[4], "utf8"));
-      if (pin.version !== 20261209000100 || !/^[a-f0-9]{64}$/.test(pin.catalogDigest)) {
-        throw new Error("Current workspace catalog fixture is invalid");
+      for (const [offset, version] of [20261206000100, 20261209000100, 20261209000300, 20261209000400, 20261209000500, 20261209000600, 20261209000700].entries()) {
+        const file = process.argv[offset + 4];
+        const pin = JSON.parse(readFileSync(file, "utf8"));
+        if (pin.version !== version || !/^[a-f0-9]{64}$/.test(pin.catalogDigest)) {
+          throw new Error("Current workspace catalog fixture is invalid");
+        }
+        fixtureCatalogs[version] = pin.catalogDigest;
       }
-      fixtureCatalogs[pin.version] = pin.catalogDigest;
       const currentFixture = process.argv[2] === "validateCurrentMigrationFixture";
       const valid = currentFixture
         ? proof.database === "control_plane" && proof.readOnly === "on" &&
@@ -737,7 +740,23 @@ fi
       if (!valid) throw new Error(`Current workflow schema postcondition failed for ${proof.gooseVersion} (${proof.schemaCatalog?.catalogDigest ?? "no catalog"})`);
       process.stdout.write("Current workflow schema read-only query passed\n");
     ' "$repository_root/tools/release/control-plane-immutable-migration.mjs" "$schema_verifier" "$schema_version" \
-      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/current_workspace_catalog.json"
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/image_purge_workspace_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/current_workspace_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/chat_navigation_workspace_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/chat_workspace_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/chat_resume_workspace_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/chat_pins_workspace_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/work_message_cancel_workspace_catalog.json"
+  if [[ "$schema_version" == 20261209000600 || "$schema_version" == 20261209000700 ]]; then
+    psql "postgresql://postgres@127.0.0.1:${port}/control_plane?sslmode=disable" \
+      --no-password -X -qAt -v ON_ERROR_STOP=1 --file "$repository_root/tools/release/chat-pins-migration-postcondition.sql" | \
+      jq -e --argjson version "$schema_version" '
+        .database == "control_plane" and .readOnly == "on" and .gooseVersion == $version and .serverVersionNum == 180003 and
+        .owner == "control_plane_owner" and .primaryKey == "PRIMARY KEY (organization_id, subject_id)" and .actorForeignKeys == 2 and
+        .runtimeRead and .runtimeInsert and .runtimeUpdateList and (.runtimeUpdateAll | not) and (.runtimeDelete | not) and
+        (.runtimeRewriteSubject | not) and (.runtimeRewriteOrganization | not)
+      ' >/dev/null || fail 'chat pin schema and ACL proof failed'
+  fi
   retention_reference_count=$(psql "$runtime_dsn" --no-password -X -qAt -v ON_ERROR_STOP=1 \
     -c "SELECT control_plane.skill_artifact_reference_count('00000000-0000-4000-8000-000000000001'::uuid,'art_component',1,'sha256:' || repeat('0',64))")
   [[ "$retention_reference_count" == "0" ]] || fail 'artifact retention trigger dependency is unavailable'

@@ -6,8 +6,10 @@ import type {
   Run,
   RunEvent,
   RunNode,
+  WorkMessage,
 } from "@/shared/api/generated/openapi/types.gen";
 import { assertRunOwner } from "@/features/runs/run-owner";
+import { isRedactedRunHistoryEvent } from "@/features/runs/run-history-event";
 import { serverMessageKey } from "@/shared/ui/server-message";
 import { serverTokenTranslations } from "@/shared/ui/server-message-catalog";
 
@@ -50,6 +52,66 @@ export interface RunActivityItem {
   executionSafeErrorCode?: RunNode["safeErrorCode"];
   integrationInvocationRef?: string;
   genericIntegrationFailure?: boolean;
+  workMessage?: WorkMessage;
+}
+
+export interface RunChatReadingPosition {
+  offset: number;
+  limit: number;
+  following: boolean;
+}
+
+export function decodeRunChatReadingPosition(
+  value: unknown,
+): RunChatReadingPosition {
+  if (
+    value &&
+    typeof value === "object" &&
+    "offset" in value &&
+    "limit" in value &&
+    "following" in value &&
+    typeof value.offset === "number" &&
+    Number.isFinite(value.offset) &&
+    value.offset >= 0 &&
+    typeof value.limit === "number" &&
+    Number.isSafeInteger(value.limit) &&
+    value.limit >= 50 &&
+    typeof value.following === "boolean"
+  )
+    return {
+      offset: value.offset,
+      limit: value.limit,
+      following: value.following,
+    };
+  return { offset: 0, limit: 50, following: true };
+}
+
+export function ordinaryChatItem(item: RunActivityItem): boolean {
+  if (item.modelMeasurement) return false;
+  if (
+    (item.eventType === "DELEGATION_CREATED" &&
+      item.messageKind === "USER_MESSAGE") ||
+    (item.eventType === "TOOL_CALL_RECORDED" &&
+      item.toolCall?.tool === "propose_run_metadata" &&
+      item.toolCall.state === "SUCCEEDED")
+  )
+    return false;
+  if (
+    item.phase ||
+    item.artifactRef ||
+    item.artifact ||
+    item.toolCall ||
+    item.kind === "initiator" ||
+    item.kind === "agent"
+  )
+    return true;
+  return (
+    item.state === "FAILED" ||
+    item.state === "CANCELLED" ||
+    item.state === "WAITING_HUMAN" ||
+    item.messageKind === "INCIDENT" ||
+    item.messageKind === "OWNER_GATE"
+  );
 }
 
 // Только exact машинная квитанция успешной подготовки плана, не его описание.
@@ -294,6 +356,7 @@ export function buildRunTranscriptItems(
     (left, right) =>
       left.sequence - right.sequence || left.ref.localeCompare(right.ref),
   )) {
+    if (isRedactedRunHistoryEvent(event)) continue;
     const scope = executionKey(event.execution);
     if (
       scope &&

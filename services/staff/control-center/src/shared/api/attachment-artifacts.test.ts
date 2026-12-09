@@ -4,7 +4,9 @@ import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
 
 const listArtifactsMock = vi.hoisted(() => vi.fn());
 const listOrganizationArtifactsMock = vi.hoisted(() => vi.fn());
+const getArtifactMock = vi.hoisted(() => vi.fn());
 vi.mock("@/shared/api/generated/openapi/sdk.gen", () => ({
+  getArtifact: getArtifactMock,
   listArtifacts: listArtifactsMock,
   listOrganizationArtifacts: listOrganizationArtifactsMock,
 }));
@@ -12,7 +14,10 @@ vi.mock("@/shared/api/client", () => ({
   requestSignal: () => new AbortController().signal,
 }));
 
-import { createAttachmentArtifactLoader } from "@/shared/api/attachment-artifacts";
+import {
+  createAttachmentArtifactLoader,
+  restoreAttachmentArtifact,
+} from "@/shared/api/attachment-artifacts";
 
 function response(items: Artifact[], nextPageToken?: string) {
   return Promise.resolve({
@@ -42,6 +47,43 @@ function artifact(overrides: Partial<Artifact> = {}): Artifact {
     ...overrides,
   };
 }
+
+describe("Восстановление вложения из черновика", () => {
+  it("перечитывает конкретный доступный файл и его текущую версию", async () => {
+    const data = artifact();
+    getArtifactMock.mockResolvedValueOnce({
+      data,
+      response: new Response(null, { status: 200 }),
+    });
+    const restored = await restoreAttachmentArtifact(
+      data.ref,
+      data.projectRef,
+      new AbortController().signal,
+    );
+    expect(restored.artifact.currentRevisionRef).toBe(data.currentRevisionRef);
+    expect(getArtifactMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ path: { artifactRef: data.ref } }),
+    );
+  });
+
+  it.each([
+    { projectRef: "project_foreign" },
+    { lifecycleState: "DELETED" },
+    { scanState: "QUARANTINED" },
+  ] as const)("отклоняет недоступное вложение %j", async (changes) => {
+    getArtifactMock.mockResolvedValueOnce({
+      data: artifact(changes),
+      response: new Response(null, { status: 200 }),
+    });
+    await expect(
+      restoreAttachmentArtifact(
+        "artifact_1",
+        "project_1",
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow("Attachment is outside the current draft scope");
+  });
+});
 
 describe("createAttachmentArtifactLoader", () => {
   beforeEach(() => {

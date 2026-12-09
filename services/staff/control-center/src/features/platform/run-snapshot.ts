@@ -25,6 +25,7 @@ const reasons = new Set([
   "NO_SESSION_BLOCKER",
   "STORAGE_NOT_LIVE",
   "SESSION_ACCOUNT_UNAVAILABLE",
+  "UNSUPPORTED_NATIVE_VERSION",
   "EARLIER_EXECUTION",
 ]);
 const archiveErrors = new Set([

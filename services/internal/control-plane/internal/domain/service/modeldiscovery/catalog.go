@@ -117,7 +117,9 @@ func SearchFiltered(query, cursor string, size int, filter querytype.ModelDiscov
 			if api.Path != "" && api.Path != defaultAPIPath(api.Protocol) {
 				continue
 			}
-			indexedRoutes[record.ModelID+"\x00"+api.Protocol+"\x00"+api.BaseURL+"\x00"+api.SDK] = true
+			if adapter := bundledDiscoveryAdapter(api); adapter != "" {
+				indexedRoutes[record.ModelID+"\x00"+api.Protocol+"\x00"+api.BaseURL+"\x00"+adapter] = true
+			}
 		}
 	}
 	// Сохранённый разрешённый descriptor остаётся видимым после удаления записи upstream; выбор не подменяется соседней моделью.
@@ -174,6 +176,30 @@ func protocol(config runtimecontract.ModelProviderConfiguration) string {
 	}
 }
 
+// bundledDiscoveryAdapter maps the SDK declared by the informational catalog to the bundled
+// OpenCode adapter for the same wire protocol. Catalog values never configure the executor.
+// bundledDiscoveryAdapter сопоставляет SDK из справочного каталога с поставляемым
+// адаптером OpenCode для того же протокола. Значения каталога не настраивают исполнителя.
+func bundledDiscoveryAdapter(api entity.ModelDiscoveryAPI) string {
+	var config runtimecontract.ModelProviderConfiguration
+	var sourceSDK string
+	switch api.Protocol {
+	case "chat-completions":
+		config.API, sourceSDK = runtimecontract.ModelAPIChatCompletions, "@ai-sdk/openai-compatible"
+	case "responses":
+		config.API, sourceSDK = runtimecontract.ModelAPIResponses, "@ai-sdk/openai"
+	case "messages":
+		config.API, sourceSDK = runtimecontract.ModelAPIMessages, "@ai-sdk/anthropic"
+	default:
+		return ""
+	}
+	adapter := config.AdapterPackage()
+	if api.SDK != sourceSDK && api.SDK != adapter {
+		return ""
+	}
+	return adapter
+}
+
 // matchesRoute compares inert discovery metadata with a validated owner descriptor; matching never creates or expands that descriptor.
 // matchesRoute сравнивает пассивные discovery metadata с проверенным owner descriptor; совпадение не создаёт и не расширяет descriptor.
 func matchesRoute(record entity.ModelDiscoveryRecord, config runtimecontract.ModelProviderConfiguration, model string) bool {
@@ -184,7 +210,7 @@ func matchesRoute(record entity.ModelDiscoveryRecord, config runtimecontract.Mod
 		return false
 	}
 	for _, api := range record.APIs {
-		if api.BaseURL == config.BaseURL && api.Protocol == protocol(config) && api.SDK == config.AdapterPackage() && (api.Path == "" || api.Path == defaultAPIPath(api.Protocol)) {
+		if api.BaseURL == config.BaseURL && api.Protocol == protocol(config) && bundledDiscoveryAdapter(api) == config.AdapterPackage() && (api.Path == "" || api.Path == defaultAPIPath(api.Protocol)) {
 			return true
 		}
 	}
@@ -214,7 +240,7 @@ func annotate(record *entity.ModelDiscoveryRecord, definitions []entity.Provider
 	}
 	record.Adapter, record.Account, record.Allowed, record.Tested = "UNSUPPORTED", "UNKNOWN", "UNAVAILABLE", "NOT_RUN"
 	for _, api := range record.APIs {
-		if api.Protocol == "chat-completions" && api.SDK == "@ai-sdk/openai-compatible" || api.Protocol == "responses" && api.SDK == "@ai-sdk/openai" || api.Protocol == "messages" && api.SDK == "@ai-sdk/anthropic" {
+		if bundledDiscoveryAdapter(api) != "" {
 			record.Adapter = "BUNDLED"
 		}
 	}

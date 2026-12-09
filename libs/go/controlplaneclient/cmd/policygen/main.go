@@ -35,9 +35,9 @@ const (
 	sttTranscribeMethod  = "/stt.v1.SpeechToTextService/Transcribe"
 )
 
-// publishedPolicyRevision preserves the already signed policy bytes for schema 049–051 deployments.
-// publishedPolicyRevision сохраняет байты уже подписанной политики для установок со схемой 049–051.
-const publishedPolicyRevision uint64 = 110
+// predecessorPolicyRevision preserves the signed source bytes used to admit existing installations.
+// predecessorPolicyRevision сохраняет исходные байты подписанной политики для допуска существующих установок.
+const predecessorPolicyRevision uint64 = 110
 
 // fileCleanupRepairPolicyRevision identifies the candidate policy that adds the bounded FILE cleanup command.
 // fileCleanupRepairPolicyRevision задаёт ревизию проверяемой политики с ограниченной командой очистки FILE.
@@ -67,9 +67,25 @@ const integrationGitPreviewPolicyRevision uint64 = 116
 // runFileReadPreviewPolicyRevision добавляет только чтение проверенного владельцем фрагмента.
 const runFileReadPreviewPolicyRevision uint64 = 117
 
+// chatPinsPolicyRevision adds only the authenticated subject's chat preference operations.
+// chatPinsPolicyRevision добавляет операции закреплений проверенного субъекта.
+const chatPinsPolicyRevision uint64 = 118
+
+// chatResourceIconsPolicyRevision adds the exact versioned project and workflow icon commands.
+// chatResourceIconsPolicyRevision добавляет точные версионные команды иконок проекта и процесса.
+const chatResourceIconsPolicyRevision uint64 = 119
+
+// workMessagePolicyRevision adds authenticated work messages and fenced runtime receipts.
+// workMessagePolicyRevision добавляет сообщения работы и квитанции среды исполнения.
+const workMessagePolicyRevision uint64 = 120
+
+// workMessageNativeAccessPolicyRevision adds exact model and checkpoint inbox authority.
+// workMessageNativeAccessPolicyRevision добавляет проверку допуска к модели и очереди сессии.
+const workMessageNativeAccessPolicyRevision uint64 = 121
+
 // artifactScanningPolicyRevision introduces only the installation scanner settings update.
 // artifactScanningPolicyRevision добавляет только изменение настроек сканера установки.
-const artifactScanningPolicyRevision uint64 = 118
+const artifactScanningPolicyRevision uint64 = 122
 
 // document is the versioned policy envelope written as JSON.
 // document задаёт версионированную оболочку политики в JSON.
@@ -150,15 +166,29 @@ func main() {
 	output := flag.String("output", "", "path to the resulting authority-policy.json")
 	oidcIssuer := flag.String("oidc-issuer", "", "exact OIDC issuer for this installation")
 	oidcAudience := flag.String("oidc-audience", "kodex-control-api", "exact Control Center OIDC audience")
-	policyRevision := flag.Uint64("policy-revision", publishedPolicyRevision, "version of the authority policy to generate")
+	policyRevision := flag.Uint64("policy-revision", workMessageNativeAccessPolicyRevision, "version of the authority policy to generate")
 	flag.Parse()
 	if *output == "" || *oidcIssuer == "" || *oidcAudience == "" {
 		fatal("output path, OIDC issuer and audience are required")
 	}
-	if *policyRevision < publishedPolicyRevision || *policyRevision > artifactScanningPolicyRevision {
+	if *policyRevision < predecessorPolicyRevision || *policyRevision > artifactScanningPolicyRevision {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
+	if *policyRevision < artifactScanningPolicyRevision {
+		delete(gatewayOperations, controlplaneclient.SetArtifactScanningOperation)
+	}
+	runtimeOperations := controlplaneclient.RuntimeOperations()
+	if *policyRevision < workMessageNativeAccessPolicyRevision {
+		delete(runtimeOperations, controlplaneclient.AuthorizeSessionDeliveriesOperation)
+	}
+	if *policyRevision < workMessagePolicyRevision {
+		delete(gatewayOperations, controlplaneclient.ListWorkMessagesOperation)
+		delete(gatewayOperations, controlplaneclient.SendWorkMessageOperation)
+		delete(gatewayOperations, controlplaneclient.CancelWorkMessageOperation)
+		delete(runtimeOperations, controlplaneclient.ClaimSessionDeliveryOperation)
+		delete(runtimeOperations, controlplaneclient.RecordSessionDeliveryOperation)
+	}
 	if *policyRevision < brandingPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.ReadBrandingOperation)
 		delete(gatewayOperations, controlplaneclient.UpdateBrandingOperation)
@@ -177,11 +207,16 @@ func main() {
 	if *policyRevision < integrationGitPreviewPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.ApplyIntegrationGitSourcePreviewOperation)
 	}
-	if *policyRevision < artifactScanningPolicyRevision {
-		delete(gatewayOperations, controlplaneclient.SetArtifactScanningOperation)
-	}
 	if *policyRevision < runFileReadPreviewPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.PreviewRunFileReadOperation)
+	}
+	if *policyRevision < chatResourceIconsPolicyRevision {
+		delete(gatewayOperations, controlplaneclient.SetProjectIconOperation)
+		delete(gatewayOperations, controlplaneclient.SetWorkflowIconOperation)
+	}
+	if *policyRevision < chatPinsPolicyRevision {
+		delete(gatewayOperations, controlplaneclient.ListChatPinsOperation)
+		delete(gatewayOperations, controlplaneclient.ReplaceChatPinsOperation)
 	}
 	if *policyRevision >= fileCleanupRepairPolicyRevision {
 		gatewayOperations[controlplaneclient.KubernetesFileCleanupRepairOperation] = controlplanev1.ManagedKubernetesFileService_RepairManagedKubernetesFileCleanup_FullMethodName
@@ -200,7 +235,7 @@ func main() {
 			AuthoritySources: []string{"OIDC_SESSION", "DOMAIN_STATE"}, TargetWorkloadID: sttID,
 			TargetSPIFFEID: sttPeer, TargetAudience: sttAudience, TargetTLSServerName: sttTLS,
 		},
-		worker("runtime-controller", "control-plane.runtime-controller", controlplaneclient.RuntimeOperations()),
+		worker("runtime-controller", "control-plane.runtime-controller", runtimeOperations),
 		worker("automation-scheduler", "control-plane.automation", controlplaneclient.AutomationSchedulerOperations()),
 		worker("session-archive", "control-plane.session-archive", controlplaneclient.SessionArchiveOperations()),
 		worker("artifact-retention", "control-plane.artifact-retention", controlplaneclient.ArtifactRetentionCaptureOperations()),
@@ -350,9 +385,19 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 		return result
 	}
 	switch operationID {
-	case controlplaneclient.ReadBrandingOperation:
+	case controlplaneclient.ListWorkMessagesOperation, controlplaneclient.ClaimSessionDeliveryOperation,
+		controlplaneclient.RecordSessionDeliveryOperation, controlplaneclient.AuthorizeSessionDeliveriesOperation:
+		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
+	case controlplaneclient.SendWorkMessageOperation:
+		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
+	case controlplaneclient.CancelWorkMessageOperation:
+		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
+	case controlplaneclient.SetProjectIconOperation, controlplaneclient.SetWorkflowIconOperation:
+		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
+	case controlplaneclient.ReadBrandingOperation, controlplaneclient.ListChatPinsOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
-	case controlplaneclient.UpdateBrandingOperation, controlplaneclient.SetMaintenanceModeOperation, controlplaneclient.SetArtifactScanningOperation:
+	case controlplaneclient.UpdateBrandingOperation, controlplaneclient.SetMaintenanceModeOperation, controlplaneclient.ReplaceChatPinsOperation,
+		controlplaneclient.SetArtifactScanningOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
 	case "platform.integrations.ssh.setup.begin", "platform.integrations.ssh.setup.get", "platform.integrations.ssh.setup.cancel",
 		"platform.runtime.ssh.setup.resolve", "platform.runtime.ssh.setup.claim", "platform.runtime.ssh.setup.complete",

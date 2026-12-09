@@ -939,6 +939,18 @@ func (service *Service) ListRuns(ctx context.Context, p value.Principal, filter 
 	return items, total, next, preserveRequestContext(ctx, err)
 }
 
+// ListLogicalWorks resolves the current authority before reading a page of logical works and
+// preserves the authoritative missing-work or cancellation outcome.
+// ListLogicalWorks проверяет полномочия перед чтением работ и сохраняет исход отсутствия или отмены.
+func (service *Service) ListLogicalWorks(ctx context.Context, p value.Principal, filter query.Filter) ([]entity.LogicalWork, int64, string, error) {
+	p, err := service.principal(ctx, p)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	items, total, next, err := service.repository.ListLogicalWorks(ctx, p, filter)
+	return items, total, next, preserveRequestContext(ctx, err)
+}
+
 // GetRun resolves the principal and reads the run, preserving request cancellation or deadline over a concurrent repository failure through preserveRequestContext.
 // GetRun разрешает субъекта и читает запуск, сохраняя отмену или срок запроса вместо одновременной ошибки репозитория через preserveRequestContext.
 func (service *Service) GetRun(ctx context.Context, p value.Principal, ref string) (entity.Run, error) {
@@ -1855,7 +1867,7 @@ func knownCommand(kind command.Kind) bool {
 		command.CreateAssistantRoleImageRecipe, command.UpdateAssistantRoleImageRecipe,
 		command.CreateSystemAssistantRoleImageRecipe, command.UpdateSystemAssistantRoleImageRecipe,
 		command.PublishAssistantRuntimeConfig, command.PublishPreparedAgentRuntimeConfig,
-		command.SetAgentAvatar, command.RemoveAgentAvatar,
+		command.SetAgentAvatar, command.RemoveAgentAvatar, command.SetProjectIcon, command.SetWorkflowIcon,
 		command.PrepareInstructionsImpact, command.PreparePromptTemplateImpact,
 		command.CreateInstructions, command.ValidateInstructions, command.PublishInstructions,
 		command.RollbackInstructions, command.PublishAgentRuntimeConfig,

@@ -1,6 +1,6 @@
 export const populatedVariants = [
   "project-picker-async-search",
-  "kanban-independent-scroll",
+  "logical-work-expand",
   "global-search-enter-clear",
   "project-eight-sections",
   ...[0, 1].map((slot) => `project-${String(slot)}-environment-inspector`),
@@ -24,5 +24,5 @@ export const populatedVariants = [
   "fixture-vfs-active",
   "fixture-vfs-trash",
   "fixture-vfs-pagination",
-  "fixture-kanban-pages",
+  "fixture-logical-work-pages",
 ] as const;

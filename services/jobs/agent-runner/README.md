@@ -244,7 +244,7 @@ clientUID10001, чужие UID/binding, запрещённые после TERM �
 с cap-drop ALL, network=none и read-only root. Этот fixture не является
 допущенным RoleImage и не квалифицирует установленную среду.
 
-Отдельная проверка реального OpenCode1.19.5 требует явный локальный binary с
+Отдельная проверка реального OpenCode 2.4.6 требует явный локальный binary с
 SHA256 `7df4e4136301f16589b0f30bf91a61380fca5f8ef22dd36570f5ebe1d4ec802c`:
 
 ```sh

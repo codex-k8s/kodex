@@ -283,8 +283,16 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
   ): Promise<void> {
     cancelReads();
     const current = ++generation;
+    const scopeChanged =
+      projectRef.value !== nextProjectRef ||
+      assistantScope.value !== nextAssistantScope;
+    const selected = selectedConversation.value;
+    const retainSelected =
+      assistantScope.value === nextAssistantScope &&
+      selected &&
+      (!nextProjectRef || selected.projectRef === nextProjectRef);
     const retained = select
-      ? (selectedConversation.value ? selectedRef.value : undefined) ||
+      ? (retainSelected ? selected.ref : undefined) ||
         (typeof window !== "undefined" &&
         !historyQuery.value &&
         historyState.value === "ACTIVE"
@@ -295,10 +303,7 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
             )
           : undefined)
       : undefined;
-    if (
-      projectRef.value !== nextProjectRef ||
-      assistantScope.value !== nextAssistantScope
-    ) {
+    if (scopeChanged) {
       pendingCreatedConversationVersions.clear();
       conversations.value = [];
       selectedRef.value = undefined;
@@ -596,14 +601,19 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
   function setContext(
     nextContext: AssistantContextDescriptor,
     nextProjectRef?: string,
+    nextAssistantScope: AssistantScope = nextProjectRef
+      ? projectRef.value === nextProjectRef
+        ? assistantScope.value
+        : restoreAssistantScope(nextProjectRef)
+      : "SYSTEM",
   ): void {
-    const projectChanged = projectRef.value !== nextProjectRef;
+    const scopeChanged =
+      projectRef.value !== nextProjectRef ||
+      assistantScope.value !== nextAssistantScope;
     context.value = nextContext;
     projectRef.value = nextProjectRef;
-    if (projectChanged)
-      assistantScope.value = restoreAssistantScope(nextProjectRef);
-    else if (!nextProjectRef) assistantScope.value = "SYSTEM";
-    if (projectChanged) {
+    assistantScope.value = nextAssistantScope;
+    if (scopeChanged) {
       cancelReads();
       pendingCreatedConversationVersions.clear();
       conversations.value = [];
@@ -615,6 +625,8 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
       selectedRef.value = undefined;
       projectAssistant.value = undefined;
       projectAssistantAgent.value = undefined;
+      problem.value = undefined;
+      receipt.value = undefined;
       return;
     }
     selectMatchingConversation();
@@ -1108,8 +1120,28 @@ export const useAssistantStore = defineStore("assistant-workspace", () => {
   async function reject(plan: AssistantPlan): Promise<AssistantPlanReceipt> {
     return runMutation(async () => {
       const value = await rejectPlanDraft(plan);
+      if (
+        value.plan.ref !== plan.ref ||
+        (value.plan.conversationRef &&
+          value.plan.conversationRef !== plan.conversationRef) ||
+        value.plan.revision !== plan.revision ||
+        value.plan.version !== plan.version + 1 ||
+        value.plan.state !== "REJECTED" ||
+        value.receipt.planRef !== plan.ref ||
+        value.receipt.planRevision !== plan.revision ||
+        value.receipt.outcome !== "REJECTED" ||
+        value.receipt.operationReceipts.length !== 0 ||
+        value.receipt.createdResourceRefs.length !== 0
+      )
+        throw new Error("Assistant plan rejection response mismatch");
       receipt.value = value.receipt;
-      replacePlan(value.plan);
+      replacePlan({
+        ...plan,
+        state: "REJECTED",
+        version: value.plan.version,
+        nextActions: [],
+        receipt: value.receipt,
+      });
       return value.receipt;
     });
   }

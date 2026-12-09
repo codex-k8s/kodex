@@ -52,6 +52,8 @@ export interface AttachmentComposerState {
   overLimit: boolean;
   ready: boolean;
   attachmentSetRef?: string;
+  fileNames?: string[];
+  fileRefs?: string[];
 }
 
 export interface AttachmentSelectionState extends AttachmentComposerState {

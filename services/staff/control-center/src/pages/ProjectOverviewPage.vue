@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ResourceIconEditor from "@/features/chat-navigation/ResourceIconEditor.vue";
 import { Settings2 } from "@lucide/vue";
 import {
   computed,
@@ -192,7 +193,14 @@ function refresh(): void {
       :subtitle="project?.purpose ?? $t('project.subtitle')"
       :eyebrow="$t('app.project')"
     >
-      <template v-if="canCreateRun || canEditProject" #actions>
+      <template
+        v-if="canCreateRun || canEditProject || project?.iconContentPath"
+        #actions
+      >
+        <ResourceIconEditor
+          v-if="project && !assistantForm"
+          :target="project"
+        />
         <button
           v-if="canEditProject && !assistantForm"
           class="button"

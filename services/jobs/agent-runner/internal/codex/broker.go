@@ -148,17 +148,6 @@ const (
 	providerBrokerFailureProvider providerBrokerFailure = "PROVIDER"
 )
 
-// ExecuteViaBroker requires a live activity consumer and delegates provider-only data through UDS.
-// The UID and mount separation is completed by the deployment and receiver checks, not this call alone.
-// ExecuteViaBroker требует потребителя текущих событий и передаёт данные провайдера через UDS.
-// Разделение UID и mount обеспечивают развёртывание и проверки получателя, а не один этот вызов.
-func ExecuteViaBroker(ctx context.Context, input model.Input, prompt []byte, mcpSocket, mcpProxyToken string, onActivity func(runtimecontract.RuntimeActivity) error) (Result, error) {
-	if onActivity == nil {
-		return Result{}, errProviderBrokerResponseInvalid
-	}
-	return executeViaBroker(ctx, input, prompt, mcpSocket, mcpProxyToken, onActivity)
-}
-
 // readProviderAuthentication checks the protected regular source and pinned digest before returning
 // raw auth to its authorized caller. ReadFile occurs before payload-size validation; this is not an
 // allocation-bounded/no-race file opener and the caller owns clearing the returned bytes.
@@ -199,13 +188,14 @@ func validateManagedProviderAuthentication(auth []byte, digest, definition strin
 	return nil
 }
 
-// executeViaBroker retries failed dials within a timer window while each dial uses the caller context,
-// requires the kernel provider UID, installs cancellation/read-grace handling, sends one request and
-// reads the exact input-bound response. It never replays an already-sent request after an uncertain result.
-// executeViaBroker повторяет неудачные подключения в пределах окна таймера, передавая context каждой попытке,
-// требует kernel UID провайдера, связывает отмену и срок чтения, отправляет один запрос и читает
-// привязанный к input ответ. Уже отправленный запрос при неопределённом результате не повторяется.
-func executeViaBroker(ctx context.Context, input model.Input, prompt []byte, mcpSocket, mcpProxyToken string, onActivity func(runtimecontract.RuntimeActivity) error) (Result, error) {
+// ExecuteViaBroker dials the kernel-authenticated provider peer, streams current activity, and
+// forwards owner claims under the same signed execution scope. It never retries a sent turn.
+// ExecuteViaBroker проверяет идентичность локального peer, передаёт события и команды в области текущего хода.
+// Уже отправленный ход не переигрывается после неопределённого ответа.
+func ExecuteViaBroker(ctx context.Context, input model.Input, prompt []byte, mcpSocket, mcpProxyToken string, onActivity func(runtimecontract.RuntimeActivity) error, owner SessionDeliveryOwner) (Result, error) {
+	if onActivity == nil || owner == nil {
+		return Result{}, errProviderBrokerResponseInvalid
+	}
 	dialer := net.Dialer{}
 	var connection net.Conn
 	var err error
@@ -236,7 +226,36 @@ func executeViaBroker(ctx context.Context, input model.Input, prompt []byte, mcp
 		MCPSocket: mcpSocket, MCPProxyToken: mcpProxyToken}); err != nil {
 		return Result{}, errors.New("send isolated OpenCode provider request")
 	}
-	return readBoundProviderBrokerResponse(connection, &input, providerWriterUID, onActivity)
+	if !runtimecontract.HasSessionDeliveryCallbacks(input) {
+		return readBoundProviderBrokerResponse(connection, &input, providerWriterUID, onActivity)
+	}
+	deliveryContext, cancelDeliveries := context.WithCancel(ctx)
+	ready := make(chan struct{})
+	receipts := make(chan runtimecontract.SessionDeliveryReceipt)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		relayBrokerDeliveries(deliveryContext, owner, input, connection, ready, receipts)
+	}()
+	defer func() { cancelDeliveries(); <-done }()
+	return readBoundBrokerStream(connection, &input, providerWriterUID, func(activity runtimecontract.RuntimeActivity) error {
+		if err := onActivity(activity); err != nil {
+			return err
+		}
+		if activity.ProviderProcess != nil {
+			close(ready)
+		}
+		return nil
+	}, func(receipt runtimecontract.SessionDeliveryReceipt) error {
+		select {
+		case receipts <- receipt:
+			return nil
+		case <-done:
+			return nil
+		case <-deliveryContext.Done():
+			return nil
+		}
+	})
 }
 
 // bindBrokerConnectionContext applies caller write/read deadlines with separate final-result grace
@@ -481,7 +500,7 @@ func serveBrokerRequest(ctx context.Context, connection net.Conn, proofObserver 
 	scanner.Buffer(make([]byte, 64<<10), maximumBrokerBytes)
 	var request brokerRequest
 	if !scanner.Scan() || rejectDuplicateJSONKeys(scanner.Bytes()) != nil || strictDecode(scanner.Bytes(), &request) != nil || request.Version != providerBrokerVersion || request.Input.Validate() != nil ||
-		len(request.Prompt) == 0 || len(request.Prompt) > 1<<20 {
+		(len(request.Prompt) == 0) != request.Input.WorkMessagePump || len(request.Prompt) > 1<<20 {
 		return atProviderStage(providerStageBrokerRequest, errors.New("provider broker request is invalid"))
 	}
 	frames := &brokerFrameWriter{writer: connection, input: &request.Input}
@@ -497,7 +516,7 @@ func serveBrokerRequest(ctx context.Context, connection net.Conn, proofObserver 
 	if connection.SetReadDeadline(time.Time{}) != nil {
 		return errProviderBrokerFailed
 	}
-	ctx, joinPeer := bindBrokerPeerContext(ctx, connection, scanner)
+	ctx, commands, joinPeer := bindBrokerCommands(ctx, connection, scanner, request.Input)
 	defer joinPeer()
 	ctx, cancelDeadline := request.Input.BoundExecutionDeadline(ctx, 0)
 	defer cancelDeadline()
@@ -525,7 +544,7 @@ func serveBrokerRequest(ctx context.Context, connection net.Conn, proofObserver 
 		return writeProviderBrokerFailureAtStage(frames, providerStageMCPBridge, err)
 	}
 	defer bridge.Close()
-	result, err := executeOpenCodeTurn(ctx, request.Input, request.Prompt, bridge.URL(), request.MCPProxyToken, auth, frames.activity)
+	result, err := executeOpenCodeTurn(ctx, request.Input, request.Prompt, bridge.URL(), request.MCPProxyToken, auth, frames.activity, commands, frames.deliveryReceipt, bridge.fileAccess)
 	joinContext, joinCancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Second)
 	joinError := bridge.server.Shutdown(joinContext)
 	joinCancel()
@@ -607,10 +626,11 @@ func writeProviderBrokerResultFailure(connection io.Writer, result Result, err e
 // providerMCPBridge владеет loopback HTTP server, транспортом upstream только через UDS и каналом завершения.
 // Его URL даёт локальную точку доступа провайдера, а не публичный endpoint или новые полномочия.
 type providerMCPBridge struct {
-	server    *http.Server
-	transport *http.Transport
-	done      chan error
-	url       string
+	server     *http.Server
+	transport  *http.Transport
+	done       chan error
+	url        string
+	fileAccess *modelFileAccess
 }
 
 // startProviderMCPBridge requires the provider UID and fixed authority socket, then exposes bearer-checked
@@ -645,9 +665,15 @@ func startProviderMCPBridge(ctx context.Context, socketPath, localToken string, 
 		}, ErrorHandler: func(writer http.ResponseWriter, _ *http.Request, _ error) {
 			http.Error(writer, "required MCP authority is unavailable", http.StatusBadGateway)
 		}, FlushInterval: -1}
+	fileAccess := &modelFileAccess{allowed: make(map[string]bool)}
+	fileAuthority := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/model-measurements" && len(observations) == 1 {
 			serveModelMeasurement(writer, request, localToken, input.RuntimeRevisionDigest, observations[0])
+			return
+		}
+		if request.URL.Path == "/v1/executions/"+input.LeaseRef+"/delivery-access" {
+			fileAccess.authorize(writer, request, input, localToken, fileAuthority)
 			return
 		}
 		if bindNativeMCPRequest(request, input, localToken) != nil {
@@ -660,7 +686,13 @@ func startProviderMCPBridge(ctx context.Context, socketPath, localToken string, 
 			return
 		}
 		if request.Method == http.MethodGet && request.URL.Path != "/mcp" && subtle.ConstantTimeCompare([]byte(request.Header.Get("Authorization")), []byte("Bearer "+localToken)) == 1 {
-			if _, err := filetransfer.CatalogRequest(input, request); err != nil {
+			var bindingErr error
+			if request.URL.RawQuery == "" {
+				_, bindingErr = filetransfer.NativeAttachmentRequest(input, request)
+			} else {
+				_, bindingErr = filetransfer.CatalogRequest(input, request)
+			}
+			if bindingErr != nil {
 				http.NotFound(writer, request)
 				return
 			}
@@ -687,7 +719,7 @@ func startProviderMCPBridge(ctx context.Context, socketPath, localToken string, 
 	done := make(chan error, 1)
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 90 * time.Second,
 		MaxHeaderBytes: 16 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
-	bridge := &providerMCPBridge{server: server, transport: transport, done: done,
+	bridge := &providerMCPBridge{server: server, transport: transport, done: done, fileAccess: fileAccess,
 		url: "http://" + listener.Addr().String() + "/mcp"}
 	go func() { done <- server.Serve(listener) }()
 	return bridge, nil

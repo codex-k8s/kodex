@@ -354,6 +354,7 @@ const connectionCatalogProblem = ref(false);
 const connectionInputs = ref<Record<string, Record<string, string>>>({});
 const connectionInputsTouched = ref(false);
 const runFormValidity = ref<Record<string, boolean>>({});
+const runFormPublicationReady = ref<Record<string, boolean>>({});
 const runFormTouched = ref(false);
 const workflowFormValidity = ref<Record<string, boolean>>({});
 const workflowFormTouched = ref(false);
@@ -537,6 +538,7 @@ function resetDraft(): void {
   );
   connectionInputsTouched.value = false;
   runFormValidity.value = {};
+  runFormPublicationReady.value = {};
   runFormTouched.value = false;
   workflowFormValidity.value = {};
   workflowFormTouched.value = false;
@@ -946,13 +948,28 @@ const canSave = computed(
     friendlyInputsReady.value &&
     !["APPLIED", "REJECTED"].includes(props.plan.state),
 );
+const runPublicationsReady = computed(() =>
+  operations.value.every(
+    ({ value }) =>
+      !value.selected ||
+      value.type !== "LAUNCH_RUN" ||
+      runFormPublicationReady.value[value.ref] === true,
+  ),
+);
 const canValidate = computed(
   () =>
     !props.readonly &&
     !props.busy &&
+    runPublicationsReady.value &&
     !["APPLIED", "REJECTED"].includes(props.plan.state) &&
     props.plan.state !== "VALID",
 );
+const launchRecipe = computed(() => {
+  const selected = props.plan.operations.filter(
+    (operation) => operation.selected,
+  );
+  return selected.length === 1 && selected[0]?.type === "LAUNCH_RUN";
+});
 const canApply = computed(
   () =>
     !props.readonly &&
@@ -960,6 +977,7 @@ const canApply = computed(
     exactRevisionValidated.value &&
     draftMatchesSavedPlan.value &&
     friendlyInputsReady.value &&
+    runPublicationsReady.value &&
     props.plan.nextActions.includes("APPLY_PLAN"),
 );
 const canReject = computed(() => editable.value);
@@ -1759,10 +1777,14 @@ function validationProblemLabel(problem: string): string {
             </p>
             <AssistantLaunchRunForm
               v-if="operation.value.type === 'LAUNCH_RUN'"
+              :key="`${plan.ref}:${plan.version}:${operation.value.ref}`"
               :operation="operation"
               :project-ref="plan.projectRef"
               :disabled="!editable"
               @valid="runFormValidity[operation.value.ref] = $event"
+              @publication-ready="
+                runFormPublicationReady[operation.value.ref] = $event
+              "
               @dirty="runFormTouched = true"
               @parameter="
                 (key, value) => updateOperationParameter(operation, key, value)
@@ -2909,7 +2931,9 @@ function validationProblemLabel(problem: string): string {
               $t(
                 grantSnapshotConflict
                   ? "assistant.planEditor.grantRefreshPlan"
-                  : "common.requestChanges",
+                  : launchRecipe
+                    ? "assistant.launchedRun.adjust"
+                    : "common.requestChanges",
               )
             }}
           </button>
@@ -2973,7 +2997,9 @@ function validationProblemLabel(problem: string): string {
                     $t(
                       grantSnapshotConflict
                         ? "assistant.planEditor.grantRefreshPlan"
-                        : "common.requestChanges",
+                        : launchRecipe
+                          ? "assistant.launchedRun.adjust"
+                          : "common.requestChanges",
                     )
                   }}
                 </button>
@@ -3024,7 +3050,13 @@ function validationProblemLabel(problem: string): string {
             :disabled="busy"
             @click="emit('apply')"
           >
-            {{ $t("assistant.planEditor.apply") }}
+            {{
+              $t(
+                launchRecipe
+                  ? "assistant.launchedRun.confirm"
+                  : "assistant.planEditor.apply",
+              )
+            }}
           </button>
         </div>
       </div>

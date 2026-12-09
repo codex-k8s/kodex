@@ -243,7 +243,7 @@ async function render(
           common: { unknownStatus: "Статус недоступен", details: "Подробнее" },
           runs: {
             graph: "Граф выполнения",
-            activityAll: "Ход работы всего запуска",
+            activityAll: "Ход работы",
             graphControls: "Управление графом",
             connections: "Связи графа",
             nodeList: "Список узлов",

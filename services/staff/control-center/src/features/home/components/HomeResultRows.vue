@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { useI18n } from "vue-i18n";
 import type { HomeResultItem } from "../result-catalog";
+import ResultFileCard from "@/features/files/ResultFileCard.vue";
 import SafeSummary from "@/shared/ui/SafeSummary.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
@@ -16,19 +16,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   more: [pageSize: number];
-  open: [item: HomeResultItem];
 }>();
 const serverMessage = useServerMessage();
-const { locale } = useI18n();
-
-function formatDate(value: string): string {
-  const timestamp = Date.parse(value);
-  if (!Number.isFinite(timestamp)) return "";
-  return new Intl.DateTimeFormat(locale.value, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(timestamp);
-}
 function visibleDescription(item: HomeResultItem): string | undefined {
   return presentRuntimeText(item.description, serverMessage);
 }
@@ -70,31 +59,25 @@ useCursorInfiniteScroll({
     :class="{ 'home-result-rows--dashboard': dashboard }"
     :tabindex="dashboard ? 0 : undefined"
   >
-    <div v-for="item in visibleItems" :key="item.ref" class="home-result-row">
-      <RouterLink v-if="item.to" :to="item.to">{{
-        serverMessage(item.title)
-      }}</RouterLink>
-      <button
-        v-else
-        class="button button--ghost"
-        type="button"
-        @click="emit('open', item)"
-      >
-        {{ item.title }}
-      </button>
-      <small v-if="item.artifact" class="home-result-row__source">
-        <span>{{ $t(`files.source.${item.artifact.source}`) }}</span>
-        <template v-if="formatDate(item.artifact.createdAt)">
-          <span aria-hidden="true">·</span>
-          <time :datetime="item.artifact.createdAt">{{
-            formatDate(item.artifact.createdAt)
-          }}</time>
-        </template>
-      </small>
-      <small v-else
-        ><SafeSummary :content="visibleDescription(item)" :maximum-length="140"
-      /></small>
-      <StatusBadge :state="item.state" />
+    <div
+      v-for="item in visibleItems"
+      :key="item.ref"
+      class="home-result-row"
+      :class="{ 'home-result-row--file': item.artifact }"
+    >
+      <ResultFileCard v-if="item.artifact" :artifact="item.artifact" />
+      <template v-else>
+        <RouterLink v-if="item.to" :to="item.to">{{
+          serverMessage(item.title)
+        }}</RouterLink>
+        <strong v-else>{{ serverMessage(item.title) }}</strong>
+        <small
+          ><SafeSummary
+            :content="visibleDescription(item)"
+            :maximum-length="140"
+        /></small>
+        <StatusBadge :state="item.state" />
+      </template>
     </div>
     <div
       v-if="hasMore"
@@ -183,5 +166,11 @@ useCursorInfiniteScroll({
   grid-column: 2;
   grid-row: 1 / 3;
   align-self: center;
+}
+.home-result-row.home-result-row--file > :first-child {
+  grid-column: 1 / -1;
+  display: flex;
+  white-space: normal;
+  overflow: visible;
 }
 </style>

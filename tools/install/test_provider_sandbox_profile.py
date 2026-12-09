@@ -1,6 +1,9 @@
 """Runtime sandbox — отдельная bounded проекция, без изменения image admission и исторических Jobs."""
 import copy
+from pathlib import Path
+import subprocess
 import unittest
+import yaml
 import provider_sandbox_profile as profile
 from deployment_profile import Rejected
 
@@ -55,8 +58,8 @@ class Tests(unittest.TestCase):
                 with self.subTest(change=change), self.assertRaises(Rejected):
                     profile.validate_live(bad)
 
-    def changed_policy(self, configured_profile):
-        values = profile.transform(fixture(), configured_profile)
+    def changed_policy(self, configured_profile, resources=None):
+        values = profile.transform(fixture() if resources is None else resources, configured_profile)
         new = copy.deepcopy(values[0])
         new['data']['nodeReadbackImage'] = 'images.example.invalid/kodex/runner@sha256:' + 'f' * 64
         new['data']['policyRevision'] = '2'
@@ -83,6 +86,123 @@ class Tests(unittest.TestCase):
                 self.assertEqual(actual[-1], profile.projection(new, configured_profile))
                 self.assertIn(before[0], actual)
                 self.assertIn(before[3], actual)
+
+    def test_runtime_preparation_rebases_default_with_closed_binding(self):
+        values, new = self.changed_policy(profile.PROFILE)
+        env = values[1]['spec']['template']['spec']['containers'][0]['env']
+        env += [dict(name=profile.IMAGE_PREPARATION_ENV, value='true'),
+                dict(name=profile.DEFAULT_RUNNER_ENV, valueFrom=dict(configMapKeyRef=dict(
+                    name=values[0]['metadata']['name'], key='nodeReadbackImage')))]
+        before = copy.deepcopy(values)
+        desired = profile.reconcile_policy(values)
+        self.assertEqual(values, before)
+        changes = profile.transition(before, desired, reconcile=True)
+        self.assertEqual(changes[1]['spec']['validationActions'], ['Deny'])
+        runtime = changes[2]['spec']['template']['spec']['containers'][0]['env']
+        self.assertEqual(runtime[-1]['valueFrom']['configMapKeyRef']['name'], new['metadata']['name'])
+        self.assertEqual(profile.active(desired), profile.PROFILE)
+        for mutate in (
+                lambda items: items[-1]['valueFrom']['configMapKeyRef'].update(optional=True),
+                lambda items: items[-1]['valueFrom']['configMapKeyRef'].update(name='unknown'),
+                lambda items: items.append(copy.deepcopy(items[-1]))):
+            changed = copy.deepcopy(values)
+            mutate(changed[1]['spec']['template']['spec']['containers'][0]['env'])
+            with self.assertRaises(Rejected):
+                profile.reconcile_policy(changed)
+
+    def test_installed_kustomize_runtime_preparation_rebases_default_from_env_from(self):
+        root = Path(__file__).resolve().parents[2]
+        raw = subprocess.run(['kubectl', '--kubeconfig=/dev/null', 'kustomize',
+                              str(root / 'deploy/k8s/profiles/web-only')],
+                             check=True, capture_output=True, timeout=15).stdout
+        rendered = [resource for resource in yaml.safe_load_all(raw) if resource]
+        resources = fixture()
+        resources[1] = profile.one(rendered, 'Deployment', profile.DEPLOYMENT)
+        bindings = [r for r in rendered if r['kind'] == 'ValidatingAdmissionPolicyBinding' and
+                    r['metadata']['name'] == profile.BINDING]
+        self.assertEqual(len(bindings), 1)
+        # Штатный release renderer убирает namespace у cluster-scoped объектов после Kustomize.
+        bindings[0]['metadata'].pop('namespace', None)
+        resources[2] = bindings[0]
+        config = profile.one(rendered, 'ConfigMap', 'runtime-controller-runtime')
+        resources.append(config)
+        container = next(c for c in resources[1]['spec']['template']['spec']['containers'] if c['name'] == profile.DEPLOYMENT)
+        self.assertNotIn(profile.IMAGE_PREPARATION_ENV, {entry['name'] for entry in container['env']})
+        self.assertIn({'configMapRef': {'name': config['metadata']['name']}}, container['envFrom'])
+        self.assertEqual(config['data'][profile.IMAGE_PREPARATION_ENV], 'true')
+
+        for configured in ('', profile.PROFILE):
+            with self.subTest(configured=configured):
+                previous, new = self.changed_policy(configured, resources)
+                desired = profile.reconcile_policy(previous)
+                _, binding, deployment = profile.transition(previous, desired, reconcile=True)
+                runtime = next(c for c in deployment['spec']['template']['spec']['containers'] if c['name'] == profile.DEPLOYMENT)
+                default = next(entry for entry in runtime['env'] if entry['name'] == profile.DEFAULT_RUNNER_ENV)
+                self.assertEqual(default['valueFrom']['configMapKeyRef'],
+                                 {'name': new['metadata']['name'], 'key': 'nodeReadbackImage'})
+                self.assertEqual(runtime['envFrom'], container['envFrom'])
+                self.assertEqual(binding['spec']['validationActions'], ['Deny'])
+                self.assertEqual(profile.active(desired), configured)
+                self.assertIn(config, desired)
+                self.assertEqual(profile.reconcile_policy(desired), desired)
+
+    def test_runtime_preparation_honors_literal_precedence_and_exact_env_from_sources(self):
+        values, new = self.changed_policy(profile.PROFILE)
+        container = values[1]['spec']['template']['spec']['containers'][0]
+        inherited = {'configMapRef': {'name': 'runtime-controller-runtime'}}
+        config = {'apiVersion': 'v1', 'kind': 'ConfigMap',
+                  'metadata': {'name': 'runtime-controller-runtime', 'namespace': 'kodex-system',
+                               'labels': {'app.kubernetes.io/part-of': 'kodex'}},
+                  'data': {profile.IMAGE_PREPARATION_ENV: 'true'}}
+        container['envFrom'] = [inherited]
+        values.append(config)
+
+        def default_policy(resources):
+            runtime = resources[1]['spec']['template']['spec']['containers'][0]
+            entry = next(item for item in runtime['env'] if item['name'] == profile.DEFAULT_RUNNER_ENV)
+            return entry['valueFrom']['configMapKeyRef']['name']
+
+        container['env'].append(dict(name=profile.DEFAULT_RUNNER_ENV, valueFrom=dict(configMapKeyRef=dict(
+            name=values[0]['metadata']['name'], key='nodeReadbackImage'))))
+        for literal, fallback, expected in (
+                ('true', 'false', new['metadata']['name']),
+                ('false', 'true', values[0]['metadata']['name'])):
+            with self.subTest(literal=literal):
+                config['data'][profile.IMAGE_PREPARATION_ENV] = fallback
+                container['env'].append({'name': profile.IMAGE_PREPARATION_ENV, 'value': literal})
+                self.assertEqual(default_policy(profile.reconcile_policy(values)), expected)
+                container['env'].pop()
+
+        config['data'][profile.IMAGE_PREPARATION_ENV] = 'true'
+        ordered = copy.deepcopy(values)
+        override = copy.deepcopy(config)
+        override['metadata']['name'] = 'runtime-controller-override'
+        override['data'] = {'IMAGE_PREPARATION': 'false'}
+        ordered.append(override)
+        ordered[1]['spec']['template']['spec']['containers'][0]['envFrom'].append(
+            {'prefix': 'RUNTIME_CONTROLLER_', 'configMapRef': {'name': override['metadata']['name']}})
+        self.assertEqual(default_policy(profile.reconcile_policy(ordered)), values[0]['metadata']['name'])
+
+        for issue in ('missing', 'foreign-namespace', 'foreign-owner', 'duplicate', 'optional', 'secret', 'invalid'):
+            with self.subTest(issue=issue), self.assertRaises(Rejected):
+                bad = copy.deepcopy(values)
+                bad_config = bad[-1]
+                sources = bad[1]['spec']['template']['spec']['containers'][0]['envFrom']
+                if issue == 'missing':
+                    bad.pop()
+                elif issue == 'foreign-namespace':
+                    bad_config['metadata']['namespace'] = 'other'
+                elif issue == 'foreign-owner':
+                    bad_config['metadata']['labels'] = {}
+                elif issue == 'duplicate':
+                    bad.append(copy.deepcopy(bad_config))
+                elif issue == 'optional':
+                    sources[0]['configMapRef']['optional'] = True
+                elif issue == 'secret':
+                    sources.append({'secretRef': {'name': 'unsupported'}})
+                else:
+                    bad_config['data'][profile.IMAGE_PREPARATION_ENV] = 'yes'
+                profile.reconcile_policy(bad)
 
     def test_policy_reconciliation_rejects_unproven_previous_state(self):
         for change in ('unknown-binding', 'warn', 'namespace', 'old-policy', 'projection', 'marker', 'source-missing', 'duplicate'):

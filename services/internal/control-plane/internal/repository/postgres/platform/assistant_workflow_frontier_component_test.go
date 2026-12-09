@@ -86,6 +86,51 @@ func testAssistantWorkflowFrontier(t *testing.T, ctx context.Context, repository
 	if oldVersionRef != workflow.Published.Ref {
 		t.Fatal("root did not pin the original published workflow")
 	}
+	recipeOperation := entity.AssistantPlanOperation{
+		Key: "launch-frontier", Type: "LAUNCH_RUN", Action: "EXECUTE", Selected: true,
+		Title: "Synthetic published recipe", Summary: "Confirm the displayed publication",
+		Target: entity.AssistantPlanTarget{Kind: "WORKFLOW", Ref: workflow.Ref, Name: workflow.Name},
+		Parameters: map[string]any{
+			"projectRef": projectRef, "targetType": "WORKFLOW", "targetRef": workflow.Ref,
+			"title": "Synthetic workflow recipe", "task": "Check the pinned publication",
+			"input":                              map[string]any{"field-001": "Issue", "field-002": "Purpose", "field-003": "Repository", "field-004": "Constraints"},
+			assistantWorkflowLaunchRevisionField: "wfv_forged01", assistantWorkflowLaunchCoordinatorField: "agt_forged01",
+		},
+		Before: map[string]any{}, After: map[string]any{},
+	}
+	readRecipe := func(wantRevision string) command.Command {
+		t.Helper()
+		normalized, err := normalizeAssistantOperation(recipeOperation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		launch, err := assistantRun(normalized.Input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Подготовка рецепта выполняется в транзакции записи и блокирует выбранный проект.
+		tx, err := repository.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		recipe, err := pinAssistantWorkflowLaunch(ctx, tx, actorScope, normalized, launch)
+		if err != nil {
+			t.Fatalf("pin published workflow for the recipe: %v", err)
+		}
+		for _, values := range []map[string]any{recipe.Parameters, recipe.After, recipe.Input} {
+			if assistantString(values, assistantWorkflowLaunchRevisionField) != wantRevision ||
+				assistantString(values, assistantWorkflowLaunchCoordinatorField) != agentRef {
+				t.Fatal("recipe did not replace untrusted locators with the published workflow and coordinator")
+			}
+		}
+		planned, err := assistantOperationCommand(recipe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return planned
+	}
+	pinnedRecipe := readRecipe(oldVersionRef)
 	read := func(operation entity.AssistantPlanOperation, hydrate bool) (entity.AssistantPlanOperation, bool) {
 		t.Helper()
 		tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
@@ -171,6 +216,12 @@ func testAssistantWorkflowFrontier(t *testing.T, ctx context.Context, repository
 	workflow = execute(command.ValidateWorkflow, "validate-updated", command.WorkflowInput{Ref: workflow.Ref}, &applied.Workflow.Version).Workflow
 	workflow = execute(command.PublishWorkflow, "publish-updated", command.WorkflowInput{Ref: workflow.Ref}, &workflow.Version).Workflow
 	assertAssistantWorkflowFrontier(t, draft, *workflow.Published)
+	pinnedRecipe.Principal = owner
+	pinnedRecipe.Mutation.IdempotencyKey = "frontier-recipe-confirm-old"
+	if result, err := service.Execute(ctx, pinnedRecipe); !errors.Is(err, errs.ErrVersionMismatch) || result.Run != nil {
+		t.Fatalf("superseded recipe unexpectedly launched the republished workflow: %v", err)
+	}
+	readRecipe(workflow.Published.Ref)
 	currentRun, currentGraph, err := service.GetRunGraph(ctx, owner, root.Ref)
 	if err != nil {
 		t.Fatalf("read historical graph: %v", err)

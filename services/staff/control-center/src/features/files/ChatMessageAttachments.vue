@@ -1,0 +1,137 @@
+<script setup lang="ts">
+import { onScopeDispose, ref, watch } from "vue";
+
+import type {
+  Artifact,
+  AttachmentSetItem,
+  AttachmentSetPurpose,
+} from "@/shared/api/generated/openapi/types.gen";
+import { readAttachmentSet } from "@/shared/api/attachment-sets";
+import {
+  loadArtifactRevisionPage,
+  readProjectArtifact,
+} from "@/shared/api/artifact-revisions";
+import { asProblem, type AppProblem } from "@/shared/api/problem";
+import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import ResultFileCard from "./ResultFileCard.vue";
+
+const props = defineProps<{
+  attachmentSetRef: string;
+  projectRef?: string;
+  purpose: AttachmentSetPurpose;
+}>();
+const files = ref<Artifact[]>([]);
+const loading = ref(false);
+const ready = ref(false);
+const problem = ref<AppProblem>();
+let controller: AbortController | undefined;
+
+async function findVersion(
+  item: AttachmentSetItem,
+  projectRef: string | undefined,
+  signal: AbortSignal,
+): Promise<Artifact> {
+  const artifact = await readProjectArtifact(
+    projectRef,
+    item.artifactRef,
+    signal,
+  );
+  if (
+    artifact.revision === item.artifactRevision &&
+    artifact.digest === item.digest
+  )
+    return artifact;
+  const visited = new Set<string>();
+  let token: string | undefined;
+  do {
+    const page = await loadArtifactRevisionPage(artifact.ref, token, signal);
+    const matching = page.items.find(
+      (entry) =>
+        entry.revision === item.artifactRevision &&
+        entry.digest === item.digest,
+    );
+    if (matching)
+      return {
+        ...artifact,
+        fileName: matching.fileName,
+        mediaType: matching.mediaType,
+        sizeBytes: matching.sizeBytes,
+        digest: matching.digest,
+        scanState: matching.scanState,
+        source: matching.source,
+        revision: matching.revision,
+        currentRevisionRef: matching.ref,
+        previewAvailable: matching.previewAvailable,
+        captureOrigin: matching.captureOrigin,
+      };
+    token = page.nextPageToken;
+    if (token && visited.has(token)) break;
+    if (token) visited.add(token);
+  } while (token);
+  throw new Error("Work attachment version is unavailable");
+}
+
+async function load(): Promise<void> {
+  if (ready.value || loading.value) return;
+  const read = new AbortController();
+  controller = read;
+  const { attachmentSetRef, projectRef, purpose } = props;
+  const current = () => controller === read && !read.signal.aborted;
+  loading.value = true;
+  problem.value = undefined;
+  try {
+    const set = await readAttachmentSet(attachmentSetRef, read.signal);
+    if (
+      set.ref !== attachmentSetRef ||
+      set.projectRef !== projectRef ||
+      set.purpose !== purpose ||
+      set.state !== "FINALIZED" ||
+      set.items.length !== set.itemCount
+    )
+      throw new Error("Work attachment set scope is invalid");
+    const resolved = await Promise.allSettled(
+      set.items.map((item) => findVersion(item, projectRef, read.signal)),
+    );
+    if (!current()) return;
+    files.value = resolved.flatMap((result) =>
+      result.status === "fulfilled" ? [result.value] : [],
+    );
+    const unavailable = resolved.find((result) => result.status === "rejected");
+    if (unavailable?.status === "rejected")
+      problem.value = asProblem(unavailable.reason);
+    ready.value = !unavailable;
+  } catch (error) {
+    if (current()) problem.value = asProblem(error);
+  } finally {
+    if (current()) loading.value = false;
+  }
+}
+
+function reset(): void {
+  controller?.abort();
+  controller = undefined;
+  loading.value = false;
+  ready.value = false;
+  problem.value = undefined;
+  files.value = [];
+}
+function toggle(event: Event): void {
+  if ((event.currentTarget as HTMLDetailsElement).open) void load();
+  else reset();
+}
+watch(() => [props.attachmentSetRef, props.projectRef, props.purpose], reset);
+onScopeDispose(reset);
+</script>
+
+<template>
+  <details class="work-message-files" @toggle="toggle">
+    <summary>{{ $t("runs.inputFiles") }}</summary>
+    <p v-if="loading" role="status">{{ $t("common.loading") }}</p>
+    <ProblemNotice v-if="problem" :problem="problem" compact @retry="load" />
+    <ResultFileCard
+      v-for="artifact in files"
+      :key="artifact.currentRevisionRef"
+      :artifact="artifact"
+    />
+  </details>
+</template>

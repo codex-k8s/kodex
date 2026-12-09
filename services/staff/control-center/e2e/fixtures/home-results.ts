@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import type { Artifact } from "../../src/shared/api/generated/openapi/types.gen";
-import { syntheticCatalogRun } from "./catalog-run";
+import { syntheticCatalogRun, syntheticLogicalWork } from "./catalog-run";
 import {
   assertSyntheticAdaptivePageSize,
   type SyntheticSnapshotInstaller,
@@ -34,7 +34,7 @@ export async function checkHomeResults(
   installSnapshot: SyntheticSnapshotInstaller,
 ) {
   const cursors: string[] = [];
-  let exactReads = 0;
+  let contentReads = 0;
   const artifacts = homeResultArtifacts(projectRef);
   const runs = Array.from({ length: 31 }, (_, index) =>
     syntheticCatalogRun(index, projectRef),
@@ -76,7 +76,8 @@ export async function checkHomeResults(
     const query = new URL(route.request().url()).searchParams;
     assertSyntheticAdaptivePageSize(query.get("pageSize"));
     expect(query.get("projectRef")).toBeNull();
-    expect(query.getAll("states")).toEqual(["QUEUED"]);
+    expect(query.getAll("states")).toEqual([]);
+    expect(query.get("logicalWorksOnly")).toBe("true");
     expect(query.get("query") ?? "").toBe("");
     const cursor = query.get("pageToken");
     if (cursor) {
@@ -85,7 +86,10 @@ export async function checkHomeResults(
     }
     await route.fulfill({
       json: {
-        items: cursor ? runs.slice(30) : runs.slice(0, 30),
+        items: [],
+        works: (cursor ? runs.slice(30) : runs.slice(0, 30)).map(
+          syntheticLogicalWork,
+        ),
         total: 31,
         nextPageToken: cursor ? "" : "runs-next",
       },
@@ -123,9 +127,10 @@ export async function checkHomeResults(
       });
     },
   );
-  await page.route(`**/api/v1/artifacts/${artifact.ref}`, async (route) => {
-    exactReads++;
-    await route.fulfill({ json: artifact });
+  const artifactPath = `/api/v1/artifacts/${artifact.ref}`;
+  await page.route(`**${artifactPath}/revisions/**`, async (route) => {
+    contentReads++;
+    await route.abort("blockedbyclient");
   });
   await page.goto("/");
   const runCard = page.locator(".home-running-section");
@@ -149,16 +154,22 @@ export async function checkHomeResults(
   ).toHaveAttribute("href", "/files");
   await runCard.getByRole("link", { name: "Все запуски", exact: true }).click();
   await expect(page.locator(".run-table__row")).toHaveCount(30);
-  await page.locator(".runs-board").evaluate((element) => {
-    element.scrollTop = element.scrollHeight;
-    element.dispatchEvent(new Event("scroll"));
-  });
+  await page
+    .locator(".runs-board")
+    .getByRole("button", { name: "Показать ещё" })
+    .click();
   await expect(page.locator(".run-table__row")).toHaveCount(31);
   await page.goto("/");
   await expect(fileCard.locator("header > span")).toHaveText("6");
-  await fileCard
-    .getByRole("button", { name: artifact.fileName, exact: true })
-    .click();
+  const preview = fileCard.getByRole("button").filter({
+    has: page.getByText(artifact.fileName, { exact: true }),
+  });
+  await expect(preview).toHaveAccessibleName(
+    `${artifact.fileName} ${String(artifact.sizeBytes)} Б · Хранилище организации`,
+  );
+  await preview.focus();
+  await expect(preview).toBeFocused();
+  await preview.press("Enter");
   const detail = page.getByRole("dialog", {
     name: artifact.fileName,
     exact: true,
@@ -166,8 +177,46 @@ export async function checkHomeResults(
   await expect(
     detail.getByRole("button", { name: "Скачать", exact: true }),
   ).toBeDisabled();
-  expect(exactReads).toBe(1);
-  await detail.getByRole("button", { name: "Закрыть", exact: true }).click();
+  await expect(detail.getByText(artifactPath, { exact: true })).toBeVisible();
+  const copy = detail.getByRole("button", {
+    name: "Копировать путь",
+    exact: true,
+  });
+  await expect(copy).toBeVisible();
+  await page.evaluate(() => {
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: (value: string) => {
+          copied = value;
+          return Promise.resolve();
+        },
+        readText: () => Promise.resolve(copied),
+      },
+    });
+  });
+  await copy.click();
+  await expect(
+    detail.getByRole("button", { name: "Путь скопирован", exact: true }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    artifactPath,
+  );
+  expect(
+    await detail
+      .locator(".file-preview-dialog")
+      .evaluate((element) => element.scrollWidth <= element.clientWidth),
+  ).toBe(true);
+  await expect(
+    detail.getByText(
+      "Для этого формата безопасный встроенный предпросмотр недоступен.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  expect(contentReads).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(detail).toBeHidden();
   await capture();
   await page.goto(`/projects/${projectRef}/files`);
   await page

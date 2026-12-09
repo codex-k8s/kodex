@@ -46,6 +46,17 @@ func TestRunSessionReadinessWireClosed(t *testing.T) {
 	if _, err := messageMap(&cp.GetRunResponse{Run: runFixture}); err != nil {
 		t.Fatal(err)
 	}
+	runFixture.SessionReadiness.LatestArchiveTask = nil
+	runFixture.SessionReadiness.StorageState = cp.RunSessionStorageState_RUN_SESSION_STORAGE_STATE_LIVE
+	runFixture.SessionReadiness.Reason = cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_DEFAULT_ROLE_IMAGE_STALE
+	value, err = messageMap(&cp.GetRunResponse{Run: runFixture})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read = value["run"].(map[string]any)["sessionReadiness"].(map[string]any)
+	if read["sessionRef"] != runFixture.SessionRef || read["reason"] != "DEFAULT_ROLE_IMAGE_STALE" {
+		t.Fatal("run diagnostic lost its session binding")
+	}
 }
 
 // TestRunSessionReadinessWireRejectsUnknownAndLeak checks foreign sessions, unknown states,
@@ -63,6 +74,9 @@ func TestRunSessionReadinessWireRejectsUnknownAndLeak(t *testing.T) {
 		"unspecified reason":  func(r *cp.Run) { r.SessionReadiness.Reason = 0 },
 		"false readiness": func(r *cp.Run) {
 			r.SessionReadiness.Reason = cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_NO_SESSION_BLOCKER
+		},
+		"stale image masks storage": func(r *cp.Run) {
+			r.SessionReadiness.Reason = cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_DEFAULT_ROLE_IMAGE_STALE
 		},
 		"unknown state": func(r *cp.Run) { r.SessionReadiness.LatestArchiveTask.State = 999 },
 		"cleanup mistaken for storage task": func(r *cp.Run) {
@@ -118,7 +132,7 @@ func TestRunSessionReadinessEnumsPinned(t *testing.T) {
 		actual int
 	}{
 		{12, cp.RunSessionStorageState(0).Descriptor().Values().Len()},
-		{5, cp.RunSessionReadinessReason(0).Descriptor().Values().Len()},
+		{7, cp.RunSessionReadinessReason(0).Descriptor().Values().Len()},
 		{6, cp.RunSessionArchiveTaskState(0).Descriptor().Values().Len()},
 		{5, cp.SessionArchiveTaskKind(0).Descriptor().Values().Len()},
 	} {

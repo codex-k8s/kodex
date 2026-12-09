@@ -12,5 +12,5 @@ export interface RunToolCall {
   revision?: number;
   durationMs: number;
   safeResult: string;
-  auditRef: string;
+  auditRef?: string;
 }

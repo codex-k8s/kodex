@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ResourceIconEditor from "@/features/chat-navigation/ResourceIconEditor.vue";
 import { Check, Play, Plus, Save, Trash2, Upload } from "@lucide/vue";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import TemplateSourceField from "@/features/agents/detail/TemplateSourceField.vue";
@@ -567,6 +568,10 @@ onBeforeUnmount(() => {
           v-if="workflow"
           :state="dirty ? 'DRAFT' : workflow.state"
           :label="dirty ? $t('runtime.localChanges') : undefined"
+        />
+        <ResourceIconEditor
+          v-if="workflow && !assistantForm && !dirty"
+          :target="workflow"
         />
         <RouterLink
           v-if="canLaunch && !dirty && !busy"

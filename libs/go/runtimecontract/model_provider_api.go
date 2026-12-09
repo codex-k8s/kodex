@@ -51,10 +51,10 @@ func modelProviderAPIPath(api string) string {
 func (config ModelProviderConfiguration) AdapterPackage() string {
 	switch config.API {
 	case ModelAPIResponses:
-		return "@ai-sdk/openai"
+		return "@opencode/ai/providers/openai"
 	case ModelAPIMessages:
-		return "@ai-sdk/anthropic"
+		return "@opencode/ai/providers/anthropic"
 	default:
-		return "@ai-sdk/openai-compatible"
+		return "@opencode/ai/providers/openai-compatible"
 	}
 }

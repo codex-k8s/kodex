@@ -329,7 +329,7 @@ test-agent-runner:
 
 .PHONY: test-opencode-native
 test-opencode-native: check-go-toolchain
-	@timeout 30s node --test services/jobs/agent-runner/internal/opencode/model_measurement.test.mjs
+	@timeout 30s node --test services/jobs/agent-runner/internal/opencode/model_measurement.test.mjs services/jobs/agent-runner/internal/opencode/model_attachment_access.test.mjs
 	@test -n "$${KODEX_TEST_OPENCODE_BINARY:-}" || { echo 'KODEX_TEST_OPENCODE_BINARY must select the pinned qualification executable' >&2; exit 1; }
 	@./scripts/tests/opencode-template-native-test.sh
 

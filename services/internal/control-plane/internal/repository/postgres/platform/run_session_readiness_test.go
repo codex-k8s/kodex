@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/jackc/pgx/v5"
@@ -79,21 +80,23 @@ func (fixture *sessionReadinessFixture) Scan(dest ...any) error {
 func TestRunSessionReadinessProjectionClosed(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
-		state            string
+		state, version   string
 		account, earlier bool
 		reason           string
 	}{
-		"untracked":        {"UNTRACKED", true, false, "NO_SESSION_BLOCKER"},
-		"live":             {"LIVE", true, false, "NO_SESSION_BLOCKER"},
-		"archive":          {"ARCHIVED", true, false, "STORAGE_NOT_LIVE"},
-		"terminal failure": {"ERROR", true, false, "STORAGE_NOT_LIVE"},
-		"purged":           {"PURGED", true, false, "STORAGE_NOT_LIVE"},
-		"account":          {"LIVE", false, false, "SESSION_ACCOUNT_UNAVAILABLE"},
-		"predecessor":      {"LIVE", true, true, "EARLIER_EXECUTION"},
+		"untracked":        {"UNTRACKED", runtimecontract.OpenCodeVersion, true, false, "NO_SESSION_BLOCKER"},
+		"live":             {"LIVE", runtimecontract.OpenCodeVersion, true, false, "NO_SESSION_BLOCKER"},
+		"archive":          {"ARCHIVED", runtimecontract.OpenCodeVersion, true, false, "STORAGE_NOT_LIVE"},
+		"terminal failure": {"ERROR", runtimecontract.OpenCodeVersion, true, false, "STORAGE_NOT_LIVE"},
+		"purged":           {"PURGED", runtimecontract.OpenCodeVersion, true, false, "STORAGE_NOT_LIVE"},
+		"account":          {"LIVE", runtimecontract.OpenCodeVersion, false, false, "SESSION_ACCOUNT_UNAVAILABLE"},
+		"previous native":  {"LIVE", "1.19.5", true, false, "UNSUPPORTED_NATIVE_VERSION"},
+		"no checkpoint":    {"UNTRACKED", "", true, false, "NO_SESSION_BLOCKER"},
+		"predecessor":      {"LIVE", runtimecontract.OpenCodeVersion, true, true, "EARLIER_EXECUTION"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			fixture := &sessionReadinessFixture{values: []any{"ses_fixture01", c.state, c.account, c.earlier, "sat_fixture01", "SNAPSHOT", "DEAD_LETTER", int32(5), int32(5), "private sentinel password=secret"}}
+			fixture := &sessionReadinessFixture{values: []any{"ses_fixture01", c.state, c.version, c.account, c.earlier, "sat_fixture01", "SNAPSHOT", "DEAD_LETTER", int32(5), int32(5), "private sentinel password=secret"}}
 			run := entity.Run{Ref: "run_fixture01", SessionRef: "ses_fixture01"}
 			if err := attachRunSessionReadiness(t.Context(), fixture, scope{organizationID: "organization-fixture"}, &run); err != nil {
 				t.Fatal(err)
@@ -121,14 +124,14 @@ func TestRunSessionReadinessUnknownFailsClosed(t *testing.T) {
 	for _, mutate := range []func(*sessionReadinessFixture){
 		func(f *sessionReadinessFixture) { f.values[0] = "ses_foreign01" },
 		func(f *sessionReadinessFixture) { f.values[1] = "private-sentinel" },
-		func(f *sessionReadinessFixture) { f.values[4] = "private/payload" },
-		func(f *sessionReadinessFixture) { f.values[5] = "DELETE_OBJECT" },
-		func(f *sessionReadinessFixture) { f.values[6] = "private-sentinel" },
-		func(f *sessionReadinessFixture) { f.values[7] = int32(6) },
+		func(f *sessionReadinessFixture) { f.values[5] = "private/payload" },
+		func(f *sessionReadinessFixture) { f.values[6] = "DELETE_OBJECT" },
+		func(f *sessionReadinessFixture) { f.values[7] = "private-sentinel" },
 		func(f *sessionReadinessFixture) { f.values[8] = int32(6) },
+		func(f *sessionReadinessFixture) { f.values[9] = int32(6) },
 		func(f *sessionReadinessFixture) { f.failure = errors.New("private database sentinel") },
 	} {
-		fixture := &sessionReadinessFixture{values: []any{"ses_fixture01", "LIVE", true, false, "sat_fixture01", "SNAPSHOT", "READY", int32(0), int32(5), ""}}
+		fixture := &sessionReadinessFixture{values: []any{"ses_fixture01", "LIVE", runtimecontract.OpenCodeVersion, true, false, "sat_fixture01", "SNAPSHOT", "READY", int32(0), int32(5), ""}}
 		mutate(fixture)
 		run := entity.Run{Ref: "run_fixture01", SessionRef: "ses_fixture01"}
 		err := attachRunSessionReadiness(t.Context(), fixture, scope{organizationID: "organization-fixture"}, &run)

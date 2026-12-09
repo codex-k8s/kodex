@@ -25,6 +25,7 @@ const items = computed(() =>
   <RunTranscript
     :items="items"
     :embedded="embedded"
+    conversation
     :closed-execution-keys="closedExecutionKeys"
     :active-item-id="activeItemId"
   />

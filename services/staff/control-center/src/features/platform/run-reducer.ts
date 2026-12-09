@@ -12,6 +12,7 @@ import {
   assertWorkflowGraphEvidence,
 } from "./workflow-evidence";
 import { usageCompleteness } from "@/features/runs/token-usage";
+import { isRedactedRunHistoryEvent } from "@/features/runs/run-history-event";
 
 export type RunEventOutcome = "applied" | "duplicate" | "gap" | "invalid";
 
@@ -134,6 +135,12 @@ export function reduceRunEvent(
     return "invalid";
   if (!isConsistent(event) || event.graphRevision <= graph.revision)
     return "invalid";
+
+  if (isRedactedRunHistoryEvent(event)) {
+    graph.revision = event.graphRevision;
+    graph.sequence = event.sequence;
+    return "applied";
+  }
 
   if (event.edge) {
     const nodeRefs = new Set(graph.nodes.map((node) => node.ref));

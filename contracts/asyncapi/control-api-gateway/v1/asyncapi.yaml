@@ -1431,7 +1431,7 @@ components:
       type: object
       additionalProperties: false
       required:
-        [ref, tool, safeParameters, state, durationMs, safeResult, auditRef]
+        [ref, tool, safeParameters, state, durationMs, safeResult]
       properties:
         ref: { $ref: "#/components/schemas/OpaqueRef" }
         tool: { type: string, maxLength: 120 }

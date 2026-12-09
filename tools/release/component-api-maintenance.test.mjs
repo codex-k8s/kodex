@@ -75,6 +75,20 @@ test('terminal Pod с работающим init/debug, неизвестным st
     assert.throws(()=>requireClosedAPIMaintenance(f.state.deployment,f.state.resources,{plan:f.plan,events:f.journal.events}));
   }
 });
+test('Evicted Pod того же Deployment считается остановленным по завершению всех контейнеров',()=>{
+  const f=fixture();
+  writer(f,{
+    spec:{containers:[{name:'api'},{name:'issuer'}],initContainers:[{name:'socket-init'}]},
+    status:{phase:'Failed',reason:'Evicted',containerStatuses:[
+      {name:'api',state:{terminated:{exitCode:137}}},{name:'issuer',state:{terminated:{exitCode:137}}},
+    ],initContainerStatuses:[{name:'socket-init',state:{terminated:{exitCode:0}}}]},
+  });
+  assert.equal(f.step().state,'CLOSED');
+  assert.equal(requireClosedAPIMaintenance(f.state.deployment,f.state.resources,{plan:f.plan,events:f.journal.events}).maintenanceID,
+    f.plan.maintenanceID);
+  f.state.resources.items[1].status.containerStatuses.pop();
+  assert.throws(()=>requireClosedAPIMaintenance(f.state.deployment,f.state.resources,{plan:f.plan,events:f.journal.events}),/MAINTENANCE_REQUIRED/);
+});
 test('open без доказательства Service isolation закрыт даже после подтверждённого join',()=>{
   const f=fixture();f.step();f.state.deployment.spec.template.spec.containers[0].image='example.invalid/api@sha256:'+'2'.repeat(64);
   assert.throws(()=>planComponentAPIMaintenance(f.state.deployment,f.target,{...f.observed,resources:f.state.resources},source,'open',

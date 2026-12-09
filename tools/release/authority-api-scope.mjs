@@ -7,6 +7,14 @@ const service='v1|Service|control-api-gateway';
 const names=new Set([api,service]);
 const authorityNames=new Set([...names,'apps/v1|Deployment|control-plane','apps/v1|Deployment|internal-rpc-authority-publisher',
  'v1|ConfigMap|internal-rpc-authority-publisher-target-registry']);
+const workChatAuthorityNames=new Set([...authorityNames,'v1|ConfigMap|kodex-platform-endpoints']);
+
+// Scope чата включает единственный дополнительный ConfigMap для чтения OIDC issuer.
+export function requireWorkChatAuthorityScope(target) {
+ const identities=new Set(target.resources.map(identity));
+ if(target.resources.length!==workChatAuthorityNames.size||identities.size!==workChatAuthorityNames.size||
+  [...identities].some(name=>!workChatAuthorityNames.has(name)))throw Error('WORK_CHAT_AUTHORITY_SCOPE_REJECTED');
+}
 
 // Закрытие API доказывает только свой exact API/Service boundary. Полномочия
 // publisher/registry/CP отдельно доказывает полный authority target той же установки.

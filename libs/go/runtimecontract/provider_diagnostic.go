@@ -83,7 +83,8 @@ func (value ProviderFailureDiagnostic) Validate() error {
 	if value.Kind == "TERMINAL_FAILURE" {
 		if value.Stage != "TERMINAL_RESULT" || value.Class != "PROVIDER" || value.Detail != "NONE" ||
 			value.Notification != "NONE" || value.NotificationError != "NONE" || value.AccountRead != "NONE" ||
-			!slices.Contains(strings.Fields("provider_error_info_invalid server_overloaded usage_limit_exceeded unauthorized cyber_policy context_window_exceeded session_budget_exceeded provider_internal_error provider_bad_request thread_rollback_failed provider_sandbox_error provider_other_error active_turn_not_steerable provider_transport_failure provider_interrupted RUNTIME_ARTIFACT_INVALID"), value.TerminalCode) {
+			value.TerminalCode != RuntimeDeliveryAccessDeniedCode &&
+				!slices.Contains(strings.Fields("provider_error_info_invalid server_overloaded usage_limit_exceeded unauthorized cyber_policy context_window_exceeded session_budget_exceeded provider_internal_error provider_bad_request thread_rollback_failed provider_sandbox_error provider_other_error active_turn_not_steerable provider_transport_failure provider_interrupted RUNTIME_ARTIFACT_INVALID"), value.TerminalCode) {
 			return errProviderDiagnostic
 		}
 		return nil

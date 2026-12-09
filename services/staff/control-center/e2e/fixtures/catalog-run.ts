@@ -1,4 +1,7 @@
-import type { Run } from "../../src/shared/api/generated/openapi/types.gen";
+import type {
+  LogicalWork,
+  Run,
+} from "../../src/shared/api/generated/openapi/types.gen";
 export function syntheticCatalogRun(index: number, projectRef: string): Run {
   const ref = `run_catalog_${String(index)}`;
   return {
@@ -38,5 +41,30 @@ export function syntheticCatalogRun(index: number, projectRef: string): Run {
     gateRefs: [],
     createdAt: "2026-09-05T00:00:00Z",
     nextActions: [],
+  };
+}
+
+export function syntheticLogicalWork(run: Run): LogicalWork {
+  return {
+    rootRunRef: run.ref,
+    latestRunRef: run.ref,
+    executionRootRefs: [run.ref],
+    projectRef: run.projectRef,
+    title: run.title,
+    state: run.state,
+    target: run.target,
+    initiatorName: run.initiator.displayName,
+    source: run.source,
+    lastUsedAt: run.createdAt,
+    sessions: [
+      {
+        sessionRef: run.sessionRef,
+        runRef: run.ref,
+        agentRef: run.target.ref,
+        title: run.target.displayName,
+        state: run.state,
+        lastUsedAt: run.createdAt,
+      },
+    ],
   };
 }

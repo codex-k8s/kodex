@@ -155,6 +155,7 @@ func TestRuntimeActivityMessagesAndToolLifecycleComponent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var messageAt time.Time
 	var inputFound, messageFound, closed bool
 	for _, event := range events {
 		if event.Delta.Message != nil {
@@ -162,7 +163,10 @@ func TestRuntimeActivityMessagesAndToolLifecycleComponent(t *testing.T) {
 				t.Fatal("ordinary owner or provider message was classified as callback")
 			}
 			inputFound = inputFound || event.Delta.Message.Phase == "USER" && event.Delta.Message.Text == "Owner input must remain visible."
-			messageFound = messageFound || event.Ref == first.Ref && event.Delta.Message.Text == first.Delta.Message.Text
+			if event.Ref == first.Ref {
+				messageFound = event.Delta.Message.Text == first.Delta.Message.Text
+				messageAt = event.OccurredAt
+			}
 		}
 		if event.ToolCall != nil && event.ToolCall.Ref == call.CallRef && event.ToolCall.State == "CANCELLED" {
 			closed = event.ToolCall.Revision == 2 && event.Delta.Execution != nil && *event.Delta.Execution == *started.Delta.Execution
@@ -170,6 +174,12 @@ func TestRuntimeActivityMessagesAndToolLifecycleComponent(t *testing.T) {
 	}
 	if !inputFound || !messageFound || !closed {
 		t.Fatalf("history incomplete: input=%t message=%t toolClosed=%t", inputFound, messageFound, closed)
+	}
+	works, total, _, err := service.ListLogicalWorks(ctx, owner, query.Filter{ResourceRef: run.Ref})
+	if err != nil || total != 1 || len(works) != 1 || len(works[0].Sessions) != 1 ||
+		works[0].Sessions[0].SessionRef != first.Delta.Execution.SessionRef ||
+		!works[0].Sessions[0].LastMessageAt.Equal(messageAt) {
+		t.Fatalf("logical work did not preserve the last visible message timestamp: count=%d err=%v", total, err)
 	}
 	terminalMeasurement := lease
 	terminalMeasurement.Message = nil

@@ -40,6 +40,9 @@ func (repository *Repository) GetRuntimeRevisionPublicPair(ctx context.Context, 
 		return empty, nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := requireRunDiagnostics(ctx, tx, scope); err != nil {
+		return empty, nil, err
+	}
 	authorize := func(ref string) error {
 		target, err := repository.resolveAccessTarget(ctx, tx, scope.organizationID, entity.AccessScope{ResourceKind: "RUN", ResourceRef: ref})
 		if err != nil || scope.authorityProjectID != "" && scope.authorityProjectID != target.projectID {

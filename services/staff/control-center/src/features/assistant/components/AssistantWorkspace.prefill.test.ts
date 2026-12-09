@@ -3,6 +3,9 @@ import { runInNewContext } from "node:vm";
 import { transpile } from "typescript";
 import { computed, effectScope, nextTick, reactive, ref, watch } from "vue";
 import { describe, expect, it, vi } from "vitest";
+import { tabOwnerKey, useTabValue } from "@/shared/lib/tab-state";
+import { AppProblem } from "@/shared/api/problem";
+import { createDeferred } from "@/test-utils/create-deferred";
 
 const source = readFileSync(
   new URL("./AssistantWorkspace.vue", import.meta.url),
@@ -12,16 +15,14 @@ const prefillSource = source.slice(
   source.indexOf("const contextIdentity = computed"),
   source.indexOf("function hydrateFromRealtimeSnapshot"),
 );
-const draftWatcher =
-  source.match(
-    /watch\(\s*currentDraftKey,[\s\S]*?\{ flush: "sync" \},\s*\);/,
-  )?.[0] ?? "";
-
 class OpenEvent {
   constructor(public detail: unknown) {}
 }
 
-function workspace(assistantScope: "SYSTEM" | "PROJECT" = "SYSTEM") {
+function workspace(
+  assistantScope: "SYSTEM" | "PROJECT" = "SYSTEM",
+  storage = new Map<string, string>(),
+) {
   const scope = effectScope();
   const store = reactive({
     assistantScope,
@@ -33,9 +34,23 @@ function workspace(assistantScope: "SYSTEM" | "PROJECT" = "SYSTEM") {
   const platform = reactive({
     assistant: {} as object | undefined,
     assistantRealtimeScopeKey: "project_one",
+    bootstrap: {
+      organizationRef: "org_fixture",
+      currentUser: { ref: "user_fixture" },
+    },
   });
-  const message = ref("");
-  const messageDrafts = new Map<string, string>();
+  function useDraftStorage<T>(
+    owner: () => string,
+    context: () => string,
+    name: string,
+    initial: T,
+    decode: (value: unknown) => T,
+  ) {
+    return useTabValue(owner, context, name, initial, decode, () => ({
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+    }));
+  }
   const open = ref(true);
   const focus = vi.fn();
   const requestConfirmation = vi.fn(() => Promise.resolve(true));
@@ -43,7 +58,7 @@ function workspace(assistantScope: "SYSTEM" | "PROJECT" = "SYSTEM") {
     () =>
       runInNewContext(
         transpile(
-          `${prefillSource}\n${draftWatcher}\n({handleOpenAssistant, prefillGeneration})`,
+          `${prefillSource}\n({handleOpenAssistant, prefillGeneration, message, currentDraftKey, draftOwner, readMessageDraft, writeMessageDraft})`,
         ),
         {
           computed,
@@ -53,8 +68,8 @@ function workspace(assistantScope: "SYSTEM" | "PROJECT" = "SYSTEM") {
           props,
           store,
           platform,
-          message,
-          messageDrafts,
+          tabOwnerKey,
+          useTabValue: useDraftStorage,
           open,
           composer: ref({ focus }),
           requestConfirmation,
@@ -75,16 +90,23 @@ function workspace(assistantScope: "SYSTEM" | "PROJECT" = "SYSTEM") {
       ) as {
         handleOpenAssistant: (event: OpenEvent) => void;
         prefillGeneration: { value: number };
+        message: { value: string };
+        currentDraftKey: { readonly value: string };
+        draftOwner: () => string;
+        readMessageDraft: (key: string) => string;
+        writeMessageDraft: (key: string, value: string) => void;
       },
   );
-  if (!bindings || !draftWatcher)
-    throw new Error("Workspace prefill setup is missing");
+  if (!bindings) throw new Error("Workspace prefill setup is missing");
   return {
     store,
     props,
     platform,
-    message,
-    messageDrafts,
+    message: bindings.message,
+    currentDraftKey: bindings.currentDraftKey,
+    draftOwner: bindings.draftOwner,
+    readMessageDraft: bindings.readMessageDraft,
+    writeMessageDraft: bindings.writeMessageDraft,
     prefillGeneration: bindings.prefillGeneration,
     open,
     focus,
@@ -180,8 +202,10 @@ function creationWorkspace() {
       titleEditing: ref(false),
       openPlanRef: ref<string>(),
       contextIdentity: computed(() => view.props.context),
-      currentDraftKey: computed(() => view.store.selectedRef),
-      messageDrafts: view.messageDrafts,
+      currentDraftKey: view.currentDraftKey,
+      draftOwner: view.draftOwner,
+      readMessageDraft: view.readMessageDraft,
+      writeMessageDraft: view.writeMessageDraft,
       message: view.message,
       assistantAttachmentOwner,
       attachmentComposer: ref({ clear, finalize }),
@@ -214,6 +238,110 @@ function creationWorkspace() {
     rejectCreate,
   };
 }
+
+describe("Возврат рецепта запуска на доработку", () => {
+  function revisionRequest() {
+    const plan = {
+      ref: "plan_fixture",
+      conversationRef: "conversation_fixture",
+      revision: 3,
+      auditSummary: "Проверка процесса",
+      operations: [{ selected: true, type: "LAUNCH_RUN" }],
+    };
+    const decision = createDeferred();
+    const openPlanRef = ref<string | undefined>(plan.ref);
+    const message = ref("Сохранённое замечание");
+    const contextIdentity = ref("project_fixture");
+    const store = {
+      busy: false,
+      selectedConversation: { ref: plan.conversationRef, state: "ACTIVE" },
+      reject: vi.fn(() => decision.promise),
+      send: vi.fn(),
+    };
+    const closePlan = vi.fn(() => {
+      openPlanRef.value = undefined;
+      return Promise.resolve();
+    });
+    const focus = vi.fn();
+    const rejectionSource = source.slice(
+      source.indexOf("async function requestPlanChanges()"),
+      source.indexOf("function documentPointerDown("),
+    );
+    const mutationSource = source.slice(
+      source.indexOf("async function handleStoreMutation("),
+      source.indexOf("function temporaryConversationTitle("),
+    );
+    const request = runInNewContext(
+      transpile(`${mutationSource}\n${rejectionSource}\nrequestPlanChanges`),
+      {
+        AppProblem,
+        currentPlan: ref(plan),
+        openPlanRef,
+        contextIdentity,
+        store,
+        planVariantNumber: () => 1,
+        closePlan,
+        message,
+        nextTick,
+        composer: ref({ focus }),
+        t: (_key: string, values: { planRef: string; revision: number }) =>
+          `${values.planRef} ${String(values.revision)}: `,
+      },
+    ) as () => Promise<void>;
+    return {
+      plan,
+      decision,
+      openPlanRef,
+      contextIdentity,
+      store,
+      closePlan,
+      focus,
+      message,
+      request,
+    };
+  }
+
+  it("ждёт отказа владельца, сохраняет замечание и оставляет отправку пользователю", async () => {
+    const view = revisionRequest();
+    const request = view.request();
+    expect(view.store.reject).toHaveBeenCalledWith(view.plan);
+    expect(view.closePlan).not.toHaveBeenCalled();
+    expect(view.message.value).toBe("Сохранённое замечание");
+    view.decision.resolve();
+    await request;
+    expect(view.openPlanRef.value).toBeUndefined();
+    expect(view.message.value).toBe("plan_fixture 3: Сохранённое замечание");
+    expect(view.focus).toHaveBeenCalledOnce();
+    expect(view.store.send).not.toHaveBeenCalled();
+  });
+
+  it("при конфликте редакции оставляет форму и черновик на месте", async () => {
+    const view = revisionRequest();
+    const request = view.request();
+    view.decision.reject(
+      new AppProblem({
+        status: 409,
+        code: "VERSION_MISMATCH",
+        retryable: false,
+        kind: "conflict",
+      }),
+    );
+    await request;
+    expect(view.openPlanRef.value).toBe(view.plan.ref);
+    expect(view.closePlan).not.toHaveBeenCalled();
+    expect(view.message.value).toBe("Сохранённое замечание");
+  });
+
+  it("не записывает черновик в другой проект после поздней квитанции", async () => {
+    const view = revisionRequest();
+    const request = view.request();
+    view.contextIdentity.value = "project_other";
+    view.decision.resolve();
+    await request;
+    expect(view.closePlan).not.toHaveBeenCalled();
+    expect(view.message.value).toBe("Сохранённое замечание");
+  });
+});
 
 describe("AssistantWorkspace создание диалога", () => {
   it("оставляет текст при отзыве возможности во время подготовки вложения", async () => {
@@ -372,6 +500,30 @@ describe("AssistantWorkspace создание диалога", () => {
 });
 
 describe("AssistantWorkspace заполнение черновика", () => {
+  it("восстанавливает черновики вкладки по диалогу и владельцу", () => {
+    const storage = new Map<string, string>();
+    const first = workspace("SYSTEM", storage);
+    first.message.value = "Черновик первого диалога";
+    first.store.selectedRef = "conversation_new";
+    expect(first.message.value).toBe("");
+    first.message.value = "Черновик второго диалога";
+    first.dispose();
+
+    const restored = workspace("SYSTEM", storage);
+    try {
+      expect(restored.message.value).toBe("Черновик первого диалога");
+      restored.store.selectedRef = "conversation_new";
+      expect(restored.message.value).toBe("Черновик второго диалога");
+      restored.platform.bootstrap.currentUser.ref = "user_other";
+      expect(restored.message.value).toBe("");
+      restored.message.value = "Черновик другого владельца";
+      restored.platform.bootstrap.currentUser.ref = "user_fixture";
+      expect(restored.message.value).toBe("Черновик второго диалога");
+    } finally {
+      restored.dispose();
+    }
+  });
+
   it.each(["SYSTEM", "PROJECT"] as const)(
     "ждёт позднего выбора диалога %s и сохраняет изоляцию черновиков",
     async (assistantScope) => {

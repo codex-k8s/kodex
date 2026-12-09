@@ -77,9 +77,20 @@ func testWorkflowLaunchReadiness(t *testing.T, ctx context.Context, r *Repositor
 	if err != nil {
 		t.Fatal(err)
 	}
-	launch := command.Command{Kind: command.LaunchRun, Payload: command.LaunchRunInput{ProjectRef: workflow.ProjectRef, Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}, Task: "Permission parity", Input: map[string]any{"record": "fixture"}}}
+	launchInput := command.LaunchRunInput{
+		ProjectRef: workflow.ProjectRef, Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref},
+		Task: "Permission parity", Input: map[string]any{"record": "fixture"},
+		ExpectedWorkflowRevisionRef: workflow.Published.Ref,
+	}
+	launch := command.Command{Kind: command.LaunchRun, Payload: launchInput}
 	if err := r.authorizeCommand(ctx, probe, actorScope, launch); err != nil {
 		t.Fatalf("Workflow-only launch authority: %v", err)
+	}
+	stale := launch
+	launchInput.ExpectedWorkflowRevisionRef = "wvr_other_publication"
+	stale.Payload = launchInput
+	if _, err := r.launchRun(ctx, probe, actorScope, stale); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("stale workflow revision reached launch: %v", err)
 	}
 	if _, err := r.launchRun(ctx, probe, actorScope, launch); err != nil {
 		t.Fatalf("Workflow-only actual launch: %v", err)

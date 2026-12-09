@@ -18,7 +18,7 @@ SPEC.loader.exec_module(MODULE)
 
 def provider_fixture():
     return dict(schema='kodex.model-provider/v1', managed_by='git', source_revision='a' * 40, engine='opencode',
-                engine_version='1.19.5', tool_mode='managed_mcp', provider_id='test-gateway',
+                engine_version='2.4.6', tool_mode='managed_mcp', provider_id='test-gateway',
                 base_url='https://gateway.example.invalid/v1', address_cidrs=['192.0.2.4/32'],
                 models=[dict(id='vendor/model-v1', context_window_tokens=32768, maximum_output_tokens=1024)])
 
@@ -36,7 +36,7 @@ class ModelProviderTests(unittest.TestCase):
         provider = config['providers'][0]
         self.assertEqual(provider['base_url'], 'https://api.z.ai/api/coding/paas/v4')
         self.assertEqual(provider['api'], 'CHAT_COMPLETIONS')
-        self.assertEqual(provider['engine_version'], '1.19.5')
+        self.assertEqual(provider['engine_version'], '2.4.6')
         self.assertEqual([model['id'] for model in provider['models']], ['glm-5.3', 'glm-5.3-flash'])
         self.assertTrue(all('cache_policy' not in model for model in provider['models']))
         with self.assertRaises(ValueError):

@@ -20,7 +20,7 @@ import {
   sourceKeyboard,
   globalSearch,
   vfsRead,
-  kanbanPages,
+  logicalWorkPages,
 } from "./ui-populated-browser";
 import { test, expect, type Request } from "@playwright/test";
 import { loadE2ESessionRenewalEnvironment } from "./environment";
@@ -824,8 +824,8 @@ test("широкая UI-приёмка сохраняет независимые
         ["MVP-UI-25", "MVP-UI-26"],
         async () => vfsRead(page, await pin("vfs-active"), true),
       );
-      await step("fixture-kanban-pages", ["MVP-UI-24"], async () =>
-        kanbanPages(page, await pin("project-primary")),
+      await step("fixture-logical-work-pages", ["MVP-UI-24"], async () =>
+        logicalWorkPages(page, await pin("project-primary")),
       );
     }
     await step("project-eight-sections", ["MVP-UI-27"], async () => {
@@ -900,34 +900,21 @@ test("широкая UI-приёмка сохраняет независимые
         return { serverSearch: true, emptyResult: true };
       },
     );
-    await step("kanban-independent-scroll", ["MVP-UI-24"], async () => {
+    await step("logical-work-expand", ["MVP-UI-24"], async () => {
       await visit(page, "/runs");
-      const lanes = page.locator(".runs-lane__body");
-      if (!(await lanes.count())) throw new MissingFixture();
-      await expect(lanes).toHaveCount(4);
-      const bounds = await lanes.evaluateAll((items) =>
-        items.map((item) => ({
-          top: item.scrollTop,
-          scroll: item.scrollHeight,
-          client: item.clientHeight,
-        })),
-      );
-      const index = bounds.findIndex(
-        (value) => value.scroll > value.client + 20,
-      );
-      if (index < 0) throw new MissingFixture();
-      await lanes.nth(index).hover();
-      await page.mouse.wheel(0, 600);
-      await expect
-        .poll(async () => lanes.nth(index).evaluate((item) => item.scrollTop))
-        .toBeGreaterThan(0);
-      const after = await lanes.evaluateAll((items) =>
-        items.map((item) => item.scrollTop),
-      );
-      expect(
-        after.every((top, i) => i === index || top === bounds[i]?.top),
-      ).toBe(true);
-      return { laneCount: 4, otherLanesStable: true };
+      const board = page.locator(".runs-board");
+      const toggle = board.locator("button.runs-board__toggle").first();
+      if (!(await toggle.count())) throw new MissingFixture();
+      await toggle.focus();
+      await toggle.press("Enter");
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      const group = toggle.locator("xpath=ancestor::tbody");
+      await expect(
+        group.locator(".run-table__row--session").first(),
+      ).toBeVisible();
+      await toggle.press("Enter");
+      await expect(group.locator(".run-table__row--session")).toHaveCount(0);
+      return { keyboardExpansion: true, nestedSessions: true };
     });
     await step("global-search-enter-clear", ["MVP-UI-53"], async () => {
       await visit(page, "/projects");

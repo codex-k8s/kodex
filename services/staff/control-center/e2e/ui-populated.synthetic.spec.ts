@@ -13,9 +13,12 @@ import {
   sourceKeyboard,
   globalSearch,
   vfsRead,
-  kanbanPages,
+  logicalWorkPages,
 } from "./ui-populated-browser";
-import { syntheticCatalogRun } from "./fixtures/catalog-run";
+import {
+  syntheticCatalogRun,
+  syntheticLogicalWork,
+} from "./fixtures/catalog-run";
 import { permittedRequest } from "./ui-acceptance-proof";
 import { syntheticRuntimeConfig } from "./synthetic-runtime-route";
 import type { Schedule } from "../src/shared/api/generated/openapi/types.gen";
@@ -440,9 +443,7 @@ test("populated: actual VFS selection search and independent cursor keep exact p
   });
   expect(writes()).toBe(0);
 });
-test("populated: grouped runs read four independent server cursors", async ({
-  page,
-}) => {
+test("populated: logical work table reads root pages", async ({ page }) => {
   const writes = await component(page, (path, params) => {
     if (path === `/api/v1/projects/${project}`)
       return {
@@ -460,29 +461,27 @@ test("populated: grouped runs read four independent server cursors", async ({
         nextActions: [],
       };
     if (path === "/api/v1/runs") {
-      const states = params.getAll("states"),
-        index = ["QUEUED", "RUNNING", "WAITING_HUMAN", "SUCCEEDED"].findIndex(
-          (value) => states.includes(value),
-        ),
-        cursor = params.get("pageToken");
+      if (params.get("logicalWorksOnly") !== "true") return undefined;
+      const cursor = params.get("pageToken");
       return {
-        items: Array.from({ length: cursor ? 1 : 20 }, (_, n) => ({
-          ...syntheticCatalogRun(index * 100 + (cursor ? 30 : n), project),
-          state: states[0],
-        })),
-        nextPageToken: cursor ? "" : `lane_${String(index)}`,
+        items: [],
+        works: Array.from({ length: cursor ? 1 : 20 }, (_, n) =>
+          syntheticLogicalWork(syntheticCatalogRun(cursor ? 20 : n, project)),
+        ),
+        total: 21,
+        nextPageToken: cursor ? undefined : "works_next",
       };
     }
     return undefined;
   });
   expect(
-    await kanbanPages(page, {
+    await logicalWorkPages(page, {
       slot: "project-primary",
       kind: "PROJECT",
       ref: project,
       version: 1,
     }),
-  ).toMatchObject({ independentCursors: 4, exactServerCursors: true });
+  ).toMatchObject({ exactServerCursors: true });
   expect(writes()).toBe(0);
 });
 

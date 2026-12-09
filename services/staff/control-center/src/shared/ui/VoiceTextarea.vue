@@ -64,7 +64,13 @@ function insert(text: string): void {
   target.scrollTop = scrollTop;
   target.scrollLeft = scrollLeft;
 }
-defineExpose({ focus: () => field.value?.focus() });
+function focusAt(position: number): void {
+  const element = field.value;
+  if (!element) return;
+  element.focus({ preventScroll: true });
+  element.setSelectionRange(position, position);
+}
+defineExpose({ focus: () => field.value?.focus(), focusAt });
 </script>
 <template>
   <span class="voice-textarea" :class="{ 'voice-textarea--enabled': enabled }">

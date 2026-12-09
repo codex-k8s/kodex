@@ -544,6 +544,37 @@ func TestRunEventsEndpointPreservesRequiredPageScalars(t *testing.T) {
 	}
 }
 
+// TestRunEventsHTTPPreservesRedactedCursor checks owner-approved cursor-only positions retain
+// their page position without diagnostic payload in the normal HTTP serializer.
+// TestRunEventsHTTPPreservesRedactedCursor проверяет сохранение закрытой позиции истории без
+// диагностического payload в штатном HTTP-ответе.
+func TestRunEventsHTTPPreservesRedactedCursor(t *testing.T) {
+	t.Parallel()
+	ref := "evt_redacted_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	root := "run_fixture01"
+	client := &catalogRPCRecorder{response: &controlplanev1.ListRunEventsResponse{
+		CurrentSequence: 4, Complete: true, Events: []*controlplanev1.RunEvent{{
+			Ref: ref, RunRef: root, Sequence: 4, GraphRevision: 7, Summary: " ",
+			Type: controlplanev1.RunEventType_RUN_EVENT_TYPE_RUN_METADATA_UPDATED,
+			Run: &controlplanev1.RunDelta{Ref: root, Version: 1, LastEventSequence: 4, GraphRevision: 7,
+				State: controlplanev1.RunState_RUN_STATE_QUEUED, Usage: &controlplanev1.TokenUsage{}},
+		}},
+	}}
+	writer := httptest.NewRecorder()
+	catalogTestHandler(client).ServeHTTP(writer, httptest.NewRequest(http.MethodGet, "/api/v1/runs/run_fixture01/events?afterSequence=3", nil))
+	var body struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(writer.Body.Bytes(), &body); err != nil || writer.Code != http.StatusOK || len(body.Items) != 1 {
+		t.Fatalf("redacted event response: status=%d count=%d err=%v", writer.Code, len(body.Items), err)
+	}
+	item := body.Items[0]
+	if item["ref"] != ref || item["runRef"] != root || item["sequence"] != float64(4) ||
+		item["message"] != nil || item["modelMeasurement"] != nil || item["toolCall"] != nil || item["node"] != nil {
+		t.Fatal("redacted position lost its exact cursor or gained content")
+	}
+}
+
 // TestMessageMapMaterializesRequiredRuntimeEnvironmentEmptyStrings keeps required environment descriptions, empty variable values and tool description/usage strings in the nested public projection.
 // TestMessageMapMaterializesRequiredRuntimeEnvironmentEmptyStrings сохраняет обязательные описания окружения, пустые значения переменных и строки описания и применения инструментов во вложенной проекции.
 func TestMessageMapMaterializesRequiredRuntimeEnvironmentEmptyStrings(t *testing.T) {

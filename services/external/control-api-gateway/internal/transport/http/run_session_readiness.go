@@ -91,12 +91,12 @@ func validateRunSessionReadinessShape(value map[string]any, descriptor protorefl
 		}
 		reason := value["reason"]
 		switch reason {
-		case "STORAGE_NOT_LIVE", "SESSION_ACCOUNT_UNAVAILABLE", "EARLIER_EXECUTION", "NO_SESSION_BLOCKER":
+		case "STORAGE_NOT_LIVE", "SESSION_ACCOUNT_UNAVAILABLE", "EARLIER_EXECUTION", "NO_SESSION_BLOCKER", "UNSUPPORTED_NATIVE_VERSION", "DEFAULT_ROLE_IMAGE_STALE":
 		default:
 			return errRunSessionReadinessShape
 		}
 		live := storage == "LIVE" || storage == "UNTRACKED"
-		if (reason == "STORAGE_NOT_LIVE") == live {
+		if reason != "UNSUPPORTED_NATIVE_VERSION" && (reason == "STORAGE_NOT_LIVE") == live {
 			return errRunSessionReadinessShape
 		}
 	case "controlplane.v1.RunSessionArchiveTask":

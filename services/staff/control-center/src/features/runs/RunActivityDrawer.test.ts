@@ -653,7 +653,7 @@ describe("RunActivityDrawer", () => {
     );
     expect(html.match(/files.lookup/g)).toHaveLength(1);
     expect(html).toContain("Найдены материалы");
-    expect(html).toContain('data-turn-ref="trn_example"');
+    expect(html).not.toContain('data-turn-ref="trn_example"');
   });
 
   it("выводит только безопасные поля вызова, не raw args/output или hidden reasoning", async () => {
@@ -855,7 +855,7 @@ describe("RunActivityDrawer", () => {
     const html = await render([node], [artifactEvent], [artifact]);
 
     expect(html).toContain("report.md");
-    expect(html).toContain("text/markdown");
+    expect(html).toContain("result-file__open");
     expect(html).toContain("2 кБ");
     expect(html).toContain("Скачать");
   });

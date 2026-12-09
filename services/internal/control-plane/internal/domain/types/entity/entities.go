@@ -20,6 +20,7 @@ import (
 // активностью, счётчиками и следующими действиями; поля не выполняют очистку и не дают доступ к
 // проекту.
 type Project struct {
+	IconContentPath                         string
 	LastActivityAt                          *time.Time
 	DeletedAt, PurgeAfter                   *time.Time
 	IntegrationState                        string
@@ -760,6 +761,7 @@ type WorkflowVersion struct {
 // определения с карточкой и готовностью; состояние и действия описывают результат владельца, не
 // выполняя переходы.
 type Workflow struct {
+	IconContentPath                                            string
 	CardSummary                                                *WorkflowCardSummary
 	LaunchReadiness                                            *WorkflowLaunchReadiness
 	Ref, ProjectRef, Name, Purpose, CoordinatorAgentRef, State string

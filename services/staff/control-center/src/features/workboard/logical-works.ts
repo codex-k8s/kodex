@@ -1,0 +1,218 @@
+import { onScopeDispose, ref, shallowRef, watch } from "vue";
+import { listRuns } from "@/shared/api/generated/openapi/sdk.gen";
+import type { LogicalWork } from "@/shared/api/generated/openapi/types.gen";
+import { requestSignal } from "@/shared/api/client";
+import { AppProblem, asProblem, unwrap } from "@/shared/api/problem";
+import { runPath } from "@/shared/routes";
+import { runFilterStates, type RunFilter } from "./model";
+
+export interface LogicalWorkScope {
+  projectRef?: string;
+  mineOnly?: boolean;
+  query?: string;
+  filter?: RunFilter;
+}
+
+export interface LogicalWorkPage {
+  items: LogicalWork[];
+  total: number;
+  nextPageToken?: string;
+}
+
+export function logicalWorkPath(
+  work: Pick<LogicalWork, "rootRunRef" | "projectRef">,
+  sessionRef?: string,
+  chat = false,
+): string {
+  const path = runPath(work.rootRunRef, work.projectRef);
+  if (sessionRef)
+    return `${path}?chat=1&sessionRef=${encodeURIComponent(sessionRef)}`;
+  return chat ? `${path}?chat=1` : path;
+}
+
+// В каталоге отображаются только авторитетные работы, сгруппированные до поиска и пагинации.
+export async function loadLogicalWorkPage(
+  scope: LogicalWorkScope,
+  pageSize: number,
+  pageToken: string | undefined,
+  signal: AbortSignal,
+): Promise<LogicalWorkPage> {
+  const states = runFilterStates(scope.filter ?? "ALL");
+  const response = await unwrap(
+    listRuns({
+      query: {
+        projectRef: scope.projectRef,
+        query: scope.query || undefined,
+        states,
+        logicalWorksOnly: true,
+        mineOnly: scope.mineOnly || undefined,
+        pageSize,
+        pageToken,
+      },
+      signal: requestSignal(signal),
+    }),
+  );
+  const { works, total, nextPageToken } = response.data;
+  if (
+    !Array.isArray(works) ||
+    !Number.isSafeInteger(total) ||
+    total < works.length ||
+    new Set(works.map((work) => work.rootRunRef)).size !== works.length ||
+    (scope.projectRef &&
+      works.some((work) => work.projectRef !== scope.projectRef)) ||
+    works.some(
+      (work) =>
+        !Array.isArray(work.sessions) ||
+        new Set(work.sessions.map((session) => session.sessionRef)).size !==
+          work.sessions.length,
+    )
+  )
+    throw invalidLogicalWorkPage();
+  return { items: works, total, nextPageToken };
+}
+
+function invalidLogicalWorkPage(): AppProblem {
+  return new AppProblem({
+    status: 502,
+    code: "INVALID_LOGICAL_WORK_PAGE",
+    retryable: true,
+    kind: "unavailable",
+  });
+}
+
+export function useLogicalWorks(
+  owner: () => string,
+  scope: () => LogicalWorkScope,
+  pageSize: () => number,
+  read = loadLogicalWorkPage,
+) {
+  const items = shallowRef<LogicalWork[]>([]);
+  const total = ref<number>();
+  const nextPageToken = ref<string>();
+  const loading = ref(false);
+  const loadingMore = ref(false);
+  const problem = shallowRef<AppProblem>();
+  const ready = ref(false);
+  let currentRequest: AbortController | undefined;
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function clear(): void {
+    currentRequest?.abort();
+    clearTimeout(refreshTimer);
+    items.value = [];
+    total.value = undefined;
+    nextPageToken.value = undefined;
+    ready.value = false;
+    problem.value = undefined;
+    loading.value = false;
+    loadingMore.value = false;
+  }
+
+  async function load(more: boolean, keepWindow = false): Promise<void> {
+    const requestOwner = owner();
+    if (
+      !requestOwner ||
+      (more && (loading.value || loadingMore.value || !nextPageToken.value))
+    )
+      return;
+    currentRequest?.abort();
+    const request = new AbortController();
+    currentRequest = request;
+    const selection = scope();
+    const token = more ? nextPageToken.value : undefined;
+    const selectionKey = JSON.stringify(selection);
+    const active = () =>
+      !request.signal.aborted &&
+      owner() === requestOwner &&
+      JSON.stringify(scope()) === selectionKey;
+    loading.value = !more;
+    loadingMore.value = more;
+    problem.value = undefined;
+    try {
+      const minimum = keepWindow ? items.value.length : 0;
+      const merged = [...(more ? items.value : [])];
+      const seen = new Set(merged.map((work) => work.rootRunRef));
+      const cursors = new Set<string>();
+      const size = pageSize();
+      let cursor = token;
+      let expectedTotal: number | undefined;
+      do {
+        if (cursor) cursors.add(cursor);
+        const page = await read(selection, size, cursor, request.signal);
+        if (!active()) return;
+        if (
+          (page.nextPageToken &&
+            (cursors.has(page.nextPageToken) || page.items.length === 0)) ||
+          merged.length + page.items.length > page.total ||
+          (expectedTotal !== undefined && expectedTotal !== page.total)
+        )
+          throw invalidLogicalWorkPage();
+        for (const work of page.items) {
+          if (seen.has(work.rootRunRef)) throw invalidLogicalWorkPage();
+          seen.add(work.rootRunRef);
+          merged.push(work);
+        }
+        expectedTotal = page.total;
+        cursor = page.nextPageToken;
+      } while (cursor && merged.length < minimum);
+      items.value = merged;
+      total.value = expectedTotal;
+      nextPageToken.value = cursor;
+      ready.value = true;
+    } catch (error) {
+      if (!active()) return;
+      const issue = asProblem(error);
+      if (more && issue.status === 412) {
+        await load(false);
+        return;
+      }
+      if (
+        issue.kind === "forbidden" ||
+        issue.kind === "not-found" ||
+        issue.kind === "unauthorized"
+      )
+        clear();
+      problem.value = issue;
+    } finally {
+      if (active()) {
+        loading.value = false;
+        loadingMore.value = false;
+      }
+    }
+  }
+
+  watch(
+    () => JSON.stringify([owner(), scope()]),
+    () => {
+      clear();
+      void load(false);
+    },
+    { immediate: true },
+  );
+  function invalidate(): void {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+      if (loading.value || loadingMore.value) {
+        invalidate();
+        return;
+      }
+      void load(false, true);
+    }, 400);
+  }
+  onScopeDispose(() => {
+    currentRequest?.abort();
+    clearTimeout(refreshTimer);
+  });
+  return {
+    items,
+    total,
+    nextPageToken,
+    loading,
+    loadingMore,
+    problem,
+    ready,
+    reload: () => load(false, true),
+    loadMore: () => load(true),
+    invalidate,
+  };
+}

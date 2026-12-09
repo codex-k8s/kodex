@@ -37,12 +37,12 @@ RUN command -v curl \
 	&& curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
 		--connect-timeout 15 --max-time 180 \
 		--output /tmp/opencode.tar.gz \
-		https://github.com/anomalyco/opencode/releases/download/v1.19.5/opencode-linux-x64-baseline.tar.gz \
-	&& echo '17c200fd4b2289954cc01552559f9b6d03ec157b2ddfb5eb54144f491656333d  /tmp/opencode.tar.gz' | sha256sum -c - \
+		https://github.com/anomalyco/opencode/releases/download/v2.4.6/opencode-linux-x64-baseline.tar.gz \
+	&& echo 'fea03236fe825c9fcdebe879dc227d88031580656769fb38742ccdd7cce90fa9  /tmp/opencode.tar.gz' | sha256sum -c - \
 	&& mkdir /out \
 	&& tar -xzf /tmp/opencode.tar.gz -C /out -- opencode \
 	&& chmod 0555 /out/opencode \
-	&& test "$(/out/opencode --version)" = '1.19.5' \
+	&& test "$(/out/opencode --version)" = 'opencode v2.4.6' \
 	&& rm -f /tmp/opencode.tar.gz
 
 
@@ -71,7 +71,7 @@ COPY --chmod=0555 --from=build /out/kodex-go-toolchain-guard /usr/local/bin/kode
 COPY --chmod=0555 --from=runner-build /out/kodex-protected/kodex-agent-runner /usr/local/bin/kodex-agent-runner
 
 RUN node --version >/dev/null \
-	&& test "$(OPENCODE_DISABLE_MODELS_FETCH=true OPENCODE_DISABLE_AUTOUPDATE=true opencode --version)" = '1.19.5'
+	&& test "$(OPENCODE_DISABLE_MODELS_FETCH=true OPENCODE_DISABLE_AUTOUPDATE=true opencode --version)" = 'opencode v2.4.6'
 
 ENV HOME=/home/kodex \
 	NPM_CONFIG_CACHE=/home/kodex/.npm \
@@ -285,7 +285,7 @@ RUN set -eu; \
 	playwright --version >/dev/null; \
 	command -v playwright-mcp >/dev/null; \
 	wait-on --version >/dev/null; \
-	test "$(OPENCODE_DISABLE_MODELS_FETCH=true OPENCODE_DISABLE_AUTOUPDATE=true opencode --version)" = '1.19.5'; \
+	test "$(OPENCODE_DISABLE_MODELS_FETCH=true OPENCODE_DISABLE_AUTOUPDATE=true opencode --version)" = 'opencode v2.4.6'; \
 	npm cache clean --force; \
 	rm -rf /var/lib/apt/lists/* /root/.cache
 

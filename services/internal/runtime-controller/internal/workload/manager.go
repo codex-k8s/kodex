@@ -856,6 +856,7 @@ func (manager *Manager) baseInput(revision *controlplanev1.RuntimeRevisionSnapsh
 	input := runtimecontract.RunnerInput{
 		Schema: runtimecontract.RunnerInputSchemaV10, Mode: mode, WorkloadInstance: manager.config.ControllerPodUID,
 		RootInitiatorRef: revision.GetRootInitiatorRef(), OrganizationRef: revision.GetOrganizationRef(),
+		WorkMessagePump:    revision.GetWorkMessagePump(),
 		RuntimeRevisionRef: revision.GetRef(), RuntimeRevisionVersion: revision.GetVersion(), RuntimeRevisionDigest: revision.GetRevisionDigest(),
 		ImageReference: revision.GetImageReference(), ImageManifestDigest: revision.GetImageManifestDigest(),
 		EnvironmentImage: runtimecontract.RuntimeEnvironmentImage{

@@ -1,0 +1,368 @@
+package platform
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+)
+
+// TestCoordinatorWorkMessageResumeComponent uses real PostgreSQL owner claims to prove a finished
+// manager and its employee can receive one broadcast without re-running the published process.
+// TestCoordinatorWorkMessageResumeComponent через PostgreSQL проверяет общую доставку завершившимся
+// координатору и сотруднику без повторного запуска опубликованных этапов.
+func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 80*time.Second)
+	defer cancel()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	_, service, owner, worker, err := newRunComponentFixture(t, ctx, pool, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execute := func(kind command.Kind, actor value.Principal, key string, payload any, version *int64) command.Result {
+		t.Helper()
+		result, err := service.Execute(ctx, command.Command{Kind: kind, Principal: actor,
+			Mutation: value.Mutation{IdempotencyKey: "chat-coordinator-" + key, ExpectedVersion: version}, Payload: payload})
+		if err != nil {
+			t.Fatalf("execute %s: %v", kind, err)
+		}
+		return result
+	}
+	project := execute(command.CreateProject, owner, "project", command.ProjectInput{Name: "Coordinator chat fixture", Language: "en"}, nil).Project
+	manager := createLifecycleAgent(t, ctx, service, owner, project.Ref, "chat-pinned-manager", "Manager")
+	specialist := createLifecycleAgent(t, ctx, service, owner, project.Ref, "chat-pinned-specialist", "Specialist")
+	manager = *execute(command.ChangeAgentCapability, owner, "allow-delegation", command.AgentBindingInput{
+		AgentRef: manager.Ref, BindingRef: "platform.run.delegate", Enabled: true,
+	}, &manager.Version).Agent
+	publish := func(key, mode string) *entity.Workflow {
+		t.Helper()
+		draft := entity.WorkflowVersion{ExecutionMode: mode, Name: "Workflow " + key, Purpose: "One bounded report",
+			CoordinatorAgentRef: manager.Ref, Concurrency: 1, TimeoutSeconds: 240, CompletionCriteria: "Report exists",
+			ResultSchema: map[string]any{}, Steps: []entity.WorkflowStep{{Key: "report", Position: 1, Name: "Report",
+				AgentRef: specialist.Ref, Instructions: "Prepare the report", ExpectedResult: "A report", TimeoutSeconds: 120}}}
+		if mode == "SERVER_DAG_V1" {
+			draft.Steps[0].RequiredCapabilityKeys = []string{runtimecontract.ArtifactCapability}
+			draft.Steps[0].ResultRequirements = []entity.WorkflowResultRequirement{{Key: "report", Kind: "ARTIFACT", FileName: "report.md", MediaType: "text/markdown"}}
+		}
+		workflow := execute(command.CreateWorkflow, owner, key+"-create", command.WorkflowInput{ProjectRef: project.Ref,
+			Name: draft.Name, Purpose: draft.Purpose, CoordinatorAgentRef: manager.Ref, Draft: &draft}, nil).Workflow
+		workflow = execute(command.ValidateWorkflow, owner, key+"-validate", command.WorkflowInput{Ref: workflow.Ref}, &workflow.Version).Workflow
+		return execute(command.PublishWorkflow, owner, key+"-publish", command.WorkflowInput{Ref: workflow.Ref}, &workflow.Version).Workflow
+	}
+	launch := func(key string, workflow *entity.Workflow) *entity.Run {
+		t.Helper()
+		return execute(command.LaunchRun, owner, key, command.LaunchRunInput{ProjectRef: project.Ref,
+			Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}, Task: "Create one report."}, nil).Run
+	}
+	leaseInput := func(row map[string]any) command.LeaseInput {
+		return command.LeaseInput{LeaseRef: stringMap(row, "leaseRef"), Fence: stringMap(row, "fence"), Generation: runtimeRevisionMapInt64(row, "generation")}
+	}
+	workflow := publish("coordinated", "MANAGER_DRIVEN")
+	root := launch("launch-coordinated", workflow)
+	managerLease := claimComponentExecution(t, ctx, service, worker, root.Ref, "chat-pinned-manager")
+	pin := leaseInput(managerLease)
+	child := execute(command.DelegateExecution, worker, "delegate-report", command.DelegateInput{
+		LeaseRef: pin.LeaseRef, Fence: pin.Fence, Generation: pin.Generation, TargetAgentRef: specialist.Ref,
+		WorkflowStepKey: "report", Task: "Write one synthetic report.",
+	}, nil).Run
+	childLease := claimComponentExecution(t, ctx, service, worker, child.Ref, "chat-pinned-specialist")
+	completeClaimedExecution(t, ctx, service, worker, managerLease, "chat-pinned-manager-done", false)
+	completeClaimedExecution(t, ctx, service, worker, childLease, "chat-pinned-specialist-done", false)
+	callback := claimComponentExecution(t, ctx, service, worker, root.Ref, "chat-pinned-manager-callback")
+	completeClaimedExecution(t, ctx, service, worker, callback, "chat-pinned-callback-done", false)
+	before, originalGraph, err := service.GetRunGraph(ctx, owner, root.Ref)
+	if err != nil || before.State != "SUCCEEDED" {
+		t.Fatalf("original workflow did not complete: %v state=%s", err, before.State)
+	}
+	send := func(key, rootRef string, sessions ...string) entity.WorkMessage {
+		t.Helper()
+		message, err := service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: key}, platformrepo.WorkMessageInput{
+			RunRef: rootRef, Mode: "STEER", Text: "Summarize what you already did.", SessionRefs: sessions,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return message
+	}
+	message := send("coordinator-broadcast", root.Ref, root.SessionRef, child.SessionRef)
+	if len(message.Recipients) != 2 || message.Recipients[0].State != "ACCEPTED" || message.Recipients[1].State != "ACCEPTED" {
+		t.Fatalf("broadcast did not accept both finished sessions: %+v", message.Recipients)
+	}
+	if replay := send("coordinator-broadcast", root.Ref, child.SessionRef, root.SessionRef); replay.Ref != message.Ref {
+		t.Fatal("broadcast retry created a new logical message")
+	}
+	claimWorker, recordWorker, authorizeWorker := worker, worker, worker
+	claimWorker.Permission = "platform.runtime.session-deliveries.claim"
+	recordWorker.Permission = "platform.runtime.session-deliveries.record"
+	authorizeWorker.Permission = "platform.runtime.session-deliveries.authorize"
+	for index := 0; index < 2; index++ {
+		items := execute(command.ClaimExecution, worker, fmt.Sprintf("message-%d", index), command.LeaseInput{WorkloadInstance: "coordinator-chat", Limit: 1}, nil).RuntimeItems
+		if len(items) != 1 || items[0]["workMessagePump"] != true || items[0]["nativeSession"] == nil {
+			t.Fatalf("missing resumable pump lease at recipient %d", index)
+		}
+		item := items[0]
+		if stringMap(item, "sessionRef") == root.SessionRef {
+			delegates, _ := json.Marshal(item["delegationTargets"])
+			capabilities, _ := json.Marshal(item["capabilities"])
+			pumpRef := stringMap(item, "runRef")
+			_, graph, err := service.GetRunGraph(ctx, owner, pumpRef)
+			ownedNodes := 0
+			for _, node := range graph.Nodes {
+				if node.RunRef == pumpRef {
+					ownedNodes++
+				}
+			}
+			if err != nil || ownedNodes != 2 || stringMap(item, "agentRef") != manager.Ref || string(delegates) != "[]" || string(capabilities) != "[]" {
+				t.Fatalf("coordinator continuation inherited workflow authority or steps: %v owned_nodes=%d", err, ownedNodes)
+			}
+		}
+		intent, err := service.ClaimSessionDelivery(ctx, claimWorker, leaseInput(item))
+		if err != nil || intent == nil || intent.Text != message.Text || intent.ReadbackOnly {
+			t.Fatalf("immutable delivery was unavailable: %v", err)
+		}
+		if err := service.AuthorizeSessionDeliveries(ctx, authorizeWorker, leaseInput(item), "MODEL", []string{intent.NativeID}); err != nil {
+			t.Fatal(err)
+		}
+		if err := service.RecordSessionDelivery(ctx, recordWorker, leaseInput(item), runtimecontract.SessionDeliveryReceipt{
+			Ref: intent.Ref, ClaimToken: intent.ClaimToken, NativeID: intent.NativeID, State: "DELIVERED",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		completeClaimedExecution(t, ctx, service, worker, item, fmt.Sprintf("chat-pinned-pump-%d", index), false)
+	}
+	after, graph, err := service.GetRunGraph(ctx, owner, root.Ref)
+	if err != nil || after.State != "SUCCEEDED" || len(graph.Nodes) != len(originalGraph.Nodes) {
+		t.Fatalf("chat modified the finished business run: %v", err)
+	}
+	works, total, _, err := service.ListLogicalWorks(ctx, owner, query.Filter{ProjectRef: project.Ref})
+	if err != nil || total != 1 || len(works) != 1 || works[0].RootRunRef != root.Ref || len(works[0].Sessions) != 2 {
+		t.Fatalf("chat pumps did not retain both sessions under one work: %v total=%d", err, total)
+	}
+	specialist = *execute(command.ChangeAgentCapability, owner, "allow-report-artifact", command.AgentBindingInput{
+		AgentRef: specialist.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true,
+	}, &specialist.Version).Agent
+	server := launch("launch-server", publish("server", "SERVER_DAG_V1"))
+	serverWorks, count, _, err := service.ListLogicalWorks(ctx, owner, query.Filter{ProjectRef: project.Ref, ResourceRef: server.Ref})
+	if err != nil || len(serverWorks) != 1 || count != 1 || serverWorks[0].RootRunRef != server.Ref {
+		t.Fatalf("technical session exclusion lost the logical work: %v count=%d", err, count)
+	}
+	if len(serverWorks[0].Sessions) != 1 || serverWorks[0].Sessions[0].SessionRef == server.SessionRef || serverWorks[0].Sessions[0].AgentRef != specialist.Ref {
+		t.Fatal("server-driven work did not expose only its real employee session")
+	}
+	_, err = service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: "server-technical-root"}, platformrepo.WorkMessageInput{
+		RunRef: server.Ref, Mode: "STEER", Text: "Summarize what you already did.", SessionRefs: []string{server.SessionRef},
+	})
+	if !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("technical server root acquired a delivery: %v", err)
+	}
+}
+
+// TestWorkMessageResumeComponent exercises durable unclaimed recovery, explicit idle pause and
+// resume, and idempotent multi-recipient terminal continuation through actual owner leases.
+// TestWorkMessageResumeComponent проверяет восстановление невыданной доставки, явную паузу
+// и возобновление, идемпотентное продолжение завершившихся адресатов через настоящие аренды.
+func TestWorkMessageResumeComponent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 80*time.Second)
+	defer cancel()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	_, service, owner, worker, err := newRunComponentFixture(t, ctx, pool, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execute := func(kind command.Kind, actor value.Principal, key string, payload any, version *int64) command.Result {
+		t.Helper()
+		result, err := service.Execute(ctx, command.Command{Kind: kind, Principal: actor,
+			Mutation: value.Mutation{IdempotencyKey: "chat-resume-" + key, ExpectedVersion: version}, Payload: payload})
+		if err != nil {
+			t.Fatalf("execute %s: %v", kind, err)
+		}
+		return result
+	}
+	project := execute(command.CreateProject, owner, "project", command.ProjectInput{Name: "Resume fixture", Language: "en"}, nil).Project
+	manager := createLifecycleAgent(t, ctx, service, owner, project.Ref, "chat-resume-lead", "Lead")
+	specialist := createLifecycleAgent(t, ctx, service, owner, project.Ref, "chat-resume-specialist", "Specialist")
+	manager = *execute(command.ChangeAgentCapability, owner, "delegate-permission", command.AgentBindingInput{
+		AgentRef: manager.Ref, BindingRef: "platform.run.delegate", Enabled: true,
+	}, &manager.Version).Agent
+	root := execute(command.LaunchRun, owner, "root", command.LaunchRunInput{
+		ProjectRef: project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: manager.Ref}, Task: "Start the bounded fixture.",
+	}, nil).Run
+	leaseInput := func(row map[string]any) command.LeaseInput {
+		return command.LeaseInput{LeaseRef: stringMap(row, "leaseRef"), Fence: stringMap(row, "fence"), Generation: runtimeRevisionMapInt64(row, "generation")}
+	}
+	rootLease := claimComponentExecution(t, ctx, service, worker, root.Ref, "chat-resume-root")
+	pin := leaseInput(rootLease)
+	child := execute(command.DelegateExecution, worker, "delegate", command.DelegateInput{
+		LeaseRef: pin.LeaseRef, Fence: pin.Fence, Generation: pin.Generation,
+		TargetAgentRef: specialist.Ref, Task: "Provide a bounded result.",
+	}, nil).Run
+	childLease := claimComponentExecution(t, ctx, service, worker, child.Ref, "chat-resume-child")
+	send := func(key, mode, body string, sessions ...string) entity.WorkMessage {
+		t.Helper()
+		message, err := service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: "chat-resume-message-" + key},
+			platformrepo.WorkMessageInput{RunRef: root.Ref, Mode: mode, Text: body, SessionRefs: sessions})
+		if err != nil {
+			t.Fatalf("send %s: %v", key, err)
+		}
+		return message
+	}
+	queued := send("recover", "QUEUE", "Recover this unclaimed revision.", root.SessionRef)
+	completeClaimedExecution(t, ctx, service, worker, childLease, "chat-resume-child-complete", false)
+	completeClaimedExecution(t, ctx, service, worker, rootLease, "chat-resume-root-complete", false)
+	callbackLease := claimComponentExecution(t, ctx, service, worker, root.Ref, "chat-resume-delegation-callback")
+	if callbackLease["workMessagePump"] == true {
+		t.Fatal("automatic chat recovery displaced the existing callback turn")
+	}
+	completeClaimedExecution(t, ctx, service, worker, callbackLease, "chat-resume-delegation-callback-complete", false)
+	claimWorker := worker
+	claimWorker.Permission = "platform.runtime.session-deliveries.claim"
+	recordWorker := worker
+	recordWorker.Permission = "platform.runtime.session-deliveries.record"
+	authorizeWorker := worker
+	authorizeWorker.Permission = "platform.runtime.session-deliveries.authorize"
+	claimPump := func(key, expectedSession string) map[string]any {
+		t.Helper()
+		rows := execute(command.ClaimExecution, worker, key, command.LeaseInput{WorkloadInstance: "chat-resume-fixture", Limit: 1}, nil).RuntimeItems
+		if len(rows) != 1 {
+			t.Fatalf("claim %s lacked exact private continuation: count=%d", key, len(rows))
+		}
+		if stringMap(rows[0], "sessionRef") != expectedSession || rows[0]["workMessagePump"] != true || rows[0]["nativeSession"] == nil {
+			t.Fatalf("claim %s continued an unexpected execution: session_match=%t pump=%t checkpoint=%t", key,
+				stringMap(rows[0], "sessionRef") == expectedSession, rows[0]["workMessagePump"] == true, rows[0]["nativeSession"] != nil)
+		}
+		return rows[0]
+	}
+	receive := func(row map[string]any, text string) *runtimecontract.SessionDeliveryIntent {
+		t.Helper()
+		intent, err := service.ClaimSessionDelivery(ctx, claimWorker, leaseInput(row))
+		if err != nil || intent == nil || intent.Text != text || intent.ReadbackOnly {
+			t.Fatalf("claim exact durable message: %v", err)
+		}
+		return intent
+	}
+	ack := func(row map[string]any, intent *runtimecontract.SessionDeliveryIntent) {
+		t.Helper()
+		state := runtimecontract.SessionDeliveryReceipt{
+			Ref: intent.Ref, ClaimToken: intent.ClaimToken, NativeID: intent.NativeID, State: "DELIVERED",
+		}
+		if err := service.RecordSessionDelivery(ctx, recordWorker, leaseInput(row), state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recovered := claimPump("recover-next", root.SessionRef)
+	intent := receive(recovered, queued.Text)
+	if intent.Mode != "QUEUE" {
+		t.Fatal("automatic recovery changed the immutable delivery mode")
+	}
+	if err := service.AuthorizeSessionDeliveries(ctx, authorizeWorker, leaseInput(recovered), "RESUME", []string{intent.NativeID}); err != nil {
+		t.Fatalf("authorize exact checkpointed batch: %v", err)
+	}
+	if err := service.AuthorizeSessionDeliveries(ctx, authorizeWorker, leaseInput(recovered), "MODEL", []string{intent.NativeID, "msg_" + strings.Repeat("d", 64)}); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("unknown native ID did not reject the entire batch: %v", err)
+	}
+	ack(recovered, intent)
+	completeClaimedExecution(t, ctx, service, worker, recovered, "chat-resume-recovered-complete", false)
+
+	fanout := send("fanout", "STEER", "Continue this work in both sessions.", root.SessionRef, child.SessionRef)
+	replay := send("fanout", "STEER", fanout.Text, child.SessionRef, root.SessionRef)
+	if len(fanout.Recipients) != 2 || fanout.Ref != replay.Ref {
+		t.Fatal("terminal broadcast lost its recipients or replay identity")
+	}
+	stopped := send("stop", "STOP", "", child.SessionRef)
+	if len(stopped.Recipients) != 1 || stopped.Recipients[0].State != "STOPPED" {
+		t.Fatal("queued session was not paused before a lease")
+	}
+	parentPump := claimPump("fanout-lead", root.SessionRef)
+	ack(parentPump, receive(parentPump, fanout.Text))
+	completeClaimedExecution(t, ctx, service, worker, parentPump, "chat-resume-parent-complete", false)
+	if idle := execute(command.ClaimExecution, worker, "paused", command.LeaseInput{WorkloadInstance: "chat-resume-fixture", Limit: 1}, nil); len(idle.RuntimeItems) != 0 {
+		t.Fatal("scheduler issued a lease while the selected session was paused")
+	}
+	resumed := send("resume", "RESUME", "", child.SessionRef)
+	if len(resumed.Recipients) != 1 || resumed.Recipients[0].State != "RESUMED" || resumed.Text != "" {
+		t.Fatal("explicit resume did not reenable the pending queue")
+	}
+	childPump := claimPump("fanout-specialist", child.SessionRef)
+	ack(childPump, receive(childPump, fanout.Text))
+	completeClaimedExecution(t, ctx, service, worker, childPump, "chat-resume-specialist-complete", false)
+	works, total, _, err := service.ListLogicalWorks(ctx, owner, query.Filter{ProjectRef: project.Ref})
+	if err != nil || len(works) != 1 || total != 1 || works[0].RootRunRef != root.Ref ||
+		len(works[0].Sessions) != 2 || len(works[0].ExecutionRootRefs) != 4 {
+		t.Fatalf("technical deliveries changed the logical work tree: count=%d err=%v", total, err)
+	}
+
+	pending := send("idle-cancel", "QUEUE", "Keep this delivery pending.", root.SessionRef)
+	pendingPump := claimPump("idle-cancel-claim", root.SessionRef)
+	pendingIntent := receive(pendingPump, pending.Text)
+	if err := service.RecordSessionDelivery(ctx, recordWorker, leaseInput(pendingPump), runtimecontract.SessionDeliveryReceipt{
+		Ref: pendingIntent.Ref, NativeID: pendingIntent.NativeID, ClaimToken: pendingIntent.ClaimToken, State: "ADMITTED",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() entity.WorkMessage {
+		t.Helper()
+		messages, err := service.ListWorkMessages(ctx, owner, query.Filter{ResourceRef: root.Ref, Limit: 20})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, message := range messages {
+			if message.Ref == pending.Ref && len(message.Recipients) == 1 {
+				return message
+			}
+		}
+		t.Fatal("original delivery disappeared from work history")
+		return entity.WorkMessage{}
+	}
+	admitted := read()
+	cancelMutation := value.Mutation{IdempotencyKey: "chat-resume-idle-cancel", ExpectedVersion: &admitted.Version}
+	requested, err := service.CancelWorkMessage(ctx, owner, cancelMutation, root.Ref, pending.Ref)
+	if err != nil || len(requested.Recipients) != 1 || requested.Recipients[0].State != "CANCEL_PENDING" {
+		t.Fatalf("claimed cancellation must wait for native evidence: %v", err)
+	}
+	assertIdle := func(key string, version int64, state, reason string) {
+		t.Helper()
+		result := execute(command.ClaimExecution, worker, key, command.LeaseInput{WorkloadInstance: "chat-resume-fixture", Limit: 1}, nil)
+		if len(result.RuntimeItems) != 0 {
+			t.Fatal("cancellation reconciliation created an execution")
+		}
+		actual := read()
+		if actual.Version != version || actual.Recipients[0].State != state || actual.Recipients[0].Reason != reason {
+			t.Fatalf("cancellation readback: version=%d state=%s reason=%s", actual.Version, actual.Recipients[0].State, actual.Recipients[0].Reason)
+		}
+	}
+	setPendingAge := func(seconds int) {
+		t.Helper()
+		tag, err := pool.Exec(ctx, `UPDATE control_plane.work_message_deliveries
+SET poll_after=clock_timestamp()-$2::integer*interval '1 second'
+WHERE ref=$1 AND state='CANCEL_PENDING'`, pendingIntent.Ref, seconds)
+		if err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("set cancellation clock in fixture: %v", err)
+		}
+	}
+	setPendingAge(workMessageIdleCancelGraceSeconds + 1)
+	assertIdle("idle-cancel-exact-live-lease", requested.Version, "CANCEL_PENDING", "")
+	completeClaimedExecution(t, ctx, service, worker, pendingPump, "chat-resume-idle-cancel-writer-complete", false)
+	setPendingAge(0)
+	assertIdle("idle-cancel-within-grace", requested.Version, "CANCEL_PENDING", "")
+	setPendingAge(workMessageIdleCancelGraceSeconds + 1)
+	assertIdle("idle-cancel-reconcile", requested.Version+1, "FAILED", runtimecontract.SessionDeliveryCancelOutcomeUnknown)
+	assertIdle("idle-cancel-after-reconcile", requested.Version+1, "FAILED", runtimecontract.SessionDeliveryCancelOutcomeUnknown)
+	replayedCancel, err := service.CancelWorkMessage(ctx, owner, cancelMutation, root.Ref, pending.Ref)
+	if err != nil || replayedCancel.Ref != pending.Ref || replayedCancel.Version != requested.Version+1 ||
+		len(replayedCancel.Recipients) != 1 || replayedCancel.Recipients[0].Reason != runtimecontract.SessionDeliveryCancelOutcomeUnknown {
+		t.Fatalf("idempotent cancellation lost the reconciled outcome: %v", err)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
@@ -270,13 +271,19 @@ func (repository *Repository) prepareAssistantPlanDraftTx(ctx context.Context, t
 	if err != nil {
 		return assistantPlanDraftPrepared{}, err
 	}
-	for _, operation := range operations {
+	for index, operation := range operations {
 		planned, err := assistantOperationCommand(operation)
 		if err != nil {
 			return assistantPlanDraftPrepared{}, err
 		}
 		if err := repository.authorizeAssistantPreparedOperation(ctx, tx, scope, operation, planned); err != nil {
 			return assistantPlanDraftPrepared{}, err
+		}
+		if planned.Kind == command.LaunchRun {
+			operations[index], err = pinAssistantWorkflowLaunch(ctx, tx, scope, operation, planned.Payload.(command.LaunchRunInput))
+			if err != nil {
+				return assistantPlanDraftPrepared{}, err
+			}
 		}
 		if operation.Type == createProjectFileRevision {
 			matches, err := repository.assistantFileRevisionSnapshotMatches(ctx, tx, scope, operation)
@@ -544,7 +551,11 @@ func (repository *Repository) validateAssistantPlan(ctx context.Context, tx pgx.
 				if errors.As(readinessErr, &credentials) {
 					return commandOutcome{}, readinessErr
 				}
-				problems = append(problems, fmt.Sprintf("operation-%d-runtime-unavailable", index+1))
+				if errors.Is(readinessErr, errs.ErrVersionMismatch) {
+					problems = append(problems, fmt.Sprintf("operation-%d-version-conflict", index+1))
+				} else {
+					problems = append(problems, fmt.Sprintf("operation-%d-runtime-unavailable", index+1))
+				}
 				continue
 			}
 		}
@@ -733,10 +744,16 @@ func (repository *Repository) validateAssistantLaunchReadiness(
 			&workflowVersionDigest, &coordinatorRef, &coordinatorName); err != nil {
 			return errs.ErrConflict
 		}
+		if !assistantWorkflowLaunchRevisionMatches(payload, workflowVersionRef) {
+			return errs.ErrVersionMismatch
+		}
 		var workflowVersion entity.WorkflowVersion
 		if json.Unmarshal(workflowSpec, &workflowVersion) != nil || !validWorkflowVersion(workflowVersion) ||
 			workflowVersion.CoordinatorAgentRef != coordinatorRef {
 			return errs.ErrConflict
+		}
+		if !validWorkflowRunInput(workflowVersion.Inputs, payload.Input) {
+			return errs.ErrInvalid
 		}
 		targetAgentRefs = append(targetAgentRefs, coordinatorRef)
 		personalWorkflow = &workflowVersion
@@ -768,7 +785,7 @@ func (repository *Repository) validateAssistantLaunchReadiness(
 	if payload.SessionRef != "" {
 		var sessionID string
 		err := tx.QueryRow(ctx, queryCommandsLaunchrunSelectSessionsOrganizationIdProjectIdRef,
-			scope.organizationID, projectID, payload.SessionRef, payload.Target.Type, payload.Target.Ref, personalSubjectID).Scan(&sessionID)
+			scope.organizationID, projectID, payload.SessionRef, payload.Target.Type, payload.Target.Ref, personalSubjectID, runtimecontract.OpenCodeVersion).Scan(&sessionID)
 		if err != nil {
 			return errs.ErrConflict
 		}

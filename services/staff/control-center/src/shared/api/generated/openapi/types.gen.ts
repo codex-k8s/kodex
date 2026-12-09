@@ -1184,6 +1184,10 @@ export type SystemSttConfiguration = {
 };
 
 export type Project = {
+    /**
+     * Относительный маршрут точной разрешённой версии иконки.
+     */
+    iconContentPath?: string;
     ref: OpaqueRef;
     version: number;
     name: string;
@@ -1407,6 +1411,10 @@ export type AgentAvatar = {
     artifactRef?: OpaqueRef;
     artifactRevision?: number;
     contentPath: string;
+};
+
+export type ChatResourceIconInput = {
+    artifactRef?: OpaqueRef;
 };
 
 export type AgentAvatarInput = {
@@ -2350,7 +2358,7 @@ export type ProviderModelCatalogStatus = {
 export type ProviderDefinition = {
     managedBy?: 'git';
     sourceRevision?: string;
-    engineVersion?: '1.19.5';
+    engineVersion?: '2.4.6';
     runtimePolicies?: Array<ModelExecutionPolicy>;
     key: string;
     name: string;
@@ -3368,6 +3376,10 @@ export type WorkflowStepInput = {
 };
 
 export type Workflow = {
+    /**
+     * Относительный маршрут точной разрешённой версии иконки.
+     */
+    iconContentPath?: string;
     executionMode?: 'MANAGER_DRIVEN' | 'SERVER_DAG_V1';
     /**
      * Явная опубликованная политика upstream rework только для SERVER_DAG_V1; отсутствие сохраняет прежний recovery.
@@ -3777,7 +3789,7 @@ export type RunToolCall = {
     revision?: number;
     durationMs: number;
     safeResult: string;
-    auditRef: OpaqueRef;
+    auditRef?: OpaqueRef;
 };
 
 export type RunGraph = {
@@ -3794,7 +3806,7 @@ export type RunGraph = {
 export type RunSessionReadiness = {
     sessionRef: OpaqueRef;
     storageState: 'INITIALIZING' | 'UNTRACKED' | 'LIVE' | 'SNAPSHOT_READY' | 'SNAPSHOTTING' | 'DELETE_PVC_READY' | 'ARCHIVED' | 'RESTORE_READY' | 'RESTORING' | 'ERROR' | 'PURGED';
-    reason: 'STORAGE_NOT_LIVE' | 'SESSION_ACCOUNT_UNAVAILABLE' | 'EARLIER_EXECUTION' | 'NO_SESSION_BLOCKER';
+    reason: 'STORAGE_NOT_LIVE' | 'SESSION_ACCOUNT_UNAVAILABLE' | 'EARLIER_EXECUTION' | 'NO_SESSION_BLOCKER' | 'UNSUPPORTED_NATIVE_VERSION' | 'DEFAULT_ROLE_IMAGE_STALE';
     latestArchiveTask?: RunSessionArchiveTask;
 };
 
@@ -3861,6 +3873,10 @@ export type RunInput = {
     projectRef: OpaqueRef;
     targetRef: OpaqueRef;
     targetType: 'AGENT' | 'WORKFLOW';
+    /**
+     * Опубликованная редакция схемы, показанная человеку при запуске Процесса.
+     */
+    expectedWorkflowRevisionRef?: OpaqueRef;
     title?: string;
     task: string;
     input?: {
@@ -3884,11 +3900,93 @@ export type TurnInput = {
     notificationSelection?: RunNotificationSelection;
 };
 
+export type WorkMessageMode = 'STEER' | 'QUEUE' | 'INTERRUPT' | 'STOP' | 'RESUME';
+
+export type WorkMessage = {
+    ref: OpaqueRef;
+    rootRunRef: OpaqueRef;
+    sequence: number;
+    version: number;
+    authorName: string;
+    text?: string;
+    mode: WorkMessageMode;
+    createdAt: string;
+    recipients: Array<WorkMessageRecipient>;
+    mine: boolean;
+    attachmentSetRef?: OpaqueRef;
+};
+
+export type WorkMessageAttachmentPreflight = {
+    reason?: string;
+    recipients: Array<WorkMessageRecipient>;
+};
+
+export type WorkMessageRecipient = {
+    sessionRef: OpaqueRef;
+    title: string;
+    state: 'ACCEPTED' | 'WAIT_STEP' | 'WAIT_TASK' | 'DELIVERED' | 'FAILED' | 'CANCEL_PENDING' | 'CANCELLED' | 'STOPPED' | 'RESUMED';
+    reason?: string;
+};
+
+export type ChatPinKind = 'PROJECT' | 'AGENT' | 'WORKFLOW' | 'WORK' | 'SESSION' | 'PROJECT_AGENTS' | 'PROJECT_WORKFLOWS' | 'PROJECT_WORKS' | 'WORK_SESSIONS';
+
+export type ChatPinIdentity = {
+    kind: ChatPinKind;
+    ref: OpaqueRef;
+    projectRef?: OpaqueRef;
+    workRef?: OpaqueRef;
+};
+
+export type ChatPin = {
+    kind: ChatPinKind;
+    ref: OpaqueRef;
+    projectRef?: OpaqueRef;
+    workRef?: OpaqueRef;
+    title: string;
+    projectName?: string;
+};
+
+export type ChatPinPage = {
+    items: Array<ChatPin>;
+    version: number;
+};
+
 export type RunPage = {
     items: Array<Run>;
+    works?: Array<LogicalWork>;
     total: number;
     nextPageToken?: string;
 };
+
+export type LogicalWork = {
+    rootRunRef: OpaqueRef;
+    latestRunRef: OpaqueRef;
+    executionRootRefs: Array<OpaqueRef>;
+    projectRef?: OpaqueRef;
+    title: string;
+    state: LogicalWorkRunState;
+    target: RunTarget;
+    initiatorName: string;
+    source: 'CONTROL_CENTER' | 'SYSTEM_ASSISTANT' | 'SCHEDULE' | 'INTEGRATION' | 'AGENT_DELEGATION' | 'MATTERMOST';
+    lastUsedAt: string;
+    sessions: Array<LogicalWorkSession>;
+};
+
+export type LogicalWorkSession = {
+    sessionRef: OpaqueRef;
+    runRef: OpaqueRef;
+    agentRef?: OpaqueRef;
+    title: string;
+    state: LogicalWorkRunState;
+    lastUsedAt: string;
+    paused?: boolean;
+    /**
+     * Время последнего доступного сообщения сотрудника или помощника в этой сессии.
+     */
+    lastMessageAt?: string;
+};
+
+export type LogicalWorkRunState = 'QUEUED' | 'RUNNING' | 'WAITING_HUMAN' | 'CANCELLING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED';
 
 export type RunEventPage = {
     items: Array<RunEvent>;
@@ -6236,6 +6334,7 @@ export type RunWorkspaceWritable = {
 
 export type RunPageWritable = {
     items: Array<RunWritable>;
+    works?: Array<LogicalWork>;
     total: number;
     nextPageToken?: string;
 };
@@ -6909,6 +7008,71 @@ export type ListTrashedProjectsResponses = {
 };
 
 export type ListTrashedProjectsResponse = ListTrashedProjectsResponses[keyof ListTrashedProjectsResponses];
+
+export type SetProjectIconData = {
+    body: ChatResourceIconInput;
+    headers: {
+        'If-Match': string;
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/icon';
+};
+
+export type SetProjectIconErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type SetProjectIconError = SetProjectIconErrors[keyof SetProjectIconErrors];
+
+export type SetProjectIconResponses = {
+    /**
+     * Текущее состояние ресурса после изменения иконки
+     */
+    200: Project;
+};
+
+export type SetProjectIconResponse = SetProjectIconResponses[keyof SetProjectIconResponses];
+
+export type SetWorkflowIconData = {
+    body: ChatResourceIconInput;
+    headers: {
+        'If-Match': string;
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        workflowRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/workflows/{workflowRef}/icon';
+};
+
+export type SetWorkflowIconErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type SetWorkflowIconError = SetWorkflowIconErrors[keyof SetWorkflowIconErrors];
+
+export type SetWorkflowIconResponses = {
+    /**
+     * Текущее состояние ресурса после изменения иконки
+     */
+    200: Workflow;
+};
+
+export type SetWorkflowIconResponse = SetWorkflowIconResponses[keyof SetWorkflowIconResponses];
 
 export type TrashProjectData = {
     body?: never;
@@ -12545,6 +12709,63 @@ export type CommandWorkflowResponses = {
 
 export type CommandWorkflowResponse = CommandWorkflowResponses[keyof CommandWorkflowResponses];
 
+export type ListChatPinsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/chat/pins';
+};
+
+export type ListChatPinsErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ListChatPinsError = ListChatPinsErrors[keyof ListChatPinsErrors];
+
+export type ListChatPinsResponses = {
+    /**
+     * Закрепления пользователя
+     */
+    200: ChatPinPage;
+};
+
+export type ListChatPinsResponse = ListChatPinsResponses[keyof ListChatPinsResponses];
+
+export type ReplaceChatPinsData = {
+    body: {
+        items: Array<ChatPinIdentity>;
+    };
+    headers: {
+        'If-Match': string;
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/chat/pins';
+};
+
+export type ReplaceChatPinsErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ReplaceChatPinsError = ReplaceChatPinsErrors[keyof ReplaceChatPinsErrors];
+
+export type ReplaceChatPinsResponses = {
+    /**
+     * Сохранённые закрепления
+     */
+    200: ChatPinPage;
+};
+
+export type ReplaceChatPinsResponse = ReplaceChatPinsResponses[keyof ReplaceChatPinsResponses];
+
 export type ListRunsData = {
     body?: never;
     path?: never;
@@ -12554,6 +12775,18 @@ export type ListRunsData = {
         pageSize?: number;
         pageToken?: string;
         resumableSessionsOnly?: boolean;
+        /**
+         * Возвращает логические работы в works и пустой items. Несовместимо с resumableSessionsOnly.
+         */
+        logicalWorksOnly?: boolean;
+        /**
+         * Отбирает работы, инициатором которых является текущий пользователь.
+         */
+        mineOnly?: boolean;
+        /**
+         * Точная ссылка на доступный запуск. Сервер возвращает логическую работу этого запуска. Параметр передаётся без поиска, фильтров и курсора.
+         */
+        workRef?: OpaqueRef;
         /**
          * Только вместе с targetRef в resumable режиме; без пары каталог охватывает все доступные targets.
          */
@@ -12728,6 +12961,142 @@ export type GetRunGraphResponses = {
 
 export type GetRunGraphResponse = GetRunGraphResponses[keyof GetRunGraphResponses];
 
+export type ListWorkMessagesData = {
+    body?: never;
+    path: {
+        runRef: OpaqueRef;
+    };
+    query?: {
+        afterSequence?: number;
+        limit?: number;
+    };
+    url: '/api/v1/runs/{runRef}/messages';
+};
+
+export type ListWorkMessagesErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ListWorkMessagesError = ListWorkMessagesErrors[keyof ListWorkMessagesErrors];
+
+export type ListWorkMessagesResponses = {
+    /**
+     * Отправленные сообщения и состояние адресатов
+     */
+    200: {
+        items: Array<WorkMessage>;
+    };
+};
+
+export type ListWorkMessagesResponse = ListWorkMessagesResponses[keyof ListWorkMessagesResponses];
+
+export type SendWorkMessageData = {
+    body: {
+        mode: WorkMessageMode;
+        text?: string;
+        attachmentSetRef?: OpaqueRef;
+        sessionRefs?: Array<OpaqueRef>;
+    };
+    headers: {
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        runRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/runs/{runRef}/messages';
+};
+
+export type SendWorkMessageErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type SendWorkMessageError = SendWorkMessageErrors[keyof SendWorkMessageErrors];
+
+export type SendWorkMessageResponses = {
+    /**
+     * Намерение доставки получено платформой
+     */
+    202: WorkMessage;
+};
+
+export type SendWorkMessageResponse = SendWorkMessageResponses[keyof SendWorkMessageResponses];
+
+export type PreflightWorkMessageAttachmentsData = {
+    body: {
+        mode: WorkMessageMode;
+        attachmentSetRef?: OpaqueRef;
+        sessionRefs?: Array<OpaqueRef>;
+    };
+    headers: {
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        runRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/runs/{runRef}/messages/attachment-preflight';
+};
+
+export type PreflightWorkMessageAttachmentsErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type PreflightWorkMessageAttachmentsError = PreflightWorkMessageAttachmentsErrors[keyof PreflightWorkMessageAttachmentsErrors];
+
+export type PreflightWorkMessageAttachmentsResponses = {
+    /**
+     * Проверка допустимости вложений по адресатам
+     */
+    200: WorkMessageAttachmentPreflight;
+};
+
+export type PreflightWorkMessageAttachmentsResponse = PreflightWorkMessageAttachmentsResponses[keyof PreflightWorkMessageAttachmentsResponses];
+
+export type CancelWorkMessageData = {
+    body?: never;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        runRef: OpaqueRef;
+        messageRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/runs/{runRef}/messages/{messageRef}/cancel';
+};
+
+export type CancelWorkMessageErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type CancelWorkMessageError = CancelWorkMessageErrors[keyof CancelWorkMessageErrors];
+
+export type CancelWorkMessageResponses = {
+    /**
+     * Текущее состояние отмены по адресатам
+     */
+    202: WorkMessage;
+};
+
+export type CancelWorkMessageResponse = CancelWorkMessageResponses[keyof CancelWorkMessageResponses];
+
 export type ListRunEventsData = {
     body?: never;
     path: {
@@ -12736,6 +13105,10 @@ export type ListRunEventsData = {
     query?: {
         afterSequence?: number;
         limit?: number;
+        /**
+         * Запрашивает безопасные диагностические сведения. Доступно владельцу и администратору организации.
+         */
+        debug?: boolean;
     };
     url: '/api/v1/runs/{runRef}/events';
 };

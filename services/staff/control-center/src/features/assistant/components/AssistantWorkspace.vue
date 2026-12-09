@@ -19,6 +19,7 @@ import {
   Square,
   Zap,
   Trash2,
+  UserRound,
   X,
 } from "@lucide/vue";
 import {
@@ -89,9 +90,11 @@ import { organizationRuntimeResourceScope } from "@/features/runtime/resource-sc
 import {
   persistAssistantConversationRef,
   persistAssistantWorkspaceOpen,
+  restoreAssistantScope,
   restoreAssistantWorkspaceOpen,
 } from "@/features/assistant/workspace-state";
 import RunActivityView from "@/features/runs/RunActivityView.vue";
+import ChatMessageAttachments from "@/features/files/ChatMessageAttachments.vue";
 import {
   buildAssistantChatTimeline,
   activeAssistantChatItemId,
@@ -136,6 +139,8 @@ import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
+import ChatComposer from "@/shared/ui/ChatComposer.vue";
+import { tabOwnerKey, useTabValue } from "@/shared/lib/tab-state";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import { runPath } from "@/shared/routes";
 
@@ -146,6 +151,8 @@ const props = withDefaults(
     live?: boolean;
     runEvents?: readonly RunEvent[];
     launcherTarget?: string;
+    embedded?: boolean;
+    routeScope?: AssistantScope;
   }>(),
   { live: false, runEvents: () => [] },
 );
@@ -172,7 +179,7 @@ function operationTargetKindLabel(kind: string): string {
   return key ? t(key) : kind;
 }
 
-const { t } = useI18n();
+const { locale, t } = useI18n();
 
 function planCardPresentation(plan: AssistantPlan) {
   return assistantPlanCardPresentation(plan, {
@@ -312,9 +319,10 @@ const systemResourceCatalogs = computed(() =>
     ? createRuntimeResourceCatalogs(systemResourceScope.value.organizationRef)
     : undefined,
 );
-const open = ref(
+const overlayOpen = ref(
   restoreAssistantWorkspaceOpen() || route.query.assistantForm === "1",
 );
+const open = computed(() => props.embedded || overlayOpen.value);
 const historyOpen = ref(false);
 const contextOpen = ref(false);
 const integrationImportOpen = ref(false);
@@ -364,8 +372,6 @@ function syncHistoryViewport(): void {
   desktopHistoryVisible.value = historyMedia?.matches ?? false;
 }
 syncHistoryViewport();
-const message = ref("");
-const messageDrafts = new Map<string, string>();
 const titleDraft = ref("");
 const titleEditing = ref(false);
 const settingsOpen = ref(false);
@@ -504,7 +510,6 @@ const assistantAttachmentOwner = computed(() => {
 watch(
   assistantAttachmentOwner,
   () => {
-    attachmentComposer.value?.clear();
     attachmentState.value = emptyAttachments;
   },
   { flush: "sync" },
@@ -694,6 +699,13 @@ const composerDisabled = computed(
     startingConversation.value ||
     store.busy ||
     !props.live ||
+    Boolean(
+      props.routeScope &&
+      (!draftOwner() ||
+        store.projectRef !== props.projectRef ||
+        store.assistantScope !== props.routeScope ||
+        (store.loading && !store.historyRefreshing)),
+    ) ||
     store.selectedConversation?.state === "ARCHIVED" ||
     store.selectedConversation?.state === "CLOSED",
 );
@@ -742,6 +754,41 @@ const currentDraftKey = computed(
     store.selectedRef ??
     `${store.assistantScope}:${store.activeAssistantRef ?? "unconfigured"}:context:${contextIdentity.value}`,
 );
+const draftOwner = () => {
+  const bootstrap = platform.bootstrap;
+  const user = bootstrap?.currentUser;
+  return tabOwnerKey(bootstrap?.organizationRef, user?.ref);
+};
+const messageDrafts = useTabValue<Record<string, string>>(
+  draftOwner,
+  () => "",
+  "assistant-message-drafts",
+  {},
+  (value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return Object.fromEntries(
+      Object.entries(value).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
+      ),
+    );
+  },
+);
+function readMessageDraft(key: string): string {
+  return Object.hasOwn(messageDrafts.value, key)
+    ? (messageDrafts.value[key] ?? "")
+    : "";
+}
+function writeMessageDraft(key: string, value: string): void {
+  if (readMessageDraft(key) === value) return;
+  const drafts = { ...messageDrafts.value };
+  if (value) drafts[key] = value;
+  else Reflect.deleteProperty(drafts, key);
+  messageDrafts.value = drafts;
+}
+const message = computed({
+  get: () => readMessageDraft(currentDraftKey.value),
+  set: (value: string) => writeMessageDraft(currentDraftKey.value, value),
+});
 const prefillGeneration = ref(0);
 watch(
   [contextIdentity, () => store.assistantScope, open],
@@ -818,7 +865,7 @@ function handleOpenAssistant(event: Event): void {
     await show();
     if (generation !== prefillGeneration.value || !open.value) return;
     if (isAssistantSettingsRequest(request)) {
-      await store.selectAssistantScope("SYSTEM");
+      if (!props.routeScope) await store.selectAssistantScope("SYSTEM");
       openAssistantSettings();
       return;
     }
@@ -892,7 +939,6 @@ function hydrateFromRealtimeSnapshot(): boolean {
     platform.assistantRealtimeScopeKey !== (props.projectRef ?? "")
   )
     return false;
-  store.setContext(props.context, props.projectRef);
   store.applyRealtimeSnapshot(
     platform.assistant,
     Object.values(platform.conversations),
@@ -902,16 +948,19 @@ function hydrateFromRealtimeSnapshot(): boolean {
   return true;
 }
 
-function loadWorkspace(): void {
-  store.setContext(props.context, props.projectRef);
-  if (store.assistantScope === "PROJECT") {
-    void store.load(props.context, props.projectRef);
+function loadWorkspace(scope = props.routeScope): void {
+  if (props.routeScope && !draftOwner()) return;
+  store.setContext(props.context, props.projectRef, scope);
+  if (props.routeScope || store.assistantScope === "PROJECT") {
+    void store.load(props.context, props.projectRef, true, scope);
   } else hydrateFromRealtimeSnapshot();
 }
 
 async function show(): Promise<void> {
-  open.value = true;
-  persistAssistantWorkspaceOpen(true);
+  if (!props.embedded) {
+    overlayOpen.value = true;
+    persistAssistantWorkspaceOpen(true);
+  }
   historyOpen.value = false;
   openPlanRef.value = undefined;
   activeView.value = "CHAT";
@@ -943,7 +992,7 @@ async function close(): Promise<void> {
   store.cancelReads();
   integrationImportOpen.value = false;
   createdDefinitionRef.value = undefined;
-  open.value = false;
+  overlayOpen.value = false;
   persistAssistantWorkspaceOpen(false);
   historyOpen.value = false;
   contextOpen.value = false;
@@ -1049,10 +1098,10 @@ function handleKeydown(event: KeyboardEvent): void {
     }
     if (historyOpen.value) historyOpen.value = false;
     else if (openPlanRef.value) void closePlan();
-    else void close();
+    else if (!props.embedded) void close();
     return;
   }
-  if (event.key !== "Tab" || !panel.value) return;
+  if (props.embedded || event.key !== "Tab" || !panel.value) return;
   const target = trappedFocusTarget(
     [
       ...focusableElements(panel.value),
@@ -1070,7 +1119,6 @@ function chooseConversation(ref?: string): void {
   store.selectedRef = ref;
   historyOpen.value = false;
   titleEditing.value = false;
-  attachmentComposer.value?.clear();
 }
 
 async function startConversation(): Promise<void> {
@@ -1111,17 +1159,35 @@ async function handleStoreMutation(
 }
 
 function temporaryConversationTitle(conversationRef?: string): string {
-  const draft =
-    conversationRef === store.selectedRef
-      ? message.value
-      : conversationRef
-        ? messageDrafts.get(conversationRef)
-        : undefined;
-  const normalized = draft?.replace(/\s+/g, " ").trim() ?? "";
+  const draft = readMessageDraft(conversationRef ?? currentDraftKey.value);
+  const normalized = draft.replace(/\s+/g, " ").trim();
   if (normalized.length < 12) return "";
   return normalized.length > 58
     ? `${normalized.slice(0, 57).trimEnd()}…`
     : normalized;
+}
+
+function turnAuthor(turn: AssistantTurn): string {
+  if (turn.role === "USER") {
+    return turn.source.origin === "CALLBACK_CONTINUATION"
+      ? t("common.input")
+      : (platform.bootstrap?.currentUser.displayName ?? t("common.input"));
+  }
+  if (turn.role === "SYSTEM_RECEIPT") return t("assistant.receipt");
+  const profile = store.projectAssistant;
+  if (store.assistantScope === "PROJECT")
+    return profile && profile.projectRef === props.projectRef
+      ? profile.name
+      : t("assistant.projectProfile.title");
+  return store.assistant?.name ?? "Kodex";
+}
+
+function turnTime(value: string): string {
+  return new Date(value).toLocaleTimeString(locale.value, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
 }
 
 function conversationDisplayTitle(
@@ -1171,7 +1237,7 @@ async function moveConversationToTrash(
   )
     return;
   if (await handleStoreMutation(() => store.moveToTrash(conversation))) {
-    messageDrafts.delete(conversation.ref);
+    writeMessageDraft(conversation.ref, "");
     titleEditing.value = false;
     openPlanRef.value = undefined;
     attachmentComposer.value?.clear();
@@ -1198,7 +1264,7 @@ async function purgeConversationFromTrash(
   )
     return;
   if (await handleStoreMutation(() => store.purgeFromTrash(conversation)))
-    messageDrafts.delete(conversation.ref);
+    writeMessageDraft(conversation.ref, "");
 }
 
 async function emptyConversationTrash(): Promise<void> {
@@ -1211,8 +1277,12 @@ async function emptyConversationTrash(): Promise<void> {
     }))
   )
     return;
+  const archived = store.conversations.filter(
+    (item) => item.state === "ARCHIVED",
+  );
   if (await handleStoreMutation(() => store.emptyTrash()))
-    messageDrafts.clear();
+    for (const conversation of archived)
+      writeMessageDraft(conversation.ref, "");
 }
 
 async function saveTitle(): Promise<void> {
@@ -1226,9 +1296,11 @@ async function send(
 ): Promise<void> {
   const draft = message.value;
   const draftKey = currentDraftKey.value;
+  const owner = draftOwner();
   const generation = prefillGeneration.value;
   const isCurrent = () =>
     open.value &&
+    owner === draftOwner() &&
     generation === prefillGeneration.value &&
     currentDraftKey.value === draftKey;
   const value = draft.trim();
@@ -1247,10 +1319,9 @@ async function send(
     ))
   )
     return;
-  if (messageDrafts.get(draftKey) === draft) messageDrafts.delete(draftKey);
-  if (!isCurrent() || message.value !== draft) return;
-  messageDrafts.delete(draftKey);
-  message.value = "";
+  if (owner !== draftOwner() || readMessageDraft(draftKey) !== draft) return;
+  writeMessageDraft(draftKey, "");
+  if (!isCurrent()) return;
   attachmentComposer.value?.clear();
   await nextTick();
   if (isCurrent()) {
@@ -1277,6 +1348,7 @@ async function prepareEnvironmentResourceNavigation(): Promise<boolean> {
 }
 
 async function selectAssistantScope(event: Event): Promise<void> {
+  if (props.routeScope) return;
   const scope = (event.target as HTMLSelectElement).value;
   if (scope !== "SYSTEM" && scope !== "PROJECT") return;
   settingsOpen.value = false;
@@ -1506,7 +1578,7 @@ function openCreatedDefinition(): void {
 }
 
 function handleComposerKeydown(event: KeyboardEvent): void {
-  if (event.key !== "Enter" || event.shiftKey) return;
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
   event.preventDefault();
   void send("QUEUE");
 }
@@ -1557,7 +1629,8 @@ async function validatePlan(): Promise<void> {
 
 async function applyPlan(): Promise<void> {
   const plan = currentPlan.value;
-  if (!plan) return;
+  if (!plan || store.busy) return;
+  const context = contextIdentity.value;
   let receipt: AssistantPlanReceipt | undefined;
   if (
     !(await handleStoreMutation(async () => {
@@ -1626,26 +1699,73 @@ async function applyPlan(): Promise<void> {
     projectRef: plan.projectRef,
     kinds: [...kinds],
   });
+  const launch = plan.operations.filter(
+    (operation) =>
+      operation.type === "LAUNCH_RUN" && applied.has(operation.ref),
+  );
+  const resourceRef = receipt.operationReceipts.find(
+    (operation) => operation.operationRef === launch[0]?.ref,
+  )?.resourceRef;
+  if (
+    contextIdentity.value === context &&
+    receipt.planRef === plan.ref &&
+    launch.length === 1 &&
+    plan.projectRef &&
+    resourceRef &&
+    /^[A-Za-z0-9_-]{8,96}$/.test(resourceRef)
+  ) {
+    openPlanRef.value = undefined;
+    overlayOpen.value = false;
+    persistAssistantWorkspaceOpen(false);
+    await router.push({
+      path: runPath(resourceRef, plan.projectRef),
+      query: { chat: "1" },
+    });
+  }
 }
 
 async function rejectPlan(): Promise<void> {
   const plan = currentPlan.value;
-  if (plan) await handleStoreMutation(() => store.reject(plan));
+  if (plan && !store.busy) await handleStoreMutation(() => store.reject(plan));
 }
 
 async function requestPlanChanges(): Promise<void> {
   const plan = currentPlan.value;
-  if (!plan || store.busy || store.selectedConversation?.state !== "ACTIVE")
+  const conversation = store.selectedConversation;
+  if (
+    !plan ||
+    store.busy ||
+    conversation?.state !== "ACTIVE" ||
+    conversation.ref !== plan.conversationRef
+  )
     return;
+  const context = contextIdentity.value;
+  const variant = planVariantNumber(plan.ref);
+  const launch = plan.operations.some(
+    (operation) => operation.selected && operation.type === "LAUNCH_RUN",
+  );
+  if (launch && !(await handleStoreMutation(() => store.reject(plan)))) return;
+  const sameConversation = () =>
+    contextIdentity.value === context &&
+    store.selectedConversation?.ref === conversation.ref;
+  if (!sameConversation() || openPlanRef.value !== plan.ref) return;
   await closePlan();
-  if (!message.value.trim())
-    message.value = t("assistant.planEditor.revisionRequest", {
-      variant: planVariantNumber(plan.ref),
+  if (!sameConversation() || openPlanRef.value) return;
+  const request = t(
+    launch
+      ? "assistant.planEditor.launchRevisionRequest"
+      : "assistant.planEditor.revisionRequest",
+    {
+      variant,
+      planRef: plan.ref,
       revision: plan.revision,
       summary: plan.auditSummary.slice(0, 160),
-    });
+    },
+  );
+  if (launch) message.value = request + message.value;
+  else if (!message.value.trim()) message.value = request;
   await nextTick();
-  composer.value?.focus();
+  if (sameConversation() && !openPlanRef.value) composer.value?.focus();
 }
 
 function documentPointerDown(event: PointerEvent): void {
@@ -1663,17 +1783,29 @@ function documentPointerDown(event: PointerEvent): void {
     openConversationMenu.value = undefined;
 }
 
-watch(contextIdentity, () => {
-  pendingProjectMove.value = undefined;
-  contextOpen.value = false;
-  integrationImportOpen.value = false;
-  createdDefinitionRef.value = undefined;
-  openPlanRef.value = undefined;
-  activeView.value = "CHAT";
-  attachmentComposer.value?.clear();
-  if (open.value) loadWorkspace();
-  else store.setContext(props.context, props.projectRef);
-});
+watch(
+  [contextIdentity, () => props.routeScope, draftOwner],
+  ([, scope, owner], [, previousScope, previousOwner]) => {
+    if (previousOwner && owner !== previousOwner) store.clearRealtimeState();
+    pendingProjectMove.value = undefined;
+    contextOpen.value = false;
+    integrationImportOpen.value = false;
+    createdDefinitionRef.value = undefined;
+    openPlanRef.value = undefined;
+    activeView.value = "CHAT";
+    const nextScope =
+      scope ??
+      (previousScope ? restoreAssistantScope(props.projectRef) : undefined);
+    if (open.value) loadWorkspace(nextScope);
+    else store.setContext(props.context, props.projectRef, nextScope);
+  },
+);
+watch(
+  () => props.embedded,
+  (embedded) => {
+    if (embedded && !props.routeScope) loadWorkspace();
+  },
+);
 watch(assistantFormActive, (active) => {
   if (active && !open.value) void show();
 });
@@ -1695,7 +1827,7 @@ watch(
       assistantContextIdentity(previousContext, previousProjectRef)
     )
       return;
-    store.setContext(nextContext, nextProjectRef);
+    store.setContext(nextContext, nextProjectRef, props.routeScope);
   },
 );
 watch(
@@ -1736,14 +1868,6 @@ watch(
   { flush: "post" },
 );
 watch(
-  currentDraftKey,
-  (next, previous) => {
-    if (previous) messageDrafts.set(previous, message.value);
-    message.value = messageDrafts.get(next) ?? "";
-  },
-  { flush: "sync" },
-);
-watch(
   () => store.selectedConversation?.ref,
   async () => {
     chatFollowing.value = true;
@@ -1751,7 +1875,7 @@ watch(
     expandedHistoryMessages.value = {};
     if (store.selectedConversation?.ref)
       persistAssistantConversationRef(
-        props.projectRef,
+        store.projectRef,
         store.selectedConversation.ref,
         undefined,
         store.assistantScope,
@@ -1851,7 +1975,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Teleport :to="launcherTarget || 'body'" :disabled="!launcherTarget" defer>
+  <Teleport
+    v-if="!embedded"
+    :to="launcherTarget || 'body'"
+    :disabled="!launcherTarget"
+    defer
+  >
     <button
       v-show="!open"
       ref="fab"
@@ -1871,6 +2000,7 @@ onBeforeUnmount(() => {
   <div
     v-if="open"
     class="assistant-overlay"
+    :class="{ 'assistant-overlay--embedded': embedded }"
     role="presentation"
     :inert="
       integrationImportOpen ||
@@ -1879,6 +2009,7 @@ onBeforeUnmount(() => {
     "
   >
     <button
+      v-if="!embedded"
       class="assistant-overlay__backdrop"
       type="button"
       :aria-label="$t('common.close')"
@@ -1890,9 +2021,9 @@ onBeforeUnmount(() => {
       id="assistant-workspace"
       ref="panel"
       class="assistant-drawer"
-      role="dialog"
+      :role="embedded ? 'region' : 'dialog'"
       :aria-modal="
-        !currentPlan && !assistantFormActive && !pendingProjectMove
+        !embedded && !currentPlan && !assistantFormActive && !pendingProjectMove
           ? true
           : undefined
       "
@@ -1928,8 +2059,8 @@ onBeforeUnmount(() => {
           <select
             name="assistant-scope"
             :aria-label="$t('assistant.projectProfile.scopeLabel')"
-            :value="store.assistantScope"
-            :disabled="store.busy || store.loading"
+            :value="routeScope ?? store.assistantScope"
+            :disabled="Boolean(routeScope) || store.busy || store.loading"
             @change="selectAssistantScope"
           >
             <option value="SYSTEM">
@@ -2033,6 +2164,7 @@ onBeforeUnmount(() => {
           <Settings :size="19" aria-hidden="true" />
         </button>
         <button
+          v-if="!embedded"
           class="icon-button"
           type="button"
           :aria-label="$t('common.close')"
@@ -2446,14 +2578,18 @@ onBeforeUnmount(() => {
                           turn.plan?.state !== 'APPLIED'
                         "
                       >
-                        <strong>{{
-                          turn.role === "USER"
-                            ? $t("common.input")
-                            : turn.role === "SYSTEM_RECEIPT"
-                              ? $t("assistant.receipt")
-                              : "Kodex"
-                        }}</strong>
+                        <span class="assistant-message__author">
+                          <component
+                            :is="turn.role === 'USER' ? UserRound : Bot"
+                            :size="16"
+                            aria-hidden="true"
+                          />
+                          <strong>{{ turnAuthor(turn) }}</strong>
+                        </span>
                         <StatusBadge :state="turn.state" />
+                        <time :datetime="turn.createdAt">{{
+                          turnTime(turn.createdAt)
+                        }}</time>
                         <RouterLink
                           v-if="turn.runRef"
                           class="button assistant-message__run-link"
@@ -2512,6 +2648,12 @@ onBeforeUnmount(() => {
                         "
                         :id="historyMessageId(entryIndex)"
                         :content="transcriptTurnContent(turn)"
+                      />
+                      <ChatMessageAttachments
+                        v-if="turn.attachmentSetRef"
+                        :attachment-set-ref="turn.attachmentSetRef"
+                        :project-ref="store.selectedConversation?.projectRef"
+                        purpose="ASSISTANT_MESSAGE"
                       />
                       <AssistantPlanRecord
                         v-if="turn.plan"
@@ -2745,35 +2887,18 @@ onBeforeUnmount(() => {
               >
                 {{ $t("runs.newMessages") }}
               </button>
-              <AttachmentComposer
-                v-if="assistantAttachmentOwner"
-                ref="attachmentComposer"
-                compact
-                purpose="ASSISTANT_MESSAGE"
-                :project-ref="projectRef"
+              <ChatComposer
+                ref="composer"
+                :key="currentDraftKey"
+                :model-value="message"
+                name="assistant-message"
+                :maxlength="32768"
+                :label="$t('assistant.message')"
                 :disabled="composerDisabled"
-                @change="attachmentState = $event"
-              />
-              <div
-                class="assistant-composer__field"
-                :class="{
-                  'assistant-composer__field--active': awaitingReply,
-                }"
+                @update:model-value="updateMessage"
+                @keydown="handleComposerKeydown"
               >
-                <VoiceTextarea
-                  ref="composer"
-                  :key="currentDraftKey"
-                  :model-value="message"
-                  name="assistant-message"
-                  rows="2"
-                  maxlength="32768"
-                  :aria-label="$t('assistant.message')"
-                  :placeholder="$t('assistant.message')"
-                  :disabled="composerDisabled"
-                  @update:model-value="updateMessage"
-                  @keydown="handleComposerKeydown"
-                />
-                <div>
+                <template #actions>
                   <button
                     v-if="awaitingReply"
                     class="assistant-composer__send assistant-composer__send--stop"
@@ -2820,8 +2945,22 @@ onBeforeUnmount(() => {
                   >
                     <Zap :size="19" fill="currentColor" aria-hidden="true" />
                   </button>
-                </div>
-              </div>
+                </template>
+                <template #attachments>
+                  <AttachmentComposer
+                    v-if="assistantAttachmentOwner"
+                    ref="attachmentComposer"
+                    :key="currentDraftKey"
+                    :draft-owner="draftOwner()"
+                    :draft-context="currentDraftKey"
+                    compact
+                    purpose="ASSISTANT_MESSAGE"
+                    :project-ref="projectRef"
+                    :disabled="composerDisabled"
+                    @change="attachmentState = $event"
+                  />
+                </template>
+              </ChatComposer>
               <div class="assistant-composer__meta">
                 <button
                   v-if="projectRef"
@@ -3909,6 +4048,15 @@ onBeforeUnmount(() => {
 .assistant-message > header {
   flex-wrap: wrap;
 }
+.assistant-message__author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.assistant-message > header time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 .assistant-message__run-link {
   margin-left: auto;
   flex-shrink: 0;
@@ -3986,43 +4134,15 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
-.assistant-composer__field {
-  position: relative;
-}
 .assistant-composer__storage-notice {
   margin: 0;
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.assistant-composer :deep(textarea) {
-  width: 100%;
-  min-height: 72px;
-  max-height: 180px;
-  resize: vertical;
-  padding: 11px 104px 54px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
-}
-.assistant-composer :deep(.voice-textarea__action) {
-  right: 58px;
-}
-.assistant-composer__field--active :deep(.voice-textarea__action) {
-  right: 150px;
-}
-.assistant-composer__field--active :deep(textarea) {
-  padding-right: 198px;
-}
 .assistant-composer :deep(.voice-input[data-state="recording"]) {
   padding-left: 8px;
   border-radius: 24px;
   background: var(--surface);
-}
-.assistant-composer__field > div {
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
-  display: flex;
-  gap: 6px;
 }
 .assistant-composer__icon,
 .assistant-composer__send {
@@ -4259,5 +4379,26 @@ onBeforeUnmount(() => {
     bottom: 0;
     transform: none;
   }
+}
+.assistant-overlay--embedded {
+  position: relative;
+  z-index: auto;
+  inset: auto;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.assistant-overlay--embedded > .assistant-drawer {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 </style>

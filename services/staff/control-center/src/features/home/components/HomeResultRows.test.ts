@@ -23,8 +23,8 @@ const template = readFileSync(
 
 describe("HomeResultRows", () => {
   it("показывает краткое безопасное описание вместо полного результата запуска", () => {
-    expect(template).toContain(
-      ':content="visibleDescription(item)" :maximum-length="140"',
+    expect(template).toMatch(
+      /:content="visibleDescription\(item\)"\s+:maximum-length="140"/,
     );
     expect(template).not.toContain("{{ item.description }}");
   });

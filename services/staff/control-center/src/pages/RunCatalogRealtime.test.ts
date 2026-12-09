@@ -10,10 +10,8 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { i18n } from "@/app/i18n";
 import { usePlatformStore } from "@/features/platform/store";
-import { useRunBoardStore } from "@/features/workboard/run-board";
 import { selectProjectRef } from "@/shared/project-context";
 import type { Run } from "@/shared/api/generated/openapi/types.gen";
-import RunsPage from "./RunsPage.vue";
 import HomeResultCatalog from "@/features/home/components/HomeResultCatalog.vue";
 
 vi.mock("vue-router", () => ({ useRoute: () => ({ params: {} }) }));
@@ -120,32 +118,6 @@ function applyPage(
 }
 
 describe("Открытые каталоги после realtime замены страницы", () => {
-  it("обновляет доску при удалении записи и изменении только cursor", async () => {
-    selectProjectRef(undefined);
-    const pinia = createPinia(),
-      platform = usePlatformStore(pinia),
-      board = useRunBoardStore(pinia);
-    const first = fixture("run_first01"),
-      removed = fixture("run_removed01");
-    applyPage(platform, [first, removed]);
-    mountSetup(RunsPage, pinia);
-    await nextTick();
-    expect(board.items.map((x) => x.ref)).toEqual([first.ref, removed.ref]);
-    applyPage(platform, [first]);
-    await nextTick();
-    expect(board.items.map((x) => x.ref)).toEqual([first.ref]);
-    expect(platform.runs[removed.ref]).toEqual(removed);
-    applyPage(platform, [first], "next_page");
-    await nextTick();
-    expect(board.pageToken).toBe("more");
-    applyPage(platform, [first]);
-    await nextTick();
-    expect(board.pageToken).toBeUndefined();
-    applyPage(platform, []);
-    await nextTick();
-    expect(board.items).toEqual([]);
-  });
-
   it("сообщает родителю нулевой и восстановленный счётчик сессий без смены detail cache", async () => {
     selectProjectRef(undefined);
     const pinia = createPinia(),

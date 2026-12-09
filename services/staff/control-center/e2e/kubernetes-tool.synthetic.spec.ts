@@ -191,7 +191,7 @@ test("Kubernetes ToolPanel explains the persisted PF preflight rejection without
   expect(failures).toEqual([]);
 });
 
-test("Диалог сессии открывает переписку без панелей Kubernetes", async ({
+test("Ход работы показывает переписку отдельно от панелей Kubernetes", async ({
   page,
 }) => {
   const unexpected: string[] = [];
@@ -209,10 +209,10 @@ test("Диалог сессии открывает переписку без п�
     });
   });
   await page.goto("/e2e/fixtures/kubernetes-stream-input.html?chat");
-  const dialog = page.getByRole("dialog", { name: "Текущая сессия" });
-  await expect(
-    dialog.getByRole("heading", { name: "Работа ИИ-сотрудника" }),
-  ).toBeVisible();
+  const dialog = page.getByRole("dialog", {
+    name: "Ход работы · Текущая сессия",
+  });
+  await expect(dialog.locator(".run-activity-drawer")).toBeVisible();
   for (const id of [
     "kubernetes-tools",
     "kubernetes-capture-history",

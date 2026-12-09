@@ -206,7 +206,9 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 			logMCPStartupFailure(ctx, logger, err)
 		}
 		return prepared, code, err
-	}, execute: codex.ExecuteViaBroker, checkWorkspace: checkWorkspaceProcess,
+	}, execute: func(ctx context.Context, input model.Input, prompt []byte, socket, token string, activity func(runtimecontract.RuntimeActivity) error) (codex.Result, error) {
+		return codex.ExecuteViaBroker(ctx, input, prompt, socket, token, activity, client)
+	}, checkWorkspace: checkWorkspaceProcess,
 		workspaceFailure: recordWorkspaceQuiescenceFailure, logger: logger}
 	if mode == "runtime-session" {
 		resultErr = runTurn(lifecycleContext, input, client, func() { state.ready.Store(true) }, runtime)
@@ -338,9 +340,12 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 	if err := client.Progress(ctx, input, "MODEL_REQUEST_RUNNING"); err != nil {
 		return err
 	}
-	prompt, err := buildPrompt(input)
-	if err != nil {
-		return completeFailure(ctx, input, client, "RUNTIME_INPUT_INVALID")
+	var prompt []byte
+	if !input.WorkMessagePump {
+		prompt, err = buildPrompt(input)
+		if err != nil {
+			return completeFailure(ctx, input, client, "RUNTIME_INPUT_INVALID")
+		}
 	}
 	activityFailed := false
 	result, executionErr := runtime.execute(ctx, input, prompt, prepared.proxy.SocketPath(), prepared.proxy.LocalBearerToken(), func(activity runtimecontract.RuntimeActivity) error {
@@ -644,13 +649,15 @@ func materializeWorkspace(ctx context.Context, input model.Input) error {
 	if err := writeWorkspaceFile(input.WorkspaceRoot, "AGENTS.md", []byte(input.Instructions)); err != nil {
 		return err
 	}
-	prompt, err := buildPrompt(input)
-	if input.Mode == runtimecontract.RunnerModeWarm {
+	var prompt []byte
+	switch {
+	case input.Mode == runtimecontract.RunnerModeWarm:
 		prompt = []byte("Warm runtime is ready. Wait for a server-owned turn.\n")
-		err = nil
-	}
-	if err != nil {
-		return err
+	case !input.WorkMessagePump:
+		prompt, err = buildPrompt(input)
+		if err != nil {
+			return err
+		}
 	}
 	return writeWorkspaceFile(input.WorkspaceRoot, ".kodex/inbox/prompt.md", prompt)
 }

@@ -3,16 +3,17 @@ import KubernetesChildGatePanel from "@/features/workboard/components/Kubernetes
 import { validKubernetesChildGate } from "@/features/workboard/kubernetes-child-gate";
 import { downloadBlob } from "@/shared/ui/download-blob";
 import { useServerMessage } from "@/shared/ui/server-message";
-import { runListSummary } from "@/shared/ui/run-summary";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
-import { Bot, ChevronDown, ListChecks, Sparkles } from "@lucide/vue";
+import { Bot, ListChecks, Sparkles } from "@lucide/vue";
 import {
   type ComponentPublicInstance,
   computed,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
+  useId,
   watch,
 } from "vue";
 import { useI18n } from "vue-i18n";
@@ -23,15 +24,13 @@ import {
 } from "@/features/platform/run-refresh";
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
+import { loadAssignedAgent } from "@/features/agents/catalog/api";
 import { loadAttachmentEligibility } from "@/features/new-run/attachment-eligibility";
 import {
   openAssistantWorkspace,
   requestAssistantRunDebug,
 } from "@/features/assistant/events";
-import {
-  isTerminalRun,
-  runDefaultTaskTitleKey,
-} from "@/features/workboard/model";
+import { runDefaultTaskTitleKey } from "@/features/workboard/model";
 import { hasValidGateScope } from "@/features/workboard/gate-scope";
 import IntegrationApprovalConsentFields from "@/features/workboard/components/IntegrationApprovalConsentFields.vue";
 import { validIntegrationConsent } from "@/features/workboard/integration-approval-consent";
@@ -66,9 +65,24 @@ import type {
   RunEvent,
   RunGraph,
   RunNode,
+  WorkMessage,
+  WorkMessageMode,
 } from "@/shared/api/generated/openapi/types.gen";
 import { AppProblem, asProblem } from "@/shared/api/problem";
 import { runPath } from "@/shared/routes";
+import { runListSummary } from "@/shared/ui/run-summary";
+import { idempotencyKey } from "@/shared/api/mutation";
+import { decodeRunChatReadingPosition } from "@/features/runs/run-activity";
+import { tabOwnerKey, tabString, useTabValue } from "@/shared/lib/tab-state";
+import { readChatRecipient } from "@/features/runs/logical-chat";
+import { useLogicalRunChat } from "@/features/runs/logical-chat-state";
+import {
+  useWorkMessages,
+  decodeWorkMessageAttempt,
+  freezeWorkMessageAttempt,
+  isExecutionControl,
+} from "@/features/runs/work-messages";
+import ChatComposer from "@/shared/ui/ChatComposer.vue";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import WorkflowReworkPreviewPanel from "@/features/workflows/WorkflowReworkPreviewPanel.vue";
 import RepositoryBundleManifest from "@/features/workboard/RepositoryBundleManifest.vue";
@@ -106,6 +120,12 @@ const router = useRouter();
 const translator = useI18n();
 const serverMessage = useServerMessage();
 const runRef = computed(() => String(route.params.runRef));
+const fullChat = computed(() => route.query.chat === "1");
+const requestedSessionRef = computed(() =>
+  typeof route.query.sessionRef === "string"
+    ? route.query.sessionRef
+    : undefined,
+);
 const requestedNodeRef = computed(() =>
   typeof route.query.nodeRef === "string" ? route.query.nodeRef : undefined,
 );
@@ -121,9 +141,6 @@ const runDisplayTitle = computed(() => {
   const key = runDefaultTaskTitleKey(current);
   return key ? translator.t(key) : current.title;
 });
-const sessionStorageBlocker = computed(() =>
-  runSessionStorageBlocker(run.value, platform.bootstrap?.organizationRef),
-);
 const graph = computed(
   () =>
     platform.graphs[run.value?.rootRunRef ?? runRef.value] ??
@@ -133,7 +150,11 @@ const streamState = computed(
   () => realtime.state[graph.value?.runRef ?? runRef.value],
 );
 const streamStatusKey = computed(() => {
-  if (run.value && isTerminalRun(run.value)) return "runs.historyComplete";
+  if (
+    run.value &&
+    ["SUCCEEDED", "FAILED", "CANCELLED"].includes(run.value.state)
+  )
+    return "runs.historyComplete";
   switch (streamState.value?.state) {
     case "live":
       return "runs.live";
@@ -248,8 +269,8 @@ function eventFallback(event: RunEvent): string {
   }
 }
 
-const eventList = computed<PresentedRunEvent[]>(() =>
-  Object.values(platform.events[graph.value?.runRef ?? runRef.value] ?? {})
+function presentEvents(events: RunEvent[]): PresentedRunEvent[] {
+  return events
     .sort((a, b) => a.sequence - b.sequence)
     .map((event) => ({
       ...event,
@@ -257,8 +278,8 @@ const eventList = computed<PresentedRunEvent[]>(() =>
         safeRuntimeText(event.summary, event.messageKind) ??
         eventFallback(event),
       displayProgress: safeRuntimeText(event.progress, event.messageKind),
-    })),
-);
+    }));
+}
 const gateList = computed(() =>
   Object.values(platform.gates).filter(
     (g) => g.runRef === runRef.value || g.runRef === run.value?.rootRunRef,
@@ -330,7 +351,6 @@ function delegateDiagnostics(): void {
   requestAssistantRunDebug(run.value, failedDiagnosticNodes.value);
 }
 
-const turn = ref("");
 const integrationConsents = ref<
   Record<string, IntegrationApprovalConsentSelection>
 >({});
@@ -357,17 +377,801 @@ const downloadBusyRef = ref("");
 const problem = ref<AppProblem>();
 const artifactProblem = ref<AppProblem>();
 const activityOpen = ref(false);
-const summaryExpanded = ref(false);
+const activityVisible = computed(() => activityOpen.value || fullChat.value);
 const activityNodeRef = ref<string>();
+const activitySelection = ref<string>();
+const runTabOwner = () => {
+  const bootstrap = platform.bootstrap;
+  const user = bootstrap?.currentUser;
+  return tabOwnerKey(bootstrap?.organizationRef, user?.ref);
+};
+const canDebug = computed(() => {
+  const role = platform.bootstrap?.platformRole;
+  return role === "OWNER" || role === "ADMINISTRATOR";
+});
+const debugMode = useTabValue(
+  runTabOwner,
+  () => "",
+  "run-chat-debug",
+  false,
+  (value) => value === true,
+);
+watch(canDebug, (allowed) => {
+  if (!allowed) debugMode.value = false;
+});
+const chatDebug = computed(() => canDebug.value && debugMode.value);
+const exactChatRecipient = ref<Run>();
+const {
+  snapshot: logicalChat,
+  problem: logicalChatProblem,
+  loading: logicalChatLoading,
+  key: logicalChatKey,
+  refresh: refreshLogicalChat,
+} = useLogicalRunChat(() => {
+  const anchor = run.value;
+  const organizationRef = platform.bootstrap?.organizationRef;
+  const ownerKey = runTabOwner();
+  if (
+    !activityVisible.value ||
+    !anchor ||
+    !organizationRef ||
+    !ownerKey ||
+    (routeProjectRef.value && routeProjectRef.value !== anchor.projectRef)
+  )
+    return undefined;
+  return { anchor, organizationRef, ownerKey, debug: chatDebug.value };
+});
+const relatedExecutions = computed(
+  () =>
+    logicalChat.value?.executions.map((execution) => ({
+      run: execution.run,
+      nodes: execution.graph.nodes,
+      events: presentEvents([...execution.events]),
+    })) ?? [],
+);
+const mainChatExecution = computed(() =>
+  relatedExecutions.value.find(
+    (execution) => execution.run.ref === run.value?.rootRunRef,
+  ),
+);
+const otherChatExecutions = computed(() =>
+  relatedExecutions.value.filter(
+    (execution) => execution.run.ref !== run.value?.rootRunRef,
+  ),
+);
+const activityRuns = computed(() => Object.values(platform.runs));
+const activityEvents = computed(() => mainChatExecution.value?.events ?? []);
+const activityNodes = computed(() => mainChatExecution.value?.nodes ?? []);
+const chatRecipients = useTabValue(
+  runTabOwner,
+  () => logicalChat.value?.work.rootRunRef ?? runRef.value,
+  "run-chat-recipients",
+  [] as string[],
+  (value) =>
+    Array.isArray(value)
+      ? value.filter((entry): entry is string => typeof entry === "string")
+      : [],
+);
+const modalGraphSession = ref<{ nodeRef: string; sessionRef: string }>();
+const selectedChatSessionRef = computed(() =>
+  fullChat.value
+    ? requestedSessionRef.value
+    : activityNodeRef.value === modalGraphSession.value?.nodeRef
+      ? (activitySelection.value ?? modalGraphSession.value?.sessionRef)
+      : activitySelection.value,
+);
+const graphChatNodeRef = computed(() =>
+  fullChat.value
+    ? requestedSessionRef.value
+      ? undefined
+      : requestedNodeRef.value
+    : activityOpen.value && !activitySelection.value
+      ? activityNodeRef.value
+      : undefined,
+);
+const unresolvedGraphTarget = computed(() =>
+  Boolean(graphChatNodeRef.value && !selectedChatSessionRef.value),
+);
+const graphTargetProblem = ref<AppProblem>();
+const graphTargetRetry = ref(0);
+const recipientRetry = ref(0);
+const graphTargetLoading = ref(false);
+const targetReadLoading = ref(false);
+const targetedChatSession = computed(() => {
+  if (!activityVisible.value || unresolvedGraphTarget.value) return undefined;
+  const sessions = logicalChat.value?.work.sessions ?? [];
+  const selectedRef =
+    selectedChatSessionRef.value ??
+    (chatRecipients.value.length === 1 ? chatRecipients.value[0] : undefined);
+  if (selectedRef)
+    return sessions.find((session) => session.sessionRef === selectedRef);
+  return sessions.length === 1 ? sessions[0] : undefined;
+});
+const targetedChatScope = computed(() => {
+  const session = targetedChatSession.value;
+  return session
+    ? JSON.stringify([
+        logicalChatKey.value,
+        session.sessionRef,
+        session.runRef,
+        session.state,
+      ])
+    : "";
+});
 const addressedNodeRef = ref<string>();
 const activityNode = computed(() =>
-  sessionGraph.value?.nodes.find((node) => node.ref === activityNodeRef.value),
+  sessionGraph.value?.nodes.find(
+    (node) =>
+      node.ref === sessionOwnership.value.get(activityNodeRef.value ?? ""),
+  ),
 );
-const turnAttachmentScope = computed(() => {
-  const current = run.value;
+const unresolvedSession = computed(() =>
+  Boolean(
+    logicalChat.value &&
+    selectedChatSessionRef.value &&
+    !targetedChatSession.value,
+  ),
+);
+const activityTarget = computed(() => {
+  const expected = targetedChatSession.value;
+  const recipient = exactChatRecipient.value;
+  return expected &&
+    recipient?.ref === expected.runRef &&
+    recipient.sessionRef === expected.sessionRef
+    ? recipient
+    : undefined;
+});
+const staleEnvironmentTarget = computed(() => {
+  const target = activityTarget.value;
   if (
-    !activityOpen.value ||
-    activityNodeRef.value ||
+    target?.target.type !== "AGENT" ||
+    !target.projectRef ||
+    target.sessionReadiness?.sessionRef !== target.sessionRef ||
+    target.sessionReadiness.reason !== "DEFAULT_ROLE_IMAGE_STALE"
+  )
+    return undefined;
+  return { projectRef: target.projectRef, agentRef: target.target.ref };
+});
+const staleEnvironmentAccess = ref("");
+const staleEnvironmentScope = () => {
+  const target = staleEnvironmentTarget.value;
+  const owner = runTabOwner();
+  return target && owner
+    ? JSON.stringify([owner, target.projectRef, target.agentRef])
+    : "";
+};
+watch(
+  [staleEnvironmentScope, recipientRetry],
+  async ([scope], _, onCleanup) => {
+    staleEnvironmentAccess.value = "";
+    const target = staleEnvironmentTarget.value;
+    if (!scope || !target) return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
+    try {
+      await loadAssignedAgent(target.projectRef, target.agentRef, signal);
+      if (!signal.aborted && staleEnvironmentScope() === scope)
+        staleEnvironmentAccess.value = scope;
+    } catch {
+      // У чтения настроек есть собственная проверка доступа.
+    }
+  },
+);
+const staleEnvironmentLink = computed(() => {
+  const target = staleEnvironmentTarget.value;
+  const scope = staleEnvironmentScope();
+  return target && scope && staleEnvironmentAccess.value === scope
+    ? {
+        name: "agent",
+        params: { projectRef: target.projectRef, agentRef: target.agentRef },
+        query: { tab: "environment" },
+      }
+    : undefined;
+});
+const startAgain = computed(() => {
+  const target = activityTarget.value;
+  if (!target) return undefined;
+  if (target.target.type === "SYSTEM_ASSISTANT") {
+    if (target.assistantPin?.scope === "PROJECT" && target.projectRef)
+      return {
+        path: {
+          name: "chat-project-assistant",
+          params: { projectRef: target.projectRef },
+        },
+        label: "assistant.open",
+      };
+    if (target.assistantPin?.scope === "SYSTEM")
+      return { path: { name: "chat-kodex" }, label: "assistant.open" };
+    return undefined;
+  }
+  if (!target.projectRef || !["AGENT", "WORKFLOW"].includes(target.target.type))
+    return undefined;
+  return {
+    path: {
+      name: "new-run",
+      params: { projectRef: target.projectRef },
+      query: {
+        chat: "1",
+        targetType: target.target.type,
+        targetRef: target.target.ref,
+      },
+    },
+    label: "runs.new",
+  };
+});
+const sessionStorageBlocker = computed(() =>
+  runSessionStorageBlocker(
+    activityTarget.value,
+    platform.bootstrap?.organizationRef,
+  ),
+);
+const graphStorageBlocker = computed(() =>
+  runSessionStorageBlocker(run.value, platform.bootstrap?.organizationRef),
+);
+const activityDraftContext = () =>
+  JSON.stringify([
+    logicalChat.value?.work.rootRunRef ?? run.value?.rootRunRef ?? runRef.value,
+    selectedChatSessionRef.value,
+    unresolvedGraphTarget.value ? graphChatNodeRef.value : undefined,
+  ]);
+const turn = useTabValue(
+  runTabOwner,
+  activityDraftContext,
+  "run-chat-draft",
+  "",
+  tabString,
+);
+const readingPosition = useTabValue(
+  runTabOwner,
+  activityDraftContext,
+  "run-chat-reading",
+  decodeRunChatReadingPosition(undefined),
+  decodeRunChatReadingPosition,
+);
+const pendingContinuation = useTabValue(
+  runTabOwner,
+  activityDraftContext,
+  "run-chat-continuation",
+  { input: "", key: "" },
+  (value) => {
+    if (
+      value &&
+      typeof value === "object" &&
+      "input" in value &&
+      "key" in value &&
+      typeof value.input === "string" &&
+      typeof value.key === "string"
+    )
+      return { input: value.input, key: value.key };
+    return { input: "", key: "" };
+  },
+);
+const participants = computed(() => logicalChat.value?.work.sessions ?? []);
+const addressedRecipients = computed(() => {
+  if (unresolvedGraphTarget.value || unresolvedSession.value) return [];
+  if (selectedChatSessionRef.value)
+    return participants.value.filter(
+      (session) => session.sessionRef === selectedChatSessionRef.value,
+    );
+  if (chatRecipients.value.length)
+    return participants.value.filter((session) =>
+      chatRecipients.value.includes(session.sessionRef),
+    );
+  return participants.value;
+});
+function activeDeliveryState(state: string): boolean {
+  return ["QUEUED", "RUNNING", "WAITING_HUMAN"].includes(state);
+}
+const hasActiveDeliveryTarget = computed(() =>
+  addressedRecipients.value.some((session) =>
+    activeDeliveryState(session.state),
+  ),
+);
+const canDeliverWorkMessage = computed(
+  () =>
+    activityVisible.value &&
+    (hasActiveDeliveryTarget.value || addressedRecipients.value.length > 1),
+);
+const pausedRecipients = computed(() =>
+  addressedRecipients.value.filter((session) => session.paused),
+);
+const continuationNotice = computed<
+  | {
+      message: string;
+      action: "REFRESH" | "SESSIONS" | "START_NEW" | "ENVIRONMENT";
+    }
+  | undefined
+>(() => {
+  if (
+    !logicalChat.value ||
+    logicalChatLoading.value ||
+    graphTargetLoading.value ||
+    targetReadLoading.value
+  )
+    return undefined;
+  if (unresolvedGraphTarget.value || unresolvedSession.value)
+    return {
+      message: unresolvedGraphTarget.value
+        ? "runs.chatGraphSessionUnavailable"
+        : "runs.chatSessionUnavailable",
+      action: participants.value.length ? "SESSIONS" : "REFRESH",
+    };
+  const target = activityTarget.value;
+  if (!target) {
+    if (canDeliverWorkMessage.value) return undefined;
+    if (targetedChatSession.value)
+      return { message: "runs.chatRecipientUnconfirmed", action: "REFRESH" };
+    return participants.value.length
+      ? { message: "runs.chatSessionUnavailable", action: "SESSIONS" }
+      : { message: "runs.chatNoSessions", action: "REFRESH" };
+  }
+  if (
+    target.state === "FAILED" &&
+    target.safeErrorCode === "RUNTIME_DELIVERY_ACCESS_DENIED"
+  )
+    return {
+      message: "serverMessages.RUNTIME_DELIVERY_ACCESS_DENIED",
+      action: "START_NEW",
+    };
+  const canSend =
+    canDeliverWorkMessage.value ||
+    (target.nextActions.includes("ADD_TURN") && !sessionStorageBlocker.value);
+  const readiness = target.sessionReadiness;
+  if (readiness?.sessionRef === target.sessionRef) {
+    switch (readiness.reason) {
+      case "UNSUPPORTED_NATIVE_VERSION":
+        return { message: "runs.chatPriorVersion", action: "START_NEW" };
+      case "STORAGE_NOT_LIVE":
+        if (readiness.storageState === "PURGED")
+          return { message: "runs.chatStoragePurged", action: "START_NEW" };
+        if (readiness.storageState === "ERROR")
+          return {
+            message: "common.sessionStorageUnavailable",
+            action: "START_NEW",
+          };
+        if (canSend) return undefined;
+        if (readiness.storageState === "ARCHIVED")
+          return { message: "runs.chatStorageArchived", action: "REFRESH" };
+        return { message: "runs.chatStorageNotReady", action: "REFRESH" };
+      case "SESSION_ACCOUNT_UNAVAILABLE":
+        return { message: "runs.chatAccountUnavailable", action: "REFRESH" };
+      case "EARLIER_EXECUTION":
+        return { message: "runs.chatEarlierExecution", action: "REFRESH" };
+      case "DEFAULT_ROLE_IMAGE_STALE":
+        if (canSend) return undefined;
+        return {
+          message: "runtime.environmentDefaultImageStale",
+          action: staleEnvironmentLink.value ? "ENVIRONMENT" : "REFRESH",
+        };
+    }
+  }
+  if (canSend || pausedRecipients.value.length) return undefined;
+  if (activeDeliveryState(target.state))
+    return { message: "runs.chatDeliveryNotReady", action: "REFRESH" };
+  return target.state === "CANCELLING"
+    ? { message: "runs.chatSessionStopping", action: "REFRESH" }
+    : { message: "runs.chatNoContinuation", action: "START_NEW" };
+});
+const stoppableRecipients = computed(() =>
+  addressedRecipients.value.filter(
+    (session) => !session.paused && activeDeliveryState(session.state),
+  ),
+);
+const workMessages = useWorkMessages(
+  () => {
+    const owner = runTabOwner();
+    const rootRunRef = logicalChat.value?.work.rootRunRef;
+    return activityVisible.value && owner && rootRunRef
+      ? { owner, rootRunRef }
+      : undefined;
+  },
+  () =>
+    participants.value.some((session) => activeDeliveryState(session.state)),
+);
+const attachmentTargetKey = computed(() => {
+  const work = logicalChat.value?.work;
+  return canDeliverWorkMessage.value && work?.projectRef
+    ? JSON.stringify([
+        runTabOwner(),
+        work.rootRunRef,
+        work.projectRef,
+        addressedRecipients.value.map((session) => session.sessionRef).sort(),
+      ])
+    : "";
+});
+type DeliveryAttachmentCheck = Awaited<
+  ReturnType<typeof workMessages.preflight>
+>;
+const attachmentAccess = ref<DeliveryAttachmentCheck>();
+const attachmentPreflightProblem = ref<AppProblem>();
+const checkingAttachments = ref(false);
+const attachmentSelectionKey = computed(() =>
+  JSON.stringify([
+    attachmentTargetKey.value,
+    turnAttachmentState.value.fileRefs ?? [],
+  ]),
+);
+const attachmentProof = ref<{
+  key: string;
+  mode: WorkMessageMode;
+  attachmentSetRef: string;
+  result: DeliveryAttachmentCheck;
+}>();
+const activeAttachmentProof = computed(() =>
+  attachmentProof.value?.key === attachmentSelectionKey.value
+    ? attachmentProof.value
+    : undefined,
+);
+const canAttachDuringWork = computed(() =>
+  Boolean(
+    attachmentTargetKey.value &&
+    attachmentAccess.value?.recipients.some(
+      (recipient) => recipient.state === "ACCEPTED",
+    ),
+  ),
+);
+const activeAttachmentProject = computed(() =>
+  canDeliverWorkMessage.value ? logicalChat.value?.work.projectRef : undefined,
+);
+const nativeInputReady = computed(
+  () =>
+    turnAttachmentState.value.ready &&
+    (turnAttachmentState.value.count > 0
+      ? canAttachDuringWork.value
+      : Boolean(turn.value.trim())),
+);
+watch(
+  attachmentTargetKey,
+  async (key, _, onCleanup) => {
+    attachmentAccess.value = undefined;
+    attachmentPreflightProblem.value = undefined;
+    attachmentProof.value = undefined;
+    if (!key) return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    try {
+      const access = await workMessages.preflight(
+        "STEER",
+        addressedRecipients.value.map((session) => session.sessionRef),
+        controller.signal,
+      );
+      if (!controller.signal.aborted && attachmentTargetKey.value === key)
+        attachmentAccess.value = access;
+    } catch (error) {
+      if (!controller.signal.aborted && attachmentTargetKey.value === key)
+        attachmentPreflightProblem.value = asProblem(error);
+    }
+  },
+  { immediate: true },
+);
+function attachmentModeAvailable(mode: WorkMessageMode): boolean {
+  const preview = activeAttachmentProof.value;
+  return (
+    preview?.mode !== mode ||
+    (!preview.result.reason &&
+      preview.result.recipients.some(
+        (recipient) => recipient.state === "ACCEPTED",
+      ))
+  );
+}
+async function checkAttachmentDelivery(
+  mode: WorkMessageMode,
+  sessionRefs: string[],
+): Promise<void> {
+  const composer = turnAttachmentComposer.value;
+  if (!composer || checkingAttachments.value) return;
+  const selection = attachmentSelectionKey.value;
+  const signal = ownerRequestSignal();
+  attachmentPreflightProblem.value = undefined;
+  checkingAttachments.value = true;
+  try {
+    const attachmentSetRef = await composer.finalize();
+    if (!attachmentSetRef || selection !== attachmentSelectionKey.value) return;
+    const result = await workMessages.preflight(
+      mode,
+      sessionRefs,
+      signal,
+      attachmentSetRef,
+    );
+    if (!signal.aborted && selection === attachmentSelectionKey.value)
+      attachmentProof.value = {
+        key: selection,
+        mode,
+        attachmentSetRef,
+        result,
+      };
+  } catch (error) {
+    if (!signal.aborted && selection === attachmentSelectionKey.value)
+      attachmentPreflightProblem.value = asProblem(error);
+  } finally {
+    checkingAttachments.value = false;
+  }
+}
+const pendingWorkMessage = useTabValue(
+  runTabOwner,
+  activityDraftContext,
+  "run-chat-delivery",
+  decodeWorkMessageAttempt(undefined),
+  decodeWorkMessageAttempt,
+);
+const workMessageFingerprint = (mode: WorkMessageMode, text: string) =>
+  JSON.stringify([
+    logicalChat.value?.work.rootRunRef,
+    selectedChatSessionRef.value ?? [...chatRecipients.value].sort(),
+    mode,
+    text,
+    isExecutionControl(mode) ? [] : (turnAttachmentState.value.fileRefs ?? []),
+  ]);
+const retryWorkMode = computed(() => {
+  const saved = pendingWorkMessage.value;
+  if (
+    !saved.mode ||
+    !saved.key ||
+    !activityVisible.value ||
+    unresolvedGraphTarget.value ||
+    unresolvedSession.value
+  )
+    return undefined;
+  const text = isExecutionControl(saved.mode) ? "" : turn.value.trim();
+  return saved.input === workMessageFingerprint(saved.mode, text)
+    ? saved.mode
+    : undefined;
+});
+const mentionCaret = ref<number>();
+const mentionDismissed = ref("");
+const mentionList = ref<HTMLElement>();
+const mentionMenuId = `chat-mentions-${useId()}`;
+const mentionToken = computed(() =>
+  JSON.stringify([turn.value, mentionCaret.value]),
+);
+const mention = computed(() => {
+  if (
+    !activityVisible.value ||
+    unresolvedGraphTarget.value ||
+    selectedChatSessionRef.value ||
+    mentionDismissed.value === mentionToken.value
+  )
+    return null;
+  const end = mentionCaret.value ?? turn.value.length;
+  const pattern = /(?:^|\s)@([\p{L}\p{N}_.-]*)$/u.exec(
+    turn.value.slice(0, end),
+  );
+  if (!pattern) return null;
+  return {
+    query: pattern[1] ?? "",
+    start: end - pattern[0].trimStart().length,
+    end,
+  };
+});
+const mentionCandidates = computed(() => {
+  const pattern = mention.value;
+  if (!pattern) return [];
+  const query = pattern.query.toLocaleLowerCase();
+  return participants.value
+    .filter(
+      (session) =>
+        !chatRecipients.value.includes(session.sessionRef) &&
+        session.title.toLocaleLowerCase().includes(query),
+    )
+    .slice(0, 8);
+});
+function recipientLabel(session: {
+  sessionRef: string;
+  title: string;
+}): string {
+  const sameTitle = participants.value
+    .filter((entry) => entry.title === session.title)
+    .sort((left, right) => left.sessionRef.localeCompare(right.sessionRef));
+  if (sameTitle.length <= 1) return session.title;
+  const index = sameTitle.findIndex(
+    (entry) => entry.sessionRef === session.sessionRef,
+  );
+  if (index < 0) return session.title;
+  return translator.t("runs.delivery.sessionLabel", {
+    name: session.title,
+    index: index + 1,
+  });
+}
+async function addRecipient(sessionRef: string): Promise<void> {
+  if (!participants.value.some((session) => session.sessionRef === sessionRef))
+    return;
+  const pattern = mention.value;
+  if (!chatRecipients.value.includes(sessionRef))
+    chatRecipients.value = [...chatRecipients.value, sessionRef];
+  if (!pattern) return;
+  turn.value =
+    turn.value.slice(0, pattern.start) + turn.value.slice(pattern.end);
+  mentionCaret.value = pattern.start;
+  await nextTick();
+  chatComposer.value?.focusAt(pattern.start);
+}
+function mentionKey(event: KeyboardEvent): void {
+  if (!mentionCandidates.value.length || event.isComposing) return;
+  if (event.key === "Escape") {
+    event.stopPropagation();
+    mentionDismissed.value = mentionToken.value;
+    return;
+  }
+  if (event.key === "ArrowDown" && !event.altKey && !event.shiftKey) {
+    event.preventDefault();
+    mentionList.value?.querySelector<HTMLButtonElement>("button")?.focus();
+  }
+}
+function mentionListKey(event: KeyboardEvent): void {
+  const options = [
+    ...(mentionList.value?.querySelectorAll<HTMLButtonElement>("button") ?? []),
+  ];
+  const index = options.findIndex((option) => option === event.target);
+  if (event.key === "Escape") {
+    event.stopPropagation();
+    mentionDismissed.value = mentionToken.value;
+    chatComposer.value?.focus();
+  } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+    event.preventDefault();
+    if (event.key === "ArrowUp" && index <= 0) chatComposer.value?.focus();
+    else options[index + (event.key === "ArrowUp" ? -1 : 1)]?.focus();
+  }
+}
+function editCancelledMessage(message: WorkMessage): void {
+  if (
+    !message.mine ||
+    !message.text ||
+    !message.recipients.every((recipient) => recipient.state === "CANCELLED") ||
+    turn.value.trim()
+  )
+    return;
+  if (!selectedChatSessionRef.value)
+    chatRecipients.value = message.recipients.map(
+      (recipient) => recipient.sessionRef,
+    );
+  turn.value = message.text;
+  chatComposer.value?.focus();
+}
+const chatComposer = ref<{ focus(): void; focusAt(position: number): void }>();
+function clarifyMessage(message: WorkMessage): void {
+  const delivered = message.recipients.filter(
+    (recipient) => recipient.state === "DELIVERED",
+  );
+  if (selectedChatSessionRef.value) {
+    if (
+      !delivered.some(
+        (recipient) => recipient.sessionRef === selectedChatSessionRef.value,
+      )
+    )
+      return;
+  } else
+    chatRecipients.value = delivered.map((recipient) => recipient.sessionRef);
+  chatComposer.value?.focus();
+}
+async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
+  if (
+    !activityVisible.value ||
+    unresolvedGraphTarget.value ||
+    unresolvedSession.value
+  )
+    return;
+  const retrying = retryWorkMode.value === mode;
+  const control = isExecutionControl(mode);
+  const recipients =
+    mode === "RESUME"
+      ? pausedRecipients.value
+      : mode === "STOP"
+        ? stoppableRecipients.value
+        : addressedRecipients.value;
+  const available = control
+    ? recipients.length > 0
+    : mode === "STEER"
+      ? canDeliverWorkMessage.value
+      : hasActiveDeliveryTarget.value;
+  if (!available && !retrying) {
+    if (mode === "STEER" && !retryWorkMode.value) await continueRun();
+    return;
+  }
+  if (busy.value || workMessages.busy.value || checkingAttachments.value)
+    return;
+  const text = control ? "" : turn.value.trim();
+  const hasFiles = !control && turnAttachmentState.value.count > 0;
+  if (!control && !retrying && !nativeInputReady.value) return;
+  const sessionRefs = recipients.map((session) => session.sessionRef);
+  if (!sessionRefs.length && !retrying) return;
+  const context = activityDraftContext();
+  const selection = attachmentSelectionKey.value;
+  const composer = turnAttachmentComposer.value;
+  let attachmentSetRef = retrying
+    ? pendingWorkMessage.value.attachmentSetRef
+    : undefined;
+  if (hasFiles && !retrying) {
+    const proof = activeAttachmentProof.value;
+    if (proof?.mode !== mode) {
+      await checkAttachmentDelivery(mode, sessionRefs);
+      return;
+    }
+    if (!attachmentModeAvailable(mode)) return;
+    attachmentSetRef = proof.attachmentSetRef;
+  }
+  const attempt = freezeWorkMessageAttempt(
+    pendingWorkMessage.value,
+    workMessageFingerprint(mode, text),
+    mode,
+    sessionRefs,
+    idempotencyKey,
+    attachmentSetRef,
+  );
+  pendingWorkMessage.value = attempt;
+  const sent = await workMessages.send(
+    mode,
+    text,
+    attempt.sessionRefs,
+    attempt.key,
+    attempt.attachmentSetRef,
+  );
+  if (
+    sent &&
+    context === activityDraftContext() &&
+    pendingWorkMessage.value.key === attempt.key
+  ) {
+    pendingWorkMessage.value = decodeWorkMessageAttempt(undefined);
+    if (!control && turn.value.trim() === text) turn.value = "";
+    if (attempt.attachmentSetRef && selection === attachmentSelectionKey.value)
+      composer?.clear();
+  }
+}
+watch(
+  () =>
+    workMessages.items.value
+      .flatMap((message) =>
+        isExecutionControl(message.mode)
+          ? message.recipients.map(
+              (recipient) =>
+                `${message.ref}:${recipient.sessionRef}:${recipient.state}`,
+            )
+          : [],
+      )
+      .join("\n"),
+  (next) => {
+    if (next) void refreshLogicalChat();
+  },
+);
+watch(
+  () => realtime.platformState.state,
+  (state) => {
+    if (state === "live") void workMessages.refresh();
+  },
+);
+const targetReadProblem = ref<AppProblem>();
+watch([targetedChatScope, recipientRetry], async ([scope], _, onCleanup) => {
+  exactChatRecipient.value = undefined;
+  targetReadProblem.value = undefined;
+  targetReadLoading.value = false;
+  const snapshot = logicalChat.value;
+  const target = targetedChatSession.value;
+  const organizationRef = platform.bootstrap?.organizationRef;
+  if (!scope || !snapshot || !target || !organizationRef) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
+  targetReadLoading.value = true;
+  try {
+    const details = await readChatRecipient(
+      snapshot,
+      target.sessionRef,
+      organizationRef,
+      signal,
+    );
+    if (!signal.aborted && targetedChatScope.value === scope)
+      exactChatRecipient.value = details;
+  } catch (error) {
+    if (!signal.aborted) targetReadProblem.value = asProblem(error);
+  } finally {
+    if (!signal.aborted && targetedChatScope.value === scope)
+      targetReadLoading.value = false;
+  }
+});
+const turnAttachmentScope = computed(() => {
+  const current = activityTarget.value;
+  if (
+    !activityVisible.value ||
     !current?.projectRef ||
     !current.nextActions.includes("ADD_TURN") ||
     (current.target.type !== "AGENT" && current.target.type !== "WORKFLOW")
@@ -388,10 +1192,11 @@ const turnAttachmentScopeKey = computed(() =>
   turnAttachmentScope.value ? JSON.stringify(turnAttachmentScope.value) : "",
 );
 const eligibleTurnAttachmentScope = ref("");
-const canAttachToTurn = computed(
-  () =>
-    Boolean(turnAttachmentScopeKey.value) &&
-    eligibleTurnAttachmentScope.value === turnAttachmentScopeKey.value,
+const canAttachToTurn = computed(() =>
+  canDeliverWorkMessage.value
+    ? canAttachDuringWork.value
+    : Boolean(turnAttachmentScopeKey.value) &&
+      eligibleTurnAttachmentScope.value === turnAttachmentScopeKey.value,
 );
 watch(
   [
@@ -424,91 +1229,24 @@ watch(
 watch(
   canAttachToTurn,
   (allowed) => {
-    if (allowed) return;
-    turnAttachmentComposer.value?.clear();
+    if (allowed || activeAttachmentProject.value) return;
     turnAttachmentState.value = emptyTurnAttachments;
   },
   { flush: "sync" },
 );
-const transcriptReadProblem = ref<AppProblem>();
-const transcriptProblem = computed(() =>
-  activityOpen.value
-    ? (transcriptReadProblem.value ??
-      platform.runTranscriptProblems[graph.value?.runRef ?? runRef.value])
-    : undefined,
-);
-let transcriptScope: string | undefined;
-let transcriptController: AbortController | undefined;
-let transcriptAttemptedSequence = -1;
-let transcriptReading = false;
-
-function closeTranscriptRead(): void {
-  transcriptController?.abort();
-  transcriptController = undefined;
-  transcriptScope = undefined;
-  transcriptAttemptedSequence = -1;
-  transcriptReading = false;
-  transcriptReadProblem.value = undefined;
+function retryActivityRead(): void {
+  if (logicalChatProblem.value) void refreshLogicalChat();
+  else if (targetReadProblem.value) recipientRetry.value++;
+  else if (graphTargetProblem.value) graphTargetRetry.value++;
 }
-
-// Readiness graph не содержит историю. Читаем только открытый exact root,
-// один inflight; новый cursor объединяется, ошибка не запускает цикл повторов.
-function refreshTranscriptHistory(): void {
-  const snapshot = graph.value;
-  const current = run.value;
-  const organizationRef = platform.bootstrap?.organizationRef;
-  const nextScope =
-    activityOpen.value &&
-    organizationRef &&
-    current &&
-    snapshot &&
-    (!routeProjectRef.value || current.projectRef === routeProjectRef.value) &&
-    current.rootRunRef === snapshot.runRef
-      ? JSON.stringify([
-          organizationRef,
-          routeProjectRef.value,
-          current.ref,
-          snapshot.runRef,
-        ])
-      : undefined;
-  if (nextScope !== transcriptScope) {
-    closeTranscriptRead();
-    transcriptScope = nextScope;
-  }
-  if (!nextScope || !snapshot || !current) return;
-  const sequence = snapshot.sequence;
-  if (
-    !Number.isSafeInteger(sequence) ||
-    sequence < 0 ||
-    platform.runTranscriptSequence(snapshot.runRef) >= sequence ||
-    transcriptReading ||
-    transcriptAttemptedSequence === sequence
-  )
-    return;
-  const ownerSignal = ownerRequestSignal();
-  if (ownerSignal.aborted) return;
-  const controller = new AbortController();
-  transcriptController = controller;
-  const signal = AbortSignal.any([ownerSignal, controller.signal]);
-  transcriptReading = true;
-  transcriptAttemptedSequence = sequence;
-  transcriptReadProblem.value = undefined;
-  const readHistory = () => platform.loadRunTranscript(snapshot.runRef, signal);
-  const historyRead = platform.runs[snapshot.runRef]
-    ? readHistory()
-    : platform
-        .loadGraphRunMetadata(snapshot.runRef, current.ref, signal)
-        .then(readHistory);
-  void historyRead
-    .catch((error: unknown) => {
-      if (!signal.aborted && transcriptController === controller)
-        transcriptReadProblem.value = asProblem(error);
-    })
-    .finally(() => {
-      if (signal.aborted || transcriptController !== controller) return;
-      transcriptReading = false;
-      refreshTranscriptHistory();
-    });
+async function refreshContinuationTarget(): Promise<void> {
+  const chat = logicalChatKey.value;
+  const target = targetedChatScope.value;
+  const node = graphChatNodeRef.value;
+  await refreshLogicalChat();
+  if (!chat || logicalChatKey.value !== chat) return;
+  if (node && graphChatNodeRef.value === node) graphTargetRetry.value++;
+  else if (target && targetedChatScope.value === target) recipientRetry.value++;
 }
 const gateDialogOpen = ref(false);
 const hasAuthoritativeSnapshot = computed(() =>
@@ -622,7 +1360,7 @@ async function command(action: "CANCEL" | "RETRY") {
   }
 }
 async function continueRun() {
-  const current = run.value;
+  const current = activityTarget.value;
   if (
     busy.value ||
     !current?.nextActions.includes("ADD_TURN") ||
@@ -632,12 +1370,16 @@ async function continueRun() {
   )
     return;
   const generation = mutationGeneration;
-  const project = routeProjectRef.value ?? current.projectRef;
+  const anchor = runRef.value;
+  const sessionRef = current.sessionRef;
+  const stillSelected = () =>
+    mutationCurrent(generation, anchor) &&
+    activityTarget.value?.ref === current.ref &&
+    activityTarget.value.sessionRef === sessionRef;
   const composer = canAttachToTurn.value
     ? turnAttachmentComposer.value
     : undefined;
   const attachmentScope = turnAttachmentScopeKey.value;
-  const sessionRef = current.sessionRef;
   const input = {
     runRef: current.ref,
     task: turn.value.trim(),
@@ -646,7 +1388,7 @@ async function continueRun() {
   problem.value = undefined;
   try {
     const attachmentSetRef = await composer?.finalize();
-    if (!mutationCurrent(generation, current.ref)) return;
+    if (!stillSelected()) return;
     if (
       attachmentSetRef &&
       (!canAttachToTurn.value ||
@@ -654,23 +1396,37 @@ async function continueRun() {
     )
       return;
     if (
-      runSessionStorageBlocker(run.value, platform.bootstrap?.organizationRef)
+      runSessionStorageBlocker(
+        activityTarget.value,
+        platform.bootstrap?.organizationRef,
+      )
     )
       return;
-    const next = await platform.continueSession(sessionRef, {
+    const submission = {
       ...input,
       ...(attachmentSetRef ? { attachmentSetRef } : {}),
-    });
-    if (!mutationCurrent(generation, current.ref)) return;
-    turn.value = "";
+    };
+    const fingerprint = JSON.stringify([sessionRef, submission]);
+    if (
+      pendingContinuation.value.input !== fingerprint ||
+      !pendingContinuation.value.key
+    ) {
+      pendingContinuation.value = { input: fingerprint, key: idempotencyKey() };
+    }
+    await platform.continueSession(
+      sessionRef,
+      submission,
+      pendingContinuation.value.key,
+    );
+    if (!stillSelected()) return;
+    pendingContinuation.value = { input: "", key: "" };
+    if (turn.value.trim() === input.task) turn.value = "";
     composer?.clear();
-    if (next.ref !== runRef.value)
-      await router.replace(runPath(next.ref, project));
+    void refreshLogicalChat();
   } catch (error) {
-    if (mutationCurrent(generation, current.ref))
-      problem.value = asProblem(error);
+    if (stillSelected()) problem.value = asProblem(error);
   } finally {
-    if (mutationCurrent(generation, current.ref)) busy.value = false;
+    if (mutationCurrent(generation, anchor)) busy.value = false;
   }
 }
 async function decide(
@@ -804,10 +1560,41 @@ function openNodeDetails(node: RunNode): void {
 }
 function openActivity(nodeRef?: string): void {
   activityNodeRef.value = nodeRef;
+  activitySelection.value = undefined;
+  modalGraphSession.value = undefined;
   activityOpen.value = true;
   // Terminal WS delta может прийти раньше авторитетного Run readback с
   // вычисленными nextActions. Общий ход обновляет возможность продолжения.
   if (!nodeRef) void refreshScheduler.request(runRef.value);
+}
+function selectActivitySession(ref?: string): void {
+  if (fullChat.value) {
+    void router.replace({
+      query: { ...route.query, nodeRef: undefined, sessionRef: ref },
+    });
+  } else {
+    activitySelection.value = ref;
+    activityNodeRef.value = undefined;
+    modalGraphSession.value = undefined;
+  }
+}
+function showContinuationSessions(): void {
+  chatRecipients.value = [];
+  selectActivitySession();
+}
+function openFullChat(): void {
+  const sessionRef = selectedChatSessionRef.value;
+  const nodeRef = activityNodeRef.value;
+  void router
+    .replace({
+      query: {
+        chat: "1",
+        ...(sessionRef ? { sessionRef } : nodeRef ? { nodeRef } : {}),
+      },
+    })
+    .then(() => {
+      activityOpen.value = false;
+    });
 }
 async function downloadArtifact(artifact: Artifact): Promise<void> {
   if (!artifact.nextActions.includes("DOWNLOAD")) return;
@@ -879,18 +1666,6 @@ watch(refreshKey, (next) => {
   void refreshScheduler.request(runRef.value);
 });
 watch(
-  [
-    activityOpen,
-    runRef,
-    routeProjectRef,
-    () => platform.bootstrap?.organizationRef,
-    () => graph.value?.runRef,
-    () => graph.value?.sequence,
-    () => run.value?.rootRunRef,
-  ],
-  refreshTranscriptHistory,
-);
-watch(
   () =>
     `${run.value?.ref ?? ""}:${[...artifactRefs.value].join(",")}:${
       [...artifactRefs.value].some((ref) => !platform.artifacts[ref])
@@ -923,37 +1698,78 @@ watch(runRef, async (next, previous) => {
   lastRefreshKey = undefined;
   activityOpen.value = false;
   activityNodeRef.value = undefined;
+  activitySelection.value = undefined;
+  modalGraphSession.value = undefined;
   selectedRef.value = undefined;
   addressedNodeRef.value = undefined;
   gateDialogOpen.value = false;
-  turn.value = "";
-  turnAttachmentComposer.value?.clear();
+  turnAttachmentState.value = emptyTurnAttachments;
   gateAttachmentStates.value = {};
   comments.value = {};
   await load(next);
   if (runRef.value === next) openCurrentStream();
 });
 watch(
-  [sessionGraph, requestedNodeRef],
-  ([snapshot, nodeRef]) => {
-    const requestedSessionRef = nodeRef
-      ? sessionOwnership.value.get(nodeRef)
-      : undefined;
+  [sessionGraph, requestedNodeRef, fullChat],
+  ([snapshot, nodeRef, isFullChat]) => {
     selectedRef.value = resolveRunSessionSelection(
       snapshot?.nodes ?? [],
       sessionOwnership.value,
       selectedRef.value,
       nodeRef,
     );
-    if (!nodeRef) addressedNodeRef.value = undefined;
-    if (
-      nodeRef &&
-      requestedSessionRef &&
-      snapshot?.nodes.some((node) => node.ref === requestedSessionRef) &&
-      addressedNodeRef.value !== nodeRef
-    ) {
+    if (!nodeRef) {
+      addressedNodeRef.value = undefined;
+      return;
+    }
+    if (snapshot && !isFullChat && addressedNodeRef.value !== nodeRef) {
       addressedNodeRef.value = nodeRef;
-      openActivity(requestedSessionRef);
+      openActivity(nodeRef);
+    }
+  },
+  { immediate: true },
+);
+watch(
+  [sessionGraph, graphChatNodeRef, runRef, fullChat, graphTargetRetry],
+  async ([snapshot, nodeRef, anchorRef, isFullChat], _, onCleanup) => {
+    graphTargetProblem.value = undefined;
+    graphTargetLoading.value = false;
+    const anchor = run.value;
+    if (!anchor || !snapshot || !nodeRef) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
+    onCleanup(() => controller.abort());
+    graphTargetLoading.value = true;
+    try {
+      const sessionNodeRef = sessionOwnership.value.get(nodeRef);
+      const node = snapshot.nodes.find((entry) => entry.ref === sessionNodeRef);
+      if (!node) throw new Error("Run chat graph recipient is unavailable");
+      if (!platform.runs[node.runRef]) {
+        await platform.loadGraphRunMetadata(node.runRef, anchorRef, signal);
+      }
+      if (
+        signal.aborted ||
+        runRef.value !== anchorRef ||
+        graphChatNodeRef.value !== nodeRef
+      )
+        return;
+      const target = platform.runs[node.runRef];
+      if (
+        target?.rootRunRef !== anchor.rootRunRef ||
+        target.projectRef !== anchor.projectRef
+      )
+        throw new Error("Run chat graph recipient is unavailable");
+      if (isFullChat) {
+        await router.replace({
+          query: { chat: "1", sessionRef: target.sessionRef },
+        });
+      } else {
+        modalGraphSession.value = { nodeRef, sessionRef: target.sessionRef };
+      }
+    } catch (error) {
+      if (!signal.aborted) graphTargetProblem.value = asProblem(error);
+    } finally {
+      if (!signal.aborted) graphTargetLoading.value = false;
     }
   },
   { immediate: true },
@@ -965,7 +1781,6 @@ onMounted(async () => {
   if (runRef.value === initialRef) openCurrentStream();
 });
 onBeforeUnmount(() => {
-  closeTranscriptRead();
   artifactController?.abort();
   mutationGeneration++;
   refreshScheduler.dispose();
@@ -990,6 +1805,9 @@ onBeforeUnmount(() => {
           <StatusBadge :state="resultOutcomeState" />
         </span>
       </div>
+      <span v-if="run" class="run-connection" role="status">{{
+        $t(streamStatusKey)
+      }}</span>
       <button
         v-if="run?.nextActions.includes('CANCEL')"
         class="button button--danger"
@@ -1034,17 +1852,29 @@ onBeforeUnmount(() => {
           >
             {{ streamState.problemTitle }}
           </div>
+          <p
+            v-if="run.state === 'FAILED' && run.safeErrorCode"
+            class="offline-banner"
+            role="status"
+          >
+            {{ serverMessage(runListSummary(run) ?? "") }}
+            <code v-if="chatDebug">{{ run.safeErrorCode }}</code>
+          </p>
           <ProblemNotice
             v-if="refreshProblem"
             :problem="refreshProblem"
             compact
           />
           <ProblemNotice v-if="problem" :problem="problem" compact />
-          <p v-if="sessionStorageBlocker" class="offline-banner" role="alert">
+          <p
+            v-if="!fullChat && graphStorageBlocker"
+            class="offline-banner"
+            role="alert"
+          >
             {{ $t("common.sessionStorageUnavailable") }}
           </p>
         </div>
-        <div class="run-workspace">
+        <div v-if="!fullChat" class="run-workspace">
           <nav
             class="run-workspace-toolbar"
             role="toolbar"
@@ -1074,70 +1904,8 @@ onBeforeUnmount(() => {
           </nav>
 
           <aside class="run-canvas-summary">
-            <div class="run-canvas-summary__heading">
-              <strong :title="run.target.displayName">{{
-                run.target.displayName
-              }}</strong>
-              <StatusBadge
-                :state="run.state"
-                :label="queueMessage ? $t('states.QUEUED') : undefined"
-                :tone="queueMessage ? 'warning' : undefined"
-              />
-              <button
-                type="button"
-                class="run-canvas-summary__toggle icon-button"
-                :aria-expanded="summaryExpanded"
-                aria-controls="run-canvas-summary-details"
-                :aria-label="$t('common.details')"
-                :title="$t('common.details')"
-                @click="summaryExpanded = !summaryExpanded"
-              >
-                <ChevronDown :size="16" aria-hidden="true" />
-              </button>
-            </div>
-            <div
-              id="run-canvas-summary-details"
-              class="run-canvas-summary__details"
-              :class="{
-                'run-canvas-summary__details--expanded': summaryExpanded,
-              }"
-            >
-              <span>{{ $t(`runs.source.${run.source}`) }}</span>
-              <span>{{ $t("runs.attempt", { attempt: run.attempt }) }}</span>
-              <p
-                v-if="run.safeErrorCode"
-                class="run-canvas-summary__error"
-                role="status"
-              >
-                {{
-                  serverMessage(
-                    run.state === "FAILED"
-                      ? (runListSummary(run) ?? "")
-                      : run.safeErrorMessage || run.safeErrorCode,
-                  )
-                }}
-                <code>{{ run.safeErrorCode }}</code>
-              </p>
-              <RouterLink
-                v-if="run.retryOfRunRef"
-                :to="
-                  runPath(run.retryOfRunRef, routeProjectRef ?? run.projectRef)
-                "
-              >
-                {{ $t("runs.previousAttempt") }}
-              </RouterLink>
-              <span
-                class="live-indicator"
-                :class="`live-indicator--${streamState?.state ?? 'connecting'}`"
-              >
-                ●
-                {{ $t(streamStatusKey) }}
-                <template v-if="sessionGraph.sequence > 0">
-                  · #{{ sessionGraph.sequence }}</template
-                >
-              </span>
-              <RunTokenUsage :usage="run.usage" compact />
-            </div>
+            <strong>{{ $t("runs.tokenStatistics") }}</strong>
+            <RunTokenUsage :usage="run.usage" compact />
           </aside>
 
           <section id="run-graph-panel" class="graph-panel">
@@ -1288,79 +2056,420 @@ onBeforeUnmount(() => {
             </article>
           </div>
         </ModalDialog>
-        <ModalDialog
-          v-if="activityOpen"
-          :title="
-            activityNodeRef
-              ? $t('runs.activityForNode', {
-                  name: activityNode?.displayName ?? '',
-                })
-              : $t('runs.activityAll')
+        <component
+          :is="fullChat ? 'section' : ModalDialog"
+          v-if="activityVisible"
+          v-bind="
+            fullChat
+              ? { class: 'run-page-chat', 'aria-label': $t('runs.activityAll') }
+              : {
+                  size: 'xl',
+                  title: activityNodeRef
+                    ? $t('runs.activityForNode', {
+                        name: activityNode?.displayName ?? '',
+                      })
+                    : $t('runs.activityAll'),
+                }
           "
-          size="xl"
           @close="activityOpen = false"
         >
           <RunActivityDrawer
+            :key="runRef"
             :open="true"
-            :run="run"
-            :activity-runs="Object.values(platform.runs)"
-            :nodes="allRunNodes"
-            :events="eventList"
+            :run="mainChatExecution?.run ?? run"
+            :activity-runs="activityRuns"
+            :nodes="activityNodes"
+            :events="activityEvents"
+            :other-executions="otherChatExecutions"
+            :work-sessions="logicalChat?.work.sessions"
+            :label-session="recipientLabel"
+            :work-messages="workMessages.items.value"
+            :command-busy="workMessages.busy.value"
+            @cancel-message="workMessages.cancel($event)"
+            @edit-message="editCancelledMessage"
+            @clarify-message="clarifyMessage"
+            :debug="chatDebug"
+            :reading-position="readingPosition"
+            @reading-position="readingPosition = $event"
             :artifacts="artifactList"
             :initiator-summary="runInputSummary"
-            :initial-node-ref="activityNodeRef"
+            :selection="selectedChatSessionRef"
+            :hide-history="
+              !logicalChat || unresolvedGraphTarget || unresolvedSession
+            "
             @download="downloadArtifact"
+            @select-session="selectActivitySession"
           >
-            <template
-              v-if="
-                transcriptProblem ||
-                (!activityNodeRef && run.nextActions.includes('ADD_TURN'))
-              "
-              #composer
-            >
+            <template #composer>
               <ProblemNotice
-                v-if="transcriptProblem"
-                :problem="transcriptProblem"
+                v-if="
+                  logicalChatProblem || targetReadProblem || graphTargetProblem
+                "
+                :problem="
+                  logicalChatProblem ?? targetReadProblem ?? graphTargetProblem
+                "
                 compact
+                @retry="retryActivityRead"
               />
-              <form
-                v-if="!activityNodeRef && run.nextActions.includes('ADD_TURN')"
-                class="run-continuation"
-                @submit.prevent="continueRun"
+              <p
+                v-if="
+                  logicalChatLoading || graphTargetLoading || targetReadLoading
+                "
+                role="status"
               >
-                <label class="field">
-                  <span>{{ $t("runs.continueTask") }}</span>
-                  <VoiceTextarea
-                    v-model="turn"
-                    :disabled="busy"
-                    maxlength="8000"
-                  />
+                {{ $t("common.loading") }}
+              </p>
+              <div class="run-chat-actions">
+                <RouterLink
+                  v-if="fullChat"
+                  class="button button--ghost"
+                  :to="runPath(runRef, routeProjectRef ?? run.projectRef)"
+                >
+                  {{ $t("runs.openGraph") }}
+                </RouterLink>
+                <label v-if="canDebug">
+                  <input v-model="debugMode" type="checkbox" />
+                  {{ $t("runs.debugMode") }}
                 </label>
-                <AttachmentComposer
-                  v-if="canAttachToTurn"
-                  ref="turnAttachmentComposer"
-                  compact
-                  purpose="SESSION_TURN"
-                  :project-ref="run.projectRef"
-                  :disabled="busy"
-                  @change="turnAttachmentState = $event"
-                />
                 <button
-                  class="button button--primary"
-                  type="submit"
+                  v-if="!fullChat"
+                  class="button button--ghost"
+                  type="button"
+                  @click="openFullChat"
+                >
+                  {{ $t("runs.openFullChat") }}
+                </button>
+              </div>
+              <ProblemNotice
+                v-if="workMessages.problem.value"
+                :problem="workMessages.problem.value"
+                compact
+                @retry="workMessages.refresh"
+              />
+              <div
+                v-if="continuationNotice"
+                class="run-chat-actions run-chat-actions--notice"
+              >
+                <span role="status">{{ $t(continuationNotice.message) }}</span>
+                <RouterLink
+                  v-if="continuationNotice.action === 'START_NEW' && startAgain"
+                  class="button button--ghost"
+                  :to="startAgain.path"
+                >
+                  {{ $t(startAgain.label) }}
+                </RouterLink>
+                <RouterLink
+                  v-else-if="
+                    continuationNotice.action === 'ENVIRONMENT' &&
+                    staleEnvironmentLink
+                  "
+                  class="button button--ghost"
+                  :to="staleEnvironmentLink"
+                >
+                  {{ $t("runtime.viewEnvironment") }}
+                </RouterLink>
+                <button
+                  v-else-if="continuationNotice.action === 'SESSIONS'"
+                  class="button button--ghost"
+                  type="button"
+                  @click="showContinuationSessions"
+                >
+                  {{ $t("runs.allSessions") }}
+                </button>
+                <button
+                  v-else
+                  class="button button--ghost"
+                  type="button"
+                  @click="refreshContinuationTarget"
+                >
+                  {{ $t("common.refresh") }}
+                </button>
+              </div>
+              <form class="run-continuation" @submit.prevent="submitChat()">
+                <ChatComposer
+                  ref="chatComposer"
+                  v-model="turn"
+                  name="run-continuation"
+                  :suggestion-list-id="
+                    mentionCandidates.length ? mentionMenuId : undefined
+                  "
+                  @caret="mentionCaret = $event"
+                  @keydown="mentionKey"
+                  :label="$t('runs.continueTask')"
+                  :maxlength="8000"
                   :disabled="
                     busy ||
-                    Boolean(sessionStorageBlocker) ||
-                    !turn.trim() ||
-                    !turnAttachmentState.ready
+                    workMessages.busy.value ||
+                    checkingAttachments ||
+                    logicalChatLoading ||
+                    unresolvedGraphTarget ||
+                    unresolvedSession
                   "
                 >
-                  {{ $t("common.send") }}
-                </button>
+                  <template
+                    v-if="
+                      participants.length &&
+                      !unresolvedGraphTarget &&
+                      !unresolvedSession
+                    "
+                    #context
+                  >
+                    <details class="run-chat-recipients">
+                      <summary>
+                        {{
+                          selectedChatSessionRef || chatRecipients.length
+                            ? $t("runs.delivery.recipients", {
+                                count: addressedRecipients.length,
+                              })
+                            : $t("runs.delivery.everyone", {
+                                count: addressedRecipients.length,
+                              })
+                        }}
+                      </summary>
+                      <ul>
+                        <li
+                          v-for="session in addressedRecipients"
+                          :key="session.sessionRef"
+                        >
+                          {{ recipientLabel(session) }}
+                          <span v-if="session.paused">
+                            · {{ $t("runs.delivery.paused") }}</span
+                          >
+                          <button
+                            v-if="
+                              !selectedChatSessionRef &&
+                              chatRecipients.length > 1
+                            "
+                            class="button button--ghost"
+                            type="button"
+                            @click="
+                              chatRecipients = chatRecipients.filter(
+                                (ref) => ref !== session.sessionRef,
+                              )
+                            "
+                          >
+                            {{ $t("runs.delivery.removeRecipient") }}
+                          </button>
+                        </li>
+                      </ul>
+                      <button
+                        v-if="!selectedChatSessionRef && chatRecipients.length"
+                        class="button button--ghost"
+                        type="button"
+                        @click="chatRecipients = []"
+                      >
+                        {{ $t("runs.allSessions") }}
+                      </button>
+                    </details>
+                    <ul
+                      v-if="mentionCandidates.length"
+                      :id="mentionMenuId"
+                      ref="mentionList"
+                      class="run-chat-mentions"
+                      :aria-label="$t('runs.delivery.chooseRecipient')"
+                      @keydown="mentionListKey"
+                    >
+                      <li
+                        v-for="candidate in mentionCandidates"
+                        :key="candidate.sessionRef"
+                      >
+                        <button
+                          class="button button--ghost"
+                          type="button"
+                          @click="addRecipient(candidate.sessionRef)"
+                        >
+                          {{ recipientLabel(candidate) }}
+                        </button>
+                      </li>
+                    </ul>
+                  </template>
+                  <template #actions>
+                    <button
+                      v-if="retryWorkMode && workMessages.problem.value"
+                      class="button"
+                      type="button"
+                      :disabled="busy || workMessages.busy.value"
+                      @click="submitChat(retryWorkMode)"
+                    >
+                      {{ $t("runs.delivery.retry") }}
+                    </button>
+                    <button
+                      class="button button--primary"
+                      type="submit"
+                      :disabled="
+                        busy ||
+                        workMessages.busy.value ||
+                        checkingAttachments ||
+                        (canDeliverWorkMessage
+                          ? !nativeInputReady ||
+                            !attachmentModeAvailable('STEER')
+                          : !turn.trim() ||
+                            !activityTarget?.nextActions.includes('ADD_TURN') ||
+                            Boolean(sessionStorageBlocker) ||
+                            !turnAttachmentState.ready)
+                      "
+                    >
+                      {{
+                        $t(
+                          canDeliverWorkMessage &&
+                            turnAttachmentState.count > 0 &&
+                            activeAttachmentProof?.mode !== "STEER"
+                            ? "runs.delivery.checkFiles"
+                            : "common.send",
+                        )
+                      }}
+                    </button>
+                    <button
+                      v-if="hasActiveDeliveryTarget"
+                      type="button"
+                      class="button"
+                      :disabled="
+                        busy ||
+                        workMessages.busy.value ||
+                        checkingAttachments ||
+                        !nativeInputReady ||
+                        !attachmentModeAvailable('QUEUE')
+                      "
+                      @click="submitChat('QUEUE')"
+                    >
+                      {{
+                        $t(
+                          turnAttachmentState.count > 0 &&
+                            activeAttachmentProof?.mode !== "QUEUE"
+                            ? "runs.delivery.checkFilesQueue"
+                            : "runs.delivery.queue",
+                        )
+                      }}
+                    </button>
+                    <button
+                      v-if="hasActiveDeliveryTarget"
+                      type="button"
+                      class="button"
+                      :disabled="
+                        busy ||
+                        workMessages.busy.value ||
+                        checkingAttachments ||
+                        !nativeInputReady ||
+                        !attachmentModeAvailable('INTERRUPT')
+                      "
+                      @click="submitChat('INTERRUPT')"
+                    >
+                      {{
+                        $t(
+                          turnAttachmentState.count > 0 &&
+                            activeAttachmentProof?.mode !== "INTERRUPT"
+                            ? "runs.delivery.checkFilesInterrupt"
+                            : "runs.delivery.interrupt",
+                        )
+                      }}
+                    </button>
+                    <button
+                      v-if="stoppableRecipients.length"
+                      type="button"
+                      class="button button--ghost"
+                      :disabled="
+                        busy || workMessages.busy.value || checkingAttachments
+                      "
+                      @click="submitChat('STOP')"
+                    >
+                      {{ $t("runs.delivery.stop") }}
+                    </button>
+                    <button
+                      v-if="pausedRecipients.length"
+                      type="button"
+                      class="button"
+                      :disabled="
+                        busy || workMessages.busy.value || checkingAttachments
+                      "
+                      @click="submitChat('RESUME')"
+                    >
+                      {{ $t("runs.delivery.resume") }}
+                    </button>
+                  </template>
+                  <template #attachments>
+                    <AttachmentComposer
+                      v-if="canAttachToTurn || activeAttachmentProject"
+                      ref="turnAttachmentComposer"
+                      :key="activityDraftContext()"
+                      :draft-owner="runTabOwner()"
+                      :draft-context="activityDraftContext()"
+                      compact
+                      purpose="SESSION_TURN"
+                      :project-ref="
+                        activeAttachmentProject ?? activityTarget?.projectRef
+                      "
+                      :additions-disabled="
+                        canDeliverWorkMessage && !canAttachDuringWork
+                      "
+                      :disabled="
+                        busy || workMessages.busy.value || checkingAttachments
+                      "
+                      @change="turnAttachmentState = $event"
+                    />
+                    <p
+                      v-if="
+                        !canDeliverWorkMessage &&
+                        !canAttachToTurn &&
+                        activityTarget?.projectRef &&
+                        activityTarget.nextActions.includes('ADD_TURN')
+                      "
+                      class="chat-composer__attachment-status"
+                      role="status"
+                    >
+                      {{ $t("runs.chatFilesUnavailable") }}
+                    </p>
+                    <p
+                      v-if="
+                        canDeliverWorkMessage &&
+                        attachmentAccess &&
+                        !canAttachDuringWork
+                      "
+                      class="chat-composer__attachment-status"
+                      role="status"
+                    >
+                      {{ $t("runs.delivery.activeFilesUnavailable") }}
+                    </p>
+                    <ProblemNotice
+                      v-if="attachmentPreflightProblem"
+                      :problem="attachmentPreflightProblem"
+                      compact
+                    />
+                    <p v-if="checkingAttachments" role="status">
+                      {{ $t("runs.delivery.checkingFiles") }}
+                    </p>
+                    <template v-if="activeAttachmentProof">
+                      <p role="status">
+                        {{
+                          $t(
+                            activeAttachmentProof.result.reason
+                              ? "runs.delivery.attachmentRejected"
+                              : "runs.delivery.attachmentChecked",
+                          )
+                        }}
+                      </p>
+                      <ul class="run-chat-file-exclusions">
+                        <li
+                          v-for="recipient in activeAttachmentProof.result.recipients.filter(
+                            (entry) => entry.state === 'FAILED',
+                          )"
+                          :key="recipient.sessionRef"
+                        >
+                          {{ recipientLabel(recipient) }} ·
+                          {{
+                            $t(
+                              `runs.delivery.reasons.${recipient.reason ?? "UNKNOWN"}`,
+                              $t("runs.delivery.reasons.UNKNOWN"),
+                            )
+                          }}
+                        </li>
+                      </ul>
+                    </template>
+                  </template>
+                </ChatComposer>
               </form>
             </template>
           </RunActivityDrawer>
-        </ModalDialog>
+        </component>
       </div>
       <section v-else class="run-empty-state">
         <p>{{ $t("common.empty") }}</p>
@@ -1369,6 +2478,39 @@ onBeforeUnmount(() => {
   >
 </template>
 <style scoped>
+.run-connection {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.run-page-chat {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.run-page-chat :deep(.run-activity-drawer) {
+  height: 100%;
+}
+.run-chat-recipients ul,
+.run-chat-mentions {
+  margin: 4px 0;
+  padding-inline-start: 18px;
+}
+.run-chat-delivery-notice {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.run-chat-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.run-chat-actions--notice {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
 .run-statuses,
 .run-statuses > span {
   display: flex;
@@ -1579,51 +2721,10 @@ onBeforeUnmount(() => {
   box-shadow: 0 8px 24px rgba(16, 22, 30, 0.1);
   backdrop-filter: blur(8px);
 }
-.run-canvas-summary__heading,
-.run-canvas-summary__details {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 6px 10px;
-  min-width: 0;
-}
-.run-canvas-summary__toggle {
-  display: none;
-}
-.run-canvas-summary__details {
-  grid-auto-rows: max-content;
-  align-content: start;
-}
-.run-canvas-summary strong,
-.run-canvas-summary span,
-.run-canvas-summary a {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.run-canvas-summary__details > span,
-.run-canvas-summary a {
+.run-canvas-summary :deep(p) {
+  margin: 0;
   color: var(--muted);
   font-size: 0.75rem;
-  overflow-wrap: anywhere;
-}
-.run-canvas-summary .live-indicator {
-  grid-column: 1 / -1;
-  margin-left: 0;
-  white-space: normal;
-}
-.run-canvas-summary__error {
-  grid-column: 1 / -1;
-  display: grid;
-  gap: 2px;
-  margin: 0;
-  color: var(--danger);
-  font-size: 0.75rem;
-  overflow-wrap: anywhere;
-}
-.run-canvas-summary__error code {
-  color: var(--subtle);
-  font-size: 0.7rem;
 }
 .graph-panel {
   min-width: 0;
@@ -1727,39 +2828,7 @@ onBeforeUnmount(() => {
     top: 136px;
     left: 8px;
     width: min(320px, calc(100% - 16px));
-    max-height: max(46px, calc(100% - 280px));
-    grid-template-rows: auto minmax(0, 1fr);
     padding: 6px 8px;
-  }
-  .run-canvas-summary__heading {
-    grid-template-columns: minmax(0, 1fr) auto 32px;
-    align-items: center;
-    gap: 6px;
-  }
-  .run-canvas-summary__heading strong {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    font-size: 0.8rem;
-    line-height: 1.3;
-  }
-  .run-canvas-summary__toggle {
-    display: inline-flex;
-    width: 32px;
-    height: 32px;
-    min-height: 32px;
-    padding: 0;
-  }
-  .run-canvas-summary__toggle[aria-expanded="true"] svg {
-    transform: rotate(180deg);
-  }
-  .run-canvas-summary__details {
-    display: none;
-  }
-  .run-canvas-summary__details--expanded {
-    display: grid;
-    min-height: 0;
-    overflow: auto;
   }
   .run-workspace-toolbar {
     top: 8px;

@@ -1,0 +1,176 @@
+import {
+  getRun,
+  getRunGraph,
+  listRunEvents,
+  listRuns,
+} from "@/shared/api/generated/openapi/sdk.gen";
+import type {
+  LogicalWork,
+  Run,
+  RunEvent,
+  RunGraph,
+} from "@/shared/api/generated/openapi/types.gen";
+import { requestSignal } from "@/shared/api/client";
+import { unwrap } from "@/shared/api/problem";
+
+import { assertRunOwner } from "./run-owner";
+
+export interface ChatExecutionHistory {
+  run: Run;
+  graph: RunGraph;
+  events: RunEvent[];
+}
+
+export interface LogicalChatSnapshot {
+  work: LogicalWork;
+  executions: ChatExecutionHistory[];
+}
+
+export async function readLogicalChat(
+  anchor: Run,
+  organizationRef: string,
+  debug: boolean,
+  signal: AbortSignal,
+  previous?: LogicalChatSnapshot,
+): Promise<LogicalChatSnapshot> {
+  assertRunOwner(anchor, organizationRef);
+  const { data } = await unwrap(
+    listRuns({
+      query: {
+        logicalWorksOnly: true,
+        workRef: anchor.rootRunRef,
+        projectRef: anchor.projectRef,
+      },
+      signal: requestSignal(signal),
+    }),
+  );
+  const work = data.works?.[0];
+  if (
+    !work ||
+    data.works?.length !== 1 ||
+    work.projectRef !== anchor.projectRef ||
+    !work.executionRootRefs.includes(anchor.rootRunRef) ||
+    !work.executionRootRefs.includes(work.rootRunRef) ||
+    new Set(work.executionRootRefs).size !== work.executionRootRefs.length ||
+    new Set(work.sessions.map((session) => session.sessionRef)).size !==
+      work.sessions.length
+  )
+    throw new Error("Logical work response has an invalid identity");
+
+  const cached = new Map(
+    (previous?.work.rootRunRef === work.rootRunRef
+      ? previous.executions
+      : []
+    ).map((execution) => [execution.run.ref, execution]),
+  );
+  const executions: ChatExecutionHistory[] = [];
+  // Запрашиваем ограниченное число физических корней одновременно.
+  for (let offset = 0; offset < work.executionRootRefs.length; offset += 4) {
+    const rootRefs = work.executionRootRefs.slice(offset, offset + 4);
+    executions.push(
+      ...(await Promise.all(
+        rootRefs.map((ref) =>
+          readExecutionHistory(
+            ref,
+            work.projectRef,
+            organizationRef,
+            debug,
+            signal,
+            cached.get(ref),
+          ),
+        ),
+      )),
+    );
+  }
+  return { work, executions };
+}
+
+async function readExecutionHistory(
+  ref: string,
+  projectRef: string | undefined,
+  organizationRef: string,
+  debug: boolean,
+  signal: AbortSignal,
+  previous?: ChatExecutionHistory,
+): Promise<ChatExecutionHistory> {
+  const path = { runRef: ref };
+  const { data: workspace } = await unwrap(
+    getRunGraph({
+      path,
+      signal: requestSignal(signal),
+    }),
+  );
+  const { run, graph } = workspace;
+  assertRunOwner(run, organizationRef);
+  if (
+    run.ref !== ref ||
+    run.rootRunRef !== ref ||
+    run.projectRef !== projectRef ||
+    graph.runRef !== ref ||
+    !Number.isSafeInteger(graph.sequence) ||
+    graph.sequence < 0 ||
+    graph.sequence < (previous?.graph.sequence ?? 0)
+  )
+    throw new Error("Run chat history scope changed");
+
+  const events = [...(previous?.events ?? [])];
+  const seen = new Set(events.map((event) => event.ref));
+  let cursor = events.at(-1)?.sequence ?? 0;
+  while (cursor < graph.sequence) {
+    const { data: page } = await unwrap(
+      listRunEvents({
+        path,
+        query: {
+          afterSequence: cursor,
+          limit: 500,
+          ...(debug ? { debug } : {}),
+        },
+        signal: requestSignal(signal),
+      }),
+    );
+    const before = cursor;
+    for (const event of page.items) {
+      if (event.sequence > graph.sequence) break;
+      if (
+        event.sequence !== cursor + 1 ||
+        event.runRef !== ref ||
+        event.run.ref !== ref ||
+        seen.has(event.ref)
+      )
+        throw new Error("Run chat history is inconsistent");
+      events.push(event);
+      seen.add(event.ref);
+      cursor = event.sequence;
+    }
+    if (cursor < graph.sequence && (page.complete || cursor === before))
+      throw new Error("Run chat history ended before its snapshot");
+  }
+  return { run, graph, events };
+}
+
+export async function readChatRecipient(
+  snapshot: LogicalChatSnapshot,
+  sessionRef: string,
+  organizationRef: string,
+  signal: AbortSignal,
+): Promise<Run> {
+  const session = snapshot.work.sessions.find(
+    (entry) => entry.sessionRef === sessionRef,
+  );
+  if (!session) throw new Error("Run chat recipient was removed");
+  const { data: run } = await unwrap(
+    getRun({
+      path: { runRef: session.runRef },
+      signal: requestSignal(signal),
+    }),
+  );
+  assertRunOwner(run, organizationRef);
+  if (
+    run.ref !== session.runRef ||
+    run.sessionRef !== sessionRef ||
+    run.projectRef !== snapshot.work.projectRef ||
+    !snapshot.work.executionRootRefs.includes(run.rootRunRef)
+  )
+    throw new Error("Run chat recipient scope changed");
+  return run;
+}

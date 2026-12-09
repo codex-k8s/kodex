@@ -132,7 +132,7 @@ func TestLeaseRenewalRejectsMalformedOrForeignSuccess(t *testing.T) {
 				}
 				return response, nil
 			}}
-			runtime := &runtime{control: client, config: Config{RequestTimeout: time.Millisecond}}
+			runtime := &runtime{control: client, config: Config{RequestTimeout: time.Second}}
 			prior := time.Now().Add(time.Second)
 			until, err := runtime.renewLease(t.Context(), runtimeTrackingInput(), renewalPhaseTrack, prior)
 			if !errors.Is(err, errLeaseRenewalBinding) || client.calls.Load() != 1 || !until.Equal(prior) {

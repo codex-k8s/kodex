@@ -15,8 +15,12 @@ import (
 // probeHomePrefix задаёт имена временных каталогов инвентаризации без credentials вне наблюдаемого дерева образа.
 const probeHomePrefix = "kodex-image-probe-"
 
-// probeHomeDirectories covers the startup mkdir calls made before OpenCode 1.19.5 handles --version.
-// probeHomeDirectories покрывает создание каталогов при запуске OpenCode 1.19.5 до обработки --version.
+// probeLogPath fixes the only symlink allowed in the probe HOME. It points at the already sandboxed null device.
+// probeLogPath закрепляет единственную ссылку на разрешённое нулевое устройство внутри HOME пробы.
+const probeLogPath = ".local/share/opencode/log/opencode.log"
+
+// probeHomeDirectories covers startup mkdir calls before OpenCode handles --version.
+// probeHomeDirectories покрывает создание каталогов OpenCode перед обработкой --version.
 var probeHomeDirectories = []string{
 	".cache/opencode/bin", ".local/share/opencode/log", ".local/share/opencode/repos",
 	".config/opencode", ".local/state/opencode", "tmp/opencode",
@@ -55,8 +59,12 @@ func prepareProbeHome() (string, func(), error) {
 			return "", nil, err
 		}
 	}
-	err = filepath.WalkDir(home, func(path string, _ fs.DirEntry, err error) error {
-		if err != nil {
+	if err := os.Symlink("/dev/null", filepath.Join(home, probeLogPath)); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	err = filepath.WalkDir(home, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.IsDir() {
 			return err
 		}
 		return os.Chmod(path, 0555)
@@ -68,8 +76,8 @@ func prepareProbeHome() (string, func(), error) {
 	return home, cleanup, nil
 }
 
-// probeHomeValid accepts a bounded tree of owner-owned read-only directories without files or symlinks, never an arbitrary caller HOME.
-// probeHomeValid принимает ограниченное дерево каталогов указанного владельца без записи, файлов и ссылок, а не произвольный HOME вызывающего.
+// probeHomeValid accepts a bounded read-only owner tree with exactly one fixed null-device link.
+// probeHomeValid принимает ограниченное дерево владельца только для чтения с одной закреплённой ссылкой на нулевое устройство.
 func probeHomeValid(home string, owner uint32) bool {
 	if filepath.Dir(home) != "/tmp" || !strings.HasPrefix(filepath.Base(home), probeHomePrefix) || home != filepath.Clean(home) {
 		return false
@@ -79,9 +87,10 @@ func probeHomeValid(home string, owner uint32) bool {
 		return false
 	}
 	count := 0
-	return filepath.WalkDir(home, func(_ string, entry fs.DirEntry, err error) error {
+	logSeen := false
+	err := filepath.WalkDir(home, func(path string, entry fs.DirEntry, err error) error {
 		count++
-		if err != nil || count > 32 || !entry.IsDir() {
+		if err != nil || count > 32 {
 			return errProbeSandboxFilesystem
 		}
 		info, err := entry.Info()
@@ -89,9 +98,20 @@ func probeHomeValid(home string, owner uint32) bool {
 			return errProbeSandboxFilesystem
 		}
 		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || stat.Uid != owner || info.Mode() != fs.ModeDir|0555 {
+		if !ok || stat.Uid != owner {
+			return errProbeSandboxFilesystem
+		}
+		if path == filepath.Join(home, probeLogPath) && info.Mode()&fs.ModeSymlink != 0 && stat.Nlink == 1 {
+			target, err := os.Readlink(path)
+			logSeen = err == nil && target == "/dev/null"
+			if logSeen {
+				return nil
+			}
+		}
+		if info.Mode() != fs.ModeDir|0555 {
 			return errProbeSandboxFilesystem
 		}
 		return nil
-	}) == nil
+	})
+	return err == nil && logSeen
 }

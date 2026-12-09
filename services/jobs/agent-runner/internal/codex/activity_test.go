@@ -113,7 +113,7 @@ func TestBrokerStreamRejectsLegacyMalformedAndReorderedFrames(t *testing.T) {
 // TestExecuteViaBrokerRequiresLiveActivityConsumer проверяет отказ отсутствующему callback до попытки
 // соединения с broker; изолированный провайдер здесь не запускается.
 func TestExecuteViaBrokerRequiresLiveActivityConsumer(t *testing.T) {
-	if _, err := ExecuteViaBroker(context.Background(), model.Input{}, nil, "", "", nil); err == nil {
+	if _, err := ExecuteViaBroker(context.Background(), model.Input{}, nil, "", "", nil, nil); err == nil {
 		t.Fatal("missing activity consumer accepted")
 	}
 }
@@ -155,7 +155,7 @@ func TestBrokerUDSCancelInterruptsPeerAndPreservesReadGrace(t *testing.T) {
 	defer cancel()
 	stop := bindBrokerConnectionContext(ctx, client)
 	defer stop()
-	peerCtx, join := bindBrokerPeerContext(t.Context(), server, bufio.NewScanner(server))
+	peerCtx, _, join := bindBrokerCommands(t.Context(), server, bufio.NewScanner(server), model.Input{})
 	defer join()
 	select {
 	case <-peerCtx.Done():
@@ -243,7 +243,7 @@ func TestBrokerUDSCallbackFailureCancelsPeerAndRetainsTerminalUsage(t *testing.T
 	client, server := brokerUDSPair(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	peerCtx, join := bindBrokerPeerContext(ctx, server, bufio.NewScanner(server))
+	peerCtx, _, join := bindBrokerCommands(ctx, server, bufio.NewScanner(server), model.Input{})
 	defer join()
 	usage := runtimecontract.TokenUsage{TotalTokens: 3, InputTokens: 2, OutputTokens: 1}
 	written := make(chan error, 1)

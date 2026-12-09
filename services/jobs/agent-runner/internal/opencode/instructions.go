@@ -10,14 +10,14 @@ import (
 
 // InstallCurrentInstructions writes one bounded read-only current owner materialization outside
 // the workspace and native export. The caller supplies the fresh private provider HOME and adds
-// the returned absolute path to config.instructions; user tasks never enter this channel.
+// the absolute path to the managed V2 hook; user tasks never enter this channel.
 // InstallCurrentInstructions пишет ограниченную read-only материализацию текущего owner вне
 // workspace и native export. Caller передаёт свежий private provider HOME и добавляет абсолютный
-// путь в config.instructions; пользовательские задачи в этот канал не попадают.
+// путь управляемому V2 hook; пользовательские задачи в этот канал не попадают.
 func InstallCurrentInstructions(home, instructions string) (string, error) {
 	info, err := os.Lstat(home)
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 || !filepath.IsAbs(home) || filepath.Clean(home) != home ||
-		len(instructions) > 1<<20 || !utf8.ValidString(instructions) || strings.ContainsRune(instructions, 0) {
+		len(instructions) > 10<<20 || !utf8.ValidString(instructions) || strings.ContainsRune(instructions, 0) {
 		return "", ErrProtocol
 	}
 	path := filepath.Join(home, "current-instructions.md")

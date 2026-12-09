@@ -42,6 +42,7 @@ type Filter struct {
 	VFSKinds                                                                        []string                            `json:",omitempty"`
 	TargetType, TargetRef                                                           string                              `json:",omitempty"`
 	ResumableSessionsOnly                                                           bool                                `json:",omitempty"`
+	MineOnly, Debug                                                                 bool                                `json:",omitempty"`
 	MatchAssistantLocalizedDefaultTitle                                             bool                                `json:",omitempty"`
 	ExcludeTechnical                                                                bool                                `json:",omitempty"`
 	ExpectedCatalogRevision, ExpectedCatalogDigest                                  string                              `json:",omitempty"`

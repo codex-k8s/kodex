@@ -66,6 +66,9 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { runPath } from "@/shared/routes";
+import { idempotencyKey } from "@/shared/api/mutation";
+import { tabOwnerKey, tabString, useTabValue } from "@/shared/lib/tab-state";
+import ChatComposer from "@/shared/ui/ChatComposer.vue";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import AttachmentComposer from "@/shared/ui/AttachmentComposer.vue";
@@ -86,6 +89,52 @@ const fieldNamePrefix = `new-run-${useId()}`;
 
 const projectRef = computed(() => String(route.params.projectRef));
 const project = computed(() => platform.projects[projectRef.value]);
+const chatLaunch = computed(() => route.query.chat === "1");
+const launchOwner = () => {
+  const bootstrap = platform.bootstrap;
+  const user = bootstrap?.currentUser;
+  return tabOwnerKey(bootstrap?.organizationRef, user?.ref);
+};
+const launchContext = () =>
+  JSON.stringify([
+    projectRef.value,
+    route.query.targetType,
+    route.query.targetRef,
+    chatLaunch.value,
+  ]);
+const draftTask = useTabValue(
+  launchOwner,
+  launchContext,
+  "launch-task",
+  "",
+  tabString,
+);
+const draftTitle = useTabValue(
+  launchOwner,
+  launchContext,
+  "launch-title",
+  "",
+  tabString,
+);
+const launchReceipt = useTabValue(
+  launchOwner,
+  launchContext,
+  "launch-intent",
+  { input: "", key: "" },
+  (value) => {
+    if (
+      value &&
+      typeof value === "object" &&
+      "input" in value &&
+      "key" in value &&
+      typeof value.input === "string" &&
+      typeof value.key === "string"
+    ) {
+      return { input: value.input, key: value.key };
+    }
+    return { input: "", key: "" };
+  },
+);
 const currentUserName = computed(
   () => platform.bootstrap?.currentUser.displayName ?? t("common.noData"),
 );
@@ -308,15 +357,73 @@ const attachmentState = ref<AttachmentComposerState>({
 const filePickerOpen = ref(false);
 const sessionPickerOpen = ref(false);
 const selectedTargetValue = ref<Agent | Workflow>();
-const inputValues = reactive<Record<string, string | number>>({});
-const booleanInputValues = reactive<Record<string, boolean>>({});
 const form = reactive({
   targetType: "WORKFLOW" as NewRunTargetType,
   targetRef: "",
-  title: "",
-  task: "",
+  get title() {
+    return draftTitle.value;
+  },
+  set title(value: string) {
+    draftTitle.value = value;
+  },
+  get task() {
+    return draftTask.value;
+  },
+  set task(value: string) {
+    draftTask.value = value;
+  },
   sessionRef: "",
 });
+const workflowDraft = useTabValue<Record<string, string | number | boolean>>(
+  launchOwner,
+  () =>
+    JSON.stringify([
+      projectRef.value,
+      form.targetRef,
+      selectedTargetValue.value?.version,
+    ]),
+  "workflow-input",
+  {},
+  (value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return Object.fromEntries(
+      Object.entries(value).filter(
+        ([, field]) =>
+          typeof field === "string" ||
+          typeof field === "boolean" ||
+          (typeof field === "number" && Number.isFinite(field)),
+      ),
+    );
+  },
+);
+function updateWorkflowValue(
+  key: string,
+  value: string | number | boolean,
+): void {
+  workflowDraft.value = { ...workflowDraft.value, [key]: value };
+}
+function workflowValue(key: string): string | number | undefined {
+  const value = Object.hasOwn(workflowDraft.value, key)
+    ? workflowDraft.value[key]
+    : undefined;
+  return typeof value === "boolean" ? undefined : value;
+}
+function workflowBoolean(key: string): boolean {
+  return (
+    Object.hasOwn(workflowDraft.value, key) && workflowDraft.value[key] === true
+  );
+}
+function updateWorkflowInput(field: WorkflowInputField, event: Event): void {
+  const element = event.target as HTMLInputElement;
+  const value =
+    field.valueType === "NUMBER" && element.value
+      ? element.valueAsNumber
+      : element.value;
+  updateWorkflowValue(
+    field.key,
+    typeof value === "number" && !Number.isFinite(value) ? "" : value,
+  );
+}
 const continuationPreviewTarget = ref<PromptTarget>();
 const continuationPreview = ref<{ refresh: () => Promise<void> }>();
 const continuationPreviewBusy = ref(false);
@@ -404,6 +511,11 @@ const selectedWorkflow = computed(() =>
     ? (selectedTarget.value as Workflow | undefined)
     : undefined,
 );
+const coordinatorName = computed(() => {
+  const agent =
+    platform.agents[selectedWorkflow.value?.coordinatorAgentRef ?? ""];
+  return agent?.projectRef === projectRef.value ? agent.name : undefined;
+});
 const attachmentSelections = computed<ExistingAttachmentSelection[]>(() =>
   selectedArtifactItems.value.map((artifact) => ({
     ref: artifact.ref,
@@ -484,7 +596,7 @@ const workflowInputValid = computed(() => {
   if (sessionMode.value !== "NEW") return true;
   for (const field of selectedWorkflow.value?.inputFields ?? []) {
     if (!field.required || field.valueType === "BOOLEAN") continue;
-    const value = inputValues[field.key];
+    const value = workflowValue(field.key);
     if (value === undefined || String(value).trim() === "") return false;
   }
   return true;
@@ -596,14 +708,8 @@ async function removeUnavailableInputFiles(): Promise<void> {
 }
 
 function resetTargetContext(): void {
-  for (const key of Object.keys(inputValues))
-    Reflect.deleteProperty(inputValues, key);
-  for (const key of Object.keys(booleanInputValues))
-    Reflect.deleteProperty(booleanInputValues, key);
-  for (const field of selectedWorkflow.value?.inputFields ?? []) {
-    if (field.valueType === "BOOLEAN") booleanInputValues[field.key] = false;
-  }
-  clearInputFiles();
+  if (!chatLaunch.value) clearInputFiles();
+  else selectedArtifactItems.value = [];
   selectedSession.value = undefined;
   sessionMode.value = "NEW";
   form.sessionRef = "";
@@ -614,8 +720,6 @@ function resetProjectForm(): void {
   form.targetType = "WORKFLOW";
   form.targetRef = "";
   selectedTargetValue.value = undefined;
-  form.title = "";
-  form.task = "";
   resetTargetContext();
 }
 
@@ -686,10 +790,10 @@ function workflowInput(): Record<string, string | number | boolean> {
   const result: Record<string, string | number | boolean> = {};
   for (const field of selectedWorkflow.value?.inputFields ?? []) {
     if (field.valueType === "BOOLEAN") {
-      result[field.key] = booleanInputValues[field.key] ?? false;
+      result[field.key] = workflowBoolean(field.key);
       continue;
     }
-    const value = inputValues[field.key];
+    const value = workflowValue(field.key);
     if (value !== undefined && value !== "") result[field.key] = value;
   }
   return result;
@@ -703,6 +807,20 @@ async function submit(): Promise<void> {
     !selectedTarget.value
   )
     return;
+  const generation = loadGeneration;
+  const anchor = launchContext();
+  const current = () =>
+    generation === loadGeneration && anchor === launchContext();
+  const exactProject = projectRef.value;
+  const targetType = form.targetType;
+  const targetRef = form.targetRef;
+  const title = form.title.trim();
+  const task = form.task.trim();
+  const expectedWorkflowRevisionRef =
+    selectedWorkflow.value?.publishedRevisionRef;
+  const input = selectedWorkflow.value ? workflowInput() : undefined;
+  const session =
+    sessionMode.value === "CONTINUE" ? selectedSession.value : undefined;
   busy.value = true;
   problem.value = undefined;
   try {
@@ -715,35 +833,63 @@ async function submit(): Promise<void> {
         }
       : undefined;
     const attachmentSetRef = await attachmentComposer.value?.finalize();
-    const run =
-      sessionMode.value === "CONTINUE" && selectedSession.value
-        ? await platform.continueSession(selectedSession.value.sessionRef, {
-            runRef: selectedSession.value.ref,
-            task: form.task.trim(),
-            ...(attachmentSetRef ? { attachmentSetRef } : {}),
-            ...(notificationSelection ? { notificationSelection } : {}),
-          })
-        : await platform.launch({
-            projectRef: projectRef.value,
-            targetRef: form.targetRef,
-            targetType: form.targetType,
-            title: form.title.trim(),
-            task: form.task.trim(),
-            ...(selectedWorkflow.value ? { input: workflowInput() } : {}),
-            ...(attachmentSetRef ? { attachmentSetRef } : {}),
-            ...(notificationSelection ? { notificationSelection } : {}),
-          });
-    await router.push(runPath(run.ref, projectRef.value));
+    if (
+      !current() ||
+      targetRef !== form.targetRef ||
+      targetType !== form.targetType
+    )
+      return;
+    const attachmentsAndNotifications = {
+      ...(attachmentSetRef ? { attachmentSetRef } : {}),
+      ...(notificationSelection ? { notificationSelection } : {}),
+    };
+    const submission = {
+      projectRef: exactProject,
+      targetRef,
+      targetType,
+      title,
+      task,
+      ...(expectedWorkflowRevisionRef ? { expectedWorkflowRevisionRef } : {}),
+      ...(input ? { input } : {}),
+      ...attachmentsAndNotifications,
+    };
+    const fingerprint = JSON.stringify([session?.ref, submission]);
+    if (launchReceipt.value.input !== fingerprint || !launchReceipt.value.key)
+      launchReceipt.value = { input: fingerprint, key: idempotencyKey() };
+    const key = launchReceipt.value.key;
+    const run = session
+      ? await platform.continueSession(
+          session.sessionRef,
+          {
+            runRef: session.ref,
+            task,
+            ...attachmentsAndNotifications,
+          },
+          key,
+        )
+      : await platform.launch(submission, key);
+    if (!current()) return;
+    launchReceipt.value = { input: "", key: "" };
+    if (form.title.trim() === title) form.title = "";
+    if (form.task.trim() === task) form.task = "";
+    if (input && JSON.stringify(workflowInput()) === JSON.stringify(input))
+      workflowDraft.value = {};
+    await router.push({
+      path: runPath(run.ref, exactProject),
+      query: chatLaunch.value ? { chat: "1" } : {},
+    });
   } catch (error) {
-    problem.value = asProblem(error);
+    if (current()) problem.value = asProblem(error);
   } finally {
-    busy.value = false;
+    if (current()) busy.value = false;
   }
 }
 
 let loadGeneration = 0;
 async function load(): Promise<void> {
   const generation = ++loadGeneration;
+  busy.value = false;
+  problem.value = undefined;
   resetProjectForm();
   await platform.loadProject(projectRef.value);
   if (generation !== loadGeneration) return;
@@ -756,6 +902,7 @@ async function load(): Promise<void> {
   if (typeof requestedRef === "string") {
     if (form.targetType === "AGENT") {
       await platform.loadAgent(requestedRef);
+      if (generation !== loadGeneration) return;
       const agent = platform.agents[requestedRef];
       if (agent?.projectRef === projectRef.value && isEligibleAgent(agent)) {
         selectedTargetValue.value = agent;
@@ -763,6 +910,7 @@ async function load(): Promise<void> {
       }
     } else {
       await platform.loadWorkflow(requestedRef);
+      if (generation !== loadGeneration) return;
       const workflow = platform.workflows[requestedRef];
       if (
         workflow?.projectRef === projectRef.value &&
@@ -782,7 +930,14 @@ watch(
   () => resetTargetContext(),
 );
 watch(
-  projectRef,
+  [projectRef, () => selectedWorkflow.value?.coordinatorAgentRef],
+  ([project, agentRef]) => {
+    if (agentRef && platform.agents[agentRef]?.projectRef !== project)
+      void platform.loadAgent(agentRef);
+  },
+);
+watch(
+  [projectRef, () => route.query.targetType, () => route.query.targetRef],
   () => {
     void load();
   },
@@ -801,7 +956,12 @@ watch(
 </script>
 
 <template>
-  <PageFrame :title="$t('runs.new')" :subtitle="$t('runs.newRun.subtitle')">
+  <PageFrame
+    :title="
+      chatLaunch ? (selectedTarget?.name ?? $t('runs.new')) : $t('runs.new')
+    "
+    :subtitle="chatLaunch ? project?.name : $t('runs.newRun.subtitle')"
+  >
     <AsyncState
       :loading="platform.loading.project && !project"
       :problem="project ? undefined : platform.problems.project"
@@ -884,10 +1044,7 @@ watch(
                     $t("common.version", { version: selectedWorkflow.version })
                   }}
                   · {{ $t("workflows.coordinator") }}:
-                  {{
-                    platform.agents[selectedWorkflow.coordinatorAgentRef ?? ""]
-                      ?.name ?? $t("common.noData")
-                  }}
+                  {{ coordinatorName ?? $t("common.noData") }}
                 </small>
                 <small
                   v-else-if="selectedTarget && form.targetType === 'AGENT'"
@@ -931,7 +1088,16 @@ watch(
                   {{ $t("runs.task") }}
                   <span class="required-mark" aria-hidden="true">*</span>
                 </span>
+                <ChatComposer
+                  v-if="chatLaunch"
+                  v-model="form.task"
+                  :name="`${fieldNamePrefix}-message`"
+                  :label="$t('runs.task')"
+                  :maxlength="32768"
+                  :disabled="busy"
+                />
                 <VoiceTextarea
+                  v-else
                   v-model="form.task"
                   required
                   maxlength="32768"
@@ -964,7 +1130,8 @@ watch(
               >
                 <span>{{ field.label }}</span>
                 <VoiceTextarea
-                  v-model="inputValues[field.key]"
+                  :model-value="workflowValue(field.key)"
+                  @update:model-value="updateWorkflowValue(field.key, $event)"
                   :name="`${fieldNamePrefix}-workflow-${field.key}`"
                   :required="field.required"
                   maxlength="32768"
@@ -979,7 +1146,8 @@ watch(
               <label v-else-if="field.valueType === 'SELECT'" class="field">
                 <span>{{ field.label }}</span>
                 <select
-                  v-model="inputValues[field.key]"
+                  :value="workflowValue(field.key)"
+                  @change="updateWorkflowInput(field, $event)"
                   :name="`${fieldNamePrefix}-workflow-${field.key}`"
                   :required="field.required"
                 >
@@ -1001,7 +1169,13 @@ watch(
                 class="workflow-checkbox"
               >
                 <input
-                  v-model="booleanInputValues[field.key]"
+                  :checked="workflowBoolean(field.key)"
+                  @change="
+                    updateWorkflowValue(
+                      field.key,
+                      ($event.target as HTMLInputElement).checked,
+                    )
+                  "
                   :name="`${fieldNamePrefix}-workflow-${field.key}`"
                   type="checkbox"
                 />
@@ -1015,7 +1189,8 @@ watch(
               <label v-else class="field">
                 <span>{{ field.label }}</span>
                 <input
-                  v-model="inputValues[field.key]"
+                  :value="workflowValue(field.key)"
+                  @input="updateWorkflowInput(field, $event)"
                   :name="`${fieldNamePrefix}-workflow-${field.key}`"
                   :type="inputComponentType(field)"
                   :required="field.required"
@@ -1166,6 +1341,9 @@ watch(
             <AttachmentComposer
               v-show="targetSupportsFiles"
               ref="attachmentComposer"
+              :key="launchContext()"
+              :draft-owner="chatLaunch ? launchOwner() : undefined"
+              :draft-context="chatLaunch ? launchContext() : undefined"
               :purpose="attachmentPurpose"
               :project-ref="projectRef"
               :external-selections="attachmentSelections"
@@ -1228,12 +1406,7 @@ watch(
             </div>
             <div v-if="selectedWorkflow">
               <dt>{{ $t("workflows.coordinator") }}</dt>
-              <dd>
-                {{
-                  platform.agents[selectedWorkflow.coordinatorAgentRef ?? ""]
-                    ?.name ?? $t("common.noData")
-                }}
-              </dd>
+              <dd>{{ coordinatorName ?? $t("common.noData") }}</dd>
             </div>
             <div v-if="sessionMode === 'NEW'">
               <dt>{{ $t("runs.runTitle") }}</dt>
@@ -1241,9 +1414,41 @@ watch(
                 {{ form.title || $t("runs.newRun.titleWillBeSuggested") }}
               </dd>
             </div>
+            <div v-if="chatLaunch && form.task.trim()">
+              <dt>{{ $t("runs.task") }}</dt>
+              <dd class="launch-summary__input">{{ form.task }}</dd>
+            </div>
+            <div
+              v-for="field in chatLaunch ? selectedWorkflow?.inputFields : []"
+              :key="field.key"
+            >
+              <dt>{{ field.label }}</dt>
+              <dd class="launch-summary__input">
+                {{
+                  field.valueType === "BOOLEAN"
+                    ? $t(
+                        workflowBoolean(field.key) ? "common.yes" : "common.no",
+                      )
+                    : (workflowValue(field.key) ?? $t("common.noData"))
+                }}
+              </dd>
+            </div>
             <div v-if="targetSupportsFiles || attachmentState.count">
               <dt>{{ $t("runs.inputFiles") }}</dt>
-              <dd>{{ attachmentState.count }}</dd>
+              <dd>
+                <ul
+                  v-if="chatLaunch && attachmentState.fileNames?.length"
+                  class="launch-summary__files"
+                >
+                  <li
+                    v-for="(file, index) in attachmentState.fileNames"
+                    :key="index"
+                  >
+                    {{ file }}
+                  </li>
+                </ul>
+                <template v-else>{{ attachmentState.count }}</template>
+              </dd>
             </div>
             <div>
               <dt>{{ $t("runs.sessionPolicy") }}</dt>
@@ -1726,5 +1931,16 @@ watch(
   .launch-summary dl div {
     grid-template-columns: 96px minmax(0, 1fr);
   }
+}
+.launch-summary__input {
+  max-height: 7em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.launch-summary__files {
+  margin: 0;
+  padding-inline-start: 18px;
+  overflow-wrap: anywhere;
 }
 </style>

@@ -406,7 +406,7 @@ describe("RunTranscript: компактные файлы результата", 
       expect(details).not.toBeNull();
       const visible = html.replace(details?.[0] ?? "", "");
       expect(visible).toContain("result-fixture.md");
-      expect(visible).toContain('class="run-file-event__metadata"');
+      expect(visible).toContain('class="result-file__text"');
       expect(visible).toContain(locale === "ru" ? "Проверен" : "Clean");
       expect(visible).toMatch(/1[,.]2/);
       expect(visible).toContain(
@@ -516,9 +516,7 @@ describe("RunTranscript: компактные файлы результата", 
       expect(html).toContain("run-activity-item--file");
       expect(html).toContain('data-turn-ref="turn_fixture"');
       expect(html).toContain('data-attempt="1"');
-      expect(html).toContain(
-        'class="button button--ghost run-file-event__download',
-      );
+      expect(html).toContain('class="icon-button result-file__download');
       expect(html).not.toContain("Файл результата доступен");
     },
   );
@@ -529,9 +527,7 @@ describe("RunTranscript: компактные файлы результата", 
       const html = await fileHtml({ ...artifact, scanState, nextActions: [] });
       expect(html).toContain(`data-state="${scanState}"`);
       expect(html).not.toContain('data-state="CLEAN"');
-      expect(html).not.toContain(
-        'class="button button--ghost run-file-event__download',
-      );
+      expect(html).not.toContain('class="icon-button result-file__download');
     },
   );
 
@@ -549,7 +545,7 @@ describe("RunTranscript: компактные файлы результата", 
     });
     expect(html).toContain("&lt;img");
     expect(html).not.toContain("<img src=x");
-    expect(html).toContain('class="run-file-event__name"');
+    expect(html).toContain('class="result-file__name"');
   });
 });
 

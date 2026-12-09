@@ -3,7 +3,6 @@ package codex
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,7 +17,7 @@ import (
 const (
 	// providerBrokerVersion pins the closed frame format; readers reject every other version.
 	// providerBrokerVersion закрепляет закрытый формат кадров; читатель отклоняет любую другую версию.
-	providerBrokerVersion = 3
+	providerBrokerVersion = 4
 	// maximumPublishedMessages caps distinct message IDs per stream independently of tool activity.
 	// maximumPublishedMessages ограничивает число разных сообщений потока отдельно от вызовов инструментов.
 	maximumPublishedMessages = 1024
@@ -52,11 +51,12 @@ const (
 // brokerFrame переносит версию, последовательность и одну нагрузку, проверяемую читателем.
 // Сама Go-структура не обеспечивает взаимоисключение нагрузок, происхождение или жизненный цикл.
 type brokerFrame struct {
-	Version  int                              `json:"version"`
-	Sequence uint64                           `json:"sequence"`
-	Kind     string                           `json:"kind"`
-	Activity *runtimecontract.RuntimeActivity `json:"activity,omitempty"`
-	Terminal *brokerResponse                  `json:"terminal,omitempty"`
+	Version         int                                     `json:"version"`
+	Sequence        uint64                                  `json:"sequence"`
+	Kind            string                                  `json:"kind"`
+	Activity        *runtimecontract.RuntimeActivity        `json:"activity,omitempty"`
+	Terminal        *brokerResponse                         `json:"terminal,omitempty"`
+	DeliveryReceipt *runtimecontract.SessionDeliveryReceipt `json:"delivery_receipt,omitempty"`
 }
 
 // brokerFrameWriter tracks one serialized response, advancing counters only after a successful copy.
@@ -119,6 +119,12 @@ func (writer *brokerFrameWriter) finish(response brokerResponse) error {
 	return writer.frame(brokerFrame{Kind: brokerFrameTerminal, Terminal: &failure})
 }
 
+// deliveryReceipt sends a closed observation frame between live activity and terminal execution.
+// deliveryReceipt передаёт кадр наблюдения между текущими событиями и итогом исполнения.
+func (writer *brokerFrameWriter) deliveryReceipt(receipt runtimecontract.SessionDeliveryReceipt) error {
+	return writer.frame(brokerFrame{Kind: brokerDeliveryReceipt, DeliveryReceipt: &receipt})
+}
+
 // frame assigns sequence/version, enforces encoded limits and reserves one frame plus byte budget
 // for completion. It sets a net.Conn deadline and commits counters only after copying all bytes;
 // a failed partial write is not evidence that the peer received nothing.
@@ -135,7 +141,7 @@ func (writer *brokerFrameWriter) frame(frame brokerFrame) error {
 	frame.Version, frame.Sequence = providerBrokerVersion, writer.sequence+1
 	encoded, err := json.Marshal(frame)
 	byteLimit := maximumBrokerStreamBytes
-	if frame.Kind == brokerFrameActivity {
+	if frame.Kind != brokerFrameTerminal {
 		byteLimit -= maximumBrokerFrameBytes
 		if !nativeStream && writer.sequence >= maximumBrokerFrames-1 {
 			return errProviderBrokerResponseInvalid
@@ -170,17 +176,6 @@ func writeBrokerTerminal(writer io.Writer, response brokerResponse) error {
 	return (&brokerFrameWriter{writer: writer}).finish(response)
 }
 
-// bindBrokerPeerContext cancels on the next scanned input or EOF without interpreting its content.
-// The returned cleanup cancels, closes the connection to unblock Scan, and joins the reader goroutine.
-// bindBrokerPeerContext отменяет контекст при следующем вводе или EOF без разбора содержимого.
-// Возвращённая очистка отменяет контекст, закрывает соединение для выхода из Scan и ждёт goroutine.
-func bindBrokerPeerContext(ctx context.Context, connection net.Conn, scanner *bufio.Scanner) (context.Context, func()) {
-	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() { defer close(done); _ = scanner.Scan(); cancel() }()
-	return ctx, func() { cancel(); _ = connection.Close(); <-done }
-}
-
 // readProviderBrokerResponse reads an unbound stream with at most one consumer; bound process,
 // diagnostic and rollout evidence still require the explicit input/peer-aware reader.
 // readProviderBrokerResponse читает непривязанный поток максимум с одним потребителем; доказательства
@@ -207,6 +202,13 @@ func readBoundProviderBrokerResponse(reader io.Reader, input *model.Input, write
 	if len(callbacks) == 1 {
 		callback = callbacks[0]
 	}
+	return readBoundBrokerStream(reader, input, writerUID, callback, nil)
+}
+
+// readBoundBrokerStream also binds delivery receipts to the validated provider process on this stream.
+// readBoundBrokerStream привязывает квитанции доставки к проверенному исполнителю этого потока.
+func readBoundBrokerStream(reader io.Reader, input *model.Input, writerUID uint32, callback func(runtimecontract.RuntimeActivity) error,
+	delivery func(runtimecontract.SessionDeliveryReceipt) error) (Result, error) {
 	// The native production path streams under its existing deadline/cancellation and owner callback.
 	// The owner retains replay receipts; this transport must not accumulate the lifetime transcript.
 	// Native production path ограничен deadline/cancellation и owner callback.
@@ -246,11 +248,15 @@ func readBoundProviderBrokerResponse(reader io.Reader, input *model.Input, write
 		if frame.Sequence != sequence+1 {
 			return Result{}, brokerResponseError(brokerResponseFrameSequence, errProviderBrokerResponseInvalid)
 		}
-		fields, err := decodeObject(scanner.Bytes(), schema([]string{"version", "sequence", "kind"}, "version", "sequence", "kind", "activity", "terminal"))
+		fields, err := decodeObject(scanner.Bytes(), schema([]string{"version", "sequence", "kind"}, "version", "sequence", "kind", "activity", "terminal", "delivery_receipt"))
 		if err != nil {
 			return Result{}, brokerResponseError(brokerResponseFrameSchema, errProviderBrokerResponseInvalid)
 		}
 		sequence++
+		_, hasReceipt := fields["delivery_receipt"]
+		if hasReceipt != (frame.Kind == brokerDeliveryReceipt) {
+			return Result{}, brokerResponseError(brokerResponseFrameSchema, errProviderBrokerResponseInvalid)
+		}
 		switch frame.Kind {
 		case brokerFrameActivity:
 			if _, present := fields["terminal"]; present {
@@ -316,6 +322,13 @@ func readBoundProviderBrokerResponse(reader io.Reader, input *model.Input, write
 				if connection, ok := reader.(net.Conn); ok {
 					interruptBrokerRequest(connection)
 				}
+			}
+		case brokerDeliveryReceipt:
+			_, hasActivity := fields["activity"]
+			_, hasTerminal := fields["terminal"]
+			if !nativeStream || !providerProcessSeen || delivery == nil || hasActivity || hasTerminal || frame.DeliveryReceipt == nil ||
+				!validBrokerDeliveryReceipt(*frame.DeliveryReceipt) || delivery(*frame.DeliveryReceipt) != nil {
+				return Result{}, brokerResponseError(brokerResponseFrameSchema, errProviderBrokerResponseInvalid)
 			}
 		case brokerFrameTerminal:
 			if _, present := fields["activity"]; present {

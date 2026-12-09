@@ -16,6 +16,7 @@ import {fingerprint} from './scoped-release.mjs';
 import {telegramCreateSourceFixture} from './fixtures/telegram-introduction-synthetic.mjs';
 import {planTelegramResourceCreate,telegramResourceCreateStep,telegramResourceCreateHeader} from './telegram-resource-create.mjs';
 import {telegramPolicyTransition,telegramPolicySource,telegramRegistrySource} from './authority-telegram-transition.mjs';
+import {workChatAuthorityTransition,workChatPolicySource,workChatRegistrySource} from './authority-work-chat-transition.mjs';
 import {renderAuthorityPolicyEnvironment} from './authority-policy-environment.mjs';
 import {catalogPolicyTransition,readCatalogTarget,authorityPolicyReadbackContract} from './authority-catalog-transition.mjs';
 import {fixture,uid,prepareAdmission} from './fixtures/authority-catalog-synthetic.mjs';
@@ -31,10 +32,22 @@ function prerequisites(){
   return {sa,egress,ingress};
 }
 
+function addImmutablePredecessor(f){
+  const name=`control-plane-policy-projection-${f.previous.renderedSHA256.slice(0,16)}`;
+  const projection={apiVersion:'v1',kind:'ConfigMap',metadata:{name,namespace:'kodex-system',uid:uid(60),resourceVersion:'1',labels:{'app.kubernetes.io/part-of':'kodex'}},
+    immutable:true,data:{'policy.json':f.previous.raw}};
+  f.resources.set('configmap/'+name,projection);
+  const app=f.deployment.spec.template.spec.containers[0];
+  app.env.push({name:'CONTROL_PLANE_AUTHORITY_POLICY_FILE',value:'/var/run/config/kodex/control-plane/environment-policy/policy.json'});
+  app.volumeMounts.push({name:'control-plane-environment-policy',mountPath:'/var/run/config/kodex/control-plane/environment-policy',readOnly:true});
+  f.deployment.spec.template.spec.volumes.push({name:'control-plane-environment-policy',configMap:{name,defaultMode:292}});
+  return projection;
+}
+
 function cliFixture(t,{revision='a'.repeat(40),syntheticSource=false,authorityTransition=catalogPolicyTransition}={}){
   const f=fixture(),directory=mkdtempSync(join(tmpdir(),'catalog-authority-cli-'));
   t.after(()=>rmSync(directory,{recursive:true,force:true}));
-  const telegram=authorityTransition===telegramPolicyTransition;
+  const telegram=authorityTransition===telegramPolicyTransition,workChat=authorityTransition===workChatAuthorityTransition;
   if(telegram){
     f.publisher.spec.template.spec.containers[0].image='registry.local.kodex/kodex/internal-rpc-authority@sha256:'+'a'.repeat(64);
     f.resources.set('namespace/kodex-system',{apiVersion:'v1',kind:'Namespace',metadata:{name:'kodex-system',uid:f.profile.namespaceUID},status:{phase:'Active'}});
@@ -43,6 +56,19 @@ function cliFixture(t,{revision='a'.repeat(40),syntheticSource=false,authorityTr
     f.desired=renderAuthorityPolicyEnvironment(telegramPolicySource('desired').raw,f.target.transition.environment);
     f.registry.data['authority-policy.json']=f.previous.raw;
     f.registry.data['key-delivery-targets.yaml']=telegramRegistrySource('predecessor').raw.replace('source_revision: 7','source_revision: 2');
+  }
+  if(workChat){
+    const name='kodex-platform-endpoints';
+    const cfg={...f.oidc,metadata:{...f.oidc.metadata,name},data:{oidcIssuer:f.oidc.data.issuer}};
+    f.resources.set('configmap/'+name,cfg);
+    f.profile.resources.push({apiVersion:cfg.apiVersion,kind:cfg.kind,name,uid:cfg.metadata.uid});
+    f.deployment.spec.template.spec.containers[0].env[0].valueFrom.configMapKeyRef={name,key:'oidcIssuer'};
+    f.target=readCatalogTarget(f.profile,f.profile.context,f.get,authorityTransition);
+    f.previous=renderAuthorityPolicyEnvironment(workChatPolicySource('predecessor').raw,f.target.transition.environment);
+    f.desired=renderAuthorityPolicyEnvironment(workChatPolicySource('desired').raw,f.target.transition.environment);
+    f.registry.data['authority-policy.json']=f.previous.raw;
+    f.registry.data['key-delivery-targets.yaml']=workChatRegistrySource();
+    f.predecessorProjection=addImmutablePredecessor(f);
   }
   const kubeconfig=join(directory,'kubeconfig'),profile=join(directory,'target.json'),output=join(directory,'plan.json');
   writeFileSync(kubeconfig,'synthetic-unused-private-fixture',{mode:0o600});
@@ -125,11 +151,12 @@ function cliFixture(t,{revision='a'.repeat(40),syntheticSource=false,authorityTr
   };
   // Frozen106 fixture не читает current107 source: старый closed consumer
   // воспроизводится на собственных точных policy/registry/template bytes.
-  const source=join(directory,telegram?'source107':'source106');
+  const source=join(directory,workChat?'source121':telegram?'source107':'source106');
   for(const relative of ['deploy/k8s/base/internal-rpc-authority-data','deploy/k8s/base/internal-rpc-authority-publisher'])mkdirSync(join(source,relative),{recursive:true});
   copyFileSync(new URL('../../deploy/k8s/base/internal-rpc-authority-data/migration-job.yaml',import.meta.url),join(source,'deploy/k8s/base/internal-rpc-authority-data/migration-job.yaml'));
-  copyFileSync(new URL(telegram?'./fixtures/authority-policy-revision107.json':'./fixtures/authority-policy-revision106.json',import.meta.url),join(source,'deploy/k8s/base/internal-rpc-authority-publisher/authority-policy.json'));
-  copyFileSync(new URL(telegram?'./fixtures/authority107-key-delivery-targets.yaml':'./fixtures/authority106-key-delivery-targets.yaml',import.meta.url),join(source,'deploy/k8s/base/internal-rpc-authority-publisher/key-delivery-targets.yaml'));
+  const publisherSource='deploy/k8s/base/internal-rpc-authority-publisher';
+  copyFileSync(new URL(workChat?`../../${publisherSource}/authority-policy.json`:telegram?'./fixtures/authority-policy-revision107.json':'./fixtures/authority-policy-revision106.json',import.meta.url),join(source,publisherSource,'authority-policy.json'));
+  copyFileSync(new URL(workChat?`../../${publisherSource}/key-delivery-targets.yaml`:telegram?'./fixtures/authority107-key-delivery-targets.yaml':'./fixtures/authority106-key-delivery-targets.yaml',import.meta.url),join(source,publisherSource,'key-delivery-targets.yaml'));
   if(syntheticSource){
     // Отдельный process использует настоящий clean Git checkout fixture с теми
     // же tracked executor bytes. Никакого blanket fake git clean/HEAD нет.
@@ -209,14 +236,31 @@ test('catalog portable scope cannot silently enable legacy77 on production label
   assert.equal(f.calls.length,0);
 });
 
-for(const authorityTransition of [catalogPolicyTransition,telegramPolicyTransition])test(`public rotation ${authorityTransition} keeps registry/publisher/Job single across three lost ACKs and allows readers behind isolation`,async t=>{
-  const f=cliFixture(t,{authorityTransition}),telegram=authorityTransition===telegramPolicyTransition,introductionFlags=telegram?await prepareTelegramIntroduction(f):[],admission=prepareAdmission(f),args=f.args();args[args.indexOf('--action')+1]='rotate';args.push(...admission.flags,...introductionFlags);
+test('work chat planner reads only its pinned OIDC dependency and rejects a replaced predecessor before rotation',async t=>{
+  const f=cliFixture(t,{authorityTransition:workChatAuthorityTransition}),app=f.deployment.spec.template.spec.containers[0];
+  const reference=app.env[0].valueFrom.configMapKeyRef;
+  reference.name='foreign-config';
+  await assert.rejects(rotationMain(f.args(),f.io),/WORK_CHAT_AUTHORITY_OIDC_DEPENDENCY_REJECTED/);
+  assert.ok(!f.calls.some(args=>args[0]==='get'&&args.includes('foreign-config')));
+  reference.name='kodex-platform-endpoints';
+  const admission=prepareAdmission(f),args=f.args();
+  args[args.indexOf('--action')+1]='rotate';
+  await rotationMain([...args,...admission.flags],f.io);
+  f.predecessorProjection.metadata.uid=uid(61);
+  await assert.rejects(rotationMain(['apply','--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',f.output,
+    '--evidence',join(f.directory,'predecessor-drift.jsonl'),'--confirm','APPLY-WORK-CHAT-AUTHORITY'],f.io),/WORK_CHAT_PREDECESSOR_PROJECTION_CHANGED/);
+  assert.equal(f.effects.length,0);
+});
+
+for(const authorityTransition of [catalogPolicyTransition,telegramPolicyTransition,workChatAuthorityTransition])test(`public rotation ${authorityTransition} keeps registry/publisher/Job single across three lost ACKs and allows readers behind isolation`,async t=>{
+  const f=cliFixture(t,{authorityTransition}),telegram=authorityTransition===telegramPolicyTransition,workChat=authorityTransition===workChatAuthorityTransition,
+    introductionFlags=telegram?await prepareTelegramIntroduction(f):[],admission=prepareAdmission(f),args=f.args();args[args.indexOf('--action')+1]='rotate';args.push(...admission.flags,...introductionFlags);
   await rotationMain(args,f.io);
   const plan=JSON.parse(readFileSync(f.output,'utf8')),evidence=join(f.directory,'authority.jsonl');
   f.losses.add('registry');f.losses.add('publisher');f.losses.add('job');
-  const apply=['apply','--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',f.output,'--evidence',evidence,'--confirm',telegram?'APPLY-PORTABLE-TELEGRAM-AUTHORITY':'APPLY-PORTABLE-CATALOG-AUTHORITY'];
+  const apply=['apply','--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',f.output,'--evidence',evidence,'--confirm',workChat?'APPLY-WORK-CHAT-AUTHORITY':telegram?'APPLY-PORTABLE-TELEGRAM-AUTHORITY':'APPLY-PORTABLE-CATALOG-AUTHORITY'];
   await rotationMain(apply,f.io);
-  assert.equal(JSON.parse(f.registry.data['authority-policy.json']).policy_revision,telegram?107:106);
+  assert.equal(JSON.parse(f.registry.data['authority-policy.json']).policy_revision,workChat?121:telegram?107:106);
   assert.equal(f.effects.filter(key=>key.startsWith('configmap/')).length,1);
   assert.equal(f.effects.filter(key=>key.startsWith('deployment/')).length,1);
   assert.equal(f.effects.filter(key=>key.startsWith('job/')).length,1);
@@ -227,30 +271,23 @@ for(const authorityTransition of [catalogPolicyTransition,telegramPolicyTransiti
   assert.equal(plan.maintenance.proof.trafficPlanSHA256,admission.proof.trafficPlanSHA256);
 });
 
-for(const authorityTransition of [catalogPolicyTransition,telegramPolicyTransition])test(`public CP projection ${authorityTransition} recovers both lost ACKs without a second create or pointer patch`,async t=>{
-  const f=cliFixture(t,{authorityTransition}),telegram=authorityTransition===telegramPolicyTransition,admission=prepareAdmission(f);f.registry.data['authority-policy.json']=f.desired.raw;
-  let oldProjection;
-  if(telegram){
-    const name=`control-plane-policy-projection-${f.previous.renderedSHA256.slice(0,16)}`;
-    oldProjection={apiVersion:'v1',kind:'ConfigMap',metadata:{name,namespace:'kodex-system',uid:uid(60),resourceVersion:'1',labels:{'app.kubernetes.io/part-of':'kodex'}},immutable:true,data:{'policy.json':f.previous.raw}};
-    f.resources.set('configmap/'+name,oldProjection);const app=f.deployment.spec.template.spec.containers[0];
-    app.env.push({name:'CONTROL_PLANE_AUTHORITY_POLICY_FILE',value:'/var/run/config/kodex/control-plane/environment-policy/policy.json'});
-    app.volumeMounts.push({name:'control-plane-environment-policy',mountPath:'/var/run/config/kodex/control-plane/environment-policy',readOnly:true});
-    f.deployment.spec.template.spec.volumes.push({name:'control-plane-environment-policy',configMap:{name,defaultMode:292}});
-  }
+for(const authorityTransition of [catalogPolicyTransition,telegramPolicyTransition,workChatAuthorityTransition])test(`public CP projection ${authorityTransition} recovers both lost ACKs without a second create or pointer patch`,async t=>{
+  const f=cliFixture(t,{authorityTransition}),telegram=authorityTransition===telegramPolicyTransition,workChat=authorityTransition===workChatAuthorityTransition,
+    admission=prepareAdmission(f);f.registry.data['authority-policy.json']=f.desired.raw;
+  const oldProjection=telegram?addImmutablePredecessor(f):f.predecessorProjection;
   const oldBytes=JSON.stringify(oldProjection);
   const output=join(f.directory,'projection-plan.json'),evidence=join(f.directory,'projection.jsonl');
   await projectionMain(['plan','--policy-transition',authorityTransition,'--context',f.profile.context,'--kubeconfig',f.kubeconfig,
     '--portable-target',f.profilePath,...admission.flags,'--output',output],f.io);
   f.losses.add('projection');f.losses.add('pointer');
   const flags=['--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',output,'--evidence',evidence];
-  await projectionMain(['apply',...flags,'--confirm',telegram?'APPLY-PORTABLE-TELEGRAM-PROJECTION':'APPLY-PORTABLE-CATALOG-PROJECTION'],f.io);
+  await projectionMain(['apply',...flags,'--confirm',workChat?'APPLY-WORK-CHAT-PROJECTION':telegram?'APPLY-PORTABLE-TELEGRAM-PROJECTION':'APPLY-PORTABLE-CATALOG-PROJECTION'],f.io);
   await projectionMain(['resume',...flags],f.io);
   await projectionMain(['observe',...flags],f.io);
   assert.equal(f.effects.filter(key=>key.startsWith('configmap/control-plane-policy-projection-')).length,1);
   assert.equal(f.effects.filter(key=>key==='patch/control-plane').length,1);
   assert.equal(readFileSync(evidence,'utf8').split('\n').filter(Boolean).map(JSON.parse).filter(row=>row.status==='UNKNOWN').length,2);
-  if(telegram){assert.equal(JSON.stringify(oldProjection),oldBytes);const plan=JSON.parse(readFileSync(output));assert.equal(plan.predecessor.uid,oldProjection.metadata.uid);assert.equal(plan.projection.metadata.labels['kodex.dev/policy-projection-issue'],'2143');}
+  if(oldProjection){assert.equal(JSON.stringify(oldProjection),oldBytes);const plan=JSON.parse(readFileSync(output));assert.equal(plan.predecessor.uid,oldProjection.metadata.uid);assert.equal(plan.projection.metadata.labels['kodex.dev/policy-projection-issue'],workChat?'2487':'2143');}
 });
 
 async function prepareTelegramIntroduction(f){

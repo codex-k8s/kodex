@@ -21,6 +21,7 @@ const appendTurnMock = vi.hoisted(() => vi.fn());
 const cancelAssistantTurnMock = vi.hoisted(() => vi.fn());
 const archiveConversationMock = vi.hoisted(() => vi.fn());
 const applyPlanDraftMock = vi.hoisted(() => vi.fn());
+const rejectPlanDraftMock = vi.hoisted(() => vi.fn());
 const readAssistantMock = vi.hoisted(() => vi.fn());
 const readConversationsMock = vi.hoisted(() => vi.fn());
 const readProjectAssistantMock = vi.hoisted(() => vi.fn());
@@ -41,7 +42,7 @@ vi.mock("@/features/assistant/api", () => ({
   savePlanDraft: vi.fn(),
   validatePlanDraft: vi.fn(),
   applyPlanDraft: applyPlanDraftMock,
-  rejectPlanDraft: vi.fn(),
+  rejectPlanDraft: rejectPlanDraftMock,
 }));
 
 import { useAssistantStore } from "@/features/assistant/store";
@@ -762,6 +763,7 @@ describe("assistant workspace store", () => {
     cancelAssistantTurnMock.mockReset();
     archiveConversationMock.mockReset();
     applyPlanDraftMock.mockReset();
+    rejectPlanDraftMock.mockReset();
     readAssistantMock.mockReset();
     readConversationsMock.mockReset();
     readProjectAssistantMock.mockReset();
@@ -2265,6 +2267,49 @@ describe("assistant workspace store", () => {
     expect(receipt.createdResourceRefs).toEqual([]);
     expect(store.selectedConversation?.turns[0]?.plan?.state).toBe("STALE");
     expect(store.sortedConversations[0]?.title).toBe("Настройка отдела продаж");
+  });
+
+  it("отклоняет чужую квитанцию и сохраняет исходную карточку после точного отказа", async () => {
+    const source = plan();
+    const store = useAssistantStore();
+    store.conversations = [conversation(source)];
+    store.selectedRef = source.conversationRef;
+    const response = {
+      plan: {
+        ref: source.ref,
+        state: "REJECTED",
+        revision: source.revision,
+        version: source.version + 1,
+      },
+      receipt: {
+        ref: "receipt_fixture",
+        planRef: source.ref,
+        planRevision: source.revision,
+        outcome: "REJECTED",
+        operationReceipts: [],
+        conflicts: [],
+        auditRefs: [],
+        createdResourceRefs: [],
+        createdAt: "2026-08-28T00:02:00Z",
+      },
+    };
+    rejectPlanDraftMock
+      .mockResolvedValueOnce({
+        ...response,
+        receipt: { ...response.receipt, planRevision: source.revision - 1 },
+      })
+      .mockResolvedValueOnce(response);
+
+    await expect(store.reject(source)).rejects.toBeInstanceOf(AppProblem);
+    expect(store.selectedConversation?.turns[0]?.plan).toEqual(source);
+    await expect(store.reject(source)).resolves.toEqual(response.receipt);
+    store.clearReceipt();
+    expect(store.selectedConversation?.turns[0]?.plan).toEqual({
+      ...source,
+      ...response.plan,
+      nextActions: [],
+      receipt: response.receipt,
+    });
   });
 
   it("не подменяет полный диалог ответом применения с одним ref", async () => {

@@ -31,6 +31,14 @@ func completeRunSnapshotFixture() *cp.GetRunGraphResponse {
 // TestCompleteRunSnapshotBindingAndClosedFailures независимо меняет отсутствующие, повторные и чужие запуски, ссылки графа, тело корня, готовность сессии, курсор и пределы размера и количества, требуя закрытого отказа; допустимые ребёнок, межкорневой ребёнок и одиночный корень остаются принятыми.
 func TestCompleteRunSnapshotBindingAndClosedFailures(t *testing.T) {
 	t.Parallel()
+	stale := completeRunSnapshotFixture()
+	stale.Runs[1].SessionReadiness.Reason = cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_DEFAULT_ROLE_IMAGE_STALE
+	projected, err := projectCompleteRunSnapshot(stale, &runSubscription{rootRef: stale.Run.Ref}, nil)
+	if err != nil || len(projected.Runs) != 2 || projected.Runs[1].SessionReadiness == nil ||
+		projected.Runs[1].SessionReadiness.Reason != "DEFAULT_ROLE_IMAGE_STALE" ||
+		string(projected.Runs[1].SessionReadiness.SessionRef) != stale.Runs[1].SessionRef {
+		t.Fatal("stale role-image reason did not round-trip for the exact graph member", err)
+	}
 	for _, tc := range []struct {
 		name   string
 		mutate func(*cp.GetRunGraphResponse)

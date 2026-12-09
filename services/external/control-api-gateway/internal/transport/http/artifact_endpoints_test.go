@@ -2,6 +2,7 @@ package httptransport
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -201,5 +202,23 @@ func TestCreateRunAcceptsMissingTitle(t *testing.T) {
 
 	if response.Code != 201 || commandClient.request == nil || commandClient.request.GetTitle() != "" {
 		t.Fatalf("optional run title was not preserved: status=%d request=%#v", response.Code, commandClient.request)
+	}
+}
+
+// TestCreateRunPinsPublishedWorkflowRevision carries the revision shown in the launch form to the
+// owner command so it can reject stale input before scheduling.
+// TestCreateRunPinsPublishedWorkflowRevision передаёт показанную в форме редакцию владельцу
+// команды, чтобы тот отклонил устаревшие входные данные до постановки в очередь.
+func TestCreateRunPinsPublishedWorkflowRevision(t *testing.T) {
+	t.Parallel()
+	commandClient := &launchRunCommandStub{}
+	server := &Server{control: &controlplaneclient.Client{Command: commandClient}}
+	body := `{"projectRef":"prj_12345678","targetRef":"wfl_12345678","targetType":"WORKFLOW","task":"Проверить заявку","expectedWorkflowRevisionRef":"wvr_12345678"}`
+	response := httptest.NewRecorder()
+
+	server.CreateRun(response, httptest.NewRequest("POST", "/", strings.NewReader(body)), generated.CreateRunParams{IdempotencyKey: "create-run-published-revision"})
+
+	if response.Code != http.StatusCreated || commandClient.request.GetExpectedWorkflowRevisionRef() != "wvr_12345678" {
+		t.Fatalf("expected workflow revision was not preserved: status=%d", response.Code)
 	}
 }

@@ -34,7 +34,7 @@
         "managedBy":  "git",
         "sourceRevision":  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "engine":  "opencode",
-        "engineVersion":  "1.19.5",
+        "engineVersion":  "2.4.6",
         "providerId":  "synthetic",
         "baseUrl":  "https://model.example.invalid/v1",
         "addressCidrs":  [
@@ -95,7 +95,7 @@
       }
     ],
     "inputDigest":  "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "revisionDigest":  "2655fd4802c5599f3d3fa9aa5bcd2f6c1c482c3fc9c32032bb582bb126f04ea1",
+    "revisionDigest":  "5e6b2277e80dce8948fc1b2f7326c430bc1c8484eb035973e4f0f4a20c595cbd",
     "assistantScope":  "ASSISTANT_SCOPE_NONE",
     "boundedInput":  {},
     "roleDefinitionRef":  "roledef_abcdefgh",

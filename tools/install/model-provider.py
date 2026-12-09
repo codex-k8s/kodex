@@ -76,7 +76,7 @@ def zai_coding_plan(revision, addresses, default_model):
         'default_provider': 'opencode-zai-coding-plan', 'default_model': default_model,
         'providers': [{
             'schema': 'kodex.model-provider/v1', 'managed_by': 'git', 'source_revision': revision,
-            'engine': 'opencode', 'engine_version': '1.19.5', 'tool_mode': 'managed_mcp',
+            'engine': 'opencode', 'engine_version': '2.4.6', 'tool_mode': 'managed_mcp',
             'provider_id': 'zai-coding-plan', 'base_url': 'https://api.z.ai/api/coding/paas/v4',
             'api': 'CHAT_COMPLETIONS', 'route_kind': 'DIRECT', 'address_cidrs': addresses,
             'models': [{'id': model, 'context_window_tokens': 1000000, 'maximum_output_tokens': 32768} for model in models],

@@ -17,7 +17,8 @@ SELECT event.ref,
        event.actor_name,
        event.message_kind,
        event.tool_call,
-       event.occurred_at
+       event.occurred_at,
+       event.aggregate_ref
 FROM control_plane.run_events event
 JOIN control_plane.runs root ON root.id = event.root_run_id
 WHERE event.organization_id = $1::uuid

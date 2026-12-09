@@ -1,8 +1,8 @@
 import { renderToString } from "@vue/server-renderer";
 import { createSSRApp, h } from "vue";
 import { createI18n } from "vue-i18n";
-import { describe, expect, it } from "vitest";
-import RunSessionDetailsDialog from "./RunSessionDetailsDialog.vue";
+import { describe, expect, it, vi } from "vitest";
+import RunGraphNode from "./RunGraphNode.vue";
 import type { Run, RunNode } from "@/shared/api/generated/openapi/types.gen";
 import {
   assertAssistantRetryIdentity,
@@ -12,6 +12,11 @@ import {
   runNodePresentationKey,
   runSessionStorageBlocker,
 } from "./run-owner";
+vi.mock("@vue-flow/core", () => ({
+  Handle: { render: () => null },
+  Position: { Left: "left", Right: "right" },
+}));
+
 function assistantRun(scope: "SYSTEM" | "PROJECT" = "SYSTEM"): Run {
   return {
     ref: "run_fixture",
@@ -270,7 +275,7 @@ describe("устойчивые подписи канонических типо�
   );
 
   it.each(["PLANNED", "RUNNING", "SUCCEEDED"] as const)(
-    "показывает один тип %s сотрудника в диалоге до и после загрузки",
+    "сохраняет тип сотрудника на графе в состоянии %s",
     async (state) => {
       for (const executionLabel of [
         undefined,
@@ -282,19 +287,21 @@ describe("устойчивые подписи канонических типо�
           state,
           executionLabel,
         );
-        expect(html).toMatch(/<small[^>]*>ИИ-сотрудник<\/small>/);
-        expect(html).not.toMatch(/<small[^>]*>Сессия<\/small>/);
+        expect(html).toMatch(
+          /class="run-node__kind"[^>]*>ИИ-сотрудник<\/span>/,
+        );
+        expect(html).not.toMatch(/class="run-node__kind"[^>]*>Сессия<\/span>/);
         expect(html).toContain("Имя узла сохраняется");
       }
     },
   );
 
-  it("различает подтверждённого помощника и корневой запуск в диалоге", async () => {
+  it("различает подтверждённого помощника и корневой запуск на графе", async () => {
     expect(
       await renderNodeHeader("AGENT_EXECUTION", "RUNNING", "ASSISTANT"),
-    ).toMatch(/<small[^>]*>Помощник Kodex<\/small>/);
+    ).toMatch(/class="run-node__kind"[^>]*>Помощник Kodex<\/span>/);
     expect(await renderNodeHeader("ROOT_PROCESS", "RUNNING")).toMatch(
-      /<small[^>]*>Запуск<\/small>/,
+      /class="run-node__kind"[^>]*>Запуск<\/span>/,
     );
   });
 });
@@ -304,25 +311,9 @@ async function renderNodeHeader(
   state: RunNode["state"],
   executionLabel?: "ASSISTANT" | "EMPLOYEE" | "SESSION",
 ): Promise<string> {
-  const run: Run = {
-    ...assistantRun("PROJECT"),
-    version: 1,
-    graphRevision: 1,
-    title: "Название запуска сохраняется",
-    initiator: { ref: "usr_fixture", displayName: "Владелец" },
-    usage: {
-      totalTokens: 0,
-      inputTokens: 0,
-      cachedInputTokens: 0,
-      cacheWriteInputTokens: 0,
-      outputTokens: 0,
-      reasoningOutputTokens: 0,
-      modelContextWindow: 0,
-    },
-  };
   const node: RunNode = {
     ref: "nod_fixture",
-    runRef: run.ref,
+    runRef: "run_fixture",
     type,
     state,
     displayName: "Имя узла сохраняется",
@@ -333,15 +324,39 @@ async function renderNodeHeader(
     createdAt: "2026-10-11T00:00:00Z",
     nextActions: [],
   };
+  const subscribe = () => ({ off: () => undefined });
   const app = createSSRApp({
     render: () =>
-      h(RunSessionDetailsDialog, {
-        run,
-        node,
-        nodes: [node],
-        events: [],
-        artifacts: [],
-        executionLabel,
+      h(RunGraphNode, {
+        id: node.ref,
+        type: "runNode",
+        selected: false,
+        connectable: false,
+        position: { x: 0, y: 0 },
+        dimensions: { width: 180, height: 100 },
+        dragging: false,
+        resizing: false,
+        zIndex: 0,
+        events: {
+          doubleClick: subscribe,
+          click: subscribe,
+          mouseEnter: subscribe,
+          mouseMove: subscribe,
+          mouseLeave: subscribe,
+          contextMenu: subscribe,
+          dragStart: subscribe,
+          drag: subscribe,
+          dragStop: subscribe,
+        },
+        data: {
+          node,
+          executionLabel,
+          surface: "session",
+          selected: false,
+          future: false,
+          active: false,
+          accessibleLabel: node.displayName,
+        },
       }),
   });
   app.use(

@@ -1,14 +1,10 @@
 <script setup lang="ts">
-import { downloadBlob } from "@/shared/ui/download-blob";
 import { Maximize2 } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { loadHomeResultPage, type HomeResultItem } from "../result-catalog";
 import type { RunFilter } from "@/features/workboard/model";
 import { usePlatformStore } from "@/features/platform/store";
-import { getArtifact } from "@/shared/api/generated/openapi/sdk.gen";
-import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
-import { requestSignal } from "@/shared/api/client";
-import { asProblem, unwrap, type AppProblem } from "@/shared/api/problem";
+import { asProblem, type AppProblem } from "@/shared/api/problem";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import GateProjectFilter from "@/features/workboard/components/GateProjectFilter.vue";
@@ -34,9 +30,6 @@ const cursor = ref<string>();
 const loading = ref(false);
 const problem = ref<AppProblem>();
 const expanded = ref(false);
-const artifact = ref<Artifact>();
-const artifactBusy = ref(false);
-const artifactProblem = ref<AppProblem>();
 const title = computed(() =>
   props.fixedFilter
     ? "home.failedRuns"
@@ -112,8 +105,6 @@ const catalogPath = computed(() =>
 let controller: AbortController | undefined;
 let generation = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
-let artifactController: AbortController | undefined;
-let artifactGeneration = 0;
 const seen = new Set<string>();
 async function load(more = false, pageSize = 8) {
   if (props.dashboard) {
@@ -198,60 +189,6 @@ function refresh() {
   emit("total", undefined);
   timer = setTimeout(() => void load(), 250);
 }
-function closeArtifact() {
-  artifactController?.abort();
-  artifactGeneration++;
-  artifact.value = undefined;
-  artifactBusy.value = false;
-  artifactProblem.value = undefined;
-}
-async function open(item: HomeResultItem) {
-  if (!item.artifact) return;
-  closeArtifact();
-  const current = ++artifactGeneration;
-  const active = new AbortController();
-  artifactController = active;
-  artifactBusy.value = true;
-  try {
-    const result = (
-      await unwrap(
-        getArtifact({
-          path: { artifactRef: item.ref },
-          signal: requestSignal(active.signal),
-        }),
-      )
-    ).data;
-    if (current !== artifactGeneration || active.signal.aborted) return;
-    if (result.ref !== item.ref)
-      throw new Error("Home artifact readback mismatch");
-    artifact.value = result;
-  } catch (error) {
-    if (current === artifactGeneration && !active.signal.aborted)
-      artifactProblem.value = asProblem(error);
-  } finally {
-    if (current === artifactGeneration) artifactBusy.value = false;
-  }
-}
-async function download() {
-  const currentArtifact = artifact.value;
-  if (!currentArtifact?.nextActions.includes("DOWNLOAD") || artifactBusy.value)
-    return;
-  const current = artifactGeneration;
-  artifactBusy.value = true;
-  try {
-    const blob = await platform.downloadArtifactContent(
-      currentArtifact.ref,
-      "DOWNLOAD",
-    );
-    if (current !== artifactGeneration) return;
-    downloadBlob(blob, currentArtifact.fileName);
-  } catch (error) {
-    if (current === artifactGeneration)
-      artifactProblem.value = asProblem(error);
-  } finally {
-    if (current === artifactGeneration) artifactBusy.value = false;
-  }
-}
 watch([query, projectRef, runFilter, () => props.ready], refresh);
 watch(
   () => platform.loading.runs,
@@ -281,7 +218,6 @@ onBeforeUnmount(() => {
   controller?.abort();
   generation++;
   clearTimeout(timer);
-  closeArtifact();
 });
 </script>
 <template>
@@ -343,7 +279,6 @@ onBeforeUnmount(() => {
       :more="dashboard ? undefined : cursor"
       :dashboard="dashboard"
       @more="load(true, $event)"
-      @open="open"
     />
     <ModalDialog
       v-if="expanded"
@@ -382,30 +317,7 @@ onBeforeUnmount(() => {
         :loading="loading"
         :more="cursor"
         @more="load(true, $event)"
-        @open="open"
       />
-    </ModalDialog>
-    <ModalDialog
-      v-if="artifact || artifactBusy || artifactProblem"
-      :title="artifact?.fileName ?? $t('files.title')"
-      @close="closeArtifact"
-    >
-      <p v-if="artifactBusy" role="status">{{ $t("common.loading") }}</p>
-      <ProblemNotice v-if="artifactProblem" :problem="artifactProblem" />
-      <template v-if="artifact"
-        ><p>
-          {{ artifact.mediaType }} · {{ artifact.scanState }} ·
-          {{ artifact.createdAt }}
-        </p>
-        <button
-          type="button"
-          class="button"
-          :disabled="artifactBusy || !artifact.nextActions.includes('DOWNLOAD')"
-          @click="download"
-        >
-          {{ $t("common.download") }}
-        </button></template
-      >
     </ModalDialog>
   </section>
 </template>

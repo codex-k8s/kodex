@@ -2089,13 +2089,16 @@ export const usePlatformStore = defineStore("platform", () => {
     return result.data;
   }
 
-  async function launch(input: RunInput): Promise<Run> {
-    const result = await mutateWithRetry((headers) =>
-      createRun({
-        body: input,
-        headers: mutationHeaders(headers),
-        signal: requestSignal(),
-      }),
+  async function launch(input: RunInput, requestKey?: string): Promise<Run> {
+    const result = await mutateWithRetry(
+      (headers) =>
+        createRun({
+          body: input,
+          headers: mutationHeaders(headers),
+          signal: requestSignal(),
+        }),
+      undefined,
+      requestKey,
     );
     assertWorkflowGraphEvidence(result.data.graph);
     runs[result.data.run.ref] = result.data.run;
@@ -2144,14 +2147,18 @@ export const usePlatformStore = defineStore("platform", () => {
   async function continueSession(
     sessionRef: string,
     input: TurnInput,
+    requestKey?: string,
   ): Promise<Run> {
-    const result = await mutate((headers) =>
-      addSessionTurn({
-        path: { sessionRef },
-        body: input,
-        headers: mutationHeaders(headers),
-        signal: requestSignal(),
-      }),
+    const result = await mutateWithRetry(
+      (headers) =>
+        addSessionTurn({
+          path: { sessionRef },
+          body: input,
+          headers: mutationHeaders(headers),
+          signal: requestSignal(),
+        }),
+      undefined,
+      requestKey,
     );
     assertWorkflowGraphEvidence(result.data.graph);
     runs[result.data.run.ref] = result.data.run;

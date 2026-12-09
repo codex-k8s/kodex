@@ -24,7 +24,7 @@ const (
 	ModelProviderConfigurationSchema = "kodex.model-provider/v1"
 	// OpenCodeVersion pins the only OpenCode executable/API version accepted by this adapter.
 	// OpenCodeVersion закрепляет единственную версию executable/API OpenCode, принимаемую адаптером.
-	OpenCodeVersion = "1.19.5"
+	OpenCodeVersion = "2.4.6"
 	// MaximumModelProviderConfigurationBytes bounds nonsecret provider configuration before parsing.
 	// MaximumModelProviderConfigurationBytes ограничивает несекретную конфигурацию до разбора.
 	MaximumModelProviderConfigurationBytes = 32 << 10

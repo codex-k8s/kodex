@@ -1306,6 +1306,45 @@ func (e BootstrapStatePlatformRole) Valid() bool {
 	}
 }
 
+// Defines values for ChatPinKind.
+const (
+	ChatPinKindAGENT            ChatPinKind = "AGENT"
+	ChatPinKindPROJECT          ChatPinKind = "PROJECT"
+	ChatPinKindPROJECTAGENTS    ChatPinKind = "PROJECT_AGENTS"
+	ChatPinKindPROJECTWORKFLOWS ChatPinKind = "PROJECT_WORKFLOWS"
+	ChatPinKindPROJECTWORKS     ChatPinKind = "PROJECT_WORKS"
+	ChatPinKindSESSION          ChatPinKind = "SESSION"
+	ChatPinKindWORK             ChatPinKind = "WORK"
+	ChatPinKindWORKFLOW         ChatPinKind = "WORKFLOW"
+	ChatPinKindWORKSESSIONS     ChatPinKind = "WORK_SESSIONS"
+)
+
+// Valid indicates whether the value is a known member of the ChatPinKind enum.
+func (e ChatPinKind) Valid() bool {
+	switch e {
+	case ChatPinKindAGENT:
+		return true
+	case ChatPinKindPROJECT:
+		return true
+	case ChatPinKindPROJECTAGENTS:
+		return true
+	case ChatPinKindPROJECTWORKFLOWS:
+		return true
+	case ChatPinKindPROJECTWORKS:
+		return true
+	case ChatPinKindSESSION:
+		return true
+	case ChatPinKindWORK:
+		return true
+	case ChatPinKindWORKFLOW:
+		return true
+	case ChatPinKindWORKSESSIONS:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConfigOverlayDiagnosticCode.
 const (
 	CONFIGOVERLAYEFFORTUNSUPPORTED ConfigOverlayDiagnosticCode = "CONFIG_OVERLAY_EFFORT_UNSUPPORTED"
@@ -4615,6 +4654,69 @@ func (e KubernetesToolViewState) Valid() bool {
 	}
 }
 
+// Defines values for LogicalWorkSource.
+const (
+	LogicalWorkSourceAGENTDELEGATION LogicalWorkSource = "AGENT_DELEGATION"
+	LogicalWorkSourceCONTROLCENTER   LogicalWorkSource = "CONTROL_CENTER"
+	LogicalWorkSourceINTEGRATION     LogicalWorkSource = "INTEGRATION"
+	LogicalWorkSourceMATTERMOST      LogicalWorkSource = "MATTERMOST"
+	LogicalWorkSourceSCHEDULE        LogicalWorkSource = "SCHEDULE"
+	LogicalWorkSourceSYSTEMASSISTANT LogicalWorkSource = "SYSTEM_ASSISTANT"
+)
+
+// Valid indicates whether the value is a known member of the LogicalWorkSource enum.
+func (e LogicalWorkSource) Valid() bool {
+	switch e {
+	case LogicalWorkSourceAGENTDELEGATION:
+		return true
+	case LogicalWorkSourceCONTROLCENTER:
+		return true
+	case LogicalWorkSourceINTEGRATION:
+		return true
+	case LogicalWorkSourceMATTERMOST:
+		return true
+	case LogicalWorkSourceSCHEDULE:
+		return true
+	case LogicalWorkSourceSYSTEMASSISTANT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LogicalWorkRunState.
+const (
+	LogicalWorkRunStateCANCELLED    LogicalWorkRunState = "CANCELLED"
+	LogicalWorkRunStateCANCELLING   LogicalWorkRunState = "CANCELLING"
+	LogicalWorkRunStateFAILED       LogicalWorkRunState = "FAILED"
+	LogicalWorkRunStateQUEUED       LogicalWorkRunState = "QUEUED"
+	LogicalWorkRunStateRUNNING      LogicalWorkRunState = "RUNNING"
+	LogicalWorkRunStateSUCCEEDED    LogicalWorkRunState = "SUCCEEDED"
+	LogicalWorkRunStateWAITINGHUMAN LogicalWorkRunState = "WAITING_HUMAN"
+)
+
+// Valid indicates whether the value is a known member of the LogicalWorkRunState enum.
+func (e LogicalWorkRunState) Valid() bool {
+	switch e {
+	case LogicalWorkRunStateCANCELLED:
+		return true
+	case LogicalWorkRunStateCANCELLING:
+		return true
+	case LogicalWorkRunStateFAILED:
+		return true
+	case LogicalWorkRunStateQUEUED:
+		return true
+	case LogicalWorkRunStateRUNNING:
+		return true
+	case LogicalWorkRunStateSUCCEEDED:
+		return true
+	case LogicalWorkRunStateWAITINGHUMAN:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ManagedConfigurationKind.
 const (
 	ManagedConfigurationKindEMAILMAILBOX          ManagedConfigurationKind = "EMAIL_MAILBOX"
@@ -7446,13 +7548,13 @@ func (e ProviderDefinitionAuthorizationMethods) Valid() bool {
 
 // Defines values for ProviderDefinitionEngineVersion.
 const (
-	N1195 ProviderDefinitionEngineVersion = "1.19.5"
+	N246 ProviderDefinitionEngineVersion = "2.4.6"
 )
 
 // Valid indicates whether the value is a known member of the ProviderDefinitionEngineVersion enum.
 func (e ProviderDefinitionEngineVersion) Valid() bool {
 	switch e {
-	case N1195:
+	case N246:
 		return true
 	default:
 		return false
@@ -9096,15 +9198,19 @@ func (e RunSessionArchiveTaskState) Valid() bool {
 
 // Defines values for RunSessionReadinessReason.
 const (
+	DEFAULTROLEIMAGESTALE     RunSessionReadinessReason = "DEFAULT_ROLE_IMAGE_STALE"
 	EARLIEREXECUTION          RunSessionReadinessReason = "EARLIER_EXECUTION"
 	NOSESSIONBLOCKER          RunSessionReadinessReason = "NO_SESSION_BLOCKER"
 	SESSIONACCOUNTUNAVAILABLE RunSessionReadinessReason = "SESSION_ACCOUNT_UNAVAILABLE"
 	STORAGENOTLIVE            RunSessionReadinessReason = "STORAGE_NOT_LIVE"
+	UNSUPPORTEDNATIVEVERSION  RunSessionReadinessReason = "UNSUPPORTED_NATIVE_VERSION"
 )
 
 // Valid indicates whether the value is a known member of the RunSessionReadinessReason enum.
 func (e RunSessionReadinessReason) Valid() bool {
 	switch e {
+	case DEFAULTROLEIMAGESTALE:
+		return true
 	case EARLIEREXECUTION:
 		return true
 	case NOSESSIONBLOCKER:
@@ -9112,6 +9218,8 @@ func (e RunSessionReadinessReason) Valid() bool {
 	case SESSIONACCOUNTUNAVAILABLE:
 		return true
 	case STORAGENOTLIVE:
+		return true
+	case UNSUPPORTEDNATIVEVERSION:
 		return true
 	default:
 		return false
@@ -11524,6 +11632,72 @@ func (e VFSUploadTargetKind) Valid() bool {
 	}
 }
 
+// Defines values for WorkMessageMode.
+const (
+	WorkMessageModeINTERRUPT WorkMessageMode = "INTERRUPT"
+	WorkMessageModeQUEUE     WorkMessageMode = "QUEUE"
+	WorkMessageModeRESUME    WorkMessageMode = "RESUME"
+	WorkMessageModeSTEER     WorkMessageMode = "STEER"
+	WorkMessageModeSTOP      WorkMessageMode = "STOP"
+)
+
+// Valid indicates whether the value is a known member of the WorkMessageMode enum.
+func (e WorkMessageMode) Valid() bool {
+	switch e {
+	case WorkMessageModeINTERRUPT:
+		return true
+	case WorkMessageModeQUEUE:
+		return true
+	case WorkMessageModeRESUME:
+		return true
+	case WorkMessageModeSTEER:
+		return true
+	case WorkMessageModeSTOP:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WorkMessageRecipientState.
+const (
+	WorkMessageRecipientStateACCEPTED      WorkMessageRecipientState = "ACCEPTED"
+	WorkMessageRecipientStateCANCELLED     WorkMessageRecipientState = "CANCELLED"
+	WorkMessageRecipientStateCANCELPENDING WorkMessageRecipientState = "CANCEL_PENDING"
+	WorkMessageRecipientStateDELIVERED     WorkMessageRecipientState = "DELIVERED"
+	WorkMessageRecipientStateFAILED        WorkMessageRecipientState = "FAILED"
+	WorkMessageRecipientStateRESUMED       WorkMessageRecipientState = "RESUMED"
+	WorkMessageRecipientStateSTOPPED       WorkMessageRecipientState = "STOPPED"
+	WorkMessageRecipientStateWAITSTEP      WorkMessageRecipientState = "WAIT_STEP"
+	WorkMessageRecipientStateWAITTASK      WorkMessageRecipientState = "WAIT_TASK"
+)
+
+// Valid indicates whether the value is a known member of the WorkMessageRecipientState enum.
+func (e WorkMessageRecipientState) Valid() bool {
+	switch e {
+	case WorkMessageRecipientStateACCEPTED:
+		return true
+	case WorkMessageRecipientStateCANCELLED:
+		return true
+	case WorkMessageRecipientStateCANCELPENDING:
+		return true
+	case WorkMessageRecipientStateDELIVERED:
+		return true
+	case WorkMessageRecipientStateFAILED:
+		return true
+	case WorkMessageRecipientStateRESUMED:
+		return true
+	case WorkMessageRecipientStateSTOPPED:
+		return true
+	case WorkMessageRecipientStateWAITSTEP:
+		return true
+	case WorkMessageRecipientStateWAITTASK:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WorkflowExecutionMode.
 const (
 	WorkflowExecutionModeMANAGERDRIVEN WorkflowExecutionMode = "MANAGER_DRIVEN"
@@ -12558,16 +12732,16 @@ func (e DownloadArtifactRevisionParamsPurpose) Valid() bool {
 
 // Defines values for AddAssistantTurnJSONBodyDeliveryMode.
 const (
-	INTERRUPTACTIVE AddAssistantTurnJSONBodyDeliveryMode = "INTERRUPT_ACTIVE"
-	QUEUE           AddAssistantTurnJSONBodyDeliveryMode = "QUEUE"
+	AddAssistantTurnJSONBodyDeliveryModeINTERRUPTACTIVE AddAssistantTurnJSONBodyDeliveryMode = "INTERRUPT_ACTIVE"
+	AddAssistantTurnJSONBodyDeliveryModeQUEUE           AddAssistantTurnJSONBodyDeliveryMode = "QUEUE"
 )
 
 // Valid indicates whether the value is a known member of the AddAssistantTurnJSONBodyDeliveryMode enum.
 func (e AddAssistantTurnJSONBodyDeliveryMode) Valid() bool {
 	switch e {
-	case INTERRUPTACTIVE:
+	case AddAssistantTurnJSONBodyDeliveryModeINTERRUPTACTIVE:
 		return true
-	case QUEUE:
+	case AddAssistantTurnJSONBodyDeliveryModeQUEUE:
 		return true
 	default:
 		return false
@@ -14205,6 +14379,38 @@ type Branding struct {
 	// LogoPng Перекодированный PNG до 256 КиБ и до 256 × 256 пикселей
 	LogoPng *[]byte `json:"logoPng,omitempty"`
 	Version int64   `json:"version"`
+}
+
+// ChatPin defines model for ChatPin.
+type ChatPin struct {
+	Kind        ChatPinKind `json:"kind"`
+	ProjectName *string     `json:"projectName,omitempty"`
+	ProjectRef  *OpaqueRef  `json:"projectRef,omitempty"`
+	Ref         OpaqueRef   `json:"ref"`
+	Title       string      `json:"title"`
+	WorkRef     *OpaqueRef  `json:"workRef,omitempty"`
+}
+
+// ChatPinIdentity defines model for ChatPinIdentity.
+type ChatPinIdentity struct {
+	Kind       ChatPinKind `json:"kind"`
+	ProjectRef *OpaqueRef  `json:"projectRef,omitempty"`
+	Ref        OpaqueRef   `json:"ref"`
+	WorkRef    *OpaqueRef  `json:"workRef,omitempty"`
+}
+
+// ChatPinKind defines model for ChatPinKind.
+type ChatPinKind string
+
+// ChatPinPage defines model for ChatPinPage.
+type ChatPinPage struct {
+	Items   []ChatPin `json:"items"`
+	Version int64     `json:"version"`
+}
+
+// ChatResourceIconInput defines model for ChatResourceIconInput.
+type ChatResourceIconInput struct {
+	ArtifactRef *OpaqueRef `json:"artifactRef,omitempty"`
 }
 
 // ConfigOverlayDiagnostic defines model for ConfigOverlayDiagnostic.
@@ -16466,6 +16672,41 @@ type KubernetesToolViewSafeReasonCode string
 // KubernetesToolViewState defines model for KubernetesToolView.State.
 type KubernetesToolViewState string
 
+// LogicalWork defines model for LogicalWork.
+type LogicalWork struct {
+	ExecutionRootRefs []OpaqueRef          `json:"executionRootRefs"`
+	InitiatorName     string               `json:"initiatorName"`
+	LastUsedAt        time.Time            `json:"lastUsedAt"`
+	LatestRunRef      OpaqueRef            `json:"latestRunRef"`
+	ProjectRef        *OpaqueRef           `json:"projectRef,omitempty"`
+	RootRunRef        OpaqueRef            `json:"rootRunRef"`
+	Sessions          []LogicalWorkSession `json:"sessions"`
+	Source            LogicalWorkSource    `json:"source"`
+	State             LogicalWorkRunState  `json:"state"`
+	Target            RunTarget            `json:"target"`
+	Title             string               `json:"title"`
+}
+
+// LogicalWorkSource defines model for LogicalWork.Source.
+type LogicalWorkSource string
+
+// LogicalWorkRunState defines model for LogicalWorkRunState.
+type LogicalWorkRunState string
+
+// LogicalWorkSession defines model for LogicalWorkSession.
+type LogicalWorkSession struct {
+	AgentRef *OpaqueRef `json:"agentRef,omitempty"`
+
+	// LastMessageAt Время последнего доступного сообщения сотрудника или помощника в этой сессии.
+	LastMessageAt *time.Time          `json:"lastMessageAt,omitempty"`
+	LastUsedAt    time.Time           `json:"lastUsedAt"`
+	Paused        *bool               `json:"paused,omitempty"`
+	RunRef        OpaqueRef           `json:"runRef"`
+	SessionRef    OpaqueRef           `json:"sessionRef"`
+	State         LogicalWorkRunState `json:"state"`
+	Title         string              `json:"title"`
+}
+
 // MaintenanceState defines model for MaintenanceState.
 type MaintenanceState struct {
 	ActiveRuns *int64    `json:"activeRuns,omitempty"`
@@ -17439,6 +17680,9 @@ type Project struct {
 	AgentCount     int        `json:"agentCount"`
 	CreatedAt      *Timestamp `json:"createdAt,omitempty"`
 	DeletedAt      *Timestamp `json:"deletedAt,omitempty"`
+
+	// IconContentPath Относительный маршрут точной разрешённой версии иконки.
+	IconContentPath *string `json:"iconContentPath,omitempty"`
 
 	// IntegrationState Авторитетная проекция доступных интеграций проекта; UNKNOWN не означает отсутствие интеграций.
 	IntegrationState ProjectIntegrationState `json:"integrationState"`
@@ -18991,15 +19235,18 @@ type RunGraph struct {
 
 // RunInput defines model for RunInput.
 type RunInput struct {
-	AttachmentSetRef      *OpaqueRef                `json:"attachmentSetRef,omitempty"`
-	Input                 *map[string]interface{}   `json:"input,omitempty"`
-	NotificationSelection *RunNotificationSelection `json:"notificationSelection,omitempty"`
-	ProjectRef            OpaqueRef                 `json:"projectRef"`
-	SessionRef            *OpaqueRef                `json:"sessionRef,omitempty"`
-	TargetRef             OpaqueRef                 `json:"targetRef"`
-	TargetType            RunInputTargetType        `json:"targetType"`
-	Task                  string                    `json:"task"`
-	Title                 *string                   `json:"title,omitempty"`
+	AttachmentSetRef *OpaqueRef `json:"attachmentSetRef,omitempty"`
+
+	// ExpectedWorkflowRevisionRef Опубликованная редакция схемы, показанная человеку при запуске Процесса.
+	ExpectedWorkflowRevisionRef *OpaqueRef                `json:"expectedWorkflowRevisionRef,omitempty"`
+	Input                       *map[string]interface{}   `json:"input,omitempty"`
+	NotificationSelection       *RunNotificationSelection `json:"notificationSelection,omitempty"`
+	ProjectRef                  OpaqueRef                 `json:"projectRef"`
+	SessionRef                  *OpaqueRef                `json:"sessionRef,omitempty"`
+	TargetRef                   OpaqueRef                 `json:"targetRef"`
+	TargetType                  RunInputTargetType        `json:"targetType"`
+	Task                        string                    `json:"task"`
+	Title                       *string                   `json:"title,omitempty"`
 }
 
 // RunInputTargetType defines model for RunInput.TargetType.
@@ -19071,9 +19318,10 @@ type RunNotificationSelection struct {
 
 // RunPage defines model for RunPage.
 type RunPage struct {
-	Items         []Run   `json:"items"`
-	NextPageToken *string `json:"nextPageToken,omitempty"`
-	Total         int64   `json:"total"`
+	Items         []Run          `json:"items"`
+	NextPageToken *string        `json:"nextPageToken,omitempty"`
+	Total         int64          `json:"total"`
+	Works         *[]LogicalWork `json:"works,omitempty"`
 }
 
 // RunSessionArchiveTask Последняя задача изменения storage этой exact session, без cleanup DELETE_OBJECT и содержимого архива.
@@ -19123,7 +19371,7 @@ type RunTargetType string
 
 // RunToolCall defines model for RunToolCall.
 type RunToolCall struct {
-	AuditRef       OpaqueRef              `json:"auditRef"`
+	AuditRef       *OpaqueRef             `json:"auditRef,omitempty"`
 	CapabilityRef  *string                `json:"capabilityRef,omitempty"`
 	DurationMs     int64                  `json:"durationMs"`
 	GrantRef       *OpaqueRef             `json:"grantRef,omitempty"`
@@ -20717,6 +20965,41 @@ type VFSUploadTarget struct {
 // VFSUploadTargetKind defines model for VFSUploadTarget.Kind.
 type VFSUploadTargetKind string
 
+// WorkMessage defines model for WorkMessage.
+type WorkMessage struct {
+	AttachmentSetRef *OpaqueRef             `json:"attachmentSetRef,omitempty"`
+	AuthorName       string                 `json:"authorName"`
+	CreatedAt        time.Time              `json:"createdAt"`
+	Mine             bool                   `json:"mine"`
+	Mode             WorkMessageMode        `json:"mode"`
+	Recipients       []WorkMessageRecipient `json:"recipients"`
+	Ref              OpaqueRef              `json:"ref"`
+	RootRunRef       OpaqueRef              `json:"rootRunRef"`
+	Sequence         int64                  `json:"sequence"`
+	Text             *string                `json:"text,omitempty"`
+	Version          int64                  `json:"version"`
+}
+
+// WorkMessageAttachmentPreflight defines model for WorkMessageAttachmentPreflight.
+type WorkMessageAttachmentPreflight struct {
+	Reason     *string                `json:"reason,omitempty"`
+	Recipients []WorkMessageRecipient `json:"recipients"`
+}
+
+// WorkMessageMode defines model for WorkMessageMode.
+type WorkMessageMode string
+
+// WorkMessageRecipient defines model for WorkMessageRecipient.
+type WorkMessageRecipient struct {
+	Reason     *string                   `json:"reason,omitempty"`
+	SessionRef OpaqueRef                 `json:"sessionRef"`
+	State      WorkMessageRecipientState `json:"state"`
+	Title      string                    `json:"title"`
+}
+
+// WorkMessageRecipientState defines model for WorkMessageRecipient.State.
+type WorkMessageRecipientState string
+
 // Workflow defines model for Workflow.
 type Workflow struct {
 	// CardSummary Единая owner projection для get/list/project/global и командного readback. Использует опубликованную revision, иначе draft; HTTP и PWA не пересчитывают значения из steps или частичной страницы.
@@ -20728,14 +21011,17 @@ type Workflow struct {
 	Draft *WorkflowDraftSnapshot `json:"draft,omitempty"`
 
 	// DraftRevisionRef Точная сохранённая draft revision владельца; отсутствует без draft.
-	DraftRevisionRef *OpaqueRef              `json:"draftRevisionRef,omitempty"`
-	ExecutionMode    *WorkflowExecutionMode  `json:"executionMode,omitempty"`
-	InputFields      []WorkflowInputField    `json:"inputFields"`
-	LaunchReadiness  WorkflowLaunchReadiness `json:"launchReadiness"`
-	MaxConcurrency   *int                    `json:"maxConcurrency,omitempty"`
-	Name             string                  `json:"name"`
-	NextActions      []NextAction            `json:"nextActions"`
-	ProjectRef       OpaqueRef               `json:"projectRef"`
+	DraftRevisionRef *OpaqueRef             `json:"draftRevisionRef,omitempty"`
+	ExecutionMode    *WorkflowExecutionMode `json:"executionMode,omitempty"`
+
+	// IconContentPath Относительный маршрут точной разрешённой версии иконки.
+	IconContentPath *string                 `json:"iconContentPath,omitempty"`
+	InputFields     []WorkflowInputField    `json:"inputFields"`
+	LaunchReadiness WorkflowLaunchReadiness `json:"launchReadiness"`
+	MaxConcurrency  *int                    `json:"maxConcurrency,omitempty"`
+	Name            string                  `json:"name"`
+	NextActions     []NextAction            `json:"nextActions"`
+	ProjectRef      OpaqueRef               `json:"projectRef"`
 
 	// PublishedRevisionRef Точная опубликованная revision владельца; отсутствует до публикации.
 	PublishedRevisionRef *OpaqueRef `json:"publishedRevisionRef,omitempty"`
@@ -21884,6 +22170,18 @@ type UpdateBrandingParams struct {
 	IfMatch        IfMatch        `json:"If-Match"`
 }
 
+// ReplaceChatPinsJSONBody defines parameters for ReplaceChatPins.
+type ReplaceChatPinsJSONBody struct {
+	Items []ChatPinIdentity `json:"items"`
+}
+
+// ReplaceChatPinsParams defines parameters for ReplaceChatPins.
+type ReplaceChatPinsParams struct {
+	IfMatch        IfMatch        `json:"If-Match"`
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
 // ReconcileEmailEffectParams defines parameters for ReconcileEmailEffect.
 type ReconcileEmailEffectParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -22889,6 +23187,13 @@ type CreateAttachmentSetDraftParams struct {
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
 }
 
+// SetProjectIconParams defines parameters for SetProjectIcon.
+type SetProjectIconParams struct {
+	IfMatch        IfMatch        `json:"If-Match"`
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
 // ListInteractionDeliveriesParams defines parameters for ListInteractionDeliveries.
 type ListInteractionDeliveriesParams struct {
 	// Audience По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
@@ -23161,6 +23466,13 @@ type ListWorkflowsParamsState string
 
 // CreateWorkflowParams defines parameters for CreateWorkflow.
 type CreateWorkflowParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// SetWorkflowIconParams defines parameters for SetWorkflowIcon.
+type SetWorkflowIconParams struct {
+	IfMatch        IfMatch        `json:"If-Match"`
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
 }
@@ -23481,6 +23793,15 @@ type ListRunsParams struct {
 	PageToken             *PageToken       `form:"pageToken,omitempty" json:"pageToken,omitempty"`
 	ResumableSessionsOnly *bool            `form:"resumableSessionsOnly,omitempty" json:"resumableSessionsOnly,omitempty"`
 
+	// LogicalWorksOnly Возвращает логические работы в works и пустой items. Несовместимо с resumableSessionsOnly.
+	LogicalWorksOnly *bool `form:"logicalWorksOnly,omitempty" json:"logicalWorksOnly,omitempty"`
+
+	// MineOnly Отбирает работы, инициатором которых является текущий пользователь.
+	MineOnly *bool `form:"mineOnly,omitempty" json:"mineOnly,omitempty"`
+
+	// WorkRef Точная ссылка на доступный запуск. Сервер возвращает логическую работу этого запуска. Параметр передаётся без поиска, фильтров и курсора.
+	WorkRef *OpaqueRef `form:"workRef,omitempty" json:"workRef,omitempty"`
+
 	// TargetType Только вместе с targetRef в resumable режиме; без пары каталог охватывает все доступные targets.
 	TargetType *ListRunsParamsTargetType `form:"targetType,omitempty" json:"targetType,omitempty"`
 
@@ -23512,6 +23833,49 @@ type CommandRunParams struct {
 type ListRunEventsParams struct {
 	AfterSequence *int64 `form:"afterSequence,omitempty" json:"afterSequence,omitempty"`
 	Limit         *int   `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Debug Запрашивает безопасные диагностические сведения. Доступно владельцу и администратору организации.
+	Debug *bool `form:"debug,omitempty" json:"debug,omitempty"`
+}
+
+// ListWorkMessagesParams defines parameters for ListWorkMessages.
+type ListWorkMessagesParams struct {
+	AfterSequence *int64 `form:"afterSequence,omitempty" json:"afterSequence,omitempty"`
+	Limit         *int   `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// SendWorkMessageJSONBody defines parameters for SendWorkMessage.
+type SendWorkMessageJSONBody struct {
+	AttachmentSetRef *OpaqueRef      `json:"attachmentSetRef,omitempty"`
+	Mode             WorkMessageMode `json:"mode"`
+	SessionRefs      *[]OpaqueRef    `json:"sessionRefs,omitempty"`
+	Text             *string         `json:"text,omitempty"`
+}
+
+// SendWorkMessageParams defines parameters for SendWorkMessage.
+type SendWorkMessageParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// PreflightWorkMessageAttachmentsJSONBody defines parameters for PreflightWorkMessageAttachments.
+type PreflightWorkMessageAttachmentsJSONBody struct {
+	AttachmentSetRef *OpaqueRef      `json:"attachmentSetRef,omitempty"`
+	Mode             WorkMessageMode `json:"mode"`
+	SessionRefs      *[]OpaqueRef    `json:"sessionRefs,omitempty"`
+}
+
+// PreflightWorkMessageAttachmentsParams defines parameters for PreflightWorkMessageAttachments.
+type PreflightWorkMessageAttachmentsParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// CancelWorkMessageParams defines parameters for CancelWorkMessage.
+type CancelWorkMessageParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
 }
 
 // ListManagedKubernetesCapturesParams defines parameters for ListManagedKubernetesCaptures.
@@ -24149,6 +24513,9 @@ type RemoveAttachmentSetItemsJSONRequestBody = AttachmentSetRemoveItemsInput
 // UpdateBrandingJSONRequestBody defines body for UpdateBranding for application/json ContentType.
 type UpdateBrandingJSONRequestBody = UpdateBrandingRequest
 
+// ReplaceChatPinsJSONRequestBody defines body for ReplaceChatPins for application/json ContentType.
+type ReplaceChatPinsJSONRequestBody ReplaceChatPinsJSONBody
+
 // ReconcileEmailEffectJSONRequestBody defines body for ReconcileEmailEffect for application/json ContentType.
 type ReconcileEmailEffectJSONRequestBody = EmailReconciliationInput
 
@@ -24326,6 +24693,9 @@ type CreateProjectAssistantJSONRequestBody CreateProjectAssistantJSONBody
 // CreateAttachmentSetDraftJSONRequestBody defines body for CreateAttachmentSetDraft for application/json ContentType.
 type CreateAttachmentSetDraftJSONRequestBody = AttachmentSetDraftInput
 
+// SetProjectIconJSONRequestBody defines body for SetProjectIcon for application/json ContentType.
+type SetProjectIconJSONRequestBody = ChatResourceIconInput
+
 // AddProjectMembershipJSONRequestBody defines body for AddProjectMembership for application/json ContentType.
 type AddProjectMembershipJSONRequestBody = ProjectMembershipCreateInput
 
@@ -24382,6 +24752,9 @@ type ConfigureTelegramSubscriptionJSONRequestBody = TelegramSubscriptionInput
 
 // CreateWorkflowJSONRequestBody defines body for CreateWorkflow for application/json ContentType.
 type CreateWorkflowJSONRequestBody = WorkflowInput
+
+// SetWorkflowIconJSONRequestBody defines body for SetWorkflowIcon for application/json ContentType.
+type SetWorkflowIconJSONRequestBody = ChatResourceIconInput
 
 // CreatePromptTemplateDraftJSONRequestBody defines body for CreatePromptTemplateDraft for application/json ContentType.
 type CreatePromptTemplateDraftJSONRequestBody = ManagedConfigurationDraftInput
@@ -24442,6 +24815,12 @@ type CreateRunJSONRequestBody = RunInput
 
 // CommandRunJSONRequestBody defines body for CommandRun for application/json ContentType.
 type CommandRunJSONRequestBody = RunCommand
+
+// SendWorkMessageJSONRequestBody defines body for SendWorkMessage for application/json ContentType.
+type SendWorkMessageJSONRequestBody SendWorkMessageJSONBody
+
+// PreflightWorkMessageAttachmentsJSONRequestBody defines body for PreflightWorkMessageAttachments for application/json ContentType.
+type PreflightWorkMessageAttachmentsJSONRequestBody PreflightWorkMessageAttachmentsJSONBody
 
 // SaveRuntimeEnvironmentDraftJSONRequestBody defines body for SaveRuntimeEnvironmentDraft for application/json ContentType.
 type SaveRuntimeEnvironmentDraftJSONRequestBody = RuntimeEnvironmentDraftSpecification
@@ -26352,6 +26731,12 @@ type ServerInterface interface {
 	// (PUT /api/v1/branding)
 	UpdateBranding(w http.ResponseWriter, r *http.Request, params UpdateBrandingParams)
 
+	// (GET /api/v1/chat/pins)
+	ListChatPins(w http.ResponseWriter, r *http.Request)
+
+	// (PUT /api/v1/chat/pins)
+	ReplaceChatPins(w http.ResponseWriter, r *http.Request, params ReplaceChatPinsParams)
+
 	// (POST /api/v1/email-effect-receipts/{receiptRef}/reconciliation)
 	ReconcileEmailEffect(w http.ResponseWriter, r *http.Request, receiptRef EmailEffectReceiptRef, params ReconcileEmailEffectParams)
 
@@ -26771,6 +27156,9 @@ type ServerInterface interface {
 
 	// (POST /api/v1/projects/{projectRef}/attachment-sets)
 	CreateAttachmentSetDraft(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params CreateAttachmentSetDraftParams)
+
+	// (PUT /api/v1/projects/{projectRef}/icon)
+	SetProjectIcon(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params SetProjectIconParams)
 	// Прочитать безопасную историю доступных доставок проекта
 	// (GET /api/v1/projects/{projectRef}/interaction-deliveries)
 	ListInteractionDeliveries(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params ListInteractionDeliveriesParams)
@@ -26888,6 +27276,9 @@ type ServerInterface interface {
 
 	// (POST /api/v1/projects/{projectRef}/workflows)
 	CreateWorkflow(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params CreateWorkflowParams)
+
+	// (PUT /api/v1/projects/{projectRef}/workflows/{workflowRef}/icon)
+	SetWorkflowIcon(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, workflowRef WorkflowRef, params SetWorkflowIconParams)
 
 	// (POST /api/v1/prompt-template-configurations/drafts)
 	CreatePromptTemplateDraft(w http.ResponseWriter, r *http.Request, params CreatePromptTemplateDraftParams)
@@ -27032,6 +27423,18 @@ type ServerInterface interface {
 
 	// (GET /api/v1/runs/{runRef}/graph)
 	GetRunGraph(w http.ResponseWriter, r *http.Request, runRef RunRef)
+
+	// (GET /api/v1/runs/{runRef}/messages)
+	ListWorkMessages(w http.ResponseWriter, r *http.Request, runRef RunRef, params ListWorkMessagesParams)
+
+	// (POST /api/v1/runs/{runRef}/messages)
+	SendWorkMessage(w http.ResponseWriter, r *http.Request, runRef RunRef, params SendWorkMessageParams)
+
+	// (POST /api/v1/runs/{runRef}/messages/attachment-preflight)
+	PreflightWorkMessageAttachments(w http.ResponseWriter, r *http.Request, runRef RunRef, params PreflightWorkMessageAttachmentsParams)
+
+	// (POST /api/v1/runs/{runRef}/messages/{messageRef}/cancel)
+	CancelWorkMessage(w http.ResponseWriter, r *http.Request, runRef RunRef, messageRef OpaqueRef, params CancelWorkMessageParams)
 
 	// (GET /api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-captures)
 	ListManagedKubernetesCaptures(w http.ResponseWriter, r *http.Request, runRef RunRef, nodeRef OpaqueRef, params ListManagedKubernetesCapturesParams)
@@ -34444,6 +34847,123 @@ func (siw *ServerInterfaceWrapper) UpdateBranding(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateBranding(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListChatPins operation middleware
+func (siw *ServerInterfaceWrapper) ListChatPins(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListChatPins(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReplaceChatPins operation middleware
+func (siw *ServerInterfaceWrapper) ReplaceChatPins(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReplaceChatPinsParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReplaceChatPins(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -46839,6 +47359,112 @@ func (siw *ServerInterfaceWrapper) CreateAttachmentSetDraft(w http.ResponseWrite
 	handler.ServeHTTP(w, r)
 }
 
+// SetProjectIcon operation middleware
+func (siw *ServerInterfaceWrapper) SetProjectIcon(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetProjectIconParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetProjectIcon(w, r, projectRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListInteractionDeliveries operation middleware
 func (siw *ServerInterfaceWrapper) ListInteractionDeliveries(w http.ResponseWriter, r *http.Request) {
 
@@ -50287,6 +50913,121 @@ func (siw *ServerInterfaceWrapper) CreateWorkflow(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateWorkflow(w, r, projectRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetWorkflowIcon operation middleware
+func (siw *ServerInterfaceWrapper) SetWorkflowIcon(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "workflowRef" -------------
+	var workflowRef WorkflowRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "workflowRef", r.PathValue("workflowRef"), &workflowRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "workflowRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetWorkflowIconParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetWorkflowIcon(w, r, projectRef, workflowRef, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -54482,6 +55223,45 @@ func (siw *ServerInterfaceWrapper) ListRuns(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// ------------- Optional query parameter "logicalWorksOnly" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "logicalWorksOnly", r.URL.Query(), &params.LogicalWorksOnly, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "logicalWorksOnly"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "logicalWorksOnly", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mineOnly" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mineOnly", r.URL.Query(), &params.MineOnly, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mineOnly"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mineOnly", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "workRef" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "workRef", r.URL.Query(), &params.WorkRef, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "workRef"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "workRef", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "targetType" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "targetType", r.URL.Query(), &params.TargetType, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -54794,6 +55574,19 @@ func (siw *ServerInterfaceWrapper) ListRunEvents(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// ------------- Optional query parameter "debug" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "debug", r.URL.Query(), &params.Debug, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "debug"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "debug", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListRunEvents(w, r, runRef, params)
 	}))
@@ -54869,6 +55662,348 @@ func (siw *ServerInterfaceWrapper) GetRunGraph(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetRunGraph(w, r, runRef)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListWorkMessages operation middleware
+func (siw *ServerInterfaceWrapper) ListWorkMessages(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "runRef" -------------
+	var runRef RunRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "runRef", r.PathValue("runRef"), &runRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "runRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListWorkMessagesParams
+
+	// ------------- Optional query parameter "afterSequence" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "afterSequence", r.URL.Query(), &params.AfterSequence, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "afterSequence"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "afterSequence", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListWorkMessages(w, r, runRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SendWorkMessage operation middleware
+func (siw *ServerInterfaceWrapper) SendWorkMessage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "runRef" -------------
+	var runRef RunRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "runRef", r.PathValue("runRef"), &runRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "runRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SendWorkMessageParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SendWorkMessage(w, r, runRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreflightWorkMessageAttachments operation middleware
+func (siw *ServerInterfaceWrapper) PreflightWorkMessageAttachments(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "runRef" -------------
+	var runRef RunRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "runRef", r.PathValue("runRef"), &runRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "runRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PreflightWorkMessageAttachmentsParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreflightWorkMessageAttachments(w, r, runRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelWorkMessage operation middleware
+func (siw *ServerInterfaceWrapper) CancelWorkMessage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "runRef" -------------
+	var runRef RunRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "runRef", r.PathValue("runRef"), &runRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "runRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "messageRef" -------------
+	var messageRef OpaqueRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "messageRef", r.PathValue("messageRef"), &messageRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "messageRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CancelWorkMessageParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelWorkMessage(w, r, runRef, messageRef, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -62043,6 +63178,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/bootstrap", wrapper.GetBootstrapState)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/branding", wrapper.GetBranding)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/branding", wrapper.UpdateBranding)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/chat/pins", wrapper.ListChatPins)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/chat/pins", wrapper.ReplaceChatPins)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/email-effect-receipts/{receiptRef}/reconciliation", wrapper.ReconcileEmailEffect)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/email-mailbox-configurations/{configurationRef}/revisions/{revisionRef}/binding", wrapper.BindEmailMailboxConfiguration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/email-mailbox-configurations/{configurationRef}/revisions/{revisionRef}/discard", wrapper.DiscardEmailMailboxDraft)
@@ -62183,6 +63320,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/assistant", wrapper.CreateProjectAssistant)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/assistant/integration-grant-candidates", wrapper.GetProjectAssistantIntegrationGrantCandidates)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/attachment-sets", wrapper.CreateAttachmentSetDraft)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/projects/{projectRef}/icon", wrapper.SetProjectIcon)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/interaction-deliveries", wrapper.ListInteractionDeliveries)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/members", wrapper.ListProjectMemberships)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/members", wrapper.AddProjectMembership)
@@ -62222,6 +63360,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/template-variables", wrapper.ListTemplateVariables)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/workflows", wrapper.ListWorkflows)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/workflows", wrapper.CreateWorkflow)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/projects/{projectRef}/workflows/{workflowRef}/icon", wrapper.SetWorkflowIcon)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/prompt-template-configurations/drafts", wrapper.CreatePromptTemplateDraft)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/prompt-template-configurations/{configurationRef}/revisions/{revisionRef}/consumer-bindings", wrapper.RebindPromptTemplateConsumers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/prompt-template-configurations/{configurationRef}/revisions/{revisionRef}/discard", wrapper.DiscardPromptTemplateDraft)
@@ -62270,6 +63409,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/events", wrapper.ListRunEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/events/{eventRef}/file-read-preview", wrapper.PreviewRunFileRead)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/graph", wrapper.GetRunGraph)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/messages", wrapper.ListWorkMessages)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/runs/{runRef}/messages", wrapper.SendWorkMessage)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/runs/{runRef}/messages/attachment-preflight", wrapper.PreflightWorkMessageAttachments)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/runs/{runRef}/messages/{messageRef}/cancel", wrapper.CancelWorkMessage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-captures", wrapper.ListManagedKubernetesCaptures)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-stream-inputs", wrapper.ListManagedKubernetesStreamInputs)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-tools", wrapper.ListManagedKubernetesTools)

@@ -4,56 +4,17 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json"
-	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth"
 )
 
-// managedToolPlugin is pinned application code, never a plugin from a repository or prompt.
-// managedToolPlugin — закреплённый application code, не plugin из repository либо prompt.
-//
-//go:embed tool_identity.mjs
-var managedToolPlugin []byte
-
 // nativeCallPattern admits bounded upstream call identifiers without granting authority from them.
 // nativeCallPattern принимает ограниченные upstream call IDs без выдачи ими полномочий.
 var nativeCallPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$`)
-
-// InstallManagedToolPlugin writes the exact embedded hook into an already private provider HOME.
-// No dependency install, secret file or repository plugin is involved.
-// InstallManagedToolPlugin записывает exact embedded hook в private provider HOME.
-// Dependency install, secret file и repository plugin не используются.
-func InstallManagedToolPlugin(home string) (string, error) {
-	info, err := os.Lstat(home)
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 || filepath.Clean(home) != home || !filepath.IsAbs(home) {
-		return "", ErrProtocol
-	}
-	path := filepath.Join(home, "managed-tool-identity.mjs")
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return "", ErrProtocol
-	}
-	_, writeErr := file.Write(managedToolPlugin)
-	syncErr, closeErr := file.Sync(), file.Close()
-	if writeErr != nil || syncErr != nil || closeErr != nil {
-		return "", ErrProtocol
-	}
-	// Upstream skips its automatic npm bootstrap for a read-only config directory.
-	// This dependency-free local hook must not trigger package downloads during a turn.
-	// Upstream пропускает automatic npm bootstrap для read-only config directory.
-	// Local hook без dependencies не должен загружать packages во время turn.
-	directory := filepath.Join(home, "config", "opencode")
-	if os.MkdirAll(directory, 0o700) != nil || os.WriteFile(filepath.Join(directory, ".gitignore"), []byte("*\n"), 0o400) != nil || os.Chmod(directory, 0o500) != nil {
-		return "", ErrProtocol
-	}
-	return (&url.URL{Scheme: "file", Path: path}).String(), nil
-}
 
 // RemoveManagedHome removes a joined native process's private HOME, including its read-only config.
 // Callers must separately prove process termination; this function grants no cleanup authority.
@@ -65,9 +26,6 @@ func RemoveManagedHome(home string) error {
 		return ErrProtocol
 	}
 	defer root.Close()
-	if err := root.Chmod("config/opencode", 0o700); err != nil && !os.IsNotExist(err) {
-		return ErrProtocol
-	}
 	return os.RemoveAll(home)
 }
 
@@ -84,10 +42,11 @@ func VerifyManagedToolIdentity(raw json.RawMessage, server, revision, key string
 	if len(raw) > 2<<20 || (server != "kodex" && server != "workspace") || len(key) != 64 || len(revision) != 64 || internalrpcauth.DecodeStrictJSON(raw, &params) != nil {
 		return nil, "", ErrProtocol
 	}
+	var metadata struct {
+		ProgressToken   json.RawMessage `json:"progressToken"`
+		NativeSessionID json.RawMessage `json:"ai.opencode/sessionID,omitempty"`
+	}
 	if len(params.Metadata) > 0 {
-		var metadata struct {
-			ProgressToken json.RawMessage `json:"progressToken"`
-		}
 		if internalrpcauth.DecodeStrictJSON(params.Metadata, &metadata) != nil || len(metadata.ProgressToken) == 0 || len(metadata.ProgressToken) > 256 || bytes.Equal(metadata.ProgressToken, []byte("null")) {
 			return nil, "", ErrProtocol
 		}
@@ -123,6 +82,16 @@ func VerifyManagedToolIdentity(raw json.RawMessage, server, revision, key string
 	}
 	if internalrpcauth.DecodeStrictJSON([]byte(proof.Payload), &payload) != nil || !nativeSessionPattern.MatchString(payload.SessionID) || !nativeCallPattern.MatchString(payload.CallID) || payload.Tool != server+"_"+params.Name || payload.Revision != revision || payload.Input == nil {
 		return nil, "", ErrProtocol
+	}
+	if len(metadata.NativeSessionID) != 0 {
+		var sessionID string
+		if json.Unmarshal(metadata.NativeSessionID, &sessionID) != nil || sessionID != payload.SessionID {
+			return nil, "", ErrProtocol
+		}
+		// Native location metadata is used only for the local match against the signed session.
+		// Native metadata используется лишь для локальной сверки с подписанной сессией.
+		metadata.NativeSessionID = nil
+		params.Metadata, _ = json.Marshal(metadata)
 	}
 	delete(params.Arguments, "__kodex_native")
 	// Both objects are encoded by the same codec; map order and string escapes carry no authority.

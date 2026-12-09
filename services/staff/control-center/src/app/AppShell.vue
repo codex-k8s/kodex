@@ -45,6 +45,9 @@ import { resolveAssistantContext } from "@/features/assistant/context";
 import { useAssistantStore } from "@/features/assistant/store";
 import { useAccessStore } from "@/features/access/store";
 import BrandingLogo from "@/features/branding/BrandingLogo.vue";
+import ChatNavigation from "@/features/chat-navigation/ChatNavigation.vue";
+import { systemChatPath } from "@/features/chat-navigation/model";
+import { tabOwnerKey, tabString, useTabValue } from "@/shared/lib/tab-state";
 import { usePlatformStore } from "@/features/platform/store";
 import { brandingLogoSource } from "@/features/branding/model";
 import OnboardingReturn from "@/features/onboarding/components/OnboardingReturn.vue";
@@ -154,9 +157,130 @@ const projectRef = computed(
 const activeSection = computed(() =>
   activeNavigationSection(route.name, route.params.kind),
 );
-const fullBleedRunWorkspace = computed(
-  () => route.name === "run" || route.name === "project-run",
+const assistantRouteScope = computed(() => {
+  if (route.name === "chat-kodex") return "SYSTEM" as const;
+  if (route.name === "chat-project-assistant") return "PROJECT" as const;
+  return undefined;
+});
+const embeddedAssistant = computed(
+  () => assistantRouteScope.value !== undefined,
 );
+const chatRoute = computed(
+  () =>
+    embeddedAssistant.value ||
+    (route.query.chat === "1" &&
+      ["run", "project-run", "new-run"].includes(String(route.name))),
+);
+const tabOwner = () =>
+  tabOwnerKey(
+    platform.bootstrap?.organizationRef,
+    platform.bootstrap?.currentUser.ref,
+  );
+const navigationReady = computed(() => Boolean(route.name && tabOwner()));
+const navigationMode = useTabValue<"platform" | "chats">(
+  tabOwner,
+  () => "",
+  "navigation.mode",
+  "platform",
+  (value) => (value === "chats" ? value : "platform"),
+);
+const platformPath = useTabValue(
+  tabOwner,
+  () => "",
+  "navigation.platformPath",
+  "",
+  tabString,
+);
+const chatPath = useTabValue(
+  tabOwner,
+  () => "",
+  "navigation.chatPath",
+  "",
+  tabString,
+);
+const chatProjectRef = useTabValue(
+  tabOwner,
+  () => "",
+  "navigation.chatProject",
+  "",
+  tabString,
+);
+const pickerRef = computed(() =>
+  navigationMode.value === "chats"
+    ? chatProjectRef.value || undefined
+    : projectRef.value,
+);
+const pickedProject = computed(() =>
+  pickerRef.value ? platform.projects[pickerRef.value] : undefined,
+);
+const sidebar = ref<HTMLElement>();
+const sidebarScope = () =>
+  JSON.stringify([navigationMode.value, pickerRef.value]);
+const sidebarScroll = useTabValue(
+  tabOwner,
+  sidebarScope,
+  "navigation.scroll",
+  0,
+  (value) =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0
+      ? value
+      : 0,
+);
+let pendingSidebarScroll = false;
+watch(
+  [tabOwner, sidebarScope, sidebar],
+  ([owner, , element], _previous, cleanup) => {
+    if (!owner || !element) return;
+    const intended = sidebarScroll.value;
+    pendingSidebarScroll = true;
+    const finish = () => {
+      pendingSidebarScroll = false;
+      observer.disconnect();
+      element.removeEventListener("wheel", finish);
+      element.removeEventListener("touchstart", finish);
+      element.removeEventListener("keydown", finish);
+    };
+    const restore = () => {
+      element.scrollTop = intended;
+      if (element.scrollTop >= intended) finish();
+    };
+    const observer = new MutationObserver(restore);
+    observer.observe(element, { childList: true, subtree: true });
+    element.addEventListener("wheel", finish, { passive: true });
+    element.addEventListener("touchstart", finish, { passive: true });
+    element.addEventListener("keydown", finish);
+    restore();
+    cleanup(finish);
+  },
+  { flush: "post" },
+);
+function rememberSidebarScroll(): void {
+  if (!pendingSidebarScroll && sidebar.value)
+    sidebarScroll.value = sidebar.value.scrollTop;
+}
+const fullBleedRunWorkspace = computed(
+  () =>
+    embeddedAssistant.value ||
+    route.name === "run" ||
+    route.name === "project-run",
+);
+function switchNavigation(mode: "platform" | "chats"): void {
+  if (!navigationReady.value || mode === navigationMode.value) return;
+  if (mode === "chats" && !chatPath.value)
+    chatProjectRef.value = projectRef.value ?? "";
+  const destination =
+    mode === "chats"
+      ? chatPath.value || systemChatPath
+      : platformPath.value || "/";
+  const resolved = router.resolve(destination);
+  void router.push(
+    resolved.matched.length
+      ? resolved
+      : mode === "chats"
+        ? systemChatPath
+        : "/",
+  );
+}
 const project = computed(() =>
   projectRef.value ? platform.projects[projectRef.value] : undefined,
 );
@@ -317,6 +441,13 @@ watch(
     () =>
       platform.realtimeSnapshot("SYSTEM_ASSISTANT", assistantStore.projectRef),
     () => platform.assistant,
+    // Курсор страницы может остаться прежним, когда изменились ходы диалога.
+    () =>
+      Object.values(platform.conversations).map(({ ref, version, turns }) => [
+        ref,
+        version,
+        turns,
+      ]),
   ],
   () => {
     if (!platform.assistant) {
@@ -436,6 +567,12 @@ const projectLinks = computed(() => {
 });
 
 function changeProject(ref: string): void {
+  if (navigationMode.value === "chats") {
+    chatProjectRef.value = ref;
+    if (ref && projectRef.value && ref !== projectRef.value)
+      void router.push(systemChatPath);
+    return;
+  }
   const sections: Record<string, string> = {
     agents: "agents",
     workflows: "workflows",
@@ -544,16 +681,30 @@ watch(
       routeProjectRef(route.params) !== currentRef
     )
       return;
+    if (navigationMode.value === "chats") {
+      if (chatProjectRef.value === currentRef) chatProjectRef.value = "";
+      void router.replace(systemChatPath);
+      return;
+    }
     void router.replace("/projects");
   },
   { flush: "post" },
 );
 watch(
-  () => route.fullPath,
-  () => {
+  [tabOwner, () => route.fullPath],
+  ([owner, path]) => {
     mobileOpen.value = false;
     closeSearch("route");
+    if (!owner || !route.name) return;
+    if (chatRoute.value) {
+      navigationMode.value = "chats";
+      chatPath.value = path;
+    } else {
+      navigationMode.value = "platform";
+      platformPath.value = path;
+    }
   },
+  { immediate: true },
 );
 useDismissibleLayer(searchRoot, closeSearch, {
   enabled: computed(() => searchOpen.value || mobileSearchOpen.value),
@@ -626,8 +777,8 @@ onBeforeUnmount(() => {
       </RouterLink>
       <div class="topbar-project-picker">
         <ProjectPicker
-          :key="projectRef"
-          :project="project"
+          :key="pickerRef"
+          :project="pickedProject"
           @select="changeProject"
         />
       </div>
@@ -778,10 +929,40 @@ onBeforeUnmount(() => {
     />
     <aside
       id="primary-navigation"
+      ref="sidebar"
       class="sidebar"
+      @scroll.passive="rememberSidebarScroll"
       :class="{ 'sidebar--open': mobileOpen }"
     >
-      <nav :aria-label="$t('app.navigation')">
+      <div
+        class="segmented-control app-navigation-mode"
+        role="group"
+        :aria-label="$t('chatNavigation.mode')"
+      >
+        <button
+          type="button"
+          :aria-pressed="navigationMode === 'platform'"
+          :disabled="!navigationReady"
+          @click="switchNavigation('platform')"
+        >
+          {{ $t("chatNavigation.platform") }}
+        </button>
+        <button
+          type="button"
+          :aria-pressed="navigationMode === 'chats'"
+          :disabled="!navigationReady"
+          @click="switchNavigation('chats')"
+        >
+          {{ $t("chatNavigation.chats") }}
+        </button>
+      </div>
+      <ChatNavigation
+        v-if="navigationMode === 'chats'"
+        :owner="tabOwner()"
+        :project-ref="chatProjectRef || undefined"
+        @select-project="changeProject"
+      />
+      <nav v-else :aria-label="$t('app.navigation')">
         <RouterLink
           v-for="link in globalLinks"
           :key="link.name"
@@ -796,7 +977,7 @@ onBeforeUnmount(() => {
         </RouterLink>
       </nav>
       <nav
-        v-if="projectLinks.length"
+        v-if="navigationMode === 'platform' && projectLinks.length"
         class="project-nav"
         :aria-label="$t('app.projectNavigation')"
       >
@@ -868,6 +1049,15 @@ onBeforeUnmount(() => {
       </nav>
       <OnboardingReturn v-if="route.name !== 'onboarding'" />
       <RouterView />
+      <AssistantWorkspace
+        launcher-target="#assistant-launcher-slot"
+        :context="assistantContext.descriptor"
+        :project-ref="assistantContext.projectRef"
+        :live="realtime.platformState.state === 'live'"
+        :run-events="assistantRunEvents"
+        :embedded="embeddedAssistant"
+        :route-scope="assistantRouteScope"
+      />
     </div>
 
     <nav class="mobile-tabs" :aria-label="$t('app.navigation')">
@@ -907,12 +1097,16 @@ onBeforeUnmount(() => {
         }}</span></RouterLink
       >
     </nav>
-    <AssistantWorkspace
-      launcher-target="#assistant-launcher-slot"
-      :context="assistantContext.descriptor"
-      :project-ref="assistantContext.projectRef"
-      :live="realtime.platformState.state === 'live'"
-      :run-events="assistantRunEvents"
-    />
   </div>
 </template>
+
+<style scoped>
+.app-navigation-mode {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 10px;
+}
+.app-navigation-mode > button {
+  padding-inline: 5px;
+}
+</style>

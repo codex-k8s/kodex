@@ -1255,13 +1255,11 @@ func (repository *Repository) GetWorkflow(ctx context.Context, principal value.P
 func (repository *Repository) ListRuns(ctx context.Context, principal value.Principal, filter query.Filter) ([]entity.Run, int64, string, error) {
 	filter.Query = strings.TrimSpace(filter.Query)
 	filter.ProjectRef = strings.TrimSpace(filter.ProjectRef)
-	filter.States = append([]string{}, filter.States...)
-	sort.Strings(filter.States)
-	for i, state := range filter.States {
-		if !slices.Contains([]string{"QUEUED", "RUNNING", "WAITING_HUMAN", "CANCELLING", "SUCCEEDED", "FAILED", "CANCELLED"}, state) || (i > 0 && state == filter.States[i-1]) {
-			return nil, 0, "", errs.ErrInvalid
-		}
+	states, err := canonicalRunCatalogStates(filter.States)
+	if err != nil {
+		return nil, 0, "", err
 	}
+	filter.States = states
 	scope, err := repository.resolveScope(ctx, principal)
 	if err != nil {
 		return nil, 0, "", err
@@ -1316,7 +1314,7 @@ func (repository *Repository) ListRuns(ctx context.Context, principal value.Prin
 			return projectArtifactResults(ctx, tx, scope, &command.Result{Run: item})
 		}, func(ctx context.Context, tx pgx.Tx) (int64, error) {
 			var total int64
-			err := tx.QueryRow(ctx, queryCatalogRunsCount, scope.organizationID, filter.ProjectRef, scope.role, scope.actorID, filter.Query, filter.States, scope.authorityProjectID).Scan(&total)
+			err := tx.QueryRow(ctx, queryCatalogRunsCount, scope.organizationID, filter.ProjectRef, scope.actorID, filter.Query, filter.States, scope.authorityProjectID).Scan(&total)
 			if err != nil {
 				return 0, errs.ErrUnavailable
 			}
@@ -1745,11 +1743,8 @@ func (repository *Repository) GetRun(ctx context.Context, principal value.Princi
 	if _, err := repository.resolveAssistantContext(ctx, tx, scope, entity.AssistantContextDescriptor{EntityKind: "RUN", EntityRef: ref}, ""); err != nil {
 		return entity.Run{}, err
 	}
-	item, err := repository.readRunWithIncidents(ctx, tx, scope, ref)
+	item, err := repository.readRunProjection(ctx, tx, scope, ref, true)
 	if err != nil {
-		return entity.Run{}, err
-	}
-	if err := attachRunSessionReadiness(ctx, tx, scope, &item); err != nil {
 		return entity.Run{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1767,6 +1762,14 @@ func (repository *Repository) GetRun(ctx context.Context, principal value.Princi
 // incidents и текущие continuation actions. Не открывает и не фиксирует транзакцию; авторитетным
 // доступом и снимком владеет вызывающий.
 func (repository *Repository) readRunWithIncidents(ctx context.Context, runner queryRunner, scope scope, ref string) (entity.Run, error) {
+	return repository.readRunProjection(ctx, runner, scope, ref, false)
+}
+
+// readRunProjection optionally reads session readiness before deriving continuation hints so
+// the exact target check can refine the detail response without another snapshot or query.
+// readRunProjection при необходимости читает готовность сессии перед проверкой продолжения,
+// чтобы уточнение вошло в детальный ответ без нового снимка или повторного запроса.
+func (repository *Repository) readRunProjection(ctx context.Context, runner queryRunner, scope scope, ref string, withSessionReadiness bool) (entity.Run, error) {
 	item, err := scanRun(runner.QueryRow(ctx, queryQueriesGetrunSelectRunsOrganizationIdRefProjectId, scope.organizationID, ref, scope.actorID, scope.authorityProjectID), true)
 	if err != nil {
 		return entity.Run{}, err
@@ -1790,6 +1793,11 @@ func (repository *Repository) readRunWithIncidents(ctx context.Context, runner q
 	item.Incidents, err = appendInteractionIncidents(rows, item.Incidents)
 	if err != nil {
 		return entity.Run{}, err
+	}
+	if withSessionReadiness {
+		if err := attachRunSessionReadiness(ctx, runner, scope, &item); err != nil {
+			return entity.Run{}, err
+		}
 	}
 	if err := repository.applyContinuationAction(ctx, runner, scope, &item); err != nil {
 		return entity.Run{}, err
@@ -1828,11 +1836,8 @@ func (repository *Repository) getRunGraph(ctx context.Context, principal value.P
 		return entity.Run{}, entity.RunGraph{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	run, err := repository.readRunWithIncidents(ctx, tx, scope, ref)
+	run, err := repository.readRunProjection(ctx, tx, scope, ref, true)
 	if err != nil {
-		return entity.Run{}, entity.RunGraph{}, err
-	}
-	if err := attachRunSessionReadiness(ctx, tx, scope, &run); err != nil {
 		return entity.Run{}, entity.RunGraph{}, err
 	}
 	permissions, err := repository.projectActionPermissions(ctx, tx, scope, run.ProjectRef)
@@ -1842,6 +1847,16 @@ func (repository *Repository) getRunGraph(ctx context.Context, principal value.P
 	graph, err := readRootRunGraphCursor(ctx, tx, scope, run)
 	if err != nil {
 		return entity.Run{}, entity.RunGraph{}, err
+	}
+	visibility, err := readRunHistoryVisibility(ctx, tx, scope, run.RootRunRef)
+	if err != nil {
+		return entity.Run{}, entity.RunGraph{}, err
+	}
+	if includeRuns && !visibility.complete {
+		return entity.Run{}, entity.RunGraph{}, errs.ErrNotFound
+	}
+	if !visibility.complete {
+		restrictRunGrouping(&run)
 	}
 	rows, err := tx.Query(ctx, queryQueriesGetrungraphSelectArtifactsNodeIdRef, scope.organizationID, run.RootRunRef)
 	if err != nil {
@@ -1878,6 +1893,7 @@ func (repository *Repository) getRunGraph(ctx context.Context, principal value.P
 		return entity.Run{}, entity.RunGraph{}, errs.ErrUnavailable
 	}
 	edgeRows.Close()
+	visibility.restrictGraph(&graph)
 	for index := range graph.Nodes {
 		node := &graph.Nodes[index]
 		if node.Type != "AGENT_EXECUTION" || node.TurnRef == "" || (node.ParentNodeRef == "" && node.Attempt <= 1) {
@@ -1957,11 +1973,20 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 		return nil, 0, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if filter.Debug {
+		if err := requireRunDiagnostics(ctx, tx, scope); err != nil {
+			return nil, 0, false, err
+		}
+	}
 	run, err := repository.readRunWithIncidents(ctx, tx, scope, filter.ResourceRef)
 	if err != nil {
 		return nil, 0, false, err
 	}
 	graph, err := readRootRunGraphCursor(ctx, tx, scope, run)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	visibility, err := readRunHistoryVisibility(ctx, tx, scope, run.RootRunRef)
 	if err != nil {
 		return nil, 0, false, err
 	}
@@ -1985,11 +2010,18 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 	for rows.Next() {
 		var e entity.RunEvent
 		var delta, toolCall []byte
-		if err := rows.Scan(&e.Ref, &e.RunRef, &e.Sequence, &e.Type, &e.NodeRef, &e.EdgeRef, &e.GateRef, &e.ArtifactRef, &e.Summary, &e.Progress, &e.RunState, &e.NodeState, &delta, &e.Actor.Kind, &e.Actor.Ref, &e.Actor.Name, &e.MessageKind, &toolCall, &e.OccurredAt); err != nil {
+		var aggregateRef string
+		if err := rows.Scan(&e.Ref, &e.RunRef, &e.Sequence, &e.Type, &e.NodeRef, &e.EdgeRef, &e.GateRef, &e.ArtifactRef, &e.Summary, &e.Progress, &e.RunState, &e.NodeState, &delta, &e.Actor.Kind, &e.Actor.Ref, &e.Actor.Name, &e.MessageKind, &toolCall, &e.OccurredAt, &aggregateRef); err != nil {
 			return nil, 0, false, errs.ErrUnavailable
 		}
 		if err := json.Unmarshal(delta, &e.Delta); err != nil || e.Delta.Run == nil {
 			return nil, 0, false, errs.ErrUnavailable
+		}
+		e.GraphRevision = e.Delta.Run.GraphRevision
+		visibility.restrictDelegationEdge(&e)
+		if !visibility.allowsEvent(e, aggregateRef) {
+			result = append(result, redactedRunHistoryEvent(e.RunRef, e.Sequence, e.GraphRevision))
+			continue
 		}
 		if e.Delta.IntegrationInvocationRef != "" && !validIntegrationActionBinding(e.Type, e.Summary, e.Delta.IntegrationInvocationRef) {
 			return nil, 0, false, errs.ErrUnavailable
@@ -2001,7 +2033,7 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 			return nil, 0, false, errs.ErrUnavailable
 		}
 		applyEventActionPermissions(&e, permissions)
-		e.GraphRevision = e.Delta.Run.GraphRevision
+		visibility.restrictEventGrouping(&e)
 		result = append(result, e)
 	}
 	if err := rows.Err(); err != nil {
@@ -2017,6 +2049,9 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 		return nil, 0, false, err
 	}
 	for index := range result {
+		if strings.HasPrefix(result[index].Ref, redactedRunHistoryEventRefPrefix) {
+			continue
+		}
 		if node := result[index].Delta.Node; node != nil && node.Type == "AGENT_EXECUTION" && node.TurnRef != "" && (node.ParentNodeRef != "" || node.Attempt > 1) {
 			source, err := readRuntimeMessageSource(ctx, tx, scope.organizationID, node.RunRef, node.TurnRef, node.Ref)
 			if err != nil {
@@ -2045,12 +2080,51 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 		if err := repository.projectGateIntent(ctx, tx, scope, result[index].Delta.Gate, true); err != nil {
 			return nil, 0, false, err
 		}
-		result[index].Delta.Run.NextActions = runActions(result[index].Delta.Run.State, permissions.canCancelRuns, slices.Contains(run.NextActions, "ADD_TURN"))
+		if visibility.complete {
+			result[index].Delta.Run.NextActions = runActions(result[index].Delta.Run.State, permissions.canCancelRuns, slices.Contains(run.NextActions, "ADD_TURN"))
+		}
+		if !filter.Debug {
+			projectChatEvent(&result[index])
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, 0, false, errs.ErrUnavailable
 	}
 	return result, graph.Sequence, complete, nil
+}
+
+// projectChatEvent removes diagnostic payload while preserving event sequence, tool action state,
+// request bindings used by the product, message content and graph transitions.
+// projectChatEvent убирает диагностические данные и сохраняет последовательность, состояние
+// инструментов, пользовательские действия, сообщения и переходы графа.
+func projectChatEvent(event *entity.RunEvent) {
+	event.Delta.ModelMeasurement = nil
+	if tool := event.ToolCall; tool != nil {
+		tool.AuditRef = ""
+		tool.GrantRef = ""
+	}
+}
+
+// requireRunDiagnostics resolves the current organization role inside the same read snapshot as
+// the diagnostic payload. A role cached before Begin does not authorize the read.
+// requireRunDiagnostics разрешает роль организации в том же снимке, что и диагностические
+// данные. Роль, прочитанная перед началом транзакции, не выдаёт право чтения.
+func requireRunDiagnostics(ctx context.Context, tx pgx.Tx, current scope) error {
+	var verified scope
+	err := tx.QueryRow(ctx, queryRepositoryResolvescopeSelectMembershipsOrganizationIdSubjectIdActive,
+		current.actorRef, current.organizationRef).Scan(&verified.organizationID, &verified.organizationRef,
+		&verified.actorID, &verified.actorRef, &verified.actorName, &verified.role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errs.ErrForbidden
+	}
+	if err != nil {
+		return errs.ErrUnavailable
+	}
+	if verified.organizationID != current.organizationID || verified.actorID != current.actorID ||
+		(verified.role != "OWNER" && verified.role != "ADMINISTRATOR") {
+		return errs.ErrForbidden
+	}
+	return nil
 }
 
 // scanGate reads the fixed gate projection and optional actor resolve flag, deriving actions from

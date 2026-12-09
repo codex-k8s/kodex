@@ -241,6 +241,12 @@ const (
 	// UpdateProject выбирает версионное изменение метаданных внутри владельца проекта, не смену tenant из
 	// payload.
 	UpdateProject Kind = "UPDATE_PROJECT"
+	// SetProjectIcon binds or clears an approved image within the exact project boundary.
+	// SetProjectIcon привязывает или удаляет допущенное изображение точного проекта.
+	SetProjectIcon Kind = "SET_PROJECT_ICON"
+	// SetWorkflowIcon updates only the presentation of a versioned workflow.
+	// SetWorkflowIcon обновляет только изображение версионного процесса.
+	SetWorkflowIcon Kind = "SET_WORKFLOW_ICON"
 	// TrashProject selects the recoverable project-trash transition, distinct from immediate irreversible
 	// cleanup.
 	// TrashProject выбирает восстанавливаемое перемещение проекта в корзину отдельно от немедленной
@@ -1092,6 +1098,14 @@ type Command struct {
 // и владельца намеренно вне payload.
 type ProjectInput struct{ Ref, Name, Purpose, Language string }
 
+// ProjectIconInput selects a project and an existing approved image, with an empty file ref to clear it.
+// ProjectIconInput указывает проект и допущенное изображение; пустая ссылка снимает привязку.
+type ProjectIconInput struct{ ProjectRef, ArtifactRef string }
+
+// WorkflowIconInput pins both the owning project and the workflow without carrying caller authority.
+// WorkflowIconInput указывает проект-владелец и процесс без выдачи полномочий вызывающему.
+type WorkflowIconInput struct{ ProjectRef, WorkflowRef, ArtifactRef string }
+
 // ProjectLifecycleInput addresses one project for dedicated trash/restore/purge handling; a reference
 // is not permission to transition its whole lifecycle.
 // ProjectLifecycleInput задаёт проект для отдельных trash, restore и purge; ссылка не разрешает весь
@@ -1352,11 +1366,14 @@ type RunNotificationSelection struct {
 }
 
 // LaunchRunInput proposes exact project/target/session plus task/title/source, bounded attachment
-// context and structured input; actor/root ownership is assigned outside this payload.
+// context, structured input and an optional expected published workflow revision. The owner checks
+// this revision under project scope and assigns actor/root ownership outside the payload.
 // LaunchRunInput предлагает точные проект, цель, сессию, задачу, название, источник, контекст вложений
-// и структурированный ввод; actor и root ownership назначаются вне payload.
+// и структурированный ввод, а также ожидаемую опубликованную редакцию процесса. Владелец сверяет
+// редакцию в области проекта и назначает actor и root ownership вне payload.
 type LaunchRunInput struct {
 	ProjectRef, Title, TitleSource, Task, SessionRef, Source, AttachmentSetRef, AttachmentPurpose string
+	ExpectedWorkflowRevisionRef                                                                   string `json:",omitempty"`
 	Target                                                                                        entity.RunTarget
 	Input                                                                                         map[string]any
 	Notifications                                                                                 *RunNotificationSelection `json:",omitempty"`

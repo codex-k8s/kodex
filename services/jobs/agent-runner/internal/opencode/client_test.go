@@ -49,7 +49,7 @@ func TestClientDoesNotFollowRedirectWithLocalCredentials(t *testing.T) {
 	client := testClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		http.Redirect(writer, request, foreign.URL, http.StatusTemporaryRedirect)
 	})
-	_, err := client.CreateSession(t.Context(), "Synthetic")
+	err := client.OpenV2Session(t.Context(), syntheticV2Session())
 	var rejected *APIError
 	if !errors.As(err, &rejected) || rejected.Status != http.StatusTemporaryRedirect || leaked.Load() != 0 {
 		t.Fatalf("redirect was not closed: %v, foreign calls %d", err, leaked.Load())
@@ -69,7 +69,7 @@ func TestClientDoesNotReplayUnknownCreate(t *testing.T) {
 		}
 		connection.Close()
 	})
-	if _, err := client.CreateSession(t.Context(), "Synthetic"); !errors.Is(err, ErrUnavailable) || accepted.Load() != 1 {
+	if err := client.OpenV2Session(t.Context(), syntheticV2Session()); !errors.Is(err, ErrUnavailable) || accepted.Load() != 1 {
 		t.Fatalf("unknown mutation was replayed: %v, accepts %d", err, accepted.Load())
 	}
 }
@@ -78,20 +78,22 @@ func TestClientDoesNotReplayUnknownCreate(t *testing.T) {
 // TestClientClosesDuplicateAndForeignNativeIdentity отклоняет неоднозначные данные до использования сессии.
 func TestClientClosesDuplicateAndForeignNativeIdentity(t *testing.T) {
 	for _, response := range []string{
-		`{"id":"ses_one","id":"ses_two"}`, `{"id":"ses_other"}`,
-		`{"id":"ses_one"} {"id":"ses_other"}`, `{"id":"ses_one","future":{"x":1,"x":2}}`,
+		`{"data":{"id":"ses_one","id":"ses_two","model":{"id":"fixture","providerID":"synthetic"}}}`,
+		`{"data":{"id":"ses_other","model":{"id":"fixture","providerID":"synthetic"}}}`,
+		`{"data":{"id":"ses_one"}} {"data":{"id":"ses_other"}}`,
+		`{"data":{"id":"ses_one","future":{"x":1,"x":2}}}`,
 	} {
 		t.Run(response, func(t *testing.T) {
 			client := testClient(t, func(writer http.ResponseWriter, request *http.Request) { io.WriteString(writer, response) })
-			if _, err := client.Session(t.Context(), "ses_one"); !errors.Is(err, ErrProtocol) {
+			if err := client.OpenV2Session(t.Context(), syntheticV2Session()); !errors.Is(err, ErrProtocol) {
 				t.Fatalf("invalid session identity accepted: %v", err)
 			}
 		})
 	}
 	client := testClient(t, func(writer http.ResponseWriter, request *http.Request) {
-		io.WriteString(writer, `{"id":"ses_one","future":{"advisory":true}}`)
+		io.WriteString(writer, `{"data":{"id":"ses_one","model":{"id":"fixture","providerID":"synthetic"},"future":{"advisory":true}}}`)
 	})
-	if _, err := client.Session(t.Context(), "ses_one"); err != nil {
+	if err := client.OpenV2Session(t.Context(), syntheticV2Session()); err != nil {
 		t.Fatal("harmless metadata was rejected", err)
 	}
 }
@@ -102,7 +104,7 @@ func TestClientStreamsBeyondOldLifetimeLimit(t *testing.T) {
 	client := testClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "text/event-stream")
 		for index := range 5001 {
-			fmt.Fprintf(writer, "data: {\"type\":\"message.part.delta\",\"properties\":{\"ordinal\":%d}}\n\n", index)
+			fmt.Fprintf(writer, "data: {\"type\":\"session.text.delta\",\"data\":{\"ordinal\":%d}}\n\n", index)
 		}
 	})
 	count := 0
@@ -116,10 +118,18 @@ func TestClientStreamsBeyondOldLifetimeLimit(t *testing.T) {
 // TestClientPropagatesConsumerStop применяет backpressure и не поглощает оставшийся поток.
 func TestClientPropagatesConsumerStop(t *testing.T) {
 	client := testClient(t, func(writer http.ResponseWriter, request *http.Request) {
-		io.WriteString(writer, "data: {\"type\":\"session.compacted\",\"properties\":{}}\n\n")
+		io.WriteString(writer, "data: {\"type\":\"session.compaction.ended\",\"data\":{}}\n\n")
 	})
 	stop := errors.New("synthetic consumer stop")
 	if err := client.Events(context.WithoutCancel(t.Context()), func(Event) error { return stop }); !errors.Is(err, stop) {
 		t.Fatal(err)
 	}
+}
+
+// syntheticV2Session is a deterministic session creation input for mock HTTP tests.
+// syntheticV2Session задаёт детерминированную сессию для имитации HTTP.
+func syntheticV2Session() V2Session {
+	session := V2Session{ID: "ses_one", Title: "Synthetic"}
+	session.Model.ProviderID, session.Model.ID = "synthetic", "fixture"
+	return session
 }

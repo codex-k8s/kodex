@@ -60,6 +60,8 @@ service PlatformQueryService {
   rpc ListWorkflows(ListWorkflowsRequest) returns (ListWorkflowsResponse);
   rpc GetWorkflow(GetWorkflowRequest) returns (GetWorkflowResponse);
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
+  rpc ListChatPins(ListChatPinsRequest) returns (ListChatPinsResponse);
+  rpc ListWorkMessages(ListWorkMessagesRequest) returns (ListWorkMessagesResponse);
   rpc GetRun(GetRunRequest) returns (GetRunResponse);
   rpc GetRunGraph(GetRunGraphRequest) returns (GetRunGraphResponse);
   rpc ListRunEvents(ListRunEventsRequest) returns (ListRunEventsResponse);
@@ -135,6 +137,9 @@ service PlatformQueryService {
 }
 
 service PlatformCommandService {
+  rpc ReplaceChatPins(ReplaceChatPinsRequest) returns (ReplaceChatPinsResponse);
+  rpc SendWorkMessage(SendWorkMessageRequest) returns (SendWorkMessageResponse);
+  rpc CancelWorkMessage(CancelWorkMessageRequest) returns (CancelWorkMessageResponse);
   rpc CreateEmailMailboxDraft(CreateEmailMailboxDraftRequest) returns (CreateEmailMailboxDraftResponse);
   rpc SaveEmailMailboxDraft(SaveEmailMailboxDraftRequest) returns (SaveEmailMailboxDraftResponse);
   rpc ValidateEmailMailboxDraft(ValidateEmailMailboxDraftRequest) returns (ValidateEmailMailboxDraftResponse);
@@ -189,6 +194,8 @@ service PlatformCommandService {
   rpc CompleteOnboarding(CompleteOnboardingRequest) returns (CompleteOnboardingResponse);
   rpc CreateProject(CreateProjectRequest) returns (CreateProjectResponse);
   rpc UpdateProject(UpdateProjectRequest) returns (UpdateProjectResponse);
+  rpc SetProjectIcon(SetProjectIconRequest) returns (SetProjectIconResponse);
+  rpc SetWorkflowIcon(SetWorkflowIconRequest) returns (SetWorkflowIconResponse);
   rpc TrashProject(TrashProjectRequest) returns (TrashProjectResponse);
   rpc RestoreProject(RestoreProjectRequest) returns (RestoreProjectResponse);
   rpc PurgeProject(PurgeProjectRequest) returns (PurgeProjectResponse);
@@ -422,6 +429,9 @@ service RuntimeWorkService {
   rpc PreviewExecutionFile(PreviewExecutionFileRequest) returns (PreviewExecutionFileResponse);
   rpc GetExecutionFileManifest(GetExecutionFileManifestRequest) returns (GetExecutionFileManifestResponse);
   rpc RenewExecution(RenewExecutionRequest) returns (RenewExecutionResponse);
+  rpc ClaimSessionDelivery(ClaimSessionDeliveryRequest) returns (ClaimSessionDeliveryResponse);
+  rpc AuthorizeSessionDeliveries(AuthorizeSessionDeliveriesRequest) returns (AuthorizeSessionDeliveriesResponse);
+  rpc RecordSessionDelivery(RecordSessionDeliveryRequest) returns (RecordSessionDeliveryResponse);
   rpc ReportExecutionProgress(ReportExecutionProgressRequest) returns (ReportExecutionProgressResponse);
   rpc CommitProviderCredentialRefresh(CommitProviderCredentialRefreshRequest) returns (CommitProviderCredentialRefreshResponse);
   rpc CompleteExecution(CompleteExecutionRequest) returns (CompleteExecutionResponse);
@@ -913,6 +923,7 @@ message Project {
   string integration_state = 15;
   google.protobuf.Timestamp deleted_at = 16;
   google.protobuf.Timestamp purge_after = 17;
+  string icon_content_path = 18;
 }
 
 message PlatformCapability {
@@ -1083,6 +1094,7 @@ message Workflow {
   repeated NextAction next_actions = 10;
   WorkflowLaunchReadiness launch_readiness = 11;
   WorkflowCardSummary card_summary = 12;
+  string icon_content_path = 13;
 }
 
 message WorkflowCardSummary {
@@ -2661,6 +2673,25 @@ message UpdateProjectRequest {
 message UpdateProjectResponse {
   Project project = 1;
 }
+// SetProjectIcon меняет или удаляет привязку точной доступной версии файла в проекте.
+message SetProjectIconRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string artifact_ref = 3;
+}
+message SetProjectIconResponse {
+  Project project = 1;
+}
+// SetWorkflowIcon меняет или удаляет иконку процесса без публикации новой версии процесса.
+message SetWorkflowIconRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string workflow_ref = 3;
+  string artifact_ref = 4;
+}
+message SetWorkflowIconResponse {
+  Workflow workflow = 1;
+}
 message TrashProjectRequest {
   MutationContext mutation = 1;
   string project_ref = 2;
@@ -3010,11 +3041,68 @@ message ListRunsRequest {
   bool resumable_sessions_only = 5;
   string target_type = 6;
   string target_ref = 7;
+  bool logical_works_only = 8;
+  bool mine_only = 9;
+  string work_ref = 10;
 }
 message ListRunsResponse {
   repeated Run runs = 1;
   PageInfo page = 2;
   int64 total = 3;
+  repeated LogicalWork works = 4;
+  string matched_run_ref = 5;
+}
+message LogicalWork {
+  string root_run_ref = 1;
+  string latest_run_ref = 2;
+  repeated string execution_root_refs = 3;
+  string project_ref = 4;
+  string title = 5;
+  RunState state = 6;
+  RunTarget target = 7;
+  string initiator_name = 8;
+  RunSource source = 9;
+  google.protobuf.Timestamp last_used_at = 10;
+  repeated LogicalWorkSession sessions = 11;
+}
+message LogicalWorkSession {
+  string session_ref = 1;
+  string run_ref = 2;
+  string title = 3;
+  string agent_ref = 4;
+  RunState state = 5;
+  google.protobuf.Timestamp last_used_at = 6;
+  bool paused = 7;
+  google.protobuf.Timestamp last_message_at = 8;
+}
+message ListChatPinsRequest {}
+message ListChatPinsResponse {
+  ChatPinPage pins = 1;
+}
+message ReplaceChatPinsRequest {
+  MutationContext mutation = 1;
+  repeated ChatPinIdentity items = 2;
+}
+message ReplaceChatPinsResponse {
+  ChatPinPage pins = 1;
+}
+message ChatPinIdentity {
+  string kind = 1;
+  string ref = 2;
+  string project_ref = 3;
+  string work_ref = 4;
+}
+message ChatPin {
+  string kind = 1;
+  string ref = 2;
+  string project_ref = 3;
+  string work_ref = 4;
+  string title = 5;
+  string project_name = 6;
+}
+message ChatPinPage {
+  repeated ChatPin items = 1;
+  int64 version = 2;
 }
 message GetRunRequest {
   string run_ref = 1;
@@ -3037,6 +3125,7 @@ message ListRunEventsRequest {
   string run_ref = 1;
   int64 after_sequence = 2;
   int32 limit = 3;
+  bool debug = 4;
 }
 message ListRunEventsResponse {
   repeated RunEvent events = 1;
@@ -3062,6 +3151,7 @@ message LaunchRunRequest {
   RunSource source = 9;
   string attachment_set_ref = 10;
   RunNotificationSelection notification_selection = 11;
+  string expected_workflow_revision_ref = 12;
 }
 message LaunchRunResponse {
   Run run = 1;
@@ -4077,6 +4167,8 @@ message RuntimeRevisionSnapshot {
   NativeSessionCheckpoint native_session = 81;
   // Root initiator назначается владельцем исполнения, не из prompt.
   string root_initiator_ref = 82;
+  // Закреплённое владельцем исполнение сообщений очереди без нового пользовательского prompt.
+  bool work_message_pump = 83;
 }
 
 message RuntimeWorkspaceScope {
@@ -9726,6 +9818,8 @@ enum RunSessionReadinessReason {
   RUN_SESSION_READINESS_REASON_SESSION_ACCOUNT_UNAVAILABLE = 2;
   RUN_SESSION_READINESS_REASON_EARLIER_EXECUTION = 3;
   RUN_SESSION_READINESS_REASON_NO_SESSION_BLOCKER = 4;
+  RUN_SESSION_READINESS_REASON_UNSUPPORTED_NATIVE_VERSION = 5;
+  RUN_SESSION_READINESS_REASON_DEFAULT_ROLE_IMAGE_STALE = 6;
 }
 
 enum RunSessionArchiveTaskState {
@@ -10562,6 +10656,105 @@ message PreviewRunFileReadResponse {
   string text = 5;
 }
 
+message ListWorkMessagesRequest {
+  string run_ref = 1;
+  int64 after_sequence = 2;
+  int32 limit = 3;
+}
+message ListWorkMessagesResponse {
+  repeated WorkMessage messages = 1;
+}
+message SendWorkMessageRequest {
+  MutationContext mutation = 1;
+  string run_ref = 2;
+  string text = 3;
+  string mode = 4;
+  repeated string session_refs = 5;
+  string attachment_set_ref = 6;
+  bool attachment_preflight = 7;
+}
+message SendWorkMessageResponse {
+  WorkMessage message = 1;
+  WorkMessageAttachmentPreflight preflight = 2;
+}
+message WorkMessageAttachmentPreflight {
+  string reason = 1;
+  repeated WorkMessageRecipient recipients = 2;
+}
+message CancelWorkMessageRequest {
+  MutationContext mutation = 1;
+  string run_ref = 2;
+  string message_ref = 3;
+}
+message CancelWorkMessageResponse {
+  WorkMessage message = 1;
+}
+message WorkMessage {
+  string ref = 1;
+  string root_run_ref = 2;
+  int64 sequence = 3;
+  int64 version = 4;
+  string author_name = 5;
+  string text = 6;
+  string mode = 7;
+  google.protobuf.Timestamp created_at = 8;
+  repeated WorkMessageRecipient recipients = 9;
+  bool mine = 10;
+  string attachment_set_ref = 11;
+}
+message WorkMessageRecipient {
+  string session_ref = 1;
+  string title = 2;
+  string state = 3;
+  string reason = 4;
+}
+message ClaimSessionDeliveryRequest {
+  string lease_ref = 1;
+  string fence = 2;
+  int64 generation = 3;
+}
+message ClaimSessionDeliveryResponse {
+  SessionDeliveryIntent intent = 1;
+}
+message AuthorizeSessionDeliveriesRequest {
+  string lease_ref = 1;
+  string fence = 2;
+  int64 generation = 3;
+  string purpose = 4;
+  repeated string native_ids = 5;
+}
+message AuthorizeSessionDeliveriesResponse {}
+message SessionDeliveryIntent {
+  string ref = 1;
+  string session_ref = 2;
+  string native_id = 3;
+  string mode = 4;
+  string native_mode = 5;
+  string text = 6;
+  int64 revision = 7;
+  string claim_token = 8;
+  bool readback_only = 9;
+  repeated SessionDeliveryAttachment attachments = 10;
+}
+message SessionDeliveryAttachment {
+  string ref = 1;
+  string name = 2;
+  string media_type = 3;
+  string sha256 = 4;
+  int64 size_bytes = 5;
+  bytes content = 6;
+}
+message RecordSessionDeliveryRequest {
+  string lease_ref = 1;
+  string fence = 2;
+  int64 generation = 3;
+  string delivery_ref = 4;
+  string claim_token = 5;
+  string native_id = 6;
+  string state = 7;
+  string reason = 8;
+}
+message RecordSessionDeliveryResponse {}
 
 // ArtifactScanningSettings shows installation-owned verification policy and observed projection.
 message ArtifactScanningSettings {

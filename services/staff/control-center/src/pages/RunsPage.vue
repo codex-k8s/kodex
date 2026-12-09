@@ -2,25 +2,25 @@
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import { Search, RefreshCw, Plus } from "@lucide/vue";
 import { useRoute } from "vue-router";
-import { storeToRefs } from "pinia";
-
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
 import RunsBoard from "@/features/workboard/components/RunsBoard.vue";
 import WorkboardSection from "@/features/workboard/components/WorkboardSection.vue";
-import {
-  filterRuns,
-  type RunFilter,
-  type RunLane,
-} from "@/features/workboard/model";
-import { useRunBoardStore } from "@/features/workboard/run-board";
+import { type RunFilter } from "@/features/workboard/model";
+import { useLogicalWorks } from "@/features/workboard/logical-works";
 import PageFrame from "@/shared/ui/PageFrame.vue";
-import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
+import { projectPath } from "@/shared/routes";
+import {
+  tabBooleanRecord,
+  tabOwnerKey,
+  tabString,
+  useTabValue,
+} from "@/shared/lib/tab-state";
 
 const platform = usePlatformStore();
 const realtime = useRealtimeStore();
-const searchId = useId();
 const route = useRoute();
+const searchId = useId();
 const projectRef = computed(() =>
   typeof route.params.projectRef === "string"
     ? route.params.projectRef
@@ -29,126 +29,95 @@ const projectRef = computed(() =>
 const project = computed(() =>
   projectRef.value ? platform.projects[projectRef.value] : undefined,
 );
-const canCreateRun = computed(() =>
-  project.value?.nextActions.includes("CREATE_RUN"),
+const owner = () =>
+  tabOwnerKey(
+    platform.bootstrap?.organizationRef,
+    platform.bootstrap?.currentUser.ref,
+  );
+const context = () => projectRef.value ?? "";
+const filter = useTabValue<RunFilter>(
+  owner,
+  context,
+  "works.status",
+  "ALL",
+  (value) => (value === "ACTIVE" || value === "TERMINAL" ? value : "ALL"),
 );
-const filter = ref<RunFilter>("ALL");
-const catalog = useRunBoardStore();
-const {
-  items: scopedRuns,
-  ready: runsReady,
-  pageToken,
-  loading,
-  problem,
-} = storeToRefs(catalog);
-const search = ref("");
-const listRoot = ref<HTMLElement>();
-const pageSize = useAdaptiveCursorPageSize({
-  container: listRoot,
-  itemSelector: ".run-table__row",
-  itemCount: () => scopedRuns.value.length,
-  estimatedItemHeight: 64,
-});
-const query = ref("");
+const mine = useTabValue(
+  owner,
+  context,
+  "works.mine",
+  false,
+  (value) => value === true,
+);
+const search = useTabValue(owner, context, "works.query", "", tabString);
+const expanded = useTabValue(
+  owner,
+  context,
+  "works.expanded",
+  {},
+  tabBooleanRecord,
+);
+const debouncedQuery = ref(search.value.trim());
 let timer: ReturnType<typeof setTimeout> | undefined;
-const list = computed(() =>
-  filterRuns(
-    scopedRuns.value.map((run) => {
-      const fresh = platform.runs[run.ref];
-      return fresh &&
-        fresh.projectRef === run.projectRef &&
-        fresh.version > run.version
-        ? fresh
-        : run;
-    }),
-    filter.value,
-  ),
-);
-
-async function refreshRuns(): Promise<void> {
-  if (!query.value) {
-    realtime.refreshSession();
-    return;
-  }
-  await loadRuns();
-}
-async function loadRuns(more = false, lane?: RunLane): Promise<void> {
-  await catalog.load(
-    {
-      projectRef: projectRef.value,
-      query: query.value,
-      filter: filter.value,
-      pageSize: pageSize.value,
-    },
-    more,
-    lane,
-  );
-}
-function applyRealtime(): boolean {
-  const snapshot = platform.realtimeSnapshot("RUN", projectRef.value);
-  if (!snapshot) return false;
-  catalog.applySnapshot(
-    {
-      projectRef: projectRef.value,
-      query: "",
-      filter: filter.value,
-      pageSize: pageSize.value,
-    },
-    platform.realtimeRuns(projectRef.value),
-    Boolean(snapshot.nextPageToken),
-  );
-  return true;
-}
-
-const refreshing = computed(() => runsReady.value && loading.value);
-
 watch(
-  projectRef,
-  () => {
-    catalog.reset();
-    if (!applyRealtime()) realtime.refreshSession();
+  [owner, context, search],
+  ([currentOwner, project, value], [previousOwner, previousProject]) => {
+    clearTimeout(timer);
+    if (currentOwner !== previousOwner || project !== previousProject) {
+      debouncedQuery.value = value.trim();
+      return;
+    }
+    timer = setTimeout(() => {
+      debouncedQuery.value = value.trim();
+    }, 350);
   },
-  { immediate: true },
 );
-watch(search, () => {
-  clearTimeout(timer);
-  catalog.reset();
-  timer = setTimeout(() => {
-    query.value = search.value.trim();
-    if (!query.value && applyRealtime()) return;
-    void loadRuns();
-  }, 500);
-});
-watch(filter, () => {
-  clearTimeout(timer);
-  query.value = search.value.trim();
-  if (!query.value && applyRealtime()) return;
-  void loadRuns();
-});
+onBeforeUnmount(() => clearTimeout(timer));
+
+const {
+  items,
+  total,
+  nextPageToken,
+  loading,
+  loadingMore,
+  problem,
+  ready,
+  reload,
+  loadMore,
+  invalidate,
+} = useLogicalWorks(
+  owner,
+  () => ({
+    projectRef: projectRef.value,
+    filter: filter.value,
+    mineOnly: mine.value,
+    query: debouncedQuery.value,
+  }),
+  () => 30,
+);
+const projectNames = computed(() =>
+  projectRef.value
+    ? undefined
+    : Object.fromEntries(
+        Object.values(platform.projects).map((item) => [item.ref, item.name]),
+      ),
+);
 watch(
   [
+    () => realtime.platformState.state,
     () => platform.realtimeSnapshot("RUN", projectRef.value),
     () =>
       platform
         .realtimeRuns(projectRef.value)
-        .map((run) => `${run.ref}:${String(run.version)}`)
+        .map((run) => `${run.ref}:${run.state}`)
         .sort()
         .join("|"),
   ],
-  () => {
-    if (!query.value && applyRealtime()) return;
-    catalog.invalidate({
-      projectRef: projectRef.value,
-      query: query.value,
-      filter: filter.value,
-      pageSize: pageSize.value,
-    });
-  },
+  () => invalidate(),
 );
-onBeforeUnmount(() => {
-  clearTimeout(timer);
-  catalog.reset();
-});
+function toggle(ref: string, value: boolean): void {
+  expanded.value = { ...expanded.value, [ref]: value };
+}
 </script>
 
 <template>
@@ -159,68 +128,84 @@ onBeforeUnmount(() => {
   >
     <template #actions>
       <RouterLink
-        v-if="projectRef && canCreateRun"
+        v-if="projectRef && project?.nextActions.includes('CREATE_RUN')"
         class="button button--primary"
-        :to="`/projects/${projectRef}/runs/new`"
+        :to="`${projectPath(projectRef)}/runs/new`"
       >
-        <Plus :size="18" />
-        {{ $t("runs.new") }}
+        <Plus :size="18" aria-hidden="true" />{{ $t("runs.new") }}
       </RouterLink>
     </template>
-
-    <div class="runs-controls" role="group" :aria-label="$t('common.status')">
-      <label class="runs-search" :for="searchId"
-        ><Search :size="18" /><input
+    <div class="runs-controls">
+      <label class="runs-search" :for="searchId">
+        <Search :size="18" aria-hidden="true" />
+        <input
           :id="searchId"
           v-model="search"
           type="search"
           :name="searchId"
           :aria-label="$t('runs.search')"
           :placeholder="$t('runs.search')"
-      /></label>
+        />
+      </label>
+      <div
+        class="segmented-control"
+        role="group"
+        :aria-label="$t('workboard.initiator')"
+      >
+        <button type="button" :aria-pressed="mine" @click="mine = true">
+          {{ $t("chatNavigation.mine") }}
+        </button>
+        <button type="button" :aria-pressed="!mine" @click="mine = false">
+          {{ $t("workboard.filters.ALL") }}
+        </button>
+      </div>
+      <div
+        class="segmented-control"
+        role="group"
+        :aria-label="$t('common.status')"
+      >
+        <button
+          v-for="value in ['ALL', 'ACTIVE', 'TERMINAL'] as const"
+          :key="value"
+          type="button"
+          :aria-pressed="filter === value"
+          @click="filter = value"
+        >
+          {{ $t(`workboard.filters.${value}`) }}
+        </button>
+      </div>
       <button
         class="icon-button"
+        type="button"
         :disabled="loading"
         :title="$t('common.refresh')"
         :aria-label="$t('common.refresh')"
-        @click="refreshRuns"
+        @click="reload"
       >
-        <RefreshCw :size="18" />
-      </button>
-      <button
-        v-for="value in ['ALL', 'ACTIVE', 'TERMINAL'] as const"
-        :key="value"
-        class="button"
-        :class="{ 'button--primary': filter === value }"
-        type="button"
-        :aria-pressed="filter === value"
-        @click="filter = value"
-      >
-        {{ $t(`workboard.filters.${value}`) }}
+        <RefreshCw :size="18" aria-hidden="true" />
       </button>
     </div>
-
     <WorkboardSection
       :title="project ? $t('workboard.projectRuns') : $t('runs.title')"
-      :count="list.length"
+      :count="total"
       :loading="loading"
-      :refreshing="refreshing"
-      :ready="runsReady"
+      :refreshing="ready && loading"
+      :ready="ready"
       :problem="problem"
-      :empty="list.length === 0"
+      :empty="items.length === 0"
       :empty-text="$t('workboard.noRuns')"
-      @retry="refreshRuns"
+      @retry="reload"
     >
-      <div ref="listRoot">
-        <RunsBoard
-          :runs="list"
-          :columns="catalog.columns"
-          :has-more="Boolean(pageToken)"
-          :loading-more="loading"
-          @more="loadRuns(true, $event)"
-          :preserve-project="Boolean(projectRef)"
-        />
-      </div>
+      <RunsBoard
+        :works="items"
+        :expanded="expanded"
+        :project-names="projectNames"
+        :query="debouncedQuery"
+        :has-more="Boolean(nextPageToken)"
+        :loading-more="loadingMore || loading"
+        @expand="toggle"
+        @more="loadMore"
+      />
     </WorkboardSection>
   </PageFrame>
 </template>
@@ -228,24 +213,21 @@ onBeforeUnmount(() => {
 <style scoped>
 .runs-controls {
   display: flex;
-  gap: 7px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   margin-bottom: 16px;
-  overflow-x: auto;
-  padding-bottom: 2px;
 }
 .runs-search {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 1 1 420px;
-  min-width: 220px;
+  flex: 1 1 360px;
+  min-width: min(100%, 220px);
   max-width: 720px;
 }
 .runs-search input {
   width: 100%;
   min-width: 0;
-}
-.runs-controls .button {
-  flex: 0 0 auto;
 }
 </style>

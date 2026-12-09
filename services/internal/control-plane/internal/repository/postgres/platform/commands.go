@@ -13,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
-
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	workflowservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/workflow"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
@@ -404,6 +403,10 @@ func (repository *Repository) applyCommand(ctx context.Context, tx pgx.Tx, scope
 		return repository.createProjectFile(ctx, tx, scope, input.Payload)
 	case command.CreateProjectFileRevision:
 		return repository.createProjectFileRevision(ctx, tx, scope, input)
+	case command.SetProjectIcon:
+		return repository.setProjectIcon(ctx, tx, scope, input)
+	case command.SetWorkflowIcon:
+		return repository.setWorkflowIcon(ctx, tx, scope, input)
 	case command.UpdateProject:
 		return repository.updateProject(ctx, tx, scope, input.Mutation, input.Payload)
 	case command.TrashProject, command.RestoreProject, command.PurgeProject:
@@ -1932,16 +1935,19 @@ func (repository *Repository) agentsHaveCapabilities(ctx context.Context, tx pgx
 // launchRun передаёт обычный launch с отключённым finalized attachment snapshot reuse;
 // target/runtime/catalog/lineage checks остаются в общей специализированной реализации.
 func (repository *Repository) launchRun(ctx context.Context, tx pgx.Tx, scope scope, input command.Command) (commandOutcome, error) {
-	return repository.launchRunWithAttachmentPolicy(ctx, tx, scope, input, false, runNotificationPolicy{})
+	return repository.launchRunWithAttachmentPolicy(ctx, tx, scope, input, false, runNotificationPolicy{}, false)
 }
 
 // launchRunWithAttachmentPolicy pins the published workflow and materializes each step's own gate
-// flag; the coordinator's initial turn does not inherit an additional aggregate approval gate.
+// flag. The private coordinator conversation option retains the version without expanding its graph.
 // launchRunWithAttachmentPolicy закрепляет published workflow и флаг Gate каждого этапа;
-// начальный ход координатора не наследует дополнительное aggregate согласование.
-func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context, tx pgx.Tx, scope scope, input command.Command, reuseAttachmentSnapshot bool, inheritedNotifications runNotificationPolicy) (commandOutcome, error) {
+// закрытый вариант продолжения координатора сохраняет версию без материализации графа процесса.
+func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context, tx pgx.Tx, scope scope, input command.Command, reuseAttachmentSnapshot bool, inheritedNotifications runNotificationPolicy, coordinatorConversation bool) (commandOutcome, error) {
 	payload, ok := input.Payload.(command.LaunchRunInput)
 	if !ok || payload.ProjectRef == "" || !runtimecontract.ValidAssistantTurnContent(payload.Task) || len([]rune(payload.Title)) > 240 || payload.Target.Ref == "" || !validBoundedRunInput(payload.Input) {
+		return commandOutcome{}, errs.ErrInvalid
+	}
+	if coordinatorConversation && (payload.Target.Type != "WORKFLOW" || payload.SessionRef == "" || payload.ExpectedWorkflowRevisionRef == "" || len(payload.Input) != 0 || payload.AttachmentSetRef != "") {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	projectID := mustProjectID(ctx, tx, scope.organizationID, payload.ProjectRef)
@@ -1973,6 +1979,9 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 	runConcurrency := int32(defaultAgentRunConcurrency)
 	switch payload.Target.Type {
 	case "AGENT":
+		if payload.ExpectedWorkflowRevisionRef != "" {
+			return commandOutcome{}, errs.ErrInvalid
+		}
 		if err := tx.QueryRow(ctx, queryCommandsLaunchrunSelectAgentsOrganizationIdProjectIdRef, scope.organizationID, projectID, payload.Target.Ref).Scan(&targetName); err != nil {
 			return commandOutcome{}, errs.ErrConflict
 		}
@@ -1985,22 +1994,30 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		}).Scan(&targetName, &workflowVersionID, &workflowVersionRef, &workflowSpec, &workflowVersionDigest, &coordinatorRef, &coordinatorName); err != nil {
 			return commandOutcome{}, errs.ErrConflict
 		}
+		if payload.ExpectedWorkflowRevisionRef != "" && payload.ExpectedWorkflowRevisionRef != workflowVersionRef {
+			return commandOutcome{}, errs.ErrVersionMismatch
+		}
 		if json.Unmarshal(workflowSpec, &workflowVersion) != nil || !validWorkflowVersion(workflowVersion) || workflowVersion.CoordinatorAgentRef != coordinatorRef {
 			return commandOutcome{}, errs.ErrConflict
 		}
-		if !validWorkflowRunInput(workflowVersion.Inputs, payload.Input) {
+		if coordinatorConversation && workflowVersion.ExecutionMode != "" && workflowVersion.ExecutionMode != "MANAGER_DRIVEN" {
+			return commandOutcome{}, errs.ErrConflict
+		}
+		if !coordinatorConversation && !validWorkflowRunInput(workflowVersion.Inputs, payload.Input) {
 			return commandOutcome{}, errs.ErrInvalid
 		}
 		targetAgentRefs = append(targetAgentRefs, coordinatorRef)
-		for _, step := range workflowVersion.Steps {
-			targetAgentRefs = append(targetAgentRefs, step.AgentRef)
+		if !coordinatorConversation {
+			for _, step := range workflowVersion.Steps {
+				targetAgentRefs = append(targetAgentRefs, step.AgentRef)
+			}
+			runConcurrency = workflowVersion.Concurrency
 		}
-		runConcurrency = workflowVersion.Concurrency
 	default:
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	var personalWorkflow *entity.WorkflowVersion
-	if payload.Target.Type == "WORKFLOW" {
+	if payload.Target.Type == "WORKFLOW" && !coordinatorConversation {
 		personalWorkflow = &workflowVersion
 	}
 	if err := repository.requirePersonalLaunchCredentials(ctx, tx, scope, projectID,
@@ -2060,7 +2077,7 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		if err := bindSessionModelCatalog(ctx, tx, scope.organizationID, sessionID, targetAgentRefs[0]); err != nil {
 			return commandOutcome{}, err
 		}
-	} else if err := tx.QueryRow(ctx, queryCommandsLaunchrunSelectSessionsOrganizationIdProjectIdRef, scope.organizationID, projectID, sessionRef, payload.Target.Type, payload.Target.Ref, personalSubjectID).Scan(&sessionID); err != nil {
+	} else if err := tx.QueryRow(ctx, queryCommandsLaunchrunSelectSessionsOrganizationIdProjectIdRef, scope.organizationID, projectID, sessionRef, payload.Target.Type, payload.Target.Ref, personalSubjectID, runtimecontract.OpenCodeVersion).Scan(&sessionID); err != nil {
 		return commandOutcome{}, fmt.Errorf("resolve continuation session: %w", errs.ErrConflict)
 	}
 	if err := validateSessionRuntimeCatalog(ctx, tx, scope.organizationID, sessionID, targetAgentRefs[0]); err != nil {
@@ -2107,7 +2124,7 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		return commandOutcome{}, fmt.Errorf("bind root run lineage: %w", errs.ErrUnavailable)
 	}
 	executionTask := payload.Task
-	if payload.Target.Type == "WORKFLOW" && workflowVersion.ExecutionMode != workflowservice.ServerDAGV1 {
+	if payload.Target.Type == "WORKFLOW" && !coordinatorConversation && workflowVersion.ExecutionMode != workflowservice.ServerDAGV1 {
 		executionTask = workflowCoordinatorTask(payload.Task, workflowVersionRef, workflowVersionDigest, workflowVersion)
 	}
 	turnRef, _ := newRef("trn")
@@ -2124,7 +2141,7 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 	rootNodeRef, _ := newRef("nod")
 	var rootNodeID string
 	initialState := "RUNNING"
-	if payload.Target.Type == "WORKFLOW" {
+	if payload.Target.Type == "WORKFLOW" && !coordinatorConversation {
 		initialState = "QUEUED"
 	}
 	if err := tx.QueryRow(ctx, queryCommandsLaunchrunInsertRunNodesRefRootRunIdType, rootNodeRef, scope.organizationID, runID, title, turnID, truncate(payload.Task, 500), initialState).Scan(&rootNodeID); err != nil {
@@ -2133,6 +2150,10 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 	if payload.Target.Type == "AGENT" {
 		if _, _, err := repository.insertAgentNode(ctx, tx, scope, runID, runID, rootNodeID, payload.Target.Ref, targetName, turnID, payload.Task); err != nil {
 			return commandOutcome{}, fmt.Errorf("insert direct agent execution node: %w", err)
+		}
+	} else if coordinatorConversation {
+		if _, _, err := repository.insertAgentNode(ctx, tx, scope, runID, runID, rootNodeID, coordinatorRef, coordinatorName, turnID, executionTask); err != nil {
+			return commandOutcome{}, fmt.Errorf("insert coordinator conversation node: %w", err)
 		}
 	} else if workflowVersion.ExecutionMode == workflowservice.ServerDAGV1 {
 		if err := repository.insertPlannedWorkflowNodes(ctx, tx, scope, projectID, runID, rootNodeID, workflowVersion); err != nil {
@@ -2912,9 +2933,12 @@ func (repository *Repository) addSessionTurn(ctx context.Context, tx pgx.Tx, sco
 	if !ok || payload.SessionRef == "" || strings.TrimSpace(payload.Task) == "" {
 		return commandOutcome{}, errs.ErrInvalid
 	}
-	var projectID, projectRef, targetType, targetRef string
-	if err := tx.QueryRow(ctx, queryCommandsAddsessionturnSelectSessionsOrganizationIdRefState, scope.organizationID, payload.SessionRef, scope.actorID).Scan(&projectID, &projectRef, &targetType, &targetRef); err != nil {
+	var projectID, projectRef, targetType, targetRef, nativeVersion string
+	if err := tx.QueryRow(ctx, queryCommandsAddsessionturnSelectSessionsOrganizationIdRefState, scope.organizationID, payload.SessionRef, scope.actorID).Scan(&projectID, &projectRef, &targetType, &targetRef, &nativeVersion); err != nil {
 		return commandOutcome{}, errs.ErrNotFound
+	}
+	if nativeVersion != "" && nativeVersion != runtimecontract.OpenCodeVersion {
+		return commandOutcome{}, errs.ErrConflict
 	}
 	promptPin, err := repository.checkContinuationPreviewPinTx(ctx, tx, scope, payload)
 	if err != nil {
@@ -2948,24 +2972,7 @@ func (repository *Repository) addSessionTurn(ctx context.Context, tx pgx.Tx, sco
 		}
 	}
 	if outcome.result.Run != nil && payload.RunRef != "" {
-		var previousRootID, newRootID, previousNodeID, newNodeID string
-		if err := tx.QueryRow(ctx, queryCommandsAddsessionturnSelectRunsOrganizationIdRef, scope.organizationID, payload.RunRef, payload.SessionRef).Scan(&previousRootID); err != nil {
-			return commandOutcome{}, errs.ErrNotFound
-		}
-		if err := tx.QueryRow(ctx, queryCommandsAddsessionturnSelectRunsRef, outcome.result.Run.Ref).Scan(&newRootID); err != nil {
-			return commandOutcome{}, errs.ErrUnavailable
-		}
-		if err := tx.QueryRow(ctx, queryCommandsAddsessionturnSelectPreviousRootNode, previousRootID).Scan(&previousNodeID); err != nil {
-			return commandOutcome{}, errs.ErrUnavailable
-		}
-		if err := tx.QueryRow(ctx, queryCommandsAddsessionturnSelectContinuationRootNode, newRootID).Scan(&newNodeID); err != nil {
-			return commandOutcome{}, errs.ErrUnavailable
-		}
-		edgeRef, _ := newRef("edg")
-		if _, err := tx.Exec(ctx, queryCommandsAddsessionturnInsertRunEdgesRefRootRunIdTargetNodeId, edgeRef, scope.organizationID, newRootID, previousNodeID, newNodeID); err != nil {
-			return commandOutcome{}, errs.ErrUnavailable
-		}
-		if _, err := repository.emitRunEvent(ctx, tx, scope, projectID, newRootID, edgeRef, "EDGE_ADDED", "", edgeRef, "", "", "i18n:SESSION_CONTINUED", "QUEUED", ""); err != nil {
+		if err := repository.linkSessionContinuation(ctx, tx, scope, projectID, payload.RunRef, payload.SessionRef, outcome.result.Run.Ref); err != nil {
 			return commandOutcome{}, err
 		}
 		continuedRun, graph, err := repository.readRunGraphTx(ctx, tx, scope, outcome.result.Run.Ref)
@@ -2977,6 +2984,32 @@ func (repository *Repository) addSessionTurn(ctx context.Context, tx pgx.Tx, sco
 	}
 	outcome.summary = "i18n:SESSION_CONTINUED"
 	return outcome, nil
+}
+
+// linkSessionContinuation links two authoritative physical roots for the exact existing session.
+// linkSessionContinuation связывает два физических корня по точной существующей сессии.
+func (repository *Repository) linkSessionContinuation(ctx context.Context, tx pgx.Tx, scope scope, projectID, previousRunRef, sessionRef, newRunRef string) error {
+	var previousRootID, newRootID, previousNodeID, newNodeID string
+	if err := tx.QueryRow(ctx, queryCommandsAddsessionturnSelectRunsOrganizationIdRef, scope.organizationID, previousRunRef, sessionRef).Scan(&previousRootID); err != nil {
+		return errs.ErrNotFound
+	}
+	if err := tx.QueryRow(ctx, queryCommandsAddsessionturnSelectRunsRef, newRunRef).Scan(&newRootID); err != nil {
+		return errs.ErrUnavailable
+	}
+	if err := tx.QueryRow(ctx, queryCommandsAddsessionturnSelectPreviousRootNode, previousRootID).Scan(&previousNodeID); err != nil {
+		return errs.ErrUnavailable
+	}
+	if err := tx.QueryRow(ctx, queryCommandsAddsessionturnSelectContinuationRootNode, newRootID).Scan(&newNodeID); err != nil {
+		return errs.ErrUnavailable
+	}
+	edgeRef, _ := newRef("edg")
+	if _, err := tx.Exec(ctx, queryCommandsAddsessionturnInsertRunEdgesRefRootRunIdTargetNodeId, edgeRef, scope.organizationID, newRootID, previousNodeID, newNodeID); err != nil {
+		return errs.ErrUnavailable
+	}
+	if _, err := repository.emitRunEvent(ctx, tx, scope, projectID, newRootID, edgeRef, "EDGE_ADDED", "", edgeRef, "", "", "i18n:SESSION_CONTINUED", "QUEUED", ""); err != nil {
+		return err
+	}
+	return nil
 }
 
 // changeRun handles cancel/retry with exact run OCC. Cancellation locks nodes before runs to match
@@ -3022,11 +3055,15 @@ func (repository *Repository) changeRun(ctx context.Context, tx pgx.Tx, scope sc
 	var runID, rootRunID, projectID, projectRef, state, targetType string
 	var version int64
 	var attempt int32
-	if err := tx.QueryRow(ctx, queryCommandsChangerunSelectRunsOrganizationIdRef, scope.organizationID, payload.RunRef).Scan(&runID, &rootRunID, &projectID, &projectRef, &state, &version, &attempt, &targetType); err != nil {
+	var workMessagePump bool
+	if err := tx.QueryRow(ctx, queryCommandsChangerunSelectRunsOrganizationIdRef, scope.organizationID, payload.RunRef).Scan(&runID, &rootRunID, &projectID, &projectRef, &state, &version, &attempt, &targetType, &workMessagePump); err != nil {
 		return commandOutcome{}, errs.ErrNotFound
 	}
 	if version != *input.Mutation.ExpectedVersion {
 		return commandOutcome{}, errs.ErrVersionMismatch
+	}
+	if input.Kind == command.RetryRun && workMessagePump {
+		return commandOutcome{}, errs.ErrConflict
 	}
 	if input.Kind == command.CancelRun {
 		if !contains([]string{"QUEUED", "RUNNING", "WAITING_HUMAN", "CANCELLING"}, state) {
@@ -3166,7 +3203,7 @@ func (repository *Repository) changeRun(ctx context.Context, tx pgx.Tx, scope sc
 		if err := tx.QueryRow(ctx, queryTelegramRetryNotifications, rootRunID, scope.organizationID).Scan(&notifications.channels, &notifications.explicitPersonal); err != nil {
 			return commandOutcome{}, fmt.Errorf("read retry notification policy: %w", errs.ErrUnavailable)
 		}
-		outcome, err = repository.launchRunWithAttachmentPolicy(ctx, tx, scope, nested, true, notifications)
+		outcome, err = repository.launchRunWithAttachmentPolicy(ctx, tx, scope, nested, true, notifications, false)
 	}
 	if err != nil {
 		return commandOutcome{}, err
