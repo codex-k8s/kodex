@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRoute } from "vue-router";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { useSessionStore } from "@/features/session/store";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
@@ -32,6 +33,7 @@ const entries = computed(() => {
   return [...attempts.values()].reverse();
 });
 const { locale } = useI18n();
+const route = useRoute();
 const dateFormatter = computed(
   () =>
     new Intl.DateTimeFormat(locale.value, {
@@ -124,7 +126,7 @@ async function copy(): Promise<void> {
 async function reauthenticate(): Promise<void> {
   clear();
   try {
-    await useSessionStore().beginLogin(undefined, true);
+    await useSessionStore().beginLogin(route.fullPath, true);
   } catch (error) {
     if (open.value) problem.value = asProblem(error);
   }

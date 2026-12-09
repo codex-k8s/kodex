@@ -50,6 +50,16 @@ describe("Путь после входа", () => {
     expect(takeLoginReturnPath(storage, "new")).toBeUndefined();
   });
 
+  it("возвращает в выбранную сессию чата после повторного входа", () => {
+    const path = "/projects/prj_fixture/runs/run_fixture?chat=1&sessionRef=ses_fixture";
+    const storage = storageFixture();
+    recordLoginReturnPath(storage, { state: "fresh", path });
+    expect(takeLoginReturnPath(storage, "fresh")).toBe(path);
+    expect(safeLoginReturnPath(path + "&sessionRef=ses_other")).toBe(
+      "/projects/prj_fixture/runs/run_fixture?chat=1",
+    );
+  });
+
   it("не блокирует вход при недоступном хранилище подсказки", () => {
     const blocked = vi.fn(() => {
       throw new Error("Unavailable");

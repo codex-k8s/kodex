@@ -6,6 +6,7 @@ const queryPatterns = {
   section: slug,
   view: slug,
   connections: slug,
+  chat: /^1$/,
   artifactRef: reference,
   connectionRef: reference,
   draftRef: reference,
@@ -14,6 +15,7 @@ const queryPatterns = {
   planRef: reference,
   projectRef: reference,
   scheduleRef: reference,
+  sessionRef: reference,
 };
 
 export function safeLoginReturnPath(value?: string): string | undefined {
