@@ -1168,6 +1168,10 @@ export const serverTokenTranslations = {
     "Учётная запись провайдера обновлена",
     "Provider account updated",
   ],
+  PROVIDER_MODEL_OFFER_REVISION: [
+    "Сохранена редакция предложения модели",
+    "Model offer revision saved",
+  ],
   PROVIDER_AUTHORIZATION_FAILED: [
     "Авторизация провайдера завершилась ошибкой",
     "Provider authorization failed",

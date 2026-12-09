@@ -29,7 +29,10 @@ const id = ref(props.modelId);
 const planKey = ref(props.plan);
 const spec = ref<ProviderModelOfferSpec>({
   ...props.initial,
-  tariffs: props.initial.tariffs.map((rate) => ({ ...rate })),
+  tariffs: props.initial.tariffs.map((rate) => ({
+    ...rate,
+    cache: rate.cache === "DEFAULT" ? "" : rate.cache,
+  })),
 });
 const input = ref(props.initial.inputModalities.join(", "));
 const output = ref(props.initial.outputModalities.join(", "));
@@ -215,8 +218,9 @@ function save(): void {
           <label v-if="rate.direction.startsWith('CACHE_')">
             {{ $t("modelDiscovery.offer.cacheKind") }}
             <select v-model="rate.cache">
-              <option value="">{{ $t("common.default") }}</option>
-              <option value="DEFAULT">{{ $t("common.default") }}</option>
+              <option value="">
+                {{ $t("modelDiscovery.offer.cacheDefault") }}
+              </option>
               <option value="EXPLICIT">
                 {{ $t("modelDiscovery.cacheExplicit") }}
               </option>

@@ -1,19 +1,15 @@
 import { computed, watch } from "vue";
 import { usePlatformStore } from "@/features/platform/store";
-import { tabOwnerKey, useTabValue } from "@/shared/lib/tab-state";
+import { useTabValue } from "@/shared/lib/tab-state";
 
-export function useChatDebug() {
+export function useChatDebug(owner: () => string) {
   const platform = usePlatformStore();
   const canDebug = computed(() => {
     const role = platform.bootstrap?.platformRole;
     return role === "OWNER" || role === "ADMINISTRATOR";
   });
   const debugMode = useTabValue(
-    () =>
-      tabOwnerKey(
-        platform.bootstrap?.organizationRef,
-        platform.bootstrap?.currentUser.ref,
-      ),
+    owner,
     () => "",
     "run-chat-debug",
     false,

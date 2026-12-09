@@ -802,7 +802,6 @@ const draftOwner = () => {
   const user = bootstrap?.currentUser;
   return tabOwnerKey(bootstrap?.organizationRef, user?.ref);
 };
-const { canDebug, debugMode, chatDebug } = useChatDebug();
 const messageDrafts = useTabValue<Record<string, string>>(
   draftOwner,
   () => "",
@@ -2086,6 +2085,7 @@ onBeforeUnmount(() => {
   window.removeEventListener(openAssistantEvent, handleOpenAssistant);
   persistAssistantWorkspaceOpen(false);
 });
+const { canDebug, debugMode, chatDebug } = useChatDebug(draftOwner);
 </script>
 
 <template>

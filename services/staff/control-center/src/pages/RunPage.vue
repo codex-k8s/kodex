@@ -394,7 +394,7 @@ const runTabOwner = () => {
   const user = bootstrap?.currentUser;
   return tabOwnerKey(bootstrap?.organizationRef, user?.ref);
 };
-const { canDebug, debugMode, chatDebug } = useChatDebug();
+const { canDebug, debugMode, chatDebug } = useChatDebug(runTabOwner);
 const exactChatRecipient = ref<Run>();
 const {
   snapshot: logicalChat,

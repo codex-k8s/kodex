@@ -120,6 +120,7 @@ export const modelDiscoveryMessages = {
       modality: "Модальность",
       unit: "Единица",
       cacheKind: "Режим кеша",
+      cacheDefault: "По умолчанию",
       ttl: "Срок записи кеша",
       validation:
         "Проверьте обязательные поля, лимиты и ставки. Для платного тарифа нужны валюта и хотя бы одна ставка.",
@@ -260,6 +261,7 @@ export const modelDiscoveryMessages = {
       modality: "Modality",
       unit: "Unit",
       cacheKind: "Cache mode",
+      cacheDefault: "Default",
       ttl: "Cache write duration",
       validation:
         "Check required fields, limits and rates. A priced plan needs a currency and at least one rate.",
