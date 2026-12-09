@@ -67,8 +67,9 @@ export function matchesModelRequest(
   ) => changes.find((change) => change.component === key)?.current;
   const config = component("RUNTIME_CONFIGURATION");
   const policy = component("PROVIDER_POLICY");
-  const provider = component("PROVIDER")?.ref;
-  if (!provider) return false;
+  if (component("PROVIDER")?.ref !== "opencode") return false;
+  // Снимок хранит native ID провайдера, профиль хранит ключ подключения.
+  // Их связывает редакция исполнения с закреплённой политикой аккаунта.
   const requestRefs = new Set(
     snapshots
       .filter(
@@ -80,7 +81,7 @@ export function matchesModelRequest(
           snapshot.sessionRef === current.sessionRef &&
           snapshot.turnRef === current.turnRef &&
           snapshot.model === configuration.model &&
-          snapshot.provider === provider &&
+          snapshot.provider.trim().length > 0 &&
           /^request_[a-f0-9]{48}$/.test(snapshot.requestRef),
       )
       .map((snapshot) => snapshot.requestRef),

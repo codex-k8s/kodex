@@ -112,7 +112,7 @@ const snapshot: ModelInputSnapshot = {
   runtimeRevisionRef: revision.current.ref,
   sessionRef: run.sessionRef,
   turnRef: "trn_synthetic",
-  provider: "opencode",
+  provider: "example",
   model: configuration.model,
   occurredAt: "2026-12-09T12:00:05Z",
 };
@@ -202,6 +202,7 @@ describe("probe through the normal agent launch", () => {
       { requestRef: `request_${"b".repeat(48)}` },
       { turnRef: "trn_previous" },
       { model: "other/model" },
+      { provider: "" },
     ]) {
       expect(
         verifies(
