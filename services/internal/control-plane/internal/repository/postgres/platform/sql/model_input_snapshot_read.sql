@@ -12,10 +12,18 @@ SELECT m.request_ref, m.phase, m.request_kind,
            SELECT jsonb_object_agg(entry.key, entry.value)
            FROM jsonb_each(revision.safe_snapshot) entry
            WHERE entry.key IN ('instructions', 'promptSnapshot', 'promptSlots', 'promptTemplateRef',
-               'promptTemplateDigest', 'promptMaterializationDigest', 'promptAuthority',
+               'promptTemplateDigest', 'promptServiceTemplateRevision', 'promptServiceTemplateDigest',
+               'promptMaterializationDigest', 'promptTargetKind', 'promptAuthority',
                'effectiveReasoningEffort', 'reasoningMode', 'capabilities', 'attachmentContext',
-               'knowledgeArtifactRefs', 'environmentTools', 'workspacePolicy', 'contextSnapshot')
-       ) || COALESCE((
+               'attachmentSets', 'knowledgeArtifactRefs', 'environmentTools', 'workspacePolicy', 'contextSnapshot')
+       ) || CASE WHEN jsonb_typeof(revision.safe_snapshot->'integrationGrants') = 'array' THEN (
+           SELECT jsonb_build_object('integrationGrants', COALESCE(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+               'definitionKey', item.value->'definitionKey', 'definitionVersion', item.value->'definitionVersion',
+               'capabilityKey', item.value->'capabilityKey', 'capabilityName', item.value->'capabilityName',
+               'operation', item.value->'operation', 'approvalPolicy', item.value->'approvalPolicy',
+               'inputSchemaSHA256', item.value->'inputSchemaSha256')) ORDER BY item.position), '[]'::jsonb))
+           FROM jsonb_array_elements(revision.safe_snapshot->'integrationGrants') WITH ORDINALITY AS item(value, position)
+       ) ELSE '{}'::jsonb END || COALESCE((
            SELECT jsonb_build_object('continuationNotice', jsonb_build_object(
                'templateRef', notice.template_ref, 'templateDigest', notice.template_digest,
                'serviceTemplateRevision', notice.service_template_revision, 'diffDigest', notice.diff_digest,
