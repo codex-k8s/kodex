@@ -10055,6 +10055,7 @@ message RuntimeModelProviderModel {
   int64 maximum_output_tokens = 3;
   RuntimeModelCachePolicy cache_policy = 4;
   RuntimeModelContextPolicy context_policy = 5;
+  RuntimeModelReasoningEffortPolicy reasoning_effort = 6;
 }
 
 message RuntimeModelCachePolicy {
@@ -10998,4 +10999,10 @@ message SetArtifactScanningRequest {
 
 message SetArtifactScanningResponse {
   ArtifactScanningSettings settings = 1;
+}
+
+// RuntimeModelReasoningEffortPolicy передаёт профиль модели из конфигурации установки.
+message RuntimeModelReasoningEffortPolicy {
+  repeated string allowed_efforts = 1;
+  string default_effort = 2;
 }

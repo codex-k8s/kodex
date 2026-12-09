@@ -37,8 +37,15 @@ func runtimeModelProvider(value *controlplanev1.RuntimeModelProviderConfiguratio
 			}
 			contextPolicy = &runtimecontract.ModelContextPolicy{Revision: int(context.GetRevision()), AutoCompaction: context.GetAutoCompaction(), Prune: context.GetPrune()}
 		}
+		var reasoningPolicy *runtimecontract.ModelReasoningEffortPolicy
+		if reasoning := model.GetReasoningEffort(); reasoning != nil {
+			if len(reasoning.ProtoReflect().GetUnknown()) != 0 {
+				return nil, runtimecontract.ErrModelProviderConfiguration
+			}
+			reasoningPolicy = &runtimecontract.ModelReasoningEffortPolicy{AllowedEfforts: append([]string(nil), reasoning.GetAllowedEfforts()...), DefaultEffort: reasoning.GetDefaultEffort()}
+		}
 		config.Models = append(config.Models, runtimecontract.ModelProviderModel{ID: model.GetId(), CachePolicy: policy, ContextPolicy: contextPolicy,
-			ContextWindowTokens: int(model.GetContextWindowTokens()), MaximumOutputTokens: int(model.GetMaximumOutputTokens())})
+			ContextWindowTokens: int(model.GetContextWindowTokens()), MaximumOutputTokens: int(model.GetMaximumOutputTokens()), ReasoningEffort: reasoningPolicy})
 	}
 	if config.Validate() != nil {
 		return nil, runtimecontract.ErrModelProviderConfiguration

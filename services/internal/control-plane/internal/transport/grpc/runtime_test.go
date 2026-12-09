@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,6 +10,32 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"google.golang.org/protobuf/proto"
 )
+
+// TestRuntimeReasoningPolicyProjection checks that the owner snapshot keeps its exact profile through the internal wire contract.
+// TestRuntimeReasoningPolicyProjection проверяет сохранение точного профиля owner snapshot во внутреннем wire-контракте.
+func TestRuntimeReasoningPolicyProjection(t *testing.T) {
+	config := runtimecontract.ModelProviderConfiguration{
+		Schema: runtimecontract.ModelProviderConfigurationSchema, ManagedBy: "git", SourceRevision: strings.Repeat("a", 40),
+		Engine: "opencode", EngineVersion: runtimecontract.OpenCodeVersion, ToolMode: "managed_mcp",
+		ProviderID: "synthetic", BaseURL: "https://model.example.invalid/v1", API: runtimecontract.ModelAPIChatCompletions,
+		AddressCIDRs: []string{"192.0.2.1/32"}, Models: []runtimecontract.ModelProviderModel{{ID: "model-a", ContextWindowTokens: 32768, MaximumOutputTokens: 1024}},
+	}
+	choices := []string{"low", "high"}
+	config.Models[0].ReasoningEffort = &runtimecontract.ModelReasoningEffortPolicy{AllowedEfforts: choices, DefaultEffort: "high"}
+	value, ok := castSnapshotModelProvider(map[string]any{"modelProvider": config})
+	if !ok || len(value.GetModels()) != 1 {
+		t.Fatal("owner reasoning snapshot rejected")
+	}
+	raw, err := proto.Marshal(value)
+	var decoded controlplanev1.RuntimeModelProviderConfiguration
+	if err != nil || proto.Unmarshal(raw, &decoded) != nil || len(decoded.GetModels()) != 1 {
+		t.Fatal("owner reasoning snapshot did not survive protobuf serialization", err)
+	}
+	policy := decoded.GetModels()[0].GetReasoningEffort()
+	if policy.GetDefaultEffort() != "high" || !slices.Equal(policy.GetAllowedEfforts(), choices) {
+		t.Fatal("reasoning profile lost from runtime wire contract")
+	}
+}
 
 // TestRuntimePromptProvenanceRequiresVersionedOwnerSnapshot checks historical prompt fields stay
 // unbound and versioned snapshots reject unknown or incomplete provenance.
