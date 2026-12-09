@@ -79,6 +79,9 @@ func validatePersonalRuntimePreferences(ctx context.Context, tx pgx.Tx, provider
 		return errs.ErrInvalid
 	}
 	effort, mode := preferences.ModelReasoningEffort, runtimecontract.ReasoningUnsupported
+	if selected, found := configuration.Model(model); effort == "" && found && selected.ReasoningEffort != nil {
+		effort = selected.ReasoningEffort.DefaultEffort
+	}
 	if effort != "" {
 		mode = runtimecontract.ReasoningSupported
 	}

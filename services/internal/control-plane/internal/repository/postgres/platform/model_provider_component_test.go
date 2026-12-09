@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,10 +23,10 @@ import (
 
 // TestModelProviderBootstrapComponent proves optional Git-owned registration and restart affinity in disposable PostgreSQL.
 // It never contacts a provider or interprets synthetic credential pins as verified secret material.
-// Catalog claims additionally prove API-key method, live owner proof, source binding and terminal replay.
+// Catalog claims additionally prove the API-key method, live owner proof, reasoning provenance and terminal replay.
 // TestModelProviderBootstrapComponent проверяет optional Git-owned registration и restart affinity в disposable PostgreSQL.
 // Не обращается к provider и не считает synthetic credential pins проверенным secret material.
-// Catalog claims дополнительно проверяют API-key method, live owner proof, source binding и terminal replay.
+// Catalog claims дополнительно проверяют API-key method, live owner proof, источник степеней рассуждений и terminal replay.
 func TestModelProviderBootstrapComponent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
@@ -38,6 +39,13 @@ func TestModelProviderBootstrapComponent(t *testing.T) {
 	configureComponentArtifactScanner(t, repository)
 	configureComponentProviderAndRoleImages(t, repository)
 	config := runtimecontract.ModelProviderConfiguration{Schema: runtimecontract.ModelProviderConfigurationSchema, ManagedBy: "git", SourceRevision: strings.Repeat("a", 40), Engine: "opencode", EngineVersion: runtimecontract.OpenCodeVersion, ToolMode: "managed_mcp", ProviderID: "test-gateway", BaseURL: "https://gateway.example.invalid/v1", AddressCIDRs: []string{"192.0.2.4/32"}, Models: []runtimecontract.ModelProviderModel{{ID: "vendor/model-v1", ContextWindowTokens: 32768, MaximumOutputTokens: 1024}}}
+	config.API = runtimecontract.ModelAPIChatCompletions
+	choices := []string{"low", "high"}
+	config.Models[0].ReasoningEffort = &runtimecontract.ModelReasoningEffortPolicy{AllowedEfforts: choices, DefaultEffort: "high"}
+	digest, err := config.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := repository.ConfigureModelProvider(config, "vendor/model-v1"); err != nil {
 		t.Fatal(err)
 	}
@@ -75,6 +83,14 @@ func TestModelProviderBootstrapComponent(t *testing.T) {
 	if err := repository.CompleteProviderModelCatalogTask(ctx, task, wrong); !errors.Is(err, errs.ErrInvalid) {
 		t.Fatal("gateway accepted a device-code catalog source", err)
 	}
+	for _, staleDigest := range []string{"", strings.Repeat("f", 64), digest} {
+		observation.Models[0].ReasoningQualificationSHA256 = staleDigest
+		if err := repository.CompleteProviderModelCatalogTask(ctx, task, observation); !errors.Is(err, errs.ErrConflict) {
+			t.Fatal("gateway accepted missing, stale or incomplete reasoning qualification", err)
+		}
+	}
+	observation.Models[0].DefaultReasoningEffort = "high"
+	observation.Models[0].ReasoningEfforts = choices
 	for i := 0; i < 2; i++ {
 		if err := repository.CompleteProviderModelCatalogTask(ctx, task, observation); err != nil {
 			t.Fatal("bootstrap catalog completion/replay rejected", err)
@@ -99,9 +115,15 @@ func TestModelProviderBootstrapComponent(t *testing.T) {
 		t.Fatal(err)
 	}
 	agents, readErr := readProviderUsageAgents(ctx, tx, organizationID, []string{agentRef})
+	catalog, catalogErr := readModelCatalogTx(ctx, tx, scope{organizationID: organizationID}, config.DefinitionKey(), task.AccountRef)
+	personalErr := validatePersonalRuntimePreferences(ctx, tx, config.DefinitionKey(), "vendor/model-v1", "")
 	rollbackErr := tx.Rollback(ctx)
 	if readErr != nil || rollbackErr != nil || agents[agentRef].Provider != config.DefinitionKey() || agents[agentRef].NativeToolCount != 0 {
 		t.Fatal("managed assistant preflight snapshot failed", readErr)
+	}
+	if catalogErr != nil || personalErr != nil || len(catalog.Models) != 1 || catalog.Models[0].ReasoningQualificationSHA256 != digest ||
+		catalog.Models[0].DefaultReasoningEffort != "high" || !slices.Equal(catalog.Models[0].ReasoningEfforts, []string{"high", "low"}) {
+		t.Fatal("exact reasoning policy unavailable in catalog or personal default", catalogErr, personalErr)
 	}
 	changed := config
 	changed.BaseURL = "https://other.example.invalid/v1"
@@ -114,6 +136,23 @@ func TestModelProviderBootstrapComponent(t *testing.T) {
 	var endpoint string
 	if err := pool.QueryRow(ctx, `SELECT capabilities->'modelProvider'->>'base_url' FROM control_plane.provider_definitions WHERE stable_key=$1`, config.DefinitionKey()).Scan(&endpoint); err != nil || endpoint != config.BaseURL {
 		t.Fatal("failed reconcile changed endpoint")
+	}
+	changed = config
+	changed.SourceRevision = strings.Repeat("b", 40)
+	if err := repository.ConfigureModelProvider(changed, "vendor/model-v1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.Bootstrap(ctx); err != nil {
+		t.Fatal("same-endpoint configuration revision did not advance", err)
+	}
+	tx, err = pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	stale, err := readModelCatalogTx(ctx, tx, scope{organizationID: organizationID}, config.DefinitionKey(), task.AccountRef)
+	if err != nil || stale.Status == nil || stale.Status.State != "PENDING" || len(stale.Models) != 0 || stale.Digest == catalog.Digest {
+		t.Fatal("stale reasoning qualification remained eligible after configuration revision", err)
 	}
 }
 

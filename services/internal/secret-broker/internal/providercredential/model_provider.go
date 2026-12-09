@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
@@ -157,12 +158,20 @@ func (service *Service) observeGatewayCatalog(ctx context.Context, definitionKey
 	return ModelCatalog{ObservedAt: time.Now().UTC(), Source: CatalogRemoteAPI, Failure: CatalogFailureNone, Models: models}, nil
 }
 
-// qualifiedGatewayModel advertises the reasoning preferences supported by Kodex only for the
-// direct Z.ai Coding Plan Chat Completions route. A listing determines presence, not capabilities.
-// qualifiedGatewayModel указывает поддержанные Kodex настройки рассуждения только для прямого
-// маршрута Z.ai Coding Plan Chat Completions. Листинг подтверждает наличие модели, а не возможности.
+// qualifiedGatewayModel attaches installation-qualified effort choices to an observed model.
+// The listing confirms presence only. The predefined Z.ai route retains its original choices.
+// qualifiedGatewayModel добавляет к наблюдённой модели степени рассуждений из конфигурации установки.
+// Листинг подтверждает наличие модели. Предопределённый маршрут Z.ai сохраняет прежние варианты.
 func qualifiedGatewayModel(config runtimecontract.ModelProviderConfiguration, modelID string) CatalogModel {
 	model := CatalogModel{ID: modelID}
+	if configured, found := config.Model(modelID); found && configured.ReasoningEffort != nil {
+		if digest, err := config.Digest(); err == nil {
+			model.DefaultReasoningEffort = configured.ReasoningEffort.DefaultEffort
+			model.ReasoningEfforts = slices.Clone(configured.ReasoningEffort.AllowedEfforts)
+			model.ReasoningQualificationSHA256 = digest
+		}
+		return model
+	}
 	if config.ProviderID == "zai-coding-plan" && config.BaseURL == "https://api.z.ai/api/coding/paas/v4" &&
 		config.API == runtimecontract.ModelAPIChatCompletions && config.RouteKind == "DIRECT" &&
 		(modelID == "glm-5.3" || modelID == "glm-5.3-flash") {

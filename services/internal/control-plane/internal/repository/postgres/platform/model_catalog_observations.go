@@ -134,7 +134,8 @@ func (repository *Repository) CompleteProviderModelCatalogTask(ctx context.Conte
 	if err != nil {
 		return errs.ErrUnavailable
 	}
-	if repository.configuredModelProvider(stored.ProviderDefinitionKey) == nil || stored.AccountRef != task.AccountRef || stored.AccountVersion != task.AccountVersion || stored.ProviderDefinitionKey != task.ProviderDefinitionKey || stored.CredentialRef != task.CredentialRef || stored.CredentialRevision != task.CredentialRevision || stored.Credential != task.Credential || stored.AuthorizationMethod != task.AuthorizationMethod {
+	config := repository.configuredModelProvider(stored.ProviderDefinitionKey)
+	if config == nil || stored.AccountRef != task.AccountRef || stored.AccountVersion != task.AccountVersion || stored.ProviderDefinitionKey != task.ProviderDefinitionKey || stored.CredentialRef != task.CredentialRef || stored.CredentialRevision != task.CredentialRevision || stored.Credential != task.Credential || stored.AuthorizationMethod != task.AuthorizationMethod {
 		return errs.ErrConflict
 	}
 	if state == "COMPLETED" {
@@ -145,6 +146,11 @@ func (repository *Repository) CompleteProviderModelCatalogTask(ctx context.Conte
 	}
 	if state != "CLAIMED" || !eligible || requestDigest != task.RequestDigest || claimant != task.ClaimantID || generation != task.ClaimGeneration || fence != task.Fence || expires == nil || !expires.Equal(task.ExpiresAt) || !expires.After(now) || observation.ObservedAt.After(now.Add(2*time.Second)) || observation.ObservedAt.Before(expires.Add(-15*time.Second)) {
 		return errs.ErrConflict
+	}
+	for _, model := range observation.Models {
+		if !config.MatchesReasoningQualification(model.ID, model.ReasoningQualificationSHA256, model.DefaultReasoningEffort, model.ReasoningEfforts) {
+			return errs.ErrConflict
+		}
 	}
 	result, err := tx.Exec(ctx, queryModelCatalogComplete, id, receiptDigest, observation.Source, observation.Failure, asJSON(observation.Models), contentDigest, observation.ObservedAt)
 	if err != nil {

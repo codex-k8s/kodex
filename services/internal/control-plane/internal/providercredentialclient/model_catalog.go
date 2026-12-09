@@ -117,10 +117,16 @@ func modelCatalogObservation(task platformrepo.ProviderModelCatalogTask, respons
 				return invalid()
 			}
 		}
-		if len(efforts) == 0 && model.GetDefaultReasoningEffort() != "" || len(efforts) > 0 && !slices.Contains(efforts, model.GetDefaultReasoningEffort()) {
+		qualification := model.GetReasoningQualificationSha256()
+		if (len(efforts) == 0 && (model.GetDefaultReasoningEffort() != "" || qualification != "")) ||
+			(len(efforts) > 0 && !slices.Contains(efforts, model.GetDefaultReasoningEffort())) ||
+			(qualification != "" && !validLowerHexSHA256(qualification)) {
 			return invalid()
 		}
-		result.Models = append(result.Models, platformrepo.ProviderModelCatalogRecord{ID: model.GetId(), ReasoningEfforts: efforts, DefaultReasoningEffort: model.GetDefaultReasoningEffort(), IsDefault: model.GetIsDefault()})
+		result.Models = append(result.Models, platformrepo.ProviderModelCatalogRecord{
+			ID: model.GetId(), ReasoningEfforts: efforts, DefaultReasoningEffort: model.GetDefaultReasoningEffort(), IsDefault: model.GetIsDefault(),
+			ReasoningQualificationSHA256: qualification,
+		})
 	}
 	return result, nil
 }

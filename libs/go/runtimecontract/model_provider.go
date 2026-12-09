@@ -59,11 +59,12 @@ type ModelProviderConfiguration struct {
 // ModelProviderModel задаёт разрешённый alias и консервативные пределы запросов владельца установки.
 // Эти пределы не доказывают возможности upstream, квоту или размер контекста модели.
 type ModelProviderModel struct {
-	ID                  string              `json:"id"`
-	ContextWindowTokens int                 `json:"context_window_tokens"`
-	MaximumOutputTokens int                 `json:"maximum_output_tokens"`
-	CachePolicy         *ModelCachePolicy   `json:"cache_policy,omitempty"`
-	ContextPolicy       *ModelContextPolicy `json:"context_policy,omitempty"`
+	ID                  string                      `json:"id"`
+	ContextWindowTokens int                         `json:"context_window_tokens"`
+	MaximumOutputTokens int                         `json:"maximum_output_tokens"`
+	CachePolicy         *ModelCachePolicy           `json:"cache_policy,omitempty"`
+	ContextPolicy       *ModelContextPolicy         `json:"context_policy,omitempty"`
+	ReasoningEffort     *ModelReasoningEffortPolicy `json:"reasoning_effort,omitempty"`
 }
 
 // ModelProviderRoute is the small nonsecret transport projection carried in a signed proxy grant.
@@ -129,6 +130,9 @@ func (config ModelProviderConfiguration) Validate() error {
 			return ErrModelProviderConfiguration
 		}
 		if model.CachePolicy != nil && model.CachePolicy.validate() != nil {
+			return ErrModelProviderConfiguration
+		}
+		if model.ReasoningEffort != nil && !model.ReasoningEffort.validFor(config.API) {
 			return ErrModelProviderConfiguration
 		}
 		models[model.ID] = true
@@ -348,15 +352,18 @@ func (config ModelProviderConfiguration) ValidateRuntimePreferences(model, overl
 	if config.Validate() != nil || ValidateOpenCodeOverlay(overlay) != nil || ValidateEffectiveReasoningEffort(overlay, effort, mode) != nil {
 		return ErrModelProviderConfiguration
 	}
-	if _, found := config.Model(model); !found {
+	selected, found := config.Model(model)
+	if !found {
 		return ErrModelProviderConfiguration
 	}
-	selected, _ := config.Model(model)
 	if _, err := selected.ResolveRuntimeContext(overlay); err != nil {
 		return err
 	}
 	if _, err := config.ResolveRuntimeModelCache(model, overlay); err != nil {
 		return err
+	}
+	if selected.ReasoningEffort != nil && !selected.ReasoningEffort.Allows(effort) {
+		return ErrModelProviderConfiguration
 	}
 	if effort == "" {
 		return nil

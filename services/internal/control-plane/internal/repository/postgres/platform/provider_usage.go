@@ -446,6 +446,9 @@ func providerModelCompatibility(item providerUsageAccount, context providerUsage
 			return blocked("EFFORT_UNSUPPORTED", "CHANGE_EFFORT")
 		}
 		if profile := context.ModelProvider; profile != nil && profile.DefinitionKey() == provider {
+			if !profile.MatchesReasoningQualification(model, capability.ReasoningQualificationSHA256, capability.DefaultReasoningEffort, capability.ReasoningEfforts) {
+				return blocked("CATALOG_PIN_CHANGED", "WAIT_FOR_OBSERVATION")
+			}
 			effective := effort
 			if effective == "" {
 				effective = capability.DefaultReasoningEffort

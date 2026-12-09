@@ -28,10 +28,11 @@ type ProviderModelCatalogTask struct {
 // ProviderModelCatalogRecord is the serialized model entry with its identifier, supported reasoning efforts, default effort and default-model flag. The data shape alone neither verifies provider provenance nor authorizes a model run.
 // ProviderModelCatalogRecord — сериализуемая запись модели с идентификатором, поддерживаемыми степенями рассуждения, степенью по умолчанию и признаком основной модели. Сама форма данных не проверяет происхождение от провайдера и не разрешает запуск модели.
 type ProviderModelCatalogRecord struct {
-	ID                     string   `json:"id"`
-	DefaultReasoningEffort string   `json:"defaultReasoningEffort"`
-	ReasoningEfforts       []string `json:"reasoningEfforts"`
-	IsDefault              bool     `json:"isDefault"`
+	ID                           string   `json:"id"`
+	DefaultReasoningEffort       string   `json:"defaultReasoningEffort"`
+	ReasoningEfforts             []string `json:"reasoningEfforts"`
+	IsDefault                    bool     `json:"isDefault"`
+	ReasoningQualificationSHA256 string   `json:"reasoningQualificationSHA256,omitempty"`
 }
 
 // ProviderModelCatalogObservation reports a catalog or bounded failure for the task's account and credential, with source and observation time. The owning repository validates task pins and freshness before storing the models.

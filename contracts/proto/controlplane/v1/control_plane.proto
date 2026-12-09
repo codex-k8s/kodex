@@ -9138,6 +9138,8 @@ message ProviderModelCatalogRecord {
   string default_reasoning_effort = 2;
   repeated string reasoning_efforts = 3;
   bool is_default = 4;
+  // Дайджест установочного дескриптора, по которому брокер квалифицировал явную модельную policy.
+  string reasoning_qualification_sha256 = 5;
 }
 
 // Все поля сверяются с active owner task в proof issuance до credential read.

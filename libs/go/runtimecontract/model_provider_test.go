@@ -145,6 +145,43 @@ func TestModelProviderConfigurationDigestPinsMetadata(t *testing.T) {
 	}
 }
 
+// TestModelReasoningEffortPolicyPinsExactQualification rejects unsupported selections and stale or changed observations.
+// TestModelReasoningEffortPolicyPinsExactQualification отклоняет неподдерживаемые параметры и устаревшие либо изменённые наблюдения.
+func TestModelReasoningEffortPolicyPinsExactQualification(t *testing.T) {
+	config := modelProviderFixture()
+	config.API = runtimecontract.ModelAPIChatCompletions
+	choices := []string{"low", "high"}
+	config.Models[0].ReasoningEffort = &runtimecontract.ModelReasoningEffortPolicy{AllowedEfforts: choices, DefaultEffort: "high"}
+	digest, err := config.Digest()
+	if err != nil || !config.MatchesReasoningQualification("model-a", digest, "high", choices) {
+		t.Fatal("exact model qualification rejected", err)
+	}
+	if config.MatchesReasoningQualification("model-a", "", "high", choices) ||
+		config.MatchesReasoningQualification("model-a", digest, "low", choices) ||
+		config.MatchesReasoningQualification("model-a", digest, "high", []string{"medium", "high"}) ||
+		config.MatchesReasoningQualification("unconfigured-model", digest, "high", choices) {
+		t.Fatal("unqualified observation accepted")
+	}
+	for name, policy := range map[string]runtimecontract.ModelReasoningEffortPolicy{
+		"outside default": {AllowedEfforts: choices, DefaultEffort: "medium"},
+		"duplicate":       {AllowedEfforts: []string{"high", "high"}, DefaultEffort: "high"},
+		"unknown":         {AllowedEfforts: []string{"adaptive"}, DefaultEffort: "adaptive"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := modelProviderFixture()
+			candidate.API = runtimecontract.ModelAPIChatCompletions
+			candidate.Models[0].ReasoningEffort = &policy
+			if candidate.Validate() == nil {
+				t.Fatal("invalid reasoning policy accepted")
+			}
+		})
+	}
+	config.API = ""
+	if config.Validate() == nil {
+		t.Fatal("reasoning qualified without an explicit protocol")
+	}
+}
+
 // TestRuntimeRevisionDigestPinsModelProvider prevents transport changes from reusing a revision digest.
 // TestRuntimeRevisionDigestPinsModelProvider запрещает смену transport при прежнем revision digest.
 func TestRuntimeRevisionDigestPinsModelProvider(t *testing.T) {

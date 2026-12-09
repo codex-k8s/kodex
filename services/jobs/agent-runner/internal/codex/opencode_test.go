@@ -244,6 +244,31 @@ func TestOpenCodeReasoningProjection(t *testing.T) {
 	}
 }
 
+// TestOpenCodeRejectsUnqualifiedReasoningChoice checks the production configuration before spawn, including a rejected supported enum outside the model's policy.
+// TestOpenCodeRejectsUnqualifiedReasoningChoice проверяет конфигурацию до запуска процесса, включая отказ известной степени вне политики точной модели.
+func TestOpenCodeRejectsUnqualifiedReasoningChoice(t *testing.T) {
+	input := openCodeInputFixture()
+	input.ModelProvider.API = runtimecontract.ModelAPIChatCompletions
+	input.ModelProvider.Models[0].ReasoningEffort = &runtimecontract.ModelReasoningEffortPolicy{
+		AllowedEfforts: []string{"low", "high"}, DefaultEffort: "high",
+	}
+	input.ReasoningMode = runtimecontract.ReasoningSupported
+	for _, effort := range []string{"low", "high", "medium"} {
+		input.ConfigOverlay = "model_reasoning_effort = \"" + effort + "\"\n"
+		input.EffectiveReasoningEffort = effort
+		raw, err := OpenCodeConfiguration(input, "http://127.0.0.1:12345/mcp")
+		if effort == "medium" {
+			if err == nil {
+				t.Fatal("configured runner accepted an unqualified effort")
+			}
+			continue
+		}
+		if err != nil || !strings.Contains(string(raw), `"reasoningEffort":"`+effort+`"`) {
+			t.Fatalf("qualified effort %q did not reach native configuration: %v", effort, err)
+		}
+	}
+}
+
 // TestOpenCodeConfigurationConsumesNativePreferences binds an owner overlay to actual native config and refuses unsupported strict policy before a process starts.
 // TestOpenCodeConfigurationConsumesNativePreferences связывает owner overlay с native config и отклоняет неподдержанную строгую policy до запуска процесса.
 func TestOpenCodeConfigurationConsumesNativePreferences(t *testing.T) {

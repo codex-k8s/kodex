@@ -120,7 +120,10 @@ func (server *Server) ObserveProviderModelCatalog(ctx context.Context, request *
 			return nil, status.Error(codes.Unavailable, "provider catalog source is invalid")
 		}
 		for _, model := range result.Models {
-			response.Models = append(response.Models, &cp.ProviderModelCatalogRecord{Id: model.ID, DefaultReasoningEffort: model.DefaultReasoningEffort, ReasoningEfforts: append([]string(nil), model.ReasoningEfforts...), IsDefault: model.IsDefault})
+			response.Models = append(response.Models, &cp.ProviderModelCatalogRecord{
+				Id: model.ID, DefaultReasoningEffort: model.DefaultReasoningEffort, ReasoningEfforts: append([]string(nil), model.ReasoningEfforts...),
+				IsDefault: model.IsDefault, ReasoningQualificationSha256: model.ReasoningQualificationSHA256,
+			})
 		}
 	case providercredential.CatalogFailureUnavailable:
 		response.Failure = cp.ProviderModelCatalogFailure_PROVIDER_MODEL_CATALOG_FAILURE_UNAVAILABLE

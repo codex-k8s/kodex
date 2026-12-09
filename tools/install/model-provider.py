@@ -133,6 +133,10 @@ def validate_provider(value):
         if (model['maximum_output_tokens'] > model['context_window_tokens'] or len(model['id'].encode()) > 128
                 or model['id'].strip() != model['id'] or any(ord(c) < 32 or ord(c) == 127 for c in model['id'])):
             raise ValueError()
+        reasoning = model.get('reasoning_effort')
+        if reasoning is not None and (value.get('api') != 'CHAT_COMPLETIONS'
+                                     or reasoning['default_effort'] not in reasoning['allowed_efforts']):
+            raise ValueError()
     return value
 
 

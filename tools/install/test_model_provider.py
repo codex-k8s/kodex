@@ -81,6 +81,22 @@ class ModelProviderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             MODULE.extend_with_zai_coding_plan(extended, changed_egress, False)
 
+    def test_exact_chat_completion_reasoning_effort_policy(self):
+        value = fixture()
+        provider = value['providers'][0]
+        provider['api'] = 'CHAT_COMPLETIONS'
+        policy = dict(allowed_efforts=['low', 'high'], default_effort='high')
+        provider['models'][0]['reasoning_effort'] = policy
+        self.assertEqual(MODULE.validate_configuration(value), value)
+
+        policy['default_effort'] = 'medium'
+        with self.assertRaises(ValueError):
+            MODULE.validate_configuration(value)
+        policy['default_effort'] = 'high'
+        provider['api'] = 'RESPONSES'
+        with self.assertRaises(ValueError):
+            MODULE.validate_configuration(value)
+
     def assert_role_catalog_authority(self, resources, expected_component):
         deployment = next(item for item in resources if item['kind'] == 'Deployment' and item['metadata']['name'] == 'control-plane')
         pod = deployment['spec']['template']

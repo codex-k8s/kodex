@@ -102,3 +102,52 @@ func TestNativeV2CapturesActualModelRequest(t *testing.T) {
 		t.Fatal("sanitized snapshot differs from the exact serialized request")
 	}
 }
+
+// TestNativeV2ConfiguredReasoningEffortEmitsHTTPValue checks the actual OpenCode Chat Completions body for two owner-approved choices.
+// TestNativeV2ConfiguredReasoningEffortEmitsHTTPValue проверяет тело реального запроса OpenCode Chat Completions для двух вариантов, разрешённых установкой.
+func TestNativeV2ConfiguredReasoningEffortEmitsHTTPValue(t *testing.T) {
+	binary := qualifiedV2Binary(t)
+	for _, effort := range []string{"low", "high"} {
+		t.Run(effort, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			requests := make(chan string, 8)
+			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				var request struct {
+					Model     string `json:"model"`
+					Reasoning string `json:"reasoning_effort"`
+				}
+				if json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&request) != nil || request.Model != "synthetic" {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				requests <- request.Reasoning
+				writeV2FixtureReply(w)
+			}))
+			defer endpoint.Close()
+			home := t.TempDir()
+			server := startV2Fixture(t, binary, home, home, endpoint.URL+"/v1", func(config map[string]any) {
+				provider := config["providers"].(map[string]any)["fixture"].(map[string]any)
+				model := provider["models"].(map[string]any)["synthetic"].(map[string]any)
+				model["settings"] = map[string]any{"reasoningEffort": effort}
+			})
+			session := newV2FixtureSession(t, ctx, server.Client)
+			input := Input{ID: "msg_reasoningeffortfixture", Text: "Return the word ready.", Delivery: DeliverySteer}
+			if _, err := server.Client.ExecuteV2Turn(ctx, session, home, input, nil); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case observed := <-requests:
+				if observed != effort {
+					t.Fatalf("HTTP reasoning effort = %q, want %q", observed, effort)
+				}
+			case <-ctx.Done():
+				t.Fatal("model request was not observed")
+			}
+		})
+	}
+}

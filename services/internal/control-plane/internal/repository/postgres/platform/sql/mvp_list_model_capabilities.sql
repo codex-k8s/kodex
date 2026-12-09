@@ -21,7 +21,11 @@ SELECT definition.stable_key, account.ref,
        latest.observed_at, latest.expires_at, COALESCE(latest.source, ''), COALESCE(latest.failure, ''),
        jsonb_build_object('definition', definition.stable_key,
          'organization', account.organization_id, 'account', account.ref,
-         'content', COALESCE(success.content_digest, ''))::text
+         'content', COALESCE(success.content_digest, ''))::text,
+       COALESCE(definition.capabilities->>'configurationDigest',''),
+       ARRAY(SELECT model->>'id'
+             FROM jsonb_array_elements(COALESCE(definition.capabilities#>'{modelProvider,models}', '[]'::jsonb)) model
+             WHERE model ? 'reasoning_effort')
 FROM control_plane.provider_definitions definition
 JOIN control_plane.provider_accounts account ON account.definition_key = definition.stable_key
   AND account.organization_id = @organization_id::uuid

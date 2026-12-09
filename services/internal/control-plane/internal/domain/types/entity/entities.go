@@ -366,6 +366,7 @@ type ModelCapability struct {
 	ReasoningEfforts                                  []string
 	EligibleProviderAccountRefs, ReadinessBlockers    []string
 	Available, IsDefault                              bool
+	ReasoningQualificationSHA256                      string `json:",omitempty"`
 }
 
 // ModelCatalog is a paginated, revision/digest-tagged model view with optional source-status metadata;

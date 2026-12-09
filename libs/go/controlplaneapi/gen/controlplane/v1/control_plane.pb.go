@@ -83570,8 +83570,10 @@ type ProviderModelCatalogRecord struct {
 	DefaultReasoningEffort string                 `protobuf:"bytes,2,opt,name=default_reasoning_effort,json=defaultReasoningEffort,proto3" json:"default_reasoning_effort,omitempty"`
 	ReasoningEfforts       []string               `protobuf:"bytes,3,rep,name=reasoning_efforts,json=reasoningEfforts,proto3" json:"reasoning_efforts,omitempty"`
 	IsDefault              bool                   `protobuf:"varint,4,opt,name=is_default,json=isDefault,proto3" json:"is_default,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Дайджест установочного дескриптора, по которому брокер квалифицировал явную модельную policy.
+	ReasoningQualificationSha256 string `protobuf:"bytes,5,opt,name=reasoning_qualification_sha256,json=reasoningQualificationSha256,proto3" json:"reasoning_qualification_sha256,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *ProviderModelCatalogRecord) Reset() {
@@ -83630,6 +83632,13 @@ func (x *ProviderModelCatalogRecord) GetIsDefault() bool {
 		return x.IsDefault
 	}
 	return false
+}
+
+func (x *ProviderModelCatalogRecord) GetReasoningQualificationSha256() string {
+	if x != nil {
+		return x.ReasoningQualificationSha256
+	}
+	return ""
 }
 
 // Все pins назначает owner task; binding сам по себе не является authority.
@@ -106698,13 +106707,14 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"secret_uid\x18\x02 \x01(\tR\tsecretUid\x126\n" +
 	"\x17secret_resource_version\x18\x03 \x01(\tR\x15secretResourceVersion\x12%\n" +
 	"\x0econtent_sha256\x18\x04 \x01(\tR\rcontentSha256\"5\n" +
-	"3CheckProviderCredentialMaterializerReadinessRequest\"\xb2\x01\n" +
+	"3CheckProviderCredentialMaterializerReadinessRequest\"\xf8\x01\n" +
 	"\x1aProviderModelCatalogRecord\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x128\n" +
 	"\x18default_reasoning_effort\x18\x02 \x01(\tR\x16defaultReasoningEffort\x12+\n" +
 	"\x11reasoning_efforts\x18\x03 \x03(\tR\x10reasoningEfforts\x12\x1d\n" +
 	"\n" +
-	"is_default\x18\x04 \x01(\bR\tisDefault\"\xed\x03\n" +
+	"is_default\x18\x04 \x01(\bR\tisDefault\x12D\n" +
+	"\x1ereasoning_qualification_sha256\x18\x05 \x01(\tR\x1creasoningQualificationSha256\"\xed\x03\n" +
 	" ProviderCredentialRenewalBinding\x12\x19\n" +
 	"\btask_ref\x18\x01 \x01(\tR\ataskRef\x12\x1f\n" +
 	"\vclaimant_id\x18\x02 \x01(\tR\n" +

@@ -57,6 +57,7 @@ func TestGatewayCatalogServiceIntersectsApprovedModelsBeforeAliasValidation(t *t
 		models     int
 	}{
 		{"unrelated-aliases", `{"data":[{"id":"allowed-model"},{"id":"unrelated alias with spaces"},{"id":"unrelated alias with spaces"},{"id":"unrelated@alias"}]}`, CatalogFailureNone, 1},
+		{"remote-effort-is-ignored", `{"data":[{"id":"allowed-model","reasoning_efforts":["adaptive"],"default_reasoning_effort":"adaptive"}]}`, CatalogFailureNone, 1},
 		{"approved-missing", `{"data":[{"id":"unrelated alias"}]}`, CatalogFailureNone, 0},
 		{"approved-duplicate", `{"data":[{"id":"allowed-model"},{"id":"allowed-model"}]}`, CatalogFailureUnverified, 0},
 		{"malformed-id", `{"data":[{"id":"allowed-model"},{"id":12}]}`, CatalogFailureUnverified, 0},
@@ -67,6 +68,18 @@ func TestGatewayCatalogServiceIntersectsApprovedModelsBeforeAliasValidation(t *t
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := gatewayCatalogFixture()
+			var digest, defaultEffort string
+			var choices []string
+			if test.name == "remote-effort-is-ignored" {
+				defaultEffort, choices = "high", []string{"low", "high"}
+				config.API = runtimecontract.ModelAPIChatCompletions
+				config.Models[0].ReasoningEffort = &runtimecontract.ModelReasoningEffortPolicy{AllowedEfforts: choices, DefaultEffort: defaultEffort}
+				var err error
+				digest, err = config.Digest()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			material, err := runtimecontract.EncodeGatewayProviderAuthentication(config.DefinitionKey(), []byte("synthetic-gateway-key"))
 			if err != nil {
 				t.Fatal(err)
@@ -99,7 +112,8 @@ func TestGatewayCatalogServiceIntersectsApprovedModelsBeforeAliasValidation(t *t
 				t.Fatal("gateway catalog outcome or single-call boundary changed")
 			}
 			for _, model := range result.Models {
-				if model.ID != "allowed-model" || len(model.ReasoningEfforts) != 0 || model.DefaultReasoningEffort != "" || model.IsDefault {
+				if model.ID != "allowed-model" || !slices.Equal(model.ReasoningEfforts, choices) || model.DefaultReasoningEffort != defaultEffort ||
+					model.ReasoningQualificationSHA256 != digest || model.IsDefault {
 					t.Fatal("unapproved model or unsupported capability escaped the allowlist")
 				}
 			}

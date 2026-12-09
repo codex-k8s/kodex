@@ -228,7 +228,8 @@ func validateRuntimeCatalogCandidatesSnapshot(ctx context.Context, tx pgx.Tx, cu
 				continue
 			}
 			validDefault := len(capability.ReasoningEfforts) == 0 && capability.DefaultReasoningEffort == "" || slices.Contains(capability.ReasoningEfforts, capability.DefaultReasoningEffort)
-			if !capability.Available || !slices.Contains(capability.EligibleProviderAccountRefs, candidate.AccountRef) || !validDefault {
+			if !capability.Available || !slices.Contains(capability.EligibleProviderAccountRefs, candidate.AccountRef) || !validDefault ||
+				!routeProfile.MatchesReasoningQualification(routeModel, capability.ReasoningQualificationSHA256, capability.DefaultReasoningEffort, capability.ReasoningEfforts) {
 				return nil, nil, errs.ErrConflict
 			}
 			modelDigest := modelcatalog.CapabilityDigest(routeProvider, candidate.AccountRef, capability.ID, capability.ReasoningEfforts, capability.DefaultReasoningEffort, capability.IsDefault)
