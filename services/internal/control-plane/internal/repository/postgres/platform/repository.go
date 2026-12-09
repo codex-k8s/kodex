@@ -104,6 +104,7 @@ type RoleImageConfig struct {
 	MaximumAttempts                             uint32
 	StagingRepository, PromotedRepository       string
 	DefaultImageReference, DefaultImageDigest   string
+	TrustedRoleBaseDigest                       string
 	LeaseSigningKey                             []byte
 }
 
@@ -160,7 +161,8 @@ func (repository *Repository) ConfigureRoleImages(config RoleImageConfig) error 
 		len(config.PolicySHA256) != 64 || len(config.RoleRuntimeContractSHA256) != 64 ||
 		config.BuildLeaseDuration < 30*time.Second || config.AdmissionClaimTTL < time.Minute ||
 		config.PromotionClaimTTL < time.Minute || config.MaximumAttempts < 1 || config.MaximumAttempts > 10 ||
-		config.StagingRepository == "" || config.PromotedRepository == "" || len(config.LeaseSigningKey) < 32 {
+		config.StagingRepository == "" || config.PromotedRepository == "" || len(config.LeaseSigningKey) < 32 ||
+		config.TrustedRoleBaseDigest != "" && (!strings.HasPrefix(config.TrustedRoleBaseDigest, "sha256:") || !exactSHA256(strings.TrimPrefix(config.TrustedRoleBaseDigest, "sha256:"))) {
 		return errors.New("role image configuration is invalid")
 	}
 	separator := strings.LastIndex(config.DefaultImageReference, "@")
@@ -278,6 +280,9 @@ func (repository *Repository) bootstrapOnce(ctx context.Context) (failure error)
 			return err
 		}
 		if err := repository.reconcileSystemAssistantRuntimeEnvironment(ctx, tx); err != nil {
+			return err
+		}
+		if err := repository.reconcileProjectDefaultEnvironments(ctx, tx); err != nil {
 			return err
 		}
 		if err := repository.reconcileIntegrationDefinitions(ctx, tx); err != nil {

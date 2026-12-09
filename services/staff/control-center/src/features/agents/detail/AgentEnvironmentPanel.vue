@@ -47,12 +47,12 @@ const selectedCandidate = ref<EnvironmentPickerOption>();
 const busy = ref(false);
 const loading = ref(false);
 const problem = ref<AppProblem>();
-const currentEnvironmentLink = ref<ReturnType<typeof environmentLink>>();
+const currentEnvironmentHead = ref<RuntimeEnvironmentSet>();
 let request: AbortController | undefined;
 
 const dirty = computed(() => {
   const current = view.value;
-  const candidate = selectedCandidate.value;
+  const candidate = selectedOption.value;
   return Boolean(
     props.canEdit &&
     current &&
@@ -88,6 +88,12 @@ function environmentLink(environment: RuntimeEnvironmentSet) {
   } as const;
 }
 
+const currentEnvironmentLink = computed(() =>
+  currentEnvironmentHead.value
+    ? environmentLink(currentEnvironmentHead.value)
+    : undefined,
+);
+
 function notify(state: "APPLIED" | "DRAFT" | "RUNNING" | "FAILED"): void {
   emit("apply-state", state, copy.value.environment.catalog, "next-turn");
 }
@@ -120,8 +126,13 @@ const selectedOption = computed<EnvironmentPickerOption | undefined>(() => {
   if (selectedCandidate.value?.ref === selectedEnvironment.value)
     return selectedCandidate.value;
   const environment = view.value?.environment;
+  const head = currentEnvironmentHead.value;
   return environment?.ref === selectedEnvironment.value
-    ? environmentOption(environment)
+    ? environmentOption(
+        props.canEdit && head?.ready && head.state === "ACTIVE"
+          ? head
+          : environment,
+      )
     : undefined;
 });
 
@@ -132,11 +143,12 @@ const candidateEnvironmentLink = computed(() => {
     : undefined;
 });
 
-async function loadCurrentEnvironmentLink(controller: AbortController) {
-  currentEnvironmentLink.value = undefined;
+async function loadCurrentEnvironmentHead(controller: AbortController) {
+  currentEnvironmentHead.value = undefined;
   const current = view.value;
-  if (!props.projectRef || !current) return;
-  // Карточка показывает закреплённую ревизию, права на переход читаются отдельно.
+  const { agentRef, projectRef } = props;
+  if (!projectRef || !current) return;
+  // Карточка сохраняет закреплённую ревизию, а каталог предлагает актуальную.
   const environmentRef = current.environmentBinding.environmentRef;
   try {
     const environment = await loadRuntimeEnvironment(
@@ -145,11 +157,17 @@ async function loadCurrentEnvironmentLink(controller: AbortController) {
     );
     if (
       request === controller &&
+      !controller.signal.aborted &&
+      props.agentRef === agentRef &&
+      props.projectRef === projectRef &&
       view.value === current &&
       environment.ref === environmentRef &&
-      current.environment.ref === environmentRef
+      current.environment.ref === environmentRef &&
+      current.environment.currentVersion.ref ===
+        current.environmentBinding.versionRef &&
+      environmentLink(environment)
     )
-      currentEnvironmentLink.value = environmentLink(environment);
+      currentEnvironmentHead.value = environment;
   } catch {
     // Недоступное окружение не скрывает закреплённую ревизию агента.
   }
@@ -159,9 +177,9 @@ function sync(controller: AbortController): void {
   const current = view.value;
   if (!current) return;
   selectedEnvironment.value = current.environment.ref;
-  selectedCandidate.value = environmentOption(current.environment);
+  selectedCandidate.value = undefined;
   notify("APPLIED");
-  void loadCurrentEnvironmentLink(controller);
+  void loadCurrentEnvironmentHead(controller);
 }
 
 async function load(): Promise<void> {
@@ -171,7 +189,7 @@ async function load(): Promise<void> {
   view.value = undefined;
   selectedEnvironment.value = "";
   selectedCandidate.value = undefined;
-  currentEnvironmentLink.value = undefined;
+  currentEnvironmentHead.value = undefined;
   busy.value = false;
   loading.value = true;
   problem.value = undefined;
@@ -427,6 +445,10 @@ onBeforeUnmount(() => {
           </div>
           <p>{{ selectedOption.environment.description }}</p>
           <dl>
+            <div>
+              <dt>{{ $t("runtime.revision") }}</dt>
+              <dd>{{ selectedOption.environment.currentVersion.revision }}</dd>
+            </div>
             <div>
               <dt>{{ copy.environment.image }}</dt>
               <dd>

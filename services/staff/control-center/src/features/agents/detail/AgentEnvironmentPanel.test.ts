@@ -77,6 +77,7 @@ interface State {
   view: Ref<{ environment: RuntimeEnvironmentSet }>;
   currentEnvironmentLink: Ref<Link | undefined>;
   candidateEnvironmentLink: Readonly<Ref<Link | undefined>>;
+  selectedOption: Readonly<Ref<Option | undefined>>;
   dirty: Readonly<Ref<boolean>>;
   loadEnvironmentPage(search: string): Promise<{ items: Option[] }>;
   select(value: string): void;
@@ -106,16 +107,21 @@ async function panel(canEdit: boolean): Promise<State> {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  const pinned = environment("env_pinned", [], 1);
-  api.loadAgentRuntime.mockResolvedValue({
-    environment: pinned,
-    environmentBinding: {
-      environmentRef: pinned.ref,
-      versionRef: pinned.currentVersion.ref,
-    },
-    agentVersion: 3,
-  });
+  api.loadAgentRuntime.mockResolvedValue(
+    agentRuntime(environment("env_pinned", [], 1), 3),
+  );
 });
+
+function agentRuntime(value: RuntimeEnvironmentSet, agentVersion: number) {
+  return {
+    environment: value,
+    environmentBinding: {
+      environmentRef: value.ref,
+      versionRef: value.currentVersion.ref,
+    },
+    agentVersion,
+  };
+}
 
 describe("Переход из окружения агента в редактор", () => {
   it("читает права закреплённого окружения отдельно от его ревизии", async () => {
@@ -137,6 +143,63 @@ describe("Переход из окружения агента в редакто�
       "env_pinned_1",
     );
     expect(state.candidateEnvironmentLink.value).toBeUndefined();
+    expect(state.dirty.value).toBe(false);
+    expect(api.bindRuntimeEnvironment).not.toHaveBeenCalled();
+  });
+
+  it("предлагает готовую ревизию без повторного выбора и обновляет pin только по явной команде", async () => {
+    const head = environment("env_pinned", ["OPEN"]);
+    api.loadRuntimeEnvironment.mockResolvedValue(head);
+    api.bindRuntimeEnvironment.mockResolvedValue(agentRuntime(head, 4));
+    const state = await panel(true);
+
+    expect(state.selectedOption.value?.environment.currentVersion.ref).toBe(
+      "env_pinned_2",
+    );
+    expect(state.view.value.environment.currentVersion.ref).toBe(
+      "env_pinned_1",
+    );
+    expect(state.dirty.value).toBe(true);
+    expect(api.bindRuntimeEnvironment).not.toHaveBeenCalled();
+
+    await state.bind();
+
+    expect(api.bindRuntimeEnvironment).toHaveBeenCalledExactlyOnceWith(
+      "agt_sales",
+      "env_pinned",
+      3,
+    );
+    expect(state.view.value.environment.currentVersion.ref).toBe(
+      "env_pinned_2",
+    );
+    expect(state.dirty.value).toBe(false);
+  });
+
+  it("сохраняет выбор другого окружения, пока приходит ответ об актуальной ревизии", async () => {
+    let receiveHead: (head: RuntimeEnvironmentSet) => void = () => undefined;
+    api.loadRuntimeEnvironment.mockReturnValue(
+      new Promise<RuntimeEnvironmentSet>((resolve) => {
+        receiveHead = resolve;
+      }),
+    );
+    api.searchRuntimeEnvironments.mockResolvedValue({
+      items: [environment("env_candidate", ["OPEN"])],
+    });
+    const state = await panel(true);
+    expect(state.dirty.value).toBe(false);
+    const {
+      items: [option],
+    } = await state.loadEnvironmentPage("candidate");
+    if (!option) throw new Error("Catalog fixture is missing");
+    state.select(option.ref);
+    state.selectOption(option);
+    receiveHead(environment("env_pinned", ["OPEN"]));
+
+    await vi.waitFor(() =>
+      expect(state.currentEnvironmentLink.value).toBeDefined(),
+    );
+    expect(state.selectedOption.value?.ref).toBe("env_candidate");
+    expect(state.dirty.value).toBe(true);
     expect(api.bindRuntimeEnvironment).not.toHaveBeenCalled();
   });
 

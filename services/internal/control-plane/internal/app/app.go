@@ -215,6 +215,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 		PromotionClaimTTL: config.ImagePromotionClaimTTL, MaximumAttempts: config.ImageMaximumAttempts,
 		StagingRepository: config.StagingImageRepository, PromotedRepository: config.PromotedImageRepository,
 		DefaultImageReference: config.DefaultRoleImageReference, LeaseSigningKey: leaseSigningKey,
+		TrustedRoleBaseDigest: config.TrustedRoleBaseDigest,
 	}); err != nil {
 		return startupFailure(stageConfigureRoleImageLifecycle, err)
 	}
