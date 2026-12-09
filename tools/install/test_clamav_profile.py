@@ -81,6 +81,8 @@ class ClamAVProfile(unittest.TestCase):
         updater = profile.one(result, 'ConfigMap', 'clamav-db-updater-config')['data']['freshclam.conf']
         self.assertIn('PrivateMirror ' + mirror + '\n', updater)
         self.assertIn('TestDatabases yes\n', updater)
+        job = next(item for item in result if item['kind'] == 'Job')
+        self.assertNotIn('KODEX_CLAMAV_UI_MIRRORS', {e['name'] for e in job['spec']['template']['spec']['containers'][0]['env']})
         with self.assertRaises(Rejected):
             profile.transform(before, mode='disabled', mirrors=urls)
         with self.assertRaises(Rejected):

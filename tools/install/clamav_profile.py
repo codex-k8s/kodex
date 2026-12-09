@@ -78,6 +78,11 @@ def local_storage(resources):
     metadata.setdefault('labels', {}).update({'app.kubernetes.io/part-of':'kodex','app.kubernetes.io/name':'clamav-db-updater'})
     metadata.setdefault('annotations', {})[BOOTSTRAP_ANNOTATION] = fingerprint
     job = dict(apiVersion='batch/v1',kind='Job',metadata=metadata,spec=copy.deepcopy(template['spec']))
+    # Начальная загрузка использует заданный установщиком источник, даже если PVC пуст,
+    # а ранее сохранённое владельцем зеркало отсутствует в новом списке.
+    for container in job['spec']['template']['spec']['containers']:
+        if 'env' in container:
+            container['env'] = [entry for entry in container['env'] if entry['name'] != 'KODEX_CLAMAV_UI_MIRRORS']
     require(not bootstrap_jobs or bootstrap_jobs == [job], 'EXACT_CLAMAV_BOOTSTRAP_REQUIRED')
     if not bootstrap_jobs:resources.append(job)
     return resources
