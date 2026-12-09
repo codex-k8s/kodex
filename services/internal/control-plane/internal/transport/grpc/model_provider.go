@@ -35,7 +35,8 @@ func castSnapshotModelProvider(values map[string]any) (*controlplanev1.RuntimeMo
 		}
 		result.Models = append(result.Models, &controlplanev1.RuntimeModelProviderModel{Id: model.ID,
 			ContextWindowTokens: int64(model.ContextWindowTokens), MaximumOutputTokens: int64(model.MaximumOutputTokens),
-			CachePolicy: castModelCachePolicy(model.CachePolicy), ContextPolicy: castModelContextPolicy(model.ContextPolicy), ReasoningEffort: reasoning})
+			CachePolicy: castModelCachePolicy(model.CachePolicy), ContextPolicy: castModelContextPolicy(model.ContextPolicy),
+			ReasoningEffort: reasoning, ThinkingBudgetTokens: model.ThinkingBudgetTokens})
 	}
 	return result, true
 }

@@ -133,10 +133,14 @@ def validate_provider(value):
         if (model['maximum_output_tokens'] > model['context_window_tokens'] or len(model['id'].encode()) > 128
                 or model['id'].strip() != model['id'] or any(ord(c) < 32 or ord(c) == 127 for c in model['id'])):
             raise ValueError()
+        api = value.get('api')
+        budget = model.get('thinking_budget_tokens')
+        if budget is not None and (type(budget) is not int or api != 'MESSAGES'
+                                   or budget > model['maximum_output_tokens'] // 2):
+            raise ValueError()
         reasoning = model.get('reasoning_effort')
         if reasoning is None:
             continue
-        api = value.get('api')
         allowed = reasoning['allowed_efforts']
         if (api not in ('CHAT_COMPLETIONS', 'RESPONSES') or reasoning['default_effort'] not in allowed
                 or api == 'CHAT_COMPLETIONS' and not set(allowed) <= {'low', 'medium', 'high'}):

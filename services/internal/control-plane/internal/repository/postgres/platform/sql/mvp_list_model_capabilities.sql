@@ -25,7 +25,7 @@ SELECT definition.stable_key, account.ref,
        COALESCE(definition.capabilities->>'configurationDigest',''),
        ARRAY(SELECT model->>'id'
              FROM jsonb_array_elements(COALESCE(definition.capabilities#>'{modelProvider,models}', '[]'::jsonb)) model
-             WHERE model ? 'reasoning_effort')
+             WHERE model ?| ARRAY['reasoning_effort', 'thinking_budget_tokens'])
 FROM control_plane.provider_definitions definition
 JOIN control_plane.provider_accounts account ON account.definition_key = definition.stable_key
   AND account.organization_id = @organization_id::uuid

@@ -269,6 +269,37 @@ func TestOpenCodeRejectsUnqualifiedReasoningChoice(t *testing.T) {
 	}
 }
 
+// TestOpenCodeMessagesThinkingProjection verifies the numeric native setting of the exact selected model, without enabling user-controlled effort.
+// TestOpenCodeMessagesThinkingProjection проверяет числовой параметр точной модели без включения пользовательского выбора степени.
+func TestOpenCodeMessagesThinkingProjection(t *testing.T) {
+	input := openCodeInputFixture()
+	input.ModelProvider.API = runtimecontract.ModelAPIMessages
+	input.ModelProvider.Models[0].MaximumOutputTokens = 4096
+	budget := int32(2048)
+	input.ModelProvider.Models[0].ThinkingBudgetTokens = &budget
+	raw, err := OpenCodeConfiguration(input, "http://127.0.0.1:12345/mcp")
+	if err != nil {
+		t.Fatal("Messages profile rejected", err)
+	}
+	var config map[string]any
+	if json.Unmarshal(raw, &config) != nil {
+		t.Fatal("invalid configuration")
+	}
+	provider := config["providers"].(map[string]any)[input.ModelProvider.ProviderID].(map[string]any)
+	options := provider["models"].(map[string]any)[input.Model].(map[string]any)["settings"].(map[string]any)
+	thinking, ok := options["thinking"].(map[string]any)
+	if provider["package"] != "@opencode/ai/providers/anthropic" || len(options) != 1 || !ok ||
+		len(thinking) != 2 || thinking["type"] != "enabled" || thinking["budgetTokens"] != float64(budget) {
+		t.Fatal("numeric Messages setting was not projected exactly")
+	}
+	input.ConfigOverlay = "model_reasoning_effort = \"high\"\n"
+	input.EffectiveReasoningEffort = "high"
+	input.ReasoningMode = runtimecontract.ReasoningSupported
+	if _, err := OpenCodeConfiguration(input, "http://127.0.0.1:12345/mcp"); err == nil {
+		t.Fatal("fixed Messages budget accepted an effort override")
+	}
+}
+
 // TestOpenCodeConfigurationConsumesNativePreferences binds an owner overlay to actual native config and refuses unsupported strict policy before a process starts.
 // TestOpenCodeConfigurationConsumesNativePreferences связывает owner overlay с native config и отклоняет неподдержанную строгую policy до запуска процесса.
 func TestOpenCodeConfigurationConsumesNativePreferences(t *testing.T) {

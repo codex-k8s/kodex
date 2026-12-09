@@ -1586,6 +1586,31 @@ func TestBuildTurnPreservesPinnedReasoningEffort(t *testing.T) {
 	}
 }
 
+// TestBuildTurnPreservesPinnedMessagesThinkingBudget verifies the typed provider field in the sealed execution and rejects a different valid budget.
+// TestBuildTurnPreservesPinnedMessagesThinkingBudget проверяет типизированное поле закреплённого исполнения и отклоняет другой допустимый бюджет.
+func TestBuildTurnPreservesPinnedMessagesThinkingBudget(t *testing.T) {
+	execution := testExecution(false)
+	provider := execution.Revision.Runtime.ModelProvider
+	provider.Api = runtimecontract.ModelAPIMessages
+	budget := int32(2048)
+	provider.Models[0].MaximumOutputTokens = 4096
+	provider.Models[0].ThinkingBudgetTokens = &budget
+	sealTestTurnExecution(execution)
+	manager := newTestManager(t, fake.NewSimpleClientset())
+	input, _, err := manager.BuildTurnInput(execution)
+	if err != nil || input.EffectiveReasoningEffort != "" {
+		t.Fatal("pinned Messages budget did not materialize", err)
+	}
+	if selected, found := input.ModelProvider.Model(input.Model); !found || selected.ThinkingBudgetTokens == nil ||
+		*selected.ThinkingBudgetTokens != budget || selected.ReasoningEffort != nil {
+		t.Fatal("the typed Messages budget was lost or translated into named effort")
+	}
+	budget = 1024
+	if _, _, err := manager.BuildTurnInput(execution); err == nil {
+		t.Fatal("unsealed alternative Messages budget accepted")
+	}
+}
+
 // TestEnsureTurnRejectsStaleImmutableProjection seeds an immutable ConfigMap
 // with a stale MCP manifest and otherwise expected annotations, requiring
 // conflict before any turn Pod can be created from it.

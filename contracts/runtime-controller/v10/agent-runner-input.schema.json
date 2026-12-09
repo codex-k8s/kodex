@@ -1087,6 +1087,11 @@
                 "minimum": 1,
                 "maximum": 2000000
               },
+              "thinking_budget_tokens": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 16000
+              },
               "reasoning_effort": {
                 "type": "object",
                 "additionalProperties": false,

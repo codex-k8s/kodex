@@ -109,6 +109,33 @@ class ModelProviderTests(unittest.TestCase):
         with self.assertRaises(MODULE.jsonschema.ValidationError):
             MODULE.validate_configuration(value)
 
+    def test_exact_messages_thinking_budget(self):
+        value = fixture()
+        provider = value['providers'][0]
+        provider['api'] = 'MESSAGES'
+        model = provider['models'][0]
+        model.update(maximum_output_tokens=4096, thinking_budget_tokens=2048)
+        self.assertEqual(MODULE.validate_configuration(value), value)
+        for invalid in (False, None, 1023, 16001, 1024.5):
+            with self.subTest(budget=invalid):
+                model['thinking_budget_tokens'] = invalid
+                with self.assertRaises(MODULE.jsonschema.ValidationError):
+                    MODULE.validate_configuration(value)
+        for invalid in (1024.0, 2049):
+            with self.subTest(budget=invalid):
+                model['thinking_budget_tokens'] = invalid
+                with self.assertRaises(ValueError):
+                    MODULE.validate_configuration(value)
+        model['thinking_budget_tokens'] = 1024
+        for api in ('RESPONSES', 'CHAT_COMPLETIONS', None):
+            with self.subTest(api=api):
+                if api is None:
+                    del provider['api']
+                else:
+                    provider['api'] = api
+                with self.assertRaises(ValueError):
+                    MODULE.validate_configuration(value)
+
     def assert_role_catalog_authority(self, resources, expected_component):
         deployment = next(item for item in resources if item['kind'] == 'Deployment' and item['metadata']['name'] == 'control-plane')
         pod = deployment['spec']['template']

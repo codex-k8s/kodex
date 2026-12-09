@@ -28,6 +28,15 @@ import (
 // Не обращается к provider и не считает synthetic credential pins проверенным secret material.
 // Catalog claims дополнительно проверяют API-key method, live owner proof, источник степеней рассуждений и terminal replay.
 func TestModelProviderBootstrapComponent(t *testing.T) {
+	for _, api := range []string{runtimecontract.ModelAPIChatCompletions, runtimecontract.ModelAPIMessages} {
+		t.Run(api, func(t *testing.T) { testModelProviderBootstrapProfile(t, api) })
+	}
+}
+
+// testModelProviderBootstrapProfile checks catalog and runtime eligibility for one exact installed reasoning profile.
+// testModelProviderBootstrapProfile проверяет доступность в каталоге и runtime для точного профиля рассуждений установки.
+func testModelProviderBootstrapProfile(t *testing.T, api string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
@@ -39,9 +48,17 @@ func TestModelProviderBootstrapComponent(t *testing.T) {
 	configureComponentArtifactScanner(t, repository)
 	configureComponentProviderAndRoleImages(t, repository)
 	config := runtimecontract.ModelProviderConfiguration{Schema: runtimecontract.ModelProviderConfigurationSchema, ManagedBy: "git", SourceRevision: strings.Repeat("a", 40), Engine: "opencode", EngineVersion: runtimecontract.OpenCodeVersion, ToolMode: "managed_mcp", ProviderID: "test-gateway", BaseURL: "https://gateway.example.invalid/v1", AddressCIDRs: []string{"192.0.2.4/32"}, Models: []runtimecontract.ModelProviderModel{{ID: "vendor/model-v1", ContextWindowTokens: 32768, MaximumOutputTokens: 1024}}}
-	config.API = runtimecontract.ModelAPIChatCompletions
-	choices := []string{"low", "high"}
-	config.Models[0].ReasoningEffort = &runtimecontract.ModelReasoningEffortPolicy{AllowedEfforts: choices, DefaultEffort: "high"}
+	config.API = api
+	var choices []string
+	var defaultEffort string
+	if api == runtimecontract.ModelAPIMessages {
+		budget := int32(2048)
+		config.Models[0].MaximumOutputTokens = 4096
+		config.Models[0].ThinkingBudgetTokens = &budget
+	} else {
+		choices, defaultEffort = []string{"high", "low"}, "high"
+		config.Models[0].ReasoningEffort = &runtimecontract.ModelReasoningEffortPolicy{AllowedEfforts: choices, DefaultEffort: defaultEffort}
+	}
 	digest, err := config.Digest()
 	if err != nil {
 		t.Fatal(err)
@@ -83,13 +100,21 @@ func TestModelProviderBootstrapComponent(t *testing.T) {
 	if err := repository.CompleteProviderModelCatalogTask(ctx, task, wrong); !errors.Is(err, errs.ErrInvalid) {
 		t.Fatal("gateway accepted a device-code catalog source", err)
 	}
-	for _, staleDigest := range []string{"", strings.Repeat("f", 64), digest} {
+	for _, staleDigest := range []string{"", strings.Repeat("f", 64)} {
 		observation.Models[0].ReasoningQualificationSHA256 = staleDigest
 		if err := repository.CompleteProviderModelCatalogTask(ctx, task, observation); !errors.Is(err, errs.ErrConflict) {
-			t.Fatal("gateway accepted missing, stale or incomplete reasoning qualification", err)
+			t.Fatal("gateway accepted missing or stale reasoning qualification", err)
 		}
 	}
-	observation.Models[0].DefaultReasoningEffort = "high"
+	observation.Models[0].ReasoningQualificationSHA256 = digest
+	if api == runtimecontract.ModelAPIMessages {
+		observation.Models[0].DefaultReasoningEffort = "high"
+		observation.Models[0].ReasoningEfforts = []string{"high"}
+	}
+	if err := repository.CompleteProviderModelCatalogTask(ctx, task, observation); !errors.Is(err, errs.ErrConflict) {
+		t.Fatal("gateway accepted a reasoning mode outside the pinned descriptor", err)
+	}
+	observation.Models[0].DefaultReasoningEffort = defaultEffort
 	observation.Models[0].ReasoningEfforts = choices
 	for i := 0; i < 2; i++ {
 		if err := repository.CompleteProviderModelCatalogTask(ctx, task, observation); err != nil {
@@ -122,7 +147,7 @@ func TestModelProviderBootstrapComponent(t *testing.T) {
 		t.Fatal("managed assistant preflight snapshot failed", readErr)
 	}
 	if catalogErr != nil || personalErr != nil || len(catalog.Models) != 1 || catalog.Models[0].ReasoningQualificationSHA256 != digest ||
-		catalog.Models[0].DefaultReasoningEffort != "high" || !slices.Equal(catalog.Models[0].ReasoningEfforts, []string{"high", "low"}) {
+		catalog.Models[0].DefaultReasoningEffort != defaultEffort || !slices.Equal(catalog.Models[0].ReasoningEfforts, choices) {
 		t.Fatal("exact reasoning policy unavailable in catalog or personal default", catalogErr, personalErr)
 	}
 	changed := config

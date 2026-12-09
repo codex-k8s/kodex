@@ -10059,6 +10059,7 @@ message RuntimeModelProviderModel {
   RuntimeModelCachePolicy cache_policy = 4;
   RuntimeModelContextPolicy context_policy = 5;
   RuntimeModelReasoningEffortPolicy reasoning_effort = 6;
+  optional int32 thinking_budget_tokens = 7;
 }
 
 message RuntimeModelCachePolicy {

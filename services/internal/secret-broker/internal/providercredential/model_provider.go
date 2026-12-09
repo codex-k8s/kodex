@@ -158,16 +158,18 @@ func (service *Service) observeGatewayCatalog(ctx context.Context, definitionKey
 	return ModelCatalog{ObservedAt: time.Now().UTC(), Source: CatalogRemoteAPI, Failure: CatalogFailureNone, Models: models}, nil
 }
 
-// qualifiedGatewayModel attaches installation-qualified effort choices to an observed model.
+// qualifiedGatewayModel attaches installation-qualified reasoning provenance to an observed model.
 // The listing confirms presence only. The predefined Z.ai route retains its original choices.
-// qualifiedGatewayModel добавляет к наблюдённой модели степени рассуждений из конфигурации установки.
+// qualifiedGatewayModel привязывает наблюдённую модель к профилю рассуждений из конфигурации установки.
 // Листинг подтверждает наличие модели. Предопределённый маршрут Z.ai сохраняет прежние варианты.
 func qualifiedGatewayModel(config runtimecontract.ModelProviderConfiguration, modelID string) CatalogModel {
 	model := CatalogModel{ID: modelID}
-	if configured, found := config.Model(modelID); found && configured.ReasoningEffort != nil {
+	if configured, found := config.Model(modelID); found && (configured.ReasoningEffort != nil || configured.ThinkingBudgetTokens != nil) {
 		if digest, err := config.Digest(); err == nil {
-			model.DefaultReasoningEffort = configured.ReasoningEffort.DefaultEffort
-			model.ReasoningEfforts = slices.Clone(configured.ReasoningEffort.AllowedEfforts)
+			if reasoning := configured.ReasoningEffort; reasoning != nil {
+				model.DefaultReasoningEffort = reasoning.DefaultEffort
+				model.ReasoningEfforts = slices.Clone(reasoning.AllowedEfforts)
+			}
 			model.ReasoningQualificationSHA256 = digest
 		}
 		return model

@@ -35,6 +35,20 @@ func TestRuntimeReasoningPolicyProjection(t *testing.T) {
 	if policy.GetDefaultEffort() != "high" || !slices.Equal(policy.GetAllowedEfforts(), choices) {
 		t.Fatal("reasoning profile lost from runtime wire contract")
 	}
+	config.API = runtimecontract.ModelAPIMessages
+	config.Models[0].ReasoningEffort = nil
+	config.Models[0].MaximumOutputTokens = 4096
+	budget := int32(2048)
+	config.Models[0].ThinkingBudgetTokens = &budget
+	value, ok = castSnapshotModelProvider(map[string]any{"modelProvider": config})
+	raw, err = proto.Marshal(value)
+	if !ok || err != nil || proto.Unmarshal(raw, &decoded) != nil || len(decoded.GetModels()) != 1 {
+		t.Fatal("owner Messages budget did not survive protobuf serialization", err)
+	}
+	model := decoded.GetModels()[0]
+	if model.ThinkingBudgetTokens == nil || model.GetThinkingBudgetTokens() != budget || model.GetReasoningEffort() != nil {
+		t.Fatal("Messages budget lost from the typed runtime wire contract")
+	}
 }
 
 // TestRuntimePromptProvenanceRequiresVersionedOwnerSnapshot checks historical prompt fields stay

@@ -118,7 +118,9 @@ func modelCatalogObservation(task platformrepo.ProviderModelCatalogTask, respons
 			}
 		}
 		qualification := model.GetReasoningQualificationSha256()
-		if (len(efforts) == 0 && (model.GetDefaultReasoningEffort() != "" || qualification != "")) ||
+		// The catalog owner checks digest-only qualification against the exact installation budget.
+		// Владелец каталога проверяет квалификацию без именованных уровней по точному бюджету установки.
+		if (len(efforts) == 0 && model.GetDefaultReasoningEffort() != "") ||
 			(len(efforts) > 0 && !slices.Contains(efforts, model.GetDefaultReasoningEffort())) ||
 			(qualification != "" && !validLowerHexSHA256(qualification)) {
 			return invalid()

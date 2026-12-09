@@ -2,6 +2,10 @@ package runtimecontract
 
 import "slices"
 
+// maximumMessagesThinkingBudgetTokens stays within half of OpenCode's default 32k Messages output, including auxiliary requests.
+// maximumMessagesThinkingBudgetTokens остаётся в пределах половины стандартного вывода OpenCode Messages в 32 тыс. токенов, включая вспомогательные запросы.
+const maximumMessagesThinkingBudgetTokens = 16_000
+
 // ModelReasoningEffortPolicy allows only the reviewed effort values of the configured API for one deployment-owned model.
 // ModelReasoningEffortPolicy разрешает только проверенные степени рассуждений выбранного API для одной модели из конфигурации установки.
 type ModelReasoningEffortPolicy struct {
@@ -37,15 +41,21 @@ func (policy ModelReasoningEffortPolicy) Allows(effort string) bool {
 	return effort != "" && slices.Contains(policy.AllowedEfforts, effort)
 }
 
-// MatchesReasoningQualification verifies one broker model observation against the installed descriptor and its complete hash.
-// MatchesReasoningQualification сверяет наблюдение брокера по одной модели с установленным дескриптором и его полным хешем.
+// MatchesReasoningQualification verifies an observed model's installed reasoning profile, including a fixed Messages budget without named efforts.
+// MatchesReasoningQualification сверяет профиль рассуждений наблюдённой модели, включая фиксированный бюджет Messages без именованных уровней.
 func (config ModelProviderConfiguration) MatchesReasoningQualification(id, digest, defaultEffort string, efforts []string) bool {
 	model, found := config.Model(id)
-	if !found || model.ReasoningEffort == nil {
+	if !found || (model.ReasoningEffort == nil && model.ThinkingBudgetTokens == nil) {
 		return digest == ""
 	}
 	expected, err := config.Digest()
-	if err != nil || digest != expected || defaultEffort != model.ReasoningEffort.DefaultEffort || len(efforts) != len(model.ReasoningEffort.AllowedEfforts) {
+	if err != nil || digest != expected {
+		return false
+	}
+	if model.ReasoningEffort == nil {
+		return defaultEffort == "" && len(efforts) == 0
+	}
+	if defaultEffort != model.ReasoningEffort.DefaultEffort || len(efforts) != len(model.ReasoningEffort.AllowedEfforts) {
 		return false
 	}
 	for _, allowed := range model.ReasoningEffort.AllowedEfforts {

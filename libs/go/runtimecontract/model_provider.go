@@ -65,6 +65,9 @@ type ModelProviderModel struct {
 	CachePolicy         *ModelCachePolicy           `json:"cache_policy,omitempty"`
 	ContextPolicy       *ModelContextPolicy         `json:"context_policy,omitempty"`
 	ReasoningEffort     *ModelReasoningEffortPolicy `json:"reasoning_effort,omitempty"`
+	// ThinkingBudgetTokens fixes manual Messages thinking for this model within its output limit.
+	// ThinkingBudgetTokens закрепляет ручной бюджет рассуждений Messages для модели в пределах её вывода.
+	ThinkingBudgetTokens *int32 `json:"thinking_budget_tokens,omitempty"`
 }
 
 // ModelProviderRoute is the small nonsecret transport projection carried in a signed proxy grant.
@@ -133,6 +136,11 @@ func (config ModelProviderConfiguration) Validate() error {
 			return ErrModelProviderConfiguration
 		}
 		if model.ReasoningEffort != nil && !model.ReasoningEffort.validFor(config.API) {
+			return ErrModelProviderConfiguration
+		}
+		if budget := model.ThinkingBudgetTokens; budget != nil &&
+			(config.API != ModelAPIMessages || *budget < 1024 || *budget > maximumMessagesThinkingBudgetTokens ||
+				int(*budget) > model.MaximumOutputTokens/2) {
 			return ErrModelProviderConfiguration
 		}
 		models[model.ID] = true

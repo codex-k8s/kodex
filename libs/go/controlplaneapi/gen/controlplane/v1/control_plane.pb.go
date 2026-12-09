@@ -91393,15 +91393,16 @@ func (x *RuntimeModelProviderConfiguration) GetRouteVersion() string {
 }
 
 type RuntimeModelProviderModel struct {
-	state               protoimpl.MessageState             `protogen:"open.v1"`
-	Id                  string                             `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	ContextWindowTokens int64                              `protobuf:"varint,2,opt,name=context_window_tokens,json=contextWindowTokens,proto3" json:"context_window_tokens,omitempty"`
-	MaximumOutputTokens int64                              `protobuf:"varint,3,opt,name=maximum_output_tokens,json=maximumOutputTokens,proto3" json:"maximum_output_tokens,omitempty"`
-	CachePolicy         *RuntimeModelCachePolicy           `protobuf:"bytes,4,opt,name=cache_policy,json=cachePolicy,proto3" json:"cache_policy,omitempty"`
-	ContextPolicy       *RuntimeModelContextPolicy         `protobuf:"bytes,5,opt,name=context_policy,json=contextPolicy,proto3" json:"context_policy,omitempty"`
-	ReasoningEffort     *RuntimeModelReasoningEffortPolicy `protobuf:"bytes,6,opt,name=reasoning_effort,json=reasoningEffort,proto3" json:"reasoning_effort,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state                protoimpl.MessageState             `protogen:"open.v1"`
+	Id                   string                             `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ContextWindowTokens  int64                              `protobuf:"varint,2,opt,name=context_window_tokens,json=contextWindowTokens,proto3" json:"context_window_tokens,omitempty"`
+	MaximumOutputTokens  int64                              `protobuf:"varint,3,opt,name=maximum_output_tokens,json=maximumOutputTokens,proto3" json:"maximum_output_tokens,omitempty"`
+	CachePolicy          *RuntimeModelCachePolicy           `protobuf:"bytes,4,opt,name=cache_policy,json=cachePolicy,proto3" json:"cache_policy,omitempty"`
+	ContextPolicy        *RuntimeModelContextPolicy         `protobuf:"bytes,5,opt,name=context_policy,json=contextPolicy,proto3" json:"context_policy,omitempty"`
+	ReasoningEffort      *RuntimeModelReasoningEffortPolicy `protobuf:"bytes,6,opt,name=reasoning_effort,json=reasoningEffort,proto3" json:"reasoning_effort,omitempty"`
+	ThinkingBudgetTokens *int32                             `protobuf:"varint,7,opt,name=thinking_budget_tokens,json=thinkingBudgetTokens,proto3,oneof" json:"thinking_budget_tokens,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *RuntimeModelProviderModel) Reset() {
@@ -91474,6 +91475,13 @@ func (x *RuntimeModelProviderModel) GetReasoningEffort() *RuntimeModelReasoningE
 		return x.ReasoningEffort
 	}
 	return nil
+}
+
+func (x *RuntimeModelProviderModel) GetThinkingBudgetTokens() int32 {
+	if x != nil && x.ThinkingBudgetTokens != nil {
+		return *x.ThinkingBudgetTokens
+	}
+	return 0
 }
 
 type RuntimeModelCachePolicy struct {
@@ -107471,14 +107479,16 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x03api\x18\v \x01(\tR\x03api\x12\x1d\n" +
 	"\n" +
 	"route_kind\x18\f \x01(\tR\trouteKind\x12#\n" +
-	"\rroute_version\x18\r \x01(\tR\frouteVersion\"\x92\x03\n" +
+	"\rroute_version\x18\r \x01(\tR\frouteVersion\"\xe8\x03\n" +
 	"\x19RuntimeModelProviderModel\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x122\n" +
 	"\x15context_window_tokens\x18\x02 \x01(\x03R\x13contextWindowTokens\x122\n" +
 	"\x15maximum_output_tokens\x18\x03 \x01(\x03R\x13maximumOutputTokens\x12K\n" +
 	"\fcache_policy\x18\x04 \x01(\v2(.controlplane.v1.RuntimeModelCachePolicyR\vcachePolicy\x12Q\n" +
 	"\x0econtext_policy\x18\x05 \x01(\v2*.controlplane.v1.RuntimeModelContextPolicyR\rcontextPolicy\x12]\n" +
-	"\x10reasoning_effort\x18\x06 \x01(\v22.controlplane.v1.RuntimeModelReasoningEffortPolicyR\x0freasoningEffort\"\xa3\x02\n" +
+	"\x10reasoning_effort\x18\x06 \x01(\v22.controlplane.v1.RuntimeModelReasoningEffortPolicyR\x0freasoningEffort\x129\n" +
+	"\x16thinking_budget_tokens\x18\a \x01(\x05H\x00R\x14thinkingBudgetTokens\x88\x01\x01B\x19\n" +
+	"\x17_thinking_budget_tokens\"\xa3\x02\n" +
 	"\x17RuntimeModelCachePolicy\x12\x1a\n" +
 	"\brevision\x18\x01 \x01(\x05R\brevision\x12\"\n" +
 	"\foptimization\x18\x02 \x01(\tR\foptimization\x12\x1f\n" +
@@ -114119,6 +114129,7 @@ func file_controlplane_v1_control_plane_proto_init() {
 	file_controlplane_v1_control_plane_proto_msgTypes[1093].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[1094].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[1095].OneofWrappers = []any{}
+	file_controlplane_v1_control_plane_proto_msgTypes[1108].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[1151].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[1152].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[1178].OneofWrappers = []any{}

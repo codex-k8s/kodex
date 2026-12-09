@@ -217,6 +217,48 @@ func TestResponsesReasoningEffortRequiresExactModelPolicy(t *testing.T) {
 	}
 }
 
+// TestMessagesThinkingBudgetPinsExactQualification checks numeric boundaries, protocol isolation and stale profile rejection.
+// TestMessagesThinkingBudgetPinsExactQualification проверяет числовые границы, привязку протокола и отказ устаревшему профилю.
+func TestMessagesThinkingBudgetPinsExactQualification(t *testing.T) {
+	config := modelProviderFixture()
+	config.API = runtimecontract.ModelAPIMessages
+	config.Models[0].MaximumOutputTokens = 4096
+	budget := int32(2048)
+	config.Models[0].ThinkingBudgetTokens = &budget
+	digest, err := config.Digest()
+	if err != nil || !config.MatchesReasoningQualification("model-a", digest, "", nil) ||
+		config.ValidateRuntimePreferences("model-a", "", "", runtimecontract.ReasoningUnsupported) != nil {
+		t.Fatal("exact Messages budget rejected", err)
+	}
+	if config.MatchesReasoningQualification("model-a", "", "", nil) ||
+		config.MatchesReasoningQualification("model-a", digest, "high", []string{"high"}) ||
+		config.ValidateRuntimePreferences("model-a", "", "high", runtimecontract.ReasoningSupported) == nil {
+		t.Fatal("missing qualification or an invented effort accepted")
+	}
+	for _, invalid := range []int32{-1, 0, 1023, 2049} {
+		budget = invalid
+		if config.Validate() == nil {
+			t.Fatalf("out-of-range budget %d accepted", budget)
+		}
+	}
+	budget = 16_001
+	config.Models[0].MaximumOutputTokens = 32_768
+	if config.Validate() == nil {
+		t.Fatal("budget beyond the supported native default accepted")
+	}
+	budget = 1024
+	if config.Validate() != nil || config.MatchesReasoningQualification("model-a", digest, "", nil) {
+		t.Fatal("changed budget reused its previous qualification")
+	}
+	for _, api := range []string{"", runtimecontract.ModelAPIChatCompletions, runtimecontract.ModelAPIResponses} {
+		candidate := config
+		candidate.API = api
+		if candidate.Validate() == nil {
+			t.Fatalf("Messages budget accepted for API %q", api)
+		}
+	}
+}
+
 // TestRuntimeRevisionDigestPinsModelProvider prevents transport changes from reusing a revision digest.
 // TestRuntimeRevisionDigestPinsModelProvider запрещает смену transport при прежнем revision digest.
 func TestRuntimeRevisionDigestPinsModelProvider(t *testing.T) {
