@@ -220,7 +220,7 @@ func workflowEffectSlotForProfile(profile string, step entity.WorkflowStep, depe
 
 // admitWorkflowEffectTx admits only published SERVER writes and rejoins a previous known success without creating any native work.
 // admitWorkflowEffectTx допускает только published SERVER WRITE и повторно читает прежний успех без новой native работы.
-func (repository *Repository) admitWorkflowEffectTx(ctx context.Context, tx pgx.Tx, current scope, rootID string, input map[string]string, operation, grantRef string, grantVersion int64, definitionDigest, scopeDigest, approvalPolicy string, resourceScope, canonicalInput, semanticInput []byte) (*workflowEffectAdmission, map[string]any, error) {
+func (repository *Repository) admitWorkflowEffectTx(ctx context.Context, tx pgx.Tx, current scope, rootID string, input map[string]string, definitionKey, operation, grantRef string, grantVersion int64, definitionDigest, scopeDigest, approvalPolicy string, resourceScope, canonicalInput, semanticInput []byte) (*workflowEffectAdmission, map[string]any, error) {
 	if rootID == "" {
 		return nil, nil, nil
 	}
@@ -246,7 +246,10 @@ func (repository *Repository) admitWorkflowEffectTx(ctx context.Context, tx pgx.
 	if decodeStrict(rawStep, &step) != nil || decodeStrict(rawInputs, &dependencies) != nil || decodeStrict(rawIntents, &intents) != nil || decodeStrict(rawRejoins, &rejoins) != nil || len(intents) > limit || rejoinCount > limit {
 		return nil, nil, errs.ErrConflict
 	}
-	intent.ResultKey, err = workflowEffectSlotForProfile(evidenceProfile, step, dependencies, operation, resourceScope, canonicalInput)
+	intent.ResultKey, err = workflowConfluenceSlot(step, definitionKey, operation, approvalPolicy, resourceScope, canonicalInput)
+	if err == nil && intent.ResultKey == "" {
+		intent.ResultKey, err = workflowEffectSlotForProfile(evidenceProfile, step, dependencies, operation, resourceScope, canonicalInput)
+	}
 	if err != nil {
 		return nil, nil, err
 	}

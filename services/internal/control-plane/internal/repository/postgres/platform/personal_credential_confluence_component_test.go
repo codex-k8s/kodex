@@ -8,12 +8,15 @@ import (
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	port "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // assertPersonalConfluenceResourcePermission qualifies native owner preflight, Human Gate,
@@ -42,9 +45,33 @@ func assertPersonalConfluenceResourcePermission(t *testing.T, ctx context.Contex
 			map[string]any{"parent_id": "101", "title": "Synthetic child page", "body": "<p>Synthetic body</p>"}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			assertPersonalConfluenceWrite(t, ctx, repository, service, owner, scenario)
+			assertPersonalConfluenceWrite(t, ctx, repository, service, owner, scenario, false)
 		})
 	}
+}
+
+// TestWorkflowConfluencePersonalGateComponent проверяет реальный серверный допуск, решение
+// владельца, личную учётную запись и рабочую выдачу. Внешний провайдер здесь синтетический.
+func TestWorkflowConfluencePersonalGateComponent(t *testing.T) {
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, isolatedAssistantComponentDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	repository, _, owner, _, _ := newReadyAssistantComponentService(t, ctx, pool)
+	service, err := platformservice.New(repository, platformservice.WithCredentialMaterializer(&personalCredentialComponentMaterializer{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	configureComponentArtifactScanner(t, repository)
+	scenario := confluencePersonalScenario{
+		name: "workflow-create-page", operation: "confluence.page.create",
+		profile:     integrationpackage.CredentialResourcePermissionConfluenceContentCreateV1,
+		wireProfile: cp.IntegrationCredentialResourcePermissionProfile_INTEGRATION_CREDENTIAL_RESOURCE_PERMISSION_PROFILE_CONFLUENCE_SERVER_CONTENT_CREATE_V1,
+		input:       map[string]any{"parent_id": "101", "title": "Synthetic workflow child", "body": "<p>Synthetic body</p>"},
+	}
+	assertPersonalConfluenceWrite(t, ctx, repository, service, owner, scenario, true)
 }
 
 // confluencePersonalScenario pins one synthetic operation, its mandatory owner/worker profile and input.
@@ -57,7 +84,7 @@ type confluencePersonalScenario struct {
 
 // assertPersonalConfluenceWrite verifies the exact admitted effect and its personal credential pins, before any provider call.
 // assertPersonalConfluenceWrite сверяет точный разрешённый эффект и привязку личного ключа до вызова провайдера.
-func assertPersonalConfluenceWrite(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner value.Principal, scenario confluencePersonalScenario) {
+func assertPersonalConfluenceWrite(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner value.Principal, scenario confluencePersonalScenario, inWorkflow bool) {
 	t.Helper()
 	workers, err := platformservice.New(repository)
 	if err != nil {
@@ -103,17 +130,51 @@ func assertPersonalConfluenceWrite(t *testing.T, ctx context.Context, repository
 	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "personal-confluence-writer-"+scenario.name, "Personal page editor")
 	connection = execute(command.ChangeIntegrationGrant, owner, "grant", &connection.Version, command.IntegrationGrantInput{
 		ConnectionRef: connection.Ref, AgentRef: agent.Ref, CapabilityKey: scenario.operation, ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: true}).Connection
-	run := execute(command.LaunchRun, owner, "launch", nil, command.LaunchRunInput{ProjectRef: project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, Task: "Write once to one approved synthetic page"}).Run
+	target := entity.RunTarget{Type: "AGENT", Ref: agent.Ref}
+	if inWorkflow {
+		agent = *execute(command.ChangeAgentCapability, owner, "artifact", &agent.Version, command.AgentBindingInput{
+			AgentRef: agent.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true}).Agent
+		draft := entity.WorkflowVersion{
+			ExecutionMode: "SERVER_DAG_V1", Name: "Confluence document", Purpose: "Write one approved synthetic page.",
+			CoordinatorAgentRef: agent.Ref, Concurrency: 1, TimeoutSeconds: 240, ResultSchema: map[string]any{},
+			Steps: []entity.WorkflowStep{{
+				Key: "author", Position: 1, Name: "Author", AgentRef: agent.Ref, Instructions: "Publish one page and return the exact receipt.",
+				TimeoutSeconds: 120, RequiredCapabilityKeys: []string{scenario.operation, runtimecontract.ArtifactCapability},
+				ResultRequirements: []entity.WorkflowResultRequirement{{Key: "report", Kind: "ARTIFACT", FileName: "report.md", MediaType: "text/markdown"}},
+			}},
+		}
+		workflow := execute(command.CreateWorkflow, owner, "workflow", nil, command.WorkflowInput{
+			ProjectRef: project.Ref, Name: draft.Name, Purpose: draft.Purpose, CoordinatorAgentRef: agent.Ref, Draft: &draft}).Workflow
+		connection = execute(command.ChangeIntegrationGrant, owner, "workflow-grant", &connection.Version, command.IntegrationGrantInput{
+			ConnectionRef: connection.Ref, WorkflowRef: workflow.Ref, CapabilityKey: scenario.operation, ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: true}).Connection
+		workflow = execute(command.ValidateWorkflow, owner, "validate", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref}).Workflow
+		workflow = execute(command.PublishWorkflow, owner, "publish", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref}).Workflow
+		target = entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}
+	}
+	run := execute(command.LaunchRun, owner, "launch", nil, command.LaunchRunInput{
+		ProjectRef: project.Ref, Target: target, Task: "Write once to one approved synthetic page"}).Run
 	worker := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.claim"}, "runtime-controller")
 	leases := execute(command.ClaimExecution, worker, "runtime", nil, command.LeaseInput{WorkloadInstance: "personal-confluence-runtime", Limit: 1}).RuntimeItems
-	if len(leases) != 1 || stringMap(leases[0], "runRef") != run.Ref {
-		t.Fatal("conditional personal Confluence launch was not claimed")
+	if len(leases) != 1 {
+		t.Fatalf("conditional personal Confluence launch was not claimed: %d", len(leases))
+	}
+	if stringMap(leases[0], "agentRef") != agent.Ref || (!inWorkflow && stringMap(leases[0], "runRef") != run.Ref) {
+		t.Fatal("conditional personal Confluence launch selected another executor")
 	}
 	invocation, err := service.ResolveIntegrationInvocation(ctx, worker, map[string]string{
-		"run_ref": run.Ref, "node_ref": stringMap(leases[0], "nodeRef"), "connection_ref": connection.Ref,
+		"run_ref": stringMap(leases[0], "runRef"), "node_ref": stringMap(leases[0], "nodeRef"), "connection_ref": connection.Ref,
 		"capability_key": scenario.operation, "idempotency_key": "personal-confluence-" + scenario.name}, scenario.input)
 	if err != nil || stringMap(invocation, "state") != "WAITING_APPROVAL" {
 		t.Fatal("conditional write bypassed Human Gate or failed owner pinning", err)
+	}
+	if inWorkflow {
+		repeated, retryErr := service.ResolveIntegrationInvocation(ctx, worker, map[string]string{
+			"run_ref": stringMap(leases[0], "runRef"), "node_ref": stringMap(leases[0], "nodeRef"),
+			"connection_ref": connection.Ref, "capability_key": scenario.operation,
+			"idempotency_key": "personal-confluence-second-call"}, scenario.input)
+		if !errors.Is(retryErr, errs.ErrConflict) || repeated != nil {
+			t.Fatal("second invocation duplicated a pending effect", retryErr)
+		}
 	}
 	var storedProfile string
 	if err := repository.pool.QueryRow(ctx, `SELECT pin.resource_permission_profile

@@ -17,9 +17,8 @@ import (
 // workflowFileProvenanceFixtureVersion выбирает установленную схему с точным доказательством каталога поставки.
 const workflowFileProvenanceFixtureVersion int64 = 20261121000200
 
-// runtimeImagePurgeFixtureVersion selects the current full migration history after closing the image-preparation purge graph.
-// runtimeImagePurgeFixtureVersion выбирает полную текущую историю миграций после замыкания графа удаления подготовки образа.
-const runtimeImagePurgeFixtureVersion int64 = 20261206000100
+// currentWorkspaceFixtureVersion закрепляет полную актуальную историю миграций в одноразовой базе.
+const currentWorkspaceFixtureVersion int64 = 20261209000100
 
 // currentWorkspaceCatalogPinJSON stores the exact disposable catalog and history pins shared with the PostgreSQL harness.
 // currentWorkspaceCatalogPinJSON хранит точные отпечатки одноразовой схемы и истории для общей оснастки PostgreSQL.
@@ -47,7 +46,7 @@ type workspaceCatalogPin struct {
 func currentWorkspaceCatalogPin(t *testing.T) workspaceCatalogPin {
 	t.Helper()
 	var pin workspaceCatalogPin
-	if err := json.Unmarshal(currentWorkspaceCatalogPinJSON, &pin); err != nil || pin.Version != runtimeImagePurgeFixtureVersion {
+	if err := json.Unmarshal(currentWorkspaceCatalogPinJSON, &pin); err != nil || pin.Version != currentWorkspaceFixtureVersion {
 		t.Fatal("current workspace catalog fixture is invalid", err)
 	}
 	for _, digest := range []string{pin.CatalogDigest, pin.BackupCatalogDigest, pin.HistoryDigest} {
@@ -64,7 +63,7 @@ func currentWorkspaceCatalogPin(t *testing.T) workspaceCatalogPin {
 // usesWorkspaceReleaseCatalog selects only the two registered fixtures verified through the full catalogue projection.
 // usesWorkspaceReleaseCatalog выбирает только две зарегистрированные фикстуры, проверяемые по полному каталогу.
 func usesWorkspaceReleaseCatalog(version int64) bool {
-	return version == workflowFileProvenanceFixtureVersion || version == runtimeImagePurgeFixtureVersion
+	return version == workflowFileProvenanceFixtureVersion || version == currentWorkspaceFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.
@@ -74,7 +73,7 @@ func matchesWorkspaceReleaseCatalog(t *testing.T, proof map[string]any, version 
 	if version == workflowFileProvenanceFixtureVersion {
 		return proof["schemaMatches"] == true
 	}
-	if version != runtimeImagePurgeFixtureVersion {
+	if version != currentWorkspaceFixtureVersion {
 		t.Fatal("workspace catalog fixture version is unknown")
 	}
 	pin := currentWorkspaceCatalogPin(t)
@@ -100,7 +99,7 @@ func matchesWorkspaceReleaseHistory(t *testing.T, ctx context.Context, conn *pgx
 	if version == workflowFileProvenanceFixtureVersion {
 		return proof["historyMatches"] == true
 	}
-	if version != runtimeImagePurgeFixtureVersion {
+	if version != currentWorkspaceFixtureVersion {
 		t.Fatal("workspace history fixture version is unknown")
 	}
 	var actual string
@@ -257,7 +256,7 @@ func workspaceComponentSchemaVersion(t *testing.T, ctx context.Context, conn *pg
 	switch version {
 	case 20261027000100, 20261028000100, 20261029000100, 20261029000200, 20261029000300, 20261030000100,
 		20261105000100, 20261106000100, 20261107000100, 20261108000100, 20261109000100, 20261110000100, 20261110000200, 20261111000100, 20261111000200, 20261112000100, 20261113000100,
-		workflowFileProvenanceFixtureVersion, runtimeImagePurgeFixtureVersion:
+		workflowFileProvenanceFixtureVersion, currentWorkspaceFixtureVersion:
 	default:
 		t.Fatal("unregistered disposable workspace schema")
 	}
