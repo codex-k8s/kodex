@@ -6,29 +6,47 @@ import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { useSessionStore } from "@/features/session/store";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
-import { readModelInput, type ModelInputDocument } from "./model-input";
+import {
+  readModelInput,
+  type ModelInputDocument,
+  type ModelInputRequest,
+} from "./model-input";
 import type { RunActivityItem } from "./run-activity";
 
 const props = defineProps<{ items: readonly RunActivityItem[] }>();
 const entries = computed(() => {
   const attempts = new Map<
     string,
-    { runRef: string; ref: string; phase: string; occurredAt: string }
+    {
+      key: string;
+      request: ModelInputRequest;
+      occurredAt: string;
+    }
   >();
   for (const item of props.items) {
     const value = item.modelMeasurement;
-    const runRef = item.execution?.runRef;
+    const execution = item.execution;
     if (
-      runRef &&
-      value?.source === "HTTP_REQUEST" &&
-      /^request_[a-f0-9]{48}$/.test(value.ref)
+      !execution ||
+      value?.source !== "HTTP_REQUEST" ||
+      !/^request_[a-f0-9]{48}$/.test(value.ref)
     )
-      attempts.set(value.ref, {
-        runRef,
-        ref: value.ref,
-        phase: value.phase,
-        occurredAt: item.occurredAt,
-      });
+      continue;
+    const request = {
+      runRef: execution.runRef,
+      sessionRef: execution.sessionRef,
+      turnRef: execution.turnRef,
+      requestRef: value.ref,
+      phase: value.phase,
+    };
+    const key = JSON.stringify([
+      request.runRef,
+      request.sessionRef,
+      request.turnRef,
+      request.requestRef,
+      request.phase,
+    ]);
+    attempts.set(key, { key, request, occurredAt: item.occurredAt });
   }
   return [...attempts.values()].reverse();
 });
@@ -52,17 +70,20 @@ const loading = ref(false);
 const copied = ref(false);
 let active: AbortController | undefined;
 
+const formattedSections = computed(() =>
+  Object.entries(document.value?.sections ?? {}).map(([name, value]) => {
+    const text =
+      typeof value === "string" ? value : JSON.stringify(value, null, 2);
+    return { name, text, searchText: `${name}\n${text}`.toLocaleLowerCase() };
+  }),
+);
 const sections = computed(() => {
   const term = search.value.trim().toLocaleLowerCase();
-  return Object.entries(document.value?.sections ?? {}).flatMap(
-    ([name, value]) => {
-      const text =
-        typeof value === "string" ? value : JSON.stringify(value, null, 2);
-      return !term || `${name}\n${text}`.toLocaleLowerCase().includes(term)
-        ? [{ name, text }]
-        : [];
-    },
-  );
+  return term
+    ? formattedSections.value.filter((section) =>
+        section.searchText.includes(term),
+      )
+    : formattedSections.value;
 });
 
 function clear(): void {
@@ -77,7 +98,7 @@ function clear(): void {
 async function load(): Promise<void> {
   clear();
   const entry = entries.value.find(
-    (candidate) => candidate.ref === selected.value,
+    (candidate) => candidate.key === selected.value,
   );
   if (!open.value || !entry) return;
   const controller = new AbortController();
@@ -85,8 +106,7 @@ async function load(): Promise<void> {
   loading.value = true;
   try {
     const result = await readModelInput(
-      entry.runRef,
-      entry.ref,
+      entry.request,
       formed.value,
       controller.signal,
     );
@@ -103,7 +123,7 @@ async function load(): Promise<void> {
 
 function show(): void {
   open.value = true;
-  selected.value = entries.value[0]?.ref ?? "";
+  selected.value = entries.value[0]?.key ?? "";
 }
 
 function close(): void {
@@ -139,7 +159,7 @@ watch(entries, (attempts) => {
   if (
     open.value &&
     selected.value &&
-    !attempts.some((entry) => entry.ref === selected.value)
+    !attempts.some((entry) => entry.key === selected.value)
   )
     close();
 });
@@ -163,11 +183,11 @@ onBeforeUnmount(clear);
           <select v-model="selected">
             <option
               v-for="(entry, index) in entries"
-              :key="entry.ref"
-              :value="entry.ref"
+              :key="entry.key"
+              :value="entry.key"
             >
               {{ dateFormatter.format(new Date(entry.occurredAt)) }} ·
-              {{ $t(`modelMeasurements.${entry.phase}`) }} ·
+              {{ $t(`modelMeasurements.${entry.request.phase}`) }} ·
               {{ entries.length - index }}
             </option>
           </select>
@@ -207,8 +227,8 @@ onBeforeUnmount(clear);
         >
           {{ $t("runtimeSecrets.reauthenticate") }}
         </button>
-        <template v-if="document?.text && !loading">
-          <p>
+        <template v-if="document && !loading">
+          <p v-if="document.text">
             {{
               $t(
                 formed
@@ -220,7 +240,12 @@ onBeforeUnmount(clear);
           <dl class="model-input-inspector__metadata">
             <dt>{{ $t("modelMeasurements.inputInspector.model") }}</dt>
             <dd>
-              {{ document.metadata.provider }} · {{ document.metadata.model }}
+              {{
+                document.metadata.provider === "UNKNOWN"
+                  ? $t("modelMeasurements.unknown")
+                  : document.metadata.provider
+              }}
+              · {{ document.metadata.model }}
             </dd>
             <dt>{{ $t("modelMeasurements.inputInspector.revision") }}</dt>
             <dd>{{ document.metadata.runtimeRevisionRef }}</dd>
@@ -239,38 +264,43 @@ onBeforeUnmount(clear);
               {{ document.metadata.turnRef }}
             </dd>
           </dl>
-          <div class="model-input-inspector__actions">
-            <label
-              ><input v-model="raw" type="checkbox" />
-              {{ $t("modelMeasurements.inputInspector.raw") }}</label
-            >
-            <input
-              v-if="!raw"
-              v-model="search"
-              type="search"
-              :aria-label="$t('modelMeasurements.inputInspector.search')"
-              :placeholder="$t('modelMeasurements.inputInspector.search')"
-            />
-            <button
-              type="button"
-              class="button button--secondary"
-              @click="copy"
-            >
-              {{
-                $t(
-                  copied
-                    ? "modelMeasurements.inputInspector.copied"
-                    : "modelMeasurements.inputInspector.copy",
-                )
-              }}
-            </button>
-          </div>
-          <pre v-if="raw">{{ document.text }}</pre>
-          <template v-else>
-            <details v-for="section in sections" :key="section.name">
-              <summary tabindex="0">{{ section.name }}</summary>
-              <pre>{{ section.text }}</pre>
-            </details>
+          <template v-if="document.text">
+            <div class="model-input-inspector__actions">
+              <label
+                ><input v-model="raw" type="checkbox" />
+                {{ $t("modelMeasurements.inputInspector.raw") }}</label
+              >
+              <input
+                v-if="!raw"
+                v-model="search"
+                type="search"
+                :aria-label="$t('modelMeasurements.inputInspector.search')"
+                :placeholder="$t('modelMeasurements.inputInspector.search')"
+              />
+              <button
+                type="button"
+                class="button button--secondary"
+                @click="copy"
+              >
+                {{
+                  $t(
+                    copied
+                      ? "modelMeasurements.inputInspector.copied"
+                      : "modelMeasurements.inputInspector.copy",
+                  )
+                }}
+              </button>
+            </div>
+            <pre v-if="raw">{{ document.text }}</pre>
+            <template v-else>
+              <p v-if="search.trim() && !sections.length" role="status">
+                {{ $t("modelMeasurements.inputInspector.searchEmpty") }}
+              </p>
+              <details v-for="section in sections" :key="section.name">
+                <summary tabindex="0">{{ section.name }}</summary>
+                <pre>{{ section.text }}</pre>
+              </details>
+            </template>
           </template>
         </template>
       </div>

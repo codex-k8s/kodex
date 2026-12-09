@@ -228,10 +228,14 @@ func formedModelInputPart(item *entity.ModelInputSnapshot, formed []byte, index 
 		return nil, errs.ErrUnavailable
 	}
 	clean, err := json.Marshal(redactFormedPrompt(values))
-	if err != nil || len(clean) > runtimecontract.MaximumModelInputSnapshotBytes {
+	if err != nil {
 		return nil, errs.ErrUnavailable
 	}
 	size := len(clean)
+	if size > runtimecontract.MaximumModelInputSnapshotBytes {
+		item.Status, item.PartCount, item.TotalBytes, item.SHA256 = "SIZE_LIMIT", 0, int64(size), ""
+		return nil, nil
+	}
 	contentDigest := sha256.Sum256(clean)
 	item.Status, item.TotalBytes, item.SHA256 = "CAPTURED", int64(size), hex.EncodeToString(contentDigest[:])
 	item.PartCount = int32((size + runtimecontract.ModelInputSnapshotChunkBytes - 1) / runtimecontract.ModelInputSnapshotChunkBytes)

@@ -11,12 +11,17 @@ export type ModelInputDocument = {
   sections?: Record<string, unknown>;
 };
 
+export type ModelInputRequest = Pick<
+  ModelInputSnapshot,
+  "requestRef" | "phase" | "sessionRef"
+> & { runRef: string; turnRef: string };
+
 export async function readModelInput(
-  runRef: string,
-  requestRef: string,
+  request: ModelInputRequest,
   formed: boolean,
   signal: AbortSignal,
 ): Promise<ModelInputDocument> {
+  const { runRef, requestRef, sessionRef, turnRef, phase } = request;
   const active = requestSignal(signal);
   const readPart = async (partIndex: number) => {
     const response = (
@@ -32,6 +37,9 @@ export async function readModelInput(
     active.throwIfAborted();
     if (
       response.selected?.requestRef !== requestRef ||
+      response.selected.sessionRef !== sessionRef ||
+      response.selected.turnRef !== turnRef ||
+      response.selected.phase !== phase ||
       response.partIndex !== partIndex
     )
       throw new Error("Model input snapshot identity changed");
@@ -58,6 +66,10 @@ export async function readModelInput(
     if (
       entry.metadata.status !== "CAPTURED" ||
       entry.metadata.runtimeRevisionRef !== metadata.runtimeRevisionRef ||
+      entry.metadata.kind !== metadata.kind ||
+      entry.metadata.occurredAt !== metadata.occurredAt ||
+      entry.metadata.provider !== metadata.provider ||
+      entry.metadata.model !== metadata.model ||
       entry.metadata.sha256 !== sha256 ||
       entry.metadata.totalBytes !== totalBytes ||
       entry.metadata.partCount !== partCount ||

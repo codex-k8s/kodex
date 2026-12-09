@@ -6,7 +6,8 @@ SELECT m.request_ref, m.phase, m.request_kind,
              AND same.request_ref = m.request_ref
        ) <> m.part_count THEN 'INCOMPLETE' ELSE m.capture_status END,
        m.occurred_at, revision.ref, session.ref, COALESCE(turn.ref, ''),
-       revision.provider, revision.model, m.part_count, m.total_bytes, m.content_sha256,
+       COALESCE(NULLIF(revision.safe_snapshot #>> '{modelProvider,provider_id}', ''), 'UNKNOWN'),
+       revision.model, m.part_count, m.total_bytes, m.content_sha256,
        CASE WHEN @request_ref <> '' AND NOT @formed::boolean THEN selected.content ELSE NULL END,
        CASE WHEN @request_ref <> '' AND @formed::boolean THEN (
            SELECT jsonb_object_agg(entry.key, entry.value)

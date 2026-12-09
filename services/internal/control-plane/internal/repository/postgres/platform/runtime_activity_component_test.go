@@ -255,7 +255,7 @@ func verifyDiagnosticModelInput(t *testing.T, ctx context.Context, service *serv
 		t.Fatalf("second diagnostic part was rejected: %v", err)
 	}
 	read, err = service.GetRunModelInputs(ctx, owner, filter)
-	if err != nil || read.Selected == nil || read.Selected.Status != "CAPTURED" || !bytes.Equal(read.Part, payload[:runtimecontract.ModelInputSnapshotChunkBytes]) {
+	if err != nil || read.Selected == nil || read.Selected.Status != "CAPTURED" || read.Selected.Provider != "synthetic" || read.Selected.Model != "gpt-5" || !bytes.Equal(read.Part, payload[:runtimecontract.ModelInputSnapshotChunkBytes]) {
 		t.Fatalf("captured diagnostic first part was unavailable: %v", err)
 	}
 	filter.PartIndex = 1
