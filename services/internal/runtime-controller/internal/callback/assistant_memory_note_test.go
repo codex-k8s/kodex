@@ -2,6 +2,7 @@ package callback
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -20,9 +21,32 @@ func TestProjectAssistantMemoryNoteScope(t *testing.T) {
 		!assistantConfigurationParametersAllowed(project, createProjectAssistantMemoryNote, fields) {
 		t.Fatal("exact project assistant memory note is unavailable")
 	}
+	selection := map[string]any{"operation_types": []any{createProjectAssistantMemoryNote}}
+	catalog, err := configurationCatalog(project, selection)
+	if err != nil {
+		t.Fatal("project assistant could not discover its memory note schema", err)
+	}
+	schemas := catalog.(map[string]any)["operation_schemas"].([]map[string]any)
+	if len(schemas) != 1 || assistantSchemaType(schemas[0]) != createProjectAssistantMemoryNote {
+		t.Fatal("catalog returned another operation")
+	}
+	parameters := schemas[0]["properties"].(map[string]any)["parameters"]
+	expected := map[string]any{
+		"type": "object", "additionalProperties": false,
+		"required": []string{"agentRef", "noteTitle", "note", "retentionUntil"},
+		"properties": map[string]any{
+			"agentRef":       map[string]any{"type": "string", "enum": []string{project.AgentRef}},
+			"noteTitle":      map[string]any{"type": "string", "minLength": 1, "maxLength": 160},
+			"note":           map[string]any{"type": "string", "minLength": 1, "maxLength": 8000},
+			"retentionUntil": map[string]any{"type": "string", "format": "date-time"},
+		},
+	}
+	if !reflect.DeepEqual(parameters, expected) {
+		t.Fatal("project memory note catalog changed its closed parameters")
+	}
 	client := &scopedAssistantPlanClient{}
 	server := &Server{config: Config{RequestTimeout: time.Second}, control: &controlplaneclient.Client{Runtime: client}}
-	_, err := server.proposeAssistantPlan(t.Context(), project, map[string]any{"summary": "Synthetic note", "operations": []any{map[string]any{
+	_, err = server.proposeAssistantPlan(t.Context(), project, map[string]any{"summary": "Synthetic note", "operations": []any{map[string]any{
 		"type": createProjectAssistantMemoryNote, "title": "Remember note", "parameters": fields, "expectedVersion": 99,
 	}}}, json.RawMessage(`1`))
 	if err != nil || len(client.requests) != 1 || len(client.requests[0].Operations) != 1 {
@@ -38,10 +62,14 @@ func TestProjectAssistantMemoryNoteScope(t *testing.T) {
 		{AgentRef: project.AgentRef, ProjectRef: project.ProjectRef},
 		{AgentRef: project.AgentRef, AssistantScope: runtimecontract.AssistantScopeSystem, ProjectRef: project.ProjectRef},
 		{AgentRef: project.AgentRef, AssistantScope: runtimecontract.AssistantScopeProject},
+		{AssistantScope: runtimecontract.AssistantScopeProject, ProjectRef: project.ProjectRef},
 	} {
 		if slices.Contains(assistantOperationTypes(input), createProjectAssistantMemoryNote) ||
 			assistantConfigurationParametersAllowed(input, createProjectAssistantMemoryNote, fields) {
 			t.Fatal("memory note operation escaped the exact project assistant scope")
+		}
+		if _, err := configurationCatalog(input, selection); err == nil {
+			t.Fatal("ineligible scope could request the memory note schema")
 		}
 	}
 	for key, value := range map[string]any{"agentRef": "agt_foreign123", "sourceRunRef": "run_foreign123", "note": strings.Repeat("я", 4001), "retentionUntil": "tomorrow"} {
