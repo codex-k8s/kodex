@@ -19,7 +19,7 @@ import {
   UserRound,
   Wrench,
 } from "@lucide/vue";
-import { computed, nextTick, onMounted, ref, useId, watch } from "vue";
+import { computed, inject, nextTick, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import {
@@ -48,6 +48,8 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import ResultFileCard from "@/features/files/ResultFileCard.vue";
 import ChatMessageAttachments from "@/features/files/ChatMessageAttachments.vue";
+import { chatAgentAvatarLookup } from "@/shared/lib/avatar";
+import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import SafeStructuredData from "@/shared/ui/SafeStructuredData.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
@@ -82,7 +84,23 @@ const emit = defineEmits<{
   clarifyMessage: [message: WorkMessage];
 }>();
 const { locale, n, t } = useI18n();
+const chatAvatarUrl = inject(chatAgentAvatarLookup, () => undefined);
 const serverMessage = useServerMessage();
+function showAuthorAvatar(item: RunActivityItem): boolean {
+  return (
+    props.conversation === true &&
+    !item.toolCall &&
+    (item.kind === "initiator" ||
+      item.kind === "agent" ||
+      Boolean(item.workMessage))
+  );
+}
+function authorContext(item: RunActivityItem): string | undefined {
+  const prefix = `${item.actor} · `;
+  return item.contextLabel?.startsWith(prefix)
+    ? item.contextLabel.slice(prefix.length)
+    : item.contextLabel;
+}
 const activeItemId = computed(() =>
   props.activeItemId === undefined
     ? activeTranscriptItemId(props.items, props.closedExecutionKeys)
@@ -905,11 +923,23 @@ function time(value: string): string {
                 <span
                   v-if="!item.artifact && !compactServiceRow(item)"
                   class="run-activity-item__icon"
+                  :class="{
+                    'run-activity-item__icon--avatar': showAuthorAvatar(item),
+                  }"
                   aria-hidden="true"
                 >
+                  <ChatAvatar
+                    v-if="showAuthorAvatar(item)"
+                    :name="item.actor || $t('runs.platformActor')"
+                    :image-url="
+                      item.avatarAgentRef
+                        ? chatAvatarUrl(item.avatarAgentRef)
+                        : undefined
+                    "
+                  />
                   <component
                     :is="toolIcon(item)"
-                    v-if="item.toolCall"
+                    v-else-if="item.toolCall"
                     :size="17"
                   />
                   <UserRound
@@ -938,7 +968,7 @@ function time(value: string): string {
                       v-if="
                         item.contextLabel && item.contextLabel !== item.actor
                       "
-                      >{{ item.contextLabel }}</span
+                      >{{ authorContext(item) }}</span
                     >
                     <span v-if="item.phase" class="run-transcript__phase">{{
                       $t(`runs.messagePhases.${item.phase}`)
@@ -1577,6 +1607,21 @@ function time(value: string): string {
   border-radius: 50%;
   background: var(--panel);
   color: var(--muted);
+}
+.run-transcript--conversation
+  .run-activity-item:has(.run-activity-item__icon--avatar) {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.run-transcript--conversation
+  .run-activity-item--initiator:has(.run-activity-item__icon--avatar) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.run-activity-item__icon--avatar {
+  --chat-avatar-size: 32px;
+  align-self: end;
+  width: auto;
+  height: auto;
+  background: transparent;
 }
 .run-activity-item__content {
   min-width: 0;

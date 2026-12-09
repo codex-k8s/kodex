@@ -4,6 +4,7 @@ import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import PromptTargetPreview from "@/features/agents/detail/PromptTargetPreview.vue";
 import type { PromptTarget } from "@/features/agents/detail/prompt-context";
 import {
+  Bell,
   Bot,
   ChevronDown,
   Files,
@@ -69,6 +70,7 @@ import { runPath } from "@/shared/routes";
 import { idempotencyKey } from "@/shared/api/mutation";
 import { tabOwnerKey, tabString, useTabValue } from "@/shared/lib/tab-state";
 import ChatComposer from "@/shared/ui/ChatComposer.vue";
+import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import AttachmentComposer from "@/shared/ui/AttachmentComposer.vue";
@@ -345,6 +347,7 @@ const selectedArtifactItems = ref<Artifact[]>([]);
 const selectedSession = ref<Run>();
 const attachmentComposer = ref<AttachmentComposerHandle>();
 const attachmentHeading = ref<HTMLElement>();
+const chatMessageField = ref<{ focus: () => void }>();
 const attachmentState = ref<AttachmentComposerState>({
   count: 0,
   uploadedCount: 0,
@@ -511,6 +514,11 @@ const selectedWorkflow = computed(() =>
     ? (selectedTarget.value as Workflow | undefined)
     : undefined,
 );
+const chatTargetImage = computed(() => {
+  if (selectedWorkflow.value) return selectedWorkflow.value.iconContentPath;
+  const avatar = (selectedTarget.value as Agent | undefined)?.avatar;
+  return avatar?.source === "ARTIFACT" ? avatar.contentPath : undefined;
+});
 const coordinatorName = computed(() => {
   const agent =
     platform.agents[selectedWorkflow.value?.coordinatorAgentRef ?? ""];
@@ -613,6 +621,12 @@ const canSubmit = computed(
     (attachmentState.value.count === 0 || targetSupportsFiles.value) &&
     (sessionMode.value === "NEW" || Boolean(form.sessionRef)),
 );
+function submitChatOnEnter(event: KeyboardEvent): void {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  if (event.target instanceof HTMLTextAreaElement)
+    event.target.form?.requestSubmit();
+}
 
 const artifactLoader = computed(() =>
   createArtifactPickerLoader(projectRef.value),
@@ -704,7 +718,8 @@ function clearInputFiles(): void {
 async function removeUnavailableInputFiles(): Promise<void> {
   clearInputFiles();
   await nextTick();
-  attachmentHeading.value?.focus();
+  if (chatLaunch.value) chatMessageField.value?.focus();
+  else attachmentHeading.value?.focus();
 }
 
 function resetTargetContext(): void {
@@ -937,7 +952,12 @@ watch(
   },
 );
 watch(
-  [projectRef, () => route.query.targetType, () => route.query.targetRef],
+  [
+    projectRef,
+    chatLaunch,
+    () => route.query.targetType,
+    () => route.query.targetRef,
+  ],
   () => {
     void load();
   },
@@ -957,19 +977,36 @@ watch(
 
 <template>
   <PageFrame
+    :class="{ 'new-run-chat': chatLaunch }"
     :title="
       chatLaunch ? (selectedTarget?.name ?? $t('runs.new')) : $t('runs.new')
     "
     :subtitle="chatLaunch ? project?.name : $t('runs.newRun.subtitle')"
   >
+    <template v-if="chatLaunch && selectedTarget" #avatar>
+      <ChatAvatar
+        class="new-run-chat__avatar"
+        :name="selectedTarget.name"
+        :image-url="chatTargetImage"
+      />
+    </template>
     <AsyncState
       :loading="platform.loading.project && !project"
       :problem="project ? undefined : platform.problems.project"
       @retry="load"
     >
-      <form v-if="canLaunch" class="new-run-layout" @submit.prevent="submit">
+      <form
+        v-if="canLaunch"
+        class="new-run-layout"
+        :class="{
+          'new-run-layout--chat': chatLaunch,
+          'new-run-layout--workflow': chatLaunch && selectedWorkflow,
+        }"
+        @submit.prevent="submit"
+      >
         <div class="new-run-main">
           <div
+            v-if="!chatLaunch"
             class="project-context"
             role="group"
             :aria-label="$t('runs.newRun.projectContextLabel')"
@@ -988,6 +1025,7 @@ watch(
           </div>
 
           <section
+            v-if="!chatLaunch"
             class="panel new-run-section"
             aria-labelledby="new-run-target-title"
           >
@@ -1088,16 +1126,7 @@ watch(
                   {{ $t("runs.task") }}
                   <span class="required-mark" aria-hidden="true">*</span>
                 </span>
-                <ChatComposer
-                  v-if="chatLaunch"
-                  v-model="form.task"
-                  :name="`${fieldNamePrefix}-message`"
-                  :label="$t('runs.task')"
-                  :maxlength="32768"
-                  :disabled="busy"
-                />
                 <VoiceTextarea
-                  v-else
                   v-model="form.task"
                   required
                   maxlength="32768"
@@ -1203,6 +1232,7 @@ watch(
 
           <div class="new-run-two-column">
             <section
+              v-if="!chatLaunch"
               class="panel new-run-section"
               aria-labelledby="new-run-session-title"
             >
@@ -1240,11 +1270,20 @@ watch(
               </div>
             </section>
 
-            <section
+            <component
+              :is="chatLaunch ? 'details' : 'section'"
               class="panel new-run-section new-run-section--notifications"
               aria-labelledby="new-run-notifications-title"
             >
-              <header class="section-heading">
+              <summary
+                v-if="chatLaunch"
+                id="new-run-notifications-title"
+                class="new-run-chat__notification-button"
+              >
+                <Bell :size="17" aria-hidden="true" />
+                {{ $t("runs.notifications") }}
+              </summary>
+              <header v-else class="section-heading">
                 <h2 id="new-run-notifications-title">
                   {{ $t("runs.notifications") }}
                 </h2>
@@ -1289,10 +1328,11 @@ watch(
                   {{ $t("vfs.refresh") }}
                 </button>
               </div>
-            </section>
+            </component>
           </div>
 
           <section
+            v-if="!chatLaunch"
             class="panel new-run-section"
             aria-labelledby="new-run-files-title"
           >
@@ -1342,8 +1382,6 @@ watch(
               v-show="targetSupportsFiles"
               ref="attachmentComposer"
               :key="launchContext()"
-              :draft-owner="chatLaunch ? launchOwner() : undefined"
-              :draft-context="chatLaunch ? launchContext() : undefined"
               :purpose="attachmentPurpose"
               :project-ref="projectRef"
               :external-selections="attachmentSelections"
@@ -1388,11 +1426,16 @@ watch(
           />
         </div>
 
-        <aside
+        <component
+          v-if="!chatLaunch || selectedWorkflow"
+          :is="chatLaunch ? 'details' : 'aside'"
           class="panel launch-summary"
           aria-labelledby="new-run-summary-title"
         >
-          <header class="section-heading">
+          <summary v-if="chatLaunch" id="new-run-summary-title">
+            {{ $t("runs.launchSummary") }}
+          </summary>
+          <header v-else class="section-heading">
             <h2 id="new-run-summary-title">{{ $t("runs.launchSummary") }}</h2>
           </header>
           <dl>
@@ -1408,7 +1451,7 @@ watch(
               <dt>{{ $t("workflows.coordinator") }}</dt>
               <dd>{{ coordinatorName ?? $t("common.noData") }}</dd>
             </div>
-            <div v-if="sessionMode === 'NEW'">
+            <div v-if="!chatLaunch && sessionMode === 'NEW'">
               <dt>{{ $t("runs.runTitle") }}</dt>
               <dd>
                 {{ form.title || $t("runs.newRun.titleWillBeSuggested") }}
@@ -1450,7 +1493,7 @@ watch(
                 <template v-else>{{ attachmentState.count }}</template>
               </dd>
             </div>
-            <div>
+            <div v-if="!chatLaunch">
               <dt>{{ $t("runs.sessionPolicy") }}</dt>
               <dd>
                 <template v-if="sessionMode === 'NEW'">
@@ -1466,10 +1509,10 @@ watch(
               <dd>{{ notificationSummary }}</dd>
             </div>
           </dl>
-          <p class="launch-summary__authority">
+          <p v-if="!chatLaunch" class="launch-summary__authority">
             {{ $t("runs.newRun.authorityHint") }}
           </p>
-          <div class="launch-summary__actions">
+          <div v-if="!chatLaunch" class="launch-summary__actions">
             <button
               class="button button--primary button--large"
               type="submit"
@@ -1485,7 +1528,66 @@ watch(
               {{ $t("common.cancel") }}
             </RouterLink>
           </div>
-        </aside>
+        </component>
+        <footer v-if="chatLaunch" class="new-run-chat__composer">
+          <ChatComposer
+            ref="chatMessageField"
+            v-model="form.task"
+            :name="`${fieldNamePrefix}-message`"
+            :label="$t('runs.task')"
+            :placeholder="$t('runs.newRun.taskPlaceholder')"
+            :maxlength="32768"
+            :disabled="busy"
+            :send-label="$t('common.send')"
+            :send-disabled="!canSubmit"
+            send-type="submit"
+            @keydown="submitChatOnEnter"
+          >
+            <template #attachments>
+              <div
+                v-show="targetSupportsFiles"
+                class="new-run-chat__attachments"
+              >
+                <AttachmentComposer
+                  ref="attachmentComposer"
+                  :key="launchContext()"
+                  :draft-owner="launchOwner()"
+                  :draft-context="launchContext()"
+                  :purpose="attachmentPurpose"
+                  :project-ref="projectRef"
+                  :external-selections="attachmentSelections"
+                  :disabled="busy || !targetSupportsFiles"
+                  compact
+                  @change="attachmentState = $event"
+                  @detach-external="detachSelectedArtifact"
+                />
+                <button
+                  type="button"
+                  class="button"
+                  :disabled="busy"
+                  @click="filePickerOpen = true"
+                >
+                  <Files :size="17" aria-hidden="true" />
+                  {{ $t("runs.newRun.files.choose") }}
+                </button>
+              </div>
+              <ProblemNotice
+                v-if="attachmentEligibilityProblem"
+                :problem="attachmentEligibilityProblem"
+                @retry="attachmentEligibilityReload++"
+              />
+              <button
+                v-if="!targetSupportsFiles && attachmentState.count"
+                class="button"
+                type="button"
+                :disabled="busy"
+                @click="removeUnavailableInputFiles"
+              >
+                {{ $t("runs.removeInputFiles") }}
+              </button>
+            </template>
+          </ChatComposer>
+        </footer>
       </form>
 
       <section v-else class="empty-state" role="status">
@@ -1530,6 +1632,102 @@ watch(
   display: grid;
   min-width: 0;
   gap: 14px;
+}
+.new-run-chat {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  background: var(--surface);
+}
+.new-run-chat :deep(.page-header) {
+  display: flex;
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px var(--page-frame-gutter);
+  border-bottom: 1px solid var(--border);
+}
+.new-run-chat :deep(.page-header h1) {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.new-run-chat :deep(.page-header__actions:empty) {
+  display: none;
+}
+.new-run-chat__avatar {
+  --chat-avatar-size: 40px;
+}
+.new-run-layout.new-run-layout--chat {
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  align-items: stretch;
+  gap: 0;
+  overflow: hidden;
+}
+.new-run-layout--chat .new-run-main {
+  align-content: start;
+  min-height: 0;
+  padding: 14px var(--page-frame-gutter);
+  overflow: auto;
+}
+.new-run-layout--chat .new-run-two-column {
+  grid-template-columns: minmax(0, 1fr);
+}
+.new-run-layout--chat .new-run-section--notifications {
+  display: block;
+  justify-self: end;
+  max-width: min(100%, 400px);
+  padding: 8px 12px;
+}
+.new-run-layout--chat details[open] > summary {
+  margin-bottom: 8px;
+}
+.new-run-chat__notification-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.new-run-layout.new-run-layout--workflow {
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 30%);
+}
+.new-run-layout--chat .launch-summary {
+  position: static;
+  display: block;
+  align-self: start;
+  max-height: 100%;
+  margin: 14px var(--page-frame-gutter) 0 0;
+  overflow: auto;
+}
+.new-run-layout--chat .launch-summary summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.new-run-chat__composer {
+  min-width: 0;
+  grid-column: 1 / -1;
+  padding: 10px var(--page-frame-gutter) 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.new-run-chat__attachments {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+@media (max-width: 900px) {
+  .new-run-layout.new-run-layout--workflow {
+    grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr);
+  }
+  .new-run-layout--chat .launch-summary {
+    max-height: 25dvh;
+    margin: 0 var(--page-frame-gutter) 8px;
+  }
 }
 .project-context {
   display: flex;

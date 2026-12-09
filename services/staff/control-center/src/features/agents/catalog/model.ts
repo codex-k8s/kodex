@@ -1,4 +1,7 @@
 import type { Agent } from "@/shared/api/generated/openapi/types.gen";
+import { avatarInitials, avatarTone } from "@/shared/lib/avatar";
+
+export { avatarInitials as agentInitials, avatarTone as agentAvatarTone };
 
 export type AgentStatusTone = "success" | "accent" | "neutral";
 
@@ -21,23 +24,6 @@ export interface AgentCatalogItem {
   currentActivity?: string;
   currentRunRef?: string;
   updatedAt: string;
-}
-
-export function agentInitials(name: string): string {
-  const words = name.trim().split(/\s+/u).filter(Boolean);
-  if (words.length === 0) return "AI";
-  return words
-    .slice(0, 2)
-    .map((word) => Array.from(word)[0] ?? "")
-    .join("")
-    .toLocaleUpperCase("ru-RU");
-}
-
-export function agentAvatarTone(seed: string): number {
-  let hash = 0;
-  for (const character of seed)
-    hash = (hash * 31 + (character.codePointAt(0) ?? 0)) | 0;
-  return Math.abs(hash) % 6;
 }
 
 export function sameOriginAvatarUrl(value?: string): string | undefined {
@@ -68,8 +54,8 @@ export function toAgentCatalogItem(agent: Agent): AgentCatalogItem {
     avatarUrl: sameOriginAvatarUrl(
       agent.avatar?.contentPath ?? agent.avatarUrl,
     ),
-    initials: agentInitials(agent.name),
-    avatarTone: agentAvatarTone(agent.ref || agent.name),
+    initials: avatarInitials(agent.name),
+    avatarTone: avatarTone(agent.ref || agent.name),
     runtimeName: agent.runtimeName,
     runtimeProvider: agent.runtimeProvider,
     runtimeModel: agent.runtimeModel,
