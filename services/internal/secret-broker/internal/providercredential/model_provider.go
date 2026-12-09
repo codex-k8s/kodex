@@ -78,10 +78,12 @@ func newGatewayCatalogHTTPClient(config runtimecontract.ModelProviderConfigurati
 }
 
 // observeGatewayCatalog intersects bounded remote availability with deployment-approved model IDs.
-// Operator token ceilings are not advertised as remotely verified capabilities; reasoning stays unsupported.
+// Operator token ceilings are not advertised as remotely verified capabilities. Reasoning options are
+// limited to provider routes and models that Kodex has qualified.
 // Unselected remote aliases are discarded before validating matching IDs; approved duplicates still reject the complete observation.
 // observeGatewayCatalog пересекает bounded remote availability с deployment-approved model IDs.
-// Operator token ceilings не выдаются за remote capabilities; reasoning остаётся unsupported.
+// Operator token ceilings не выдаются за remote capabilities. Режимы рассуждения ограничены
+// маршрутами и моделями, проверенными Kodex.
 // Невыбранные remote aliases отбрасываются до проверки совпавших IDs; повторы разрешённой модели отклоняют всё наблюдение.
 func (service *Service) observeGatewayCatalog(ctx context.Context, definitionKey string, raw []byte) (ModelCatalog, error) {
 	config := service.configuredModelProvider(definitionKey)
@@ -149,8 +151,23 @@ func (service *Service) observeGatewayCatalog(ctx context.Context, definitionKey
 	models := []CatalogModel{}
 	for _, item := range config.Models {
 		if ids[item.ID] {
-			models = append(models, CatalogModel{ID: item.ID})
+			models = append(models, qualifiedGatewayModel(*config, item.ID))
 		}
 	}
 	return ModelCatalog{ObservedAt: time.Now().UTC(), Source: CatalogRemoteAPI, Failure: CatalogFailureNone, Models: models}, nil
+}
+
+// qualifiedGatewayModel advertises the reasoning preferences supported by Kodex only for the
+// direct Z.ai Coding Plan Chat Completions route. A listing determines presence, not capabilities.
+// qualifiedGatewayModel указывает поддержанные Kodex настройки рассуждения только для прямого
+// маршрута Z.ai Coding Plan Chat Completions. Листинг подтверждает наличие модели, а не возможности.
+func qualifiedGatewayModel(config runtimecontract.ModelProviderConfiguration, modelID string) CatalogModel {
+	model := CatalogModel{ID: modelID}
+	if config.ProviderID == "zai-coding-plan" && config.BaseURL == "https://api.z.ai/api/coding/paas/v4" &&
+		config.API == runtimecontract.ModelAPIChatCompletions && config.RouteKind == "DIRECT" &&
+		(modelID == "glm-5.3" || modelID == "glm-5.3-flash") {
+		model.DefaultReasoningEffort = "high"
+		model.ReasoningEfforts = []string{"low", "high"}
+	}
+	return model
 }

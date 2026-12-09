@@ -6,12 +6,47 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	kubernetesstore "github.com/codex-k8s/kodex/services/internal/secret-broker/internal/kubernetes"
 )
+
+// TestGatewayModelReasoningRequiresExactQualifiedRoute checks both enabled aliases and keeps
+// lookalike or incompatible provider configurations outside the advertised reasoning profile.
+// TestGatewayModelReasoningRequiresExactQualifiedRoute проверяет обе модели и исключает похожие
+// или несовместимые конфигурации из поддержанного профиля рассуждения.
+func TestGatewayModelReasoningRequiresExactQualifiedRoute(t *testing.T) {
+	config := runtimecontract.ModelProviderConfiguration{
+		ProviderID: "zai-coding-plan", BaseURL: "https://api.z.ai/api/coding/paas/v4",
+		RouteKind: "DIRECT", API: runtimecontract.ModelAPIChatCompletions,
+	}
+	for _, id := range []string{"glm-5.3", "glm-5.3-flash"} {
+		model := qualifiedGatewayModel(config, id)
+		if model.ID != id || model.DefaultReasoningEffort != "high" || !slices.Equal(model.ReasoningEfforts, []string{"low", "high"}) {
+			t.Fatalf("qualified Coding Plan alias %s lost its reasoning preferences", id)
+		}
+	}
+	if model := qualifiedGatewayModel(config, "glm-5.1"); model.DefaultReasoningEffort != "" || len(model.ReasoningEfforts) != 0 {
+		t.Fatal("an unqualified model inherited reasoning preferences")
+	}
+	for _, change := range []func(*runtimecontract.ModelProviderConfiguration){
+		func(test *runtimecontract.ModelProviderConfiguration) { test.ProviderID = "other-gateway" },
+		func(test *runtimecontract.ModelProviderConfiguration) {
+			test.BaseURL = "https://gateway.example.invalid/v1"
+		},
+		func(test *runtimecontract.ModelProviderConfiguration) { test.RouteKind = "LITELLM" },
+		func(test *runtimecontract.ModelProviderConfiguration) { test.API = runtimecontract.ModelAPIResponses },
+	} {
+		test := config
+		change(&test)
+		if model := qualifiedGatewayModel(test, "glm-5.3"); model.DefaultReasoningEffort != "" || len(model.ReasoningEfforts) != 0 {
+			t.Fatal("an unqualified route inherited reasoning preferences")
+		}
+	}
+}
 
 // TestGatewayCatalogServiceIntersectsApprovedModelsBeforeAliasValidation exercises the real credential service and HTTP parser with unrelated aliases, approved duplicates and malformed/partial bounded responses; it never invents capabilities or issues an inference request.
 // TestGatewayCatalogServiceIntersectsApprovedModelsBeforeAliasValidation проверяет реальный credential service и HTTP parser с посторонними aliases, повторами approved модели и неверными/неполными bounded ответами; capabilities не выдумываются, inference не вызывается.
