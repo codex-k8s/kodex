@@ -378,7 +378,11 @@ async function openConfiguredDefinition(key: string): Promise<void> {
         controller.signal,
         100,
       );
-      if (controller.signal.aborted || !canCreate.value) return;
+      if (
+        controller.signal.aborted ||
+        !pageAllowsAccountCreation(pageNextActions.value)
+      )
+        return;
       const definition = page.items.find((item) => item.key === key);
       if (definition?.available) {
         openCreate(definition);
