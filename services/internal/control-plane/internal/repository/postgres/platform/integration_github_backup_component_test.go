@@ -89,7 +89,7 @@ func TestIntegrationGitHubBackupSchemaProofComponent(t *testing.T) {
 		filename, profile, catalogField = "integration-resource-policies-backup-migration-postcondition.sql", "INTEGRATION_RESOURCE_POLICIES_BACKUP_V2", "integrationPolicyFunctions"
 	case 20261108000100:
 		filename, profile, catalogField = "authority-proof-counter-backup-migration-postcondition.sql", "AUTHORITY_PROOF_COUNTER_BACKUP_V1", "githubPRCatalog"
-	case workflowFileProvenanceFixtureVersion, runtimeImagePurgeFixtureVersion:
+	case workflowFileProvenanceFixtureVersion, currentWorkspaceFixtureVersion:
 		applyCanonicalBackupFixtureACL(t, ctx, admin)
 		filename, profile, catalogField = "workflow-file-provenance-backup-migration.sql", "WORKFLOW_FILE_PROVENANCE_BACKUP_051", "schemaMatches"
 	}
