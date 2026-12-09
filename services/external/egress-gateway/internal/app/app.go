@@ -66,11 +66,8 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) error {
 	if policyErr != nil {
 		return runTechnicalOnly(lifecycle, shutdownBase, config, newInvalidPolicyState(readiness, metrics, business), metrics, business)
 	}
-	if config.Mode == "clamav" {
-		destinations := activePolicy.Destinations()
-		if len(destinations) != 1 || destinations[0] != (policy.Destination{Hostname: "database.clamav.net", Port: 443}) {
-			return runTechnicalOnly(lifecycle, shutdownBase, config, newInvalidPolicyState(readiness, metrics, business), metrics, business)
-		}
+	if config.Mode == "clamav" && !validClamAVDestinations(activePolicy.Destinations()) {
+		return runTechnicalOnly(lifecycle, shutdownBase, config, newInvalidPolicyState(readiness, metrics, business), metrics, business)
 	}
 	if config.Mode != "clamav" {
 		if _, err := activePolicy.ForProfile(policy.STTProfileName); err != nil {
@@ -90,8 +87,22 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) error {
 	return runActive(lifecycle, shutdownBase, config, activePolicy, servers, readiness, metrics, business)
 }
 
-// runSingleDestination serves only the signed scanner database destination.
-// runSingleDestination обслуживает только подписанный источник баз сканера;
+// validClamAVDestinations restricts this dedicated listener to a small policy-pinned HTTPS allowlist.
+// validClamAVDestinations ограничивает выделенный listener небольшим HTTPS-списком из закреплённой политики.
+func validClamAVDestinations(destinations []policy.Destination) bool {
+	if len(destinations) == 0 || len(destinations) > 16 {
+		return false
+	}
+	for _, destination := range destinations {
+		if destination.Port != 443 {
+			return false
+		}
+	}
+	return true
+}
+
+// runSingleDestination serves only the pinned destinations for signed scanner databases.
+// runSingleDestination обслуживает только закреплённые источники подписанных баз сканера;
 // прочие listeners и динамические policy этой нагрузке не принадлежат.
 func runSingleDestination(
 	lifecycle, shutdownBase context.Context,

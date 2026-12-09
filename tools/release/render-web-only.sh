@@ -30,7 +30,7 @@ usage() {
     '  [--ssh-identity-upload-configuration <json> --ssh-identity-upload-configuration-sha256 <64-hex>; optional direct TLS upload]' \
     '  [--ssh-qualification <json> --ssh-qualification-sha256 <64-hex>; optional pinned operator target qualification]' \
     '  [--disable-observability; exporters only]' \
-    '  [--clamav-storage-profile shared-rwx|node-local-rwo; default shared-rwx]' \
+    '  [--clamav-storage-profile shared-rwx|node-local-rwo; default shared-rwx] [--clamav-mirrors URL[,URL...]]' \
     '  [--session-workspace-profile disabled|SESSION_WORKSPACE_V2; default disabled]' \
     '  [--image-admission-memory-profile default|bounded-2g; default default]' \
     '  [--clamav-mode enabled|disabled; default enabled]' \
@@ -84,6 +84,7 @@ oidc_pod_component=""
 oidc_target_port=""
 disable_observability=false
 clamav_mode=enabled
+clamav_mirrors=""
 clamav_storage_profile=shared-rwx
 image_admission_memory_profile=default
 session_workspace_profile=disabled
@@ -137,6 +138,7 @@ while (($# > 0)); do
     --clamav-storage-profile) clamav_storage_profile="${2:-}"; shift 2 ;;
     --session-workspace-profile) session_workspace_profile="${2:-}"; shift 2 ;;
     --image-admission-memory-profile) image_admission_memory_profile="${2:-}"; shift 2 ;;
+    --clamav-mirrors) clamav_mirrors="${2:-}"; shift 2 ;;
     --clamav-mode) clamav_mode="${2:-}"; shift 2 ;;
     --artifact-antivirus-mode) artifact_antivirus_mode="${2:-}"; shift 2 ;;
     --disable-monitoring-resources) disable_monitoring_resources=true; shift ;;
@@ -913,8 +915,8 @@ python3 "$repository_root/tools/install/image_policy_inputs.py" --render "$outpu
   fail 'image policy inputs render rejected'
 
 # Имя и аннотация Job ClamAV закрепляют шаблон CronJob после всех преобразований.
-if [[ "$clamav_mode" == disabled || "$artifact_antivirus_mode" == disabled || "$clamav_storage_profile" != shared-rwx ]]; then
-  python3 "$repository_root/tools/install/clamav_profile.py" --render "$output" --mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --storage-profile "$clamav_storage_profile"
+if [[ "$clamav_mode" == disabled || "$artifact_antivirus_mode" == disabled || "$clamav_storage_profile" != shared-rwx || -n "$clamav_mirrors" ]]; then
+  python3 "$repository_root/tools/install/clamav_profile.py" --render "$output" --mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --storage-profile "$clamav_storage_profile" --mirrors "$clamav_mirrors"
 fi
 
 printf 'Web-only render created: %s\n' "$output"

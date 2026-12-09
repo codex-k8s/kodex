@@ -78,17 +78,89 @@ def local_storage(resources):
     metadata.setdefault('labels', {}).update({'app.kubernetes.io/part-of':'kodex','app.kubernetes.io/name':'clamav-db-updater'})
     metadata.setdefault('annotations', {})[BOOTSTRAP_ANNOTATION] = fingerprint
     job = dict(apiVersion='batch/v1',kind='Job',metadata=metadata,spec=copy.deepcopy(template['spec']))
+    # Начальная загрузка использует заданный установщиком источник, даже если PVC пуст,
+    # а ранее сохранённое владельцем зеркало отсутствует в новом списке.
+    for container in job['spec']['template']['spec']['containers']:
+        if 'env' in container:
+            container['env'] = [entry for entry in container['env'] if entry['name'] != 'KODEX_CLAMAV_UI_MIRRORS']
     require(not bootstrap_jobs or bootstrap_jobs == [job], 'EXACT_CLAMAV_BOOTSTRAP_REQUIRED')
     if not bootstrap_jobs:resources.append(job)
     return resources
 
 
-def transform(resources, mode='enabled', artifact_mode='required', storage_profile='shared-rwx'):
+def mirror_projection(resources, mirrors):
+    """Материализует список владельца инфраструктуры и общий bootstrap для загрузчика и шлюза."""
+    urls = mirrors.split(',')
+    require(1 <= len(urls) <= 16 and len(set(urls)) == len(urls), 'CLAMAV_MIRROR_LIST_REJECTED')
+    hosts = []
+    for url in urls:
+        match = re.fullmatch(r'https://([a-z0-9.-]+)((?:/[A-Za-z0-9._~-]+)*)', url)
+        require(len(url) <= 512 and match is not None, 'CLAMAV_MIRROR_URL_REJECTED')
+        host, path = match.groups()
+        labels = host.split('.')
+        require(len(host) <= 253 and len(labels) >= 2 and not all(s.isdigit() for s in labels)
+                and all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', s) for s in labels)
+                and not {'.', '..'} & set(path.split('/')), 'CLAMAV_MIRROR_URL_REJECTED')
+        hosts.append(host)
+
+    control = one(resources, 'Deployment', 'control-plane')
+    updater = one(resources, 'CronJob', 'clamav-db-updater')
+    gateway = one(resources, 'Deployment', 'clamav-egress-gateway')
+    updater_map = one(resources, 'ConfigMap', 'clamav-db-updater-config')
+    policy_map = one(resources, 'ConfigMap', 'clamav-egress-policy')
+    template = updater['spec']['jobTemplate']['spec']['template']
+    clients = [c for c in control['spec']['template']['spec']['containers'] if c['name'] == 'control-plane']
+    require(len(clients) == 1, 'EXACT_ARTIFACT_POLICY_OWNER_REQUIRED')
+    change_env(clients[0], 'CONTROL_PLANE_CLAMAV_MIRRORS', mirrors)
+    change_env(template['spec']['containers'][0], 'KODEX_CLAMAV_UI_MIRRORS', mirrors)
+
+    official = 'https://database.clamav.net'
+    source = ('DatabaseMirror database.clamav.net\nDNSDatabaseInfo current.cvd.clamav.net\nScriptedUpdates yes\n'
+              if urls[0] == official else f'PrivateMirror {urls[0]}\nScriptedUpdates no\n')
+    conf = ('DatabaseDirectory /var/lib/clamav\n' + source +
+            'HTTPProxyServer clamav-egress-gateway.kodex-system.svc.cluster.local\nHTTPProxyPort 8080\n'
+            'ConnectTimeout 10\nReceiveTimeout 120\nTestDatabases yes\nLogVerbose no\n')
+    updater_map['data']['freshclam.conf'] = conf
+    template.setdefault('metadata', {}).setdefault('annotations', {})['kodex.dev/clamav-bootstrap-config-sha256'] = hashlib.sha256(conf.encode()).hexdigest()
+
+    policy = json.loads(policy_map['data']['policy.json'])
+    policy['spec']['destinations'] = [{'hostname': hostname, 'port': 443} for hostname in sorted(set(hosts))]
+    revision = 'clamav-mirrors-' + hashlib.sha256(mirrors.encode()).hexdigest()[:16]
+    policy['metadata']['revision'] = revision
+    encoded = json.dumps(policy, sort_keys=True, separators=(',', ':'))
+    digest = hashlib.sha256(encoded.encode()).hexdigest()
+    policy_map['data']['policy.json'] = encoded
+    gateway_pod = gateway['spec']['template']
+    gateway_pod.setdefault('metadata', {}).setdefault('annotations', {})['kodex.dev/clamav-egress-policy-sha256'] = digest
+    change_env(gateway_pod['spec']['containers'][0], 'EGRESS_GATEWAY_EXPECTED_POLICY_REVISION', revision)
+    change_env(gateway_pod['spec']['containers'][0], 'EGRESS_GATEWAY_EXPECTED_POLICY_DIGEST', digest)
+
+
+def change_env(container, name, value):
+    entries = container.setdefault('env', [])
+    found = [entry for entry in entries if entry['name'] == name]
+    require(len(found) <= 1, 'CLAMAV_DUPLICATE_ENVIRONMENT')
+    entry = {'name': name, 'value': value}
+    if found:
+        entries[entries.index(found[0])] = entry
+    else:
+        entries.append(entry)
+
+
+def transform(resources, mode='enabled', artifact_mode='required', storage_profile='shared-rwx', mirrors=''):
     require(mode in ['enabled', 'disabled'], 'CLAMAV_MODE_REJECTED')
     require(artifact_mode in ['required', 'disabled'], 'ARTIFACT_ANTIVIRUS_MODE_REJECTED')
     require(storage_profile in ['shared-rwx', 'node-local-rwo'], 'CLAMAV_STORAGE_PROFILE_REJECTED')
     require(storage_profile == 'shared-rwx' or mode == 'enabled', 'CLAMAV_LOCAL_STORAGE_REQUIRES_SCANNER')
+    require(not mirrors or (mode == 'enabled' and artifact_mode == 'required'), 'CLAMAV_ADMIN_REQUIRES_SCANNER')
     result = copy.deepcopy(resources)
+    control = one(result, 'Deployment', 'control-plane')
+    if mirrors:
+        mirror_projection(result, mirrors)
+    else:
+        require(not any(entry['name'] == 'CONTROL_PLANE_CLAMAV_MIRRORS'
+                        for c in control['spec']['template']['spec']['containers']
+                        for entry in c.get('env', [])), 'CLAMAV_MIRROR_PROFILE_REQUIRED')
     if storage_profile == 'node-local-rwo':result = local_storage(result)
     else:require(not any(r.get('metadata', {}).get('annotations', {}).get(STORAGE_ANNOTATION) for r in result), 'CLAMAV_STORAGE_PROFILE_REQUIRED')
     control = one(result, 'Deployment', 'control-plane')
@@ -139,12 +211,13 @@ def main():
     parser.add_argument('--mode', choices=['enabled','disabled'], default='enabled')
     parser.add_argument('--artifact-antivirus-mode', choices=['required','disabled'], default='required')
     parser.add_argument('--storage-profile', choices=['shared-rwx','node-local-rwo'], default='shared-rwx')
+    parser.add_argument('--mirrors', default='')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
     require(args.render.is_file() and not args.render.is_symlink(), 'REGULAR_RENDER_REQUIRED')
     raw = args.render.read_bytes();require(len(raw) <= 16 << 20, 'RENDER_SIZE_REJECTED')
     resources = list(filter(None, yaml.safe_load_all(raw)));require(len(resources) <= 10000, 'RESOURCE_COUNT_REJECTED')
-    desired = transform(resources, args.mode, args.artifact_antivirus_mode, args.storage_profile)
+    desired = transform(resources, args.mode, args.artifact_antivirus_mode, args.storage_profile, args.mirrors)
     if args.check:
         require(desired == resources, 'CLAMAV_PROFILE_NOT_MATERIALIZED')
         return

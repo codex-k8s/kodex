@@ -40,8 +40,20 @@ spec:
             - name: freshclam
               image: docker.io/clamav/clamav@sha256:0e31ce089574268aefa0b543767d66b70240ab51ed49eec53e07f18d5629d817
               imagePullPolicy: IfNotPresent
-              command: [freshclam]
-              args: [--config-file=/etc/kodex-freshclam/freshclam.conf, --stdout]
+              command: ["/bin/sh", "-ec"]
+              args:
+                - |
+                  config=/etc/kodex-freshclam/freshclam.conf
+                  if [ -n "${KODEX_CLAMAV_UI_MIRRORS:-}" ] && [ -f /etc/kodex-clamav-owner/freshclam.conf ]; then
+                    config=/etc/kodex-clamav-owner/freshclam.conf
+                    mirror=$(sed -n 's/^PrivateMirror //p' "$config")
+                    if [ -z "$mirror" ]; then mirror=https://database.clamav.net; fi
+                    case ",$KODEX_CLAMAV_UI_MIRRORS," in
+                      *,"$mirror",*) ;;
+                      *) printf '%s\n' 'Configured mirror is outside the installation allowlist' >&2; exit 1 ;;
+                    esac
+                  fi
+                  exec freshclam --config-file="$config" --stdout
               resources:
                 requests: {cpu: 100m, memory: 256Mi}
                 limits: {cpu: "1", memory: 1Gi}
@@ -53,6 +65,7 @@ spec:
               volumeMounts:
                 - {name: database, mountPath: /var/lib/clamav}
                 - {name: configuration, mountPath: /etc/kodex-freshclam, readOnly: true}
+                - {name: owner-settings, mountPath: /etc/kodex-clamav-owner, readOnly: true}
                 - {name: temporary, mountPath: /tmp}
           volumes:
             - name: database
@@ -61,6 +74,10 @@ spec:
             - name: configuration
               configMap:
                 name: clamav-db-updater-config
+            - name: owner-settings
+              configMap:
+                name: clamav-owner-settings
+                optional: true
             - name: temporary
               emptyDir:
                 sizeLimit: 512Mi

@@ -20,7 +20,7 @@ usage() {
   printf '%s\n' '  [--component-image-profile <json> --component-image-profile-sha256 <64-hex> --base-release-lock <json>; workload resume only]' >&2
   printf '%s\n' '  [--previous-component-image-profile <json> --previous-component-image-profile-sha256 <64-hex>; exact component predecessor]' >&2
   printf '%s\n' '  [--preserve-observability-profile; workload resume only]'
-  printf '%s\n' '  [--clamav-storage-profile shared-rwx|node-local-rwo; default shared-rwx]' >&2
+  printf '%s\n' '  [--clamav-storage-profile shared-rwx|node-local-rwo; default shared-rwx] [--clamav-mirrors URL[,URL...]]' >&2
   printf '%s\n' '  [--provider-apparmor-profile <empty|kodex-provider-runtime>; explicit runtime-only projection]' >&2
 }
 
@@ -43,6 +43,7 @@ previous_arguments=()
 preserve_observability_profile=false
 repair_api_endpoints=false
 clamav_mode=enabled
+clamav_mirrors=""
 clamav_storage_profile=shared-rwx
 artifact_antivirus_mode=required
 repair_egress_secret_access=false
@@ -75,6 +76,7 @@ while (($# > 0)); do
     --public-tls-mode) public_tls_mode="${2:-}"; shift 2 ;;
     --preserve-observability-profile) preserve_observability_profile=true; shift ;;
     --clamav-storage-profile) clamav_storage_profile="${2:-}"; shift 2 ;;
+    --clamav-mirrors) clamav_mirrors="${2:-}"; shift 2 ;;
     --clamav-mode) clamav_mode="${2:-}"; shift 2 ;;
     --artifact-antivirus-mode) artifact_antivirus_mode="${2:-}"; shift 2 ;;
     --repair-kubernetes-api-endpoints) repair_api_endpoints=true; previous_arguments+=("$1"); shift ;;
@@ -217,7 +219,7 @@ fi
 python3 "$repository_root/tools/install/provider_sandbox_profile.py" --check --render "$render_file" "${provider_profile_arguments[@]}"
 python3 -B "$repository_root/tools/install/ssh_identity_profile.py" --check --render "$render_file" || fail 'SSH identity upload profile check rejected'
 python3 -B "$repository_root/tools/install/ssh_qualification_profile.py" --check --render "$render_file" || fail 'SSH qualification profile check rejected'
-python3 "$repository_root/tools/install/clamav_profile.py" --check --mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --storage-profile "$clamav_storage_profile" --render "$render_file"
+python3 "$repository_root/tools/install/clamav_profile.py" --check --mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --storage-profile "$clamav_storage_profile" --mirrors "$clamav_mirrors" --render "$render_file"
 python3 "$repository_root/tools/install/native_integration_egress.py" --check --render "$render_file"
 python3 "$repository_root/tools/install/observability_qualification.py" --check --render "$render_file"
 installation_profile=$(yq -r 'select(.kind == "ConfigMap" and .metadata.name == "kodex-installation-profile") | .data."profile.json"' "$render_file")
@@ -1130,7 +1132,7 @@ fi
 if [[ "$mode" == resume-workloads ]]; then
   [[ -n "$profile_mode" ]] || fail 'workload resume requires a portable profile'
   python3 "$repository_root/tools/install/authority_registry.py" preflight-workloads \
-    --render "$render_file" --context "$context" "${previous_arguments[@]}" --clamav-mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --clamav-storage-profile "$clamav_storage_profile" "${completion_arguments[@]}"
+    --render "$render_file" --context "$context" "${previous_arguments[@]}" --clamav-mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --clamav-storage-profile "$clamav_storage_profile" --clamav-mirrors "$clamav_mirrors" "${completion_arguments[@]}"
   # Только profile assets/parameters/policy; authority registry и publisher history прежние.
   apply_render bootstrap-observability '
     select(.metadata.labels."kodex.dev/observability-profile" == "disabled" and

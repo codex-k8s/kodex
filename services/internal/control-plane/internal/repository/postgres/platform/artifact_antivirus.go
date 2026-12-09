@@ -58,7 +58,15 @@ func (repository *Repository) scanArtifact(ctx context.Context, reader io.ReadSe
 	if reader == nil || size < 0 || size > maximumArtifactBytes || !objectDigestValid(digest) {
 		return value.ArtifactScan{}, errs.ErrInvalid
 	}
-	if repository.artifactAntivirusDisabled {
+	disabled := repository.artifactAntivirusDisabled
+	if repository.clamavSettings != nil {
+		settings, err := repository.clamavSettings.Effective()
+		if err != nil {
+			return value.ArtifactScan{}, errs.ErrUnavailable
+		}
+		disabled = settings.ArtifactMode == "disabled"
+	}
+	if disabled {
 		return inspectUnscannedArtifact(ctx, reader, digest, size)
 	}
 	return repository.scanRequiredArtifact(ctx, reader, digest, size)

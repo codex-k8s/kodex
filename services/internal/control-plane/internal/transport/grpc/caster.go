@@ -1231,6 +1231,9 @@ func castAdministration(value repository.Administration) *controlplanev1.Adminis
 	if update := value.ReleaseUpdate; update != nil {
 		result.ReleaseUpdate = castReleaseUpdate(*update)
 	}
+	if value.ArtifactScanning != nil {
+		result.ArtifactScanning = castArtifactScanning(*value.ArtifactScanning)
+	}
 	if maintenance := value.Maintenance; maintenance != nil {
 		result.Maintenance = &controlplanev1.MaintenanceState{
 			Enabled: maintenance.Enabled, Version: maintenance.Version, ChangedAt: timestamp(maintenance.ChangedAt),
