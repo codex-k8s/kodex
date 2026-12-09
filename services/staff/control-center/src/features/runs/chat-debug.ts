@@ -12,7 +12,7 @@ export function useChatDebug() {
     () =>
       tabOwnerKey(
         platform.bootstrap?.organizationRef,
-        platform.bootstrap?.currentUser?.ref,
+        platform.bootstrap?.currentUser.ref,
       ),
     () => "",
     "run-chat-debug",

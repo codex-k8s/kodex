@@ -157,6 +157,7 @@ updated: 2026-07-28
 | `OPS-MODEL-DISCOVERY-2139` | `docs/operations/model-discovery-2139.md` |
 | `OPS-MODEL-OFFERS-2512` | `docs/operations/model-offers-2512.md` |
 | `OPS-MODEL-INPUT-2515` | `docs/operations/model-input-inspection-2515.md` |
+| `OPS-MATTERMOST-NOTIFICATIONS-2513` | `docs/operations/mattermost-run-notifications-2513.md` |
 | `ACC-RUNTIME-MODEL-2510` | `docs/acceptance/runtime-model-inspection-2510.md` |
 | `OPS-DOC-MODEL-DISCOVERY-DELIVERY-2139` | `docs/operations/model-discovery-authority-delivery-2139.md` |
 | `OPS-DOC-EVICTED-METADATA-2033` | `docs/operations/evicted-pod-metadata-recovery-2033.md` |

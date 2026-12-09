@@ -139,7 +139,7 @@ watch(entries, (attempts) => {
     selected.value &&
     !attempts.some((entry) => entry.ref === selected.value)
   )
-    void close();
+    close();
 });
 onBeforeUnmount(clear);
 </script>

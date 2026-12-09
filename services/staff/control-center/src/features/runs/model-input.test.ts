@@ -28,27 +28,29 @@ async function mockParts(changed: boolean) {
   const sha256 = Buffer.from(
     await webcrypto.subtle.digest("SHA-256", bytes),
   ).toString("hex");
-  sdk.getRunModelInputs.mockImplementation(({ query }) => {
-    const { partIndex } = query;
-    const part = bytes
-      .subarray(partIndex * chunkSize, (partIndex + 1) * chunkSize)
-      .toString("base64");
-    return Promise.resolve({
-      data: {
-        selected: {
-          ...metadata,
-          sha256,
-          runtimeRevisionRef:
-            changed && partIndex === 1
-              ? "rrev_foreign"
-              : metadata.runtimeRevisionRef,
+  sdk.getRunModelInputs.mockImplementation(
+    ({ query }: { query: { partIndex: number } }) => {
+      const { partIndex } = query;
+      const part = bytes
+        .subarray(partIndex * chunkSize, (partIndex + 1) * chunkSize)
+        .toString("base64");
+      return Promise.resolve({
+        data: {
+          selected: {
+            ...metadata,
+            sha256,
+            runtimeRevisionRef:
+              changed && partIndex === 1
+                ? "rrev_foreign"
+                : metadata.runtimeRevisionRef,
+          },
+          part,
+          partIndex,
         },
-        part,
-        partIndex,
-      },
-      response: new Response(null),
-    });
-  });
+        response: new Response(null),
+      });
+    },
+  );
   vi.stubGlobal("crypto", webcrypto);
 }
 

@@ -99,7 +99,10 @@ describe("provider account layout", () => {
   it("получает фоновые verification и deletion переходы из realtime-снимка без HTTP polling", () => {
     expect(workspace).not.toContain("verificationTimer");
     expect(workspace).not.toContain("observeVerification");
-    expect(workspace).not.toContain("loadProviderAccount");
+    expect(workspace.match(/loadProviderAccount\(/g)).toHaveLength(1);
+    expect(workspace).toContain(
+      "await loadProviderAccount(ref, controller.signal)",
+    );
     expect(lifecycle).not.toContain("pollTimer");
     expect(lifecycle).not.toContain("scheduleObservation");
     expect(lifecycle).toContain("async function rereadAccount()");

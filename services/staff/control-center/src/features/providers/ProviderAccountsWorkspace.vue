@@ -157,7 +157,7 @@ watch(
         accounts.value.find((item) => item.ref === ref) ??
         (await loadProviderAccount(ref, controller.signal));
       if (controller.signal.aborted) return;
-      if (account.ref !== ref || !!account.personal !== !!props.personal)
+      if (account.ref !== ref || (account.personal ?? false) !== props.personal)
         throw new Error("Provider account scope mismatch");
       offersAccount.value = account;
     } catch (error) {

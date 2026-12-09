@@ -77,7 +77,7 @@ test("редакции предложения принадлежат точно�
     if (!offer) throw new Error("Synthetic offer was not created");
     expect(request.method()).toBe("PATCH");
     expect(new URL(request.url()).pathname).toBe(`${base}/${offer.ref}`);
-    expect(request.headers()["if-match"]).toBe(`"${offer.version}"`);
+    expect(request.headers()["if-match"]).toBe(`"${String(offer.version)}"`);
     const input = request.postDataJSON() as ProviderModelOfferUpdate;
     offer = { ...offer, ...input, version: offer.version + 1 };
     await route.fulfill({ json: offer });
@@ -95,7 +95,9 @@ test("редакции предложения принадлежат точно�
     .getByLabel("ID модели на endpoint")
     .fill("synthetic/model-coder");
   await dialog.getByLabel("Название предложения").fill("Тариф для проверки");
-  await dialog.getByRole("combobox", { name: "Тарифы", exact: true }).selectOption("METERED");
+  await dialog
+    .getByRole("combobox", { name: "Тарифы", exact: true })
+    .selectOption("METERED");
   await dialog.getByLabel("Валюта").fill("USD");
   await dialog.getByRole("button", { name: "Добавить ставку" }).click();
   await dialog.getByLabel("Ставка", { exact: true }).fill("0");

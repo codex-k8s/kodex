@@ -205,7 +205,7 @@ async function persist(
           lastMutation.key,
           lifetime.signal,
         ));
-    if (lifetime.signal.aborted || !offerPage.value) return;
+    if (lifetime.signal.aborted) return;
     offerPage.value = {
       ...offerPage.value,
       items: [
@@ -373,9 +373,7 @@ function archive(offer: ProviderModelOffer): void {
               )
             }}
             ·
-            {{
-              $t("modelDiscovery.offer.history", { version: offer.version })
-            }}
+            {{ $t("modelDiscovery.offer.history", { version: offer.version }) }}
             ·
             <time :datetime="offer.createdAt">{{ offer.createdAt }}</time>
             <span v-if="offer.archived">
