@@ -3,6 +3,12 @@ import { useI18n } from "vue-i18n";
 import { useModelDiscovery } from "./model-discovery";
 import ModelOfferPricing from "./ModelOfferPricing.vue";
 
+defineProps<{
+  connectEnabled?: boolean;
+  connectPending?: boolean;
+  connectMissing?: boolean;
+}>();
+const emit = defineEmits<{ connect: [key: string] }>();
 const { t } = useI18n();
 const {
   query,
@@ -121,6 +127,9 @@ function opened(event: Event): void {
       </fieldset>
     </form>
     <p v-if="failed" role="alert">{{ t("modelDiscovery.failed") }}</p>
+    <p v-if="connectMissing" role="status">
+      {{ t("modelDiscovery.connectionUnavailable") }}
+    </p>
     <p v-if="loading" role="status">{{ t("modelDiscovery.loading") }}</p>
     <p v-if="loaded && !items.length && !loading">
       {{ t("modelDiscovery.empty") }}
@@ -210,6 +219,19 @@ function opened(event: Event): void {
               )
             }}
           </p>
+          <button
+            v-if="connectEnabled && model.configuredDefinitionKey"
+            class="button"
+            type="button"
+            :disabled="connectPending"
+            @click="emit('connect', model.configuredDefinitionKey)"
+          >
+            {{
+              t("modelDiscovery.connect", {
+                profile: model.configuredDefinitionKey,
+              })
+            }}
+          </button>
           <dl>
             <template
               v-for="dimension in [

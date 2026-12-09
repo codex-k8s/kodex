@@ -77,6 +77,9 @@ func (server *Server) ListModelDiscovery(w http.ResponseWriter, r *http.Request,
 		if item["details"] == nil {
 			delete(item, "details")
 		}
+		if item["configuredDefinitionKey"] == "" {
+			delete(item, "configuredDefinitionKey")
+		}
 	}
 	delete(view, "models")
 	delete(view, "page")
@@ -126,6 +129,9 @@ func validModelDiscoveryResponse(response *cp.ListModelDiscoveryResponse) bool {
 		if !boundedModelText(model.Type, 64) || !boundedModelText(model.UpstreamStatus, 32) || !validModelDiscoveryDetails(model.Details) {
 			return false
 		}
+		if model.ConfiguredDefinitionKey != "" && (!model.RouteConfigured || model.Known == "REMOVED" || model.Allowed != "UNKNOWN" || !modelDiscoveryDefinitionKey.MatchString(model.ConfiguredDefinitionKey)) {
+			return false
+		}
 		for _, effort := range model.ReasoningEfforts {
 			if !boundedModelText(effort, 32) {
 				return false
@@ -145,6 +151,9 @@ func validModelDiscoveryResponse(response *cp.ListModelDiscoveryResponse) bool {
 }
 
 var (
+	// modelDiscoveryDefinitionKey accepts only a registry key usable by the account creation form.
+	// modelDiscoveryDefinitionKey допускает только ключ каталога, доступный форме создания аккаунта.
+	modelDiscoveryDefinitionKey = regexp.MustCompile(`^[a-z][a-z0-9-]{0,95}$`)
 	// modelTariffAmount matches bounded non-negative decimal amounts without exponent notation.
 	// modelTariffAmount сопоставляет ограниченные неотрицательные десятичные ставки без экспоненты.
 	modelTariffAmount = regexp.MustCompile(`^(0|[1-9][0-9]{0,13})(\.[0-9]{1,15})?$`)

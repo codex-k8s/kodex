@@ -85,6 +85,7 @@ type ModelDiscoveryRecord struct {
 	Details                                  *ModelDiscoveryDetails `json:"details,omitempty"`
 	Known, Adapter, Account, Allowed, Tested string                 `json:"-"`
 	RouteConfigured                          bool                   `json:"-"`
+	ConfiguredDefinitionKey                  string                 `json:"-"`
 }
 
 // ModelDiscoveryPage returns a revision-bound search page; runtime configuration and credentials remain in their existing authoritative owners.

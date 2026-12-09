@@ -1377,15 +1377,16 @@ func (e ConfigOverlayDiagnosticCode) Valid() bool {
 
 // Defines values for ConfigOverlayFieldKey.
 const (
-	ConfigOverlayFieldKeyCacheNoReuse          ConfigOverlayFieldKey = "cache.no_reuse"
-	ConfigOverlayFieldKeyCacheNoStore          ConfigOverlayFieldKey = "cache.no_store"
-	ConfigOverlayFieldKeyCacheOptimization     ConfigOverlayFieldKey = "cache.optimization"
-	ConfigOverlayFieldKeyCacheRequired         ConfigOverlayFieldKey = "cache.required"
-	ConfigOverlayFieldKeyCacheReuseScope       ConfigOverlayFieldKey = "cache.reuse_scope"
-	ConfigOverlayFieldKeyContextAutoCompaction ConfigOverlayFieldKey = "context.auto_compaction"
-	ConfigOverlayFieldKeyContextPrune          ConfigOverlayFieldKey = "context.prune"
-	ConfigOverlayFieldKeyContextWindowTokens   ConfigOverlayFieldKey = "context.window_tokens"
-	ConfigOverlayFieldKeyModelReasoningEffort  ConfigOverlayFieldKey = "model_reasoning_effort"
+	ConfigOverlayFieldKeyCacheNoReuse              ConfigOverlayFieldKey = "cache.no_reuse"
+	ConfigOverlayFieldKeyCacheNoStore              ConfigOverlayFieldKey = "cache.no_store"
+	ConfigOverlayFieldKeyCacheOptimization         ConfigOverlayFieldKey = "cache.optimization"
+	ConfigOverlayFieldKeyCacheRequired             ConfigOverlayFieldKey = "cache.required"
+	ConfigOverlayFieldKeyCacheReuseScope           ConfigOverlayFieldKey = "cache.reuse_scope"
+	ConfigOverlayFieldKeyContextAutoCompaction     ConfigOverlayFieldKey = "context.auto_compaction"
+	ConfigOverlayFieldKeyContextPrune              ConfigOverlayFieldKey = "context.prune"
+	ConfigOverlayFieldKeyContextWindowTokens       ConfigOverlayFieldKey = "context.window_tokens"
+	ConfigOverlayFieldKeyModelReasoningEffort      ConfigOverlayFieldKey = "model_reasoning_effort"
+	ConfigOverlayFieldKeyModelThinkingBudgetTokens ConfigOverlayFieldKey = "model_thinking_budget_tokens"
 )
 
 // Valid indicates whether the value is a known member of the ConfigOverlayFieldKey enum.
@@ -1408,6 +1409,8 @@ func (e ConfigOverlayFieldKey) Valid() bool {
 	case ConfigOverlayFieldKeyContextWindowTokens:
 		return true
 	case ConfigOverlayFieldKeyModelReasoningEffort:
+		return true
+	case ConfigOverlayFieldKeyModelThinkingBudgetTokens:
 		return true
 	default:
 		return false
@@ -17819,32 +17822,35 @@ type ModelDiscoveryDetailsTopP string
 
 // ModelDiscoveryModel defines model for ModelDiscoveryModel.
 type ModelDiscoveryModel struct {
-	Account          ModelDiscoveryModelAccount       `json:"account"`
-	Adapter          ModelDiscoveryModelAdapter       `json:"adapter"`
-	Allowed          ModelDiscoveryModelAllowed       `json:"allowed"`
-	Cache            ModelDiscoveryModelCache         `json:"cache"`
-	CacheExplicit    ModelDiscoveryModelCacheExplicit `json:"cacheExplicit"`
-	CacheImplicit    ModelDiscoveryModelCacheImplicit `json:"cacheImplicit"`
-	ContextKnown     bool                             `json:"contextKnown"`
-	ContextTokens    string                           `json:"contextTokens"`
-	Details          *ModelDiscoveryDetails           `json:"details,omitempty"`
-	Family           string                           `json:"family"`
-	InputModalities  []string                         `json:"inputModalities"`
-	Known            ModelDiscoveryModelKnown         `json:"known"`
-	ModelId          string                           `json:"modelId"`
-	Name             string                           `json:"name"`
-	OutputKnown      bool                             `json:"outputKnown"`
-	OutputModalities []string                         `json:"outputModalities"`
-	OutputTokens     string                           `json:"outputTokens"`
-	ProviderId       string                           `json:"providerId"`
-	ProviderName     string                           `json:"providerName"`
-	Reasoning        ModelDiscoveryModelReasoning     `json:"reasoning"`
-	ReasoningEfforts []string                         `json:"reasoningEfforts"`
-	RouteConfigured  bool                             `json:"routeConfigured"`
-	Tested           ModelDiscoveryModelTested        `json:"tested"`
-	Tools            ModelDiscoveryModelTools         `json:"tools"`
-	Type             string                           `json:"type"`
-	UpstreamStatus   string                           `json:"upstreamStatus"`
+	Account       ModelDiscoveryModelAccount       `json:"account"`
+	Adapter       ModelDiscoveryModelAdapter       `json:"adapter"`
+	Allowed       ModelDiscoveryModelAllowed       `json:"allowed"`
+	Cache         ModelDiscoveryModelCache         `json:"cache"`
+	CacheExplicit ModelDiscoveryModelCacheExplicit `json:"cacheExplicit"`
+	CacheImplicit ModelDiscoveryModelCacheImplicit `json:"cacheImplicit"`
+
+	// ConfiguredDefinitionKey Единственное доступное точное определение для заполнения формы подключения.
+	ConfiguredDefinitionKey *string                      `json:"configuredDefinitionKey,omitempty"`
+	ContextKnown            bool                         `json:"contextKnown"`
+	ContextTokens           string                       `json:"contextTokens"`
+	Details                 *ModelDiscoveryDetails       `json:"details,omitempty"`
+	Family                  string                       `json:"family"`
+	InputModalities         []string                     `json:"inputModalities"`
+	Known                   ModelDiscoveryModelKnown     `json:"known"`
+	ModelId                 string                       `json:"modelId"`
+	Name                    string                       `json:"name"`
+	OutputKnown             bool                         `json:"outputKnown"`
+	OutputModalities        []string                     `json:"outputModalities"`
+	OutputTokens            string                       `json:"outputTokens"`
+	ProviderId              string                       `json:"providerId"`
+	ProviderName            string                       `json:"providerName"`
+	Reasoning               ModelDiscoveryModelReasoning `json:"reasoning"`
+	ReasoningEfforts        []string                     `json:"reasoningEfforts"`
+	RouteConfigured         bool                         `json:"routeConfigured"`
+	Tested                  ModelDiscoveryModelTested    `json:"tested"`
+	Tools                   ModelDiscoveryModelTools     `json:"tools"`
+	Type                    string                       `json:"type"`
+	UpstreamStatus          string                       `json:"upstreamStatus"`
 }
 
 // ModelDiscoveryModelAccount defines model for ModelDiscoveryModel.Account.

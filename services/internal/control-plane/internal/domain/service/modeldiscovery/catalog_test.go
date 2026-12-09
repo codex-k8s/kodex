@@ -90,7 +90,7 @@ func TestExactRouteEvidenceKeepsAuthorityAndExecutionUnknown(t *testing.T) {
 	for _, model := range page.Items {
 		if model.ModelID == "glm-5.3" {
 			found = true
-			if !model.RouteConfigured || model.Account != "AVAILABLE" || model.Allowed != "UNKNOWN" || model.Tested != "NOT_RUN" {
+			if !model.RouteConfigured || model.ConfiguredDefinitionKey != config.DefinitionKey() || model.Account != "AVAILABLE" || model.Allowed != "UNKNOWN" || model.Tested != "NOT_RUN" {
 				t.Fatal("independent evidence collapsed")
 			}
 			model.APIs[0].BaseURL = "https://foreign.example.invalid/v1"
@@ -105,7 +105,7 @@ func TestExactRouteEvidenceKeepsAuthorityAndExecutionUnknown(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, model := range page.Items {
-		if model.ModelID == "glm-5.3" && (!model.RouteConfigured || model.Account != "UNAVAILABLE" || model.Allowed != "UNAVAILABLE") {
+		if model.ModelID == "glm-5.3" && (!model.RouteConfigured || model.ConfiguredDefinitionKey != "" || model.Account != "UNAVAILABLE" || model.Allowed != "UNAVAILABLE") {
 			t.Fatal("disabled descriptor lost configuration or retained account eligibility")
 		}
 	}
@@ -124,6 +124,17 @@ func TestExactRouteEvidenceKeepsAuthorityAndExecutionUnknown(t *testing.T) {
 			if model.ModelID == "glm-5.3" && (!model.RouteConfigured || model.Account != expectedAccount || model.Allowed != "UNKNOWN" || model.Tested != "NOT_RUN") {
 				t.Fatal("missing or revoked account erased configured descriptor or invented eligibility")
 			}
+		}
+	}
+	alternate := definitions[0]
+	alternate.Key = "opencode-coding-plan-secondary"
+	page, err = Search("glm-5.3", "zai-coding-plan", "", 20, append(definitions, alternate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range page.Items {
+		if model.ModelID == "glm-5.3" && (!model.RouteConfigured || model.ConfiguredDefinitionKey != "") {
+			t.Fatal("an ambiguous route cannot preselect a provider account definition")
 		}
 	}
 	config.BaseURL = "https://api.z.ai/api/paas/v4"
@@ -147,8 +158,8 @@ func TestExactRouteEvidenceKeepsAuthorityAndExecutionUnknown(t *testing.T) {
 func TestRetiredDiscoveryCannotClaimAccountAvailability(t *testing.T) {
 	config := runtimecontract.ModelProviderConfiguration{Schema: runtimecontract.ModelProviderConfigurationSchema, ManagedBy: "git", SourceRevision: strings.Repeat("a", 40), Engine: "opencode", EngineVersion: runtimecontract.OpenCodeVersion, ToolMode: "managed_mcp", ProviderID: "synthetic", BaseURL: "https://model.example.invalid/v1", AddressCIDRs: []string{"192.0.2.1/32"}, Models: []runtimecontract.ModelProviderModel{{ID: "retired", ContextWindowTokens: 8192, MaximumOutputTokens: 1024}}}
 	record := entity.ModelDiscoveryRecord{Known: "REMOVED", ModelID: "retired", APIs: []entity.ModelDiscoveryAPI{{Protocol: "chat-completions", BaseURL: config.BaseURL, SDK: config.AdapterPackage()}}}
-	annotate(&record, []entity.ProviderDefinition{{Available: true, ModelProvider: &config, Models: []entity.ModelCapability{{ID: "retired", Available: true}}}})
-	if record.Known != "REMOVED" || record.Allowed != "UNAVAILABLE" || record.Account != "UNKNOWN" || record.Tested != "NOT_RUN" {
+	annotate(&record, []entity.ProviderDefinition{{Key: "opencode-synthetic", Available: true, ModelProvider: &config, Models: []entity.ModelCapability{{ID: "retired", Available: true}}}})
+	if record.Known != "REMOVED" || record.ConfiguredDefinitionKey != "" || record.Allowed != "UNAVAILABLE" || record.Account != "UNKNOWN" || record.Tested != "NOT_RUN" {
 		t.Fatal("retired discovery acquired execution readiness")
 	}
 	record.Known = "KNOWN"

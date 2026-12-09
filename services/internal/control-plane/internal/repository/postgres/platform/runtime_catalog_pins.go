@@ -191,6 +191,9 @@ func validateRuntimeCatalogCandidatesSnapshot(ctx context.Context, tx pgx.Tx, cu
 				return nil, nil, err
 			}
 		}
+		if parsedOverlay.ModelThinkingBudgetTokens != nil && (routeProvider != provider || routeModel != model) {
+			return nil, nil, errs.ErrConflict
+		}
 		legacyUnpinned := !input && legacyUnpinnedRuntimeCatalogCandidate(*candidate)
 		if !legacyUnpinned && (!validRuntimeCatalogPin(*candidate) || candidate.ProviderDefinitionKey != routeProvider) || input && (candidate.DefaultReasoningEffort != "" || candidate.ModelCapabilityDigest != "") {
 			return nil, nil, errs.ErrInvalid

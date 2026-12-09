@@ -10454,6 +10454,8 @@ message ModelDiscoveryModel {
   bool context_known = 24;
   bool output_known = 25;
   ModelDiscoveryDetails details = 26;
+  // Единственное доступное точное определение для заполнения формы подключения.
+  string configured_definition_key = 27;
 }
 // Справочные тарифы models.dev в USD. Условные множители и подписки требуют отдельного тарифа для оценки.
 message ModelDiscoveryTariff {

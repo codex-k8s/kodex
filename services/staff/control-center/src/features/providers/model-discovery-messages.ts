@@ -43,6 +43,9 @@ export const modelDiscoveryMessages = {
     context: "Контекст / максимум ответа по данным источника",
     route: "Маршрут настроен",
     noRoute: "Маршрут не настроен",
+    connect: "Подключить через {profile}",
+    connectionUnavailable:
+      "Маршрут больше недоступен. Обновите результаты поиска.",
     known: "Известна каталогу",
     adapter: "Адаптер в поставке",
     account: "Каталог аккаунта",
@@ -189,6 +192,9 @@ export const modelDiscoveryMessages = {
     context: "Context / maximum output reported by source",
     route: "Route configured",
     noRoute: "Route not configured",
+    connect: "Connect via {profile}",
+    connectionUnavailable:
+      "The route is unavailable. Refresh the search results.",
     known: "Catalog knowledge",
     adapter: "Bundled adapter",
     account: "Account catalog",

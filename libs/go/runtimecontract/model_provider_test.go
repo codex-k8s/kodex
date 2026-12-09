@@ -259,6 +259,48 @@ func TestMessagesThinkingBudgetPinsExactQualification(t *testing.T) {
 	}
 }
 
+// TestRuntimeThinkingBudgetOverlay verifies inheritance, exact model authority and isolation from the signed transport descriptor.
+// TestRuntimeThinkingBudgetOverlay проверяет наследование, полномочия точной модели и независимость подписанного транспортного дескриптора.
+func TestRuntimeThinkingBudgetOverlay(t *testing.T) {
+	config := modelProviderFixture()
+	config.API = runtimecontract.ModelAPIMessages
+	config.Models[0].MaximumOutputTokens = 4096
+	ceiling := int32(2048)
+	config.Models[0].ThinkingBudgetTokens = &ceiling
+	config.Models = append(config.Models, runtimecontract.ModelProviderModel{ID: "without-budget", ContextWindowTokens: 32768, MaximumOutputTokens: 4096})
+	before, err := config.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	override := "model_thinking_budget_tokens = 1024\n"
+	for raw, expected := range map[string]int32{"": 2048, override: 1024} {
+		resolved, err := config.ResolveRuntimeThinkingBudget("model-a", raw)
+		if err != nil || resolved == nil || *resolved != expected ||
+			config.ValidateRuntimePreferences("model-a", raw, "", runtimecontract.ReasoningUnsupported) != nil {
+			t.Fatalf("authorized Messages budget did not resolve to %d: %v", expected, err)
+		}
+	}
+	for _, invalid := range []string{"0", "1023", "2049", "16001", "1024.0", "true", "\"1024\""} {
+		if config.ValidateRuntimePreferences("model-a", "model_thinking_budget_tokens = "+invalid+"\n", "", runtimecontract.ReasoningUnsupported) == nil {
+			t.Fatalf("invalid Messages budget %q accepted", invalid)
+		}
+	}
+	for _, model := range []string{"unknown-model", "without-budget"} {
+		if config.ValidateRuntimePreferences(model, override, "", runtimecontract.ReasoningUnsupported) == nil {
+			t.Fatalf("Messages budget accepted for model %q without qualification", model)
+		}
+	}
+	unqualified := config
+	unqualified.API = runtimecontract.ModelAPIResponses
+	if _, err := unqualified.ResolveRuntimeThinkingBudget("model-a", override); err == nil {
+		t.Fatal("foreign protocol reused the installed Messages ceiling")
+	}
+	after, err := config.Route()
+	if err != nil || after.ConfigurationSHA256 != before || *config.Models[0].ThinkingBudgetTokens != ceiling {
+		t.Fatal("UI override changed the installed transport descriptor", err)
+	}
+}
+
 // TestRuntimeRevisionDigestPinsModelProvider prevents transport changes from reusing a revision digest.
 // TestRuntimeRevisionDigestPinsModelProvider запрещает смену transport при прежнем revision digest.
 func TestRuntimeRevisionDigestPinsModelProvider(t *testing.T) {

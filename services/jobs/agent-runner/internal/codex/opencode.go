@@ -85,7 +85,11 @@ func OpenCodeConfiguration(input model.Input, bridgeURL string) ([]byte, error) 
 	if input.EffectiveReasoningEffort != "" {
 		modelSettings["reasoningEffort"] = input.EffectiveReasoningEffort
 	}
-	if budget := selected.ThinkingBudgetTokens; budget != nil {
+	budget, err := provider.ResolveRuntimeThinkingBudget(input.Model, input.ConfigOverlay)
+	if err != nil {
+		return nil, err
+	}
+	if budget != nil {
 		modelSettings["thinking"] = map[string]any{"type": "enabled", "budgetTokens": *budget}
 	}
 	if effectiveCache.Mechanism == "ANTHROPIC_EPHEMERAL" {

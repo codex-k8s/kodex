@@ -4,6 +4,8 @@ import { modelDiscoveryMessages } from "./model-discovery-messages";
 import { createI18n } from "vue-i18n";
 import { describe, expect, it, vi } from "vitest";
 
+const fixture = vi.hoisted(() => ({ key: undefined as string | undefined }));
+
 vi.mock("./model-discovery", () => ({
   useModelDiscovery: () => {
     const model = {
@@ -26,7 +28,8 @@ vi.mock("./model-discovery", () => ({
       account: "UNKNOWN",
       allowed: "UNAVAILABLE",
       tested: "NOT_RUN",
-      routeConfigured: false,
+      routeConfigured: Boolean(fixture.key),
+      configuredDefinitionKey: fixture.key,
     };
     return {
       query: ref("glm"),
@@ -86,5 +89,27 @@ describe("панель поиска моделей", () => {
       expect(html).toContain(text);
     expect(html).toContain("a".repeat(40));
     expect(html).toContain("b".repeat(64));
+  });
+
+  it("предлагает подключение через точный профиль только при разрешённом создании аккаунта", async () => {
+    fixture.key = "opencode-qualified";
+    try {
+      for (const connectEnabled of [true, false]) {
+        const app = createSSRApp(ModelDiscoveryCatalog, { connectEnabled });
+        app.use(
+          createI18n({
+            legacy: false,
+            locale: "ru",
+            messages: { ru: { modelDiscovery: modelDiscoveryMessages.ru } },
+          }),
+        );
+        const html = await renderToString(app);
+        expect(html.includes("Подключить через opencode-qualified")).toBe(
+          connectEnabled,
+        );
+      }
+    } finally {
+      fixture.key = undefined;
+    }
   });
 });

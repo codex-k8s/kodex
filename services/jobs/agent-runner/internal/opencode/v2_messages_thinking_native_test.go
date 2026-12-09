@@ -8,16 +8,22 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 )
 
 // TestNativeV2MessagesThinkingBudget observes the actual managed Messages request and confirms its streamed reply.
 // TestNativeV2MessagesThinkingBudget сверяет фактический управляемый запрос Messages и его потоковый ответ.
 func TestNativeV2MessagesThinkingBudget(t *testing.T) {
 	binary := qualifiedV2Binary(t)
-	for _, budget := range []int{1024, 2048} {
-		t.Run(strconv.Itoa(budget), func(t *testing.T) {
+	for _, test := range []struct {
+		overlay string
+		budget  int
+	}{{"model_thinking_budget_tokens = 1024\n", 1024}, {"", 2048}} {
+		t.Run(strconv.Itoa(test.budget), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			requests := make(chan [2]int, 8)
@@ -51,9 +57,20 @@ func TestNativeV2MessagesThinkingBudget(t *testing.T) {
 						`event: message_stop`+"\n"+`data: {"type":"message_stop"}`+"\n\n")
 			}))
 			defer endpoint.Close()
+			ceiling := int32(2048)
+			profile := runtimecontract.ModelProviderConfiguration{
+				Schema: runtimecontract.ModelProviderConfigurationSchema, ManagedBy: "git", SourceRevision: strings.Repeat("a", 40),
+				Engine: "opencode", EngineVersion: runtimecontract.OpenCodeVersion, ToolMode: "managed_mcp",
+				ProviderID: "fixture", BaseURL: "https://fixture.example.invalid/v1", AddressCIDRs: []string{"192.0.2.40/32"}, API: runtimecontract.ModelAPIMessages,
+				Models: []runtimecontract.ModelProviderModel{{ID: "synthetic", ContextWindowTokens: 32768, MaximumOutputTokens: 4096, ThinkingBudgetTokens: &ceiling}},
+			}
+			budget, err := profile.ResolveRuntimeThinkingBudget("synthetic", test.overlay)
+			if err != nil || budget == nil || profile.ValidateRuntimePreferences("synthetic", test.overlay, "", runtimecontract.ReasoningUnsupported) != nil {
+				t.Fatal("Messages budget did not resolve from its exact installation ceiling", err)
+			}
 			modelURL := endpoint.URL + "/v1"
 			transport, err := json.Marshal(map[string]any{
-				"provider_id": "fixture", "base_url": modelURL, "api": "MESSAGES", "route_kind": "DIRECT", "model_id": "synthetic",
+				"provider_id": profile.ProviderID, "base_url": modelURL, "api": profile.API, "route_kind": "DIRECT", "model_id": "synthetic",
 				"inference_cache": map[string]any{"mechanism": "NONE", "namespace": "", "no_reuse": false},
 			})
 			if err != nil {
@@ -63,9 +80,9 @@ func TestNativeV2MessagesThinkingBudget(t *testing.T) {
 			server := startV2FixtureWithEnvironment(t, binary, home, home, filepath.Join(home, "data"), modelURL,
 				[]string{"KODEX_MODEL_TRANSPORT=" + string(transport)}, func(config map[string]any) {
 					provider := config["providers"].(map[string]any)["fixture"].(map[string]any)
-					provider["package"] = "@opencode/ai/providers/anthropic"
+					provider["package"] = profile.AdapterPackage()
 					model := provider["models"].(map[string]any)["synthetic"].(map[string]any)
-					model["settings"] = map[string]any{"thinking": map[string]any{"type": "enabled", "budgetTokens": budget}}
+					model["settings"] = map[string]any{"thinking": map[string]any{"type": "enabled", "budgetTokens": *budget}}
 					model["limit"] = map[string]int{"context": 32768, "output": 4096}
 				})
 			session := newV2FixtureSession(t, ctx, server.Client)
@@ -75,8 +92,8 @@ func TestNativeV2MessagesThinkingBudget(t *testing.T) {
 			}
 			select {
 			case observed := <-requests:
-				if observed != [2]int{budget, 4096} {
-					t.Fatalf("HTTP thinking.budget_tokens/max_tokens = %v, want %d/4096", observed, budget)
+				if observed != [2]int{test.budget, 4096} {
+					t.Fatalf("HTTP thinking.budget_tokens/max_tokens = %v, want %d/4096", observed, test.budget)
 				}
 			default:
 				t.Fatal("Messages request with enabled thinking was not observed")

@@ -142,6 +142,36 @@ func testModelProviderBootstrapProfile(t *testing.T, api string) {
 	agents, readErr := readProviderUsageAgents(ctx, tx, organizationID, []string{agentRef})
 	catalog, catalogErr := readModelCatalogTx(ctx, tx, scope{organizationID: organizationID}, config.DefinitionKey(), task.AccountRef)
 	personalErr := validatePersonalRuntimePreferences(ctx, tx, config.DefinitionKey(), "vendor/model-v1", "")
+	budgetOverlay := "model_thinking_budget_tokens = 1024\n"
+	authority := scope{organizationID: organizationID}
+	runtime, _, err := readRuntimeCatalogConfiguration(ctx, tx, organizationID, agentRef, "")
+	if err != nil {
+		t.Fatal("runtime configuration unavailable", err)
+	}
+	editor, err := runtimeOverlaySchema(ctx, tx, authority, runtime)
+	if err != nil {
+		t.Fatal("runtime overlay schema unavailable", err)
+	}
+	fieldIndex := slices.IndexFunc(editor.Fields, func(field runtimecontract.ConfigOverlayField) bool {
+		return field.Key == runtimecontract.ModelThinkingBudgetOverlayKey
+	})
+	budgetErr := validateConfiguredOverlay(ctx, tx, authority, runtime, budgetOverlay)
+	if api == runtimecontract.ModelAPIMessages {
+		if fieldIndex < 0 || editor.Fields[fieldIndex].Minimum != 1024 || editor.Fields[fieldIndex].Maximum != 2048 || budgetErr != nil {
+			t.Fatal("authorized Messages model did not expose or validate its budget", budgetErr)
+		}
+		if err := validateConfiguredOverlay(ctx, tx, authority, runtime, "model_thinking_budget_tokens = 2049\n"); !errors.Is(err, errs.ErrConflict) {
+			t.Fatal("owner accepted a budget above the installation ceiling", err)
+		}
+		runtime.ProviderPolicy.AccountCandidates[0].RuntimeProfileRef = runtime.RuntimeProfileRef
+		runtime.ProviderPolicy.AccountCandidates[0].ProviderDefinitionKey = runtime.Provider
+		runtime.ProviderPolicy.AccountCandidates[0].Model = "other-model"
+		if err := validateConfiguredOverlay(ctx, tx, authority, runtime, budgetOverlay); !errors.Is(err, errs.ErrConflict) {
+			t.Fatal("alternate model reused the published route's budget", err)
+		}
+	} else if fieldIndex >= 0 || !errors.Is(budgetErr, errs.ErrConflict) {
+		t.Fatal("unqualified protocol exposed or accepted a Messages budget", budgetErr)
+	}
 	rollbackErr := tx.Rollback(ctx)
 	if readErr != nil || rollbackErr != nil || agents[agentRef].Provider != config.DefinitionKey() || agents[agentRef].NativeToolCount != 0 {
 		t.Fatal("managed assistant preflight snapshot failed", readErr)

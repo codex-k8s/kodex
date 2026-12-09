@@ -94420,8 +94420,10 @@ type ModelDiscoveryModel struct {
 	ContextKnown     bool                   `protobuf:"varint,24,opt,name=context_known,json=contextKnown,proto3" json:"context_known,omitempty"`
 	OutputKnown      bool                   `protobuf:"varint,25,opt,name=output_known,json=outputKnown,proto3" json:"output_known,omitempty"`
 	Details          *ModelDiscoveryDetails `protobuf:"bytes,26,opt,name=details,proto3" json:"details,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Единственное доступное точное определение для заполнения формы подключения.
+	ConfiguredDefinitionKey string `protobuf:"bytes,27,opt,name=configured_definition_key,json=configuredDefinitionKey,proto3" json:"configured_definition_key,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *ModelDiscoveryModel) Reset() {
@@ -94634,6 +94636,13 @@ func (x *ModelDiscoveryModel) GetDetails() *ModelDiscoveryDetails {
 		return x.Details
 	}
 	return nil
+}
+
+func (x *ModelDiscoveryModel) GetConfiguredDefinitionKey() string {
+	if x != nil {
+		return x.ConfiguredDefinitionKey
+	}
+	return ""
 }
 
 // Справочные тарифы models.dev в USD. Условные множители и подписки требуют отдельного тарифа для оценки.
@@ -107755,7 +107764,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\fretrieved_at\x18\r \x01(\tR\vretrievedAt\x12+\n" +
 	"\x11projection_schema\x18\x0e \x01(\tR\x10projectionSchema\x128\n" +
 	"\x18projection_schema_sha256\x18\x0f \x01(\tR\x16projectionSchemaSha256\x12<\n" +
-	"\x1aupstream_schema_validation\x18\x10 \x01(\tR\x18upstreamSchemaValidation\"\xf9\x06\n" +
+	"\x1aupstream_schema_validation\x18\x10 \x01(\tR\x18upstreamSchemaValidation\"\xb5\a\n" +
 	"\x13ModelDiscoveryModel\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12#\n" +
@@ -107784,7 +107793,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x0ecache_explicit\x18\x17 \x01(\tR\rcacheExplicit\x12#\n" +
 	"\rcontext_known\x18\x18 \x01(\bR\fcontextKnown\x12!\n" +
 	"\foutput_known\x18\x19 \x01(\bR\voutputKnown\x12@\n" +
-	"\adetails\x18\x1a \x01(\v2&.controlplane.v1.ModelDiscoveryDetailsR\adetails\"\xa4\x01\n" +
+	"\adetails\x18\x1a \x01(\v2&.controlplane.v1.ModelDiscoveryDetailsR\adetails\x12:\n" +
+	"\x19configured_definition_key\x18\x1b \x01(\tR\x17configuredDefinitionKey\"\xa4\x01\n" +
 	"\x14ModelDiscoveryTariff\x12\x1c\n" +
 	"\tdirection\x18\x01 \x01(\tR\tdirection\x12\x1a\n" +
 	"\bmodality\x18\x02 \x01(\tR\bmodality\x12\x12\n" +

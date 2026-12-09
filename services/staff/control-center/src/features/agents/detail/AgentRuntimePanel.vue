@@ -1051,6 +1051,7 @@ onBeforeUnmount(reset);
           :published-content="view.publishedOverlay.content"
           :schema="view.overlaySchema"
           :disabled="!canEdit || busy"
+          :hide-thinking-budget="runtimeDirty || catalogPinsChanged"
           @update:content="updateOverlay"
         />
         <CodeEditorSurface

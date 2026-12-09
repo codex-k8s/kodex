@@ -257,6 +257,8 @@ func annotate(record *entity.ModelDiscoveryRecord, definitions []entity.Provider
 		record.Known = "KNOWN"
 	}
 	record.Adapter, record.Account, record.Allowed, record.Tested = "UNSUPPORTED", "UNKNOWN", "UNAVAILABLE", "NOT_RUN"
+	record.ConfiguredDefinitionKey = ""
+	availableMatches := 0
 	for _, api := range record.APIs {
 		if bundledDiscoveryAdapter(api) != "" {
 			record.Adapter = "BUNDLED"
@@ -278,6 +280,8 @@ func annotate(record *entity.ModelDiscoveryRecord, definitions []entity.Provider
 			continue
 		}
 		record.Allowed = "UNKNOWN"
+		availableMatches++
+		record.ConfiguredDefinitionKey = definition.Key
 		for _, model := range definition.Models {
 			if model.ID != record.ModelID {
 				continue
@@ -288,5 +292,8 @@ func annotate(record *entity.ModelDiscoveryRecord, definitions []entity.Provider
 				record.Account = "UNAVAILABLE"
 			}
 		}
+	}
+	if availableMatches != 1 {
+		record.ConfiguredDefinitionKey = ""
 	}
 }

@@ -40,6 +40,16 @@ var queryRuntimeCatalogSaveOverlayMetadata string
 // set. Ошибки каталогов передаются выше. Передаёт построение schema без provider probes и выдачи
 // доступа к accounts.
 func runtimeOverlaySchema(ctx context.Context, tx pgx.Tx, current scope, config entity.AgentRuntimeConfiguration) (runtimecontract.ConfigOverlaySchema, error) {
+	profile, err := runtimeCatalogProviderConfiguration(ctx, tx, config.Provider)
+	if err != nil {
+		return runtimecontract.ConfigOverlaySchema{}, err
+	}
+	selected, found := profile.Model(config.Model)
+	if !found {
+		return runtimecontract.ConfigOverlaySchema{}, errs.ErrConflict
+	}
+	budgetEligible := profile.API == runtimecontract.ModelAPIMessages && selected.ThinkingBudgetTokens != nil &&
+		len(config.ProviderPolicy.AccountCandidates) > 0 && config.ProviderPolicy.Mode != "PERSONAL"
 	efforts := []string{}
 	defaultEffort := ""
 	for index, candidate := range config.ProviderPolicy.AccountCandidates {
@@ -49,8 +59,12 @@ func runtimeOverlaySchema(ctx context.Context, tx pgx.Tx, current scope, config 
 			return runtimecontract.ConfigOverlaySchema{}, err
 		}
 		var available []string
+		budgetQualified := false
 		for _, model := range catalog.Models {
 			if model.ID == selectedModel && model.Available {
+				budgetQualified = budgetEligible && provider == config.Provider && selectedModel == config.Model &&
+					catalog.Status != nil && catalog.Status.State == "READY" && slices.Contains(model.EligibleProviderAccountRefs, candidate.AccountRef) &&
+					profile.MatchesReasoningQualification(model.ID, model.ReasoningQualificationSHA256, model.DefaultReasoningEffort, model.ReasoningEfforts)
 				available = model.ReasoningEfforts
 				if index == 0 {
 					defaultEffort = model.DefaultReasoningEffort
@@ -60,21 +74,17 @@ func runtimeOverlaySchema(ctx context.Context, tx pgx.Tx, current scope, config 
 				break
 			}
 		}
+		budgetEligible = budgetQualified
 		if index == 0 {
 			efforts = append([]string{}, available...)
 		} else {
 			efforts = slices.DeleteFunc(efforts, func(effort string) bool { return !slices.Contains(available, effort) })
 		}
 	}
-	provider, err := runtimeCatalogProviderConfiguration(ctx, tx, config.Provider)
-	if err != nil {
-		return runtimecontract.ConfigOverlaySchema{}, err
+	if !budgetEligible {
+		selected.ThinkingBudgetTokens = nil
 	}
-	model, found := provider.Model(config.Model)
-	if !found {
-		return runtimecontract.ConfigOverlaySchema{}, errs.ErrConflict
-	}
-	return runtimecontract.OverlaySchemaForModel(efforts, defaultEffort, model), nil
+	return runtimecontract.OverlaySchemaForModel(efforts, defaultEffort, selected), nil
 }
 
 // populateRuntimeOverlaySchema first assigns the computed schema, then reads published/draft

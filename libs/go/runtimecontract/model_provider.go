@@ -138,9 +138,7 @@ func (config ModelProviderConfiguration) Validate() error {
 		if model.ReasoningEffort != nil && !model.ReasoningEffort.validFor(config.API) {
 			return ErrModelProviderConfiguration
 		}
-		if budget := model.ThinkingBudgetTokens; budget != nil &&
-			(config.API != ModelAPIMessages || *budget < 1024 || *budget > maximumMessagesThinkingBudgetTokens ||
-				int(*budget) > model.MaximumOutputTokens/2) {
+		if budget := model.ThinkingBudgetTokens; budget != nil && !validMessagesThinkingBudget(config.API, model.MaximumOutputTokens, *budget) {
 			return ErrModelProviderConfiguration
 		}
 		models[model.ID] = true
@@ -354,8 +352,8 @@ func ValidateOpenCodeOverlay(raw string) error {
 	return nil
 }
 
-// ValidateRuntimePreferences binds an owner-selected effort to an exact model and qualified API. Catalog eligibility and fresh authorization remain separate owner checks; this method never infers remote model capabilities.
-// ValidateRuntimePreferences связывает выбранную владельцем степень рассуждений с точной моделью и проверенным API. Каталог и свежие полномочия проверяет владелец отдельно; возможности удалённой модели не выводятся из этого метода.
+// ValidateRuntimePreferences binds the selected effort or budget to the exact installed model and protocol. Catalog and account authority remain owner checks.
+// ValidateRuntimePreferences связывает выбранную степень или бюджет с точной моделью установки и протоколом. Каталог и полномочия аккаунта проверяет владелец.
 func (config ModelProviderConfiguration) ValidateRuntimePreferences(model, overlay, effort, mode string) error {
 	if config.Validate() != nil || ValidateOpenCodeOverlay(overlay) != nil || ValidateEffectiveReasoningEffort(overlay, effort, mode) != nil {
 		return ErrModelProviderConfiguration
@@ -368,6 +366,9 @@ func (config ModelProviderConfiguration) ValidateRuntimePreferences(model, overl
 		return err
 	}
 	if _, err := config.ResolveRuntimeModelCache(model, overlay); err != nil {
+		return err
+	}
+	if _, err := config.ResolveRuntimeThinkingBudget(model, overlay); err != nil {
 		return err
 	}
 	if selected.ReasoningEffort != nil {

@@ -292,6 +292,11 @@ func TestOpenCodeMessagesThinkingProjection(t *testing.T) {
 		len(thinking) != 2 || thinking["type"] != "enabled" || thinking["budgetTokens"] != float64(budget) {
 		t.Fatal("numeric Messages setting was not projected exactly")
 	}
+	input.ConfigOverlay = "model_thinking_budget_tokens = 1024\n"
+	if raw, err := OpenCodeConfiguration(input, "http://127.0.0.1:12345/mcp"); err != nil ||
+		!strings.Contains(string(raw), `"thinking":{"budgetTokens":1024,"type":"enabled"}`) {
+		t.Fatal("lowered Messages budget did not reach native settings", err)
+	}
 	input.ConfigOverlay = "model_reasoning_effort = \"high\"\n"
 	input.EffectiveReasoningEffort = "high"
 	input.ReasoningMode = runtimecontract.ReasoningSupported

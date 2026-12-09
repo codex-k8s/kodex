@@ -65,7 +65,18 @@ const returnTo = computed(() => {
       :model-account="modelAccount"
       :model-id="modelId"
       @close-model-account="closeModelAccount"
-    />
-    <ModelDiscoveryCatalog v-if="!personal" />
+    >
+      <template
+        v-if="!personal"
+        #model-catalog="{ enabled, pending, missing, connect }"
+      >
+        <ModelDiscoveryCatalog
+          :connect-enabled="enabled"
+          :connect-pending="pending"
+          :connect-missing="missing"
+          @connect="connect"
+        />
+      </template>
+    </ProviderAccountsWorkspace>
   </PageFrame>
 </template>

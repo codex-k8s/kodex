@@ -1676,7 +1676,7 @@ export type ConfigOverlayDiagnostic = {
 };
 
 export type ConfigOverlayField = {
-    key: 'model_reasoning_effort' | 'context.auto_compaction' | 'context.prune' | 'context.window_tokens' | 'cache.optimization' | 'cache.reuse_scope' | 'cache.no_reuse' | 'cache.no_store' | 'cache.required';
+    key: 'model_reasoning_effort' | 'model_thinking_budget_tokens' | 'context.auto_compaction' | 'context.prune' | 'context.window_tokens' | 'cache.optimization' | 'cache.reuse_scope' | 'cache.no_reuse' | 'cache.no_store' | 'cache.required';
     valueType: 'string' | 'boolean' | 'integer';
     allowedValues: Array<string>;
     defaultValue: string;
@@ -1691,17 +1691,7 @@ export type ConfigOverlaySchema = {
     revision: string;
     digest: string;
     maximumBytes: 65536;
-    fields: [
-        ConfigOverlayField,
-        ConfigOverlayField,
-        ConfigOverlayField,
-        ConfigOverlayField,
-        ConfigOverlayField,
-        ConfigOverlayField,
-        ConfigOverlayField,
-        ConfigOverlayField,
-        ConfigOverlayField
-    ];
+    fields: Array<ConfigOverlayField>;
 };
 
 export type ConfigOverlayDraftInput = {
@@ -2487,6 +2477,10 @@ export type ModelDiscoveryModel = {
     allowed: 'UNKNOWN' | 'UNAVAILABLE';
     tested: 'NOT_RUN';
     routeConfigured: boolean;
+    /**
+     * Единственное доступное точное определение для заполнения формы подключения.
+     */
+    configuredDefinitionKey?: string;
     family: string;
     cache: 'NONE' | 'IMPLICIT' | 'EXPLICIT' | 'BOTH' | 'UNKNOWN';
     cacheImplicit: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';

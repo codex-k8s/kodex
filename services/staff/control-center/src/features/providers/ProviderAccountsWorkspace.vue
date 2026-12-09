@@ -118,6 +118,9 @@ const authorizationMethod = ref<ProviderAuthorizationMethod>("DEVICE_CODE");
 const apiKey = ref("");
 const replacingApiKey = ref(false);
 const localProblem = ref<AppProblem>();
+const configuredDefinitionLoading = ref(false);
+const configuredDefinitionMissing = ref(false);
+let configuredDefinitionRequest: AbortController | undefined;
 const createForm = reactive({
   name: "",
   definitionKey: "",
@@ -260,12 +263,12 @@ function definitionOption(
   };
 }
 const selectedDefinition = computed(() => {
+  if (chosenDefinition.value?.ref === createForm.definitionKey)
+    return chosenDefinition.value;
   const definition = definitions.value.find(
     (item) => item.key === createForm.definitionKey,
   );
   if (definition) return definitionOption(definition);
-  if (chosenDefinition.value?.ref === createForm.definitionKey)
-    return chosenDefinition.value;
   return undefined;
 });
 async function searchDefinitions(
@@ -340,16 +343,66 @@ function reload(): Promise<void> {
   );
 }
 
-function openCreate(): void {
+function openCreate(definition?: ProviderDefinition): void {
   if (!canCreate.value) return;
+  configuredDefinitionRequest?.abort();
+  configuredDefinitionLoading.value = false;
+  configuredDefinitionMissing.value = false;
   createForm.name = "";
-  chosenDefinition.value = undefined;
+  chosenDefinition.value = definition
+    ? definitionOption(definition)
+    : undefined;
   createForm.definitionKey =
-    availableDefinitions.value.length === 1 && !definitionsNextPageToken.value
+    definition?.key ??
+    (availableDefinitions.value.length === 1 && !definitionsNextPageToken.value
       ? (availableDefinitions.value[0]?.key ?? "")
-      : "";
+      : "");
   createOpen.value = true;
   localProblem.value = undefined;
+}
+
+async function openConfiguredDefinition(key: string): Promise<void> {
+  if (!canCreate.value || configuredDefinitionLoading.value || createOpen.value)
+    return;
+  const controller = new AbortController();
+  configuredDefinitionRequest = controller;
+  configuredDefinitionLoading.value = true;
+  configuredDefinitionMissing.value = false;
+  localProblem.value = undefined;
+  try {
+    let cursor: string | undefined;
+    for (let scanned = 0; scanned < 4096; ) {
+      const page = await loadProviderDefinitions(
+        key,
+        cursor,
+        controller.signal,
+        100,
+      );
+      if (controller.signal.aborted || !canCreate.value) return;
+      const definition = page.items.find((item) => item.key === key);
+      if (definition?.available) {
+        openCreate(definition);
+        return;
+      }
+      if (
+        definition ||
+        !page.nextPageToken ||
+        page.nextPageToken === cursor ||
+        !page.items.length
+      )
+        break;
+      scanned += page.items.length;
+      cursor = page.nextPageToken;
+    }
+    configuredDefinitionMissing.value = true;
+  } catch (error) {
+    if (!controller.signal.aborted) localProblem.value = asProblem(error);
+  } finally {
+    if (configuredDefinitionRequest === controller) {
+      configuredDefinitionRequest = undefined;
+      configuredDefinitionLoading.value = false;
+    }
+  }
 }
 
 async function createAccount(): Promise<void> {
@@ -546,6 +599,7 @@ watch(authorizationMethod, () => {
 });
 onBeforeUnmount(() => {
   if (searchTimer) clearTimeout(searchTimer);
+  configuredDefinitionRequest?.abort();
   store.stopAllPolling();
   if (props.personal) store.$reset();
   apiKey.value = "";
@@ -582,7 +636,7 @@ onBeforeUnmount(() => {
         class="button button--primary"
         type="button"
         :disabled="!canCreate"
-        @click="openCreate"
+        @click="openCreate()"
       >
         <Plus :size="17" aria-hidden="true" />{{ $t("providers.create") }}
       </button>
@@ -942,6 +996,14 @@ onBeforeUnmount(() => {
         </section>
       </component>
     </AsyncState>
+
+    <slot
+      name="model-catalog"
+      :enabled="canCreate"
+      :pending="configuredDefinitionLoading"
+      :missing="configuredDefinitionMissing"
+      :connect="openConfiguredDefinition"
+    />
 
     <ProblemNotice
       v-if="

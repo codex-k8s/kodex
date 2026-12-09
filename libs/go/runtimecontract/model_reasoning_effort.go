@@ -2,9 +2,52 @@ package runtimecontract
 
 import "slices"
 
-// maximumMessagesThinkingBudgetTokens stays within half of OpenCode's default 32k Messages output, including auxiliary requests.
-// maximumMessagesThinkingBudgetTokens остаётся в пределах половины стандартного вывода OpenCode Messages в 32 тыс. токенов, включая вспомогательные запросы.
-const maximumMessagesThinkingBudgetTokens = 16_000
+// MaximumMessagesThinkingBudgetTokens stays within half of OpenCode's default 32k Messages output, including auxiliary requests.
+// MaximumMessagesThinkingBudgetTokens остаётся в пределах половины стандартного вывода OpenCode Messages в 32 тыс. токенов, включая вспомогательные запросы.
+const MaximumMessagesThinkingBudgetTokens = 16_000
+
+// MinimumMessagesThinkingBudgetTokens is the smallest positive manual budget accepted by the pinned Messages adapter.
+// MinimumMessagesThinkingBudgetTokens — минимальный положительный ручной бюджет закреплённого адаптера Messages.
+const MinimumMessagesThinkingBudgetTokens = 1024
+
+// ModelThinkingBudgetOverlayKey names the one integer override in the canonical overlay and editor schema.
+// ModelThinkingBudgetOverlayKey обозначает целочисленную настройку в каноническом overlay и схеме редактора.
+const ModelThinkingBudgetOverlayKey = "model_thinking_budget_tokens"
+
+// ResolveRuntimeThinkingBudget applies only a lowering override to the exact installed Messages model budget.
+// ResolveRuntimeThinkingBudget применяет только уменьшающую настройку к бюджету точной установленной модели Messages.
+func (config ModelProviderConfiguration) ResolveRuntimeThinkingBudget(modelID, rawOverlay string) (*int32, error) {
+	model, found := config.Model(modelID)
+	overlay, err := ParseConfigOverlay(rawOverlay)
+	if !found || err != nil {
+		return nil, ErrModelProviderConfiguration
+	}
+	ceiling := model.ThinkingBudgetTokens
+	if ceiling == nil {
+		if overlay.ModelThinkingBudgetTokens != nil {
+			return nil, ErrModelProviderConfiguration
+		}
+		return nil, nil
+	}
+	if !validMessagesThinkingBudget(config.API, model.MaximumOutputTokens, *ceiling) {
+		return nil, ErrModelProviderConfiguration
+	}
+	budget := *ceiling
+	if override := overlay.ModelThinkingBudgetTokens; override != nil {
+		if *override > int64(budget) {
+			return nil, ErrModelProviderConfiguration
+		}
+		budget = int32(*override)
+	}
+	return &budget, nil
+}
+
+// validMessagesThinkingBudget keeps the installed default and ceiling inside the supported Messages range and native output limit.
+// validMessagesThinkingBudget удерживает значение по умолчанию и потолок установки в диапазоне Messages и пределе вывода OpenCode.
+func validMessagesThinkingBudget(api string, maximumOutput int, budget int32) bool {
+	return api == ModelAPIMessages && budget >= MinimumMessagesThinkingBudgetTokens &&
+		budget <= MaximumMessagesThinkingBudgetTokens && int(budget) <= maximumOutput/2
+}
 
 // ModelReasoningEffortPolicy allows only the reviewed effort values of the configured API for one deployment-owned model.
 // ModelReasoningEffortPolicy разрешает только проверенные степени рассуждений выбранного API для одной модели из конфигурации установки.

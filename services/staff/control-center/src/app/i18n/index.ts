@@ -224,13 +224,21 @@ const ru = {
   },
   runtimeOverlay: {
     executionPreferences: "Контекст и кеш",
+    executionPreferencesWithThinking: "Рассуждения, контекст и кеш",
     inheritRoute: "Из настройки маршрута",
     windowBudget:
       "Окно после проверки и публикации: {effective}; лимит модели: {catalog} токенов; допустимо от {minimum}. Пустое поле наследует лимит модели.",
+    thinkingBudgetRange:
+      "Допустимый бюджет в токенах — от {minimum} до {maximum}.",
+    thinkingBudgetDefault: "Из профиля подключения · {value}",
+    thinkingBudgetInvalid: "Введите целое число в указанном диапазоне.",
     preferencesHelp:
       "Изменения входят в текущий черновик. Сохраните, проверьте и опубликуйте его. Обязательные ограничения маршрута проверяет сервер.",
     repairPreferences: "Сначала исправьте недопустимые поля TOML ниже.",
     resetRoute: "Сбросить к настройке маршрута",
+    resetThinkingBudget: "Использовать бюджет профиля подключения",
+    resetThinkingBudgetBeforeChange:
+      "Сбросьте прежний бюджет перед сменой модели или профиля.",
     routeDefault: "По умолчанию для маршрута · {value}",
     routeDefaultUnknown: "Значение не подтверждено",
     publishedValue: "Опубликовано · {value}",
@@ -248,6 +256,10 @@ const ru = {
       window: {
         label: "Окно контекста",
         help: "Целевое окно для автоматического сжатия, в токенах. Сброс применяет значение маршрута, указанное ниже.",
+      },
+      thinkingBudget: {
+        label: "Бюджет рассуждений",
+        help: "Бюджет токенов для рассуждений модели через Anthropic Messages. Пустое поле наследует значение из профиля подключения.",
       },
       optimization: {
         label: "Подсказки для кеша",
@@ -1875,8 +1887,10 @@ const ru = {
     accountPolicyHelp: "Выбор авторизованной записи для новых сессий",
     modelTest: {
       title: "Пробный запуск модели",
-      confirm: "Запрос выполняется через сотрудника и может расходовать токены. Используйте тестового сотрудника без инструментов и с тестовым аккаунтом.",
-      blocked: "Нужен готовый сотрудник с опубликованными настройками, без инструментов, внешнего доступа и подключённых данных.",
+      confirm:
+        "Запрос выполняется через сотрудника и может расходовать токены. Используйте тестового сотрудника без инструментов и с тестовым аккаунтом.",
+      blocked:
+        "Нужен готовый сотрудник с опубликованными настройками, без инструментов, внешнего доступа и подключённых данных.",
       route: "Провайдер {provider}, модель {model}, аккаунт {account}",
       start: "Отправить тестовый запрос",
       open: "Открыть пробный запуск",
@@ -5915,13 +5929,20 @@ const en = {
   },
   runtimeOverlay: {
     executionPreferences: "Context and cache",
+    executionPreferencesWithThinking: "Thinking, context, and cache",
     inheritRoute: "Inherit route setting",
     windowBudget:
       "Window after validation and publication: {effective}; model ceiling: {catalog} tokens; minimum: {minimum}. Empty inherits the model ceiling.",
+    thinkingBudgetRange: "The allowed budget is {minimum} to {maximum} tokens.",
+    thinkingBudgetDefault: "Connection profile default · {value}",
+    thinkingBudgetInvalid: "Enter a whole number in the displayed range.",
     preferencesHelp:
       "Changes belong to the current draft. Save, validate and publish it. The server enforces mandatory route constraints.",
     repairPreferences: "Correct invalid TOML fields below first.",
     resetRoute: "Reset to route setting",
+    resetThinkingBudget: "Use the connection profile budget",
+    resetThinkingBudgetBeforeChange:
+      "Clear the previous budget before changing the model or profile.",
     routeDefault: "Route default · {value}",
     routeDefaultUnknown: "Value unconfirmed",
     publishedValue: "Published · {value}",
@@ -5939,6 +5960,10 @@ const en = {
       window: {
         label: "Context window",
         help: "Target window for automatic compaction, in tokens. Reset uses the route value below.",
+      },
+      thinkingBudget: {
+        label: "Thinking budget",
+        help: "Token budget for model thinking through Anthropic Messages. Leave blank to use the connection profile value.",
       },
       optimization: {
         label: "Cache hints",
@@ -7712,8 +7737,10 @@ const en = {
     accountPolicyHelp: "Selects an authorized account for new sessions",
     modelTest: {
       title: "Model test run",
-      confirm: "This runs through the agent and may consume tokens. Use a test agent without tools and a test account.",
-      blocked: "A ready agent with published settings, without tools, external access, or connected data is required.",
+      confirm:
+        "This runs through the agent and may consume tokens. Use a test agent without tools and a test account.",
+      blocked:
+        "A ready agent with published settings, without tools, external access, or connected data is required.",
       route: "Provider {provider}, model {model}, account {account}",
       start: "Send test request",
       open: "Open test run",
