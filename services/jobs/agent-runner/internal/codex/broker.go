@@ -672,6 +672,10 @@ func startProviderMCPBridge(ctx context.Context, socketPath, localToken string, 
 			serveModelMeasurement(writer, request, localToken, input.RuntimeRevisionDigest, observations[0])
 			return
 		}
+		if request.URL.Path == "/model-inputs" && len(observations) == 1 {
+			serveModelInput(writer, request, localToken, input.RuntimeRevisionDigest, observations[0])
+			return
+		}
 		if request.URL.Path == "/v1/executions/"+input.LeaseRef+"/delivery-access" {
 			fileAccess.authorize(writer, request, input, localToken, fileAuthority)
 			return

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
 import { useModelDiscovery } from "./model-discovery";
+import ModelOfferPricing from "./ModelOfferPricing.vue";
 
 const { t } = useI18n();
 const {
@@ -31,7 +32,6 @@ function opened(event: Event): void {
   <details class="model-discovery" @toggle="opened">
     <summary>{{ t("modelDiscovery.title") }}</summary>
     <p>{{ t("modelDiscovery.notice") }}</p>
-    <p>{{ t("modelDiscovery.zai") }}</p>
     <form class="model-discovery__search" @submit.prevent="search()">
       <label>
         <span>{{ t("modelDiscovery.search") }}</span>
@@ -225,6 +225,77 @@ function opened(event: Event): void {
               <dd>{{ t(`modelDiscovery.statuses.${model[dimension]}`) }}</dd>
             </template>
           </dl>
+          <details v-if="model.details" class="model-discovery__source">
+            <summary>{{ t("modelDiscovery.details") }}</summary>
+            <dl>
+              <dt>{{ t("modelDiscovery.canonicalId") }}</dt>
+              <dd>
+                <code>{{
+                  model.details.canonicalId || t("modelDiscovery.unknown")
+                }}</code>
+              </dd>
+              <dt>{{ t("modelDiscovery.updated") }}</dt>
+              <dd>
+                {{ model.details.lastUpdated || t("modelDiscovery.unknown") }}
+              </dd>
+              <dt>{{ t("modelDiscovery.protocol") }}</dt>
+              <dd>
+                <code>{{
+                  model.details.recommendedApi || t("modelDiscovery.unknown")
+                }}</code>
+              </dd>
+              <dt>{{ t("modelDiscovery.inputTokens") }}</dt>
+              <dd>
+                {{ model.details.inputTokens ?? t("modelDiscovery.unknown") }}
+              </dd>
+              <dt>{{ t("modelDiscovery.structuredOutput") }}</dt>
+              <dd>
+                {{
+                  t(
+                    `modelDiscovery.capabilityStates.${model.details.structuredOutput}`,
+                  )
+                }}
+              </dd>
+              <dt>{{ t("modelDiscovery.streamUsage") }}</dt>
+              <dd>
+                {{
+                  t(
+                    `modelDiscovery.capabilityStates.${model.details.streamUsage}`,
+                  )
+                }}
+              </dd>
+              <dt v-if="model.reasoningEfforts.length">
+                {{ t("modelDiscovery.reasoning") }}
+              </dt>
+              <dd v-if="model.reasoningEfforts.length">
+                {{ model.reasoningEfforts.join(", ") }}
+              </dd>
+              <dt>{{ t("modelDiscovery.reasoningBudget") }}</dt>
+              <dd>
+                {{ model.details.reasoningBudgetMin ?? "—" }} /
+                {{ model.details.reasoningBudgetMax ?? "—" }}
+              </dd>
+              <dt>{{ t("modelDiscovery.generation") }}</dt>
+              <dd>
+                <ul>
+                  <li
+                    v-for="key in ['temperature', 'topP', 'topK'] as const"
+                    :key="key"
+                  >
+                    <code>{{ key }}</code> ·
+                    {{
+                      t(`modelDiscovery.capabilityStates.${model.details[key]}`)
+                    }}
+                  </li>
+                </ul>
+              </dd>
+            </dl>
+            <ModelOfferPricing
+              :pricing-kind="model.details.pricingKind"
+              :currency="model.details.currency"
+              :tariffs="model.details.tariffs"
+            />
+          </details>
         </li>
       </ul>
     </section>

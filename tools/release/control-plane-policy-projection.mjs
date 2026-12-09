@@ -12,7 +12,7 @@ import { inspectSource } from "./application-source.mjs";
 import { validateRotationPolicy } from "./authority-rotation-transition.mjs";
 import { readAuthorityPolicyEnvironment, renderAuthorityPolicyEnvironment, verifyAuthorityPolicyEnvironmentReadback } from "./authority-policy-environment.mjs";
 import { telegramPolicyTransition } from './authority-telegram-transition.mjs';
-import { workChatAuthorityTransition } from './authority-work-chat-transition.mjs';
+import { runtimeInspectionAuthorityTransition, usesImmutableCatalogProjection, workChatAuthorityTransition } from './authority-work-chat-transition.mjs';
 import { catalogPolicyTransition, validateCatalogPolicy, isPortableAuthorityTransition, validateAuthorityPolicy, readAuthorityPrivateJSON, readCatalogTarget, catalogKubeconfig, verifyCatalogTransition, readCatalogMaintenance, verifyCatalogAdmission, openCatalogProjectionJournal, validateCatalogProjectionEvents, readAuthorityPrivateText, parseAuthorityPrivateJSON, writeAuthorityPrivatePlan } from './authority-catalog-transition.mjs';
 
 const namespace="kodex-system";
@@ -107,7 +107,7 @@ export function planCatalogPolicyProjection(deployment,registry,configMaps,{tran
     predecessor={name:existingProjection.metadata.name,uid:existingProjection.metadata.uid,
       resourceVersion:existingProjection.metadata.resourceVersion,dataSHA256:fingerprint(existingProjection.data)};
   } else {
-    requireValue(transition.profile!==workChatAuthorityTransition,'WORK_CHAT_IMMUTABLE_PREDECESSOR_REQUIRED');
+    requireValue(!usesImmutableCatalogProjection(transition.profile),'WORK_CHAT_IMMUTABLE_PREDECESSOR_REQUIRED');
     requireValue(!existingProjection&&(!fields.length||fingerprint(fields[0])===fingerprint({name:policyEnv,value:oldPath})),
       'POLICY_PROJECTION_PREDECESSOR_REJECTED');
     const legacyVolumes=(spec.template.spec.volumes??[]).filter(v=>v.name==='authority-policy');
@@ -118,7 +118,7 @@ export function planCatalogPolicyProjection(deployment,registry,configMaps,{tran
       'POLICY_PROJECTION_PREDECESSOR_REJECTED');
   }
   const projection={apiVersion:'v1',kind:'ConfigMap',metadata:{name:`control-plane-policy-projection-${policy.sha256.slice(0,16)}`,namespace,
-    labels:{'app.kubernetes.io/part-of':'kodex','kodex.dev/policy-projection-issue':transition.profile===workChatAuthorityTransition?workChatProjectionIssue:transition.profile===telegramPolicyTransition?'2143':'2139'}},immutable:true,data:{'policy.json':raw}};
+    labels:{'app.kubernetes.io/part-of':'kodex','kodex.dev/policy-projection-issue':transition.profile===runtimeInspectionAuthorityTransition?'2510':transition.profile===workChatAuthorityTransition?workChatProjectionIssue:transition.profile===telegramPolicyTransition?'2143':'2139'}},immutable:true,data:{'policy.json':raw}};
   const desired={
     volumes:[...(spec.template.spec.volumes??[]).filter(v=>v.name!==volumeName),{name:volumeName,configMap:{name:projection.metadata.name,defaultMode:292}}],
     env:[...(app.env??[]).filter(e=>e.name!==policyEnv),{name:policyEnv,value:`${mountPath}/policy.json`}],
@@ -151,7 +151,7 @@ export function readWorkChatPolicyProjection(deployment, raw, transition, get, r
     fingerprint(volumes)===fingerprint([{name:volumeName,configMap:{name,defaultMode:292}}])&&
     fingerprint(mounts)===fingerprint([{name:volumeName,mountPath,readOnly:true}]),'WORK_CHAT_PROJECTION_READBACK_REJECTED');
   const projection=get('configmap',name);
-  const label=role==='desired'?workChatProjectionIssue:projection?.metadata?.labels?.['kodex.dev/policy-projection-issue'];
+  const label=role==='desired'?(transition.profile===runtimeInspectionAuthorityTransition?'2510':workChatProjectionIssue):projection?.metadata?.labels?.['kodex.dev/policy-projection-issue'];
   requireValue(projectionMatches(projection,{metadata:{name,labels:{'kodex.dev/policy-projection-issue':label}},data:{'policy.json':raw}})&&
     /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(projection.metadata.uid??''),'WORK_CHAT_PROJECTION_READBACK_REJECTED');
   return projection.metadata.uid;
@@ -310,7 +310,7 @@ async function catalogProjectionMain(command,options,{source,revision,kubeconfig
       acknowledged.get('CP_POINTER_CAS')===current.deployment.metadata.uid&&acknowledged.get('CREATE_PROJECTION')===projection.metadata.uid,'POLICY_PROJECTION_READBACK_MISMATCH');
     process.stdout.write(JSON.stringify({status:'APPLIED',target:'control-plane',policySHA256:plan.renderedPolicySHA256})+'\n');return;
   }
-  requireValue(command==='resume'||options['--confirm']===(transitionProfile===workChatAuthorityTransition?'APPLY-WORK-CHAT-PROJECTION':transitionProfile===telegramPolicyTransition?'APPLY-PORTABLE-TELEGRAM-PROJECTION':'APPLY-PORTABLE-CATALOG-PROJECTION'),'CONFIRMATION_REQUIRED');
+  requireValue(command==='resume'||options['--confirm']===(transitionProfile===runtimeInspectionAuthorityTransition?'APPLY-RUNTIME-INSPECTION-PROJECTION':transitionProfile===workChatAuthorityTransition?'APPLY-WORK-CHAT-PROJECTION':transitionProfile===telegramPolicyTransition?'APPLY-PORTABLE-TELEGRAM-PROJECTION':'APPLY-PORTABLE-CATALOG-PROJECTION'),'CONFIRMATION_REQUIRED');
   requireValue(command!=='apply'||!changed,'POLICY_PROJECTION_EXISTING_OPERATION_REQUIRES_RESUME');
   const journal=openCatalogProjectionJournal(options['--evidence'],plan,command==='resume');
   try {

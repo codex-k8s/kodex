@@ -65,6 +65,24 @@ func decodeAssets() {
 // Ready проверяет поставляемые assets тем же immutable loader, что использует поиск; внешних вызовов или чтения credentials нет.
 func Ready() error { catalogOnce.Do(decodeAssets); return catalogError }
 
+// HasImportedOffer resolves a published provider/model identity against its exact immutable snapshot.
+// HasImportedOffer разрешает опубликованную пару provider/model по её точному неизменяемому снимку.
+func HasImportedOffer(providerID, modelID, digest string) (bool, error) {
+	catalogOnce.Do(decodeAssets)
+	if catalogError != nil {
+		return false, catalogError
+	}
+	if digest != catalogSource.CatalogSHA256 {
+		return false, ErrQuery
+	}
+	for _, record := range catalogRecords {
+		if record.ProviderID == providerID && record.ModelID == modelID && record.Known == "" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // Search applies bounded deterministic search and cursor binding to immutable metadata, then annotates only exact owner-configured endpoint/protocol/model matches.
 // Search выполняет ограниченный детерминированный поиск и связывает курсор с immutable metadata; статусы дополняются только по точным owner-configured endpoint/protocol/model.
 func Search(query, provider, cursor string, size int, definitions []entity.ProviderDefinition) (entity.ModelDiscoveryPage, error) {

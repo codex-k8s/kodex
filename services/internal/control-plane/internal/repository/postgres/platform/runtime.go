@@ -1234,7 +1234,11 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 				return commandOutcome{}, errs.ErrConflict
 			}
 			snapshot["revisionDigest"] = revisionDigestHex
-			rawSnapshot, err := json.Marshal(snapshot)
+			storedSnapshot, err := runtimeSnapshotWithTariff(ctx, tx, scope, providerAccountID, model, snapshot)
+			if err != nil {
+				return commandOutcome{}, err
+			}
+			rawSnapshot, err := json.Marshal(storedSnapshot)
 			if err != nil || len(rawSnapshot) > runtimecontract.MaximumRunnerInputBytes {
 				return commandOutcome{}, errs.ErrConflict
 			}
@@ -2472,7 +2476,11 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 			return commandOutcome{}, err
 		}
 	}
-	event, err := repository.emitRunEvent(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), stringMap(lease, "nodeRef"), "TURN_COMPLETED", stringMap(lease, "nodeRef"), "", "", "", nonEmptyResult(payload), runState, nodeState)
+	modelCost, err := estimateRuntimeModelCost(ctx, tx, scope, lease, payload.Generation, payload.Usage)
+	if err != nil {
+		return commandOutcome{}, err
+	}
+	event, err := repository.emitRunEventWithBinding(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), stringMap(lease, "nodeRef"), "TURN_COMPLETED", stringMap(lease, "nodeRef"), "", "", "", nil, nil, nonEmptyResult(payload), runState, nodeState, "", runEventEvidence{modelCost: modelCost})
 	if err != nil {
 		return commandOutcome{}, err
 	}

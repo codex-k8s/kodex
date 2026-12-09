@@ -19,7 +19,7 @@ import {readSourceMigrationReceipt} from './authority-source-migration-receipt.m
 import {workloadPods} from '../dev/component-manifest.mjs';
 import {catalogPolicyTransition, catalogPolicySource, validateCatalogPolicy, isPortableAuthorityTransition, authorityPolicySource, validateAuthorityPolicy, authorityPolicyTransitionConfiguration, authorityPolicyReadbackContract, readAuthorityPrivateJSON, readCatalogTarget, catalogKubeconfig, verifyCatalogTransition, readCatalogMaintenance, verifyCatalogAdmission, writeAuthorityPrivatePlan, syncAuthorityJournalDirectory, parseAuthorityPrivateJSON, readAuthorityPrivateText} from './authority-catalog-transition.mjs';
 import {renderAuthorityPolicyEnvironment} from './authority-policy-environment.mjs';
-import {workChatAuthorityTransition,workChatRegistrySource} from './authority-work-chat-transition.mjs';
+import {runtimeInspectionAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatRegistrySource} from './authority-work-chat-transition.mjs';
 import {personalIntegrationsAuthorityTransition,planPersonalIntegrationsAuthorityRegistry,validatePersonalIntegrationsAuthorityRegistry} from './authority-personal-integrations-source.mjs';
 import {activeDeploymentPods,isProvenStoppedPod} from './stable-archive-transition.mjs';
 import {componentServingReady,readCombinedComponentServingScope,readComponentServingInventories,readComponentServingInventory} from './portable-component-migration.mjs';
@@ -316,6 +316,7 @@ export function validateRetiredCatalogOwnerState(state,plan,identity,readers,now
 export async function readCatalogAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,catalogPolicyTransition);}
 export async function readTelegramAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,telegramPolicyTransition);}
 export async function readWorkChatAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,workChatAuthorityTransition);}
+export async function readRuntimeInspectionAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,runtimeInspectionAuthorityTransition);}
 export async function readTelegramAuthorityDelivered(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,telegramPolicyTransition,'delivered');}
 // Новые личные readers используют отдельный fixed owner/late custody protocol;
 // прежние Telegram helpers и admission predicates не расширяются.
@@ -333,7 +334,7 @@ async function readPortableAuthorityTerminal({plan,events,freshPlan,freshEvents,
  requireValue(plan?.action==='rotate'&&plan.policyTransition?.profile===profile&&freshPlan?.action==='status'&&freshPlan.policyTransition?.profile===profile&&
   freshPlan.context===plan.context&&freshPlan.kubeconfig===plan.kubeconfig&&freshPlan.source===plan.source&&freshPlan.revision===plan.revision&&
   freshPlan.cliImage===plan.cliImage&&Number.isFinite(now),'CATALOG_AUTHORITY_TERMINAL_INPUT_REJECTED');
- requireValue(!readFreshEvents||profile===workChatAuthorityTransition&&purpose==='terminal'&&
+ requireValue(!readFreshEvents||usesImmutableCatalogProjection(profile)&&purpose==='terminal'&&
   typeof io.onVerifiedWorkChatAPI==='function','WORK_CHAT_LATE_STATUS_SCOPE_REJECTED');
  const original=validateCatalogAuthorityEvidence(plan,events,profile);
  requireValue(original.jobUID&&events.some(row=>row.status==='APPLIED'&&row.operation==='REGISTRY_CAS')&&
@@ -361,7 +362,7 @@ async function readPortableAuthorityTerminal({plan,events,freshPlan,freshEvents,
  const readers=authorityReadbackContract(registry.data['key-delivery-targets.yaml']);
  requireValue(fingerprint(readers)===fingerprint(authorityPolicyReadbackContract(profile)),'CATALOG_AUTHORITY_TERMINAL_REGISTRY_REJECTED');
  let projectionUID,workChatAPI,scopes,serving;
- if(profile===workChatAuthorityTransition){
+ if(usesImmutableCatalogProjection(profile)){
   const {readWorkChatPolicyProjection}=await import('./control-plane-policy-projection.mjs');
   const deployment=target.deployment;
   projectionUID=readWorkChatPolicyProjection(deployment,registry.data['authority-policy.json'],plan.policyTransition,get);
@@ -454,7 +455,7 @@ export async function main(args,io={}){
  const loadedPlan=command==='plan'?null:readAuthorityPrivateJSON(options['--plan']);
  const profile=options['--policy-transition']??loadedPlan?.policyTransition?.profile;
  requireValue(profile===undefined||isRotationPortable(profile),'CATALOG_POLICY_TRANSITION_REQUIRED');
- const catalog=isRotationPortable(profile),personal=profile===personalIntegrationsAuthorityTransition, workChat=profile===workChatAuthorityTransition;
+ const catalog=isRotationPortable(profile),personal=profile===personalIntegrationsAuthorityTransition, workChat=usesImmutableCatalogProjection(profile);
  requireValue(!workChat||(command==='plan'?options['--action']:loadedPlan?.action)!=='abort','WORK_CHAT_AUTHORITY_ABORT_REJECTED');
  requireValue(personal||!['--personal-prerequisites','--migration-plan','--migration-evidence'].some(key=>options[key]),'PERSONAL_INTEGRATIONS_ROTATION_PROFILE_REQUIRED');
  requireValue(profile===telegramPolicyTransition||!['--introduced-plan','--introduced-evidence','--introduced-publication'].some(key=>options[key]),'TELEGRAM_INTRODUCTION_PROFILE_REQUIRED');
@@ -633,7 +634,7 @@ export async function main(args,io={}){
    requireValue(fingerprint(fresh)===fingerprint(plan.maintenance),'CATALOG_API_ADMISSION_DRIFT');
  };
 	 if(command==='apply'){
-  requireValue(options['--confirm']===(workChat?'APPLY-WORK-CHAT-AUTHORITY':personal?'APPLY-PERSONAL-INTEGRATIONS-AUTHORITY':profile===telegramPolicyTransition?'APPLY-PORTABLE-TELEGRAM-AUTHORITY':catalog?'APPLY-PORTABLE-CATALOG-AUTHORITY':'APPLY-STAGING-AUTHORITY-ROTATION'),'STAGING_CONFIRMATION_REQUIRED');
+  requireValue(options['--confirm']===(profile===runtimeInspectionAuthorityTransition?'APPLY-RUNTIME-INSPECTION-AUTHORITY':workChat?'APPLY-WORK-CHAT-AUTHORITY':personal?'APPLY-PERSONAL-INTEGRATIONS-AUTHORITY':profile===telegramPolicyTransition?'APPLY-PORTABLE-TELEGRAM-AUTHORITY':catalog?'APPLY-PORTABLE-CATALOG-AUTHORITY':'APPLY-STAGING-AUTHORITY-ROTATION'),'STAGING_CONFIRMATION_REQUIRED');
   requireValue(!kube('get','job',job.metadata.name,'-n',namespace,'--ignore-not-found','-o','json'),'EXISTING_OPERATION_REQUIRES_RESUME');
   if(catalog)syncAuthorityJournalDirectory(options['--evidence']);
   fd=openSync(options['--evidence'],'wx',0o600);if(catalog)syncAuthorityJournalDirectory(options['--evidence']);evidence({status:'INTENT',action:plan.action,planSHA256:fingerprint(plan)});

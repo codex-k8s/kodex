@@ -24,14 +24,22 @@ WITH graph AS MATERIALIZED (
     RETURNING ref, node_id, state
 ), closed_gate_deliveries AS (
     UPDATE control_plane.interaction_deliveries delivery
-    SET state = CASE WHEN delivery.state = 'CLAIMED' THEN 'UNKNOWN_OUTCOME' ELSE 'CANCELLED' END,
-        safe_error_code = CASE WHEN delivery.state = 'CLAIMED' THEN 'INTERACTION_OUTCOME_UNKNOWN' ELSE delivery.safe_error_code END,
+    SET state = CASE WHEN delivery.state = 'CLAIMED' AND (delivery.gate_id IS NOT NULL OR delivery.mattermost_effect_started_at IS NOT NULL)
+                     THEN 'UNKNOWN_OUTCOME' ELSE 'CANCELLED' END,
+        safe_error_code = CASE WHEN delivery.state = 'CLAIMED' AND (delivery.gate_id IS NOT NULL OR delivery.mattermost_effect_started_at IS NOT NULL)
+                               THEN 'INTERACTION_OUTCOME_UNKNOWN' ELSE delivery.safe_error_code END,
         lease_ref = NULL, fence_digest = NULL, workload_instance = NULL, lease_expires_at = NULL,
         version = version + 1, updated_at = clock_timestamp(), completed_at = clock_timestamp()
-    WHERE delivery.gate_id IN (
-        SELECT id FROM control_plane.owner_gates
-        WHERE organization_id = $1::uuid AND root_run_id = $2::uuid AND state = 'OPEN'
-    ) AND delivery.state IN ('WAITING_APPROVAL', 'DUE', 'FAILED', 'CLAIMED')
+    WHERE delivery.state IN ('WAITING_APPROVAL', 'DUE', 'FAILED', 'CLAIMED')
+      AND EXISTS (
+        SELECT 1 FROM control_plane.owner_gates gate
+        WHERE gate.organization_id = $1::uuid AND gate.root_run_id = $2::uuid AND gate.state = 'OPEN'
+          AND (delivery.gate_id = gate.id OR (
+            delivery.capability_key = 'mattermost.subscription_notifications' AND delivery.mattermost_event_type = 'HUMAN_GATE'
+            AND delivery.completed_at IS NULL AND gate.organization_id = delivery.organization_id
+            AND gate.project_id = delivery.project_id AND gate.root_run_id = delivery.root_run_id
+            AND gate.ref = delivery.mattermost_snapshot->>'gateRef'))
+    )
 )
 SELECT invocation.ref, node.ref AS node_ref, invocation.state
 FROM closed_invocations invocation

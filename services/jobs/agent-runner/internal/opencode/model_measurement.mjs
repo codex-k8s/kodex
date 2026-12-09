@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
+import { publishModelInputSnapshot } from "./model_input_snapshot.mjs";
 
 // Измерение выполняется на actual fetch, включая SDK retry. В памяти остаётся лишь ограниченный SSE frame;
 // поток передаётся без изменения bytes, без tee и без чтения следующего chunk до запроса consumer.
-export async function measuredModelRequest(send, input, init, api, phase) {
+export async function measuredModelRequest(send, input, init, api, phase, body, kind) {
   const endpoint = process.env.KODEX_MODEL_MEASUREMENT_URL;
   if (!endpoint) return send(input, init);
   const target = new URL(endpoint);
@@ -15,7 +16,9 @@ export async function measuredModelRequest(send, input, init, api, phase) {
     throw new Error("Managed model measurement binding is invalid");
   }
   const ref = "request_" + randomBytes(24).toString("hex");
+  const occurredAt = Date.now();
   const started = performance.now();
+  let capture = Promise.resolve();
   let ttft, terminal = false, malformed = false, pending = "", sent;
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const finish = (outcome) => {
@@ -26,6 +29,7 @@ export async function measuredModelRequest(send, input, init, api, phase) {
       completeness: !bounded ? "UNKNOWN" : outcome === "COMPLETED" && ttft !== undefined && !malformed ? "COMPLETE" : "PARTIAL" };
     if (bounded) { value.duration_ms = duration; if (ttft !== undefined) value.ttft_ms = Math.min(ttft, duration); }
     sent = (async () => {
+      await capture;
       const response = await globalThis.fetch(target, { method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, "X-Kodex-Runtime-Revision": revision }, body: JSON.stringify(value) });
       await response.body?.cancel();
@@ -72,7 +76,11 @@ export async function measuredModelRequest(send, input, init, api, phase) {
     } catch { malformed = true; pending = ""; }
   };
   let response;
-  try { response = await send(input, init); }
+  try {
+    const pending = send(input, init);
+    capture = Promise.resolve().then(() => publishModelInputSnapshot(target, key, revision, ref, phase, kind, occurredAt, body, init.headers)).catch(() => {});
+    response = await pending;
+  }
   catch (error) { await finish(init.signal?.aborted ? "CANCELLED" : "FAILED"); throw error; }
   if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
     await finish(response.ok ? "COMPLETED" : "FAILED"); return response;

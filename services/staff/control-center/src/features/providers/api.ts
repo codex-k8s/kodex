@@ -2,22 +2,31 @@ import { requestSignal } from "@/shared/api/client";
 import {
   authorizeProviderAccountApiKey,
   createProviderAccount as createProviderAccountRequest,
+  createProviderModelOffer,
   deleteProviderAccount,
   getProviderAccount,
   listProviderAccounts,
   listProviderDefinitions,
+  listProviderModelOffers,
   reauthorizeProviderAccountDeviceCode,
   refreshProviderAccountAuthorization,
   revokeProviderAccount as revokeProviderAccountRequest,
   setProviderAccountEnabled as setProviderAccountEnabledRequest,
   setProviderAccountConcurrency as setProviderAccountConcurrencyRequest,
   startProviderAccountDeviceAuthorization,
+  updateProviderModelOffer,
   verifyProviderAccountAuthorization,
 } from "@/shared/api/generated/openapi/sdk.gen";
 import { mutate, type MutationHeaders } from "@/shared/api/mutation";
 import { unwrap } from "@/shared/api/problem";
 import { checkMutationRejection } from "@/shared/api/mutation-rejection";
-import type { ProviderAccountUsageContext } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  ProviderAccountUsageContext,
+  ProviderModelOffer,
+  ProviderModelOfferCreate,
+  ProviderModelOfferPage,
+  ProviderModelOfferUpdate,
+} from "@/shared/api/generated/openapi/types.gen";
 import { usageQuery } from "./usage";
 
 import type {
@@ -120,6 +129,63 @@ export async function createProviderAccount(
         headers: mutationHeaders(headers),
         signal: requestSignal(),
       }),
+    )
+  ).data;
+}
+
+export async function loadProviderModelOffers(
+  providerAccountRef: string,
+  signal: AbortSignal,
+): Promise<ProviderModelOfferPage> {
+  return (
+    await unwrap(
+      listProviderModelOffers({
+        path: { providerAccountRef },
+        signal: requestSignal(signal),
+      }),
+    )
+  ).data;
+}
+
+export async function addProviderModelOffer(
+  providerAccountRef: string,
+  input: ProviderModelOfferCreate,
+  key: string,
+  signal: AbortSignal,
+): Promise<ProviderModelOffer> {
+  return (
+    await mutate(
+      (headers) =>
+        createProviderModelOffer({
+          path: { providerAccountRef },
+          body: input,
+          headers: mutationHeaders(headers),
+          signal: requestSignal(signal),
+        }),
+      undefined,
+      key,
+    )
+  ).data;
+}
+
+export async function reviseProviderModelOffer(
+  providerAccountRef: string,
+  offer: ProviderModelOffer,
+  input: ProviderModelOfferUpdate,
+  key: string,
+  signal: AbortSignal,
+): Promise<ProviderModelOffer> {
+  return (
+    await mutate(
+      (headers) =>
+        updateProviderModelOffer({
+          path: { providerAccountRef, offerRef: offer.ref },
+          body: input,
+          headers: versionedHeaders(headers),
+          signal: requestSignal(signal),
+        }),
+      offer.version,
+      key,
     )
   ).data;
 }

@@ -87,9 +87,9 @@ func (repository *Repository) launchNotificationChannels(ctx context.Context, tx
 	if len(selection.ChannelRefs) == 0 {
 		return []byte("[]"), nil
 	}
-	limit := 1
+	limit := 2
 	if selection.ExplicitPersonal {
-		limit = 2
+		limit = 4
 	}
 	if len(selection.ChannelRefs) > limit {
 		return nil, errs.ErrInvalid
@@ -104,6 +104,23 @@ func (repository *Repository) launchNotificationChannels(ctx context.Context, tx
 	available := map[string]runNotificationPin{shared.Ref: shared}
 	if selection.ExplicitPersonal && personal.Ref != "" {
 		available[personal.Ref] = personal
+	}
+	projectID, err := telegramProjectOwnerTx(ctx, tx, current, projectRef, "project.view")
+	if err != nil {
+		return nil, err
+	}
+	subjects := []string{""}
+	if selection.ExplicitPersonal && current.actorID != "" && current.role != "SYSTEM" {
+		subjects = append(subjects, current.actorID)
+	}
+	for _, subject := range subjects {
+		row, err := readMattermostSubscription(ctx, tx, current, projectID, projectRef, subject)
+		if err != nil {
+			return nil, err
+		}
+		if row.view.State == "ACTIVE" {
+			available[row.view.Ref] = runNotificationPin{Ref: row.view.Ref, ScopeDigest: row.scopeDigest}
+		}
 	}
 	selected := make([]runNotificationPin, 0, len(selection.ChannelRefs))
 	for _, ref := range selection.ChannelRefs {

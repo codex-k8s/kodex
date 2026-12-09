@@ -194,6 +194,9 @@ const ru = {
   ...writeBackMessages.ru,
   promptDetails: promptContextMessages.ru,
   capabilityAuthority: {
+    title: "Фактические возможности",
+    currentScope:
+      "Доступность рассчитана по текущим настройкам, вашим правам и состоянию среды исполнения.",
     publishedStep: "Возможности опубликованного этапа",
     total: "Всего возможностей",
     requested: "Назначено",
@@ -208,7 +211,7 @@ const ru = {
       AVAILABLE: "Текущие полномочия и runtime позволяют действие.",
       ACTOR_PERMISSION_REQUIRED: "У вас нет полномочий на это действие.",
       AGENT_CAPABILITY_REQUIRED: "Возможность не назначена сотруднику.",
-      RUNTIME_NOT_READY: "Runtime сотрудника пока не готов.",
+      RUNTIME_NOT_READY: "Среда исполнения ещё не готова.",
       WORKFLOW_CAPABILITY_NOT_REQUIRED:
         "Возможность не входит в требования опубликованного этапа.",
       INTEGRATION_GRANT_UNAVAILABLE: "Разрешение этого подключения недоступно.",
@@ -5859,6 +5862,9 @@ const en = {
   ...writeBackMessages.en,
   promptDetails: promptContextMessages.en,
   capabilityAuthority: {
+    title: "Effective capabilities",
+    currentScope:
+      "Availability reflects the current settings, your permissions, and runtime readiness.",
     publishedStep: "Published step capabilities",
     total: "Total capabilities",
     requested: "Assigned",
@@ -5874,7 +5880,7 @@ const en = {
       ACTOR_PERMISSION_REQUIRED: "You do not have permission for this action.",
       AGENT_CAPABILITY_REQUIRED:
         "This capability is not assigned to the agent.",
-      RUNTIME_NOT_READY: "The agent runtime is not ready yet.",
+      RUNTIME_NOT_READY: "The runtime is not ready yet.",
       WORKFLOW_CAPABILITY_NOT_REQUIRED:
         "This capability is not required by the published step.",
       INTEGRATION_GRANT_UNAVAILABLE:

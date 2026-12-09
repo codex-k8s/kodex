@@ -50,6 +50,16 @@ func processDeliveries(ctx context.Context, control controlplanev1.InteractionWo
 			return nil
 		}
 		claim := claimed.GetClaims()[0]
+		if claim.GetMattermostNotification() != nil {
+			notifier, ok := adapter.(mattermostNotificationSender)
+			if !ok {
+				return errDeliveryResponse
+			}
+			if err := processMattermostNotification(ctx, control, notifier, claim, config); err != nil {
+				return err
+			}
+			continue
+		}
 		if claim.GetTelegram() != nil {
 			if len(telegramAdapters) != 1 || telegramAdapters[0] == nil {
 				return errDeliveryResponse

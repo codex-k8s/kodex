@@ -472,6 +472,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 		catalogWorker.Run,
 		renewalWorker.Run,
 		runAgentAvatarCleanup(repository, slog.Default()),
+		runModelInputSnapshotCleanup(repository, slog.Default()),
 		projectpurge.Run(repository, objects, archiveObjects, config.RuntimeSecretNamespace, slog.Default()),
 		assistantconversationpurge.Run(repository, slog.Default()),
 	)
@@ -512,6 +513,25 @@ func runAgentAvatarCleanup(repository interface {
 		for {
 			if err := repository.CleanupExpiredAgentAvatarUploads(ctx, 50); err != nil && !errors.Is(err, context.Canceled) {
 				logger.WarnContext(ctx, "agent avatar cleanup iteration failed", "error_class", "avatar_cleanup")
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C:
+			}
+		}
+	}
+}
+
+// runModelInputSnapshotCleanup runs bounded expiration independently of live model traffic.
+// runModelInputSnapshotCleanup выполняет ограниченную очистку независимо от текущих запросов модели.
+func runModelInputSnapshotCleanup(repository interface{ CleanupExpiredModelInputSnapshots(context.Context) error }, logger *slog.Logger) serviceruntime.Worker {
+	return func(ctx context.Context) error {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			if err := repository.CleanupExpiredModelInputSnapshots(ctx); err != nil && ctx.Err() == nil {
+				logger.WarnContext(ctx, "model input snapshot cleanup iteration failed")
 			}
 			select {
 			case <-ctx.Done():

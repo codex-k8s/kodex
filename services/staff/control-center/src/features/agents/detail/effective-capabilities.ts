@@ -45,7 +45,8 @@ export async function loadEffectiveCapabilities(
   signal.throwIfAborted();
   if (
     page.agentRef !== scope.agentRef ||
-    (scope.projectRef && page.projectRef !== scope.projectRef) ||
+    (scope.projectRef !== undefined &&
+      (page.projectRef ?? "") !== scope.projectRef) ||
     (page.workflowRef ?? "") !== (scope.workflowRef ?? "") ||
     (page.stepKey ?? "") !== (scope.stepKey ?? "") ||
     !Number.isSafeInteger(page.total) ||

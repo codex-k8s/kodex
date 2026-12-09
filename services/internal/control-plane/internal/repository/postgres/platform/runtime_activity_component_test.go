@@ -1,7 +1,10 @@
 package platform
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
@@ -120,6 +123,7 @@ func TestRuntimeActivityMessagesAndToolLifecycleComponent(t *testing.T) {
 		t.Fatal("rejected measurement changed durable state")
 	}
 	lease.ModelMeasurement = nil
+	verifyDiagnosticModelInput(t, ctx, service, owner, progress, lease, run.Ref, counts)
 	message := entity.RunMessage{Ref: "msg_activity_commentary", Phase: "COMMENTARY", Revision: 1, Text: "Проверяю текущую задачу.\n" + strings.Repeat("Длинный опубликованный текст. ", 200), Source: entity.MessageSource{Origin: "CALLBACK_CONTINUATION"}}
 	lease.Message = &message
 	first := execute(command.ReportExecutionProgress, progress, "message", nil, lease).Event
@@ -195,5 +199,80 @@ func TestRuntimeActivityMessagesAndToolLifecycleComponent(t *testing.T) {
 	}
 	if _, err := service.Execute(ctx, command.Command{Kind: command.ReportExecutionProgress, Principal: progress, Mutation: value.Mutation{IdempotencyKey: "activity-message-after-terminal"}, Payload: lease}); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("terminal lease accepted message: %v", err)
+	}
+}
+
+// verifyDiagnosticModelInput exercises multipart storage, exact callbacks and fresh authorized reads without an event or audit copy.
+// verifyDiagnosticModelInput проверяет хранение по частям, точный callback и свежий авторизованный вход без копии в событиях и аудите.
+func verifyDiagnosticModelInput(t *testing.T, ctx context.Context, service *serviceplatform.Service, owner, progress value.Principal, lease command.LeaseInput, runRef string, counts func() [5]int64) {
+	t.Helper()
+	payload := []byte(`{"messages":[{"role":"system","content":"` + strings.Repeat("diagnostic-control-marker ", 1400) + `"}],"apiKey":"[REDACTED]"}`)
+	checksum := sha256.Sum256(payload)
+	chunk := runtimecontract.ModelInputChunk{
+		RequestRef: "request_" + strings.Repeat("a", 48), Phase: "NORMAL", Kind: "primary", Status: "CAPTURED",
+		OccurredAtMS: time.Now().UnixMilli(), TotalBytes: int64(len(payload)), SHA256: hex.EncodeToString(checksum[:]),
+		Count: 2, Content: payload[:runtimecontract.ModelInputSnapshotChunkBytes],
+	}
+	lease.ModelInput = &chunk
+	report := func(key string, input command.LeaseInput) error {
+		_, err := service.Execute(ctx, command.Command{Kind: command.ReportExecutionProgress, Principal: progress,
+			Mutation: value.Mutation{IdempotencyKey: "activity-diagnostic-" + key}, Payload: input})
+		return err
+	}
+	before := counts()
+	if err := report("first", lease); err != nil {
+		t.Fatalf("diagnostic write failed: %v", err)
+	}
+	if err := report("exact-retry", lease); err != nil {
+		t.Fatalf("diagnostic exact replay failed: %v", err)
+	}
+	filter := query.ModelInputFilter{RunRef: runRef, RequestRef: chunk.RequestRef}
+	if _, err := service.GetRunModelInputs(ctx, owner, filter); !errors.Is(err, errs.ErrFreshAuthenticationRequired) {
+		t.Fatalf("diagnostic read accepted a stale login: %v", err)
+	}
+	owner.CredentialAuthenticatedAt = time.Now().UTC()
+	owner.CredentialACR = "component-interactive"
+	owner.CredentialAMR = []string{"pwd"}
+	read, err := service.GetRunModelInputs(ctx, owner, filter)
+	if err != nil || read.Selected == nil || read.Selected.Status != "INCOMPLETE" || len(read.Part) != 0 {
+		t.Fatalf("incomplete diagnostic disclosed partial content: status=%+v err=%v", read.Selected, err)
+	}
+	chunk.Index = 1
+	chunk.Content = payload[runtimecontract.ModelInputSnapshotChunkBytes:]
+	changed := chunk
+	changed.SHA256 = strings.Repeat("b", 64)
+	foreign := lease
+	foreign.ModelInput = &changed
+	if err := report("mismatched-manifest", foreign); !errors.Is(err, errs.ErrIdempotencyReuse) {
+		t.Fatalf("mismatched diagnostic manifest was accepted: %v", err)
+	}
+	foreign = lease
+	foreign.Fence = "foreign-diagnostic-fence"
+	if err := report("foreign-fence", foreign); err == nil {
+		t.Fatal("foreign runtime fence was accepted")
+	}
+	if err := report("second", lease); err != nil {
+		t.Fatalf("second diagnostic part was rejected: %v", err)
+	}
+	read, err = service.GetRunModelInputs(ctx, owner, filter)
+	if err != nil || read.Selected == nil || read.Selected.Status != "CAPTURED" || !bytes.Equal(read.Part, payload[:runtimecontract.ModelInputSnapshotChunkBytes]) {
+		t.Fatalf("captured diagnostic first part was unavailable: %v", err)
+	}
+	filter.PartIndex = 1
+	read, err = service.GetRunModelInputs(ctx, owner, filter)
+	if err != nil || read.Selected == nil || read.Selected.SHA256 != chunk.SHA256 || !bytes.Equal(read.Part, chunk.Content) {
+		t.Fatalf("captured diagnostic second part was unavailable: %v", err)
+	}
+	filter.PartIndex = 0
+	filter.Formed = true
+	read, err = service.GetRunModelInputs(ctx, owner, filter)
+	if err != nil || read.Selected == nil || read.Selected.RuntimeRevisionRef == "" || !bytes.Contains(read.Part, []byte(`"promptSnapshot"`)) {
+		t.Fatalf("historical Kodex assembly was unavailable: %v", err)
+	}
+	if _, err := service.GetRunModelInputs(ctx, progress, filter); err == nil {
+		t.Fatal("ordinary runtime caller was able to read a snapshot")
+	}
+	if counts() != before {
+		t.Fatal("sensitive diagnostic write changed an event, audit or playback record")
 	}
 }

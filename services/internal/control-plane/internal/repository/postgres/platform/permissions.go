@@ -91,6 +91,9 @@ func (repository *Repository) authorizeCommand(ctx context.Context, tx pgx.Tx, c
 	if input.Kind == command.ConfigurePersonalTelegramDestination || input.Kind == command.RevokePersonalTelegramDestination {
 		return repository.authorizePersonalTelegramDestinationTx(ctx, tx, current, input)
 	}
+	if input.Kind == command.ConfigureMattermostSubscription {
+		return repository.authorizeMattermostSubscription(ctx, tx, current, input)
+	}
 	if input.Kind == command.ConfigureTelegramSubscription {
 		return repository.authorizeTelegramSubscriptionTx(ctx, tx, current, input)
 	}

@@ -37,11 +37,6 @@ export function buildServicePolicy(source, classification) {
         permission: record.operation_id,
         project_required: false,
       };
-      if (record.operation_id === "platform.command.artifact-scanning.set") {
-        expected.actor_mode = "USER_CREDENTIAL_REQUIRED";
-        expected.caller_spiffe_id = "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway";
-        expected.full_method = "/controlplane.v1.PlatformCommandService/SetArtifactScanning";
-      }
       if (!expected.full_method || record.actor_mode !== expected.actor_mode || record.source_binding_sha256 !== undefined ||
           JSON.stringify(canonical(local)) !== JSON.stringify(canonical(expected)) || record.trusted_binding_sha256 !== bindingDigest(local)) throw new Error("trusted operation classification rejected");
     }

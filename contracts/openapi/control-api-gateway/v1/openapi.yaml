@@ -1665,6 +1665,62 @@ paths:
                 { schema: { $ref: "#/components/schemas/ProviderAccount" } },
             }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/provider-accounts/{providerAccountRef}/model-offers:
+    parameters:
+      - { $ref: "#/components/parameters/ProviderAccountRef" }
+    get:
+      tags: [Agents]
+      operationId: listProviderModelOffers
+      responses:
+        "200":
+          description: Текущие редакции предложений точного аккаунта
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderModelOfferPage" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [Agents]
+      operationId: createProviderModelOffer
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProviderModelOfferCreate" }
+      responses:
+        "201":
+          description: Создана первая неизменяемая редакция предложения
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderModelOffer" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/provider-accounts/{providerAccountRef}/model-offers/{offerRef}:
+    patch:
+      tags: [Agents]
+      operationId: updateProviderModelOffer
+      parameters:
+        - { $ref: "#/components/parameters/ProviderAccountRef" }
+        - name: offerRef
+          in: path
+          required: true
+          schema: { type: string, pattern: "^moffer_[A-Za-z0-9_-]{1,80}$" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProviderModelOfferUpdate" }
+      responses:
+        "200":
+          description: Новая редакция, прежние значения и цены сохраняются
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderModelOffer" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/provider-accounts/{providerAccountRef}:
     get:
       tags: [Agents]
@@ -4953,6 +5009,41 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WorkMessage" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/runs/{runRef}/model-inputs:
+    get:
+      tags: [Runs]
+      operationId: getRunModelInputs
+      description: Защищённые снимки точного запуска. Без requestRef возвращается страница метаданных, с ним одна часть выбранного представления.
+      parameters:
+        - { $ref: "#/components/parameters/RunRef" }
+        - name: requestRef
+          in: query
+          schema: { type: string, pattern: '^request_[a-f0-9]{48}$' }
+        - name: partIndex
+          in: query
+          schema: { type: integer, format: int32, minimum: 0, maximum: 63 }
+        - name: formed
+          in: query
+          schema: { type: boolean }
+        - name: offset
+          in: query
+          schema: { type: integer, format: int32, minimum: 0, maximum: 10000 }
+      responses:
+        "200":
+          description: Метаданные либо одна санитаризованная часть снимка
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, hasMore]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/ModelInputSnapshot" } }
+                  hasMore: { type: boolean }
+                  selected: { $ref: "#/components/schemas/ModelInputSnapshot" }
+                  part: { type: string, format: byte }
+                  partIndex: { type: integer, format: int32, minimum: 0, maximum: 63 }
         default: { $ref: "#/components/responses/Problem" }
   /api/v1/runs/{runRef}/events:
     get:
@@ -9995,6 +10086,45 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TelegramSubscription" }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/projects/{projectRef}/mattermost-subscription:
+    get:
+      tags: [Integrations]
+      operationId: getMattermostSubscription
+      summary: Прочитать исходящую подписку Mattermost выбранной аудитории
+      parameters:
+        - { $ref: "#/components/parameters/ProjectRef" }
+        - { $ref: "#/components/parameters/TelegramSubscriptionAudience" }
+      responses:
+        "200":
+          description: Текущее состояние и доступные каналы без внешних реквизитов
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MattermostSubscriptionReadback" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [Integrations]
+      operationId: configureMattermostSubscription
+      summary: Настроить, проверить тестовым сообщением или отключить исходящую подписку Mattermost
+      parameters:
+        - { $ref: "#/components/parameters/ProjectRef" }
+        - { $ref: "#/components/parameters/TelegramSubscriptionAudience" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatchOptional" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MattermostSubscriptionInput" }
+      responses:
+        "200":
+          description: Версия подписки после принятого действия владельца
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MattermostSubscription" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/projects/{projectRef}/interaction-deliveries:
     get:
       tags: [Integrations]
@@ -10003,6 +10133,9 @@ paths:
       parameters:
         - { $ref: "#/components/parameters/ProjectRef" }
         - { $ref: "#/components/parameters/TelegramSubscriptionAudience" }
+        - name: provider
+          in: query
+          schema: { type: string, enum: [TELEGRAM, MATTERMOST], default: TELEGRAM }
         - { $ref: "#/components/parameters/PageSize" }
         - { $ref: "#/components/parameters/PageToken" }
       responses:
@@ -10502,13 +10635,57 @@ components:
           description: Проекция PROJECT поддерживает явный выбор личной доставки.
         personalLaunchChannel:
           $ref: "#/components/schemas/RunNotificationChannel"
+    MattermostSubscription:
+      type: object
+      additionalProperties: false
+      required: [ref, projectRef, connectionRef, version, state, eventTypes, personal, enabled, updatedAt]
+      properties:
+        ref: { $ref: "#/components/schemas/OpaqueRef" }
+        projectRef: { $ref: "#/components/schemas/OpaqueRef" }
+        connectionRef: { $ref: "#/components/schemas/OpaqueRef" }
+        version: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        state: { type: string, enum: [CHECK_REQUIRED, CHECKING, CHECK_FAILED, ACTIVE, DISABLED] }
+        eventTypes:
+          type: array
+          maxItems: 3
+          uniqueItems: true
+          items: { type: string, enum: [FINISHED, FAILED, HUMAN_GATE] }
+        personal: { type: boolean }
+        enabled: { type: boolean }
+        updatedAt: { $ref: "#/components/schemas/Timestamp" }
+    MattermostSubscriptionReadback:
+      type: object
+      additionalProperties: false
+      required: [canManage]
+      properties:
+        audience: { $ref: "#/components/schemas/TelegramSubscriptionAudience" }
+        canManage: { type: boolean }
+        subscription: { $ref: "#/components/schemas/MattermostSubscription" }
+        launchChannels:
+          type: array
+          maxItems: 2
+          items: { $ref: "#/components/schemas/RunNotificationChannel" }
+    MattermostSubscriptionInput:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: { type: string, enum: [SAVE, TEST, DISABLE] }
+        connectionRef: { $ref: "#/components/schemas/OpaqueRef" }
+        recipientUserId: { type: string, pattern: "^[a-z0-9]{26}$" }
+        eventTypes:
+          type: array
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+          items: { type: string, enum: [FINISHED, FAILED, HUMAN_GATE] }
     RunNotificationChannel:
       type: object
       additionalProperties: false
       required: [ref, kind]
       properties:
         ref: { $ref: "#/components/schemas/OpaqueRef" }
-        kind: { type: string, enum: [TELEGRAM] }
+        kind: { type: string, enum: [TELEGRAM, MATTERMOST] }
         displayName: { type: string, minLength: 1, maxLength: 80 }
     RunNotificationSelection:
       type: object
@@ -10529,6 +10706,7 @@ components:
       required: [items]
       properties:
         audience: { $ref: "#/components/schemas/TelegramSubscriptionAudience" }
+        provider: { type: string, enum: [TELEGRAM, MATTERMOST] }
         items:
           {
             type: array,
@@ -10682,9 +10860,9 @@ components:
             maximum: 9007199254740991,
           }
         connectionRef: { $ref: "#/components/schemas/OpaqueRef" }
-        runRef: { $ref: "#/components/schemas/OpaqueRef" }
+        runRef: { type: string, maxLength: 96, description: Пустая строка только для тестового сообщения. }
         gateRef: { type: string, maxLength: 96 }
-        eventType: { type: string, enum: ["", FINISHED, FAILED, HUMAN_GATE] }
+        eventType: { type: string, enum: ["", FINISHED, FAILED, HUMAN_GATE, TEST] }
         state:
           {
             type: string,
@@ -16348,6 +16526,101 @@ components:
         cacheExplicit: { type: string, enum: [SUPPORTED, UNSUPPORTED, UNKNOWN] }
         contextKnown: { type: boolean }
         outputKnown: { type: boolean }
+        details: { $ref: "#/components/schemas/ModelDiscoveryDetails" }
+    ModelDiscoveryDetails:
+      type: object
+      additionalProperties: false
+      required: [canonicalId, lastUpdated, recommendedApi, structuredOutput, streamUsage, temperature, topP, topK, pricingKind, currency, tariffs]
+      properties:
+        canonicalId: { type: string, maxLength: 512 }
+        lastUpdated: { type: string, pattern: "^([0-9]{4}(-[0-9]{2}){0,2})?$" }
+        recommendedApi: { type: string, maxLength: 128 }
+        inputTokens: { type: string, pattern: "^[0-9]{1,13}$" }
+        reasoningBudgetMin: { type: string, pattern: "^[0-9]{1,13}$" }
+        reasoningBudgetMax: { type: string, pattern: "^[0-9]{1,13}$" }
+        structuredOutput: { type: string, enum: [SUPPORTED, UNSUPPORTED, UNKNOWN] }
+        streamUsage: { type: string, enum: [SUPPORTED, UNSUPPORTED, UNKNOWN] }
+        temperature: { type: string, enum: [SUPPORTED, UNSUPPORTED, UNKNOWN] }
+        topP: { type: string, enum: [SUPPORTED, UNSUPPORTED, UNKNOWN] }
+        topK: { type: string, enum: [SUPPORTED, UNSUPPORTED, UNKNOWN] }
+        pricingKind: { type: string, enum: [METERED, CONDITIONAL, SUBSCRIPTION, UNKNOWN] }
+        currency: { type: string, enum: [USD] }
+        tariffs:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/ModelDiscoveryTariff" }
+    ModelDiscoveryTariff:
+      type: object
+      additionalProperties: false
+      required: [direction, modality, unit, amount, cache, ttl]
+      properties:
+        direction: { type: string, enum: [INPUT, OUTPUT, CACHE_READ, CACHE_WRITE, CACHE_STORAGE, REASONING, REQUEST] }
+        modality: { type: string, enum: [text, image, audio, video, web_search] }
+        unit: { type: string, enum: [MILLION_TOKENS, MILLION_CHARACTERS, IMAGE, MEGAPIXEL, SECOND, MINUTE, THOUSAND_REQUESTS] }
+        amount: { type: string, pattern: '^(0|[1-9][0-9]{0,13})(\.[0-9]{1,15})?$' }
+        cache: { type: string, enum: ["", DEFAULT, EXPLICIT] }
+        ttl: { type: string, pattern: "^([0-9]{1,8}[smhd])?$" }
+    ProviderModelOfferSpec:
+      type: object
+      additionalProperties: false
+      required: [title, family, inputModalities, outputModalities, tools, structuredOutput, streaming, reasoningEfforts, pricingKind, currency, tariffs]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 160 }
+        family: { type: string, maxLength: 128 }
+        inputTokens: { type: string, pattern: "^[0-9]{1,13}$" }
+        contextTokens: { type: string, pattern: "^[0-9]{1,13}$" }
+        outputTokens: { type: string, pattern: "^[0-9]{1,13}$" }
+        inputModalities: { type: array, maxItems: 16, uniqueItems: true, items: { type: string, minLength: 1, maxLength: 64 } }
+        outputModalities: { type: array, maxItems: 16, uniqueItems: true, items: { type: string, minLength: 1, maxLength: 64 } }
+        tools: { type: string, enum: [SUPPORTED, UNSUPPORTED, UNKNOWN] }
+        structuredOutput: { type: string, enum: [SUPPORTED, UNSUPPORTED, UNKNOWN] }
+        streaming: { type: string, enum: [SUPPORTED, UNSUPPORTED, UNKNOWN] }
+        reasoningEfforts: { type: array, maxItems: 16, uniqueItems: true, items: { type: string, minLength: 1, maxLength: 32 } }
+        reasoningBudgetMin: { type: string, pattern: "^[0-9]{1,13}$" }
+        reasoningBudgetMax: { type: string, pattern: "^[0-9]{1,13}$" }
+        pricingKind: { type: string, enum: [METERED, CONDITIONAL, SUBSCRIPTION, UNKNOWN] }
+        currency: { type: string, pattern: "^([A-Z]{3})?$" }
+        tariffs: { type: array, maxItems: 64, items: { $ref: "#/components/schemas/ModelDiscoveryTariff" } }
+    ProviderModelOfferCreate:
+      type: object
+      additionalProperties: false
+      required: [modelId, plan, spec]
+      properties:
+        modelId: { type: string, minLength: 1, maxLength: 256 }
+        plan: { type: string, pattern: "^[a-z][a-z0-9_.-]{0,63}$" }
+        spec: { $ref: "#/components/schemas/ProviderModelOfferSpec" }
+        catalogProviderId: { type: string, minLength: 1, maxLength: 128 }
+        catalogDigest: { type: string, pattern: "^[a-f0-9]{64}$" }
+    ProviderModelOfferUpdate:
+      type: object
+      additionalProperties: false
+      required: [spec, archived]
+      properties:
+        spec: { $ref: "#/components/schemas/ProviderModelOfferSpec" }
+        archived: { type: boolean }
+    ProviderModelOffer:
+      type: object
+      additionalProperties: false
+      required: [ref, accountRef, providerDefinitionKey, modelId, plan, version, archived, spec, catalogProviderId, catalogDigest, createdAt]
+      properties:
+        ref: { type: string, pattern: "^moffer_[A-Za-z0-9_-]{1,80}$" }
+        accountRef: { type: string, pattern: "^pacc_[A-Za-z0-9_-]{1,80}$" }
+        providerDefinitionKey: { type: string, maxLength: 96 }
+        modelId: { type: string, minLength: 1, maxLength: 256 }
+        plan: { type: string, maxLength: 64 }
+        version: { type: integer, format: int32, minimum: 1 }
+        archived: { type: boolean }
+        spec: { $ref: "#/components/schemas/ProviderModelOfferSpec" }
+        catalogProviderId: { type: string, maxLength: 128 }
+        catalogDigest: { type: string, pattern: "^([a-f0-9]{64})?$" }
+        createdAt: { type: string, format: date-time }
+    ProviderModelOfferPage:
+      type: object
+      additionalProperties: false
+      required: [items, canEdit]
+      properties:
+        items: { type: array, maxItems: 128, items: { $ref: "#/components/schemas/ProviderModelOffer" } }
+        canEdit: { type: boolean }
     ModelDiscoveryPage:
       type: object
       additionalProperties: false
@@ -19004,6 +19277,7 @@ components:
           maxLength: 96
           pattern: "^inv_[A-Za-z0-9_-]+$"
         modelMeasurement: { $ref: "#/components/schemas/ModelMeasurement" }
+        modelCostEstimate: { $ref: "#/components/schemas/ModelCostEstimate" }
         execution: { $ref: "#/components/schemas/RunEventExecution" }
         message: { $ref: "#/components/schemas/RunMessage" }
         occurredAt: { $ref: "#/components/schemas/Timestamp" }
@@ -19014,6 +19288,15 @@ components:
         gate: { $ref: "#/components/schemas/OwnerGate" }
         artifact: { $ref: "#/components/schemas/Artifact" }
         incident: { $ref: "#/components/schemas/Incident" }
+    ModelCostEstimate:
+      type: object
+      additionalProperties: false
+      required: [state, measurementRef]
+      properties:
+        state: { type: string, enum: [ESTIMATED, UNKNOWN] }
+        measurementRef: { type: string, pattern: "^usage_[A-Za-z0-9_-]{8,80}$" }
+        amount: { type: string, pattern: '^(0|[1-9][0-9]{0,20})(\.[0-9]{1,21})?$' }
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
     ModelMeasurement:
       type: object
       additionalProperties: false
@@ -19319,6 +19602,24 @@ components:
         task: { type: string, minLength: 1, maxLength: 32768 }
         attachmentSetRef: { $ref: "#/components/schemas/OpaqueRef" }
         notificationSelection: { $ref: "#/components/schemas/RunNotificationSelection" }
+    ModelInputSnapshot:
+      type: object
+      additionalProperties: false
+      required: [requestRef, phase, kind, status, occurredAt, runtimeRevisionRef, sessionRef, provider, model]
+      properties:
+        requestRef: { type: string, pattern: '^request_[a-f0-9]{48}$' }
+        phase: { type: string, enum: [NORMAL, COMPACTION, AUXILIARY] }
+        kind: { type: string, enum: [primary, compaction, generate, title] }
+        status: { type: string, enum: [CAPTURED, INCOMPLETE, SIZE_LIMIT, STRUCTURE_LIMIT, NOT_CAPTURED] }
+        occurredAt: { type: string, format: date-time }
+        runtimeRevisionRef: { $ref: "#/components/schemas/OpaqueRef" }
+        sessionRef: { $ref: "#/components/schemas/OpaqueRef" }
+        turnRef: { $ref: "#/components/schemas/OpaqueRef" }
+        provider: { type: string }
+        model: { type: string }
+        partCount: { type: integer, format: int32, minimum: 0, maximum: 64 }
+        totalBytes: { type: integer, format: int64, minimum: 0 }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
     WorkMessageMode:
       type: string
       enum: [STEER, QUEUE, INTERRUPT, STOP, RESUME]

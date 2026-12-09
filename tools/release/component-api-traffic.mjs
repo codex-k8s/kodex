@@ -10,7 +10,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {fingerprint,withPrivatePatchFile} from './scoped-release.mjs';
 import {catalogPolicyTransition,authorityPolicyTransitionConfiguration,authorityPolicyReadbackContract} from './authority-catalog-transition.mjs';
 import {telegramPolicyTransition} from './authority-telegram-transition.mjs';
-import {workChatAuthorityTransition} from './authority-work-chat-transition.mjs';
+import {runtimeInspectionAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition} from './authority-work-chat-transition.mjs';
 import {resolveTelegramExecutorSource} from './telegram-executor-source.mjs';
 import {resolvePersonalIntegrationsExecutorSource,migrationInspectTimeoutMs} from './personal-integrations-executor-source.mjs';
 import {readPrivateJSON} from '../../infra/public-ingress/edge-plan.mjs';
@@ -86,7 +86,7 @@ function validateTerminal(proof,plan,now=Date.now()){
     digest(proof.authorityTargetSHA256)&&proof.authorityTargetSHA256!==proof.targetSHA256,
     'COMPONENT_API_TRAFFIC_AUTHORITY_TERMINAL_REQUIRED');
   const configuration=authorityPolicyTransitionConfiguration(plan.authorityTransition??catalogPolicyTransition);
-  requireValue(plan.authorityTransition===workChatAuthorityTransition?uuid(proof.projectionUID):proof.projectionUID===undefined,
+  requireValue(usesImmutableCatalogProjection(plan.authorityTransition)?uuid(proof.projectionUID):proof.projectionUID===undefined,
     'COMPONENT_API_TRAFFIC_AUTHORITY_PROJECTION_REQUIRED');
   requireValue(proof.policyRevision===configuration.desiredRevision&&uuid(proof.operationID)&&proof.targetSHA256===fingerprint(plan.target)&&
     proof.trafficPlanSHA256===plan.previousIsolationSHA256&&proof.serviceUID===plan.serviceUID&&
@@ -98,7 +98,7 @@ function validateTerminal(proof,plan,now=Date.now()){
 }
 function validate(plan){
   requireValue(!(plan?.migrationRestore||plan?.migrationRestoreProfile)||plan.authorityTransition===undefined,'COMPONENT_API_TRAFFIC_MIGRATION_PROFILE_INVALID');
-  requireValue(plan?.authorityTransition===undefined||[telegramPolicyTransition,workChatAuthorityTransition].includes(plan.authorityTransition),'COMPONENT_API_TRAFFIC_AUTHORITY_PROFILE_INVALID');
+  requireValue(plan?.authorityTransition===undefined||[telegramPolicyTransition,workChatAuthorityTransition,runtimeInspectionAuthorityTransition].includes(plan.authorityTransition),'COMPONENT_API_TRAFFIC_AUTHORITY_PROFILE_INVALID');
   requireValue(plan?.schema==='kodex.component-api-traffic-plan/v1'&&['isolate','restore'].includes(plan.action)&&
     /^[a-f0-9]{40}$/.test(plan.sourceSHA??'')&&uuid(plan.maintenanceID)&&uuid(plan.serviceUID)&&/^[a-f0-9]{64}$/.test(plan.closePlanSHA256??'')&&
     plan.target?.schema==='kodex.portable-runner-target/v1'&&plan.target.resources?.some(r=>r.apiVersion==='v1'&&r.kind==='Service'&&r.name===name&&r.uid===plan.serviceUID)&&
@@ -335,7 +335,7 @@ async function main(args){
   requireValue(!options['--telegram-port-repair-plan']||selected||options['--telegram-port-repair-plan']===retained?.sourceCompatibility?.telegramPortRepair?.planPath,'TELEGRAM_EXECUTOR_SOURCE_REJECTED');
   const profile=options['--policy-transition']??retained?.authorityTransition;
   const awaitAuthorityStatus=options['--await-authority-status'];
-  requireValue(awaitAuthorityStatus===undefined||awaitAuthorityStatus==='true'&&profile===workChatAuthorityTransition&&
+  requireValue(awaitAuthorityStatus===undefined||awaitAuthorityStatus==='true'&&usesImmutableCatalogProjection(profile)&&
     (phase==='plan'&&options['--action']==='restore'||phase==='apply'&&retained?.action==='restore'),
     'WORK_CHAT_STATUS_WAIT_SCOPE_REJECTED');
   const personalExecutorProfile=isPersonalIntegrationsMigrationProfile(options['--migration-profile']??retained?.migrationRestoreProfile);
@@ -445,9 +445,10 @@ async function main(args){
     }
     requireValue(['--authority-plan','--authority-evidence','--authority-status-plan','--authority-status-evidence'].every(k=>options[k]),
       'COMPONENT_API_TRAFFIC_AUTHORITY_TERMINAL_REQUIRED');
-    const {readCatalogAuthorityTerminal,readTelegramAuthorityTerminal,readWorkChatAuthorityTerminal}=await import('./authority-rotation-transition.mjs');
+    const {readCatalogAuthorityTerminal,readTelegramAuthorityTerminal,readWorkChatAuthorityTerminal,readRuntimeInspectionAuthorityTerminal}=await import('./authority-rotation-transition.mjs');
     const profile=previous?.plan?.authorityTransition??catalogPolicyTransition;
-    const readTerminal=profile===workChatAuthorityTransition?readWorkChatAuthorityTerminal
+    const readTerminal=profile===runtimeInspectionAuthorityTransition?readRuntimeInspectionAuthorityTerminal
+      :profile===workChatAuthorityTransition?readWorkChatAuthorityTerminal
       :profile===telegramPolicyTransition?readTelegramAuthorityTerminal:readCatalogAuthorityTerminal;
     requireValue(typeof readTerminal==='function','COMPONENT_API_TRAFFIC_AUTHORITY_TERMINAL_REQUIRED');
     const plan=readAuthorityPrivateJSON(options['--authority-plan']),freshPlan=readAuthorityPrivateJSON(options['--authority-status-plan']);
@@ -469,14 +470,14 @@ async function main(args){
     const personal=action==='restore'&&isPersonalIntegrationsMigrationProfile(migrationProfile);
     if(personal)requireValue(verifiedPersonalAPI&&same(d,verifiedPersonalAPI.deployment)&&same(currentService,verifiedPersonalAPI.isolation.service),
       'PERSONAL_INTEGRATIONS_API_TERMINAL_CHANGED');
-    const workChat=action==='restore'&&profile===workChatAuthorityTransition;
+    const workChat=action==='restore'&&usesImmutableCatalogProjection(profile);
     if(workChat)requireValue(verifiedWorkChatAPI&&same(d,verifiedWorkChatAPI.deployment),
       'WORK_CHAT_API_TERMINAL_CHANGED');
     // Inventory обоих Deployment читается в одной проверке перед возвратом трафика.
     // CAS повторно проверяет Deployment, Service и EndpointSlice.
     const verified=personal?verifiedPersonalAPI:workChat?verifiedWorkChatAPI:undefined;
     const resources=verified?.resources??readComponentServingInventory(kube,name,d.metadata.uid,{
-      batchScopedReads:profile===workChatAuthorityTransition});
+      batchScopedReads:usesImmutableCatalogProjection(profile)});
     return {...planComponentAPITraffic({service:currentService,deployment:d,resources,
       target,observed,sourceSHA,action,closed,authorityTransition:profile,previous:previous?{...previous,slices:slices(),pods:pods(previous.plan)}:undefined,terminal,authorityExecutorSHA,authoritySourceEquivalentSHA,handoffWitness,
       ...(action==='isolate'?{migrationRestore:routineIsolation}:migrationProfile?{migrationRestoreProfile:migrationProfile,migrationSourceSHA}:{})}),...(sourceCompatibility?{sourceCompatibility}:{})};

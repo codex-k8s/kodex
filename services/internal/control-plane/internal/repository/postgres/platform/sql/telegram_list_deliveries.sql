@@ -12,6 +12,7 @@ WITH visible AS NOT MATERIALIZED (
   AND subscription.organization_id=delivery.organization_id AND subscription.project_id=delivery.project_id
  LEFT JOIN control_plane.owner_gates gate ON gate.id=COALESCE(delivery.telegram_gate_id,delivery.gate_id)
  WHERE delivery.organization_id=@organization_id::uuid AND delivery.project_id=@project_id::uuid
+  AND delivery.mattermost_subscription_id IS NULL
   AND (delivery.telegram_subscription_id IS NULL OR subscription.id IS NOT NULL)
   AND CASE WHEN @personal::boolean THEN subscription.personal_subject_id=@actor_id::uuid AND run.initiated_by=@actor_id::uuid
            ELSE subscription.personal_subject_id IS NULL END

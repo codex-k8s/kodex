@@ -31,7 +31,7 @@ func telegramAudience(r *http.Request, audience *generated.TelegramSubscriptionA
 		return "", false
 	}
 	for key, values := range query {
-		if len(values) != 1 || (key != "audience" && !(history && (key == "pageSize" || key == "pageToken"))) {
+		if len(values) != 1 || (key != "audience" && !(history && (key == "pageSize" || key == "pageToken" || key == "provider"))) {
 			return "", false
 		}
 	}
@@ -348,18 +348,30 @@ func (server *Server) ListInteractionDeliveries(w http.ResponseWriter, r *http.R
 		return
 	}
 	personal := audience == generated.TelegramSubscriptionAudiencePERSONAL
-	response, err := server.control.Query.ListInteractionDeliveries(r.Context(), &cp.ListInteractionDeliveriesRequest{ProjectRef: ref, Page: page(params.PageSize, params.PageToken), Personal: personal})
+	provider := ""
+	if params.Provider != nil {
+		provider = string(*params.Provider)
+	}
+	if provider != "" && provider != "MATTERMOST" && provider != "TELEGRAM" {
+		writeLocalProblem(w, http.StatusBadRequest, telegramInvalidRequest, false)
+		return
+	}
+	response, err := server.control.Query.ListInteractionDeliveries(r.Context(), &cp.ListInteractionDeliveriesRequest{ProjectRef: ref, Page: page(params.PageSize, params.PageToken), Personal: personal, Provider: provider})
 	if err != nil {
 		writeRPCProblem(w, err)
 		return
 	}
-	if response == nil || response.GetPersonal() != personal || len(response.GetItems()) > limit || len(response.GetPage().GetNextPageToken()) > 512 {
+	if response == nil || response.GetPersonal() != personal || response.GetProvider() != provider || len(response.GetItems()) > limit || len(response.GetPage().GetNextPageToken()) > 512 {
 		writeLocalProblem(w, http.StatusBadGateway, telegramInvalidUpstream, false)
 		return
 	}
 	items := []generated.InteractionDeliveryView{}
 	seen := map[string]bool{}
 	for _, item := range response.GetItems() {
+		if item.GetEventType() == "TEST" && provider != "MATTERMOST" {
+			writeLocalProblem(w, http.StatusBadGateway, telegramInvalidUpstream, false)
+			return
+		}
 		view, ok := interactionDeliveryView(item)
 		if !ok || seen[view.Ref] {
 			writeLocalProblem(w, http.StatusBadGateway, telegramInvalidUpstream, false)
@@ -369,6 +381,9 @@ func (server *Server) ListInteractionDeliveries(w http.ResponseWriter, r *http.R
 		items = append(items, view)
 	}
 	data := map[string]any{"audience": audience, "items": items}
+	if provider != "" {
+		data["provider"] = provider
+	}
 	if next := response.GetPage().GetNextPageToken(); next != "" {
 		data["nextPageToken"] = next
 	}
@@ -380,7 +395,7 @@ func (server *Server) ListInteractionDeliveries(w http.ResponseWriter, r *http.R
 func interactionDeliveryView(item *cp.InteractionDeliveryView) (generated.InteractionDeliveryView, bool) {
 	var view generated.InteractionDeliveryView
 	if item == nil || !opaqueHTTPReference.MatchString(item.GetRef()) || !opaqueHTTPReference.MatchString(item.GetConnectionRef()) ||
-		!opaqueHTTPReference.MatchString(item.GetRunRef()) || !validManagedVersion(item.GetVersion()) || item.GetAttempt() < 0 || item.GetAttempt() > 10 ||
+		(item.GetEventType() == "TEST" && item.GetRunRef() != "" || item.GetEventType() != "TEST" && !opaqueHTTPReference.MatchString(item.GetRunRef())) || !validManagedVersion(item.GetVersion()) || item.GetAttempt() < 0 || item.GetAttempt() > 10 ||
 		item.GetCreatedAt() == nil || item.GetCreatedAt().CheckValid() != nil || item.GetAvailableAt() == nil || item.GetAvailableAt().CheckValid() != nil ||
 		len(item.GetSafeErrorCode()) > 96 {
 		return view, false
@@ -389,7 +404,7 @@ func interactionDeliveryView(item *cp.InteractionDeliveryView) (generated.Intera
 		return view, false
 	}
 	switch item.GetEventType() {
-	case "", "FINISHED", "FAILED", "HUMAN_GATE":
+	case "", "FINISHED", "FAILED", "HUMAN_GATE", "TEST":
 	default:
 		return view, false
 	}

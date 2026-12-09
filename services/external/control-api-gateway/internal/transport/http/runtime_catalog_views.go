@@ -179,6 +179,9 @@ func validateRuntimeCatalogMessage(message protoreflect.Message, depth int) erro
 		if item.ModelMeasurement != nil && (item.Execution == nil || item.Type != cp.RunEventType_RUN_EVENT_TYPE_TURN_PROGRESS || item.Message != nil || item.ToolCall != nil) {
 			return invalidRuntimeCatalogView("model_measurement_execution")
 		}
+		if item.ModelCostEstimate != nil && (item.Execution == nil || item.Type != cp.RunEventType_RUN_EVENT_TYPE_TURN_COMPLETED || item.Message != nil || item.ToolCall != nil || item.ModelMeasurement != nil || !validModelCostEstimate(item.ModelCostEstimate)) {
+			return invalidRuntimeCatalogView("model_cost_estimate_execution")
+		}
 	case *cp.Run:
 		if !validRunIdentity(item) {
 			return invalidRuntimeCatalogView("run_identity")
@@ -262,4 +265,32 @@ func validateRuntimeCatalogMessage(message protoreflect.Message, depth int) erro
 		return invalid == nil
 	})
 	return invalid
+}
+
+var (
+	// modelCostMeasurementRef identifies the exact terminal usage receipt without exposing owner internals.
+	// modelCostMeasurementRef обозначает точную квитанцию итогового учёта без раскрытия внутренних данных владельца.
+	modelCostMeasurementRef = regexp.MustCompile(`^usage_[A-Za-z0-9_-]{8,80}$`)
+	// modelCostAmount bounds an exact decimal subtotal without IEEE-754 rounding.
+	// modelCostAmount ограничивает точную десятичную сумму без округления IEEE-754.
+	modelCostAmount = regexp.MustCompile(`^(0|[1-9][0-9]{0,20})(\.[0-9]{1,21})?$`)
+	// modelCostCurrency admits only an explicit three-letter currency code.
+	// modelCostCurrency допускает только явный трёхбуквенный код валюты.
+	modelCostCurrency = regexp.MustCompile(`^[A-Z]{3}$`)
+)
+
+// validModelCostEstimate keeps an unknown amount distinct from an explicitly zero estimate.
+// validModelCostEstimate отличает неизвестную сумму от явной нулевой оценки.
+func validModelCostEstimate(estimate *cp.ModelCostEstimate) bool {
+	if !modelCostMeasurementRef.MatchString(estimate.MeasurementRef) {
+		return false
+	}
+	switch estimate.State {
+	case "UNKNOWN":
+		return estimate.Amount == "" && estimate.Currency == ""
+	case "ESTIMATED":
+		return modelCostAmount.MatchString(estimate.Amount) && modelCostCurrency.MatchString(estimate.Currency)
+	default:
+		return false
+	}
 }

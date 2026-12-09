@@ -25,6 +25,7 @@ const props = defineProps<{
   definitionKey: string;
   accountRefs: readonly string[];
   disabled?: boolean;
+  returnTo?: string;
 }>();
 const emit = defineEmits<{
   "update:modelValue": [value: string];
@@ -223,6 +224,18 @@ function choose(value: string | null | readonly string[]): void {
       :definition-key="definitionKey"
       :model="modelValue"
     />
+    <RouterLink
+      v-if="definitionKey"
+      :to="{
+        name: 'provider-accounts',
+        query: {
+          modelAccount: accounts.length === 1 ? accounts[0] : undefined,
+          model: modelValue || undefined,
+          returnTo,
+        },
+      }"
+      >{{ $t("modelDiscovery.offer.openAccounts") }}</RouterLink
+    >
     <ProblemNotice v-if="problem" :problem="problem" />
     <small v-if="catalogCaption">{{ catalogCaption }}</small>
     <small

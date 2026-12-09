@@ -438,12 +438,12 @@ class ImageUpgradeTests(unittest.TestCase):
         with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
             upgrade.validate(forward | {'schema': upgrade.SCHEMA})
 
-    def test_merged_chat_forward_installation_accepts_exact_published_predecessors(self):
+    def test_runtime_inspection_forward_installation_accepts_exact_published_predecessors(self):
         _, _, _, _, profile, _, _ = self.prepared(upgrade.CURRENT_IMAGE_SCHEMA)
         forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
         forward['schema'] = upgrade.SCHEMA
         for predecessor in (upgrade.RUNTIME_IMAGE_PURGE_SCHEMA, upgrade.WORKFLOW_CONFLUENCE_IMAGE_SCHEMA,
-                            upgrade.CHAT_PINS_IMAGE_SCHEMA):
+                            upgrade.CHAT_PINS_IMAGE_SCHEMA, upgrade.WORK_MESSAGE_CANCEL_IMAGE_SCHEMA):
             with self.subTest(predecessor=predecessor):
                 forward['from_schema_heads'] = forward['from_schema_heads'] | {'control-plane': predecessor}
                 self.assertEqual(upgrade.validate(forward), forward)

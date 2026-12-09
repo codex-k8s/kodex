@@ -65,6 +65,7 @@ service PlatformQueryService {
   rpc GetRun(GetRunRequest) returns (GetRunResponse);
   rpc GetRunGraph(GetRunGraphRequest) returns (GetRunGraphResponse);
   rpc ListRunEvents(ListRunEventsRequest) returns (ListRunEventsResponse);
+  rpc GetRunModelInputs(GetRunModelInputsRequest) returns (GetRunModelInputsResponse);
   rpc ListOwnerGates(ListOwnerGatesRequest) returns (ListOwnerGatesResponse);
   rpc ListIntegrationApprovalConsents(ListIntegrationApprovalConsentsRequest) returns (ListIntegrationApprovalConsentsResponse);
   rpc GetOwnerGate(GetOwnerGateRequest) returns (GetOwnerGateResponse);
@@ -80,6 +81,7 @@ service PlatformQueryService {
   rpc ListScheduleRuns(ListScheduleRunsRequest) returns (ListScheduleRunsResponse);
   rpc PreviewSchedule(PreviewScheduleRequest) returns (PreviewScheduleResponse);
   rpc ListProviderAccounts(ListProviderAccountsRequest) returns (ListProviderAccountsResponse);
+  rpc ListProviderModelOffers(ListProviderModelOffersRequest) returns (ListProviderModelOffersResponse);
   rpc GetProviderAccount(GetProviderAccountRequest) returns (GetProviderAccountResponse);
   rpc ListProviderAccountBlockers(ListProviderAccountBlockersRequest) returns (ListProviderAccountBlockersResponse);
   rpc ListIntegrationDefinitions(ListIntegrationDefinitionsRequest) returns (ListIntegrationDefinitionsResponse);
@@ -93,6 +95,7 @@ service PlatformQueryService {
   rpc GetProjectAssistantIntegrationGrantCandidates(GetProjectAssistantIntegrationGrantCandidatesRequest) returns (GetProjectAssistantIntegrationGrantCandidatesResponse);
   rpc GetIntegrationConnection(GetIntegrationConnectionRequest) returns (GetIntegrationConnectionResponse);
   rpc GetTelegramSubscription(GetTelegramSubscriptionRequest) returns (GetTelegramSubscriptionResponse);
+  rpc GetMattermostSubscription(GetMattermostSubscriptionRequest) returns (GetMattermostSubscriptionResponse);
   rpc GetPersonalTelegramDestination(GetPersonalTelegramDestinationRequest) returns (GetPersonalTelegramDestinationResponse);
   rpc ListInteractionDeliveries(ListInteractionDeliveriesRequest) returns (ListInteractionDeliveriesResponse);
   rpc GetAdministration(GetAdministrationRequest) returns (GetAdministrationResponse);
@@ -255,6 +258,8 @@ service PlatformCommandService {
   rpc ArchiveSchedule(ArchiveScheduleRequest) returns (ArchiveScheduleResponse);
   rpc DeleteSchedule(DeleteScheduleRequest) returns (DeleteScheduleResponse);
   rpc CreateProviderAccount(CreateProviderAccountRequest) returns (CreateProviderAccountResponse);
+  rpc CreateProviderModelOffer(CreateProviderModelOfferRequest) returns (CreateProviderModelOfferResponse);
+  rpc UpdateProviderModelOffer(UpdateProviderModelOfferRequest) returns (UpdateProviderModelOfferResponse);
   rpc StartProviderAccountDeviceAuthorization(StartProviderAccountDeviceAuthorizationRequest) returns (StartProviderAccountDeviceAuthorizationResponse);
   rpc AuthorizeProviderAccountAPIKey(AuthorizeProviderAccountAPIKeyRequest) returns (AuthorizeProviderAccountAPIKeyResponse);
   rpc RefreshProviderAccountAuthorization(RefreshProviderAccountAuthorizationRequest) returns (RefreshProviderAccountAuthorizationResponse);
@@ -269,6 +274,7 @@ service PlatformCommandService {
   rpc UpdateIntegrationConnection(UpdateIntegrationConnectionRequest) returns (UpdateIntegrationConnectionResponse);
   rpc SetIntegrationOperationApprovals(SetIntegrationOperationApprovalsRequest) returns (SetIntegrationOperationApprovalsResponse);
   rpc ConfigureTelegramSubscription(ConfigureTelegramSubscriptionRequest) returns (ConfigureTelegramSubscriptionResponse);
+  rpc ConfigureMattermostSubscription(ConfigureMattermostSubscriptionRequest) returns (ConfigureMattermostSubscriptionResponse);
   rpc ConfigurePersonalTelegramDestination(ConfigurePersonalTelegramDestinationRequest) returns (ConfigurePersonalTelegramDestinationResponse);
   rpc RevokePersonalTelegramDestination(RevokePersonalTelegramDestinationRequest) returns (RevokePersonalTelegramDestinationResponse);
   rpc DeleteIntegrationConnection(DeleteIntegrationConnectionRequest) returns (DeleteIntegrationConnectionResponse);
@@ -1390,6 +1396,15 @@ message RunEvent {
   // назначенный владельцем после проверки lease/fence, не общий aggregate_ref.
   optional string integration_invocation_ref = 26;
   ModelMeasurement model_measurement = 27;
+  ModelCostEstimate model_cost_estimate = 28;
+}
+
+// Оценка учтённых токенов вычисляется владельцем по закреплённому тарифу, отдельно от списаний.
+message ModelCostEstimate {
+  string state = 1;
+  string measurement_ref = 2;
+  string amount = 3;
+  string currency = 4;
 }
 
 // Измерение не назначает execution authority; владельцем координат остаётся lease resolver.
@@ -3127,6 +3142,36 @@ message ListRunEventsRequest {
   int32 limit = 3;
   bool debug = 4;
 }
+// Запрос одного физического запуска. Пустая ссылка обращения выбирает страницу метаданных.
+message GetRunModelInputsRequest {
+  string run_ref = 1;
+  string request_ref = 2;
+  int32 part_index = 3;
+  bool formed = 4;
+  int32 offset = 5;
+}
+message ModelInputSnapshot {
+  string request_ref = 1;
+  string phase = 2;
+  string kind = 3;
+  string status = 4;
+  google.protobuf.Timestamp occurred_at = 5;
+  string runtime_revision_ref = 6;
+  string session_ref = 7;
+  string turn_ref = 8;
+  string provider = 9;
+  string model = 10;
+  int32 part_count = 11;
+  int64 total_bytes = 12;
+  string sha256 = 13;
+}
+message GetRunModelInputsResponse {
+  repeated ModelInputSnapshot items = 1;
+  bool has_more = 2;
+  ModelInputSnapshot selected = 3;
+  bytes part = 4;
+  int32 part_index = 5;
+}
 message ListRunEventsResponse {
   repeated RunEvent events = 1;
   int64 current_sequence = 2;
@@ -4672,6 +4717,20 @@ message ReportExecutionProgressRequest {
   RunMessage message = 5;
   ProviderFinancialObservation financial = 6;
   ModelMeasurement model_measurement = 7;
+  ModelInputChunk model_input = 8;
+}
+// Одна часть санитаризованного входа. Привязка lease разрешается владельцем.
+message ModelInputChunk {
+  string request_ref = 1;
+  string phase = 2;
+  string kind = 3;
+  int64 occurred_at_ms = 4;
+  string status = 5;
+  int64 total_bytes = 6;
+  string sha256 = 7;
+  int32 index = 8;
+  int32 count = 9;
+  bytes content = 10;
 }
 message ReportExecutionProgressResponse {
   Run run = 1;
@@ -5523,6 +5582,7 @@ message InteractionDeliveryClaim {
   int64 approval_gate_version = 26;
   string source_capability_key = 27;
   TelegramDeliveryPin telegram = 28;
+  MattermostNotificationPin mattermost_notification = 29;
 }
 message ClaimInteractionDeliveriesRequest {
   string workload_instance = 1;
@@ -5548,6 +5608,7 @@ message CompleteInteractionDeliveryRequest {
   TelegramDeliveryReceipt telegram_receipt = 14;
   int32 retry_after_seconds = 15;
   string input_digest = 16;
+  MattermostNotificationReceipt mattermost_notification_receipt = 17;
 }
 message CompleteInteractionDeliveryResponse {
   string delivery_ref = 1;
@@ -10385,6 +10446,94 @@ message ModelDiscoveryModel {
   string cache_explicit = 23;
   bool context_known = 24;
   bool output_known = 25;
+  ModelDiscoveryDetails details = 26;
+}
+// Справочные тарифы models.dev в USD. Условные множители и подписки требуют отдельного тарифа для оценки.
+message ModelDiscoveryTariff {
+  string direction = 1;
+  string modality = 2;
+  string unit = 3;
+  string amount = 4;
+  string cache = 5;
+  string ttl = 6;
+}
+message ModelDiscoveryDetails {
+  string canonical_id = 1;
+  string last_updated = 2;
+  string recommended_api = 3;
+  optional int64 input_tokens = 4;
+  optional int64 reasoning_budget_min = 5;
+  optional int64 reasoning_budget_max = 6;
+  string structured_output = 7;
+  string stream_usage = 8;
+  string temperature = 9;
+  string top_p = 10;
+  string top_k = 11;
+  string pricing_kind = 12;
+  repeated ModelDiscoveryTariff tariffs = 13;
+  string currency = 14;
+}
+
+// Описание предложения редактируется независимо от допусков маршрута и runtime profile.
+message ProviderModelOfferSpec {
+  string title = 1;
+  string family = 2;
+  optional int64 context_tokens = 3;
+  optional int64 input_tokens = 4;
+  optional int64 output_tokens = 5;
+  repeated string input_modalities = 6;
+  repeated string output_modalities = 7;
+  string tools = 8;
+  string structured_output = 9;
+  string streaming = 10;
+  repeated string reasoning_efforts = 11;
+  optional int64 reasoning_budget_min = 12;
+  optional int64 reasoning_budget_max = 13;
+  string pricing_kind = 14;
+  string currency = 15;
+  repeated ModelDiscoveryTariff tariffs = 16;
+}
+message ProviderModelOffer {
+  string ref = 1;
+  string account_ref = 2;
+  string provider_definition_key = 3;
+  string model_id = 4;
+  string plan = 5;
+  int32 version = 6;
+  bool archived = 7;
+  ProviderModelOfferSpec spec = 8;
+  string catalog_provider_id = 9;
+  string catalog_digest = 10;
+  string created_at = 11;
+}
+message ListProviderModelOffersRequest {
+  string account_ref = 1;
+}
+message ListProviderModelOffersResponse {
+  repeated ProviderModelOffer items = 1;
+  bool can_edit = 2;
+}
+message CreateProviderModelOfferRequest {
+  MutationContext mutation = 1;
+  string account_ref = 2;
+  string model_id = 3;
+  string plan = 4;
+  ProviderModelOfferSpec spec = 5;
+  string catalog_provider_id = 6;
+  string catalog_digest = 7;
+}
+message CreateProviderModelOfferResponse {
+  ProviderModelOffer offer = 1;
+}
+message UpdateProviderModelOfferRequest {
+  MutationContext mutation = 1;
+  string account_ref = 2;
+  string offer_ref = 3;
+  ProviderModelOfferSpec spec = 4;
+  bool archived = 5;
+}
+message UpdateProviderModelOfferResponse {
+  ProviderModelOffer offer = 1;
 }
 message ListModelDiscoveryRequest {
   PageRequest page = 1;
@@ -10454,6 +10603,74 @@ message GetTelegramSubscriptionResponse {
   bool personal_launch_selection_supported = 6;
   // Доступная текущему пользователю личная подписка проекта без реквизитов и координат.
   RunNotificationChannel personal_launch_channel = 7;
+}
+
+// Публичное состояние подписки без токена и внешних адресов назначения.
+message MattermostSubscription {
+  string ref = 1;
+  string project_ref = 2;
+  string connection_ref = 3;
+  int64 version = 4;
+  string state = 5;
+  repeated string event_types = 6;
+  bool personal = 7;
+  bool enabled = 8;
+  google.protobuf.Timestamp updated_at = 9;
+}
+message GetMattermostSubscriptionRequest {
+  string project_ref = 1;
+  bool personal = 2;
+}
+message GetMattermostSubscriptionResponse {
+  MattermostSubscription subscription = 1;
+  bool can_manage = 2;
+  bool personal = 3;
+  repeated RunNotificationChannel launch_channels = 4;
+}
+message ConfigureMattermostSubscriptionRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  bool personal = 3;
+  string action = 4;
+  string connection_ref = 5;
+  repeated string event_types = 6;
+  string recipient_user_id = 7;
+}
+message ConfigureMattermostSubscriptionResponse {
+  MattermostSubscription subscription = 1;
+}
+
+// Exact input уведомления, выдаваемый только владельцу арендованной попытки.
+message MattermostNotificationPin {
+  string subscription_ref = 1;
+  int64 subscription_version = 2;
+  string scope_digest = 3;
+  string input_digest = 4;
+  string event_type = 5;
+  string project_ref = 6;
+  string run_ref = 7;
+  string gate_ref = 8;
+  string public_origin = 9;
+  string bot_user_id = 10;
+  string recipient_user_id = 11;
+  string team_id = 12;
+  string channel_id = 13;
+  google.protobuf.Timestamp expires_at = 14;
+  string binding_team_id = 15;
+  string binding_channel_id = 16;
+}
+message MattermostNotificationObservation {
+  string bot_user_id = 1;
+  string team_id = 2;
+  string channel_id = 3;
+  string project_channel_id = 4;
+}
+// Protected receipt carries only the coordinates of the confirmed provider post.
+message MattermostNotificationReceipt {
+  string bot_user_id = 1;
+  string team_id = 2;
+  string channel_id = 3;
+  string post_id = 4;
 }
 
 enum PersonalTelegramDestinationState {
@@ -10528,11 +10745,13 @@ message ListInteractionDeliveriesRequest {
   string project_ref = 1;
   PageRequest page = 2;
   bool personal = 3;
+  string provider = 4;
 }
 message ListInteractionDeliveriesResponse {
   repeated InteractionDeliveryView items = 1;
   PageInfo page = 2;
   bool personal = 3;
+  string provider = 4;
 }
 // Приватный неизменяемый snapshot владельца, не browser DTO и не grant из payload.
 message TelegramDeliveryPin {
@@ -10563,6 +10782,7 @@ message BeginInteractionDeliveryRequest {
   string fence = 3;
   int64 generation = 4;
   string input_digest = 5;
+  MattermostNotificationObservation mattermost_notification = 6;
 }
 message BeginInteractionDeliveryResponse {
   string delivery_ref = 1;

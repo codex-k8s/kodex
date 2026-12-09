@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import { Tool } from "@opencode/plugin/effect";
 import { measuredModelRequest } from "./model_measurement.mjs";
 import { bindModelFileAuthorization, releaseModelFileAuthorization } from "./model_attachment_access.mjs";
+import { readCurrentMemory, applyCurrentMemory, readCurrentSkills } from "./managed_context.mjs";
 
 // Один выделенный OpenCode обслуживает одну подписанную ревизию платформы.
 // Модель не может выбирать маршрут inference, native tool или идентификатор его вызова.
@@ -25,9 +26,17 @@ export default {
     if (Buffer.byteLength(instructions) > 10 * 1024 * 1024 || instructions.includes("\0")) {
       throw new Error("Managed instructions are invalid");
     }
+    const currentMemory = readCurrentMemory(process.env.HOME, process.env.KODEX_NATIVE_CURRENT_MEMORY);
+    const skills = readCurrentSkills(process.env.HOME, process.env.KODEX_NATIVE_CURRENT_SKILLS);
+    yield* ctx.skill.transform(editor => {
+      for (const skill of editor.list()) editor.remove(skill.id);
+      for (const skill of skills.entries) editor.add(skill);
+    });
     const managed = name => /^(kodex|workspace)_[A-Za-z0-9_-]+$/.test(name);
     yield* ctx.tool.transform(editor => {
+      if (skills.entries.length > 0) editor.add(skills.fileTool(Effect, Tool));
       for (const tool of editor.list()) {
+        if (skills.isTool(tool.id)) continue;
         if (!managed(tool.id)) {
           editor.remove(tool.id);
           continue;
@@ -51,6 +60,7 @@ export default {
         }
       }
       for (const [name, definition] of Object.entries(event.tools ?? {})) {
+        if (skills.isTool(name)) continue;
         if (!managed(name)) {
           delete event.tools[name];
           continue;
@@ -62,12 +72,18 @@ export default {
     for (const hook of ["context", "compaction", "generate", "title"]) {
       yield* ctx.session.hook(hook, event => Effect.sync(() => {
         protectHistory(event);
+        skills.filterHistory(event, hook === "context");
+        if (hook === "context") applyCurrentMemory(event, currentMemory);
         // Подаём текущую редакцию на каждой границе модели, включая compaction и восстановление.
         if (instructions.length > 0) event.system = [...event.system, { type: "text", text: instructions }];
         bindModelFileAuthorization(event, key, hook === "context" ? "primary" : hook);
       }));
     }
     yield* ctx.tool.hook("execute.before", event => Effect.suspend(() => {
+      if (skills.isTool(event.tool)) {
+        return !event.codemode && skills.allows(event.tool, event.input) ? Effect.void
+          : Effect.fail(new Tool.Error({ message: "Managed skill access is invalid" }));
+      }
       if (!managed(event.tool) || event.codemode || !event.input || typeof event.input !== "object" ||
           Array.isArray(event.input) || Object.hasOwn(event.input, "__kodex_native")) {
         return Effect.fail(new Tool.Error({ message: "Managed native tool invocation is invalid" }));
@@ -80,6 +96,7 @@ export default {
         mac: createHmac("sha256", key).update(payload).digest("hex") } };
       return Effect.void;
     }));
+    yield* ctx.tool.hook("execute.after", event => Effect.sync(() => skills.observe(event)));
     const post = globalThis.fetch;
     yield* ctx.session.hook("http.request", event => Effect.promise(async signal => {
       const request = event.request;
@@ -122,7 +139,7 @@ export default {
       applyCachePolicy(body, route);
       const phase = event.kind === "primary" ? "NORMAL" : event.kind === "compaction" ? "COMPACTION" : "AUXILIARY";
       const rewritten = { method: "POST", headers: request.headers, body: JSON.stringify(body), signal: AbortSignal.any([signal, request.signal]), redirect: "error" };
-      event.response = await measuredModelRequest(post, route.target, rewritten, route.api, phase);
+      event.response = await measuredModelRequest(post, route.target, rewritten, route.api, phase, body, event.kind);
     }));
   }),
 };

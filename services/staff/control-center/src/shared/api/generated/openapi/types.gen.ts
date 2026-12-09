@@ -18,9 +18,35 @@ export type TelegramSubscriptionReadback = {
     personalLaunchChannel?: RunNotificationChannel;
 };
 
+export type MattermostSubscription = {
+    ref: OpaqueRef;
+    projectRef: OpaqueRef;
+    connectionRef: OpaqueRef;
+    version: number;
+    state: 'CHECK_REQUIRED' | 'CHECKING' | 'CHECK_FAILED' | 'ACTIVE' | 'DISABLED';
+    eventTypes: Array<'FINISHED' | 'FAILED' | 'HUMAN_GATE'>;
+    personal: boolean;
+    enabled: boolean;
+    updatedAt: Timestamp;
+};
+
+export type MattermostSubscriptionReadback = {
+    audience?: TelegramSubscriptionAudience;
+    canManage: boolean;
+    subscription?: MattermostSubscription;
+    launchChannels?: Array<RunNotificationChannel>;
+};
+
+export type MattermostSubscriptionInput = {
+    action: 'SAVE' | 'TEST' | 'DISABLE';
+    connectionRef?: OpaqueRef;
+    recipientUserId?: string;
+    eventTypes?: Array<'FINISHED' | 'FAILED' | 'HUMAN_GATE'>;
+};
+
 export type RunNotificationChannel = {
     ref: OpaqueRef;
-    kind: 'TELEGRAM';
+    kind: 'TELEGRAM' | 'MATTERMOST';
     displayName?: string;
 };
 
@@ -34,6 +60,7 @@ export type RunNotificationSelection = {
 
 export type InteractionDeliveryPage = {
     audience?: TelegramSubscriptionAudience;
+    provider?: 'TELEGRAM' | 'MATTERMOST';
     items: Array<InteractionDeliveryView>;
     nextPageToken?: string;
 };
@@ -99,9 +126,12 @@ export type InteractionDeliveryView = {
     ref: OpaqueRef;
     version: number;
     connectionRef: OpaqueRef;
-    runRef: OpaqueRef;
+    /**
+     * Пустая строка только для тестового сообщения.
+     */
+    runRef: string;
     gateRef: string;
-    eventType: '' | 'FINISHED' | 'FAILED' | 'HUMAN_GATE';
+    eventType: '' | 'FINISHED' | 'FAILED' | 'HUMAN_GATE' | 'TEST';
     state: 'WAITING_APPROVAL' | 'DUE' | 'CLAIMED' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN_OUTCOME';
     attempt: number;
     retryable: boolean;
@@ -2463,6 +2493,84 @@ export type ModelDiscoveryModel = {
     cacheExplicit: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
     contextKnown: boolean;
     outputKnown: boolean;
+    details?: ModelDiscoveryDetails;
+};
+
+export type ModelDiscoveryDetails = {
+    canonicalId: string;
+    lastUpdated: string;
+    recommendedApi: string;
+    inputTokens?: string;
+    reasoningBudgetMin?: string;
+    reasoningBudgetMax?: string;
+    structuredOutput: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
+    streamUsage: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
+    temperature: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
+    topP: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
+    topK: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
+    pricingKind: 'METERED' | 'CONDITIONAL' | 'SUBSCRIPTION' | 'UNKNOWN';
+    currency: 'USD';
+    tariffs: Array<ModelDiscoveryTariff>;
+};
+
+export type ModelDiscoveryTariff = {
+    direction: 'INPUT' | 'OUTPUT' | 'CACHE_READ' | 'CACHE_WRITE' | 'CACHE_STORAGE' | 'REASONING' | 'REQUEST';
+    modality: 'text' | 'image' | 'audio' | 'video' | 'web_search';
+    unit: 'MILLION_TOKENS' | 'MILLION_CHARACTERS' | 'IMAGE' | 'MEGAPIXEL' | 'SECOND' | 'MINUTE' | 'THOUSAND_REQUESTS';
+    amount: string;
+    cache: '' | 'DEFAULT' | 'EXPLICIT';
+    ttl: string;
+};
+
+export type ProviderModelOfferSpec = {
+    title: string;
+    family: string;
+    inputTokens?: string;
+    contextTokens?: string;
+    outputTokens?: string;
+    inputModalities: Array<string>;
+    outputModalities: Array<string>;
+    tools: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
+    structuredOutput: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
+    streaming: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
+    reasoningEfforts: Array<string>;
+    reasoningBudgetMin?: string;
+    reasoningBudgetMax?: string;
+    pricingKind: 'METERED' | 'CONDITIONAL' | 'SUBSCRIPTION' | 'UNKNOWN';
+    currency: string;
+    tariffs: Array<ModelDiscoveryTariff>;
+};
+
+export type ProviderModelOfferCreate = {
+    modelId: string;
+    plan: string;
+    spec: ProviderModelOfferSpec;
+    catalogProviderId?: string;
+    catalogDigest?: string;
+};
+
+export type ProviderModelOfferUpdate = {
+    spec: ProviderModelOfferSpec;
+    archived: boolean;
+};
+
+export type ProviderModelOffer = {
+    ref: string;
+    accountRef: string;
+    providerDefinitionKey: string;
+    modelId: string;
+    plan: string;
+    version: number;
+    archived: boolean;
+    spec: ProviderModelOfferSpec;
+    catalogProviderId: string;
+    catalogDigest: string;
+    createdAt: string;
+};
+
+export type ProviderModelOfferPage = {
+    items: Array<ProviderModelOffer>;
+    canEdit: boolean;
 };
 
 export type ModelDiscoveryPage = {
@@ -3719,6 +3827,7 @@ export type RunEvent = {
      */
     integrationInvocationRef?: string;
     modelMeasurement?: ModelMeasurement;
+    modelCostEstimate?: ModelCostEstimate;
     execution?: RunEventExecution;
     message?: RunMessage;
     occurredAt: Timestamp;
@@ -3729,6 +3838,13 @@ export type RunEvent = {
     gate?: OwnerGate;
     artifact?: Artifact;
     incident?: Incident;
+};
+
+export type ModelCostEstimate = {
+    state: 'ESTIMATED' | 'UNKNOWN';
+    measurementRef: string;
+    amount?: string;
+    currency?: string;
 };
 
 export type ModelMeasurement = {
@@ -3898,6 +4014,22 @@ export type TurnInput = {
     task: string;
     attachmentSetRef?: OpaqueRef;
     notificationSelection?: RunNotificationSelection;
+};
+
+export type ModelInputSnapshot = {
+    requestRef: string;
+    phase: 'NORMAL' | 'COMPACTION' | 'AUXILIARY';
+    kind: 'primary' | 'compaction' | 'generate' | 'title';
+    status: 'CAPTURED' | 'INCOMPLETE' | 'SIZE_LIMIT' | 'STRUCTURE_LIMIT' | 'NOT_CAPTURED';
+    occurredAt: string;
+    runtimeRevisionRef: OpaqueRef;
+    sessionRef: OpaqueRef;
+    turnRef?: OpaqueRef;
+    provider: string;
+    model: string;
+    partCount?: number;
+    totalBytes?: number;
+    sha256?: string;
 };
 
 export type WorkMessageMode = 'STEER' | 'QUEUE' | 'INTERRUPT' | 'STOP' | 'RESUME';
@@ -6315,6 +6447,7 @@ export type RunEventWritable = {
      */
     integrationInvocationRef?: string;
     modelMeasurement?: ModelMeasurement;
+    modelCostEstimate?: ModelCostEstimate;
     execution?: RunEventExecution;
     message?: RunMessage;
     occurredAt: Timestamp;
@@ -8891,6 +9024,97 @@ export type CreateProviderAccountResponses = {
 };
 
 export type CreateProviderAccountResponse = CreateProviderAccountResponses[keyof CreateProviderAccountResponses];
+
+export type ListProviderModelOffersData = {
+    body?: never;
+    path: {
+        providerAccountRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/provider-accounts/{providerAccountRef}/model-offers';
+};
+
+export type ListProviderModelOffersErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ListProviderModelOffersError = ListProviderModelOffersErrors[keyof ListProviderModelOffersErrors];
+
+export type ListProviderModelOffersResponses = {
+    /**
+     * Текущие редакции предложений точного аккаунта
+     */
+    200: ProviderModelOfferPage;
+};
+
+export type ListProviderModelOffersResponse = ListProviderModelOffersResponses[keyof ListProviderModelOffersResponses];
+
+export type CreateProviderModelOfferData = {
+    body: ProviderModelOfferCreate;
+    headers: {
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        providerAccountRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/provider-accounts/{providerAccountRef}/model-offers';
+};
+
+export type CreateProviderModelOfferErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type CreateProviderModelOfferError = CreateProviderModelOfferErrors[keyof CreateProviderModelOfferErrors];
+
+export type CreateProviderModelOfferResponses = {
+    /**
+     * Создана первая неизменяемая редакция предложения
+     */
+    201: ProviderModelOffer;
+};
+
+export type CreateProviderModelOfferResponse = CreateProviderModelOfferResponses[keyof CreateProviderModelOfferResponses];
+
+export type UpdateProviderModelOfferData = {
+    body: ProviderModelOfferUpdate;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        providerAccountRef: OpaqueRef;
+        offerRef: string;
+    };
+    query?: never;
+    url: '/api/v1/provider-accounts/{providerAccountRef}/model-offers/{offerRef}';
+};
+
+export type UpdateProviderModelOfferErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type UpdateProviderModelOfferError = UpdateProviderModelOfferErrors[keyof UpdateProviderModelOfferErrors];
+
+export type UpdateProviderModelOfferResponses = {
+    /**
+     * Новая редакция, прежние значения и цены сохраняются
+     */
+    200: ProviderModelOffer;
+};
+
+export type UpdateProviderModelOfferResponse = UpdateProviderModelOfferResponses[keyof UpdateProviderModelOfferResponses];
 
 export type DeleteProviderAccountData = {
     body?: never;
@@ -13096,6 +13320,44 @@ export type CancelWorkMessageResponses = {
 };
 
 export type CancelWorkMessageResponse = CancelWorkMessageResponses[keyof CancelWorkMessageResponses];
+
+export type GetRunModelInputsData = {
+    body?: never;
+    path: {
+        runRef: OpaqueRef;
+    };
+    query?: {
+        requestRef?: string;
+        partIndex?: number;
+        formed?: boolean;
+        offset?: number;
+    };
+    url: '/api/v1/runs/{runRef}/model-inputs';
+};
+
+export type GetRunModelInputsErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type GetRunModelInputsError = GetRunModelInputsErrors[keyof GetRunModelInputsErrors];
+
+export type GetRunModelInputsResponses = {
+    /**
+     * Метаданные либо одна санитаризованная часть снимка
+     */
+    200: {
+        items: Array<ModelInputSnapshot>;
+        hasMore: boolean;
+        selected?: ModelInputSnapshot;
+        part?: string;
+        partIndex?: number;
+    };
+};
+
+export type GetRunModelInputsResponse = GetRunModelInputsResponses[keyof GetRunModelInputsResponses];
 
 export type ListRunEventsData = {
     body?: never;
@@ -19262,6 +19524,75 @@ export type ConfigureTelegramSubscriptionResponses = {
 
 export type ConfigureTelegramSubscriptionResponse = ConfigureTelegramSubscriptionResponses[keyof ConfigureTelegramSubscriptionResponses];
 
+export type GetMattermostSubscriptionData = {
+    body?: never;
+    path: {
+        projectRef: OpaqueRef;
+    };
+    query?: {
+        /**
+         * По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+         */
+        audience?: TelegramSubscriptionAudience;
+    };
+    url: '/api/v1/projects/{projectRef}/mattermost-subscription';
+};
+
+export type GetMattermostSubscriptionErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type GetMattermostSubscriptionError = GetMattermostSubscriptionErrors[keyof GetMattermostSubscriptionErrors];
+
+export type GetMattermostSubscriptionResponses = {
+    /**
+     * Текущее состояние и доступные каналы без внешних реквизитов
+     */
+    200: MattermostSubscriptionReadback;
+};
+
+export type GetMattermostSubscriptionResponse = GetMattermostSubscriptionResponses[keyof GetMattermostSubscriptionResponses];
+
+export type ConfigureMattermostSubscriptionData = {
+    body: MattermostSubscriptionInput;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match'?: string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+    };
+    query?: {
+        /**
+         * По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+         */
+        audience?: TelegramSubscriptionAudience;
+    };
+    url: '/api/v1/projects/{projectRef}/mattermost-subscription';
+};
+
+export type ConfigureMattermostSubscriptionErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ConfigureMattermostSubscriptionError = ConfigureMattermostSubscriptionErrors[keyof ConfigureMattermostSubscriptionErrors];
+
+export type ConfigureMattermostSubscriptionResponses = {
+    /**
+     * Версия подписки после принятого действия владельца
+     */
+    200: MattermostSubscription;
+};
+
+export type ConfigureMattermostSubscriptionResponse = ConfigureMattermostSubscriptionResponses[keyof ConfigureMattermostSubscriptionResponses];
+
 export type ListInteractionDeliveriesData = {
     body?: never;
     path: {
@@ -19272,6 +19603,7 @@ export type ListInteractionDeliveriesData = {
          * По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
          */
         audience?: TelegramSubscriptionAudience;
+        provider?: 'TELEGRAM' | 'MATTERMOST';
         pageSize?: number;
         pageToken?: string;
     };

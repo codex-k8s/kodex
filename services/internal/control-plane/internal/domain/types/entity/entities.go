@@ -929,7 +929,8 @@ type RunDelta struct {
 // допустимость или атомарное сохранение полей.
 type RunEventDelta struct {
 	ModelMeasurement         *runtimecontract.ModelMeasurement
-	IntegrationInvocationRef string `json:",omitempty"`
+	ModelCostEstimate        *ModelCostEstimate `json:",omitempty"`
+	IntegrationInvocationRef string             `json:",omitempty"`
 	Run                      *RunDelta
 	Node                     *RunNode
 	Edge                     *RunEdge
@@ -938,6 +939,15 @@ type RunEventDelta struct {
 	Incident                 *Incident
 	Execution                *RunEventExecution
 	Message                  *RunMessage
+}
+
+// ModelCostEstimate is a platform estimate of measured tokens, separate from a provider invoice.
+// ModelCostEstimate обозначает оценку платформы по измеренным токенам отдельно от счёта провайдера.
+type ModelCostEstimate struct {
+	State          string `json:"state"`
+	MeasurementRef string `json:"measurementRef"`
+	Amount         string `json:"amount,omitempty"`
+	Currency       string `json:"currency,omitempty"`
 }
 
 // RunEventExecution pins event execution context to exact run/node/session/turn plus turn number and

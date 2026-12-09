@@ -91,7 +91,7 @@ func (visibility runHistoryVisibility) allowsEvent(event entity.RunEvent, aggreg
 			return false
 		}
 		hasOrigin = true
-	} else if delta.Message != nil || delta.ModelMeasurement != nil || event.MessageKind == "TOOL_CALL" {
+	} else if delta.Message != nil || delta.ModelMeasurement != nil || delta.ModelCostEstimate != nil || event.MessageKind == "TOOL_CALL" {
 		return false
 	}
 	if edge := delta.Edge; edge != nil || event.EdgeRef != "" {

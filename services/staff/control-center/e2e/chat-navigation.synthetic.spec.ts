@@ -6,6 +6,7 @@ import {
 } from "@playwright/test";
 import type {
   Agent,
+  AgentEffectiveCapabilityPage,
   AssistantConversation,
   AssistantPlan,
   BootstrapState,
@@ -523,6 +524,16 @@ async function installChatNavigationFixture(
     const request = route.request();
     const url = new URL(request.url());
     if (await handleSyntheticRuntimeRequest(route, url, unexpected)) return;
+    if (
+      withWorkflow &&
+      request.method() === "GET" &&
+      url.pathname ===
+        `/api/v1/projects/${workflow.projectRef}/mattermost-subscription`
+    ) {
+      const audience = url.searchParams.get("audience");
+      expect(["PROJECT", "PERSONAL"]).toContain(audience);
+      return route.fulfill({ json: { audience, canManage: false } });
+    }
     if (
       withWorkflow &&
       request.method() === "POST" &&
@@ -1684,6 +1695,77 @@ test("черновики помощников и открытые слева д�
   await expect(composer).toHaveValue(systemDraft);
   expect(unexpected).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test("фактические возможности обоих помощников читаются в точной области", async ({
+  context,
+  page,
+}) => {
+  await installChatNavigationFixture(context, "ASSISTANT");
+  const projectAgentRef = `agent_${alpha.project.ref}`;
+  const requested: string[] = [];
+  await context.route("**/api/v1/agents/*/effective-capabilities*", (route) => {
+    const ref = new URL(route.request().url()).pathname.split("/")[4];
+    if (ref !== assistant.ref && ref !== projectAgentRef) {
+      return route.fulfill({ status: 404 });
+    }
+    const project = ref === projectAgentRef;
+    requested.push(ref);
+    const data: AgentEffectiveCapabilityPage = {
+      agentRef: ref,
+      agentVersion: 9,
+      ...(project ? { projectRef: alpha.project.ref } : {}),
+      runtimeConfigurationRef: "rtcfg_capabilities_fixture",
+      runtimeConfigurationVersion: 3,
+      environmentVersionRef: "envver_capabilities_fixture",
+      digest: "a".repeat(64),
+      evaluatedAt: "2026-12-01T10:00:00Z",
+      runtimeReady: true,
+      total: 1,
+      items: [
+        {
+          key: "platform.artifact.manage",
+          name: project ? "Файлы проекта" : "Файлы организации",
+          description: "Доступ к файловым операциям",
+          source: "PLATFORM",
+          reason: project ? "AVAILABLE" : "ACTOR_PERMISSION_REQUIRED",
+          requested: true,
+          required: false,
+          effective: project,
+          grantable: project,
+        },
+      ],
+    };
+    return route.fulfill({ json: data });
+  });
+
+  await page.goto(`/projects/${alpha.project.ref}/chats/assistant`);
+  const settings = page.getByRole("dialog", { name: "Настройки Kodex" });
+  async function showCapabilities() {
+    await page
+      .getByRole("button", { name: "Настройки Kodex", exact: true })
+      .click();
+    await settings
+      .getByRole("button", { name: "Фактические возможности" })
+      .click();
+    await expect(settings.getByRole("checkbox")).toHaveCount(0);
+  }
+  await showCapabilities();
+  await expect(settings.getByText("Файлы проекта")).toBeVisible();
+  await expect(
+    settings.getByText("Доступно сейчас", { exact: true }),
+  ).toBeVisible();
+  await settings.getByRole("button", { name: "Закрыть", exact: true }).click();
+
+  await page.getByRole("link", { name: "Кодекс", exact: true }).click();
+  await expect(page).toHaveURL(/\/chats\/kodex$/u);
+  await showCapabilities();
+  await expect(settings.getByText("Файлы организации")).toBeVisible();
+  await expect(settings.getByText("Файлы проекта")).toHaveCount(0);
+  await expect(
+    settings.getByText("У вас нет полномочий на это действие."),
+  ).toBeVisible();
+  expect(requested).toEqual([projectAgentRef, assistant.ref]);
 });
 
 test("рецепт проектного помощника открывается после живого обновления", async ({

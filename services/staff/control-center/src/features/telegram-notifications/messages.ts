@@ -8,6 +8,30 @@ export const telegramSubscriptionStateMessages = {
 
 export const telegramNotificationsMessages = {
   ru: {
+    mattermost: {
+      title: "Уведомления в Mattermost",
+      connection: "Выберите проверенное подключение Mattermost",
+      setup: "Настроить или проверить бота",
+      user: "ID пользователя Mattermost",
+      userHelp:
+        "Используйте точный ID своей учётной записи, привязанной администратором к этому подключению.",
+      test: "Отправить тестовое сообщение",
+      projectChannel: "Mattermost · канал проекта",
+      personalChannel: "Mattermost · личные сообщения",
+      state: {
+        CHECK_REQUIRED: "Требуется проверка назначения",
+        CHECKING: "Тестовое сообщение в очереди",
+        CHECK_FAILED: "Назначение не подтверждено",
+        ACTIVE: "Подключено",
+        DISABLED: "Отключено",
+      },
+      event: {
+        FINISHED: "Завершение работы",
+        FAILED: "Ошибка выполнения",
+        HUMAN_GATE: "Требуется решение",
+        TEST: "Тестовое сообщение",
+      },
+    },
     ownBot: "Мой бот Telegram",
     destination: "Бот и чат для уведомлений",
     botToken: "Токен бота",
@@ -101,6 +125,30 @@ export const telegramNotificationsMessages = {
     retryChannels: "Обновить список",
   },
   en: {
+    mattermost: {
+      title: "Mattermost notifications",
+      connection: "Choose a verified Mattermost connection",
+      setup: "Configure or verify the bot",
+      user: "Mattermost user ID",
+      userHelp:
+        "Use the exact ID of your account linked to this connection by an administrator.",
+      test: "Send test message",
+      projectChannel: "Mattermost · project channel",
+      personalChannel: "Mattermost · direct messages",
+      state: {
+        CHECK_REQUIRED: "Destination verification required",
+        CHECKING: "Test message queued",
+        CHECK_FAILED: "Destination unverified",
+        ACTIVE: "Connected",
+        DISABLED: "Disabled",
+      },
+      event: {
+        FINISHED: "Work finished",
+        FAILED: "Work failed",
+        HUMAN_GATE: "Decision required",
+        TEST: "Test message",
+      },
+    },
     ownBot: "My Telegram bot",
     destination: "Notification bot and chat",
     botToken: "Bot token",

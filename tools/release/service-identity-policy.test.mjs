@@ -96,8 +96,8 @@ test("Допуск к настройке личной почты требует 
 });
 test("control-plane policy preserves exact bindings and excludes STT continuation",() => {
   const policy=buildServicePolicy(source,classification);
-  assert.equal(source.policy_revision,121);
-  assert.equal(policy.bindings.length,546);
+  assert.equal(source.policy_revision,123);
+  assert.equal(policy.bindings.length,552);
   for (const [operation, method, caller] of [
     ["platform.runtime.ssh-compose.claim", "/controlplane.v1.RuntimeWorkService/ClaimSSHComposeInvocations", "integration-gateway"],
     ["platform.runtime.ssh-compose.renew", "/controlplane.v1.RuntimeWorkService/RenewSSHComposeInvocation", "integration-gateway"],
@@ -120,7 +120,7 @@ test("control-plane policy preserves exact bindings and excludes STT continuatio
     assert.equal(bindings[0].actor_mode,"SERVICE_OWNER_RESOLVED");
     assert.equal(bindings[0].project_required,false);
   }
-  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,389);
+  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,395);
   assert.equal(policy.bindings.filter(b=>b.actor_mode==="SERVICE_OWNER_RESOLVED").length,157);
   for (const binding of policy.bindings.filter(b=>b.full_method.includes(".ManagedSSH"))) {
     assert.match(binding.operation_id,/^platform\.(integrations|runtime)\.ssh\./);
@@ -194,7 +194,7 @@ test("trusted controller READ pair cannot expand methods, caller or protected au
  assert.throws(()=>buildServicePolicy(changed,classification),/protected authority/);
 });
 
-test("scanner settings require the exact trusted gateway operation", () => {
+test("настройки сканера требуют подписанный запрос пользователя от точного шлюза", () => {
   const operation = "platform.command.artifact-scanning.set";
   const expected = {
     operation_id: operation,
@@ -205,21 +205,18 @@ test("scanner settings require the exact trusted gateway operation", () => {
     project_required: false,
   };
   assert.deepEqual(buildServicePolicy(source, classification).bindings.filter(binding => binding.operation_id === operation), [expected]);
-  for (const [field, value] of [
-    ["full_method", "/controlplane.v1.PlatformCommandService/SetMaintenanceMode"],
-    ["caller_spiffe_id", "spiffe://kodex.local/ns/kodex-system/sa/runtime-controller"],
-    ["actor_mode", "SERVICE_OWNER_RESOLVED"],
-    ["project_required", true],
-  ]) {
-    const changed = structuredClone(classification);
-    const record = changed.operations.find(item => item.operation_id === operation);
-    record.trusted_binding[field] = value;
-    record.trusted_binding_sha256 = bindingDigest(record.trusted_binding);
-    assert.throws(() => buildServicePolicy(source, changed), /trusted operation classification rejected/);
-  }
-  const duplicated = structuredClone(source);
-  duplicated.policy.operation_bindings.push(expected);
-  assert.throws(() => buildServicePolicy(duplicated, classification), /protected authority/);
+  const binding = source.policy.operation_bindings.find(item => item.operation_id === operation);
+  assert.equal(binding.authority_proof_producer_id, "control-plane.oidc");
+  assert.deepEqual(binding.authority_sources, ["OIDC_SESSION", "DOMAIN_STATE"]);
+  const changed = structuredClone(source);
+  changed.policy.operation_bindings.find(item => item.operation_id === operation).authority_sources = ["DOMAIN_STATE"];
+  assert.throws(() => buildServicePolicy(changed, classification), /classification drift/);
+  const local = structuredClone(classification);
+  const record = local.operations.find(item => item.operation_id === operation);
+  delete record.source_binding_sha256;
+  record.trusted_binding = expected;
+  record.trusted_binding_sha256 = bindingDigest(expected);
+  assert.throws(() => buildServicePolicy(source, local), /trusted operation classification rejected/);
 });
 
 test("branding requires current browser credentials and exact gateway methods", () => {

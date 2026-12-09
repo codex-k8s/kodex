@@ -13,7 +13,7 @@ import (
 // TestPinnedCatalogSearchAndCursor доказывает широкий поиск, разделение провайдеров, точную пагинацию и отказ чужому курсору без обращения к внешнему сервису.
 func TestPinnedCatalogSearchAndCursor(t *testing.T) {
 	first, err := Search("", "", "", 20, nil)
-	if err != nil || first.Total < 9000 || len(first.Items) != 20 || first.NextPageToken == "" || first.Source.ModelCount != 9726 {
+	if err != nil || first.Total < 11123 || len(first.Items) != 20 || first.NextPageToken == "" || first.Source.ModelCount != 11123 {
 		t.Fatalf("catalog page is invalid: %v", err)
 	}
 	second, err := Search("", "", first.NextPageToken, 20, nil)
@@ -33,6 +33,9 @@ func TestPinnedCatalogSearchAndCursor(t *testing.T) {
 	for _, model := range zai.Items {
 		if model.ProviderID != "zai-coding-plan" || model.Adapter != "BUNDLED" || model.Account != "UNKNOWN" || model.Allowed != "UNAVAILABLE" || model.Tested != "NOT_RUN" || model.RouteConfigured {
 			t.Fatal("catalog metadata granted execution eligibility")
+		}
+		if model.Details == nil || model.Details.PricingKind != "SUBSCRIPTION" || len(model.Details.Tariffs) != 0 {
+			t.Fatal("subscription was treated as a zero-priced offer")
 		}
 	}
 }

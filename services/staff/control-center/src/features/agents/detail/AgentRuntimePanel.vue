@@ -732,6 +732,7 @@ onBeforeUnmount(reset);
                 form.providerAccounts.map((account) => account.accountRef)
               "
               :disabled="!canEdit || busy"
+              :return-to="route.fullPath"
               @update:model-value="chooseModel"
               @availability-change="modelAvailable = $event"
               @selection-change="modelSelection = $event"
@@ -858,7 +859,10 @@ onBeforeUnmount(reset);
             class="button"
             :to="{
               name: 'personal-provider-accounts',
-              query: { returnTo: route.fullPath },
+              query: {
+                returnTo: route.fullPath,
+                model: form.model || undefined,
+              },
             }"
           >
             <KeyRound :size="16" aria-hidden="true" />

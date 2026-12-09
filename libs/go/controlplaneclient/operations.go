@@ -64,6 +64,18 @@ const ListChatPinsOperation = "platform.query.chat-pins.list"
 // ReplaceChatPinsOperation допускает замену версии закреплений текущего субъекта.
 const ReplaceChatPinsOperation = "platform.command.chat-pins.replace"
 
+// ListProviderModelOffersOperation reads descriptive model offers for one authorized account.
+// ListProviderModelOffersOperation читает справочные предложения моделей одного доступного аккаунта.
+const ListProviderModelOffersOperation = "platform.query.provider-model-offers.list"
+
+// CreateProviderModelOfferOperation registers a manual or imported offer without modifying runtime routes.
+// CreateProviderModelOfferOperation регистрирует ручное или импортированное предложение без изменения маршрутов исполнения.
+const CreateProviderModelOfferOperation = "platform.command.provider-model-offers.create"
+
+// UpdateProviderModelOfferOperation appends an exact version of an account's model offer.
+// UpdateProviderModelOfferOperation добавляет точную редакцию предложения модели аккаунта.
+const UpdateProviderModelOfferOperation = "platform.command.provider-model-offers.update"
+
 // ListWorkMessagesOperation binds message history to an authorized work.
 // ListWorkMessagesOperation связывает историю сообщений с доступной работой.
 const ListWorkMessagesOperation = "platform.query.work-messages.list"
@@ -136,6 +148,9 @@ func ControlAPIGatewayOperations() map[string]string {
 		UpdateBrandingOperation:                                   controlplanev1.PlatformCommandService_UpdateBranding_FullMethodName,
 		ListChatPinsOperation:                                     controlplanev1.PlatformQueryService_ListChatPins_FullMethodName,
 		ReplaceChatPinsOperation:                                  controlplanev1.PlatformCommandService_ReplaceChatPins_FullMethodName,
+		ListProviderModelOffersOperation:                          controlplanev1.PlatformQueryService_ListProviderModelOffers_FullMethodName,
+		CreateProviderModelOfferOperation:                         controlplanev1.PlatformCommandService_CreateProviderModelOffer_FullMethodName,
+		UpdateProviderModelOfferOperation:                         controlplanev1.PlatformCommandService_UpdateProviderModelOffer_FullMethodName,
 		ListWorkMessagesOperation:                                 controlplanev1.PlatformQueryService_ListWorkMessages_FullMethodName,
 		SendWorkMessageOperation:                                  controlplanev1.PlatformCommandService_SendWorkMessage_FullMethodName,
 		CancelWorkMessageOperation:                                controlplanev1.PlatformCommandService_CancelWorkMessage_FullMethodName,
@@ -303,6 +318,7 @@ func ControlAPIGatewayOperations() map[string]string {
 		"platform.query.runtime-revisions.diff":                             controlplanev1.PlatformQueryService_GetRuntimeRevisionDiff_FullMethodName,
 		"platform.query.run-graph.get":                                      controlplanev1.PlatformQueryService_GetRunGraph_FullMethodName,
 		"platform.query.run-events.list":                                    controlplanev1.PlatformQueryService_ListRunEvents_FullMethodName,
+		"platform.query.run-model-inputs.get":                               controlplanev1.PlatformQueryService_GetRunModelInputs_FullMethodName,
 		"platform.query.owner-gates.list":                                   controlplanev1.PlatformQueryService_ListOwnerGates_FullMethodName,
 		"platform.query.owner-gates.get":                                    controlplanev1.PlatformQueryService_GetOwnerGate_FullMethodName,
 		"platform.query.artifacts.list":                                     controlplanev1.PlatformQueryService_ListArtifacts_FullMethodName,
@@ -318,6 +334,7 @@ func ControlAPIGatewayOperations() map[string]string {
 		"platform.query.schedules.preview":                                  controlplanev1.PlatformQueryService_PreviewSchedule_FullMethodName,
 		"platform.query.provider-definitions.list":                          controlplanev1.PlatformQueryService_ListProviderDefinitions_FullMethodName,
 		"platform.query.model-discovery.list":                               controlplanev1.PlatformQueryService_ListModelDiscovery_FullMethodName,
+		"platform.query.mattermost-subscription.get":                        controlplanev1.PlatformQueryService_GetMattermostSubscription_FullMethodName,
 		"platform.query.telegram-subscription.get":                          controlplanev1.PlatformQueryService_GetTelegramSubscription_FullMethodName,
 		"platform.query.interaction-deliveries.list":                        controlplanev1.PlatformQueryService_ListInteractionDeliveries_FullMethodName,
 		"platform.query.models.list":                                        controlplanev1.PlatformQueryService_ListModelCapabilities_FullMethodName,
@@ -452,6 +469,7 @@ func ControlAPIGatewayOperations() map[string]string {
 		"platform.command.provider-accounts.concurrency.set":                controlplanev1.PlatformCommandService_SetProviderAccountConcurrency_FullMethodName,
 		"platform.command.provider-accounts.enable":                         controlplanev1.PlatformCommandService_SetProviderAccountEnabled_FullMethodName,
 		"platform.command.integrations.create":                              controlplanev1.PlatformCommandService_CreateIntegrationConnection_FullMethodName,
+		"platform.command.mattermost-subscription.configure":                controlplanev1.PlatformCommandService_ConfigureMattermostSubscription_FullMethodName,
 		"platform.command.telegram-subscription.configure":                  controlplanev1.PlatformCommandService_ConfigureTelegramSubscription_FullMethodName,
 		"platform.command.integrations.update":                              controlplanev1.PlatformCommandService_UpdateIntegrationConnection_FullMethodName,
 		"platform.command.integrations.delete":                              controlplanev1.PlatformCommandService_DeleteIntegrationConnection_FullMethodName,
@@ -807,11 +825,13 @@ func ControlAPIGatewayProjectRequiredOperations() map[string]struct{} {
 		"platform.command.skill-bundle-drafts.create":                       {},
 		"platform.command.memory-records.create":                            {},
 		"platform.query.projects.get":                                       {},
+		"platform.query.mattermost-subscription.get":                        {},
 		"platform.query.telegram-subscription.get":                          {},
 		ReadPersonalTelegramDestinationOperation:                            {},
 		ConfigurePersonalTelegramDestinationOperation:                       {},
 		RevokePersonalTelegramDestinationOperation:                          {},
 		"platform.query.interaction-deliveries.list":                        {},
+		"platform.command.mattermost-subscription.configure":                {},
 		"platform.command.telegram-subscription.configure":                  {},
 		"platform.query.membership-candidates.list":                         {},
 		"platform.query.template-variables.list":                            {},

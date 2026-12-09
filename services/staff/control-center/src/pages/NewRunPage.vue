@@ -48,6 +48,8 @@ import NewRunSessionPolicy from "@/features/new-run/components/NewRunSessionPoli
 import { type NewRunTargetType } from "@/features/new-run/model";
 import { usePlatformStore } from "@/features/platform/store";
 import { readSubscription } from "@/features/telegram-notifications/api";
+import type { RunNotificationChannel } from "@/shared/api/generated/openapi/types.gen";
+import { readMattermostSubscription } from "@/features/telegram-notifications/mattermost-api";
 import { telegramSubscriptionStateMessages } from "@/features/telegram-notifications/messages";
 import { useRealtimeStore } from "@/features/realtime/store";
 import {
@@ -173,6 +175,9 @@ const preferredNotificationRefs = ref<string[]>();
 const explicitNotificationRefs = ref<string[]>();
 const notificationSubscription =
   ref<Awaited<ReturnType<typeof readSubscription>>>();
+const mattermostChannels = ref<
+  Partial<Record<"PROJECT" | "PERSONAL", RunNotificationChannel>>
+>({});
 const personalNotifications = ref(false);
 const notificationStatus = ref<"LOADING" | "READY" | "UNAVAILABLE">("LOADING");
 let notificationRequest: AbortController | undefined;
@@ -183,6 +188,17 @@ async function refreshNotificationChannel(): Promise<void> {
   const ref = projectRef.value;
   const controller = new AbortController();
   notificationRequest = controller;
+  void Promise.allSettled([
+    readMattermostSubscription(ref, controller.signal, "PROJECT"),
+    readMattermostSubscription(ref, controller.signal, "PERSONAL"),
+  ]).then(([shared, personal]) => {
+    if (controller.signal.aborted) return;
+    mattermostChannels.value = {
+      PROJECT: shared.status === "fulfilled" ? shared.value.channel : undefined,
+      PERSONAL:
+        personal.status === "fulfilled" ? personal.value.channel : undefined,
+    };
+  });
   try {
     const result = await readSubscription(ref, controller.signal);
     if (controller.signal.aborted) return;
@@ -216,6 +232,7 @@ watch(
       ? readNotificationPreference(notificationKeys.value.explicit)
       : undefined;
     notificationSubscription.value = undefined;
+    mattermostChannels.value = {};
     personalNotifications.value = false;
     notificationStatus.value = "LOADING";
     void refreshNotificationChannel();
@@ -234,7 +251,8 @@ onScopeDispose(() => {
 
 const explicitPersonalSelection = computed(
   () =>
-    notificationSubscription.value?.personalLaunchSelectionSupported === true,
+    notificationSubscription.value?.personalLaunchSelectionSupported === true ||
+    Object.values(mattermostChannels.value).some(Boolean),
 );
 const savedNotificationChoiceUnavailable = computed(
   () =>
@@ -243,30 +261,48 @@ const savedNotificationChoiceUnavailable = computed(
 );
 const notificationChannels = computed(() => {
   const subscription = notificationSubscription.value;
-  if (!subscription?.launchChannels || savedNotificationChoiceUnavailable.value)
+  if (
+    savedNotificationChoiceUnavailable.value ||
+    (!subscription?.launchChannels &&
+      !Object.values(mattermostChannels.value).some(Boolean))
+  )
     return undefined;
-  const channels = subscription.launchChannels.map((channel) => ({
+  const channels = (subscription?.launchChannels ?? []).map((channel) => ({
     ref: channel.ref,
     label:
       channel.displayName ??
       t(
-        subscription.personalLaunchChannel
+        subscription?.personalLaunchChannel
           ? "runs.newRun.projectTelegramChannel"
           : "runs.newRun.telegramChannel",
       ),
   }));
-  const personal = subscription.personalLaunchChannel;
+  const personal = subscription?.personalLaunchChannel;
   if (personal)
     channels.push({
       ref: personal.ref,
       label: personal.displayName ?? t("runs.newRun.personalTelegramChannel"),
     });
+  for (const audience of ["PROJECT", "PERSONAL"] as const) {
+    const channel = mattermostChannels.value[audience];
+    if (channel)
+      channels.push({
+        ref: channel.ref,
+        label: t(
+          audience === "PERSONAL"
+            ? "telegramNotifications.mattermost.personalChannel"
+            : "telegramNotifications.mattermost.projectChannel",
+        ),
+      });
+  }
   return channels;
 });
 const selectedNotificationRefs = computed(() => {
   const channels = notificationChannels.value ?? [];
-  const personalRef =
-    notificationSubscription.value?.personalLaunchChannel?.ref;
+  const personalRefs = [
+    notificationSubscription.value?.personalLaunchChannel?.ref,
+    mattermostChannels.value.PERSONAL?.ref,
+  ];
   const preferred = preferredNotificationRefs.value;
   const explicit = explicitPersonalSelection.value
     ? explicitNotificationRefs.value
@@ -275,7 +311,7 @@ const selectedNotificationRefs = computed(() => {
     .filter(({ ref }) =>
       explicit
         ? explicit.includes(ref)
-        : ref === personalRef || !preferred || preferred.includes(ref),
+        : personalRefs.includes(ref) || !preferred || preferred.includes(ref),
     )
     .map(({ ref }) => ref);
 });

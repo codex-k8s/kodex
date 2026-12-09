@@ -97,13 +97,13 @@ func (server *Server) ListInteractionDeliveries(ctx context.Context, request *cp
 		return nil, err
 	}
 	items, next, err := server.service.ListInteractionDeliveries(ctx, p, query.Filter{
-		ProjectRef: request.GetProjectRef(), Page: page(request.GetPage()), PersonalTelegram: request.GetPersonal(),
+		ProjectRef: request.GetProjectRef(), Page: page(request.GetPage()), PersonalTelegram: request.GetPersonal(), InteractionDeliveryProvider: request.GetProvider(),
 	})
 	if err != nil {
 		return nil, transportError(err)
 	}
 	response := &cp.ListInteractionDeliveriesResponse{
-		Items: []*cp.InteractionDeliveryView{}, Page: &cp.PageInfo{NextPageToken: next}, Personal: request.GetPersonal(),
+		Items: []*cp.InteractionDeliveryView{}, Page: &cp.PageInfo{NextPageToken: next}, Personal: request.GetPersonal(), Provider: request.GetProvider(),
 	}
 	for _, item := range items {
 		view := &cp.InteractionDeliveryView{Ref: item.Ref, Version: item.Version, ConnectionRef: item.ConnectionRef, RunRef: item.RunRef, GateRef: item.GateRef, EventType: item.EventType, State: item.State, Attempt: item.Attempt, Retryable: item.Retryable, SafeErrorCode: item.SafeErrorCode, CreatedAt: timestamppb.New(item.CreatedAt), AvailableAt: timestamppb.New(item.AvailableAt), ReceiptRef: item.ReceiptRef}
@@ -122,7 +122,13 @@ func (server *Server) BeginInteractionDelivery(ctx context.Context, request *cp.
 	if err != nil {
 		return nil, err
 	}
-	result, err := server.service.BeginInteractionDelivery(ctx, p, port.InteractionDeliveryBeginInput{DeliveryRef: request.GetDeliveryRef(), LeaseRef: request.GetLeaseRef(), Fence: request.GetFence(), Generation: request.GetGeneration(), InputDigest: request.GetInputDigest()})
+	input := port.InteractionDeliveryBeginInput{DeliveryRef: request.GetDeliveryRef(), LeaseRef: request.GetLeaseRef(), Fence: request.GetFence(),
+		Generation: request.GetGeneration(), InputDigest: request.GetInputDigest()}
+	if observed := request.GetMattermostNotification(); observed != nil {
+		input.MattermostNotification = &entity.MattermostNotificationObservation{BotUserID: observed.GetBotUserId(),
+			TeamID: observed.GetTeamId(), ChannelID: observed.GetChannelId(), ProjectChannelID: observed.GetProjectChannelId()}
+	}
+	result, err := server.service.BeginInteractionDelivery(ctx, p, input)
 	if err != nil {
 		return nil, transportError(err)
 	}

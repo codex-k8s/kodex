@@ -3,6 +3,7 @@ package httptransport
 import (
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -71,6 +72,12 @@ func (server *Server) ListModelDiscovery(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	view["items"], view["nextPageToken"] = view["models"], response.Page.NextPageToken
+	for _, entry := range view["models"].([]any) {
+		item := entry.(map[string]any)
+		if item["details"] == nil {
+			delete(item, "details")
+		}
+	}
 	delete(view, "models")
 	delete(view, "page")
 	writeJSON(w, http.StatusOK, view)
@@ -116,7 +123,7 @@ func validModelDiscoveryResponse(response *cp.ListModelDiscoveryResponse) bool {
 		if !boundedModelText(model.Family, 128) || !slices.Contains(states, model.Tools) || !slices.Contains(states, model.Reasoning) || !slices.Contains(states, model.CacheImplicit) || !slices.Contains(states, model.CacheExplicit) || !slices.Contains([]string{"NONE", "IMPLICIT", "EXPLICIT", "BOTH", "UNKNOWN"}, model.Cache) || !model.ContextKnown && model.ContextTokens != 0 || !model.OutputKnown && model.OutputTokens != 0 {
 			return false
 		}
-		if !boundedModelText(model.Type, 64) || !boundedModelText(model.UpstreamStatus, 32) {
+		if !boundedModelText(model.Type, 64) || !boundedModelText(model.UpstreamStatus, 32) || !validModelDiscoveryDetails(model.Details) {
 			return false
 		}
 		for _, effort := range model.ReasoningEfforts {
@@ -135,4 +142,73 @@ func validModelDiscoveryResponse(response *cp.ListModelDiscoveryResponse) bool {
 		seen[identity] = true
 	}
 	return true
+}
+
+var (
+	// modelTariffAmount matches bounded non-negative decimal amounts without exponent notation.
+	// modelTariffAmount сопоставляет ограниченные неотрицательные десятичные ставки без экспоненты.
+	modelTariffAmount = regexp.MustCompile(`^(0|[1-9][0-9]{0,13})(\.[0-9]{1,15})?$`)
+	// modelTariffTTL matches the compact duration units shipped by the qualified source.
+	// modelTariffTTL сопоставляет компактные единицы длительности проверенного источника.
+	modelTariffTTL = regexp.MustCompile(`^[0-9]{1,8}[smhd]$`)
+	// modelMetadataDate accepts partial upstream release dates without inferring missing month and day.
+	// modelMetadataDate принимает частичные даты источника без вывода отсутствующих месяца и дня.
+	modelMetadataDate = regexp.MustCompile(`^[0-9]{4}(-[0-9]{2}){0,2}$`)
+)
+
+// validModelDiscoveryDetails validates optional capability and public base-rate metadata as a closed response shape.
+// validModelDiscoveryDetails проверяет дополнительные сведения о возможностях и базовых ценах по закрытой форме ответа.
+func validModelDiscoveryDetails(details *cp.ModelDiscoveryDetails) bool {
+	if details == nil {
+		return true
+	}
+	if details.Currency != "USD" || len(details.Tariffs) > 64 ||
+		details.CanonicalId != "" && !boundedModelText(details.CanonicalId, 512) ||
+		details.RecommendedApi != "" && !boundedModelText(details.RecommendedApi, 128) ||
+		details.LastUpdated != "" && !modelMetadataDate.MatchString(details.LastUpdated) {
+		return false
+	}
+	states := []string{"SUPPORTED", "UNSUPPORTED", "UNKNOWN"}
+	for _, state := range []string{details.StructuredOutput, details.StreamUsage, details.Temperature, details.TopP, details.TopK} {
+		if !slices.Contains(states, state) {
+			return false
+		}
+	}
+	for _, limit := range []*int64{details.InputTokens, details.ReasoningBudgetMin, details.ReasoningBudgetMax} {
+		if limit != nil && (*limit < 0 || *limit > 1000000000000) {
+			return false
+		}
+	}
+	if details.ReasoningBudgetMin != nil && details.ReasoningBudgetMax != nil && *details.ReasoningBudgetMin > *details.ReasoningBudgetMax ||
+		!slices.Contains([]string{"METERED", "CONDITIONAL", "SUBSCRIPTION", "UNKNOWN"}, details.PricingKind) ||
+		details.PricingKind == "METERED" && len(details.Tariffs) == 0 ||
+		(details.PricingKind == "UNKNOWN" || details.PricingKind == "SUBSCRIPTION") && len(details.Tariffs) != 0 {
+		return false
+	}
+	seen := make(map[[5]string]bool, len(details.Tariffs))
+	for _, tariff := range details.Tariffs {
+		if !validModelDiscoveryTariff(tariff) {
+			return false
+		}
+		key := [5]string{tariff.Direction, tariff.Modality, tariff.Unit, tariff.Cache, tariff.Ttl}
+		if seen[key] {
+			return false
+		}
+		seen[key] = true
+	}
+	return true
+}
+
+// validModelDiscoveryTariff rejects malformed amounts and a cache mode or duration on an inapplicable rate.
+// validModelDiscoveryTariff отклоняет неверные суммы и режим или срок кеша у неприменимой ставки.
+func validModelDiscoveryTariff(tariff *cp.ModelDiscoveryTariff) bool {
+	if tariff == nil || !modelTariffAmount.MatchString(tariff.Amount) ||
+		!slices.Contains([]string{"INPUT", "OUTPUT", "CACHE_READ", "CACHE_WRITE", "CACHE_STORAGE", "REASONING", "REQUEST"}, tariff.Direction) ||
+		!slices.Contains([]string{"text", "image", "audio", "video", "web_search"}, tariff.Modality) ||
+		!slices.Contains([]string{"MILLION_TOKENS", "MILLION_CHARACTERS", "IMAGE", "MEGAPIXEL", "SECOND", "MINUTE", "THOUSAND_REQUESTS"}, tariff.Unit) ||
+		!slices.Contains([]string{"", "DEFAULT", "EXPLICIT"}, tariff.Cache) {
+		return false
+	}
+	return strings.HasPrefix(tariff.Direction, "CACHE_") == (tariff.Cache != "") &&
+		(tariff.Ttl == "" || tariff.Direction == "CACHE_WRITE" && modelTariffTTL.MatchString(tariff.Ttl))
 }

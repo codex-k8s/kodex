@@ -77,6 +77,12 @@ func deliveryRoot(ctx context.Context, client *model.Client4, channel *model.Cha
 // Only defined provider rejections carry no-effect proof; transport failure or malformed success remains potentially effective.
 // RU: Только заданные отказы провайдера доказывают отсутствие эффекта; транспортный отказ или неверный успешный ответ сохраняют возможность эффекта.
 func createPost(ctx context.Context, client *model.Client4, channelID, rootID, message string, gate *gateContext) (string, string, error) {
+	return createPostBound(ctx, client, channelID, rootID, message, gate, "")
+}
+
+// createPostBound also verifies the provider's recorded author when a checked bot identity is pinned.
+// createPostBound также сверяет автора в квитанции поставщика при закреплённой личности бота.
+func createPostBound(ctx context.Context, client *model.Client4, channelID, rootID, message string, gate *gateContext, botID string) (string, string, error) {
 	input := &model.Post{ChannelId: channelID, RootId: rootID, Message: message}
 	if gate != nil {
 		gate.addToPost(input)
@@ -92,7 +98,7 @@ func createPost(ctx context.Context, client *model.Client4, channelID, rootID, m
 		}
 		return "", "", classified
 	}
-	if response == nil || response.StatusCode != http.StatusCreated || post == nil || !model.IsValidId(post.Id) || post.ChannelId != channelID || post.RootId != rootID || post.DeleteAt != 0 {
+	if response == nil || response.StatusCode != http.StatusCreated || post == nil || !model.IsValidId(post.Id) || post.ChannelId != channelID || post.RootId != rootID || post.DeleteAt != 0 || (botID != "" && post.UserId != botID) {
 		return "", "", errResponse
 	}
 	if gate != nil {

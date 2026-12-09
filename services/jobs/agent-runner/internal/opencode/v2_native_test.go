@@ -57,6 +57,13 @@ func startV2Fixture(t *testing.T, binary, home, location, modelURL string, confi
 // startV2FixtureWithData оставляет SQLite независимой от credentials и временного HOME.
 func startV2FixtureWithData(t *testing.T, binary, home, location, dataRoot, modelURL string, configure ...func(map[string]any)) *Server {
 	t.Helper()
+	return startV2FixtureWithEnvironment(t, binary, home, location, dataRoot, modelURL, nil, configure...)
+}
+
+// startV2FixtureWithEnvironment adds explicit synthetic callback hooks without inheriting ambient credentials.
+// startV2FixtureWithEnvironment добавляет явные синтетические callback-маршруты без унаследованных реквизитов.
+func startV2FixtureWithEnvironment(t *testing.T, binary, home, location, dataRoot, modelURL string, extraEnvironment []string, configure ...func(map[string]any)) *Server {
+	t.Helper()
 	if err := os.Chmod(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +75,18 @@ func startV2FixtureWithData(t *testing.T, binary, home, location, dataRoot, mode
 	instructions := filepath.Join(home, "current-instructions.md")
 	if _, err := os.Lstat(instructions); os.IsNotExist(err) {
 		if _, err := InstallCurrentInstructions(home, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	memory := filepath.Join(home, "current-memory.txt")
+	if _, err := os.Lstat(memory); os.IsNotExist(err) {
+		if _, err := InstallCurrentMemory(home, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skills := filepath.Join(home, "current-skills.json")
+	if _, err := os.Lstat(skills); os.IsNotExist(err) {
+		if _, err := InstallCurrentSkills(home, "[]"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -121,9 +140,11 @@ func startV2FixtureWithData(t *testing.T, binary, home, location, dataRoot, mode
 		"OPENCODE_DISABLE_MODELS_FETCH=true", "KODEX_MODEL_TRANSPORT=" + string(transport),
 		"KODEX_MCP_PROXY_TOKEN=" + strings.Repeat("a", 64), "KODEX_NATIVE_REVISION=" + strings.Repeat("b", 64),
 		"KODEX_NATIVE_CURRENT_INSTRUCTIONS=" + instructions,
+		"KODEX_NATIVE_CURRENT_MEMORY=" + memory,
+		"KODEX_NATIVE_CURRENT_SKILLS=" + skills,
 		"KODEX_MODEL_FILE_ACCESS_URL=" + modelURL + "/executions/lease_fixture/delivery-access",
 	}
-	server, err := startV2WithData(t.Context(), binary, home, location, dataRoot, environment)
+	server, err := startV2WithData(t.Context(), binary, home, location, dataRoot, append(environment, extraEnvironment...))
 	if err != nil {
 		t.Fatal(err)
 	}

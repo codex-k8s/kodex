@@ -6,6 +6,7 @@ import {
   Info,
   KeyRound,
   LoaderCircle,
+  Layers,
   Plus,
   Power,
   PowerOff,
@@ -42,11 +43,12 @@ import type {
 } from "@/shared/ui/async-entity-picker";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
-import { loadProviderDefinitions } from "./api";
+import { loadProviderAccount, loadProviderDefinitions } from "./api";
 import ProviderUsageDetails from "./ProviderUsageDetails.vue";
 import ProviderAccountConcurrencySettings from "./ProviderAccountConcurrencySettings.vue";
 import ProviderAccountLifecyclePanel from "./ProviderAccountLifecyclePanel.vue";
 import ProviderLifecycleRecovery from "./ProviderLifecycleRecovery.vue";
+import ProviderModelOffersPanel from "./ProviderModelOffersPanel.vue";
 import type { ProviderLifecycleResult } from "./lifecycle";
 
 import {
@@ -63,7 +65,12 @@ import {
 } from "./model";
 import { usePersonalProviderAccountsStore, useProvidersStore } from "./store";
 
-const props = defineProps<{ personal?: boolean }>();
+const props = defineProps<{
+  personal?: boolean;
+  modelAccount?: string;
+  modelId?: string;
+}>();
+const emit = defineEmits<{ "close-model-account": [] }>();
 const store = props.personal
   ? usePersonalProviderAccountsStore()
   : useProvidersStore();
@@ -98,6 +105,7 @@ const authorizationAccount = ref<ProviderAccount>();
 const revokeAccount = ref<ProviderAccount>();
 const impactAccount = ref<ProviderAccount>();
 const settingsAccount = ref<ProviderAccount>();
+const offersAccount = ref<ProviderAccount>();
 const authorizationRecoveryPending = ref(false);
 const authorizationMethod = ref<ProviderAuthorizationMethod>("DEVICE_CODE");
 const apiKey = ref("");
@@ -133,6 +141,37 @@ useCursorInfiniteScroll({
     Boolean(definitionsNextPageToken.value) && !definitionsLoadingMore.value,
   loadMore: () => store.loadMoreDefinitions(definitionsPageSize.value),
 });
+
+watch(
+  () => props.modelAccount,
+  async (ref, previous, onCleanup) => {
+    if (!ref) {
+      if (previous && offersAccount.value?.ref === previous)
+        offersAccount.value = undefined;
+      return;
+    }
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    try {
+      const account =
+        accounts.value.find((item) => item.ref === ref) ??
+        (await loadProviderAccount(ref, controller.signal));
+      if (controller.signal.aborted) return;
+      if (account.ref !== ref || !!account.personal !== !!props.personal)
+        throw new Error("Provider account scope mismatch");
+      offersAccount.value = account;
+    } catch (error) {
+      if (!controller.signal.aborted) localProblem.value = asProblem(error);
+    }
+  },
+  { immediate: true },
+);
+
+function closeOffers(): void {
+  if (offersAccount.value?.ref === props.modelAccount)
+    emit("close-model-account");
+  offersAccount.value = undefined;
+}
 useCursorInfiniteScroll({
   root: accountsRoot,
   sentinel: accountsSentinel,
@@ -724,6 +763,23 @@ onBeforeUnmount(() => {
                     :aria-label="account.name"
                   >
                     <button
+                      v-if="
+                        account.state !== 'DELETED' &&
+                        account.state !== 'DELETING'
+                      "
+                      type="button"
+                      class="icon-button"
+                      :title="$t('modelDiscovery.offer.title')"
+                      :aria-label="
+                        $t('modelDiscovery.offer.exactTitle', {
+                          name: account.name,
+                        })
+                      "
+                      @click="offersAccount = account"
+                    >
+                      <Layers :size="18" aria-hidden="true" />
+                    </button>
+                    <button
                       type="button"
                       class="icon-button"
                       :title="$t('providerLifecycle.title')"
@@ -879,6 +935,22 @@ onBeforeUnmount(() => {
       "
       :problem="localProblem"
     />
+
+    <ModalDialog
+      v-if="offersAccount"
+      :title="
+        $t('modelDiscovery.offer.exactTitle', { name: offersAccount.name })
+      "
+      size="lg"
+      @close="closeOffers"
+    >
+      <ProviderModelOffersPanel
+        :key="offersAccount.ref"
+        :account-ref="offersAccount.ref"
+        :definition-key="offersAccount.definitionKey"
+        :initial-model-id="modelId"
+      />
+    </ModalDialog>
 
     <ModalDialog
       v-if="settingsAccount"

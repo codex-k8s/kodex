@@ -1,16 +1,16 @@
 {
   "license": "MIT",
-  "model_count": 9726,
+  "model_count": 11123,
   "projection_schema": "urn:kodex:contract:model-provider-discovery:v1",
-  "projection_schema_sha256": "a910f874ca70d4573a00fe456f8c3c8539392bfe6cdbf0dcfd002662e1ab81ba",
-  "retrieved_at": "2026-11-14T04:03:01.859067Z",
+  "projection_schema_sha256": "4f78761097c110cf51f6d3362800c12e2cd34082759933596db5545f6987687f",
+  "retrieved_at": "2026-12-09T17:15:12Z",
   "schema": "kodex.model-provider-discovery/v1",
-  "schema_sha256": "311d8d6fd567011417344ca66ea0e823564044673acdc16702070025e442deb5",
-  "snapshot_sha256": "53a8131b3ad1c26ba068156b759c844501d996668554bcbc8613e9190afddf99",
+  "schema_sha256": "5b1d82ebc84db1360c366ca4af68b9d0cf3b6fc97be21dcd15ad71ff338e0cf8",
+  "snapshot_sha256": "98aa2c71caea6e755a1ed732bb4a22d29b81170de25e137779c417982ef8e792",
   "source": "models.dev",
-  "source_revision": "a5458bdc8326d995619413b54425db97e911f4d4",
+  "source_revision": "1a62186137d87deaac2df9863116b62a1979e3f4",
   "source_url": "https://models.dev/_experimental_v2.0_api.json",
   "upstream_schema": "models.dev/experimental-v2.0",
   "upstream_schema_validation": "NOT_PERFORMED",
-  "upstream_sha256": "408e76fe27e67dfde4ea7462da1a0144ddf22488d48489dfe4ee17e677c63ef3"
+  "upstream_sha256": "a4bb61619c54dc0e335d3e2a814e27951ecc3971817d33609fc3c40efa5bb346"
 }

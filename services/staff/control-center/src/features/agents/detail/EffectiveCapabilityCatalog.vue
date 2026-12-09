@@ -170,6 +170,12 @@ useCursorInfiniteScroll({
         maxlength="200"
       />
     </label>
+    <p v-if="!workflowRef" class="secondary-copy">
+      {{ $t("capabilityAuthority.currentScope") }}
+    </p>
+    <p v-if="page && !page.runtimeReady" role="status">
+      {{ $t("capabilityAuthority.reasons.RUNTIME_NOT_READY") }}
+    </p>
     <p v-if="mode === 'REQUIREMENTS'" class="secondary-copy">
       {{ $t("capabilityAuthority.draftIntent") }}
     </p>

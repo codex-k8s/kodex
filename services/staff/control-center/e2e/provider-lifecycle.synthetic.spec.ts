@@ -6,11 +6,114 @@ import type {
   ProviderAccountBlocker,
   ProviderAccountQueuedWorkCancellation,
   ProviderDefinition,
+  ProviderModelOffer,
+  ProviderModelOfferCreate,
+  ProviderModelOfferUpdate,
 } from "../src/shared/api/generated/openapi/types.gen";
 
 test.afterEach(async ({ page }) => {
   // Только synthetic fixture: исключение страницы не скрывается ожиданием UI.
   expect((await page.pageErrors()).map((error) => error.message)).toEqual([]);
+});
+
+test("редакции предложения принадлежат точному аккаунту и сохраняют явный нулевой тариф", async ({
+  page,
+}) => {
+  await install(page);
+  const accountRef = "pacc_lifecycle";
+  const digest = "a".repeat(64);
+  const base = `/api/v1/provider-accounts/${accountRef}/model-offers`;
+  let offer: ProviderModelOffer | undefined;
+  const writeKeys = new Set<string>();
+  await page.route("**/api/v1/model-capabilities?**", async (route) => {
+    expect(
+      new URL(route.request().url()).searchParams.get("providerAccountRef"),
+    ).toBe(accountRef);
+    await route.fulfill({
+      json: {
+        items: [],
+        catalogDigest: digest,
+        catalogRevision: `mcat_${digest}`,
+        total: 0,
+      },
+    });
+  });
+  await page.route(`**${base}**`, async (route) => {
+    const request = route.request();
+    if (request.method() === "GET") {
+      await route.fulfill({
+        json: { items: offer ? [offer] : [], canEdit: true },
+      });
+      return;
+    }
+    const key = request.headers()["idempotency-key"];
+    expect(key).toBeTruthy();
+    expect(writeKeys.has(key ?? "")).toBe(false);
+    writeKeys.add(key ?? "");
+    if (request.method() === "POST") {
+      const input = request.postDataJSON() as ProviderModelOfferCreate;
+      expect(input.spec.inputTokens).toBeUndefined();
+      expect(input.spec.tariffs[0]).toMatchObject({
+        amount: "0",
+        direction: "INPUT",
+        unit: "MILLION_TOKENS",
+      });
+      offer = {
+        ref: "moffer_fixture_model",
+        accountRef,
+        providerDefinitionKey: "opencode-synthetic",
+        version: 1,
+        modelId: input.modelId,
+        plan: input.plan,
+        spec: input.spec,
+        archived: false,
+        catalogProviderId: "",
+        catalogDigest: "",
+        createdAt: "2026-09-06T00:00:00Z",
+      };
+      await route.fulfill({ status: 201, json: offer });
+      return;
+    }
+    if (!offer) throw new Error("Synthetic offer was not created");
+    expect(request.method()).toBe("PATCH");
+    expect(new URL(request.url()).pathname).toBe(`${base}/${offer.ref}`);
+    expect(request.headers()["if-match"]).toBe(`"${offer.version}"`);
+    const input = request.postDataJSON() as ProviderModelOfferUpdate;
+    offer = { ...offer, ...input, version: offer.version + 1 };
+    await route.fulfill({ json: offer });
+  });
+
+  await page.goto("/e2e/fixtures/impact.html?kind=provider");
+  await page
+    .getByRole("button", { name: "Модели аккаунта Учётная запись проверки" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Модели аккаунта Учётная запись проверки",
+  });
+  await dialog.getByRole("button", { name: "Добавить вручную" }).click();
+  await dialog
+    .getByLabel("ID модели на endpoint")
+    .fill("synthetic/model-coder");
+  await dialog.getByLabel("Название предложения").fill("Тариф для проверки");
+  await dialog.getByRole("combobox", { name: "Тарифы", exact: true }).selectOption("METERED");
+  await dialog.getByLabel("Валюта").fill("USD");
+  await dialog.getByRole("button", { name: "Добавить ставку" }).click();
+  await dialog.getByLabel("Ставка", { exact: true }).fill("0");
+  await dialog.getByRole("button", { name: "Сохранить" }).click();
+  await dialog.getByText(/Тариф для проверки.*synthetic\/model-coder/).click();
+  await expect(
+    dialog.getByText("0 USD / 1 млн токенов", { exact: true }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Архивировать" }).click();
+  await expect.poll(() => offer?.archived).toBe(true);
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Модели аккаунта Учётная запись проверки" })
+    .click();
+  await dialog.getByText(/Тариф для проверки.*synthetic\/model-coder/).click();
+  await expect(dialog.getByText(/Редакция 2.*В архиве/)).toBeVisible();
+  expect(writeKeys.size).toBe(2);
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 async function install(

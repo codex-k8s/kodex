@@ -1654,6 +1654,7 @@ type AssistantInstructionsInput struct{ Instructions string }
 // согласовать расходы или обойти истёкшую аренду.
 type LeaseInput struct {
 	ModelMeasurement                  *runtimecontract.ModelMeasurement
+	ModelInput                        *runtimecontract.ModelInputChunk
 	SchedulingCapacity                *RuntimeSchedulingCapacity
 	ImagePreparation                  *runtimecontract.RuntimeImagePreparationObservation
 	ImagePreparationSupported         bool
@@ -1862,9 +1863,10 @@ type IntegrationConnectionTestInput struct {
 // или подтверждённое отсутствие эффекта. Структура не обеспечивает взаимоисключение признаков;
 // владелец классифицирует свидетельства перед решением о безопасности новой попытки.
 type InteractionDeliveryInput struct {
-	TelegramReceipt                                                                 *entity.TelegramDeliveryReceipt `json:",omitempty"`
-	InputDigest                                                                     string                          `json:",omitempty"`
-	RetryAfterSeconds                                                               int32                           `json:",omitempty"`
+	MattermostNotificationReceipt                                                   *entity.MattermostNotificationReceipt `json:",omitempty"`
+	TelegramReceipt                                                                 *entity.TelegramDeliveryReceipt       `json:",omitempty"`
+	InputDigest                                                                     string                                `json:",omitempty"`
+	RetryAfterSeconds                                                               int32                                 `json:",omitempty"`
 	ExternalTeamRef, ExternalChannelRef                                             string
 	DeliveryRef, LeaseRef, Fence, ExternalPostRef, ExternalThreadRef, SafeErrorCode string
 	Generation                                                                      int64
@@ -1980,6 +1982,7 @@ type Result struct {
 	// PersonalTelegramDestination хранит безопасную квитанцию изменения в области владельца.
 	PersonalTelegramDestination       *entity.PersonalTelegramDestination
 	TelegramSubscription              *entity.TelegramSubscription
+	MattermostSubscription            *entity.MattermostSubscription
 	IntegrationApprovalConsent        *entity.IntegrationApprovalConsent `json:"integrationApprovalConsent,omitempty"`
 	PersonalIntegrationCredentialTest *entity.PersonalIntegrationCredentialTestReceipt
 	PersonalIntegrationCredential     *entity.PersonalIntegrationCredential

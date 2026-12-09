@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import ModelMeasurements from "./ModelMeasurements.vue";
+import ModelCostEstimates from "./ModelCostEstimates.vue";
+import ModelInputInspector from "./ModelInputInspector.vue";
 import RunFileReadPreview from "./RunFileReadPreview.vue";
 import {
   configurationCatalogActivity,
@@ -814,6 +816,8 @@ function time(value: string): string {
     @scroll.passive="onScroll"
   >
     <ModelMeasurements v-if="!conversation || debug" :items="props.items" />
+    <ModelCostEstimates :items="props.items" />
+    <ModelInputInspector v-if="debug" :items="props.items" />
     <template
       v-for="(section, sectionIndex) in sections"
       :key="String(section.historical)"

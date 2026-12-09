@@ -147,6 +147,31 @@ describe("авторитетные возможности сотрудника",
       ),
     ).resolves.toMatchObject({ stepKey: "step-one" });
   });
+  it("принимает только организационную проекцию для системного помощника", async () => {
+    const systemScope = { agentRef: "assistant-system", projectRef: "" };
+    const load = () =>
+      loadEffectiveCapabilities(
+        systemScope,
+        "",
+        undefined,
+        undefined,
+        new AbortController().signal,
+      );
+    api.getAgentEffectiveCapabilities.mockResolvedValue({
+      data: {
+        ...page(),
+        agentRef: systemScope.agentRef,
+        projectRef: undefined,
+      },
+    });
+    await expect(load()).resolves.toMatchObject({
+      agentRef: systemScope.agentRef,
+    });
+    api.getAgentEffectiveCapabilities.mockResolvedValue({
+      data: { ...page(), agentRef: systemScope.agentRef },
+    });
+    await expect(load()).rejects.toThrow("Invalid effective capability scope");
+  });
   it("отклоняет stale digest/version и поздний ответ после смены context", async () => {
     await expect(
       loadEffectiveCapabilities(

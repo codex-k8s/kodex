@@ -41,6 +41,10 @@ const chatPinsFixtureVersion int64 = 20261209000600
 // workMessageCancelFixtureVersion выбирает схему с отдельной причиной неопределённой отмены.
 const workMessageCancelFixtureVersion int64 = 20261209000700
 
+// runtimeInspectionFixtureVersion pins the complete runtime diagnostics, provider offers and Mattermost schema.
+// runtimeInspectionFixtureVersion закрепляет полную схему диагностики, предложений моделей и Mattermost.
+const runtimeInspectionFixtureVersion int64 = 20261209001000
+
 // imagePurgeCatalogPinJSON stores the exact catalog and history of the image-preparation predecessor.
 // imagePurgeCatalogPinJSON хранит точные каталог и историю предшествующей схемы подготовки образа.
 //
@@ -77,6 +81,12 @@ var chatPinsCatalogPinJSON []byte
 //go:embed testdata/work_message_cancel_workspace_catalog.json
 var workMessageCancelCatalogPinJSON []byte
 
+// runtimeInspectionCatalogPinJSON validates the exact installation under both backup privilege profiles.
+// runtimeInspectionCatalogPinJSON проверяет точную установку для двух профилей резервного копирования.
+//
+//go:embed testdata/runtime_inspection_catalog.json
+var runtimeInspectionCatalogPinJSON []byte
+
 // queryCurrentWorkspaceHistoryDigest reads the ordered Goose history identity without changing catalogue or owner state.
 // queryCurrentWorkspaceHistoryDigest читает отпечаток упорядоченной истории Goose без изменения каталога или состояния владельца.
 //
@@ -110,6 +120,8 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 		raw = chatPinsCatalogPinJSON
 	case workMessageCancelFixtureVersion:
 		raw = workMessageCancelCatalogPinJSON
+	case runtimeInspectionFixtureVersion:
+		raw = runtimeInspectionCatalogPinJSON
 	default:
 		t.Fatal("workspace catalog fixture version is unknown")
 	}
@@ -133,7 +145,8 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 func usesWorkspaceReleaseCatalog(version int64) bool {
 	return version == workflowFileProvenanceFixtureVersion || version == runtimeImagePurgeFixtureVersion ||
 		version == workflowConfluenceFixtureVersion || version == chatDeliveryFixtureVersion ||
-		version == chatResumeFixtureVersion || version == chatPinsFixtureVersion || version == workMessageCancelFixtureVersion
+		version == chatResumeFixtureVersion || version == chatPinsFixtureVersion || version == workMessageCancelFixtureVersion ||
+		version == runtimeInspectionFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useChatDebug } from "@/features/runs/chat-debug";
 import KubernetesChildGatePanel from "@/features/workboard/components/KubernetesChildGatePanel.vue";
 import { validKubernetesChildGate } from "@/features/workboard/kubernetes-child-gate";
 import { downloadBlob } from "@/shared/ui/download-blob";
@@ -393,21 +394,7 @@ const runTabOwner = () => {
   const user = bootstrap?.currentUser;
   return tabOwnerKey(bootstrap?.organizationRef, user?.ref);
 };
-const canDebug = computed(() => {
-  const role = platform.bootstrap?.platformRole;
-  return role === "OWNER" || role === "ADMINISTRATOR";
-});
-const debugMode = useTabValue(
-  runTabOwner,
-  () => "",
-  "run-chat-debug",
-  false,
-  (value) => value === true,
-);
-watch(canDebug, (allowed) => {
-  if (!allowed) debugMode.value = false;
-});
-const chatDebug = computed(() => canDebug.value && debugMode.value);
+const { canDebug, debugMode, chatDebug } = useChatDebug();
 const exactChatRecipient = ref<Run>();
 const {
   snapshot: logicalChat,

@@ -37,6 +37,7 @@ import AssistantPlanCard from "./AssistantPlanCard.vue";
 import AgentRuntimePanel from "@/features/agents/detail/AgentRuntimePanel.vue";
 import AssistantEnvironmentSettingsPanel from "@/features/assistant/components/AssistantEnvironmentSettingsPanel.vue";
 import SystemAssistantIntegrationGrantsPanel from "./SystemAssistantIntegrationGrantsPanel.vue";
+import EffectiveCapabilityCatalog from "@/features/agents/detail/EffectiveCapabilityCatalog.vue";
 import AssistantProjectProfileSetup from "./AssistantProjectProfileSetup.vue";
 import AssistantCreatedScheduleCard from "@/features/assistant/components/AssistantCreatedScheduleCard.vue";
 import AssistantCreatedEntityCard from "@/features/assistant/components/AssistantCreatedEntityCard.vue";
@@ -91,6 +92,7 @@ import {
   restoreAssistantWorkspaceOpen,
 } from "@/features/assistant/workspace-state";
 import RunActivityView from "@/features/runs/RunActivityView.vue";
+import { useChatDebug } from "@/features/runs/chat-debug";
 import ChatMessageAttachments from "@/features/files/ChatMessageAttachments.vue";
 import {
   buildAssistantChatTimeline,
@@ -396,7 +398,7 @@ const titleDraft = ref("");
 const titleEditing = ref(false);
 const settingsOpen = ref(false);
 const settingsTab = ref<
-  "RUNTIME" | "ENVIRONMENT" | "INSTRUCTIONS" | "INTEGRATIONS"
+  "RUNTIME" | "ENVIRONMENT" | "INSTRUCTIONS" | "INTEGRATIONS" | "CAPABILITIES"
 >("RUNTIME");
 watch(
   () => store.assistantScope,
@@ -420,6 +422,9 @@ const canCreateProjectProfile = computed(() =>
   ),
 );
 const activeSettingsAgentRef = computed(() => store.activeAssistantRef);
+const activeSettingsProjectRef = computed(() =>
+  store.assistantScope === "SYSTEM" ? "" : store.projectAssistant?.projectRef,
+);
 const activeSettingsCanEdit = computed(() =>
   store.assistantScope === "PROJECT"
     ? Boolean(store.projectAssistantAgent?.nextActions.includes("EDIT"))
@@ -797,6 +802,7 @@ const draftOwner = () => {
   const user = bootstrap?.currentUser;
   return tabOwnerKey(bootstrap?.organizationRef, user?.ref);
 };
+const { canDebug, debugMode, chatDebug } = useChatDebug();
 const messageDrafts = useTabValue<Record<string, string>>(
   draftOwner,
   () => "",
@@ -2449,6 +2455,7 @@ onBeforeUnmount(() => {
           <RunActivityView
             v-else-if="activeView === 'ACTIVITY'"
             :events="runEvents"
+            :debug="chatDebug"
           />
           <div v-else class="assistant-chat-view">
             <p
@@ -2701,6 +2708,7 @@ onBeforeUnmount(() => {
                   <RunActivityView
                     v-if="entry.kind === 'ACTIVITY'"
                     :events="entry.events"
+                    :debug="chatDebug"
                     :closed-execution-keys="closedTranscriptExecutionKeys"
                     :active-item-id="entry.isolated ? null : chatActiveItemId"
                     embedded
@@ -3105,6 +3113,10 @@ onBeforeUnmount(() => {
                   <small v-if="!routeScope">{{ $t("assistant.audit") }}</small>
                 </template>
               </ChatComposer>
+              <label v-if="canDebug" class="assistant-composer__debug">
+                <input v-model="debugMode" type="checkbox" />
+                {{ $t("runs.debugMode") }}
+              </label>
             </footer>
           </div>
         </div>
@@ -3228,7 +3240,10 @@ onBeforeUnmount(() => {
             <X :size="20" aria-hidden="true" />
           </button>
         </header>
-        <nav class="assistant-settings-dialog__tabs" aria-label="">
+        <nav
+          class="assistant-settings-dialog__tabs"
+          :aria-label="$t('assistant.settings.title')"
+        >
           <button
             type="button"
             :class="{ selected: settingsTab === 'RUNTIME' }"
@@ -3251,6 +3266,14 @@ onBeforeUnmount(() => {
             {{ $t("assistant.settings.instructions") }}
           </button>
           <button
+            type="button"
+            :class="{ selected: settingsTab === 'CAPABILITIES' }"
+            :aria-pressed="settingsTab === 'CAPABILITIES'"
+            @click="settingsTab = 'CAPABILITIES'"
+          >
+            {{ $t("capabilityAuthority.title") }}
+          </button>
+          <button
             v-if="store.assistantScope === 'SYSTEM'"
             type="button"
             :class="{ selected: settingsTab === 'INTEGRATIONS' }"
@@ -3261,7 +3284,9 @@ onBeforeUnmount(() => {
         </nav>
         <div class="assistant-settings-dialog__body">
           <section
-            v-if="settingsTab !== 'INTEGRATIONS'"
+            v-if="
+              settingsTab !== 'INTEGRATIONS' && settingsTab !== 'CAPABILITIES'
+            "
             class="assistant-settings-dialog__prepare"
           >
             <p>{{ $t("assistant.settings.prepareHelp") }}</p>
@@ -3287,8 +3312,19 @@ onBeforeUnmount(() => {
               <Sparkles :size="16" />{{ $t("assistant.settings.prepareImage") }}
             </button>
           </section>
+          <section v-if="settingsTab === 'CAPABILITIES'">
+            <EffectiveCapabilityCatalog
+              v-if="
+                activeSettingsAgentRef && activeSettingsProjectRef !== undefined
+              "
+              :agent-ref="activeSettingsAgentRef"
+              :project-ref="activeSettingsProjectRef"
+              mode="READ"
+            />
+            <p v-else role="status">{{ $t("common.loading") }}</p>
+          </section>
           <SystemAssistantIntegrationGrantsPanel
-            v-if="
+            v-else-if="
               settingsTab === 'INTEGRATIONS' &&
               store.assistantScope === 'SYSTEM' &&
               store.assistant
@@ -3509,6 +3545,7 @@ onBeforeUnmount(() => {
 }
 .assistant-settings-dialog__tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 8px 24px 0;
   border-bottom: 1px solid var(--border);
@@ -4269,6 +4306,14 @@ onBeforeUnmount(() => {
   padding: 12px 16px 14px;
   border-top: 1px solid var(--border);
   background: var(--surface);
+}
+.assistant-composer__debug {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.75rem;
 }
 .assistant-composer__storage-notice {
   margin: 0;
