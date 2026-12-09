@@ -161,7 +161,7 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 		if err := contextfiles.Materialize(lifecycleContext, input, snapshot, client); err != nil {
 			return runtimecontract.InitializationError("CONTEXT_FILES", initializationFilesystemReason(err), err)
 		}
-		return nil
+		return materializeBoundWorkingDirectory(lifecycleContext, input)
 	}
 	if os.Geteuid() != 10001 {
 		return errors.New("agent-runner runtime UID is invalid")
