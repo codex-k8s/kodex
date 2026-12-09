@@ -42,6 +42,8 @@ for (const width of [1440, 390, 2900]) {
     let diffReads = 0;
     let rollbacks = 0;
     let usageRevoked = false;
+    let listedAccountExpiresAt: string | undefined;
+    let finishAccountChoice: (() => void) | undefined;
     const view: AgentRuntimeConfigurationView = {
       overlaySchema: overlaySchemaFixture,
       agentVersion: 3,
@@ -250,6 +252,12 @@ for (const width of [1440, 390, 2900]) {
         return;
       }
       if (url.pathname.startsWith("/api/v1/provider-accounts")) {
+        const list = url.pathname.endsWith("/provider-accounts");
+        if (listedAccountExpiresAt && !list) {
+          await new Promise<void>((resolve) => {
+            finishAccountChoice = resolve;
+          });
+        }
         expect(url.searchParams.get("usagePurpose")).toBe("CONFIGURE");
         expect(url.searchParams.get("usageAgentRef")).toBe("agent_synthetic");
         expect(url.searchParams.get("usageRuntimeProfileRef")).toBe(
@@ -297,11 +305,14 @@ for (const width of [1440, 390, 2900]) {
                   },
                   providerHealthObservedAt: now,
                   providerHealthExpiresAt: "2099-01-01T00:00:00Z",
+                  ...(list && listedAccountExpiresAt
+                    ? { expiresAt: listedAccountExpiresAt }
+                    : {}),
                 },
           ),
         };
         await route.fulfill({
-          json: url.pathname.endsWith("/provider-accounts")
+          json: list
             ? { items: [account], nextPageToken: "", nextActions: [] }
             : account,
         });
@@ -581,12 +592,33 @@ for (const width of [1440, 390, 2900]) {
     await expect(
       page.getByText("Изменённых компонентов нет", { exact: true }),
     ).toBeVisible();
+    const optionListedAt = Date.now();
+    listedAccountExpiresAt = new Date(optionListedAt + 10_000).toISOString();
+    await page.clock.setFixedTime(optionListedAt);
     await page.locator(".provider-selector__trigger").click();
-    await page.getByRole("option", { name: /Учётная запись каталога/ }).click();
+    const option = page.getByRole("option", {
+      name: /Учётная запись каталога/,
+    });
+    await expect(option).toBeEnabled();
+    await page.clock.setFixedTime(optionListedAt + 10_001);
+    if (width === 1440) {
+      const accountSearch = page.getByRole("combobox", {
+        name: "Учётные записи провайдера",
+      });
+      await accountSearch.press("ArrowDown");
+      await accountSearch.press("Enter");
+    } else await option.click();
     const saveRuntime = page.getByRole("button", {
       name: "Сохранить runtime",
       exact: true,
     });
+    await expect(
+      page.getByRole("status").filter({ hasText: "Проверяем доступность…" }),
+    ).toBeVisible();
+    await expect(saveRuntime).toBeDisabled();
+    await expect.poll(() => Boolean(finishAccountChoice)).toBe(true);
+    listedAccountExpiresAt = undefined;
+    finishAccountChoice?.();
     await expect(saveRuntime).toBeEnabled();
     await page.getByRole("button", { name: "Добавить альтернативу" }).click();
     await expect(

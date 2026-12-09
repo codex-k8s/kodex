@@ -55,7 +55,8 @@ describe("provider account layout", () => {
 
   it("использует server search, cursor scroll и безопасные account actions", () => {
     expect(selector).toContain("AsyncEntityPicker");
-    expect(selector).toContain(':load-items="loadAccounts"');
+    expect(selector).toContain(':load-items="optionsLoader"');
+    expect(selector).toContain("loadProviderAccounts(");
     expect(selector).toContain(":multiple=\"policyMode !== 'FIXED'\"");
     expect(selector).toContain("nextCursor: page.nextPageToken");
     expect(selector).toContain("eligibleForSelection");
