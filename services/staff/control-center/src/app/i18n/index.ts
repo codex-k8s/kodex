@@ -198,6 +198,10 @@ const ru = {
     currentScope:
       "Доступность рассчитана по текущим настройкам, вашим правам и состоянию среды исполнения.",
     publishedStep: "Возможности опубликованного этапа",
+    workspaceAccess:
+      "Для записи в локальную копию в запуске требуется управляемая рабочая область.",
+    environmentPolicy: "Настройки окружения",
+    webRules: "Разрешённые домены и HTTP-методы",
     total: "Всего возможностей",
     requested: "Назначено",
     notRequested: "Не назначено",
@@ -1143,8 +1147,10 @@ const ru = {
   voice: {
     idle: "Голосовой ввод",
     unavailable: "Голосовой режим недоступен.",
-    configurationHint: "Голосовой режим недоступен. Настройте распознавание речи в администрировании.",
-    unavailableWhileEditing: "Голосовой ввод недоступен, пока поле заблокировано.",
+    configurationHint:
+      "Голосовой режим недоступен. Настройте распознавание речи в администрировании.",
+    unavailableWhileEditing:
+      "Голосовой ввод недоступен, пока поле заблокировано.",
     requesting: "Ожидание разрешения микрофона",
     recording: "Идёт запись",
     transcribing: "Распознавание",
@@ -5870,6 +5876,10 @@ const en = {
     currentScope:
       "Availability reflects the current settings, your permissions, and runtime readiness.",
     publishedStep: "Published step capabilities",
+    workspaceAccess:
+      "Writing to a local copy during a run requires a managed workspace.",
+    environmentPolicy: "Environment settings",
+    webRules: "Allowed domains and HTTP methods",
     total: "Total capabilities",
     requested: "Assigned",
     notRequested: "Not assigned",
@@ -6818,8 +6828,10 @@ const en = {
   voice: {
     idle: "Voice input",
     unavailable: "Voice input is unavailable.",
-    configurationHint: "Voice input is unavailable. Set up speech transcription in Administration.",
-    unavailableWhileEditing: "Voice input is unavailable while the field is disabled.",
+    configurationHint:
+      "Voice input is unavailable. Set up speech transcription in Administration.",
+    unavailableWhileEditing:
+      "Voice input is unavailable while the field is disabled.",
     requesting: "Waiting for microphone permission",
     recording: "Recording",
     transcribing: "Transcribing",
@@ -8321,7 +8333,8 @@ const en = {
         ACCESS_REVOKED:
           "You no longer have permission to send to this session.",
         DELIVERY_UNAVAILABLE: "The worker could not accept this message.",
-        CANCEL_OUTCOME_UNKNOWN: "The outcome of message cancellation is unknown.",
+        CANCEL_OUTCOME_UNKNOWN:
+          "The outcome of message cancellation is unknown.",
         UNKNOWN: "The session did not confirm delivery.",
       },
     },

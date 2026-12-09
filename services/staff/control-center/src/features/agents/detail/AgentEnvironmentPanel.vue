@@ -294,9 +294,27 @@ onBeforeUnmount(() => {
           </ul>
         </div>
         <dl class="environment-current__meta">
-          <div v-if="view.environment.currentVersion.policy.managedWorkspace">
+          <div>
             <dt>{{ $t("runtime.managedWorkspace") }}</dt>
-            <dd><StatusBadge state="ACTIVE" /></dd>
+            <dd>
+              <StatusBadge
+                :state="
+                  view.environment.currentVersion.policy.managedWorkspace
+                    ? 'ACTIVE'
+                    : 'DISABLED'
+                "
+              />
+            </dd>
+          </div>
+          <div>
+            <dt>{{ $t("runtime.webAccessMode") }}</dt>
+            <dd>
+              {{
+                $t(
+                  `runtime.webAccessModeLabel.${view.environment.currentVersion.policy.network.webAccess.mode}`,
+                )
+              }}
+            </dd>
           </div>
           <div>
             <dt>
@@ -319,6 +337,29 @@ onBeforeUnmount(() => {
             <dd>{{ view.environment.currentVersion.image.reference }}</dd>
           </div>
         </dl>
+        <section
+          v-if="
+            view.environment.currentVersion.policy.network.webAccess.rules
+              .length
+          "
+          class="environment-tools"
+        >
+          <div class="environment-tools__head">
+            <h3>{{ $t("capabilityAuthority.webRules") }}</h3>
+          </div>
+          <ul>
+            <li
+              v-for="rule in view.environment.currentVersion.policy.network
+                .webAccess.rules"
+              :key="rule.domainPattern"
+            >
+              <div>
+                <strong>{{ rule.domainPattern }}</strong>
+                <code>{{ rule.httpMethods.join(", ") }}</code>
+              </div>
+            </li>
+          </ul>
+        </section>
         <section class="environment-tools">
           <div class="environment-tools__head">
             <h3>{{ copy.environment.tools }}</h3>

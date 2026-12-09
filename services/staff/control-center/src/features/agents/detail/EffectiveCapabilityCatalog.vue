@@ -246,6 +246,18 @@ useCursorInfiniteScroll({
             }}</span>
           </span>
           <small>{{ $t(`capabilityAuthority.reasons.${item.reason}`) }}</small>
+          <small
+            v-if="
+              mode === 'GRANTS' &&
+              item.source === 'PLATFORM' &&
+              item.key === 'platform.artifact.manage'
+            "
+          >
+            {{ $t("capabilityAuthority.workspaceAccess") }}
+            <RouterLink :to="{ query: { tab: 'environment' } }">{{
+              $t("capabilityAuthority.environmentPolicy")
+            }}</RouterLink>
+          </small>
         </span>
       </label>
       <div
