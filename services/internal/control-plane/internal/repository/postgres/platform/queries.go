@@ -3171,6 +3171,10 @@ func (repository *Repository) GetAdministration(ctx context.Context, principal v
 	if err != nil {
 		return platformrepo.Administration{}, err
 	}
+	if result.Maintenance != nil && repository.clamavSettings != nil && principal.CallerWorkload == "control-api-gateway" && principal.Permission == "platform.query.administration.get" {
+		settings, _ := repository.clamavSettings.Get(ctx)
+		result.ArtifactScanning = &settings
+	}
 	return result, nil
 }
 

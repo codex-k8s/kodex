@@ -325,6 +325,7 @@ service PlatformCommandService {
   rpc CancelManagedConfigurationGitWriteBack(CancelManagedConfigurationGitWriteBackRequest) returns (CancelManagedConfigurationGitWriteBackResponse);
   rpc UpdateBranding(UpdateBrandingRequest) returns (UpdateBrandingResponse);
   rpc SetMaintenanceMode(SetMaintenanceModeRequest) returns (SetMaintenanceModeResponse);
+  rpc SetArtifactScanning(SetArtifactScanningRequest) returns (SetArtifactScanningResponse);
 }
 
 // Только integration-gateway; proposal branch и PR имеют отдельные effect receipts.
@@ -2238,6 +2239,7 @@ message AdministrationState {
   google.protobuf.Timestamp observed_at = 8;
   ReleaseUpdateStatus release_update = 9;
   MaintenanceState maintenance = 10;
+  ArtifactScanningSettings artifact_scanning = 11;
 }
 
 message GetBootstrapStateRequest {}
@@ -10558,4 +10560,27 @@ message PreviewRunFileReadResponse {
   int64 file_revision = 4;
   // Не более 16384 байт проверенного текста UTF-8 из точной квитанции.
   string text = 5;
+}
+
+
+// ArtifactScanningSettings shows installation-owned verification policy and observed projection.
+message ArtifactScanningSettings {
+  string mirror_url = 1;
+  string artifact_mode = 2;
+  int32 scan_timeout_seconds = 3;
+  int64 version = 4;
+  int64 observed_version = 5;
+  repeated string allowed_mirrors = 6;
+  bool unavailable = 7;
+}
+
+message SetArtifactScanningRequest {
+  MutationContext mutation = 1;
+  string mirror_url = 2;
+  string artifact_mode = 3;
+  int32 scan_timeout_seconds = 4;
+}
+
+message SetArtifactScanningResponse {
+  ArtifactScanningSettings settings = 1;
 }

@@ -673,6 +673,24 @@ func (e ArtifactRevisionSource) Valid() bool {
 	}
 }
 
+// Defines values for ArtifactScanningSettingsArtifactMode.
+const (
+	ArtifactScanningSettingsArtifactModeDisabled ArtifactScanningSettingsArtifactMode = "disabled"
+	ArtifactScanningSettingsArtifactModeRequired ArtifactScanningSettingsArtifactMode = "required"
+)
+
+// Valid indicates whether the value is a known member of the ArtifactScanningSettingsArtifactMode enum.
+func (e ArtifactScanningSettingsArtifactMode) Valid() bool {
+	switch e {
+	case ArtifactScanningSettingsArtifactModeDisabled:
+		return true
+	case ArtifactScanningSettingsArtifactModeRequired:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AssistantContextDescriptorAllowedOperations.
 const (
 	AssistantContextDescriptorAllowedOperationsARCHIVEAGENT                                 AssistantContextDescriptorAllowedOperations = "ARCHIVE_AGENT"
@@ -10570,6 +10588,24 @@ func (e SearchResultKind) Valid() bool {
 	}
 }
 
+// Defines values for SetArtifactScanningRequestArtifactMode.
+const (
+	SetArtifactScanningRequestArtifactModeDisabled SetArtifactScanningRequestArtifactMode = "disabled"
+	SetArtifactScanningRequestArtifactModeRequired SetArtifactScanningRequestArtifactMode = "required"
+)
+
+// Valid indicates whether the value is a known member of the SetArtifactScanningRequestArtifactMode enum.
+func (e SetArtifactScanningRequestArtifactMode) Valid() bool {
+	switch e {
+	case SetArtifactScanningRequestArtifactModeDisabled:
+		return true
+	case SetArtifactScanningRequestArtifactModeRequired:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SkillBundleReviewInputDecision.
 const (
 	SkillBundleReviewInputDecisionAPPROVE SkillBundleReviewInputDecision = "APPROVE"
@@ -13470,6 +13506,7 @@ type AccessSubjectPage struct {
 
 // AdministrationState defines model for AdministrationState.
 type AdministrationState struct {
+	ArtifactScanning *ArtifactScanningSettings  `json:"artifactScanning,omitempty"`
 	Assistant        SystemAssistant            `json:"assistant"`
 	CoreReady        bool                       `json:"coreReady"`
 	CoreSummary      string                     `json:"coreSummary"`
@@ -13848,6 +13885,20 @@ type ArtifactRevisionPage struct {
 	NextPageToken *string            `json:"nextPageToken,omitempty"`
 	Total         int64              `json:"total"`
 }
+
+// ArtifactScanningSettings defines model for ArtifactScanningSettings.
+type ArtifactScanningSettings struct {
+	AllowedMirrors     *[]string                             `json:"allowedMirrors,omitempty"`
+	ArtifactMode       *ArtifactScanningSettingsArtifactMode `json:"artifactMode,omitempty"`
+	MirrorUrl          *string                               `json:"mirrorUrl,omitempty"`
+	ObservedVersion    *int64                                `json:"observedVersion,omitempty"`
+	ScanTimeoutSeconds *int                                  `json:"scanTimeoutSeconds,omitempty"`
+	Unavailable        *bool                                 `json:"unavailable,omitempty"`
+	Version            *int64                                `json:"version,omitempty"`
+}
+
+// ArtifactScanningSettingsArtifactMode defines model for ArtifactScanningSettings.ArtifactMode.
+type ArtifactScanningSettingsArtifactMode string
 
 // AssistantContextDescriptor defines model for AssistantContextDescriptor.
 type AssistantContextDescriptor struct {
@@ -20099,6 +20150,16 @@ type SearchResultPage struct {
 	Total         int64          `json:"total"`
 }
 
+// SetArtifactScanningRequest defines model for SetArtifactScanningRequest.
+type SetArtifactScanningRequest struct {
+	ArtifactMode       SetArtifactScanningRequestArtifactMode `json:"artifactMode"`
+	MirrorUrl          string                                 `json:"mirrorUrl"`
+	ScanTimeoutSeconds int                                    `json:"scanTimeoutSeconds"`
+}
+
+// SetArtifactScanningRequestArtifactMode defines model for SetArtifactScanningRequest.ArtifactMode.
+type SetArtifactScanningRequestArtifactMode string
+
 // SetMaintenanceModeRequest defines model for SetMaintenanceModeRequest.
 type SetMaintenanceModeRequest struct {
 	Enabled *bool `json:"enabled"`
@@ -21304,6 +21365,13 @@ type ListAccessSubjectsParams struct {
 	PageSize  *PageSize          `form:"pageSize,omitempty" json:"pageSize,omitempty"`
 	PageToken *PageToken         `form:"pageToken,omitempty" json:"pageToken,omitempty"`
 	Kind      *AccessSubjectKind `form:"kind,omitempty" json:"kind,omitempty"`
+}
+
+// SetArtifactScanningParams defines parameters for SetArtifactScanning.
+type SetArtifactScanningParams struct {
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
 }
 
 // SetMaintenanceModeParams defines parameters for SetMaintenanceMode.
@@ -23991,6 +24059,9 @@ type CreateAccessRoleJSONRequestBody = AccessRoleInput
 // CreateAccessRoleVersionJSONRequestBody defines body for CreateAccessRoleVersion for application/json ContentType.
 type CreateAccessRoleVersionJSONRequestBody = AccessRoleInput
 
+// SetArtifactScanningJSONRequestBody defines body for SetArtifactScanning for application/json ContentType.
+type SetArtifactScanningJSONRequestBody = SetArtifactScanningRequest
+
 // SetMaintenanceModeJSONRequestBody defines body for SetMaintenanceMode for application/json ContentType.
 type SetMaintenanceModeJSONRequestBody = SetMaintenanceModeRequest
 
@@ -26076,6 +26147,9 @@ type ServerInterface interface {
 
 	// (GET /api/v1/administration/access/subjects)
 	ListAccessSubjects(w http.ResponseWriter, r *http.Request, params ListAccessSubjectsParams)
+
+	// (PUT /api/v1/administration/artifact-scanning)
+	SetArtifactScanning(w http.ResponseWriter, r *http.Request, params SetArtifactScanningParams)
 
 	// (PUT /api/v1/administration/maintenance)
 	SetMaintenanceMode(w http.ResponseWriter, r *http.Request, params SetMaintenanceModeParams)
@@ -28299,6 +28373,103 @@ func (siw *ServerInterfaceWrapper) ListAccessSubjects(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListAccessSubjects(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetArtifactScanning operation middleware
+func (siw *ServerInterfaceWrapper) SetArtifactScanning(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetArtifactScanningParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetArtifactScanning(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -61804,6 +61975,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/access/roles/{roleRef}/versions", wrapper.ListAccessRoleVersions)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/administration/access/roles/{roleRef}/versions", wrapper.CreateAccessRoleVersion)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/access/subjects", wrapper.ListAccessSubjects)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/artifact-scanning", wrapper.SetArtifactScanning)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/maintenance", wrapper.SetMaintenanceMode)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/members", wrapper.ListPlatformMemberships)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/administration/members", wrapper.AddPlatformMembership)

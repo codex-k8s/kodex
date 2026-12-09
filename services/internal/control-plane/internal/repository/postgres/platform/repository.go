@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/clamavsettings"
 	"strconv"
 	"strings"
 	"time"
@@ -63,6 +64,7 @@ type Repository struct {
 	roleImages                      RoleImageConfig
 	objects                         objectstorage.Store
 	projectPurgeStorageIdentity     string
+	clamavSettings                  *clamavsettings.Store
 	skillScanner                    skillpolicy.Scanner
 	artifactScanner                 artifactpolicy.Scanner
 	artifactAntivirusDisabled       bool

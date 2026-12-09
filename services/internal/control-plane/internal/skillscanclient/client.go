@@ -31,8 +31,9 @@ var errProtocol = errors.New("skill malware scanner protocol failed")
 // Client хранит абсолютный путь локального clamd socket и ограниченный timeout операции;
 // постоянным соединением либо фоновым worker не владеет.
 type Client struct {
-	socket  string
-	timeout time.Duration
+	socket      string
+	timeout     time.Duration
+	readTimeout func() (time.Duration, error)
 }
 
 // New validates a clean absolute socket pathname and positive timeout no greater than one minute
@@ -44,6 +45,14 @@ func New(socket string, timeout time.Duration) (*Client, error) {
 		return nil, errors.New("invalid skill scanner configuration")
 	}
 	return &Client{socket: socket, timeout: timeout}, nil
+}
+
+// WithTimeout returns a scanner that selects a bounded timeout once per operation.
+// WithTimeout возвращает сканер с выбором ограниченного тайм-аута на операцию.
+func (client *Client) WithTimeout(read func() (time.Duration, error)) *Client {
+	copy := *client
+	copy.readTimeout = read
+	return &copy
 }
 
 // connect dials the Unix socket under a timeout, sets the connection deadline and closes it on
@@ -133,7 +142,15 @@ func (client *Client) Scan(ctx context.Context, body []byte) (skillpolicy.ScanVe
 // одинаковые свежие VERSION ответы и возвращает digest и size под одним timeout без выдачи
 // полномочий публикации.
 func (client *Client) ScanReader(ctx context.Context, body io.Reader, sizeBytes int64) (value.ArtifactScan, error) {
-	ctx, cancel := context.WithTimeout(ctx, client.timeout)
+	timeout := client.timeout
+	if client.readTimeout != nil {
+		selected, err := client.readTimeout()
+		if err != nil || selected < time.Second || selected > time.Minute {
+			return value.ArtifactScan{}, errProtocol
+		}
+		timeout = selected
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if body == nil || sizeBytes < 0 || sizeBytes > 512<<20 {
 		return value.ArtifactScan{}, errProtocol

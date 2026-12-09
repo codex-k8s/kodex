@@ -6074,6 +6074,23 @@ export type AdministrationState = {
     observedAt: Timestamp;
     releaseUpdate?: ReleaseUpdateStatus;
     maintenance?: MaintenanceState;
+    artifactScanning?: ArtifactScanningSettings;
+};
+
+export type ArtifactScanningSettings = {
+    mirrorUrl?: string;
+    artifactMode?: 'required' | 'disabled';
+    scanTimeoutSeconds?: number;
+    version?: number;
+    observedVersion?: number;
+    allowedMirrors?: Array<string>;
+    unavailable?: boolean;
+};
+
+export type SetArtifactScanningRequest = {
+    mirrorUrl: string;
+    artifactMode: 'required' | 'disabled';
+    scanTimeoutSeconds: number;
 };
 
 export type SetMaintenanceModeRequest = {
@@ -15796,6 +15813,36 @@ export type SetMaintenanceModeResponses = {
 };
 
 export type SetMaintenanceModeResponse = SetMaintenanceModeResponses[keyof SetMaintenanceModeResponses];
+
+export type SetArtifactScanningData = {
+    body: SetArtifactScanningRequest;
+    headers: {
+        'X-CSRF-Token': string;
+        'Idempotency-Key': string;
+        'If-Match': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/administration/artifact-scanning';
+};
+
+export type SetArtifactScanningErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type SetArtifactScanningError = SetArtifactScanningErrors[keyof SetArtifactScanningErrors];
+
+export type SetArtifactScanningResponses = {
+    /**
+     * Сохранённая политика и версия проекции текущей реплики
+     */
+    200: ArtifactScanningSettings;
+};
+
+export type SetArtifactScanningResponse = SetArtifactScanningResponses[keyof SetArtifactScanningResponses];
 
 export type ListPermissionRegistryData = {
     body?: never;

@@ -273,6 +273,19 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.command.artifact-scanning.set",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED",
+      "trusted_binding": {
+        "actor_mode": "USER_CREDENTIAL_REQUIRED",
+        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
+        "full_method": "/controlplane.v1.PlatformCommandService/SetArtifactScanning",
+        "operation_id": "platform.command.artifact-scanning.set",
+        "permission": "platform.command.artifact-scanning.set",
+        "project_required": false
+      },
+      "trusted_binding_sha256": "83450d5bdf550e7f0986fa73ac94c2f97fb2a9d114fd46f60e6a4136543b9b2e"
+    },
+    {
       "operation_id": "platform.command.artifacts.delete",
       "source_binding_sha256": "5a25e6492e5666ebfa148b766dc6a8d57d25cb04ea05596b3a5c88b91f960608",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"

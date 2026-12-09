@@ -59,6 +59,7 @@ type Administration struct {
 	ObservedAt           time.Time
 	ReleaseUpdate        *ReleaseUpdate
 	Maintenance          *MaintenanceState
+	ArtifactScanning     *entity.ArtifactScanningSettings
 }
 
 // MaintenanceState contains the versioned installation admission and a snapshot of run counts while closed.
@@ -1162,6 +1163,10 @@ type Repository interface {
 	// GetAdministration возвращает scoped-наблюдение установки, ядра, помощника, адаптеров и инцидентов;
 	// это не команда ремонта инфраструктуры или полное live-доказательство готовности.
 	GetAdministration(context.Context, value.Principal) (Administration, error)
+
+	// UpdateArtifactScanning saves settings as the authorized installation administrator.
+	// UpdateArtifactScanning сохраняет настройки от администратора установки.
+	UpdateArtifactScanning(context.Context, value.Principal, value.Mutation, entity.ArtifactScanningSpec) (entity.ArtifactScanningSettings, error)
 	// GetReleaseUpdateObservation reads only the authorized release card with its disclosure deadline.
 	// GetReleaseUpdateObservation читает только доступную карточку релиза вместе со сроком допуска к показу.
 	GetReleaseUpdateObservation(context.Context, value.Principal) (ReleaseUpdateObservation, error)

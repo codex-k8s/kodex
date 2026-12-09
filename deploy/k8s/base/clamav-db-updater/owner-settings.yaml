@@ -1,0 +1,30 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clamav-owner-settings
+  labels:
+    app.kubernetes.io/name: clamav-db-updater
+    app.kubernetes.io/component: malware-signature-updater
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: clamav-owner-settings
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["clamav-owner-settings"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: clamav-owner-settings
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: clamav-owner-settings
+subjects:
+  - kind: ServiceAccount
+    name: control-plane
+    namespace: kodex-system

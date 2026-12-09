@@ -27,6 +27,7 @@ previous_sha=""
 buildkit_profile=standard
 repair_api_endpoints=false
 clamav_mode=enabled
+clamav_mirrors=""
 clamav_storage_profile=shared-rwx
 artifact_antivirus_mode=required
 image_policy_inputs_mode=direct
@@ -73,6 +74,7 @@ while (($#)); do
     --image-policy-inputs-mode) image_policy_inputs_mode="${2:-}"; shift 2 ;;
     --preserve-observability-profile) preserve_observability_profile=true; shift ;;
     --clamav-storage-profile) clamav_storage_profile="${2:-}"; shift 2 ;;
+    --clamav-mirrors) clamav_mirrors="${2:-}"; shift 2 ;;
     --clamav-mode) clamav_mode="${2:-}"; shift 2 ;;
     --artifact-antivirus-mode) artifact_antivirus_mode="${2:-}"; shift 2 ;;
     --repair-kubernetes-api-endpoints) repair_api_endpoints=true; shift ;;
@@ -104,7 +106,7 @@ while (($#)); do
       printf '%s\n' '  [--previous-render <yaml> --previous-render-sha256 <64-hex> --buildkit-runtime-profile standard|nested-userns; resume-workloads only]'
       printf '%s\n' '  [--image-policy-inputs-mode direct|versioned; default direct; materialized in pinned render]'
       printf '%s\n' '  [--preserve-observability-profile; workload resume only]'
-  printf '%s\n' '  [--clamav-storage-profile shared-rwx|node-local-rwo; default shared-rwx]'
+  printf '%s\n' '  [--clamav-storage-profile shared-rwx|node-local-rwo; default shared-rwx] [--clamav-mirrors URL[,URL...]]'
       printf '%s\n' '  [--clamav-mode enabled|disabled; default enabled]'
       printf '%s\n' '  [--artifact-antivirus-mode required|disabled; default required]'
       printf '%s\n' '  [--repair-kubernetes-api-endpoints; explicit workload resume repair from pinned endpoint anchors]'
@@ -322,7 +324,7 @@ fi
 python3 "$root/tools/install/image_policy_inputs.py" --check --mode "$image_policy_inputs_mode" --render "$temporary/render.yaml"
 timeout 60s python3 "$root/tools/install/portable_preflight.py" --plan \
   --render "$temporary/render.yaml" --sha256 "$expected_sha"
-python3 "$root/tools/install/clamav_profile.py" --check --mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --storage-profile "$clamav_storage_profile" --render "$temporary/render.yaml"
+python3 "$root/tools/install/clamav_profile.py" --check --mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --storage-profile "$clamav_storage_profile" --mirrors "$clamav_mirrors" --render "$temporary/render.yaml"
 python3 -B "$root/tools/install/ssh_identity_profile.py" --check --render "$temporary/render.yaml"
 python3 -B "$root/tools/install/ssh_qualification_profile.py" --check --render "$temporary/render.yaml"
 python3 "$root/tools/install/native_integration_egress.py" --check --render "$temporary/render.yaml"
@@ -365,7 +367,7 @@ if [[ "$mode" == preflight-install || ( "$mode" == apply && -n "$expected_instal
   "$root/tools/install/deploy-platform.sh" --context "$context" --mode preflight \
     --render "$temporary/render.yaml" --public-tls-mode "$tls_mode" \
     --clamav-mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" \
-    --clamav-storage-profile "$clamav_storage_profile" "${arguments[@]}" "${kubeconfig_arguments[@]}"
+    --clamav-storage-profile "$clamav_storage_profile" --clamav-mirrors "$clamav_mirrors" "${arguments[@]}" "${kubeconfig_arguments[@]}"
   [[ "$mode" != preflight-install ]] || exit 0
 fi
 if [[ "$mode" == resume-authority-bootstrap ]]; then
@@ -380,7 +382,7 @@ if [[ "$mode" == resume-authority-published ]]; then
 fi
 if [[ "$mode" == resume-workloads ]]; then
   timeout 180s python3 "$root/tools/install/authority_registry.py" preflight-workloads \
-    --render "$temporary/render.yaml" --context "$context" "${previous_arguments[@]}" --clamav-mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --clamav-storage-profile "$clamav_storage_profile" "${completion_arguments[@]}"
+    --render "$temporary/render.yaml" --context "$context" "${previous_arguments[@]}" --clamav-mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --clamav-storage-profile "$clamav_storage_profile" --clamav-mirrors "$clamav_mirrors" "${completion_arguments[@]}"
 fi
 if [[ "$mode" == apply || "$mode" == upgrade || "$mode" == resume-authority-bootstrap || "$mode" == resume-authority-published || "$mode" == resume-workloads ]]; then
   verify_target_cluster
@@ -442,7 +444,7 @@ if [[ "$mode" == apply || "$mode" == upgrade || "$mode" == resume-authority-boot
     if [[ "$phase" == apply ]]; then phase_arguments=(--bootstrap-completion-output "$preimage/bootstrap-completion.json"); fi
     "$root/tools/install/deploy-platform.sh" --context "$context" --mode "$phase" \
       --render "$temporary/render.yaml" --public-tls-mode "$tls_mode" \
-      --portable-inventory "$preimage/resource-inventory.json" --clamav-mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --clamav-storage-profile "$clamav_storage_profile" "${arguments[@]}" "${previous_arguments[@]}" "${completion_arguments[@]}" "${phase_arguments[@]}" "${assistant_readback_arguments[@]}" "${kubeconfig_arguments[@]}" "${adoption_arguments[@]}"
+      --portable-inventory "$preimage/resource-inventory.json" --clamav-mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --clamav-storage-profile "$clamav_storage_profile" --clamav-mirrors "$clamav_mirrors" "${arguments[@]}" "${previous_arguments[@]}" "${completion_arguments[@]}" "${phase_arguments[@]}" "${assistant_readback_arguments[@]}" "${kubeconfig_arguments[@]}" "${adoption_arguments[@]}"
   done
 fi
 if [[ "$mode" == apply && -f "$preimage/bootstrap-completion.json" ]]; then
@@ -457,7 +459,7 @@ if [[ "$mode" != apply ]]; then verify_installation_namespace; fi
 timeout 180s python3 "$root/tools/install/portable_state.py" readback \
   --context "$context" --render "$temporary/render.yaml" "${completion_arguments[@]}"
 "$root/tools/install/deploy-platform.sh" --context "$context" --mode readback \
-  --render "$temporary/render.yaml" --public-tls-mode "$tls_mode" --clamav-mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --clamav-storage-profile "$clamav_storage_profile" "${arguments[@]}" "${completion_arguments[@]}" "${assistant_readback_arguments[@]}" "${kubeconfig_arguments[@]}" "${adoption_arguments[@]}"
+  --render "$temporary/render.yaml" --public-tls-mode "$tls_mode" --clamav-mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --clamav-storage-profile "$clamav_storage_profile" --clamav-mirrors "$clamav_mirrors" "${arguments[@]}" "${completion_arguments[@]}" "${assistant_readback_arguments[@]}" "${kubeconfig_arguments[@]}" "${adoption_arguments[@]}"
 if [[ -n "$expected_installation_namespace" && "$mode" != apply ]]; then
   verify_target_cluster
   verify_installation_namespace

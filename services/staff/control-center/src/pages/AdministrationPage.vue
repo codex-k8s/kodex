@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ReleaseUpdatePanel from "@/features/administration/ReleaseUpdatePanel.vue";
+import ArtifactScanningPanel from "@/features/administration/ArtifactScanningPanel.vue";
 import MaintenancePanel from "@/features/administration/MaintenancePanel.vue";
 import BrandingPanel from "@/features/branding/BrandingPanel.vue";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
@@ -126,6 +127,11 @@ onUnmounted(() => stopReleaseUpdate?.());
             v-if="state.maintenance"
             class="administration-release-update"
             :state="state.maintenance"
+          />
+          <ArtifactScanningPanel
+            v-if="state.artifactScanning"
+            :settings="state.artifactScanning"
+            @refresh="platform.loadAdministration()"
           />
           <BrandingPanel />
           <section class="panel">

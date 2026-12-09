@@ -7139,6 +7139,26 @@ paths:
                 properties:
                   version: { type: integer, format: int64, minimum: 1 }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/administration/artifact-scanning:
+    put:
+      tags: [Administration]
+      operationId: setArtifactScanning
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetArtifactScanningRequest" }
+      responses:
+        "200":
+          description: Сохранённая политика и версия проекции текущей реплики
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ArtifactScanningSettings" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/administration/access/permissions:
     get:
       tags: [Access]
@@ -24572,7 +24592,30 @@ components:
         observedAt: { $ref: "#/components/schemas/Timestamp" }
         releaseUpdate: { $ref: "#/components/schemas/ReleaseUpdateStatus" }
         maintenance: { $ref: "#/components/schemas/MaintenanceState" }
+        artifactScanning: { $ref: "#/components/schemas/ArtifactScanningSettings" }
 
+    ArtifactScanningSettings:
+      type: object
+      additionalProperties: false
+      properties:
+        mirrorUrl: { type: string, maxLength: 512 }
+        artifactMode: { type: string, enum: [required, disabled] }
+        scanTimeoutSeconds: { type: integer, minimum: 1, maximum: 60 }
+        version: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        observedVersion: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        allowedMirrors:
+          type: array
+          maxItems: 16
+          items: { type: string, maxLength: 512 }
+        unavailable: { type: boolean }
+    SetArtifactScanningRequest:
+      type: object
+      additionalProperties: false
+      required: [mirrorUrl, artifactMode, scanTimeoutSeconds]
+      properties:
+        mirrorUrl: { type: string, maxLength: 512, minLength: 1 }
+        artifactMode: { type: string, enum: [required, disabled] }
+        scanTimeoutSeconds: { type: integer, minimum: 1, maximum: 60 }
     SetMaintenanceModeRequest:
       type: object
       additionalProperties: false

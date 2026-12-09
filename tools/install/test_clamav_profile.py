@@ -63,6 +63,33 @@ class ClamAVProfile(unittest.TestCase):
         self.assertIn(before[-1],desired)
         with self.assertRaises(Rejected):profile.transform(desired,'enabled')
 
+    def test_mirror_profile_pins_exact_hosts_and_keeps_owner_payload_out_of_git(self):
+        path = Path(__file__).resolve().parents[2] / 'deploy/k8s/base/clamav-db-updater'
+        before = fixture()
+        for name, file_name in [('clamav-db-updater-config', 'freshclam.conf'), ('clamav-egress-policy', 'policy.json')]:
+            before.append({'kind': 'ConfigMap', 'metadata': {'name': name, 'namespace': 'kodex-system'},
+                           'data': {file_name:(path/file_name).read_text()}})
+        updater_pod = profile.one(before, 'CronJob', 'clamav-db-updater')['spec']['jobTemplate']['spec']['template']['spec']
+        updater_pod['volumes'] = [{'name':'database','persistentVolumeClaim':{'claimName':'clamav-database'}}]
+        mirror = 'https://mirror.example.invalid/clamav'
+        urls = mirror + ',https://database.clamav.net'
+        result = profile.transform(before, storage_profile='node-local-rwo', mirrors=urls)
+        self.assertEqual(profile.transform(result, storage_profile='node-local-rwo', mirrors=urls), result)
+        policy = json.loads(profile.one(result, 'ConfigMap', 'clamav-egress-policy')['data']['policy.json'])
+        self.assertEqual(policy['spec']['destinations'], [{'hostname':'database.clamav.net','port':443},
+                                                       {'hostname':'mirror.example.invalid','port':443}])
+        updater = profile.one(result, 'ConfigMap', 'clamav-db-updater-config')['data']['freshclam.conf']
+        self.assertIn('PrivateMirror ' + mirror + '\n', updater)
+        self.assertIn('TestDatabases yes\n', updater)
+        with self.assertRaises(Rejected):
+            profile.transform(before, mode='disabled', mirrors=urls)
+        with self.assertRaises(Rejected):
+            profile.transform(before, artifact_mode='disabled', mirrors=urls)
+        for candidate in ('https://127.0.0.1', 'https://mirror.example.invalid:443',
+                          'https://mirror.example.invalid/../outside', urls+','+mirror):
+            with self.subTest(candidate=candidate), self.assertRaises(Rejected):
+                profile.transform(before, mirrors=candidate)
+
     def test_artifact_exception_is_explicit_and_does_not_reenable_scanner(self):
         before=fixture()
         required=profile.transform(before,'disabled')

@@ -60,6 +60,10 @@ const UpdateBrandingOperation = "platform.command.branding.update"
 // SetMaintenanceModeOperation обозначает версионное изменение допуска администратором установки.
 const SetMaintenanceModeOperation = "platform.command.maintenance.set"
 
+// SetArtifactScanningOperation binds the installation administrator's versioned scanner settings.
+// SetArtifactScanningOperation закрепляет версионные настройки сканера установки.
+const SetArtifactScanningOperation = "platform.command.artifact-scanning.set"
+
 // SetIntegrationOperationApprovalsOperation identifies the versioned connection approval settings command.
 // SetIntegrationOperationApprovalsOperation обозначает версионную команду настройки подтверждений подключения.
 const SetIntegrationOperationApprovalsOperation = "platform.integrations.operation-approvals.set"
@@ -91,6 +95,7 @@ func ControlAPIGatewayOperations() map[string]string {
 		ReadBrandingOperation:                                     controlplanev1.PlatformQueryService_GetBranding_FullMethodName,
 		UpdateBrandingOperation:                                   controlplanev1.PlatformCommandService_UpdateBranding_FullMethodName,
 		SetMaintenanceModeOperation:                               controlplanev1.PlatformCommandService_SetMaintenanceMode_FullMethodName,
+		SetArtifactScanningOperation:                              controlplanev1.PlatformCommandService_SetArtifactScanning_FullMethodName,
 		ReadPersonalTelegramDestinationOperation:                  controlplanev1.PlatformQueryService_GetPersonalTelegramDestination_FullMethodName,
 		ConfigurePersonalTelegramDestinationOperation:             controlplanev1.PlatformCommandService_ConfigurePersonalTelegramDestination_FullMethodName,
 		RevokePersonalTelegramDestinationOperation:                controlplanev1.PlatformCommandService_RevokePersonalTelegramDestination_FullMethodName,

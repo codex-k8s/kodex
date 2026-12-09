@@ -67,6 +67,10 @@ const integrationGitPreviewPolicyRevision uint64 = 116
 // runFileReadPreviewPolicyRevision добавляет только чтение проверенного владельцем фрагмента.
 const runFileReadPreviewPolicyRevision uint64 = 117
 
+// artifactScanningPolicyRevision introduces only the installation scanner settings update.
+// artifactScanningPolicyRevision добавляет только изменение настроек сканера установки.
+const artifactScanningPolicyRevision uint64 = 118
+
 // document is the versioned policy envelope written as JSON.
 // document задаёт версионированную оболочку политики в JSON.
 type document struct {
@@ -151,7 +155,7 @@ func main() {
 	if *output == "" || *oidcIssuer == "" || *oidcAudience == "" {
 		fatal("output path, OIDC issuer and audience are required")
 	}
-	if *policyRevision < publishedPolicyRevision || *policyRevision > runFileReadPreviewPolicyRevision {
+	if *policyRevision < publishedPolicyRevision || *policyRevision > artifactScanningPolicyRevision {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
@@ -172,6 +176,9 @@ func main() {
 	}
 	if *policyRevision < integrationGitPreviewPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.ApplyIntegrationGitSourcePreviewOperation)
+	}
+	if *policyRevision < artifactScanningPolicyRevision {
+		delete(gatewayOperations, controlplaneclient.SetArtifactScanningOperation)
 	}
 	if *policyRevision < runFileReadPreviewPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.PreviewRunFileReadOperation)
@@ -345,7 +352,7 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 	switch operationID {
 	case controlplaneclient.ReadBrandingOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
-	case controlplaneclient.UpdateBrandingOperation, controlplaneclient.SetMaintenanceModeOperation:
+	case controlplaneclient.UpdateBrandingOperation, controlplaneclient.SetMaintenanceModeOperation, controlplaneclient.SetArtifactScanningOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
 	case "platform.integrations.ssh.setup.begin", "platform.integrations.ssh.setup.get", "platform.integrations.ssh.setup.cancel",
 		"platform.runtime.ssh.setup.resolve", "platform.runtime.ssh.setup.claim", "platform.runtime.ssh.setup.complete",

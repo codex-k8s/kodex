@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/clamavsettings"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/observability/modelmeasurement"
 	"io"
 	"log/slog"
@@ -163,6 +164,17 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	skillScanner, err := skillscanclient.New(config.SkillScannerSocket, config.SkillScannerTimeout)
 	if err != nil {
 		return startupFailure(stageConstructSkillScanner, err)
+	}
+	if config.ClamAVMirrors != "" {
+		settings, err := clamavsettings.InCluster(config.ClamAVMirrors, config.ArtifactAntivirusMode, config.SkillScannerTimeout, config.KubernetesAPITimeout)
+		if err != nil {
+			return startupFailure(stageConfigureArtifactScanner, err)
+		}
+		repository.ConfigureClamAVSettings(settings)
+		skillScanner = skillScanner.WithTimeout(func() (time.Duration, error) {
+			effective, err := settings.Effective()
+			return time.Duration(effective.ScanTimeoutSeconds) * time.Second, err
+		})
 	}
 	if err := repository.ConfigureSkillScanner(skillScanner); err != nil {
 		return startupFailure(stageConfigureSkillScanner, err)

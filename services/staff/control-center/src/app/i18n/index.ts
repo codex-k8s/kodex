@@ -4498,6 +4498,21 @@ const ru = {
     corePromptProtected:
       "Core prompt поставляется платформой и не может быть заменён.",
     noIncidents: "Активных инцидентов нет.",
+    artifactScanning: {
+      title: "Антивирусная проверка",
+      artifactMode: "Обычные файлы",
+      required: "Проверять",
+      disabled: "Пропускать антивирусную проверку",
+      timeout: "Тайм-аут проверки, секунд",
+      mirror: "Источник сигнатур",
+      chooseMirror: "Выберите разрешённое зеркало",
+      unavailable: "Сохранённые настройки сейчас недоступны.",
+      pending: "Настройки сохранены. Реплика ещё ждёт обновления.",
+      updaterHint: "Источник применяется при следующем запуске обновления баз.",
+      disabledHint:
+        "Новые обычные файлы получат статус NOT_SCANNED. Процессы, которым нужны проверенные файлы, могут остановиться.",
+      refresh: "Проверить состояние настроек",
+    },
     maintenance: {
       title: "Режим обслуживания",
       open: "Новые запуски доступны",
@@ -9983,6 +9998,21 @@ const en = {
     corePromptProtected:
       "The core prompt is shipped with the platform and cannot be replaced.",
     noIncidents: "No active incidents.",
+    artifactScanning: {
+      title: "Malware scanning",
+      artifactMode: "Ordinary files",
+      required: "Require scanning",
+      disabled: "Skip malware scanning",
+      timeout: "Scan timeout, seconds",
+      mirror: "Signature source",
+      chooseMirror: "Select an allowed mirror",
+      unavailable: "Saved settings are currently unavailable.",
+      pending: "Settings saved. This replica is waiting for the update.",
+      updaterHint: "The next database update will use this source.",
+      disabledHint:
+        "New ordinary files will be marked NOT_SCANNED. Workflows that require scanned files may stop.",
+      refresh: "Refresh scanning settings",
+    },
     maintenance: {
       title: "Maintenance mode",
       open: "New runs are enabled",
