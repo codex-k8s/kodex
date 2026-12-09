@@ -45,7 +45,7 @@ func assertPersonalConfluenceResourcePermission(t *testing.T, ctx context.Contex
 			map[string]any{"parent_id": "101", "title": "Synthetic child page", "body": "<p>Synthetic body</p>"}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			assertPersonalConfluenceWrite(t, ctx, repository, service, owner, scenario, false)
+			assertPersonalConfluenceWrite(t, ctx, repository, service, owner, scenario, confluenceAgentWrite)
 		})
 	}
 }
@@ -53,6 +53,27 @@ func assertPersonalConfluenceResourcePermission(t *testing.T, ctx context.Contex
 // TestWorkflowConfluencePersonalGateComponent проверяет реальный серверный допуск, решение
 // владельца, личную учётную запись и рабочую выдачу. Внешний провайдер здесь синтетический.
 func TestWorkflowConfluencePersonalGateComponent(t *testing.T) {
+	for _, mode := range []confluenceTestExecution{confluenceWorkflowWrite, confluenceWorkflowFailureAtGate} {
+		t.Run(string(mode), func(t *testing.T) {
+			assertWorkflowConfluencePersonalGate(t, mode)
+		})
+	}
+}
+
+// confluenceTestExecution chooses whether the fixture runs as an agent, completes a workflow effect, or stops with its gate open.
+// confluenceTestExecution выбирает выполнение сотрудника, завершение эффекта workflow или отказ с открытым согласованием.
+type confluenceTestExecution string
+
+const (
+	confluenceAgentWrite            confluenceTestExecution = "agent-write"
+	confluenceWorkflowWrite         confluenceTestExecution = "workflow-write"
+	confluenceWorkflowFailureAtGate confluenceTestExecution = "workflow-failure-at-gate"
+)
+
+// assertWorkflowConfluencePersonalGate creates an isolated native workflow for each completion path.
+// assertWorkflowConfluencePersonalGate создаёт отдельный серверный workflow для каждого исхода выполнения.
+func assertWorkflowConfluencePersonalGate(t *testing.T, mode confluenceTestExecution) {
+	t.Helper()
 	ctx := t.Context()
 	pool, err := pgxpool.New(ctx, isolatedAssistantComponentDSN(t))
 	if err != nil {
@@ -71,7 +92,7 @@ func TestWorkflowConfluencePersonalGateComponent(t *testing.T) {
 		wireProfile: cp.IntegrationCredentialResourcePermissionProfile_INTEGRATION_CREDENTIAL_RESOURCE_PERMISSION_PROFILE_CONFLUENCE_SERVER_CONTENT_CREATE_V1,
 		input:       map[string]any{"parent_id": "101", "title": "Synthetic workflow child", "body": "<p>Synthetic body</p>"},
 	}
-	assertPersonalConfluenceWrite(t, ctx, repository, service, owner, scenario, true)
+	assertPersonalConfluenceWrite(t, ctx, repository, service, owner, scenario, mode)
 }
 
 // confluencePersonalScenario pins one synthetic operation, its mandatory owner/worker profile and input.
@@ -84,8 +105,9 @@ type confluencePersonalScenario struct {
 
 // assertPersonalConfluenceWrite verifies the exact admitted effect and its personal credential pins, before any provider call.
 // assertPersonalConfluenceWrite сверяет точный разрешённый эффект и привязку личного ключа до вызова провайдера.
-func assertPersonalConfluenceWrite(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner value.Principal, scenario confluencePersonalScenario, inWorkflow bool) {
+func assertPersonalConfluenceWrite(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner value.Principal, scenario confluencePersonalScenario, mode confluenceTestExecution) {
 	t.Helper()
+	inWorkflow := mode != confluenceAgentWrite
 	workers, err := platformservice.New(repository)
 	if err != nil {
 		t.Fatal(err)
@@ -196,6 +218,29 @@ WHERE invocation.ref=$1`, stringMap(invocation, "invocationRef"))
 	gate, err := service.GetOwnerGate(ctx, owner, stringMap(invocation, "gateRef"))
 	if err != nil {
 		t.Fatal("read synthetic page update Gate", err)
+	}
+	if mode == confluenceWorkflowFailureAtGate {
+		lease := leases[0]
+		completion := execute(command.CompleteExecution, worker, "runtime-failed", nil, command.CompleteExecutionInput{
+			LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"),
+			SafeErrorCode: "PROVIDER_UNAVAILABLE", Usage: turnUsageFixture(),
+		})
+		var reason, state, nodeState string
+		if err := repository.pool.QueryRow(ctx, `SELECT COALESCE(node.workflow_attempts->-1->>'reason',''),invocation.state,node.state
+FROM control_plane.integration_invocations invocation
+JOIN control_plane.run_nodes node ON node.id=invocation.node_id AND node.organization_id=invocation.organization_id
+WHERE invocation.ref=$1`, stringMap(invocation, "invocationRef")).Scan(&reason, &state, &nodeState); err != nil || reason != "EXECUTION_FAILED" || state != "WAITING_APPROVAL" || nodeState != "FAILED" {
+			t.Fatalf("terminal failure lost its recovery journal or changed the unapproved effect: reason=%q state=%q node=%q runtime=%v error=%v", reason, state, nodeState, completion.Runtime, err)
+		}
+		execute(command.ResolveOwnerGate, owner, "reject-unstarted", &gate.Version, command.GateResolutionInput{
+			GateRef: gate.Ref, Decision: "REJECT", Comment: "Discard the unstarted synthetic effect.",
+		})
+		claims := execute(command.ClaimExecution, worker, "recovery-manager", nil, command.LeaseInput{WorkloadInstance: "synthetic-recovery-runtime", Limit: 1}).RuntimeItems
+		var step string
+		if len(claims) != 1 || repository.pool.QueryRow(ctx, `SELECT workflow_step_key FROM control_plane.run_nodes WHERE ref=$1`, stringMap(claims[0], "nodeRef")).Scan(&step) != nil || step != "workflow.coordinator.exception.1" {
+			t.Fatalf("no bounded recovery coordinator was dispatched: step=%q", step)
+		}
+		return
 	}
 	execute(command.ResolveOwnerGate, owner, "approve", &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"})
 	_, _, gateway := resolveIntegrationEffectTestPrincipals(t, ctx, repository)

@@ -120,7 +120,11 @@ func (repository *Repository) completeServerWorkflowRootTx(ctx context.Context, 
 				}
 			}
 		}
-		if !pending {
+		// Pending effects defer acceptance of a success. A terminal failure must still be
+		// recorded so the owner can recover once those effects are reconciled.
+		// Незавершённые эффекты откладывают приёмку успеха. Конечный отказ сохраняется
+		// сразу, чтобы владелец мог восстановить этап после сверки эффектов.
+		if !pending || !payload.Success {
 			evaluation := rejectedWorkflowEvaluation("CAPTURE_CONTINUATION_UNAVAILABLE")
 			reason := evaluation.Reason
 			if !captureBlocked {
