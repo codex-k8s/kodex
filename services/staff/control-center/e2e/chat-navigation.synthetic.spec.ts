@@ -362,8 +362,39 @@ async function installChatNavigationFixture(
     throw new Error("Synthetic project assistant conversation is missing");
   const assistantStreams = new Map<
     WebSocketRoute,
-    { requestRef: string; cursor: number }
+    { requestRef: string; cursor: number; runSubscription?: string }
   >();
+  const recipeRunRef = "run_project_recipe";
+  const recipeSessionRef = "session_project_recipe";
+  const recipeRun: Run = {
+    ...syntheticCatalogRun(90, alpha.project.ref),
+    ref: recipeRunRef,
+    rootRunRef: recipeRunRef,
+    sessionRef: recipeSessionRef,
+    source: "SYSTEM_ASSISTANT",
+    state: "RUNNING",
+    title: "Подготовка рецепта",
+    target: {
+      type: "SYSTEM_ASSISTANT",
+      ref: projectAssistantAgent.ref,
+      displayName: projectAssistantAgent.name,
+      version: 1,
+    },
+    assistantPin: {
+      scope: "PROJECT",
+      organizationRef: bootstrap.organizationRef,
+      assistantRef: projectAssistantAgent.ref,
+      projectRef: alpha.project.ref,
+      profileRef: projectConversation.assistantProfileRef,
+      conversationRef: projectConversation.ref,
+    },
+    sessionReadiness: {
+      sessionRef: recipeSessionRef,
+      storageState: "LIVE",
+      reason: "NO_SESSION_BLOCKER",
+    },
+    lastEventSequence: 0,
+  };
   const userTurn = {
     ref: "turn_prompt_project_recipe",
     content: "Подготовь запуск процесса",
@@ -371,9 +402,23 @@ async function installChatNavigationFixture(
     role: "USER",
     source: { origin: "ORDINARY" },
     state: "RUNNING",
+    runRef: recipeRunRef,
+    runVersion: recipeRun.version,
     createdAt: alpha.project.updatedAt,
   } as const;
   if (scenario === "RECIPE") projectConversation.turns = [userTurn];
+  const recipeNode: RunNode = {
+    ...activityNode(recipeRun, projectAssistantAgent.name),
+    agentRef: projectAssistantAgent.ref,
+    turnRef: userTurn.ref,
+  };
+  const recipeGraph: RunGraph = {
+    runRef: recipeRunRef,
+    revision: 1,
+    sequence: 0,
+    nodes: [recipeNode],
+    edges: [],
+  };
   const unexpected: string[] = [];
   const launches: RunInput[] = [];
   const sentMessages: WorkMessage[] = [];
@@ -646,6 +691,14 @@ async function installChatNavigationFixture(
             ],
           ]),
         ),
+        ...(scenario === "RECIPE"
+          ? {
+              [`/api/v1/runs/${recipeRunRef}/graph`]: {
+                run: recipeRun,
+                graph: recipeGraph,
+              },
+            }
+          : {}),
         ...workflowReads,
         ...activityReads,
       };
@@ -673,7 +726,34 @@ async function installChatNavigationFixture(
         type: string;
         requestRef: string;
         projectRef?: string;
+        runRef?: string;
       };
+      if (
+        scenario === "RECIPE" &&
+        input.type === "SUBSCRIBE_RUN" &&
+        input.runRef === recipeRunRef
+      ) {
+        const stream = assistantStreams.get(socket);
+        if (!stream)
+          throw new Error("Synthetic project stream is not connected");
+        stream.runSubscription = input.requestRef;
+        const runStream = {
+          requestRef: input.requestRef,
+          streamKind: "RUN",
+          streamRef: recipeRunRef,
+          cursor: recipeGraph.sequence,
+        };
+        socket.send(
+          JSON.stringify({
+            ...runStream,
+            type: "RUN_GRAPH_SNAPSHOT",
+            snapshot: recipeGraph,
+            runs: [recipeRun],
+          }),
+        );
+        socket.send(JSON.stringify({ ...runStream, type: "RUN_READY" }));
+        return;
+      }
       if (input.type !== "SESSION_RESUME") return;
       if (scenario === "RECIPE" && input.projectRef === alpha.project.ref) {
         assistantStreams.set(socket, {
@@ -765,7 +845,56 @@ async function installChatNavigationFixture(
     launches,
     sentMessages,
     pinWrites: () => pinWrites,
-    recipeStreams: () => assistantStreams.size,
+    recipeStreams: () =>
+      [...assistantStreams.values()].filter((stream) => stream.runSubscription)
+        .length,
+    publishRecipeTool: (state: "RUNNING" | "SUCCEEDED") => {
+      const current = activityEvent(
+        recipeRun,
+        recipeNode,
+        "Подготовка рецепта",
+      );
+      const sequence = state === "RUNNING" ? 1 : 2;
+      const revision = sequence + 1;
+      const event = {
+        ...current,
+        ref: `event_recipe_tool_${String(sequence)}`,
+        sequence,
+        graphRevision: revision,
+        type: "TOOL_CALL_RECORDED",
+        messageKind: "TOOL_CALL",
+        message: undefined,
+        nodeRef: undefined,
+        run: {
+          ...current.run,
+          graphRevision: revision,
+          lastEventSequence: sequence,
+          version: revision,
+        },
+        toolCall: {
+          ref: "tool_call_project_recipe",
+          tool: "find_platform_resources",
+          state,
+          revision: sequence,
+          safeParameters: {},
+          ...(state === "SUCCEEDED"
+            ? { safeResult: "Поиск завершён", durationMs: 42 }
+            : {}),
+        },
+      };
+      for (const [socket, stream] of assistantStreams)
+        if (stream.runSubscription)
+          socket.send(
+            JSON.stringify({
+              type: "RUN_EVENT",
+              requestRef: stream.runSubscription,
+              streamKind: "RUN",
+              streamRef: recipeRunRef,
+              cursor: sequence,
+              event,
+            }),
+          );
+    },
     publishRecipe: () => {
       const parameters = {
         projectRef: alpha.project.ref,
@@ -1285,8 +1414,13 @@ test("рецепт проектного помощника открываетс�
   context,
   page,
 }) => {
-  const { publishRecipe, recipeStreams, launches, unexpected } =
-    await installChatNavigationFixture(context, "RECIPE");
+  const {
+    publishRecipe,
+    publishRecipeTool,
+    recipeStreams,
+    launches,
+    unexpected,
+  } = await installChatNavigationFixture(context, "RECIPE");
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => {
@@ -1297,6 +1431,13 @@ test("рецепт проектного помощника открываетс�
   await expect(workspace.getByText("Подготовь запуск процесса")).toBeVisible();
   await expect(page.getByRole("status", { name: "Подключено" })).toBeVisible();
   await expect.poll(recipeStreams).toBeGreaterThan(0);
+  publishRecipeTool("RUNNING");
+  const visibleTool = workspace.locator('[data-message-kind="TOOL_CALL"]');
+  await expect(visibleTool)
+    .toBeVisible()
+    .finally(() => expect(errors).toEqual([]));
+  publishRecipeTool("SUCCEEDED");
+  await expect(visibleTool.locator('[data-state="SUCCEEDED"]')).toBeVisible();
   publishRecipe();
   const review = workspace.getByRole("button", {
     name: "Просмотреть и изменить",

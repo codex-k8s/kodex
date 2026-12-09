@@ -440,6 +440,11 @@ func normalizeProtoJSONShape(value map[string]any, descriptor protoreflect.Messa
 			return errors.New("public message source is missing")
 		}
 	}
+	if descriptor.FullName() == "controlplane.v1.RunToolCall" {
+		if _, present := value["safeParameters"]; !present {
+			value["safeParameters"] = map[string]any{}
+		}
+	}
 	defer func() {
 		if normalizationErr != nil && descriptor.FullName() == "controlplane.v1.OwnerGate" {
 			normalizationErr = errOwnerGateShape
@@ -627,8 +632,13 @@ func requiredProtoScalarDefault(descriptor protoreflect.MessageDescriptor, field
 	if descriptor.FullName() == "controlplane.v1.WorkMessage" && field.JSONName() == "mine" {
 		return false, true
 	}
-	if descriptor.FullName() == "controlplane.v1.WorkMessage" && field.JSONName() == "mine" {
-		return false, true
+	if descriptor.FullName() == "controlplane.v1.RunToolCall" {
+		switch field.JSONName() {
+		case "safeResult":
+			return "", true
+		case "durationMs":
+			return float64(0), true
+		}
 	}
 	if descriptor.FullName() == "controlplane.v1.GitHubDiscoveredRepository" && field.Kind() == protoreflect.BoolKind {
 		return false, true

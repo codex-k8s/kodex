@@ -6,6 +6,7 @@ import type {
   Run,
   RunEvent,
   RunNode,
+  RunToolCall,
   WorkMessage,
 } from "@/shared/api/generated/openapi/types.gen";
 import { assertRunOwner } from "@/features/runs/run-owner";
@@ -338,6 +339,20 @@ export function isGraphChildExecutionBound(
   );
 }
 
+// Незавершённый вызов может прийти до публикации результата и параметров.
+function transcriptToolCall(
+  tool: Omit<RunToolCall, "safeResult" | "safeParameters"> & {
+    safeResult?: string;
+    safeParameters?: Record<string, unknown>;
+  },
+): RunToolCall {
+  return {
+    ...tool,
+    safeResult: tool.safeResult ?? "",
+    safeParameters: tool.safeParameters ?? {},
+  };
+}
+
 export function buildRunTranscriptItems(
   events: readonly RunEvent[],
   context: ActivityContext = {},
@@ -374,7 +389,7 @@ export function buildRunTranscriptItems(
       typeof event.toolCall.revision === "number" &&
       Number.isSafeInteger(event.toolCall.revision) &&
       event.toolCall.revision >= 1
-        ? event.toolCall
+        ? transcriptToolCall(event.toolCall)
         : undefined;
     // USER обозначает входное задание, а сторону сообщения задаёт его автор.
     const kind: RunActivityItem["kind"] = tool

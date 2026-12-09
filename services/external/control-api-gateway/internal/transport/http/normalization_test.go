@@ -640,6 +640,46 @@ func TestMessageMapNormalizesRunEventEnumsToOpenAPIValues(t *testing.T) {
 	}
 }
 
+// TestMessageMapPreservesRunToolCallDefaults checks that an in-progress tool projects the public empty result, parameters and duration without inventing audit or grant references. A later receipt retains its real result and duration.
+// TestMessageMapPreservesRunToolCallDefaults проверяет пустой результат, параметры и длительность выполняющегося инструмента без вымышленных ссылок на аудит или полномочия. Поздняя квитанция сохраняет фактический результат и длительность.
+func TestMessageMapPreservesRunToolCallDefaults(t *testing.T) {
+	t.Parallel()
+	call := &controlplanev1.RunToolCall{
+		Ref:   "tool-example",
+		Tool:  "get_configuration_catalog",
+		State: controlplanev1.RunToolCallState_RUN_TOOL_CALL_STATE_RUNNING,
+	}
+	event := &controlplanev1.RunEvent{
+		Ref:      "evt-example",
+		RunRef:   "run-example",
+		Sequence: 1,
+		Type:     controlplanev1.RunEventType_RUN_EVENT_TYPE_TOOL_CALL_RECORDED,
+		ToolCall: call,
+	}
+	value, err := messageMap(&controlplanev1.ListRunEventsResponse{Events: []*controlplanev1.RunEvent{event}})
+	if err != nil {
+		t.Fatalf("messageMap() error = %v", err)
+	}
+	projected := value["events"].([]any)[0].(map[string]any)["toolCall"].(map[string]any)
+	if !reflect.DeepEqual(projected["safeParameters"], map[string]any{}) || projected["safeResult"] != "" || projected["durationMs"] != float64(0) {
+		t.Fatalf("required tool call defaults missing: %#v", projected)
+	}
+	if projected["auditRef"] != nil || projected["grantRef"] != nil {
+		t.Fatalf("optional tool call references were materialized: %#v", projected)
+	}
+	call.State = controlplanev1.RunToolCallState_RUN_TOOL_CALL_STATE_SUCCEEDED
+	call.SafeResult = "get_configuration_catalog:completed"
+	call.DurationMs = 23
+	value, err = messageMap(event)
+	if err != nil {
+		t.Fatalf("messageMap() error = %v", err)
+	}
+	projected = value["toolCall"].(map[string]any)
+	if projected["safeResult"] != call.SafeResult || projected["durationMs"] != float64(call.DurationMs) {
+		t.Fatalf("tool call receipt lost its result or duration: %#v", projected)
+	}
+}
+
 // TestNormalizeEnumCollections checks each synthetic nextActions entry loses its known prefix while retaining collection order.
 // TestNormalizeEnumCollections проверяет удаление известного префикса каждого тестового nextActions с сохранением порядка коллекции.
 func TestNormalizeEnumCollections(t *testing.T) {
