@@ -3,17 +3,20 @@ import { ChevronDown, ChevronRight, CircleAlert, Pin } from "@lucide/vue";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
 
-defineProps<{
-  title: string;
-  path?: string;
-  extra?: string;
-  groupIcon?: "PROJECT" | "AGENT" | "WORKFLOW" | "RUN" | "PINNED";
-  image?: string | null;
-  expanded?: boolean;
-  actionable?: boolean;
-  state?: string;
-  unread?: boolean;
-}>();
+withDefaults(
+  defineProps<{
+    title: string;
+    path?: string;
+    extra?: string;
+    groupIcon?: "PROJECT" | "AGENT" | "WORKFLOW" | "RUN" | "PINNED";
+    image?: string | null;
+    expanded?: boolean;
+    actionable?: boolean;
+    state?: string;
+    unread?: boolean;
+  }>(),
+  { expanded: undefined },
+);
 const emit = defineEmits<{ expand: []; open: [] }>();
 function openLink(event: MouseEvent): void {
   if (
