@@ -19,9 +19,10 @@ import (
 )
 
 // TestCoordinatorWorkMessageResumeComponent uses real PostgreSQL owner claims to prove a finished
-// manager and its employee can receive one broadcast without re-running the published process.
+// manager and the newest eligible session of its employee can receive one broadcast with no
+// duplicate delivery or rerun of the published process.
 // TestCoordinatorWorkMessageResumeComponent через PostgreSQL проверяет общую доставку завершившимся
-// координатору и сотруднику без повторного запуска опубликованных этапов.
+// координатору и в последнюю пригодную сессию сотрудника без дубля или перезапуска этапов.
 func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 80*time.Second)
 	defer cancel()
@@ -55,6 +56,12 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 		if mode == "SERVER_DAG_V1" {
 			draft.Steps[0].RequiredCapabilityKeys = []string{runtimecontract.ArtifactCapability}
 			draft.Steps[0].ResultRequirements = []entity.WorkflowResultRequirement{{Key: "report", Kind: "ARTIFACT", FileName: "report.md", MediaType: "text/markdown"}}
+		} else {
+			draft.Concurrency = 2
+			draft.Steps = append(draft.Steps, entity.WorkflowStep{
+				Key: "review", Position: 2, Name: "Review", AgentRef: specialist.Ref,
+				Instructions: "Review the report", ExpectedResult: "Review notes", TimeoutSeconds: 120,
+			})
 		}
 		workflow := execute(command.CreateWorkflow, owner, key+"-create", command.WorkflowInput{ProjectRef: project.Ref,
 			Name: draft.Name, Purpose: draft.Purpose, CoordinatorAgentRef: manager.Ref, Draft: &draft}, nil).Workflow
@@ -77,9 +84,18 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 		LeaseRef: pin.LeaseRef, Fence: pin.Fence, Generation: pin.Generation, TargetAgentRef: specialist.Ref,
 		WorkflowStepKey: "report", Task: "Write one synthetic report.",
 	}, nil).Run
+	latestChild := execute(command.DelegateExecution, worker, "delegate-review", command.DelegateInput{
+		LeaseRef: pin.LeaseRef, Fence: pin.Fence, Generation: pin.Generation, TargetAgentRef: specialist.Ref,
+		WorkflowStepKey: "review", Task: "Review the synthetic report.",
+	}, nil).Run
+	if latestChild.SessionRef == child.SessionRef {
+		t.Fatal("fixture did not create distinct sessions for the employee")
+	}
 	childLease := claimComponentExecution(t, ctx, service, worker, child.Ref, "chat-pinned-specialist")
+	latestChildLease := claimComponentExecution(t, ctx, service, worker, latestChild.Ref, "chat-pinned-specialist-review")
 	completeClaimedExecution(t, ctx, service, worker, managerLease, "chat-pinned-manager-done", false)
 	completeClaimedExecution(t, ctx, service, worker, childLease, "chat-pinned-specialist-done", false)
+	completeClaimedExecution(t, ctx, service, worker, latestChildLease, "chat-pinned-specialist-review-done", false)
 	callback := claimComponentExecution(t, ctx, service, worker, root.Ref, "chat-pinned-manager-callback")
 	completeClaimedExecution(t, ctx, service, worker, callback, "chat-pinned-callback-done", false)
 	before, originalGraph, err := service.GetRunGraph(ctx, owner, root.Ref)
@@ -96,11 +112,42 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 		}
 		return message
 	}
-	message := send("coordinator-broadcast", root.Ref, root.SessionRef, child.SessionRef)
+	_, err = service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: "specialist-duplicate-ref"}, platformrepo.WorkMessageInput{
+		RunRef: root.Ref, Mode: "STEER", Text: "One message.", SessionRefs: []string{child.SessionRef, latestChild.SessionRef},
+	})
+	if !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("explicit duplicate employee was not rejected: %v", err)
+	}
+	setStorage := func(state string) {
+		t.Helper()
+		if changed, err := pool.Exec(ctx, `UPDATE control_plane.session_storage SET state = $1, version = version + 1
+			WHERE session_id = (SELECT id FROM control_plane.sessions WHERE ref = $2)`, state, latestChild.SessionRef); err != nil || changed.RowsAffected() != 1 {
+			t.Fatalf("change fixture eligibility: %v", err)
+		}
+	}
+	setStorage("ERROR")
+	preview, err := service.PreflightWorkMessageAttachments(ctx, owner, value.Mutation{IdempotencyKey: "coordinator-default-selection"}, platformrepo.WorkMessageInput{
+		RunRef: root.Ref, Mode: "STEER",
+	})
+	if err != nil || len(preview.Recipients) != 2 {
+		t.Fatalf("latest eligible preview did not preserve both employees: %v", err)
+	}
+	for _, recipient := range preview.Recipients {
+		if recipient.SessionRef != child.SessionRef && recipient.SessionRef != root.SessionRef {
+			t.Fatal("newer ineligible session hid the older eligible recipient")
+		}
+	}
+	setStorage("LIVE")
+	message := send("coordinator-broadcast", root.Ref)
 	if len(message.Recipients) != 2 || message.Recipients[0].State != "ACCEPTED" || message.Recipients[1].State != "ACCEPTED" {
 		t.Fatalf("broadcast did not accept both finished sessions: %+v", message.Recipients)
 	}
-	if replay := send("coordinator-broadcast", root.Ref, child.SessionRef, root.SessionRef); replay.Ref != message.Ref {
+	for _, recipient := range message.Recipients {
+		if recipient.SessionRef != latestChild.SessionRef && recipient.SessionRef != root.SessionRef {
+			t.Fatal("default broadcast did not choose the latest eligible session")
+		}
+	}
+	if replay := send("coordinator-broadcast", root.Ref); replay.Ref != message.Ref {
 		t.Fatal("broadcast retry created a new logical message")
 	}
 	claimWorker, recordWorker, authorizeWorker := worker, worker, worker
@@ -147,8 +194,11 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 		t.Fatalf("chat modified the finished business run: %v", err)
 	}
 	works, total, _, err := service.ListLogicalWorks(ctx, owner, query.Filter{ProjectRef: project.Ref})
-	if err != nil || total != 1 || len(works) != 1 || works[0].RootRunRef != root.Ref || len(works[0].Sessions) != 2 {
-		t.Fatalf("chat pumps did not retain both sessions under one work: %v total=%d", err, total)
+	if err != nil || total != 1 || len(works) != 1 || works[0].RootRunRef != root.Ref || len(works[0].Sessions) != 3 {
+		t.Fatalf("chat pumps did not retain all three historical sessions under one work: %v total=%d", err, total)
+	}
+	if explicit := send("coordinator-exact-older-session", root.Ref, child.SessionRef); len(explicit.Recipients) != 1 || explicit.Recipients[0].SessionRef != child.SessionRef {
+		t.Fatal("explicit selection did not preserve the older session")
 	}
 	specialist = *execute(command.ChangeAgentCapability, owner, "allow-report-artifact", command.AgentBindingInput{
 		AgentRef: specialist.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true,

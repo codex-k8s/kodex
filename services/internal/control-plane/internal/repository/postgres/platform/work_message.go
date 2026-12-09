@@ -192,29 +192,112 @@ type workMessageAdmission struct {
 	needsPump, canReopen, idleAttachmentAllowed                                     bool
 }
 
-// admitWorkMessageTargets resolves all recipients against current work membership, preserves
-// partial failures and checks an optional exact file set for each admitted target.
-// admitWorkMessageTargets проверяет участников, сохраняет частичные отказы и сверяет
-// доступные файлы каждого принятого адресата.
-func (repository *Repository) admitWorkMessageTargets(ctx context.Context, tx pgx.Tx, current scope, work entity.LogicalWork, input platformrepo.WorkMessageInput, attachments *workMessageAttachmentSet, lock bool) ([]workMessageAdmission, error) {
-	if len(input.SessionRefs) == 0 && len(work.Sessions) > 50 {
+// workMessageCandidate pairs owner admission with the exact visible session and its employee.
+// workMessageCandidate связывает допуск владельца с точной видимой сессией и её сотрудником.
+type workMessageCandidate struct {
+	session   entity.LogicalWorkSession
+	admission workMessageAdmission
+}
+
+// workMessageSessions bounds the candidate scan, matches explicit selectors and rejects two
+// sessions of the same employee before acquiring session locks.
+// workMessageSessions ограничивает выборку, проверяет явный список и отклоняет две сессии
+// одного сотрудника до захвата блокировок сессий.
+func workMessageSessions(work entity.LogicalWork, refs []string) ([]entity.LogicalWorkSession, error) {
+	if len(refs) == 0 && len(work.Sessions) > 50 {
 		return nil, errs.ErrInvalid
 	}
-	var recipients []workMessageAdmission
-	var verifiedContent bool
-	var contentReason string
-	sessions := slices.Clone(work.Sessions)
+	sessions := make([]entity.LogicalWorkSession, 0, len(work.Sessions))
+	for _, session := range work.Sessions {
+		if len(refs) == 0 || slices.Contains(refs, session.SessionRef) {
+			sessions = append(sessions, session)
+		}
+	}
+	if len(refs) > 0 {
+		if len(refs) != len(sessions) {
+			return nil, errs.ErrNotFound
+		}
+		employees := make(map[string]bool, len(sessions))
+		for _, session := range sessions {
+			if session.AgentRef == "" {
+				continue
+			}
+			if employees[session.AgentRef] {
+				return nil, errs.ErrInvalid
+			}
+			employees[session.AgentRef] = true
+		}
+	}
 	slices.SortFunc(sessions, func(left, right entity.LogicalWorkSession) int {
 		return strings.Compare(left.SessionRef, right.SessionRef)
 	})
-	for _, session := range sessions {
-		if len(input.SessionRefs) > 0 && !slices.Contains(input.SessionRefs, session.SessionRef) {
-			continue
+	return sessions, nil
+}
+
+// latestWorkMessageCandidates keeps the newest admitted session per employee. An employee with
+// no admitted session retains the newest refusal. Historical rows with no employee stay isolated
+// so that absence of a linked executor cannot act as a shared identity.
+// latestWorkMessageCandidates выбирает последнюю допущенную сессию сотрудника. Когда допущенных
+// сессий нет, сохраняет самый свежий отказ. Строки истории без исполнителя остаются отдельными,
+// поскольку отсутствие связи с исполнителем не доказывает общую принадлежность.
+func latestWorkMessageCandidates(candidates []workMessageCandidate) []workMessageCandidate {
+	selected := make(map[string]workMessageCandidate, len(candidates))
+	for _, candidate := range candidates {
+		key := "agent:" + candidate.session.AgentRef
+		if candidate.session.AgentRef == "" {
+			key = "session:" + candidate.session.SessionRef
 		}
+		previous, found := selected[key]
+		eligible := candidate.admission.state != "FAILED"
+		previousEligible := previous.admission.state != "FAILED"
+		if !found || eligible && !previousEligible ||
+			(eligible == previousEligible &&
+				(candidate.session.LastUsedAt.After(previous.session.LastUsedAt) ||
+					candidate.session.LastUsedAt.Equal(previous.session.LastUsedAt) && candidate.session.SessionRef > previous.session.SessionRef)) {
+			selected[key] = candidate
+		}
+	}
+	result := make([]workMessageCandidate, 0, len(selected))
+	for _, candidate := range selected {
+		result = append(result, candidate)
+	}
+	slices.SortFunc(result, func(left, right workMessageCandidate) int {
+		return strings.Compare(left.session.SessionRef, right.session.SessionRef)
+	})
+	return result
+}
+
+// admitWorkMessageTargets resolves exact recipients in stable lock order, selecting one
+// eligible session per employee for a broadcast before checking files. Permission to read a
+// particular file cannot redirect a message to another session.
+// admitWorkMessageTargets разрешает точных адресатов в постоянном порядке блокировок, выбирая
+// по сессии сотрудника до проверки файлов. Доступ к файлу не меняет сессию назначения.
+func (repository *Repository) admitWorkMessageTargets(ctx context.Context, tx pgx.Tx, current scope, work entity.LogicalWork, input platformrepo.WorkMessageInput, attachments *workMessageAttachmentSet, lock bool) ([]workMessageAdmission, error) {
+	sessions, err := workMessageSessions(work, input.SessionRefs)
+	if err != nil {
+		return nil, err
+	}
+	candidates := make([]workMessageCandidate, 0, len(sessions))
+	for _, session := range sessions {
 		recipient, err := repository.admitWorkMessageTarget(ctx, tx, current, work, session, input.Mode, lock)
 		if err != nil {
 			return nil, err
 		}
+		// В legacy-проекции остаются записи истории без узла исполнителя. Из такой
+		// записи нельзя вывести адресата, в том числе координатора обычного графа.
+		if session.AgentRef == "" && recipient.state != "FAILED" {
+			recipient.state, recipient.reason = "FAILED", "SESSION_NOT_RESUMABLE"
+		}
+		candidates = append(candidates, workMessageCandidate{session: session, admission: recipient})
+	}
+	if len(input.SessionRefs) == 0 {
+		candidates = latestWorkMessageCandidates(candidates)
+	}
+	recipients := make([]workMessageAdmission, 0, len(candidates))
+	var verifiedContent bool
+	var contentReason string
+	for _, candidate := range candidates {
+		recipient := candidate.admission
 		if attachments != nil && recipient.state == "ACCEPTED" {
 			agentID, reason, err := resolveWorkMessageAttachmentRecipient(ctx, tx, current.organizationID, attachments.projectID, recipient)
 			if err != nil {
@@ -242,9 +325,6 @@ func (repository *Repository) admitWorkMessageTargets(ctx context.Context, tx pg
 			}
 		}
 		recipients = append(recipients, recipient)
-	}
-	if len(input.SessionRefs) > 0 && len(input.SessionRefs) != len(recipients) {
-		return nil, errs.ErrNotFound
 	}
 	return recipients, nil
 }
