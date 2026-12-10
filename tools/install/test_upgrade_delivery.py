@@ -49,6 +49,40 @@ python3(){
                     self.assertEqual(result.returncode, 42 if called and legacy == 'true' else 0, result.stderr)
                     self.assertEqual(result.stdout.strip(), 'guard' if called else '')
 
+    def test_local_model_catalog_guard_checks_only_egress_deployment_apply_stages(self):
+        source = (ROOT / 'tools/dev/deploy-local.sh').read_text()
+        start = '# Проверяем переход каталога только при применении Deployment базового egress.'
+        guard = start + source.split(start, 1)[1].split('\nfilter_render() {', 1)[0]
+        self.assertLess(source.index('cp -- "$render_input" "$render"'), source.index(start))
+        self.assertLess(source.index(start), source.index('apply_render() {'))
+        setup = r'''
+set -euo pipefail
+script_directory=/synthetic/tools/dev
+context=k3d-kodex
+render=/synthetic/private-render.yaml
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+python3(){
+  [[ "$*" == '-B /synthetic/tools/dev/../install/model-provider.py check-installation --render /synthetic/private-render.yaml --context k3d-kodex' ]] || exit 90
+  printf 'guard\n'
+  [[ "$legacy" != true ]]
+}
+'''
+        for stage, workload, writes_egress in (('full', '', True), ('core', '', True),
+                ('core', 'egress-gateway', True), ('core', 'staff-control-center', False),
+                ('core', 'control-plane', False), ('core', 'secret-broker', False),
+                ('migrate', 'control-plane-migrate', False), ('migrate', '', False), ('data', '', False),
+                ('network', '', False), ('integration-egress', '', False), ('supply-chain', '', False),
+                ('supply-chain-quiesce', '', False), ('builder-runtime', '', False), ('runtime-rbac', '', False)):
+            for mode in ('apply', 'readback'):
+                for legacy in ('false', 'true'):
+                    with self.subTest(stage=stage, workload=workload, mode=mode, legacy=legacy):
+                        env = {**os.environ, 'mode': mode, 'stage': stage, 'selected_workload': workload, 'legacy': legacy}
+                        result = subprocess.run(['bash'], input=setup + '\n' + guard, text=True, capture_output=True,
+                                                timeout=5, env=env)
+                        called = writes_egress and mode == 'apply'
+                        self.assertEqual(result.returncode, 42 if called and legacy == 'true' else 0, result.stderr)
+                        self.assertEqual(result.stdout.strip(), 'guard' if called else '')
+
     def test_receipt_selects_one_materializer_from_verified_snapshot_before_mutations(self):
         block = 'materializer_job_name=release-artifact-materializer' + TEXT.split(
             'materializer_job_name=release-artifact-materializer', 1)[1].split('\nrender_filter() {', 1)[0]
