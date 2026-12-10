@@ -2,6 +2,8 @@ package platform
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -217,6 +219,103 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 		}
 		completeClaimedExecution(t, ctx, service, worker, item, fmt.Sprintf("chat-pinned-pump-%d", index), false)
 	}
+	t.Run("coordinator_attachment_uses_only_exact_owner_delivery", func(t *testing.T) {
+		configureComponentArtifactScanner(t, repository)
+		const content = "Проверка вложения для координатора.\n"
+		file, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: "coordinator-attachment-file"}, platformrepo.ArtifactUpload{
+			ProjectRef: project.Ref, FileName: "coordinator-note.md", MediaType: "text/markdown", SizeBytes: int64(len(content)), Reader: strings.NewReader(content),
+		})
+		if err != nil {
+			t.Fatal("upload immutable fixture", err)
+		}
+		attachmentSet := finalizedAttachmentSetRef(t, ctx, service, owner, project.Ref, "SESSION_TURN", "coordinator-attachment-set", file.Ref)
+		input := platformrepo.WorkMessageInput{RunRef: root.Ref, SessionRefs: []string{root.SessionRef}, Mode: "STEER", AttachmentSetRef: attachmentSet}
+		preflight := func(expectedReason string) {
+			t.Helper()
+			preview, err := service.PreflightWorkMessageAttachments(ctx, owner, value.Mutation{IdempotencyKey: "coordinator-attachment-preflight"}, input)
+			if err != nil || preview.Reason != "" || len(preview.Recipients) != 1 || preview.Recipients[0].SessionRef != root.SessionRef ||
+				preview.Recipients[0].Reason != expectedReason || (preview.Recipients[0].State == "ACCEPTED") != (expectedReason == "") {
+				t.Fatalf("unexpected exact coordinator preflight: recipients=%d error=%v", len(preview.Recipients), err)
+			}
+		}
+		preflight("ATTACHMENT_ACCESS_DENIED")
+		if _, err := service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: "coordinator-attachment-opt-in-required"}, input); !errors.Is(err, errs.ErrConflict) {
+			t.Fatal("coordinator without file capability accepted attachment", err)
+		}
+		setArtifactCapability := func(key string, enabled bool) {
+			t.Helper()
+			manager = *execute(command.ChangeAgentCapability, owner, key, command.AgentBindingInput{
+				AgentRef: manager.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: enabled,
+			}, &manager.Version).Agent
+		}
+		setArtifactCapability("coordinator-attachment-allowed", true)
+		preflight("")
+		queue := func(key string) entity.WorkMessage {
+			t.Helper()
+			message, err := service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: key}, input)
+			if err != nil || message.AttachmentSetRef != attachmentSet || len(message.Recipients) != 1 ||
+				message.Recipients[0].SessionRef != root.SessionRef || message.Recipients[0].State != "ACCEPTED" {
+				t.Fatalf("queue exact coordinator attachment: recipients=%d error=%v", len(message.Recipients), err)
+			}
+			return message
+		}
+		claimPump := func(key string) map[string]any {
+			t.Helper()
+			items := execute(command.ClaimExecution, worker, key, command.LeaseInput{WorkloadInstance: "coordinator-attachments", Limit: 1}, nil).RuntimeItems
+			if len(items) != 1 || items[0]["workMessagePump"] != true || items[0]["nativeSession"] == nil ||
+				stringMap(items[0], "agentRef") != manager.Ref || stringMap(items[0], "sessionRef") != root.SessionRef {
+				t.Fatal("expected one exact coordinator pump with its original checkpoint")
+			}
+			item := items[0]
+			capabilities, _ := json.Marshal(item["capabilities"])
+			delegates, _ := json.Marshal(item["delegationTargets"])
+			if string(capabilities) != "[]" || string(delegates) != "[]" || stringMap(item, "attachmentSetRef") != "" {
+				t.Fatal("attachment delivery widened runtime tools or attached workflow input")
+			}
+			return item
+		}
+		queue("coordinator-attachment-positive")
+		item := claimPump("coordinator-attachment-claim")
+		lease := leaseInput(item)
+		intent, err := service.ClaimSessionDelivery(ctx, claimWorker, lease)
+		if err != nil || intent == nil || intent.SessionRef != root.SessionRef || len(intent.Attachments) != 1 {
+			t.Fatal("exact coordinator delivery did not receive bytes", err)
+		}
+		attachment := intent.Attachments[0]
+		digest := sha256.Sum256([]byte(content))
+		if attachment.Ref != file.Ref || attachment.Name != "coordinator-note.md" || attachment.MediaType != "text/markdown" ||
+			attachment.SizeBytes != int64(len(content)) || attachment.SHA256 != hex.EncodeToString(digest[:]) || string(attachment.Content) != content {
+			t.Fatal("coordinator received bytes outside the selected immutable file")
+		}
+		for _, purpose := range []string{"RESUME", "MODEL"} {
+			if err := service.AuthorizeSessionDeliveries(ctx, authorizeWorker, lease, purpose, []string{intent.NativeID}); err != nil {
+				t.Fatalf("authorize %s for the exact current coordinator: %v", purpose, err)
+			}
+		}
+		if err := service.RecordSessionDelivery(ctx, recordWorker, lease, runtimecontract.SessionDeliveryReceipt{
+			Ref: intent.Ref, ClaimToken: intent.ClaimToken, NativeID: intent.NativeID, State: "DELIVERED",
+		}); err != nil {
+			t.Fatal("record the exact coordinator attachment", err)
+		}
+		setArtifactCapability("coordinator-attachment-revoke-current", false)
+		if err := service.AuthorizeSessionDeliveries(ctx, authorizeWorker, lease, "MODEL", []string{intent.NativeID}); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatal("an existing pump reused native file access after revocation", err)
+		}
+		completeClaimedExecution(t, ctx, service, worker, item, "coordinator-attachment-done", false)
+		setArtifactCapability("coordinator-attachment-restore", true)
+		pending := queue("coordinator-attachment-revoke-before-runtime")
+		setArtifactCapability("coordinator-attachment-revoke", false)
+		revoked := claimPump("coordinator-attachment-revoke-claim")
+		if intent, err := service.ClaimSessionDelivery(ctx, claimWorker, leaseInput(revoked)); err != nil || intent != nil {
+			t.Fatal("attachment payload was returned after capability revocation before runtime", err)
+		}
+		items, err := service.ListWorkMessages(ctx, owner, query.Filter{ResourceRef: root.Ref, AfterSequence: pending.Sequence - 1, Limit: 1})
+		if err != nil || len(items) != 1 || items[0].Ref != pending.Ref || len(items[0].Recipients) != 1 ||
+			items[0].Recipients[0].State != "FAILED" || items[0].Recipients[0].Reason != "ATTACHMENT_ACCESS_DENIED" {
+			t.Fatal("the coordinator has no durable revocation outcome", err)
+		}
+		completeClaimedExecution(t, ctx, service, worker, revoked, "coordinator-attachment-revoke-done", false)
+	})
 	after, graph, err := service.GetRunGraph(ctx, owner, root.Ref)
 	if err != nil || after.State != "SUCCEEDED" || len(graph.Nodes) != len(originalGraph.Nodes) {
 		t.Fatalf("chat modified the finished business run: %v", err)

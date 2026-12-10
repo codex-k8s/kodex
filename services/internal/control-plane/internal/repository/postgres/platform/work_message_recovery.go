@@ -202,7 +202,7 @@ func (repository *Repository) recoverIdleWorkMessage(ctx context.Context, tx pgx
 		return nil
 	}
 	if set.id != "" {
-		agentID, reason, err := resolveWorkMessageAttachmentRecipient(ctx, tx, author.organizationID, set.projectID, recipient)
+		agentID, reason, err := repository.resolveWorkMessageAttachmentRecipient(ctx, tx, author, set.projectID, recipient)
 		if err != nil {
 			return err
 		}

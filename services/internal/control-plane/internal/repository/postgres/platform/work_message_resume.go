@@ -144,34 +144,45 @@ func (repository *Repository) startWorkMessagePump(ctx context.Context, tx pgx.T
 	return outcome.result.Run.Ref, nil
 }
 
+// workMessageCoordinator binds the confirmed manager to the exact continuation and exposes its
+// current artifact opt-in before a new lease is issued.
+// workMessageCoordinator связывает подтверждённого координатора с точным продолжением и его
+// текущим допуском к файлам до выдачи новой аренды.
+type workMessageCoordinator struct {
+	launch                       command.LaunchRunInput
+	agentRef, agentID, projectID string
+	artifactCapability           bool
+}
+
 // resolveWorkMessageCoordinator checks the exact checkpoint and the actor's current coordinator
 // launch permission. A changed publication, a synthetic root or an incompatible actor cannot reopen.
 // resolveWorkMessageCoordinator сверяет контрольную точку и текущее право запускать координатора.
 // Смена публикации, технический корень и смена инициатора закрывают продолжение.
-func (repository *Repository) resolveWorkMessageCoordinator(ctx context.Context, tx pgx.Tx, current scope, recipient workMessageAdmission) (command.LaunchRunInput, error) {
-	var payload command.LaunchRunInput
-	var coordinatorRef string
+func (repository *Repository) resolveWorkMessageCoordinator(ctx context.Context, tx pgx.Tx, current scope, recipient workMessageAdmission) (workMessageCoordinator, error) {
+	var coordinator workMessageCoordinator
+	payload := &coordinator.launch
 	err := tx.QueryRow(ctx, workMessageWorkflowCoordinator, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "actor_id": current.actorID,
 		"run_ref": recipient.runRef, "session_id": recipient.sessionID, "native_version": runtimecontract.OpenCodeVersion,
-	}).Scan(&payload.ProjectRef, &payload.Target.Ref, &payload.ExpectedWorkflowRevisionRef, &coordinatorRef)
+	}).Scan(&payload.ProjectRef, &payload.Target.Ref, &payload.ExpectedWorkflowRevisionRef,
+		&coordinator.agentRef, &coordinator.agentID, &coordinator.projectID, &coordinator.artifactCapability)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return command.LaunchRunInput{}, errs.ErrNotFound
+		return workMessageCoordinator{}, errs.ErrNotFound
 	}
 	if err != nil {
-		return command.LaunchRunInput{}, errs.ErrUnavailable
+		return workMessageCoordinator{}, errs.ErrUnavailable
 	}
 	agentLaunch := command.Command{Kind: command.LaunchRun, Payload: command.LaunchRunInput{
-		ProjectRef: payload.ProjectRef, Target: entity.RunTarget{Type: "AGENT", Ref: coordinatorRef},
+		ProjectRef: payload.ProjectRef, Target: entity.RunTarget{Type: "AGENT", Ref: coordinator.agentRef},
 	}}
 	if err := repository.authorizeCommand(ctx, tx, current, agentLaunch); err != nil {
-		return command.LaunchRunInput{}, err
+		return workMessageCoordinator{}, err
 	}
 	payload.Target.Type = "WORKFLOW"
 	payload.SessionRef = recipient.sessionRef
 	payload.Title = "i18n:SESSION_CONTINUATION"
 	payload.Task = "i18n:WORK_MESSAGE_PUMP"
-	return payload, nil
+	return coordinator, nil
 }
 
 // startCoordinatorWorkMessagePump materializes a single execution on the original manager session.
@@ -179,11 +190,11 @@ func (repository *Repository) resolveWorkMessageCoordinator(ctx context.Context,
 // startCoordinatorWorkMessagePump создаёт одно исполнение в прежней сессии координатора.
 // Версия сохраняется без этапа процесса, делегирования и повторной обработки входных данных.
 func (repository *Repository) startCoordinatorWorkMessagePump(ctx context.Context, tx pgx.Tx, current scope, recipient workMessageAdmission) (commandOutcome, error) {
-	payload, err := repository.resolveWorkMessageCoordinator(ctx, tx, current, recipient)
+	coordinator, err := repository.resolveWorkMessageCoordinator(ctx, tx, current, recipient)
 	if err != nil {
 		return commandOutcome{}, err
 	}
-	launch := command.Command{Kind: command.LaunchRun, Payload: payload}
+	launch := command.Command{Kind: command.LaunchRun, Payload: coordinator.launch}
 	if err := repository.authorizeCommand(ctx, tx, current, launch); err != nil {
 		return commandOutcome{}, err
 	}
