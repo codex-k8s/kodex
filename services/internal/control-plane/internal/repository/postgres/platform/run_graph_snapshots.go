@@ -147,7 +147,8 @@ func graphRetryPredecessorsWithRework(graph *entity.RunGraph, runs map[string]en
 			return nil, false
 		}
 		if (edge.Type == "RETRY_OF" && fresh.RetryOfRunRef != old.Ref) ||
-			(edge.Type == "CONTINUES" && (old.SessionRef == "" || fresh.SessionRef != old.SessionRef || old.State != "SUCCEEDED" || fresh.RetryOfRunRef != "")) {
+			(edge.Type == "CONTINUES" && (old.SessionRef == "" || fresh.SessionRef != old.SessionRef ||
+				!contains([]string{"SUCCEEDED", "FAILED", "CANCELLED"}, old.State) || fresh.RetryOfRunRef != "")) {
 			return nil, false
 		}
 		links[fresh.Ref] = old.Ref

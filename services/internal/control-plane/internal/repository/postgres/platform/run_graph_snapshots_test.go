@@ -58,10 +58,10 @@ func TestGraphRetrySnapshotExactLineage(t *testing.T) {
 	}
 }
 
-// TestGraphContinuationSnapshotExactLineage requires a succeeded predecessor in the same nonempty
+// TestGraphContinuationSnapshotExactLineage requires a terminal predecessor in the same nonempty
 // Session with exact root nodes and one owner-bound CONTINUES edge, rejecting retry or foreign
 // lineage substitutions.
-// TestGraphContinuationSnapshotExactLineage требует успешного предшественника той же непустой
+// TestGraphContinuationSnapshotExactLineage требует завершённого предшественника той же непустой
 // Session с точными корневыми узлами и одним принадлежащим владельцу ребром CONTINUES, отклоняя
 // подмену повтором либо чужим происхождением.
 func TestGraphContinuationSnapshotExactLineage(t *testing.T) {
@@ -74,9 +74,16 @@ func TestGraphContinuationSnapshotExactLineage(t *testing.T) {
 			"run_current1": {Ref: "run_current1", RootRunRef: "run_current1", SessionRef: "ses_exact001"},
 		}
 	}
-	g, r := fixture()
-	if old, ok := graphRetryPredecessors(g, r); !ok || !old["run_previous"] {
-		t.Fatal("exact continuation predecessor rejected")
+	for _, state := range []string{"SUCCEEDED", "FAILED", "CANCELLED"} {
+		t.Run(state, func(t *testing.T) {
+			g, r := fixture()
+			old := r["run_previous"]
+			old.State = state
+			r[old.Ref] = old
+			if previous, ok := graphRetryPredecessors(g, r); !ok || !previous[old.Ref] {
+				t.Fatal("exact continuation predecessor rejected")
+			}
+		})
 	}
 	for _, name := range []string{"session", "empty session", "state", "root", "retry", "node", "edge", "duplicate"} {
 		t.Run(name, func(t *testing.T) {

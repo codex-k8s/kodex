@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -248,8 +249,8 @@ func projectCompleteRunSnapshot(value *controlplanev1.GetRunGraphResponse, subsc
 	return envelope, nil
 }
 
-// snapshotRetryPredecessors validates cross-run RETRY_OF/CONTINUES root-process links, matching retry pins or a succeeded predecessor sharing the nonempty session, unique incoming lineage and absence of cycles. Same-run continuation edges are left to other graph checks. It returns admitted predecessor references for read projection, not grants or new run state; retry predecessor terminality is not checked here.
-// snapshotRetryPredecessors проверяет межзапусковые корневые RETRY_OF/CONTINUES, точные retry-привязки либо успешного предшественника с общей непустой сессией, единственную входящую связь и отсутствие циклов. CONTINUES внутри одного запуска оставляются другим проверкам графа. Возвращаются допустимые ссылки предшественников для проекции чтения, а не grants или новое состояние; терминальность retry-предшественника здесь не проверяется.
+// snapshotRetryPredecessors validates cross-run RETRY_OF/CONTINUES root-process links against retry pins or a terminal predecessor in the same nonempty session. It checks unique incoming lineage and rejects cycles. The result only admits predecessor references to the read projection.
+// snapshotRetryPredecessors проверяет межзапусковые корневые RETRY_OF/CONTINUES по retry-привязке или завершённому предшественнику той же непустой сессии. Проверяет единственность входящей связи и циклы. Результат допускает ссылки предшественников к проекции чтения.
 func snapshotRetryPredecessors(graph *controlplanev1.RunGraph, values []*controlplanev1.Run) (map[string]bool, bool) {
 	nodes := map[string]*controlplanev1.RunNode{}
 	for _, node := range graph.GetNodes() {
@@ -287,7 +288,8 @@ func snapshotRetryPredecessors(graph *controlplanev1.RunGraph, values []*control
 			return nil, false
 		}
 		if (edge.GetType() == controlplanev1.RunEdgeType_RUN_EDGE_TYPE_RETRY_OF && fresh.GetRetryOfRunRef() != old.GetRef()) ||
-			(edge.GetType() == controlplanev1.RunEdgeType_RUN_EDGE_TYPE_CONTINUES && (old.GetSessionRef() == "" || fresh.GetSessionRef() != old.GetSessionRef() || old.GetState() != controlplanev1.RunState_RUN_STATE_SUCCEEDED || fresh.GetRetryOfRunRef() != "")) {
+			(edge.GetType() == controlplanev1.RunEdgeType_RUN_EDGE_TYPE_CONTINUES && (old.GetSessionRef() == "" || fresh.GetSessionRef() != old.GetSessionRef() ||
+				!slices.Contains([]controlplanev1.RunState{controlplanev1.RunState_RUN_STATE_SUCCEEDED, controlplanev1.RunState_RUN_STATE_FAILED, controlplanev1.RunState_RUN_STATE_CANCELLED}, old.GetState()) || fresh.GetRetryOfRunRef() != "")) {
 			return nil, false
 		}
 		links[fresh.GetRef()] = old.GetRef()

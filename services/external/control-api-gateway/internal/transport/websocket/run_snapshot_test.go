@@ -145,8 +145,8 @@ type snapshotQueryRecorder struct {
 	fail bool
 }
 
-// TestRunSnapshotContinuationLineage requires the exact CONTINUES edge from a succeeded root sharing the session and rejects missing edge, wrong session/state/node, retry pin or duplicate lineage without creating runs.
-// TestRunSnapshotContinuationLineage требует точное CONTINUES от успешного корня с общей сессией и отклоняет отсутствие ребра, неверные сессию, состояние, узел, retry-привязку и повтор связи без создания запусков.
+// TestRunSnapshotContinuationLineage requires the exact CONTINUES edge from a terminal root sharing the session and rejects missing edge, wrong session/state/node, retry pin or duplicate lineage without creating runs.
+// TestRunSnapshotContinuationLineage требует точное CONTINUES от завершённого корня с общей сессией и отклоняет отсутствие ребра, неверные сессию, состояние, узел, retry-привязку и повтор связи без создания запусков.
 func TestRunSnapshotContinuationLineage(t *testing.T) {
 	fixture := func() *cp.GetRunGraphResponse {
 		v := completeRunSnapshotFixture()
@@ -156,9 +156,14 @@ func TestRunSnapshotContinuationLineage(t *testing.T) {
 		v.Graph.Edges = []*cp.RunEdge{{Ref: "edg_continue1", RunRef: v.Run.Ref, SourceNodeRef: "nod_previous", TargetNodeRef: "nod_current1", Type: cp.RunEdgeType_RUN_EDGE_TYPE_CONTINUES}}
 		return v
 	}
-	v := fixture()
-	if _, err := projectCompleteRunSnapshot(v, &runSubscription{rootRef: v.Run.Ref}, nil); err != nil {
-		t.Fatal("exact continuation predecessor rejected", err)
+	for _, state := range []cp.RunState{cp.RunState_RUN_STATE_SUCCEEDED, cp.RunState_RUN_STATE_FAILED, cp.RunState_RUN_STATE_CANCELLED} {
+		t.Run(state.String(), func(t *testing.T) {
+			v := fixture()
+			v.Runs[1].State = state
+			if _, err := projectCompleteRunSnapshot(v, &runSubscription{rootRef: v.Run.Ref}, nil); err != nil {
+				t.Fatal("exact continuation predecessor rejected", err)
+			}
+		})
 	}
 	for name, mutate := range map[string]func(*cp.GetRunGraphResponse){
 		"missing":   func(v *cp.GetRunGraphResponse) { v.Graph.Edges = nil },

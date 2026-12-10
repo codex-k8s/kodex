@@ -634,12 +634,16 @@ describe("полный owner run snapshot", () => {
     requiredFixture(value.graph.edges[0]).type = "CONTINUES";
     return value;
   };
-  it("принимает continuation predecessor только по root edge и той же сессии", () => {
-    const store = usePlatformStore(),
-      value = continuationFixture();
-    store.applyRunReadinessSnapshot(value.graph, value.runs);
-    expect(store.runs.run_child001?.state).toBe("SUCCEEDED");
-  });
+  it.each(["SUCCEEDED", "FAILED", "CANCELLED"] as const)(
+    "принимает завершённого предшественника %s той же сессии",
+    (state) => {
+      const store = usePlatformStore(),
+        value = continuationFixture();
+      requiredFixture(value.runs[1]).state = state;
+      store.applyRunReadinessSnapshot(value.graph, value.runs);
+      expect(store.runs.run_child001?.state).toBe(state);
+    },
+  );
   for (const name of [
     "missing",
     "session",

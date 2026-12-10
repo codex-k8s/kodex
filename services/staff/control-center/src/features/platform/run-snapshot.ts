@@ -220,7 +220,7 @@ function snapshotRetryPredecessors(
       (edge.type === "CONTINUES" &&
         (!old.sessionRef ||
           fresh.sessionRef !== old.sessionRef ||
-          old.state !== "SUCCEEDED" ||
+          !["SUCCEEDED", "FAILED", "CANCELLED"].includes(old.state) ||
           fresh.retryOfRunRef))
     )
       throw new Error("Invalid run predecessor snapshot pin");
