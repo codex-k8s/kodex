@@ -387,7 +387,8 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 		}
 		preparedNode, err := runtime.verifyImagePreparationHandoff(keeper.ctx, input, execution, previousPreparation, claimRequest.GetImagePreparationObservation())
 		if err != nil {
-			runtime.logger.WarnContext(ctx, "runtime image preparation handoff could not be verified")
+			runtime.logger.WarnContext(ctx, "runtime image preparation handoff could not be verified", "run_ref", input.RunRef,
+				"node_ref", input.NodeRef, "turn_ref", input.TurnRef, "attempt", input.Attempt)
 			// Прежняя аренда истечёт через штатную сверку владельца, который выдаст новое поколение.
 			keeper.stop()
 			continue

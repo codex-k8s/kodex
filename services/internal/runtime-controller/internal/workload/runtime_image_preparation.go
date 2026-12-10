@@ -34,6 +34,9 @@ const (
 	// runtimeImagePreparationFinishedEvidenceAge avoids reusing Kubernetes status from an old completed Pod after image garbage collection.
 	// runtimeImagePreparationFinishedEvidenceAge ограничивает повторное использование статуса старого завершённого Pod после сборки образов.
 	runtimeImagePreparationFinishedEvidenceAge = 45 * time.Second
+	// runtimeImagePreparationReportEvidenceAge leaves the full receipt lifetime for the owner claim and the controller's live readback.
+	// runtimeImagePreparationReportEvidenceAge оставляет весь срок квитанции на захват владельца и живую сверку контроллера.
+	runtimeImagePreparationReportEvidenceAge = runtimeImagePreparationFinishedEvidenceAge - runtimecontract.RuntimeImagePreparationMaximumAge
 )
 
 // runtimeImagePreparationPodNamePattern confines background cleanup to this dedicated workload namespace.
@@ -206,6 +209,7 @@ func (manager *Manager) ReconcileRuntimeImagePreparation(ctx context.Context, wo
 	if actual.DeletionTimestamp != nil {
 		return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationNodeChanged), nil
 	}
+	observedAt := time.Now()
 	if actual.Spec.NodeName != "" {
 		node, err := manager.runtimeImagePreparationNode(ctx, actual.Spec.NodeName)
 		if err != nil {
@@ -214,14 +218,15 @@ func (manager *Manager) ReconcileRuntimeImagePreparation(ctx context.Context, wo
 		if node == nil || !runtimePreparationNodeHealthy(*node) || node.CreationTimestamp.After(actual.CreationTimestamp.Time) {
 			return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationNodeChanged), nil
 		}
-		if receipt, ok := manager.observeRuntimeImagePreparation(work, requiredNode, actual, node, time.Now()); ok {
+		observedAt = time.Now()
+		if receipt, ok := manager.observeRuntimeImagePreparation(work, requiredNode, actual, node, observedAt, runtimeImagePreparationReportEvidenceAge); ok {
 			return &runtimecontract.RuntimeImagePreparationObservation{RuntimeImagePreparationReceipt: receipt}, nil
 		}
 	}
 	switch actual.Status.Phase {
 	case corev1.PodSucceeded:
 		for _, container := range actual.Status.ContainerStatuses {
-			if ended := container.State.Terminated; ended != nil && time.Since(ended.FinishedAt.Time) > runtimeImagePreparationFinishedEvidenceAge {
+			if ended := container.State.Terminated; ended != nil && observedAt.Sub(ended.FinishedAt.Time) > runtimeImagePreparationReportEvidenceAge {
 				return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationNodeChanged), nil
 			}
 		}
@@ -345,7 +350,7 @@ func (manager *Manager) VerifyRuntimeImagePreparationHandoff(
 	if err != nil || node == nil || string(node.UID) != receipt.NodeUID {
 		return errors.New("runtime image preparation node changed")
 	}
-	if _, ok := manager.observeRuntimeImagePreparation(work, requiredNode, pod, node, now); !ok {
+	if _, ok := manager.observeRuntimeImagePreparation(work, requiredNode, pod, node, now, runtimeImagePreparationFinishedEvidenceAge); !ok {
 		return errors.New("runtime image preparation proof changed")
 	}
 	return nil
@@ -424,6 +429,7 @@ func (manager *Manager) observeRuntimeImagePreparation(
 	pod *corev1.Pod,
 	node *corev1.Node,
 	observedAt time.Time,
+	finishedEvidenceAge time.Duration,
 ) (runtimecontract.RuntimeImagePreparationReceipt, bool) {
 	var empty runtimecontract.RuntimeImagePreparationReceipt
 	desired, err := manager.runtimeImagePreparationPod(work, requiredNode)
@@ -451,7 +457,7 @@ func (manager *Manager) observeRuntimeImagePreparation(
 			if found || ended == nil || ended.ExitCode != 0 || status.RestartCount != 0 ||
 				status.ContainerID == "" || ended.StartedAt.IsZero() || ended.FinishedAt.IsZero() ||
 				ended.FinishedAt.Before(&ended.StartedAt) || ended.FinishedAt.After(observedAt) ||
-				observedAt.Sub(ended.FinishedAt.Time) > runtimeImagePreparationFinishedEvidenceAge ||
+				observedAt.Sub(ended.FinishedAt.Time) > finishedEvidenceAge ||
 				(status.ImageID != digest && !strings.HasSuffix(status.ImageID, "@"+digest)) {
 				return empty, false
 			}

@@ -87,7 +87,7 @@ func TestRuntimeImagePreparationPodIsCredentialFree(t *testing.T) {
 func TestObserveRuntimeImagePreparationRejectsStaleAndPartialProof(t *testing.T) {
 	manager, work := imagePreparationFixture(t)
 	const nodeName = "worker-2.fixture.invalid"
-	observedAt := time.Unix(work.DeadlineUnix-1, 0)
+	observedAt := time.Unix(work.DeadlineUnix, 0).Add(-time.Minute)
 	pod, err := manager.runtimeImagePreparationPod(work, nodeName)
 	if err != nil {
 		t.Fatal(err)
@@ -111,8 +111,20 @@ func TestObserveRuntimeImagePreparationRejectsStaleAndPartialProof(t *testing.T)
 		Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue},
 			{Type: corev1.NodeDiskPressure, Status: corev1.ConditionFalse}}},
 	}
-	if receipt, ok := manager.observeRuntimeImagePreparation(work, nodeName, pod, node, observedAt); !ok || !receipt.Matches(work) {
+	if receipt, ok := manager.observeRuntimeImagePreparation(work, nodeName, pod, node, observedAt, runtimeImagePreparationReportEvidenceAge); !ok || !receipt.Matches(work) {
 		t.Fatal("did not accept the exact successful prepare Pod on its original ready node")
+	}
+	// An observation near the finish-evidence limit cannot support a full handoff.
+	// Наблюдение рядом с пределом возраста завершения не оставляет полный срок передачи.
+	nearExpiry := observedAt.Add(runtimeImagePreparationReportEvidenceAge)
+	if _, ok := manager.observeRuntimeImagePreparation(work, nodeName, pod, node, nearExpiry, runtimeImagePreparationReportEvidenceAge); ok {
+		t.Fatal("issued a receipt without time for a complete handoff")
+	}
+	if _, ok := manager.observeRuntimeImagePreparation(work, nodeName, pod, node, nearExpiry, runtimeImagePreparationFinishedEvidenceAge); !ok {
+		t.Fatal("rejected the same observation within the existing handoff limit")
+	}
+	if _, ok := manager.observeRuntimeImagePreparation(work, nodeName, pod, node, nearExpiry.Add(runtimecontract.RuntimeImagePreparationMaximumAge), runtimeImagePreparationFinishedEvidenceAge); ok {
+		t.Fatal("accepted a handoff after completed evidence expired")
 	}
 	for name, modify := range map[string]func(*corev1.Pod, *corev1.Node){
 		"missing relay": func(pod *corev1.Pod, _ *corev1.Node) {
@@ -140,7 +152,7 @@ func TestObserveRuntimeImagePreparationRejectsStaleAndPartialProof(t *testing.T)
 		t.Run(name, func(t *testing.T) {
 			changedPod, changedNode := pod.DeepCopy(), node.DeepCopy()
 			modify(changedPod, changedNode)
-			if _, ok := manager.observeRuntimeImagePreparation(work, nodeName, changedPod, changedNode, observedAt); ok {
+			if _, ok := manager.observeRuntimeImagePreparation(work, nodeName, changedPod, changedNode, observedAt, runtimeImagePreparationFinishedEvidenceAge); ok {
 				t.Fatal("accepted a partial or changed preparation receipt")
 			}
 		})
