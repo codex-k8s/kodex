@@ -640,6 +640,7 @@ class ModelProviderTests(unittest.TestCase):
 
         resources, digest = deployment_fixture()
         installed_gateway = copy.deepcopy(native.selected(resources, 'Deployment', 'egress-gateway'))
+        del installed_gateway['metadata']['annotations']['kodex.dev/model-provider-catalog-delivery']
         base_name = 'egress-gateway-policy-' + digest[:12]
         installed_base = copy.deepcopy(native.selected(resources, 'ConfigMap', base_name))
         for item in (installed_gateway, installed_base):
@@ -656,7 +657,10 @@ class ModelProviderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / 'release.yaml'
             for configured in (False, True):
-                output.write_text(MODULE.yaml.safe_dump_all(resources))
+                profile = {'apiVersion': 'v1', 'kind': 'ConfigMap',
+                           'metadata': {'name': 'kodex-installation-profile', 'namespace': 'kodex-system'},
+                           'data': {'profile.json': json.dumps({'model_provider': 'configured' if configured else 'deferred'})}}
+                output.write_text(MODULE.yaml.safe_dump_all([*resources, profile]))
                 if configured:
                     MODULE.render(fixture(), output, '')
                 with self.subTest(configured=configured), patch.object(MODULE.subprocess, 'run',
