@@ -477,11 +477,14 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 	return len(response.GetExecutions()), nil
 }
 
-// boundedEnsureTurnReason classifies a nonnil workload error by the first matching known fragment and returns only a closed reason or other.
+// boundedEnsureTurnReason classifies a nonnil workload error and returns only a closed reason or other.
 // It does not expose the original message or establish whether the described resource action committed.
-// boundedEnsureTurnReason классифицирует ненулевую ошибку нагрузки по первому известному фрагменту и возвращает только закрытую причину либо other.
+// boundedEnsureTurnReason классифицирует ненулевую ошибку нагрузки и возвращает только закрытую причину либо other.
 // Исходное сообщение не раскрывается, фиксация описанного действия с ресурсом не подтверждается.
 func boundedEnsureTurnReason(err error) string {
+	if errors.Is(err, workload.ErrRuntimePodSpec) {
+		return "pod_spec_invalid"
+	}
 	message := err.Error()
 	for _, match := range []struct{ text, reason string }{
 		{"existing runtime session volume conflicts with exact session binding", "session_binding_conflict"},

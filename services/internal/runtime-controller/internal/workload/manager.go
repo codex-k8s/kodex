@@ -191,6 +191,10 @@ const (
 // ErrProviderCredentialRefreshRejected отделяет отклонённое происхождение либо сверку учётных данных от обычных ошибок доступности Kubernetes; права повторить операцию или переключить ревизию не даёт.
 var ErrProviderCredentialRefreshRejected = errors.New("provider credential refresh is rejected")
 
+// ErrRuntimePodSpec marks a rejected Pod specification before the Kubernetes create request.
+// ErrRuntimePodSpec отмечает отклонённую спецификацию Pod до запроса создания в Kubernetes.
+var ErrRuntimePodSpec = errors.New("runtime Pod specification is invalid")
+
 // Config supplies controller/runtime namespaces and identity, image/ABI pins, storage, callback and egress settings; private signing material stays controller-side rather than entering the role input.
 // Config задаёт пространства и идентичность контроллера и runtime, привязки образа и ABI, хранилище, callback и исходящие соединения; закрытый материал подписи остаётся у контроллера, не во входе роли.
 type Config struct {
@@ -1245,7 +1249,7 @@ func (manager *Manager) ensureTurnGuarded(ctx context.Context, input runtimecont
 	}
 	pod := manager.runtimePod(input, providerBinding, &credentials, secretName, podName, "turn")
 	if pod == nil {
-		return errors.New("materialize runtime egress grant")
+		return ErrRuntimePodSpec
 	}
 	if preparedNode != "" {
 		pod.Spec.Affinity = runtimePreparationNodeAffinity(preparedNode)
@@ -1472,7 +1476,7 @@ func (manager *Manager) EnsureWarm(ctx context.Context, input runtimecontract.Ru
 		}
 		pod := manager.runtimePod(input, providerBinding, nil, secretName, podName, "warm")
 		if pod == nil {
-			return false, errors.New("materialize warm runtime egress grant")
+			return false, ErrRuntimePodSpec
 		}
 		existing, err = manager.client.CoreV1().Pods(manager.config.RuntimeNamespace).Create(ctx, pod, metav1.CreateOptions{})
 		if apierrors.IsAlreadyExists(err) {
