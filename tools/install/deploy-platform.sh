@@ -161,7 +161,7 @@ elif [[ "$mode" == apply ]] || ((${#completion_arguments[@]})); then
   # Подготовка admission, resume и readback потребляют байты из того же снимка.
   (umask 077; cp -- "$render_file" "$temporary_directory/verified-render.yaml")
 fi
-if [[ "$mode" == apply ]]; then
+if [[ "$mode" == apply || "$mode" == upgrade ]] || ((${#completion_arguments[@]})); then
   render_file="$temporary_directory/verified-render.yaml"
 fi
 # Prepared upgrade render не является fresh-install input: bootstrap effects не повторяются.
@@ -170,6 +170,18 @@ if [[ "$mode" == apply ]]; then
     .metadata.namespace == "kodex-system" and
     (.metadata.name | test("^release-materializer-[a-f0-9]{40}$")))' "$render_file" |
     jq -se 'length == 0' >/dev/null || fail 'prepared upgrade render requires verified completion receipt and upgrade mode'
+fi
+# Отдельный каталог нельзя применять поверх установленной встроенной политики без отдельного перехода.
+if [[ "$mode" != readback ]]; then
+  catalog_delivery_target=$(yq -N -r '
+    select(kind == "map") |
+    select(.kind == "Deployment" and .metadata.namespace == "kodex-system" and .metadata.name == "egress-gateway") |
+    select(.metadata.annotations | has("kodex.dev/model-provider-catalog-delivery")) | .metadata.name' "$render_file") ||
+    fail 'model provider delivery profile read failed'
+  if [[ -n "$catalog_delivery_target" ]]; then
+    python3 -B "$repository_root/tools/install/model-provider.py" check-installation --render "$render_file" \
+      --context "$context" "${kubeconfig_arguments[@]}" || fail 'model provider deployment boundary rejected'
+  fi
 fi
 # Только проверенная квитанция определяет adoption; переданный dossier сам допуска не даёт.
 if ((${#completion_arguments[@]})); then
@@ -194,7 +206,6 @@ verify_migration_adoption() {
     "${kubeconfig_arguments[@]}" "${adoption_arguments[@]}" --migration-adoption-phase "$phase"
 }
 if ((${#completion_arguments[@]})); then
-  render_file="$temporary_directory/verified-render.yaml"
   python3 "$repository_root/tools/install/authority_registry.py" verify-bootstrap \
     --render "$render_file" --context "$context" "${completion_arguments[@]}"
 fi

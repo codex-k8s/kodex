@@ -13,20 +13,21 @@ import (
 	"github.com/codex-k8s/kodex/services/external/egress-gateway/internal/policy"
 )
 
-// Active binds the immutable base policy to an isolated runtime grant key.
-// Active связывает неизменяемую базовую политику с отдельным ключом runtime grant.
+// Active binds the base policy and independent provider routes to an isolated grant key.
+// Active связывает базовую политику и независимые маршруты провайдеров с отдельным ключом допусков.
 type Active struct {
-	base *policy.Active
-	key  []byte
+	base      *policy.Active
+	providers *policy.ModelProviderAccess
+	key       []byte
 }
 
-// New copies a sufficiently long grant key and rejects missing base policy.
-// New копирует достаточно длинный ключ grant и отклоняет отсутствие базовой политики.
-func New(base *policy.Active, key []byte) (*Active, error) {
-	if base == nil || len(key) < 32 {
+// New copies the grant key and requires optional provider routes to use the same base policy.
+// New копирует ключ допусков и проверяет, что маршруты провайдеров используют ту же базовую политику.
+func New(base *policy.Active, key []byte, providers *policy.ModelProviderAccess) (*Active, error) {
+	if base == nil || len(key) < 32 || providers != nil && providers.Active != base {
 		return nil, errors.New("runtime egress policy input is invalid")
 	}
-	return &Active{base: base, key: append([]byte(nil), key...)}, nil
+	return &Active{base: base, providers: providers, key: append([]byte(nil), key...)}, nil
 }
 
 // Allows denies unauthenticated runtime CONNECT requests without exceptions.
@@ -54,7 +55,7 @@ func (active *Active) AuthorizeAuthenticated(hostname string, port int, credenti
 		ProviderAccess: runtimecontract.RuntimeProviderAllowsHost(hostname) && active.base.Allows(hostname, port)}
 	if claims.ModelProvider != nil {
 		access.ModelProvider = claims.ModelProvider
-		access.ProviderAccess = active.base.MatchesModelProviderRoute(hostname, claims.ModelProvider)
+		access.ProviderAccess = active.providers != nil && active.providers.MatchesModelProviderRoute(hostname, claims.ModelProvider)
 		if !access.ProviderAccess {
 			return runtimecontract.RuntimeProxyAccess{}, false
 		}

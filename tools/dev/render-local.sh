@@ -1309,7 +1309,7 @@ if [[ -n "$mattermost_host" ]]; then
   ' "$output"
 fi
 
-if [[ -n "$model_provider_configuration" || -n "$mattermost_host" ]]; then
+if [[ -n "$mattermost_host" ]]; then
   egress_policy_file="$temporary_directory/egress-policy.json"
   yq -r 'select(.kind == "ConfigMap" and (.metadata.name | test("^egress-gateway-policy-"))) | .data."policy.json"' "$output" >"$egress_policy_file"
   egress_policy_digest=$(

@@ -2,6 +2,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: egress-gateway
+  annotations:
+    kodex.dev/model-provider-catalog-delivery: isolated-v1
   labels:
     app.kubernetes.io/name: egress-gateway
     app.kubernetes.io/component: platform-egress

@@ -16,6 +16,39 @@ FUNCTION = 'apply_job() {' + TEXT.split('apply_job() {',1)[1].split('\nwait_job_
 
 
 class Tests(unittest.TestCase):
+    def test_isolated_model_catalog_guard_uses_verified_render_and_target_before_mutation(self):
+        guard = '# Отдельный каталог нельзя применять' + TEXT.split(
+            '# Отдельный каталог нельзя применять', 1)[1].split('\n# Только проверенная квитанция', 1)[0]
+        self.assertLess(TEXT.index(guard), TEXT.index('adoption_result=$(verify_migration_adoption'))
+        self.assertLess(TEXT.index(guard), TEXT.index('apply_render custom-resource-definitions'))
+        setup = r'''
+set -euo pipefail
+repository_root=/synthetic
+render_file=/synthetic/verified-render.yaml
+context=synthetic-context
+kubeconfig_arguments=(--kubeconfig /synthetic/kubeconfig)
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+yq(){
+  [[ "$1" == -N && "$2" == -r && "$3" == *'has("kodex.dev/model-provider-catalog-delivery")'* && "$4" == "$render_file" ]] || exit 91
+  printf '%s' "$delivery_target"
+}
+python3(){
+  [[ "$*" == '-B /synthetic/tools/install/model-provider.py check-installation --render /synthetic/verified-render.yaml --context synthetic-context --kubeconfig /synthetic/kubeconfig' ]] || exit 90
+  printf 'guard\n'
+  [[ "$legacy" != true ]]
+}
+'''
+        for mode in ('prepare-preflight', 'preflight', 'defer-public-tls', 'apply', 'upgrade',
+                     'resume-authority-bootstrap', 'resume-authority-published', 'resume-workloads', 'readback'):
+            for delivery_target, legacy in (('', 'true'), ('egress-gateway', 'false'), ('egress-gateway', 'true')):
+                with self.subTest(mode=mode, delivery_target=delivery_target, legacy=legacy):
+                    result = subprocess.run(['bash'], input=setup + '\n' + guard, text=True, capture_output=True,
+                                            timeout=5, env={**os.environ, 'mode': mode, 'legacy': legacy,
+                                                            'delivery_target': delivery_target})
+                    called = mode != 'readback' and delivery_target
+                    self.assertEqual(result.returncode, 42 if called and legacy == 'true' else 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), 'guard' if called else '')
+
     def test_receipt_selects_one_materializer_from_verified_snapshot_before_mutations(self):
         block = 'materializer_job_name=release-artifact-materializer' + TEXT.split(
             'materializer_job_name=release-artifact-materializer', 1)[1].split('\nrender_filter() {', 1)[0]

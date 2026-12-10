@@ -1,9 +1,6 @@
 package runtimepolicy
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -22,6 +19,8 @@ func TestCatalogAppendKeepsExistingSignedRuntimeGrant(t *testing.T) {
 		Engine: "opencode", EngineVersion: runtimecontract.OpenCodeVersion, ToolMode: "managed_mcp", ProviderID: "provider-a", BaseURL: "https://a.example.invalid/v1", API: runtimecontract.ModelAPIChatCompletions, AddressCIDRs: []string{"192.0.2.1/32", "192.0.2.3/32"},
 		Models: []runtimecontract.ModelProviderModel{{ID: "model-a", ContextWindowTokens: 32768, MaximumOutputTokens: 1024}}}
 	catalog := runtimecontract.ModelProviderCatalog{Schema: runtimecontract.ModelProviderCatalogSchema, ManagedBy: "git", SourceRevision: firstRevision, DefaultProvider: first.DefinitionKey(), DefaultModel: "model-a", Providers: []runtimecontract.ModelProviderConfiguration{first}}
+	base := runtimeBasePolicyFixture(t)
+	baseRevision, baseDigest := base.Revision(), base.Digest()
 	key := []byte(strings.Repeat("synthetic", 8))
 	grantFor := func(config *runtimecontract.ModelProviderConfiguration, signingKey []byte) string {
 		t.Helper()
@@ -31,43 +30,21 @@ func TestCatalogAppendKeepsExistingSignedRuntimeGrant(t *testing.T) {
 		}
 		return grant
 	}
-	setPolicy := func(catalog runtimecontract.ModelProviderCatalog) *Active {
+	setPolicy := func(catalog *runtimecontract.ModelProviderCatalog) (*Active, *policy.ModelProviderAccess) {
 		t.Helper()
-		path := filepath.Join("..", "..", "..", "..", "..", "deploy/k8s/base/egress-gateway/policy.json")
-		raw, err := os.ReadFile(path)
+		providers, err := policy.NewModelProviderAccess(base, catalog)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var document policy.Document
-		if err := json.Unmarshal(raw, &document); err != nil {
-			t.Fatal(err)
-		}
-		document.Spec.ModelProviderCatalog = &catalog
-		document.Spec.Destinations = append(document.Spec.Destinations, policy.Destination{Hostname: "a.example.invalid", Port: 443}, policy.Destination{Hostname: "b.example.invalid", Port: 443})
-		raw, err = json.Marshal(document)
+		active, err := New(base, key, providers)
 		if err != nil {
 			t.Fatal(err)
 		}
-		path = filepath.Join(t.TempDir(), "policy.json")
-		if err := os.WriteFile(path, raw, 0600); err != nil {
-			t.Fatal(err)
-		}
-		digest, err := policy.DigestFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		base, err := policy.LoadFile(path, document.Metadata.Revision, digest)
-		if err != nil {
-			t.Fatal(err)
-		}
-		active, err := New(base, key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return active
+		return active, providers
 	}
 	oldGrant := grantFor(&first, key)
-	if _, ok := setPolicy(catalog).AuthorizeAuthenticated("a.example.invalid", 443, oldGrant); !ok {
+	original, originalProviders := setPolicy(&catalog)
+	if _, ok := original.AuthorizeAuthenticated("a.example.invalid", 443, oldGrant); !ok {
 		t.Fatal("original runtime grant was not eligible")
 	}
 	added := first
@@ -78,7 +55,36 @@ func TestCatalogAppendKeepsExistingSignedRuntimeGrant(t *testing.T) {
 	if err := catalog.Validate(); err != nil {
 		t.Fatal("append refused unchanged route provenance")
 	}
-	published := setPolicy(catalog)
+	published, publishedProviders := setPolicy(&catalog)
+	if base.Digest() != baseDigest || base.Revision() != baseRevision ||
+		originalProviders.Digest() != baseDigest || originalProviders.Revision() != baseRevision ||
+		publishedProviders.Digest() != baseDigest || publishedProviders.Revision() != baseRevision ||
+		original.Digest() != baseDigest || published.Digest() != baseDigest ||
+		original.Revision() != published.Revision() {
+		t.Fatal("catalog append changed the base policy identity")
+	}
+	if !base.Allows("github.com", 443) || !publishedProviders.Allows("github.com", 443) ||
+		base.Allows("b.example.invalid", 443) || originalProviders.Allows("b.example.invalid", 443) ||
+		!publishedProviders.Allows("b.example.invalid", 443) || publishedProviders.Allows("b.example.invalid", 444) ||
+		publishedProviders.ModelProviderRoute("github.com") != nil {
+		t.Fatal("catalog append changed an unrelated destination or crossed broker policy boundaries")
+	}
+	if _, ok := published.AuthorizeAuthenticated("b.example.invalid", 443, grantFor(nil, key)); ok {
+		t.Fatal("broker catalog alone established runtime provider authority")
+	}
+	web := runtimecontract.RuntimeWebAccess{Mode: runtimecontract.RuntimeWebAccessAllowlistReadOnly, Rules: []runtimecontract.RuntimeWebAccessRule{
+		{DomainPattern: "b.example.invalid", Protocol: runtimecontract.RuntimeWebProtocolHTTPS, Port: 443, HTTPMethods: []string{"GET"}},
+	}}
+	webGrant, err := runtimecontract.SignRuntimeWebAccessGrant(key, "synthetic-web-execution", strings.Repeat("c", 64), web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	webAccess, ok := published.AuthorizeAuthenticated("b.example.invalid", 443, webGrant)
+	if !ok || webAccess.ProviderAccess || webAccess.ModelProvider != nil ||
+		!runtimecontract.RuntimeWebAccessAllowsRequest(webAccess.WebAccess, "b.example.invalid", "GET") ||
+		runtimecontract.RuntimeWebAccessAllowsRequest(webAccess.WebAccess, "b.example.invalid", "POST") {
+		t.Fatal("broker catalog changed the authority of an independent web grant")
+	}
 	selected, ok := catalog.Provider(first.DefinitionKey())
 	if !ok {
 		t.Fatal("old definition disappeared")
@@ -136,12 +142,12 @@ func TestCatalogAppendKeepsExistingSignedRuntimeGrant(t *testing.T) {
 	}
 	bad := catalog
 	bad.SourceRevision = "not-a-commit"
-	if bad.Validate() == nil {
+	if _, err := policy.NewModelProviderAccess(base, &bad); err == nil {
 		t.Fatal("invalid catalog revision admitted")
 	}
 	bad = catalog
 	bad.Providers = append(bad.Providers, first)
-	if bad.Validate() == nil {
+	if _, err := policy.NewModelProviderAccess(base, &bad); err == nil {
 		t.Fatal("duplicate route identity admitted")
 	}
 }
