@@ -1,6 +1,49 @@
 {
   "name": "npm",
-  "version": "12.2.0",
-  "url": "https://registry.npmjs.org/npm/-/npm-12.2.0.tgz",
-  "integrity": "sha512-ZsJjKpTnlmSXOLLXiU1xDCzC4Wlok4IwZmh/aw2KUuXytU7q6qMv/cUT7MoeSf95Slwuw/lRXYefGzGCspHPNQ=="
+  "version": "12.2.3",
+  "url": "https://registry.npmjs.org/npm/-/npm-12.2.3.tgz",
+  "integrity": "sha512-ovmNRRe76Jvcp1E6iOePQ6H9Zr4XMOrqgfaeGNhtRvP3XSl2Lo/a9C1N5/jRlLLrsqCem/omgGdZHpZ5a6yn1Q==",
+  "patch": {
+    "sha256": "6834a70d95d005741165b04604264494c00cb197962d7427747128e79b6415dd",
+    "npmCommit": "734655d743e61df7c40bf055bdbd02df309024bb",
+    "pacoteCommit": "cc569c92b726abc14f485fede4f954627d0ec95f",
+    "files": {
+      "lib/commands/stage/download.js": {
+        "before": "2db24308b3221cb1a0260c654961727c648c4490d8910c0c10c1f4c24e0546c5",
+        "after": "919b41c34bc3fa74c69c22b1377976f91e754be06d3b51631bfb8a2b50e764f4"
+      },
+      "lib/utils/tar.js": {
+        "before": "4e2b3f4dd2d35e3eb31fe27c91ca89798e832aa813db946c8773fffab50ceae6",
+        "after": "e616c61795442ca0afc66c8792822c21c0fbac9b9cc4e75de231d64c542f5116"
+      },
+      "node_modules/libnpmdiff/lib/tarball.js": {
+        "before": "fb5db8efd2c8c708ab556ceeaa808083032b6ef6a4f86e843c9aef3e55e0a2a7",
+        "after": "465192ea3872cd26510a5e4c556f31978d496177e0a6db5af2a780204a7bb180"
+      },
+      "node_modules/libnpmdiff/lib/untar.js": {
+        "before": "945beeab5e36f3f0097570fb52767e51b1dd0fb5b214c32ac3028f71ea37a9f2",
+        "after": "c938eb22b159a5c7f4914002811dcea494b0f577b2e48d1cf5f52b2621e87cc4"
+      },
+      "node_modules/libnpmdiff/package.json": {
+        "before": "f474d7e9a0a6e4f4cba59f2dc0d51faefad21e4af55b56ccea212e1a426d85b9",
+        "after": "e70e303440221826c04ded9a86c774a3fc4e5a2f3273cc06e16fe0faca92e1f3"
+      },
+      "node_modules/pacote/lib/dir.js": {
+        "before": "8ac1c50bdb3a74d6c3e3730185b681fe3f474b3e907cc0614b905338c3b55339",
+        "after": "94e93eb2c2a43405ec50299dde33d899c9cf881009c1c839b4bd9e6a80884ae6"
+      },
+      "node_modules/pacote/lib/fetcher.js": {
+        "before": "b7d5a642322323017f778d113729a87dd340d4155bab90c44089b8b0ffced486",
+        "after": "7dd63da6cf4a469fb4496c10bf673c22bbaaa23f3dd2fdcecb6640d7ff047baf"
+      },
+      "node_modules/pacote/lib/util/tar-create-options.js": {
+        "before": "87c387d44fea5d1aaef41decd6896e19c45a8a8dfd560334777db2f2cf02a840",
+        "after": "b78d2ca99686d30bba900c7810bbf483caac642f36297f35f6c8733fdb09af44"
+      },
+      "node_modules/pacote/package.json": {
+        "before": "56ed3b5cc473b1452044d41a096b11043805d9060730cdb2078a9298c8e0a7eb",
+        "after": "25897d12472f4ce2d851fdce3e78584a9f821425d4a3bcdb902aae8568334baf"
+      }
+    }
+  }
 }

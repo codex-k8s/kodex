@@ -173,6 +173,7 @@ ENV PATH=/opt/kodex/bootstrap-go/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/u
 
 COPY --from=build /usr/local/go/ /opt/kodex/bootstrap-go/
 COPY services/jobs/agent-runner/npm-toolchain/package.json services/jobs/agent-runner/npm-toolchain/package-lock.json services/jobs/agent-runner/npm-toolchain/install.mjs services/jobs/agent-runner/npm-toolchain/npm-source.json /opt/kodex/npm-toolchain/
+COPY services/jobs/agent-runner/npm-toolchain/npm-tar8.patch /opt/kodex/npm-toolchain/npm-tar8.patch
 COPY services/jobs/agent-runner/npm-toolchain/npm-cli/package.json services/jobs/agent-runner/npm-toolchain/npm-cli/package-lock.json /opt/kodex/npm-toolchain/npm-cli/
 
 RUN set -eu; \
@@ -240,6 +241,7 @@ RUN set -eu; \
 	node /opt/kodex/npm-toolchain/install.mjs prepare-npm; \
 	npm ci --prefix /opt/kodex/npm-toolchain --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/; \
 	npm ci --prefix /opt/kodex/npm-toolchain/npm-cli --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/; \
+	node /opt/kodex/npm-toolchain/install.mjs apply-npm-patches; \
 	node /opt/kodex/npm-toolchain/install.mjs verify; \
 	node /opt/kodex/npm-toolchain/npm-cli/bin/npm-cli.js uninstall --global npm --prefix /usr/local --ignore-scripts --no-audit --no-fund; \
 	test ! -e /usr/local/lib/node_modules/npm; \
@@ -331,6 +333,12 @@ RUN chmod 0444 /opt/kodex/npm-toolchain/package.json /opt/kodex/npm-toolchain/pa
 	&& test "$(runuser -u kodex -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent \
 		NPM_CONFIG_LOGS_MAX=0 NPM_CONFIG_UPDATE_NOTIFIER=false npm --version)" = \
 		"$(node -p 'require("/opt/kodex/npm-toolchain/npm-cli/package.json").version')"
+
+RUN set -eu; \
+	pnpm_version=$(node -p 'require("/opt/kodex/npm-toolchain/package.json").optionalDependencies["@pnpm/exe.linux-" + process.arch]'); \
+	for command in pnpm pnpx pn pnx; do \
+		test "$(runuser -u kodex -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent "$command" --version)" = "$pnpm_version"; \
+	done
 
 USER 10001:10001
 

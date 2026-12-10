@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import {
+  applyNpmPatches,
   checkVersion,
   commands,
   extractNpmSource,
@@ -22,9 +23,11 @@ import {
   securityFloors,
   verifyLock,
   verifyInstalled,
+  verifyNativePnpm,
 } from "./install.mjs";
 
 const root = fileURLToPath(new URL("./", import.meta.url));
+const npmSource = JSON.parse(readFileSync(join(root, "npm-source.json")));
 const dockerfile = readFileSync(
   new URL("../Dockerfile", import.meta.url),
   "utf8",
@@ -137,10 +140,11 @@ for (const [name, floor] of [
   ...Object.entries(securityFloors),
   ["undici", "8.12.2"],
 ]) {
-  test(`принимает exact fix ${name}, закрыто отклоняет прежнюю patch version`, () => {
+  test(`принимает exact fix ${name}, закрыто отклоняет прежнюю версию`, () => {
     const old = floor.split(".").map(Number);
     if (old[2] > 0) old[2]--;
-    else old[1]--;
+    else if (old[1] > 0) old[1]--;
+    else old[0]--;
     assert.throws(
       () => checkVersion(name, old.join(".")),
       /NPM_SECURITY_VERSION_REJECTED/,
@@ -164,6 +168,9 @@ test("сохраняет инструменты роли без встроенн
     "eslint",
     "prettier",
     "pnpm",
+    "pn",
+    "pnpx",
+    "pnx",
     "yarn",
     "openapi-ts",
     "wscat",
@@ -186,37 +193,37 @@ function installedFixture(directory) {
       JSON.stringify({ name, version }),
     );
   }
-  const bundled = join(directory, "node_modules/pnpm/dist/node_modules");
+  const nested = join(directory, "node_modules/wscat/node_modules");
   for (const [name, version] of [
-    ["tar", "7.5.22"],
+    ["tar", "8.1.7"],
     ["undici", "6.29.1"],
   ]) {
-    mkdirSync(join(bundled, name), { recursive: true });
+    mkdirSync(join(nested, name), { recursive: true });
     writeFileSync(
-      join(bundled, name, "package.json"),
+      join(nested, name, "package.json"),
       JSON.stringify({ name, version }),
     );
   }
-  return bundled;
+  return nested;
 }
 
-test("проверяет фактические bundled tar и undici внутри pnpm dist", () =>
+test("проверяет версии фактически установленных вложенных зависимостей", () =>
   temporary((directory) => {
     installedFixture(directory);
     const versions = verifyInstalled(directory);
-    assert.deepEqual(versions.tar, ["7.5.22"]);
+    assert.deepEqual(versions.tar, ["8.1.7"]);
     assert.deepEqual(versions.undici, ["6.29.1"]);
   }));
 
 for (const [name, version] of [
-  ["tar", "7.5.19"],
+  ["tar", "7.5.22"],
   ["undici", "6.27.0"],
 ]) {
-  test(`отклоняет уязвимый bundled ${name} ${version} при исправном root lock`, () =>
+  test(`отклоняет уязвимый вложенный ${name} ${version} при исправном root lock`, () =>
     temporary((directory) => {
-      const bundled = installedFixture(directory);
+      const nested = installedFixture(directory);
       writeFileSync(
-        join(bundled, name, "package.json"),
+        join(nested, name, "package.json"),
         JSON.stringify({ name, version }),
       );
       assert.throws(
@@ -226,11 +233,11 @@ for (const [name, version] of [
     }));
 }
 
-for (const suffix of ["dist", "dist/node_modules"]) {
-  test(`не обходит symlink вместо pnpm ${suffix}`, () =>
+for (const suffix of ["node_modules", "node_modules/tar"]) {
+  test(`отклоняет symlink вместо вложенного каталога ${suffix}`, () =>
     temporary((directory) => {
       installedFixture(directory);
-      const path = join(directory, "node_modules/pnpm", suffix);
+      const path = join(directory, "node_modules/wscat", suffix);
       rmSync(path, { recursive: true });
       symlinkSync(directory, path);
       assert.throws(
@@ -239,6 +246,61 @@ for (const suffix of ["dist", "dist/node_modules"]) {
       );
     }));
 }
+
+test("закрепляет нативные платформенные пакеты pnpm и отклоняет старую JS-обёртку", () =>
+  temporary((directory) => {
+    installedFixture(directory);
+    const lockPath = join(directory, "package-lock.json");
+    const lock = JSON.parse(readFileSync(lockPath));
+    const key = "node_modules/@pnpm/exe.linux-x64";
+    assert.equal(lock.packages[key].version, "12.28.0");
+    lock.packages[key].cpu = ["arm64"];
+    writeFileSync(lockPath, JSON.stringify(lock));
+    assert.throws(() => verifyLock(directory), /NPM_NATIVE_PNPM_LOCK_INVALID/);
+    writeFileSync(lockPath, readFileSync(join(root, "package-lock.json")));
+    const wrapper = join(directory, "node_modules/pnpm");
+    mkdirSync(wrapper);
+    writeFileSync(
+      join(wrapper, "package.json"),
+      '{"name":"pnpm","version":"11.28.11"}',
+    );
+    assert.throws(
+      () => verifyInstalled(directory),
+      /NPM_PNPM_WRAPPER_REJECTED/,
+    );
+  }));
+
+test(
+  "отклоняет подмену установленного исполняемого файла pnpm",
+  {
+    skip:
+      process.platform !== "linux" || !["x64", "arm64"].includes(process.arch),
+  },
+  () =>
+    temporary((directory) => {
+      const name = `@pnpm/exe.linux-${process.arch}`;
+      const binary = join(directory, "node_modules", name, "pnpm");
+      mkdirSync(join(directory, "node_modules", name), { recursive: true });
+      writeFileSync(
+        join(directory, "node_modules", name, "package.json"),
+        JSON.stringify({ name, version: "12.28.0" }),
+      );
+      writeFileSync(binary, Buffer.alloc(128), { mode: 0o755 });
+      assert.throws(
+        () => verifyNativePnpm(directory),
+        /NPM_NATIVE_PNPM_BINARY_INVALID/,
+      );
+      rmSync(binary);
+      symlinkSync(
+        join(directory, "node_modules", name, "package.json"),
+        binary,
+      );
+      assert.throws(
+        () => verifyNativePnpm(directory),
+        /NPM_NATIVE_PNPM_BINARY_INVALID/,
+      );
+    }),
+);
 test("проверяет digest до использования source", () => {
   const { bytes } = archive(base);
   assert.throws(
@@ -246,6 +308,108 @@ test("проверяет digest до использования source", () => {
     /NPM_SOURCE_INTEGRITY_MISMATCH/,
   );
 });
+test("проверяет зафиксированный diff и применяет его после npm ci до запуска CLI", () => {
+  const patch = readFileSync(join(root, "npm-tar8.patch"));
+  assert.equal(sha256(patch), npmSource.patch.sha256);
+  const install = dockerfile.indexOf(
+    "npm ci --prefix /opt/kodex/npm-toolchain/npm-cli ",
+  );
+  const apply = dockerfile.indexOf(
+    "node /opt/kodex/npm-toolchain/install.mjs apply-npm-patches",
+  );
+  assert.ok(install > 0 && apply > install);
+  assert.ok(
+    dockerfile.indexOf(
+      "node /opt/kodex/npm-toolchain/npm-cli/bin/npm-cli.js uninstall",
+    ) > apply,
+  );
+});
+test("отклоняет tar 7 в закреплённом дереве зависимостей npm CLI", () =>
+  temporary((directory) => {
+    for (const file of ["package.json", "package-lock.json"])
+      writeFileSync(
+        join(directory, file),
+        readFileSync(join(root, "npm-cli", file)),
+      );
+    const lockPath = join(directory, "package-lock.json");
+    const lock = JSON.parse(readFileSync(lockPath));
+    lock.packages["node_modules/pacote/node_modules/tar"] = {
+      ...lock.packages["node_modules/tar"],
+      version: "7.5.22",
+    };
+    writeFileSync(lockPath, JSON.stringify(lock));
+    assert.throws(
+      () => verifyLock(directory, true),
+      /NPM_SOURCE_DEPENDENCIES_MISMATCH/,
+    );
+  }));
+function sha256(body) {
+  return createHash("sha256").update(body).digest("hex");
+}
+function patchFixture(directory) {
+  const paths = Object.keys(npmSource.patch.files);
+  const files = Object.fromEntries(
+    paths.map((path) => {
+      mkdirSync(join(directory, path, ".."), { recursive: true });
+      writeFileSync(join(directory, path), "original\n");
+      return [
+        path,
+        { before: sha256("original\n"), after: sha256("ported\n") },
+      ];
+    }),
+  );
+  const contents = Buffer.from(
+    paths
+      .map(
+        (path) =>
+          `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-original\n+ported\n`,
+      )
+      .join(""),
+  );
+  return {
+    paths,
+    contents,
+    source: { patch: { files, sha256: sha256(contents) } },
+  };
+}
+test("сверяет все исходные и итоговые байты при применении diff", () =>
+  temporary((directory) => {
+    const { paths, contents, source } = patchFixture(directory);
+    applyNpmPatches(directory, contents, source);
+    for (const path of paths)
+      assert.equal(readFileSync(join(directory, path), "utf8"), "ported\n");
+    assert.throws(
+      () => applyNpmPatches(directory, contents, source),
+      /NPM_PATCH_FILE_MISMATCH/,
+    );
+  }));
+test("отклоняет чужой digest, путь и файл до записи", () =>
+  temporary((directory) => {
+    const { paths, contents, source } = patchFixture(directory);
+    const altered = Buffer.from(
+      contents.toString("utf8").replaceAll(paths[0], "outside.js"),
+    );
+    assert.throws(
+      () => applyNpmPatches(directory, altered, source),
+      /NPM_PATCH_INTEGRITY_MISMATCH/,
+    );
+    assert.throws(
+      () =>
+        applyNpmPatches(directory, altered, {
+          patch: { ...source.patch, sha256: sha256(altered) },
+        }),
+      /NPM_PATCH_PATHS_INVALID/,
+    );
+    const target = join(directory, paths[0]);
+    rmSync(target);
+    symlinkSync(join(directory, paths[1]), target);
+    assert.throws(
+      () => applyNpmPatches(directory, contents, source),
+      /NPM_PATCH_FILE_INVALID/,
+    );
+    assert.equal(readFileSync(join(directory, paths[1]), "utf8"), "original\n");
+    assert.equal(existsSync(join(directory, "outside.js")), false);
+  }));
 for (const path of [
   "package/../outside",
   "/outside",
@@ -294,9 +458,7 @@ test("не переносит bundled node_modules и upstream shrinkwrap в н�
       ["package/node_modules/brace-expansion/package.json", "unpatched bundle"],
     ]);
     extractNpmSource(directory, bytes, {
-      name: "npm",
-      version: "12.2.0",
-      url: "https://registry.npmjs.org/npm/-/npm-12.2.0.tgz",
+      ...npmSource,
       integrity,
     });
     assert.equal(
@@ -328,9 +490,7 @@ test("отклоняет другую версию upstream до записи so
     assert.throws(
       () =>
         extractNpmSource(directory, bytes, {
-          name: "npm",
-          version: "12.2.0",
-          url: "https://registry.npmjs.org/npm/-/npm-12.2.0.tgz",
+          ...npmSource,
           integrity,
         }),
       /NPM_SOURCE_VERSION_MISMATCH/,
