@@ -387,7 +387,7 @@ func TestBootstrapComponent(t *testing.T) {
 	configureComponentArtifactScanner(t, repository)
 	configureComponentProviderAndRoleImages(t, repository)
 	profile := *repository.defaultModelProvider()
-	for _, model := range []string{"non-reasoning", "secondary-only"} {
+	for _, model := range []string{"non-reasoning", "secondary-only", bootstrapCatalogPagingModel} {
 		profile.Models = append(profile.Models, runtimecontract.ModelProviderModel{ID: model, ContextWindowTokens: 32768, MaximumOutputTokens: 1024})
 	}
 	if err := repository.ConfigureModelProvider(profile, "gpt-5"); err != nil {
@@ -889,12 +889,13 @@ func testManagedConfigurationLifecycle(t *testing.T, ctx context.Context, reposi
 		t.Fatalf("search global VFS agents: nodes=%#v total=%d err=%v", globalFound, globalFoundTotal, err)
 	}
 	models, modelTotal, modelNext, err := service.ListModelCapabilities(ctx, owner, "opencode-synthetic", "", query.Filter{Page: query.Page{Size: 2}})
-	if err != nil || len(models) != 2 || modelTotal != 3 || modelNext == "" || models[0].ID != "future-model" || models[0].DefaultReasoningEffort != "adaptive" {
-		t.Fatalf("list model capabilities: models=%#v total=%d next=%q err=%v", models, modelTotal, modelNext, err)
+	if err != nil || len(models) != 2 || modelTotal != 3 || modelNext == "" || models[0].ID != bootstrapCatalogPagingModel ||
+		!models[0].Available || models[1].ID != "gpt-5" || !models[1].Available || models[1].DefaultReasoningEffort != "high" {
+		t.Fatalf("list effective model capabilities: items=%d total=%d cursor=%t error=%v", len(models), modelTotal, modelNext != "", err)
 	}
 	secondModels, secondTotal, secondNext, err := service.ListModelCapabilities(ctx, owner, "opencode-synthetic", "", query.Filter{Page: query.Page{Size: 2, Token: modelNext}})
-	if err != nil || len(secondModels) != 1 || secondTotal != modelTotal || secondNext == modelNext {
-		t.Fatalf("continue model capabilities: models=%#v total=%d next=%q err=%v", secondModels, secondTotal, secondNext, err)
+	if err != nil || len(secondModels) != 1 || secondTotal != modelTotal || secondNext != "" || secondModels[0].ID != "non-reasoning" || !secondModels[0].Available {
+		t.Fatalf("continue effective model capabilities: items=%d total=%d cursor=%t error=%v", len(secondModels), secondTotal, secondNext != "", err)
 	}
 	if _, _, _, err := service.ListModelCapabilities(ctx, owner, "opencode-synthetic", "", query.Filter{Query: "gpt", Page: query.Page{Size: 2, Token: modelNext}}); !errors.Is(err, domainerrs.ErrInvalid) {
 		t.Fatalf("model catalog accepted a cursor from another filter: %v", err)
