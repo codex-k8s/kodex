@@ -5,6 +5,7 @@ import type {
   ProviderAccountBlockerPage,
   ProviderAccountQueuedWorkCancellation,
   ProviderAccountQueuedWorkCancellationInput,
+  ProviderAccountVerification,
 } from "@/shared/api/generated/openapi/types.gen";
 import { KnownMutationRejection } from "@/shared/api/mutation-rejection";
 import { AppProblem } from "@/shared/api/problem";
@@ -20,7 +21,11 @@ const api = vi.hoisted(() => ({
     >(),
   verifyAccountAuthorization:
     vi.fn<
-      (account: ProviderAccount, key?: string) => Promise<ProviderAccount>
+      (
+        account: ProviderAccount,
+        key?: string,
+        modelId?: string,
+      ) => Promise<ProviderAccount>
     >(),
   reauthorizeProviderDevice:
     vi.fn<
@@ -115,6 +120,95 @@ function page(): ProviderAccountBlockerPage {
 }
 describe("provider lifecycle recovery", () => {
   beforeEach(() => vi.resetAllMocks());
+  const modelId = "synthetic/model-coder";
+  const probeVerification: ProviderAccountVerification = {
+    ref: "pverify_fresh_probe",
+    accountVersion: account.version,
+    credentialRevision: 4,
+    state: "PENDING",
+    scope: "MODEL_EXECUTION_PROBE",
+    modelId,
+    requestedAt: "2026-09-01T00:00:00Z",
+    safeReason: "VERIFICATION_PENDING",
+  };
+  it.each<[string, ProviderAccountVerification | undefined]>([
+    ["нет квитанции", undefined],
+    [
+      "ответ прежнего шлюза относится к проверке каталога",
+      {
+        ...probeVerification,
+        scope: "CREDENTIALED_CATALOG_REACHABILITY",
+        modelId: undefined,
+      },
+    ],
+    [
+      "указана другая модель",
+      { ...probeVerification, modelId: "another-model" },
+    ],
+    [
+      "указана прежняя версия аккаунта",
+      { ...probeVerification, accountVersion: 8 },
+    ],
+    [
+      "возвращена предыдущая проба",
+      { ...probeVerification, ref: "pverify_previous_probe" },
+    ],
+  ])(
+    "сохраняет ключ платной пробы, когда %s",
+    async (_reason, verification) => {
+      const data = storage();
+      const initial: ProviderAccount = {
+        ...account,
+        enabled: true,
+        state: "AUTHORIZED",
+        nextActions: ["REFRESH_AUTHORIZATION"],
+        verification: {
+          ...probeVerification,
+          ref: "pverify_previous_probe",
+          state: "VERIFIED",
+          safeReason: "MODEL_PROBE_VERIFIED",
+          completedAt: "2026-09-01T00:01:00Z",
+        },
+      };
+      api.verifyAccountAuthorization.mockResolvedValueOnce({
+        ...initial,
+        verification,
+      });
+      const signal = new AbortController().signal;
+      await expect(
+        startProviderLifecycle(
+          initial,
+          { action: "VERIFY", modelId },
+          data,
+          signal,
+        ),
+      ).rejects.toBeDefined();
+      const saved = readProviderLifecycleAttempt(initial.ref, data);
+      if (!saved) throw new Error("Missing model probe recovery attempt");
+      expect(saved).toMatchObject({
+        action: "VERIFY",
+        modelId,
+        version: initial.version,
+        previousVerificationRef: initial.verification?.ref,
+      });
+
+      const exactReceipt = { ...initial, verification: probeVerification };
+      api.loadProviderAccount.mockResolvedValue(exactReceipt);
+      api.verifyAccountAuthorization.mockResolvedValueOnce(exactReceipt);
+      await expect(
+        retryProviderLifecycle(saved, data, signal),
+      ).resolves.toEqual({ account: exactReceipt });
+      expect(api.verifyAccountAuthorization.mock.calls[0]?.slice(1)).toEqual([
+        saved.key,
+        modelId,
+      ]);
+      expect(api.verifyAccountAuthorization.mock.calls[1]?.slice(1)).toEqual([
+        saved.key,
+        modelId,
+      ]);
+      expect(readProviderLifecycleAttempt(initial.ref, data)).toBeUndefined();
+    },
+  );
   it("восстанавливает первоначальный device запрос с исходным key/OCC после UNKNOWN", async () => {
     const data = storage();
     const initial = {

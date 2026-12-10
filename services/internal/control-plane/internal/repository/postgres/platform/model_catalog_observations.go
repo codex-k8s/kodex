@@ -50,7 +50,9 @@ func canonicalModelCatalogObservation(task platformrepo.ProviderModelCatalogTask
 		return observation, "", "", errs.ErrInvalid
 	}
 	if observation.Failure == "NONE" {
-		if observation.Source != "REMOTE_API" {
+		if task.ProbeModelID == "" && observation.Source != "REMOTE_API" ||
+			task.ProbeModelID != "" && (observation.Source != "MODEL_PROBE" ||
+				len(observation.Models) != 1 || observation.Models[0].ID != task.ProbeModelID) {
 			return observation, "", "", errs.ErrInvalid
 		}
 	} else if !slices.Contains([]string{"UNAVAILABLE", "UNVERIFIED_SOURCE", "AUTHORIZATION_REJECTED"}, observation.Failure) || observation.Source != "" || len(observation.Models) != 0 {
@@ -127,7 +129,8 @@ func (repository *Repository) CompleteProviderModelCatalogTask(ctx context.Conte
 	var stored platformrepo.ProviderModelCatalogTask
 	err = tx.QueryRow(ctx, queryModelCatalogLockCompletion, task.OrganizationID, task.Ref).Scan(&id, &state, &requestDigest, &claimant, &generation, &fence, &expires, &eligible, &savedRequest, &savedReceipt, &now,
 		&stored.AccountRef, &stored.AccountVersion, &stored.ProviderDefinitionKey, &stored.CredentialRef, &stored.CredentialRevision,
-		&stored.Credential.SecretName, &stored.Credential.SecretUID, &stored.Credential.SecretResourceVersion, &stored.Credential.ContentSHA256, &stored.AuthorizationMethod, &organizationRef)
+		&stored.Credential.SecretName, &stored.Credential.SecretUID, &stored.Credential.SecretResourceVersion, &stored.Credential.ContentSHA256, &stored.AuthorizationMethod, &organizationRef,
+		&stored.ProbeModelID, &stored.ProbeConfigurationDigest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errs.ErrNotFound
 	}
@@ -138,6 +141,9 @@ func (repository *Repository) CompleteProviderModelCatalogTask(ctx context.Conte
 	if config == nil || stored.AccountRef != task.AccountRef || stored.AccountVersion != task.AccountVersion || stored.ProviderDefinitionKey != task.ProviderDefinitionKey || stored.CredentialRef != task.CredentialRef || stored.CredentialRevision != task.CredentialRevision || stored.Credential != task.Credential || stored.AuthorizationMethod != task.AuthorizationMethod {
 		return errs.ErrConflict
 	}
+	if stored.ProbeModelID != task.ProbeModelID || stored.ProbeConfigurationDigest != task.ProbeConfigurationDigest {
+		return errs.ErrConflict
+	}
 	if state == "COMPLETED" {
 		if savedRequest == task.RequestDigest && savedReceipt == receiptDigest {
 			return nil
@@ -146,6 +152,15 @@ func (repository *Repository) CompleteProviderModelCatalogTask(ctx context.Conte
 	}
 	if state != "CLAIMED" || !eligible || requestDigest != task.RequestDigest || claimant != task.ClaimantID || generation != task.ClaimGeneration || fence != task.Fence || expires == nil || !expires.Equal(task.ExpiresAt) || !expires.After(now) || observation.ObservedAt.After(now.Add(2*time.Second)) || observation.ObservedAt.Before(expires.Add(-15*time.Second)) {
 		return errs.ErrConflict
+	}
+	if task.ProbeModelID != "" {
+		digest, digestErr := config.Digest()
+		if digestErr != nil || digest != task.ProbeConfigurationDigest {
+			return errs.ErrConflict
+		}
+		if _, found := config.Model(task.ProbeModelID); !found {
+			return errs.ErrConflict
+		}
 	}
 	for _, model := range observation.Models {
 		if !config.MatchesReasoningQualification(model.ID, model.ReasoningQualificationSHA256, model.DefaultReasoningEffort, model.ReasoningEfforts) {

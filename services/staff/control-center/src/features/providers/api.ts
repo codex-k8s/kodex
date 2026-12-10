@@ -77,6 +77,33 @@ export async function loadProviderDefinitions(
   ).data;
 }
 
+export async function loadExactProviderDefinition(
+  key: string,
+  signal: AbortSignal,
+): Promise<ProviderDefinitionPage["items"][number] | undefined> {
+  let cursor: string | undefined;
+  for (let scanned = 0; scanned < 4096; ) {
+    const page = await loadProviderDefinitions(
+      key,
+      cursor,
+      requestSignal(signal),
+      100,
+    );
+    signal.throwIfAborted();
+    const definition = page.items.find((item) => item.key === key);
+    if (definition) return definition;
+    if (
+      !page.nextPageToken ||
+      page.nextPageToken === cursor ||
+      !page.items.length
+    )
+      break;
+    scanned += page.items.length;
+    cursor = page.nextPageToken;
+  }
+  return undefined;
+}
+
 export async function loadProviderAccounts(
   query: string,
   pageToken?: string,
@@ -227,12 +254,14 @@ export async function pollDeviceAuthorization(
 export async function verifyAccountAuthorization(
   account: ProviderAccount,
   key?: string,
+  modelId?: string,
 ): Promise<ProviderAccount> {
   return (
     await mutate(
       (headers) =>
         verifyProviderAccountAuthorization({
           path: { providerAccountRef: account.ref },
+          ...(modelId ? { body: { modelId } } : {}),
           headers: versionedHeaders(headers),
           signal: requestSignal(),
         }).then(checkMutationRejection),

@@ -173,3 +173,25 @@ func TestProviderDefinitionsModelZeroValues(t *testing.T) {
 		t.Fatal("provider model readiness lost")
 	}
 }
+
+// TestProviderDefinitionsModelProbeCapability projects the producer's capability verbatim.
+// A key shared by both responses cannot turn an unavailable probe into an available one.
+// TestProviderDefinitionsModelProbeCapability передаёт признак владельца без переопределения.
+// Одинаковый ключ в обоих ответах не превращает недоступную проверку в доступную.
+func TestProviderDefinitionsModelProbeCapability(t *testing.T) {
+	for _, available := range []bool{false, true} {
+		client := &catalogRPCRecorder{response: &cp.ListProviderDefinitionsResponse{
+			Definitions: []*cp.ProviderDefinition{{Key: "opencode-openai", Available: true, ModelProbeAvailable: available}},
+		}}
+		w := httptest.NewRecorder()
+		catalogTestHandler(client).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/provider-definitions?query=opencode-openai", nil))
+		var body generated.ProviderDefinitionPage
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.Items) != 1 {
+			t.Fatalf("provider definition probe response is invalid: HTTP %d", w.Code)
+		}
+		flag := body.Items[0].ModelProbeAvailable
+		if (flag != nil && *flag) != available {
+			t.Fatal("gateway changed the provider model probe capability")
+		}
+	}
+}

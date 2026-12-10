@@ -1053,7 +1053,11 @@ export const verifyProviderAccountAuthorization = <ThrowOnError extends boolean 
             type: 'apiKey'
         }],
     url: '/api/v1/provider-accounts/{providerAccountRef}/verification',
-    ...options
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });
 
 export const reauthorizeProviderAccountDeviceCode = <ThrowOnError extends boolean = false>(options: Options<ReauthorizeProviderAccountDeviceCodeData, ThrowOnError>): RequestResult<ReauthorizeProviderAccountDeviceCodeResponses, ReauthorizeProviderAccountDeviceCodeErrors, ThrowOnError> => (options.client ?? client).post<ReauthorizeProviderAccountDeviceCodeResponses, ReauthorizeProviderAccountDeviceCodeErrors, ThrowOnError>({

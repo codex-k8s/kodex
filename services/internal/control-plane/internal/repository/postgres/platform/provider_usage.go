@@ -71,7 +71,7 @@ type providerUsageAccount struct {
 	Ref, Provider, State, CredentialID, ObservationID, ContentDigest, CatalogSource string
 	Version, Maximum, Active                                                        int64
 	Enabled, ProviderEnabled                                                        bool
-	CredentialObservedAt                                                            *time.Time
+	CredentialObservedAt, RemoteObservedAt, RemoteExpiresAt                         *time.Time
 	Catalog                                                                         entity.ModelCatalogStatus
 	Models                                                                          []platformrepo.ProviderModelCatalogRecord
 	ObservedAt                                                                      time.Time
@@ -136,7 +136,8 @@ func readProviderUsageAccounts(ctx context.Context, tx pgx.Tx, organization stri
 		var raw []byte
 		if rows.Scan(&item.Ref, &item.Version, &item.Provider, &item.State, &item.Enabled, &item.ProviderEnabled, &item.CredentialID,
 			&item.CredentialObservedAt, &item.Maximum, &item.Active, &item.ObservationID, &item.Catalog.ObservedAt, &item.Catalog.ExpiresAt,
-			&item.Catalog.State, &item.Catalog.Source, &item.Catalog.Failure, &item.ContentDigest, &raw, &item.ObservedAt, &item.CatalogSource) != nil {
+			&item.Catalog.State, &item.Catalog.Source, &item.Catalog.Failure, &item.ContentDigest, &raw, &item.ObservedAt, &item.CatalogSource,
+			&item.RemoteObservedAt, &item.RemoteExpiresAt) != nil {
 			return nil, errs.ErrUnavailable
 		}
 		if len(result) >= 4096 {
@@ -294,11 +295,10 @@ func providerAccountUsage(item providerUsageAccount, context providerUsageContex
 		CatalogStatus: &item.Catalog, ObservedAt: item.ObservedAt, ExpiresAt: item.ObservedAt.Add(10 * time.Second), OperationalState: "NOT_EVALUATED"}
 	u.ProviderHealthScope = "CREDENTIALED_CATALOG_REACHABILITY"
 	// READY относится только к подтверждённому пути текущей credential, не к SLA провайдера.
-	if item.CredentialID != "" && item.Catalog.State == "READY" && item.Catalog.Failure == "NONE" &&
-		item.Catalog.Source == "REMOTE_API" &&
-		item.Catalog.ObservedAt != nil && !item.Catalog.ObservedAt.After(item.ObservedAt) && item.Catalog.ExpiresAt != nil && item.Catalog.ExpiresAt.After(item.ObservedAt) {
+	if item.CredentialID != "" && item.RemoteObservedAt != nil && !item.RemoteObservedAt.After(item.ObservedAt) &&
+		item.RemoteExpiresAt != nil && item.RemoteExpiresAt.After(item.ObservedAt) {
 		u.ProviderHealth = providerDimension("READY", "CREDENTIALED_CATALOG_REACHABLE", "NONE")
-		u.ProviderHealthObservedAt, u.ProviderHealthExpiresAt = item.Catalog.ObservedAt, item.Catalog.ExpiresAt
+		u.ProviderHealthObservedAt, u.ProviderHealthExpiresAt = item.RemoteObservedAt, item.RemoteExpiresAt
 	}
 	if !item.ProviderEnabled {
 		u.Lifecycle = providerDimension("BLOCKED", "PROVIDER_DISABLED", "CONTACT_ADMINISTRATOR")
@@ -490,7 +490,8 @@ func validProviderUsageCatalog(item providerUsageAccount) bool {
 	if !slices.Contains([]string{"READY", "PENDING", "FAILED", "EXPIRED"}, item.Catalog.State) || len(item.Models) > 128 {
 		return false
 	}
-	if !slices.Contains([]string{"", "NONE", "UNAVAILABLE", "UNVERIFIED_SOURCE", "AUTHORIZATION_REJECTED"}, item.Catalog.Failure) || !slices.Contains([]string{"", "REMOTE_API"}, item.Catalog.Source) {
+	if !slices.Contains([]string{"", "NONE", "UNAVAILABLE", "UNVERIFIED_SOURCE", "AUTHORIZATION_REJECTED"}, item.Catalog.Failure) ||
+		!slices.Contains([]string{"", "REMOTE_API", "MODEL_PROBE", "COMBINED"}, item.Catalog.Source) {
 		return false
 	}
 	if item.Catalog.State == "READY" && (item.Catalog.Failure != "NONE" || item.Catalog.Source == "" || item.Catalog.ObservedAt == nil || item.Catalog.ExpiresAt == nil || !item.Catalog.ExpiresAt.After(item.ObservedAt)) {

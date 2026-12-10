@@ -2371,11 +2371,15 @@ export type ProviderModelCatalogStatus = {
     state: 'PENDING' | 'READY' | 'FAILED' | 'EXPIRED';
     observedAt?: Timestamp;
     expiresAt?: Timestamp;
-    source?: 'REMOTE_API';
+    source?: 'REMOTE_API' | 'MODEL_PROBE' | 'COMBINED';
     failure?: 'NONE' | 'UNAVAILABLE' | 'UNVERIFIED_SOURCE' | 'AUTHORIZATION_REJECTED';
 };
 
 export type ProviderDefinition = {
+    /**
+     * Установленный и доступный профиль поддерживает прямую проверку модели. Отсутствие поля означает недоступность.
+     */
+    modelProbeAvailable?: boolean;
     managedBy?: 'git';
     sourceRevision?: string;
     engineVersion?: '2.4.6';
@@ -4836,10 +4840,11 @@ export type ProviderAccountVerification = {
     accountVersion: number;
     credentialRevision: number;
     state: 'PENDING' | 'VERIFIED' | 'FAILED' | 'STALE';
-    scope: 'CREDENTIALED_CATALOG_REACHABILITY';
+    scope: 'CREDENTIALED_CATALOG_REACHABILITY' | 'MODEL_EXECUTION_PROBE';
+    modelId?: string;
     requestedAt: Timestamp;
     completedAt?: Timestamp;
-    safeReason: 'VERIFICATION_PENDING' | 'CREDENTIAL_REACHABILITY_VERIFIED' | 'CREDENTIAL_VERIFICATION_FAILED' | 'VERIFICATION_SOURCE_CHANGED';
+    safeReason: 'VERIFICATION_PENDING' | 'CREDENTIAL_REACHABILITY_VERIFIED' | 'CREDENTIAL_VERIFICATION_FAILED' | 'VERIFICATION_SOURCE_CHANGED' | 'MODEL_PROBE_VERIFIED' | 'MODEL_PROBE_FAILED';
 };
 
 export type ProviderAccountBlockerKind = 'AGENT' | 'PROVIDER_POOL' | 'AUTOMATION' | 'ACTIVE_TURN' | 'QUEUED_TURN' | 'WARM_RUNTIME';
@@ -9428,7 +9433,9 @@ export type RefreshProviderAccountAuthorizationResponses = {
 export type RefreshProviderAccountAuthorizationResponse = RefreshProviderAccountAuthorizationResponses[keyof RefreshProviderAccountAuthorizationResponses];
 
 export type VerifyProviderAccountAuthorizationData = {
-    body?: never;
+    body?: {
+        modelId: string;
+    };
     headers: {
         'If-Match': string;
         'Idempotency-Key': string;

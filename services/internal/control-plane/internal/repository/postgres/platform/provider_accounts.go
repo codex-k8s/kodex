@@ -119,7 +119,7 @@ func (repository *Repository) changeProviderAccount(
 		if state != "AUTHORIZED" || !enabled || credentialID == nil {
 			return commandOutcome{}, errs.ErrConflict
 		}
-		if err := repository.startProviderVerification(ctx, tx, current, accountID); err != nil {
+		if err := repository.startProviderVerification(ctx, tx, current, accountID, payload.ProbeModelID); err != nil {
 			return commandOutcome{}, err
 		}
 		summary = "i18n:PROVIDER_ACCOUNT_VERIFICATION_REQUESTED"

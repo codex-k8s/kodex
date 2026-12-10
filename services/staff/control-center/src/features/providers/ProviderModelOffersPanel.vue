@@ -36,9 +36,16 @@ const props = defineProps<{
   definitionKey: string;
   initialModelId?: string;
   canVerifyAccount: boolean;
+  modelProbeAvailable: boolean;
   verification?: ProviderAccountVerification;
 }>();
-const emit = defineEmits<{ "verify-account": [] }>();
+const emit = defineEmits<{
+  "verify-account": [];
+  "probe-model": [modelId: string];
+}>();
+const probeAvailable = computed(
+  () => props.canVerifyAccount && props.modelProbeAvailable,
+);
 const lifetime = new AbortController();
 onBeforeUnmount(() => lifetime.abort());
 
@@ -49,6 +56,7 @@ const observationProblem = ref<AppProblem>();
 const exactModel = ref<{ id: string; snapshot: AccountModelSnapshot }>();
 const checkingModel = ref("");
 const exactProblem = ref<{ id: string; problem: AppProblem }>();
+const probeTarget = ref("");
 const catalogTime = ref(Date.now());
 const editProblem = ref<AppProblem>();
 const discoveryProblem = ref<AppProblem>();
@@ -326,10 +334,20 @@ function archive(offer: ProviderModelOffer): void {
 <template>
   <section class="provider-model-offers">
     <p>{{ $t("modelDiscovery.offer.hint") }}</p>
+    <p v-if="canVerifyAccount && !probeAvailable">
+      {{ $t("providerLifecycle.modelProbeProfileRequired") }}
+    </p>
     <div v-if="verification" class="provider-model-offers__verification">
       <strong>{{ $t("providerLifecycle.verification") }}</strong>
       <p>{{ $t(`providerLifecycle.reasons.${verification.safeReason}`) }}</p>
-      <p>{{ $t("providerLifecycle.verificationScope") }}</p>
+      <p v-if="verification.modelId">
+        {{
+          $t("providerLifecycle.modelProbeScope", {
+            model: verification.modelId,
+          })
+        }}
+      </p>
+      <p v-else>{{ $t("providerLifecycle.verificationScope") }}</p>
     </div>
     <details>
       <summary>{{ $t("modelDiscovery.account") }}</summary>
@@ -342,6 +360,12 @@ function archive(offer: ProviderModelOffer): void {
               `providers.catalog${observedPage.catalogStatus.state.charAt(0)}${observedPage.catalogStatus.state.slice(1).toLowerCase()}`,
             )
           }}
+          <span v-if="observedPage.catalogStatus.source === 'MODEL_PROBE'">
+            · {{ $t("providerLifecycle.catalogFromProbe") }}
+          </span>
+          <span v-else-if="observedPage.catalogStatus.source === 'COMBINED'">
+            · {{ $t("providerLifecycle.catalogFromListingAndProbes") }}
+          </span>
           <time
             v-if="observedPage.catalogStatus.observedAt"
             :datetime="observedPage.catalogStatus.observedAt"
@@ -497,6 +521,40 @@ function archive(offer: ProviderModelOffer): void {
             >
               {{ $t("providers.checkAuthorization") }}
             </button>
+            <button
+              v-if="probeAvailable && !offer.archived && !probeTarget"
+              type="button"
+              class="button"
+              :disabled="!!changes || verification?.state === 'PENDING'"
+              @click="probeTarget = offer.ref"
+            >
+              {{ $t("providerLifecycle.modelProbe") }}
+            </button>
+          </div>
+          <div v-if="probeTarget === offer.ref">
+            <p>
+              {{
+                $t("providerLifecycle.modelProbeConfirmation", {
+                  model: offer.modelId,
+                })
+              }}
+            </p>
+            <div class="provider-model-offers__actions">
+              <button
+                type="button"
+                class="button"
+                :disabled="verification?.state === 'PENDING'"
+                @click="
+                  probeTarget = '';
+                  emit('probe-model', offer.modelId);
+                "
+              >
+                {{ $t("providerLifecycle.modelProbeSubmit") }}
+              </button>
+              <button type="button" class="button" @click="probeTarget = ''">
+                {{ $t("common.cancel") }}
+              </button>
+            </div>
           </div>
           <p>
             {{

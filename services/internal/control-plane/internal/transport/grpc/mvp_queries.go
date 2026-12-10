@@ -114,6 +114,7 @@ func castProviderDefinition(value entity.ProviderDefinition) *controlplanev1.Pro
 		result.SourceRevision = profile.SourceRevision
 		result.EngineVersion = profile.EngineVersion
 		result.RuntimePolicies = castModelExecutionPolicies(*profile)
+		result.ModelProbeAvailable = value.Available && profile.DefinitionKey() == value.Key && profile.ModelProbeLimitField() != ""
 	}
 	for _, method := range value.AuthorizationMethods {
 		result.AuthorizationMethods = append(result.AuthorizationMethods, providerAuthorizationMethod(method))

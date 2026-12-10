@@ -362,6 +362,20 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
           if (background) automaticRefreshes.delete(account.ref);
         }
       },
+      async verifyModel(
+        account: ProviderAccount,
+        modelId: string,
+      ): Promise<ProviderAccount> {
+        return this.execute(account.ref, async () => {
+          const result = await startProviderLifecycle(
+            account,
+            { action: "VERIFY", modelId },
+            window.sessionStorage,
+            requestSignal(),
+          );
+          return result.account;
+        });
+      },
       async authorizeApiKey(
         account: ProviderAccount,
         apiKey: string,

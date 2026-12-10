@@ -69,9 +69,17 @@ fail(){ printf '%s\n' "$*" >&2; exit 42; }
 python3(){
   case "$1" in
     -B)
-      [[ "$*" == '-B /synthetic/tools/install/release_materializer.py --render /synthetic/verified-render.yaml' ]] || exit 90
-      printf 'select\n' >>"$temporary_directory/calls"
-      printf '%s\n' "$selected_name" ;;
+      case "$2" in
+        */release_materializer.py)
+          [[ "$*" == '-B /synthetic/tools/install/release_materializer.py --render /synthetic/verified-render.yaml' ]] || exit 90
+          printf 'select\n' >>"$temporary_directory/calls"
+          printf '%s\n' "$selected_name" ;;
+        */provider_probe_rollout.py)
+          [[ "$3" == owners || "$3" == gateway ]] || exit 94
+          printf 'probe:%s\n' "$3" >>"$temporary_directory/calls"
+          [[ "$3" != "$phase_failure" ]] ;;
+        *) exit 93 ;;
+      esac ;;
     */authority_registry.py)
       [[ "${*: -1}" == "$selected_name" ]] || exit 91
       printf 'existing:%s\n' "${*: -1}" >>"$temporary_directory/calls"
@@ -91,23 +99,31 @@ kubectl(){
   printf '1'
 }
 ensure_email_projection_secret(){ :; }
-apply_render(){ :; }
+apply_render(){ printf 'render:%s\n' "$1" >>"$temporary_directory/calls"; }
 wait_workloads(){ :; }
 prune_role_environment_configmaps(){ :; }
 '''
         selected = 'release-materializer-' + 'b' * 40
-        for presence in ('PRESENT', 'ABSENT', 'UNKNOWN', 'REJECT'):
-            with self.subTest(presence=presence), tempfile.TemporaryDirectory() as directory:
+        stages = ['render:workloads', 'probe:owners', 'render:provider-probe-api',
+                  'probe:gateway', 'render:provider-probe-client']
+        for presence, stopped in [(value, '') for value in ('PRESENT', 'ABSENT', 'UNKNOWN', 'REJECT')] + [
+            ('PRESENT', 'owners'), ('PRESENT', 'gateway')
+        ]:
+            with self.subTest(presence=presence, stopped=stopped), tempfile.TemporaryDirectory() as directory:
                 script = setup + selection + '\n' + FUNCTION + '\n' + workloads + '\napply_workloads_after_authority\n' + readback
                 result = subprocess.run(['bash'], input=script, text=True, capture_output=True, timeout=5,
                     env={**os.environ, 'temporary_directory': directory, 'selected_name': selected,
-                         'synthetic_presence': presence})
+                         'synthetic_presence': presence, 'phase_failure': stopped})
                 calls = (Path(directory) / 'calls').read_text().splitlines()
-                expected = ['select', 'existing:' + selected]
-                if presence in ('PRESENT', 'ABSENT'):
+                expected = ['select']
+                if stopped:
+                    expected += stages[:stages.index('probe:' + stopped) + 1]
+                else:
+                    expected += stages + ['existing:' + selected]
+                if not stopped and presence in ('PRESENT', 'ABSENT'):
                     if presence == 'ABSENT': expected.append('apply:selected-manifest')
                     expected += ['wait:' + selected, 'readback:' + selected]
-                self.assertEqual(result.returncode, 0 if presence in ('PRESENT', 'ABSENT') else 42, result.stderr)
+                self.assertEqual(result.returncode, 0 if not stopped and presence in ('PRESENT', 'ABSENT') else 42, result.stderr)
                 self.assertEqual(calls, expected)
 
     def test_upgrade_never_reconciles_versioned_materializer_script_by_deleting_it(self):

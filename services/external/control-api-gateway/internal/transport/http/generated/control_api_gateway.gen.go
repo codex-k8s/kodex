@@ -7895,6 +7895,8 @@ func (e ProviderAccountUsageContextPurpose) Valid() bool {
 const (
 	CREDENTIALREACHABILITYVERIFIED ProviderAccountVerificationSafeReason = "CREDENTIAL_REACHABILITY_VERIFIED"
 	CREDENTIALVERIFICATIONFAILED   ProviderAccountVerificationSafeReason = "CREDENTIAL_VERIFICATION_FAILED"
+	MODELPROBEFAILED               ProviderAccountVerificationSafeReason = "MODEL_PROBE_FAILED"
+	MODELPROBEVERIFIED             ProviderAccountVerificationSafeReason = "MODEL_PROBE_VERIFIED"
 	VERIFICATIONPENDING            ProviderAccountVerificationSafeReason = "VERIFICATION_PENDING"
 	VERIFICATIONSOURCECHANGED      ProviderAccountVerificationSafeReason = "VERIFICATION_SOURCE_CHANGED"
 )
@@ -7905,6 +7907,10 @@ func (e ProviderAccountVerificationSafeReason) Valid() bool {
 	case CREDENTIALREACHABILITYVERIFIED:
 		return true
 	case CREDENTIALVERIFICATIONFAILED:
+		return true
+	case MODELPROBEFAILED:
+		return true
+	case MODELPROBEVERIFIED:
 		return true
 	case VERIFICATIONPENDING:
 		return true
@@ -7918,12 +7924,15 @@ func (e ProviderAccountVerificationSafeReason) Valid() bool {
 // Defines values for ProviderAccountVerificationScope.
 const (
 	ProviderAccountVerificationScopeCREDENTIALEDCATALOGREACHABILITY ProviderAccountVerificationScope = "CREDENTIALED_CATALOG_REACHABILITY"
+	ProviderAccountVerificationScopeMODELEXECUTIONPROBE             ProviderAccountVerificationScope = "MODEL_EXECUTION_PROBE"
 )
 
 // Valid indicates whether the value is a known member of the ProviderAccountVerificationScope enum.
 func (e ProviderAccountVerificationScope) Valid() bool {
 	switch e {
 	case ProviderAccountVerificationScopeCREDENTIALEDCATALOGREACHABILITY:
+		return true
+	case ProviderAccountVerificationScopeMODELEXECUTIONPROBE:
 		return true
 	default:
 		return false
@@ -8115,12 +8124,18 @@ func (e ProviderModelCatalogStatusFailure) Valid() bool {
 
 // Defines values for ProviderModelCatalogStatusSource.
 const (
-	REMOTEAPI ProviderModelCatalogStatusSource = "REMOTE_API"
+	COMBINED   ProviderModelCatalogStatusSource = "COMBINED"
+	MODELPROBE ProviderModelCatalogStatusSource = "MODEL_PROBE"
+	REMOTEAPI  ProviderModelCatalogStatusSource = "REMOTE_API"
 )
 
 // Valid indicates whether the value is a known member of the ProviderModelCatalogStatusSource enum.
 func (e ProviderModelCatalogStatusSource) Valid() bool {
 	switch e {
+	case COMBINED:
+		return true
+	case MODELPROBE:
+		return true
 	case REMOTEAPI:
 		return true
 	default:
@@ -18989,6 +19004,7 @@ type ProviderAccountVerification struct {
 	AccountVersion     int64                                 `json:"accountVersion"`
 	CompletedAt        *Timestamp                            `json:"completedAt,omitempty"`
 	CredentialRevision int64                                 `json:"credentialRevision"`
+	ModelId            *string                               `json:"modelId,omitempty"`
 	Ref                OpaqueRef                             `json:"ref"`
 	RequestedAt        Timestamp                             `json:"requestedAt"`
 	SafeReason         ProviderAccountVerificationSafeReason `json:"safeReason"`
@@ -19037,12 +19053,15 @@ type ProviderDefinition struct {
 	Key                  string                                   `json:"key"`
 	ManagedBy            *ProviderDefinitionManagedBy             `json:"managedBy,omitempty"`
 	ModelIds             []string                                 `json:"modelIds"`
-	Models               *[]ModelCapability                       `json:"models,omitempty"`
-	Name                 string                                   `json:"name"`
-	ReadinessBlockers    []string                                 `json:"readinessBlockers"`
-	Ready                bool                                     `json:"ready"`
-	RuntimePolicies      *[]ModelExecutionPolicy                  `json:"runtimePolicies,omitempty"`
-	SourceRevision       *string                                  `json:"sourceRevision,omitempty"`
+
+	// ModelProbeAvailable Установленный и доступный профиль поддерживает прямую проверку модели. Отсутствие поля означает недоступность.
+	ModelProbeAvailable *bool                   `json:"modelProbeAvailable,omitempty"`
+	Models              *[]ModelCapability      `json:"models,omitempty"`
+	Name                string                  `json:"name"`
+	ReadinessBlockers   []string                `json:"readinessBlockers"`
+	Ready               bool                    `json:"ready"`
+	RuntimePolicies     *[]ModelExecutionPolicy `json:"runtimePolicies,omitempty"`
+	SourceRevision      *string                 `json:"sourceRevision,omitempty"`
 }
 
 // ProviderDefinitionAuthorizationMethods defines model for ProviderDefinition.AuthorizationMethods.
@@ -24502,6 +24521,11 @@ type RevokeProviderAccountParams struct {
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
 }
 
+// VerifyProviderAccountAuthorizationJSONBody defines parameters for VerifyProviderAccountAuthorization.
+type VerifyProviderAccountAuthorizationJSONBody struct {
+	ModelId string `json:"modelId"`
+}
+
 // VerifyProviderAccountAuthorizationParams defines parameters for VerifyProviderAccountAuthorization.
 type VerifyProviderAccountAuthorizationParams struct {
 	IfMatch        IfMatch        `json:"If-Match"`
@@ -25637,6 +25661,9 @@ type UpdateProviderModelOfferJSONRequestBody = ProviderModelOfferUpdate
 
 // CancelProviderAccountQueuedWorkJSONRequestBody defines body for CancelProviderAccountQueuedWork for application/json ContentType.
 type CancelProviderAccountQueuedWorkJSONRequestBody = ProviderAccountQueuedWorkCancellationInput
+
+// VerifyProviderAccountAuthorizationJSONRequestBody defines body for VerifyProviderAccountAuthorization for application/json ContentType.
+type VerifyProviderAccountAuthorizationJSONRequestBody VerifyProviderAccountAuthorizationJSONBody
 
 // CopyRoleImageConfigurationJSONRequestBody defines body for CopyRoleImageConfiguration for application/json ContentType.
 type CopyRoleImageConfigurationJSONRequestBody = RoleImageConfigurationCopyInput

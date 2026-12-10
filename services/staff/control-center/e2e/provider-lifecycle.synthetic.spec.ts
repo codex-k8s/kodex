@@ -19,10 +19,13 @@ test.afterEach(async ({ page }) => {
 test("редакции предложения принадлежат точному аккаунту и сохраняют явный нулевой тариф", async ({
   page,
 }) => {
-  const fixture = await install(page);
   const accountRef = "pacc_lifecycle";
   const modelId = "synthetic/model-coder";
-  const definitionKey = "opencode-synthetic";
+  const definitionKey = "opencode-openai";
+  const fixture = await install(page, false, false, undefined, {
+    key: definitionKey,
+    modelProbeAvailable: true,
+  });
   const digest = "a".repeat(64);
   let exactReads = 0;
   const base = `/api/v1/provider-accounts/${accountRef}/model-offers`;
@@ -90,7 +93,7 @@ test("редакции предложения принадлежат точно�
       offer = {
         ref: "moffer_fixture_model",
         accountRef,
-        providerDefinitionKey: "opencode-synthetic",
+        providerDefinitionKey: definitionKey,
         version: 1,
         modelId: input.modelId,
         plan: input.plan,
@@ -112,7 +115,7 @@ test("редакции предложения принадлежат точно�
     await route.fulfill({ json: offer });
   });
 
-  await page.goto("/e2e/fixtures/impact.html?kind=provider");
+  await page.goto("/e2e/fixtures/impact.html?kind=provider&realtime=1");
   await page
     .getByRole("button", { name: "Модели аккаунта Учётная запись проверки" })
     .click();
@@ -152,19 +155,48 @@ test("редакции предложения принадлежат точно�
   expect(exactReads).toBe(2);
   expect(fixture.writes).toEqual([]);
 
+  await dialog.getByRole("button", { name: "Проверить вызов модели" }).click();
+  await expect(
+    dialog.getByText(/Провайдер может списать плату за запрос/),
+  ).toBeVisible();
+  expect(fixture.writes).toEqual([]);
+  await dialog
+    .getByRole("button", { name: "Отправить пробный запрос" })
+    .click();
+  const authorization = page.getByRole("dialog", {
+    name: "Авторизация: Учётная запись проверки",
+  });
+  await expect(
+    authorization.getByText(
+      `Минимальный запрос к модели ${modelId} с текущими учётными данными`,
+    ),
+  ).toBeVisible();
+  expect(fixture.writes).toHaveLength(1);
+  expect(fixture.writes[0]?.body).toEqual({ modelId });
+  expect(fixture.writes[0]?.headers["if-match"]).toBe('"7"');
+  await expect.poll(fixture.realtimeReady).toBe(true);
+  fixture.completeVerification();
+  await expect(
+    authorization.getByText("Минимальный вызов подтверждён"),
+  ).toBeVisible();
+  await authorization
+    .getByRole("button", { name: "Закрыть", exact: true })
+    .last()
+    .click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByText(/Тариф для проверки.*synthetic\/model-coder/).click();
+
   await dialog
     .getByRole("button", { name: "Проверить сейчас", exact: true })
     .click();
   await expect(dialog).toHaveCount(0);
-  const authorization = page.getByRole("dialog", {
-    name: "Авторизация: Учётная запись проверки",
-  });
   await expect(
     authorization.getByText(
       /Проверяется доступность каталога с текущими учётными данными/,
     ),
   ).toBeVisible();
   expect(fixture.writes.map((write) => write.path)).toEqual([
+    `/api/v1/provider-accounts/${accountRef}/verification`,
     `/api/v1/provider-accounts/${accountRef}/verification`,
   ]);
   await authorization
@@ -186,17 +218,97 @@ test("редакции предложения принадлежат точно�
   await page.unrouteAll({ behavior: "wait" });
 });
 
+for (const definition of [
+  { name: "Z.ai Coding Plan", key: "opencode-zai-coding-plan" },
+  {
+    name: "свой endpoint OpenAI",
+    key: "opencode-openai",
+    modelProbeAvailable: false,
+  },
+  { name: "прежняя проекция OpenAI", key: "opencode-openai" },
+]) {
+  test(`для профиля «${definition.name}» без подтверждённого допуска используется OpenCode`, async ({
+    page,
+  }) => {
+    const fixture = await install(page, false, false, undefined, definition);
+    const offer: ProviderModelOffer = {
+      ref: "moffer_probe_fallback",
+      accountRef: "pacc_lifecycle",
+      providerDefinitionKey: definition.key,
+      version: 1,
+      modelId: "fixture-model",
+      plan: "standard",
+      spec: {
+        title: "Модель для проверки",
+        family: "fixture",
+        inputModalities: [],
+        outputModalities: [],
+        tools: "UNKNOWN",
+        structuredOutput: "UNKNOWN",
+        streaming: "UNKNOWN",
+        reasoningEfforts: [],
+        pricingKind: "UNKNOWN",
+        currency: "",
+        tariffs: [],
+      },
+      catalogProviderId: "",
+      catalogDigest: "",
+      archived: false,
+      createdAt: "2026-09-06T00:00:00Z",
+    };
+    await page.route(
+      "**/api/v1/provider-accounts/pacc_lifecycle/model-offers",
+      (route) => route.fulfill({ json: { items: [offer], canEdit: true } }),
+    );
+    await page.route("**/api/v1/model-capabilities?**", (route) =>
+      route.fulfill({
+        json: {
+          items: [],
+          catalogDigest: "a".repeat(64),
+          catalogRevision: `mcat_${"a".repeat(64)}`,
+          catalogStatus: { state: "PENDING" },
+        },
+      }),
+    );
+    await page.goto("/e2e/fixtures/impact.html?kind=provider");
+    await page
+      .getByRole("button", { name: "Модели аккаунта Учётная запись проверки" })
+      .click();
+    const dialog = page.getByRole("dialog", {
+      name: "Модели аккаунта Учётная запись проверки",
+    });
+    await expect(
+      dialog.getByText(
+        "Прямой запрос для этого профиля недоступен. Для настроенной модели используйте пробный запуск OpenCode.",
+      ),
+    ).toBeVisible();
+    await dialog.getByText(/Модель для проверки.*fixture-model/).click();
+    await expect(
+      dialog.getByRole("button", { name: "Проверить допуск модели" }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: "Проверить вызов модели" }),
+    ).toHaveCount(0);
+    expect(fixture.writes).toEqual([]);
+    expect(fixture.failures).toEqual([]);
+    await page.unrouteAll({ behavior: "wait" });
+  });
+}
+
 async function install(
   page: Page,
   failedDeletion = false,
   deferProviderSnapshot = false,
   creationCandidates?: ProviderDefinition[],
+  definitionProfile: Pick<ProviderDefinition, "key" | "modelProbeAvailable"> = {
+    key: "opencode-synthetic",
+  },
 ) {
   let account: ProviderAccount = {
     ref: "pacc_lifecycle",
     version: 7,
     maximumConcurrentExecutions: 10,
-    definitionKey: "opencode-synthetic",
+    definitionKey: definitionProfile.key,
     name: "Учётная запись проверки",
     externalAccountMasked: "fixture",
     state: "AUTHORIZED",
@@ -296,7 +408,8 @@ async function install(
   let sessionRequestRef = "";
   let platformCursor = 0;
   const providerDefinition: ProviderDefinition = {
-    key: "opencode-synthetic",
+    key: definitionProfile.key,
+    modelProbeAvailable: definitionProfile.modelProbeAvailable,
     name: "OpenAI",
     description: "Fixture",
     authorizationMethods: ["API_KEY"],
@@ -543,15 +656,19 @@ async function install(
         return;
       }
       if (url.pathname === `${prefix}/verification`) {
+        const probe = request.postDataJSON() as { modelId?: string } | null;
         account = {
           ...account,
-          version: account.version + 1,
+          version: probe?.modelId ? account.version : account.version + 1,
           verification: {
             ref: "verification_current",
             accountVersion: account.version,
             credentialRevision: 4,
             state: "PENDING",
-            scope: "CREDENTIALED_CATALOG_REACHABILITY",
+            scope: probe?.modelId
+              ? "MODEL_EXECUTION_PROBE"
+              : "CREDENTIALED_CATALOG_REACHABILITY",
+            modelId: probe?.modelId,
             requestedAt: "2026-09-06T00:00:01Z",
             safeReason: "VERIFICATION_PENDING",
           },
@@ -595,12 +712,16 @@ async function install(
         throw new Error("Provider realtime verification fixture is not ready");
       account = {
         ...account,
-        version: account.version + 1,
+        version: account.verification.modelId
+          ? account.version
+          : account.version + 1,
         verification: {
           ...account.verification,
           state: "VERIFIED",
           completedAt: "2026-09-06T00:01:00Z",
-          safeReason: "CREDENTIAL_REACHABILITY_VERIFIED",
+          safeReason: account.verification.modelId
+            ? "MODEL_PROBE_VERIFIED"
+            : "CREDENTIAL_REACHABILITY_VERIFIED",
         },
       };
       platformCursor += 1;

@@ -111,6 +111,12 @@ func modelCatalogStatusView(status *cp.ProviderModelCatalogStatus, accountScoped
 	case cp.ProviderModelCatalogSource_PROVIDER_MODEL_CATALOG_SOURCE_REMOTE_API:
 		value := generated.ProviderModelCatalogStatusSource("REMOTE_API")
 		result.Source = &value
+	case cp.ProviderModelCatalogSource_PROVIDER_MODEL_CATALOG_SOURCE_MODEL_PROBE:
+		value := generated.ProviderModelCatalogStatusSource("MODEL_PROBE")
+		result.Source = &value
+	case cp.ProviderModelCatalogSource_PROVIDER_MODEL_CATALOG_SOURCE_COMBINED:
+		value := generated.ProviderModelCatalogStatusSource("COMBINED")
+		result.Source = &value
 	default:
 		return nil, false
 	}

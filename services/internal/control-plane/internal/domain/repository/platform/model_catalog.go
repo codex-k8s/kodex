@@ -14,6 +14,7 @@ const ProviderModelCatalogOperation = "platform.provider-accounts.model-catalog.
 // ProviderModelCatalogTask is an owner-claimed catalog observation pinned to organization, account version, provider, exact credential descriptor and revision, claimant, fence, generation, request digest and expiry. Credential is a descriptor, not raw authorization material.
 // ProviderModelCatalogTask — захваченное владельцем наблюдение каталога, закреплённое за организацией, версией аккаунта, провайдером, точным дескриптором и ревизией реквизита, исполнителем, барьером, поколением, дайджестом запроса и сроком. Credential является дескриптором, а не исходным материалом авторизации.
 type ProviderModelCatalogTask struct {
+	ProbeModelID, ProbeConfigurationDigest                 string
 	Ref, OrganizationID, AccountRef, ProviderDefinitionKey string
 	AccountVersion                                         int64
 	CredentialRef                                          string

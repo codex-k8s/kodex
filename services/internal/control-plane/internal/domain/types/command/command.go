@@ -1464,6 +1464,7 @@ type ScheduleInput struct {
 // materializer и credentials с optional препятствиями и выбранными queued runs. UserCode и
 // verification metadata чувствительны; форма сырой API key не хранит и аутентификацию не выполняет.
 type ProviderAccountInput struct {
+	ProbeModelID                                                           string `json:",omitempty"`
 	MaximumConcurrentExecutions                                            int32
 	SelectedRunRefs                                                        []string
 	BlockersDigest                                                         string

@@ -1972,6 +1972,15 @@ paths:
           { $ref: "#/components/parameters/IdempotencyKey" },
           { $ref: "#/components/parameters/CsrfToken" },
         ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [modelId]
+              properties:
+                modelId: { type: string, minLength: 1, maxLength: 128 }
       responses:
         "200":
           description: Создана или прочитана проверка текущего API-подключения; результат приходит через account readback
@@ -16233,7 +16242,7 @@ components:
         state: { type: string, enum: [PENDING, READY, FAILED, EXPIRED] }
         observedAt: { $ref: "#/components/schemas/Timestamp" }
         expiresAt: { $ref: "#/components/schemas/Timestamp" }
-        source: { type: string, enum: [REMOTE_API] }
+        source: { type: string, enum: [REMOTE_API, MODEL_PROBE, COMBINED] }
         failure:
           {
             type: string,
@@ -16256,6 +16265,9 @@ components:
           readinessBlockers,
         ]
       properties:
+        modelProbeAvailable:
+          type: boolean
+          description: Установленный и доступный профиль поддерживает прямую проверку модели. Отсутствие поля означает недоступность.
         managedBy: { type: string, enum: [git] }
         sourceRevision: { type: string, pattern: "^[a-f0-9]{40}$" }
         engineVersion: { type: string, enum: ["2.4.6"] }
@@ -21416,7 +21428,8 @@ components:
             maximum: 9007199254740991,
           }
         state: { type: string, enum: [PENDING, VERIFIED, FAILED, STALE] }
-        scope: { type: string, enum: [CREDENTIALED_CATALOG_REACHABILITY] }
+        scope: { type: string, enum: [CREDENTIALED_CATALOG_REACHABILITY, MODEL_EXECUTION_PROBE] }
+        modelId: { type: string, minLength: 1, maxLength: 128 }
         requestedAt: { $ref: "#/components/schemas/Timestamp" }
         completedAt: { $ref: "#/components/schemas/Timestamp" }
         safeReason:
@@ -21428,6 +21441,8 @@ components:
                 CREDENTIAL_REACHABILITY_VERIFIED,
                 CREDENTIAL_VERIFICATION_FAILED,
                 VERIFICATION_SOURCE_CHANGED,
+                MODEL_PROBE_VERIFIED,
+                MODEL_PROBE_FAILED,
               ],
           }
     ProviderAccountBlockerKind:

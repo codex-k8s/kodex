@@ -283,7 +283,19 @@ func (server *Server) VerifyProviderAccountAuthorization(w http.ResponseWriter, 
 	if !ok {
 		return
 	}
-	response, err := server.control.Command.VerifyProviderAccountAuthorization(r.Context(), &controlplanev1.VerifyProviderAccountAuthorizationRequest{Mutation: mutation, AccountRef: ref})
+	request := &controlplanev1.VerifyProviderAccountAuthorizationRequest{Mutation: mutation, AccountRef: ref}
+	if r.Body != nil && r.Body != http.NoBody {
+		body, ok := decodeJSON[generated.VerifyProviderAccountAuthorizationJSONRequestBody](w, r)
+		if !ok {
+			return
+		}
+		if !boundedModelText(body.ModelId, 128) {
+			writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
+			return
+		}
+		request.ModelId = body.ModelId
+	}
+	response, err := server.control.Command.VerifyProviderAccountAuthorization(r.Context(), request)
 	if err != nil {
 		writeRPCProblem(w, err)
 		return

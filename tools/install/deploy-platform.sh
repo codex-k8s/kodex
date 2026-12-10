@@ -970,11 +970,13 @@ EOF
 
 apply_workloads_after_authority() {
   ensure_email_projection_secret
-  # Все startup consumers начинают readback до ожидания активации control-plane.
+  # Фоновые consumers начинают authority readback вместе. Старый HTTP gateway
+  # не передаёт modelId, поэтому до смены owners платная проба недоступна.
   # Main role-image-builder сохраняет собственные readiness gates зависимостей.
 	apply_render workloads '
-    select(.kind == "Deployment" or
-      .kind == "DaemonSet" or .kind == "CronJob")
+    select(.kind == "Deployment" or .kind == "DaemonSet" or .kind == "CronJob") |
+    select(.kind != "Deployment" or .metadata.namespace != "kodex-system" or
+      (.metadata.name != "control-api-gateway" and .metadata.name != "staff-control-center"))
   '
   if [[ "$clamav_storage_profile" == node-local-rwo ]]; then
     kubectl --context "$context" -n "$namespace" rollout status deployment/clamav-egress-gateway --timeout=5m >/dev/null ||
@@ -987,6 +989,18 @@ apply_workloads_after_authority() {
   kubectl --context "$context" -n "$namespace" rollout status deployment/control-plane --timeout=15m >/dev/null ||
     fail 'control plane is unavailable before provider bootstrap'
   python3 "$repository_root/tools/install/provider-bootstrap.py" recover --context "$context" "${provider_arguments[@]}"
+  python3 -B "$repository_root/tools/install/provider_probe_rollout.py" owners --context "$context" --render "$render_file" ||
+    fail 'provider probe owner rollout is incomplete'
+  apply_render provider-probe-api '
+    select(.kind == "Deployment" and .metadata.namespace == "kodex-system" and .metadata.name == "control-api-gateway")
+  '
+  # Прежний gateway игнорирует тело этой команды. Новый клиент выпускается
+  # только после ухода всех таких Pod, включая уже исключённые из endpoints.
+  python3 -B "$repository_root/tools/install/provider_probe_rollout.py" gateway --context "$context" --render "$render_file" ||
+    fail 'provider probe gateway rollout is incomplete'
+  apply_render provider-probe-client '
+    select(.kind == "Deployment" and .metadata.namespace == "kodex-system" and .metadata.name == "staff-control-center")
+  '
   for dependency in egress-gateway kodex-image-registry-promotion; do
     kubectl --context "$context" -n "$namespace" rollout status "deployment/$dependency" \
       --timeout=15m >/dev/null || fail "release materializer dependency failed: $dependency"

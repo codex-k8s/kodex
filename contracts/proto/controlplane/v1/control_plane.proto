@@ -7026,6 +7026,8 @@ message ProviderDefinition {
   string managed_by = 12;
   string source_revision = 13;
   string engine_version = 14;
+  // Допуск прямой проверки по установленному профилю. Право на аккаунт проверяется отдельно.
+  bool model_probe_available = 15;
 }
 message ListProviderDefinitionsRequest {
   PageRequest page = 1;
@@ -7238,6 +7240,8 @@ enum ProviderAccountVerificationState {
 enum ProviderAccountVerificationScope {
   PROVIDER_ACCOUNT_VERIFICATION_SCOPE_UNSPECIFIED = 0;
   PROVIDER_ACCOUNT_VERIFICATION_SCOPE_CREDENTIALED_CATALOG_REACHABILITY = 1;
+  // Минимальный модельный вызов для одного установленного ID.
+  PROVIDER_ACCOUNT_VERIFICATION_SCOPE_MODEL_EXECUTION_PROBE = 2;
 }
 
 message ProviderAccountVerification {
@@ -7249,6 +7253,8 @@ message ProviderAccountVerification {
   google.protobuf.Timestamp requested_at = 6;
   google.protobuf.Timestamp completed_at = 7;
   string safe_reason = 8;
+  // Установленный ID при проверке MODEL_EXECUTION_PROBE. Пусто при чтении каталога.
+  string model_id = 9;
 }
 
 message ProviderAccountBlocker {
@@ -7443,6 +7449,8 @@ message RefreshProviderAccountAuthorizationResponse {
 message VerifyProviderAccountAuthorizationRequest {
   MutationContext mutation = 1;
   string account_ref = 2;
+  // Присутствие ID означает явно запрошенный модельный вызов на указанном аккаунте.
+  string model_id = 3;
 }
 message VerifyProviderAccountAuthorizationResponse {
   ProviderAccount account = 1;
@@ -9126,6 +9134,10 @@ enum ProviderModelCatalogSource {
   PROVIDER_MODEL_CATALOG_SOURCE_REMOTE_API = 1;
   reserved 2;
   reserved "PROVIDER_MODEL_CATALOG_SOURCE_REMOTE_CODEX";
+  // Успешный запрос к одной модели по установленному маршруту.
+  PROVIDER_MODEL_CATALOG_SOURCE_MODEL_PROBE = 3;
+  // Сводная проекция свежего списка и отдельных проб. Broker не выдаёт этот источник.
+  PROVIDER_MODEL_CATALOG_SOURCE_COMBINED = 4;
 }
 
 enum ProviderModelCatalogFailure {
@@ -9218,6 +9230,10 @@ message ObserveProviderModelCatalogRequest {
   ProviderAuthorizationMethod authorization_method = 10;
   google.protobuf.Timestamp expires_at = 11;
   string provider_definition_key = 12;
+  // Точный установленный ID при явной проверке модели, иначе пусто.
+  string probe_model_id = 13;
+  // SHA-256 действующего дескриптора маршрута, закреплённый при подтверждении пробы.
+  string probe_configuration_sha256 = 14;
 }
 
 message ObserveProviderModelCatalogResponse {

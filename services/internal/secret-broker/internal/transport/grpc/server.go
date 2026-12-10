@@ -165,7 +165,7 @@ type ProviderCredentialMaterializer interface {
 	// not an arbitrary caller-selected provider URL or credential body.
 	// ObserveModelCatalogForDefinition запрашивает настроенный catalog method по точным account/credential descriptor,
 	// не произвольному provider URL или credential body caller.
-	ObserveModelCatalogForDefinition(context.Context, string, kubernetesstore.ProviderCredentialDescriptor, string, string) (providercredential.ModelCatalog, error)
+	ObserveProviderModels(context.Context, string, kubernetesstore.ProviderCredentialDescriptor, string, string, string, string) (providercredential.ModelCatalog, error)
 }
 
 // Option configures a server during trusted composition; it is not a runtime mutation or authorization API.

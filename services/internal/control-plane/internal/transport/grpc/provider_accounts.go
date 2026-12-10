@@ -86,7 +86,7 @@ func (server *Server) VerifyProviderAccountAuthorization(
 	ctx context.Context,
 	request *controlplanev1.VerifyProviderAccountAuthorizationRequest,
 ) (*controlplanev1.VerifyProviderAccountAuthorizationResponse, error) {
-	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_VerifyProviderAccountAuthorization_FullMethodName, command.VerifyProviderAuthorization, request.GetMutation(), command.ProviderAccountInput{AccountRef: request.GetAccountRef()}, func(result command.Result) *controlplanev1.VerifyProviderAccountAuthorizationResponse {
+	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_VerifyProviderAccountAuthorization_FullMethodName, command.VerifyProviderAuthorization, request.GetMutation(), command.ProviderAccountInput{AccountRef: request.GetAccountRef(), ProbeModelID: request.GetModelId()}, func(result command.Result) *controlplanev1.VerifyProviderAccountAuthorizationResponse {
 		return &controlplanev1.VerifyProviderAccountAuthorizationResponse{Account: castProviderAccount(*result.ProviderAccount)}
 	})
 }

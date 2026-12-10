@@ -43,7 +43,11 @@ import type {
 } from "@/shared/ui/async-entity-picker";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
-import { loadProviderAccount, loadProviderDefinitions } from "./api";
+import {
+  loadExactProviderDefinition,
+  loadProviderAccount,
+  loadProviderDefinitions,
+} from "./api";
 import ProviderUsageDetails from "./ProviderUsageDetails.vue";
 import ProviderAccountConcurrencySettings from "./ProviderAccountConcurrencySettings.vue";
 import ProviderAccountLifecyclePanel from "./ProviderAccountLifecyclePanel.vue";
@@ -113,6 +117,36 @@ const currentOffersAccount = computed(() => {
         selected)
     : undefined;
 });
+const offersDefinitionKey = computed(
+  () => currentOffersAccount.value?.definitionKey,
+);
+const listedOffersDefinition = computed(() =>
+  definitions.value.find((item) => item.key === offersDefinitionKey.value),
+);
+const fetchedOffersDefinition = ref<ProviderDefinition>();
+const currentOffersDefinition = computed(
+  () => listedOffersDefinition.value ?? fetchedOffersDefinition.value,
+);
+watch(
+  [offersDefinitionKey, listedOffersDefinition],
+  async ([key, listed], _previous, onCleanup) => {
+    fetchedOffersDefinition.value = undefined;
+    if (!key || listed) return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    try {
+      const definition = await loadExactProviderDefinition(
+        key,
+        controller.signal,
+      );
+      if (!controller.signal.aborted)
+        fetchedOffersDefinition.value = definition;
+    } catch {
+      // При недоступном определении действие остаётся скрытым.
+    }
+  },
+  { immediate: true, flush: "sync" },
+);
 const authorizationRecoveryPending = ref(false);
 const authorizationMethod = ref<ProviderAuthorizationMethod>("DEVICE_CODE");
 const apiKey = ref("");
@@ -370,33 +404,18 @@ async function openConfiguredDefinition(key: string): Promise<void> {
   configuredDefinitionMissing.value = false;
   localProblem.value = undefined;
   try {
-    let cursor: string | undefined;
-    for (let scanned = 0; scanned < 4096; ) {
-      const page = await loadProviderDefinitions(
-        key,
-        cursor,
-        controller.signal,
-        100,
-      );
-      if (
-        controller.signal.aborted ||
-        !pageAllowsAccountCreation(pageNextActions.value)
-      )
-        return;
-      const definition = page.items.find((item) => item.key === key);
-      if (definition?.available) {
-        openCreate(definition);
-        return;
-      }
-      if (
-        definition ||
-        !page.nextPageToken ||
-        page.nextPageToken === cursor ||
-        !page.items.length
-      )
-        break;
-      scanned += page.items.length;
-      cursor = page.nextPageToken;
+    const definition = await loadExactProviderDefinition(
+      key,
+      controller.signal,
+    );
+    if (
+      controller.signal.aborted ||
+      !pageAllowsAccountCreation(pageNextActions.value)
+    )
+      return;
+    if (definition?.available) {
+      openCreate(definition);
+      return;
     }
     configuredDefinitionMissing.value = true;
   } catch (error) {
@@ -445,6 +464,20 @@ function checkAuthorization(account: ProviderAccount): void {
     return;
   openAuthorization(account);
   void refreshAuthorization();
+}
+
+function probeModel(account: ProviderAccount, modelId: string): void {
+  const definition = currentOffersDefinition.value;
+  if (
+    definition?.key !== account.definitionKey ||
+    definition.modelProbeAvailable !== true ||
+    !accountAllows(account, "REFRESH_AUTHORIZATION") ||
+    account.verification?.state === "PENDING" ||
+    busyRefs.value.includes(account.ref)
+  )
+    return;
+  openAuthorization(account);
+  void runAuthorizationAction((current) => store.verifyModel(current, modelId));
 }
 
 function closeAuthorization(): void {
@@ -1034,8 +1067,12 @@ onBeforeUnmount(() => {
         :can-verify-account="
           accountAllows(currentOffersAccount, 'REFRESH_AUTHORIZATION')
         "
+        :model-probe-available="
+          currentOffersDefinition?.modelProbeAvailable === true
+        "
         :verification="currentOffersAccount.verification"
         @verify-account="checkAuthorization(currentOffersAccount)"
+        @probe-model="probeModel(currentOffersAccount, $event)"
       />
     </ModalDialog>
 
@@ -1143,7 +1180,14 @@ onBeforeUnmount(() => {
             )
           }}
         </p>
-        <p>{{ $t("providerLifecycle.verificationScope") }}</p>
+        <p v-if="authorizationAccount.verification.modelId">
+          {{
+            $t("providerLifecycle.modelProbeScope", {
+              model: authorizationAccount.verification.modelId,
+            })
+          }}
+        </p>
+        <p v-else>{{ $t("providerLifecycle.verificationScope") }}</p>
         <span
           >{{ $t("providerLifecycle.requested") }}:
           <time :datetime="authorizationAccount.verification.requestedAt">{{

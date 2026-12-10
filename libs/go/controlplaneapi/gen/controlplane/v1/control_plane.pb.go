@@ -5321,6 +5321,8 @@ type ProviderAccountVerificationScope int32
 const (
 	ProviderAccountVerificationScope_PROVIDER_ACCOUNT_VERIFICATION_SCOPE_UNSPECIFIED                       ProviderAccountVerificationScope = 0
 	ProviderAccountVerificationScope_PROVIDER_ACCOUNT_VERIFICATION_SCOPE_CREDENTIALED_CATALOG_REACHABILITY ProviderAccountVerificationScope = 1
+	// Минимальный модельный вызов для одного установленного ID.
+	ProviderAccountVerificationScope_PROVIDER_ACCOUNT_VERIFICATION_SCOPE_MODEL_EXECUTION_PROBE ProviderAccountVerificationScope = 2
 )
 
 // Enum value maps for ProviderAccountVerificationScope.
@@ -5328,10 +5330,12 @@ var (
 	ProviderAccountVerificationScope_name = map[int32]string{
 		0: "PROVIDER_ACCOUNT_VERIFICATION_SCOPE_UNSPECIFIED",
 		1: "PROVIDER_ACCOUNT_VERIFICATION_SCOPE_CREDENTIALED_CATALOG_REACHABILITY",
+		2: "PROVIDER_ACCOUNT_VERIFICATION_SCOPE_MODEL_EXECUTION_PROBE",
 	}
 	ProviderAccountVerificationScope_value = map[string]int32{
 		"PROVIDER_ACCOUNT_VERIFICATION_SCOPE_UNSPECIFIED":                       0,
 		"PROVIDER_ACCOUNT_VERIFICATION_SCOPE_CREDENTIALED_CATALOG_REACHABILITY": 1,
+		"PROVIDER_ACCOUNT_VERIFICATION_SCOPE_MODEL_EXECUTION_PROBE":             2,
 	}
 )
 
@@ -7597,6 +7601,10 @@ type ProviderModelCatalogSource int32
 const (
 	ProviderModelCatalogSource_PROVIDER_MODEL_CATALOG_SOURCE_UNSPECIFIED ProviderModelCatalogSource = 0
 	ProviderModelCatalogSource_PROVIDER_MODEL_CATALOG_SOURCE_REMOTE_API  ProviderModelCatalogSource = 1
+	// Успешный запрос к одной модели по установленному маршруту.
+	ProviderModelCatalogSource_PROVIDER_MODEL_CATALOG_SOURCE_MODEL_PROBE ProviderModelCatalogSource = 3
+	// Сводная проекция свежего списка и отдельных проб. Broker не выдаёт этот источник.
+	ProviderModelCatalogSource_PROVIDER_MODEL_CATALOG_SOURCE_COMBINED ProviderModelCatalogSource = 4
 )
 
 // Enum value maps for ProviderModelCatalogSource.
@@ -7604,10 +7612,14 @@ var (
 	ProviderModelCatalogSource_name = map[int32]string{
 		0: "PROVIDER_MODEL_CATALOG_SOURCE_UNSPECIFIED",
 		1: "PROVIDER_MODEL_CATALOG_SOURCE_REMOTE_API",
+		3: "PROVIDER_MODEL_CATALOG_SOURCE_MODEL_PROBE",
+		4: "PROVIDER_MODEL_CATALOG_SOURCE_COMBINED",
 	}
 	ProviderModelCatalogSource_value = map[string]int32{
 		"PROVIDER_MODEL_CATALOG_SOURCE_UNSPECIFIED": 0,
 		"PROVIDER_MODEL_CATALOG_SOURCE_REMOTE_API":  1,
+		"PROVIDER_MODEL_CATALOG_SOURCE_MODEL_PROBE": 3,
+		"PROVIDER_MODEL_CATALOG_SOURCE_COMBINED":    4,
 	}
 )
 
@@ -64798,8 +64810,10 @@ type ProviderDefinition struct {
 	ManagedBy            string                        `protobuf:"bytes,12,opt,name=managed_by,json=managedBy,proto3" json:"managed_by,omitempty"`
 	SourceRevision       string                        `protobuf:"bytes,13,opt,name=source_revision,json=sourceRevision,proto3" json:"source_revision,omitempty"`
 	EngineVersion        string                        `protobuf:"bytes,14,opt,name=engine_version,json=engineVersion,proto3" json:"engine_version,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Допуск прямой проверки по установленному профилю. Право на аккаунт проверяется отдельно.
+	ModelProbeAvailable bool `protobuf:"varint,15,opt,name=model_probe_available,json=modelProbeAvailable,proto3" json:"model_probe_available,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ProviderDefinition) Reset() {
@@ -64928,6 +64942,13 @@ func (x *ProviderDefinition) GetEngineVersion() string {
 		return x.EngineVersion
 	}
 	return ""
+}
+
+func (x *ProviderDefinition) GetModelProbeAvailable() bool {
+	if x != nil {
+		return x.ModelProbeAvailable
+	}
+	return false
 }
 
 type ListProviderDefinitionsRequest struct {
@@ -66348,8 +66369,10 @@ type ProviderAccountVerification struct {
 	RequestedAt        *timestamppb.Timestamp           `protobuf:"bytes,6,opt,name=requested_at,json=requestedAt,proto3" json:"requested_at,omitempty"`
 	CompletedAt        *timestamppb.Timestamp           `protobuf:"bytes,7,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
 	SafeReason         string                           `protobuf:"bytes,8,opt,name=safe_reason,json=safeReason,proto3" json:"safe_reason,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Установленный ID при проверке MODEL_EXECUTION_PROBE. Пусто при чтении каталога.
+	ModelId       string `protobuf:"bytes,9,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ProviderAccountVerification) Reset() {
@@ -66434,6 +66457,13 @@ func (x *ProviderAccountVerification) GetCompletedAt() *timestamppb.Timestamp {
 func (x *ProviderAccountVerification) GetSafeReason() string {
 	if x != nil {
 		return x.SafeReason
+	}
+	return ""
+}
+
+func (x *ProviderAccountVerification) GetModelId() string {
+	if x != nil {
+		return x.ModelId
 	}
 	return ""
 }
@@ -67730,9 +67760,11 @@ func (x *RefreshProviderAccountAuthorizationResponse) GetAccount() *ProviderAcco
 }
 
 type VerifyProviderAccountAuthorizationRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mutation      *MutationContext       `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
-	AccountRef    string                 `protobuf:"bytes,2,opt,name=account_ref,json=accountRef,proto3" json:"account_ref,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Mutation   *MutationContext       `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
+	AccountRef string                 `protobuf:"bytes,2,opt,name=account_ref,json=accountRef,proto3" json:"account_ref,omitempty"`
+	// Присутствие ID означает явно запрошенный модельный вызов на указанном аккаунте.
+	ModelId       string `protobuf:"bytes,3,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -67777,6 +67809,13 @@ func (x *VerifyProviderAccountAuthorizationRequest) GetMutation() *MutationConte
 func (x *VerifyProviderAccountAuthorizationRequest) GetAccountRef() string {
 	if x != nil {
 		return x.AccountRef
+	}
+	return ""
+}
+
+func (x *VerifyProviderAccountAuthorizationRequest) GetModelId() string {
+	if x != nil {
+		return x.ModelId
 	}
 	return ""
 }
@@ -84280,8 +84319,12 @@ type ObserveProviderModelCatalogRequest struct {
 	AuthorizationMethod   ProviderAuthorizationMethod   `protobuf:"varint,10,opt,name=authorization_method,json=authorizationMethod,proto3,enum=controlplane.v1.ProviderAuthorizationMethod" json:"authorization_method,omitempty"`
 	ExpiresAt             *timestamppb.Timestamp        `protobuf:"bytes,11,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	ProviderDefinitionKey string                        `protobuf:"bytes,12,opt,name=provider_definition_key,json=providerDefinitionKey,proto3" json:"provider_definition_key,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Точный установленный ID при явной проверке модели, иначе пусто.
+	ProbeModelId string `protobuf:"bytes,13,opt,name=probe_model_id,json=probeModelId,proto3" json:"probe_model_id,omitempty"`
+	// SHA-256 действующего дескриптора маршрута, закреплённый при подтверждении пробы.
+	ProbeConfigurationSha256 string `protobuf:"bytes,14,opt,name=probe_configuration_sha256,json=probeConfigurationSha256,proto3" json:"probe_configuration_sha256,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *ObserveProviderModelCatalogRequest) Reset() {
@@ -84394,6 +84437,20 @@ func (x *ObserveProviderModelCatalogRequest) GetExpiresAt() *timestamppb.Timesta
 func (x *ObserveProviderModelCatalogRequest) GetProviderDefinitionKey() string {
 	if x != nil {
 		return x.ProviderDefinitionKey
+	}
+	return ""
+}
+
+func (x *ObserveProviderModelCatalogRequest) GetProbeModelId() string {
+	if x != nil {
+		return x.ProbeModelId
+	}
+	return ""
+}
+
+func (x *ObserveProviderModelCatalogRequest) GetProbeConfigurationSha256() string {
+	if x != nil {
+		return x.ProbeConfigurationSha256
 	}
 	return ""
 }
@@ -105246,7 +105303,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
 	"value_type\x18\x02 \x01(\tR\tvalueType\x12 \n" +
-	"\vdescription\x18\x03 \x01(\tR\vdescription\"\xe4\x04\n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\"\x98\x05\n" +
 	"\x12ProviderDefinition\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -105263,7 +105320,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\n" +
 	"managed_by\x18\f \x01(\tR\tmanagedBy\x12'\n" +
 	"\x0fsource_revision\x18\r \x01(\tR\x0esourceRevision\x12%\n" +
-	"\x0eengine_version\x18\x0e \x01(\tR\rengineVersion\"h\n" +
+	"\x0eengine_version\x18\x0e \x01(\tR\rengineVersion\x122\n" +
+	"\x15model_probe_available\x18\x0f \x01(\bR\x13modelProbeAvailable\"h\n" +
 	"\x1eListProviderDefinitionsRequest\x120\n" +
 	"\x04page\x18\x01 \x01(\v2\x1c.controlplane.v1.PageRequestR\x04page\x12\x14\n" +
 	"\x05query\x18\x02 \x01(\tR\x05query\"\x97\x01\n" +
@@ -105394,7 +105452,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\frequested_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\vrequestedAt\x12=\n" +
 	"\fcompleted_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\vcompletedAt\x12\x1f\n" +
 	"\vsafe_reason\x18\b \x01(\tR\n" +
-	"safeReason\"\xba\x03\n" +
+	"safeReason\"\xd5\x03\n" +
 	"\x1bProviderAccountVerification\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12'\n" +
 	"\x0faccount_version\x18\x02 \x01(\x03R\x0eaccountVersion\x12/\n" +
@@ -105404,7 +105462,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\frequested_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\vrequestedAt\x12=\n" +
 	"\fcompleted_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\vcompletedAt\x12\x1f\n" +
 	"\vsafe_reason\x18\b \x01(\tR\n" +
-	"safeReason\"\xd9\x01\n" +
+	"safeReason\x12\x19\n" +
+	"\bmodel_id\x18\t \x01(\tR\amodelId\"\xd9\x01\n" +
 	"\x16ProviderAccountBlocker\x12?\n" +
 	"\x04kind\x18\x01 \x01(\x0e2+.controlplane.v1.ProviderAccountBlockerKindR\x04kind\x12\x10\n" +
 	"\x03ref\x18\x02 \x01(\tR\x03ref\x12\x18\n" +
@@ -105514,11 +105573,12 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\vaccount_ref\x18\x02 \x01(\tR\n" +
 	"accountRef\"i\n" +
 	"+RefreshProviderAccountAuthorizationResponse\x12:\n" +
-	"\aaccount\x18\x01 \x01(\v2 .controlplane.v1.ProviderAccountR\aaccount\"\x8a\x01\n" +
+	"\aaccount\x18\x01 \x01(\v2 .controlplane.v1.ProviderAccountR\aaccount\"\xa5\x01\n" +
 	")VerifyProviderAccountAuthorizationRequest\x12<\n" +
 	"\bmutation\x18\x01 \x01(\v2 .controlplane.v1.MutationContextR\bmutation\x12\x1f\n" +
 	"\vaccount_ref\x18\x02 \x01(\tR\n" +
-	"accountRef\"h\n" +
+	"accountRef\x12\x19\n" +
+	"\bmodel_id\x18\x03 \x01(\tR\amodelId\"h\n" +
 	"*VerifyProviderAccountAuthorizationResponse\x12:\n" +
 	"\aaccount\x18\x01 \x01(\v2 .controlplane.v1.ProviderAccountR\aaccount\"\x8c\x01\n" +
 	"+ReauthorizeProviderAccountDeviceCodeRequest\x12<\n" +
@@ -106855,7 +106915,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\abinding\x18\x01 \x01(\v21.controlplane.v1.ProviderCredentialRenewalBindingR\abinding\x124\n" +
 	"\x16renewal_request_sha256\x18\x02 \x01(\tR\x14renewalRequestSha256\"R\n" +
 	"4ValidateProviderCredentialRenewalObservationResponse\x12\x1a\n" +
-	"\beligible\x18\x01 \x01(\bR\beligible\"\xf7\x04\n" +
+	"\beligible\x18\x01 \x01(\bR\beligible\"\xdb\x05\n" +
 	"\"ObserveProviderModelCatalogRequest\x12\x19\n" +
 	"\btask_ref\x18\x01 \x01(\tR\ataskRef\x12\x1f\n" +
 	"\vclaimant_id\x18\x02 \x01(\tR\n" +
@@ -106874,7 +106934,9 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	" \x01(\x0e2,.controlplane.v1.ProviderAuthorizationMethodR\x13authorizationMethod\x129\n" +
 	"\n" +
 	"expires_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x126\n" +
-	"\x17provider_definition_key\x18\f \x01(\tR\x15providerDefinitionKey\"\x8d\x03\n" +
+	"\x17provider_definition_key\x18\f \x01(\tR\x15providerDefinitionKey\x12$\n" +
+	"\x0eprobe_model_id\x18\r \x01(\tR\fprobeModelId\x12<\n" +
+	"\x1aprobe_configuration_sha256\x18\x0e \x01(\tR\x18probeConfigurationSha256\"\x8d\x03\n" +
 	"#ObserveProviderModelCatalogResponse\x12\x1f\n" +
 	"\vaccount_ref\x18\x01 \x01(\tR\n" +
 	"accountRef\x126\n" +
@@ -108988,10 +109050,11 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"+PROVIDER_ACCOUNT_VERIFICATION_STATE_PENDING\x10\x01\x120\n" +
 	",PROVIDER_ACCOUNT_VERIFICATION_STATE_VERIFIED\x10\x02\x12.\n" +
 	"*PROVIDER_ACCOUNT_VERIFICATION_STATE_FAILED\x10\x03\x12-\n" +
-	")PROVIDER_ACCOUNT_VERIFICATION_STATE_STALE\x10\x04*\xa2\x01\n" +
+	")PROVIDER_ACCOUNT_VERIFICATION_STATE_STALE\x10\x04*\xe1\x01\n" +
 	" ProviderAccountVerificationScope\x123\n" +
 	"/PROVIDER_ACCOUNT_VERIFICATION_SCOPE_UNSPECIFIED\x10\x00\x12I\n" +
-	"EPROVIDER_ACCOUNT_VERIFICATION_SCOPE_CREDENTIALED_CATALOG_REACHABILITY\x10\x01*\xa6\x01\n" +
+	"EPROVIDER_ACCOUNT_VERIFICATION_SCOPE_CREDENTIALED_CATALOG_REACHABILITY\x10\x01\x12=\n" +
+	"9PROVIDER_ACCOUNT_VERIFICATION_SCOPE_MODEL_EXECUTION_PROBE\x10\x02*\xa6\x01\n" +
 	"\x1bProviderAccountUsagePurpose\x12.\n" +
 	"*PROVIDER_ACCOUNT_USAGE_PURPOSE_UNSPECIFIED\x10\x00\x12,\n" +
 	"(PROVIDER_ACCOUNT_USAGE_PURPOSE_CONFIGURE\x10\x01\x12)\n" +
@@ -109271,10 +109334,12 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	" EMAIL_EFFECT_OUTCOME_UNSPECIFIED\x10\x00\x12(\n" +
 	"$EMAIL_EFFECT_OUTCOME_UNKNOWN_OUTCOME\x10\x01\x12)\n" +
 	"%EMAIL_EFFECT_OUTCOME_EFFECT_CONFIRMED\x10\x02\x12,\n" +
-	"(EMAIL_EFFECT_OUTCOME_NO_EFFECT_CONFIRMED\x10\x03*\xab\x01\n" +
+	"(EMAIL_EFFECT_OUTCOME_NO_EFFECT_CONFIRMED\x10\x03*\x86\x02\n" +
 	"\x1aProviderModelCatalogSource\x12-\n" +
 	")PROVIDER_MODEL_CATALOG_SOURCE_UNSPECIFIED\x10\x00\x12,\n" +
-	"(PROVIDER_MODEL_CATALOG_SOURCE_REMOTE_API\x10\x01\"\x04\b\x02\x10\x02**PROVIDER_MODEL_CATALOG_SOURCE_REMOTE_CODEX*\x97\x02\n" +
+	"(PROVIDER_MODEL_CATALOG_SOURCE_REMOTE_API\x10\x01\x12-\n" +
+	")PROVIDER_MODEL_CATALOG_SOURCE_MODEL_PROBE\x10\x03\x12*\n" +
+	"&PROVIDER_MODEL_CATALOG_SOURCE_COMBINED\x10\x04\"\x04\b\x02\x10\x02**PROVIDER_MODEL_CATALOG_SOURCE_REMOTE_CODEX*\x97\x02\n" +
 	"\x1bProviderModelCatalogFailure\x12.\n" +
 	"*PROVIDER_MODEL_CATALOG_FAILURE_UNSPECIFIED\x10\x00\x12'\n" +
 	"#PROVIDER_MODEL_CATALOG_FAILURE_NONE\x10\x01\x12.\n" +
