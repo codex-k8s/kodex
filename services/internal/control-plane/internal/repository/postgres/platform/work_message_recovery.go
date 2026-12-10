@@ -32,6 +32,18 @@ var workMessageIdleCancelCandidates string
 //go:embed sql/work_message_idle_cancel_settle.sql
 var workMessageIdleCancelSettle string
 
+// workMessageUnissuedPumpFailureCandidates proves a failed preparation without a native writer on the exact continuation.
+// workMessageUnissuedPumpFailureCandidates подтверждает отказ подготовки без записывающего процесса в точном продолжении.
+//
+//go:embed sql/work_message_unissued_pump_failure_candidates.sql
+var workMessageUnissuedPumpFailureCandidates string
+
+// workMessageUnissuedPumpFailureSettle records the recipient failure without changing the address or payload identity.
+// workMessageUnissuedPumpFailureSettle фиксирует отказ адресата, сохраняя адресацию и идентификаторы сообщения.
+//
+//go:embed sql/work_message_unissued_pump_failure_settle.sql
+var workMessageUnissuedPumpFailureSettle string
+
 // workMessageIdleCancelGraceSeconds gives runtime polling and in-flight receipts time before an idle
 // cancellation loses the chance to settle through its normal owner path.
 // workMessageIdleCancelGraceSeconds оставляет исполнителю время на опрос и приём ожидаемой квитанции
@@ -69,6 +81,9 @@ func (repository *Repository) recoverIdleWorkMessages(ctx context.Context, tx pg
 	if err := settleIdleWorkMessageCancels(ctx, tx, current, limit); err != nil {
 		return err
 	}
+	if err := settleUnissuedWorkMessagePumpFailures(ctx, tx, current, limit); err != nil {
+		return err
+	}
 	candidates, err := listWorkMessageRecoveryCandidates(ctx, tx, workMessageRecoveryCandidates, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "native_version": runtimecontract.OpenCodeVersion, "limit": limit,
 	})
@@ -84,6 +99,42 @@ func (repository *Repository) recoverIdleWorkMessages(ctx context.Context, tx pg
 			if err := repository.recoverIdleWorkMessage(ctx, tx, current, candidate); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// settleUnissuedWorkMessagePumpFailures closes only deliveries that never gained execution authority.
+// It rereads after taking the dispatch lock. A paused or already rescheduled session retains its work.
+// settleUnissuedWorkMessagePumpFailures закрывает только доставки без выданного допуска исполнения.
+// После блокировки выдачи выполняется повторное чтение. Пауза или новый ход сохраняют ожидающую доставку.
+func settleUnissuedWorkMessagePumpFailures(ctx context.Context, tx pgx.Tx, current scope, limit int32) error {
+	args := pgx.StrictNamedArgs{"organization_id": current.organizationID, "delivery_ref": "", "limit": limit}
+	candidates, err := listWorkMessageRecoveryCandidates(ctx, tx, workMessageUnissuedPumpFailureCandidates, args)
+	if err != nil {
+		return err
+	}
+	args["limit"] = int32(1)
+	for _, candidate := range candidates {
+		allowed, err := workMessageRuntimeClaimAllowed(ctx, tx, candidate.sessionID)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			continue
+		}
+		args["delivery_ref"] = candidate.deliveryRef
+		confirmed, err := listWorkMessageRecoveryCandidates(ctx, tx, workMessageUnissuedPumpFailureCandidates, args)
+		if err != nil {
+			return err
+		}
+		if len(confirmed) == 0 {
+			continue
+		}
+		if _, err := tx.Exec(ctx, workMessageUnissuedPumpFailureSettle, pgx.StrictNamedArgs{
+			"organization_id": current.organizationID, "session_id": candidate.sessionID, "delivery_ref": candidate.deliveryRef,
+		}); err != nil {
+			return errs.ErrUnavailable
 		}
 	}
 	return nil
