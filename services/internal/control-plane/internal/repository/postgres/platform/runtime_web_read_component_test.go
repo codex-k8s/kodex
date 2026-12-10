@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // TestRuntimeWebReadAuthorityComponent verifies admission through an actual owner claim, live
@@ -112,6 +115,12 @@ func TestRuntimeWebReadAuthorityComponent(t *testing.T) {
 			}
 		})
 	}
+	t.Run("concurrent lease renew", func(t *testing.T) {
+		checkRuntimeWebReadLeaseUpdate(t, ctx, repository, authorizer, lease, digest, allowedURL, 30*time.Second, nil)
+	})
+	t.Run("concurrent lease expiry", func(t *testing.T) {
+		checkRuntimeWebReadLeaseUpdate(t, ctx, repository, authorizer, lease, digest, allowedURL, -time.Second, errs.ErrForbidden)
+	})
 	auditor := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{
 		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.tool-call.record",
 	}, "runtime-controller")
@@ -147,5 +156,138 @@ func TestRuntimeWebReadAuthorityComponent(t *testing.T) {
 	})
 	if err := service.AuthorizeRuntimeWebRead(ctx, authorizer, lease, digest, allowedURL); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("response after environment rebind: %v", err)
+	}
+}
+
+// webReadLeaseTrace observes the exact owner query and signals its first PostgreSQL backend
+// so the test can prove a real waiter before committing the conflicting lease update.
+// webReadLeaseTrace наблюдает точный запрос владельца и передаёт идентификатор первого соединения
+// PostgreSQL. Тест подтверждает ожидание блокировки до фиксации конкурирующего обновления аренды.
+type webReadLeaseTrace struct {
+	mu                  sync.Mutex
+	started             chan uint32
+	attempts, conflicts int
+}
+
+// webReadLeaseTraceKey tags the owner query context for exact serialization conflict accounting.
+// webReadLeaseTraceKey помечает контекст запроса владельца для точного подсчёта конфликтов сериализации.
+type webReadLeaseTraceKey struct{}
+
+// TraceQueryStart tags the named web authority SQL and reports the first backend without
+// blocking the query; later authorization attempts are counted under the same mutex.
+// TraceQueryStart помечает именованный SQL веб-допуска и сообщает первое соединение без блокировки
+// запроса. Следующие попытки допуска учитываются под тем же мьютексом.
+func (trace *webReadLeaseTrace) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if !strings.HasPrefix(data.SQL, "-- name: runtime_web_read__authority :one") {
+		return ctx
+	}
+	trace.mu.Lock()
+	trace.attempts++
+	if trace.attempts == 1 {
+		trace.started <- conn.PgConn().PID()
+	}
+	trace.mu.Unlock()
+	return context.WithValue(ctx, webReadLeaseTraceKey{}, true)
+}
+
+// TraceQueryEnd counts only a serialization conflict from the named web authority SQL.
+// TraceQueryEnd учитывает только конфликт сериализации именованного SQL веб-допуска.
+func (trace *webReadLeaseTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if matched, _ := ctx.Value(webReadLeaseTraceKey{}).(bool); matched {
+		recordReadSerializationConflict(&trace.mu, &trace.conflicts, data.Err)
+	}
+}
+
+// checkRuntimeWebReadLeaseUpdate holds an exact lease update until the web authorization is
+// waiting on its lock. A valid renewal must succeed on a fresh snapshot; committed expiry must
+// deny the same request. The test restores the disposable lease for the surrounding scenario.
+// checkRuntimeWebReadLeaseUpdate удерживает точное обновление аренды до ожидания блокировки
+// веб-допуском. Продление разрешает чтение на новом снимке, а фиксация истечения закрывает
+// тот же запрос. Тест восстанавливает тестовую аренду для последующих проверок.
+func checkRuntimeWebReadLeaseUpdate(t *testing.T, parent context.Context, repository *Repository,
+	authorizer value.Principal, lease command.LeaseInput, digest, rawURL string, expiresIn time.Duration, want error,
+) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	trace := &webReadLeaseTrace{started: make(chan uint32, 1)}
+	config := repository.pool.Config()
+	config.ConnConfig.Tracer = trace
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal("create disposable web authorization connection pool")
+	}
+	defer pool.Close()
+	readRepository := *repository
+	readRepository.pool = pool
+	service, err := serviceplatform.New(&readRepository)
+	if err != nil {
+		t.Fatal("create disposable web authorization service")
+	}
+	update, err := repository.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal("begin disposable lease update")
+	}
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.WithoutCancel(parent), time.Second)
+		defer stop()
+		if err := update.Rollback(cleanup); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+			t.Error("release disposable lease update lock")
+		}
+		if _, err := repository.pool.Exec(cleanup, queryAssistantCurrentConfigurationRestoreExpiry, lease.LeaseRef, time.Now().UTC().Add(30*time.Second)); err != nil {
+			t.Error("restore disposable lease expiry")
+		}
+	}()
+	var leaseID string
+	if err := update.QueryRow(ctx, queryAssistantLockedReadLeaseID, lease.LeaseRef).Scan(&leaseID); err != nil {
+		t.Fatal("resolve disposable web authorization lease")
+	}
+	if _, err := update.Exec(ctx, queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt, leaseID, time.Now().UTC().Add(expiresIn)); err != nil {
+		t.Fatal("hold exact disposable lease update")
+	}
+
+	completed := make(chan error, 1)
+	go func() {
+		completed <- service.AuthorizeRuntimeWebRead(ctx, authorizer, lease, digest, rawURL)
+	}()
+	var pid uint32
+	select {
+	case pid = <-trace.started:
+	case <-ctx.Done():
+		t.Fatal("web authorization did not reach the lease check")
+	}
+	wait := time.NewTicker(5 * time.Millisecond)
+	defer wait.Stop()
+	for {
+		var blocked bool
+		if err := repository.pool.QueryRow(ctx, queryWorkerGrantWaiting, pid).Scan(&blocked); err != nil {
+			t.Fatal("observe the blocked web authorization backend")
+		}
+		if blocked {
+			break
+		}
+		select {
+		case result := <-completed:
+			t.Fatalf("web authorization did not wait for the lease update: %v", result)
+		case <-ctx.Done():
+			t.Fatal("web authorization did not wait for the lease update")
+		case <-wait.C:
+		}
+	}
+	if err := update.Commit(ctx); err != nil {
+		t.Fatal("commit disposable lease update")
+	}
+	select {
+	case result := <-completed:
+		if !errors.Is(result, want) {
+			t.Fatalf("web authorization after committed lease update: want %v, got %v", want, result)
+		}
+	case <-ctx.Done():
+		t.Fatal("web authorization retry exceeded the request budget")
+	}
+	trace.mu.Lock()
+	defer trace.mu.Unlock()
+	if trace.attempts != 2 || trace.conflicts != 1 {
+		t.Fatalf("web authorization snapshot retry: attempts=%d conflicts=%d", trace.attempts, trace.conflicts)
 	}
 }

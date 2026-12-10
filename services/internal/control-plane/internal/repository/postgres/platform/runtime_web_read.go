@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"errors"
+	"net/url"
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
@@ -40,13 +41,28 @@ func (repository *Repository) AuthorizeRuntimeWebRead(ctx context.Context, princ
 		input.LeaseRef == "" || input.Fence == "" || input.Generation < 1 {
 		return errs.ErrInvalid
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	current, tx, err := repository.beginScopedTransaction(ctx, principal, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	_, err = retryAssistantLockedRead(ctx, func(attemptCtx context.Context) (struct{}, error) {
+		return struct{}{}, repository.authorizeRuntimeWebReadOnce(attemptCtx, principal, input, revisionDigest, target)
+	})
+	return err
+}
+
+// authorizeRuntimeWebReadOnce opens a fresh snapshot, locks the current lease and checks every
+// owner condition before committing a decision. A serialization conflict can retry only after
+// the locked read transaction has closed; no application state or network effect is created.
+// authorizeRuntimeWebReadOnce открывает новый снимок, блокирует текущую аренду и проверяет все
+// условия владельца перед фиксацией решения. Конфликт сериализации допускает повтор после
+// закрытия транзакции чтения с блокировкой. Состояние приложения не меняется, сетевых вызовов нет.
+func (repository *Repository) authorizeRuntimeWebReadOnce(ctx context.Context, principal value.Principal, input command.LeaseInput, revisionDigest string, target *url.URL) (resultErr error) {
+	current, err := repository.resolveScope(ctx, principal)
 	if err != nil {
 		return err
 	}
-	defer rollbackWorkMessageTx(ctx, tx)
+	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		return assistantLockedReadError(err, errs.ErrUnavailable)
+	}
+	defer rollbackAssistantLockedRead(ctx, tx, &resultErr)
 
 	fence := sha256.Sum256([]byte(input.Fence))
 	var actorID, actorRef, runRef, agentRef, projectID, projectRef string
@@ -63,7 +79,7 @@ func (repository *Repository) AuthorizeRuntimeWebRead(ctx context.Context, princ
 		return errs.ErrForbidden
 	}
 	if err != nil {
-		return errs.ErrUnavailable
+		return assistantLockedReadError(err, errs.ErrUnavailable)
 	}
 	if current.authorityProjectID != "" && current.authorityProjectID != projectID {
 		return errs.ErrForbidden
@@ -80,20 +96,20 @@ func (repository *Repository) AuthorizeRuntimeWebRead(ctx context.Context, princ
 	runAccessUntil, err := repository.requireAccessUntil(ctx, tx, current, "run.view",
 		entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "RUN", ResourceRef: runRef, ProjectRef: projectRef})
 	if err != nil {
-		return concealAccessDenial(err, errs.ErrForbidden)
+		return assistantLockedReadError(err, concealAccessDenial(err, errs.ErrForbidden))
 	}
 	agentAccessUntil, err := repository.requireAccessUntil(ctx, tx, current, "agent.launch",
 		entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "AGENT", ResourceRef: agentRef, ProjectRef: projectRef})
 	if err != nil {
-		return concealAccessDenial(err, errs.ErrForbidden)
+		return assistantLockedReadError(err, concealAccessDenial(err, errs.ErrForbidden))
 	}
 	now := time.Now()
 	if !now.Before(expiresAt) || (!runAccessUntil.IsZero() && !now.Before(runAccessUntil)) ||
 		(!agentAccessUntil.IsZero() && !now.Before(agentAccessUntil)) {
 		return errs.ErrForbidden
 	}
-	if tx.Commit(ctx) != nil {
-		return errs.ErrUnavailable
+	if err := tx.Commit(ctx); err != nil {
+		return assistantLockedReadError(err, errs.ErrUnavailable)
 	}
 	return nil
 }

@@ -51,4 +51,4 @@ WHERE lease.organization_id=@organization_id::uuid AND lease.ref=@lease_ref
   AND revision.safe_snapshot->>'assistantScope'='NONE' AND revision.safe_snapshot->>'agentRef'=agent.ref
   AND revision.safe_snapshot->>'runtimeProvider'='opencode'
   AND revision.safe_snapshot#>'{environmentPolicy,network}'=version.network_policy
-FOR SHARE OF lease NOWAIT;
+FOR SHARE OF lease;
