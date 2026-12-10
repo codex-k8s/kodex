@@ -50,11 +50,13 @@ FROM docker.io/library/node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039
 
 FROM docker.io/library/debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171 AS local-runtime
 
-# Явное включение libpcre2 обновляет уже установленную в pinned base библиотеку:
-# иначе установка новых инструментов оставляет её прежнюю уязвимую версию.
+# Установка инструментов не обновляет все библиотеки, уже внесённые базовым
+# образом. Берём исправленные пакеты APT, PAM, zlib и PCRE2 из репозиториев Debian.
 RUN set -eu; \
-	apt-get update; \
-	apt-get install -y --no-install-recommends bubblewrap ca-certificates git libpcre2-8-0 openssh-client tini; \
+	apt-get -o APT::Update::Error-Mode=any update; \
+	apt-get install -y --no-install-recommends \
+		apt libapt-pkg6.0 libpam-modules libpam-modules-bin libpam-runtime libpam0g zlib1g \
+		bubblewrap ca-certificates git libpcre2-8-0 openssh-client tini; \
 	groupadd --gid 10001 kodex; \
 	useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin kodex; \
 	mkdir -p /home/kodex /workspace /run/secrets/kodex/runtime/provider; \
