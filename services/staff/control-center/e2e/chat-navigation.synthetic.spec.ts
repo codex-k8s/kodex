@@ -316,6 +316,7 @@ async function installChatNavigationFixture(
     | "ACTIVITY"
     | "CONTINUATION"
     | "ASSISTANT"
+    | "ASSISTANT_STALE"
     | "RECIPE" = "NAVIGATION",
   finishedCoordinator = false,
 ) {
@@ -323,14 +324,18 @@ async function installChatNavigationFixture(
     scenario === "LAUNCH" || scenario === "ACTIVITY" || scenario === "RECIPE";
   const withActivity = scenario === "ACTIVITY";
   const withContinuation = scenario === "CONTINUATION";
-  const withAssistant = scenario === "ASSISTANT" || scenario === "RECIPE";
+  const withAssistant =
+    scenario === "ASSISTANT" ||
+    scenario === "ASSISTANT_STALE" ||
+    scenario === "RECIPE";
+  let projectEnvironmentReady = scenario !== "ASSISTANT_STALE";
   const projectAssistantAgent: Agent = {
     ...systemAgent,
     ref: `agent_${alpha.project.ref}`,
     projectRef: alpha.project.ref,
     name: `Помощник ${alpha.project.name}`,
     system: false,
-    nextActions: ["LAUNCH"],
+    nextActions: ["EDIT", "LAUNCH"],
   };
   const assistantConversations: AssistantConversation[] = (
     ["PROJECT", "SYSTEM"] as const
@@ -784,6 +789,16 @@ async function installChatNavigationFixture(
           ? {
               [`/api/v1/agents/${projectAssistantAgent.ref}`]:
                 projectAssistantAgent,
+              [`/api/v1/agents/${projectAssistantAgent.ref}/runtime-configuration`]:
+                {
+                  environmentBinding: { agentRef: projectAssistantAgent.ref },
+                  environment: {
+                    ready: projectEnvironmentReady,
+                    readinessBlockers: projectEnvironmentReady
+                      ? []
+                      : ["DEFAULT_ROLE_IMAGE_STALE"],
+                  },
+                },
             }
           : {}),
         "/api/v1/assistant-conversations": {
@@ -1112,6 +1127,9 @@ async function installChatNavigationFixture(
     },
     completeWork: () => {
       allFinished = true;
+    },
+    publishProjectEnvironment: () => {
+      projectEnvironmentReady = true;
     },
   };
 }
@@ -1931,6 +1949,39 @@ test("черновики помощников и открытые слева д�
   expect(errors).toEqual([]);
 });
 
+test("чат объясняет устаревшее окружение и сохраняет черновик до обновления", async ({
+  context,
+  page,
+}) => {
+  const { unexpected, publishProjectEnvironment } =
+    await installChatNavigationFixture(context, "ASSISTANT_STALE");
+  const projectPath = `/projects/${alpha.project.ref}/chats/assistant`;
+  const panel = page.locator(".assistant-drawer");
+  const draft = panel.locator('textarea[name="assistant-message"]');
+  const send = panel.getByRole("button", { name: "Отправить помощнику" });
+
+  await page.goto(projectPath);
+  await expect(
+    panel.getByText(/закреплённый базовый образ платформы устарел/i),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("button", { name: "Настроить помощника" }),
+  ).toBeVisible();
+  await draft.fill("Черновик до обновления среды");
+  await expect(send).toBeDisabled();
+  await draft.press("Control+Enter");
+  expect(unexpected).toEqual([]);
+
+  publishProjectEnvironment();
+  await page.reload();
+  await expect(
+    panel.getByText("Помощник Проекта готов к работе"),
+  ).toBeVisible();
+  await expect(draft).toHaveValue("Черновик до обновления среды");
+  await expect(send).toBeEnabled();
+  expect(unexpected).toEqual([]);
+});
+
 test("фактические возможности обоих помощников читаются в точной области", async ({
   context,
   page,
@@ -2049,6 +2100,18 @@ test("рецепт проектного помощника открываетс�
   await expect(
     dialog.getByText(coordinator.name, { exact: true }),
   ).toBeVisible();
+  const back = dialog.getByRole("button", { name: "Вернуться к диалогу" });
+  await back.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(review).toBeFocused();
+  await review.click();
+  await expect(back).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(back).not.toBeFocused();
+  await expect(dialog.locator(":focus")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(review).toBeFocused();
   expect(launches).toEqual([]);
   expect(unexpected).toEqual([]);
   expect(errors).toEqual([]);

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { createRuntimeResourceCatalogs } from "@/features/runtime/resource-catalog-api";
+import { environmentReadinessMessage } from "@/features/runtime/environment-readiness-message";
 import {
   Activity,
   Check,
@@ -82,6 +83,7 @@ import {
   operationTargetLabel,
 } from "@/features/assistant/model";
 import { useAssistantStore } from "@/features/assistant/store";
+import { readProjectAssistantEnvironment } from "@/features/assistant/api";
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
 import { createAssistantTranscriptSubscriptions } from "@/features/assistant/transcript-subscriptions";
@@ -123,6 +125,7 @@ import type {
   RunEvent,
   AssistantScope,
   AssistantTurn,
+  RuntimeEnvironmentSet,
 } from "@/shared/api/generated/openapi/types.gen";
 import { getAgent } from "@/shared/api/generated/openapi/sdk.gen";
 import { requestSignal } from "@/shared/api/client";
@@ -501,12 +504,58 @@ const activeSettingsCanEdit = computed(() =>
     ? Boolean(store.projectAssistantAgent?.nextActions.includes("EDIT"))
     : Boolean(store.assistant?.nextActions.includes("EDIT")),
 );
+const projectEnvironment = ref<RuntimeEnvironmentSet>();
+const projectEnvironmentProblem = ref<AppProblem>();
+const projectEnvironmentRetry = ref(0);
+const projectEnvironmentProfile = computed(() => {
+  const profile = store.projectAssistant;
+  const agent = store.projectAssistantAgent;
+  if (
+    !open.value ||
+    !props.live ||
+    !draftOwner() ||
+    store.assistantScope !== "PROJECT" ||
+    profile?.projectRef !== props.projectRef ||
+    profile?.state !== "ACTIVE" ||
+    agent?.ref !== profile.agentRef ||
+    agent.projectRef !== profile.projectRef ||
+    !agent.enabled ||
+    !agent.runtimeReady ||
+    !agent.nextActions.includes("LAUNCH")
+  )
+    return undefined;
+  // Перечитать окружение и при обновлении сведений о сотруднике через realtime.
+  return { profile };
+});
+watch(
+  [projectEnvironmentProfile, projectEnvironmentRetry],
+  async ([target], _, onCleanup) => {
+    projectEnvironment.value = undefined;
+    projectEnvironmentProblem.value = undefined;
+    if (!target) return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    try {
+      const environment = await readProjectAssistantEnvironment(
+        target.profile,
+        controller.signal,
+      );
+      if (!controller.signal.aborted) projectEnvironment.value = environment;
+    } catch (error) {
+      if (!controller.signal.aborted)
+        projectEnvironmentProblem.value = asProblem(error);
+    }
+  },
+  { immediate: true },
+);
+const projectEnvironmentChecking = computed(
+  () =>
+    Boolean(projectEnvironmentProfile.value) &&
+    !projectEnvironment.value &&
+    !projectEnvironmentProblem.value,
+);
 const projectAssistantCanRun = computed(() =>
-  Boolean(
-    store.projectAssistantAgent?.enabled &&
-    store.projectAssistantAgent.runtimeReady &&
-    store.projectAssistantAgent.nextActions.includes("LAUNCH"),
-  ),
+  Boolean(projectEnvironmentProfile.value && projectEnvironment.value?.ready),
 );
 const openPlanRef = ref<string>();
 const activeView = ref<"CHAT" | "ACTIVITY">("CHAT");
@@ -710,7 +759,9 @@ const assistantRuntimeState = computed(() =>
   store.assistantScope === "PROJECT"
     ? projectAssistantCanRun.value
       ? "READY"
-      : "NOT_CONFIGURED"
+      : projectEnvironmentChecking.value
+        ? "RECOVERING"
+        : "NOT_CONFIGURED"
     : store.assistant
       ? assistantEffectiveRuntimeState(store.assistant)
       : "RECOVERING",
@@ -760,11 +811,13 @@ const assistantReadinessLabel = computed(() =>
     : providerAccountRequired.value
       ? t("assistant.providerAccountRequired")
       : store.assistantScope === "PROJECT"
-        ? t(
-            projectAssistantCanRun.value
-              ? "assistant.projectProfile.ready"
-              : "assistant.projectProfile.needsSetupBadge",
-          )
+        ? projectEnvironmentChecking.value
+          ? t("common.loading")
+          : t(
+              projectAssistantCanRun.value
+                ? "assistant.projectProfile.ready"
+                : "assistant.projectProfile.needsSetupBadge",
+            )
         : store.assistant?.readinessSummary,
 );
 const canCreateConversation = computed(() =>
@@ -1787,6 +1840,23 @@ async function closePlan(): Promise<void> {
   if (trigger?.isConnected) trigger.focus();
 }
 
+function handlePlanDialogKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape") {
+    event.stopPropagation();
+    void closePlan();
+    return;
+  }
+  if (event.key !== "Tab" || !planDialog.value) return;
+  const target = trappedFocusTarget(
+    focusableElements(planDialog.value),
+    document.activeElement,
+    event.shiftKey,
+  );
+  if (!target) return;
+  event.preventDefault();
+  target.focus();
+}
+
 async function savePlan(
   summary: string,
   operations: Parameters<typeof store.saveDraft>[2],
@@ -2525,23 +2595,38 @@ onBeforeUnmount(() => {
             :debug="chatDebug"
           />
           <div v-else class="assistant-chat-view">
-            <p
-              v-if="
+            <ProblemNotice
+              v-if="projectEnvironmentProblem"
+              :problem="projectEnvironmentProblem"
+              @retry="projectEnvironmentRetry++"
+            />
+            <div
+              v-else-if="
                 store.assistantScope === 'PROJECT' &&
                 store.projectAssistant &&
-                !projectAssistantCanRun
+                !projectAssistantCanRun &&
+                !projectEnvironmentChecking
               "
               class="assistant-project-profile"
             >
-              {{ $t("assistant.projectProfile.needsSetup") }}
+              <p v-if="!projectEnvironment?.readinessBlockers.length">
+                {{ $t("assistant.projectProfile.needsSetup") }}
+              </p>
+              <p
+                v-for="reason in projectEnvironment?.readinessBlockers"
+                :key="reason"
+              >
+                {{ environmentReadinessMessage(reason, t) }}
+              </p>
               <button
+                v-if="activeSettingsCanEdit"
                 class="button"
                 type="button"
-                @click="openAssistantSettings"
+                @click="openProjectAssistantEditor('environment')"
               >
                 {{ $t("assistant.projectProfile.configure") }}
               </button>
-            </p>
+            </div>
             <button
               type="button"
               v-if="!routeScope || contextTitle"
@@ -3239,6 +3324,7 @@ onBeforeUnmount(() => {
       v-if="currentPlan && !assistantFormActive"
       class="assistant-detail-backdrop"
       type="button"
+      tabindex="-1"
       :aria-label="$t('assistant.planEditor.back')"
       :disabled="store.busy"
       @click="closePlan"
@@ -3251,6 +3337,7 @@ onBeforeUnmount(() => {
       aria-modal="true"
       :aria-label="$t('assistant.plan')"
       tabindex="-1"
+      @keydown="handlePlanDialogKeydown"
     >
       <AssistantPlanEditor
         :plan="currentPlan"
@@ -4636,6 +4723,12 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   flex: 1 1 auto;
+}
+.assistant-overlay--embedded > .assistant-detail-backdrop {
+  z-index: 72;
+}
+.assistant-overlay--embedded > .assistant-plan-dialog {
+  z-index: 73;
 }
 .assistant-overlay--embedded > .assistant-drawer {
   position: relative;

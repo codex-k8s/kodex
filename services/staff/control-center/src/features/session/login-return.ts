@@ -7,6 +7,7 @@ const queryPatterns = {
   view: slug,
   connections: slug,
   chat: /^1$/,
+  conversationRef: /^cnv_[A-Za-z0-9_-]{1,120}$/,
   artifactRef: reference,
   connectionRef: reference,
   draftRef: reference,
@@ -35,6 +36,13 @@ export function safeLoginReturnPath(value?: string): string | undefined {
   );
   const result = new URLSearchParams();
   for (const [key, pattern] of Object.entries(queryPatterns)) {
+    if (
+      key === "conversationRef" &&
+      !/^\/(?:chats\/kodex|projects\/[A-Za-z0-9_-]+\/chats\/assistant)\/?$/.test(
+        path,
+      )
+    )
+      continue;
     const values = input.getAll(key);
     const candidate = values[0];
     if (values.length === 1 && candidate && pattern.test(candidate))
