@@ -64,7 +64,8 @@ func TestModelProviderCatalogRejectsAmbiguousOrUnpinnedInput(t *testing.T) {
 	for name, mutate := range map[string]func(*runtimecontract.ModelProviderCatalog){
 		"missing default":            func(c *runtimecontract.ModelProviderCatalog) { c.DefaultProvider = "" },
 		"wrong model":                func(c *runtimecontract.ModelProviderCatalog) { c.DefaultModel = "foreign" },
-		"source mismatch":            func(c *runtimecontract.ModelProviderCatalog) { c.Providers[1].SourceRevision = strings.Repeat("d", 40) },
+		"invalid catalog source":     func(c *runtimecontract.ModelProviderCatalog) { c.SourceRevision = "invalid" },
+		"invalid route source":       func(c *runtimecontract.ModelProviderCatalog) { c.Providers[1].SourceRevision = "invalid" },
 		"duplicate definition":       func(c *runtimecontract.ModelProviderCatalog) { c.Providers[1].ProviderID = c.Providers[0].ProviderID },
 		"shared host different pins": func(c *runtimecontract.ModelProviderCatalog) { c.Providers[1].BaseURL = c.Providers[0].BaseURL },
 		"empty catalog":              func(c *runtimecontract.ModelProviderCatalog) { c.Providers = nil },

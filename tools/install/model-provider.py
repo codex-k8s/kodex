@@ -50,7 +50,7 @@ def validate_configuration(value):
     for provider in value['providers']:
         validate_provider(provider)
         identity = 'opencode-' + provider['provider_id']
-        if identity in keys or provider['source_revision'] != value['source_revision']:
+        if identity in keys:
             raise ValueError()
         keys.add(identity)
         host, pins = urlsplit(provider['base_url']).hostname, sorted(provider['address_cidrs'])
@@ -87,11 +87,12 @@ def zai_coding_plan(revision, addresses, default_model):
 def extend_with_zai_coding_plan(base, preset, select_default):
     revision = preset['source_revision']
     route = preset['providers'][0]
-    providers = [{**provider, 'source_revision': revision} for provider in base['providers']]
+    # Новая редакция каталога сохраняет точные дескрипторы уже допущенных маршрутов.
+    providers = list(base['providers'])
     existing = next((provider for provider in providers if provider['provider_id'] == route['provider_id']), None)
     if existing is None:
         providers.append(route)
-    elif existing != route:
+    elif existing != {**route, 'source_revision': existing['source_revision']}:
         raise ValueError()
     result = {**base, 'source_revision': revision, 'providers': providers}
     if select_default:

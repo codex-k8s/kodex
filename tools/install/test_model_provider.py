@@ -59,9 +59,9 @@ class ModelProviderTests(unittest.TestCase):
             self.assertEqual(result['source_revision'], 'b' * 40)
             self.assertEqual(result['default_provider'], base['default_provider'])
             self.assertEqual(result['default_model'], base['default_model'])
-            self.assertEqual(result['providers'][:2], [{**provider, 'source_revision': 'b' * 40}
-                                                      for provider in base['providers']])
+            self.assertEqual(result['providers'][:2], base['providers'])
             self.assertEqual(result['providers'][2]['provider_id'], 'zai-coding-plan')
+            self.assertEqual(result['providers'][2]['source_revision'], 'b' * 40)
             self.assertEqual(config.read_text(), original)
             self.assertEqual(output.stat().st_mode & 0o777, 0o600)
 
@@ -77,6 +77,10 @@ class ModelProviderTests(unittest.TestCase):
         preset = MODULE.zai_coding_plan('b' * 40, ['192.0.2.6/32'], 'glm-5.3')
         extended = MODULE.extend_with_zai_coding_plan(base, preset, False)
         self.assertEqual(MODULE.extend_with_zai_coding_plan(extended, preset, False), extended)
+        same_route = MODULE.zai_coding_plan('c' * 40, ['192.0.2.6/32'], 'glm-5.3')
+        next_catalog = MODULE.extend_with_zai_coding_plan(extended, same_route, False)
+        self.assertEqual(next_catalog['providers'], extended['providers'])
+        self.assertEqual(next_catalog['source_revision'], 'c' * 40)
         changed_egress = MODULE.zai_coding_plan('c' * 40, ['192.0.2.7/32'], 'glm-5.3')
         with self.assertRaises(ValueError):
             MODULE.extend_with_zai_coding_plan(extended, changed_egress, False)
@@ -213,7 +217,8 @@ class ModelProviderTests(unittest.TestCase):
                 lambda c: c.update(default_provider='opencode-missing'),
                 lambda c: c.update(default_model='missing-model'),
                 lambda c: c['providers'][1].update(provider_id=c['providers'][0]['provider_id']),
-                lambda c: c['providers'][1].update(source_revision='b' * 40),
+                lambda c: c.update(source_revision='invalid'),
+                lambda c: c['providers'][1].update(source_revision='invalid'),
                 lambda c: c['providers'][1].update(base_url=c['providers'][0]['base_url']),
                 lambda c: c.update(unregistered=True),
             ):
