@@ -95,7 +95,7 @@ func configureManagedWorkspacePod(pod *corev1.Pod, input runtimecontract.RunnerI
 	if !input.EnvironmentPolicy.ManagedWorkspace {
 		return true
 	}
-	if pod == nil || len(pod.Spec.Containers) != 3 {
+	if pod == nil || input.Mode != runtimecontract.RunnerModeTurn || len(pod.Spec.Containers) != 3 {
 		return false
 	}
 	useExecutor := workspaceContainerCount(input) > len(pod.Spec.Containers)
@@ -138,7 +138,7 @@ func managedWorkspacePodMatches(pod *corev1.Pod, input runtimecontract.RunnerInp
 	if !input.EnvironmentPolicy.ManagedWorkspace {
 		return true
 	}
-	if pod == nil || pod.Spec.HostPID || pod.Spec.ShareProcessNamespace == nil || *pod.Spec.ShareProcessNamespace {
+	if pod == nil || input.Mode != runtimecontract.RunnerModeTurn || pod.Spec.HostPID || pod.Spec.ShareProcessNamespace == nil || *pod.Spec.ShareProcessNamespace {
 		return false
 	}
 	providerRoot := false

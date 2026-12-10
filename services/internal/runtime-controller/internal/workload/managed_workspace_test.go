@@ -173,6 +173,11 @@ func TestManagedWorkspaceV2WithoutFileAuthorityRendersTextTurn(t *testing.T) {
 			t.Fatal("text turn gave the provider writable workspace files")
 		}
 	}
+	warm := input
+	warm.Mode = runtimecontract.RunnerModeWarm
+	if configureManagedWorkspacePod(pod.DeepCopy(), warm) || managedWorkspacePodMatches(pod, warm) {
+		t.Fatal("managed workspace accepted a warm runtime")
+	}
 	executor, ok := workspaceExecutorContainer(input)
 	if !ok {
 		t.Fatal("fixture executor could not be constructed")
