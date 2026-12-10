@@ -50,11 +50,11 @@ class ModelProviderRegistrationTests(unittest.TestCase):
         self.configuration.write_text(json.dumps(self.base), encoding='utf-8')
         self.registration.write_text(json.dumps(registration_fixture()), encoding='utf-8')
 
-    def command(self, *addresses, configuration=None, registration=None, output=None):
+    def command(self, *addresses, configuration=None, registration=None, output=None, revision='b' * 40):
         command = ['python3', '-B', str(ROOT / 'tools/install/model-provider.py'), 'prepare-registration',
                    '--registration', str(registration or self.registration),
                    '--configuration', str(configuration or self.configuration),
-                   '--source-revision', 'b' * 40, '--output', str(output or self.output)]
+                   '--source-revision', revision, '--output', str(output or self.output)]
         for address in addresses:
             command.extend(('--address-cidr', address))
         return subprocess.run(command, capture_output=True, timeout=135, check=False)
@@ -93,6 +93,31 @@ class ModelProviderRegistrationTests(unittest.TestCase):
         self.assertNotEqual(self.command('8.8.4.4/32').returncode, 0)
         self.assertEqual(self.output.read_bytes(), written)
         self.assertNotEqual(self.command(*addresses, configuration=self.output, output=self.output).returncode, 0)
+
+    def test_prepare_registration_replays_route_after_another_catalog_release(self):
+        addresses = ('8.8.8.8/32',)
+        prepared = self.command(*addresses)
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        candidate = MODULE.configuration(self.output)
+        subsequent_catalog = self.directory / 'subsequent-catalog.json'
+        candidate['source_revision'] = 'c' * 40
+        candidate['providers'].append({**provider_fixture(), 'provider_id': 'another-gateway'})
+        subsequent_catalog.write_text(json.dumps(candidate), encoding='utf-8')
+        replay = self.directory / 'replay.json'
+
+        bad_revision = self.command(*addresses, configuration=subsequent_catalog, output=replay, revision='invalid')
+        self.assertNotEqual(bad_revision.returncode, 0)
+        self.assertFalse(replay.exists())
+        repeated = self.command(*addresses, configuration=subsequent_catalog, output=replay, revision='d' * 40)
+        self.assertEqual(repeated.returncode, 0, repeated.stderr)
+        self.assertEqual(MODULE.configuration(replay), candidate)
+
+        for changed in ({'base_url': 'https://different.example.com/v1'}, {'route_version': '0.8.5'}):
+            with self.subTest(changed=changed):
+                self.registration.write_text(json.dumps({**registration_fixture(), **changed}), encoding='utf-8')
+                rejected = self.command(*addresses, configuration=subsequent_catalog, output=replay, revision='d' * 40)
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertEqual(MODULE.configuration(replay), candidate)
 
     def test_prepare_registration_preserves_reasoning_in_immutable_render(self):
         cases = {

@@ -122,7 +122,8 @@ def extend_with_zai_coding_plan(base, preset, select_default):
 def prepare_registration(registration_path, configuration_path, revision, addresses, output_path):
     """Готовит новый файл каталога с точным маршрутом и сохраняет действующие определения."""
     target = Path(output_path)
-    if target.resolve() in (Path(registration_path).resolve(), Path(configuration_path).resolve()):
+    if (re.fullmatch(r'[a-f0-9]{40}', revision) is None
+            or target.resolve() in (Path(registration_path).resolve(), Path(configuration_path).resolve())):
         raise ValueError()
     registration = json.loads(read_regular_file(registration_path, REGISTRATION_MAX_BYTES).decode('utf-8'),
                               object_pairs_hook=unique_object)
@@ -139,7 +140,8 @@ def prepare_registration(registration_path, configuration_path, revision, addres
     existing = next((provider for provider in base['providers'] if provider['provider_id'] == route['provider_id']), None)
     if existing is None:
         candidate = {**base, 'source_revision': revision, 'providers': [*base['providers'], route]}
-    elif existing == route:
+    elif existing == {**route, 'source_revision': existing['source_revision']}:
+        # Повтор сохраняет прежнюю ревизию маршрута и всю текущую редакцию каталога.
         candidate = base
     else:
         raise ValueError()
