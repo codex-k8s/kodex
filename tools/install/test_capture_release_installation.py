@@ -9,7 +9,7 @@ from deployment_profile import Rejected
 
 TARGET = {"cluster_uid": "10000000-0000-0000-0000-000000000001",
           "namespace_uid": "10000000-0000-0000-0000-000000000002"}
-HEADS = {"control-plane": 20261209001400, "internal-rpc-authority": 20261115000200,
+HEADS = {"control-plane": 20261210000100, "internal-rpc-authority": 20261115000200,
          "email-bridge": 20260905000200}
 NAMES = {"control_plane": "control-plane", "internal_rpc_authority": "internal-rpc-authority",
          "email_bridge": "email-bridge"}

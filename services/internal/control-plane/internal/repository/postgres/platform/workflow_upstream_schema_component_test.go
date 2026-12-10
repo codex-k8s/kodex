@@ -51,6 +51,14 @@ func TestWorkflowUpstreamReworkMigrationProofComponent(t *testing.T) {
 					t.Fatal("apply disposable rework schema drift")
 				}
 			}
+			var version int64
+			if err := conn.QueryRow(ctx, "SELECT max(version_id) FROM public.goose_db_version WHERE is_applied").Scan(&version); err != nil {
+				t.Fatal("read disposable upstream workflow schema version", err)
+			}
+			if usesWorkspaceReleaseCatalog(version) {
+				assertWorkspaceReleaseCatalog(t, ctx, conn, version, fixture.rejected == "")
+				return
+			}
 			source, err := os.ReadFile("../../../../../../../tools/release/workflow-upstream-rework-migration-postcondition.sql")
 			if err != nil {
 				t.Fatal("read shipped rework schema proof")

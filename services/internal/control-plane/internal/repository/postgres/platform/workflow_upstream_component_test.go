@@ -175,6 +175,26 @@ func testWorkflowUpstreamScenario(t *testing.T, scenario string) {
 		t.Fatal("exact producer gate not found")
 		return entity.OwnerGate{}
 	}
+	beforeFirstClaim := read()
+	if run.State != "QUEUED" || run.StartedAt != nil || beforeFirstClaim.State != "QUEUED" ||
+		beforeFirstClaim.NodeCount != 4 || beforeFirstClaim.RunCount != 3 || beforeFirstClaim.ClaimedLeases != 0 ||
+		beforeFirstClaim.Journals != 0 || beforeFirstClaim.Continues != 0 {
+		t.Fatal("launch did not queue the first independent attempts before acquiring any lease")
+	}
+	for _, node := range beforeFirstClaim.Nodes {
+		switch node.StepKey {
+		case "author", "independent":
+			if node.State != "QUEUED" || node.BusinessAttempt != 1 || node.RuntimeAttempt != 1 || node.TurnID == "" || len(node.Inputs) != 0 {
+				t.Fatal("first independent step lost its planned execution identity", node.StepKey)
+			}
+		case "r", "q":
+			if node.State != "PLANNED" || node.BusinessAttempt != 0 || node.TurnID != "" {
+				t.Fatal("dependent step was assigned without an accepted input", node.StepKey)
+			}
+		default:
+			t.Fatal("unexpected step before initial claim")
+		}
+	}
 	initial := claim("author1")
 	if len(initial) != 2 {
 		t.Fatal("initial independent branches did not share the bounded frontier")

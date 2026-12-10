@@ -444,7 +444,8 @@ class ImageUpgradeTests(unittest.TestCase):
         forward['schema'] = upgrade.SCHEMA
         for predecessor in (upgrade.RUNTIME_IMAGE_PURGE_SCHEMA, upgrade.WORKFLOW_CONFLUENCE_IMAGE_SCHEMA,
                             upgrade.CHAT_PINS_IMAGE_SCHEMA, upgrade.WORK_MESSAGE_CANCEL_IMAGE_SCHEMA,
-                            upgrade.RUNTIME_INSPECTION_IMAGE_SCHEMA, upgrade.MODEL_PROBE_IMAGE_SCHEMA):
+                            upgrade.RUNTIME_INSPECTION_IMAGE_SCHEMA, upgrade.MODEL_PROBE_IMAGE_SCHEMA,
+                            upgrade.WORKFLOW_CALLBACK_FILE_PIN_IMAGE_SCHEMA):
             with self.subTest(predecessor=predecessor):
                 forward['from_schema_heads'] = forward['from_schema_heads'] | {'control-plane': predecessor}
                 self.assertEqual(upgrade.validate(forward), forward)

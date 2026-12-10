@@ -212,6 +212,7 @@ test-workflow-exception-context-postgres: check-go-toolchain
 
 .PHONY: test-workflow-upstream-rework-postgres
 test-workflow-upstream-rework-postgres: check-go-toolchain
+	@timeout --kill-after=10s 240s bash scripts/tests/control-plane-postgres-test.sh --workflow-queued-initial-step-upgrade
 	@timeout --kill-after=10s 300s bash scripts/tests/control-plane-postgres-test.sh '^(TestWorkflowUpstreamReworkComponent|TestWorkflowUpstreamReworkMigrationProofComponent|TestWorkflowExceptionContextComponent|TestWorkflowExceptionContextMigrationProofComponent|TestServerWorkflowMigrationProofComponent|TestLegacyWorkflowReworkMigrationProofComponent)$$'
 
 .PHONY: test-workflow-artifact-query-postgres
