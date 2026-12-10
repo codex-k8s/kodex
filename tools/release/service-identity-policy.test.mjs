@@ -96,11 +96,12 @@ test("Допуск к настройке личной почты требует 
 });
 test("control-plane policy preserves exact bindings and excludes STT continuation",() => {
   const policy=buildServicePolicy(source,classification);
-  assert.equal(source.policy_revision,123);
-  assert.equal(policy.bindings.length,552);
+  assert.equal(source.policy_revision,124);
+  assert.equal(policy.bindings.length,553);
   for (const [operation, method, caller] of [
     ["platform.runtime.ssh-compose.claim", "/controlplane.v1.RuntimeWorkService/ClaimSSHComposeInvocations", "integration-gateway"],
     ["platform.runtime.ssh-compose.renew", "/controlplane.v1.RuntimeWorkService/RenewSSHComposeInvocation", "integration-gateway"],
+    ["platform.runtime.web-read.authorize", "/controlplane.v1.RuntimeWorkService/AuthorizeRuntimeWebRead", "runtime-controller"],
     ["platform.credential-projections.ssh-compose.resolve", "/controlplane.v1.RuntimeSecretWorkService/ResolveSSHComposeCredentialProjection", "secret-broker"],
   ]) {
     assert.deepEqual(policy.bindings.filter(binding=>binding.operation_id===operation), [{
@@ -121,7 +122,7 @@ test("control-plane policy preserves exact bindings and excludes STT continuatio
     assert.equal(bindings[0].project_required,false);
   }
   assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,395);
-  assert.equal(policy.bindings.filter(b=>b.actor_mode==="SERVICE_OWNER_RESOLVED").length,157);
+  assert.equal(policy.bindings.filter(b=>b.actor_mode==="SERVICE_OWNER_RESOLVED").length,158);
   for (const binding of policy.bindings.filter(b=>b.full_method.includes(".ManagedSSH"))) {
     assert.match(binding.operation_id,/^platform\.(integrations|runtime)\.ssh\./);
     assert.equal(binding.actor_mode,binding.operation_id.startsWith("platform.integrations.")?"USER_CREDENTIAL_REQUIRED":"SERVICE_OWNER_RESOLVED");

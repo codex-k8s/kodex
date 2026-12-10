@@ -94,6 +94,30 @@ const currentEnvironmentLink = computed(() =>
     : undefined,
 );
 
+const webReadStatus = computed(() => {
+  const current = view.value;
+  if (!current) return;
+  const { environment, environmentBinding } = current;
+  if (
+    environmentBinding.agentRef !== props.agentRef ||
+    environmentBinding.environmentRef !== environment.ref ||
+    environmentBinding.versionRef !== environment.currentVersion.ref
+  ) {
+    return { badge: "UNAVAILABLE", reason: "bindingUnavailable" } as const;
+  }
+  if (environment.state !== "ACTIVE" || !environment.ready) {
+    return { badge: "UNAVAILABLE", reason: "environmentUnavailable" } as const;
+  }
+  const { mode, rules } = environment.currentVersion.policy.network.webAccess;
+  if (
+    mode !== "ALLOWLIST_READ_ONLY" ||
+    !rules.some((rule) => rule.httpMethods.includes("GET"))
+  ) {
+    return { badge: "DISABLED", reason: "getRuleRequired" } as const;
+  }
+  return { badge: "READY", reason: "limits" } as const;
+});
+
 function notify(state: "APPLIED" | "DRAFT" | "RUNNING" | "FAILED"): void {
   emit("apply-state", state, copy.value.environment.catalog, "next-turn");
 }
@@ -366,6 +390,26 @@ onBeforeUnmount(() => {
           </template>
           {{ $t("runtime.webAccessToolBoundary") }}
         </p>
+        <section
+          v-if="webReadStatus"
+          class="environment-tools"
+          aria-labelledby="environment-web-read"
+        >
+          <div class="environment-tools__head">
+            <h3 id="environment-web-read">
+              {{ $t("runtime.managedWebRead.title") }}
+            </h3>
+            <StatusBadge
+              :state="webReadStatus.badge"
+              :label="
+                webReadStatus.badge === 'READY'
+                  ? $t('runtime.managedWebRead.configured')
+                  : undefined
+              "
+            />
+          </div>
+          <p>{{ $t(`runtime.managedWebRead.${webReadStatus.reason}`) }}</p>
+        </section>
         <section
           v-if="
             view.environment.currentVersion.policy.network.webAccess.rules

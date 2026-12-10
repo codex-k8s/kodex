@@ -978,6 +978,9 @@ type Repository interface {
 	// AuthorizeSessionDeliveries checks the exact lease and every native ID before use.
 	// AuthorizeSessionDeliveries проверяет точную аренду и каждый native ID перед использованием.
 	AuthorizeSessionDeliveries(context.Context, value.Principal, command.LeaseInput, string, []string) error
+	// AuthorizeRuntimeWebRead checks one canonical URL against the current owner lease and environment.
+	// AuthorizeRuntimeWebRead сверяет один канонический URL с текущей арендой и окружением.
+	AuthorizeRuntimeWebRead(context.Context, value.Principal, command.LeaseInput, string, string) error
 	// RecordSessionDelivery persists the exact native observation from its fenced execution.
 	// RecordSessionDelivery сохраняет точное нативное наблюдение от действующей аренды.
 	RecordSessionDelivery(context.Context, value.Principal, command.LeaseInput, runtimecontract.SessionDeliveryReceipt) error

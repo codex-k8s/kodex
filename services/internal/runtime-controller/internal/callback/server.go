@@ -90,6 +90,7 @@ type Config struct {
 	RequestTimeout, WarmLongPoll                                                  time.Duration
 	FileTransferTimeout                                                           time.Duration
 	ArtifactSpoolDirectory                                                        string
+	PublicWebReader                                                               *PublicWebReader
 }
 
 // Coordinator holds process-local warm dispatch, completion channels and
@@ -842,6 +843,9 @@ func tools(input runtimecontract.RunnerInput) []map[string]any {
 	if runtimecontract.RuntimeWorkspaceToolsAvailable(input) {
 		result = append(result, workspacePolicyTool())
 	}
+	if runtimecontract.RuntimeWebReaderAvailable(input) {
+		result = append(result, publicWebReadTool())
+	}
 	if runtimecontract.RuntimeExecutionSnapshotAvailable(input) {
 		result = append(result, executionSnapshotTool())
 	}
@@ -1017,6 +1021,8 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 	switch params.Name {
 	case runtimecontract.WorkspacePolicyTool:
 		result, err = workspacePolicy(input, params.Arguments)
+	case runtimecontract.PublicWebReadTool:
+		result, err = server.readPublicWeb(request.Context(), input, params.Arguments)
 	case runtimecontract.ExecutionSnapshotTool:
 		result, err = server.executionSnapshot(input, params.Arguments)
 	case "get_configuration_catalog":
@@ -1107,6 +1113,9 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 	structured := result
 	if err != nil {
 		structured = map[string]any{"error_code": "TOOL_UNAVAILABLE", "retryable": false}
+		if params.Name == runtimecontract.PublicWebReadTool && projectionErr == nil {
+			structured = publicWebReadError(err)
+		}
 		if params.Name == "get_workflow_catalog" && workflowCatalogInputRejected && projectionErr == nil {
 			if guidance := workflowCatalogInputRecoveryGuidance(err); guidance != "" {
 				structured = map[string]any{"error_code": workflowCatalogInputInvalidCode, "retryable": true,
@@ -2451,6 +2460,8 @@ func safeToolCallParameters(input runtimecontract.RunnerInput, tool string, argu
 	switch tool {
 	case runtimecontract.WorkspacePolicyTool:
 		return map[string]any{}, runtimecontract.ArtifactCapability, "", len(arguments) == 0 && runtimecontract.RuntimeWorkspaceToolsAvailable(input)
+	case runtimecontract.PublicWebReadTool:
+		return map[string]any{"method": http.MethodGet}, "", "", runtimecontract.RuntimeWebReaderAvailable(input)
 	case runtimecontract.ExecutionSnapshotTool:
 		return map[string]any{}, "", "", len(arguments) == 0 && runtimecontract.RuntimeExecutionSnapshotAvailable(input)
 	case "get_configuration_catalog":
@@ -2623,6 +2634,9 @@ func safeInvocationRef(value string) bool {
 // workflow reads нужны специальные receipts в recordToolCallPhase; invocation
 // receipts требуют точные digest/ref и известное наблюдённое owner-состояние.
 func safeToolCallResult(tool string, result any, toolErr error) string {
+	if tool == runtimecontract.PublicWebReadTool {
+		return ""
+	}
 	if toolErr != nil {
 		var planErr *assistantPlanInputError
 		if tool == "propose_configuration_plan" && errors.As(toolErr, &planErr) {

@@ -324,6 +324,11 @@ func (repository *Repository) recordRunToolCall(ctx context.Context, tx pgx.Tx, 
 // map/slice формах. Не доказывает безвредность значений и не авторизует tool; ошибка JSON
 // serialization сохраняет прежнее asJSON поведение.
 func validToolCallProjection(input command.RunToolCallInput) bool {
+	if input.Tool == runtimecontract.PublicWebReadTool &&
+		(len(input.SafeParameters) != 1 || input.SafeParameters["method"] != runtimecontract.RuntimeHTTPMethodGet ||
+			input.CapabilityRef != "" || input.GrantRef != "" || input.SafeResult != "") {
+		return false
+	}
 	if input.Tool == runtimecontract.ExecutionSnapshotTool &&
 		(len(input.SafeParameters) != 0 || input.CapabilityRef != "" || input.GrantRef != "") {
 		return false
@@ -391,7 +396,7 @@ func toolCapabilityMatches(tool, capability string, integration, configurationAs
 		}
 	}
 	switch tool {
-	case runtimecontract.ExecutionSnapshotTool:
+	case runtimecontract.ExecutionSnapshotTool, runtimecontract.PublicWebReadTool:
 		return capability == ""
 	case runtimecontract.NativeToolKindShell, runtimecontract.NativeToolKindFileChange,
 		runtimecontract.NativeToolKindWebSearch, runtimecontract.NativeToolKindDynamicTool,

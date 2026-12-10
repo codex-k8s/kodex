@@ -70,6 +70,13 @@ spec:
               app.kubernetes.io/name: agent-runner
               app.kubernetes.io/component: role-runtime
               runtime.kodex.dev/managed: "true"
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kodex-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: runtime-controller
+              app.kubernetes.io/component: internal-controller
       ports:
         - {protocol: TCP, port: 8084}
     - from:

@@ -62,7 +62,7 @@ jq -e '
     "platform.provider-credentials.readiness.check"
   ];
   .v == 1 and .policy.default_decision == "DENY" and
-  .policy_revision == 123 and .policy.authority_abi_version == 2 and
+  .policy_revision == 124 and .policy.authority_abi_version == 2 and
   ([
     .policy.operation_bindings[] |
     select(.full_method | startswith("/controlplane.v1.PersonalEmailMailboxService/"))
@@ -664,7 +664,7 @@ runtime_inspection_candidate="$temporary_directory/authority-policy-123.json"
 (
   cd -- "$repository_root/libs/go/controlplaneclient"
   env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$runtime_inspection_candidate" \
-    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+    --policy-revision 123 --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
 )
 jq -e --slurpfile predecessor "$artifact_scanning_candidate" '
   {
@@ -688,6 +688,29 @@ jq -e --slurpfile predecessor "$artifact_scanning_candidate" '
     .policy.operation_bindings |= map(select($operations[.operation_id] == null)) |
     .policy.authority_proof_producers[].allowed_operation_ids |= map(select($operations[.] == null))) == $predecessor[0])
 ' "$runtime_inspection_candidate" >/dev/null || fail 'runtime inspection policy changes a predecessor binding'
-cmp -s "$runtime_inspection_candidate" "$canonical" || fail 'generated revision 123 differs from the canonical publisher file'
+
+runtime_web_read_candidate="$temporary_directory/authority-policy-124.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$runtime_web_read_candidate" \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$runtime_inspection_candidate" '
+  "platform.runtime.web-read.authorize" as $operation |
+  .policy_revision == 124 and
+  ([.policy.operation_bindings[] | select(.operation_id == $operation)] |
+    length == 1 and
+    all(.[]; .caller_workload_id == "runtime-controller" and .target_workload_id == "control-plane" and
+      .authority_proof_producer_id == "control-plane.runtime-controller" and .permission == $operation and
+      .authority_sources == ["DOMAIN_STATE"] and .project_required == false and
+      .full_method == "/controlplane.v1.RuntimeWorkService/AuthorizeRuntimeWebRead" and
+      .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"REQUIRED",version:"FORBIDDEN",attempt:"FORBIDDEN",idempotency:"FORBIDDEN"})) and
+  ([.policy.authority_proof_producers[] | .producer_id as $producer |
+    .allowed_operation_ids[] | select(. == $operation) | $producer] == ["control-plane.runtime-controller"]) and
+  ((.policy_revision = 123 |
+    .policy.operation_bindings |= map(select(.operation_id != $operation)) |
+    .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. != $operation))) == $predecessor[0])
+' "$runtime_web_read_candidate" >/dev/null || fail 'runtime web read policy changes a predecessor binding'
+cmp -s "$runtime_web_read_candidate" "$canonical" || fail 'generated revision 124 differs from the canonical publisher file'
 
 printf 'Authority policy codegen tests passed\n'

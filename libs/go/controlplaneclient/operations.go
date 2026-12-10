@@ -100,6 +100,10 @@ const RecordSessionDeliveryOperation = "platform.runtime.session-deliveries.reco
 // AuthorizeSessionDeliveriesOperation проверяет нативный пакет текущей аренды перед моделью или возобновлением.
 const AuthorizeSessionDeliveriesOperation = "platform.runtime.session-deliveries.authorize"
 
+// AuthorizeRuntimeWebReadOperation verifies a single public GET destination on the active lease.
+// AuthorizeRuntimeWebReadOperation проверяет одно назначение публичного GET по действующей аренде.
+const AuthorizeRuntimeWebReadOperation = "platform.runtime.web-read.authorize"
+
 // SetProjectIconOperation sets one versioned project icon in the caller's exact project scope.
 // SetProjectIconOperation изменяет версионную иконку в точной области проекта.
 const SetProjectIconOperation = "platform.command.projects.icon.set"
@@ -665,6 +669,7 @@ func RuntimeOperations() map[string]string {
 		ClaimSessionDeliveryOperation:                          controlplanev1.RuntimeWorkService_ClaimSessionDelivery_FullMethodName,
 		RecordSessionDeliveryOperation:                         controlplanev1.RuntimeWorkService_RecordSessionDelivery_FullMethodName,
 		AuthorizeSessionDeliveriesOperation:                    controlplanev1.RuntimeWorkService_AuthorizeSessionDeliveries_FullMethodName,
+		AuthorizeRuntimeWebReadOperation:                       controlplanev1.RuntimeWorkService_AuthorizeRuntimeWebRead_FullMethodName,
 		"platform.runtime.execution.progress":                  controlplanev1.RuntimeWorkService_ReportExecutionProgress_FullMethodName,
 		"platform.runtime.provider-credential.refresh.commit":  controlplanev1.RuntimeWorkService_CommitProviderCredentialRefresh_FullMethodName,
 		"platform.runtime.execution.complete":                  controlplanev1.RuntimeWorkService_CompleteExecution_FullMethodName,

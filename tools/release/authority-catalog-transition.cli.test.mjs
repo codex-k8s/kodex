@@ -16,7 +16,7 @@ import {fingerprint} from './scoped-release.mjs';
 import {telegramCreateSourceFixture} from './fixtures/telegram-introduction-synthetic.mjs';
 import {planTelegramResourceCreate,telegramResourceCreateStep,telegramResourceCreateHeader} from './telegram-resource-create.mjs';
 import {telegramPolicyTransition,telegramPolicySource,telegramRegistrySource} from './authority-telegram-transition.mjs';
-import {runtimeInspectionAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatPolicySource,workChatRegistrySource} from './authority-work-chat-transition.mjs';
+import {runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatPolicySource,workChatRegistrySource} from './authority-work-chat-transition.mjs';
 import {renderAuthorityPolicyEnvironment} from './authority-policy-environment.mjs';
 import {catalogPolicyTransition,readCatalogTarget,authorityPolicyReadbackContract} from './authority-catalog-transition.mjs';
 import {fixture,uid,prepareAdmission} from './fixtures/authority-catalog-synthetic.mjs';
@@ -247,15 +247,20 @@ test('work chat planner reads only its pinned OIDC dependency and rejects a repl
   assert.equal(f.effects.length,0);
 });
 
-for(const authorityTransition of [catalogPolicyTransition,telegramPolicyTransition,workChatAuthorityTransition,runtimeInspectionAuthorityTransition])test(`public rotation ${authorityTransition} keeps registry/publisher/Job single across three lost ACKs and allows readers behind isolation`,async t=>{
+const catalogTransitionProfiles=[catalogPolicyTransition,telegramPolicyTransition,workChatAuthorityTransition,runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition];
+for(const authorityTransition of catalogTransitionProfiles)test(`public rotation ${authorityTransition} keeps registry/publisher/Job single across three lost ACKs and allows readers behind isolation`,async t=>{
   const f=cliFixture(t,{authorityTransition}),telegram=authorityTransition===telegramPolicyTransition,workChat=usesImmutableCatalogProjection(authorityTransition),
     introductionFlags=telegram?await prepareTelegramIntroduction(f):[],admission=prepareAdmission(f),args=f.args();args[args.indexOf('--action')+1]='rotate';args.push(...admission.flags,...introductionFlags);
   await rotationMain(args,f.io);
   const plan=JSON.parse(readFileSync(f.output,'utf8')),evidence=join(f.directory,'authority.jsonl');
   f.losses.add('registry');f.losses.add('publisher');f.losses.add('job');
-  const apply=['apply','--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',f.output,'--evidence',evidence,'--confirm',authorityTransition===runtimeInspectionAuthorityTransition?'APPLY-RUNTIME-INSPECTION-AUTHORITY':workChat?'APPLY-WORK-CHAT-AUTHORITY':telegram?'APPLY-PORTABLE-TELEGRAM-AUTHORITY':'APPLY-PORTABLE-CATALOG-AUTHORITY'];
+  const confirmation=authorityTransition===runtimeWebReadAuthorityTransition?'APPLY-RUNTIME-WEB-READ-AUTHORITY'
+    :authorityTransition===runtimeInspectionAuthorityTransition?'APPLY-RUNTIME-INSPECTION-AUTHORITY'
+    :workChat?'APPLY-WORK-CHAT-AUTHORITY':telegram?'APPLY-PORTABLE-TELEGRAM-AUTHORITY':'APPLY-PORTABLE-CATALOG-AUTHORITY';
+  const apply=['apply','--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',f.output,'--evidence',evidence,'--confirm',confirmation];
   await rotationMain(apply,f.io);
-  assert.equal(JSON.parse(f.registry.data['authority-policy.json']).policy_revision,authorityTransition===runtimeInspectionAuthorityTransition?123:workChat?121:telegram?107:106);
+  assert.equal(JSON.parse(f.registry.data['authority-policy.json']).policy_revision,
+    authorityTransition===runtimeWebReadAuthorityTransition?124:authorityTransition===runtimeInspectionAuthorityTransition?123:workChat?121:telegram?107:106);
   assert.equal(f.effects.filter(key=>key.startsWith('configmap/')).length,1);
   assert.equal(f.effects.filter(key=>key.startsWith('deployment/')).length,1);
   assert.equal(f.effects.filter(key=>key.startsWith('job/')).length,1);
@@ -266,7 +271,7 @@ for(const authorityTransition of [catalogPolicyTransition,telegramPolicyTransiti
   assert.equal(plan.maintenance.proof.trafficPlanSHA256,admission.proof.trafficPlanSHA256);
 });
 
-for(const authorityTransition of [catalogPolicyTransition,telegramPolicyTransition,workChatAuthorityTransition,runtimeInspectionAuthorityTransition])test(`public CP projection ${authorityTransition} recovers both lost ACKs without a second create or pointer patch`,async t=>{
+for(const authorityTransition of catalogTransitionProfiles)test(`public CP projection ${authorityTransition} recovers both lost ACKs without a second create or pointer patch`,async t=>{
   const f=cliFixture(t,{authorityTransition}),telegram=authorityTransition===telegramPolicyTransition,workChat=usesImmutableCatalogProjection(authorityTransition),
     admission=prepareAdmission(f);f.registry.data['authority-policy.json']=f.desired.raw;
   const oldProjection=telegram?addImmutablePredecessor(f):f.predecessorProjection;
@@ -276,13 +281,22 @@ for(const authorityTransition of [catalogPolicyTransition,telegramPolicyTransiti
     '--portable-target',f.profilePath,...admission.flags,'--output',output],f.io);
   f.losses.add('projection');f.losses.add('pointer');
   const flags=['--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',output,'--evidence',evidence];
-  await projectionMain(['apply',...flags,'--confirm',authorityTransition===runtimeInspectionAuthorityTransition?'APPLY-RUNTIME-INSPECTION-PROJECTION':workChat?'APPLY-WORK-CHAT-PROJECTION':telegram?'APPLY-PORTABLE-TELEGRAM-PROJECTION':'APPLY-PORTABLE-CATALOG-PROJECTION'],f.io);
+  const confirmation=authorityTransition===runtimeWebReadAuthorityTransition?'APPLY-RUNTIME-WEB-READ-PROJECTION'
+    :authorityTransition===runtimeInspectionAuthorityTransition?'APPLY-RUNTIME-INSPECTION-PROJECTION'
+    :workChat?'APPLY-WORK-CHAT-PROJECTION':telegram?'APPLY-PORTABLE-TELEGRAM-PROJECTION':'APPLY-PORTABLE-CATALOG-PROJECTION';
+  await projectionMain(['apply',...flags,'--confirm',confirmation],f.io);
   await projectionMain(['resume',...flags],f.io);
   await projectionMain(['observe',...flags],f.io);
   assert.equal(f.effects.filter(key=>key.startsWith('configmap/control-plane-policy-projection-')).length,1);
   assert.equal(f.effects.filter(key=>key==='patch/control-plane').length,1);
   assert.equal(readFileSync(evidence,'utf8').split('\n').filter(Boolean).map(JSON.parse).filter(row=>row.status==='UNKNOWN').length,2);
-  if(oldProjection){assert.equal(JSON.stringify(oldProjection),oldBytes);const plan=JSON.parse(readFileSync(output));assert.equal(plan.predecessor.uid,oldProjection.metadata.uid);assert.equal(plan.projection.metadata.labels['kodex.dev/policy-projection-issue'],authorityTransition===runtimeInspectionAuthorityTransition?'2510':workChat?'2487':'2143');}
+  if(oldProjection){
+    assert.equal(JSON.stringify(oldProjection),oldBytes);
+    const plan=JSON.parse(readFileSync(output));
+    assert.equal(plan.predecessor.uid,oldProjection.metadata.uid);
+    assert.equal(plan.projection.metadata.labels['kodex.dev/policy-projection-issue'],
+      authorityTransition===runtimeWebReadAuthorityTransition?'2514':authorityTransition===runtimeInspectionAuthorityTransition?'2510':workChat?'2487':'2143');
+  }
 });
 
 async function prepareTelegramIntroduction(f){

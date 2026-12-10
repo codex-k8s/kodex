@@ -13962,6 +13962,7 @@ const (
 	RuntimeWorkService_RenewExecution_FullMethodName                                  = "/controlplane.v1.RuntimeWorkService/RenewExecution"
 	RuntimeWorkService_ClaimSessionDelivery_FullMethodName                            = "/controlplane.v1.RuntimeWorkService/ClaimSessionDelivery"
 	RuntimeWorkService_AuthorizeSessionDeliveries_FullMethodName                      = "/controlplane.v1.RuntimeWorkService/AuthorizeSessionDeliveries"
+	RuntimeWorkService_AuthorizeRuntimeWebRead_FullMethodName                         = "/controlplane.v1.RuntimeWorkService/AuthorizeRuntimeWebRead"
 	RuntimeWorkService_RecordSessionDelivery_FullMethodName                           = "/controlplane.v1.RuntimeWorkService/RecordSessionDelivery"
 	RuntimeWorkService_ReportExecutionProgress_FullMethodName                         = "/controlplane.v1.RuntimeWorkService/ReportExecutionProgress"
 	RuntimeWorkService_CommitProviderCredentialRefresh_FullMethodName                 = "/controlplane.v1.RuntimeWorkService/CommitProviderCredentialRefresh"
@@ -14018,6 +14019,7 @@ type RuntimeWorkServiceClient interface {
 	RenewExecution(ctx context.Context, in *RenewExecutionRequest, opts ...grpc.CallOption) (*RenewExecutionResponse, error)
 	ClaimSessionDelivery(ctx context.Context, in *ClaimSessionDeliveryRequest, opts ...grpc.CallOption) (*ClaimSessionDeliveryResponse, error)
 	AuthorizeSessionDeliveries(ctx context.Context, in *AuthorizeSessionDeliveriesRequest, opts ...grpc.CallOption) (*AuthorizeSessionDeliveriesResponse, error)
+	AuthorizeRuntimeWebRead(ctx context.Context, in *AuthorizeRuntimeWebReadRequest, opts ...grpc.CallOption) (*AuthorizeRuntimeWebReadResponse, error)
 	RecordSessionDelivery(ctx context.Context, in *RecordSessionDeliveryRequest, opts ...grpc.CallOption) (*RecordSessionDeliveryResponse, error)
 	ReportExecutionProgress(ctx context.Context, in *ReportExecutionProgressRequest, opts ...grpc.CallOption) (*ReportExecutionProgressResponse, error)
 	CommitProviderCredentialRefresh(ctx context.Context, in *CommitProviderCredentialRefreshRequest, opts ...grpc.CallOption) (*CommitProviderCredentialRefreshResponse, error)
@@ -14230,6 +14232,16 @@ func (c *runtimeWorkServiceClient) AuthorizeSessionDeliveries(ctx context.Contex
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AuthorizeSessionDeliveriesResponse)
 	err := c.cc.Invoke(ctx, RuntimeWorkService_AuthorizeSessionDeliveries_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeWorkServiceClient) AuthorizeRuntimeWebRead(ctx context.Context, in *AuthorizeRuntimeWebReadRequest, opts ...grpc.CallOption) (*AuthorizeRuntimeWebReadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AuthorizeRuntimeWebReadResponse)
+	err := c.cc.Invoke(ctx, RuntimeWorkService_AuthorizeRuntimeWebRead_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -14542,6 +14554,7 @@ type RuntimeWorkServiceServer interface {
 	RenewExecution(context.Context, *RenewExecutionRequest) (*RenewExecutionResponse, error)
 	ClaimSessionDelivery(context.Context, *ClaimSessionDeliveryRequest) (*ClaimSessionDeliveryResponse, error)
 	AuthorizeSessionDeliveries(context.Context, *AuthorizeSessionDeliveriesRequest) (*AuthorizeSessionDeliveriesResponse, error)
+	AuthorizeRuntimeWebRead(context.Context, *AuthorizeRuntimeWebReadRequest) (*AuthorizeRuntimeWebReadResponse, error)
 	RecordSessionDelivery(context.Context, *RecordSessionDeliveryRequest) (*RecordSessionDeliveryResponse, error)
 	ReportExecutionProgress(context.Context, *ReportExecutionProgressRequest) (*ReportExecutionProgressResponse, error)
 	CommitProviderCredentialRefresh(context.Context, *CommitProviderCredentialRefreshRequest) (*CommitProviderCredentialRefreshResponse, error)
@@ -14638,6 +14651,9 @@ func (UnimplementedRuntimeWorkServiceServer) ClaimSessionDelivery(context.Contex
 }
 func (UnimplementedRuntimeWorkServiceServer) AuthorizeSessionDeliveries(context.Context, *AuthorizeSessionDeliveriesRequest) (*AuthorizeSessionDeliveriesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AuthorizeSessionDeliveries not implemented")
+}
+func (UnimplementedRuntimeWorkServiceServer) AuthorizeRuntimeWebRead(context.Context, *AuthorizeRuntimeWebReadRequest) (*AuthorizeRuntimeWebReadResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AuthorizeRuntimeWebRead not implemented")
 }
 func (UnimplementedRuntimeWorkServiceServer) RecordSessionDelivery(context.Context, *RecordSessionDeliveryRequest) (*RecordSessionDeliveryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RecordSessionDelivery not implemented")
@@ -15021,6 +15037,24 @@ func _RuntimeWorkService_AuthorizeSessionDeliveries_Handler(srv interface{}, ctx
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(RuntimeWorkServiceServer).AuthorizeSessionDeliveries(ctx, req.(*AuthorizeSessionDeliveriesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeWorkService_AuthorizeRuntimeWebRead_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AuthorizeRuntimeWebReadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeWorkServiceServer).AuthorizeRuntimeWebRead(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeWorkService_AuthorizeRuntimeWebRead_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeWorkServiceServer).AuthorizeRuntimeWebRead(ctx, req.(*AuthorizeRuntimeWebReadRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -15595,6 +15629,10 @@ var RuntimeWorkService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AuthorizeSessionDeliveries",
 			Handler:    _RuntimeWorkService_AuthorizeSessionDeliveries_Handler,
+		},
+		{
+			MethodName: "AuthorizeRuntimeWebRead",
+			Handler:    _RuntimeWorkService_AuthorizeRuntimeWebRead_Handler,
 		},
 		{
 			MethodName: "RecordSessionDelivery",

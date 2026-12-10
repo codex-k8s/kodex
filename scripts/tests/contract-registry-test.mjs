@@ -58,7 +58,7 @@ const riskOperations = [
 
 function checkRiskContract(api, policy) {
   // Текущая политика сохраняет доступ OIDC и доменное полномочие для всех четырёх операций оценки риска.
-  assert.equal(policy.policy_revision, 123, 'RISK_POLICY_REVISION');
+  assert.equal(policy.policy_revision, 124, 'RISK_POLICY_REVISION');
   for (const [permission, operation, method] of riskOperations) {
     const bindings = policy.policy.operation_bindings.filter(item => item.operation_id === permission);
     assert.equal(bindings.length, 1, 'RISK_METHOD_EXACT_CALLER');

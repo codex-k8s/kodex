@@ -19,7 +19,7 @@ import {readSourceMigrationReceipt} from './authority-source-migration-receipt.m
 import {workloadPods} from '../dev/component-manifest.mjs';
 import {catalogPolicyTransition, catalogPolicySource, validateCatalogPolicy, isPortableAuthorityTransition, authorityPolicySource, validateAuthorityPolicy, authorityPolicyTransitionConfiguration, authorityPolicyReadbackContract, readAuthorityPrivateJSON, readCatalogTarget, catalogKubeconfig, verifyCatalogTransition, readCatalogMaintenance, verifyCatalogAdmission, writeAuthorityPrivatePlan, syncAuthorityJournalDirectory, parseAuthorityPrivateJSON, readAuthorityPrivateText} from './authority-catalog-transition.mjs';
 import {renderAuthorityPolicyEnvironment} from './authority-policy-environment.mjs';
-import {runtimeInspectionAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatRegistrySource} from './authority-work-chat-transition.mjs';
+import {runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatRegistrySource} from './authority-work-chat-transition.mjs';
 import {personalIntegrationsAuthorityTransition,planPersonalIntegrationsAuthorityRegistry,validatePersonalIntegrationsAuthorityRegistry} from './authority-personal-integrations-source.mjs';
 import {activeDeploymentPods,isProvenStoppedPod} from './stable-archive-transition.mjs';
 import {componentServingReady,readCombinedComponentServingScope,readComponentServingInventories,readComponentServingInventory} from './portable-component-migration.mjs';
@@ -317,6 +317,7 @@ export async function readCatalogAuthorityTerminal(input,kube,io={}){return read
 export async function readTelegramAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,telegramPolicyTransition);}
 export async function readWorkChatAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,workChatAuthorityTransition);}
 export async function readRuntimeInspectionAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,runtimeInspectionAuthorityTransition);}
+export async function readRuntimeWebReadAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,runtimeWebReadAuthorityTransition);}
 export async function readTelegramAuthorityDelivered(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,telegramPolicyTransition,'delivered');}
 // Новые личные readers используют отдельный fixed owner/late custody protocol;
 // прежние Telegram helpers и admission predicates не расширяются.
@@ -634,7 +635,11 @@ export async function main(args,io={}){
    requireValue(fingerprint(fresh)===fingerprint(plan.maintenance),'CATALOG_API_ADMISSION_DRIFT');
  };
 	 if(command==='apply'){
-  requireValue(options['--confirm']===(profile===runtimeInspectionAuthorityTransition?'APPLY-RUNTIME-INSPECTION-AUTHORITY':workChat?'APPLY-WORK-CHAT-AUTHORITY':personal?'APPLY-PERSONAL-INTEGRATIONS-AUTHORITY':profile===telegramPolicyTransition?'APPLY-PORTABLE-TELEGRAM-AUTHORITY':catalog?'APPLY-PORTABLE-CATALOG-AUTHORITY':'APPLY-STAGING-AUTHORITY-ROTATION'),'STAGING_CONFIRMATION_REQUIRED');
+  const confirmation=profile===runtimeWebReadAuthorityTransition?'APPLY-RUNTIME-WEB-READ-AUTHORITY'
+    :profile===runtimeInspectionAuthorityTransition?'APPLY-RUNTIME-INSPECTION-AUTHORITY':workChat?'APPLY-WORK-CHAT-AUTHORITY'
+    :personal?'APPLY-PERSONAL-INTEGRATIONS-AUTHORITY':profile===telegramPolicyTransition?'APPLY-PORTABLE-TELEGRAM-AUTHORITY'
+    :catalog?'APPLY-PORTABLE-CATALOG-AUTHORITY':'APPLY-STAGING-AUTHORITY-ROTATION';
+  requireValue(options['--confirm']===confirmation,'STAGING_CONFIRMATION_REQUIRED');
   requireValue(!kube('get','job',job.metadata.name,'-n',namespace,'--ignore-not-found','-o','json'),'EXISTING_OPERATION_REQUIRES_RESUME');
   if(catalog)syncAuthorityJournalDirectory(options['--evidence']);
   fd=openSync(options['--evidence'],'wx',0o600);if(catalog)syncAuthorityJournalDirectory(options['--evidence']);evidence({status:'INTENT',action:plan.action,planSHA256:fingerprint(plan)});

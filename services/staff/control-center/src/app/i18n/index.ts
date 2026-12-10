@@ -2157,7 +2157,19 @@ const ru = {
         "При наличии отдельно настроенного веб-клиента правило допускает публичные HTTPS-адреса через прокси платформы с защитой внутренней сети.",
     },
     webAccessToolBoundary:
-      "Веб-чтение и веб-поиск OpenCode отключены. Команды окружения выполняются без веб-прокси. Внешние действия доступны через настроенные интеграции.",
+      "Встроенные веб-чтение и веб-поиск OpenCode отключены. Команды окружения выполняются без веб-прокси. Внешние действия доступны через настроенные интеграции.",
+    managedWebRead: {
+      title: "Управляемое веб-чтение",
+      configured: "Условия настроены",
+      bindingUnavailable: "Не удалось подтвердить закреплённую ревизию среды.",
+      environmentUnavailable: "Закреплённая среда не готова к запуску.",
+      getRuleRequired:
+        "Для запуска сотрудника требуется опубликованный режим «Указанные домены · только чтение» хотя бы с одним правилом GET.",
+      limits:
+        "Для запуска сотрудника учитываются только домены из правил GET. Права проверяются при обращении. В чатах помощников этот инструмент недоступен.",
+      accessHelp:
+        "Управляемое веб-чтение для запуска сотрудника зависит от опубликованных правил в разделе «Рабочее окружение». Права проверяются при обращении. В чатах помощников этот инструмент недоступен.",
+    },
     webAccessDomain: "Домен или шаблон поддоменов",
     webAccessMethods: "HTTP-методы",
     addWebAccessRule: "Добавить домен",
@@ -8012,7 +8024,20 @@ const en = {
         "If a separate web client is configured, this rule allows public HTTPS destinations through the managed proxy with protection for internal networks.",
     },
     webAccessToolBoundary:
-      "OpenCode web reading and web search are disabled. Environment commands run without the web proxy. Configured integrations provide external actions.",
+      "Built-in OpenCode web reading and web search are disabled. Environment commands run without the web proxy. Configured integrations provide external actions.",
+    managedWebRead: {
+      title: "Managed web reading",
+      configured: "Requirements configured",
+      bindingUnavailable:
+        "The pinned environment revision could not be verified.",
+      environmentUnavailable: "The pinned environment is not ready to run.",
+      getRuleRequired:
+        "Agent runs require the published read-only allowlist mode with at least one GET rule.",
+      limits:
+        "Agent runs use only domains listed in GET rules. Permissions are checked when the tool is called. The tool is unavailable in assistant chats.",
+      accessHelp:
+        "Managed web reading for agent runs depends on the published rules under Work environment. Permissions are checked when the tool is called. The tool is unavailable in assistant chats.",
+    },
     webAccessDomain: "Domain or scoped wildcard",
     webAccessMethods: "HTTP methods",
     addWebAccessRule: "Add domain",

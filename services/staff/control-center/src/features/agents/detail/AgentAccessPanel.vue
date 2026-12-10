@@ -45,6 +45,9 @@ const copy = computed(() => agentDetailCopy(locale.value));
         "
         @refresh="emit('refresh')"
       />
+      <p class="access-panel__help">
+        {{ $t("runtime.managedWebRead.accessHelp") }}
+      </p>
       <p v-if="busyKey" class="access-panel__saving" aria-live="polite">
         {{ $t("agents.capabilitySaving") }}
       </p>
@@ -132,6 +135,7 @@ const copy = computed(() => agentDetailCopy(locale.value));
   margin: 0;
 }
 .access-panel__head p,
+.access-panel__help,
 .access-summary p {
   margin-top: 3px;
   color: var(--muted);

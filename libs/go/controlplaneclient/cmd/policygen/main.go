@@ -95,6 +95,10 @@ const artifactScanningPolicyRevision uint64 = 122
 // runtimeInspectionPolicyRevision добавляет точное чтение диагностики и команды подписки Mattermost.
 const runtimeInspectionPolicyRevision uint64 = 123
 
+// runtimeWebReadPolicyRevision adds one lease-bound owner read for runtime-controller.
+// runtimeWebReadPolicyRevision добавляет одно чтение владельца по аренде для runtime-controller.
+const runtimeWebReadPolicyRevision uint64 = 124
+
 // document is the versioned policy envelope written as JSON.
 // document задаёт версионированную оболочку политики в JSON.
 type document struct {
@@ -174,12 +178,12 @@ func main() {
 	output := flag.String("output", "", "path to the resulting authority-policy.json")
 	oidcIssuer := flag.String("oidc-issuer", "", "exact OIDC issuer for this installation")
 	oidcAudience := flag.String("oidc-audience", "kodex-control-api", "exact Control Center OIDC audience")
-	policyRevision := flag.Uint64("policy-revision", runtimeInspectionPolicyRevision, "version of the authority policy to generate")
+	policyRevision := flag.Uint64("policy-revision", runtimeWebReadPolicyRevision, "version of the authority policy to generate")
 	flag.Parse()
 	if *output == "" || *oidcIssuer == "" || *oidcAudience == "" {
 		fatal("output path, OIDC issuer and audience are required")
 	}
-	if *policyRevision < predecessorPolicyRevision || *policyRevision > runtimeInspectionPolicyRevision {
+	if *policyRevision < predecessorPolicyRevision || *policyRevision > runtimeWebReadPolicyRevision {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
@@ -192,6 +196,9 @@ func main() {
 		delete(gatewayOperations, controlplaneclient.SetArtifactScanningOperation)
 	}
 	runtimeOperations := controlplaneclient.RuntimeOperations()
+	if *policyRevision < runtimeWebReadPolicyRevision {
+		delete(runtimeOperations, controlplaneclient.AuthorizeRuntimeWebReadOperation)
+	}
 	if *policyRevision < workMessageNativeAccessPolicyRevision {
 		delete(runtimeOperations, controlplaneclient.AuthorizeSessionDeliveriesOperation)
 	}
@@ -410,7 +417,8 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 	case controlplaneclient.UpdateProviderModelOfferOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
 	case "platform.query.run-model-inputs.get", controlplaneclient.ListWorkMessagesOperation, controlplaneclient.ClaimSessionDeliveryOperation,
-		controlplaneclient.RecordSessionDeliveryOperation, controlplaneclient.AuthorizeSessionDeliveriesOperation:
+		controlplaneclient.RecordSessionDeliveryOperation, controlplaneclient.AuthorizeSessionDeliveriesOperation,
+		controlplaneclient.AuthorizeRuntimeWebReadOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
 	case controlplaneclient.SendWorkMessageOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}

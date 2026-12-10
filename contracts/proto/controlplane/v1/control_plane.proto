@@ -437,6 +437,7 @@ service RuntimeWorkService {
   rpc RenewExecution(RenewExecutionRequest) returns (RenewExecutionResponse);
   rpc ClaimSessionDelivery(ClaimSessionDeliveryRequest) returns (ClaimSessionDeliveryResponse);
   rpc AuthorizeSessionDeliveries(AuthorizeSessionDeliveriesRequest) returns (AuthorizeSessionDeliveriesResponse);
+  rpc AuthorizeRuntimeWebRead(AuthorizeRuntimeWebReadRequest) returns (AuthorizeRuntimeWebReadResponse);
   rpc RecordSessionDelivery(RecordSessionDeliveryRequest) returns (RecordSessionDeliveryResponse);
   rpc ReportExecutionProgress(ReportExecutionProgressRequest) returns (ReportExecutionProgressResponse);
   rpc CommitProviderCredentialRefresh(CommitProviderCredentialRefreshRequest) returns (CommitProviderCredentialRefreshResponse);
@@ -10969,6 +10970,16 @@ message AuthorizeSessionDeliveriesRequest {
   repeated string native_ids = 5;
 }
 message AuthorizeSessionDeliveriesResponse {}
+
+// Запрос проверяет только GET для точной аренды и неизменяемой ревизии.
+message AuthorizeRuntimeWebReadRequest {
+  string lease_ref = 1;
+  string fence = 2;
+  int64 generation = 3;
+  string runtime_revision_digest = 4;
+  string url = 5;
+}
+message AuthorizeRuntimeWebReadResponse {}
 message SessionDeliveryIntent {
   string ref = 1;
   string session_ref = 2;

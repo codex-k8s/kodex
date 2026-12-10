@@ -7,7 +7,10 @@ export const workChatAuthorityTransition = 'WORK_CHAT_110_121';
 
 export const runtimeInspectionAuthorityTransition = 'RUNTIME_INSPECTION_121_123';
 
+export const runtimeWebReadAuthorityTransition = 'RUNTIME_WEB_READ_123_124';
+
 const catalogPath = '../../deploy/k8s/base/internal-rpc-authority-publisher/authority-policy.json';
+const runtimeWebReadOperation = 'platform.runtime.web-read.authorize';
 const runtimeInspectionOperations = new Set([
   'platform.command.artifact-scanning.set',
   'platform.command.mattermost-subscription.configure',
@@ -20,11 +23,13 @@ const runtimeInspectionOperations = new Set([
 const catalogSources = {
   110: {sha256:'08417f7f073c6fdaf2f0a0d1d2d803fa3997acaec39dae84746251fa467681fb', path:'./fixtures/authority-policy-revision110.json'},
   121: {sha256:'d28dd8f5a13fcf52d86550a8f0e33217469115d43ff234c007e52fe1719bd1e1'},
-  123: {sha256:'5a4153a0aa1dbb454f96210314a3935bc7c85b31a038843059c7eaad9bc47a94', path:catalogPath},
+  123: {sha256:'5a4153a0aa1dbb454f96210314a3935bc7c85b31a038843059c7eaad9bc47a94'},
+  124: {sha256:'3e68d1a02d254a55399664953250b7f4dcb186126e5b1988a6929f406df8e590', path:catalogPath},
 };
 const transitions = {
   [workChatAuthorityTransition]: {predecessor:110, desired:121},
   [runtimeInspectionAuthorityTransition]: {predecessor:121, desired:123},
+  [runtimeWebReadAuthorityTransition]: {predecessor:123, desired:124},
 };
 
 export function usesImmutableCatalogProjection(profile) {
@@ -36,17 +41,16 @@ const registryPath = '../../deploy/k8s/base/internal-rpc-authority-publisher/key
 const digest = value => createHash('sha256').update(value).digest('hex');
 const requireValue = (ok, code) => {if (!ok) throw Error(code);};
 
-// Для 121 удаляются ровно новые bindings. Побайтная сверка с опубликованным
+// Для предшественника удаляются ровно новые bindings. Побайтная сверка с опубликованным
 // отпечатком не позволяет пересобрать предшественник из изменённого контракта.
-function workChatPredecessor() {
-  const {raw} = workChatPolicySource('desired', runtimeInspectionAuthorityTransition);
+function stripPolicyOperations(raw, revision, operations) {
   const policy = JSON.parse(raw);
-  policy.policy_revision = 121;
+  policy.policy_revision = revision;
   policy.policy.operation_bindings = policy.policy.operation_bindings.filter(
-    binding => !runtimeInspectionOperations.has(binding.operation_id),
+    binding => !operations.has(binding.operation_id),
   );
   for (const producer of policy.policy.authority_proof_producers) {
-    producer.allowed_operation_ids = producer.allowed_operation_ids.filter(id => !runtimeInspectionOperations.has(id));
+    producer.allowed_operation_ids = producer.allowed_operation_ids.filter(id => !operations.has(id));
   }
   return JSON.stringify(policy, null, 2) + '\n';
 }
@@ -57,7 +61,14 @@ export function workChatPolicySource(role, profile = workChatAuthorityTransition
   const revision = Object.hasOwn(transition, role) ? transition[role] : undefined;
   const source = catalogSources[revision];
   requireValue(source, 'WORK_CHAT_POLICY_ROLE_REJECTED');
-  const raw = source.path === undefined ? workChatPredecessor() : readFileSync(new URL(source.path, import.meta.url), 'utf8');
+  let raw;
+  if(revision===121){
+    raw=stripPolicyOperations(workChatPolicySource('desired',runtimeInspectionAuthorityTransition).raw,121,runtimeInspectionOperations);
+  }else if(revision===123){
+    raw=stripPolicyOperations(workChatPolicySource('desired',runtimeWebReadAuthorityTransition).raw,123,new Set([runtimeWebReadOperation]));
+  }else{
+    raw=readFileSync(new URL(source.path,import.meta.url),'utf8');
+  }
   requireValue(digest(raw) === source.sha256 && JSON.parse(raw).policy_revision === revision,
     'WORK_CHAT_POLICY_SOURCE_CHANGED');
   return {raw, revision, sourceSHA256:source.sha256};

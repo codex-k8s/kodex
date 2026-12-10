@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createI18n } from "vue-i18n";
 
 import { defaultRuntimeEnvironmentPolicy } from "@/features/runtime/environment-form";
-import type { RuntimeEnvironmentSet } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  RuntimeEnvironmentSet,
+  RuntimeWebAccess,
+} from "@/shared/api/generated/openapi/types.gen";
 import type { AsyncEntityOption } from "@/shared/ui/async-entity-picker";
 import { runtimePolicyFixture } from "@/test-utils/runtime-policy-fixture";
 import { captureSetupState } from "@/test-utils/setup-harness";
@@ -79,6 +82,7 @@ interface State {
   candidateEnvironmentLink: Readonly<Ref<Link | undefined>>;
   selectedOption: Readonly<Ref<Option | undefined>>;
   dirty: Readonly<Ref<boolean>>;
+  webReadStatus: Readonly<Ref<{ badge: string; reason: string } | undefined>>;
   loadEnvironmentPage(search: string): Promise<{ items: Option[] }>;
   select(value: string): void;
   selectOption(value: Option): void;
@@ -116,12 +120,83 @@ function agentRuntime(value: RuntimeEnvironmentSet, agentVersion: number) {
   return {
     environment: value,
     environmentBinding: {
+      agentRef: "agt_sales",
       environmentRef: value.ref,
       versionRef: value.currentVersion.ref,
     },
     agentVersion,
   };
 }
+
+describe("Условия управляемого веб-чтения", () => {
+  it.each([
+    ["ALLOWLIST_READ_ONLY", ["GET", "HEAD"], true, true, "READY", "limits"],
+    [
+      "ALLOWLIST_READ_ONLY",
+      ["HEAD"],
+      true,
+      true,
+      "DISABLED",
+      "getRuleRequired",
+    ],
+    ["ALLOWLIST_FULL", ["GET"], true, true, "DISABLED", "getRuleRequired"],
+    ["FULL_PUBLIC", [], true, true, "DISABLED", "getRuleRequired"],
+    ["NONE", [], true, true, "DISABLED", "getRuleRequired"],
+    [
+      "ALLOWLIST_READ_ONLY",
+      ["GET"],
+      false,
+      true,
+      "UNAVAILABLE",
+      "environmentUnavailable",
+    ],
+    [
+      "ALLOWLIST_READ_ONLY",
+      ["GET"],
+      true,
+      false,
+      "UNAVAILABLE",
+      "bindingUnavailable",
+    ],
+  ] satisfies Array<
+    [
+      RuntimeWebAccess["mode"],
+      RuntimeWebAccess["rules"][number]["httpMethods"],
+      boolean,
+      boolean,
+      string,
+      string,
+    ]
+  >)(
+    "%s с методами %j, готовность %s и точной привязкой %s",
+    async (mode, httpMethods, ready, exactBinding, badge, reason) => {
+      const current = environment("env_pinned", [], 1);
+      current.ready = ready;
+      current.currentVersion.policy.network.webAccess = {
+        mode,
+        rules: httpMethods.length
+          ? [
+              {
+                domainPattern: "docs.example",
+                protocol: "HTTPS",
+                port: 443,
+                httpMethods,
+              },
+            ]
+          : [],
+      };
+      const view = agentRuntime(current, 3);
+      if (!exactBinding) view.environmentBinding.versionRef = "env_other_1";
+      api.loadAgentRuntime.mockResolvedValue(view);
+      api.loadRuntimeEnvironment.mockResolvedValue(
+        environment("env_pinned", ["OPEN"], 2),
+      );
+      const state = await panel(false);
+
+      expect(state.webReadStatus.value).toEqual({ badge, reason });
+    },
+  );
+});
 
 describe("Переход из окружения агента в редактор", () => {
   it("читает права закреплённого окружения отдельно от его ревизии", async () => {

@@ -7,6 +7,7 @@ package runtimepolicy
 import (
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/external/egress-gateway/internal/policy"
@@ -41,6 +42,13 @@ func (active *Active) AuthorizeAuthenticated(hostname string, port int, credenti
 	claims, err := runtimecontract.VerifyRuntimeWebAccessGrant(active.key, credential)
 	if err != nil || claims.WorkloadRef == "" || claims.NetworkDigest == strings.Repeat("0", 64) {
 		return runtimecontract.RuntimeProxyAccess{}, false
+	}
+	if claims.WebRead != nil {
+		target, ok := claims.WebRead.TargetAt(time.Now())
+		if !ok || hostname != target.Hostname() {
+			return runtimecontract.RuntimeProxyAccess{}, false
+		}
+		return runtimecontract.RuntimeProxyAccess{WebRead: claims.WebRead}, true
 	}
 	access := runtimecontract.RuntimeProxyAccess{WebAccess: claims.WebAccess,
 		ProviderAccess: runtimecontract.RuntimeProviderAllowsHost(hostname) && active.base.Allows(hostname, port)}

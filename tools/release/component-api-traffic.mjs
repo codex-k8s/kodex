@@ -10,7 +10,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {fingerprint,withPrivatePatchFile} from './scoped-release.mjs';
 import {catalogPolicyTransition,authorityPolicyTransitionConfiguration,authorityPolicyReadbackContract} from './authority-catalog-transition.mjs';
 import {telegramPolicyTransition} from './authority-telegram-transition.mjs';
-import {runtimeInspectionAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition} from './authority-work-chat-transition.mjs';
+import {runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition} from './authority-work-chat-transition.mjs';
 import {resolveTelegramExecutorSource} from './telegram-executor-source.mjs';
 import {resolvePersonalIntegrationsExecutorSource,migrationInspectTimeoutMs} from './personal-integrations-executor-source.mjs';
 import {readPrivateJSON} from '../../infra/public-ingress/edge-plan.mjs';
@@ -98,7 +98,8 @@ function validateTerminal(proof,plan,now=Date.now()){
 }
 function validate(plan){
   requireValue(!(plan?.migrationRestore||plan?.migrationRestoreProfile)||plan.authorityTransition===undefined,'COMPONENT_API_TRAFFIC_MIGRATION_PROFILE_INVALID');
-  requireValue(plan?.authorityTransition===undefined||[telegramPolicyTransition,workChatAuthorityTransition,runtimeInspectionAuthorityTransition].includes(plan.authorityTransition),'COMPONENT_API_TRAFFIC_AUTHORITY_PROFILE_INVALID');
+  requireValue(plan?.authorityTransition===undefined||plan.authorityTransition===telegramPolicyTransition||
+    usesImmutableCatalogProjection(plan.authorityTransition),'COMPONENT_API_TRAFFIC_AUTHORITY_PROFILE_INVALID');
   requireValue(plan?.schema==='kodex.component-api-traffic-plan/v1'&&['isolate','restore'].includes(plan.action)&&
     /^[a-f0-9]{40}$/.test(plan.sourceSHA??'')&&uuid(plan.maintenanceID)&&uuid(plan.serviceUID)&&/^[a-f0-9]{64}$/.test(plan.closePlanSHA256??'')&&
     plan.target?.schema==='kodex.portable-runner-target/v1'&&plan.target.resources?.some(r=>r.apiVersion==='v1'&&r.kind==='Service'&&r.name===name&&r.uid===plan.serviceUID)&&
@@ -445,9 +446,10 @@ async function main(args){
     }
     requireValue(['--authority-plan','--authority-evidence','--authority-status-plan','--authority-status-evidence'].every(k=>options[k]),
       'COMPONENT_API_TRAFFIC_AUTHORITY_TERMINAL_REQUIRED');
-    const {readCatalogAuthorityTerminal,readTelegramAuthorityTerminal,readWorkChatAuthorityTerminal,readRuntimeInspectionAuthorityTerminal}=await import('./authority-rotation-transition.mjs');
+    const {readCatalogAuthorityTerminal,readTelegramAuthorityTerminal,readWorkChatAuthorityTerminal,readRuntimeInspectionAuthorityTerminal,readRuntimeWebReadAuthorityTerminal}=await import('./authority-rotation-transition.mjs');
     const profile=previous?.plan?.authorityTransition??catalogPolicyTransition;
-    const readTerminal=profile===runtimeInspectionAuthorityTransition?readRuntimeInspectionAuthorityTerminal
+    const readTerminal=profile===runtimeWebReadAuthorityTransition?readRuntimeWebReadAuthorityTerminal
+      :profile===runtimeInspectionAuthorityTransition?readRuntimeInspectionAuthorityTerminal
       :profile===workChatAuthorityTransition?readWorkChatAuthorityTerminal
       :profile===telegramPolicyTransition?readTelegramAuthorityTerminal:readCatalogAuthorityTerminal;
     requireValue(typeof readTerminal==='function','COMPONENT_API_TRAFFIC_AUTHORITY_TERMINAL_REQUIRED');

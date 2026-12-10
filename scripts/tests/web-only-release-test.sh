@@ -167,7 +167,13 @@ yq -o=json -I=0 '.' "$render" | jq -s -e '
       "/var/run/config/kodex/runtime-controller/control-plane/ca.pem") and
   any($resources[];
     .kind == "Deployment" and .metadata.name == "runtime-controller" and
-    .spec.template.spec.terminationGracePeriodSeconds == 240) and
+    .spec.template.spec.terminationGracePeriodSeconds == 240 and
+    any(.spec.template.spec.volumes[]?;
+      .name == "runtime-egress-ca" and .secret.secretName == "runtime-egress-proxy-ca" and
+      .secret.items == [{"key":"tls.crt","path":"ca.crt"}]) and
+    any(.spec.template.spec.containers[]?.volumeMounts[]?;
+      .name == "runtime-egress-ca" and .readOnly == true and
+      .mountPath == "/var/run/config/kodex/runtime-controller/egress-ca")) and
   any($resources[];
     .kind == "NetworkPolicy" and
     .metadata.name == "runtime-controller-exact-paths" and
@@ -176,6 +182,20 @@ yq -o=json -I=0 '.' "$render" | jq -s -e '
         .["app.kubernetes.io/name"] == "secret-broker" and
         .["app.kubernetes.io/component"] == "secret-broker") and
       any(.ports[]?; .protocol == "TCP" and .port == 8443))) and
+  any($resources[];
+    .kind == "NetworkPolicy" and .metadata.name == "runtime-controller-exact-paths" and
+    any(.spec.egress[];
+      .ports == [{"protocol":"TCP","port":8084}] and
+      .to == [{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"egress-gateway",
+        "app.kubernetes.io/component":"platform-egress"}}}])) and
+  any($resources[];
+    .kind == "NetworkPolicy" and .metadata.name == "egress-gateway-exact-runtime-paths" and
+    any(.spec.ingress[];
+      .ports == [{"protocol":"TCP","port":8084}] and
+      any(.from[]?;
+        .namespaceSelector.matchLabels["kubernetes.io/metadata.name"] == "kodex-system" and
+        .podSelector.matchLabels == {"app.kubernetes.io/name":"runtime-controller",
+          "app.kubernetes.io/component":"internal-controller"}))) and
   any($resources[];
     .kind == "PrometheusRule" and .metadata.name == "runtime-controller" and
     any(.spec.groups[].rules[];
