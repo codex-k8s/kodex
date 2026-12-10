@@ -2,6 +2,8 @@ package platform
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"testing"
@@ -152,7 +154,9 @@ func testContextBinding(t *testing.T, ctx context.Context, repository *Repositor
 		if !want {
 			if err == nil {
 				_ = download.Reader.Close()
-				t.Fatal("revoked context pin remained readable")
+			}
+			if !errors.Is(err, errs.ErrNotFound) {
+				t.Fatalf("revoked context pin did not close the exact artifact read: %v", err)
 			}
 			return
 		}
@@ -161,12 +165,31 @@ func testContextBinding(t *testing.T, ctx context.Context, repository *Repositor
 		}
 		body, readErr := io.ReadAll(download.Reader)
 		closeErr := download.Reader.Close()
-		if readErr != nil || closeErr != nil || int64(len(body)) != file.SizeBytes || download.Artifact.Digest != file.Digest {
+		bodyDigest := sha256.Sum256(body)
+		if readErr != nil || closeErr != nil || int64(len(body)) != file.SizeBytes || download.Artifact.Digest != file.Digest ||
+			download.Artifact.Ref != file.ArtifactRef || download.Artifact.Revision != file.ArtifactRevision || "sha256:"+hex.EncodeToString(bodyDigest[:]) != file.Digest {
 			t.Fatal("fenced Skill file body/pin mismatch")
 		}
 	}
 	readSkill(true)
 	if !memory {
+		file := snapshot.Skills[0].Files[0]
+		generation := runtimeRevisionMapInt64(claim, "generation")
+		for _, stale := range []struct {
+			fence      string
+			generation int64
+		}{
+			{fence: "wrong-fence", generation: generation},
+			{fence: stringMap(claim, "fence"), generation: generation + 1},
+		} {
+			artifact, err := service.ReadExecutionArtifact(ctx, reader, stringMap(claim, "leaseRef"), stale.fence, stale.generation, file.ArtifactRef)
+			if err == nil {
+				_ = artifact.Reader.Close()
+			}
+			if !errors.Is(err, errs.ErrNotFound) {
+				t.Fatalf("read with stale runtime authority did not reject the exact file: %v", err)
+			}
+		}
 		func() {
 			tx, err := repository.pool.Begin(ctx)
 			if err != nil {
