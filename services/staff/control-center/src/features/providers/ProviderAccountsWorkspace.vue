@@ -241,7 +241,7 @@ const registrationOpen = ref(false);
 const registrationOwner = computed(() =>
   tabOwnerKey(
     platform.bootstrap?.organizationRef,
-    platform.bootstrap?.currentUser.ref,
+    platform.bootstrap?.currentUser?.ref,
   ),
 );
 const canPrepareRegistration = computed(
