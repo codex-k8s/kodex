@@ -320,6 +320,7 @@ describe("RunPage runtime presentation", () => {
         turnAttachmentComposer: { value: { finalize, clear } },
         canAttachToTurn: { value: true },
         turnAttachmentScopeKey: { value: "fixture-scope" },
+        continuationNotificationSelection: { value: undefined },
         selectedNode: { value: undefined },
         problem: { value: undefined },
         mutationCurrent: () => true,

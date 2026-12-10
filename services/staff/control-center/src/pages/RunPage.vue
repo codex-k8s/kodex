@@ -6,7 +6,7 @@ import { downloadBlob } from "@/shared/ui/download-blob";
 import { useServerMessage } from "@/shared/ui/server-message";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
-import { Bot, ListChecks, Sparkles, Workflow } from "@lucide/vue";
+import { Bell, Bot, ListChecks, Sparkles, Workflow } from "@lucide/vue";
 import {
   type ComponentPublicInstance,
   computed,
@@ -28,6 +28,9 @@ import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
 import { loadAssignedAgent } from "@/features/agents/catalog/api";
 import { loadAttachmentEligibility } from "@/features/new-run/attachment-eligibility";
+import NewRunNotificationChannels from "@/features/new-run/components/NewRunNotificationChannels.vue";
+import { decodeNotificationRefs } from "@/features/new-run/notification-preferences";
+import { useRunNotificationChannels } from "@/features/telegram-notifications/run-selection";
 import {
   openAssistantWorkspace,
   requestAssistantRunDebug,
@@ -730,6 +733,48 @@ const canDeliverWorkMessage = computed(
       addressedRecipients.value.length > 1 ||
       canSendCoordinatorFollowUp.value),
 );
+const continuationNotificationProject = computed(() => {
+  const target = activityTarget.value;
+  return activityVisible.value &&
+    !canDeliverWorkMessage.value &&
+    canContinueDirectly.value &&
+    target?.target.type === "AGENT"
+    ? target.projectRef
+    : undefined;
+});
+const {
+  notificationChannels: continuationNotificationChannels,
+  explicitPersonalSelection,
+  notificationBase,
+  notificationBaseOnly,
+} = useRunNotificationChannels(
+  runTabOwner,
+  () => continuationNotificationProject.value,
+);
+const continuationNotificationRefs = useTabValue<string[] | undefined>(
+  runTabOwner,
+  activityDraftContext,
+  "run-chat-notification-refs",
+  undefined,
+  decodeNotificationRefs,
+);
+const selectedContinuationNotificationRefs = computed(() => {
+  const saved = continuationNotificationRefs.value;
+  return (continuationNotificationChannels.value ?? [])
+    .filter(({ ref }) => saved === undefined || saved.includes(ref))
+    .map(({ ref }) => ref);
+});
+const continuationNotificationSelection = computed(() => {
+  if (!continuationNotificationProject.value) return undefined;
+  if (!continuationNotificationChannels.value)
+    return continuationNotificationRefs.value === undefined
+      ? undefined
+      : { channelRefs: [], explicitPersonal: true };
+  return {
+    channelRefs: selectedContinuationNotificationRefs.value,
+    ...(explicitPersonalSelection.value ? { explicitPersonal: true } : {}),
+  };
+});
 const pausedRecipients = computed(() =>
   addressedRecipients.value.filter((session) => session.paused),
 );
@@ -1499,6 +1544,7 @@ async function continueRun() {
     runRef: current.ref,
     task: turn.value.trim(),
   };
+  const notificationSelection = continuationNotificationSelection.value;
   busy.value = true;
   problem.value = undefined;
   try {
@@ -1520,6 +1566,7 @@ async function continueRun() {
     const submission = {
       ...input,
       ...(attachmentSetRef ? { attachmentSetRef } : {}),
+      ...(notificationSelection ? { notificationSelection } : {}),
     };
     const fingerprint = JSON.stringify([sessionRef, submission]);
     if (
@@ -2546,6 +2593,27 @@ onBeforeUnmount(() => {
                     </label>
                   </template>
                   <template #attachments>
+                    <details
+                      v-if="continuationNotificationChannels?.length"
+                      :key="activityDraftContext()"
+                      class="run-chat-notifications"
+                    >
+                      <summary>
+                        <Bell :size="15" aria-hidden="true" />
+                        {{ $t("runs.notifications") }}
+                      </summary>
+                      <NewRunNotificationChannels
+                        :channels="continuationNotificationChannels"
+                        :model-value="selectedContinuationNotificationRefs"
+                        :base="notificationBase"
+                        :base-only="notificationBaseOnly"
+                        :disabled="busy"
+                        expanded
+                        @update:model-value="
+                          continuationNotificationRefs = $event
+                        "
+                      />
+                    </details>
                     <AttachmentComposer
                       v-if="canAttachToTurn || activeAttachmentProject"
                       ref="turnAttachmentComposer"
@@ -2931,6 +2999,26 @@ onBeforeUnmount(() => {
 }
 .run-continuation > .button {
   justify-self: end;
+}
+.run-continuation .run-chat-notifications > summary:focus-visible {
+  outline-offset: 2px;
+}
+.run-chat-notifications {
+  inline-size: min(100%, 28rem);
+}
+.run-chat-notifications > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.run-chat-notifications > summary:hover {
+  background: var(--accent-soft);
+}
+.run-chat-notifications[open] > summary {
+  margin-bottom: 6px;
 }
 .run-page-body :deep(.modal--full .modal__body) {
   display: flex;

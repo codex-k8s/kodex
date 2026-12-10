@@ -21,6 +21,7 @@ import type {
   RunInput,
   RunNode,
   SystemAssistant,
+  TurnInput,
   Workflow,
   WorkMessage,
 } from "../src/shared/api/generated/openapi/types.gen";
@@ -114,6 +115,8 @@ function projectFixture(ref: string, name: string, index: number) {
 const alpha = projectFixture("prj_chat_alpha", "Альфа", 0);
 const beta = projectFixture("prj_chat_beta", "Бета", 1);
 const fixtures = [alpha, beta];
+const mattermostProjectChannel = "mnt_chat_project";
+const mattermostPersonalChannel = "mnt_chat_personal";
 
 const workflowRevisionRef = "wrev_synthetic_launch_3";
 const coordinator: Agent = {
@@ -311,6 +314,7 @@ async function installChatNavigationFixture(
     | "NAVIGATION"
     | "LAUNCH"
     | "ACTIVITY"
+    | "CONTINUATION"
     | "ASSISTANT"
     | "RECIPE" = "NAVIGATION",
   finishedCoordinator = false,
@@ -318,6 +322,7 @@ async function installChatNavigationFixture(
   const withWorkflow =
     scenario === "LAUNCH" || scenario === "ACTIVITY" || scenario === "RECIPE";
   const withActivity = scenario === "ACTIVITY";
+  const withContinuation = scenario === "CONTINUATION";
   const withAssistant = scenario === "ASSISTANT" || scenario === "RECIPE";
   const projectAssistantAgent: Agent = {
     ...systemAgent,
@@ -425,6 +430,7 @@ async function installChatNavigationFixture(
   };
   const unexpected: string[] = [];
   const launches: RunInput[] = [];
+  const continuedTurns: TurnInput[] = [];
   const sentMessages: WorkMessage[] = [];
   let participantPaused = false;
   let allFinished = finishedCoordinator;
@@ -440,6 +446,18 @@ async function installChatNavigationFixture(
         },
       } satisfies Run)
     : workflowRun;
+  const continuationRun: Run = {
+    ...alpha.run,
+    state: "SUCCEEDED",
+    nextActions: ["OPEN", "ADD_TURN"],
+  };
+  const continuationGraph: RunGraph = {
+    runRef: continuationRun.ref,
+    revision: 1,
+    sequence: 0,
+    nodes: [],
+    edges: [],
+  };
   let pins: ChatPinPage = { version: 1, items: [] };
   let pinWrites = 0;
   const projects = fixtures.map<Project>(({ project }) =>
@@ -447,10 +465,20 @@ async function installChatNavigationFixture(
       ? { ...project, nextActions: [...project.nextActions, "CREATE_RUN"] }
       : project,
   );
+  const ordinaryWorkRuns = withContinuation
+    ? [
+        {
+          ...alpha,
+          run: continuationRun,
+          work: syntheticLogicalWork(continuationRun),
+        },
+        beta,
+      ]
+    : fixtures;
   const workRuns = () =>
     launches.length || withActivity
       ? [
-          ...fixtures,
+          ...ordinaryWorkRuns,
           {
             project: alpha.project,
             run: activityRoot,
@@ -468,7 +496,38 @@ async function installChatNavigationFixture(
               : syntheticLogicalWork(workflowRun),
           },
         ]
-      : fixtures;
+      : ordinaryWorkRuns;
+  const continuationReads: Record<string, unknown> = withContinuation
+    ? {
+        "/api/v1/owner-gates": { items: [] },
+        [`/api/v1/runs/${continuationRun.ref}`]: continuationRun,
+        [`/api/v1/runs/${continuationRun.ref}/graph`]: {
+          run: continuationRun,
+          graph: continuationGraph,
+        },
+        [`/api/v1/runs/${continuationRun.ref}/events`]: {
+          complete: true,
+          items: [],
+        },
+        [`/api/v1/runs/${continuationRun.ref}/messages`]: { items: [] },
+        [`/api/v1/projects/${alpha.project.ref}/telegram-subscription`]: {
+          audience: "PROJECT",
+          canManage: false,
+          launchChannels: [],
+          personalLaunchSelectionSupported: true,
+        },
+        [`/api/v1/projects/${alpha.project.ref}/run-attachment-eligibility`]: {
+          projectRef: alpha.project.ref,
+          runRef: continuationRun.ref,
+          runVersion: continuationRun.version,
+          targetType: continuationRun.target.type,
+          targetRef: continuationRun.target.ref,
+          eligible: false,
+          reason: "AGENT_CAPABILITY_REQUIRED",
+          digest: "0".repeat(64),
+        },
+      }
+    : {};
   const workflowReads: Record<string, unknown> = withWorkflow
     ? {
         "/api/v1/agents": { items: [coordinator] },
@@ -538,14 +597,50 @@ async function installChatNavigationFixture(
     const url = new URL(request.url());
     if (await handleSyntheticRuntimeRequest(route, url, unexpected)) return;
     if (
-      withWorkflow &&
+      (withWorkflow || withContinuation) &&
       request.method() === "GET" &&
       url.pathname ===
         `/api/v1/projects/${workflow.projectRef}/mattermost-subscription`
     ) {
       const audience = url.searchParams.get("audience");
       expect(["PROJECT", "PERSONAL"]).toContain(audience);
+      if (withContinuation) {
+        const personal = audience === "PERSONAL";
+        const ref = personal
+          ? mattermostPersonalChannel
+          : mattermostProjectChannel;
+        return route.fulfill({
+          json: {
+            audience,
+            canManage: false,
+            subscription: {
+              ref,
+              projectRef: alpha.project.ref,
+              connectionRef: "conn_mattermost_fixture",
+              version: 1,
+              state: "ACTIVE",
+              eventTypes: ["FINISHED"],
+              personal,
+              enabled: true,
+              updatedAt: alpha.project.updatedAt,
+            },
+            launchChannels: [{ ref, kind: "MATTERMOST" }],
+          },
+        });
+      }
       return route.fulfill({ json: { audience, canManage: false } });
+    }
+    if (
+      withContinuation &&
+      request.method() === "POST" &&
+      url.pathname === `/api/v1/sessions/${continuationRun.sessionRef}/turns`
+    ) {
+      expect(request.headers()["idempotency-key"]).toBeTruthy();
+      continuedTurns.push(request.postDataJSON() as TurnInput);
+      return route.fulfill({
+        status: 201,
+        json: { run: continuationRun, graph: continuationGraph },
+      });
     }
     if (
       withWorkflow &&
@@ -736,6 +831,7 @@ async function installChatNavigationFixture(
           : {}),
         ...workflowReads,
         ...activityReads,
+        ...continuationReads,
       };
       if (Object.hasOwn(named, url.pathname)) {
         await route.fulfill({
@@ -879,6 +975,7 @@ async function installChatNavigationFixture(
     unexpected,
     launches,
     sentMessages,
+    continuedTurns,
     pinWrites: () => pinWrites,
     recipeStreams: () =>
       [...assistantStreams.values()].filter((stream) => stream.runSubscription)
@@ -1458,6 +1555,75 @@ test("Ход работы собирает логическую историю �
   ]);
   expect(unexpected).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test("продолжение из чата отправляет только выбранные уведомления Mattermost из своей вкладки", async ({
+  context,
+  page,
+}) => {
+  const { unexpected, continuedTurns } = await installChatNavigationFixture(
+    context,
+    "CONTINUATION",
+  );
+  await page.setViewportSize({ width: 1040, height: 900 });
+  const path = `/projects/${alpha.project.ref}/runs/${alpha.run.ref}?chat=1`;
+  await page.goto(path);
+  await page.locator(".run-chat-notifications > summary").click();
+  const projectChannel = page.getByRole("checkbox", {
+    name: "Mattermost · канал проекта",
+  });
+  const personalChannel = page.getByRole("checkbox", {
+    name: "Mattermost · личные сообщения",
+  });
+  await expect(projectChannel).toBeChecked();
+  await expect(personalChannel).toBeChecked();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth,
+    ),
+  ).toBe(false);
+  await projectChannel.uncheck();
+
+  const other = await context.newPage();
+  await other.goto(path);
+  await other.locator(".run-chat-notifications > summary").click();
+  await expect(
+    other.getByRole("checkbox", { name: "Mattermost · канал проекта" }),
+  ).toBeChecked();
+  await other.close();
+
+  await page.reload();
+  await page.locator(".run-chat-notifications > summary").click();
+  await expect(projectChannel).not.toBeChecked();
+  await expect(personalChannel).toBeChecked();
+  const task = page.getByRole("textbox", { name: "Дополнительное задание" });
+  const send = page.getByRole("button", { name: "Отправить", exact: true });
+  await task.fill("Продолжить с личным уведомлением");
+  await send.click();
+  await expect
+    .poll(() => continuedTurns)
+    .toEqual([
+      {
+        runRef: alpha.run.ref,
+        task: "Продолжить с личным уведомлением",
+        notificationSelection: {
+          channelRefs: [mattermostPersonalChannel],
+          explicitPersonal: true,
+        },
+      },
+    ]);
+  await expect(task).toHaveValue("");
+  await personalChannel.uncheck();
+  await task.fill("Продолжить без внешних уведомлений");
+  await send.click();
+  await expect
+    .poll(() => continuedTurns[1])
+    .toEqual({
+      runRef: alpha.run.ref,
+      task: "Продолжить без внешних уведомлений",
+      notificationSelection: { channelRefs: [], explicitPersonal: true },
+    });
+  expect(unexpected).toEqual([]);
 });
 
 test("уточнение завершённому координатору остаётся сообщением в чате работы", async ({

@@ -16,7 +16,6 @@ import {
 import {
   computed,
   nextTick,
-  onMounted,
   onScopeDispose,
   reactive,
   ref,
@@ -47,9 +46,7 @@ import {
 import NewRunSessionPolicy from "@/features/new-run/components/NewRunSessionPolicy.vue";
 import { type NewRunTargetType } from "@/features/new-run/model";
 import { usePlatformStore } from "@/features/platform/store";
-import { readSubscription } from "@/features/telegram-notifications/api";
-import type { RunNotificationChannel } from "@/shared/api/generated/openapi/types.gen";
-import { readMattermostSubscription } from "@/features/telegram-notifications/mattermost-api";
+import { useRunNotificationChannels } from "@/features/telegram-notifications/run-selection";
 import { telegramSubscriptionStateMessages } from "@/features/telegram-notifications/messages";
 import { useRealtimeStore } from "@/features/realtime/store";
 import {
@@ -173,55 +170,19 @@ const notificationKeys = computed(() => {
 const notificationOwner = computed(() => notificationKeys.value?.legacy);
 const preferredNotificationRefs = ref<string[]>();
 const explicitNotificationRefs = ref<string[]>();
-const notificationSubscription =
-  ref<Awaited<ReturnType<typeof readSubscription>>>();
-const mattermostChannels = ref<
-  Partial<Record<"PROJECT" | "PERSONAL", RunNotificationChannel>>
->({});
-const personalNotifications = ref(false);
-const notificationStatus = ref<"LOADING" | "READY" | "UNAVAILABLE">("LOADING");
-let notificationRequest: AbortController | undefined;
-
-async function refreshNotificationChannel(): Promise<void> {
-  notificationRequest?.abort();
-  if (!notificationOwner.value) return;
-  const ref = projectRef.value;
-  const controller = new AbortController();
-  notificationRequest = controller;
-  void Promise.allSettled([
-    readMattermostSubscription(ref, controller.signal, "PROJECT"),
-    readMattermostSubscription(ref, controller.signal, "PERSONAL"),
-  ]).then(([shared, personal]) => {
-    if (controller.signal.aborted) return;
-    mattermostChannels.value = {
-      PROJECT: shared.status === "fulfilled" ? shared.value.channel : undefined,
-      PERSONAL:
-        personal.status === "fulfilled" ? personal.value.channel : undefined,
-    };
-  });
-  try {
-    const result = await readSubscription(ref, controller.signal);
-    if (controller.signal.aborted) return;
-    notificationSubscription.value = result;
-    notificationStatus.value = "READY";
-    if (result.personalLaunchSelectionSupported) {
-      personalNotifications.value = false;
-    } else {
-      void readSubscription(ref, controller.signal, "PERSONAL")
-        .then(({ subscription }) => {
-          if (!controller.signal.aborted)
-            personalNotifications.value = subscription?.state === "ACTIVE";
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) personalNotifications.value = false;
-        });
-    }
-  } catch {
-    if (controller.signal.aborted) return;
-    notificationStatus.value = "UNAVAILABLE";
-  }
-}
-
+const {
+  notificationSubscription,
+  mattermostChannels,
+  notificationStatus,
+  notificationChannels: availableNotificationChannels,
+  explicitPersonalSelection,
+  notificationBase,
+  notificationBaseOnly,
+  refreshNotificationChannel,
+} = useRunNotificationChannels(
+  () => notificationOwner.value,
+  () => projectRef.value,
+);
 watch(
   notificationOwner,
   (owner) => {
@@ -231,72 +192,20 @@ watch(
     explicitNotificationRefs.value = notificationKeys.value
       ? readNotificationPreference(notificationKeys.value.explicit)
       : undefined;
-    notificationSubscription.value = undefined;
-    mattermostChannels.value = {};
-    personalNotifications.value = false;
-    notificationStatus.value = "LOADING";
-    void refreshNotificationChannel();
   },
   { immediate: true },
 );
-function onNotificationFocus(): void {
-  void refreshNotificationChannel();
-}
 
-onMounted(() => window.addEventListener("focus", onNotificationFocus));
-onScopeDispose(() => {
-  notificationRequest?.abort();
-  window.removeEventListener("focus", onNotificationFocus);
-});
-
-const explicitPersonalSelection = computed(
-  () =>
-    notificationSubscription.value?.personalLaunchSelectionSupported === true ||
-    Object.values(mattermostChannels.value).some(Boolean),
-);
 const savedNotificationChoiceUnavailable = computed(
   () =>
     explicitNotificationRefs.value !== undefined &&
     !explicitPersonalSelection.value,
 );
-const notificationChannels = computed(() => {
-  const subscription = notificationSubscription.value;
-  if (
-    savedNotificationChoiceUnavailable.value ||
-    (!subscription?.launchChannels &&
-      !Object.values(mattermostChannels.value).some(Boolean))
-  )
-    return undefined;
-  const channels = (subscription?.launchChannels ?? []).map((channel) => ({
-    ref: channel.ref,
-    label:
-      channel.displayName ??
-      t(
-        subscription?.personalLaunchChannel
-          ? "runs.newRun.projectTelegramChannel"
-          : "runs.newRun.telegramChannel",
-      ),
-  }));
-  const personal = subscription?.personalLaunchChannel;
-  if (personal)
-    channels.push({
-      ref: personal.ref,
-      label: personal.displayName ?? t("runs.newRun.personalTelegramChannel"),
-    });
-  for (const audience of ["PROJECT", "PERSONAL"] as const) {
-    const channel = mattermostChannels.value[audience];
-    if (channel)
-      channels.push({
-        ref: channel.ref,
-        label: t(
-          audience === "PERSONAL"
-            ? "telegramNotifications.mattermost.personalChannel"
-            : "telegramNotifications.mattermost.projectChannel",
-        ),
-      });
-  }
-  return channels;
-});
+const notificationChannels = computed(() =>
+  savedNotificationChoiceUnavailable.value
+    ? undefined
+    : availableNotificationChannels.value,
+);
 const selectedNotificationRefs = computed(() => {
   const channels = notificationChannels.value ?? [];
   const personalRefs = [
@@ -329,18 +238,6 @@ function selectNotificationChannels(refs: string[]): void {
     saveNotificationPreference(keys.legacy, selected);
   }
 }
-const notificationBase = computed(() =>
-  t(
-    personalNotifications.value
-      ? "runs.newRun.controlCenterAndPersonal"
-      : "runs.newRun.controlCenterChannel",
-  ),
-);
-const notificationBaseOnly = computed(() =>
-  personalNotifications.value
-    ? notificationBase.value
-    : t("runs.controlCenterOnly"),
-);
 const notificationSummary = computed(() => {
   if (notificationChannels.value) {
     const labels = notificationChannels.value
