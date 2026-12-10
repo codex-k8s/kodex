@@ -478,6 +478,50 @@ it("позволяет заново выбрать сессию из недос�
   expect(send).not.toHaveBeenCalled();
 });
 
+it.each(["LIVE", "ARCHIVED"] as const)(
+  "маршрутизирует уточнение координатору по готовности точной сессии %s",
+  async (storageState) => {
+    const { state, platform, send } = await page();
+    const run = platform.runs.run_one;
+    if (!run) throw new Error("Synthetic run is missing");
+    readChatRecipient.mockResolvedValue({
+      ...run,
+      target: { ...run.target, type: "WORKFLOW" },
+      sessionReadiness: {
+        sessionRef: run.sessionRef,
+        storageState,
+        reason:
+          storageState === "LIVE" ? "NO_SESSION_BLOCKER" : "STORAGE_NOT_LIVE",
+      },
+    });
+    sendWorkMessage.mockResolvedValue(true);
+    state.openActivity();
+    await vi.waitFor(() => {
+      expect(readChatRecipient).toHaveBeenCalledOnce();
+      expect(state.continuationNotice.value?.message).toBe(
+        storageState === "LIVE" ? undefined : "runs.chatStorageArchived",
+      );
+    });
+    state.turn.value = "Уточнение координатору";
+    await state.submitChat();
+
+    expect(send).not.toHaveBeenCalled();
+    if (storageState === "LIVE") {
+      expect(sendWorkMessage).toHaveBeenCalledExactlyOnceWith(
+        "STEER",
+        "Уточнение координатору",
+        [run.sessionRef],
+        expect.any(String),
+        undefined,
+      );
+      expect(state.turn.value).toBe("");
+    } else {
+      expect(sendWorkMessage).not.toHaveBeenCalled();
+      expect(state.turn.value).toBe("Уточнение координатору");
+    }
+  },
+);
+
 it("фиксирует текст до ожидания вложений и отклоняет повторный submit", async () => {
   const { state, send } = await page();
   state.openActivity();
@@ -491,9 +535,9 @@ it("фиксирует текст до ожидания вложений и от
     clear: vi.fn(),
   };
   state.turn.value = "Первый текст";
-  const saving = state.continueRun();
+  const saving = state.submitChat();
   state.turn.value = "Поздний текст";
-  await state.continueRun();
+  await state.submitChat();
   finish("attachments_one");
   await saving;
   expect(send).toHaveBeenCalledOnce();

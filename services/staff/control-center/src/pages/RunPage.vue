@@ -653,6 +653,27 @@ const sessionStorageBlocker = computed(() =>
     platform.bootstrap?.organizationRef,
   ),
 );
+const canContinueDirectly = computed(() => {
+  const target = activityTarget.value;
+  return (
+    target?.target.type !== "WORKFLOW" &&
+    Boolean(target?.nextActions.includes("ADD_TURN")) &&
+    !sessionStorageBlocker.value
+  );
+});
+const canSendCoordinatorFollowUp = computed(() => {
+  const target = activityTarget.value;
+  const readiness = target?.sessionReadiness;
+  return (
+    target?.target.type === "WORKFLOW" &&
+    target.ref === target.rootRunRef &&
+    target.state === "SUCCEEDED" &&
+    target.nextActions.includes("ADD_TURN") &&
+    readiness?.sessionRef === target.sessionRef &&
+    readiness.storageState === "LIVE" &&
+    readiness.reason === "NO_SESSION_BLOCKER"
+  );
+});
 const graphStorageBlocker = computed(() =>
   runSessionStorageBlocker(run.value, platform.bootstrap?.organizationRef),
 );
@@ -705,7 +726,9 @@ const hasActiveDeliveryTarget = computed(() =>
 const canDeliverWorkMessage = computed(
   () =>
     activityVisible.value &&
-    (hasActiveDeliveryTarget.value || addressedRecipients.value.length > 1),
+    (hasActiveDeliveryTarget.value ||
+      addressedRecipients.value.length > 1 ||
+      canSendCoordinatorFollowUp.value),
 );
 const pausedRecipients = computed(() =>
   addressedRecipients.value.filter((session) => session.paused),
@@ -749,9 +772,7 @@ const continuationNotice = computed<
       message: "serverMessages.RUNTIME_DELIVERY_ACCESS_DENIED",
       action: "START_NEW",
     };
-  const canSend =
-    canDeliverWorkMessage.value ||
-    (target.nextActions.includes("ADD_TURN") && !sessionStorageBlocker.value);
+  const canSend = canDeliverWorkMessage.value || canContinueDirectly.value;
   const readiness = target.sessionReadiness;
   if (readiness?.sessionRef === target.sessionRef) {
     switch (readiness.reason) {
@@ -1262,8 +1283,8 @@ const turnAttachmentScope = computed(() => {
   if (
     !activityVisible.value ||
     !current?.projectRef ||
-    !current.nextActions.includes("ADD_TURN") ||
-    (current.target.type !== "AGENT" && current.target.type !== "WORKFLOW")
+    !canContinueDirectly.value ||
+    current.target.type !== "AGENT"
   )
     return undefined;
   return {
@@ -1457,8 +1478,8 @@ async function continueRun() {
   const current = activityTarget.value;
   if (
     busy.value ||
-    !current?.nextActions.includes("ADD_TURN") ||
-    sessionStorageBlocker.value ||
+    !current ||
+    !canContinueDirectly.value ||
     !turn.value.trim() ||
     !turnAttachmentState.value.ready
   )
@@ -2320,8 +2341,7 @@ onBeforeUnmount(() => {
                     (canDeliverWorkMessage
                       ? !nativeInputReady || !attachmentModeAvailable('STEER')
                       : !turn.trim() ||
-                        !activityTarget?.nextActions.includes('ADD_TURN') ||
-                        Boolean(sessionStorageBlocker) ||
+                        !canContinueDirectly ||
                         !turnAttachmentState.ready)
                   "
                   :disabled="
@@ -2550,7 +2570,7 @@ onBeforeUnmount(() => {
                         !canDeliverWorkMessage &&
                         !canAttachToTurn &&
                         activityTarget?.projectRef &&
-                        activityTarget.nextActions.includes('ADD_TURN')
+                        canContinueDirectly
                       "
                       class="chat-composer__attachment-status"
                       role="status"

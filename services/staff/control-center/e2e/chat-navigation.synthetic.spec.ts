@@ -313,6 +313,7 @@ async function installChatNavigationFixture(
     | "ACTIVITY"
     | "ASSISTANT"
     | "RECIPE" = "NAVIGATION",
+  finishedCoordinator = false,
 ) {
   const withWorkflow =
     scenario === "LAUNCH" || scenario === "ACTIVITY" || scenario === "RECIPE";
@@ -426,7 +427,19 @@ async function installChatNavigationFixture(
   const launches: RunInput[] = [];
   const sentMessages: WorkMessage[] = [];
   let participantPaused = false;
-  let allFinished = false;
+  let allFinished = finishedCoordinator;
+  const activityRoot = finishedCoordinator
+    ? ({
+        ...workflowRun,
+        state: "SUCCEEDED",
+        nextActions: ["OPEN", "ADD_TURN"],
+        sessionReadiness: {
+          sessionRef: workflowRun.sessionRef,
+          storageState: "LIVE",
+          reason: "NO_SESSION_BLOCKER",
+        },
+      } satisfies Run)
+    : workflowRun;
   let pins: ChatPinPage = { version: 1, items: [] };
   let pinWrites = 0;
   const projects = fixtures.map<Project>(({ project }) =>
@@ -440,7 +453,7 @@ async function installChatNavigationFixture(
           ...fixtures,
           {
             project: alpha.project,
-            run: workflowRun,
+            run: activityRoot,
             work: withActivity
               ? {
                   ...workFixture,
@@ -464,9 +477,9 @@ async function installChatNavigationFixture(
         "/api/v1/organization/workflows": { items: [workflow], total: 1 },
         [`/api/v1/agents/${coordinator.ref}`]: coordinator,
         [`/api/v1/workflows/${workflow.ref}`]: workflow,
-        [`/api/v1/runs/${workflowRun.ref}`]: workflowRun,
+        [`/api/v1/runs/${workflowRun.ref}`]: activityRoot,
         [`/api/v1/runs/${workflowRun.ref}/graph`]: {
-          run: workflowRun,
+          run: activityRoot,
           graph: withActivity
             ? {
                 ...workflowGraph,
@@ -572,6 +585,7 @@ async function installChatNavigationFixture(
       if (body.mode === "STOP") participantPaused = true;
       if (body.mode === "RESUME") participantPaused = false;
       const sequence = sentMessages.length + 1;
+      const coordinatorUnavailable = allFinished && !finishedCoordinator;
       const message: WorkMessage = {
         ref: `msg_logical_fixture_${String(sequence)}`,
         rootRunRef: priorRun.ref,
@@ -593,10 +607,11 @@ async function installChatNavigationFixture(
               ? "STOPPED"
               : body.mode === "RESUME"
                 ? "RESUMED"
-                : allFinished && sessionRef !== participantRun.sessionRef
+                : coordinatorUnavailable &&
+                    sessionRef !== participantRun.sessionRef
                   ? "FAILED"
                   : "WAIT_TASK",
-          ...(allFinished && sessionRef !== participantRun.sessionRef
+          ...(coordinatorUnavailable && sessionRef !== participantRun.sessionRef
             ? { reason: "SESSION_REQUIRES_CONTINUATION" }
             : {}),
         })),
@@ -1441,6 +1456,59 @@ test("Ход работы собирает логическую историю �
     },
     { sessionRef: participantRun.sessionRef, state: "WAIT_TASK" },
   ]);
+  expect(unexpected).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("уточнение завершённому координатору остаётся сообщением в чате работы", async ({
+  context,
+  page,
+}) => {
+  const { unexpected, sentMessages } = await installChatNavigationFixture(
+    context,
+    "ACTIVITY",
+    true,
+  );
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const path = `/projects/${alpha.project.ref}/runs/${workflowRun.ref}`;
+  await page.goto(path);
+  await page.getByRole("button", { name: "Ход работы", exact: true }).click();
+  const activity = page.getByRole("dialog", {
+    name: "Ход работы",
+    exact: true,
+  });
+  await activity
+    .getByRole("combobox", { name: "Сессия" })
+    .selectOption(workflowRun.sessionRef);
+  await expect(
+    activity.getByText("Ранний ответ координатора", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    activity.getByText("Прикрепление файлов недоступно выбранным участникам."),
+  ).toBeVisible();
+  const input = activity.getByRole("textbox", {
+    name: "Дополнительное задание",
+  });
+  const text = "Уточнение только координатору завершённой работы";
+  await input.fill(text);
+  await activity
+    .getByRole("button", { name: "Отправить", exact: true })
+    .click();
+
+  await expect(activity.getByText(text, { exact: true })).toBeVisible();
+  await expect(
+    activity.getByText("Ранний ответ координатора", { exact: true }),
+  ).toBeVisible();
+  await expect(input).toHaveValue("");
+  await expect(page).toHaveURL(path);
+  expect(sentMessages).toHaveLength(1);
+  expect(sentMessages[0]).toMatchObject({
+    mode: "STEER",
+    rootRunRef: priorRun.ref,
+    text,
+    recipients: [{ sessionRef: workflowRun.sessionRef, state: "WAIT_TASK" }],
+  });
   expect(unexpected).toEqual([]);
   expect(errors).toEqual([]);
 });

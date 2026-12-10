@@ -310,7 +310,7 @@ describe("RunPage runtime presentation", () => {
       const context = {
         activityTarget,
         runRef: { value: "run_fixture" },
-        sessionStorageBlocker,
+        canContinueDirectly: { value: !sessionStorageBlocker.value },
         runSessionStorageBlocker: () => sessionStorageBlocker.value,
         turn,
         busy,
@@ -335,7 +335,9 @@ describe("RunPage runtime presentation", () => {
       expect(source).toMatch(
         /runSessionStorageBlocker\(\s*activityTarget.value,\s*platform.bootstrap\?\.organizationRef/,
       );
-      expect(source).toContain("Boolean(sessionStorageBlocker)");
+      expect(source).toMatch(
+        /!canContinueDirectly\s*\|\|\s*!turnAttachmentState.ready/,
+      );
     },
   );
   it("разделяет lifecycle и outcome и не показывает сырые runtime данные", async () => {
