@@ -137,16 +137,16 @@ func (tx continuationTransitionTx) QueryRow(_ context.Context, query string, _ .
 	return continuationTransitionRow{}
 }
 
-// Scan returns ErrNoRows for nil prior bytes, otherwise writes fixed previous ID/ref and snapshot
-// bytes into expected destinations. It assumes the three destination types and performs no backend
+// Scan returns ErrNoRows for nil prior bytes, otherwise writes fixed previous ref and snapshot
+// bytes into expected destinations. It assumes the two destination types and performs no backend
 // I/O.
-// Scan возвращает ErrNoRows для nil prior bytes, иначе пишет fixed previous ID/ref и snapshot
-// bytes в expected destinations. Полагается на три destination types и не выполняет backend I/O.
+// Scan возвращает ErrNoRows для nil prior bytes, иначе пишет fixed previous ref и snapshot
+// bytes в expected destinations. Полагается на два destination types и не выполняет backend I/O.
 func (row continuationTransitionRow) Scan(dest ...any) error {
 	if row.previous == nil {
 		return pgx.ErrNoRows
 	}
-	*dest[0].(*string), *dest[1].(*string), *dest[2].(*[]byte) = "previous-id", "rrev_previous", row.previous
+	*dest[0].(*string), *dest[1].(*[]byte) = "rrev_previous", row.previous
 	return nil
 }
 

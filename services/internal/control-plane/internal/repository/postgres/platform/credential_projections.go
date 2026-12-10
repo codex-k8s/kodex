@@ -53,7 +53,11 @@ func (repository *Repository) ResolveRuntimeCredentialProjection(ctx context.Con
 		!repository.validRuntimeProjectionAuthority(input.Authority, false) || input.Fence == "" {
 		return platformrepo.RuntimeCredentialProjection{}, errs.ErrForbidden
 	}
-	return repository.resolveRuntimeCredentialProjection(ctx, principal, input)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return retrySerializableTransaction(ctx, func() (platformrepo.RuntimeCredentialProjection, error) {
+		return repository.resolveRuntimeCredentialProjection(ctx, principal, input)
+	})
 }
 
 // ValidateRuntimeCredentialProjection Requires exact broker validate permission, read-validation
@@ -80,17 +84,17 @@ func (repository *Repository) ValidateRuntimeCredentialProjection(ctx context.Co
 		sameRuntimeSecretDescriptors(resolved.RuntimeSecrets, input.RuntimeSecrets), nil
 }
 
-// resolveRuntimeCredentialProjection Validates bounded execution pins in read-only RepeatableRead,
+// resolveRuntimeCredentialProjection validates bounded execution pins in RepeatableRead,
 // enforces tenant binding or reconstructs trusted authority from owner state, resolves the exact
 // eligible lease/revision/provider and at most 64 exact scoped secret descriptors, caps expiry by
-// authority and commits. Failures discard output; values are never read and rollback errors with
-// the request context remain ignored.
-// resolveRuntimeCredentialProjection Проверяет ограниченные привязки выполнения в read-only
-// RepeatableRead, требует совпадение организации либо восстанавливает доверенную authority из
+// authority and commits. Only the fenced resolve may admit a prepared writer. Validation remains
+// read-only and cannot return a binding for pending admission. Failures discard all output.
+// resolveRuntimeCredentialProjection проверяет ограниченные привязки выполнения в RepeatableRead,
+// требует совпадение организации либо восстанавливает доверенную authority из
 // состояния владельца. Разрешает точные пригодные lease, revision, provider и до 64 дескрипторов
 // секретов нужной области, ограничивает срок authority и делает commit. Ошибка отбрасывает
-// результат; значения не читаются, ошибка rollback с контекстом запроса игнорируется.
-func (repository *Repository) resolveRuntimeCredentialProjection(ctx context.Context, principal value.Principal, input platformrepo.RuntimeCredentialProjectionInput) (platformrepo.RuntimeCredentialProjection, error) {
+// результат. Только запрос с fence допускает подготовленного писателя; проверка остаётся read-only.
+func (repository *Repository) resolveRuntimeCredentialProjection(ctx context.Context, principal value.Principal, input platformrepo.RuntimeCredentialProjectionInput) (_ platformrepo.RuntimeCredentialProjection, resultErr error) {
 	if !validRuntimeProjectionInput(input) {
 		return platformrepo.RuntimeCredentialProjection{}, errs.ErrInvalid
 	}
@@ -102,11 +106,15 @@ func (repository *Repository) resolveRuntimeCredentialProjection(ctx context.Con
 	if !trusted && input.Authority.TenantID != current.organizationID {
 		return platformrepo.RuntimeCredentialProjection{}, errs.ErrForbidden
 	}
-	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	if input.Fence != "" {
+		options.AccessMode = pgx.ReadWrite
+	}
+	tx, err := repository.pool.BeginTx(ctx, options)
 	if err != nil {
 		return platformrepo.RuntimeCredentialProjection{}, errs.ErrUnavailable
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer rollbackAssistantLockedRead(ctx, tx, &resultErr)
 	var result platformrepo.RuntimeCredentialProjection
 	if trusted {
 		input.Authority, err = repository.resolveTrustedProjectionAuthority(ctx, tx, current.organizationID, input)
@@ -116,6 +124,7 @@ func (repository *Repository) resolveRuntimeCredentialProjection(ctx context.Con
 		result.Authority = input.Authority
 	}
 	var rawSecrets []byte
+	var writerAdmission string
 	err = scanProviderCredentialProjection(tx.QueryRow(ctx, queryCredentialProjectionResolveRuntime, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "actor_id": input.Authority.ActorID,
 		"project_id": nullUUID(input.Authority.ProjectID), "lease_ref": input.LeaseRef,
@@ -123,7 +132,7 @@ func (repository *Repository) resolveRuntimeCredentialProjection(ctx context.Con
 		"workload_instance": input.WorkloadInstance, "generation": input.Generation, "fence": input.Fence,
 		"runtime_revision_ref": input.RuntimeRevisionRef, "runtime_revision_digest": input.RuntimeRevisionDigest,
 		"attempt": input.Attempt, "input_digest": input.InputDigest, "session_ref": input.SessionRef, "turn_ref": input.TurnRef,
-	}), &result.ProviderCredential, &rawSecrets, &result.ExpiresAt)
+	}), &result.ProviderCredential, &rawSecrets, &result.ExpiresAt, &writerAdmission)
 	if err != nil {
 		return platformrepo.RuntimeCredentialProjection{}, err
 	}
@@ -159,8 +168,16 @@ func (repository *Repository) resolveRuntimeCredentialProjection(ctx context.Con
 	if input.Authority.ExpiresAt.Before(result.ExpiresAt) {
 		result.ExpiresAt = input.Authority.ExpiresAt
 	}
+	if input.Fence != "" && writerAdmission != "" {
+		if err := admitPreparedRuntimeWriter(ctx, tx, current, input); err != nil {
+			return platformrepo.RuntimeCredentialProjection{}, err
+		}
+		if !result.ExpiresAt.After(time.Now()) {
+			return platformrepo.RuntimeCredentialProjection{}, errs.ErrNotFound
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
-		return platformrepo.RuntimeCredentialProjection{}, errs.ErrConflict
+		return platformrepo.RuntimeCredentialProjection{}, serializableTransactionError(err, errs.ErrConflict)
 	}
 	return result, nil
 }

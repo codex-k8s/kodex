@@ -20,6 +20,15 @@ import (
 func claimPreparedWorkspaceComponent(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, worker value.Principal,
 	workload, runRef string, execute func(command.Kind, value.Principal, string, any) command.Result) command.Result {
 	t.Helper()
+	prepareWorkspaceComponentVolume(t, ctx, repository, service, worker, workload, runRef, execute)
+	return testWorkspaceClaimContention(t, ctx, repository, service, worker, workload, runRef)
+}
+
+// prepareWorkspaceComponentVolume completes both isolated owner physical volume tasks without claiming a model lease.
+// prepareWorkspaceComponentVolume завершает обе изолированные задачи подготовки тома без выдачи аренды модели.
+func prepareWorkspaceComponentVolume(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, worker value.Principal,
+	workload, runRef string, execute func(command.Kind, value.Principal, string, any) command.Result) {
+	t.Helper()
 	principal := func(operation string) value.Principal {
 		return resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject",
 			ExternalTenantID: "kodex-installation", CallerWorkload: "session-archive", Operation: operation}, "session-archive")
@@ -83,7 +92,6 @@ func claimPreparedWorkspaceComponent(t *testing.T, ctx context.Context, reposito
 			t.Fatal("completed physical grant was renewed")
 		}
 	}
-	return testWorkspaceClaimContention(t, ctx, repository, service, worker, workload, runRef)
 }
 
 // workspaceVolumeComponentWork decodes the actual owner response for both fresh and durable

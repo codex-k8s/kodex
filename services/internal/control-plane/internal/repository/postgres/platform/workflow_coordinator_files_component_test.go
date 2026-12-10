@@ -326,9 +326,12 @@ func testWorkflowCoordinatorFilesComponent(t *testing.T, freshRetry bool) {
 	if initialProjection.Mode != "INITIAL_ROOT" || initialProjection.RootRunRef != outer.Ref || initialProjection.RetryOfRunRef != "" {
 		t.Fatal("initial claim lacks its own root projection")
 	}
-	// READ не даёт права опубликовать даже маленький собственный результат.
+	// Assert the write denial without a stopped checkpoint, which would settle the lease.
+	// Проверяем запрет записи без checkpoint остановленной сессии, который закрыл бы lease.
+	unauthorized := completion(initial, "unauthorized")
+	unauthorized.NativeSession = nil
 	_, err = service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker,
-		Mutation: value.Mutation{IdempotencyKey: "coordinator-files-denied-write"}, Payload: completion(initial, "unauthorized")})
+		Mutation: value.Mutation{IdempotencyKey: "coordinator-files-denied-write"}, Payload: unauthorized})
 	if !errors.Is(err, errs.ErrForbidden) {
 		t.Fatal("coordinator gained artifact WRITE", err)
 	}

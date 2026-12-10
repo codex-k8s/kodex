@@ -1269,20 +1269,23 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 				revisionDigestHex, rawSnapshot).Scan(&runtimeRevisionID); err != nil {
 				return commandOutcome{}, fmt.Errorf("insert runtime revision: %w", errs.ErrUnavailable)
 			}
-			if err := repository.persistRuntimeContinuationNotice(ctx, tx, scope, runtimeRevisionID, continuationNotice); err != nil {
+			var writerAdmission any
+			if preparedImages != nil {
+				writerAdmission = runtimeWriterAdmissionPending
+			} else if err := persistRuntimeContinuationNotice(ctx, tx, scope, runtimeRevisionID, continuationNotice); err != nil {
 				return commandOutcome{}, fmt.Errorf("persist continuation notice: %w", err)
 			}
 			expiresAt := time.Now().UTC().Add(30 * time.Second)
 			if _, err := tx.Exec(ctx, queryRuntimeClaimexecutionInsertRuntimeLeasesRefRunIdWorkloadInstance,
 				leaseRef, scope.organizationID, runID, nodeID, runtimeRevisionID,
 				payload.WorkloadInstance, hex.EncodeToString(fenceDigest[:]), generation,
-				inputDigestHex, expiresAt); err != nil {
+				inputDigestHex, expiresAt, writerAdmission); err != nil {
 				return commandOutcome{}, fmt.Errorf("insert runtime lease: %w", errs.ErrUnavailable)
 			}
-			if err := claimSessionWorkspaceTx(ctx, tx, scope, workspaceBinding, leaseRef); err != nil {
-				return commandOutcome{}, err
-			}
-			if provider == "opencode" {
+			if preparedImages == nil {
+				if err := claimSessionWorkspaceTx(ctx, tx, scope, workspaceBinding, leaseRef); err != nil {
+					return commandOutcome{}, err
+				}
 				if err := claimNativeSessionWriter(ctx, tx, scope, sessionID, runtimeRevisionID, leaseRef); err != nil {
 					return commandOutcome{}, err
 				}

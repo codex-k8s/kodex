@@ -28,7 +28,7 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 	defer cancel()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
 	defer pool.Close()
-	_, service, owner, worker, err := newRunComponentFixture(t, ctx, pool, true)
+	repository, service, owner, worker, err := newRunComponentFixture(t, ctx, pool, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,6 +111,34 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 			t.Fatal(err)
 		}
 		return message
+	}
+	if !t.Run("coordinator_pre_credential_expiry_keeps_native_checkpoint", func(t *testing.T) {
+		message := send("coordinator-prepared-first", root.Ref, root.SessionRef)
+		var pumpRef string
+		if err := pool.QueryRow(ctx, `SELECT d.recovery_run_ref
+			FROM control_plane.work_message_deliveries d JOIN control_plane.work_messages m ON m.id=d.message_id
+			WHERE m.ref=$1`, message.Ref).Scan(&pumpRef); err != nil || pumpRef == "" {
+			t.Fatal("missing coordinator continuation owner run", err)
+		}
+		item := exercisePreparedWriterProjection(t, ctx, pool, repository, service, worker, "prepared-coordinator-component", pumpRef, root.SessionRef, "")
+		if item["workMessagePump"] != true || item["nativeSession"] == nil || stringMap(item, "agentRef") != manager.Ref {
+			t.Fatal("retry lost the exact coordinator and its checkpoint")
+		}
+		claimWorker, recordWorker := worker, worker
+		claimWorker.Permission = "platform.runtime.session-deliveries.claim"
+		recordWorker.Permission = "platform.runtime.session-deliveries.record"
+		intent, err := service.ClaimSessionDelivery(ctx, claimWorker, leaseInput(item))
+		if err != nil || intent == nil || intent.Text != message.Text || intent.ReadbackOnly {
+			t.Fatal("retry changed the coordinator message or claimed it early", err)
+		}
+		if err := service.RecordSessionDelivery(ctx, recordWorker, leaseInput(item), runtimecontract.SessionDeliveryReceipt{
+			Ref: intent.Ref, ClaimToken: intent.ClaimToken, NativeID: intent.NativeID, State: "DELIVERED",
+		}); err != nil {
+			t.Fatal("record exact continuation delivery", err)
+		}
+		completeClaimedExecution(t, ctx, service, worker, item, "prepared-coordinator-done", false)
+	}) {
+		return
 	}
 	_, err = service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: "specialist-duplicate-ref"}, platformrepo.WorkMessageInput{
 		RunRef: root.Ref, Mode: "STEER", Text: "One message.", SessionRefs: []string{child.SessionRef, latestChild.SessionRef},
