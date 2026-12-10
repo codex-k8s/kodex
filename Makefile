@@ -79,7 +79,8 @@ test-web-only-release:
 	@timeout 30s python3 -B tools/install/test_upgrade_delivery.py
 	@timeout 30s python3 -B tools/install/test_provider_probe_rollout.py
 	@timeout 30s python3 -B tools/install/test_assistant_readback.py
-	@timeout 30s python3 -B tools/install/test_oidc_authority_profile.py
+	# Проверка рендерит два установочных профиля с отдельным лимитом 60 секунд на каждый.
+	@timeout 150s python3 -B tools/install/test_oidc_authority_profile.py
 	@timeout 30s python3 -B tools/install/test_component_image_profile.py
 	@timeout 30s python3 -B tools/install/test_egress_secret_access.py
 	@timeout 30s python3 -B tools/install/test_clamav_profile.py
