@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { installSyntheticCsrf } from "./fixtures/browser-session";
 import { forwardSyntheticStaticRequest } from "./synthetic-runtime-route";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
@@ -119,6 +120,9 @@ test("редакции предложения принадлежат точно�
   await page
     .getByRole("button", { name: "Модели аккаунта Учётная запись проверки" })
     .click();
+  await expect(
+    page.getByRole("button", { name: "Подготовить заявку на провайдера" }),
+  ).toHaveCount(0);
   const dialog = page.getByRole("dialog", {
     name: "Модели аккаунта Учётная запись проверки",
   });
@@ -732,6 +736,59 @@ async function install(
     },
   };
 }
+
+test("заявка скачивается без записи аккаунта и отклоняет локальный DNS", async ({
+  page,
+}) => {
+  const fixture = await install(page, false, false, []);
+  await page.goto("/e2e/fixtures/impact.html?kind=provider&realtime=1");
+  const open = page.getByRole("button", {
+    name: "Подготовить заявку на провайдера",
+  });
+  await open.click();
+  const dialog = page.getByRole("dialog", {
+    name: "Заявка на новый маршрут провайдера",
+  });
+  const providerId = dialog.getByLabel("Постоянный ID провайдера");
+  const url = dialog.getByLabel("Базовый HTTPS-адрес API");
+  await expect(providerId).toBeFocused();
+  await providerId.fill("test-managed-provider");
+  await url.fill("https://models.example.invalid/v1");
+  const submit = dialog.getByRole("button", { name: "Скачать заявку JSON" });
+  await submit.click();
+  await expect(url).toBeFocused();
+  await expect(url).toHaveAttribute("aria-invalid", "true");
+  await expect(dialog.getByRole("alert")).toContainText("публичным DNS-именем");
+
+  await url.fill("https://models.example.com/v1");
+  await dialog.getByLabel("Точный ID модели").fill("test/model");
+  await dialog.getByLabel("Размер контекста в токенах").fill("8192");
+  await dialog.getByLabel("Максимум токенов в ответе").fill("512");
+  const downloadEvent = page.waitForEvent("download");
+  await submit.click();
+  const download = await downloadEvent;
+  expect(download.suggestedFilename()).toBe(
+    "test-managed-provider-registration.json",
+  );
+  expect(JSON.parse(await readFile(await download.path(), "utf8"))).toEqual({
+    schema: "kodex.model-provider-registration/v1",
+    provider_id: "test-managed-provider",
+    base_url: "https://models.example.com/v1",
+    api: "CHAT_COMPLETIONS",
+    route_kind: "DIRECT",
+    models: [
+      {
+        id: "test/model",
+        context_window_tokens: 8192,
+        maximum_output_tokens: 512,
+      },
+    ],
+  });
+  expect(fixture.writes).toEqual([]);
+  expect(fixture.failures).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
+});
 
 test("выбор одноимённых провайдеров сохраняет точный ключ", async ({
   page,
