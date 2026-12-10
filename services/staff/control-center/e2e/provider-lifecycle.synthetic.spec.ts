@@ -974,9 +974,9 @@ test("публикация заявки проверяется точно и з�
   await expect(create.getByRole("button", { name: "Провайдер" })).toHaveCount(
     0,
   );
-  await create.getByRole("button", { name: "Отмена" }).click();
-  await expect(connect).toHaveCount(0);
-  await checkStatus("Отпечаток опубликованного маршрута совпал с заявкой.");
+  await page.keyboard.press("Escape");
+  await expect(create).toHaveCount(0);
+  await expect(connect).toBeFocused();
   await connect.click();
   await create.getByLabel("Название").fill("Аккаунт проверенной редакции");
   await create.getByRole("button", { name: "Создать" }).click();
@@ -989,6 +989,7 @@ test("публикация заявки проверяется точно и з�
   await expect(
     page.getByText("Registration changed", { exact: true }),
   ).toHaveCount(0);
+  await expect(check).toBeFocused();
   expect(creates).toHaveLength(1);
   expect(creates[0]?.input).toEqual({
     definitionKey,

@@ -22,6 +22,7 @@ import { storeToRefs } from "pinia";
 import { useI18n } from "vue-i18n";
 import {
   computed,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   reactive,
@@ -271,6 +272,7 @@ const savedRegistration = useTabValue<ProviderRegistrationReference | null>(
   decodeProviderRegistrationReference,
 );
 const registrationStatus = shallowRef<ProviderRegistrationPublication>();
+const registrationCheckButton = ref<HTMLButtonElement>();
 const registrationChecking = ref(false);
 const registrationExporting = ref(false);
 const registrationExportFailed = ref(false);
@@ -581,10 +583,7 @@ function closeCreate(): void {
   createGeneration++;
   registrationCreateAttempt = undefined;
   createOpen.value = false;
-  if (lockedRegistration.value) {
-    lockedRegistration.value = undefined;
-    registrationStatus.value = undefined;
-  }
+  lockedRegistration.value = undefined;
 }
 
 async function openConfiguredDefinition(key: string): Promise<void> {
@@ -674,6 +673,8 @@ async function createAccount(): Promise<void> {
       closeCreate();
       if (toRaw(store.problem) === toRaw(failure)) store.problem = undefined;
       registrationStatus.value = { state: "CHANGED" };
+      await nextTick();
+      registrationCheckButton.value?.focus();
       return;
     }
     localProblem.value = failure;
@@ -957,6 +958,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="providers-toolbar">
         <button
+          ref="registrationCheckButton"
           class="button button--secondary"
           type="button"
           :disabled="registrationChecking"
