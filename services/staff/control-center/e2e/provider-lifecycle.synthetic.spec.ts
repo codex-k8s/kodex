@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { installSyntheticCsrf } from "./fixtures/browser-session";
 import { forwardSyntheticStaticRequest } from "./synthetic-runtime-route";
@@ -788,6 +789,260 @@ test("заявка скачивается без записи аккаунта �
   expect(fixture.failures).toEqual([]);
   await page.keyboard.press("Escape");
   await expect(open).toBeFocused();
+});
+
+test("публикация заявки проверяется точно и закрепляет определение аккаунта", async ({
+  page,
+}) => {
+  const fixture = await install(page, false, false, []);
+  const definitionKey = "opencode-test-publish-request";
+  const requestUrl = "/e2e/fixtures/impact.html?kind=provider&realtime=1";
+  let result: ProviderDefinition | undefined;
+  let readFails = false;
+  let held: Promise<void> | undefined;
+  let definitionReads = 0;
+  let rejectCreate = true;
+  let retryCount = 0;
+  let heldFinished: (() => void) | undefined;
+  const creates: Array<{ input: unknown; key: string | undefined }> = [];
+  const unexpectedAccountReads: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/v1/provider-accounts/create")
+      unexpectedAccountReads.push(request.method());
+  });
+  await page.route("**/api/v1/provider-definitions?**", async (route) => {
+    if (
+      new URL(route.request().url()).searchParams.get("query") !== definitionKey
+    ) {
+      await route.fallback();
+      return;
+    }
+    definitionReads++;
+    if (held) await held;
+    if (readFails) {
+      await route.abort("failed");
+      return;
+    }
+    try {
+      await route.fulfill({
+        json: { items: result ? [result] : [], nextPageToken: "" },
+      });
+    } finally {
+      heldFinished?.();
+    }
+  });
+  await page.route("**/api/v1/provider-accounts", async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.fallback();
+      return;
+    }
+    creates.push({
+      input: route.request().postDataJSON() as unknown,
+      key: route.request().headers()["idempotency-key"],
+    });
+    if (rejectCreate) {
+      await route.fulfill({
+        status: 412,
+        json: {
+          status: 412,
+          code: "VERSION_OR_STATE_CONFLICT",
+          title: "Registration changed",
+          retryable: false,
+        },
+      });
+      return;
+    }
+    const successful: ProviderAccount = {
+      ref: "pacc_registration",
+      version: 1,
+      definitionKey,
+      name: "Аккаунт проверенной редакции",
+      externalAccountMasked: "",
+      state: "PENDING_AUTHORIZATION",
+      enabled: true,
+      ready: false,
+      maximumConcurrentExecutions: 1,
+      nextActions: ["CONFIGURE_CREDENTIAL"],
+      createdAt: "2026-09-06T00:00:00Z",
+      updatedAt: "2026-09-06T00:00:00Z",
+    };
+    if (retryCount++ === 0) {
+      await route.abort("failed");
+      return;
+    }
+    await route.fulfill({ status: 201, json: successful });
+  });
+  await page.goto(requestUrl);
+  const prepare = page.getByRole("button", {
+    name: "Подготовить заявку на провайдера",
+  });
+  async function downloadRegistration(): Promise<string> {
+    await prepare.click();
+    const dialog = page.getByRole("dialog", {
+      name: "Заявка на новый маршрут провайдера",
+    });
+    await dialog
+      .getByLabel("Постоянный ID провайдера")
+      .fill("test-publish-request");
+    await dialog
+      .getByLabel("Базовый HTTPS-адрес API")
+      .fill("https://models.example.com/v1");
+    await dialog.getByLabel("Точный ID модели").fill("test/model");
+    await dialog.getByLabel("Размер контекста в токенах").fill("8192");
+    await dialog.getByLabel("Максимум токенов в ответе").fill("4096");
+    const pending = page.waitForEvent("download");
+    await dialog.getByRole("button", { name: "Скачать заявку JSON" }).click();
+    const downloaded = JSON.parse(
+      await readFile(await (await pending).path(), "utf8"),
+    ) as unknown;
+    return createHash("sha256")
+      .update(JSON.stringify(downloaded), "utf8")
+      .digest("hex");
+  }
+  const sha256 = await downloadRegistration();
+  expect(definitionReads).toBe(0);
+  expect(fixture.writes).toEqual([]);
+  await page.keyboard.press("Escape");
+
+  const other = await page.context().newPage();
+  try {
+    await install(other, false, false, []);
+    await other.goto(requestUrl);
+    await expect(
+      other.getByRole("button", { name: "Подготовить заявку на провайдера" }),
+    ).toBeVisible();
+    await expect(
+      other.getByRole("button", { name: "Проверить публикацию" }),
+    ).toHaveCount(0);
+  } finally {
+    await other.close();
+  }
+
+  await page.reload();
+  const check = page.getByRole("button", { name: "Проверить публикацию" });
+  const connect = page.getByRole("button", {
+    name: "Подключить аккаунт по заявке",
+  });
+  await expect(check).toBeVisible();
+  expect(definitionReads).toBe(0);
+  const saved = await page.evaluate(() => {
+    const key = Object.keys(window.sessionStorage).find(
+      (candidate) =>
+        candidate.startsWith("kodex.tab.") &&
+        candidate.includes("organization-provider-accounts"),
+    );
+    return key ? window.sessionStorage.getItem(key) : null;
+  });
+  expect(saved).toBe(
+    JSON.stringify({ providerId: "test-publish-request", sha256 }),
+  );
+  async function checkStatus(message: string): Promise<void> {
+    await check.click();
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
+  }
+  await checkStatus("Маршрут пока не опубликован.");
+  const candidate: ProviderDefinition = {
+    key: definitionKey,
+    name: "Точное установочное определение",
+    description: "",
+    authorizationMethods: ["API_KEY"],
+    modelIds: ["test/model"],
+    defaultModelId: "test/model",
+    available: false,
+    ready: false,
+    readinessBlockers: [],
+  };
+  result = { ...candidate, registrationSha256: sha256 };
+  await checkStatus("Маршрут опубликован, но подключение недоступно.");
+  result = { ...candidate, available: true };
+  await checkStatus("У опубликованного маршрута отсутствует отпечаток заявки.");
+  result = {
+    ...candidate,
+    available: true,
+    registrationSha256: "a".repeat(64),
+  };
+  await checkStatus(
+    "Опубликованная редакция маршрута отличается от скачанной заявки.",
+  );
+  readFails = true;
+  await checkStatus("Не удалось проверить публикацию. Повторите проверку.");
+  readFails = false;
+  await expect(connect).toHaveCount(0);
+
+  result = { ...candidate, available: true, registrationSha256: sha256 };
+  await checkStatus("Отпечаток опубликованного маршрута совпал с заявкой.");
+  await connect.click();
+  const create = page.getByRole("dialog", { name: "Добавить учётную запись" });
+  await expect(create.getByText(candidate.name, { exact: true })).toBeVisible();
+  await expect(create.getByRole("button", { name: "Провайдер" })).toHaveCount(
+    0,
+  );
+  await create.getByRole("button", { name: "Отмена" }).click();
+  await expect(connect).toHaveCount(0);
+  await checkStatus("Отпечаток опубликованного маршрута совпал с заявкой.");
+  await connect.click();
+  await create.getByLabel("Название").fill("Аккаунт проверенной редакции");
+  await create.getByRole("button", { name: "Создать" }).click();
+  await expect(
+    page.getByText(
+      "Маршрут изменился после проверки. Проверьте публикацию ещё раз.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Registration changed", { exact: true }),
+  ).toHaveCount(0);
+  expect(creates).toHaveLength(1);
+  expect(creates[0]?.input).toEqual({
+    definitionKey,
+    name: "Аккаунт проверенной редакции",
+    expectedRegistrationSha256: sha256,
+  });
+  expect(unexpectedAccountReads).toEqual([]);
+
+  let releaseRead!: () => void;
+  held = new Promise((resolve) => {
+    releaseRead = resolve;
+  });
+  const heldDone = new Promise<void>((resolve) => {
+    heldFinished = resolve;
+  });
+  const nextRead = definitionReads + 1;
+  try {
+    await check.click();
+    await expect(
+      page.getByText("Проверяем опубликованный маршрут…"),
+    ).toBeVisible();
+    await expect.poll(() => definitionReads).toBe(nextRead);
+    await page.getByRole("button", { name: "Убрать заявку" }).click();
+  } finally {
+    releaseRead();
+  }
+  await heldDone;
+  held = undefined;
+  heldFinished = undefined;
+  await expect(check).toHaveCount(0);
+  await expect(connect).toHaveCount(0);
+
+  expect(await downloadRegistration()).toBe(sha256);
+  await page.keyboard.press("Escape");
+  await checkStatus("Отпечаток опубликованного маршрута совпал с заявкой.");
+  await connect.click();
+  rejectCreate = false;
+  await create.getByLabel("Название").fill("Аккаунт проверенной редакции");
+  await create.getByRole("button", { name: "Создать" }).click();
+  await expect(
+    page.getByRole("dialog", {
+      name: "Авторизация: Аккаунт проверенной редакции",
+    }),
+  ).toBeVisible();
+  expect(creates).toHaveLength(3);
+  expect(creates[1]?.input).toEqual(creates[0]?.input);
+  expect(creates[2]).toEqual(creates[1]);
+  expect(creates[1]?.key).toBeTruthy();
+  expect(creates[1]?.key).not.toBe(creates[0]?.key);
+  await expect(check).toHaveCount(0);
+  expect(fixture.failures).toEqual([]);
 });
 
 test("заявка перезаполняет степени и бюджет при смене протокола", async ({

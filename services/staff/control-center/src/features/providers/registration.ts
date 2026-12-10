@@ -1,4 +1,8 @@
-import type { ModelDiscoveryModel } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  ModelDiscoveryModel,
+  ProviderDefinition,
+} from "@/shared/api/generated/openapi/types.gen";
+import { hasExactKeys, isRecord } from "@/shared/lib/exact-object";
 
 export const providerRegistrationSchema =
   "kodex.model-provider-registration/v1";
@@ -105,6 +109,11 @@ type RegistrationResult =
   | { registration?: never; issue: RegistrationIssue };
 
 const dnsLabelPattern = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u;
+const registrationDigestPattern = /^[a-f0-9]{64}$/u;
+
+function validRegistrationProviderId(value: string): boolean {
+  return value.length <= 63 && dnsLabelPattern.test(value);
+}
 const routeVersionPattern =
   /^[0-9]+\.[0-9]+\.[0-9]+(?:[._+-][A-Za-z0-9._+-]+)?$/u;
 const modelIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u;
@@ -200,10 +209,7 @@ export function registrationSeed(
       ? registrationTokenCount(model.outputTokens)
       : undefined;
   return {
-    providerId:
-      providerId.length <= 63 && dnsLabelPattern.test(providerId)
-        ? providerId
-        : "",
+    providerId: validRegistrationProviderId(providerId) ? providerId : "",
     baseUrl: "",
     api: model ? "" : "CHAT_COMPLETIONS",
     routeKind: "DIRECT",
@@ -222,7 +228,7 @@ export function buildProviderRegistration(
   input: ProviderRegistrationDraft,
 ): RegistrationResult {
   const providerId = input.providerId.trim();
-  if (providerId.length > 63 || !dnsLabelPattern.test(providerId))
+  if (!validRegistrationProviderId(providerId))
     return { issue: { field: "providerId" } };
   const baseUrl = input.baseUrl.trim();
   if (!validRegistrationBaseUrl(baseUrl))
@@ -321,4 +327,76 @@ export function providerRegistrationFile(registration: ProviderRegistration): {
     }),
     name: `${registration.provider_id}-registration.json`,
   };
+}
+
+export interface ProviderRegistrationReference {
+  providerId: string;
+  sha256: string;
+}
+
+export function decodeProviderRegistrationReference(
+  value: unknown,
+): ProviderRegistrationReference | null {
+  if (
+    !isRecord(value) ||
+    !hasExactKeys(value, ["providerId", "sha256"]) ||
+    typeof value.providerId !== "string" ||
+    !validRegistrationProviderId(value.providerId) ||
+    typeof value.sha256 !== "string" ||
+    !registrationDigestPattern.test(value.sha256)
+  )
+    return null;
+  return { providerId: value.providerId, sha256: value.sha256 };
+}
+
+export async function providerRegistrationReference(
+  registration: ProviderRegistration,
+): Promise<ProviderRegistrationReference> {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(JSON.stringify(registration)),
+    ),
+  );
+  return {
+    providerId: registration.provider_id,
+    sha256: Array.from(digest, (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join(""),
+  };
+}
+
+export function providerRegistrationDefinitionKey(
+  reference: ProviderRegistrationReference,
+): string {
+  return `opencode-${reference.providerId}`;
+}
+
+export type ProviderRegistrationPublication =
+  | { state: "PUBLISHED"; definition: ProviderDefinition }
+  | {
+      state:
+        | "ABSENT"
+        | "INACTIVE"
+        | "NO_DIGEST"
+        | "MISMATCH"
+        | "READ_FAILED"
+        | "CHANGED";
+    };
+
+export function providerRegistrationPublication(
+  reference: ProviderRegistrationReference,
+  definition: ProviderDefinition | undefined,
+): ProviderRegistrationPublication {
+  if (
+    !definition ||
+    definition.key !== providerRegistrationDefinitionKey(reference)
+  )
+    return { state: "ABSENT" };
+  if (!definition.available) return { state: "INACTIVE" };
+  const sha256 = definition.registrationSha256;
+  if (!sha256 || !registrationDigestPattern.test(sha256))
+    return { state: "NO_DIGEST" };
+  if (sha256 !== reference.sha256) return { state: "MISMATCH" };
+  return { state: "PUBLISHED", definition };
 }

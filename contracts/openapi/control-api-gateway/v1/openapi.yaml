@@ -16268,6 +16268,10 @@ components:
         modelProbeAvailable:
           type: boolean
           description: Установленный и доступный профиль поддерживает прямую проверку модели. Отсутствие поля означает недоступность.
+        registrationSha256:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+          description: Отпечаток параметров заявки для активного установленного профиля. Операторские сетевые адреса и ревизия установки в отпечаток не входят.
         managedBy: { type: string, enum: [git] }
         sourceRevision: { type: string, pattern: "^[a-f0-9]{40}$" }
         engineVersion: { type: string, enum: ["2.4.6"] }
@@ -21736,6 +21740,10 @@ components:
       required: [definitionKey, name]
       properties:
         personal: { type: boolean, default: false }
+        expectedRegistrationSha256:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+          description: Требовать совпадения параметров действующего профиля с проверенной заявкой при создании аккаунта. При несовпадении сервер возвращает конфликт.
         definitionKey:
           {
             type: string,

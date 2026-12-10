@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import type { ProviderDefinition } from "@/shared/api/generated/openapi/types.gen";
 import {
   buildProviderRegistration,
+  decodeProviderRegistrationReference,
+  providerRegistrationPublication,
+  providerRegistrationReference,
   maximumRegistrationModels,
   maximumRegistrationThinkingBudget,
   maximumRegistrationTokens,
@@ -118,6 +122,12 @@ describe("заявка на модельный маршрут", () => {
     if (!registration) throw new Error("Missing test registration");
     const { body, name } = providerRegistrationFile(registration);
     expect(name).toBe("test-provider-registration.json");
+    await expect(providerRegistrationReference(registration)).resolves.toEqual({
+      providerId: "test-provider",
+      sha256:
+        "15d34bd6edd07a82fc81cc5ce9ad006cbe23bbb7b05b83d1808e5245e3ee9899",
+    });
+
     expect(body.type).toBe("application/json");
     expect(JSON.parse(await body.text()) as unknown).toEqual({
       schema: "kodex.model-provider-registration/v1",
@@ -138,6 +148,71 @@ describe("заявка на модельный маршрут", () => {
           maximum_output_tokens: 1,
         },
       ],
+    });
+  });
+
+  it("восстанавливает из вкладки только точный ID и hex SHA-256", () => {
+    const reference = { providerId: "test-provider", sha256: "a1".repeat(32) };
+    expect(decodeProviderRegistrationReference(reference)).toEqual(reference);
+    for (const fail of [
+      null,
+      { ...reference, providerId: "other.example.com" },
+      { ...reference, sha256: "A1".repeat(32) },
+      { ...reference, sha256: "a" },
+      { ...reference, endpoint: "https://models.example.com" },
+    ])
+      expect(decodeProviderRegistrationReference(fail)).toBeNull();
+  });
+
+  it("различает отсутствие, недоступность, пустой, чужой и совпавший отпечаток", () => {
+    const reference = { providerId: "test-provider", sha256: "a1".repeat(32) };
+    const installed: ProviderDefinition = {
+      key: "opencode-test-provider",
+      name: "Synthetic provider",
+      description: "",
+      authorizationMethods: ["API_KEY"],
+      modelIds: ["test/model"],
+      defaultModelId: "test/model",
+      available: true,
+      ready: false,
+      readinessBlockers: [],
+    };
+    expect(providerRegistrationPublication(reference, undefined)).toEqual({
+      state: "ABSENT",
+    });
+    expect(
+      providerRegistrationPublication(reference, {
+        ...installed,
+        key: "opencode-other",
+        registrationSha256: reference.sha256,
+      }),
+    ).toEqual({ state: "ABSENT" });
+    expect(
+      providerRegistrationPublication(reference, {
+        ...installed,
+        available: false,
+        registrationSha256: reference.sha256,
+      }),
+    ).toEqual({ state: "INACTIVE" });
+    expect(providerRegistrationPublication(reference, installed)).toEqual({
+      state: "NO_DIGEST",
+    });
+    expect(
+      providerRegistrationPublication(reference, {
+        ...installed,
+        registrationSha256: "",
+      }),
+    ).toEqual({ state: "NO_DIGEST" });
+    expect(
+      providerRegistrationPublication(reference, {
+        ...installed,
+        registrationSha256: "a".repeat(64),
+      }),
+    ).toEqual({ state: "MISMATCH" });
+    const exact = { ...installed, registrationSha256: reference.sha256 };
+    expect(providerRegistrationPublication(reference, exact)).toEqual({
+      state: "PUBLISHED",
+      definition: exact,
     });
   });
 

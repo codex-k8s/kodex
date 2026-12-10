@@ -50,3 +50,32 @@ func TestProviderDefinitionProbeBindsExactRoute(t *testing.T) {
 		t.Fatal("disabled route exposed model probe capability")
 	}
 }
+
+// TestProviderDefinitionRegistrationBindsExactActiveProfile checks that only the enabled matching key can carry a fingerprint derived from the published configuration.
+// TestProviderDefinitionRegistrationBindsExactActiveProfile проверяет, что отпечаток опубликованной конфигурации получает только включённое определение с совпадающим ключом.
+func TestProviderDefinitionRegistrationBindsExactActiveProfile(t *testing.T) {
+	profile := runtimecontract.ModelProviderConfiguration{
+		Schema: runtimecontract.ModelProviderConfigurationSchema, ManagedBy: "git",
+		SourceRevision: strings.Repeat("a", 40), Engine: "opencode", EngineVersion: runtimecontract.OpenCodeVersion,
+		ToolMode: "managed_mcp", ProviderID: "test-provider", BaseURL: "https://api.example.com:443/custom/v1",
+		API: runtimecontract.ModelAPIResponses, RouteKind: "LITELLM", RouteVersion: "1.12.3-rc5",
+		AddressCIDRs: []string{"8.8.8.8/32"},
+		Models: []runtimecontract.ModelProviderModel{
+			{ID: "research/model:7b", ContextWindowTokens: 32_768, MaximumOutputTokens: 8_192},
+			{ID: "large/tool-model", ContextWindowTokens: 2_000_000, MaximumOutputTokens: 1},
+		},
+	}
+	item := entity.ProviderDefinition{Key: profile.DefinitionKey(), ModelProvider: &profile, Available: true}
+	const expected = "15d34bd6edd07a82fc81cc5ce9ad006cbe23bbb7b05b83d1808e5245e3ee9899"
+	if got := castProviderDefinition(item).GetRegistrationSha256(); got != expected {
+		t.Fatalf("expected registration fixture fingerprint, got %q", got)
+	}
+	item.Available = false
+	if castProviderDefinition(item).GetRegistrationSha256() != "" {
+		t.Fatal("inactive definition exposed a registration fingerprint")
+	}
+	item.Available, item.Key = true, "opencode-other"
+	if castProviderDefinition(item).GetRegistrationSha256() != "" {
+		t.Fatal("another definition exposed the registration fingerprint")
+	}
+}

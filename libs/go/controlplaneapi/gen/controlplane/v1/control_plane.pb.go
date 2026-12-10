@@ -64815,8 +64815,10 @@ type ProviderDefinition struct {
 	EngineVersion        string                        `protobuf:"bytes,14,opt,name=engine_version,json=engineVersion,proto3" json:"engine_version,omitempty"`
 	// Допуск прямой проверки по установленному профилю. Право на аккаунт проверяется отдельно.
 	ModelProbeAvailable bool `protobuf:"varint,15,opt,name=model_probe_available,json=modelProbeAvailable,proto3" json:"model_probe_available,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// SHA-256 исходных параметров заявки для активного установленного профиля.
+	RegistrationSha256 string `protobuf:"bytes,16,opt,name=registration_sha256,json=registrationSha256,proto3" json:"registration_sha256,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *ProviderDefinition) Reset() {
@@ -64952,6 +64954,13 @@ func (x *ProviderDefinition) GetModelProbeAvailable() bool {
 		return x.ModelProbeAvailable
 	}
 	return false
+}
+
+func (x *ProviderDefinition) GetRegistrationSha256() string {
+	if x != nil {
+		return x.RegistrationSha256
+	}
+	return ""
 }
 
 type ListProviderDefinitionsRequest struct {
@@ -67360,8 +67369,10 @@ type CreateProviderAccountRequest struct {
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	DefinitionKey string                 `protobuf:"bytes,3,opt,name=definition_key,json=definitionKey,proto3" json:"definition_key,omitempty"`
 	Personal      bool                   `protobuf:"varint,4,opt,name=personal,proto3" json:"personal,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Ожидаемые параметры заявки при подключении по итогам проверки публикации.
+	ExpectedRegistrationSha256 string `protobuf:"bytes,5,opt,name=expected_registration_sha256,json=expectedRegistrationSha256,proto3" json:"expected_registration_sha256,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *CreateProviderAccountRequest) Reset() {
@@ -67420,6 +67431,13 @@ func (x *CreateProviderAccountRequest) GetPersonal() bool {
 		return x.Personal
 	}
 	return false
+}
+
+func (x *CreateProviderAccountRequest) GetExpectedRegistrationSha256() string {
+	if x != nil {
+		return x.ExpectedRegistrationSha256
+	}
+	return ""
 }
 
 type CreateProviderAccountResponse struct {
@@ -105419,7 +105437,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
 	"value_type\x18\x02 \x01(\tR\tvalueType\x12 \n" +
-	"\vdescription\x18\x03 \x01(\tR\vdescription\"\x98\x05\n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\"\xc9\x05\n" +
 	"\x12ProviderDefinition\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -105437,7 +105455,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"managed_by\x18\f \x01(\tR\tmanagedBy\x12'\n" +
 	"\x0fsource_revision\x18\r \x01(\tR\x0esourceRevision\x12%\n" +
 	"\x0eengine_version\x18\x0e \x01(\tR\rengineVersion\x122\n" +
-	"\x15model_probe_available\x18\x0f \x01(\bR\x13modelProbeAvailable\"h\n" +
+	"\x15model_probe_available\x18\x0f \x01(\bR\x13modelProbeAvailable\x12/\n" +
+	"\x13registration_sha256\x18\x10 \x01(\tR\x12registrationSha256\"h\n" +
 	"\x1eListProviderDefinitionsRequest\x120\n" +
 	"\x04page\x18\x01 \x01(\v2\x1c.controlplane.v1.PageRequestR\x04page\x12\x14\n" +
 	"\x05query\x18\x02 \x01(\tR\x05query\"\x97\x01\n" +
@@ -105663,12 +105682,13 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"accountRef\x12Q\n" +
 	"\rusage_context\x18\x02 \x01(\v2,.controlplane.v1.ProviderAccountUsageContextR\fusageContext\"X\n" +
 	"\x1aGetProviderAccountResponse\x12:\n" +
-	"\aaccount\x18\x01 \x01(\v2 .controlplane.v1.ProviderAccountR\aaccount\"\xb3\x01\n" +
+	"\aaccount\x18\x01 \x01(\v2 .controlplane.v1.ProviderAccountR\aaccount\"\xf5\x01\n" +
 	"\x1cCreateProviderAccountRequest\x12<\n" +
 	"\bmutation\x18\x01 \x01(\v2 .controlplane.v1.MutationContextR\bmutation\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12%\n" +
 	"\x0edefinition_key\x18\x03 \x01(\tR\rdefinitionKey\x12\x1a\n" +
-	"\bpersonal\x18\x04 \x01(\bR\bpersonal\"[\n" +
+	"\bpersonal\x18\x04 \x01(\bR\bpersonal\x12@\n" +
+	"\x1cexpected_registration_sha256\x18\x05 \x01(\tR\x1aexpectedRegistrationSha256\"[\n" +
 	"\x1dCreateProviderAccountResponse\x12:\n" +
 	"\aaccount\x18\x01 \x01(\v2 .controlplane.v1.ProviderAccountR\aaccount\"\x8f\x01\n" +
 	".StartProviderAccountDeviceAuthorizationRequest\x12<\n" +

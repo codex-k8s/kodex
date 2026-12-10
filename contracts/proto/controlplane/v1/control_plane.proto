@@ -7029,6 +7029,8 @@ message ProviderDefinition {
   string engine_version = 14;
   // Допуск прямой проверки по установленному профилю. Право на аккаунт проверяется отдельно.
   bool model_probe_available = 15;
+  // SHA-256 исходных параметров заявки для активного установленного профиля.
+  string registration_sha256 = 16;
 }
 message ListProviderDefinitionsRequest {
   PageRequest page = 1;
@@ -7421,6 +7423,8 @@ message CreateProviderAccountRequest {
   string name = 2;
   string definition_key = 3;
   bool personal = 4;
+  // Ожидаемые параметры заявки при подключении по итогам проверки публикации.
+  string expected_registration_sha256 = 5;
 }
 message CreateProviderAccountResponse {
   ProviderAccount account = 1;

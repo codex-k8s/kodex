@@ -1457,13 +1457,14 @@ type ScheduleInput struct {
 }
 
 // ProviderAccountInput carries account metadata/concurrency and exact managed
-// authorization/materializer/credential descriptors, with optional blocker/queued-run selections.
+// authorization/materializer/credential descriptors, with an optional registration fingerprint or blocker/queued-run selections.
 // UserCode/verification metadata is sensitive; the shape neither stores a raw API key nor performs
 // authentication.
 // ProviderAccountInput несёт метаданные, параллельность и точные управляемые дескрипторы авторизации,
-// materializer и credentials с optional препятствиями и выбранными queued runs. UserCode и
+// materializer и credentials с необязательным отпечатком заявки либо препятствиями и выбранными queued runs. UserCode и
 // verification metadata чувствительны; форма сырой API key не хранит и аутентификацию не выполняет.
 type ProviderAccountInput struct {
+	ExpectedRegistrationSHA256                                             string `json:",omitempty"`
 	ProbeModelID                                                           string `json:",omitempty"`
 	MaximumConcurrentExecutions                                            int32
 	SelectedRunRefs                                                        []string

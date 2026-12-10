@@ -2380,6 +2380,10 @@ export type ProviderDefinition = {
      * Установленный и доступный профиль поддерживает прямую проверку модели. Отсутствие поля означает недоступность.
      */
     modelProbeAvailable?: boolean;
+    /**
+     * Отпечаток параметров заявки для активного установленного профиля. Операторские сетевые адреса и ревизия установки в отпечаток не входят.
+     */
+    registrationSha256?: string;
     managedBy?: 'git';
     sourceRevision?: string;
     engineVersion?: '2.4.6';
@@ -4949,6 +4953,10 @@ export type ProviderAccountPage = {
 
 export type ProviderAccountCreateInput = {
     personal?: boolean;
+    /**
+     * Требовать совпадения параметров действующего профиля с проверенной заявкой при создании аккаунта. При несовпадении сервер возвращает конфликт.
+     */
+    expectedRegistrationSha256?: string;
     definitionKey: string;
     name: string;
 };

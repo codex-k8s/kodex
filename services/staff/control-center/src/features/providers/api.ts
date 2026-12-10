@@ -17,7 +17,11 @@ import {
   updateProviderModelOffer,
   verifyProviderAccountAuthorization,
 } from "@/shared/api/generated/openapi/sdk.gen";
-import { mutate, type MutationHeaders } from "@/shared/api/mutation";
+import {
+  mutate,
+  mutateWithRetry,
+  type MutationHeaders,
+} from "@/shared/api/mutation";
 import { unwrap } from "@/shared/api/problem";
 import { checkMutationRejection } from "@/shared/api/mutation-rejection";
 import type {
@@ -148,16 +152,18 @@ export async function loadProviderAccount(
 
 export async function createProviderAccount(
   input: ProviderAccountCreateInput,
+  attemptKey?: string,
 ): Promise<ProviderAccount> {
-  return (
-    await mutate((headers) =>
-      createProviderAccountRequest({
-        body: input,
-        headers: mutationHeaders(headers),
-        signal: requestSignal(),
-      }),
-    )
-  ).data;
+  const request = (headers: MutationHeaders) =>
+    createProviderAccountRequest({
+      body: input,
+      headers: mutationHeaders(headers),
+      signal: requestSignal(),
+    });
+  const result = attemptKey
+    ? await mutateWithRetry(request, undefined, attemptKey)
+    : await mutate(request);
+  return result.data;
 }
 
 export async function loadProviderModelOffers(

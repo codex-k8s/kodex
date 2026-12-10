@@ -27,17 +27,19 @@ import {
   reactive,
   ref,
   shallowRef,
+  toRaw,
   useId,
   watch,
 } from "vue";
 
 import { asProblem, type AppProblem } from "@/shared/api/problem";
+import { idempotencyKey } from "@/shared/api/mutation";
 import type { ModelDiscoveryModel } from "@/shared/api/generated/openapi/types.gen";
 import { usePlatformStore } from "@/features/platform/store";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import { downloadBlob } from "@/shared/ui/download-blob";
-import { tabOwnerKey } from "@/shared/lib/tab-state";
+import { tabOwnerKey, useTabValue } from "@/shared/lib/tab-state";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
@@ -59,8 +61,14 @@ import ProviderLifecycleRecovery from "./ProviderLifecycleRecovery.vue";
 import ProviderModelOffersPanel from "./ProviderModelOffersPanel.vue";
 import ProviderRegistrationDialog from "./ProviderRegistrationDialog.vue";
 import {
+  decodeProviderRegistrationReference,
+  providerRegistrationDefinitionKey,
   providerRegistrationFile,
+  providerRegistrationPublication,
+  providerRegistrationReference,
   type ProviderRegistration,
+  type ProviderRegistrationPublication,
+  type ProviderRegistrationReference,
 } from "./registration";
 import type { ProviderLifecycleResult } from "./lifecycle";
 
@@ -255,9 +263,35 @@ const canPrepareRegistration = computed(
     canCreate.value &&
     pageAllowsAccountCreation(snapshotNextActions.value),
 );
-watch([registrationOwner, canPrepareRegistration], closeRegistration, {
-  flush: "sync",
-});
+const savedRegistration = useTabValue<ProviderRegistrationReference | null>(
+  () => (props.personal ? "" : registrationOwner.value),
+  () => "organization-provider-accounts",
+  "registration",
+  null,
+  decodeProviderRegistrationReference,
+);
+const registrationStatus = shallowRef<ProviderRegistrationPublication>();
+const registrationChecking = ref(false);
+const registrationExporting = ref(false);
+const registrationExportFailed = ref(false);
+const lockedRegistration = shallowRef<{
+  reference: ProviderRegistrationReference;
+  definition: ProviderDefinition;
+}>();
+let registrationRead: AbortController | undefined;
+let registrationExport: AbortController | undefined;
+let createGeneration = 0;
+let registrationCreateAttempt: { name: string; key: string } | undefined;
+watch(
+  [registrationOwner, canPrepareRegistration],
+  () => {
+    closeRegistration();
+    resetRegistrationPublication();
+  },
+  { flush: "sync" },
+);
+watch(savedRegistration, resetRegistrationPublication, { flush: "sync" });
+
 function openRegistration(model?: ModelDiscoveryModel): void {
   if (!canPrepareRegistration.value) return;
   registrationModel.value = model;
@@ -265,14 +299,99 @@ function openRegistration(model?: ModelDiscoveryModel): void {
 }
 
 function closeRegistration(): void {
+  registrationExport?.abort();
+  registrationExport = undefined;
+  registrationExporting.value = false;
+  registrationExportFailed.value = false;
   registrationOpen.value = false;
   registrationModel.value = undefined;
 }
 
-function exportRegistration(registration: ProviderRegistration): void {
+function resetRegistrationPublication(): void {
+  registrationRead?.abort();
+  registrationRead = undefined;
+  registrationChecking.value = false;
+  registrationStatus.value = undefined;
+  if (lockedRegistration.value) closeCreate();
+}
+
+async function exportRegistration(
+  registration: ProviderRegistration,
+): Promise<void> {
   if (!registrationOpen.value || !canPrepareRegistration.value) return;
-  const { body, name } = providerRegistrationFile(registration);
-  downloadBlob(body, name);
+  if (registrationExporting.value) return;
+  const controller = new AbortController();
+  const owner = registrationOwner.value;
+  const isCurrent = () =>
+    !controller.signal.aborted &&
+    registrationExport === controller &&
+    registrationOpen.value &&
+    canPrepareRegistration.value &&
+    registrationOwner.value === owner;
+  registrationExport = controller;
+  registrationExporting.value = true;
+  registrationExportFailed.value = false;
+  try {
+    const reference = await providerRegistrationReference(registration);
+    if (!isCurrent()) return;
+    const { body, name } = providerRegistrationFile(registration);
+    downloadBlob(body, name);
+    savedRegistration.value = reference;
+  } catch {
+    if (isCurrent()) registrationExportFailed.value = true;
+  } finally {
+    if (registrationExport === controller) {
+      registrationExport = undefined;
+      registrationExporting.value = false;
+    }
+  }
+}
+
+async function checkRegistrationPublication(): Promise<void> {
+  const reference = savedRegistration.value;
+  if (!reference || !canPrepareRegistration.value || registrationChecking.value)
+    return;
+  const controller = new AbortController();
+  const owner = registrationOwner.value;
+  const isCurrent = () =>
+    !controller.signal.aborted &&
+    registrationRead === controller &&
+    canPrepareRegistration.value &&
+    registrationOwner.value === owner &&
+    savedRegistration.value === reference;
+  registrationRead = controller;
+  registrationChecking.value = true;
+  registrationStatus.value = undefined;
+  try {
+    const definition = await loadExactProviderDefinition(
+      providerRegistrationDefinitionKey(reference),
+      controller.signal,
+    );
+    if (isCurrent())
+      registrationStatus.value = providerRegistrationPublication(
+        reference,
+        definition,
+      );
+  } catch {
+    if (isCurrent()) registrationStatus.value = { state: "READ_FAILED" };
+  } finally {
+    if (registrationRead === controller) {
+      registrationRead = undefined;
+      registrationChecking.value = false;
+    }
+  }
+}
+
+function openPublishedRegistration(): void {
+  const reference = savedRegistration.value;
+  const published = registrationStatus.value;
+  if (
+    !reference ||
+    published?.state !== "PUBLISHED" ||
+    !canPrepareRegistration.value
+  )
+    return;
+  openCreate(published.definition, reference);
 }
 
 const accountListLoading = computed(
@@ -371,6 +490,7 @@ async function searchDefinitions(
   };
 }
 function chooseDefinition(value: unknown): void {
+  if (lockedRegistration.value) return;
   createForm.definitionKey =
     typeof value === "string" && /^[a-z][a-z0-9-]{0,95}$/.test(value)
       ? value
@@ -423,8 +543,24 @@ function reload(): Promise<void> {
   );
 }
 
-function openCreate(definition?: ProviderDefinition): void {
+function openCreate(
+  definition?: ProviderDefinition,
+  registration?: ProviderRegistrationReference,
+): void {
   if (!canCreate.value) return;
+  if (
+    registration &&
+    (!definition ||
+      !canPrepareRegistration.value ||
+      savedRegistration.value !== registration)
+  )
+    return;
+  createGeneration++;
+  registrationCreateAttempt = undefined;
+  lockedRegistration.value =
+    registration && definition
+      ? { reference: registration, definition }
+      : undefined;
   configuredDefinitionRequest?.abort();
   configuredDefinitionLoading.value = false;
   configuredDefinitionMissing.value = false;
@@ -439,6 +575,16 @@ function openCreate(definition?: ProviderDefinition): void {
       : "");
   createOpen.value = true;
   localProblem.value = undefined;
+}
+
+function closeCreate(): void {
+  createGeneration++;
+  registrationCreateAttempt = undefined;
+  createOpen.value = false;
+  if (lockedRegistration.value) {
+    lockedRegistration.value = undefined;
+    registrationStatus.value = undefined;
+  }
 }
 
 async function openConfiguredDefinition(key: string): Promise<void> {
@@ -475,18 +621,62 @@ async function openConfiguredDefinition(key: string): Promise<void> {
 }
 
 async function createAccount(): Promise<void> {
-  if (!createForm.definitionKey || !createForm.name.trim() || !canCreate.value)
+  const published = lockedRegistration.value;
+  const definitionKey = published?.definition.key ?? createForm.definitionKey;
+  const name = createForm.name.trim();
+  if (
+    !definitionKey ||
+    !name ||
+    !canCreate.value ||
+    busyRefs.value.includes("create")
+  )
     return;
+  if (
+    published &&
+    (!canPrepareRegistration.value ||
+      published.reference !== savedRegistration.value)
+  )
+    return;
+  const generation = createGeneration;
+  const owner = registrationOwner.value;
+  const isCurrent = () =>
+    createOpen.value &&
+    generation === createGeneration &&
+    registrationOwner.value === owner;
   localProblem.value = undefined;
   try {
-    const account = await store.create({
-      definitionKey: createForm.definitionKey,
-      name: createForm.name.trim(),
-    });
-    createOpen.value = false;
+    if (published && registrationCreateAttempt?.name !== name)
+      registrationCreateAttempt = { name, key: idempotencyKey() };
+    const account = await store.create(
+      {
+        definitionKey,
+        name,
+        ...(published
+          ? { expectedRegistrationSha256: published.reference.sha256 }
+          : {}),
+      },
+      registrationCreateAttempt?.key,
+    );
+    if (!isCurrent()) return;
+    if (published && account.definitionKey !== definitionKey)
+      throw new Error("Provider registration account scope changed");
+    if (published) savedRegistration.value = null;
+    closeCreate();
     openAuthorization(account);
   } catch (error) {
-    localProblem.value = asProblem(error);
+    if (!isCurrent()) return;
+    const failure = asProblem(error);
+    if (
+      published &&
+      failure.status === 412 &&
+      failure.code === "VERSION_OR_STATE_CONFLICT"
+    ) {
+      closeCreate();
+      if (toRaw(store.problem) === toRaw(failure)) store.problem = undefined;
+      registrationStatus.value = { state: "CHANGED" };
+      return;
+    }
+    localProblem.value = failure;
   }
 }
 
@@ -683,6 +873,9 @@ watch(authorizationMethod, () => {
 onBeforeUnmount(() => {
   if (searchTimer) clearTimeout(searchTimer);
   configuredDefinitionRequest?.abort();
+  closeRegistration();
+  resetRegistrationPublication();
+  closeCreate();
   store.stopAllPolling();
   if (props.personal) store.$reset();
   apiKey.value = "";
@@ -741,6 +934,53 @@ onBeforeUnmount(() => {
         <Maximize2 :size="17" />
       </button>
     </header>
+
+    <aside
+      v-if="canPrepareRegistration && savedRegistration"
+      class="provider-speech-setup"
+    >
+      <div>
+        <strong>{{
+          $t("providers.registration.saved", {
+            id: savedRegistration.providerId,
+          })
+        }}</strong>
+        <p role="status">
+          {{
+            $t(
+              registrationChecking
+                ? "providers.registration.publication.CHECKING"
+                : `providers.registration.publication.${registrationStatus?.state ?? "PENDING"}`,
+            )
+          }}
+        </p>
+      </div>
+      <div class="providers-toolbar">
+        <button
+          class="button button--secondary"
+          type="button"
+          :disabled="registrationChecking"
+          @click="checkRegistrationPublication"
+        >
+          {{ $t("providers.registration.checkPublication") }}
+        </button>
+        <button
+          v-if="registrationStatus?.state === 'PUBLISHED'"
+          class="button button--primary"
+          type="button"
+          @click="openPublishedRegistration"
+        >
+          {{ $t("providers.registration.connectPublished") }}
+        </button>
+        <button
+          class="button button--ghost"
+          type="button"
+          @click="savedRegistration = null"
+        >
+          {{ $t("providers.registration.dismiss") }}
+        </button>
+      </div>
+    </aside>
 
     <aside
       v-if="speechConfigurationMissing"
@@ -1108,6 +1348,8 @@ onBeforeUnmount(() => {
     <ProviderRegistrationDialog
       v-if="registrationOpen && canPrepareRegistration"
       :initial-model="registrationModel"
+      :export-busy="registrationExporting"
+      :export-failed="registrationExportFailed"
       @close="closeRegistration"
       @export="exportRegistration"
     />
@@ -1158,7 +1400,7 @@ onBeforeUnmount(() => {
       :title="$t('providers.create')"
       :busy="busyRefs.includes('create')"
       size="md"
-      @close="createOpen = false"
+      @close="closeCreate"
     >
       <ProblemNotice v-if="localProblem" :problem="localProblem" />
       <div class="provider-form">
@@ -1168,6 +1410,9 @@ onBeforeUnmount(() => {
             :id="createNameId"
             v-model="createForm.name"
             name="provider-account-name"
+            :disabled="
+              Boolean(lockedRegistration) && busyRefs.includes('create')
+            "
             data-dialog-initial-focus
             maxlength="160"
             autocomplete="off"
@@ -1175,7 +1420,11 @@ onBeforeUnmount(() => {
         </label>
         <div class="field">
           <span>{{ $t("providers.definition") }}</span>
+          <strong v-if="lockedRegistration">{{
+            lockedRegistration.definition.name
+          }}</strong>
           <AsyncEntityPicker
+            v-else
             :model-value="createForm.definitionKey || null"
             :selected="selectedDefinition"
             :load-page="searchDefinitions"
@@ -1192,7 +1441,7 @@ onBeforeUnmount(() => {
           class="button"
           type="button"
           :disabled="busyRefs.includes('create')"
-          @click="createOpen = false"
+          @click="closeCreate"
         >
           {{ $t("common.cancel") }}
         </button>

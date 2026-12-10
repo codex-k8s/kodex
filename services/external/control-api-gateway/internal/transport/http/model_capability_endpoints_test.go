@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -193,5 +194,87 @@ func TestProviderDefinitionsModelProbeCapability(t *testing.T) {
 		if (flag != nil && *flag) != available {
 			t.Fatal("gateway changed the provider model probe capability")
 		}
+	}
+}
+
+// TestProviderDefinitionsRegistrationFingerprint verifies optional active fingerprints survive the public projection and malformed upstream fields fail closed.
+// TestProviderDefinitionsRegistrationFingerprint проверяет, что необязательный отпечаток действующего профиля проходит публичную проекцию, а неверные поля отклоняются.
+func TestProviderDefinitionsRegistrationFingerprint(t *testing.T) {
+	fingerprint := strings.Repeat("a", 64)
+	for _, test := range []struct {
+		name        string
+		available   bool
+		fingerprint string
+		status      int
+	}{
+		{name: "active matchable profile", available: true, fingerprint: fingerprint, status: http.StatusOK},
+		{name: "active profile without registration", available: true, status: http.StatusOK},
+		{name: "malformed fingerprint", available: true, fingerprint: strings.Repeat("A", 64), status: http.StatusBadGateway},
+		{name: "disabled profile with fingerprint", fingerprint: fingerprint, status: http.StatusBadGateway},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := &catalogRPCRecorder{response: &cp.ListProviderDefinitionsResponse{
+				Definitions: []*cp.ProviderDefinition{{Key: "opencode-fixture", Available: test.available, RegistrationSha256: test.fingerprint}},
+			}}
+			w := httptest.NewRecorder()
+			catalogTestHandler(client).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/provider-definitions?query=opencode-fixture", nil))
+			if w.Code != test.status {
+				t.Fatalf("provider definition response: got HTTP %d, want %d", w.Code, test.status)
+			}
+			if w.Code != http.StatusOK {
+				if strings.Contains(w.Body.String(), test.fingerprint) {
+					t.Fatal("rejected fingerprint was serialized")
+				}
+				return
+			}
+			var body generated.ProviderDefinitionPage
+			if json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.Items) != 1 || stringValue(body.Items[0].RegistrationSha256) != test.fingerprint ||
+				(body.Items[0].RegistrationSha256 == nil) != (test.fingerprint == "") || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatal("active fingerprint changed or omission was lost")
+			}
+		})
+	}
+}
+
+// TestCreateProviderAccountRegistrationFingerprint verifies the gateway forwards the original pin and idempotency key and preserves owner stale-state semantics.
+// TestCreateProviderAccountRegistrationFingerprint проверяет передачу исходного отпечатка и ключа идемпотентности и сохранение отказа при устаревшем состоянии.
+func TestCreateProviderAccountRegistrationFingerprint(t *testing.T) {
+	fingerprint := strings.Repeat("a", 64)
+	for _, test := range []struct {
+		name    string
+		field   string
+		pin     string
+		status  int
+		problem string
+	}{
+		{name: "bound", field: `,"expectedRegistrationSha256":"` + fingerprint + `"`, pin: fingerprint, status: http.StatusPreconditionFailed, problem: "VERSION_OR_STATE_CONFLICT"},
+		{name: "ordinary", status: http.StatusPreconditionFailed, problem: "VERSION_OR_STATE_CONFLICT"},
+		{name: "explicit empty", field: `,"expectedRegistrationSha256":""`, status: http.StatusBadRequest, problem: "INVALID_REQUEST"},
+		{name: "invalid hex", field: `,"expectedRegistrationSha256":"` + strings.Repeat("g", 64) + `"`, status: http.StatusBadRequest, problem: "INVALID_REQUEST"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := &catalogRPCRecorder{failure: status.Error(codes.Aborted, "stale fixture state")}
+			handler := generated.Handler(&Server{control: &controlplaneclient.Client{Command: cp.NewPlatformCommandServiceClient(client)}})
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/provider-accounts", strings.NewReader(`{"definitionKey":"opencode-fixture","name":"Fixture"`+test.field+`}`))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Idempotency-Key", "registration-fixture")
+			request.Header.Set("X-CSRF-Token", "fixture-csrf")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, request)
+			if w.Code != test.status || !strings.Contains(w.Body.String(), test.problem) {
+				t.Fatalf("provider account response: got HTTP %d, want %d and %s", w.Code, test.status, test.problem)
+			}
+			if test.status == http.StatusBadRequest {
+				if client.request != nil {
+					t.Fatal("malformed fingerprint reached the owner")
+				}
+				return
+			}
+			forwarded, ok := client.request.(*cp.CreateProviderAccountRequest)
+			if !ok || client.method != cp.PlatformCommandService_CreateProviderAccount_FullMethodName || forwarded.GetDefinitionKey() != "opencode-fixture" ||
+				forwarded.GetExpectedRegistrationSha256() != test.pin || forwarded.GetMutation().GetIdempotencyKey() != "registration-fixture" {
+				t.Fatal("owner request lost the registration binding")
+			}
+		})
 	}
 }

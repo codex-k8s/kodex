@@ -18,7 +18,11 @@ import {
   type ProviderRegistrationModelDraft,
 } from "./registration";
 
-const props = defineProps<{ initialModel?: ModelDiscoveryModel }>();
+const props = defineProps<{
+  initialModel?: ModelDiscoveryModel;
+  exportBusy?: boolean;
+  exportFailed?: boolean;
+}>();
 const emit = defineEmits<{
   close: [];
   export: [registration: ProviderRegistration];
@@ -127,6 +131,7 @@ function removeModel(index: number): void {
 }
 
 async function submit(): Promise<void> {
+  if (props.exportBusy) return;
   submitted.value = true;
   const { registration } = validation.value;
   if (registration) {
@@ -143,6 +148,7 @@ async function submit(): Promise<void> {
 <template>
   <ModalDialog
     :title="t('providers.registration.title')"
+    :busy="exportBusy"
     size="lg"
     @close="emit('close')"
   >
@@ -154,6 +160,9 @@ async function submit(): Promise<void> {
       @submit.prevent="submit"
     >
       <p>{{ t("providers.registration.handoff") }}</p>
+      <p v-if="exportFailed" class="field-error" role="alert">
+        {{ t("providers.registration.fingerprintFailed") }}
+      </p>
       <p v-if="issueMessage" :id="issueId" class="field-error" role="alert">
         {{ issueMessage }}
       </p>
@@ -410,11 +419,17 @@ async function submit(): Promise<void> {
       <button
         class="button button--secondary"
         type="button"
+        :disabled="exportBusy"
         @click="emit('close')"
       >
         {{ t("common.cancel") }}
       </button>
-      <button class="button button--primary" :form="formId" type="submit">
+      <button
+        class="button button--primary"
+        :form="formId"
+        type="submit"
+        :disabled="exportBusy"
+      >
         <Download :size="16" aria-hidden="true" />{{
           t("providers.registration.download")
         }}

@@ -4551,6 +4551,25 @@ const ru = {
       removeModel: "Убрать модель",
       removeModelNumber: "Убрать модель {number}",
       download: "Скачать заявку JSON",
+      fingerprintFailed:
+        "Не удалось вычислить отпечаток заявки. Повторите скачивание.",
+      saved: "Заявка на маршрут {id}",
+      checkPublication: "Проверить публикацию",
+      connectPublished: "Подключить аккаунт по заявке",
+      dismiss: "Убрать заявку",
+      publication: {
+        PENDING: "После публикации оператором проверьте маршрут.",
+        CHECKING: "Проверяем опубликованный маршрут…",
+        ABSENT: "Маршрут пока не опубликован.",
+        INACTIVE: "Маршрут опубликован, но подключение недоступно.",
+        NO_DIGEST: "У опубликованного маршрута отсутствует отпечаток заявки.",
+        MISMATCH:
+          "Опубликованная редакция маршрута отличается от скачанной заявки.",
+        READ_FAILED: "Не удалось проверить публикацию. Повторите проверку.",
+        CHANGED:
+          "Маршрут изменился после проверки. Проверьте публикацию ещё раз.",
+        PUBLISHED: "Отпечаток опубликованного маршрута совпал с заявкой.",
+      },
       errors: {
         providerId: "Введите допустимый постоянный ID провайдера.",
         baseUrl:
@@ -10316,6 +10335,24 @@ const en = {
       removeModel: "Remove model",
       removeModelNumber: "Remove model {number}",
       download: "Download JSON request",
+      fingerprintFailed:
+        "The request fingerprint could not be calculated. Try downloading it again.",
+      saved: "Route request for {id}",
+      checkPublication: "Check publication",
+      connectPublished: "Connect account from request",
+      dismiss: "Dismiss request",
+      publication: {
+        PENDING: "Check the route after the operator publishes it.",
+        CHECKING: "Checking the published route…",
+        ABSENT: "The route has yet to be published.",
+        INACTIVE: "The route is published but cannot accept connections.",
+        NO_DIGEST: "The published route has no request fingerprint.",
+        MISMATCH: "The published route differs from the downloaded request.",
+        READ_FAILED: "Publication could not be checked. Try again.",
+        CHANGED:
+          "The route changed after verification. Check publication again.",
+        PUBLISHED: "The published route fingerprint matches the request.",
+      },
       errors: {
         providerId: "Enter a valid stable provider ID.",
         baseUrl:

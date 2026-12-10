@@ -18890,8 +18890,11 @@ type ProviderAccountConcurrencyInput struct {
 // ProviderAccountCreateInput defines model for ProviderAccountCreateInput.
 type ProviderAccountCreateInput struct {
 	DefinitionKey string `json:"definitionKey"`
-	Name          string `json:"name"`
-	Personal      *bool  `json:"personal,omitempty"`
+
+	// ExpectedRegistrationSha256 Требовать совпадения параметров действующего профиля с проверенной заявкой при создании аккаунта. При несовпадении сервер возвращает конфликт.
+	ExpectedRegistrationSha256 *string `json:"expectedRegistrationSha256,omitempty"`
+	Name                       string  `json:"name"`
+	Personal                   *bool   `json:"personal,omitempty"`
 }
 
 // ProviderAccountDeletion defines model for ProviderAccountDeletion.
@@ -19058,13 +19061,16 @@ type ProviderDefinition struct {
 	ModelIds             []string                                 `json:"modelIds"`
 
 	// ModelProbeAvailable Установленный и доступный профиль поддерживает прямую проверку модели. Отсутствие поля означает недоступность.
-	ModelProbeAvailable *bool                   `json:"modelProbeAvailable,omitempty"`
-	Models              *[]ModelCapability      `json:"models,omitempty"`
-	Name                string                  `json:"name"`
-	ReadinessBlockers   []string                `json:"readinessBlockers"`
-	Ready               bool                    `json:"ready"`
-	RuntimePolicies     *[]ModelExecutionPolicy `json:"runtimePolicies,omitempty"`
-	SourceRevision      *string                 `json:"sourceRevision,omitempty"`
+	ModelProbeAvailable *bool              `json:"modelProbeAvailable,omitempty"`
+	Models              *[]ModelCapability `json:"models,omitempty"`
+	Name                string             `json:"name"`
+	ReadinessBlockers   []string           `json:"readinessBlockers"`
+	Ready               bool               `json:"ready"`
+
+	// RegistrationSha256 Отпечаток параметров заявки для активного установленного профиля. Операторские сетевые адреса и ревизия установки в отпечаток не входят.
+	RegistrationSha256 *string                 `json:"registrationSha256,omitempty"`
+	RuntimePolicies    *[]ModelExecutionPolicy `json:"runtimePolicies,omitempty"`
+	SourceRevision     *string                 `json:"sourceRevision,omitempty"`
 }
 
 // ProviderDefinitionAuthorizationMethods defines model for ProviderDefinition.AuthorizationMethods.

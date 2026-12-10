@@ -285,12 +285,14 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
       },
       async create(
         input: ProviderAccountCreateInput,
+        attemptKey?: string,
       ): Promise<ProviderAccount> {
         if (!pageAllowsAccountCreation(this.pageNextActions))
           throw new Error("Provider account creation is unavailable");
         return this.execute("create", () =>
           createProviderAccount(
             personal ? { ...input, personal: true } : input,
+            attemptKey,
           ),
         );
       },

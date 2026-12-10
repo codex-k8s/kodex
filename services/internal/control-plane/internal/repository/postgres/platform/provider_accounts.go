@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/modelcatalog"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
@@ -354,7 +356,14 @@ func (repository *Repository) createProviderAccount(
 	if payload.Name == "" || len(payload.Name) > 160 || !validStableKey(payload.DefinitionKey) {
 		return commandOutcome{}, errs.ErrInvalid
 	}
-	if payload.Personal && repository.configuredModelProvider(payload.DefinitionKey) == nil {
+	if payload.ExpectedRegistrationSHA256 != "" {
+		if !validProviderSHA256(payload.ExpectedRegistrationSHA256) {
+			return commandOutcome{}, errs.ErrInvalid
+		}
+		if err := repository.checkProviderRegistration(ctx, tx, payload.DefinitionKey, payload.ExpectedRegistrationSHA256); err != nil {
+			return commandOutcome{}, err
+		}
+	} else if payload.Personal && repository.configuredModelProvider(payload.DefinitionKey) == nil {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	ref, err := newRef("pacc")
@@ -383,6 +392,45 @@ func (repository *Repository) createProviderAccount(
 		summary: "i18n:PROVIDER_ACCOUNT_CREATED", platformEvent: event,
 		platformAggregateVersion: item.Version, platformState: item.State,
 	}, nil
+}
+
+// queryProviderRegistrationForAccount locks the available installation definition against concurrent publication.
+// queryProviderRegistrationForAccount блокирует доступное определение установки от конкурентной публикации.
+//
+//go:embed sql/provider_registration_for_account.sql
+var queryProviderRegistrationForAccount string
+
+// checkProviderRegistration binds new account creation to the exact registration and the active
+// deployment descriptor. The shared definition lock remains held through the account commit.
+// checkProviderRegistration связывает создание аккаунта с точной заявкой и действующим
+// дескриптором установки. Общая блокировка определения удерживается до записи аккаунта.
+func (repository *Repository) checkProviderRegistration(ctx context.Context, tx pgx.Tx, definitionKey, expected string) error {
+	var raw []byte
+	var storedDigest string
+	err := tx.QueryRow(ctx, queryProviderRegistrationForAccount, pgx.StrictNamedArgs{"definition_key": definitionKey}).Scan(&raw, &storedDigest)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errs.ErrConflict
+	}
+	if err != nil {
+		return errs.ErrUnavailable
+	}
+	profile, err := runtimecontract.DecodeModelProviderConfiguration(raw)
+	if err != nil || profile.DefinitionKey() != definitionKey {
+		return errs.ErrConflict
+	}
+	digest, err := profile.Digest()
+	if err != nil || digest != storedDigest || modelcatalog.RegistrationSHA256(profile) != expected {
+		return errs.ErrConflict
+	}
+	active := repository.configuredModelProvider(definitionKey)
+	if active == nil {
+		return errs.ErrConflict
+	}
+	activeDigest, err := active.Digest()
+	if err != nil || activeDigest != digest {
+		return errs.ErrConflict
+	}
+	return nil
 }
 
 // insertProviderAuthorization inserts authorization/materializer metadata or applies a RESERVED

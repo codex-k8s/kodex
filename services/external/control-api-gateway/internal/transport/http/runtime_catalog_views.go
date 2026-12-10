@@ -231,6 +231,10 @@ func validateRuntimeCatalogMessage(message protoreflect.Message, depth int) erro
 		if !validOverlaySchema(item.OverlaySchema) {
 			return invalidRuntimeCatalogView("overlay_schema")
 		}
+	case *cp.ProviderDefinition:
+		if item.GetRegistrationSha256() != "" && (!item.GetAvailable() || !validManagedDigest(item.GetRegistrationSha256())) {
+			return invalidRuntimeCatalogView("provider_registration_fingerprint")
+		}
 	case *cp.ProviderAccountCandidate:
 		unpinned := item.CatalogRevision == "" && item.CatalogDigest == "" && item.ProviderDefinitionKey == ""
 		if !unpinned && (!validManagedDigest(item.CatalogDigest) || item.CatalogRevision != "mcat_"+item.CatalogDigest || !modelProviderKey.MatchString(item.ProviderDefinitionKey)) || item.DefaultReasoningEffort != "" && (!runtimeEffortPattern.MatchString(item.DefaultReasoningEffort) || unpinned) {

@@ -212,15 +212,20 @@ func (server *Server) GetProviderAccount(w http.ResponseWriter, r *http.Request,
 	writeMessage(w, http.StatusOK, response, "account", "")
 }
 
-// CreateProviderAccount decodes definition/name with a create idempotency context, invokes the dedicated owner command and projects HTTP201 without authorizing the provider or assigning external credentials.
-// CreateProviderAccount разбирает definition/name и контекст идемпотентного create, вызывает отдельную команду владельца и проецирует HTTP201 без авторизации провайдера и назначения внешних credentials.
+// CreateProviderAccount forwards the definition, idempotency context and optional registration fingerprint to the owner command without contacting the provider.
+// CreateProviderAccount передаёт определение, контекст идемпотентности и необязательный отпечаток заявки команде владельца без обращения к провайдеру.
 func (server *Server) CreateProviderAccount(w http.ResponseWriter, r *http.Request, p generated.CreateProviderAccountParams) {
 	body, mutation, ok := decodeMutationBody[generated.ProviderAccountCreateInput](w, r, p.IdempotencyKey, "")
 	if !ok {
 		return
 	}
+	if body.ExpectedRegistrationSha256 != nil && !validManagedDigest(*body.ExpectedRegistrationSha256) {
+		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
+		return
+	}
 	response, err := server.control.Command.CreateProviderAccount(r.Context(), &controlplanev1.CreateProviderAccountRequest{
 		Mutation: mutation, DefinitionKey: string(body.DefinitionKey), Name: body.Name, Personal: body.Personal != nil && *body.Personal,
+		ExpectedRegistrationSha256: stringValue(body.ExpectedRegistrationSha256),
 	})
 	writeRPCResult(w, http.StatusCreated, response, err, "account", "")
 }
