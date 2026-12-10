@@ -260,7 +260,7 @@ Model/MCP в этой проверке synthetic; hosted credentials и внеш
 
 ## Обновление зависимостей полного образа
 
-Compiler и builder stages закреплены на Go1.26.11; Node.js24.22.1 задаётся
+Compiler и builder stages закреплены на Go1.26.11; Node.js24.22.3 задаётся
 через digest образа. Обновление выполняется согласованно с host installer,
 встроенным Go guard и release capability tools. `build-go-tool.sh` пересобирает
 CLI с нижними границами уязвимых зависимостей только для уже присутствующих

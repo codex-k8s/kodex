@@ -18,6 +18,7 @@ const MAX_EXPANDED = 32 * 1024 * 1024;
 const VERSION = /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/;
 export const securityFloors = {
   "brace-expansion": "5.0.11",
+  "cross-spawn": "7.1.0",
   "ip-address": "10.3.1",
   "js-yaml": "4.3.2",
   pnpm: "11.28.11",
@@ -28,6 +29,7 @@ export const securityFloors = {
   "@vue/server-renderer": "3.5.42",
   joi: "18.3.1",
   "follow-redirects": "1.16.2",
+  ws: "8.23.0",
 };
 // Разные поддержанные major одного пакета проверяются независимо.
 const majorSecurityFloors = { undici: { 8: "8.12.2" } };
