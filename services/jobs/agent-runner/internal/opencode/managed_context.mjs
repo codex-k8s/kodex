@@ -55,6 +55,10 @@ export function readCurrentSkills(home, filename) {
       content + (names.length === 0 ? "" : "\n\nRead a listed resource with read_skill_file, using id " + id +
         " and its exact relative path. Script resources are source text. Execution requires separately authorized workspace commands. Available paths: " + JSON.stringify(names)) });
   }
+  const selector = {
+    type: "string", enum: entries.map(entry => entry.id),
+    description: "Use an ID from the available skills list. The name is its display label.",
+  };
   const isSkillTool = name => name === "skill" || name === "read_skill_file";
   const isTool = name => entries.length > 0 && isSkillTool(name);
   // При повторном запросе в том же процессе остаются только действительно
@@ -85,11 +89,11 @@ export function readCurrentSkills(home, filename) {
     return name === "skill" ? keys === "id" && files.has(input.id)
       : keys === "id,path" && files.get(input.id)?.has(input.path) === true;
   };
-  return { entries, isTool, allows, observe, filterHistory, fileTool: (Effect, Tool) => ({
+  return { entries, selector, isTool, allows, observe, filterHistory, fileTool: (Effect, Tool) => ({
     name: "read_skill_file",
     description: "Read a UTF-8 resource from a current skill by its id and exact relative path from the skill tool.",
     options: { codemode: false },
-    input: { type: "object", properties: { id: { type: "string" }, path: { type: "string" } },
+    input: { type: "object", properties: { id: selector, path: { type: "string" } },
       required: ["id", "path"], additionalProperties: false },
     execute: input => Effect.try({
       try: () => {

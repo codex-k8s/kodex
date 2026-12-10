@@ -60,7 +60,15 @@ export default {
         }
       }
       for (const [name, definition] of Object.entries(event.tools ?? {})) {
-        if (skills.isTool(name)) continue;
+        if (skills.isTool(name)) {
+          // Модель получает ID текущих навыков, а встроенная проверка OpenCode
+          // и execute.before продолжают проверять вход независимо от схемы wire.
+          if (name === "skill") {
+            event.tools[name] = { ...definition, input: { ...definition.input,
+              properties: { ...definition.input.properties, id: skills.selector } } };
+          }
+          continue;
+        }
         if (!managed(name)) {
           delete event.tools[name];
           continue;

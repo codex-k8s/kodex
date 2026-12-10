@@ -5,16 +5,138 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+// allowFixtureSkills enables only the fixture's current native IDs and its managed relative resource reader.
+// allowFixtureSkills разрешает только текущие ID тестовых навыков и управляемое чтение их относительных ресурсов.
+func allowFixtureSkills(ids ...string) func(map[string]any) {
+	return func(config map[string]any) {
+		policies := append(config["policies"].([]map[string]string),
+			map[string]string{"action": "skill.use", "resource": "*", "effect": "deny"},
+			map[string]string{"action": "tool.use", "resource": "skill:*", "effect": "allow"},
+			map[string]string{"action": "tool.use", "resource": "read_skill_file:*", "effect": "allow"})
+		permissions := []map[string]string{
+			{"action": "*", "resource": "*", "effect": "deny"},
+			{"action": "read_skill_file", "resource": "*", "effect": "allow"},
+		}
+		for _, id := range ids {
+			policies = append(policies, map[string]string{"action": "skill.use", "resource": id, "effect": "allow"})
+			permissions = append(permissions, map[string]string{"action": "skill", "resource": id, "effect": "allow"})
+		}
+		config["policies"], config["permissions"] = policies, permissions
+	}
+}
+
+// TestNativeV2AdvertisesOnlyCurrentSkillIDs checks both wire schemas and an exact selection after rejection of the display name.
+// TestNativeV2AdvertisesOnlyCurrentSkillIDs проверяет обе схемы на проводе, отказ для отображаемого имени и выбор по точному ID.
+func TestNativeV2AdvertisesOnlyCurrentSkillIDs(t *testing.T) {
+	binary := qualifiedV2Binary(t)
+	home, cwd := t.TempDir(), t.TempDir()
+	for _, directory := range []string{home, cwd} {
+		if err := os.Chmod(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := []string{"skill-1", "skill-2"}
+	catalog := make([]map[string]any, 0, len(ids))
+	for index, id := range ids {
+		name := fmt.Sprintf("fixture-display-%d", index+1)
+		body := []byte(fmt.Sprintf("manifest-result-%s", id))
+		digest := sha256.Sum256(body)
+		source := filepath.Join(t.TempDir(), "SKILL.md")
+		if err := os.WriteFile(source, body, 0o400); err != nil {
+			t.Fatal(err)
+		}
+		catalog = append(catalog, map[string]any{"id": id, "name": name, "description": "Managed selector test skill",
+			"manifest": map[string]any{"path": "SKILL.md", "source": source, "bytes": len(body), "digest": "sha256:" + hex.EncodeToString(digest[:])},
+			"files":    []any{}})
+	}
+	rawCatalog, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallCurrentSkills(home, string(rawCatalog)); err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		raw, err := io.ReadAll(io.LimitReader(request.Body, 4<<20))
+		if err != nil {
+			response.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		sequence := requests.Add(1)
+		wire := string(raw)
+		switch sequence {
+		case 1:
+			var payload struct {
+				Tools []struct {
+					Function struct {
+						Name       string `json:"name"`
+						Parameters struct {
+							Properties map[string]struct {
+								Enum        []string `json:"enum"`
+								Description string   `json:"description"`
+							} `json:"properties"`
+							Required []string `json:"required"`
+						} `json:"parameters"`
+					} `json:"function"`
+				} `json:"tools"`
+			}
+			if json.Unmarshal(raw, &payload) != nil {
+				t.Error("invalid model wire request")
+			}
+			checked := make(map[string]bool)
+			for _, tool := range payload.Tools {
+				function := tool.Function
+				if function.Name != "skill" && function.Name != "read_skill_file" {
+					continue
+				}
+				id := function.Parameters.Properties["id"]
+				checked[function.Name] = slices.Equal(id.Enum, ids) && slices.Contains(function.Parameters.Required, "id") &&
+					strings.Contains(id.Description, "ID from the available skills list") && strings.Contains(id.Description, "display label")
+			}
+			if !checked["skill"] || !checked["read_skill_file"] {
+				t.Error("model wire schemas did not publish the exact managed selectors")
+			}
+			writeV2FixtureToolCall(response, sequence, "skill", `{"id":"fixture-display-2"}`)
+		case 2:
+			if !strings.Contains(wire, "Managed skill access is invalid or unavailable") || strings.Contains(wire, "manifest-result-skill-") {
+				t.Error("display name was accepted as an ID")
+			}
+			writeV2FixtureToolCall(response, sequence, "skill", `{"id":"skill-2"}`)
+		case 3:
+			if !strings.Contains(wire, "manifest-result-skill-2") || strings.Contains(wire, "manifest-result-skill-1") {
+				t.Error("exact selector did not load the expected manifest")
+			}
+			writeV2FixtureReply(response)
+		default:
+			response.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer upstream.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	native := startV2Fixture(t, binary, home, cwd, upstream.URL+"/v1", allowFixtureSkills(ids...))
+	id := newV2FixtureSession(t, ctx, native.Client)
+	if _, err := native.Client.ExecuteV2Turn(ctx, id, cwd, Input{ID: "msg_skillselectors", Text: "Load the second skill", Delivery: DeliverySteer}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() != 3 {
+		t.Fatalf("unexpected model request count %d", requests.Load())
+	}
+}
 
 // TestNativeV2OnlyCurrentSkillsAreAvailable uses the real process to read pinned reference and
 // script sources. Executable formats, unlisted paths and withdrawn skill content remain closed.
@@ -114,18 +236,7 @@ func TestNativeV2OnlyCurrentSkillsAreAvailable(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	native := startV2Fixture(t, binary, home, cwd, upstream.URL+"/v1", func(config map[string]any) {
-		config["policies"] = append(config["policies"].([]map[string]string),
-			map[string]string{"action": "skill.use", "resource": "*", "effect": "deny"},
-			map[string]string{"action": "skill.use", "resource": "skill-1", "effect": "allow"},
-			map[string]string{"action": "tool.use", "resource": "skill:*", "effect": "allow"},
-			map[string]string{"action": "tool.use", "resource": "read_skill_file:*", "effect": "allow"})
-		config["permissions"] = []map[string]string{
-			{"action": "*", "resource": "*", "effect": "deny"},
-			{"action": "skill", "resource": "skill-1", "effect": "allow"},
-			{"action": "read_skill_file", "resource": "*", "effect": "allow"},
-		}
-	})
+	native := startV2Fixture(t, binary, home, cwd, upstream.URL+"/v1", allowFixtureSkills("skill-1"))
 	id := newV2FixtureSession(t, ctx, native.Client)
 	if _, err := native.Client.ExecuteV2Turn(ctx, id, cwd, Input{ID: "msg_skillsfixture", Text: "Read approved skill", Delivery: DeliverySteer}, nil); err != nil {
 		t.Fatal(err)
