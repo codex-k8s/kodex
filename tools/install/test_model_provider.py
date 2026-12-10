@@ -31,6 +31,113 @@ def fixture():
                 default_provider='opencode-test-gateway', default_model=first['models'][0]['id'], providers=[first, second])
 
 
+def registration_fixture():
+    return dict(schema='kodex.model-provider-registration/v1', provider_id='candidate-gateway',
+                base_url='https://models.example.com/v1', api='CHAT_COMPLETIONS', route_kind='VLLM',
+                route_version='0.8.4',
+                models=[dict(id='vendor/registered-v1', context_window_tokens=32768, maximum_output_tokens=2048)])
+
+
+class ModelProviderRegistrationTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.configuration = self.directory / 'installed.json'
+        self.registration = self.directory / 'registration.json'
+        self.output = self.directory / 'candidate.json'
+        self.base = fixture()
+        self.configuration.write_text(json.dumps(self.base), encoding='utf-8')
+        self.registration.write_text(json.dumps(registration_fixture()), encoding='utf-8')
+
+    def command(self, *addresses, configuration=None, registration=None, output=None):
+        command = ['python3', '-B', str(ROOT / 'tools/install/model-provider.py'), 'prepare-registration',
+                   '--registration', str(registration or self.registration),
+                   '--configuration', str(configuration or self.configuration),
+                   '--source-revision', 'b' * 40, '--output', str(output or self.output)]
+        for address in addresses:
+            command.extend(('--address-cidr', address))
+        return subprocess.run(command, capture_output=True, timeout=135, check=False)
+
+    def test_prepare_registration_appends_without_rewriting_pins_or_default(self):
+        installed_bytes = self.configuration.read_bytes()
+        registration_bytes = self.registration.read_bytes()
+        addresses = ('8.8.8.8/32', '2606:4700:4700::1111/128')
+        result = self.command(*addresses)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        candidate = MODULE.configuration(self.output)
+        self.assertEqual(candidate['source_revision'], 'b' * 40)
+        self.assertEqual(candidate['default_provider'], self.base['default_provider'])
+        self.assertEqual(candidate['default_model'], self.base['default_model'])
+        self.assertEqual(candidate['providers'][:-1], self.base['providers'])
+        self.assertEqual(candidate['providers'][-1], {
+            **registration_fixture(), 'schema': 'kodex.model-provider/v1', 'managed_by': 'git',
+            'source_revision': 'b' * 40, 'address_cidrs': list(addresses), 'engine': 'opencode',
+            'engine_version': '2.4.6', 'tool_mode': 'managed_mcp',
+        })
+        self.assertEqual(self.configuration.read_bytes(), installed_bytes)
+        self.assertEqual(self.registration.read_bytes(), registration_bytes)
+        self.assertEqual(self.output.stat().st_mode & 0o777, 0o600)
+        written = self.output.read_bytes()
+        inode = self.output.stat().st_ino
+
+        self.assertEqual(self.command(*addresses).returncode, 0)
+        self.assertEqual(self.output.read_bytes(), written)
+        self.assertEqual(self.output.stat().st_ino, inode)
+        repeat = self.directory / 'repeated.json'
+        self.assertEqual(self.command(*addresses, configuration=self.output, output=repeat).returncode, 0)
+        self.assertEqual(repeat.read_bytes(), written)
+        self.assertNotEqual(self.command('8.8.4.4/32', configuration=self.output, output=repeat).returncode, 0)
+        self.assertEqual(repeat.read_bytes(), written)
+
+        self.assertNotEqual(self.command('8.8.4.4/32').returncode, 0)
+        self.assertEqual(self.output.read_bytes(), written)
+        self.assertNotEqual(self.command(*addresses, configuration=self.output, output=self.output).returncode, 0)
+
+    def test_prepare_registration_denies_reserved_pin_before_publication(self):
+        result = self.command('8.8.8.8/32', '192.31.196.1/32')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'Model provider operation rejected', result.stderr)
+        self.assertNotIn(b'192.31.196.1', result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_registration_inputs_are_bounded_regular_and_exact(self):
+        declaration = registration_fixture()
+        broken = (
+            {**declaration, 'address_cidrs': ['8.8.8.8/32']},
+            {**declaration, 'route_version': ''},
+            {**declaration, 'api': 'UNQUALIFIED_SDK'},
+            {**declaration, 'base_url': 'https://models.example.com/v1?redirect=opaque'},
+            {**declaration, 'models': [{**declaration['models'][0], 'maximum_output_tokens': 100000}]},
+        )
+        for candidate in broken:
+            with self.subTest(candidate=candidate), self.assertRaises((ValueError, MODULE.jsonschema.ValidationError)):
+                self.registration.write_text(json.dumps(candidate), encoding='utf-8')
+                MODULE.prepare_registration(self.registration, self.configuration, 'b' * 40, ['8.8.8.8/32'], self.output)
+        raw = json.dumps(declaration)
+        self.registration.write_text(raw[:-1] + ', "provider_id": "other"}', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            MODULE.prepare_registration(self.registration, self.configuration, 'b' * 40, ['8.8.8.8/32'], self.output)
+        self.registration.write_bytes(b' ' * (MODULE.REGISTRATION_MAX_BYTES + 1))
+        with self.assertRaises(ValueError):
+            MODULE.prepare_registration(self.registration, self.configuration, 'b' * 40, ['8.8.8.8/32'], self.output)
+
+        self.registration.write_text(raw, encoding='utf-8')
+        linked = self.directory / 'linked.json'
+        linked.symlink_to(self.registration)
+        with self.assertRaises(OSError):
+            MODULE.prepare_registration(linked, self.configuration, 'b' * 40, ['8.8.8.8/32'], self.output)
+        fifo = self.directory / 'config.fifo'
+        os.mkfifo(fifo)
+        with self.assertRaises(ValueError):
+            MODULE.prepare_registration(self.registration, fifo, 'b' * 40, ['8.8.8.8/32'], self.output)
+
+        self.configuration.write_text('{ "providers": [], "providers": [] }', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            MODULE.prepare_registration(self.registration, self.configuration, 'b' * 40, ['8.8.8.8/32'], self.output)
+        self.assertFalse(self.output.exists())
+
+
 def release_overlay_fixture():
     base = ROOT / 'deploy/k8s/base'
     egress = base / 'egress-gateway'

@@ -9,7 +9,9 @@ from pathlib import Path
 import re
 import secrets
 import stat
+import subprocess
 import sys
+import tempfile
 from urllib.parse import urlsplit
 
 import jsonschema
@@ -18,6 +20,8 @@ from referencing import Registry, Resource
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIGURATION_MAX_BYTES = 524288
+REGISTRATION_MAX_BYTES = 65536
+OPENCODE_ENGINE_VERSION = '2.4.6'
 
 
 def unique_object(pairs):
@@ -38,6 +42,21 @@ def configuration(path):
         raise ValueError()
     value = json.loads(raw, object_pairs_hook=unique_object)
     return validate_configuration(value)
+
+
+def read_regular_file(path, limit, *, private=False):
+    """Читает ограниченный обычный файл без следования ссылке и ожидания FIFO."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
+            raise ValueError()
+        if private and (info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600):
+            raise ValueError()
+        raw = stream.read(limit + 1)
+    if not 0 < len(raw) <= limit:
+        raise ValueError()
+    return raw
 
 
 def validate_configuration(value):
@@ -76,7 +95,7 @@ def zai_coding_plan(revision, addresses, default_model):
         'default_provider': 'opencode-zai-coding-plan', 'default_model': default_model,
         'providers': [{
             'schema': 'kodex.model-provider/v1', 'managed_by': 'git', 'source_revision': revision,
-            'engine': 'opencode', 'engine_version': '2.4.6', 'tool_mode': 'managed_mcp',
+            'engine': 'opencode', 'engine_version': OPENCODE_ENGINE_VERSION, 'tool_mode': 'managed_mcp',
             'provider_id': 'zai-coding-plan', 'base_url': 'https://api.z.ai/api/coding/paas/v4',
             'api': 'CHAT_COMPLETIONS', 'route_kind': 'DIRECT', 'address_cidrs': addresses,
             'models': [{'id': model, 'context_window_tokens': 1000000, 'maximum_output_tokens': 32768} for model in models],
@@ -98,6 +117,56 @@ def extend_with_zai_coding_plan(base, preset, select_default):
     if select_default:
         result.update(default_provider=preset['default_provider'], default_model=preset['default_model'])
     return validate_configuration(result)
+
+
+def prepare_registration(registration_path, configuration_path, revision, addresses, output_path):
+    """Готовит новый файл каталога с точным маршрутом и сохраняет действующие определения."""
+    target = Path(output_path)
+    if target.resolve() in (Path(registration_path).resolve(), Path(configuration_path).resolve()):
+        raise ValueError()
+    registration = json.loads(read_regular_file(registration_path, REGISTRATION_MAX_BYTES).decode('utf-8'),
+                              object_pairs_hook=unique_object)
+    schema = json.loads((ROOT / 'contracts/model-provider/v1/registration.schema.json').read_text())
+    jsonschema.Draft202012Validator(schema).validate(registration)
+    base = validate_configuration(json.loads(read_regular_file(configuration_path, CONFIGURATION_MAX_BYTES).decode('utf-8'),
+                                             object_pairs_hook=unique_object))
+    route = {
+        **registration,
+        'schema': 'kodex.model-provider/v1', 'managed_by': 'git', 'source_revision': revision,
+        'engine': 'opencode', 'engine_version': OPENCODE_ENGINE_VERSION, 'tool_mode': 'managed_mcp',
+        'address_cidrs': addresses,
+    }
+    existing = next((provider for provider in base['providers'] if provider['provider_id'] == route['provider_id']), None)
+    if existing is None:
+        candidate = {**base, 'source_revision': revision, 'providers': [*base['providers'], route]}
+    elif existing == route:
+        candidate = base
+    else:
+        raise ValueError()
+    validate_configuration(candidate)
+    payload = (json.dumps(candidate, ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode()
+    if len(payload) > CONFIGURATION_MAX_BYTES:
+        raise ValueError()
+    validate_public_registration_route(payload, route['provider_id'])
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.model-provider-registration-') as staged:
+        staged.write(payload)
+        staged.flush()
+        os.fsync(staged.fileno())
+        try:
+            os.link(staged.name, target)
+        except FileExistsError:
+            if read_regular_file(target, CONFIGURATION_MAX_BYTES, private=True) != payload:
+                raise ValueError() from None
+
+
+def validate_public_registration_route(payload, provider_id):
+    """Проверяет дескриптор штатным Go-валидатором без DNS и сетевых запросов."""
+    go_env = {key: os.environ[key] for key in ('PATH', 'HOME', 'GOPATH', 'GOMODCACHE', 'GOCACHE', 'TMPDIR')
+              if key in os.environ}
+    go_env.update(GOENV='off', GOWORK='off', GOTOOLCHAIN='local', GOPROXY='off', GOSUMDB='off')
+    subprocess.run(['go', 'run', '-mod=readonly', './cmd/model-provider-registration-validate', 'opencode-' + provider_id],
+                   cwd=ROOT / 'services/external/egress-gateway', env=go_env, input=payload, check=True, timeout=120,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def validate_provider(value):
@@ -258,8 +327,9 @@ def prepare_auth(config, input_path, output_path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=('validate', 'render', 'prepare-auth', 'preset-zai-coding-plan'))
+    parser.add_argument('mode', choices=('validate', 'render', 'prepare-auth', 'preset-zai-coding-plan', 'prepare-registration'))
     parser.add_argument('--configuration')
+    parser.add_argument('--registration')
     parser.add_argument('--source-revision')
     parser.add_argument('--address-cidr', action='append')
     parser.add_argument('--render')
@@ -269,6 +339,15 @@ def main():
     parser.add_argument('--output')
     args = parser.parse_args()
     if args.release_overlay and args.mode != 'render':
+        raise ValueError()
+    if args.mode == 'prepare-registration':
+        if (args.render or args.api_key_file or args.default_model or not args.registration or not args.configuration
+                or not args.output or not args.source_revision or not args.address_cidr):
+            raise ValueError()
+        prepare_registration(args.registration, args.configuration, args.source_revision, args.address_cidr, args.output)
+        print('Model provider operation completed')
+        return
+    if args.registration:
         raise ValueError()
     if args.mode == 'preset-zai-coding-plan':
         if args.render or args.api_key_file or not args.output or not args.source_revision or not args.address_cidr:

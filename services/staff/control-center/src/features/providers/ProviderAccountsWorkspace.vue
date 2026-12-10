@@ -34,6 +34,8 @@ import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { usePlatformStore } from "@/features/platform/store";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
+import { downloadBlob } from "@/shared/ui/download-blob";
+import { tabOwnerKey } from "@/shared/lib/tab-state";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
@@ -53,6 +55,11 @@ import ProviderAccountConcurrencySettings from "./ProviderAccountConcurrencySett
 import ProviderAccountLifecyclePanel from "./ProviderAccountLifecyclePanel.vue";
 import ProviderLifecycleRecovery from "./ProviderLifecycleRecovery.vue";
 import ProviderModelOffersPanel from "./ProviderModelOffersPanel.vue";
+import ProviderRegistrationDialog from "./ProviderRegistrationDialog.vue";
+import {
+  providerRegistrationFile,
+  type ProviderRegistration,
+} from "./registration";
 import type { ProviderLifecycleResult } from "./lifecycle";
 
 import {
@@ -93,6 +100,7 @@ const {
   pollingRefs,
   problem,
   snapshotReady,
+  snapshotNextActions,
 } = storeToRefs(store);
 const search = ref("");
 const searchId = useId();
@@ -229,6 +237,34 @@ useCursorInfiniteScroll({
 const canCreate = computed(() =>
   pageAllowsAccountCreation(pageNextActions.value),
 );
+const registrationOpen = ref(false);
+const registrationOwner = computed(() =>
+  tabOwnerKey(
+    platform.bootstrap?.organizationRef,
+    platform.bootstrap?.currentUser.ref,
+  ),
+);
+const canPrepareRegistration = computed(
+  () =>
+    !props.personal &&
+    Boolean(registrationOwner.value) &&
+    snapshotReady.value &&
+    canCreate.value &&
+    pageAllowsAccountCreation(snapshotNextActions.value),
+);
+watch(
+  [registrationOwner, canPrepareRegistration],
+  () => {
+    registrationOpen.value = false;
+  },
+  { flush: "sync" },
+);
+function exportRegistration(registration: ProviderRegistration): void {
+  if (!registrationOpen.value || !canPrepareRegistration.value) return;
+  const { body, name } = providerRegistrationFile(registration);
+  downloadBlob(body, name);
+}
+
 const accountListLoading = computed(
   () =>
     !accounts.value.length &&
@@ -678,6 +714,14 @@ onBeforeUnmount(() => {
         <Plus :size="17" aria-hidden="true" />{{ $t("providers.create") }}
       </button>
       <button
+        v-if="canPrepareRegistration"
+        class="button button--secondary"
+        type="button"
+        @click="registrationOpen = true"
+      >
+        {{ $t("providers.registration.action") }}
+      </button>
+      <button
         v-if="accounts.length > 6 || accountsNextPageToken"
         class="icon-button"
         :aria-label="$t('catalog.expand')"
@@ -1047,6 +1091,12 @@ onBeforeUnmount(() => {
         localProblem && !createOpen && !authorizationAccount && !revokeAccount
       "
       :problem="localProblem"
+    />
+
+    <ProviderRegistrationDialog
+      v-if="registrationOpen && canPrepareRegistration"
+      @close="registrationOpen = false"
+      @export="exportRegistration"
     />
 
     <ModalDialog

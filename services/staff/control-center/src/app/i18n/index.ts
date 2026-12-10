@@ -4514,6 +4514,52 @@ const ru = {
     },
   },
   providers: {
+    registration: {
+      action: "Подготовить заявку на провайдера",
+      title: "Заявка на новый маршрут провайдера",
+      handoff:
+        "Скачайте файл и передайте его оператору установки для проверки и публикации. Аккаунт и API-ключ можно настроить после публикации маршрута.",
+      providerId: "Постоянный ID провайдера",
+      providerIdHint:
+        "До 63 символов. Строчные латинские буквы, цифры и дефис между ними.",
+      baseUrl: "Базовый HTTPS-адрес API",
+      api: "Протокол API",
+      routeKind: "Тип маршрута",
+      routeVersion: "Версия посредника",
+      apis: {
+        CHAT_COMPLETIONS: "Chat Completions",
+        RESPONSES: "Responses",
+        MESSAGES: "Messages",
+      },
+      routes: {
+        DIRECT: "Прямое подключение",
+        LITELLM: "LiteLLM",
+        VLLM: "vLLM",
+      },
+      modelTitle: "Модель {number}",
+      modelId: "Точный ID модели",
+      contextTokens: "Размер контекста в токенах",
+      outputTokens: "Максимум токенов в ответе",
+      addModel: "Добавить модель",
+      removeModel: "Убрать модель",
+      removeModelNumber: "Убрать модель {number}",
+      download: "Скачать заявку JSON",
+      errors: {
+        providerId: "Введите допустимый постоянный ID провайдера.",
+        baseUrl:
+          "Укажите точный HTTPS-адрес с публичным DNS-именем. Параметры, реквизиты и завершающий слеш недопустимы.",
+        api: "Выберите протокол API.",
+        routeKind: "Выберите тип маршрута.",
+        routeVersion: "Введите фактическую версию посредника в формате 1.2.3.",
+        models: "Добавьте от одной до 128 моделей.",
+        id: "Укажите существующий ID модели в строке {number}.",
+        duplicate: "ID модели в строке {number} уже указан.",
+        contextTokens:
+          "Укажите целый размер контекста от 1 до {limit} для модели {number}.",
+        outputTokens:
+          "Укажите целый предел ответа от 1 до размера контекста для модели {number}.",
+      },
+    },
     personalTitle: "Мои аккаунты моделей",
     personalSubtitle: "Личные ключи для запуска сотрудников от вашего имени",
     runtimePolicy: {
@@ -10224,6 +10270,48 @@ const en = {
   },
   providers: {
     ...ru.providers,
+    registration: {
+      action: "Prepare provider request",
+      title: "New provider route request",
+      handoff:
+        "Download the file and give it to the installation operator for review and publication. You can connect an account and set up its API key once the route is published.",
+      providerId: "Stable provider ID",
+      providerIdHint:
+        "Up to 63 characters. Use lowercase Latin letters, digits and internal hyphens.",
+      baseUrl: "HTTPS API base URL",
+      api: "API protocol",
+      routeKind: "Route type",
+      routeVersion: "Proxy version",
+      apis: ru.providers.registration.apis,
+      routes: {
+        DIRECT: "Direct connection",
+        LITELLM: "LiteLLM",
+        VLLM: "vLLM",
+      },
+      modelTitle: "Model {number}",
+      modelId: "Exact model ID",
+      contextTokens: "Context window in tokens",
+      outputTokens: "Maximum output tokens",
+      addModel: "Add model",
+      removeModel: "Remove model",
+      removeModelNumber: "Remove model {number}",
+      download: "Download JSON request",
+      errors: {
+        providerId: "Enter a valid stable provider ID.",
+        baseUrl:
+          "Enter the exact HTTPS URL with a public DNS name. Omit parameters, credentials and the trailing slash.",
+        api: "Select an API protocol.",
+        routeKind: "Select a route type.",
+        routeVersion: "Enter the actual proxy version in the 1.2.3 format.",
+        models: "Add between one and 128 models.",
+        id: "Enter an existing model ID on row {number}.",
+        duplicate: "The model ID on row {number} is already listed.",
+        contextTokens:
+          "Enter a whole number from 1 through {limit} for the context window of model {number}.",
+        outputTokens:
+          "Enter a whole number from 1 through the context window for the output limit of model {number}.",
+      },
+    },
     personalTitle: "My model accounts",
     personalSubtitle:
       "Personal API keys for running agents under your identity",

@@ -53,6 +53,28 @@ describe("provider account layout", () => {
     expect(selector).not.toContain('placeholder="pacc_');
   });
 
+  it("выдаёт заявку только из авторизованного организационного снимка", () => {
+    const gate = workspace.slice(
+      workspace.indexOf("const canPrepareRegistration"),
+      workspace.indexOf("const accountListLoading"),
+    );
+    expect(gate).toContain("!props.personal");
+    expect(gate).toContain("Boolean(registrationOwner.value)");
+    expect(gate).toContain("snapshotReady.value");
+    expect(gate).toContain("canCreate.value");
+    expect(gate).toContain(
+      "pageAllowsAccountCreation(snapshotNextActions.value)",
+    );
+    expect(gate).toContain("[registrationOwner, canPrepareRegistration]");
+    expect(gate).toContain(
+      "if (!registrationOpen.value || !canPrepareRegistration.value) return;",
+    );
+    expect(gate).toContain("downloadBlob(body, name)");
+    expect(workspace).toContain(
+      'v-if="registrationOpen && canPrepareRegistration"',
+    );
+  });
+
   it("использует server search, cursor scroll и безопасные account actions", () => {
     expect(selector).toContain("AsyncEntityPicker");
     expect(selector).toContain(':load-items="optionsLoader"');
