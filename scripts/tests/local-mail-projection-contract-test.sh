@@ -9,7 +9,8 @@ fail() { printf 'Local mail projection contract failed: %s\n' "$*" >&2; exit 1; 
 # Реальный typed producer; пустые snapshots не обращаются к DNS или mail hosts.
 kubectl kustomize "$root/deploy/k8s/profiles/web-only" | yq '
   select((.kind == "Deployment" and (.metadata.name == "egress-gateway" or .metadata.name == "email-bridge")) or
-    (.kind == "ConfigMap" and .metadata.name == "email-bridge-runtime"))
+    (.kind == "ConfigMap" and
+      (.metadata.name == "email-bridge-runtime" or (.metadata.name | test("^egress-gateway-policy-")))))
 ' >"$temporary_directory/input.yaml"
 printf '%s\n' '---' >>"$temporary_directory/input.yaml"
 jq -n '{apiVersion:"v1",kind:"ConfigMap",metadata:{name:"kodex-dev-source-provenance",namespace:"kodex-system"},data:{}}' \

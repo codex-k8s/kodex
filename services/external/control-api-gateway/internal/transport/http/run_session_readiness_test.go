@@ -57,6 +57,17 @@ func TestRunSessionReadinessWireClosed(t *testing.T) {
 	if read["sessionRef"] != runFixture.SessionRef || read["reason"] != "DEFAULT_ROLE_IMAGE_STALE" {
 		t.Fatal("run diagnostic lost its session binding")
 	}
+	// Отказ снимка рабочей области сохраняет LIVE для истории, даже когда последний
+	// общий таск архива отсутствует в проекции.
+	runFixture.SessionReadiness.Reason = cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_WORKSPACE_SNAPSHOT_FAILED
+	value, err = messageMap(&cp.GetRunResponse{Run: runFixture})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read = value["run"].(map[string]any)["sessionReadiness"].(map[string]any)
+	if read["storageState"] != "LIVE" || read["reason"] != workspaceSnapshotFailedReason {
+		t.Fatal("workspace snapshot failure incorrectly changed native storage readiness")
+	}
 }
 
 // TestRunSessionReadinessWireRejectsUnknownAndLeak checks foreign sessions, unknown states,
@@ -77,6 +88,9 @@ func TestRunSessionReadinessWireRejectsUnknownAndLeak(t *testing.T) {
 		},
 		"stale image masks storage": func(r *cp.Run) {
 			r.SessionReadiness.Reason = cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_DEFAULT_ROLE_IMAGE_STALE
+		},
+		"workspace failure masks unavailable native history": func(r *cp.Run) {
+			r.SessionReadiness.Reason = cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_WORKSPACE_SNAPSHOT_FAILED
 		},
 		"unknown state": func(r *cp.Run) { r.SessionReadiness.LatestArchiveTask.State = 999 },
 		"cleanup mistaken for storage task": func(r *cp.Run) {
@@ -132,7 +146,7 @@ func TestRunSessionReadinessEnumsPinned(t *testing.T) {
 		actual int
 	}{
 		{12, cp.RunSessionStorageState(0).Descriptor().Values().Len()},
-		{7, cp.RunSessionReadinessReason(0).Descriptor().Values().Len()},
+		{8, cp.RunSessionReadinessReason(0).Descriptor().Values().Len()},
 		{6, cp.RunSessionArchiveTaskState(0).Descriptor().Values().Len()},
 		{5, cp.SessionArchiveTaskKind(0).Descriptor().Values().Len()},
 	} {

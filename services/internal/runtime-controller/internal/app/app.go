@@ -25,6 +25,9 @@ const (
 	// serviceName provides the fixed telemetry identity for the runtime-controller process.
 	// serviceName задаёт фиксированную идентичность процесса runtime-controller в телеметрии.
 	serviceName = "runtime-controller"
+	// publicWebProxyCAFile pins the certificate-only projection used by the HTTPS read transport.
+	// publicWebProxyCAFile закрепляет проекцию только сертификата для транспорта HTTPS-чтения.
+	publicWebProxyCAFile = "/var/run/config/kodex/runtime-controller/egress-ca/ca.crt"
 	// issuerUID pins the expected local authority issuer's operating-system user for protected client construction.
 	// It is a peer credential expectation, not the controller's own user ID.
 	// issuerUID закрепляет ожидаемого системного пользователя локального издателя полномочий при создании защищённых клиентов.
@@ -139,6 +142,14 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	if err != nil {
 		return errors.New("read runtime egress signing key")
 	}
+	webProxyCA, err := securefile.Read(publicWebProxyCAFile, 2<<20)
+	if err != nil {
+		return errors.New("read runtime public web proxy trust")
+	}
+	publicWebReader, err := callback.NewPublicWebReader(webProxyCA, egressSigningKey)
+	if err != nil {
+		return err
+	}
 	manager, err := workload.InCluster(workload.Config{
 		RPCProfile:  config.RPCProfile,
 		Environment: config.Environment, ControlNamespace: config.ControlNamespace, RuntimeNamespace: config.RuntimeNamespace,
@@ -170,7 +181,8 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 		CertificateFile: config.CallbackServerCertificateFile, PrivateKeyFile: config.CallbackServerPrivateKeyFile,
 		ClientCAFile: config.CallbackClientCAFile, ExpectedClientSPIFFEID: config.CallbackExpectedClientSPIFFEID,
 		RequestTimeout: config.RequestTimeout, WarmLongPoll: config.WarmLongPoll,
-		FileTransferTimeout: config.FileTransferTimeout, ArtifactSpoolDirectory: config.ArtifactSpoolDirectory}, manager, control, coordinator, logger)
+		FileTransferTimeout: config.FileTransferTimeout, ArtifactSpoolDirectory: config.ArtifactSpoolDirectory,
+		PublicWebReader: publicWebReader}, manager, control, coordinator, logger)
 	if err != nil {
 		return err
 	}

@@ -4,7 +4,7 @@ import { measuredModelRequest } from "./model_measurement.mjs";
 
 // Внешняя модель заменена контролируемым fetch только для проверки границ wrapper.
 // Отдельный native harness проверяет этот же hook внутри настоящего pinned OpenCode.
-async function fixture(api, send, run) {
+async function fixture(api, send, run, snapshot) {
   const keys = ["KODEX_MODEL_MEASUREMENT_URL", "KODEX_MCP_PROXY_TOKEN", "KODEX_NATIVE_REVISION"];
   const previous = Object.fromEntries(keys.map(key => [key, process.env[key]])), previousFetch = globalThis.fetch;
   const reports = [];
@@ -13,6 +13,7 @@ async function fixture(api, send, run) {
   process.env.KODEX_MCP_PROXY_TOKEN = "a".repeat(64);
   process.env.KODEX_NATIVE_REVISION = "b".repeat(64);
   globalThis.fetch = async (url, init) => {
+    if (new URL(url).pathname === "/model-inputs" && snapshot) return snapshot.handle(init);
     assert.equal(String(url), process.env.KODEX_MODEL_MEASUREMENT_URL);
     assert.equal(init.headers.Authorization, "Bearer " + "a".repeat(64));
     reports.push(JSON.parse(init.body));
@@ -20,7 +21,7 @@ async function fixture(api, send, run) {
   };
   try {
     const request = () => measuredModelRequest(send, "https://model.example.invalid/v1" + paths[api],
-      { method: "POST", headers: new Headers(), body: JSON.stringify({ model: "tiny", stream: true }) }, api, "COMPACTION");
+      { method: "POST", headers: new Headers(), body: JSON.stringify({ model: "tiny", stream: true }) }, api, "COMPACTION", snapshot?.body, snapshot ? "compaction" : undefined);
     await run(request,reports);
   } finally {
     globalThis.fetch = previousFetch;
@@ -66,10 +67,42 @@ test("отмена и повторный HTTP attempt имеют отдельн�
  });
 });
 
+test("явный отказ внутри Responses сохраняется как ошибка после закрытия потока SDK", async () => {
+  const payload = {type: "error", code: "insufficient_quota", message: "synthetic private detail"};
+  const content = `event: error\ndata: ${JSON.stringify(payload)}\n\n`;
+  await fixture("RESPONSES", async () => new Response(content, {headers: {"content-type": "text/event-stream"}}), async (request, reports) => {
+    const reader = (await request()).body.getReader();
+    assert.equal(new TextDecoder().decode((await reader.read()).value), content);
+    await reader.cancel();
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].outcome, "FAILED");
+    assert.equal(reports[0].completeness, "PARTIAL");
+    assert.ok(!JSON.stringify(reports[0]).includes(payload.message));
+  });
+});
+
 test("oversized SSE не становится успешным полным измерением и не меняет исходный поток",async()=>{
  const content="data: "+"x".repeat(1048577)+"\n\ndata: [DONE]\n\n";
  await fixture("CHAT_COMPLETIONS",async()=>new Response(content,{headers:{"content-type":"text/event-stream"}}),async(request,reports)=>{
   assert.equal(await(await request()).text(),content);assert.equal(reports.length,1);
   assert.equal(reports[0].outcome,"FAILED");assert.equal(reports[0].completeness,"PARTIAL");assert.equal(reports[0].ttft_ms,undefined);
  });
+});
+
+test("диагностика не удерживает терминальный ответ и измерение", {timeout: 2000}, async () => {
+  const sink = Promise.withResolvers();
+  let captureStarted = false;
+  try {
+    await fixture("CHAT_COMPLETIONS", async () => new Response("known answer"), async (request, reports) => {
+      const response = await request();
+      assert.equal(await response.text(), "known answer");
+      assert.equal(captureStarted, true);
+      assert.equal(reports.length, 1);
+    }, {
+      body: {messages: [{role: "user", content: "synthetic"}]},
+      handle: () => { captureStarted = true; return sink.promise; },
+    });
+  } finally {
+    sink.resolve(new Response(null, {status: 204}));
+  }
 });

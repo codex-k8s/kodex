@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { createRuntimeResourceCatalogs } from "@/features/runtime/resource-catalog-api";
+import { environmentReadinessMessage } from "@/features/runtime/environment-readiness-message";
 import {
   Activity,
   Check,
@@ -25,6 +26,7 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
+  shallowReactive,
   useId,
   watch,
 } from "vue";
@@ -37,6 +39,7 @@ import AssistantPlanCard from "./AssistantPlanCard.vue";
 import AgentRuntimePanel from "@/features/agents/detail/AgentRuntimePanel.vue";
 import AssistantEnvironmentSettingsPanel from "@/features/assistant/components/AssistantEnvironmentSettingsPanel.vue";
 import SystemAssistantIntegrationGrantsPanel from "./SystemAssistantIntegrationGrantsPanel.vue";
+import EffectiveCapabilityCatalog from "@/features/agents/detail/EffectiveCapabilityCatalog.vue";
 import AssistantProjectProfileSetup from "./AssistantProjectProfileSetup.vue";
 import AssistantCreatedScheduleCard from "@/features/assistant/components/AssistantCreatedScheduleCard.vue";
 import AssistantCreatedEntityCard from "@/features/assistant/components/AssistantCreatedEntityCard.vue";
@@ -80,6 +83,7 @@ import {
   operationTargetLabel,
 } from "@/features/assistant/model";
 import { useAssistantStore } from "@/features/assistant/store";
+import { readProjectAssistantEnvironment } from "@/features/assistant/api";
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
 import { createAssistantTranscriptSubscriptions } from "@/features/assistant/transcript-subscriptions";
@@ -91,6 +95,11 @@ import {
   restoreAssistantWorkspaceOpen,
 } from "@/features/assistant/workspace-state";
 import RunActivityView from "@/features/runs/RunActivityView.vue";
+import { useChatDebug } from "@/features/runs/chat-debug";
+import {
+  readChatExecutionHistory,
+  type ChatExecutionHistory,
+} from "@/features/runs/logical-chat";
 import ChatMessageAttachments from "@/features/files/ChatMessageAttachments.vue";
 import {
   buildAssistantChatTimeline,
@@ -116,10 +125,12 @@ import type {
   RunEvent,
   AssistantScope,
   AssistantTurn,
+  RuntimeEnvironmentSet,
 } from "@/shared/api/generated/openapi/types.gen";
 import { getAgent } from "@/shared/api/generated/openapi/sdk.gen";
 import { requestSignal } from "@/shared/api/client";
-import { AppProblem, unwrap } from "@/shared/api/problem";
+import { AppProblem, asProblem, unwrap } from "@/shared/api/problem";
+import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import {
   focusableElements,
   trappedFocusTarget,
@@ -215,6 +226,31 @@ const assistantAvatar = computed(() => {
 const titleFieldName = `assistant-conversation-title-${useId()}`;
 const platform = usePlatformStore();
 const realtime = useRealtimeStore();
+const { canDebug, debugMode, chatDebug } = useChatDebug(draftOwner);
+const diagnosticHistory = shallowReactive(
+  new Map<string, ChatExecutionHistory>(),
+);
+const diagnosticProblems = shallowReactive(new Map<string, AppProblem>());
+const diagnosticScope = ref<string>();
+const transcriptScope = computed(() => {
+  const owner = draftOwner();
+  const conversation = store.selectedConversation;
+  if (
+    !owner ||
+    !open.value ||
+    !props.live ||
+    !conversation ||
+    conversation.assistantScope !== store.assistantScope
+  )
+    return undefined;
+  return JSON.stringify([
+    owner,
+    conversation.assistantScope,
+    conversation.projectRef,
+    conversation.ref,
+    chatDebug.value,
+  ]);
+});
 const conversationRunRefs = computed(() => [
   ...new Set(
     store.selectedConversation?.turns.flatMap((turn) =>
@@ -223,9 +259,19 @@ const conversationRunRefs = computed(() => [
   ),
 ]);
 const conversationRunEvents = computed(() =>
-  conversationRunRefs.value.flatMap((runRef) =>
-    Object.values(platform.events[runRef] ?? {}),
-  ),
+  conversationRunRefs.value.flatMap((runRef) => {
+    const publicEvents = Object.values(platform.events[runRef] ?? {});
+    const diagnostic =
+      chatDebug.value && diagnosticScope.value === transcriptScope.value
+        ? diagnosticHistory.get(runRef)
+        : undefined;
+    if (!diagnostic) return publicEvents;
+    const throughSequence = diagnostic.graph.sequence;
+    return [
+      ...diagnostic.events,
+      ...publicEvents.filter((event) => event.sequence > throughSequence),
+    ];
+  }),
 );
 const closedTranscriptExecutionKeys = computed(() =>
   conversationRunRefs.value.flatMap((runRef) => {
@@ -314,19 +360,49 @@ const chatActiveItemId = computed(() =>
     closedTranscriptExecutionKeys.value,
   ),
 );
+
+async function loadTranscriptHistory(runRef: string, signal: AbortSignal) {
+  if (!chatDebug.value) return platform.loadRunTranscript(runRef, signal);
+  const organizationRef = platform.bootstrap?.organizationRef;
+  const conversation = store.selectedConversation;
+  const scope = transcriptScope.value;
+  if (!scope || !organizationRef || !conversation) return;
+  const request = AbortSignal.any([signal, ownerRequestSignal()]);
+  const active = () => !request.aborted && scope === transcriptScope.value;
+  diagnosticProblems.delete(runRef);
+  try {
+    const history = await readChatExecutionHistory(
+      runRef,
+      conversation.projectRef,
+      organizationRef,
+      true,
+      request,
+      diagnosticHistory.get(runRef),
+    );
+    if (active()) diagnosticHistory.set(runRef, history);
+  } catch (error) {
+    if (active()) diagnosticProblems.set(runRef, asProblem(error));
+  }
+}
+
 const transcriptSubscriptions = createAssistantTranscriptSubscriptions({
   loadRun: (runRef, signal) => platform.loadRun(runRef, signal),
-  loadHistory: (runRef, signal) => platform.loadRunTranscript(runRef, signal),
+  loadHistory: loadTranscriptHistory,
   ready: (runRef) =>
     Boolean(platform.graphs[runRef]) && !platform.runProblems[runRef],
   sequence: (runRef) => platform.graphs[runRef]?.sequence ?? -1,
-  historySequence: (runRef) => platform.runTranscriptSequence(runRef),
+  historySequence: (runRef) =>
+    chatDebug.value
+      ? (diagnosticHistory.get(runRef)?.graph.sequence ?? 0)
+      : platform.runTranscriptSequence(runRef),
   acquire: (runRef) => realtime.acquireRun(runRef),
 });
 const transcriptProblem = computed(() => {
   for (const runRef of [...conversationRunRefs.value].reverse()) {
-    const problem =
-      platform.runTranscriptProblems[runRef] ?? platform.runProblems[runRef];
+    const historyProblem = chatDebug.value
+      ? diagnosticProblems.get(runRef)
+      : platform.runTranscriptProblems[runRef];
+    const problem = historyProblem ?? platform.runProblems[runRef];
     if (problem) return { runRef, problem };
   }
   return undefined;
@@ -396,7 +472,7 @@ const titleDraft = ref("");
 const titleEditing = ref(false);
 const settingsOpen = ref(false);
 const settingsTab = ref<
-  "RUNTIME" | "ENVIRONMENT" | "INSTRUCTIONS" | "INTEGRATIONS"
+  "RUNTIME" | "ENVIRONMENT" | "INSTRUCTIONS" | "INTEGRATIONS" | "CAPABILITIES"
 >("RUNTIME");
 watch(
   () => store.assistantScope,
@@ -420,17 +496,66 @@ const canCreateProjectProfile = computed(() =>
   ),
 );
 const activeSettingsAgentRef = computed(() => store.activeAssistantRef);
+const activeSettingsProjectRef = computed(() =>
+  store.assistantScope === "SYSTEM" ? "" : store.projectAssistant?.projectRef,
+);
 const activeSettingsCanEdit = computed(() =>
   store.assistantScope === "PROJECT"
     ? Boolean(store.projectAssistantAgent?.nextActions.includes("EDIT"))
     : Boolean(store.assistant?.nextActions.includes("EDIT")),
 );
+const projectEnvironment = ref<RuntimeEnvironmentSet>();
+const projectEnvironmentProblem = ref<AppProblem>();
+const projectEnvironmentRetry = ref(0);
+const projectEnvironmentProfile = computed(() => {
+  const profile = store.projectAssistant;
+  const agent = store.projectAssistantAgent;
+  if (
+    !open.value ||
+    !props.live ||
+    !draftOwner() ||
+    store.assistantScope !== "PROJECT" ||
+    profile?.projectRef !== props.projectRef ||
+    profile?.state !== "ACTIVE" ||
+    agent?.ref !== profile.agentRef ||
+    agent.projectRef !== profile.projectRef ||
+    !agent.enabled ||
+    !agent.runtimeReady ||
+    !agent.nextActions.includes("LAUNCH")
+  )
+    return undefined;
+  // Перечитать окружение и при обновлении сведений о сотруднике через realtime.
+  return { profile };
+});
+watch(
+  [projectEnvironmentProfile, projectEnvironmentRetry],
+  async ([target], _, onCleanup) => {
+    projectEnvironment.value = undefined;
+    projectEnvironmentProblem.value = undefined;
+    if (!target) return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    try {
+      const environment = await readProjectAssistantEnvironment(
+        target.profile,
+        controller.signal,
+      );
+      if (!controller.signal.aborted) projectEnvironment.value = environment;
+    } catch (error) {
+      if (!controller.signal.aborted)
+        projectEnvironmentProblem.value = asProblem(error);
+    }
+  },
+  { immediate: true },
+);
+const projectEnvironmentChecking = computed(
+  () =>
+    Boolean(projectEnvironmentProfile.value) &&
+    !projectEnvironment.value &&
+    !projectEnvironmentProblem.value,
+);
 const projectAssistantCanRun = computed(() =>
-  Boolean(
-    store.projectAssistantAgent?.enabled &&
-    store.projectAssistantAgent.runtimeReady &&
-    store.projectAssistantAgent.nextActions.includes("LAUNCH"),
-  ),
+  Boolean(projectEnvironmentProfile.value && projectEnvironment.value?.ready),
 );
 const openPlanRef = ref<string>();
 const activeView = ref<"CHAT" | "ACTIVITY">("CHAT");
@@ -634,7 +759,9 @@ const assistantRuntimeState = computed(() =>
   store.assistantScope === "PROJECT"
     ? projectAssistantCanRun.value
       ? "READY"
-      : "NOT_CONFIGURED"
+      : projectEnvironmentChecking.value
+        ? "RECOVERING"
+        : "NOT_CONFIGURED"
     : store.assistant
       ? assistantEffectiveRuntimeState(store.assistant)
       : "RECOVERING",
@@ -684,11 +811,13 @@ const assistantReadinessLabel = computed(() =>
     : providerAccountRequired.value
       ? t("assistant.providerAccountRequired")
       : store.assistantScope === "PROJECT"
-        ? t(
-            projectAssistantCanRun.value
-              ? "assistant.projectProfile.ready"
-              : "assistant.projectProfile.needsSetupBadge",
-          )
+        ? projectEnvironmentChecking.value
+          ? t("common.loading")
+          : t(
+              projectAssistantCanRun.value
+                ? "assistant.projectProfile.ready"
+                : "assistant.projectProfile.needsSetupBadge",
+            )
         : store.assistant?.readinessSummary,
 );
 const canCreateConversation = computed(() =>
@@ -792,11 +921,11 @@ const currentDraftKey = computed(
     (props.routeScope ? requestedConversationRef.value : store.selectedRef) ??
     `${props.routeScope ?? store.assistantScope}:${store.activeAssistantRef ?? "unconfigured"}:context:${contextIdentity.value}`,
 );
-const draftOwner = () => {
+function draftOwner(): string {
   const bootstrap = platform.bootstrap;
   const user = bootstrap?.currentUser;
   return tabOwnerKey(bootstrap?.organizationRef, user?.ref);
-};
+}
 const messageDrafts = useTabValue<Record<string, string>>(
   draftOwner,
   () => "",
@@ -1711,6 +1840,23 @@ async function closePlan(): Promise<void> {
   if (trigger?.isConnected) trigger.focus();
 }
 
+function handlePlanDialogKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape") {
+    event.stopPropagation();
+    void closePlan();
+    return;
+  }
+  if (event.key !== "Tab" || !planDialog.value) return;
+  const target = trappedFocusTarget(
+    focusableElements(planDialog.value),
+    document.activeElement,
+    event.shiftKey,
+  );
+  if (!target) return;
+  event.preventDefault();
+  target.focus();
+}
+
 async function savePlan(
   summary: string,
   operations: Parameters<typeof store.saveDraft>[2],
@@ -1753,6 +1899,7 @@ async function applyPlan(): Promise<void> {
         kinds.add("ARTIFACT");
         break;
       case "CREATE_AGENT":
+      case "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE":
       case "UPDATE_AGENT":
       case "PREPARE_ASSISTANT_RUNTIME_CONFIGURATION":
       case "PREPARE_AGENT_RUNTIME_CONFIGURATION":
@@ -2036,23 +2183,19 @@ watch(
 
 watch(
   [
-    open,
-    () => props.live,
-    () => store.selectedConversation?.ref,
-    () => store.assistantScope,
-    () => platform.bootstrap?.organizationRef,
+    transcriptScope,
     () =>
       conversationRunRefs.value.map((runRef) => [
         runRef,
         platform.graphs[runRef]?.sequence,
       ]),
   ],
-  () => {
-    const conversation = store.selectedConversation;
-    const scope =
-      open.value && props.live && conversation
-        ? `${store.assistantScope}:${platform.bootstrap?.organizationRef ?? ""}:${conversation.ref}`
-        : undefined;
+  ([scope]) => {
+    if (diagnosticScope.value !== scope) {
+      diagnosticHistory.clear();
+      diagnosticProblems.clear();
+      diagnosticScope.value = scope;
+    }
     transcriptSubscriptions.sync(scope, conversationRunRefs.value);
   },
   { immediate: true },
@@ -2449,25 +2592,41 @@ onBeforeUnmount(() => {
           <RunActivityView
             v-else-if="activeView === 'ACTIVITY'"
             :events="runEvents"
+            :debug="chatDebug"
           />
           <div v-else class="assistant-chat-view">
-            <p
-              v-if="
+            <ProblemNotice
+              v-if="projectEnvironmentProblem"
+              :problem="projectEnvironmentProblem"
+              @retry="projectEnvironmentRetry++"
+            />
+            <div
+              v-else-if="
                 store.assistantScope === 'PROJECT' &&
                 store.projectAssistant &&
-                !projectAssistantCanRun
+                !projectAssistantCanRun &&
+                !projectEnvironmentChecking
               "
               class="assistant-project-profile"
             >
-              {{ $t("assistant.projectProfile.needsSetup") }}
+              <p v-if="!projectEnvironment?.readinessBlockers.length">
+                {{ $t("assistant.projectProfile.needsSetup") }}
+              </p>
+              <p
+                v-for="reason in projectEnvironment?.readinessBlockers"
+                :key="reason"
+              >
+                {{ environmentReadinessMessage(reason, t) }}
+              </p>
               <button
+                v-if="activeSettingsCanEdit"
                 class="button"
                 type="button"
-                @click="openAssistantSettings"
+                @click="openProjectAssistantEditor('environment')"
               >
                 {{ $t("assistant.projectProfile.configure") }}
               </button>
-            </p>
+            </div>
             <button
               type="button"
               v-if="!routeScope || contextTitle"
@@ -2701,6 +2860,7 @@ onBeforeUnmount(() => {
                   <RunActivityView
                     v-if="entry.kind === 'ACTIVITY'"
                     :events="entry.events"
+                    :debug="chatDebug"
                     :closed-execution-keys="closedTranscriptExecutionKeys"
                     :active-item-id="entry.isolated ? null : chatActiveItemId"
                     embedded
@@ -3105,6 +3265,10 @@ onBeforeUnmount(() => {
                   <small v-if="!routeScope">{{ $t("assistant.audit") }}</small>
                 </template>
               </ChatComposer>
+              <label v-if="canDebug" class="assistant-composer__debug">
+                <input v-model="debugMode" type="checkbox" />
+                {{ $t("runs.debugMode") }}
+              </label>
             </footer>
           </div>
         </div>
@@ -3160,6 +3324,7 @@ onBeforeUnmount(() => {
       v-if="currentPlan && !assistantFormActive"
       class="assistant-detail-backdrop"
       type="button"
+      tabindex="-1"
       :aria-label="$t('assistant.planEditor.back')"
       :disabled="store.busy"
       @click="closePlan"
@@ -3172,6 +3337,7 @@ onBeforeUnmount(() => {
       aria-modal="true"
       :aria-label="$t('assistant.plan')"
       tabindex="-1"
+      @keydown="handlePlanDialogKeydown"
     >
       <AssistantPlanEditor
         :plan="currentPlan"
@@ -3228,7 +3394,10 @@ onBeforeUnmount(() => {
             <X :size="20" aria-hidden="true" />
           </button>
         </header>
-        <nav class="assistant-settings-dialog__tabs" aria-label="">
+        <nav
+          class="assistant-settings-dialog__tabs"
+          :aria-label="$t('assistant.settings.title')"
+        >
           <button
             type="button"
             :class="{ selected: settingsTab === 'RUNTIME' }"
@@ -3251,6 +3420,14 @@ onBeforeUnmount(() => {
             {{ $t("assistant.settings.instructions") }}
           </button>
           <button
+            type="button"
+            :class="{ selected: settingsTab === 'CAPABILITIES' }"
+            :aria-pressed="settingsTab === 'CAPABILITIES'"
+            @click="settingsTab = 'CAPABILITIES'"
+          >
+            {{ $t("capabilityAuthority.title") }}
+          </button>
+          <button
             v-if="store.assistantScope === 'SYSTEM'"
             type="button"
             :class="{ selected: settingsTab === 'INTEGRATIONS' }"
@@ -3261,7 +3438,9 @@ onBeforeUnmount(() => {
         </nav>
         <div class="assistant-settings-dialog__body">
           <section
-            v-if="settingsTab !== 'INTEGRATIONS'"
+            v-if="
+              settingsTab !== 'INTEGRATIONS' && settingsTab !== 'CAPABILITIES'
+            "
             class="assistant-settings-dialog__prepare"
           >
             <p>{{ $t("assistant.settings.prepareHelp") }}</p>
@@ -3287,8 +3466,19 @@ onBeforeUnmount(() => {
               <Sparkles :size="16" />{{ $t("assistant.settings.prepareImage") }}
             </button>
           </section>
+          <section v-if="settingsTab === 'CAPABILITIES'">
+            <EffectiveCapabilityCatalog
+              v-if="
+                activeSettingsAgentRef && activeSettingsProjectRef !== undefined
+              "
+              :agent-ref="activeSettingsAgentRef"
+              :project-ref="activeSettingsProjectRef"
+              mode="READ"
+            />
+            <p v-else role="status">{{ $t("common.loading") }}</p>
+          </section>
           <SystemAssistantIntegrationGrantsPanel
-            v-if="
+            v-else-if="
               settingsTab === 'INTEGRATIONS' &&
               store.assistantScope === 'SYSTEM' &&
               store.assistant
@@ -3509,6 +3699,7 @@ onBeforeUnmount(() => {
 }
 .assistant-settings-dialog__tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 8px 24px 0;
   border-bottom: 1px solid var(--border);
@@ -4270,6 +4461,14 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
+.assistant-composer__debug {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
 .assistant-composer__storage-notice {
   margin: 0;
   font-size: 12px;
@@ -4524,6 +4723,12 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   flex: 1 1 auto;
+}
+.assistant-overlay--embedded > .assistant-detail-backdrop {
+  z-index: 72;
+}
+.assistant-overlay--embedded > .assistant-plan-dialog {
+  z-index: 73;
 }
 .assistant-overlay--embedded > .assistant-drawer {
   position: relative;

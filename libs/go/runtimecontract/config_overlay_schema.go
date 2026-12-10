@@ -105,10 +105,8 @@ func overlaySchema(fields []ConfigOverlayField) ConfigOverlaySchema {
 	return schema
 }
 
-// OverlaySchemaForModel derives a lower-only window range from the actual selected catalog model.
-// An empty explicit range still permits inheritance when output equals the catalog window.
-// OverlaySchemaForModel выводит lower-only диапазон окна из фактической модели каталога.
-// Пустой explicit range сохраняет наследование, когда output равен catalog window.
+// OverlaySchemaForModel derives bounded integer settings from the permitted model selected by the owner.
+// OverlaySchemaForModel выводит целочисленные настройки в разрешённых владельцем пределах выбранной модели.
 func OverlaySchemaForModel(efforts []string, defaultEffort string, model ModelProviderModel) ConfigOverlaySchema {
 	fields := overlayFields(efforts, defaultEffort)
 	for index := range fields {
@@ -118,7 +116,19 @@ func OverlaySchemaForModel(efforts []string, defaultEffort string, model ModelPr
 			fields[index].DefaultValue = strconv.Itoa(model.ContextWindowTokens)
 		}
 	}
+	if budget := model.ThinkingBudgetTokens; budget != nil {
+		fields = append(fields, thinkingBudgetOverlayField(int64(*budget), strconv.Itoa(int(*budget))))
+	}
 	return overlaySchema(fields)
+}
+
+// thinkingBudgetOverlayField describes the closed integer key with either structural or owner-qualified limits.
+// thinkingBudgetOverlayField описывает целочисленный ключ со структурным пределом или пределом из проверки владельца.
+func thinkingBudgetOverlayField(maximum int64, defaultValue string) ConfigOverlayField {
+	return ConfigOverlayField{Key: ModelThinkingBudgetOverlayKey, ValueType: "integer", AllowedValues: []string{},
+		DefaultValue: defaultValue, Minimum: MinimumMessagesThinkingBudgetTokens, Maximum: maximum,
+		Description: "Бюджет рассуждений Anthropic Messages, токены", Completion: "model_thinking_budget_tokens = ",
+		Hover: "Уменьшает бюджет установки. Пустое значение наследует бюджет установки. OpenCode может снизить бюджет при уменьшении доступного вывода."}
 }
 
 // overlayFields returns the closed editable preference list and clones the model effort slice so editor metadata does not alias the caller's list.
@@ -159,7 +169,8 @@ func (*overlayPositionProbe) UnmarshalTOML(any) error {
 // DiagnoseConfigOverlay produces at most sixteen safe field diagnostics with TOML positions, validates optional model efforts and protected content, and never returns parser Message or LastKey values.
 // DiagnoseConfigOverlay формирует не более шестнадцати безопасных диагностик с TOML-позициями, проверяет необязательные степени модели и защищённое содержимое, не возвращая значения Message и LastKey анализатора.
 func DiagnoseConfigOverlay(raw string, efforts []string) []ConfigOverlayDiagnostic {
-	return diagnoseConfigOverlay(raw, efforts, overlayFields(efforts, ""))
+	fields := append(overlayFields(efforts, ""), thinkingBudgetOverlayField(MaximumMessagesThinkingBudgetTokens, ""))
+	return diagnoseConfigOverlay(raw, efforts, fields)
 }
 
 // DiagnoseConfigOverlayWithSchema uses owner-computed bounds; supplied editor metadata never grants authority.

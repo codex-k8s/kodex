@@ -99,6 +99,13 @@ packages:
       - secret-broker
       - egress-gateway
       - installer
+  - id: model-provider-registration-v1
+    format: json-schema
+    owner: installer
+    source: contracts/model-provider/v1/registration.schema.json
+    consumers:
+      - staff-control-center
+      - installer
   - id: runtime-controller-agent-runner-input-v10
     format: json-schema
     owner: runtime-controller

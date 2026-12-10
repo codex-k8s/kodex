@@ -29,8 +29,14 @@ func castSnapshotModelProvider(values map[string]any) (*controlplanev1.RuntimeMo
 		ToolMode: config.ToolMode, ProviderId: config.ProviderID, BaseUrl: config.BaseURL, Api: config.API, RouteKind: config.RouteKind, RouteVersion: config.RouteVersion,
 		AddressCidrs: append([]string(nil), config.AddressCIDRs...)}
 	for _, model := range config.Models {
+		var reasoning *controlplanev1.RuntimeModelReasoningEffortPolicy
+		if policy := model.ReasoningEffort; policy != nil {
+			reasoning = &controlplanev1.RuntimeModelReasoningEffortPolicy{AllowedEfforts: append([]string(nil), policy.AllowedEfforts...), DefaultEffort: policy.DefaultEffort}
+		}
 		result.Models = append(result.Models, &controlplanev1.RuntimeModelProviderModel{Id: model.ID,
-			ContextWindowTokens: int64(model.ContextWindowTokens), MaximumOutputTokens: int64(model.MaximumOutputTokens), CachePolicy: castModelCachePolicy(model.CachePolicy), ContextPolicy: castModelContextPolicy(model.ContextPolicy)})
+			ContextWindowTokens: int64(model.ContextWindowTokens), MaximumOutputTokens: int64(model.MaximumOutputTokens),
+			CachePolicy: castModelCachePolicy(model.CachePolicy), ContextPolicy: castModelContextPolicy(model.ContextPolicy),
+			ReasoningEffort: reasoning, ThinkingBudgetTokens: model.ThinkingBudgetTokens})
 	}
 	return result, true
 }

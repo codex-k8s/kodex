@@ -8,7 +8,9 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
 
 // testModelCatalogVersion checks synthetic observed catalog paging/content pins survive
@@ -25,17 +27,35 @@ func testModelCatalogVersion(t *testing.T, ctx context.Context, repository *Repo
 		t.Fatal(err)
 	}
 	first, err := service.ListModelCatalog(ctx, owner, "opencode-synthetic", "", query.Filter{Page: query.Page{Size: 2}})
-	if err != nil || first.Total != 3 || first.NextPageToken == "" || len(first.NextPageToken) > 512 || len(first.Digest) != 64 || first.Revision != "mcat_"+first.Digest {
-		t.Fatalf("first catalog: %v", err)
+	if err != nil || first.Total != 3 || len(first.Models) != 2 || first.NextPageToken == "" || len(first.NextPageToken) > 512 ||
+		len(first.Digest) != 64 || first.Revision != "mcat_"+first.Digest || first.Models[0].ID != bootstrapCatalogPagingModel ||
+		len(first.Models[0].EligibleProviderAccountRefs) != 1 || !first.Models[0].Available || first.Models[1].ID != "gpt-5" {
+		t.Fatalf("first effective catalog: items=%d total=%d cursor=%t error=%v", len(first.Models), first.Total, first.NextPageToken != "", err)
 	}
 	filter := query.Filter{Page: query.Page{Size: 2, Token: first.NextPageToken}, ExpectedCatalogRevision: first.Revision, ExpectedCatalogDigest: first.Digest}
 	second, err := service.ListModelCatalog(ctx, owner, "opencode-synthetic", "", filter)
-	if err != nil || second.Digest != first.Digest || second.Revision != first.Revision || second.Models[0].ID == first.Models[0].ID {
-		t.Fatalf("version-bound page: %v", err)
+	if err != nil || second.Digest != first.Digest || second.Revision != first.Revision || second.Total != first.Total ||
+		len(second.Models) != 1 || second.Models[0].ID != "non-reasoning" || !second.Models[0].Available || second.NextPageToken != "" {
+		t.Fatalf("version-bound final page: items=%d total=%d cursor=%t error=%v", len(second.Models), second.Total, second.NextPageToken != "", err)
 	}
-	empty, err := service.ListModelCatalog(ctx, owner, "opencode-synthetic", "", query.Filter{Query: "no-such-model"})
+	empty, err := service.ListModelCatalog(ctx, owner, "opencode-synthetic", "", query.Filter{Query: uninstalledObservedModel})
 	if err != nil || empty.Total != 0 || empty.Digest != first.Digest {
 		t.Fatalf("empty filtered page: %v", err)
+	}
+	probeOwner := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{
+		ExternalActorID: "20000000-0000-4000-8000-000000000001", ExternalTenantID: "20000000-0000-4000-8000-000000000002",
+		CallerWorkload: "control-api-gateway", Operation: "platform.command.provider-accounts.authorization.verify",
+	}, "control-api-gateway")
+	accounts, _, _, err := service.ListProviderAccounts(ctx, probeOwner, query.Filter{})
+	if err != nil || len(accounts) != 1 || accounts[0].Ref != first.Models[0].EligibleProviderAccountRefs[0] {
+		t.Fatalf("read the exact eligible fixture account: accounts=%d error=%v", len(accounts), err)
+	}
+	account := accounts[0]
+	if rejected, err := service.Execute(ctx, command.Command{Kind: command.VerifyProviderAuthorization, Principal: probeOwner,
+		Mutation: value.Mutation{IdempotencyKey: "catalog-observed-uninstalled-probe", ExpectedVersion: &account.Version},
+		Payload:  command.ProviderAccountInput{AccountRef: account.Ref, ProbeModelID: uninstalledObservedModel},
+	}); !errors.Is(err, errs.ErrConflict) || rejected.ProviderAccount != nil {
+		t.Fatal("an uninstalled model acquired an execution probe through its observation", err)
 	}
 	filter.ExpectedCatalogDigest = "wrong"
 	if _, err := service.ListModelCatalog(ctx, owner, "opencode-synthetic", "", filter); !errors.Is(err, errs.ErrInvalid) {

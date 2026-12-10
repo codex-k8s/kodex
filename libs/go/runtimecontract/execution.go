@@ -787,6 +787,7 @@ func validPinnedImage(reference, digest string) bool {
 // RunnerProgressRequest связывает безопасный прогресс и необязательные типизированные наблюдения с дайджестом runtime.
 type RunnerProgressRequest struct {
 	ModelMeasurement      *ModelMeasurement             `json:"model_measurement,omitempty"`
+	ModelInput            *ModelInputChunk              `json:"model_input,omitempty"`
 	RuntimeRevisionDigest string                        `json:"runtime_revision_digest"`
 	Progress              string                        `json:"progress"`
 	Message               *RuntimeAgentMessage          `json:"message,omitempty"`

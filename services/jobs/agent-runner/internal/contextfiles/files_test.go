@@ -4,10 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +22,7 @@ import (
 // fakeSource provides fixed synthetic skill bytes, call counting and an optional read failure for local materialization tests, without network or owner storage.
 // fakeSource предоставляет фиксированные синтетические байты навыка, счётчик вызовов и необязательную ошибку чтения для локальных тестов материализации без сети и хранилища владельца.
 type fakeSource struct {
+	mu    sync.Mutex
 	body  []byte
 	calls int
 	fail  bool
@@ -26,12 +31,205 @@ type fakeSource struct {
 // WriteSkillFile counts the call and writes configured bytes or returns unexpected EOF; it deliberately leaves pin verification to the materializer.
 // WriteSkillFile учитывает вызов и записывает заданные байты либо возвращает неожиданный конец потока; проверка привязок намеренно остаётся материализатору.
 func (source *fakeSource) WriteSkillFile(_ context.Context, _ runtimecontract.RunnerInput, _ runtimecontract.RuntimeSkillBundle, _ runtimecontract.RuntimeSkillFile, writer io.Writer) error {
+	source.mu.Lock()
 	source.calls++
+	source.mu.Unlock()
 	if source.fail {
 		return io.ErrUnexpectedEOF
 	}
 	_, err := writer.Write(source.body)
 	return err
+}
+
+// concurrentSkillSource exercises overlapping reads and cancellation without contacting the owner.
+// concurrentSkillSource проверяет пересекающиеся чтения и отмену без обращений к владельцу.
+type concurrentSkillSource func(context.Context, runtimecontract.RuntimeSkillBundle, runtimecontract.RuntimeSkillFile, io.Writer) error
+
+// WriteSkillFile delegates to the scenario's controlled read under the original context.
+// WriteSkillFile передаёт чтение управляемому сценарию под исходным контекстом.
+func (source concurrentSkillSource) WriteSkillFile(ctx context.Context, _ runtimecontract.RunnerInput, skill runtimecontract.RuntimeSkillBundle, pin runtimecontract.RuntimeSkillFile, writer io.Writer) error {
+	return source(ctx, skill, pin, writer)
+}
+
+// multiSkillFixture builds two distinct valid bundles with three pinned files each, including prepared subdirectories.
+// multiSkillFixture строит два отдельных корректных навыка с тремя закреплёнными файлами и вложенными каталогами у каждого.
+func multiSkillFixture() (runtimecontract.RunnerInput, runtimecontract.RuntimeContextSnapshot, map[string][]byte, time.Time) {
+	input, snapshot, _, now := fixture()
+	base := snapshot.Skills[0]
+	snapshot.Skills = nil
+	content := make(map[string][]byte)
+	for index := 1; index <= 2; index++ {
+		skill := base
+		skill.BundleRef = fmt.Sprintf("sklb_fixture%02d", index)
+		skill.RevisionRef = fmt.Sprintf("sklv_fixture%02d", index)
+		skill.BindingRef = fmt.Sprintf("ctxb_fixture%02d", index)
+		skill.Name = fmt.Sprintf("fixture-%d", index)
+		skill.Files = nil
+		for position, path := range []string{"SKILL.md", "references/input.txt", "templates/output.txt"} {
+			body := []byte(fmt.Sprintf("fixture %d file %d\n", index, position))
+			if position == 0 {
+				body = []byte(fmt.Sprintf("---\nname: %s\ndescription: %s\n---\nUse the bundled files.\n", skill.Name, skill.Description))
+			}
+			digest := sha256.Sum256(body)
+			ref := fmt.Sprintf("art_fixture%d%d", index, position)
+			skill.Files = append(skill.Files, runtimecontract.RuntimeSkillFile{Path: path, ArtifactRef: ref, ArtifactRevision: 3,
+				Digest: "sha256:" + hex.EncodeToString(digest[:]), SizeBytes: int64(len(body))})
+			content[ref] = body
+		}
+		snapshot.Skills = append(snapshot.Skills, skill)
+	}
+	snapshot.Digest, _ = snapshot.ComputeDigest()
+	return input, snapshot, content, now
+}
+
+// TestMaterializePreparesPathsAndBoundsConcurrentReads proves overlap, the two-reader limit and publication after all exact bytes have arrived.
+// TestMaterializePreparesPathsAndBoundsConcurrentReads доказывает пересечение чтений, предел в два чтения и публикацию после получения всех точных байтов.
+func TestMaterializePreparesPathsAndBoundsConcurrentReads(t *testing.T) {
+	input, snapshot, bodies, now := multiSkillFixture()
+	root := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started := make(chan string, len(bodies))
+	release := make(chan struct{})
+	var active atomic.Int32
+	source := concurrentSkillSource(func(ctx context.Context, _ runtimecontract.RuntimeSkillBundle, pin runtimecontract.RuntimeSkillFile, writer io.Writer) error {
+		if count := active.Add(1); count > 2 {
+			t.Errorf("unexpected concurrent skill reads: %d", count)
+		}
+		defer active.Add(-1)
+		started <- pin.ArtifactRef
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-release:
+			_, err := writer.Write(bodies[pin.ArtifactRef])
+			return err
+		}
+	})
+	result := make(chan error, 1)
+	go func() { result <- materializeAt(ctx, root, input, snapshot, source, now) }()
+	fetched := make([]string, 0, len(bodies))
+	for range 2 {
+		select {
+		case ref := <-started:
+			fetched = append(fetched, ref)
+		case err := <-result:
+			t.Fatalf("materializer stopped before overlapping reads: %v", err)
+		case <-ctx.Done():
+			t.Fatal("skill reads did not overlap")
+		}
+	}
+	for _, skill := range snapshot.Skills {
+		for _, dir := range []string{"references", "templates"} {
+			info, err := os.Stat(filepath.Join(root, "skills", skill.BundleRef, dir))
+			if err != nil || info.Mode() != (os.ModeDir|os.ModeSetgid|0o750) {
+				t.Fatal("skill directory was not prepared before reads")
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "manifest.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("context was published before file transfers finished")
+	}
+	close(release)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	for len(started) != 0 {
+		fetched = append(fetched, <-started)
+	}
+	seen := make(map[string]bool)
+	for _, ref := range fetched {
+		if seen[ref] || bodies[ref] == nil {
+			t.Fatal("unexpected skill read")
+		}
+		seen[ref] = true
+	}
+	if len(seen) != len(bodies) || verifyAt(root, input, snapshot, now, false) != nil {
+		t.Fatal("materialized tree differs from the exact pins")
+	}
+}
+
+// TestMaterializeCancelsAndJoinsReadersBeforeCleanup verifies both peer failure and caller cancellation leave no manifest or partial tree.
+// TestMaterializeCancelsAndJoinsReadersBeforeCleanup проверяет, что ошибка соседнего чтения и отмена вызывающим не оставляют манифеста или частичного дерева.
+func TestMaterializeCancelsAndJoinsReadersBeforeCleanup(t *testing.T) {
+	for _, cancelCaller := range []bool{false, true} {
+		t.Run(fmt.Sprintf("caller cancellation=%t", cancelCaller), func(t *testing.T) {
+			input, snapshot, bodies, now := multiSkillFixture()
+			root := t.TempDir()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			entered := make(chan string, len(bodies))
+			failFirst := make(chan struct{})
+			peerCanceled := make(chan struct{})
+			peerRelease := make(chan struct{})
+			releasePeer := sync.OnceFunc(func() { close(peerRelease) })
+			defer releasePeer()
+			first, peer := snapshot.Skills[0].Files[0], snapshot.Skills[0].Files[1]
+			source := concurrentSkillSource(func(ctx context.Context, _ runtimecontract.RuntimeSkillBundle, pin runtimecontract.RuntimeSkillFile, writer io.Writer) error {
+				entered <- pin.ArtifactRef
+				if pin == first {
+					select {
+					case <-ctx.Done():
+						return ctx.Err()
+					case <-failFirst:
+						return io.ErrUnexpectedEOF
+					}
+				}
+				if pin == peer {
+					<-ctx.Done()
+					close(peerCanceled)
+					<-peerRelease
+				}
+				_, err := writer.Write(bodies[pin.ArtifactRef])
+				return err
+			})
+			result := make(chan error, 1)
+			go func() { result <- materializeAt(ctx, root, input, snapshot, source, now) }()
+			deadline := time.After(5 * time.Second)
+			for range 2 {
+				select {
+				case <-entered:
+				case err := <-result:
+					t.Fatalf("materializer stopped before overlapping reads: %v", err)
+				case <-deadline:
+					t.Fatal("expected two active skill reads")
+				}
+			}
+			want := ErrContextFiles
+			if cancelCaller {
+				want = context.Canceled
+				cancel()
+			} else {
+				close(failFirst)
+			}
+			select {
+			case <-peerCanceled:
+			case <-deadline:
+				t.Fatal("peer read did not see cancellation")
+			}
+			select {
+			case err := <-result:
+				t.Fatalf("materializer returned before its peer stopped: %v", err)
+			case <-time.After(25 * time.Millisecond):
+			}
+			if _, err := os.Stat(filepath.Join(root, "skills", snapshot.Skills[0].BundleRef, peer.Path)); err != nil {
+				t.Fatal("tree was cleaned before the peer read completed")
+			}
+			releasePeer()
+			select {
+			case err := <-result:
+				if !errors.Is(err, want) {
+					t.Fatalf("unexpected materializer result: %v", err)
+				}
+			case <-deadline:
+				t.Fatal("materializer did not join the peer")
+			}
+			entries, err := os.ReadDir(root)
+			if err != nil || len(entries) != 0 || len(entered) != 0 {
+				t.Fatal("failed materialization retained files or started another read")
+			}
+		})
+	}
 }
 
 // fixture creates fresh synthetic input, one hashed skill, one retained memory record and a fixed clock with recomputed snapshot digest.

@@ -87,17 +87,18 @@ func priorWorkspaceExecutorProbe() *corev1.Probe {
 	}
 }
 
-// configureManagedWorkspacePod adds the optional command container only for a qualified ordinary
-// OpenCode turn, keeps provider work read-only, and leaves all legacy profiles unchanged.
-// configureManagedWorkspacePod добавляет optional command container лишь для qualified ordinary
-// OpenCode turn, сохраняет provider work read-only и не меняет legacy profiles.
+// configureManagedWorkspacePod keeps provider workspace mounts read-only even when the turn cannot
+// use file tools. It adds the command container and partitions resources only with effective authority.
+// configureManagedWorkspacePod сохраняет рабочие тома провайдера только для чтения и при недоступных
+// файловых инструментах. Контейнер команд и разделение ресурсов применяются при действующем допуске.
 func configureManagedWorkspacePod(pod *corev1.Pod, input runtimecontract.RunnerInput) bool {
 	if !input.EnvironmentPolicy.ManagedWorkspace {
 		return true
 	}
-	if pod == nil || !runtimecontract.RuntimeWorkspaceToolsAvailable(input) || len(pod.Spec.Containers) != 3 {
+	if pod == nil || input.Mode != runtimecontract.RunnerModeTurn || len(pod.Spec.Containers) != 3 {
 		return false
 	}
+	useExecutor := workspaceContainerCount(input) > len(pod.Spec.Containers)
 	pod.Spec.ShareProcessNamespace = boolPointer(false)
 	for index := range pod.Spec.Containers {
 		container := &pod.Spec.Containers[index]
@@ -108,12 +109,12 @@ func configureManagedWorkspacePod(pod *corev1.Pod, input runtimecontract.RunnerI
 					mount.ReadOnly = true
 				}
 			}
-			if len(input.EnvironmentTools) > 0 {
+			if useExecutor {
 				container.Resources, _ = splitManagedWorkspaceResources(input.EnvironmentPolicy.Resources)
 			}
 		}
 	}
-	if len(input.EnvironmentTools) == 0 {
+	if !useExecutor {
 		return true
 	}
 	executor, ok := workspaceExecutorContainer(input)
@@ -137,7 +138,7 @@ func managedWorkspacePodMatches(pod *corev1.Pod, input runtimecontract.RunnerInp
 	if !input.EnvironmentPolicy.ManagedWorkspace {
 		return true
 	}
-	if pod == nil || pod.Spec.HostPID || pod.Spec.ShareProcessNamespace == nil || *pod.Spec.ShareProcessNamespace {
+	if pod == nil || input.Mode != runtimecontract.RunnerModeTurn || pod.Spec.HostPID || pod.Spec.ShareProcessNamespace == nil || *pod.Spec.ShareProcessNamespace {
 		return false
 	}
 	providerRoot := false
@@ -156,11 +157,12 @@ func managedWorkspacePodMatches(pod *corev1.Pod, input runtimecontract.RunnerInp
 	if !providerRoot {
 		return false
 	}
-	if len(input.EnvironmentTools) == 0 {
-		return len(pod.Spec.Containers) == 3
-	}
-	if len(pod.Spec.Containers) != 4 {
+	expectedCount := workspaceContainerCount(input)
+	if len(pod.Spec.Containers) != expectedCount {
 		return false
+	}
+	if expectedCount == 3 {
+		return true
 	}
 	expected, ok := workspaceExecutorContainer(input)
 	if !ok {

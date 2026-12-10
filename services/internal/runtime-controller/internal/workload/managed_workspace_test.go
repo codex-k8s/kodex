@@ -128,11 +128,12 @@ func TestManagedWorkspaceV2ObserverIncludesEveryWriter(t *testing.T) {
 	if !manager.workspaceStoragePodMatches(input, pod) {
 		t.Fatal("V2 observer omitted managed writer")
 	}
+	pod.Status.Phase = corev1.PodSucceeded
 	for _, container := range pod.Spec.InitContainers {
-		pod.Status.InitContainerStatuses = append(pod.Status.InitContainerStatuses, corev1.ContainerStatus{Name: container.Name, ContainerID: "containerd://synthetic-init", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}})
+		pod.Status.InitContainerStatuses = append(pod.Status.InitContainerStatuses, stoppedWorkspaceContainerFixture(container.Name))
 	}
 	for _, container := range pod.Spec.Containers {
-		pod.Status.ContainerStatuses = append(pod.Status.ContainerStatuses, corev1.ContainerStatus{Name: container.Name, ContainerID: "containerd://synthetic-main", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}})
+		pod.Status.ContainerStatuses = append(pod.Status.ContainerStatuses, stoppedWorkspaceContainerFixture(container.Name))
 	}
 	if !workspaceAllContainersTerminated(pod) {
 		t.Fatal("positive exact all-container stop rejected")
@@ -140,5 +141,49 @@ func TestManagedWorkspaceV2ObserverIncludesEveryWriter(t *testing.T) {
 	pod.Status.ContainerStatuses[3].State = corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
 	if workspaceAllContainersTerminated(pod) {
 		t.Fatal("running executor accepted as stopped")
+	}
+}
+
+// TestManagedWorkspaceV2WithoutFileAuthorityRendersTextTurn prevents missing artifact access from
+// blocking the model while keeping the provider mounts read-only and refusing the command executor.
+// TestManagedWorkspaceV2WithoutFileAuthorityRendersTextTurn проверяет запуск модели без файловых
+// полномочий, с рабочими томами провайдера только для чтения и закрытым исполнителем команд.
+func TestManagedWorkspaceV2WithoutFileAuthorityRendersTextTurn(t *testing.T) {
+	manager, _, input, previous := workspaceStoragePodFixture(t)
+	input = managedWorkspaceRenderInput(input)
+	input.Capabilities = nil
+	if runtimecontract.RuntimeWorkspaceToolsAvailable(input) {
+		t.Fatal("fixture unexpectedly permits workspace tools")
+	}
+	pod := manager.runtimePod(input, ProviderSecretBinding{Name: "runtime-provider-openai-default-r1"}, nil, "fixture-ticket", turnPodName(input.LeaseRef), "turn")
+	if pod == nil || len(pod.Spec.Containers) != 3 {
+		t.Fatal("managed workspace without file authority could not run a text turn")
+	}
+	pod.UID = previous.UID
+	if !manager.workspaceStoragePodMatches(input, pod) {
+		t.Fatal("workspace observation rejected the text-only Pod")
+	}
+	provider := containerByName(t, pod.Spec.Containers, "provider-runtime")
+	if !apiequality.Semantic.DeepEqual(provider.Resources, runtimePolicyResourceRequirements(input.EnvironmentPolicy.Resources)) ||
+		hasMount(pod.Spec.Containers[0], workspaceExecutorSocketVolume) {
+		t.Fatal("text turn split the resource budget or mounted the command socket")
+	}
+	for _, mount := range provider.VolumeMounts {
+		if (mount.MountPath == "/workspace" || mount.MountPath == runtimecontract.RuntimeWorkspaceWorkingRoot) && !mount.ReadOnly {
+			t.Fatal("text turn gave the provider writable workspace files")
+		}
+	}
+	warm := input
+	warm.Mode = runtimecontract.RunnerModeWarm
+	if configureManagedWorkspacePod(pod.DeepCopy(), warm) || managedWorkspacePodMatches(pod, warm) {
+		t.Fatal("managed workspace accepted a warm runtime")
+	}
+	executor, ok := workspaceExecutorContainer(input)
+	if !ok {
+		t.Fatal("fixture executor could not be constructed")
+	}
+	pod.Spec.Containers = append(pod.Spec.Containers, executor)
+	if managedWorkspacePodMatches(pod, input) || manager.workspaceStoragePodMatches(input, pod) {
+		t.Fatal("text turn admitted an executor without file authority")
 	}
 }

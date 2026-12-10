@@ -1926,14 +1926,8 @@ func (repository *Repository) getRunGraph(ctx context.Context, principal value.P
 		if run.Ref != graph.RunRef {
 			return entity.Run{}, entity.RunGraph{}, errs.ErrInvalid
 		}
-		if err := repository.attachGraphRuns(ctx, tx, scope, &graph); err != nil {
+		if err := repository.attachGraphRuns(ctx, tx, scope, &graph, run); err != nil {
 			return entity.Run{}, entity.RunGraph{}, err
-		}
-		for _, item := range graph.Runs {
-			if item.Ref == graph.RunRef {
-				run = item
-				break
-			}
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -2001,6 +1995,14 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 	if limit > 500 {
 		limit = 500
 	}
+	var pumpTurnRef string
+	if !filter.Debug {
+		if err := tx.QueryRow(ctx, queryRunHistoryPumpTurn, pgx.StrictNamedArgs{
+			"organization_id": scope.organizationID, "root_run_ref": run.RootRunRef,
+		}).Scan(&pumpTurnRef); err != nil {
+			return nil, 0, false, errs.ErrUnavailable
+		}
+	}
 	rows, err := tx.Query(ctx, queryQueriesListruneventsSelectRunEventsOrganizationIdRef, scope.organizationID, run.RootRunRef, filter.AfterSequence, limit)
 	if err != nil {
 		return nil, 0, false, errs.ErrUnavailable
@@ -2034,6 +2036,9 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 		}
 		applyEventActionPermissions(&e, permissions)
 		visibility.restrictEventGrouping(&e)
+		if pumpTurnRef != "" {
+			projectOrdinaryWorkMessagePump(&e, pumpTurnRef)
+		}
 		result = append(result, e)
 	}
 	if err := rows.Err(); err != nil {
@@ -2081,7 +2086,12 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 			return nil, 0, false, err
 		}
 		if visibility.complete {
-			result[index].Delta.Run.NextActions = runActions(result[index].Delta.Run.State, permissions.canCancelRuns, slices.Contains(run.NextActions, "ADD_TURN"))
+			delta := result[index].Delta.Run
+			canContinue := slices.Contains(run.NextActions, "ADD_TURN")
+			delta.NextActions = runActions(delta.State, permissions.canCancelRuns, canContinue)
+			if delta.State == "FAILED" && run.State == "FAILED" && canContinue {
+				delta.NextActions = append(delta.NextActions, "ADD_TURN")
+			}
 		}
 		if !filter.Debug {
 			projectChatEvent(&result[index])
@@ -2091,6 +2101,25 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 		return nil, 0, false, errs.ErrUnavailable
 	}
 	return result, graph.Sequence, complete, nil
+}
+
+// projectOrdinaryWorkMessagePump presents the initial system turn as execution state while keeping
+// its event identity, cursor and topology. The pump turn comes from persisted root lineage;
+// neither text nor localization identifies a system turn.
+// projectOrdinaryWorkMessagePump показывает начальный служебный ход как состояние выполнения,
+// сохраняя идентификатор события, курсор и граф. Ход берётся из сохранённой связи с корнем;
+// текст и локализация служебное происхождение не определяют.
+func projectOrdinaryWorkMessagePump(event *entity.RunEvent, pumpTurnRef string) {
+	if node := event.Delta.Node; node != nil && node.RunRef == event.RunRef && node.TurnRef == pumpTurnRef && (node.Type == "ROOT_PROCESS" || node.Type == "AGENT_EXECUTION") {
+		node.InputSummary = ""
+	}
+	message, execution := event.Delta.Message, event.Delta.Execution
+	if message == nil || message.Phase != "USER" || message.Ref != pumpTurnRef || execution == nil || execution.RunRef != event.RunRef || execution.TurnRef != pumpTurnRef {
+		return
+	}
+	event.Delta.Message = nil
+	event.MessageKind = "STATE"
+	event.Actor = entity.RunEventActor{Kind: "PLATFORM", Ref: "platform", Name: "Kodex"}
 }
 
 // projectChatEvent removes diagnostic payload while preserving event sequence, tool action state,

@@ -9,21 +9,19 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/model"
 	workspacepolicy "github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/workspace"
-	"golang.org/x/sys/unix"
 )
 
 // errWorkingDirectory is the fixed unsafe-workspace sentinel, intentionally excluding raw paths/errors.
 // errWorkingDirectory — фиксированный unsafe-workspace sentinel без сырых paths/errors.
 var errWorkingDirectory = errors.New("runtime working directory is unsafe")
 
-// workspaceGuideName names the platform-recreated navigation document inside the writable work tree.
-// workspaceGuideName задаёт имя заново создаваемого платформой справочника в writable work tree.
+// workspaceGuideName names the navigation document inside the writable work tree.
+// workspaceGuideName задаёт имя справочника в редактируемом рабочем каталоге.
 const workspaceGuideName = "WORKSPACE.md"
 
 // workspaceGuide explains the canonical runtime tree, editable copies, read-only originals,
@@ -92,11 +90,15 @@ version/digest и прочитай требуемый источник до EOF;
 Готовые файлы складывай в /workspace/.kodex/outbox только если публикация
 артефактов разрешена текущими capabilities; форматы и ограничения смотри в FILES.
 Черновики и checkout не складывай в outbox. Остальное внутреннее .kodex/state
-не читай и не изменяй. Этот справочник не выдаёт полномочий или доступ к секретам.
+не читай и не изменяй. Этот справочник помогает навигации. Он может содержать
+изменения предыдущих ходов. Актуальные права определяются текущими настройками
+исполнения и инструментами, справочник полномочий не выдаёт.
 
-Workspace изолирован и временный: перед следующим исполнением рабочие файлы
-сбрасываются. Сохраняй результат через разрешённые артефакты или Git-операции;
-локальный файл и финальное сообщение сами по себе не подтверждают публикацию.
+Рабочая область сохраняется платформой в закреплённом поколении. Восстановленные
+черновики и изменённые копии не являются опубликованными артефактами и не дают
+полномочий на повтор внешнего действия. При недоказанной остановке прежнего writer
+восстановление блокируется; наличие локального файла не подтверждает checkpoint.
+Сохраняй результат через разрешённые артефакты или Git-операции.
 `
 
 // materializedWorkspaceGuide appends the issued writable budgets and fixed artifact size limit
@@ -104,11 +106,7 @@ Workspace изолирован и временный: перед следующ�
 // materializedWorkspaceGuide добавляет выданные writable budgets и фиксированный artifact size limit
 // к справочнику без проверки или изменения immutable runtime policy.
 func materializedWorkspaceGuide(input model.Input) string {
-	guide := workspaceGuide
-	if input.WorkspaceStorage != nil {
-		guide = strings.Replace(guide, "Workspace изолирован и временный: перед следующим исполнением рабочие файлы\nсбрасываются.", "Рабочая область сохраняется платформой в закреплённом поколении. Восстановленные\nчерновики и изменённые копии не являются опубликованными артефактами и не дают\nполномочий на повтор внешнего действия. При недоказанной остановке прежнего writer\nвосстановление блокируется; наличие локального файла не подтверждает checkpoint.", 1)
-	}
-	return guide + fmt.Sprintf(`
+	return workspaceGuide + fmt.Sprintf(`
 ## Выданные ограничения файловой системы
 
 Текущий общий бюджет writable workspace: %d байт и %d записей
@@ -136,83 +134,32 @@ func workingDirectory(input model.Input) string {
 	return filepath.Join(input.WorkspaceRoot, filepath.Base(runtimecontract.RuntimeWorkspaceWorkingRoot))
 }
 
-// prepareWorkingDirectory uses fixed source UID 10001 to reset the broker's working tree after the
-// caller has joined the previous provider. Originals remain read-only sources; copies are not publication grants.
-// prepareWorkingDirectory использует фиксированный source UID 10001 для сброса рабочего дерева broker
-// после выполненного caller join прежнего provider. Оригиналы остаются read-only; копии не дают publication grant.
-func prepareWorkingDirectory(ctx context.Context, input model.Input) error {
-	return prepareWorkingDirectoryOwned(ctx, input, 10001)
-}
-
-// prepareWorkingDirectoryOwned checks attachment/policy metadata and guide/input preflight quotas,
-// locks and opens the expected owned work directory, rebuilds it, releases the lock, then runs the canary.
-// sourceUID is a trusted internal/test parameter. Full writable accounting belongs to the canary;
-// failures can leave a partially reset tree and do not roll back earlier filesystem effects.
-// prepareWorkingDirectoryOwned проверяет attachment/policy metadata и preflight квоты guide/input,
-// блокирует и открывает work ожидаемого owner, пересоздаёт его, снимает lock и запускает canary.
-// sourceUID — доверенный internal/test parameter. Полный writable accounting принадлежит canary;
-// при отказе дерево может быть сброшено частично, без отката прежних filesystem effects.
-func prepareWorkingDirectoryOwned(ctx context.Context, input model.Input, sourceUID uint32) error {
+// PrepareBoundWorkingDirectory builds the guide and current editable inputs before the provider starts.
+// The trusted initializer must already hold the owner's writer acknowledgment and have materialized the originals.
+// PrepareBoundWorkingDirectory создаёт справочник и рабочие копии до старта провайдера.
+// Доверенный инициализатор уже должен получить подтверждение владельца и материализовать оригиналы.
+func PrepareBoundWorkingDirectory(ctx context.Context, input model.Input) error {
+	if os.Geteuid() != 10001 || input.WorkspaceRoot != runtimecontract.RuntimeWorkspaceRoot ||
+		input.WorkMessagePump || input.WorkspaceStorage == nil || !runtimecontract.RuntimeWorkspaceToolsAvailable(input) || input.WorkspaceStorage.ValidateForInput(input) != nil {
+		return errWorkingDirectory
+	}
+	if _, err := workspacepolicy.ReadBoundWriterAcknowledgement(input); err != nil {
+		return errWorkingDirectory
+	}
 	if _, err := runtimecontract.BuildWorkspaceAttachmentManifest(input.AttachmentSets, input.InputArtifacts); err != nil {
 		return errWorkingDirectory
-	}
-	if input.WorkspacePolicy.Validate() != nil {
-		return errWorkingDirectory
-	}
-	copyBytes, copyFiles := int64(len(materializedWorkspaceGuide(input))), int64(1)
-	if copyBytes > input.WorkspacePolicy.MaximumWritableBytes || copyFiles > input.WorkspacePolicy.MaximumFileCount {
-		return errWorkingDirectory
-	}
-	for _, artifact := range input.InputArtifacts {
-		if artifact.Scope != runtimecontract.AttachmentScopeInput {
-			continue
-		}
-		if copyBytes > input.WorkspacePolicy.MaximumWritableBytes-artifact.SizeBytes || copyFiles >= input.WorkspacePolicy.MaximumFileCount {
-			return errWorkingDirectory
-		}
-		copyBytes += artifact.SizeBytes
-		copyFiles++
 	}
 	lock, err := workspacepolicy.Lock(ctx, input.WorkspaceRoot)
 	if err != nil {
 		return errWorkingDirectory
 	}
 	defer lock.Close()
-	var fd int
-	if input.WorkspaceStorage != nil {
-		fd, err = workspacepolicy.OpenBoundWorkDirectory(int(lock.Fd()), input)
-	} else {
-		fd, err = unix.Openat(int(lock.Fd()), "work", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	}
+	workFD, err := workspacepolicy.OpenBoundWorkDirectory(int(lock.Fd()), input)
 	if err != nil {
 		return errWorkingDirectory
 	}
-	directory := os.NewFile(uintptr(fd), "runtime-work")
+	directory := os.NewFile(uintptr(workFD), "runtime-work")
 	defer directory.Close()
-	var stat unix.Stat_t
-	if unix.Fstat(fd, &stat) != nil || stat.Uid != sourceUID || stat.Mode&unix.S_IFMT != unix.S_IFDIR {
-		return errWorkingDirectory
-	}
-	if err := prepareWorkingTree(ctx, input, directory, sourceUID); err != nil {
-		return err
-	}
-	if lock.Close() != nil {
-		return errWorkingDirectory
-	}
-	return workspacepolicy.RunCanary(ctx, input.WorkspaceRoot, input.WorkspacePolicy)
-}
-
-// prepareWorkingTree requires a held workspace lock and an expected directory descriptor. It compares
-// an os.Root with that inode, clears its children, fsyncs a fresh guide and copies only INPUT artifacts.
-// Root-relative operations constrain path traversal, not mounts; cancellation checks occur between
-// steps and failures are not transactional. Session history/knowledge are never copied as editable input.
-// prepareWorkingTree требует workspace lock и descriptor ожидаемого каталога. Она сравнивает
-// os.Root с этим inode, удаляет дочерние записи, синхронизирует новый guide и копирует только INPUT artifacts.
-// Root-relative operations ограничивают path traversal, не mounts; отмена проверяется между
-// шагами, отказ не транзакционен. История сессии и знания не копируются как изменяемый input.
-func prepareWorkingTree(ctx context.Context, input model.Input, directory *os.File, sourceUID uint32) error {
-	// os.Root привязывает удаление к открытому inode и не выпускает traversal
-	// наружу даже при повреждённых остатках предыдущей попытки.
 	root, err := os.OpenRoot(workingDirectory(input))
 	if err != nil {
 		return errWorkingDirectory
@@ -223,75 +170,18 @@ func prepareWorkingTree(ctx context.Context, input model.Input, directory *os.Fi
 	if rootErr != nil || openedErr != nil || !os.SameFile(rootInfo, openedInfo) {
 		return errWorkingDirectory
 	}
-	if input.WorkspaceStorage != nil {
-		return preparePersistentWorkingTree(ctx, input, root, directory, sourceUID)
-	}
-	entries, err := directory.ReadDir(-1)
-	if err != nil {
-		return errWorkingDirectory
-	}
-	for _, entry := range entries {
-		if ctx.Err() != nil || root.RemoveAll(entry.Name()) != nil {
-			return errWorkingDirectory
-		}
-	}
-	guide, err := root.OpenFile(workspaceGuideName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
-	if err != nil {
-		return errWorkingDirectory
-	}
-	guideText := materializedWorkspaceGuide(input)
-	written, writeErr := io.WriteString(guide, guideText)
-	syncErr := guide.Sync()
-	closeErr := guide.Close()
-	if writeErr != nil || written != len(guideText) || syncErr != nil || closeErr != nil {
-		return errWorkingDirectory
-	}
-	for _, artifact := range input.InputArtifacts {
-		if artifact.Scope != runtimecontract.AttachmentScopeInput {
-			continue
-		}
-		if ctx.Err() != nil {
-			return errWorkingDirectory
-		}
-		canonical, err := runtimecontract.ArtifactWorkspacePath(input.AttachmentSetRef, artifact)
-		if err != nil || !strings.HasPrefix(canonical, "/workspace/input/") {
-			return errWorkingDirectory
-		}
-		relative := strings.TrimPrefix(canonical, "/workspace/")
-		file, info, err := openProtectedFile(input.WorkspaceRoot, filepath.Join(input.WorkspaceRoot, filepath.FromSlash(relative)))
-		if err != nil {
-			return errWorkingDirectory
-		}
-		copyErr := copyWorkingInput(root, relative, file, info, artifact, sourceUID)
-		closeErr := file.Close()
-		if copyErr != nil || closeErr != nil {
-			return errWorkingDirectory
-		}
-	}
-	return nil
+	return preparePersistentWorkingTree(ctx, input, root, directory, 10001)
 }
 
-// copyWorkingInput expects a validated regular source opened at offset zero and a trusted INPUT
-// descriptor/path. It checks owner/link/mode/size, exclusively creates a root-relative writable copy,
-// hashes at most size+1 bytes, rechecks source identity/times and syncs/closes the target. Failure may
-// leave a partial target; matching bytes do not create an artifact publication or new capability.
-// copyWorkingInput требует проверенный regular source со смещением ноль и доверенные INPUT
-// descriptor/path. Она проверяет owner/link/mode/size, исключительным образом создаёт root-relative
-// writable copy, хеширует не более size+1 байтов, сверяет source identity/times и sync/close target.
-// При отказе target может остаться частичным; совпадение байтов не создаёт публикацию или capability.
-func copyWorkingInput(root *os.Root, relative string, source *os.File, before os.FileInfo, artifact runtimecontract.RunnerInputArtifact, sourceUID uint32) error {
+// writeVerifiedWorkingInput streams a pinned original from offset zero while checking size, digest,
+// owner, access mode and stable inode metadata. The caller only publishes a verified staged copy.
+// writeVerifiedWorkingInput читает закреплённый оригинал с начала, сверяя размер, дайджест,
+// владельца, режим доступа и неизменность inode. Вызывающий публикует только проверенную копию.
+func writeVerifiedWorkingInput(target io.Writer, source *os.File, before os.FileInfo, artifact runtimecontract.RunnerInputArtifact, sourceUID uint32) error {
 	stat, ok := before.Sys().(*syscall.Stat_t)
 	if !ok || stat.Uid != sourceUID || stat.Nlink != 1 || before.Mode().Perm() != 0o440 || before.Size() != artifact.SizeBytes {
 		return errWorkingDirectory
 	}
-	if root.MkdirAll(filepath.Dir(relative), 0o750) != nil {
-		return errWorkingDirectory
-	}
-	target, err := root.OpenFile(relative, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
-	if err != nil {
-		return errWorkingDirectory
-	}
-	defer target.Close()
 	digest := sha256.New()
 	written, copyErr := io.Copy(io.MultiWriter(target, digest), io.LimitReader(source, artifact.SizeBytes+1))
 	after, statErr := source.Stat()
@@ -301,10 +191,7 @@ func copyWorkingInput(root *os.Root, relative string, source *os.File, before os
 	}
 	if copyErr != nil || written != artifact.SizeBytes || statErr != nil || afterStat == nil ||
 		!os.SameFile(before, after) || before.Size() != after.Size() || stat.Mtim != afterStat.Mtim || stat.Ctim != afterStat.Ctim ||
-		"sha256:"+hex.EncodeToString(digest.Sum(nil)) != artifact.Digest || target.Sync() != nil {
-		return errWorkingDirectory
-	}
-	if target.Close() != nil {
+		"sha256:"+hex.EncodeToString(digest.Sum(nil)) != artifact.Digest {
 		return errWorkingDirectory
 	}
 	return nil

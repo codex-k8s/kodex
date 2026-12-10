@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
 
@@ -119,6 +121,20 @@ func TestNativeSessionOwnerComponent(t *testing.T) {
 	if err != nil || cancelled.Run == nil || cancelled.Run.State != "CANCELLED" {
 		t.Fatal("stop native execution", err)
 	}
+	input := port.WorkMessageInput{RunRef: launched.Run.Ref, Mode: "STEER", SessionRefs: []string{launched.Run.SessionRef}}
+	preview, err := service.PreflightWorkMessageAttachments(ctx, owner, value.Mutation{IdempotencyKey: "native-stop-preview"}, input)
+	if err != nil || len(preview.Recipients) != 1 || preview.Recipients[0].State != "FAILED" || preview.Recipients[0].Reason != "SESSION_STOP_PENDING" {
+		t.Fatal("preflight permitted continuation before writer stop was confirmed", err)
+	}
+	input.Text = "Continue after stop confirmation."
+	refused, err := service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: "native-stop-write"}, input)
+	if !errors.Is(err, errs.ErrConflict) || refused.Ref != "" {
+		t.Fatal("send accepted an unconfirmed stopped writer", err)
+	}
+	messages, err := service.ListWorkMessages(ctx, owner, query.Filter{ResourceRef: launched.Run.Ref, Limit: 5})
+	if err != nil || len(messages) != 0 {
+		t.Fatal("refused continuation changed the delivery ledger", err)
+	}
 	checkpoint.Generation = 2
 	checkpoint.RelativePath, _ = runtimecontract.NativeSessionExportPath(checkpoint.SessionID, 2)
 	checkpoint.SHA256 = strings.Repeat("e", 64)
@@ -133,6 +149,11 @@ func TestNativeSessionOwnerComponent(t *testing.T) {
 		if err != nil || fact.Run == nil || fact.Run.State != "CANCELLED" || fact.Graph == nil || fact.Runtime["nativeCheckpointRecorded"] != true {
 			t.Fatal("stopped checkpoint revived the run or was lost", err)
 		}
+	}
+	input.Text = ""
+	preview, err = service.PreflightWorkMessageAttachments(ctx, owner, value.Mutation{IdempotencyKey: "native-stopped-preview"}, input)
+	if err != nil || len(preview.Recipients) != 1 || (preview.Recipients[0].State != "ACCEPTED" && preview.Recipients[0].Reason != "ATTACHMENT_ACCESS_DENIED") {
+		t.Fatal("confirmed stop did not restore continuation eligibility", err)
 	}
 	continued, err = service.Execute(ctx, command.Command{Kind: command.AddSessionTurn, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "native-explicit-resume"}, Payload: command.SessionTurnInput{SessionRef: launched.Run.SessionRef, RunRef: continued.Run.Ref, Task: "Explicitly resume the stopped native session."}})
 	if err != nil || continued.Run == nil {
@@ -149,5 +170,43 @@ func TestNativeSessionOwnerComponent(t *testing.T) {
 	}
 	if _, err := service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "native-stale-after-new-writer"}, Payload: payload}); !errors.Is(err, errs.ErrConflict) {
 		t.Fatal("old checkpoint overwrote a newer native writer", err)
+	}
+	lease = claimed.RuntimeItems[0]
+	checkpoint.Generation = 3
+	checkpoint.RelativePath, _ = runtimecontract.NativeSessionExportPath(checkpoint.SessionID, 3)
+	checkpoint.SHA256 = strings.Repeat("f", 64)
+	failure := command.CompleteExecutionInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: lease["generation"].(int64), SafeErrorCode: "RUNTIME_UNAVAILABLE", NativeSession: &checkpoint}
+	failed, err := service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "native-failed-with-checkpoint"}, Payload: failure})
+	if err != nil || failed.Run == nil || failed.Run.State != "FAILED" {
+		t.Fatal("register interrupted turn with a settled checkpoint", err)
+	}
+	var savedGeneration int64
+	if err := pool.QueryRow(ctx, `SELECT storage.content_generation FROM control_plane.session_storage storage
+JOIN control_plane.sessions session ON session.id=storage.session_id
+WHERE session.ref=$1 AND storage.state='LIVE' AND storage.native_writer_lease_ref IS NULL`, launched.Run.SessionRef).Scan(&savedGeneration); err != nil || savedGeneration != 3 {
+		t.Fatalf("interrupted turn lost its checkpoint: generation=%d err=%v", savedGeneration, err)
+	}
+	failedRef := failed.Run.Ref
+	read, err := service.GetRun(ctx, owner, failedRef)
+	if err != nil || read.SessionRef != launched.Run.SessionRef || !slices.Contains(read.NextActions, "ADD_TURN") {
+		t.Fatalf("failed turn with the confirmed checkpoint lost continuation: %v, %v", read.NextActions, err)
+	}
+	read, _, err = service.GetRunGraph(ctx, owner, failedRef)
+	if err != nil || !slices.Contains(read.NextActions, "ADD_TURN") {
+		t.Fatalf("graph lost continuation for the failed turn: %v, %v", read.NextActions, err)
+	}
+	events, _, _, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: failedRef, Limit: 500})
+	if err != nil || !slices.ContainsFunc(events, func(event entity.RunEvent) bool {
+		return event.Delta.Run != nil && event.Delta.Run.State == "FAILED" && slices.Contains(event.Delta.Run.NextActions, "ADD_TURN")
+	}) {
+		t.Fatal("terminal event lost continuation for the failed turn", err)
+	}
+	_, err = service.Execute(ctx, command.Command{Kind: command.AddSessionTurn, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "native-resume-failed"}, Payload: command.SessionTurnInput{SessionRef: launched.Run.SessionRef, RunRef: failedRef, Task: "New instructions after failure."}})
+	if err != nil {
+		t.Fatal("resume the failed turn with a new task", err)
+	}
+	read, err = service.GetRun(ctx, owner, failedRef)
+	if err != nil || slices.Contains(read.NextActions, "ADD_TURN") {
+		t.Fatalf("failed turn remained continuable while a new turn was queued: %v, %v", read.NextActions, err)
 	}
 }

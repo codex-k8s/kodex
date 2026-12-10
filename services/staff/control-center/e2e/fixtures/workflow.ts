@@ -232,7 +232,7 @@ export async function checkWorkflowEditor(
             ? {
                 workflowRef: workflow.ref,
                 stepKey: workflow.steps[0]?.ref,
-                workflowVersionRef: "workflow_published_version",
+                workflowVersionRef: workflow.publishedRevisionRef,
               }
             : {}),
         },

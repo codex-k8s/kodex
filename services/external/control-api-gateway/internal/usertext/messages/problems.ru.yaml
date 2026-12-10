@@ -108,6 +108,8 @@ WORKFLOW_PURPOSE_INVALID:
   other: Введите назначение процесса длиной от 1 до 1 000 символов.
 STATE_CONFLICT:
   other: Действие недоступно в текущем состоянии
+WORKSPACE_SNAPSHOT_FAILED:
+  other: Снимок рабочей области не удалось сохранить. История доступна. Чтобы продолжить работу, откройте новый чат.
 LEGACY_REWORK_SCOPE_UNSUPPORTED:
   other: Доработка поддерживает материалы и не более одного незавершённого чтения одновременно. Дождитесь результата чтения; запись во внешнюю систему, делегирование и запуск процессов здесь недоступны. Используйте процесс SERVER или отмените запуск.
 LEGACY_REWORK_WRITE_REQUIRES_RECONCILIATION:
@@ -210,6 +212,8 @@ PROVIDER_ACCOUNT_CREATED:
   other: Учётная запись модели создана
 PROVIDER_ACCOUNT_UPDATED:
   other: Учётная запись модели обновлена
+PROVIDER_MODEL_OFFER_REVISION:
+  other: Сохранена редакция предложения модели
 AGENT_AVATAR_UPDATED:
   other: Аватар ИИ-сотрудника обновлён
 MANAGED_CONFIGURATION_CHANGED:

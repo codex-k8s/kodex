@@ -61,6 +61,7 @@ const (
 	PlatformQueryService_GetRun_FullMethodName                                        = "/controlplane.v1.PlatformQueryService/GetRun"
 	PlatformQueryService_GetRunGraph_FullMethodName                                   = "/controlplane.v1.PlatformQueryService/GetRunGraph"
 	PlatformQueryService_ListRunEvents_FullMethodName                                 = "/controlplane.v1.PlatformQueryService/ListRunEvents"
+	PlatformQueryService_GetRunModelInputs_FullMethodName                             = "/controlplane.v1.PlatformQueryService/GetRunModelInputs"
 	PlatformQueryService_ListOwnerGates_FullMethodName                                = "/controlplane.v1.PlatformQueryService/ListOwnerGates"
 	PlatformQueryService_ListIntegrationApprovalConsents_FullMethodName               = "/controlplane.v1.PlatformQueryService/ListIntegrationApprovalConsents"
 	PlatformQueryService_GetOwnerGate_FullMethodName                                  = "/controlplane.v1.PlatformQueryService/GetOwnerGate"
@@ -76,6 +77,7 @@ const (
 	PlatformQueryService_ListScheduleRuns_FullMethodName                              = "/controlplane.v1.PlatformQueryService/ListScheduleRuns"
 	PlatformQueryService_PreviewSchedule_FullMethodName                               = "/controlplane.v1.PlatformQueryService/PreviewSchedule"
 	PlatformQueryService_ListProviderAccounts_FullMethodName                          = "/controlplane.v1.PlatformQueryService/ListProviderAccounts"
+	PlatformQueryService_ListProviderModelOffers_FullMethodName                       = "/controlplane.v1.PlatformQueryService/ListProviderModelOffers"
 	PlatformQueryService_GetProviderAccount_FullMethodName                            = "/controlplane.v1.PlatformQueryService/GetProviderAccount"
 	PlatformQueryService_ListProviderAccountBlockers_FullMethodName                   = "/controlplane.v1.PlatformQueryService/ListProviderAccountBlockers"
 	PlatformQueryService_ListIntegrationDefinitions_FullMethodName                    = "/controlplane.v1.PlatformQueryService/ListIntegrationDefinitions"
@@ -88,6 +90,7 @@ const (
 	PlatformQueryService_GetProjectAssistantIntegrationGrantCandidates_FullMethodName = "/controlplane.v1.PlatformQueryService/GetProjectAssistantIntegrationGrantCandidates"
 	PlatformQueryService_GetIntegrationConnection_FullMethodName                      = "/controlplane.v1.PlatformQueryService/GetIntegrationConnection"
 	PlatformQueryService_GetTelegramSubscription_FullMethodName                       = "/controlplane.v1.PlatformQueryService/GetTelegramSubscription"
+	PlatformQueryService_GetMattermostSubscription_FullMethodName                     = "/controlplane.v1.PlatformQueryService/GetMattermostSubscription"
 	PlatformQueryService_GetPersonalTelegramDestination_FullMethodName                = "/controlplane.v1.PlatformQueryService/GetPersonalTelegramDestination"
 	PlatformQueryService_ListInteractionDeliveries_FullMethodName                     = "/controlplane.v1.PlatformQueryService/ListInteractionDeliveries"
 	PlatformQueryService_GetAdministration_FullMethodName                             = "/controlplane.v1.PlatformQueryService/GetAdministration"
@@ -179,6 +182,7 @@ type PlatformQueryServiceClient interface {
 	GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error)
 	GetRunGraph(ctx context.Context, in *GetRunGraphRequest, opts ...grpc.CallOption) (*GetRunGraphResponse, error)
 	ListRunEvents(ctx context.Context, in *ListRunEventsRequest, opts ...grpc.CallOption) (*ListRunEventsResponse, error)
+	GetRunModelInputs(ctx context.Context, in *GetRunModelInputsRequest, opts ...grpc.CallOption) (*GetRunModelInputsResponse, error)
 	ListOwnerGates(ctx context.Context, in *ListOwnerGatesRequest, opts ...grpc.CallOption) (*ListOwnerGatesResponse, error)
 	ListIntegrationApprovalConsents(ctx context.Context, in *ListIntegrationApprovalConsentsRequest, opts ...grpc.CallOption) (*ListIntegrationApprovalConsentsResponse, error)
 	GetOwnerGate(ctx context.Context, in *GetOwnerGateRequest, opts ...grpc.CallOption) (*GetOwnerGateResponse, error)
@@ -194,6 +198,7 @@ type PlatformQueryServiceClient interface {
 	ListScheduleRuns(ctx context.Context, in *ListScheduleRunsRequest, opts ...grpc.CallOption) (*ListScheduleRunsResponse, error)
 	PreviewSchedule(ctx context.Context, in *PreviewScheduleRequest, opts ...grpc.CallOption) (*PreviewScheduleResponse, error)
 	ListProviderAccounts(ctx context.Context, in *ListProviderAccountsRequest, opts ...grpc.CallOption) (*ListProviderAccountsResponse, error)
+	ListProviderModelOffers(ctx context.Context, in *ListProviderModelOffersRequest, opts ...grpc.CallOption) (*ListProviderModelOffersResponse, error)
 	GetProviderAccount(ctx context.Context, in *GetProviderAccountRequest, opts ...grpc.CallOption) (*GetProviderAccountResponse, error)
 	ListProviderAccountBlockers(ctx context.Context, in *ListProviderAccountBlockersRequest, opts ...grpc.CallOption) (*ListProviderAccountBlockersResponse, error)
 	ListIntegrationDefinitions(ctx context.Context, in *ListIntegrationDefinitionsRequest, opts ...grpc.CallOption) (*ListIntegrationDefinitionsResponse, error)
@@ -207,6 +212,7 @@ type PlatformQueryServiceClient interface {
 	GetProjectAssistantIntegrationGrantCandidates(ctx context.Context, in *GetProjectAssistantIntegrationGrantCandidatesRequest, opts ...grpc.CallOption) (*GetProjectAssistantIntegrationGrantCandidatesResponse, error)
 	GetIntegrationConnection(ctx context.Context, in *GetIntegrationConnectionRequest, opts ...grpc.CallOption) (*GetIntegrationConnectionResponse, error)
 	GetTelegramSubscription(ctx context.Context, in *GetTelegramSubscriptionRequest, opts ...grpc.CallOption) (*GetTelegramSubscriptionResponse, error)
+	GetMattermostSubscription(ctx context.Context, in *GetMattermostSubscriptionRequest, opts ...grpc.CallOption) (*GetMattermostSubscriptionResponse, error)
 	GetPersonalTelegramDestination(ctx context.Context, in *GetPersonalTelegramDestinationRequest, opts ...grpc.CallOption) (*GetPersonalTelegramDestinationResponse, error)
 	ListInteractionDeliveries(ctx context.Context, in *ListInteractionDeliveriesRequest, opts ...grpc.CallOption) (*ListInteractionDeliveriesResponse, error)
 	GetAdministration(ctx context.Context, in *GetAdministrationRequest, opts ...grpc.CallOption) (*GetAdministrationResponse, error)
@@ -678,6 +684,16 @@ func (c *platformQueryServiceClient) ListRunEvents(ctx context.Context, in *List
 	return out, nil
 }
 
+func (c *platformQueryServiceClient) GetRunModelInputs(ctx context.Context, in *GetRunModelInputsRequest, opts ...grpc.CallOption) (*GetRunModelInputsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetRunModelInputsResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_GetRunModelInputs_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *platformQueryServiceClient) ListOwnerGates(ctx context.Context, in *ListOwnerGatesRequest, opts ...grpc.CallOption) (*ListOwnerGatesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListOwnerGatesResponse)
@@ -828,6 +844,16 @@ func (c *platformQueryServiceClient) ListProviderAccounts(ctx context.Context, i
 	return out, nil
 }
 
+func (c *platformQueryServiceClient) ListProviderModelOffers(ctx context.Context, in *ListProviderModelOffersRequest, opts ...grpc.CallOption) (*ListProviderModelOffersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListProviderModelOffersResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_ListProviderModelOffers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *platformQueryServiceClient) GetProviderAccount(ctx context.Context, in *GetProviderAccountRequest, opts ...grpc.CallOption) (*GetProviderAccountResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetProviderAccountResponse)
@@ -942,6 +968,16 @@ func (c *platformQueryServiceClient) GetTelegramSubscription(ctx context.Context
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetTelegramSubscriptionResponse)
 	err := c.cc.Invoke(ctx, PlatformQueryService_GetTelegramSubscription_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformQueryServiceClient) GetMattermostSubscription(ctx context.Context, in *GetMattermostSubscriptionRequest, opts ...grpc.CallOption) (*GetMattermostSubscriptionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetMattermostSubscriptionResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_GetMattermostSubscription_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1397,6 +1433,7 @@ type PlatformQueryServiceServer interface {
 	GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error)
 	GetRunGraph(context.Context, *GetRunGraphRequest) (*GetRunGraphResponse, error)
 	ListRunEvents(context.Context, *ListRunEventsRequest) (*ListRunEventsResponse, error)
+	GetRunModelInputs(context.Context, *GetRunModelInputsRequest) (*GetRunModelInputsResponse, error)
 	ListOwnerGates(context.Context, *ListOwnerGatesRequest) (*ListOwnerGatesResponse, error)
 	ListIntegrationApprovalConsents(context.Context, *ListIntegrationApprovalConsentsRequest) (*ListIntegrationApprovalConsentsResponse, error)
 	GetOwnerGate(context.Context, *GetOwnerGateRequest) (*GetOwnerGateResponse, error)
@@ -1412,6 +1449,7 @@ type PlatformQueryServiceServer interface {
 	ListScheduleRuns(context.Context, *ListScheduleRunsRequest) (*ListScheduleRunsResponse, error)
 	PreviewSchedule(context.Context, *PreviewScheduleRequest) (*PreviewScheduleResponse, error)
 	ListProviderAccounts(context.Context, *ListProviderAccountsRequest) (*ListProviderAccountsResponse, error)
+	ListProviderModelOffers(context.Context, *ListProviderModelOffersRequest) (*ListProviderModelOffersResponse, error)
 	GetProviderAccount(context.Context, *GetProviderAccountRequest) (*GetProviderAccountResponse, error)
 	ListProviderAccountBlockers(context.Context, *ListProviderAccountBlockersRequest) (*ListProviderAccountBlockersResponse, error)
 	ListIntegrationDefinitions(context.Context, *ListIntegrationDefinitionsRequest) (*ListIntegrationDefinitionsResponse, error)
@@ -1425,6 +1463,7 @@ type PlatformQueryServiceServer interface {
 	GetProjectAssistantIntegrationGrantCandidates(context.Context, *GetProjectAssistantIntegrationGrantCandidatesRequest) (*GetProjectAssistantIntegrationGrantCandidatesResponse, error)
 	GetIntegrationConnection(context.Context, *GetIntegrationConnectionRequest) (*GetIntegrationConnectionResponse, error)
 	GetTelegramSubscription(context.Context, *GetTelegramSubscriptionRequest) (*GetTelegramSubscriptionResponse, error)
+	GetMattermostSubscription(context.Context, *GetMattermostSubscriptionRequest) (*GetMattermostSubscriptionResponse, error)
 	GetPersonalTelegramDestination(context.Context, *GetPersonalTelegramDestinationRequest) (*GetPersonalTelegramDestinationResponse, error)
 	ListInteractionDeliveries(context.Context, *ListInteractionDeliveriesRequest) (*ListInteractionDeliveriesResponse, error)
 	GetAdministration(context.Context, *GetAdministrationRequest) (*GetAdministrationResponse, error)
@@ -1602,6 +1641,9 @@ func (UnimplementedPlatformQueryServiceServer) GetRunGraph(context.Context, *Get
 func (UnimplementedPlatformQueryServiceServer) ListRunEvents(context.Context, *ListRunEventsRequest) (*ListRunEventsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRunEvents not implemented")
 }
+func (UnimplementedPlatformQueryServiceServer) GetRunModelInputs(context.Context, *GetRunModelInputsRequest) (*GetRunModelInputsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRunModelInputs not implemented")
+}
 func (UnimplementedPlatformQueryServiceServer) ListOwnerGates(context.Context, *ListOwnerGatesRequest) (*ListOwnerGatesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListOwnerGates not implemented")
 }
@@ -1647,6 +1689,9 @@ func (UnimplementedPlatformQueryServiceServer) PreviewSchedule(context.Context, 
 func (UnimplementedPlatformQueryServiceServer) ListProviderAccounts(context.Context, *ListProviderAccountsRequest) (*ListProviderAccountsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListProviderAccounts not implemented")
 }
+func (UnimplementedPlatformQueryServiceServer) ListProviderModelOffers(context.Context, *ListProviderModelOffersRequest) (*ListProviderModelOffersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListProviderModelOffers not implemented")
+}
 func (UnimplementedPlatformQueryServiceServer) GetProviderAccount(context.Context, *GetProviderAccountRequest) (*GetProviderAccountResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetProviderAccount not implemented")
 }
@@ -1682,6 +1727,9 @@ func (UnimplementedPlatformQueryServiceServer) GetIntegrationConnection(context.
 }
 func (UnimplementedPlatformQueryServiceServer) GetTelegramSubscription(context.Context, *GetTelegramSubscriptionRequest) (*GetTelegramSubscriptionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetTelegramSubscription not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) GetMattermostSubscription(context.Context, *GetMattermostSubscriptionRequest) (*GetMattermostSubscriptionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMattermostSubscription not implemented")
 }
 func (UnimplementedPlatformQueryServiceServer) GetPersonalTelegramDestination(context.Context, *GetPersonalTelegramDestinationRequest) (*GetPersonalTelegramDestinationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetPersonalTelegramDestination not implemented")
@@ -2580,6 +2628,24 @@ func _PlatformQueryService_ListRunEvents_Handler(srv interface{}, ctx context.Co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformQueryService_GetRunModelInputs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetRunModelInputsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).GetRunModelInputs(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_GetRunModelInputs_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).GetRunModelInputs(ctx, req.(*GetRunModelInputsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PlatformQueryService_ListOwnerGates_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListOwnerGatesRequest)
 	if err := dec(in); err != nil {
@@ -2850,6 +2916,24 @@ func _PlatformQueryService_ListProviderAccounts_Handler(srv interface{}, ctx con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformQueryService_ListProviderModelOffers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListProviderModelOffersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).ListProviderModelOffers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_ListProviderModelOffers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).ListProviderModelOffers(ctx, req.(*ListProviderModelOffersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PlatformQueryService_GetProviderAccount_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetProviderAccountRequest)
 	if err := dec(in); err != nil {
@@ -3062,6 +3146,24 @@ func _PlatformQueryService_GetTelegramSubscription_Handler(srv interface{}, ctx 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(PlatformQueryServiceServer).GetTelegramSubscription(ctx, req.(*GetTelegramSubscriptionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformQueryService_GetMattermostSubscription_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMattermostSubscriptionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).GetMattermostSubscription(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_GetMattermostSubscription_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).GetMattermostSubscription(ctx, req.(*GetMattermostSubscriptionRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -3962,6 +4064,10 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _PlatformQueryService_ListRunEvents_Handler,
 		},
 		{
+			MethodName: "GetRunModelInputs",
+			Handler:    _PlatformQueryService_GetRunModelInputs_Handler,
+		},
+		{
 			MethodName: "ListOwnerGates",
 			Handler:    _PlatformQueryService_ListOwnerGates_Handler,
 		},
@@ -4022,6 +4128,10 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _PlatformQueryService_ListProviderAccounts_Handler,
 		},
 		{
+			MethodName: "ListProviderModelOffers",
+			Handler:    _PlatformQueryService_ListProviderModelOffers_Handler,
+		},
+		{
 			MethodName: "GetProviderAccount",
 			Handler:    _PlatformQueryService_GetProviderAccount_Handler,
 		},
@@ -4068,6 +4178,10 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetTelegramSubscription",
 			Handler:    _PlatformQueryService_GetTelegramSubscription_Handler,
+		},
+		{
+			MethodName: "GetMattermostSubscription",
+			Handler:    _PlatformQueryService_GetMattermostSubscription_Handler,
 		},
 		{
 			MethodName: "GetPersonalTelegramDestination",
@@ -4347,6 +4461,8 @@ const (
 	PlatformCommandService_ArchiveSchedule_FullMethodName                            = "/controlplane.v1.PlatformCommandService/ArchiveSchedule"
 	PlatformCommandService_DeleteSchedule_FullMethodName                             = "/controlplane.v1.PlatformCommandService/DeleteSchedule"
 	PlatformCommandService_CreateProviderAccount_FullMethodName                      = "/controlplane.v1.PlatformCommandService/CreateProviderAccount"
+	PlatformCommandService_CreateProviderModelOffer_FullMethodName                   = "/controlplane.v1.PlatformCommandService/CreateProviderModelOffer"
+	PlatformCommandService_UpdateProviderModelOffer_FullMethodName                   = "/controlplane.v1.PlatformCommandService/UpdateProviderModelOffer"
 	PlatformCommandService_StartProviderAccountDeviceAuthorization_FullMethodName    = "/controlplane.v1.PlatformCommandService/StartProviderAccountDeviceAuthorization"
 	PlatformCommandService_AuthorizeProviderAccountAPIKey_FullMethodName             = "/controlplane.v1.PlatformCommandService/AuthorizeProviderAccountAPIKey"
 	PlatformCommandService_RefreshProviderAccountAuthorization_FullMethodName        = "/controlplane.v1.PlatformCommandService/RefreshProviderAccountAuthorization"
@@ -4361,6 +4477,7 @@ const (
 	PlatformCommandService_UpdateIntegrationConnection_FullMethodName                = "/controlplane.v1.PlatformCommandService/UpdateIntegrationConnection"
 	PlatformCommandService_SetIntegrationOperationApprovals_FullMethodName           = "/controlplane.v1.PlatformCommandService/SetIntegrationOperationApprovals"
 	PlatformCommandService_ConfigureTelegramSubscription_FullMethodName              = "/controlplane.v1.PlatformCommandService/ConfigureTelegramSubscription"
+	PlatformCommandService_ConfigureMattermostSubscription_FullMethodName            = "/controlplane.v1.PlatformCommandService/ConfigureMattermostSubscription"
 	PlatformCommandService_ConfigurePersonalTelegramDestination_FullMethodName       = "/controlplane.v1.PlatformCommandService/ConfigurePersonalTelegramDestination"
 	PlatformCommandService_RevokePersonalTelegramDestination_FullMethodName          = "/controlplane.v1.PlatformCommandService/RevokePersonalTelegramDestination"
 	PlatformCommandService_DeleteIntegrationConnection_FullMethodName                = "/controlplane.v1.PlatformCommandService/DeleteIntegrationConnection"
@@ -4548,6 +4665,8 @@ type PlatformCommandServiceClient interface {
 	ArchiveSchedule(ctx context.Context, in *ArchiveScheduleRequest, opts ...grpc.CallOption) (*ArchiveScheduleResponse, error)
 	DeleteSchedule(ctx context.Context, in *DeleteScheduleRequest, opts ...grpc.CallOption) (*DeleteScheduleResponse, error)
 	CreateProviderAccount(ctx context.Context, in *CreateProviderAccountRequest, opts ...grpc.CallOption) (*CreateProviderAccountResponse, error)
+	CreateProviderModelOffer(ctx context.Context, in *CreateProviderModelOfferRequest, opts ...grpc.CallOption) (*CreateProviderModelOfferResponse, error)
+	UpdateProviderModelOffer(ctx context.Context, in *UpdateProviderModelOfferRequest, opts ...grpc.CallOption) (*UpdateProviderModelOfferResponse, error)
 	StartProviderAccountDeviceAuthorization(ctx context.Context, in *StartProviderAccountDeviceAuthorizationRequest, opts ...grpc.CallOption) (*StartProviderAccountDeviceAuthorizationResponse, error)
 	AuthorizeProviderAccountAPIKey(ctx context.Context, in *AuthorizeProviderAccountAPIKeyRequest, opts ...grpc.CallOption) (*AuthorizeProviderAccountAPIKeyResponse, error)
 	RefreshProviderAccountAuthorization(ctx context.Context, in *RefreshProviderAccountAuthorizationRequest, opts ...grpc.CallOption) (*RefreshProviderAccountAuthorizationResponse, error)
@@ -4562,6 +4681,7 @@ type PlatformCommandServiceClient interface {
 	UpdateIntegrationConnection(ctx context.Context, in *UpdateIntegrationConnectionRequest, opts ...grpc.CallOption) (*UpdateIntegrationConnectionResponse, error)
 	SetIntegrationOperationApprovals(ctx context.Context, in *SetIntegrationOperationApprovalsRequest, opts ...grpc.CallOption) (*SetIntegrationOperationApprovalsResponse, error)
 	ConfigureTelegramSubscription(ctx context.Context, in *ConfigureTelegramSubscriptionRequest, opts ...grpc.CallOption) (*ConfigureTelegramSubscriptionResponse, error)
+	ConfigureMattermostSubscription(ctx context.Context, in *ConfigureMattermostSubscriptionRequest, opts ...grpc.CallOption) (*ConfigureMattermostSubscriptionResponse, error)
 	ConfigurePersonalTelegramDestination(ctx context.Context, in *ConfigurePersonalTelegramDestinationRequest, opts ...grpc.CallOption) (*ConfigurePersonalTelegramDestinationResponse, error)
 	RevokePersonalTelegramDestination(ctx context.Context, in *RevokePersonalTelegramDestinationRequest, opts ...grpc.CallOption) (*RevokePersonalTelegramDestinationResponse, error)
 	DeleteIntegrationConnection(ctx context.Context, in *DeleteIntegrationConnectionRequest, opts ...grpc.CallOption) (*DeleteIntegrationConnectionResponse, error)
@@ -5783,6 +5903,26 @@ func (c *platformCommandServiceClient) CreateProviderAccount(ctx context.Context
 	return out, nil
 }
 
+func (c *platformCommandServiceClient) CreateProviderModelOffer(ctx context.Context, in *CreateProviderModelOfferRequest, opts ...grpc.CallOption) (*CreateProviderModelOfferResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateProviderModelOfferResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_CreateProviderModelOffer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) UpdateProviderModelOffer(ctx context.Context, in *UpdateProviderModelOfferRequest, opts ...grpc.CallOption) (*UpdateProviderModelOfferResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateProviderModelOfferResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_UpdateProviderModelOffer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *platformCommandServiceClient) StartProviderAccountDeviceAuthorization(ctx context.Context, in *StartProviderAccountDeviceAuthorizationRequest, opts ...grpc.CallOption) (*StartProviderAccountDeviceAuthorizationResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(StartProviderAccountDeviceAuthorizationResponse)
@@ -5917,6 +6057,16 @@ func (c *platformCommandServiceClient) ConfigureTelegramSubscription(ctx context
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ConfigureTelegramSubscriptionResponse)
 	err := c.cc.Invoke(ctx, PlatformCommandService_ConfigureTelegramSubscription_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) ConfigureMattermostSubscription(ctx context.Context, in *ConfigureMattermostSubscriptionRequest, opts ...grpc.CallOption) (*ConfigureMattermostSubscriptionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConfigureMattermostSubscriptionResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_ConfigureMattermostSubscription_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -6675,6 +6825,8 @@ type PlatformCommandServiceServer interface {
 	ArchiveSchedule(context.Context, *ArchiveScheduleRequest) (*ArchiveScheduleResponse, error)
 	DeleteSchedule(context.Context, *DeleteScheduleRequest) (*DeleteScheduleResponse, error)
 	CreateProviderAccount(context.Context, *CreateProviderAccountRequest) (*CreateProviderAccountResponse, error)
+	CreateProviderModelOffer(context.Context, *CreateProviderModelOfferRequest) (*CreateProviderModelOfferResponse, error)
+	UpdateProviderModelOffer(context.Context, *UpdateProviderModelOfferRequest) (*UpdateProviderModelOfferResponse, error)
 	StartProviderAccountDeviceAuthorization(context.Context, *StartProviderAccountDeviceAuthorizationRequest) (*StartProviderAccountDeviceAuthorizationResponse, error)
 	AuthorizeProviderAccountAPIKey(context.Context, *AuthorizeProviderAccountAPIKeyRequest) (*AuthorizeProviderAccountAPIKeyResponse, error)
 	RefreshProviderAccountAuthorization(context.Context, *RefreshProviderAccountAuthorizationRequest) (*RefreshProviderAccountAuthorizationResponse, error)
@@ -6689,6 +6841,7 @@ type PlatformCommandServiceServer interface {
 	UpdateIntegrationConnection(context.Context, *UpdateIntegrationConnectionRequest) (*UpdateIntegrationConnectionResponse, error)
 	SetIntegrationOperationApprovals(context.Context, *SetIntegrationOperationApprovalsRequest) (*SetIntegrationOperationApprovalsResponse, error)
 	ConfigureTelegramSubscription(context.Context, *ConfigureTelegramSubscriptionRequest) (*ConfigureTelegramSubscriptionResponse, error)
+	ConfigureMattermostSubscription(context.Context, *ConfigureMattermostSubscriptionRequest) (*ConfigureMattermostSubscriptionResponse, error)
 	ConfigurePersonalTelegramDestination(context.Context, *ConfigurePersonalTelegramDestinationRequest) (*ConfigurePersonalTelegramDestinationResponse, error)
 	RevokePersonalTelegramDestination(context.Context, *RevokePersonalTelegramDestinationRequest) (*RevokePersonalTelegramDestinationResponse, error)
 	DeleteIntegrationConnection(context.Context, *DeleteIntegrationConnectionRequest) (*DeleteIntegrationConnectionResponse, error)
@@ -7099,6 +7252,12 @@ func (UnimplementedPlatformCommandServiceServer) DeleteSchedule(context.Context,
 func (UnimplementedPlatformCommandServiceServer) CreateProviderAccount(context.Context, *CreateProviderAccountRequest) (*CreateProviderAccountResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateProviderAccount not implemented")
 }
+func (UnimplementedPlatformCommandServiceServer) CreateProviderModelOffer(context.Context, *CreateProviderModelOfferRequest) (*CreateProviderModelOfferResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateProviderModelOffer not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) UpdateProviderModelOffer(context.Context, *UpdateProviderModelOfferRequest) (*UpdateProviderModelOfferResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateProviderModelOffer not implemented")
+}
 func (UnimplementedPlatformCommandServiceServer) StartProviderAccountDeviceAuthorization(context.Context, *StartProviderAccountDeviceAuthorizationRequest) (*StartProviderAccountDeviceAuthorizationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method StartProviderAccountDeviceAuthorization not implemented")
 }
@@ -7140,6 +7299,9 @@ func (UnimplementedPlatformCommandServiceServer) SetIntegrationOperationApproval
 }
 func (UnimplementedPlatformCommandServiceServer) ConfigureTelegramSubscription(context.Context, *ConfigureTelegramSubscriptionRequest) (*ConfigureTelegramSubscriptionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ConfigureTelegramSubscription not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) ConfigureMattermostSubscription(context.Context, *ConfigureMattermostSubscriptionRequest) (*ConfigureMattermostSubscriptionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ConfigureMattermostSubscription not implemented")
 }
 func (UnimplementedPlatformCommandServiceServer) ConfigurePersonalTelegramDestination(context.Context, *ConfigurePersonalTelegramDestinationRequest) (*ConfigurePersonalTelegramDestinationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ConfigurePersonalTelegramDestination not implemented")
@@ -9321,6 +9483,42 @@ func _PlatformCommandService_CreateProviderAccount_Handler(srv interface{}, ctx 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformCommandService_CreateProviderModelOffer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateProviderModelOfferRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).CreateProviderModelOffer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_CreateProviderModelOffer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).CreateProviderModelOffer(ctx, req.(*CreateProviderModelOfferRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_UpdateProviderModelOffer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateProviderModelOfferRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).UpdateProviderModelOffer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_UpdateProviderModelOffer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).UpdateProviderModelOffer(ctx, req.(*UpdateProviderModelOfferRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PlatformCommandService_StartProviderAccountDeviceAuthorization_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(StartProviderAccountDeviceAuthorizationRequest)
 	if err := dec(in); err != nil {
@@ -9569,6 +9767,24 @@ func _PlatformCommandService_ConfigureTelegramSubscription_Handler(srv interface
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(PlatformCommandServiceServer).ConfigureTelegramSubscription(ctx, req.(*ConfigureTelegramSubscriptionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_ConfigureMattermostSubscription_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConfigureMattermostSubscriptionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).ConfigureMattermostSubscription(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_ConfigureMattermostSubscription_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).ConfigureMattermostSubscription(ctx, req.(*ConfigureMattermostSubscriptionRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -11143,6 +11359,14 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _PlatformCommandService_CreateProviderAccount_Handler,
 		},
 		{
+			MethodName: "CreateProviderModelOffer",
+			Handler:    _PlatformCommandService_CreateProviderModelOffer_Handler,
+		},
+		{
+			MethodName: "UpdateProviderModelOffer",
+			Handler:    _PlatformCommandService_UpdateProviderModelOffer_Handler,
+		},
+		{
 			MethodName: "StartProviderAccountDeviceAuthorization",
 			Handler:    _PlatformCommandService_StartProviderAccountDeviceAuthorization_Handler,
 		},
@@ -11197,6 +11421,10 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ConfigureTelegramSubscription",
 			Handler:    _PlatformCommandService_ConfigureTelegramSubscription_Handler,
+		},
+		{
+			MethodName: "ConfigureMattermostSubscription",
+			Handler:    _PlatformCommandService_ConfigureMattermostSubscription_Handler,
 		},
 		{
 			MethodName: "ConfigurePersonalTelegramDestination",
@@ -13734,6 +13962,7 @@ const (
 	RuntimeWorkService_RenewExecution_FullMethodName                                  = "/controlplane.v1.RuntimeWorkService/RenewExecution"
 	RuntimeWorkService_ClaimSessionDelivery_FullMethodName                            = "/controlplane.v1.RuntimeWorkService/ClaimSessionDelivery"
 	RuntimeWorkService_AuthorizeSessionDeliveries_FullMethodName                      = "/controlplane.v1.RuntimeWorkService/AuthorizeSessionDeliveries"
+	RuntimeWorkService_AuthorizeRuntimeWebRead_FullMethodName                         = "/controlplane.v1.RuntimeWorkService/AuthorizeRuntimeWebRead"
 	RuntimeWorkService_RecordSessionDelivery_FullMethodName                           = "/controlplane.v1.RuntimeWorkService/RecordSessionDelivery"
 	RuntimeWorkService_ReportExecutionProgress_FullMethodName                         = "/controlplane.v1.RuntimeWorkService/ReportExecutionProgress"
 	RuntimeWorkService_CommitProviderCredentialRefresh_FullMethodName                 = "/controlplane.v1.RuntimeWorkService/CommitProviderCredentialRefresh"
@@ -13790,6 +14019,7 @@ type RuntimeWorkServiceClient interface {
 	RenewExecution(ctx context.Context, in *RenewExecutionRequest, opts ...grpc.CallOption) (*RenewExecutionResponse, error)
 	ClaimSessionDelivery(ctx context.Context, in *ClaimSessionDeliveryRequest, opts ...grpc.CallOption) (*ClaimSessionDeliveryResponse, error)
 	AuthorizeSessionDeliveries(ctx context.Context, in *AuthorizeSessionDeliveriesRequest, opts ...grpc.CallOption) (*AuthorizeSessionDeliveriesResponse, error)
+	AuthorizeRuntimeWebRead(ctx context.Context, in *AuthorizeRuntimeWebReadRequest, opts ...grpc.CallOption) (*AuthorizeRuntimeWebReadResponse, error)
 	RecordSessionDelivery(ctx context.Context, in *RecordSessionDeliveryRequest, opts ...grpc.CallOption) (*RecordSessionDeliveryResponse, error)
 	ReportExecutionProgress(ctx context.Context, in *ReportExecutionProgressRequest, opts ...grpc.CallOption) (*ReportExecutionProgressResponse, error)
 	CommitProviderCredentialRefresh(ctx context.Context, in *CommitProviderCredentialRefreshRequest, opts ...grpc.CallOption) (*CommitProviderCredentialRefreshResponse, error)
@@ -14002,6 +14232,16 @@ func (c *runtimeWorkServiceClient) AuthorizeSessionDeliveries(ctx context.Contex
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AuthorizeSessionDeliveriesResponse)
 	err := c.cc.Invoke(ctx, RuntimeWorkService_AuthorizeSessionDeliveries_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeWorkServiceClient) AuthorizeRuntimeWebRead(ctx context.Context, in *AuthorizeRuntimeWebReadRequest, opts ...grpc.CallOption) (*AuthorizeRuntimeWebReadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AuthorizeRuntimeWebReadResponse)
+	err := c.cc.Invoke(ctx, RuntimeWorkService_AuthorizeRuntimeWebRead_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -14314,6 +14554,7 @@ type RuntimeWorkServiceServer interface {
 	RenewExecution(context.Context, *RenewExecutionRequest) (*RenewExecutionResponse, error)
 	ClaimSessionDelivery(context.Context, *ClaimSessionDeliveryRequest) (*ClaimSessionDeliveryResponse, error)
 	AuthorizeSessionDeliveries(context.Context, *AuthorizeSessionDeliveriesRequest) (*AuthorizeSessionDeliveriesResponse, error)
+	AuthorizeRuntimeWebRead(context.Context, *AuthorizeRuntimeWebReadRequest) (*AuthorizeRuntimeWebReadResponse, error)
 	RecordSessionDelivery(context.Context, *RecordSessionDeliveryRequest) (*RecordSessionDeliveryResponse, error)
 	ReportExecutionProgress(context.Context, *ReportExecutionProgressRequest) (*ReportExecutionProgressResponse, error)
 	CommitProviderCredentialRefresh(context.Context, *CommitProviderCredentialRefreshRequest) (*CommitProviderCredentialRefreshResponse, error)
@@ -14410,6 +14651,9 @@ func (UnimplementedRuntimeWorkServiceServer) ClaimSessionDelivery(context.Contex
 }
 func (UnimplementedRuntimeWorkServiceServer) AuthorizeSessionDeliveries(context.Context, *AuthorizeSessionDeliveriesRequest) (*AuthorizeSessionDeliveriesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AuthorizeSessionDeliveries not implemented")
+}
+func (UnimplementedRuntimeWorkServiceServer) AuthorizeRuntimeWebRead(context.Context, *AuthorizeRuntimeWebReadRequest) (*AuthorizeRuntimeWebReadResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AuthorizeRuntimeWebRead not implemented")
 }
 func (UnimplementedRuntimeWorkServiceServer) RecordSessionDelivery(context.Context, *RecordSessionDeliveryRequest) (*RecordSessionDeliveryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RecordSessionDelivery not implemented")
@@ -14793,6 +15037,24 @@ func _RuntimeWorkService_AuthorizeSessionDeliveries_Handler(srv interface{}, ctx
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(RuntimeWorkServiceServer).AuthorizeSessionDeliveries(ctx, req.(*AuthorizeSessionDeliveriesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeWorkService_AuthorizeRuntimeWebRead_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AuthorizeRuntimeWebReadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeWorkServiceServer).AuthorizeRuntimeWebRead(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeWorkService_AuthorizeRuntimeWebRead_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeWorkServiceServer).AuthorizeRuntimeWebRead(ctx, req.(*AuthorizeRuntimeWebReadRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -15367,6 +15629,10 @@ var RuntimeWorkService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AuthorizeSessionDeliveries",
 			Handler:    _RuntimeWorkService_AuthorizeSessionDeliveries_Handler,
+		},
+		{
+			MethodName: "AuthorizeRuntimeWebRead",
+			Handler:    _RuntimeWorkService_AuthorizeRuntimeWebRead_Handler,
 		},
 		{
 			MethodName: "RecordSessionDelivery",

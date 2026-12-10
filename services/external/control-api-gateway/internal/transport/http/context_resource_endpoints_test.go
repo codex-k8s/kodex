@@ -391,6 +391,66 @@ func TestContextResourceNewDraftOCCAndBodyMapping(t *testing.T) {
 	}
 }
 
+// TestContextSkillBundleBashSourceHTTP verifies that draft creation forwards the immutable script
+// reference and both the command response and GET return the exact path and owner metadata.
+// TestContextSkillBundleBashSourceHTTP проверяет передачу неизменяемой ссылки скрипта при создании
+// черновика и возврат точного пути и метаданных владельца в ответе команды и GET.
+func TestContextSkillBundleBashSourceHTTP(t *testing.T) {
+	const scriptPath = "scripts/verify.sh"
+	const artifactRef = "art_scriptfixture01"
+	const specification = `{"specification":{"name":"Fixture skill","description":"Fixture","files":[{"path":"SKILL.md","artifactRef":"art_fixture01","artifactRevision":2},{"path":"scripts/verify.sh","artifactRef":"art_scriptfixture01","artifactRevision":3}]}}`
+	digest := "sha256:" + strings.Repeat("c", 64)
+	for _, route := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{http.MethodPost, "/api/v1/projects/prj_fixture01/skill-bundle-drafts", specification, http.StatusCreated},
+		{http.MethodGet, "/api/v1/skill-bundles/skl_fixture01", "", http.StatusOK},
+	} {
+		t.Run(route.method, func(t *testing.T) {
+			client := &contextRPCRecorder{corrupt: func(response proto.Message) {
+				var bundle *controlplanev1.SkillBundle
+				switch reply := response.(type) {
+				case *controlplanev1.CreateSkillBundleDraftResponse:
+					bundle = reply.GetBundle()
+				case *controlplanev1.GetSkillBundleResponse:
+					bundle = reply.GetBundle()
+				default:
+					t.Fatal("unexpected skill bundle RPC response")
+				}
+				bundle.DraftRevision.Files = append(bundle.DraftRevision.Files, &controlplanev1.SkillBundleFile{
+					Path: scriptPath, ArtifactRef: artifactRef, ArtifactRevision: 3, Digest: digest, SizeBytes: 40,
+				})
+			}}
+			w := httptest.NewRecorder()
+			r := managedTestRequest(route.method, route.path, route.body)
+			r.Header.Del("If-Match")
+			contextHandler(client).ServeHTTP(w, r)
+			if w.Code != route.status {
+				t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+			}
+			if route.method == http.MethodPost {
+				request, ok := client.request.(*controlplanev1.CreateSkillBundleDraftRequest)
+				if !ok || len(request.GetSpecification().GetFiles()) != 2 {
+					t.Fatal("create did not forward the typed manifest")
+				}
+				script := request.GetSpecification().GetFiles()[1]
+				if script.GetPath() != scriptPath || script.GetArtifactRef() != artifactRef || script.GetArtifactRevision() != 3 {
+					t.Fatal("create changed the script path or immutable artifact reference")
+				}
+			}
+			var bundle generated.SkillBundle
+			if err := json.Unmarshal(w.Body.Bytes(), &bundle); err != nil || bundle.DraftRevision == nil || len(bundle.DraftRevision.Files) != 2 {
+				t.Fatalf("missing typed skill draft: %v", err)
+			}
+			script := bundle.DraftRevision.Files[1]
+			if script.Path != scriptPath || script.ArtifactRef != artifactRef || script.ArtifactRevision != 3 || script.Digest != digest || script.SizeBytes != 40 {
+				t.Fatal("gateway changed the owner's script metadata")
+			}
+		})
+	}
+}
+
 // TestContextMemoryTitleUsesUnicodeCharacters covers the same160-rune title
 // limit in command input and read projection without truncating accepted text.
 // TestContextMemoryTitleUsesUnicodeCharacters проверяет предел title160 символов

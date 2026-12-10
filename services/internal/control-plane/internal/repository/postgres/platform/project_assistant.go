@@ -330,6 +330,10 @@ func (repository *Repository) constrainAssistantPlanScope(ctx context.Context, t
 		if operation.Type == prepareAgentRuntimeConfiguration && (assistant.Scope != "PROJECT" || assistant.ProjectRef == "" || assistantString(operation.Parameters, "projectRef") != assistant.ProjectRef) {
 			return errs.ErrForbidden
 		}
+		if operation.Type == createProjectAssistantMemoryNote && (len(operations) != 1 || assistant.Scope != "PROJECT" || assistant.ProjectRef == "" ||
+			assistantString(operation.Parameters, "projectRef") != assistant.ProjectRef || assistantString(operation.Parameters, "agentRef") != assistant.Ref) {
+			return errs.ErrForbidden
+		}
 	}
 	if assistant.Scope != "PROJECT" {
 		return nil

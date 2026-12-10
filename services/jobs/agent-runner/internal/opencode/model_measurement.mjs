@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
+import { publishModelInputSnapshot } from "./model_input_snapshot.mjs";
 
 // Измерение выполняется на actual fetch, включая SDK retry. В памяти остаётся лишь ограниченный SSE frame;
 // поток передаётся без изменения bytes, без tee и без чтения следующего chunk до запроса consumer.
-export async function measuredModelRequest(send, input, init, api, phase) {
+export async function measuredModelRequest(send, input, init, api, phase, body, kind) {
   const endpoint = process.env.KODEX_MODEL_MEASUREMENT_URL;
   if (!endpoint) return send(input, init);
   const target = new URL(endpoint);
@@ -15,8 +16,9 @@ export async function measuredModelRequest(send, input, init, api, phase) {
     throw new Error("Managed model measurement binding is invalid");
   }
   const ref = "request_" + randomBytes(24).toString("hex");
+  const occurredAt = Date.now();
   const started = performance.now();
-  let ttft, terminal = false, malformed = false, pending = "", sent;
+  let ttft, terminal = false, providerFailed = false, malformed = false, pending = "", sent;
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const finish = (outcome) => {
     if (sent) return sent;
@@ -49,6 +51,7 @@ export async function measuredModelRequest(send, input, init, api, phase) {
     } else if (api === "RESPONSES") {
       generated = ["response.output_text.delta", "response.reasoning_text.delta", "response.reasoning_summary_text.delta", "response.function_call_arguments.delta"].includes(value.type) && content(value.delta);
       if (value.type === "response.completed") terminal = true;
+      if (value.type === "error" || value.type === "response.failed") providerFailed = true;
     } else if (api === "MESSAGES") {
       generated = value.type === "content_block_delta" && (content(value.delta?.text) || content(value.delta?.thinking) || content(value.delta?.partial_json));
       if (value.type === "message_stop") terminal = true;
@@ -72,7 +75,13 @@ export async function measuredModelRequest(send, input, init, api, phase) {
     } catch { malformed = true; pending = ""; }
   };
   let response;
-  try { response = await send(input, init); }
+  try {
+    const pending = send(input, init);
+    // Диагностический callback выполняется параллельно с transport. EOF и измерение
+    // не удерживаются диагностикой, а незаписанная часть остаётся недоступной.
+    void Promise.resolve().then(() => publishModelInputSnapshot(target, key, revision, ref, phase, kind, occurredAt, body, init.headers)).catch(() => {});
+    response = await pending;
+  }
   catch (error) { await finish(init.signal?.aborted ? "CANCELLED" : "FAILED"); throw error; }
   if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
     await finish(response.ok ? "COMPLETED" : "FAILED"); return response;
@@ -84,20 +93,20 @@ export async function measuredModelRequest(send, input, init, api, phase) {
         const {done,value} = await reader.read();
         if (done) {
           if (pending.trim()) malformed = true;
-          await finish(terminal && !malformed ? "COMPLETED" : "FAILED");
+          await finish(terminal && !malformed && !providerFailed ? "COMPLETED" : "FAILED");
           controller.close(); return;
         }
         observe(value);
         controller.enqueue(value);
       } catch (error) {
         await reader.cancel().catch(() => {});
-        await finish(init.signal?.aborted ? "CANCELLED" : "FAILED");
+        await finish(init.signal?.aborted && !providerFailed ? "CANCELLED" : "FAILED");
         controller.error(error);
       }
     },
     async cancel(reason) {
       try { await reader.cancel(reason); }
-      finally { await finish(terminal && !malformed ? "COMPLETED" : "CANCELLED"); }
+      finally { await finish(providerFailed ? "FAILED" : terminal && !malformed ? "COMPLETED" : "CANCELLED"); }
     },
   }, { highWaterMark: 0 });
   return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });

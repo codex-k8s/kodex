@@ -62,7 +62,7 @@ jq -e '
     "platform.provider-credentials.readiness.check"
   ];
   .v == 1 and .policy.default_decision == "DENY" and
-  .policy_revision == 121 and .policy.authority_abi_version == 2 and
+  .policy_revision == 124 and .policy.authority_abi_version == 2 and
   ([
     .policy.operation_bindings[] |
     select(.full_method | startswith("/controlplane.v1.PersonalEmailMailboxService/"))
@@ -621,7 +621,7 @@ jq -e --slurpfile predecessor "$chat_icons_candidate" '
 native_access_candidate="$temporary_directory/authority-policy-121.json"
 (
   cd -- "$repository_root/libs/go/controlplaneclient"
-  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$native_access_candidate" \
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$native_access_candidate" --policy-revision 121 \
     --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
 )
 jq -e --slurpfile predecessor "$work_message_candidate" '
@@ -638,16 +638,15 @@ jq -e --slurpfile predecessor "$work_message_candidate" '
       .policy.operation_bindings |= map(select(.operation_id != $operation)) |
       .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. != $operation))) == $predecessor[0])
 ' "$native_access_candidate" >/dev/null || fail 'native access policy changes a predecessor binding'
-cmp -s "$native_access_candidate" "$canonical" || fail 'generated revision 121 differs from the canonical publisher file'
 
-# Настройки сканера входят в подписанную политику только при явном выборе ревизии 122.
+# Ревизия 122 добавляет подписанный вызов настроек сканера.
 artifact_scanning_candidate="$temporary_directory/authority-policy-122.json"
 (
   cd -- "$repository_root/libs/go/controlplaneclient"
   env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$artifact_scanning_candidate" --policy-revision 122 \
     --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
 )
-jq -e --slurpfile published "$canonical" '
+jq -e --slurpfile published "$native_access_candidate" '
   "platform.command.artifact-scanning.set" as $operation |
   .policy_revision == 122 and
   ([.policy.operation_bindings[] | select(.operation_id == $operation)] ==
@@ -660,5 +659,58 @@ jq -e --slurpfile published "$canonical" '
       .policy.operation_bindings |= map(select(.operation_id != $operation)) |
       .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. != $operation))) == $published[0])
 ' "$artifact_scanning_candidate" >/dev/null || fail 'artifact scanning candidate changes the published policy beyond its exact binding'
+
+runtime_inspection_candidate="$temporary_directory/authority-policy-123.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$runtime_inspection_candidate" \
+    --policy-revision 123 --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$artifact_scanning_candidate" '
+  {
+    "platform.command.mattermost-subscription.configure": [true, "FORBIDDEN", "FORBIDDEN", "REQUIRED"],
+    "platform.command.provider-model-offers.create": [false, "REQUIRED", "FORBIDDEN", "REQUIRED"],
+    "platform.command.provider-model-offers.update": [false, "REQUIRED", "REQUIRED", "REQUIRED"],
+    "platform.query.mattermost-subscription.get": [true, "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
+    "platform.query.provider-model-offers.list": [false, "REQUIRED", "FORBIDDEN", "FORBIDDEN"],
+    "platform.query.run-model-inputs.get": [false, "REQUIRED", "FORBIDDEN", "FORBIDDEN"]
+  } as $operations |
+  .policy_revision == 123 and
+  ([.policy.operation_bindings[] | select($operations[.operation_id] != null)] |
+    length == ($operations | length) and
+    all(.[]; .operation_id as $id |
+      .caller_workload_id == "control-api-gateway" and .target_workload_id == "control-plane" and
+      .authority_proof_producer_id == "control-plane.oidc" and .permission == $id and
+      .authority_sources == ["OIDC_SESSION", "DOMAIN_STATE"] and
+      .request_profile.mode == "UNARY_PROTO_SHA256" and .request_profile.attempt == "FORBIDDEN" and
+      [.project_required, .request_profile.resource, .request_profile.version, .request_profile.idempotency] == $operations[$id])) and
+  ((.policy_revision = 122 |
+    .policy.operation_bindings |= map(select($operations[.operation_id] == null)) |
+    .policy.authority_proof_producers[].allowed_operation_ids |= map(select($operations[.] == null))) == $predecessor[0])
+' "$runtime_inspection_candidate" >/dev/null || fail 'runtime inspection policy changes a predecessor binding'
+
+runtime_web_read_candidate="$temporary_directory/authority-policy-124.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$runtime_web_read_candidate" \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$runtime_inspection_candidate" '
+  "platform.runtime.web-read.authorize" as $operation |
+  .policy_revision == 124 and
+  ([.policy.operation_bindings[] | select(.operation_id == $operation)] |
+    length == 1 and
+    all(.[]; .caller_workload_id == "runtime-controller" and .target_workload_id == "control-plane" and
+      .authority_proof_producer_id == "control-plane.runtime-controller" and .permission == $operation and
+      .authority_sources == ["DOMAIN_STATE"] and .project_required == false and
+      .full_method == "/controlplane.v1.RuntimeWorkService/AuthorizeRuntimeWebRead" and
+      .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"REQUIRED",version:"FORBIDDEN",attempt:"FORBIDDEN",idempotency:"FORBIDDEN"})) and
+  ([.policy.authority_proof_producers[] | .producer_id as $producer |
+    .allowed_operation_ids[] | select(. == $operation) | $producer] == ["control-plane.runtime-controller"]) and
+  ((.policy_revision = 123 |
+    .policy.operation_bindings |= map(select(.operation_id != $operation)) |
+    .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. != $operation))) == $predecessor[0])
+' "$runtime_web_read_candidate" >/dev/null || fail 'runtime web read policy changes a predecessor binding'
+cmp -s "$runtime_web_read_candidate" "$canonical" || fail 'generated revision 124 differs from the canonical publisher file'
 
 printf 'Authority policy codegen tests passed\n'

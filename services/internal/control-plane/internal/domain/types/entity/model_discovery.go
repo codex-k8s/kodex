@@ -30,31 +30,62 @@ type ModelDiscoveryAPI struct {
 	Path     string `json:"path,omitempty"`
 }
 
+// ModelDiscoveryTariff describes one published base rate in USD. Cache TTL and modality keep distinct rates separate.
+// ModelDiscoveryTariff описывает одну опубликованную базовую цену в USD. Срок кеша и модальность разделяют разные тарифы.
+type ModelDiscoveryTariff struct {
+	Direction string `json:"direction"`
+	Modality  string `json:"modality"`
+	Unit      string `json:"unit"`
+	Amount    string `json:"amount"`
+	Cache     string `json:"cache,omitempty"`
+	TTL       string `json:"ttl,omitempty"`
+}
+
+// ModelDiscoveryDetails carries reference capabilities and base rates without inferring unknown limits or a payable amount.
+// ModelDiscoveryDetails хранит справочные возможности и базовые ставки без вывода неизвестных пределов или суммы списания.
+type ModelDiscoveryDetails struct {
+	CanonicalID        string                 `json:"canonical_id,omitempty"`
+	LastUpdated        string                 `json:"last_updated,omitempty"`
+	RecommendedAPI     string                 `json:"recommended_api,omitempty"`
+	InputTokens        *int64                 `json:"input_tokens,omitempty"`
+	ReasoningBudgetMin *int64                 `json:"reasoning_budget_min,omitempty"`
+	ReasoningBudgetMax *int64                 `json:"reasoning_budget_max,omitempty"`
+	StructuredOutput   string                 `json:"structured_output"`
+	StreamUsage        string                 `json:"stream_usage"`
+	Temperature        string                 `json:"temperature"`
+	TopP               string                 `json:"top_p"`
+	TopK               string                 `json:"top_k"`
+	PricingKind        string                 `json:"pricing_kind"`
+	Tariffs            []ModelDiscoveryTariff `json:"tariffs"`
+}
+
 // ModelDiscoveryRecord preserves provider/model identity and informational capabilities; the five status dimensions do not form an execution-authorization ladder.
 // ModelDiscoveryRecord сохраняет пару provider/model и справочные возможности; пять измерений статуса не образуют последовательность получения права запуска.
 type ModelDiscoveryRecord struct {
-	ProviderID                               string              `json:"provider_id"`
-	ProviderName                             string              `json:"provider_name"`
-	ModelID                                  string              `json:"model_id"`
-	Name                                     string              `json:"name"`
-	Type                                     string              `json:"type"`
-	ContextTokens                            int64               `json:"context_tokens"`
-	OutputTokens                             int64               `json:"output_tokens"`
-	Tools                                    string              `json:"tools"`
-	Reasoning                                string              `json:"reasoning"`
-	Family                                   string              `json:"family"`
-	Cache                                    string              `json:"cache"`
-	CacheImplicit                            string              `json:"cache_implicit"`
-	CacheExplicit                            string              `json:"cache_explicit"`
-	ContextKnown                             bool                `json:"context_known"`
-	OutputKnown                              bool                `json:"output_known"`
-	ReasoningEfforts                         []string            `json:"reasoning_efforts"`
-	InputModalities                          []string            `json:"input_modalities"`
-	OutputModalities                         []string            `json:"output_modalities"`
-	UpstreamStatus                           string              `json:"upstream_status"`
-	APIs                                     []ModelDiscoveryAPI `json:"apis"`
-	Known, Adapter, Account, Allowed, Tested string              `json:"-"`
-	RouteConfigured                          bool                `json:"-"`
+	ProviderID                               string                 `json:"provider_id"`
+	ProviderName                             string                 `json:"provider_name"`
+	ModelID                                  string                 `json:"model_id"`
+	Name                                     string                 `json:"name"`
+	Type                                     string                 `json:"type"`
+	ContextTokens                            int64                  `json:"context_tokens"`
+	OutputTokens                             int64                  `json:"output_tokens"`
+	Tools                                    string                 `json:"tools"`
+	Reasoning                                string                 `json:"reasoning"`
+	Family                                   string                 `json:"family"`
+	Cache                                    string                 `json:"cache"`
+	CacheImplicit                            string                 `json:"cache_implicit"`
+	CacheExplicit                            string                 `json:"cache_explicit"`
+	ContextKnown                             bool                   `json:"context_known"`
+	OutputKnown                              bool                   `json:"output_known"`
+	ReasoningEfforts                         []string               `json:"reasoning_efforts"`
+	InputModalities                          []string               `json:"input_modalities"`
+	OutputModalities                         []string               `json:"output_modalities"`
+	UpstreamStatus                           string                 `json:"upstream_status"`
+	APIs                                     []ModelDiscoveryAPI    `json:"apis"`
+	Details                                  *ModelDiscoveryDetails `json:"details,omitempty"`
+	Known, Adapter, Account, Allowed, Tested string                 `json:"-"`
+	RouteConfigured                          bool                   `json:"-"`
+	ConfiguredDefinitionKey                  string                 `json:"-"`
 }
 
 // ModelDiscoveryPage returns a revision-bound search page; runtime configuration and credentials remain in their existing authoritative owners.

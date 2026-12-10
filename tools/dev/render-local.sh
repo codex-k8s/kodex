@@ -27,7 +27,7 @@ calculate_source_content_fingerprint() {
 usage() {
   printf '%s\n' \
     "Usage: $0 --source-root <path> --cache-root <path> --output <path>" \
-    '  [--profile web-only|web-with-mattermost]' \
+    '  [--profile web-only|web-with-mattermost] [--mattermost-host <exact-dns>]' \
     '  [--security-profile protected|trusted-cluster] [--host-uid <uid>] [--host-gid <gid>]' \
     '  [--mail-configuration <exact-snapshot>] [--mail-resolv-conf <trusted-resolver-file>]' \
     '  [--integration-fixture-bearer-token-file <owner-private-file>]' \
@@ -59,6 +59,7 @@ mail_configuration=""
 mail_resolv_conf=/etc/resolv.conf
 integration_fixture_bearer_token_file=""
 deployment_profile=web-only
+mattermost_host=""
 security_profile=protected
 host_uid=$(id -u)
 host_gid=$(id -g)
@@ -97,6 +98,7 @@ while (($# > 0)); do
     --mail-resolv-conf) mail_resolv_conf=${2:-}; shift 2 ;;
     --integration-fixture-bearer-token-file) integration_fixture_bearer_token_file=${2:-}; shift 2 ;;
     --profile) deployment_profile=${2:-}; shift 2 ;;
+    --mattermost-host) mattermost_host=${2:-}; shift 2 ;;
     --security-profile) security_profile=${2:-}; shift 2 ;;
     --host-uid) host_uid=${2:-}; shift 2 ;;
     --host-gid) host_gid=${2:-}; shift 2 ;;
@@ -131,6 +133,10 @@ while (($# > 0)); do
 done
 
 case "$deployment_profile" in web-only|web-with-mattermost) ;; *) fail 'deployment profile is invalid' ;; esac
+repository_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+python3 "$repository_root/tools/dev/validate-local-mattermost-host.py" "$deployment_profile" "$mattermost_host" ||
+  fail 'Mattermost host does not match the deployment profile'
+
 case "$security_profile" in
   protected) ;;
   trusted-cluster)
@@ -218,7 +224,6 @@ for command_name in git go jq kubectl sha256sum yq; do
   command -v "$command_name" >/dev/null 2>&1 || fail "$command_name is required"
 done
 
-repository_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 [[ "$repository_root" == "$source_root" ]] || fail 'source root must match the current worktree'
 if [[ -n "$model_provider_configuration" ]]; then
   python3 "$repository_root/tools/install/model-provider.py" validate --configuration "$model_provider_configuration" >/dev/null ||
@@ -1277,12 +1282,41 @@ yq -i '
 if [[ -n "$model_provider_configuration" ]]; then
   python3 "$repository_root/tools/install/model-provider.py" render --configuration "$model_provider_configuration" \
     --render "$output" --default-model "$model_provider_default_model" >/dev/null || fail 'model provider projection failed'
+fi
+
+if [[ -n "$mattermost_host" ]]; then
+  # Как и release render, допускаем один заданный оператором HTTPS origin через public CONNECT.
+  updated_egress_policy="$temporary_directory/egress-policy-with-mattermost.json"
+  yq -N -r '
+    select(.kind == "ConfigMap" and .metadata.namespace == "kodex-system" and
+      (.metadata.name | test("^egress-gateway-policy-"))) | .data."policy.json"
+  ' "$output" | jq -sce --arg host "$mattermost_host" '
+    if length != 1 then error("exact base egress policy required") else .[0] end |
+    .spec.destinations |=
+      ((if any(.[]; .hostname == $host and .port == 443) then .
+        else . + [{hostname:$host,port:443}] end) | sort_by(.hostname,.port))
+  ' >"$updated_egress_policy" || fail 'Mattermost destination projection failed'
+  MATTERMOST_HOST="$mattermost_host" EGRESS_POLICY_FILE="$updated_egress_policy" yq -i '
+    with(select(.kind == "ConfigMap" and .metadata.namespace == "kodex-system" and
+      .metadata.name == "interaction-gateway-runtime");
+      .data.INTERACTION_GATEWAY_ALLOWED_HOSTS = strenv(MATTERMOST_HOST)) |
+    with(select(.kind == "Deployment" and .metadata.namespace == "kodex-system" and
+      .metadata.name == "interaction-gateway");
+      .spec.template.metadata.annotations."kodex.dev/mattermost-host" = strenv(MATTERMOST_HOST)) |
+    with(select(.kind == "ConfigMap" and .metadata.namespace == "kodex-system" and
+      (.metadata.name | test("^egress-gateway-policy-")));
+      .data."policy.json" = load_str(strenv(EGRESS_POLICY_FILE)))
+  ' "$output"
+fi
+
+if [[ -n "$mattermost_host" ]]; then
   egress_policy_file="$temporary_directory/egress-policy.json"
   yq -r 'select(.kind == "ConfigMap" and (.metadata.name | test("^egress-gateway-policy-"))) | .data."policy.json"' "$output" >"$egress_policy_file"
   egress_policy_digest=$(
     cd -- "$repository_root/services/external/egress-gateway"
     GOWORK=off go run ./cmd/policy-digest "$egress_policy_file"
-  )
+  ) || fail 'local egress policy validation failed'
+  [[ "$egress_policy_digest" =~ ^[a-f0-9]{64}$ ]] || fail 'local egress policy digest is invalid'
   EGRESS_POLICY_NAME="egress-gateway-policy-${egress_policy_digest:0:12}" EGRESS_DIGEST="$egress_policy_digest" yq -i '
     with(select(.kind == "ConfigMap" and (.metadata.name | test("^egress-gateway-policy-")));
       .metadata.name = strenv(EGRESS_POLICY_NAME)
@@ -1393,7 +1427,7 @@ yq -e 'select(.kind == "Deployment" and .metadata.name == "staff-control-center"
 "$repository_root/tools/dev/verify-local-stt-render.sh" "$output" "$stt_hot_reload_image"
 "$repository_root/tools/dev/verify-local-integration-render.sh" "$output" "$integration_hot_reload_image"
 "$repository_root/tools/dev/verify-local-email-render.sh" "$output"
-"$repository_root/tools/dev/verify-local-profile-render.sh" "$output" "$deployment_profile"
+"$repository_root/tools/dev/verify-local-profile-render.sh" "$output" "$deployment_profile" "$mattermost_host"
 yq -o=json -I=0 '.' "$output" | jq -s -e '
   any(.[];
     .kind == "ServersTransport" and .metadata.name == "control-api-gateway" and

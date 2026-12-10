@@ -63,7 +63,7 @@ func (store *revokedCompletionStore) Delete(ctx context.Context, key, version st
 // TestNativeCompletionCapabilityRevokeComponent доказывает, что отказ публикации artifacts не теряет
 // exact stopped checkpoint, не возвращает SUCCESS, не публикует объекты и не дублирует terminal events.
 func TestNativeCompletionCapabilityRevokeComponent(t *testing.T) {
-	for _, mode := range []string{"before-staging", "after-staging", "after-cancel", "workflow-before-staging"} {
+	for _, mode := range []string{"before-staging", "after-staging", "after-cancel", "workflow-before-staging", "workflow-without-grant"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
@@ -98,9 +98,13 @@ func TestNativeCompletionCapabilityRevokeComponent(t *testing.T) {
 					t.Fatal("change grant", err)
 				}
 			}
-			changeGrant(true, "grant-before-claim")
+			withoutGrant := mode == "workflow-without-grant"
+			isWorkflow := mode == "workflow-before-staging" || withoutGrant
+			if !withoutGrant {
+				changeGrant(true, "grant-before-claim")
+			}
 			target := entity.RunTarget{Type: "AGENT", Ref: agent.Ref}
-			if mode == "workflow-before-staging" {
+			if isWorkflow {
 				current, err := service.GetAgent(ctx, owner, agent.Ref)
 				if err != nil {
 					t.Fatal(err)
@@ -135,7 +139,9 @@ func TestNativeCompletionCapabilityRevokeComponent(t *testing.T) {
 			payload := command.CompleteExecutionInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, ResultSummary: "Must not become published success", Usage: turnUsageFixture(), NativeSession: nativeCheckpointForClaimFixture(lease), Artifacts: []command.CompletedArtifact{workflowCaptureProgressArtifact("result.md", []byte("Synthetic denied result\n"))}}
 			expectedState, expectedCode := "FAILED", "RUNTIME_INPUT_INVALID"
 			if mode != "after-staging" {
-				changeGrant(false, "revoke-before-staging")
+				if !withoutGrant {
+					changeGrant(false, "revoke-before-staging")
+				}
 				wrong := payload
 				wrong.Fence = "fnc_foreign"
 				if _, err := service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "revoke-foreign"}, Payload: wrong}); !errors.Is(err, errs.ErrForbidden) {
@@ -210,7 +216,7 @@ func TestNativeCompletionCapabilityRevokeComponent(t *testing.T) {
 				t.Fatalf("staged object cleanup mismatch: puts=%d deletes=%d", store.puts, store.deletes)
 			}
 			continuation := command.Command{Kind: command.AddSessionTurn, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "revoke-continue"}, Payload: command.SessionTurnInput{SessionRef: launched.Run.SessionRef, RunRef: launched.Run.Ref, Task: "Continue without file privileges"}}
-			if mode == "workflow-before-staging" {
+			if isWorkflow {
 				run, err := service.GetRun(ctx, owner, launched.Run.Ref)
 				if err != nil {
 					t.Fatal(err)

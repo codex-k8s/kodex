@@ -46,6 +46,31 @@ func modelProviderAPIPath(api string) string {
 	}
 }
 
+// ModelProbeLimitField returns the documented wire limit for a qualified direct API profile.
+// Unsupported routes and tool-only plans return an empty field and cannot be probed directly.
+// ModelProbeLimitField возвращает документированное поле лимита квалифицированного прямого профиля API.
+// Неподдерживаемые маршруты и планы для инструментов возвращают пустое поле и закрыты для прямой проверки.
+func (config ModelProviderConfiguration) ModelProbeLimitField() string {
+	if config.Validate() != nil || config.RouteKind != "" && config.RouteKind != "DIRECT" {
+		return ""
+	}
+	switch {
+	case config.ProviderID == "openai" && config.BaseURL == "https://api.openai.com/v1":
+		switch config.API {
+		case "", ModelAPIChatCompletions:
+			return "max_completion_tokens"
+		case ModelAPIResponses:
+			return "max_output_tokens"
+		}
+	case config.ProviderID == "anthropic" && config.BaseURL == "https://api.anthropic.com/v1" && config.API == ModelAPIMessages:
+		return "max_tokens"
+	case config.ProviderID == "zai" && config.BaseURL == "https://api.z.ai/api/paas/v4" &&
+		(config.API == "" || config.API == ModelAPIChatCompletions):
+		return "max_tokens"
+	}
+	return ""
+}
+
 // AdapterPackage selects only a bundled, pinned upstream SDK; configuration cannot name a package or executable.
 // AdapterPackage выбирает лишь bundled pinned upstream SDK; конфигурация не может назвать package или executable.
 func (config ModelProviderConfiguration) AdapterPackage() string {

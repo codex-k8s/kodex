@@ -1366,14 +1366,15 @@ type RunNotificationSelection struct {
 }
 
 // LaunchRunInput proposes exact project/target/session plus task/title/source, bounded attachment
-// context, structured input and an optional expected published workflow revision. The owner checks
-// this revision under project scope and assigns actor/root ownership outside the payload.
+// context, structured input and an optional expected published workflow or agent runtime revision.
+// The owner checks the reference under project scope and assigns actor/root ownership outside the payload.
 // LaunchRunInput предлагает точные проект, цель, сессию, задачу, название, источник, контекст вложений
-// и структурированный ввод, а также ожидаемую опубликованную редакцию процесса. Владелец сверяет
-// редакцию в области проекта и назначает actor и root ownership вне payload.
+// и структурированный ввод, а также ожидаемую опубликованную редакцию процесса или среды сотрудника.
+// Владелец сверяет ссылку в области проекта и назначает actor и root ownership вне payload.
 type LaunchRunInput struct {
 	ProjectRef, Title, TitleSource, Task, SessionRef, Source, AttachmentSetRef, AttachmentPurpose string
 	ExpectedWorkflowRevisionRef                                                                   string `json:",omitempty"`
+	ExpectedAgentRuntimeConfigurationRef                                                          string `json:",omitempty"`
 	Target                                                                                        entity.RunTarget
 	Input                                                                                         map[string]any
 	Notifications                                                                                 *RunNotificationSelection `json:",omitempty"`
@@ -1456,13 +1457,15 @@ type ScheduleInput struct {
 }
 
 // ProviderAccountInput carries account metadata/concurrency and exact managed
-// authorization/materializer/credential descriptors, with optional blocker/queued-run selections.
+// authorization/materializer/credential descriptors, with an optional registration fingerprint or blocker/queued-run selections.
 // UserCode/verification metadata is sensitive; the shape neither stores a raw API key nor performs
 // authentication.
 // ProviderAccountInput несёт метаданные, параллельность и точные управляемые дескрипторы авторизации,
-// materializer и credentials с optional препятствиями и выбранными queued runs. UserCode и
+// materializer и credentials с необязательным отпечатком заявки либо препятствиями и выбранными queued runs. UserCode и
 // verification metadata чувствительны; форма сырой API key не хранит и аутентификацию не выполняет.
 type ProviderAccountInput struct {
+	ExpectedRegistrationSHA256                                             string `json:",omitempty"`
+	ProbeModelID                                                           string `json:",omitempty"`
 	MaximumConcurrentExecutions                                            int32
 	SelectedRunRefs                                                        []string
 	BlockersDigest                                                         string
@@ -1654,6 +1657,7 @@ type AssistantInstructionsInput struct{ Instructions string }
 // согласовать расходы или обойти истёкшую аренду.
 type LeaseInput struct {
 	ModelMeasurement                  *runtimecontract.ModelMeasurement
+	ModelInput                        *runtimecontract.ModelInputChunk
 	SchedulingCapacity                *RuntimeSchedulingCapacity
 	ImagePreparation                  *runtimecontract.RuntimeImagePreparationObservation
 	ImagePreparationSupported         bool
@@ -1862,9 +1866,10 @@ type IntegrationConnectionTestInput struct {
 // или подтверждённое отсутствие эффекта. Структура не обеспечивает взаимоисключение признаков;
 // владелец классифицирует свидетельства перед решением о безопасности новой попытки.
 type InteractionDeliveryInput struct {
-	TelegramReceipt                                                                 *entity.TelegramDeliveryReceipt `json:",omitempty"`
-	InputDigest                                                                     string                          `json:",omitempty"`
-	RetryAfterSeconds                                                               int32                           `json:",omitempty"`
+	MattermostNotificationReceipt                                                   *entity.MattermostNotificationReceipt `json:",omitempty"`
+	TelegramReceipt                                                                 *entity.TelegramDeliveryReceipt       `json:",omitempty"`
+	InputDigest                                                                     string                                `json:",omitempty"`
+	RetryAfterSeconds                                                               int32                                 `json:",omitempty"`
 	ExternalTeamRef, ExternalChannelRef                                             string
 	DeliveryRef, LeaseRef, Fence, ExternalPostRef, ExternalThreadRef, SafeErrorCode string
 	Generation                                                                      int64
@@ -1980,6 +1985,7 @@ type Result struct {
 	// PersonalTelegramDestination хранит безопасную квитанцию изменения в области владельца.
 	PersonalTelegramDestination       *entity.PersonalTelegramDestination
 	TelegramSubscription              *entity.TelegramSubscription
+	MattermostSubscription            *entity.MattermostSubscription
 	IntegrationApprovalConsent        *entity.IntegrationApprovalConsent `json:"integrationApprovalConsent,omitempty"`
 	PersonalIntegrationCredentialTest *entity.PersonalIntegrationCredentialTestReceipt
 	PersonalIntegrationCredential     *entity.PersonalIntegrationCredential

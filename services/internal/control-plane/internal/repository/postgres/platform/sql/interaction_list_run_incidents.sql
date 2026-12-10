@@ -16,6 +16,7 @@ JOIN control_plane.interaction_deliveries delivery
  AND delivery.organization_id = requested.organization_id
 WHERE requested.organization_id = @organization_id::uuid
   AND requested.ref = @run_ref
+  AND delivery.capability_key <> 'mattermost.subscription_notifications'
   AND (
       delivery.state IN ('FAILED','UNKNOWN_OUTCOME')
       OR (delivery.state = 'SUCCEEDED' AND delivery.attempt > 1)

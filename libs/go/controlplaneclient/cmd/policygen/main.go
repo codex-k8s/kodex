@@ -71,6 +71,10 @@ const runFileReadPreviewPolicyRevision uint64 = 117
 // chatPinsPolicyRevision добавляет операции закреплений проверенного субъекта.
 const chatPinsPolicyRevision uint64 = 118
 
+// providerModelOffersPolicyRevision introduces owner-scoped model metadata commands.
+// providerModelOffersPolicyRevision добавляет проверяемые владельцем команды метаданных моделей.
+const providerModelOffersPolicyRevision uint64 = 123
+
 // chatResourceIconsPolicyRevision adds the exact versioned project and workflow icon commands.
 // chatResourceIconsPolicyRevision добавляет точные версионные команды иконок проекта и процесса.
 const chatResourceIconsPolicyRevision uint64 = 119
@@ -86,6 +90,14 @@ const workMessageNativeAccessPolicyRevision uint64 = 121
 // artifactScanningPolicyRevision introduces only the installation scanner settings update.
 // artifactScanningPolicyRevision добавляет только изменение настроек сканера установки.
 const artifactScanningPolicyRevision uint64 = 122
+
+// runtimeInspectionPolicyRevision enables the exact diagnostic query and Mattermost notification subscription commands.
+// runtimeInspectionPolicyRevision добавляет точное чтение диагностики и команды подписки Mattermost.
+const runtimeInspectionPolicyRevision uint64 = 123
+
+// runtimeWebReadPolicyRevision adds one lease-bound owner read for runtime-controller.
+// runtimeWebReadPolicyRevision добавляет одно чтение владельца по аренде для runtime-controller.
+const runtimeWebReadPolicyRevision uint64 = 124
 
 // document is the versioned policy envelope written as JSON.
 // document задаёт версионированную оболочку политики в JSON.
@@ -166,19 +178,27 @@ func main() {
 	output := flag.String("output", "", "path to the resulting authority-policy.json")
 	oidcIssuer := flag.String("oidc-issuer", "", "exact OIDC issuer for this installation")
 	oidcAudience := flag.String("oidc-audience", "kodex-control-api", "exact Control Center OIDC audience")
-	policyRevision := flag.Uint64("policy-revision", workMessageNativeAccessPolicyRevision, "version of the authority policy to generate")
+	policyRevision := flag.Uint64("policy-revision", runtimeWebReadPolicyRevision, "version of the authority policy to generate")
 	flag.Parse()
 	if *output == "" || *oidcIssuer == "" || *oidcAudience == "" {
 		fatal("output path, OIDC issuer and audience are required")
 	}
-	if *policyRevision < predecessorPolicyRevision || *policyRevision > artifactScanningPolicyRevision {
+	if *policyRevision < predecessorPolicyRevision || *policyRevision > runtimeWebReadPolicyRevision {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
+	if *policyRevision < runtimeInspectionPolicyRevision {
+		delete(gatewayOperations, "platform.query.run-model-inputs.get")
+		delete(gatewayOperations, "platform.query.mattermost-subscription.get")
+		delete(gatewayOperations, "platform.command.mattermost-subscription.configure")
+	}
 	if *policyRevision < artifactScanningPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.SetArtifactScanningOperation)
 	}
 	runtimeOperations := controlplaneclient.RuntimeOperations()
+	if *policyRevision < runtimeWebReadPolicyRevision {
+		delete(runtimeOperations, controlplaneclient.AuthorizeRuntimeWebReadOperation)
+	}
 	if *policyRevision < workMessageNativeAccessPolicyRevision {
 		delete(runtimeOperations, controlplaneclient.AuthorizeSessionDeliveriesOperation)
 	}
@@ -217,6 +237,11 @@ func main() {
 	if *policyRevision < chatPinsPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.ListChatPinsOperation)
 		delete(gatewayOperations, controlplaneclient.ReplaceChatPinsOperation)
+	}
+	if *policyRevision < providerModelOffersPolicyRevision {
+		delete(gatewayOperations, controlplaneclient.ListProviderModelOffersOperation)
+		delete(gatewayOperations, controlplaneclient.CreateProviderModelOfferOperation)
+		delete(gatewayOperations, controlplaneclient.UpdateProviderModelOfferOperation)
 	}
 	if *policyRevision >= fileCleanupRepairPolicyRevision {
 		gatewayOperations[controlplaneclient.KubernetesFileCleanupRepairOperation] = controlplanev1.ManagedKubernetesFileService_RepairManagedKubernetesFileCleanup_FullMethodName
@@ -385,8 +410,15 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 		return result
 	}
 	switch operationID {
-	case controlplaneclient.ListWorkMessagesOperation, controlplaneclient.ClaimSessionDeliveryOperation,
-		controlplaneclient.RecordSessionDeliveryOperation, controlplaneclient.AuthorizeSessionDeliveriesOperation:
+	case controlplaneclient.ListProviderModelOffersOperation:
+		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
+	case controlplaneclient.CreateProviderModelOfferOperation:
+		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
+	case controlplaneclient.UpdateProviderModelOfferOperation:
+		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
+	case "platform.query.run-model-inputs.get", controlplaneclient.ListWorkMessagesOperation, controlplaneclient.ClaimSessionDeliveryOperation,
+		controlplaneclient.RecordSessionDeliveryOperation, controlplaneclient.AuthorizeSessionDeliveriesOperation,
+		controlplaneclient.AuthorizeRuntimeWebReadOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
 	case controlplaneclient.SendWorkMessageOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
@@ -419,10 +451,10 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
 	case "platform.email-mailboxes.ownership.configure", "platform.email-mailboxes.ownership.revoke":
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
-	case "platform.query.telegram-subscription.get", "platform.query.interaction-deliveries.list", "platform.interactions.deliveries.begin",
+	case "platform.query.mattermost-subscription.get", "platform.query.telegram-subscription.get", "platform.query.interaction-deliveries.list", "platform.interactions.deliveries.begin",
 		controlplaneclient.ReadPersonalTelegramDestinationOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
-	case "platform.command.telegram-subscription.configure", controlplaneclient.ConfigurePersonalTelegramDestinationOperation,
+	case "platform.command.mattermost-subscription.configure", "platform.command.telegram-subscription.configure", controlplaneclient.ConfigurePersonalTelegramDestinationOperation,
 		controlplaneclient.RevokePersonalTelegramDestinationOperation:
 		// First creation and OCC updates share one owner command; the complete nested proposal/version is pinned by the canonical Proto digest.
 		// Первое создание и OCC updates используют одну owner команду; полные nested proposal/version закреплены canonical Proto digest.

@@ -194,7 +194,16 @@ const ru = {
   ...writeBackMessages.ru,
   promptDetails: promptContextMessages.ru,
   capabilityAuthority: {
+    title: "Фактические возможности",
+    currentScope:
+      "Доступность рассчитана по текущим настройкам, вашим правам и состоянию среды исполнения.",
     publishedStep: "Возможности опубликованного этапа",
+    publishedStepChanged:
+      "Опубликованная редакция процесса изменилась. Обновите карточку, чтобы увидеть актуальные возможности.",
+    workspaceAccess:
+      "Для записи в локальную копию в запуске требуется управляемая рабочая область.",
+    environmentPolicy: "Настройки окружения",
+    webRules: "Разрешённые домены и HTTP-методы",
     total: "Всего возможностей",
     requested: "Назначено",
     notRequested: "Не назначено",
@@ -208,7 +217,7 @@ const ru = {
       AVAILABLE: "Текущие полномочия и runtime позволяют действие.",
       ACTOR_PERMISSION_REQUIRED: "У вас нет полномочий на это действие.",
       AGENT_CAPABILITY_REQUIRED: "Возможность не назначена сотруднику.",
-      RUNTIME_NOT_READY: "Runtime сотрудника пока не готов.",
+      RUNTIME_NOT_READY: "Среда исполнения ещё не готова.",
       WORKFLOW_CAPABILITY_NOT_REQUIRED:
         "Возможность не входит в требования опубликованного этапа.",
       INTEGRATION_GRANT_UNAVAILABLE: "Разрешение этого подключения недоступно.",
@@ -217,13 +226,21 @@ const ru = {
   },
   runtimeOverlay: {
     executionPreferences: "Контекст и кеш",
+    executionPreferencesWithThinking: "Рассуждения, контекст и кеш",
     inheritRoute: "Из настройки маршрута",
     windowBudget:
       "Окно после проверки и публикации: {effective}; лимит модели: {catalog} токенов; допустимо от {minimum}. Пустое поле наследует лимит модели.",
+    thinkingBudgetRange:
+      "Допустимый бюджет в токенах — от {minimum} до {maximum}.",
+    thinkingBudgetDefault: "Из профиля подключения · {value}",
+    thinkingBudgetInvalid: "Введите целое число в указанном диапазоне.",
     preferencesHelp:
       "Изменения входят в текущий черновик. Сохраните, проверьте и опубликуйте его. Обязательные ограничения маршрута проверяет сервер.",
     repairPreferences: "Сначала исправьте недопустимые поля TOML ниже.",
     resetRoute: "Сбросить к настройке маршрута",
+    resetThinkingBudget: "Использовать бюджет профиля подключения",
+    resetThinkingBudgetBeforeChange:
+      "Сбросьте прежний бюджет перед сменой модели или профиля.",
     routeDefault: "По умолчанию для маршрута · {value}",
     routeDefaultUnknown: "Значение не подтверждено",
     publishedValue: "Опубликовано · {value}",
@@ -241,6 +258,10 @@ const ru = {
       window: {
         label: "Окно контекста",
         help: "Целевое окно для автоматического сжатия, в токенах. Сброс применяет значение маршрута, указанное ниже.",
+      },
+      thinkingBudget: {
+        label: "Бюджет рассуждений",
+        help: "Бюджет токенов для рассуждений модели через Anthropic Messages. Пустое поле наследует значение из профиля подключения.",
       },
       optimization: {
         label: "Подсказки для кеша",
@@ -426,6 +447,8 @@ const ru = {
     fileRevision: "Ревизия файла {revision}",
     skillManifestHint:
       "Для сохранения нужен файл SKILL.md. Импортируйте его или добавьте уже проверенный файл Проекта.",
+    skillScriptImportHint:
+      "Чтобы добавить текстовые файлы .sh, выберите папку навыка с каталогом scripts/. Перед добавлением файлы проходят серверную проверку.",
     agentBinding: "Привязка к ИИ-сотруднику",
     bind: "Привязать ревизию",
     unbind: "Отвязать",
@@ -1140,8 +1163,10 @@ const ru = {
   voice: {
     idle: "Голосовой ввод",
     unavailable: "Голосовой режим недоступен.",
-    configurationHint: "Голосовой режим недоступен. Настройте распознавание речи в администрировании.",
-    unavailableWhileEditing: "Голосовой ввод недоступен, пока поле заблокировано.",
+    configurationHint:
+      "Голосовой режим недоступен. Настройте распознавание речи в администрировании.",
+    unavailableWhileEditing:
+      "Голосовой ввод недоступен, пока поле заблокировано.",
     requesting: "Ожидание разрешения микрофона",
     recording: "Идёт запись",
     transcribing: "Распознавание",
@@ -1864,6 +1889,18 @@ const ru = {
     modelHelp: "Проверяется сервером вместе с provider account policy",
     accountPolicy: "Политика учётных записей",
     accountPolicyHelp: "Выбор авторизованной записи для новых сессий",
+    modelTest: {
+      title: "Пробный запуск модели",
+      confirm:
+        "Запрос выполняется через сотрудника и может расходовать токены. Используйте тестового сотрудника без инструментов и с тестовым аккаунтом.",
+      blocked:
+        "Нужен готовый сотрудник с опубликованными настройками, без инструментов, внешнего доступа и подключённых данных.",
+      route: "Провайдер {provider}, модель {model}, аккаунт {account}",
+      start: "Отправить тестовый запрос",
+      open: "Открыть пробный запуск",
+      verified: "HTTP-запрос модели подтверждён",
+      unverified: "Запрос по выбранной конфигурации пока не подтверждён",
+    },
     personalAccountHelp:
       "Для запуска сотрудника нужен личный аккаунт выбранного провайдера.",
     policy: {
@@ -2103,7 +2140,7 @@ const ru = {
     },
     mandatoryDestination: "Обязательно",
     scopedAccessEnabled: "Доступ в разрешённой области",
-    webAccessMode: "Доступ к публичной сети",
+    webAccessMode: "Режим публичного HTTPS-транспорта",
     webAccessModeLabel: {
       NONE: "Без веб-доступа",
       ALLOWLIST_READ_ONLY: "Указанные домены · только чтение",
@@ -2111,13 +2148,27 @@ const ru = {
       FULL_PUBLIC: "Полный публичный доступ",
     },
     webAccessModeHelp: {
-      NONE: "Рабочие инструменты не могут обращаться к публичным сайтам; соединение с моделью сохраняется.",
+      NONE: "Публичный HTTPS-транспорт среды выключен.",
       ALLOWLIST_READ_ONLY:
         "Для указанных доменов можно выбрать непустой набор из GET, HEAD и OPTIONS.",
       ALLOWLIST_FULL:
         "Для указанных доменов можно выбрать непустой набор из GET, HEAD, OPTIONS, POST, PUT, PATCH и DELETE.",
       FULL_PUBLIC:
-        "HTTPS-доступ к публичным адресам проходит через прокси платформы с защитой от запросов к внутренней сети.",
+        "При наличии отдельно настроенного веб-клиента правило допускает публичные HTTPS-адреса через прокси платформы с защитой внутренней сети.",
+    },
+    webAccessToolBoundary:
+      "Встроенные веб-чтение и веб-поиск OpenCode отключены. Команды окружения выполняются без веб-прокси. Внешние действия доступны через настроенные интеграции.",
+    managedWebRead: {
+      title: "Управляемое веб-чтение",
+      configured: "Условия настроены",
+      bindingUnavailable: "Не удалось подтвердить закреплённую ревизию среды.",
+      environmentUnavailable: "Закреплённая среда не готова к запуску.",
+      getRuleRequired:
+        "Для запуска сотрудника требуется опубликованный режим «Указанные домены · только чтение» хотя бы с одним правилом GET.",
+      limits:
+        "Для запуска сотрудника учитываются только домены из правил GET. Права проверяются при обращении. В чатах помощников этот инструмент недоступен.",
+      accessHelp:
+        "Управляемое веб-чтение для запуска сотрудника зависит от опубликованных правил в разделе «Рабочее окружение». Права проверяются при обращении. В чатах помощников этот инструмент недоступен.",
     },
     webAccessDomain: "Домен или шаблон поддоменов",
     webAccessMethods: "HTTP-методы",
@@ -2607,6 +2658,7 @@ const ru = {
       clarify: "Отправить уточнение",
       activeFilesUnavailable:
         "Прикрепление файлов недоступно выбранным участникам.",
+      attachmentSessionPreparing: "Пока сессия готовится, вложения недоступны.",
       checkFiles: "Проверить вложения",
       checkFilesQueue: "Проверить вложения для очереди",
       checkFilesInterrupt: "Проверить вложения перед прерыванием",
@@ -2627,6 +2679,7 @@ const ru = {
         RESUMED: "Возобновлено",
       },
       reasons: {
+        WORKSPACE_SNAPSHOT_FAILED: "@:serverMessages.WORKSPACE_SNAPSHOT_FAILED",
         ATTACHMENT_ACCESS_DENIED: "У участника нет доступа к файлу.",
         ATTACHMENT_FORMAT_UNSUPPORTED:
           "Формат файла недоступен для этой доставки.",
@@ -2662,6 +2715,7 @@ const ru = {
     chatSessionStopping: "Исполнитель ещё останавливается.",
     chatDeliveryNotReady:
       "Состояние сессии изменилось. Обновите список получателей.",
+    chatCheckingContinuation: "Проверяем возможность продолжить сессию…",
     chatNoContinuation:
       "Сессия завершена. Сервер не разрешил новый ход в этой сессии.",
     debugMode: "Режим отладки",
@@ -4460,6 +4514,84 @@ const ru = {
     },
   },
   providers: {
+    registration: {
+      action: "Подготовить заявку на провайдера",
+      title: "Заявка на новый маршрут провайдера",
+      handoff:
+        "Скачайте файл и передайте его оператору установки для проверки и публикации. Аккаунт и API-ключ можно настроить после публикации маршрута.",
+      providerId: "Постоянный ID провайдера",
+      providerIdHint:
+        "До 63 символов. Строчные латинские буквы, цифры и дефис между ними.",
+      baseUrl: "Базовый HTTPS-адрес API",
+      api: "Протокол API",
+      routeKind: "Тип маршрута",
+      routeVersion: "Версия посредника",
+      chooseApi: "Выберите протокол",
+      reasoningEfforts: "Степени рассуждений (необязательно)",
+      defaultReasoningEffort: "Степень рассуждений по умолчанию",
+      chooseDefaultReasoning: "Выберите степень",
+      thinkingBudget: "Бюджет рассуждений в токенах (необязательно)",
+      thinkingBudgetUnavailable:
+        "Чтобы указать бюджет, задайте не менее {minimumOutput} токенов в ответе.",
+      apis: {
+        CHAT_COMPLETIONS: "Chat Completions",
+        RESPONSES: "Responses",
+        MESSAGES: "Messages",
+      },
+      routes: {
+        DIRECT: "Прямое подключение",
+        LITELLM: "LiteLLM",
+        VLLM: "vLLM",
+      },
+      modelTitle: "Модель {number}",
+      modelId: "Точный ID модели",
+      contextTokens: "Размер контекста в токенах",
+      outputTokens: "Максимум токенов в ответе",
+      addModel: "Добавить модель",
+      removeModel: "Убрать модель",
+      removeModelNumber: "Убрать модель {number}",
+      download: "Скачать заявку JSON",
+      fingerprintFailed:
+        "Не удалось вычислить отпечаток заявки. Повторите скачивание.",
+      saved: "Заявка на маршрут {id}",
+      checkPublication: "Проверить публикацию",
+      connectPublished: "Подключить аккаунт по заявке",
+      dismiss: "Убрать заявку",
+      publication: {
+        PENDING: "После публикации оператором проверьте маршрут.",
+        CHECKING: "Проверяем опубликованный маршрут…",
+        ABSENT: "Маршрут пока не опубликован.",
+        INACTIVE: "Маршрут опубликован, но подключение недоступно.",
+        NO_DIGEST: "У опубликованного маршрута отсутствует отпечаток заявки.",
+        MISMATCH:
+          "Опубликованная редакция маршрута отличается от скачанной заявки.",
+        READ_FAILED: "Не удалось проверить публикацию. Повторите проверку.",
+        CHANGED:
+          "Маршрут изменился после проверки. Проверьте публикацию ещё раз.",
+        PUBLISHED: "Отпечаток опубликованного маршрута совпал с заявкой.",
+      },
+      errors: {
+        providerId: "Введите допустимый постоянный ID провайдера.",
+        baseUrl:
+          "Укажите точный HTTPS-адрес с публичным DNS-именем. Параметры, реквизиты и завершающий слеш недопустимы.",
+        api: "Выберите протокол API.",
+        routeKind: "Выберите тип маршрута.",
+        routeVersion: "Введите фактическую версию посредника в формате 1.2.3.",
+        models: "Добавьте от одной до 128 моделей.",
+        id: "Укажите существующий ID модели в строке {number}.",
+        duplicate: "ID модели в строке {number} уже указан.",
+        contextTokens:
+          "Укажите целый размер контекста от 1 до {limit} для модели {number}.",
+        outputTokens:
+          "Укажите целый предел ответа от 1 до размера контекста для модели {number}.",
+        reasoningEfforts:
+          "Проверьте доступные степени рассуждений для модели {number}.",
+        defaultReasoningEffort:
+          "Выберите степень рассуждений по умолчанию из отмеченных для модели {number}.",
+        thinkingBudgetTokens:
+          "Введите целый бюджет рассуждений модели {number} в допустимом диапазоне или оставьте поле пустым.",
+      },
+    },
     personalTitle: "Мои аккаунты моделей",
     personalSubtitle: "Личные ключи для запуска сотрудников от вашего имени",
     runtimePolicy: {
@@ -5252,6 +5384,10 @@ const ru = {
     },
     planEditor: {
       back: "Вернуться к диалогу",
+      memoryRetention: "Срок хранения в памяти до {date}.",
+      memoryVisibility:
+        "Запись доступна пользователям с правом просмотра этого помощника.",
+      memoryHistory: "Текст предложения сохранится в истории согласования.",
       unsavedRevisionConfirm:
         "Несохранённые правки в форме пропадут. Вернуться в диалог и попросить помощника доработать план?",
       revisionRequest:
@@ -5859,7 +5995,16 @@ const en = {
   ...writeBackMessages.en,
   promptDetails: promptContextMessages.en,
   capabilityAuthority: {
+    title: "Effective capabilities",
+    currentScope:
+      "Availability reflects the current settings, your permissions, and runtime readiness.",
     publishedStep: "Published step capabilities",
+    publishedStepChanged:
+      "The published workflow revision changed. Refresh the workflow to see the current capabilities.",
+    workspaceAccess:
+      "Writing to a local copy during a run requires a managed workspace.",
+    environmentPolicy: "Environment settings",
+    webRules: "Allowed domains and HTTP methods",
     total: "Total capabilities",
     requested: "Assigned",
     notRequested: "Not assigned",
@@ -5874,7 +6019,7 @@ const en = {
       ACTOR_PERMISSION_REQUIRED: "You do not have permission for this action.",
       AGENT_CAPABILITY_REQUIRED:
         "This capability is not assigned to the agent.",
-      RUNTIME_NOT_READY: "The agent runtime is not ready yet.",
+      RUNTIME_NOT_READY: "The runtime is not ready yet.",
       WORKFLOW_CAPABILITY_NOT_REQUIRED:
         "This capability is not required by the published step.",
       INTEGRATION_GRANT_UNAVAILABLE:
@@ -5885,13 +6030,20 @@ const en = {
   },
   runtimeOverlay: {
     executionPreferences: "Context and cache",
+    executionPreferencesWithThinking: "Thinking, context, and cache",
     inheritRoute: "Inherit route setting",
     windowBudget:
       "Window after validation and publication: {effective}; model ceiling: {catalog} tokens; minimum: {minimum}. Empty inherits the model ceiling.",
+    thinkingBudgetRange: "The allowed budget is {minimum} to {maximum} tokens.",
+    thinkingBudgetDefault: "Connection profile default · {value}",
+    thinkingBudgetInvalid: "Enter a whole number in the displayed range.",
     preferencesHelp:
       "Changes belong to the current draft. Save, validate and publish it. The server enforces mandatory route constraints.",
     repairPreferences: "Correct invalid TOML fields below first.",
     resetRoute: "Reset to route setting",
+    resetThinkingBudget: "Use the connection profile budget",
+    resetThinkingBudgetBeforeChange:
+      "Clear the previous budget before changing the model or profile.",
     routeDefault: "Route default · {value}",
     routeDefaultUnknown: "Value unconfirmed",
     publishedValue: "Published · {value}",
@@ -5909,6 +6061,10 @@ const en = {
       window: {
         label: "Context window",
         help: "Target window for automatic compaction, in tokens. Reset uses the route value below.",
+      },
+      thinkingBudget: {
+        label: "Thinking budget",
+        help: "Token budget for model thinking through Anthropic Messages. Leave blank to use the connection profile value.",
       },
       optimization: {
         label: "Cache hints",
@@ -6240,6 +6396,8 @@ const en = {
     fileRevision: "File revision {revision}",
     skillManifestHint:
       "A SKILL.md file is required before saving. Import it or add an already verified project file.",
+    skillScriptImportHint:
+      "To add .sh source files, select the skill folder containing scripts/. Files must pass server checks before they can be added.",
     agentBinding: "Agent binding",
     bind: "Bind revision",
     unbind: "Unbind",
@@ -6808,8 +6966,10 @@ const en = {
   voice: {
     idle: "Voice input",
     unavailable: "Voice input is unavailable.",
-    configurationHint: "Voice input is unavailable. Set up speech transcription in Administration.",
-    unavailableWhileEditing: "Voice input is unavailable while the field is disabled.",
+    configurationHint:
+      "Voice input is unavailable. Set up speech transcription in Administration.",
+    unavailableWhileEditing:
+      "Voice input is unavailable while the field is disabled.",
     requesting: "Waiting for microphone permission",
     recording: "Recording",
     transcribing: "Transcribing",
@@ -7678,6 +7838,18 @@ const en = {
     modelHelp: "Validated by the server with the provider account policy",
     accountPolicy: "Account policy",
     accountPolicyHelp: "Selects an authorized account for new sessions",
+    modelTest: {
+      title: "Model test run",
+      confirm:
+        "This runs through the agent and may consume tokens. Use a test agent without tools and a test account.",
+      blocked:
+        "A ready agent with published settings, without tools, external access, or connected data is required.",
+      route: "Provider {provider}, model {model}, account {account}",
+      start: "Send test request",
+      open: "Open test run",
+      verified: "Model HTTP request verified",
+      unverified: "Request on the selected configuration is unverified",
+    },
     personalAccountHelp:
       "The person launching this agent needs a personal account with the selected provider.",
     policy: {
@@ -7916,7 +8088,7 @@ const en = {
     },
     mandatoryDestination: "Required",
     scopedAccessEnabled: "Scoped access",
-    webAccessMode: "Public network access",
+    webAccessMode: "Public HTTPS transport mode",
     webAccessModeLabel: {
       NONE: "No web access",
       ALLOWLIST_READ_ONLY: "Allowlist: read only",
@@ -7924,13 +8096,28 @@ const en = {
       FULL_PUBLIC: "Full public access",
     },
     webAccessModeHelp: {
-      NONE: "Workspace tools cannot access public sites; model connectivity remains available.",
+      NONE: "Public HTTPS transport is disabled for this environment.",
       ALLOWLIST_READ_ONLY:
         "Choose any non-empty subset of GET, HEAD and OPTIONS for the listed domains.",
       ALLOWLIST_FULL:
         "Choose any non-empty subset of GET, HEAD, OPTIONS, POST, PUT, PATCH and DELETE for the listed domains.",
       FULL_PUBLIC:
-        "HTTPS access to public addresses is allowed through the managed SSRF-protected proxy.",
+        "If a separate web client is configured, this rule allows public HTTPS destinations through the managed proxy with protection for internal networks.",
+    },
+    webAccessToolBoundary:
+      "Built-in OpenCode web reading and web search are disabled. Environment commands run without the web proxy. Configured integrations provide external actions.",
+    managedWebRead: {
+      title: "Managed web reading",
+      configured: "Requirements configured",
+      bindingUnavailable:
+        "The pinned environment revision could not be verified.",
+      environmentUnavailable: "The pinned environment is not ready to run.",
+      getRuleRequired:
+        "Agent runs require the published read-only allowlist mode with at least one GET rule.",
+      limits:
+        "Agent runs use only domains listed in GET rules. Permissions are checked when the tool is called. The tool is unavailable in assistant chats.",
+      accessHelp:
+        "Managed web reading for agent runs depends on the published rules under Work environment. Permissions are checked when the tool is called. The tool is unavailable in assistant chats.",
     },
     webAccessDomain: "Domain or scoped wildcard",
     webAccessMethods: "HTTP methods",
@@ -8278,6 +8465,8 @@ const en = {
       clarify: "Send a clarification",
       activeFilesUnavailable:
         "Attachments are unavailable to the selected participants.",
+      attachmentSessionPreparing:
+        "Attachments are unavailable while the session is starting.",
       checkFiles: "Check attachments",
       checkFilesQueue: "Check attachments for the queue",
       checkFilesInterrupt: "Check attachments before interrupting",
@@ -8297,6 +8486,7 @@ const en = {
         RESUMED: "Resumed",
       },
       reasons: {
+        WORKSPACE_SNAPSHOT_FAILED: "@:serverMessages.WORKSPACE_SNAPSHOT_FAILED",
         ATTACHMENT_ACCESS_DENIED: "This participant cannot access the file.",
         ATTACHMENT_FORMAT_UNSUPPORTED:
           "This file format is unavailable for this delivery.",
@@ -8311,7 +8501,8 @@ const en = {
         ACCESS_REVOKED:
           "You no longer have permission to send to this session.",
         DELIVERY_UNAVAILABLE: "The worker could not accept this message.",
-        CANCEL_OUTCOME_UNKNOWN: "The outcome of message cancellation is unknown.",
+        CANCEL_OUTCOME_UNKNOWN:
+          "The outcome of message cancellation is unknown.",
         UNKNOWN: "The session did not confirm delivery.",
       },
     },
@@ -8334,6 +8525,7 @@ const en = {
       "An earlier execution in this session is still pending.",
     chatSessionStopping: "The worker is still stopping.",
     chatDeliveryNotReady: "The session status changed. Refresh the recipients.",
+    chatCheckingContinuation: "Checking whether the session can be resumed…",
     chatNoContinuation:
       "The session ended. The server has not enabled a new turn for it.",
     debugMode: "Debug mode",
@@ -10110,6 +10302,79 @@ const en = {
   },
   providers: {
     ...ru.providers,
+    registration: {
+      action: "Prepare provider request",
+      title: "New provider route request",
+      handoff:
+        "Download the file and give it to the installation operator for review and publication. You can connect an account and set up its API key once the route is published.",
+      providerId: "Stable provider ID",
+      providerIdHint:
+        "Up to 63 characters. Use lowercase Latin letters, digits and internal hyphens.",
+      baseUrl: "HTTPS API base URL",
+      api: "API protocol",
+      routeKind: "Route type",
+      routeVersion: "Proxy version",
+      chooseApi: "Select a protocol",
+      reasoningEfforts: "Reasoning efforts (optional)",
+      defaultReasoningEffort: "Default reasoning effort",
+      chooseDefaultReasoning: "Select an effort",
+      thinkingBudget: "Thinking budget in tokens (optional)",
+      thinkingBudgetUnavailable:
+        "Set an output limit of at least {minimumOutput} tokens to enter a budget.",
+      apis: ru.providers.registration.apis,
+      routes: {
+        DIRECT: "Direct connection",
+        LITELLM: "LiteLLM",
+        VLLM: "vLLM",
+      },
+      modelTitle: "Model {number}",
+      modelId: "Exact model ID",
+      contextTokens: "Context window in tokens",
+      outputTokens: "Maximum output tokens",
+      addModel: "Add model",
+      removeModel: "Remove model",
+      removeModelNumber: "Remove model {number}",
+      download: "Download JSON request",
+      fingerprintFailed:
+        "The request fingerprint could not be calculated. Try downloading it again.",
+      saved: "Route request for {id}",
+      checkPublication: "Check publication",
+      connectPublished: "Connect account from request",
+      dismiss: "Dismiss request",
+      publication: {
+        PENDING: "Check the route after the operator publishes it.",
+        CHECKING: "Checking the published route…",
+        ABSENT: "The route has yet to be published.",
+        INACTIVE: "The route is published but cannot accept connections.",
+        NO_DIGEST: "The published route has no request fingerprint.",
+        MISMATCH: "The published route differs from the downloaded request.",
+        READ_FAILED: "Publication could not be checked. Try again.",
+        CHANGED:
+          "The route changed after verification. Check publication again.",
+        PUBLISHED: "The published route fingerprint matches the request.",
+      },
+      errors: {
+        providerId: "Enter a valid stable provider ID.",
+        baseUrl:
+          "Enter the exact HTTPS URL with a public DNS name. Omit parameters, credentials and the trailing slash.",
+        api: "Select an API protocol.",
+        routeKind: "Select a route type.",
+        routeVersion: "Enter the actual proxy version in the 1.2.3 format.",
+        models: "Add between one and 128 models.",
+        id: "Enter an existing model ID on row {number}.",
+        duplicate: "The model ID on row {number} is already listed.",
+        contextTokens:
+          "Enter a whole number from 1 through {limit} for the context window of model {number}.",
+        outputTokens:
+          "Enter a whole number from 1 through the context window for the output limit of model {number}.",
+        reasoningEfforts:
+          "Check the reasoning efforts available for model {number}.",
+        defaultReasoningEffort:
+          "Choose a default reasoning effort from the selected options for model {number}.",
+        thinkingBudgetTokens:
+          "Enter a whole thinking budget within the allowed range for model {number}, or leave the field blank.",
+      },
+    },
     personalTitle: "My model accounts",
     personalSubtitle:
       "Personal API keys for running agents under your identity",
@@ -10894,6 +11159,10 @@ const en = {
     },
     planEditor: {
       back: "Back to conversation",
+      memoryRetention: "Keep in memory until {date}.",
+      memoryVisibility:
+        "People who can view this assistant can read the memory note.",
+      memoryHistory: "The proposed text stays in the approval history.",
       unsavedRevisionConfirm:
         "Unsaved form changes will be lost. Return to the conversation and ask the assistant to revise the plan?",
       revisionRequest:

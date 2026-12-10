@@ -51,12 +51,20 @@ def extract_selectors(source):
     require(len(calls) == len(starts) == 6, "quoted runtime selector registry changed")
     builder = [call for call in calls if call["phase"] == PHASES[0]]
     require(len(builder) == 1, "builder selector cardinality changed")
-    case_starts = list(re.finditer(r'case "\$selected_workload" in', source))
-    require(len(case_starts) == 1, "selected workload case registry changed")
-    case_start = case_starts[0].end()
-    case_end = re.search(r"^[ \t]*esac\b", source[case_start:], re.MULTILINE)
-    require(case_end is not None, "selected workload case is incomplete")
-    case = source[case_start : case_start + case_end.start()]
+    cases = re.findall(
+        r'^[ \t]*case "\$selected_workload" in[ \t]*\n(.*?)^[ \t]*esac\b',
+        source,
+        re.MULTILINE | re.DOTALL,
+    )
+    runtime_cases = [
+        case
+        for case in cases
+        if re.search(
+            r"^[ \t]*apply_render[ \t]+core-runtime-configuration\b", case, re.MULTILINE
+        )
+    ]
+    require(len(runtime_cases) == 1, "selected workload runtime case registry changed")
+    case = runtime_cases[0]
     branches = re.compile(
         r'^[ \t]*(?P<label>""|control-plane|secret-broker|control-api-gateway|staff-control-center)\)'
         r"[ \t]*\n[ \t]*apply_render[ \t]+core-runtime-configuration[ \t]+'(?P<expression>[^']*)'"

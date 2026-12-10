@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/codex-k8s/kodex/libs/go/modelmeasurementwire"
 	"regexp"
 	"slices"
 	"strconv"
@@ -14,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/modelmeasurementwire"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -70,18 +71,25 @@ type canonicalOverlaySchema struct {
 // validOverlaySchema verifies the closed native preference catalog and its owner JSON digest without inventing provider guarantees.
 // validOverlaySchema проверяет закрытый каталог native preferences и JSON digest владельца без выдуманных гарантий провайдера.
 func validOverlaySchema(schema *cp.ConfigOverlaySchema) bool {
-	if schema == nil || schema.MaximumBytes != 65536 || len(schema.Fields) != 9 || !validManagedDigest(schema.Digest) || schema.Revision != "cos_"+schema.Digest {
+	if schema == nil || schema.MaximumBytes != 65536 || len(schema.Fields) < 9 || len(schema.Fields) > 10 || !validManagedDigest(schema.Digest) || schema.Revision != "cos_"+schema.Digest {
 		return false
 	}
 	canonical := canonicalOverlaySchema{MaximumBytes: schema.MaximumBytes, Fields: []canonicalOverlayField{}}
 	seen := map[string]bool{}
 	for _, field := range schema.Fields {
-		if field == nil || seen[field.Key] || !slices.Contains([]string{"model_reasoning_effort", "context.auto_compaction", "context.prune", "context.window_tokens", "cache.optimization", "cache.reuse_scope", "cache.no_reuse", "cache.no_store", "cache.required"}, field.Key) || len(field.AllowedValues) > 16 || !safeOverlayText(field.Description, 512) || !safeOverlayText(field.Completion, 256) || !safeOverlayText(field.Hover, 1024) {
+		if field == nil || seen[field.Key] || !slices.Contains([]string{"model_reasoning_effort", runtimecontract.ModelThinkingBudgetOverlayKey, "context.auto_compaction", "context.prune", "context.window_tokens", "cache.optimization", "cache.reuse_scope", "cache.no_reuse", "cache.no_store", "cache.required"}, field.Key) || len(field.AllowedValues) > 16 || !safeOverlayText(field.Description, 512) || !safeOverlayText(field.Completion, 256) || !safeOverlayText(field.Hover, 1024) {
 			return false
 		}
 		seen[field.Key] = true
-		integer := field.Key == "context.window_tokens"
-		if integer {
+		budget := field.Key == runtimecontract.ModelThinkingBudgetOverlayKey
+		integer := field.Key == "context.window_tokens" || budget
+		if budget {
+			if field.ValueType != "integer" || len(field.AllowedValues) != 0 || field.Minimum != runtimecontract.MinimumMessagesThinkingBudgetTokens ||
+				field.Maximum < field.Minimum || field.Maximum > runtimecontract.MaximumMessagesThinkingBudgetTokens ||
+				field.DefaultValue != strconv.FormatInt(field.Maximum, 10) {
+				return false
+			}
+		} else if integer {
 			if field.ValueType != "integer" || len(field.AllowedValues) != 0 || field.Minimum < 1 || field.Maximum < 1 || field.Maximum > 2000000 || field.Minimum > field.Maximum+1 {
 				return false
 			}
@@ -115,6 +123,9 @@ func validOverlaySchema(schema *cp.ConfigOverlaySchema) bool {
 		}
 		canonical.Fields = append(canonical.Fields, canonicalOverlayField{field.Key, field.ValueType, append([]string{}, field.AllowedValues...), field.DefaultValue, field.Description, field.Completion, field.Hover, field.Minimum, field.Maximum})
 	}
+	if (len(seen) == 10) != seen[runtimecontract.ModelThinkingBudgetOverlayKey] {
+		return false
+	}
 	raw, err := json.Marshal(canonical)
 	if err != nil {
 		return false
@@ -140,7 +151,7 @@ func validOverlayDiagnostic(diagnostic *cp.ConfigOverlayDiagnostic) bool {
 	if diagnostic == nil || diagnostic.Line < 0 || diagnostic.Line > 65537 || diagnostic.Column < 0 || diagnostic.Column > 65537 {
 		return false
 	}
-	if diagnostic.Key != "" && !slices.Contains([]string{"model_reasoning_effort", "context.auto_compaction", "context.prune", "context.window_tokens", "cache.optimization", "cache.reuse_scope", "cache.no_reuse", "cache.no_store", "cache.required", "model", "model_provider", "model_providers", "api_key", "approval_policy", "sandbox_mode", "permissions", "mcp_servers", "shell_environment_policy", "cli_auth_credentials_store"}, diagnostic.Key) {
+	if diagnostic.Key != "" && !slices.Contains([]string{"model_reasoning_effort", runtimecontract.ModelThinkingBudgetOverlayKey, "context.auto_compaction", "context.prune", "context.window_tokens", "cache.optimization", "cache.reuse_scope", "cache.no_reuse", "cache.no_store", "cache.required", "model", "model_provider", "model_providers", "api_key", "approval_policy", "sandbox_mode", "permissions", "mcp_servers", "shell_environment_policy", "cli_auth_credentials_store"}, diagnostic.Key) {
 		return false
 	}
 	switch diagnostic.Code {
@@ -179,6 +190,9 @@ func validateRuntimeCatalogMessage(message protoreflect.Message, depth int) erro
 		if item.ModelMeasurement != nil && (item.Execution == nil || item.Type != cp.RunEventType_RUN_EVENT_TYPE_TURN_PROGRESS || item.Message != nil || item.ToolCall != nil) {
 			return invalidRuntimeCatalogView("model_measurement_execution")
 		}
+		if item.ModelCostEstimate != nil && (item.Execution == nil || item.Type != cp.RunEventType_RUN_EVENT_TYPE_TURN_COMPLETED || item.Message != nil || item.ToolCall != nil || item.ModelMeasurement != nil || !validModelCostEstimate(item.ModelCostEstimate)) {
+			return invalidRuntimeCatalogView("model_cost_estimate_execution")
+		}
 	case *cp.Run:
 		if !validRunIdentity(item) {
 			return invalidRuntimeCatalogView("run_identity")
@@ -216,6 +230,10 @@ func validateRuntimeCatalogMessage(message protoreflect.Message, depth int) erro
 	case *cp.AgentRuntimeConfigurationView:
 		if !validOverlaySchema(item.OverlaySchema) {
 			return invalidRuntimeCatalogView("overlay_schema")
+		}
+	case *cp.ProviderDefinition:
+		if item.GetRegistrationSha256() != "" && (!item.GetAvailable() || !validManagedDigest(item.GetRegistrationSha256())) {
+			return invalidRuntimeCatalogView("provider_registration_fingerprint")
 		}
 	case *cp.ProviderAccountCandidate:
 		unpinned := item.CatalogRevision == "" && item.CatalogDigest == "" && item.ProviderDefinitionKey == ""
@@ -262,4 +280,32 @@ func validateRuntimeCatalogMessage(message protoreflect.Message, depth int) erro
 		return invalid == nil
 	})
 	return invalid
+}
+
+var (
+	// modelCostMeasurementRef identifies the exact terminal usage receipt without exposing owner internals.
+	// modelCostMeasurementRef обозначает точную квитанцию итогового учёта без раскрытия внутренних данных владельца.
+	modelCostMeasurementRef = regexp.MustCompile(`^usage_[A-Za-z0-9_-]{8,80}$`)
+	// modelCostAmount bounds an exact decimal subtotal without IEEE-754 rounding.
+	// modelCostAmount ограничивает точную десятичную сумму без округления IEEE-754.
+	modelCostAmount = regexp.MustCompile(`^(0|[1-9][0-9]{0,20})(\.[0-9]{1,21})?$`)
+	// modelCostCurrency admits only an explicit three-letter currency code.
+	// modelCostCurrency допускает только явный трёхбуквенный код валюты.
+	modelCostCurrency = regexp.MustCompile(`^[A-Z]{3}$`)
+)
+
+// validModelCostEstimate keeps an unknown amount distinct from an explicitly zero estimate.
+// validModelCostEstimate отличает неизвестную сумму от явной нулевой оценки.
+func validModelCostEstimate(estimate *cp.ModelCostEstimate) bool {
+	if !modelCostMeasurementRef.MatchString(estimate.MeasurementRef) {
+		return false
+	}
+	switch estimate.State {
+	case "UNKNOWN":
+		return estimate.Amount == "" && estimate.Currency == ""
+	case "ESTIMATED":
+		return modelCostAmount.MatchString(estimate.Amount) && modelCostCurrency.MatchString(estimate.Currency)
+	default:
+		return false
+	}
 }

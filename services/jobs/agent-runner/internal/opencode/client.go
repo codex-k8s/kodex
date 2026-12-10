@@ -40,6 +40,9 @@ var (
 	// ErrAuthentication classifies an upstream credential rejection without retaining its raw body.
 	// ErrAuthentication обозначает upstream credential rejection без сохранения raw body.
 	ErrAuthentication = errors.New("OpenCode model provider authentication was rejected")
+	// ErrQuotaExceeded identifies an explicit provider quota failure without exposing the provider body.
+	// ErrQuotaExceeded обозначает явное исчерпание квоты провайдера без раскрытия его ответа.
+	ErrQuotaExceeded = errors.New("OpenCode model provider quota was exceeded")
 	// nativeSessionPattern accepts only bounded upstream session identifiers, never paths or URLs.
 	// nativeSessionPattern принимает ограниченные upstream session ID, а не пути или URL.
 	nativeSessionPattern = regexp.MustCompile(`^ses_[A-Za-z0-9]{1,100}$`)

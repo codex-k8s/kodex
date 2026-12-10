@@ -1,11 +1,12 @@
 package runtimecontract
 
-// RuntimeProxyAccess combines user web policy with a separate provider-transport flag and is constructed by the consumer after signed execution-grant validation.
-// RuntimeProxyAccess объединяет пользовательскую веб-политику с отдельным флагом транспорта провайдера и создаётся потребителем после проверки подписанного права исполнения.
+// RuntimeProxyAccess carries the signed authority selected by the gateway for one authenticated tunnel.
+// RuntimeProxyAccess содержит подписанные полномочия, выбранные шлюзом для одного аутентифицированного туннеля.
 type RuntimeProxyAccess struct {
 	WebAccess      RuntimeWebAccess
 	ProviderAccess bool
 	ModelProvider  *ModelProviderRoute
+	WebRead        *RuntimeWebReadGrant
 }
 
 // ProviderAllowsRequest applies the configured gateway route or the unchanged built-in provider registry.

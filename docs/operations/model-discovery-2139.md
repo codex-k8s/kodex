@@ -76,11 +76,11 @@ grants, immutable runtime revision, budgets и очередь проверяют
 
 ## Источник и обновление
 
-Поставляемый import содержит 236 providers и9726 моделей из
+Поставляемый import содержит 333 поставщика и 11 123 предложения из
 [`models.dev` experimental v2](https://models.dev/_experimental_v2.0_api.json),
 MIT. Проверенная source revision
-`a5458bdc8326d995619413b54425db97e911f4d4` закрепляет
-[`schema-v2.ts`](https://github.com/anomalyco/models.dev/blob/a5458bdc8326d995619413b54425db97e911f4d4/packages/core/src/schema-v2.ts).
+`1a62186137d87deaac2df9863116b62a1979e3f4` закрепляет
+[`schema-v2.ts`](https://github.com/anomalyco/models.dev/blob/1a62186137d87deaac2df9863116b62a1979e3f4/packages/core/src/schema-v2.ts).
 `source_revision` означает проверенный исходник; сборка upstream artifact из
 этого Git tree локально не воспроизводилась. Exact artifact и schema имеют
 собственные hashes; так связь не выдаётся за воспроизведённую сборку.
@@ -90,10 +90,19 @@ MIT. Проверенная source revision
 Группировка FAMILY упорядочивает весь результат сервером, включая переходы страниц; интерфейс объединяет загруженные модели по семействам без смешения provider/model identities. Форма хранит отдельно применённые фильтры, поэтому редактирование полей не меняет scope уже выданного cursor.
 
 `data/manifest.json` хранит `schema_sha256`, `upstream_sha256` и
-`snapshot_sha256`; последний проверяется перед использованием metadata. `retrieved_at` фиксирует время получения exact artifact; текущий import получен `2026-11-14T04:03:01.859067Z`. Время не является live account observation.
+`snapshot_sha256`; последний проверяется перед использованием metadata. `retrieved_at` фиксирует время получения exact artifact; текущий import получен `2026-12-09T17:15:12Z`. Время не является live account observation.
 API также выдаёт `overlaySha256` от custom/retired bytes и `catalogSha256`
 от пары exact manifest/overlay hashes (manifest закрепляет snapshot, schema и provenance); интерфейс показывает этот итоговый digest.
 Проекция намеренно не исполняет upstream SDK/body/headers/experimental options.
+
+Справочные подробности включают входной предел, канонический идентификатор,
+условия управления рассуждением в форме пределов бюджета, структурированный
+ответ и наличие счётчиков в потоке. Наличие счётчиков не подтверждает streaming
+на подключённом аккаунте. Базовые тарифы в USD сохраняют единицу, модальность,
+фазу кеша и срок записи. При наличии условных поправок карточка показывает
+базу и отправляет к источнику за итоговой ставкой. Документированные планы
+подписки выделены отдельно, даже если исходный снимок содержит нулевые
+токенные ставки. [Предложения и тарифы](model-offers-2512.md)
 Её закрытые схемы — `contracts/model-provider-discovery/v1/snapshot.schema.json` и `manifest.schema.json`. Их точные копии поставляются в assets; projection schema digest проверяется при загрузке. Все manifest/snapshot/custom/retired документы проходят duplicate-key rejection и полную local schema validation до typed decode, затем проверяются уникальность provider/model и protocol identities, semantic capability consistency и общий count. Один явный custom override может заменить upstream запись; повтор identity внутри одного overlay запрещён. Сетевой загрузчик схем отключён.
 
 `schema_sha256` относится к проверенному TypeScript исходнику upstream. Он закреплён в реестре поддержанных schema sources, но полный upstream JSON не валидируется через Zod: manifest/API явно содержат `upstream_schema_validation=NOT_PERFORMED`. Машинно проверяется только полная закрытая проекция Kodex, обозначенная `projection_schema` и `projection_schema_sha256`; менять проверенную upstream схему без отдельной квалификации нельзя.
@@ -148,11 +157,26 @@ Default `glm-5.3`; `--default-model glm-5.3-flash` разрешает явный
 Для установки с действующими маршрутами передайте её полный Git-owned каталог
 в `--configuration /absolute/path/current-provider.json` той же команде.
 На выходе получится полный каталог новой `--source-revision` со всеми
-существующими маршрутами и Z.ai Coding Plan. Имеющиеся provider ID, модели,
-параметры и default сохраняются. Явный `--default-model glm-5.3` или
+существующими маршрутами и Z.ai Coding Plan. Верхняя ревизия закрепляет источник
+всего каталога. Каждый маршрут хранит ревизию собственного дескриптора.
+При добавлении прежние дескрипторы, их дайджесты и выбор по умолчанию сохраняются.
+Явный `--default-model glm-5.3` или
 `--default-model glm-5.3-flash` назначает Z.ai default новой конфигурации.
 Если в каталоге уже есть отличающийся маршрут Z.ai Coding Plan, preset
 отклоняет изменение. Правку существующего маршрута выполняют в его Git-источнике.
+
+Оператор передаёт каталог штатному рендереру. Control Plane и Secret Broker
+получают закреплённый каталог, а egress-gateway проверяет политику с тем же
+каталогом и ожидаемым дайджестом. Runtime Controller подписывает точный дескриптор
+маршрута запуска. При переподключении gateway сверяет этот дескриптор с установленным
+маршрутом, включая URL, протокол, адреса и полный дайджест конфигурации. Это
+сохраняет допуски прежних маршрутов при добавлении нового. Непрерывность уже
+открытого соединения при замене pod проверяется отдельно.
+
+Сначала обновите компоненты чтения с прежним каталогом. Старые версии откажутся
+загружать каталог с разными ревизиями его маршрутов. Затем примените новую
+конфигурацию через штатный переход установки и проверьте readback трёх компонентов.
+
 Для Z.ai рядом с действующим default подключите отдельный аккаунт через
 интерфейс авторизации этого маршрута. Bootstrap API key относится к default.
 Ключ берётся из раздела Personal Coding Plan по

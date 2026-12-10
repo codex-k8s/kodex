@@ -56,11 +56,15 @@ func validProviderUsage(u *cp.ProviderAccountUsage) bool {
 		return false
 	}
 	if u.ProviderHealth.State == ready {
+		source := u.CatalogStatus.Source
 		if u.ProviderHealth.Reason != cp.ProviderUsageReason_PROVIDER_USAGE_REASON_CREDENTIALED_CATALOG_REACHABLE || u.ProviderHealthObservedAt == nil || u.ProviderHealthExpiresAt == nil ||
 			u.CatalogStatus.State != cp.ProviderModelCatalogState_PROVIDER_MODEL_CATALOG_STATE_READY || u.CatalogStatus.Failure != cp.ProviderModelCatalogFailure_PROVIDER_MODEL_CATALOG_FAILURE_NONE ||
-			u.CatalogStatus.Source != cp.ProviderModelCatalogSource_PROVIDER_MODEL_CATALOG_SOURCE_REMOTE_API ||
+			(source != cp.ProviderModelCatalogSource_PROVIDER_MODEL_CATALOG_SOURCE_REMOTE_API && source != cp.ProviderModelCatalogSource_PROVIDER_MODEL_CATALOG_SOURCE_COMBINED) ||
 			u.ProviderHealthObservedAt.CheckValid() != nil || u.ProviderHealthExpiresAt.CheckValid() != nil || u.ProviderHealthObservedAt.AsTime().After(u.ObservedAt.AsTime()) || !u.ProviderHealthExpiresAt.AsTime().After(u.ObservedAt.AsTime()) ||
-			u.CatalogStatus.ObservedAt == nil || u.CatalogStatus.ExpiresAt == nil || !u.ProviderHealthObservedAt.AsTime().Equal(u.CatalogStatus.ObservedAt.AsTime()) || !u.ProviderHealthExpiresAt.AsTime().Equal(u.CatalogStatus.ExpiresAt.AsTime()) {
+			u.CatalogStatus.ObservedAt == nil || u.CatalogStatus.ExpiresAt == nil ||
+			u.ProviderHealthObservedAt.AsTime().Before(u.CatalogStatus.ObservedAt.AsTime()) || u.ProviderHealthExpiresAt.AsTime().Before(u.CatalogStatus.ExpiresAt.AsTime()) ||
+			source == cp.ProviderModelCatalogSource_PROVIDER_MODEL_CATALOG_SOURCE_REMOTE_API &&
+				(!u.ProviderHealthObservedAt.AsTime().Equal(u.CatalogStatus.ObservedAt.AsTime()) || !u.ProviderHealthExpiresAt.AsTime().Equal(u.CatalogStatus.ExpiresAt.AsTime())) {
 			return false
 		}
 	} else if u.ProviderHealth.State != cp.ProviderUsageState_PROVIDER_USAGE_STATE_UNKNOWN || u.ProviderHealth.Reason != cp.ProviderUsageReason_PROVIDER_USAGE_REASON_PROVIDER_HEALTH_UNOBSERVED || u.ProviderHealthObservedAt != nil || u.ProviderHealthExpiresAt != nil {

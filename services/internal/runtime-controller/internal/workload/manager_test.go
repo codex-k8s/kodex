@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1554,6 +1555,59 @@ func TestBuildTurnRejectsRuntimeRevisionDigestMismatch(t *testing.T) {
 				t.Fatalf("BuildTurnInput() error = %v", err)
 			}
 		})
+	}
+}
+
+// TestBuildTurnPreservesPinnedReasoningEffort verifies controller materialization and rejects changes to a sealed model profile.
+// TestBuildTurnPreservesPinnedReasoningEffort проверяет материализацию в контроллере и отклоняет изменения закреплённого профиля модели.
+func TestBuildTurnPreservesPinnedReasoningEffort(t *testing.T) {
+	execution := testExecution(false)
+	provider := execution.Revision.Runtime.ModelProvider
+	provider.Api = runtimecontract.ModelAPIChatCompletions
+	choices := []string{"low", "high"}
+	policy := &controlplanev1.RuntimeModelReasoningEffortPolicy{AllowedEfforts: slices.Clone(choices), DefaultEffort: "high"}
+	provider.Models[0].ReasoningEffort = policy
+	execution.Revision.EffectiveReasoningEffort = "low"
+	execution.Revision.ReasoningMode = controlplanev1.RuntimeReasoningMode_RUNTIME_REASONING_MODE_SUPPORTED
+	sealTestTurnExecution(execution)
+	manager := newTestManager(t, fake.NewSimpleClientset())
+	input, _, err := manager.BuildTurnInput(execution)
+	if err != nil || input.EffectiveReasoningEffort != "low" {
+		t.Fatal("pinned reasoning effort did not materialize", err)
+	}
+	if selected, found := input.ModelProvider.Model(input.Model); !found || selected.ReasoningEffort == nil ||
+		selected.ReasoningEffort.DefaultEffort != "high" || !slices.Equal(selected.ReasoningEffort.AllowedEfforts, choices) {
+		t.Fatal("pinned model profile did not materialize")
+	}
+	policy.AllowedEfforts[1] = "medium"
+	policy.DefaultEffort = "medium"
+	if _, _, err := manager.BuildTurnInput(execution); err == nil {
+		t.Fatal("unsealed alternative reasoning profile accepted")
+	}
+}
+
+// TestBuildTurnPreservesPinnedMessagesThinkingBudget verifies the typed provider field in the sealed execution and rejects a different valid budget.
+// TestBuildTurnPreservesPinnedMessagesThinkingBudget проверяет типизированное поле закреплённого исполнения и отклоняет другой допустимый бюджет.
+func TestBuildTurnPreservesPinnedMessagesThinkingBudget(t *testing.T) {
+	execution := testExecution(false)
+	provider := execution.Revision.Runtime.ModelProvider
+	provider.Api = runtimecontract.ModelAPIMessages
+	budget := int32(2048)
+	provider.Models[0].MaximumOutputTokens = 4096
+	provider.Models[0].ThinkingBudgetTokens = &budget
+	sealTestTurnExecution(execution)
+	manager := newTestManager(t, fake.NewSimpleClientset())
+	input, _, err := manager.BuildTurnInput(execution)
+	if err != nil || input.EffectiveReasoningEffort != "" {
+		t.Fatal("pinned Messages budget did not materialize", err)
+	}
+	if selected, found := input.ModelProvider.Model(input.Model); !found || selected.ThinkingBudgetTokens == nil ||
+		*selected.ThinkingBudgetTokens != budget || selected.ReasoningEffort != nil {
+		t.Fatal("the typed Messages budget was lost or translated into named effort")
+	}
+	budget = 1024
+	if _, _, err := manager.BuildTurnInput(execution); err == nil {
+		t.Fatal("unsealed alternative Messages budget accepted")
 	}
 }
 

@@ -7,6 +7,8 @@ const props = defineProps<{
   modelValue: string[];
   base: string;
   baseOnly: string;
+  disabled?: boolean;
+  expanded?: boolean;
 }>();
 const emit = defineEmits<{ "update:modelValue": [refs: string[]] }>();
 const { t } = useI18n();
@@ -23,7 +25,11 @@ function toggle(ref: string, checked: boolean): void {
 </script>
 
 <template>
-  <fieldset v-if="channels.length === 1 && channels[0]" class="channels">
+  <fieldset
+    v-if="channels.length === 1 && channels[0]"
+    class="channels"
+    :disabled="disabled"
+  >
     <legend class="sr-only">{{ t("runs.notifications") }}</legend>
     <label class="channels__option">
       <input
@@ -51,11 +57,11 @@ function toggle(ref: string, checked: boolean): void {
   </fieldset>
   <div v-else-if="channels.length > 1" class="channels">
     <strong>{{ base }}</strong>
-    <details class="channels__select">
-      <summary>
+    <component :is="expanded ? 'div' : 'details'" class="channels__select">
+      <summary v-if="!expanded">
         {{ t("runs.newRun.selectExtraChannels", { count: modelValue.length }) }}
       </summary>
-      <fieldset class="channels">
+      <fieldset class="channels" :disabled="disabled">
         <legend class="sr-only">{{ t("runs.newRun.extraChannels") }}</legend>
         <label
           v-for="channel in channels"
@@ -72,7 +78,7 @@ function toggle(ref: string, checked: boolean): void {
           {{ channel.label }}
         </label>
       </fieldset>
-    </details>
+    </component>
   </div>
 </template>
 

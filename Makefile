@@ -77,8 +77,10 @@ test-web-only-release:
 	@timeout 30s python3 -B tools/install/test_bootstrap_upgrade.py
 	@timeout 60s python3 -B tools/install/test_bootstrap_image_upgrade.py
 	@timeout 30s python3 -B tools/install/test_upgrade_delivery.py
+	@timeout 30s python3 -B tools/install/test_provider_probe_rollout.py
 	@timeout 30s python3 -B tools/install/test_assistant_readback.py
-	@timeout 30s python3 -B tools/install/test_oidc_authority_profile.py
+	# Проверка рендерит два установочных профиля с отдельным лимитом 60 секунд на каждый.
+	@timeout 150s python3 -B tools/install/test_oidc_authority_profile.py
 	@timeout 30s python3 -B tools/install/test_component_image_profile.py
 	@timeout 30s python3 -B tools/install/test_egress_secret_access.py
 	@timeout 30s python3 -B tools/install/test_clamav_profile.py
@@ -193,6 +195,11 @@ test-internal-rpc-authority-abi-render:
 test-worker-authority-projections:
 	@./scripts/tests/worker-authority-projections-test.sh
 
+# Опциональная интеграционная проверка с уже загруженными точными Docker-образами.
+.PHONY: test-mattermost-real-peer
+test-mattermost-real-peer: check-go-toolchain
+	@timeout --kill-after=20s 360s ./scripts/tests/mattermost-real-peer-test.sh
+
 .PHONY: test-interaction-gateway-render test-interaction-gateway-postgres
 test-interaction-gateway-render:
 	@./scripts/tests/interaction-gateway-render-test.sh
@@ -210,7 +217,8 @@ test-workflow-exception-context-postgres: check-go-toolchain
 
 .PHONY: test-workflow-upstream-rework-postgres
 test-workflow-upstream-rework-postgres: check-go-toolchain
-	@timeout --kill-after=10s 300s bash scripts/tests/control-plane-postgres-test.sh '^(TestWorkflowUpstreamReworkComponent|TestWorkflowUpstreamReworkMigrationProofComponent|TestWorkflowExceptionContextComponent|TestWorkflowExceptionContextMigrationProofComponent|TestServerWorkflowMigrationProofComponent|TestLegacyWorkflowReworkMigrationProofComponent)$$'
+	@timeout --kill-after=10s 240s bash scripts/tests/control-plane-postgres-test.sh --workflow-queued-initial-step-upgrade
+	@timeout --kill-after=10s 600s bash scripts/tests/control-plane-postgres-test.sh '^(TestWorkflowUpstreamReworkComponent|TestWorkflowUpstreamReworkMigrationProofComponent|TestWorkflowExceptionContextComponent|TestWorkflowExceptionContextMigrationProofComponent|TestServerWorkflowMigrationProofComponent|TestLegacyWorkflowReworkMigrationProofComponent)$$'
 
 .PHONY: test-workflow-artifact-query-postgres
 test-workflow-artifact-query-postgres: check-go-toolchain
@@ -329,7 +337,7 @@ test-agent-runner:
 
 .PHONY: test-opencode-native
 test-opencode-native: check-go-toolchain
-	@timeout 30s node --test services/jobs/agent-runner/internal/opencode/model_measurement.test.mjs services/jobs/agent-runner/internal/opencode/model_attachment_access.test.mjs
+	@timeout 30s node --test services/jobs/agent-runner/internal/opencode/model_measurement.test.mjs services/jobs/agent-runner/internal/opencode/model_attachment_access.test.mjs services/jobs/agent-runner/internal/opencode/model_input_snapshot.test.mjs
 	@test -n "$${KODEX_TEST_OPENCODE_BINARY:-}" || { echo 'KODEX_TEST_OPENCODE_BINARY must select the pinned qualification executable' >&2; exit 1; }
 	@./scripts/tests/opencode-template-native-test.sh
 
@@ -767,7 +775,7 @@ test-session-workspace-archive-wire: check-go-toolchain
 
 .PHONY: test-runtime-workspace-owner-postgres
 test-runtime-workspace-owner-postgres: check-go-toolchain
-	@timeout --kill-after=10s 240s bash scripts/tests/control-plane-postgres-test.sh '^TestWorkspaceWriterOwnerComponent$$'
+	@timeout --kill-after=10s 240s bash scripts/tests/control-plane-postgres-test.sh '^(TestWorkspace(PreMain)?WriterOwnerComponent|TestWorkspaceSnapshotAdmissionComponent|TestRuntimePreparedWriterAdmissionComponent)$$'
 
 .PHONY: test-workflow-workspace-postgres
 test-workflow-workspace-postgres: check-go-toolchain

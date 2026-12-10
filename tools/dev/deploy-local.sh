@@ -95,6 +95,13 @@ cleanup_on_exit() {
 trap cleanup_on_exit EXIT
 [[ "$(kubectl config current-context)" == "$context" ]] || fail 'Kubernetes context mismatch'
 
+# Проверяем переход каталога только при применении Deployment базового egress.
+if [[ "$mode" == apply ]] && { [[ "$stage" == full ]] ||
+  [[ "$stage" == core && ( -z "$selected_workload" || "$selected_workload" == egress-gateway ) ]]; }; then
+  python3 -B "$script_directory/../install/model-provider.py" check-installation --render "$render" \
+    --context "$context" || fail 'model provider deployment boundary rejected'
+fi
+
 filter_render() {
   local name=$1 expression=$2 output
   output="$temporary_directory/$name.yaml"

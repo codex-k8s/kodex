@@ -139,6 +139,60 @@ func TestBrokerAttachmentsRequireCapabilityAndExactText(t *testing.T) {
 	}
 }
 
+// TestBrokerPumpAttachmentRequiresOwnerWake verifies that the dedicated attachment route can
+// carry exact bytes without broad runtime tools, and cannot wake the queue after revocation.
+// TestBrokerPumpAttachmentRequiresOwnerWake проверяет передачу точных байтов без общих
+// файловых инструментов и отказ в возобновлении очереди после отзыва права.
+func TestBrokerPumpAttachmentRequiresOwnerWake(t *testing.T) {
+	input := nativeHandshakeInput()
+	intent := syntheticBrokerDelivery(input.SessionRef)
+	intent.Mode, intent.NativeMode = "STEER", "STEER"
+	content := []byte("# Coordinator attachment\n")
+	digest := sha256.Sum256(content)
+	intent.Attachments = []runtimecontract.SessionDeliveryAttachment{{Ref: "art_fixture", Name: "fixture.md", MediaType: "text/markdown",
+		SizeBytes: int64(len(content)), SHA256: hex.EncodeToString(digest[:]), Content: content}}
+	if validBrokerDelivery(input, intent) {
+		t.Fatal("an ordinary input without file capability accepted attachment bytes")
+	}
+	input.WorkMessagePump = true
+	if !validBrokerDelivery(input, intent) || len(input.Capabilities) != 0 {
+		t.Fatal("a dedicated pump needs runtime file tools to accept an owner frame")
+	}
+	otherSession := intent
+	otherSession.SessionRef = "ses_other"
+	if validBrokerDelivery(input, otherSession) {
+		t.Fatal("a pump accepted an owner frame for another session")
+	}
+	var revoked atomic.Bool
+	authority := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var access runtimecontract.SessionDeliveryAccessRequest
+		if request.Method != http.MethodPost || request.Header.Get("Authorization") != "Bearer synthetic-test" ||
+			json.NewDecoder(request.Body).Decode(&access) != nil || access.Purpose != "RESUME" ||
+			!reflect.DeepEqual(access.NativeIDs, []string{intent.NativeID}) {
+			t.Error("pump wake omitted the exact attachment delivery identity")
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if revoked.Load() {
+			writer.WriteHeader(http.StatusForbidden)
+			return
+		}
+		writer.WriteHeader(http.StatusNoContent)
+	}))
+	defer authority.Close()
+	if err := authorizeWorkMessageWake(t.Context(), authority.URL, "synthetic-test", []string{intent.NativeID}); err != nil {
+		t.Fatal("valid owner grant did not authorize wake", err)
+	}
+	turn, err := nativeWorkMessageInput(intent)
+	if err != nil || turn.ID != intent.NativeID || !turn.WorkDelivery || len(turn.Files) != 1 {
+		t.Fatal("owner-verified bytes did not become a native attachment", err)
+	}
+	revoked.Store(true)
+	if err := authorizeWorkMessageWake(t.Context(), authority.URL, "synthetic-test", []string{intent.NativeID}); err == nil {
+		t.Fatal("the same pump was able to reuse a revoked owner grant")
+	}
+}
+
 // TestBrokerReadbackDoesNotInterruptOrCancelAbsent records uncertainty rather than resending
 // an unseen predecessor input or interrupting an unrelated active execution.
 // TestBrokerReadbackDoesNotInterruptOrCancelAbsent фиксирует неопределённость прежней доставки

@@ -161,7 +161,7 @@ elif [[ "$mode" == apply ]] || ((${#completion_arguments[@]})); then
   # Подготовка admission, resume и readback потребляют байты из того же снимка.
   (umask 077; cp -- "$render_file" "$temporary_directory/verified-render.yaml")
 fi
-if [[ "$mode" == apply ]]; then
+if [[ "$mode" == apply || "$mode" == upgrade ]] || ((${#completion_arguments[@]})); then
   render_file="$temporary_directory/verified-render.yaml"
 fi
 # Prepared upgrade render не является fresh-install input: bootstrap effects не повторяются.
@@ -170,6 +170,18 @@ if [[ "$mode" == apply ]]; then
     .metadata.namespace == "kodex-system" and
     (.metadata.name | test("^release-materializer-[a-f0-9]{40}$")))' "$render_file" |
     jq -se 'length == 0' >/dev/null || fail 'prepared upgrade render requires verified completion receipt and upgrade mode'
+fi
+# Отдельный каталог нельзя применять поверх установленной встроенной политики без отдельного перехода.
+if [[ "$mode" != readback ]]; then
+  catalog_delivery_target=$(yq -N -r '
+    select(kind == "map") |
+    select(.kind == "Deployment" and .metadata.namespace == "kodex-system" and .metadata.name == "egress-gateway") |
+    select(.metadata.annotations | has("kodex.dev/model-provider-catalog-delivery")) | .metadata.name' "$render_file") ||
+    fail 'model provider delivery profile read failed'
+  if [[ -n "$catalog_delivery_target" ]]; then
+    python3 -B "$repository_root/tools/install/model-provider.py" check-installation --render "$render_file" \
+      --context "$context" "${kubeconfig_arguments[@]}" || fail 'model provider deployment boundary rejected'
+  fi
 fi
 # Только проверенная квитанция определяет adoption; переданный dossier сам допуска не даёт.
 if ((${#completion_arguments[@]})); then
@@ -194,7 +206,6 @@ verify_migration_adoption() {
     "${kubeconfig_arguments[@]}" "${adoption_arguments[@]}" --migration-adoption-phase "$phase"
 }
 if ((${#completion_arguments[@]})); then
-  render_file="$temporary_directory/verified-render.yaml"
   python3 "$repository_root/tools/install/authority_registry.py" verify-bootstrap \
     --render "$render_file" --context "$context" "${completion_arguments[@]}"
 fi
@@ -970,11 +981,13 @@ EOF
 
 apply_workloads_after_authority() {
   ensure_email_projection_secret
-  # Все startup consumers начинают readback до ожидания активации control-plane.
+  # Фоновые consumers начинают authority readback вместе. Старый HTTP gateway
+  # не передаёт modelId, поэтому до смены owners платная проба недоступна.
   # Main role-image-builder сохраняет собственные readiness gates зависимостей.
 	apply_render workloads '
-    select(.kind == "Deployment" or
-      .kind == "DaemonSet" or .kind == "CronJob")
+    select(.kind == "Deployment" or .kind == "DaemonSet" or .kind == "CronJob") |
+    select(.kind != "Deployment" or .metadata.namespace != "kodex-system" or
+      (.metadata.name != "control-api-gateway" and .metadata.name != "staff-control-center"))
   '
   if [[ "$clamav_storage_profile" == node-local-rwo ]]; then
     kubectl --context "$context" -n "$namespace" rollout status deployment/clamav-egress-gateway --timeout=5m >/dev/null ||
@@ -987,6 +1000,18 @@ apply_workloads_after_authority() {
   kubectl --context "$context" -n "$namespace" rollout status deployment/control-plane --timeout=15m >/dev/null ||
     fail 'control plane is unavailable before provider bootstrap'
   python3 "$repository_root/tools/install/provider-bootstrap.py" recover --context "$context" "${provider_arguments[@]}"
+  python3 -B "$repository_root/tools/install/provider_probe_rollout.py" owners --context "$context" --render "$render_file" ||
+    fail 'provider probe owner rollout is incomplete'
+  apply_render provider-probe-api '
+    select(.kind == "Deployment" and .metadata.namespace == "kodex-system" and .metadata.name == "control-api-gateway")
+  '
+  # Прежний gateway игнорирует тело этой команды. Новый клиент выпускается
+  # только после ухода всех таких Pod, включая уже исключённые из endpoints.
+  python3 -B "$repository_root/tools/install/provider_probe_rollout.py" gateway --context "$context" --render "$render_file" ||
+    fail 'provider probe gateway rollout is incomplete'
+  apply_render provider-probe-client '
+    select(.kind == "Deployment" and .metadata.namespace == "kodex-system" and .metadata.name == "staff-control-center")
+  '
   for dependency in egress-gateway kodex-image-registry-promotion; do
     kubectl --context "$context" -n "$namespace" rollout status "deployment/$dependency" \
       --timeout=15m >/dev/null || fail "release materializer dependency failed: $dependency"

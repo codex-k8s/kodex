@@ -87,6 +87,15 @@ func (repository *Repository) Execute(ctx context.Context, input command.Command
 	if err := repository.authorizeCommand(ctx, tx, scope, input); err != nil {
 		return command.Result{}, err
 	}
+	if payload, ok := input.Payload.(command.LeaseInput); input.Kind == command.ReportExecutionProgress && ok && payload.ModelInput != nil {
+		if err := repository.recordModelInputSnapshot(ctx, tx, scope, payload); err != nil {
+			return command.Result{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return command.Result{}, errs.ErrUnavailable
+		}
+		return command.Result{}, nil
+	}
 	if err := repository.bindFinancialCallbackReceipt(ctx, tx, scope, &input); err != nil {
 		return command.Result{}, err
 	}
@@ -450,6 +459,8 @@ func (repository *Repository) applyCommand(ctx context.Context, tx pgx.Tx, scope
 		return repository.changeInteractionIdentity(ctx, tx, scope, input)
 	case command.ConfigurePersonalTelegramDestination, command.RevokePersonalTelegramDestination:
 		return repository.changePersonalTelegramDestinationTx(ctx, tx, scope, input)
+	case command.ConfigureMattermostSubscription:
+		return repository.configureMattermostSubscriptionTx(ctx, tx, scope, input)
 	case command.ConfigureTelegramSubscription:
 		return repository.configureTelegramSubscriptionTx(ctx, tx, scope, input)
 	case command.ReconcileEmailEffect:
@@ -1958,6 +1969,9 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 	if source == "" {
 		source = "CONTROL_CENTER"
 	}
+	if payload.ExpectedAgentRuntimeConfigurationRef != "" && (source != "CONTROL_CENTER" || payload.Target.Type != "AGENT" || payload.SessionRef != "" || payload.AttachmentSetRef != "" || len(payload.Input) != 0 || payload.Notifications != nil) {
+		return commandOutcome{}, errs.ErrInvalid
+	}
 	if !contains([]string{"CONTROL_CENTER", "SYSTEM_ASSISTANT", "SCHEDULE", "INTEGRATION", "AGENT_DELEGATION", "MATTERMOST"}, source) {
 		return commandOutcome{}, errs.ErrInvalid
 	}
@@ -2071,14 +2085,35 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		if err != nil {
 			return commandOutcome{}, err
 		}
+		if payload.ExpectedAgentRuntimeConfigurationRef != "" {
+			// Блокировка агента уже взята выбором аккаунта и удерживается до завершения транзакции.
+			configuration, _, err := readRuntimeCatalogConfiguration(ctx, tx, scope.organizationID, payload.Target.Ref, "")
+			if err != nil {
+				return commandOutcome{}, err
+			}
+			if configuration.Ref != payload.ExpectedAgentRuntimeConfigurationRef {
+				return commandOutcome{}, errs.ErrVersionMismatch
+			}
+			if configuration.ProviderPolicy.Mode != "FIXED" || len(configuration.ProviderPolicy.AccountCandidates) != 1 || configuration.ProviderPolicy.AccountCandidates[0].RuntimeProfileRef != "" {
+				return commandOutcome{}, errs.ErrConflict
+			}
+		}
 		if err := tx.QueryRow(ctx, queryCommandsLaunchrunInsertSessionsRefProjectIdTargetRef, sessionRef, scope.organizationID, projectID, payload.Target.Type, payload.Target.Ref, providerAccountID, scope.actorID).Scan(&sessionID); err != nil {
 			return commandOutcome{}, fmt.Errorf("insert run session: %w", errs.ErrUnavailable)
 		}
 		if err := bindSessionModelCatalog(ctx, tx, scope.organizationID, sessionID, targetAgentRefs[0]); err != nil {
 			return commandOutcome{}, err
 		}
-	} else if err := tx.QueryRow(ctx, queryCommandsLaunchrunSelectSessionsOrganizationIdProjectIdRef, scope.organizationID, projectID, sessionRef, payload.Target.Type, payload.Target.Ref, personalSubjectID, runtimecontract.OpenCodeVersion).Scan(&sessionID); err != nil {
-		return commandOutcome{}, fmt.Errorf("resolve continuation session: %w", errs.ErrConflict)
+	} else {
+		if err := tx.QueryRow(ctx, queryCommandsLaunchrunSelectSessionsOrganizationIdProjectIdRef, scope.organizationID, projectID, sessionRef, payload.Target.Type, payload.Target.Ref, personalSubjectID, runtimecontract.OpenCodeVersion).Scan(&sessionID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return commandOutcome{}, fmt.Errorf("resolve continuation session: %w", errs.ErrConflict)
+			}
+			return commandOutcome{}, fmt.Errorf("lock continuation session: %w", errs.ErrUnavailable)
+		}
+		if err := checkLockedContinuationSession(ctx, tx, scope.organizationID, sessionID); err != nil {
+			return commandOutcome{}, err
+		}
 	}
 	if err := validateSessionRuntimeCatalog(ctx, tx, scope.organizationID, sessionID, targetAgentRefs[0]); err != nil {
 		return commandOutcome{}, err
@@ -2498,8 +2533,8 @@ func validIntegrationActionBinding(eventType, summary, ref string) bool {
 // execution/actor/message provenance, выводит текущие run/node state, сохраняет полный run event и
 // ordered run outbox envelope, затем создаёт ограниченную organization RUN_CHANGED invalidation.
 // Caller message source принудительно ORDINARY; commit либо direct broker publish отсутствуют.
-func (repository *Repository) emitRunEventWithBinding(ctx context.Context, tx pgx.Tx, scope scope, projectID, rootRunID, aggregateRef, eventType, nodeRef, edgeRef, gateRef, artifactRef string, incident *entity.Incident, message *entity.RunMessage, summary, runState, nodeState, integrationInvocationRef string, measurements ...*runtimecontract.ModelMeasurement) (entity.RunEvent, error) {
-	if len(measurements) > 1 || len(measurements) == 1 && (measurements[0] == nil || measurements[0].Validate() != nil || eventType != "TURN_PROGRESS" || message != nil || integrationInvocationRef != "") {
+func (repository *Repository) emitRunEventWithBinding(ctx context.Context, tx pgx.Tx, scope scope, projectID, rootRunID, aggregateRef, eventType, nodeRef, edgeRef, gateRef, artifactRef string, incident *entity.Incident, message *entity.RunMessage, summary, runState, nodeState, integrationInvocationRef string, evidence ...runEventEvidence) (entity.RunEvent, error) {
+	if len(evidence) > 1 || len(evidence) == 1 && !evidence[0].valid(eventType, message, integrationInvocationRef) {
 		return entity.RunEvent{}, errs.ErrInvalid
 	}
 	if integrationInvocationRef != "" && (integrationInvocationRef != aggregateRef || !validIntegrationActionBinding(eventType, summary, integrationInvocationRef)) {
@@ -2565,12 +2600,12 @@ func (repository *Repository) emitRunEventWithBinding(ctx context.Context, tx pg
 		messageCopy := *message
 		delta.Message = &messageCopy
 	}
-	if len(measurements) == 1 {
+	if len(evidence) == 1 {
 		if delta.Execution == nil {
 			return entity.RunEvent{}, errs.ErrInvalid
 		}
-		measurement := *measurements[0]
-		delta.ModelMeasurement = &measurement
+		delta.ModelMeasurement = evidence[0].modelMeasurement
+		delta.ModelCostEstimate = evidence[0].modelCost
 	}
 	runState = ""
 	if delta.Run != nil {

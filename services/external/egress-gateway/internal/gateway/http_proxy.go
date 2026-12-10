@@ -12,12 +12,9 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/textproto"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/codex-k8s/kodex/libs/go/dnsresolver"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
@@ -249,12 +246,14 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 	}
 	route := providerDiscoveryRoute(request, target, access)
 	responsesDiagnostic := newProviderResponsesDiagnostic(request, target, access)
-	if !proxyRequestAllowed(request, target, access) {
+	if !proxyRequestAllowed(request, target, access) || access.WebRead != nil && requests.Buffered() != 0 {
 		responsesDiagnostic.policy(false, providerResponsesPolicyFailure(request, target, access))
 		if route != "" {
 			log.Printf(runtimeProxyProviderDiscoveryLog, route, "POLICY", "DENIED", "NONE", "NONE")
 		}
-		_ = request.Body.Close()
+		if access.WebRead == nil {
+			_ = request.Body.Close()
+		}
 		writeProxyError(connection, http.StatusForbidden, limits)
 		server.metrics.Connection("rejected", "proxy", "policy")
 		return
@@ -262,6 +261,11 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 	upstream := upstreamRequest(request, target)
 	upstreamContext, cancelUpstream := context.WithCancelCause(server.context)
 	defer cancelUpstream(nil)
+	if access.WebRead != nil {
+		readContext, cancelRead := context.WithDeadline(upstreamContext, time.UnixMilli(access.WebRead.ExpiresAtUnixMilli))
+		defer cancelRead()
+		upstreamContext = readContext
+	}
 	upstream = upstream.WithContext(upstreamContext)
 	var tlsFailed atomic.Bool
 	if route != "" {
@@ -408,6 +412,9 @@ func proxyRequestAllowed(request *http.Request, target connect.Target, access ru
 	if request == nil || request.Method == http.MethodConnect || request.URL == nil || request.URL.IsAbs() || request.RequestURI == "" {
 		return false
 	}
+	if access.WebRead != nil {
+		return exactWebReadRequestAllowed(request, target, *access.WebRead)
+	}
 	host := request.Host
 	if host == "" {
 		host = request.URL.Host
@@ -428,39 +435,32 @@ func proxyRequestAllowed(request *http.Request, target connect.Target, access ru
 	if request.URL.RawPath == "" && access.ProviderAllowsRequest(host, request.URL.Path, request.Method) {
 		return true
 	}
-	return runtimecontract.RuntimeWebAccessAllowsRequest(access.WebAccess, host, request.Method) && validProxyWebPath(request.URL)
+	return runtimecontract.RuntimeWebAccessAllowsRequest(access.WebAccess, host, request.Method) && runtimecontract.RuntimeProxyWebPathAllowed(request.URL)
 }
 
-// validProxyWebPath rejects ambiguous or nested escapes while preserving the original upstream path.
-// validProxyWebPath отклоняет неоднозначные и вложенные escape, сохраняя исходный путь для upstream.
-// User WebAccess authorizes host and method, not a path or provider authority.
-// Пользовательский WebAccess разрешает host и method, но не путь и не полномочия провайдера.
-func validProxyWebPath(target *url.URL) bool {
-	if target.Opaque != "" || target.Host != "" || target.User != nil || target.Fragment != "" {
+// exactWebReadRequestAllowed applies the short signed target scope after TLS and before DNS or upstream I/O.
+// exactWebReadRequestAllowed применяет короткий подписанный допуск после TLS и до DNS или обращения к upstream.
+func exactWebReadRequestAllowed(request *http.Request, target connect.Target, grant runtimecontract.RuntimeWebReadGrant) bool {
+	endpoint, ok := grant.TargetAt(time.Now())
+	if !ok || target.Port != 443 || target.Hostname != endpoint.Hostname() ||
+		!strings.EqualFold(request.Host, endpoint.Host) && !strings.EqualFold(request.Host, endpoint.Host+":443") ||
+		request.Method != http.MethodGet || request.RequestURI != endpoint.RequestURI() ||
+		request.URL.RequestURI() != request.RequestURI || !runtimecontract.RuntimeProxyWebPathAllowed(request.URL) ||
+		request.ContentLength != 0 || request.Body != nil && request.Body != http.NoBody ||
+		len(request.TransferEncoding) != 0 || len(request.Trailer) != 0 {
 		return false
 	}
-	escaped := target.EscapedPath()
-	decoded, err := url.PathUnescape(escaped)
-	if err != nil || decoded != target.Path || target.RawPath != "" && escaped != target.RawPath ||
-		!strings.HasPrefix(decoded, "/") || strings.HasPrefix(decoded, "//") || !utf8.ValidString(decoded) {
-		return false
-	}
-	for _, character := range decoded {
-		if unicode.IsControl(character) || character == '\\' {
+	for key, values := range request.Header {
+		switch strings.ToLower(key) {
+		case "authorization", "cookie", "cookie2", "proxy-authorization", "upgrade", "expect", "trailer", "transfer-encoding":
 			return false
-		}
-	}
-	for _, segment := range strings.Split(decoded, "/") {
-		if segment == "." || segment == ".." {
-			return false
-		}
-	}
-	// Литерал % допустим, но вложенный escape не должен получить второй смысл
-	// у upstream decoder. Запрет действует и для канонического пустого RawPath.
-	for index := 0; index+2 < len(decoded); index++ {
-		if decoded[index] == '%' {
-			if _, err := url.PathUnescape(decoded[index : index+3]); err == nil {
-				return false
+		case "connection":
+			for _, value := range values {
+				for _, token := range strings.Split(value, ",") {
+					if strings.EqualFold(strings.TrimSpace(token), "upgrade") {
+						return false
+					}
+				}
 			}
 		}
 	}

@@ -10,6 +10,7 @@ const props = withDefaults(
   defineProps<{
     events: readonly RunEvent[];
     embedded?: boolean;
+    debug?: boolean;
     closedExecutionKeys?: readonly string[];
     activeItemId?: string | null;
   }>(),
@@ -25,6 +26,7 @@ const items = computed(() =>
   <RunTranscript
     :items="items"
     :embedded="embedded"
+    :debug="debug"
     conversation
     :closed-execution-keys="closedExecutionKeys"
     :active-item-id="activeItemId"

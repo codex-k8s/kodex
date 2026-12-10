@@ -70,13 +70,14 @@ run_go() {
 
 # Точные исправленные релизы; MVS может выбрать более новую транзитивную
 # версию, но helper никогда не понижает уже более новую зависимость.
-floors='github.com/getkin/kin-openapi v0.149.0
+floors='github.com/andybalholm/brotli v1.2.7
+github.com/getkin/kin-openapi v0.149.0
 golang.org/x/crypto v0.56.0
 golang.org/x/oauth2 v0.27.0
 google.golang.org/grpc v1.83.2
 oras.land/oras-go/v2 v2.6.2
 golang.org/x/mod v0.40.0
-golang.org/x/net v0.60.0
+golang.org/x/net v0.62.0
 golang.org/x/text v0.39.0
 github.com/klauspost/compress v1.20.2
 github.com/go-jose/go-jose/v4 v4.1.6
@@ -125,7 +126,7 @@ while :; do
   done <<EOF
 $floors
 EOF
-  # Новый релиз может добавить ещё один из пятнадцати проверяемых модулей.
+  # Новый релиз может добавить ещё один из проверяемых модулей.
   # Повторяем только закрытый набор, а не подменяем весь upstream graph.
   [ "$pass" -eq 0 ] || [ "$changed" -ne 0 ] || break
   [ "$pass" -lt 16 ] || fail DEPENDENCY_CLOSURE_UNSAFE

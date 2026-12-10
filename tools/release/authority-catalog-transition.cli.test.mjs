@@ -16,7 +16,7 @@ import {fingerprint} from './scoped-release.mjs';
 import {telegramCreateSourceFixture} from './fixtures/telegram-introduction-synthetic.mjs';
 import {planTelegramResourceCreate,telegramResourceCreateStep,telegramResourceCreateHeader} from './telegram-resource-create.mjs';
 import {telegramPolicyTransition,telegramPolicySource,telegramRegistrySource} from './authority-telegram-transition.mjs';
-import {workChatAuthorityTransition,workChatPolicySource,workChatRegistrySource} from './authority-work-chat-transition.mjs';
+import {runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatPolicySource,workChatRegistrySource} from './authority-work-chat-transition.mjs';
 import {renderAuthorityPolicyEnvironment} from './authority-policy-environment.mjs';
 import {catalogPolicyTransition,readCatalogTarget,authorityPolicyReadbackContract} from './authority-catalog-transition.mjs';
 import {fixture,uid,prepareAdmission} from './fixtures/authority-catalog-synthetic.mjs';
@@ -47,7 +47,7 @@ function addImmutablePredecessor(f){
 function cliFixture(t,{revision='a'.repeat(40),syntheticSource=false,authorityTransition=catalogPolicyTransition}={}){
   const f=fixture(),directory=mkdtempSync(join(tmpdir(),'catalog-authority-cli-'));
   t.after(()=>rmSync(directory,{recursive:true,force:true}));
-  const telegram=authorityTransition===telegramPolicyTransition,workChat=authorityTransition===workChatAuthorityTransition;
+  const telegram=authorityTransition===telegramPolicyTransition,workChat=usesImmutableCatalogProjection(authorityTransition);
   if(telegram){
     f.publisher.spec.template.spec.containers[0].image='registry.local.kodex/kodex/internal-rpc-authority@sha256:'+'a'.repeat(64);
     f.resources.set('namespace/kodex-system',{apiVersion:'v1',kind:'Namespace',metadata:{name:'kodex-system',uid:f.profile.namespaceUID},status:{phase:'Active'}});
@@ -64,8 +64,8 @@ function cliFixture(t,{revision='a'.repeat(40),syntheticSource=false,authorityTr
     f.profile.resources.push({apiVersion:cfg.apiVersion,kind:cfg.kind,name,uid:cfg.metadata.uid});
     f.deployment.spec.template.spec.containers[0].env[0].valueFrom.configMapKeyRef={name,key:'oidcIssuer'};
     f.target=readCatalogTarget(f.profile,f.profile.context,f.get,authorityTransition);
-    f.previous=renderAuthorityPolicyEnvironment(workChatPolicySource('predecessor').raw,f.target.transition.environment);
-    f.desired=renderAuthorityPolicyEnvironment(workChatPolicySource('desired').raw,f.target.transition.environment);
+    f.previous=renderAuthorityPolicyEnvironment(workChatPolicySource('predecessor',authorityTransition).raw,f.target.transition.environment);
+    f.desired=renderAuthorityPolicyEnvironment(workChatPolicySource('desired',authorityTransition).raw,f.target.transition.environment);
     f.registry.data['authority-policy.json']=f.previous.raw;
     f.registry.data['key-delivery-targets.yaml']=workChatRegistrySource();
     f.predecessorProjection=addImmutablePredecessor(f);
@@ -95,7 +95,7 @@ function cliFixture(t,{revision='a'.repeat(40),syntheticSource=false,authorityTr
     if(argv[0]==='auth')return 'yes';
     if(argv[0]==='get'){
       const [,kind,name]=argv;
-      if(kind==='replicasets,pods,jobs')return state.servingMetadata??'';
+      if(kind==='replicasets,pods,jobs')return '';
       if(kind===telegramIntroductionResources)return producerMetadata([...f.resources.values(),...(state.introduction?.inventory??[])],kind);
       if(kind==='replicasets,pods')return JSON.stringify({items:state.introduction?.inventory??[]});
       if(kind==='endpointslices')return JSON.stringify(state.slices);
@@ -155,7 +155,9 @@ function cliFixture(t,{revision='a'.repeat(40),syntheticSource=false,authorityTr
   for(const relative of ['deploy/k8s/base/internal-rpc-authority-data','deploy/k8s/base/internal-rpc-authority-publisher'])mkdirSync(join(source,relative),{recursive:true});
   copyFileSync(new URL('../../deploy/k8s/base/internal-rpc-authority-data/migration-job.yaml',import.meta.url),join(source,'deploy/k8s/base/internal-rpc-authority-data/migration-job.yaml'));
   const publisherSource='deploy/k8s/base/internal-rpc-authority-publisher';
-  copyFileSync(new URL(workChat?`../../${publisherSource}/authority-policy.json`:telegram?'./fixtures/authority-policy-revision107.json':'./fixtures/authority-policy-revision106.json',import.meta.url),join(source,publisherSource,'authority-policy.json'));
+  const policyPath=join(source,publisherSource,'authority-policy.json');
+  if(workChat)writeFileSync(policyPath,workChatPolicySource('desired',authorityTransition).raw);
+  else copyFileSync(new URL(telegram?'./fixtures/authority-policy-revision107.json':'./fixtures/authority-policy-revision106.json',import.meta.url),policyPath);
   copyFileSync(new URL(workChat?`../../${publisherSource}/key-delivery-targets.yaml`:telegram?'./fixtures/authority107-key-delivery-targets.yaml':'./fixtures/authority106-key-delivery-targets.yaml',import.meta.url),join(source,publisherSource,'key-delivery-targets.yaml'));
   if(syntheticSource){
     // Отдельный process использует настоящий clean Git checkout fixture с теми
@@ -196,28 +198,21 @@ test('public portable status planner pins context/kubeconfig and uses only bound
   assert.equal(f.calls.filter(args=>args[0]==='config').length,0);
 });
 
-test('default Kubernetes transport preserves trailing empty TSV owner and trims only scalar prerequisites',async t=>{
-  for(const malformed of [false,true]){
-    const f=cliFixture(t),admission=prepareAdmission(f),args=f.args();args[args.indexOf('--action')+1]='rotate';args.push(...admission.flags);
-    f.state.servingMetadata=['Job','synthetic-retained-job',uid(900),'unrelated','kodex-system',''].join('\t')+'\n';
-    if(malformed)f.state.servingMetadata=f.state.servingMetadata.trim();
-    const io={inspectSource:f.io.inspectSource,execFileSync:(program,argv,options)=>{
-      const value=f.io.execFileSync(program,argv,options);
-      // Настоящий kubectl завершает scalar/JSON LF; TSV уже содержит необходимые delimiters.
-      return value&&!argv.includes('replicasets,pods,jobs')?value+'\n':value;
-    }};
-    if(malformed){await assert.rejects(rotationMain(args,io),/COMPONENT_MIGRATION_METADATA_INVALID/);assert.equal(f.effects.length,0);}
-    else{
-      await rotationMain(args,io);const plan=JSON.parse(readFileSync(f.output,'utf8'));
-      assert.equal(plan.action,'rotate');assert.ok(plan.maintenance.proof);assert.equal(f.effects.length,0);
-      assert.ok(f.calls.some(argv=>argv.includes('replicasets,pods,jobs')));
-      await rotationMain(['apply','--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',f.output,
-        '--evidence',join(f.directory,'raw-authority.jsonl'),'--confirm','APPLY-PORTABLE-CATALOG-AUTHORITY'],io);
-      assert.equal(f.effects.filter(key=>key.startsWith('configmap/')).length,1);
-      assert.equal(f.effects.filter(key=>key.startsWith('deployment/')).length,1);
-      assert.equal(f.effects.filter(key=>key.startsWith('job/')).length,1);
-    }
-  }
+test('default Kubernetes rotation transport trims scalar prerequisites and preserves API isolation',async t=>{
+  const f=cliFixture(t),admission=prepareAdmission(f),args=f.args();args[args.indexOf('--action')+1]='rotate';args.push(...admission.flags);
+  const io={inspectSource:f.io.inspectSource,execFileSync:(program,argv,options)=>{
+    const value=f.io.execFileSync(program,argv,options);
+    // kubectl завершает результаты scalar prerequisites переводом строки.
+    return value?value+'\n':value;
+  }};
+  await rotationMain(args,io);const plan=JSON.parse(readFileSync(f.output,'utf8'));
+  assert.equal(plan.action,'rotate');assert.deepEqual(plan.maintenance.proof,admission.proof);assert.equal(f.effects.length,0);
+  await rotationMain(['apply','--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',f.output,
+    '--evidence',join(f.directory,'raw-authority.jsonl'),'--confirm','APPLY-PORTABLE-CATALOG-AUTHORITY'],io);
+  assert.equal(f.effects.filter(key=>key.startsWith('configmap/')).length,1);
+  assert.equal(f.effects.filter(key=>key.startsWith('deployment/')).length,1);
+  assert.equal(f.effects.filter(key=>key.startsWith('job/')).length,1);
+  assert.equal(f.calls.some(argv=>argv.includes('replicasets,pods,jobs')),false);
 });
 
 test('public portable planner rejects changed installation/CP before dry-run and never falls back to ambient kubeconfig',async t=>{
@@ -252,15 +247,20 @@ test('work chat planner reads only its pinned OIDC dependency and rejects a repl
   assert.equal(f.effects.length,0);
 });
 
-for(const authorityTransition of [catalogPolicyTransition,telegramPolicyTransition,workChatAuthorityTransition])test(`public rotation ${authorityTransition} keeps registry/publisher/Job single across three lost ACKs and allows readers behind isolation`,async t=>{
-  const f=cliFixture(t,{authorityTransition}),telegram=authorityTransition===telegramPolicyTransition,workChat=authorityTransition===workChatAuthorityTransition,
+const catalogTransitionProfiles=[catalogPolicyTransition,telegramPolicyTransition,workChatAuthorityTransition,runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition];
+for(const authorityTransition of catalogTransitionProfiles)test(`public rotation ${authorityTransition} keeps registry/publisher/Job single across three lost ACKs and allows readers behind isolation`,async t=>{
+  const f=cliFixture(t,{authorityTransition}),telegram=authorityTransition===telegramPolicyTransition,workChat=usesImmutableCatalogProjection(authorityTransition),
     introductionFlags=telegram?await prepareTelegramIntroduction(f):[],admission=prepareAdmission(f),args=f.args();args[args.indexOf('--action')+1]='rotate';args.push(...admission.flags,...introductionFlags);
   await rotationMain(args,f.io);
   const plan=JSON.parse(readFileSync(f.output,'utf8')),evidence=join(f.directory,'authority.jsonl');
   f.losses.add('registry');f.losses.add('publisher');f.losses.add('job');
-  const apply=['apply','--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',f.output,'--evidence',evidence,'--confirm',workChat?'APPLY-WORK-CHAT-AUTHORITY':telegram?'APPLY-PORTABLE-TELEGRAM-AUTHORITY':'APPLY-PORTABLE-CATALOG-AUTHORITY'];
+  const confirmation=authorityTransition===runtimeWebReadAuthorityTransition?'APPLY-RUNTIME-WEB-READ-AUTHORITY'
+    :authorityTransition===runtimeInspectionAuthorityTransition?'APPLY-RUNTIME-INSPECTION-AUTHORITY'
+    :workChat?'APPLY-WORK-CHAT-AUTHORITY':telegram?'APPLY-PORTABLE-TELEGRAM-AUTHORITY':'APPLY-PORTABLE-CATALOG-AUTHORITY';
+  const apply=['apply','--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',f.output,'--evidence',evidence,'--confirm',confirmation];
   await rotationMain(apply,f.io);
-  assert.equal(JSON.parse(f.registry.data['authority-policy.json']).policy_revision,workChat?121:telegram?107:106);
+  assert.equal(JSON.parse(f.registry.data['authority-policy.json']).policy_revision,
+    authorityTransition===runtimeWebReadAuthorityTransition?124:authorityTransition===runtimeInspectionAuthorityTransition?123:workChat?121:telegram?107:106);
   assert.equal(f.effects.filter(key=>key.startsWith('configmap/')).length,1);
   assert.equal(f.effects.filter(key=>key.startsWith('deployment/')).length,1);
   assert.equal(f.effects.filter(key=>key.startsWith('job/')).length,1);
@@ -271,8 +271,8 @@ for(const authorityTransition of [catalogPolicyTransition,telegramPolicyTransiti
   assert.equal(plan.maintenance.proof.trafficPlanSHA256,admission.proof.trafficPlanSHA256);
 });
 
-for(const authorityTransition of [catalogPolicyTransition,telegramPolicyTransition,workChatAuthorityTransition])test(`public CP projection ${authorityTransition} recovers both lost ACKs without a second create or pointer patch`,async t=>{
-  const f=cliFixture(t,{authorityTransition}),telegram=authorityTransition===telegramPolicyTransition,workChat=authorityTransition===workChatAuthorityTransition,
+for(const authorityTransition of catalogTransitionProfiles)test(`public CP projection ${authorityTransition} recovers both lost ACKs without a second create or pointer patch`,async t=>{
+  const f=cliFixture(t,{authorityTransition}),telegram=authorityTransition===telegramPolicyTransition,workChat=usesImmutableCatalogProjection(authorityTransition),
     admission=prepareAdmission(f);f.registry.data['authority-policy.json']=f.desired.raw;
   const oldProjection=telegram?addImmutablePredecessor(f):f.predecessorProjection;
   const oldBytes=JSON.stringify(oldProjection);
@@ -281,13 +281,22 @@ for(const authorityTransition of [catalogPolicyTransition,telegramPolicyTransiti
     '--portable-target',f.profilePath,...admission.flags,'--output',output],f.io);
   f.losses.add('projection');f.losses.add('pointer');
   const flags=['--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',output,'--evidence',evidence];
-  await projectionMain(['apply',...flags,'--confirm',workChat?'APPLY-WORK-CHAT-PROJECTION':telegram?'APPLY-PORTABLE-TELEGRAM-PROJECTION':'APPLY-PORTABLE-CATALOG-PROJECTION'],f.io);
+  const confirmation=authorityTransition===runtimeWebReadAuthorityTransition?'APPLY-RUNTIME-WEB-READ-PROJECTION'
+    :authorityTransition===runtimeInspectionAuthorityTransition?'APPLY-RUNTIME-INSPECTION-PROJECTION'
+    :workChat?'APPLY-WORK-CHAT-PROJECTION':telegram?'APPLY-PORTABLE-TELEGRAM-PROJECTION':'APPLY-PORTABLE-CATALOG-PROJECTION';
+  await projectionMain(['apply',...flags,'--confirm',confirmation],f.io);
   await projectionMain(['resume',...flags],f.io);
   await projectionMain(['observe',...flags],f.io);
   assert.equal(f.effects.filter(key=>key.startsWith('configmap/control-plane-policy-projection-')).length,1);
   assert.equal(f.effects.filter(key=>key==='patch/control-plane').length,1);
   assert.equal(readFileSync(evidence,'utf8').split('\n').filter(Boolean).map(JSON.parse).filter(row=>row.status==='UNKNOWN').length,2);
-  if(oldProjection){assert.equal(JSON.stringify(oldProjection),oldBytes);const plan=JSON.parse(readFileSync(output));assert.equal(plan.predecessor.uid,oldProjection.metadata.uid);assert.equal(plan.projection.metadata.labels['kodex.dev/policy-projection-issue'],workChat?'2487':'2143');}
+  if(oldProjection){
+    assert.equal(JSON.stringify(oldProjection),oldBytes);
+    const plan=JSON.parse(readFileSync(output));
+    assert.equal(plan.predecessor.uid,oldProjection.metadata.uid);
+    assert.equal(plan.projection.metadata.labels['kodex.dev/policy-projection-issue'],
+      authorityTransition===runtimeWebReadAuthorityTransition?'2514':authorityTransition===runtimeInspectionAuthorityTransition?'2510':workChat?'2487':'2143');
+  }
 });
 
 async function prepareTelegramIntroduction(f){
@@ -384,11 +393,11 @@ test('fresh authority Job proof rejects extra containers, altered credentials/co
   }
 });
 
-test('separate-process restore CLI opens only after fresh106 owner terminal and rejoins without another effect',async t=>{
+test('default Kubernetes transport preserves trailing empty TSV owner during restore after fresh106 terminal and rejoin',async t=>{
   const f=await terminalFixture(t,{syntheticSource:true}),bin=join(f.directory,'bin'),statePath=join(f.directory,'synthetic-api.json');mkdirSync(bin,{mode:0o700});
   f.api.spec.replicas=3;f.api.status={observedGeneration:1,replicas:3,updatedReplicas:3,readyReplicas:3,availableReplicas:3};
   const state={resources:Object.fromEntries(f.resources),jobs:Object.fromEntries(f.jobs),jobPods:Object.fromEntries(f.jobPods),logs:Object.fromEntries(f.jobLogs),
-    kubeconfig:f.kubeconfig,context:f.profile.context,calls:[],effects:0,lostACK:true};
+    kubeconfig:f.kubeconfig,context:f.profile.context,calls:[],effects:0,lostACK:true,malformedOwnerColumn:true};
   writeFileSync(statePath,JSON.stringify(state),{mode:0o600});
   const mock=`#!${process.execPath}
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
@@ -406,7 +415,13 @@ const apiInventory=()=>{
 const at=args.indexOf('get'),patch=args.indexOf('patch'),logs=args.indexOf('logs');
 if(at>=0){
  const kind=args[at+1],name=args[at+2];
- if(kind==='replicasets,pods,jobs'){save();process.stdout.write(apiInventory().map(r=>[r.kind,r.metadata.name,r.metadata.uid,r.metadata.labels?.['app.kubernetes.io/name']??'',r.metadata.namespace,JSON.stringify(r.metadata.ownerReferences??[])].join('\\t')).join('\\n'));}
+ if(kind==='replicasets,pods,jobs'){
+  const rows=apiInventory().map(r=>[r.kind,r.metadata.name,r.metadata.uid,r.metadata.labels?.['app.kubernetes.io/name']??'',r.metadata.namespace,JSON.stringify(r.metadata.ownerReferences)].join('\\t'));
+  const unrelated=['Job','synthetic-retained-job','${uid(900)}','unrelated','kodex-system'];
+  if(!s.malformedOwnerColumn)unrelated.push('');
+  rows.push(unrelated.join('\\t'));
+  save();process.stdout.write(rows.join('\\n')+'\\n');
+ }
  else if(kind==='pod')out(apiInventory().find(r=>r.kind==='Pod'&&r.metadata.name===name));
  else if(kind==='endpointslices')out({items:[]});
  else if(kind==='pods'){const selector=args[args.indexOf('-l')+1];out(selector.startsWith('batch.kubernetes.io/job-name=')?s.jobPods[selector.split('=')[1]]:{items:[]});}
@@ -428,8 +443,21 @@ else if(patch>=0){
     '--authority-plan',f.output,'--authority-evidence',f.evidence,'--authority-status-plan',f.freshOutput,'--authority-status-evidence',f.freshEvidence];
   const run=args=>spawnSync(process.execPath,[join(f.source,'tools/release/component-api-traffic.mjs'),...args],{encoding:'utf8',timeout:30000,
     env:{...process.env,PATH:bin+':'+process.env.PATH}});
-  let result=run(['plan',...flags,'--target',f.profilePath,'--action','restore','--plan',restorePlan]);
+  const planArgs=['plan',...flags,'--target',f.profilePath,'--action','restore','--plan',restorePlan];
+  let result=run(planArgs);
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/COMPONENT_MIGRATION_METADATA_INVALID/);
+  assert.throws(()=>readFileSync(restorePlan),{code:'ENOENT'});
+  const malformed=JSON.parse(readFileSync(statePath,'utf8'));
+  assert.ok(malformed.calls.some(argv=>argv.includes('replicasets,pods,jobs')&&argv.some(value=>value.startsWith('jsonpath='))));
+  assert.equal(malformed.effects,0);
+  writeFileSync(statePath,JSON.stringify({...malformed,malformedOwnerColumn:false,calls:[]}));
+
+  result=run(planArgs);
   assert.equal(result.status,0,result.stderr);
+  const valid=JSON.parse(readFileSync(statePath,'utf8'));
+  assert.ok(valid.calls.some(argv=>argv.includes('replicasets,pods,jobs')));
+  assert.equal(valid.calls.some(argv=>argv.includes('job')&&argv.includes('synthetic-retained-job')),false);
   const plan=JSON.parse(readFileSync(restorePlan,'utf8'));
   // Новый status Job подтверждает тот же outcome, исходный plan остаётся прежним.
   const nextStatus=join(f.directory,'next-status-plan.json'),nextEvidence=join(f.directory,'next-status.jsonl');

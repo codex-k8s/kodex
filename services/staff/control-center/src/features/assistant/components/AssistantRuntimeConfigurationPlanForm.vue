@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch, useId } from "vue";
+import { computed, inject, ref, watch, useId } from "vue";
+import { routeLocationKey } from "vue-router";
 import { loadRuntimeCatalog } from "@/features/agents/detail/runtime-api";
 import { readyRuntimes } from "@/features/agents/detail/model";
 import { usePlatformStore } from "@/features/platform/store";
@@ -28,6 +29,7 @@ const emit = defineEmits<{
   parameter: [key: string, value: unknown];
 }>();
 const platform = usePlatformStore();
+const route = inject(routeLocationKey, undefined);
 const id = `assistant-runtime-${useId()}`;
 const runtimes = ref<RuntimeSelection[]>([]);
 const catalogFailed = ref(false);
@@ -217,6 +219,7 @@ function change(key: string, event: Event): void {
       :definition-key="selectedRuntime?.provider ?? ''"
       :account-refs="accounts.map((item) => item.accountRef)"
       :disabled="disabled || !ownerValid"
+      :return-to="route?.fullPath"
       @update:model-value="update('model', $event)"
       @availability-change="modelAvailable = $event"
       @selection-change="modelSelection = $event"

@@ -14,6 +14,7 @@ import type { RunEventActor } from "./RunEventActor";
 import type { RunEventMessageKind } from "./RunEventMessageKind";
 import type { RunToolCall } from "./RunToolCall";
 import type { ModelMeasurement } from "./ModelMeasurement";
+import type { ModelCostEstimate } from "./ModelCostEstimate";
 import type { RunEventExecution } from "./RunEventExecution";
 import type { RunMessage } from "./RunMessage";
 
@@ -44,6 +45,7 @@ export interface RunEvent {
   toolCall?: RunToolCall;
   integrationInvocationRef?: string;
   modelMeasurement?: ModelMeasurement;
+  modelCostEstimate?: ModelCostEstimate;
   execution?: RunEventExecution;
   message?: RunMessage;
 }

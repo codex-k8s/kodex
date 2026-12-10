@@ -118,7 +118,7 @@ describe("авторитетные возможности сотрудника",
       ),
     ).rejects.toThrow("Invalid effective capability");
   });
-  it("связывает опубликованный step и не принимает неполную пару", async () => {
+  it("связывает опубликованный этап и не принимает неполную область", async () => {
     await expect(
       loadEffectiveCapabilities(
         { ...scope, workflowRef: "workflow-one" },
@@ -139,13 +139,71 @@ describe("авторитетные возможности сотрудника",
     });
     await expect(
       loadEffectiveCapabilities(
-        { ...scope, workflowRef: "workflow-one", stepKey: "step-one" },
+        {
+          ...scope,
+          workflowRef: "workflow-one",
+          workflowVersionRef: "workflow-version-one",
+          stepKey: "step-one",
+        },
         "",
         undefined,
         undefined,
         new AbortController().signal,
       ),
     ).resolves.toMatchObject({ stepKey: "step-one" });
+  });
+  it.each([undefined, "cursor"])(
+    "отклоняет ответ другой опубликованной ревизии для страницы %s",
+    async (cursor) => {
+      const stepScope = {
+        ...scope,
+        workflowRef: "workflow-one",
+        workflowVersionRef: "workflow-version-one",
+        stepKey: "step-one",
+      };
+      api.getAgentEffectiveCapabilities.mockResolvedValue({
+        data: {
+          ...page(),
+          workflowRef: stepScope.workflowRef,
+          workflowVersionRef: "workflow-version-two",
+          stepKey: stepScope.stepKey,
+        },
+      });
+      await expect(
+        loadEffectiveCapabilities(
+          stepScope,
+          "",
+          cursor,
+          cursor ? "a".repeat(64) : undefined,
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({ status: 412, code: "VERSION_MISMATCH" });
+    },
+  );
+  it("принимает только организационную проекцию для системного помощника", async () => {
+    const systemScope = { agentRef: "assistant-system", projectRef: "" };
+    const load = () =>
+      loadEffectiveCapabilities(
+        systemScope,
+        "",
+        undefined,
+        undefined,
+        new AbortController().signal,
+      );
+    api.getAgentEffectiveCapabilities.mockResolvedValue({
+      data: {
+        ...page(),
+        agentRef: systemScope.agentRef,
+        projectRef: undefined,
+      },
+    });
+    await expect(load()).resolves.toMatchObject({
+      agentRef: systemScope.agentRef,
+    });
+    api.getAgentEffectiveCapabilities.mockResolvedValue({
+      data: { ...page(), agentRef: systemScope.agentRef },
+    });
+    await expect(load()).rejects.toThrow("Invalid effective capability scope");
   });
   it("отклоняет stale digest/version и поздний ответ после смены context", async () => {
     await expect(

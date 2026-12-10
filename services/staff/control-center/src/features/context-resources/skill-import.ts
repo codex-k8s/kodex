@@ -30,10 +30,10 @@ export function validSkillPath(path: string): boolean {
       .some((part) => !part || part.trim() !== part || part.startsWith("."))
   )
     return false;
-  if (path.toLowerCase() === "skill.md") return path === "SKILL.md";
-  return skillExtensions.some((extension) =>
-    path.toLowerCase().endsWith(extension),
-  );
+  const folded = path.toLowerCase();
+  if (folded === "skill.md") return path === "SKILL.md";
+  if (folded.endsWith(".sh")) return path.startsWith("scripts/");
+  return skillExtensions.some((extension) => folded.endsWith(extension));
 }
 export function validSkillSpecification(
   value: SkillBundleSpecification,
@@ -80,7 +80,7 @@ export function importFiles(
       !validSkillPath(path) ||
       seen.has(folded) ||
       file.size > 32 << 20 ||
-      (path === "SKILL.md" && file.size > 256 << 10)
+      ((path === "SKILL.md" || folded.endsWith(".sh")) && file.size > 256 << 10)
     )
       throw new Error("Invalid Skill import file");
     seen.add(folded);

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/artifactpolicy"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -17,6 +18,10 @@ import (
 // MaximumManifestBytes ограничивает полный body SKILL.md двумястами пятьюдесятью шестью KiB до
 // parsing frontmatter и инструкций.
 const MaximumManifestBytes = 256 << 10
+
+// MaximumBashSourceBytes aligns published Bash sources with the native skill reader limit.
+// MaximumBashSourceBytes согласует размер опубликованного исходника Bash с лимитом чтения навыка.
+const MaximumBashSourceBytes = 256 << 10
 
 // ErrInvalid marks rejected skill paths or manifest structure with one fixed runtime error
 // independent of untrusted content.
@@ -34,11 +39,11 @@ type Manifest struct {
 }
 
 // ValidatePaths requires exactly named root SKILL.md among up to one hundred twenty-eight
-// canonical relative paths, rejecting case-folded duplicates, hidden/traversal segments and
-// unsupported asset extensions.
+// canonical relative paths, rejecting case-folded duplicates, overlaps of files and directories,
+// hidden/traversal segments and unsupported extensions. Bash sources are scoped to scripts.
 // ValidatePaths требует точно названный корневой SKILL.md среди не более ста двадцати восьми
-// канонических относительных путей, отклоняя дубликаты без учёта регистра, hidden/traversal
-// сегменты и неподдерживаемые расширения.
+// канонических относительных путей. Отклоняет совпадения без учёта регистра, пересечения файлов
+// и каталогов, скрытые сегменты, traversal и неподдерживаемые расширения. Исходники Bash разрешены внутри scripts.
 func ValidatePaths(paths []string) error {
 	if len(paths) == 0 || len(paths) > 128 {
 		return ErrInvalid
@@ -67,12 +72,48 @@ func ValidatePaths(paths []string) error {
 		} else {
 			switch strings.ToLower(path.Ext(name)) {
 			case ".md", ".txt", ".json", ".csv", ".png", ".jpg", ".jpeg", ".webp":
+			case ".sh":
+				if !IsBashSourcePath(name) {
+					return ErrInvalid
+				}
 			default:
 				return ErrInvalid
 			}
 		}
 	}
 	if !manifest {
+		return ErrInvalid
+	}
+	for name := range seen {
+		for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
+			if seen[parent] {
+				return ErrInvalid
+			}
+		}
+	}
+	return nil
+}
+
+// IsBashSourcePath identifies a script by the exact scripts directory and case-insensitive
+// extension after the caller has checked the canonical bundle path.
+// IsBashSourcePath распознаёт скрипт по точному каталогу scripts и расширению без учёта регистра
+// после проверки канонического пути пакета вызывающим кодом.
+func IsBashSourcePath(name string) bool {
+	return strings.HasPrefix(name, "scripts/") && strings.EqualFold(path.Ext(name), ".sh")
+}
+
+// ValidateBashSource checks the bounded, immutable bytes as plain UTF-8 text without NUL and
+// retains the ordinary executable/active-content quarantine before malware scanning. A UTF-8
+// BOM cannot hide an executable signature from inspection and the source bytes are unchanged.
+// ValidateBashSource проверяет ограниченные неизменяемые байты как обычный UTF-8 текст без NUL
+// и сохраняет штатный карантин исполняемого и активного содержимого перед антивирусной проверкой.
+// UTF-8 BOM не скрывает сигнатуру при проверке, исходные байты остаются неизменными.
+func ValidateBashSource(name string, body []byte) error {
+	if len(body) > MaximumBashSourceBytes {
+		return ErrInvalid
+	}
+	verdict := artifactpolicy.Inspect(name, "text/plain", bytes.TrimPrefix(body, []byte("\ufeff")))
+	if verdict.ScanState != artifactpolicy.ScanClean || verdict.MediaType != "text/plain" {
 		return ErrInvalid
 	}
 	return nil

@@ -191,6 +191,9 @@ func validateRuntimeCatalogCandidatesSnapshot(ctx context.Context, tx pgx.Tx, cu
 				return nil, nil, err
 			}
 		}
+		if parsedOverlay.ModelThinkingBudgetTokens != nil && (routeProvider != provider || routeModel != model) {
+			return nil, nil, errs.ErrConflict
+		}
 		legacyUnpinned := !input && legacyUnpinnedRuntimeCatalogCandidate(*candidate)
 		if !legacyUnpinned && (!validRuntimeCatalogPin(*candidate) || candidate.ProviderDefinitionKey != routeProvider) || input && (candidate.DefaultReasoningEffort != "" || candidate.ModelCapabilityDigest != "") {
 			return nil, nil, errs.ErrInvalid
@@ -228,7 +231,8 @@ func validateRuntimeCatalogCandidatesSnapshot(ctx context.Context, tx pgx.Tx, cu
 				continue
 			}
 			validDefault := len(capability.ReasoningEfforts) == 0 && capability.DefaultReasoningEffort == "" || slices.Contains(capability.ReasoningEfforts, capability.DefaultReasoningEffort)
-			if !capability.Available || !slices.Contains(capability.EligibleProviderAccountRefs, candidate.AccountRef) || !validDefault {
+			if !capability.Available || !slices.Contains(capability.EligibleProviderAccountRefs, candidate.AccountRef) || !validDefault ||
+				!routeProfile.MatchesReasoningQualification(routeModel, capability.ReasoningQualificationSHA256, capability.DefaultReasoningEffort, capability.ReasoningEfforts) {
 				return nil, nil, errs.ErrConflict
 			}
 			modelDigest := modelcatalog.CapabilityDigest(routeProvider, candidate.AccountRef, capability.ID, capability.ReasoningEfforts, capability.DefaultReasoningEffort, capability.IsDefault)
@@ -287,7 +291,7 @@ func readRuntimeCatalogConfiguration(ctx context.Context, tx pgx.Tx, organizatio
 	var config entity.AgentRuntimeConfiguration
 	var raw []byte
 	var overlay string
-	if err := tx.QueryRow(ctx, queryRuntimeCatalogReadConfiguration, organizationID, agentRef, configID).Scan(&config.Provider, &config.Model, &config.RuntimeProfileRef, &raw, &overlay, &config.ProviderPolicy.Mode); err != nil {
+	if err := tx.QueryRow(ctx, queryRuntimeCatalogReadConfiguration, organizationID, agentRef, configID).Scan(&config.Provider, &config.Model, &config.RuntimeProfileRef, &raw, &overlay, &config.ProviderPolicy.Mode, &config.Ref); err != nil {
 		return config, "", errs.ErrUnavailable
 	}
 	if decodeStrict(raw, &config.ProviderPolicy.AccountCandidates) != nil {

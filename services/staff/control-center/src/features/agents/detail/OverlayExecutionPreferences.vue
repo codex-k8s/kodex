@@ -12,12 +12,15 @@ const props = defineProps<{
   publishedContent: string;
   schema: ConfigOverlaySchema;
   disabled: boolean;
+  hideThinkingBudget?: boolean;
 }>();
 const emit = defineEmits<{ "update:content": [value: string] }>();
 const prefix = useId();
 const { t } = useI18n();
 const invalid = ref<string>();
+const thinkingBudgetKey = "model_thinking_budget_tokens";
 const copy: Readonly<Record<string, string>> = {
+  [thinkingBudgetKey]: "thinkingBudget",
   "context.auto_compaction": "compaction",
   "context.prune": "prune",
   "context.window_tokens": "window",
@@ -31,7 +34,9 @@ const preferences = computed(() =>
   props.schema.fields
     .filter(
       (field) =>
-        field.key.startsWith("context.") || field.key.startsWith("cache."),
+        field.key.startsWith("context.") ||
+        field.key.startsWith("cache.") ||
+        (field.key === thinkingBudgetKey && hasThinkingBudgetBounds(field)),
     )
     .map((field) => ({
       field,
@@ -43,6 +48,32 @@ const preferences = computed(() =>
       ),
     })),
 );
+
+const showThinkingBudget = computed(() =>
+  preferences.value.some(({ field }) => field.key === thinkingBudgetKey),
+);
+const resetBeforeModelChange = computed(
+  () =>
+    props.hideThinkingBudget &&
+    Boolean(overlayPreference(props.content, props.schema, thinkingBudgetKey)),
+);
+
+function hasThinkingBudgetBounds(field: ConfigOverlayField): boolean {
+  const { minimum, maximum, defaultValue } = field;
+  const inherited = Number(defaultValue);
+  return (
+    !props.hideThinkingBudget &&
+    field.valueType === "integer" &&
+    minimum !== undefined &&
+    maximum !== undefined &&
+    Number.isSafeInteger(minimum) &&
+    Number.isSafeInteger(maximum) &&
+    Number.isSafeInteger(inherited) &&
+    minimum > 0 &&
+    minimum <= inherited &&
+    inherited <= maximum
+  );
+}
 
 function description(
   field: ConfigOverlayField,
@@ -66,7 +97,7 @@ function displayValue(
 }
 
 watch(
-  () => [props.content, props.schema],
+  () => [props.content, props.schema, props.hideThinkingBudget],
   () => {
     invalid.value = undefined;
   },
@@ -87,7 +118,13 @@ function change(key: string, event: Event) {
   );
 }
 function setPreference(key: string, requested: string) {
-  if (props.disabled) return;
+  if (
+    props.disabled ||
+    (key === thinkingBudgetKey &&
+      !showThinkingBudget.value &&
+      !(requested === "" && resetBeforeModelChange.value))
+  )
+    return;
   try {
     const value = changeOverlayPreference(
       props.content,
@@ -109,8 +146,26 @@ function setPreference(key: string, requested: string) {
     class="execution-preferences"
     :disabled="disabled"
   >
-    <legend>{{ $t("runtimeOverlay.executionPreferences") }}</legend>
+    <legend>
+      {{
+        $t(
+          showThinkingBudget
+            ? "runtimeOverlay.executionPreferencesWithThinking"
+            : "runtimeOverlay.executionPreferences",
+        )
+      }}
+    </legend>
     <p>{{ $t("runtimeOverlay.preferencesHelp") }}</p>
+    <p v-if="resetBeforeModelChange" role="status">
+      {{ $t("runtimeOverlay.resetThinkingBudgetBeforeChange") }}
+      <button
+        class="button"
+        type="button"
+        @click="setPreference(thinkingBudgetKey, '')"
+      >
+        {{ $t("runtimeOverlay.resetThinkingBudget") }}
+      </button>
+    </p>
     <div
       v-for="{ field, draft, published } in preferences"
       :key="field.key"
@@ -133,7 +188,11 @@ function setPreference(key: string, requested: string) {
           :aria-invalid="invalid === field.key"
           :placeholder="field.defaultValue"
           :value="draft ?? ''"
-          :aria-describedby="`${prefix}-${field.key}-help`"
+          :aria-describedby="
+            field.key === thinkingBudgetKey
+              ? `${prefix}-${field.key}-help ${prefix}-${field.key}-range`
+              : `${prefix}-${field.key}-help`
+          "
           @change="change(field.key, $event)"
         />
         <button
@@ -142,7 +201,13 @@ function setPreference(key: string, requested: string) {
           :disabled="draft === ''"
           @click="setPreference(field.key, '')"
         >
-          {{ $t("runtimeOverlay.resetRoute") }}
+          {{
+            $t(
+              field.key === thinkingBudgetKey
+                ? "runtimeOverlay.resetThinkingBudget"
+                : "runtimeOverlay.resetRoute",
+            )
+          }}
         </button>
       </div>
       <select
@@ -170,7 +235,7 @@ function setPreference(key: string, requested: string) {
       }}</small>
       <small
         v-if="
-          field.valueType === 'integer' &&
+          field.key === 'context.window_tokens' &&
           field.defaultValue &&
           draft !== undefined
         "
@@ -182,9 +247,24 @@ function setPreference(key: string, requested: string) {
           })
         }}</small
       >
+      <small
+        v-else-if="field.key === thinkingBudgetKey"
+        :id="`${prefix}-${field.key}-range`"
+        >{{
+          $t("runtimeOverlay.thinkingBudgetRange", {
+            minimum: field.minimum,
+            maximum: field.maximum,
+          })
+        }}</small
+      >
       <div class="execution-preferences__values">
         <small>{{
-          $t("runtimeOverlay.routeDefault", { value: displayValue(field, "") })
+          $t(
+            field.key === thinkingBudgetKey
+              ? "runtimeOverlay.thinkingBudgetDefault"
+              : "runtimeOverlay.routeDefault",
+            { value: displayValue(field, "") },
+          )
         }}</small>
         <small>{{
           $t(
@@ -198,7 +278,13 @@ function setPreference(key: string, requested: string) {
         }}</small>
       </div>
       <small v-if="invalid === field.key || draft === undefined" role="alert">
-        {{ $t("runtimeOverlay.repairPreferences") }}
+        {{
+          $t(
+            field.key === thinkingBudgetKey && draft !== undefined
+              ? "runtimeOverlay.thinkingBudgetInvalid"
+              : "runtimeOverlay.repairPreferences",
+          )
+        }}
       </small>
     </div>
   </fieldset>

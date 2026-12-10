@@ -18,9 +18,35 @@ export type TelegramSubscriptionReadback = {
     personalLaunchChannel?: RunNotificationChannel;
 };
 
+export type MattermostSubscription = {
+    ref: OpaqueRef;
+    projectRef: OpaqueRef;
+    connectionRef: OpaqueRef;
+    version: number;
+    state: 'CHECK_REQUIRED' | 'CHECKING' | 'CHECK_FAILED' | 'ACTIVE' | 'DISABLED';
+    eventTypes: Array<'FINISHED' | 'FAILED' | 'HUMAN_GATE'>;
+    personal: boolean;
+    enabled: boolean;
+    updatedAt: Timestamp;
+};
+
+export type MattermostSubscriptionReadback = {
+    audience?: TelegramSubscriptionAudience;
+    canManage: boolean;
+    subscription?: MattermostSubscription;
+    launchChannels?: Array<RunNotificationChannel>;
+};
+
+export type MattermostSubscriptionInput = {
+    action: 'SAVE' | 'TEST' | 'DISABLE';
+    connectionRef?: OpaqueRef;
+    recipientUserId?: string;
+    eventTypes?: Array<'FINISHED' | 'FAILED' | 'HUMAN_GATE'>;
+};
+
 export type RunNotificationChannel = {
     ref: OpaqueRef;
-    kind: 'TELEGRAM';
+    kind: 'TELEGRAM' | 'MATTERMOST';
     displayName?: string;
 };
 
@@ -34,6 +60,7 @@ export type RunNotificationSelection = {
 
 export type InteractionDeliveryPage = {
     audience?: TelegramSubscriptionAudience;
+    provider?: 'TELEGRAM' | 'MATTERMOST';
     items: Array<InteractionDeliveryView>;
     nextPageToken?: string;
 };
@@ -99,9 +126,12 @@ export type InteractionDeliveryView = {
     ref: OpaqueRef;
     version: number;
     connectionRef: OpaqueRef;
-    runRef: OpaqueRef;
+    /**
+     * Пустая строка только для тестового сообщения.
+     */
+    runRef: string;
     gateRef: string;
-    eventType: '' | 'FINISHED' | 'FAILED' | 'HUMAN_GATE';
+    eventType: '' | 'FINISHED' | 'FAILED' | 'HUMAN_GATE' | 'TEST';
     state: 'WAITING_APPROVAL' | 'DUE' | 'CLAIMED' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN_OUTCOME';
     attempt: number;
     retryable: boolean;
@@ -1646,7 +1676,7 @@ export type ConfigOverlayDiagnostic = {
 };
 
 export type ConfigOverlayField = {
-    key: 'model_reasoning_effort' | 'context.auto_compaction' | 'context.prune' | 'context.window_tokens' | 'cache.optimization' | 'cache.reuse_scope' | 'cache.no_reuse' | 'cache.no_store' | 'cache.required';
+    key: 'model_reasoning_effort' | 'model_thinking_budget_tokens' | 'context.auto_compaction' | 'context.prune' | 'context.window_tokens' | 'cache.optimization' | 'cache.reuse_scope' | 'cache.no_reuse' | 'cache.no_store' | 'cache.required';
     valueType: 'string' | 'boolean' | 'integer';
     allowedValues: Array<string>;
     defaultValue: string;
@@ -1661,17 +1691,7 @@ export type ConfigOverlaySchema = {
     revision: string;
     digest: string;
     maximumBytes: 65536;
-    fields: [
-        ConfigOverlayField,
-        ConfigOverlayField,
-        ConfigOverlayField,
-        ConfigOverlayField,
-        ConfigOverlayField,
-        ConfigOverlayField,
-        ConfigOverlayField,
-        ConfigOverlayField,
-        ConfigOverlayField
-    ];
+    fields: Array<ConfigOverlayField>;
 };
 
 export type ConfigOverlayDraftInput = {
@@ -2351,11 +2371,19 @@ export type ProviderModelCatalogStatus = {
     state: 'PENDING' | 'READY' | 'FAILED' | 'EXPIRED';
     observedAt?: Timestamp;
     expiresAt?: Timestamp;
-    source?: 'REMOTE_API';
+    source?: 'REMOTE_API' | 'MODEL_PROBE' | 'COMBINED';
     failure?: 'NONE' | 'UNAVAILABLE' | 'UNVERIFIED_SOURCE' | 'AUTHORIZATION_REJECTED';
 };
 
 export type ProviderDefinition = {
+    /**
+     * Установленный и доступный профиль поддерживает прямую проверку модели. Отсутствие поля означает недоступность.
+     */
+    modelProbeAvailable?: boolean;
+    /**
+     * Отпечаток параметров заявки для активного установленного профиля. Операторские сетевые адреса и ревизия установки в отпечаток не входят.
+     */
+    registrationSha256?: string;
     managedBy?: 'git';
     sourceRevision?: string;
     engineVersion?: '2.4.6';
@@ -2457,12 +2485,94 @@ export type ModelDiscoveryModel = {
     allowed: 'UNKNOWN' | 'UNAVAILABLE';
     tested: 'NOT_RUN';
     routeConfigured: boolean;
+    /**
+     * Единственное доступное точное определение для заполнения формы подключения.
+     */
+    configuredDefinitionKey?: string;
     family: string;
     cache: 'NONE' | 'IMPLICIT' | 'EXPLICIT' | 'BOTH' | 'UNKNOWN';
     cacheImplicit: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
     cacheExplicit: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
     contextKnown: boolean;
     outputKnown: boolean;
+    details?: ModelDiscoveryDetails;
+};
+
+export type ModelDiscoveryDetails = {
+    canonicalId: string;
+    lastUpdated: string;
+    recommendedApi: string;
+    inputTokens?: string;
+    reasoningBudgetMin?: string;
+    reasoningBudgetMax?: string;
+    structuredOutput: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
+    streamUsage: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
+    temperature: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
+    topP: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
+    topK: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
+    pricingKind: 'METERED' | 'CONDITIONAL' | 'SUBSCRIPTION' | 'UNKNOWN';
+    currency: 'USD';
+    tariffs: Array<ModelDiscoveryTariff>;
+};
+
+export type ModelDiscoveryTariff = {
+    direction: 'INPUT' | 'OUTPUT' | 'CACHE_READ' | 'CACHE_WRITE' | 'CACHE_STORAGE' | 'REASONING' | 'REQUEST';
+    modality: 'text' | 'image' | 'audio' | 'video' | 'web_search';
+    unit: 'MILLION_TOKENS' | 'MILLION_CHARACTERS' | 'IMAGE' | 'MEGAPIXEL' | 'SECOND' | 'MINUTE' | 'THOUSAND_REQUESTS';
+    amount: string;
+    cache: '' | 'DEFAULT' | 'EXPLICIT';
+    ttl: string;
+};
+
+export type ProviderModelOfferSpec = {
+    title: string;
+    family: string;
+    inputTokens?: string;
+    contextTokens?: string;
+    outputTokens?: string;
+    inputModalities: Array<string>;
+    outputModalities: Array<string>;
+    tools: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
+    structuredOutput: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
+    streaming: 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN';
+    reasoningEfforts: Array<string>;
+    reasoningBudgetMin?: string;
+    reasoningBudgetMax?: string;
+    pricingKind: 'METERED' | 'CONDITIONAL' | 'SUBSCRIPTION' | 'UNKNOWN';
+    currency: string;
+    tariffs: Array<ModelDiscoveryTariff>;
+};
+
+export type ProviderModelOfferCreate = {
+    modelId: string;
+    plan: string;
+    spec: ProviderModelOfferSpec;
+    catalogProviderId?: string;
+    catalogDigest?: string;
+};
+
+export type ProviderModelOfferUpdate = {
+    spec: ProviderModelOfferSpec;
+    archived: boolean;
+};
+
+export type ProviderModelOffer = {
+    ref: string;
+    accountRef: string;
+    providerDefinitionKey: string;
+    modelId: string;
+    plan: string;
+    version: number;
+    archived: boolean;
+    spec: ProviderModelOfferSpec;
+    catalogProviderId: string;
+    catalogDigest: string;
+    createdAt: string;
+};
+
+export type ProviderModelOfferPage = {
+    items: Array<ProviderModelOffer>;
+    canEdit: boolean;
 };
 
 export type ModelDiscoveryPage = {
@@ -3719,6 +3829,7 @@ export type RunEvent = {
      */
     integrationInvocationRef?: string;
     modelMeasurement?: ModelMeasurement;
+    modelCostEstimate?: ModelCostEstimate;
     execution?: RunEventExecution;
     message?: RunMessage;
     occurredAt: Timestamp;
@@ -3729,6 +3840,13 @@ export type RunEvent = {
     gate?: OwnerGate;
     artifact?: Artifact;
     incident?: Incident;
+};
+
+export type ModelCostEstimate = {
+    state: 'ESTIMATED' | 'UNKNOWN';
+    measurementRef: string;
+    amount?: string;
+    currency?: string;
 };
 
 export type ModelMeasurement = {
@@ -3801,12 +3919,12 @@ export type RunGraph = {
 };
 
 /**
- * Текущие session-gates в одном защищённом read snapshot. NO_SESSION_BLOCKER не доказывает глобальную claim readiness. Отсутствие проекции не означает готовность.
+ * Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
  */
 export type RunSessionReadiness = {
     sessionRef: OpaqueRef;
     storageState: 'INITIALIZING' | 'UNTRACKED' | 'LIVE' | 'SNAPSHOT_READY' | 'SNAPSHOTTING' | 'DELETE_PVC_READY' | 'ARCHIVED' | 'RESTORE_READY' | 'RESTORING' | 'ERROR' | 'PURGED';
-    reason: 'STORAGE_NOT_LIVE' | 'SESSION_ACCOUNT_UNAVAILABLE' | 'EARLIER_EXECUTION' | 'NO_SESSION_BLOCKER' | 'UNSUPPORTED_NATIVE_VERSION' | 'DEFAULT_ROLE_IMAGE_STALE';
+    reason: 'STORAGE_NOT_LIVE' | 'SESSION_ACCOUNT_UNAVAILABLE' | 'EARLIER_EXECUTION' | 'NO_SESSION_BLOCKER' | 'UNSUPPORTED_NATIVE_VERSION' | 'DEFAULT_ROLE_IMAGE_STALE' | 'WORKSPACE_SNAPSHOT_FAILED';
     latestArchiveTask?: RunSessionArchiveTask;
 };
 
@@ -3877,6 +3995,10 @@ export type RunInput = {
      * Опубликованная редакция схемы, показанная человеку при запуске Процесса.
      */
     expectedWorkflowRevisionRef?: OpaqueRef;
+    /**
+     * Опубликованная настройка с единственным FIXED аккаунтом для пробного запуска сотрудника в новой сессии, без вложений, входных параметров и уведомлений. Устаревшая настройка отклоняется до создания запуска.
+     */
+    expectedAgentRuntimeConfigurationRef?: OpaqueRef;
     title?: string;
     task: string;
     input?: {
@@ -3900,6 +4022,22 @@ export type TurnInput = {
     notificationSelection?: RunNotificationSelection;
 };
 
+export type ModelInputSnapshot = {
+    requestRef: string;
+    phase: 'NORMAL' | 'COMPACTION' | 'AUXILIARY';
+    kind: 'primary' | 'compaction' | 'generate' | 'title';
+    status: 'CAPTURED' | 'INCOMPLETE' | 'SIZE_LIMIT' | 'STRUCTURE_LIMIT' | 'NOT_CAPTURED';
+    occurredAt: string;
+    runtimeRevisionRef: OpaqueRef;
+    sessionRef: OpaqueRef;
+    turnRef?: OpaqueRef;
+    provider: string;
+    model: string;
+    partCount?: number;
+    totalBytes?: number;
+    sha256?: string;
+};
+
 export type WorkMessageMode = 'STEER' | 'QUEUE' | 'INTERRUPT' | 'STOP' | 'RESUME';
 
 export type WorkMessage = {
@@ -3917,6 +4055,9 @@ export type WorkMessage = {
 };
 
 export type WorkMessageAttachmentPreflight = {
+    /**
+     * Причина недоступности выбранного набора адресатов
+     */
     reason?: string;
     recipients: Array<WorkMessageRecipient>;
 };
@@ -3925,6 +4066,9 @@ export type WorkMessageRecipient = {
     sessionRef: OpaqueRef;
     title: string;
     state: 'ACCEPTED' | 'WAIT_STEP' | 'WAIT_TASK' | 'DELIVERED' | 'FAILED' | 'CANCEL_PENDING' | 'CANCELLED' | 'STOPPED' | 'RESUMED';
+    /**
+     * Причина состояния доставки. WORKSPACE_SNAPSHOT_FAILED означает окончательный отказ снимка текущей рабочей области
+     */
     reason?: string;
 };
 
@@ -4706,10 +4850,11 @@ export type ProviderAccountVerification = {
     accountVersion: number;
     credentialRevision: number;
     state: 'PENDING' | 'VERIFIED' | 'FAILED' | 'STALE';
-    scope: 'CREDENTIALED_CATALOG_REACHABILITY';
+    scope: 'CREDENTIALED_CATALOG_REACHABILITY' | 'MODEL_EXECUTION_PROBE';
+    modelId?: string;
     requestedAt: Timestamp;
     completedAt?: Timestamp;
-    safeReason: 'VERIFICATION_PENDING' | 'CREDENTIAL_REACHABILITY_VERIFIED' | 'CREDENTIAL_VERIFICATION_FAILED' | 'VERIFICATION_SOURCE_CHANGED';
+    safeReason: 'VERIFICATION_PENDING' | 'CREDENTIAL_REACHABILITY_VERIFIED' | 'CREDENTIAL_VERIFICATION_FAILED' | 'VERIFICATION_SOURCE_CHANGED' | 'MODEL_PROBE_VERIFIED' | 'MODEL_PROBE_FAILED';
 };
 
 export type ProviderAccountBlockerKind = 'AGENT' | 'PROVIDER_POOL' | 'AUTOMATION' | 'ACTIVE_TURN' | 'QUEUED_TURN' | 'WARM_RUNTIME';
@@ -4808,6 +4953,10 @@ export type ProviderAccountPage = {
 
 export type ProviderAccountCreateInput = {
     personal?: boolean;
+    /**
+     * Требовать совпадения параметров действующего профиля с проверенной заявкой при создании аккаунта. При несовпадении сервер возвращает конфликт.
+     */
+    expectedRegistrationSha256?: string;
     definitionKey: string;
     name: string;
 };
@@ -5963,7 +6112,7 @@ export type KubernetesGrantNamespace = string;
 
 export type AssistantPlanOperation = {
     ref: OpaqueRef;
-    type: 'CREATE_PROJECT' | 'CREATE_PROJECT_FILE' | 'CREATE_PROJECT_FILE_REVISION' | 'CREATE_AGENT' | 'CREATE_PROJECT_ASSISTANT' | 'CREATE_WORKFLOW' | 'UPDATE_WORKFLOW' | 'CHANGE_CAPABILITY' | 'CHANGE_INTEGRATION_GRANT' | 'CHANGE_SYSTEM_ASSISTANT_INTEGRATION_GRANT' | 'CHANGE_PROJECT_ASSISTANT_INTEGRATION_GRANT' | 'PREPARE_PROJECT_ASSISTANT_INTEGRATION_CONNECTION' | 'CREATE_SCHEDULE' | 'UPDATE_SCHEDULE' | 'LAUNCH_RUN' | 'CREATE_INTEGRATION_CONNECTION' | 'UPDATE_INTEGRATION_CONNECTION' | 'TEST_INTEGRATION_CONNECTION' | 'PUBLISH_INTEGRATION_DEFINITION' | 'ARCHIVE_AGENT' | 'ARCHIVE_WORKFLOW' | 'UPDATE_PROJECT' | 'UPDATE_AGENT' | 'CREATE_INSTRUCTION_DRAFT' | 'CREATE_RUNTIME_ENVIRONMENT_DRAFT' | 'PREPARE_RUNTIME_ENVIRONMENT_REVISION' | 'BIND_AGENT_RUNTIME_ENVIRONMENT' | 'CREATE_ROLE_IMAGE_RECIPE' | 'UPDATE_ROLE_IMAGE_RECIPE' | 'UPDATE_SYSTEM_ASSISTANT_INSTRUCTIONS' | 'CREATE_SYSTEM_ASSISTANT_ROLE_IMAGE_RECIPE' | 'UPDATE_SYSTEM_ASSISTANT_ROLE_IMAGE_RECIPE' | 'PREPARE_ASSISTANT_RUNTIME_CONFIGURATION' | 'PREPARE_AGENT_RUNTIME_CONFIGURATION';
+    type: 'CREATE_PROJECT' | 'CREATE_PROJECT_FILE' | 'CREATE_PROJECT_FILE_REVISION' | 'CREATE_PROJECT_ASSISTANT_MEMORY_NOTE' | 'CREATE_AGENT' | 'CREATE_PROJECT_ASSISTANT' | 'CREATE_WORKFLOW' | 'UPDATE_WORKFLOW' | 'CHANGE_CAPABILITY' | 'CHANGE_INTEGRATION_GRANT' | 'CHANGE_SYSTEM_ASSISTANT_INTEGRATION_GRANT' | 'CHANGE_PROJECT_ASSISTANT_INTEGRATION_GRANT' | 'PREPARE_PROJECT_ASSISTANT_INTEGRATION_CONNECTION' | 'CREATE_SCHEDULE' | 'UPDATE_SCHEDULE' | 'LAUNCH_RUN' | 'CREATE_INTEGRATION_CONNECTION' | 'UPDATE_INTEGRATION_CONNECTION' | 'TEST_INTEGRATION_CONNECTION' | 'PUBLISH_INTEGRATION_DEFINITION' | 'ARCHIVE_AGENT' | 'ARCHIVE_WORKFLOW' | 'UPDATE_PROJECT' | 'UPDATE_AGENT' | 'CREATE_INSTRUCTION_DRAFT' | 'CREATE_RUNTIME_ENVIRONMENT_DRAFT' | 'PREPARE_RUNTIME_ENVIRONMENT_REVISION' | 'BIND_AGENT_RUNTIME_ENVIRONMENT' | 'CREATE_ROLE_IMAGE_RECIPE' | 'UPDATE_ROLE_IMAGE_RECIPE' | 'UPDATE_SYSTEM_ASSISTANT_INSTRUCTIONS' | 'CREATE_SYSTEM_ASSISTANT_ROLE_IMAGE_RECIPE' | 'UPDATE_SYSTEM_ASSISTANT_ROLE_IMAGE_RECIPE' | 'PREPARE_ASSISTANT_RUNTIME_CONFIGURATION' | 'PREPARE_AGENT_RUNTIME_CONFIGURATION';
     action: 'CREATE' | 'UPDATE' | 'ARCHIVE' | 'EXECUTE';
     title: string;
     summary: string;
@@ -6063,7 +6212,7 @@ export type AssistantContextDescriptor = {
     entityRef: string;
     entityName: string;
     entityVersion?: number;
-    allowedOperations: Array<'CREATE_PROJECT' | 'CREATE_PROJECT_FILE' | 'CREATE_PROJECT_FILE_REVISION' | 'CREATE_AGENT' | 'CREATE_PROJECT_ASSISTANT' | 'CREATE_WORKFLOW' | 'UPDATE_WORKFLOW' | 'CHANGE_CAPABILITY' | 'CHANGE_INTEGRATION_GRANT' | 'CHANGE_SYSTEM_ASSISTANT_INTEGRATION_GRANT' | 'CHANGE_PROJECT_ASSISTANT_INTEGRATION_GRANT' | 'PREPARE_PROJECT_ASSISTANT_INTEGRATION_CONNECTION' | 'CREATE_SCHEDULE' | 'UPDATE_SCHEDULE' | 'LAUNCH_RUN' | 'CREATE_INTEGRATION_CONNECTION' | 'UPDATE_INTEGRATION_CONNECTION' | 'TEST_INTEGRATION_CONNECTION' | 'PUBLISH_INTEGRATION_DEFINITION' | 'ARCHIVE_AGENT' | 'ARCHIVE_WORKFLOW' | 'UPDATE_PROJECT' | 'UPDATE_AGENT' | 'CREATE_INSTRUCTION_DRAFT' | 'CREATE_RUNTIME_ENVIRONMENT_DRAFT' | 'PREPARE_RUNTIME_ENVIRONMENT_REVISION' | 'UPDATE_SYSTEM_ASSISTANT_INSTRUCTIONS' | 'BIND_AGENT_RUNTIME_ENVIRONMENT' | 'CREATE_ROLE_IMAGE_RECIPE' | 'UPDATE_ROLE_IMAGE_RECIPE' | 'CREATE_SYSTEM_ASSISTANT_ROLE_IMAGE_RECIPE' | 'UPDATE_SYSTEM_ASSISTANT_ROLE_IMAGE_RECIPE' | 'PREPARE_ASSISTANT_RUNTIME_CONFIGURATION' | 'PREPARE_AGENT_RUNTIME_CONFIGURATION'>;
+    allowedOperations: Array<'CREATE_PROJECT' | 'CREATE_PROJECT_FILE' | 'CREATE_PROJECT_FILE_REVISION' | 'CREATE_PROJECT_ASSISTANT_MEMORY_NOTE' | 'CREATE_AGENT' | 'CREATE_PROJECT_ASSISTANT' | 'CREATE_WORKFLOW' | 'UPDATE_WORKFLOW' | 'CHANGE_CAPABILITY' | 'CHANGE_INTEGRATION_GRANT' | 'CHANGE_SYSTEM_ASSISTANT_INTEGRATION_GRANT' | 'CHANGE_PROJECT_ASSISTANT_INTEGRATION_GRANT' | 'PREPARE_PROJECT_ASSISTANT_INTEGRATION_CONNECTION' | 'CREATE_SCHEDULE' | 'UPDATE_SCHEDULE' | 'LAUNCH_RUN' | 'CREATE_INTEGRATION_CONNECTION' | 'UPDATE_INTEGRATION_CONNECTION' | 'TEST_INTEGRATION_CONNECTION' | 'PUBLISH_INTEGRATION_DEFINITION' | 'ARCHIVE_AGENT' | 'ARCHIVE_WORKFLOW' | 'UPDATE_PROJECT' | 'UPDATE_AGENT' | 'CREATE_INSTRUCTION_DRAFT' | 'CREATE_RUNTIME_ENVIRONMENT_DRAFT' | 'PREPARE_RUNTIME_ENVIRONMENT_REVISION' | 'UPDATE_SYSTEM_ASSISTANT_INSTRUCTIONS' | 'BIND_AGENT_RUNTIME_ENVIRONMENT' | 'CREATE_ROLE_IMAGE_RECIPE' | 'UPDATE_ROLE_IMAGE_RECIPE' | 'CREATE_SYSTEM_ASSISTANT_ROLE_IMAGE_RECIPE' | 'UPDATE_SYSTEM_ASSISTANT_ROLE_IMAGE_RECIPE' | 'PREPARE_ASSISTANT_RUNTIME_CONFIGURATION' | 'PREPARE_AGENT_RUNTIME_CONFIGURATION'>;
 };
 
 export type AssistantPlanReceipt = {
@@ -6315,6 +6464,7 @@ export type RunEventWritable = {
      */
     integrationInvocationRef?: string;
     modelMeasurement?: ModelMeasurement;
+    modelCostEstimate?: ModelCostEstimate;
     execution?: RunEventExecution;
     message?: RunMessage;
     occurredAt: Timestamp;
@@ -8892,6 +9042,97 @@ export type CreateProviderAccountResponses = {
 
 export type CreateProviderAccountResponse = CreateProviderAccountResponses[keyof CreateProviderAccountResponses];
 
+export type ListProviderModelOffersData = {
+    body?: never;
+    path: {
+        providerAccountRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/provider-accounts/{providerAccountRef}/model-offers';
+};
+
+export type ListProviderModelOffersErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ListProviderModelOffersError = ListProviderModelOffersErrors[keyof ListProviderModelOffersErrors];
+
+export type ListProviderModelOffersResponses = {
+    /**
+     * Текущие редакции предложений точного аккаунта
+     */
+    200: ProviderModelOfferPage;
+};
+
+export type ListProviderModelOffersResponse = ListProviderModelOffersResponses[keyof ListProviderModelOffersResponses];
+
+export type CreateProviderModelOfferData = {
+    body: ProviderModelOfferCreate;
+    headers: {
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        providerAccountRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/provider-accounts/{providerAccountRef}/model-offers';
+};
+
+export type CreateProviderModelOfferErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type CreateProviderModelOfferError = CreateProviderModelOfferErrors[keyof CreateProviderModelOfferErrors];
+
+export type CreateProviderModelOfferResponses = {
+    /**
+     * Создана первая неизменяемая редакция предложения
+     */
+    201: ProviderModelOffer;
+};
+
+export type CreateProviderModelOfferResponse = CreateProviderModelOfferResponses[keyof CreateProviderModelOfferResponses];
+
+export type UpdateProviderModelOfferData = {
+    body: ProviderModelOfferUpdate;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        providerAccountRef: OpaqueRef;
+        offerRef: string;
+    };
+    query?: never;
+    url: '/api/v1/provider-accounts/{providerAccountRef}/model-offers/{offerRef}';
+};
+
+export type UpdateProviderModelOfferErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type UpdateProviderModelOfferError = UpdateProviderModelOfferErrors[keyof UpdateProviderModelOfferErrors];
+
+export type UpdateProviderModelOfferResponses = {
+    /**
+     * Новая редакция, прежние значения и цены сохраняются
+     */
+    200: ProviderModelOffer;
+};
+
+export type UpdateProviderModelOfferResponse = UpdateProviderModelOfferResponses[keyof UpdateProviderModelOfferResponses];
+
 export type DeleteProviderAccountData = {
     body?: never;
     headers: {
@@ -9206,7 +9447,9 @@ export type RefreshProviderAccountAuthorizationResponses = {
 export type RefreshProviderAccountAuthorizationResponse = RefreshProviderAccountAuthorizationResponses[keyof RefreshProviderAccountAuthorizationResponses];
 
 export type VerifyProviderAccountAuthorizationData = {
-    body?: never;
+    body?: {
+        modelId: string;
+    };
     headers: {
         'If-Match': string;
         'Idempotency-Key': string;
@@ -13096,6 +13339,44 @@ export type CancelWorkMessageResponses = {
 };
 
 export type CancelWorkMessageResponse = CancelWorkMessageResponses[keyof CancelWorkMessageResponses];
+
+export type GetRunModelInputsData = {
+    body?: never;
+    path: {
+        runRef: OpaqueRef;
+    };
+    query?: {
+        requestRef?: string;
+        partIndex?: number;
+        formed?: boolean;
+        offset?: number;
+    };
+    url: '/api/v1/runs/{runRef}/model-inputs';
+};
+
+export type GetRunModelInputsErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type GetRunModelInputsError = GetRunModelInputsErrors[keyof GetRunModelInputsErrors];
+
+export type GetRunModelInputsResponses = {
+    /**
+     * Метаданные либо одна санитаризованная часть снимка
+     */
+    200: {
+        items: Array<ModelInputSnapshot>;
+        hasMore: boolean;
+        selected?: ModelInputSnapshot;
+        part?: string;
+        partIndex?: number;
+    };
+};
+
+export type GetRunModelInputsResponse = GetRunModelInputsResponses[keyof GetRunModelInputsResponses];
 
 export type ListRunEventsData = {
     body?: never;
@@ -19262,6 +19543,75 @@ export type ConfigureTelegramSubscriptionResponses = {
 
 export type ConfigureTelegramSubscriptionResponse = ConfigureTelegramSubscriptionResponses[keyof ConfigureTelegramSubscriptionResponses];
 
+export type GetMattermostSubscriptionData = {
+    body?: never;
+    path: {
+        projectRef: OpaqueRef;
+    };
+    query?: {
+        /**
+         * По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+         */
+        audience?: TelegramSubscriptionAudience;
+    };
+    url: '/api/v1/projects/{projectRef}/mattermost-subscription';
+};
+
+export type GetMattermostSubscriptionErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type GetMattermostSubscriptionError = GetMattermostSubscriptionErrors[keyof GetMattermostSubscriptionErrors];
+
+export type GetMattermostSubscriptionResponses = {
+    /**
+     * Текущее состояние и доступные каналы без внешних реквизитов
+     */
+    200: MattermostSubscriptionReadback;
+};
+
+export type GetMattermostSubscriptionResponse = GetMattermostSubscriptionResponses[keyof GetMattermostSubscriptionResponses];
+
+export type ConfigureMattermostSubscriptionData = {
+    body: MattermostSubscriptionInput;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match'?: string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+    };
+    query?: {
+        /**
+         * По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+         */
+        audience?: TelegramSubscriptionAudience;
+    };
+    url: '/api/v1/projects/{projectRef}/mattermost-subscription';
+};
+
+export type ConfigureMattermostSubscriptionErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ConfigureMattermostSubscriptionError = ConfigureMattermostSubscriptionErrors[keyof ConfigureMattermostSubscriptionErrors];
+
+export type ConfigureMattermostSubscriptionResponses = {
+    /**
+     * Версия подписки после принятого действия владельца
+     */
+    200: MattermostSubscription;
+};
+
+export type ConfigureMattermostSubscriptionResponse = ConfigureMattermostSubscriptionResponses[keyof ConfigureMattermostSubscriptionResponses];
+
 export type ListInteractionDeliveriesData = {
     body?: never;
     path: {
@@ -19272,6 +19622,7 @@ export type ListInteractionDeliveriesData = {
          * По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
          */
         audience?: TelegramSubscriptionAudience;
+        provider?: 'TELEGRAM' | 'MATTERMOST';
         pageSize?: number;
         pageToken?: string;
     };

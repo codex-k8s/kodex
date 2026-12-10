@@ -31,6 +31,16 @@ export const providerLifecycleMessages = {
     verification: "Проверка текущей авторизации",
     verificationScope:
       "Проверяется доступность каталога с текущими учётными данными; это не гарантия исполнения любой модели.",
+    modelProbe: "Проверить вызов модели",
+    modelProbeScope:
+      "Минимальный запрос к модели {model} с текущими учётными данными",
+    modelProbeConfirmation:
+      "Будет отправлен короткий запрос к модели {model}. Провайдер может списать плату за запрос.",
+    modelProbeSubmit: "Отправить пробный запрос",
+    modelProbeProfileRequired:
+      "Прямой запрос для этого профиля недоступен. Для настроенной модели используйте пробный запуск OpenCode.",
+    catalogFromProbe: "Доступность подтверждена запросом к модели",
+    catalogFromListingAndProbes: "Каталог API и проверенные вызовы моделей",
     requested: "Запрошено",
     completed: "Завершено",
     kinds: {
@@ -69,6 +79,8 @@ export const providerLifecycleMessages = {
       CREDENTIAL_REACHABILITY_VERIFIED: "Доступность каталога подтверждена",
       CREDENTIAL_VERIFICATION_FAILED:
         "Проверка доступности не завершилась успешно",
+      MODEL_PROBE_VERIFIED: "Минимальный вызов подтверждён",
+      MODEL_PROBE_FAILED: "Вызов модели не подтверждён",
       VERIFICATION_SOURCE_CHANGED:
         "Учётные данные изменились после запроса проверки",
     },
@@ -114,6 +126,16 @@ export const providerLifecycleMessages = {
     verification: "Current authorization verification",
     verificationScope:
       "Checks catalog reachability with the current credentials; this does not guarantee execution of every model.",
+    modelProbe: "Test a model request",
+    modelProbeScope: "Minimal request to {model} with the current credentials",
+    modelProbeConfirmation:
+      "A short request will be sent to {model}. Your provider may charge for the request.",
+    modelProbeSubmit: "Send test request",
+    modelProbeProfileRequired:
+      "Direct verification is unavailable for this profile. Use an OpenCode test run for a configured model.",
+    catalogFromProbe: "Availability verified by a model request",
+    catalogFromListingAndProbes:
+      "Provider API catalog and verified model requests",
     requested: "Requested",
     completed: "Completed",
     kinds: {
@@ -152,6 +174,8 @@ export const providerLifecycleMessages = {
       CREDENTIAL_REACHABILITY_VERIFIED: "Catalog reachability is verified",
       CREDENTIAL_VERIFICATION_FAILED:
         "Reachability verification did not succeed",
+      MODEL_PROBE_VERIFIED: "Minimal request verified",
+      MODEL_PROBE_FAILED: "Model request could not be verified",
       VERIFICATION_SOURCE_CHANGED:
         "Credentials changed after verification was requested",
     },

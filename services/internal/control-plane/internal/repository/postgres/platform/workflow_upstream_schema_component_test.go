@@ -51,6 +51,9 @@ func TestWorkflowUpstreamReworkMigrationProofComponent(t *testing.T) {
 					t.Fatal("apply disposable rework schema drift")
 				}
 			}
+			if assertCurrentWorkflowReworkCatalog(t, ctx, conn, fixture.rejected == "") {
+				return
+			}
 			source, err := os.ReadFile("../../../../../../../tools/release/workflow-upstream-rework-migration-postcondition.sql")
 			if err != nil {
 				t.Fatal("read shipped rework schema proof")
@@ -94,4 +97,21 @@ func TestWorkflowUpstreamReworkMigrationProofComponent(t *testing.T) {
 			}
 		})
 	}
+}
+
+// assertCurrentWorkflowReworkCatalog runs the exact catalogue check for registered successor
+// fixtures. Historical fixtures continue through their own verifier for the original schema.
+// assertCurrentWorkflowReworkCatalog сверяет точный каталог известных схем-преемников.
+// Исторические фикстуры проходят собственную проверку исходной схемы.
+func assertCurrentWorkflowReworkCatalog(t *testing.T, ctx context.Context, conn *pgx.Conn, canonical bool) bool {
+	t.Helper()
+	var version int64
+	if err := conn.QueryRow(ctx, "SELECT max(version_id) FROM public.goose_db_version WHERE is_applied").Scan(&version); err != nil {
+		t.Fatal("read disposable workflow rework schema version", err)
+	}
+	if !usesWorkspaceReleaseCatalog(version) {
+		return false
+	}
+	assertWorkspaceReleaseCatalog(t, ctx, conn, version, canonical)
+	return true
 }

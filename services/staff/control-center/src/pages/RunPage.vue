@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import { useChatDebug } from "@/features/runs/chat-debug";
 import KubernetesChildGatePanel from "@/features/workboard/components/KubernetesChildGatePanel.vue";
 import { validKubernetesChildGate } from "@/features/workboard/kubernetes-child-gate";
 import { downloadBlob } from "@/shared/ui/download-blob";
 import { useServerMessage } from "@/shared/ui/server-message";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
-import { Bot, ListChecks, Sparkles, Workflow } from "@lucide/vue";
+import { Bell, Bot, ListChecks, Sparkles, Workflow } from "@lucide/vue";
 import {
   type ComponentPublicInstance,
   computed,
@@ -27,6 +28,9 @@ import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
 import { loadAssignedAgent } from "@/features/agents/catalog/api";
 import { loadAttachmentEligibility } from "@/features/new-run/attachment-eligibility";
+import NewRunNotificationChannels from "@/features/new-run/components/NewRunNotificationChannels.vue";
+import { decodeNotificationRefs } from "@/features/new-run/notification-preferences";
+import { useRunNotificationChannels } from "@/features/telegram-notifications/run-selection";
 import {
   openAssistantWorkspace,
   requestAssistantRunDebug,
@@ -49,6 +53,8 @@ import type { PresentedRunEvent } from "@/features/runs/run-activity";
 import {
   runNodeExecutionLabels,
   runSessionStorageBlocker,
+  runWorkspaceSnapshotFailed,
+  workspaceSnapshotFailedReason,
 } from "@/features/runs/run-owner";
 import {
   presentRuntimeText,
@@ -88,6 +94,7 @@ import {
   decodeWorkMessageAttempt,
   freezeWorkMessageAttempt,
   isExecutionControl,
+  workMessageTextAllowed,
 } from "@/features/runs/work-messages";
 import ChatComposer from "@/shared/ui/ChatComposer.vue";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
@@ -393,21 +400,7 @@ const runTabOwner = () => {
   const user = bootstrap?.currentUser;
   return tabOwnerKey(bootstrap?.organizationRef, user?.ref);
 };
-const canDebug = computed(() => {
-  const role = platform.bootstrap?.platformRole;
-  return role === "OWNER" || role === "ADMINISTRATOR";
-});
-const debugMode = useTabValue(
-  runTabOwner,
-  () => "",
-  "run-chat-debug",
-  false,
-  (value) => value === true,
-);
-watch(canDebug, (allowed) => {
-  if (!allowed) debugMode.value = false;
-});
-const chatDebug = computed(() => canDebug.value && debugMode.value);
+const { canDebug, debugMode, chatDebug } = useChatDebug(runTabOwner);
 const exactChatRecipient = ref<Run>();
 const {
   snapshot: logicalChat,
@@ -581,6 +574,78 @@ const activityTarget = computed(() => {
     ? recipient
     : undefined;
 });
+// Читаем защищённый снимок физического корня даже для уже завершённой ветки.
+// run.changed обновляет его при неизменных версии запуска и курсоре графа.
+watch(
+  () => {
+    const rootRef = activityTarget.value?.rootRunRef;
+    return rootRef && rootRef !== openedStreamRef.value ? rootRef : undefined;
+  },
+  (rootRef, _, onCleanup) => {
+    if (rootRef) onCleanup(realtime.acquireRun(rootRef));
+  },
+);
+const workspaceSnapshotMessage =
+  `serverMessages.${workspaceSnapshotFailedReason}` as const;
+const workspaceConflict = ref<{ key: string; refs: readonly string[] }>();
+const workspaceRecipientKey = computed(() =>
+  JSON.stringify([
+    logicalChatKey.value,
+    addressedRecipients.value
+      .map(({ sessionRef, runRef }) => `${sessionRef}:${runRef}`)
+      .sort(),
+  ]),
+);
+function recordWorkspaceFailures(key: string, refs: readonly string[]): void {
+  if (key !== workspaceRecipientKey.value || !refs.length) return;
+  const previous = workspaceConflict.value;
+  workspaceConflict.value = {
+    key,
+    refs: [
+      ...new Set([...(previous?.key === key ? previous.refs : []), ...refs]),
+    ],
+  };
+}
+function recordWorkspaceConflict(
+  error: AppProblem | undefined,
+  key: string,
+  refs: readonly string[],
+): void {
+  if (error?.status === 409 && error.code === workspaceSnapshotFailedReason)
+    recordWorkspaceFailures(key, refs);
+}
+const workspaceReadinessFailures = computed(() => {
+  const snapshot = logicalChat.value;
+  const exact = activityTarget.value;
+  const organizationRef = platform.bootstrap?.organizationRef;
+  const failures = new Set(
+    workspaceConflict.value?.key === workspaceRecipientKey.value
+      ? workspaceConflict.value.refs
+      : [],
+  );
+  for (const { runRef, sessionRef } of addressedRecipients.value) {
+    const cached = platform.runs[runRef];
+    const current =
+      cached?.sessionRef === sessionRef &&
+      cached.projectRef === snapshot?.work.projectRef &&
+      snapshot?.work.executionRootRefs.includes(cached.rootRunRef)
+        ? cached
+        : undefined;
+    if (
+      runWorkspaceSnapshotFailed(current, organizationRef) ||
+      (exact?.ref === runRef &&
+        runWorkspaceSnapshotFailed(exact, organizationRef)) ||
+      snapshot?.executions.some(
+        ({ run }) =>
+          run.ref === runRef &&
+          run.sessionRef === sessionRef &&
+          runWorkspaceSnapshotFailed(run, organizationRef),
+      )
+    )
+      failures.add(sessionRef);
+  }
+  return failures;
+});
 const staleEnvironmentTarget = computed(() => {
   const target = activityTarget.value;
   if (
@@ -630,7 +695,9 @@ const staleEnvironmentLink = computed(() => {
     : undefined;
 });
 const startAgain = computed(() => {
-  const target = activityTarget.value;
+  const target =
+    activityTarget.value ??
+    (workspaceSendBlocked.value ? run.value : undefined);
   if (!target) return undefined;
   if (target.target.type === "SYSTEM_ASSISTANT") {
     if (target.assistantPin?.scope === "PROJECT" && target.projectRef)
@@ -666,6 +733,48 @@ const sessionStorageBlocker = computed(() =>
     platform.bootstrap?.organizationRef,
   ),
 );
+const canContinueDirectly = computed(() => {
+  const target = activityTarget.value;
+  return (
+    target?.target.type !== "WORKFLOW" &&
+    Boolean(target?.nextActions.includes("ADD_TURN")) &&
+    !sessionStorageBlocker.value &&
+    !workspaceReadinessFailures.value.has(target?.sessionRef ?? "")
+  );
+});
+const canSendCoordinatorFollowUp = computed(() => {
+  const target = activityTarget.value;
+  const readiness = target?.sessionReadiness;
+  return (
+    target?.target.type === "WORKFLOW" &&
+    target.ref === target.rootRunRef &&
+    target.state === "SUCCEEDED" &&
+    target.nextActions.includes("ADD_TURN") &&
+    readiness?.sessionRef === target.sessionRef &&
+    readiness.storageState === "LIVE" &&
+    readiness.reason === "NO_SESSION_BLOCKER"
+  );
+});
+const terminalFollowUpTarget = computed(() => {
+  const target = activityTarget.value;
+  const session = targetedChatSession.value;
+  const readiness = target?.sessionReadiness;
+  if (
+    !target ||
+    !session ||
+    target.ref !== session.runRef ||
+    readiness?.sessionRef !== session.sessionRef ||
+    readiness.storageState !== "LIVE" ||
+    readiness.reason !== "NO_SESSION_BLOCKER" ||
+    (target.state !== "FAILED" && target.state !== "CANCELLED") ||
+    target.safeErrorCode === "RUNTIME_DELIVERY_ACCESS_DENIED" ||
+    canContinueDirectly.value ||
+    (target.target.type !== "AGENT" &&
+      !(target.target.type === "WORKFLOW" && target.ref === target.rootRunRef))
+  )
+    return undefined;
+  return target;
+});
 const graphStorageBlocker = computed(() =>
   runSessionStorageBlocker(run.value, platform.bootstrap?.organizationRef),
 );
@@ -710,16 +819,124 @@ const pendingContinuation = useTabValue(
 function activeDeliveryState(state: string): boolean {
   return ["QUEUED", "RUNNING", "WAITING_HUMAN"].includes(state);
 }
-const hasActiveDeliveryTarget = computed(() =>
-  addressedRecipients.value.some((session) =>
+const hasActiveDeliveryTarget = computed(() => {
+  const exact = activityTarget.value;
+  if (targetedChatSession.value)
+    return Boolean(exact && activeDeliveryState(exact.state));
+  return addressedRecipients.value.some((session) =>
     activeDeliveryState(session.state),
-  ),
-);
-const canDeliverWorkMessage = computed(
+  );
+});
+const canDeliverWithoutTerminalPreflight = computed(
   () =>
     activityVisible.value &&
-    (hasActiveDeliveryTarget.value || addressedRecipients.value.length > 1),
+    (hasActiveDeliveryTarget.value ||
+      addressedRecipients.value.length > 1 ||
+      canSendCoordinatorFollowUp.value),
 );
+const attachmentTargetKey = computed(() => {
+  const work = logicalChat.value?.work;
+  const terminal = terminalFollowUpTarget.value;
+  return (canDeliverWithoutTerminalPreflight.value || terminal) &&
+    work?.projectRef
+    ? JSON.stringify([
+        runTabOwner(),
+        work.rootRunRef,
+        work.projectRef,
+        addressedRecipients.value.map((session) => session.sessionRef).sort(),
+        terminal && [terminal.ref, terminal.version, terminal.state],
+      ])
+    : "";
+});
+const attachmentAccessResult = ref<{
+  key: string;
+  preview: WorkMessageAttachmentPreflight;
+}>();
+const attachmentAccess = computed(() =>
+  attachmentAccessResult.value?.key === attachmentTargetKey.value
+    ? attachmentAccessResult.value.preview
+    : undefined,
+);
+const workspaceFailures = computed(() => {
+  const failures = new Set(workspaceReadinessFailures.value);
+  for (const recipient of attachmentAccess.value?.recipients ?? []) {
+    if (
+      recipient.state === "FAILED" &&
+      recipient.reason === workspaceSnapshotFailedReason
+    )
+      failures.add(recipient.sessionRef);
+  }
+  return failures;
+});
+const workspaceSendBlocked = computed(
+  () =>
+    addressedRecipients.value.length > 0 &&
+    addressedRecipients.value.every(({ sessionRef }) =>
+      workspaceFailures.value.has(sessionRef),
+    ),
+);
+const terminalFollowUpRecipient = computed(() => {
+  const target = terminalFollowUpTarget.value;
+  const preview = attachmentAccess.value;
+  return target && preview && !preview.reason
+    ? preview.recipients.find(
+        (recipient) => recipient.sessionRef === target.sessionRef,
+      )
+    : undefined;
+});
+const attachmentPreflightProblem = ref<AppProblem>();
+const retryAttachmentAccess = ref(0);
+const canDeliverWorkMessage = computed(
+  () =>
+    !workspaceSendBlocked.value &&
+    (canDeliverWithoutTerminalPreflight.value ||
+      Boolean(
+        terminalFollowUpRecipient.value &&
+        workMessageTextAllowed(terminalFollowUpRecipient.value),
+      )),
+);
+const continuationNotificationProject = computed(() => {
+  const target = activityTarget.value;
+  return activityVisible.value &&
+    !canDeliverWorkMessage.value &&
+    canContinueDirectly.value &&
+    target?.target.type === "AGENT"
+    ? target.projectRef
+    : undefined;
+});
+const {
+  notificationChannels: continuationNotificationChannels,
+  explicitPersonalSelection,
+  notificationBase,
+  notificationBaseOnly,
+} = useRunNotificationChannels(
+  runTabOwner,
+  () => continuationNotificationProject.value,
+);
+const continuationNotificationRefs = useTabValue<string[] | undefined>(
+  runTabOwner,
+  activityDraftContext,
+  "run-chat-notification-refs",
+  undefined,
+  decodeNotificationRefs,
+);
+const selectedContinuationNotificationRefs = computed(() => {
+  const saved = continuationNotificationRefs.value;
+  return (continuationNotificationChannels.value ?? [])
+    .filter(({ ref }) => saved === undefined || saved.includes(ref))
+    .map(({ ref }) => ref);
+});
+const continuationNotificationSelection = computed(() => {
+  if (!continuationNotificationProject.value) return undefined;
+  if (!continuationNotificationChannels.value)
+    return continuationNotificationRefs.value === undefined
+      ? undefined
+      : { channelRefs: [], explicitPersonal: true };
+  return {
+    channelRefs: selectedContinuationNotificationRefs.value,
+    ...(explicitPersonalSelection.value ? { explicitPersonal: true } : {}),
+  };
+});
 const pausedRecipients = computed(() =>
   addressedRecipients.value.filter((session) => session.paused),
 );
@@ -745,6 +962,8 @@ const continuationNotice = computed<
         : "runs.chatSessionUnavailable",
       action: participants.value.length ? "SESSIONS" : "REFRESH",
     };
+  if (workspaceSendBlocked.value)
+    return { message: workspaceSnapshotMessage, action: "START_NEW" };
   const target = activityTarget.value;
   if (!target) {
     if (canDeliverWorkMessage.value) return undefined;
@@ -762,9 +981,7 @@ const continuationNotice = computed<
       message: "serverMessages.RUNTIME_DELIVERY_ACCESS_DENIED",
       action: "START_NEW",
     };
-  const canSend =
-    canDeliverWorkMessage.value ||
-    (target.nextActions.includes("ADD_TURN") && !sessionStorageBlocker.value);
+  const canSend = canDeliverWorkMessage.value || canContinueDirectly.value;
   const readiness = target.sessionReadiness;
   if (readiness?.sessionRef === target.sessionRef) {
     switch (readiness.reason) {
@@ -795,6 +1012,17 @@ const continuationNotice = computed<
     }
   }
   if (canSend || pausedRecipients.value.length) return undefined;
+  if (terminalFollowUpTarget.value) {
+    if (attachmentPreflightProblem.value || attachmentAccess.value?.reason)
+      return { message: "runs.chatRecipientUnconfirmed", action: "REFRESH" };
+    const recipient = terminalFollowUpRecipient.value;
+    return {
+      message: recipient
+        ? `runs.delivery.reasons.${recipient.reason ?? "UNKNOWN"}`
+        : "runs.chatCheckingContinuation",
+      action: "REFRESH",
+    };
+  }
   if (activeDeliveryState(target.state))
     return { message: "runs.chatDeliveryNotReady", action: "REFRESH" };
   return target.state === "CANCELLING"
@@ -844,23 +1072,8 @@ watch(
   },
   { immediate: true },
 );
-const attachmentTargetKey = computed(() => {
-  const work = logicalChat.value?.work;
-  return canDeliverWorkMessage.value && work?.projectRef
-    ? JSON.stringify([
-        runTabOwner(),
-        work.rootRunRef,
-        work.projectRef,
-        addressedRecipients.value.map((session) => session.sessionRef).sort(),
-      ])
-    : "";
-});
-type DeliveryAttachmentCheck = Awaited<
-  ReturnType<typeof workMessages.preflight>
->;
-const attachmentAccess = ref<DeliveryAttachmentCheck>();
-const attachmentPreflightProblem = ref<AppProblem>();
 const checkingAttachments = ref(false);
+let attachmentCheckController: AbortController | undefined;
 const attachmentSelectionKey = computed(() =>
   JSON.stringify([
     attachmentTargetKey.value,
@@ -871,23 +1084,51 @@ const attachmentProof = ref<{
   key: string;
   mode: WorkMessageMode;
   attachmentSetRef: string;
-  result: DeliveryAttachmentCheck;
+  result: WorkMessageAttachmentPreflight;
 }>();
 const activeAttachmentProof = computed(() =>
   attachmentProof.value?.key === attachmentSelectionKey.value
     ? attachmentProof.value
     : undefined,
 );
+function cancelAttachmentCheck(): void {
+  attachmentCheckController?.abort();
+  attachmentCheckController = undefined;
+  checkingAttachments.value = false;
+}
+watch(
+  attachmentSelectionKey,
+  () => {
+    cancelAttachmentCheck();
+    attachmentProof.value = undefined;
+  },
+  { flush: "sync" },
+);
 const canAttachDuringWork = computed(() =>
   Boolean(
     attachmentTargetKey.value &&
     attachmentAccess.value?.recipients.some(
-      (recipient) => recipient.state === "ACCEPTED",
+      (recipient) =>
+        recipient.state === "ACCEPTED" &&
+        !workspaceReadinessFailures.value.has(recipient.sessionRef),
     ),
   ),
 );
+function waitingForAttachmentSession(
+  preview?: WorkMessageAttachmentPreflight,
+): boolean {
+  return Boolean(
+    preview?.recipients.some(
+      (recipient) =>
+        recipient.state === "FAILED" &&
+        recipient.reason === "ATTACHMENT_SESSION_UNAVAILABLE",
+    ),
+  );
+}
 const activeAttachmentProject = computed(() =>
-  canDeliverWorkMessage.value ? logicalChat.value?.work.projectRef : undefined,
+  canDeliverWorkMessage.value || workspaceSendBlocked.value
+    ? logicalChat.value?.work.projectRef
+    : undefined,
 );
 const nativeInputReady = computed(
   () =>
@@ -897,30 +1138,47 @@ const nativeInputReady = computed(
       : Boolean(turn.value.trim())),
 );
 watch(
-  attachmentTargetKey,
-  async (key, _, onCleanup) => {
-    attachmentAccess.value = undefined;
-    attachmentPreflightProblem.value = undefined;
-    attachmentProof.value = undefined;
-    if (!key) return;
-    const defaults = defaultRecipientProof.value;
-    if (defaults && defaults.scope === defaultRecipientScope.value) {
-      attachmentAccess.value = defaults.preview;
-      return;
+  [attachmentTargetKey, retryAttachmentAccess],
+  async ([key], [previousKey], onCleanup) => {
+    if (key !== previousKey) {
+      attachmentAccessResult.value = undefined;
+      attachmentProof.value = undefined;
     }
+    attachmentPreflightProblem.value = undefined;
+    if (!key) return;
     const controller = new AbortController();
     onCleanup(() => controller.abort());
+    const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
+    const recipients = addressedRecipients.value.map(
+      (session) => session.sessionRef,
+    );
+    const isCurrent = () =>
+      !signal.aborted && attachmentTargetKey.value === key;
     try {
-      const access = await workMessages.preflight(
-        "STEER",
-        addressedRecipients.value.map((session) => session.sessionRef),
-        controller.signal,
-      );
-      if (!controller.signal.aborted && attachmentTargetKey.value === key)
-        attachmentAccess.value = access;
+      const defaults = defaultRecipientProof.value;
+      let access =
+        key !== previousKey && defaults?.scope === defaultRecipientScope.value
+          ? defaults.preview
+          : undefined;
+      access ??= await workMessages.preflight("STEER", recipients, signal);
+      for (const delay of [750, 2500, 6000]) {
+        if (!isCurrent()) return;
+        attachmentAccessResult.value = { key, preview: access };
+        if (!waitingForAttachmentSession(access)) return;
+        // Пока исполнитель получает аренду записи, сервер может ненадолго
+        // отклонить вложение. Повторяем только этот временный результат.
+        await new Promise<void>((resolve) => {
+          AbortSignal.any([
+            signal,
+            AbortSignal.timeout(delay),
+          ]).addEventListener("abort", () => resolve(), { once: true });
+        });
+        if (!isCurrent()) return;
+        access = await workMessages.preflight("STEER", recipients, signal);
+      }
+      if (isCurrent()) attachmentAccessResult.value = { key, preview: access };
     } catch (error) {
-      if (!controller.signal.aborted && attachmentTargetKey.value === key)
-        attachmentPreflightProblem.value = asProblem(error);
+      if (isCurrent()) attachmentPreflightProblem.value = asProblem(error);
     }
   },
   { immediate: true },
@@ -928,11 +1186,25 @@ watch(
 function attachmentModeAvailable(mode: WorkMessageMode): boolean {
   const preview = activeAttachmentProof.value;
   return (
+    attachmentNeedsCheck(mode) || attachmentProofAllowsSending(preview?.result)
+  );
+}
+function attachmentProofAllowsSending(
+  preview?: WorkMessageAttachmentPreflight,
+): boolean {
+  return Boolean(
+    preview &&
+    !preview.reason &&
+    preview.recipients.some((recipient) => recipient.state === "ACCEPTED"),
+  );
+}
+function attachmentNeedsCheck(mode: WorkMessageMode): boolean {
+  const preview = activeAttachmentProof.value;
+  return (
     preview?.mode !== mode ||
     (!preview.result.reason &&
-      preview.result.recipients.some(
-        (recipient) => recipient.state === "ACCEPTED",
-      ))
+      !attachmentProofAllowsSending(preview.result) &&
+      waitingForAttachmentSession(preview.result))
   );
 }
 async function checkAttachmentDelivery(
@@ -942,30 +1214,51 @@ async function checkAttachmentDelivery(
   const composer = turnAttachmentComposer.value;
   if (!composer || checkingAttachments.value) return;
   const selection = attachmentSelectionKey.value;
-  const signal = ownerRequestSignal();
+  const recipientKey = workspaceRecipientKey.value;
+  const controller = new AbortController();
+  attachmentCheckController = controller;
+  const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
+  const isCurrent = () =>
+    !signal.aborted && selection === attachmentSelectionKey.value;
   attachmentPreflightProblem.value = undefined;
   checkingAttachments.value = true;
   try {
     const attachmentSetRef = await composer.finalize();
-    if (!attachmentSetRef || selection !== attachmentSelectionKey.value) return;
+    if (!attachmentSetRef || !isCurrent()) return;
     const result = await workMessages.preflight(
       mode,
       sessionRefs,
       signal,
       attachmentSetRef,
     );
-    if (!signal.aborted && selection === attachmentSelectionKey.value)
+    if (isCurrent()) {
       attachmentProof.value = {
         key: selection,
         mode,
         attachmentSetRef,
         result,
       };
+      recordWorkspaceFailures(
+        recipientKey,
+        result.recipients
+          .filter(
+            ({ state, reason }) =>
+              state === "FAILED" && reason === workspaceSnapshotFailedReason,
+          )
+          .map(({ sessionRef }) => sessionRef),
+      );
+    }
   } catch (error) {
-    if (!signal.aborted && selection === attachmentSelectionKey.value)
-      attachmentPreflightProblem.value = asProblem(error);
+    if (isCurrent()) {
+      const problem = asProblem(error);
+      attachmentPreflightProblem.value = problem;
+      recordWorkspaceConflict(problem, recipientKey, sessionRefs);
+    }
   } finally {
-    checkingAttachments.value = false;
+    if (attachmentCheckController === controller) {
+      attachmentCheckController = undefined;
+      checkingAttachments.value = false;
+    }
   }
 }
 const pendingWorkMessage = useTabValue(
@@ -1161,6 +1454,15 @@ async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
       : mode === "STOP"
         ? stoppableRecipients.value
         : addressedRecipients.value;
+  if (
+    mode !== "STOP" &&
+    (workspaceSendBlocked.value ||
+      (recipients.length > 0 &&
+        recipients.every(({ sessionRef }) =>
+          workspaceFailures.value.has(sessionRef),
+        )))
+  )
+    return;
   const available = control
     ? recipients.length > 0
     : mode === "STEER"
@@ -1178,6 +1480,7 @@ async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
   const sessionRefs = recipients.map((session) => session.sessionRef);
   if (!sessionRefs.length && !retrying) return;
   const context = activityDraftContext();
+  const recipientKey = workspaceRecipientKey.value;
   const selection = attachmentSelectionKey.value;
   const composer = turnAttachmentComposer.value;
   let attachmentSetRef = retrying
@@ -1185,7 +1488,7 @@ async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
     : undefined;
   if (hasFiles && !retrying) {
     const proof = activeAttachmentProof.value;
-    if (proof?.mode !== mode) {
+    if (!proof || attachmentNeedsCheck(mode)) {
       await checkAttachmentDelivery(mode, sessionRefs);
       return;
     }
@@ -1208,6 +1511,12 @@ async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
     attempt.key,
     attempt.attachmentSetRef,
   );
+  if (!sent && mode !== "STOP")
+    recordWorkspaceConflict(
+      workMessages.problem.value,
+      recipientKey,
+      attempt.sessionRefs,
+    );
   if (
     sent &&
     context === activityDraftContext() &&
@@ -1275,8 +1584,8 @@ const turnAttachmentScope = computed(() => {
   if (
     !activityVisible.value ||
     !current?.projectRef ||
-    !current.nextActions.includes("ADD_TURN") ||
-    (current.target.type !== "AGENT" && current.target.type !== "WORKFLOW")
+    !canContinueDirectly.value ||
+    current.target.type !== "AGENT"
   )
     return undefined;
   return {
@@ -1346,8 +1655,11 @@ async function refreshContinuationTarget(): Promise<void> {
   const chat = logicalChatKey.value;
   const target = targetedChatScope.value;
   const node = graphChatNodeRef.value;
+  const terminalKey = terminalFollowUpTarget.value && attachmentTargetKey.value;
   await refreshLogicalChat();
   if (!chat || logicalChatKey.value !== chat) return;
+  if (terminalKey && attachmentTargetKey.value === terminalKey)
+    retryAttachmentAccess.value++;
   if (node && graphChatNodeRef.value === node) graphTargetRetry.value++;
   else if (
     (target && targetedChatScope.value === target) ||
@@ -1470,8 +1782,9 @@ async function continueRun() {
   const current = activityTarget.value;
   if (
     busy.value ||
-    !current?.nextActions.includes("ADD_TURN") ||
-    sessionStorageBlocker.value ||
+    !current ||
+    !canContinueDirectly.value ||
+    workspaceSendBlocked.value ||
     !turn.value.trim() ||
     !turnAttachmentState.value.ready
   )
@@ -1479,6 +1792,7 @@ async function continueRun() {
   const generation = mutationGeneration;
   const anchor = runRef.value;
   const sessionRef = current.sessionRef;
+  const recipientKey = workspaceRecipientKey.value;
   const stillSelected = () =>
     mutationCurrent(generation, anchor) &&
     activityTarget.value?.ref === current.ref &&
@@ -1491,6 +1805,7 @@ async function continueRun() {
     runRef: current.ref,
     task: turn.value.trim(),
   };
+  const notificationSelection = continuationNotificationSelection.value;
   busy.value = true;
   problem.value = undefined;
   try {
@@ -1503,6 +1818,7 @@ async function continueRun() {
     )
       return;
     if (
+      workspaceFailures.value.has(sessionRef) ||
       runSessionStorageBlocker(
         activityTarget.value,
         platform.bootstrap?.organizationRef,
@@ -1512,6 +1828,7 @@ async function continueRun() {
     const submission = {
       ...input,
       ...(attachmentSetRef ? { attachmentSetRef } : {}),
+      ...(notificationSelection ? { notificationSelection } : {}),
     };
     const fingerprint = JSON.stringify([sessionRef, submission]);
     if (
@@ -1531,7 +1848,11 @@ async function continueRun() {
     composer?.clear();
     void refreshLogicalChat();
   } catch (error) {
-    if (stillSelected()) problem.value = asProblem(error);
+    if (stillSelected()) {
+      problem.value = asProblem(error);
+      if (sessionRef)
+        recordWorkspaceConflict(problem.value, recipientKey, [sessionRef]);
+    }
   } finally {
     if (mutationCurrent(generation, anchor)) busy.value = false;
   }
@@ -1751,19 +2072,31 @@ watch(
     // Старый граф не заменяет новое авторитетное чтение и его проверку доступа.
     refreshScheduler.cancel();
     lastRefreshKey = undefined;
-    if (openedStreamRef.value) {
-      realtime.closeRun(openedStreamRef.value);
+    const streamRef = openedStreamRef.value;
+    const stream = streamRef ? realtime.state[streamRef] : undefined;
+    const retryingRef =
+      stream?.state === "recovering" && stream.problemCode === "RUN_UNAVAILABLE"
+        ? streamRef
+        : undefined;
+    // У временного отказа уже есть ограниченный повтор подписки в realtime.
+    // Переподписка из маршрута сбросила бы задержку и создала цикл чтений.
+    if (streamRef && !retryingRef) {
+      realtime.closeRun(streamRef);
       openedStreamRef.value = undefined;
     }
     const generation = mutationGeneration;
     const ownerScope = ownerRequestSignal();
     void load(ref).then(() => {
-      if (
-        !ownerScope.aborted &&
-        mutationCurrent(generation, ref) &&
-        hasAuthoritativeSnapshot.value
-      )
-        openCurrentStream();
+      if (ownerScope.aborted || !mutationCurrent(generation, ref)) return;
+      if (retryingRef && openedStreamRef.value === retryingRef) {
+        const status = platform.runProblems[ref]?.status;
+        if (status === 403 || status === 404) {
+          realtime.closeRun(retryingRef);
+          openedStreamRef.value = undefined;
+        }
+        return;
+      }
+      if (hasAuthoritativeSnapshot.value) openCurrentStream();
     });
   },
 );
@@ -1888,6 +2221,7 @@ onMounted(async () => {
   if (runRef.value === initialRef) openCurrentStream();
 });
 onBeforeUnmount(() => {
+  cancelAttachmentCheck();
   artifactController?.abort();
   mutationGeneration++;
   refreshScheduler.dispose();
@@ -2286,6 +2620,17 @@ onBeforeUnmount(() => {
                 >
                   {{ $t("runtime.viewEnvironment") }}
                 </RouterLink>
+                <RouterLink
+                  v-else-if="
+                    continuationNotice.action === 'START_NEW' &&
+                    startAgain &&
+                    !fullChat
+                  "
+                  class="button button--ghost"
+                  :to="startAgain.path"
+                >
+                  {{ $t(startAgain.label) }}
+                </RouterLink>
                 <button
                   v-else-if="continuationNotice.action === 'SESSIONS'"
                   class="button button--ghost"
@@ -2322,7 +2667,7 @@ onBeforeUnmount(() => {
                     $t(
                       canDeliverWorkMessage &&
                         turnAttachmentState.count > 0 &&
-                        activeAttachmentProof?.mode !== 'STEER'
+                        attachmentNeedsCheck('STEER')
                         ? 'runs.delivery.checkFiles'
                         : 'common.send',
                     )
@@ -2330,11 +2675,11 @@ onBeforeUnmount(() => {
                   :send-disabled="
                     broadcastSessionLimitExceeded ||
                     resolvingDefaultRecipients ||
+                    workspaceSendBlocked ||
                     (canDeliverWorkMessage
                       ? !nativeInputReady || !attachmentModeAvailable('STEER')
                       : !turn.trim() ||
-                        !activityTarget?.nextActions.includes('ADD_TURN') ||
-                        Boolean(sessionStorageBlocker) ||
+                        !canContinueDirectly ||
                         !turnAttachmentState.ready)
                   "
                   :disabled="
@@ -2395,6 +2740,14 @@ onBeforeUnmount(() => {
                           <span v-if="session.paused">
                             · {{ $t("runs.delivery.paused") }}</span
                           >
+                          <span
+                            v-if="
+                              !workspaceSendBlocked &&
+                              workspaceFailures.has(session.sessionRef)
+                            "
+                          >
+                            · {{ $t(workspaceSnapshotMessage) }}
+                          </span>
                           <button
                             v-if="
                               !selectedChatSessionRef &&
@@ -2449,7 +2802,11 @@ onBeforeUnmount(() => {
                   </template>
                   <template #actions>
                     <button
-                      v-if="retryWorkMode && workMessages.problem.value"
+                      v-if="
+                        retryWorkMode &&
+                        workMessages.problem.value &&
+                        (!workspaceSendBlocked || retryWorkMode === 'STOP')
+                      "
                       class="button"
                       type="button"
                       :disabled="busy || workMessages.busy.value"
@@ -2458,7 +2815,7 @@ onBeforeUnmount(() => {
                       {{ $t("runs.delivery.retry") }}
                     </button>
                     <button
-                      v-if="hasActiveDeliveryTarget"
+                      v-if="hasActiveDeliveryTarget && !workspaceSendBlocked"
                       type="button"
                       class="button"
                       :disabled="
@@ -2473,14 +2830,14 @@ onBeforeUnmount(() => {
                       {{
                         $t(
                           turnAttachmentState.count > 0 &&
-                            activeAttachmentProof?.mode !== "QUEUE"
+                            attachmentNeedsCheck("QUEUE")
                             ? "runs.delivery.checkFilesQueue"
                             : "runs.delivery.queue",
                         )
                       }}
                     </button>
                     <button
-                      v-if="hasActiveDeliveryTarget"
+                      v-if="hasActiveDeliveryTarget && !workspaceSendBlocked"
                       type="button"
                       class="button"
                       :disabled="
@@ -2495,7 +2852,7 @@ onBeforeUnmount(() => {
                       {{
                         $t(
                           turnAttachmentState.count > 0 &&
-                            activeAttachmentProof?.mode !== "INTERRUPT"
+                            attachmentNeedsCheck("INTERRUPT")
                             ? "runs.delivery.checkFilesInterrupt"
                             : "runs.delivery.interrupt",
                         )
@@ -2517,7 +2874,12 @@ onBeforeUnmount(() => {
                       type="button"
                       class="button"
                       :disabled="
-                        busy || workMessages.busy.value || checkingAttachments
+                        busy ||
+                        workMessages.busy.value ||
+                        checkingAttachments ||
+                        pausedRecipients.every(({ sessionRef }) =>
+                          workspaceFailures.has(sessionRef),
+                        )
                       "
                       @click="submitChat('RESUME')"
                     >
@@ -2539,6 +2901,27 @@ onBeforeUnmount(() => {
                     </label>
                   </template>
                   <template #attachments>
+                    <details
+                      v-if="continuationNotificationChannels?.length"
+                      :key="activityDraftContext()"
+                      class="run-chat-notifications"
+                    >
+                      <summary>
+                        <Bell :size="15" aria-hidden="true" />
+                        {{ $t("runs.notifications") }}
+                      </summary>
+                      <NewRunNotificationChannels
+                        :channels="continuationNotificationChannels"
+                        :model-value="selectedContinuationNotificationRefs"
+                        :base="notificationBase"
+                        :base-only="notificationBaseOnly"
+                        :disabled="busy"
+                        expanded
+                        @update:model-value="
+                          continuationNotificationRefs = $event
+                        "
+                      />
+                    </details>
                     <AttachmentComposer
                       v-if="canAttachToTurn || activeAttachmentProject"
                       ref="turnAttachmentComposer"
@@ -2551,7 +2934,8 @@ onBeforeUnmount(() => {
                         activeAttachmentProject ?? activityTarget?.projectRef
                       "
                       :additions-disabled="
-                        canDeliverWorkMessage && !canAttachDuringWork
+                        workspaceSendBlocked ||
+                        (canDeliverWorkMessage && !canAttachDuringWork)
                       "
                       :disabled="
                         busy || workMessages.busy.value || checkingAttachments
@@ -2563,7 +2947,7 @@ onBeforeUnmount(() => {
                         !canDeliverWorkMessage &&
                         !canAttachToTurn &&
                         activityTarget?.projectRef &&
-                        activityTarget.nextActions.includes('ADD_TURN')
+                        canContinueDirectly
                       "
                       class="chat-composer__attachment-status"
                       role="status"
@@ -2579,12 +2963,26 @@ onBeforeUnmount(() => {
                       class="chat-composer__attachment-status"
                       role="status"
                     >
-                      {{ $t("runs.delivery.activeFilesUnavailable") }}
+                      {{
+                        $t(
+                          waitingForAttachmentSession(attachmentAccess)
+                            ? "runs.delivery.attachmentSessionPreparing"
+                            : "runs.delivery.activeFilesUnavailable",
+                        )
+                      }}
+                      <button
+                        v-if="waitingForAttachmentSession(attachmentAccess)"
+                        type="button"
+                        class="button button--ghost"
+                        @click="retryAttachmentAccess++"
+                      >
+                        {{ $t("common.retry") }}
+                      </button>
                     </p>
                     <ProblemNotice
                       v-if="attachmentPreflightProblem"
                       :problem="attachmentPreflightProblem"
-                      compact
+                      @retry="retryAttachmentAccess++"
                     />
                     <p v-if="checkingAttachments" role="status">
                       {{ $t("runs.delivery.checkingFiles") }}
@@ -2593,9 +2991,11 @@ onBeforeUnmount(() => {
                       <p role="status">
                         {{
                           $t(
-                            activeAttachmentProof.result.reason
-                              ? "runs.delivery.attachmentRejected"
-                              : "runs.delivery.attachmentChecked",
+                            attachmentProofAllowsSending(
+                              activeAttachmentProof.result,
+                            )
+                              ? "runs.delivery.attachmentChecked"
+                              : "runs.delivery.attachmentRejected",
                           )
                         }}
                       </p>
@@ -2924,6 +3324,26 @@ onBeforeUnmount(() => {
 }
 .run-continuation > .button {
   justify-self: end;
+}
+.run-continuation .run-chat-notifications > summary:focus-visible {
+  outline-offset: 2px;
+}
+.run-chat-notifications {
+  inline-size: min(100%, 28rem);
+}
+.run-chat-notifications > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.run-chat-notifications > summary:hover {
+  background: var(--accent-soft);
+}
+.run-chat-notifications[open] > summary {
+  margin-bottom: 6px;
 }
 .run-page-body :deep(.modal--full .modal__body) {
   display: flex;

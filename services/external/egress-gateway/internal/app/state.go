@@ -22,14 +22,15 @@ const (
 // state synchronizes effective policy, resolver, and process readiness.
 // state синхронизирует готовность политики, resolver и процесса.
 type state struct {
-	mu            sync.RWMutex
-	process       string
-	policyState   string
-	revision      string
-	digest        string
-	resolverState string
-	readiness     *serviceruntime.Readiness
-	metrics       *sharedobservability.Metrics
+	mu                         sync.RWMutex
+	process                    string
+	policyState                string
+	revision                   string
+	digest                     string
+	resolverState              string
+	modelProviderCatalogDigest string
+	readiness                  *serviceruntime.Readiness
+	metrics                    *sharedobservability.Metrics
 }
 
 // newState begins an active-policy run as booting until DNS and listeners are ready.
@@ -116,15 +117,17 @@ func (value *state) readback() policyReadback {
 	return policyReadback{
 		ProcessState: value.process, PolicyState: value.policyState,
 		Revision: value.revision, Digest: value.digest, ResolverState: value.resolverState,
+		ModelProviderCatalogDigest: value.modelProviderCatalogDigest,
 	}
 }
 
 // policyReadback is the restricted JSON view of effective egress policy state.
 // policyReadback задаёт ограниченный JSON-вид действующей egress-политики.
 type policyReadback struct {
-	ProcessState  string `json:"processState"`
-	PolicyState   string `json:"policyState"`
-	Revision      string `json:"revision"`
-	Digest        string `json:"digest"`
-	ResolverState string `json:"resolverState"`
+	ProcessState               string `json:"processState"`
+	PolicyState                string `json:"policyState"`
+	Revision                   string `json:"revision"`
+	Digest                     string `json:"digest"`
+	ResolverState              string `json:"resolverState"`
+	ModelProviderCatalogDigest string `json:"modelProviderCatalogDigest,omitempty"`
 }

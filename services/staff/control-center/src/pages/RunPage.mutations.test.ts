@@ -18,6 +18,7 @@ import type {
   Run,
   WorkMessageMode,
 } from "@/shared/api/generated/openapi/types.gen";
+import { AppProblem } from "@/shared/api/problem";
 import RunPage from "./RunPage.vue";
 
 const {
@@ -70,7 +71,10 @@ afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
   vi.unstubAllGlobals();
 });
-async function page(runState: Run["state"] = "SUCCEEDED") {
+async function page(
+  runState: Run["state"] = "SUCCEEDED",
+  options: { fullChat?: boolean; prepare?: (run: Run) => void } = {},
+) {
   preflightWorkMessages.mockReset().mockResolvedValue({ recipients: [] });
   sendWorkMessage.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("window", {
@@ -105,6 +109,7 @@ async function page(runState: Run["state"] = "SUCCEEDED") {
   readLogicalChat.mockReset().mockResolvedValue({
     work: {
       rootRunRef: run.ref,
+      projectRef: run.projectRef,
       executionRootRefs: [run.ref],
       sessions: [
         { sessionRef: run.sessionRef, runRef: run.ref, state: run.state },
@@ -113,11 +118,14 @@ async function page(runState: Run["state"] = "SUCCEEDED") {
     executions: [],
   });
   readChatRecipient.mockReset().mockResolvedValue(run);
+  options.prepare?.(run);
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: "/runs/:runRef", component: RunPage }],
   });
-  await router.push("/runs/run_one");
+  await router.push(
+    options.fullChat ? "/runs/run_one?chat=1" : "/runs/run_one",
+  );
   const send = vi.spyOn(platform, "continueSession").mockResolvedValue(run);
   const loadRun = vi.spyOn(platform, "loadRun").mockResolvedValue();
   loadAttachmentEligibility
@@ -129,6 +137,8 @@ async function page(runState: Run["state"] = "SUCCEEDED") {
     turn: Ref<string>;
     busy: Ref<boolean>;
     canAttachToTurn: Ref<boolean>;
+    canAttachDuringWork: Ref<boolean>;
+    canDeliverWorkMessage: Ref<boolean>;
     broadcastSessionLimitExceeded: Ref<boolean>;
     addressedRecipients: Ref<LogicalWorkSession[]>;
     continuationNotice: Ref<{ message: string; action: string } | undefined>;
@@ -195,6 +205,93 @@ it("обновляет авторитетные nextActions при открыт�
 
   await vi.waitFor(() => expect(loadRun).toHaveBeenCalledWith("run_one"));
 });
+
+it.each([
+  ["FAILED", "WORKFLOW", "ATTACHMENT_ACCESS_DENIED", true],
+  ["CANCELLED", "AGENT", "ATTACHMENT_SESSION_UNAVAILABLE", true],
+  ["FAILED", "WORKFLOW", "ACCESS_REVOKED", false],
+  ["FAILED", "WORKFLOW", "WORKSPACE_SNAPSHOT_FAILED", false],
+] as const)(
+  "проверяет точное текстовое продолжение %s/%s при отказе %s",
+  async (runState, targetType, reason, allowed) => {
+    const { state, platform, send } = await page(runState, {
+      fullChat: true,
+      prepare(run) {
+        if (reason === "ACCESS_REVOKED") {
+          readLogicalChat.mockResolvedValue({
+            work: {
+              rootRunRef: run.ref,
+              projectRef: run.projectRef,
+              executionRootRefs: [run.ref],
+              sessions: [
+                {
+                  sessionRef: run.sessionRef,
+                  runRef: run.ref,
+                  state: "RUNNING",
+                },
+              ],
+            },
+            executions: [],
+          });
+        }
+        readChatRecipient.mockResolvedValue({
+          ...run,
+          target: { ...run.target, type: targetType },
+          nextActions: ["OPEN"],
+          sessionReadiness: {
+            sessionRef: run.sessionRef,
+            storageState: "LIVE",
+            reason: "NO_SESSION_BLOCKER",
+          },
+        });
+        preflightWorkMessages.mockResolvedValue({
+          recipients: [
+            {
+              sessionRef: run.sessionRef,
+              title: "Исполнитель",
+              state: "FAILED",
+              reason,
+            },
+          ],
+        });
+      },
+    });
+    const run = platform.runs.run_one;
+    if (!run?.sessionRef) throw new Error("Synthetic session is missing");
+    await vi.waitFor(() =>
+      expect(preflightWorkMessages).toHaveBeenCalledWith(
+        "STEER",
+        [run.sessionRef],
+        expect.any(AbortSignal),
+      ),
+    );
+    await vi.waitFor(() => {
+      expect(state.continuationNotice.value?.message).toBe(
+        allowed
+          ? undefined
+          : reason === "WORKSPACE_SNAPSHOT_FAILED"
+            ? "serverMessages.WORKSPACE_SNAPSHOT_FAILED"
+            : `runs.delivery.reasons.${reason}`,
+      );
+      expect(state.canDeliverWorkMessage.value).toBe(allowed);
+    });
+    expect(state.canAttachDuringWork.value).toBe(false);
+    state.turn.value = "Продолжи эту сессию";
+    await state.submitChat();
+    expect(send).not.toHaveBeenCalled();
+    if (allowed) {
+      expect(sendWorkMessage).toHaveBeenCalledWith(
+        "STEER",
+        "Продолжи эту сессию",
+        [run.sessionRef],
+        expect.any(String),
+        undefined,
+      );
+    } else {
+      expect(sendWorkMessage).not.toHaveBeenCalled();
+    }
+  },
+);
 
 it("фиксирует по одному адресату на сотрудника и сохраняет явную старую сессию", async () => {
   const { state, router } = await page("RUNNING");
@@ -284,7 +381,7 @@ it.each(["ru", "en"] as const)(
 it.each([true, false])(
   "при 51 сессии блокирует только общую отправку, повторяющиеся сотрудники: %s",
   async (repeatedEmployee) => {
-    const { state, router, send } = await page("RUNNING");
+    const { state, router, send, platform } = await page("RUNNING");
     const sessions: LogicalWorkSession[] = Array.from(
       { length: 51 },
       (_, index) => ({
@@ -312,11 +409,19 @@ it.each([true, false])(
     expect(sendWorkMessage).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
 
+    readChatRecipient.mockResolvedValue({
+      ...platform.runs.run_one,
+      ref: "run_50",
+      sessionRef: "session_50",
+    });
     await state.addRecipient("session_50");
     expect(state.broadcastSessionLimitExceeded.value).toBe(false);
     expect(
       state.addressedRecipients.value.map((entry) => entry.sessionRef),
     ).toEqual(["session_50"]);
+    await vi.waitFor(() =>
+      expect(state.canDeliverWorkMessage.value).toBe(true),
+    );
     await state.submitChat();
     expect(sendWorkMessage).toHaveBeenCalledExactlyOnceWith(
       "STEER",
@@ -378,6 +483,138 @@ it.each([
     });
   },
 );
+
+it.each([true, false])(
+  "сохраняет черновик и закрывает продолжение при точном отказе снимка, полный чат: %s",
+  async (fullChat) => {
+    const { state, platform, send } = await page("RUNNING", { fullChat });
+    if (!fullChat) state.openActivity();
+    await vi.waitFor(() =>
+      expect(state.canDeliverWorkMessage.value).toBe(true),
+    );
+    state.turn.value = "Черновик после ошибки";
+    const run = platform.runs.run_one;
+    if (!run?.sessionRef) throw new Error("Synthetic session is missing");
+
+    // Прежняя версия запуска и логическая сессия сохраняются в run.changed.
+    platform.runs[run.ref] = {
+      ...run,
+      sessionReadiness: {
+        sessionRef: run.sessionRef,
+        storageState: "LIVE",
+        reason: "WORKSPACE_SNAPSHOT_FAILED",
+      },
+    };
+    await vi.waitFor(() =>
+      expect(state.continuationNotice.value).toEqual({
+        message: "serverMessages.WORKSPACE_SNAPSHOT_FAILED",
+        action: "START_NEW",
+      }),
+    );
+    expect(state.startAgain.value?.path).toMatchObject({
+      name: "new-run",
+      query: { chat: "1", targetRef: "agent_one" },
+    });
+    expect(state.canAttachToTurn.value).toBe(false);
+    expect(readChatRecipient).toHaveBeenCalledTimes(1);
+    await state.continueRun();
+    for (const mode of ["STEER", "QUEUE", "INTERRUPT", "RESUME"] as const)
+      await state.submitChat(mode);
+    expect(send).not.toHaveBeenCalled();
+    expect(sendWorkMessage).not.toHaveBeenCalled();
+    expect(state.turn.value).toBe("Черновик после ошибки");
+
+    await state.submitChat("STOP");
+    expect(sendWorkMessage).toHaveBeenCalledExactlyOnceWith(
+      "STOP",
+      "",
+      [run.sessionRef],
+      expect.any(String),
+      undefined,
+    );
+    expect(state.turn.value).toBe("Черновик после ошибки");
+  },
+);
+
+it("сохраняет черновик после точного HTTP 409 и не повторяет прямое продолжение", async () => {
+  const { state, send } = await page("SUCCEEDED", { fullChat: true });
+  await vi.waitFor(() => expect(readChatRecipient).toHaveBeenCalledOnce());
+  state.turn.value = "Черновик из завершённой сессии";
+  send.mockRejectedValueOnce(
+    new AppProblem({
+      status: 409,
+      code: "WORKSPACE_SNAPSHOT_FAILED",
+      kind: "conflict",
+      retryable: false,
+    }),
+  );
+
+  await state.submitChat();
+  expect(state.continuationNotice.value).toEqual({
+    message: "serverMessages.WORKSPACE_SNAPSHOT_FAILED",
+    action: "START_NEW",
+  });
+  await state.submitChat();
+  expect(send).toHaveBeenCalledOnce();
+  expect(sendWorkMessage).not.toHaveBeenCalled();
+  expect(state.turn.value).toBe("Черновик из завершённой сессии");
+});
+
+it("даёт рассылку доступному адресату, сохраняя exact recipient для серверной квитанции отказа", async () => {
+  const { state, send } = await page("RUNNING", {
+    fullChat: true,
+    prepare(run) {
+      const first = {
+        sessionRef: run.sessionRef,
+        runRef: run.ref,
+        state: "RUNNING",
+        title: "Снимок",
+      };
+      const second = {
+        sessionRef: "session_two",
+        runRef: "run_two",
+        state: "RUNNING",
+        title: "Доступен",
+      };
+      readLogicalChat.mockResolvedValue({
+        work: {
+          rootRunRef: run.ref,
+          projectRef: run.projectRef,
+          executionRootRefs: [run.ref],
+          sessions: [first, second],
+        },
+        executions: [],
+      });
+      preflightWorkMessages.mockResolvedValue({
+        recipients: [
+          {
+            sessionRef: first.sessionRef,
+            title: first.title,
+            state: "FAILED",
+            reason: "WORKSPACE_SNAPSHOT_FAILED",
+          },
+          {
+            sessionRef: second.sessionRef,
+            title: second.title,
+            state: "ACCEPTED",
+          },
+        ],
+      });
+    },
+  });
+  await vi.waitFor(() => expect(state.canAttachDuringWork.value).toBe(true));
+  expect(state.continuationNotice.value).toBeUndefined();
+  state.turn.value = "Продолжите задачу";
+  await state.submitChat();
+  expect(send).not.toHaveBeenCalled();
+  expect(sendWorkMessage).toHaveBeenCalledExactlyOnceWith(
+    "STEER",
+    "Продолжите задачу",
+    ["session_one", "session_two"],
+    expect.any(String),
+    undefined,
+  );
+});
 
 it.each([true, false])(
   "показывает переход к точному окружению только при доступе к сотруднику: %s",
@@ -478,6 +715,50 @@ it("позволяет заново выбрать сессию из недос�
   expect(send).not.toHaveBeenCalled();
 });
 
+it.each(["LIVE", "ARCHIVED"] as const)(
+  "маршрутизирует уточнение координатору по готовности точной сессии %s",
+  async (storageState) => {
+    const { state, platform, send } = await page();
+    const run = platform.runs.run_one;
+    if (!run) throw new Error("Synthetic run is missing");
+    readChatRecipient.mockResolvedValue({
+      ...run,
+      target: { ...run.target, type: "WORKFLOW" },
+      sessionReadiness: {
+        sessionRef: run.sessionRef,
+        storageState,
+        reason:
+          storageState === "LIVE" ? "NO_SESSION_BLOCKER" : "STORAGE_NOT_LIVE",
+      },
+    });
+    sendWorkMessage.mockResolvedValue(true);
+    state.openActivity();
+    await vi.waitFor(() => {
+      expect(readChatRecipient).toHaveBeenCalledOnce();
+      expect(state.continuationNotice.value?.message).toBe(
+        storageState === "LIVE" ? undefined : "runs.chatStorageArchived",
+      );
+    });
+    state.turn.value = "Уточнение координатору";
+    await state.submitChat();
+
+    expect(send).not.toHaveBeenCalled();
+    if (storageState === "LIVE") {
+      expect(sendWorkMessage).toHaveBeenCalledExactlyOnceWith(
+        "STEER",
+        "Уточнение координатору",
+        [run.sessionRef],
+        expect.any(String),
+        undefined,
+      );
+      expect(state.turn.value).toBe("");
+    } else {
+      expect(sendWorkMessage).not.toHaveBeenCalled();
+      expect(state.turn.value).toBe("Уточнение координатору");
+    }
+  },
+);
+
 it("фиксирует текст до ожидания вложений и отклоняет повторный submit", async () => {
   const { state, send } = await page();
   state.openActivity();
@@ -491,9 +772,9 @@ it("фиксирует текст до ожидания вложений и от
     clear: vi.fn(),
   };
   state.turn.value = "Первый текст";
-  const saving = state.continueRun();
+  const saving = state.submitChat();
   state.turn.value = "Поздний текст";
-  await state.continueRun();
+  await state.submitChat();
   finish("attachments_one");
   await saving;
   expect(send).toHaveBeenCalledOnce();

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/objectstorage"
@@ -18,6 +19,63 @@ import (
 	"github.com/codex-k8s/kodex/services/jobs/session-archive/internal/archive"
 	"github.com/codex-k8s/kodex/services/jobs/session-archive/internal/model"
 )
+
+// TestCheckArchiveStorageRetriesOnlyBeforeInitialWorkspaceSnapshot verifies that transient reads
+// can recover in the original attempt without changing retry authority or exceeding the job deadline.
+// TestCheckArchiveStorageRetriesOnlyBeforeInitialWorkspaceSnapshot проверяет восстановление чтения
+// в первой попытке без изменения права повторного исполнения и без превышения срока задачи.
+func TestCheckArchiveStorageRetriesOnlyBeforeInitialWorkspaceSnapshot(t *testing.T) {
+	initial := model.Task{Kind: "SNAPSHOT", Attempt: 1, Workspace: &model.WorkspaceArchiveTask{}}
+	reconcile := model.Task{Kind: "SNAPSHOT", Attempt: 2, Workspace: &model.WorkspaceArchiveTask{ReconcileOnly: true}}
+	for _, fixture := range []struct {
+		name      string
+		task      model.Task
+		first     error
+		wantError error
+		wantCalls int
+		stopAfter time.Duration
+	}{
+		{name: "initial_recovers", task: initial, first: objectstorage.ErrUnavailable, wantCalls: 2},
+		{name: "recovery_attempt_probes_once", task: reconcile, first: objectstorage.ErrUnavailable, wantCalls: 1, wantError: objectstorage.ErrUnavailable},
+		{name: "legacy_probes_once", task: model.Task{Kind: "SNAPSHOT"}, first: objectstorage.ErrUnavailable, wantCalls: 1, wantError: objectstorage.ErrUnavailable},
+		{name: "permanent_failure_probes_once", task: initial, first: objectstorage.ErrInvalid, wantCalls: 1, wantError: objectstorage.ErrInvalid},
+		{name: "task_timeout_wins", task: initial, first: objectstorage.ErrUnavailable, wantCalls: 1, wantError: context.DeadlineExceeded, stopAfter: time.Second},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				if fixture.stopAfter > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, fixture.stopAfter)
+					defer cancel()
+				}
+				calls := 0
+				err := checkArchiveStorage(ctx, func(context.Context) error {
+					calls++
+					if calls == 1 {
+						return fixture.first
+					}
+					return nil
+				}, fixture.task)
+				if !errors.Is(err, fixture.wantError) || calls != fixture.wantCalls {
+					t.Fatalf("bucket probe results: calls = %d, error = %v; want %d, %v", calls, err, fixture.wantCalls, fixture.wantError)
+				}
+			})
+		})
+	}
+	t.Run("unavailable_bucket_uses_only_probe_budget", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			err := checkArchiveStorage(t.Context(), func(ctx context.Context) error {
+				<-ctx.Done()
+				return objectstorage.ErrUnavailable
+			}, initial)
+			if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != snapshotStorageWait {
+				t.Fatalf("storage wait did not stay inside the probe budget: %v, %v", time.Since(start), err)
+			}
+		})
+	})
+}
 
 // TestFailureResultPreservesClosedArchiveStageWithoutPrivateCause checks safe result JSON across real sentinel and forged-text failures.
 // RU: TestFailureResultPreservesClosedArchiveStageWithoutPrivateCause проверяет безопасный JSON-результат при настоящих ошибках-маркерах и поддельном тексте.

@@ -209,12 +209,38 @@ func workspaceMainWritersUnstarted(pod *corev1.Pod) bool {
 	return true
 }
 
-// workspaceAllContainersTerminated requires exact positive terminal status for every declared writer container.
-// An absent init group declares no writers; missing status, waiting containers and phase alone never prove quiescence.
-// workspaceAllContainersTerminated требует exact positive terminal status каждого declared writer container.
-// Отсутствующая init group не объявляет writer; missing status, waiting container и одна phase не доказывают quiescence.
+// workspacePodStatusUnreachable identifies an absent observation or an explicit loss of contact with the Pod.
+// workspacePodStatusUnreachable определяет отсутствие наблюдения или явно потерянную связь с Pod.
+func workspacePodStatusUnreachable(pod *corev1.Pod) bool {
+	if pod == nil || pod.Status.Phase == corev1.PodUnknown || pod.Status.Reason == "NodeLost" {
+		return true
+	}
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodReady && condition.Status == corev1.ConditionUnknown {
+			return true
+		}
+	}
+	return false
+}
+
+// workspaceContainerExited requires CRI exit evidence for the same container identity without a restart.
+// Kubelet can synthesize ContainerStatusUnknown while retaining the outer ID and restart count.
+// workspaceContainerExited требует доказательство завершения того же контейнера по CRI без перезапуска.
+// Kubelet может сформировать ContainerStatusUnknown, сохранив внешний ID и счётчик перезапусков.
+func workspaceContainerExited(status corev1.ContainerStatus) bool {
+	ended := status.State.Terminated
+	return ended != nil && ended.Reason != "ContainerStatusUnknown" && status.State.Waiting == nil && status.State.Running == nil &&
+		status.RestartCount == 0 && status.LastTerminationState == (corev1.ContainerState{}) &&
+		status.ContainerID != "" && ended.ContainerID == status.ContainerID && !ended.FinishedAt.IsZero() &&
+		(ended.StartedAt.IsZero() || !ended.FinishedAt.Before(&ended.StartedAt))
+}
+
+// workspaceAllContainersTerminated requires a terminal Pod and matching exit evidence for each declared container.
+// A Pod without init containers still requires evidence for all main containers.
+// workspaceAllContainersTerminated требует терминальную фазу Pod и подтверждённое завершение каждого объявленного контейнера.
+// Для Pod без init-контейнеров обязательны подтверждения всех основных контейнеров.
 func workspaceAllContainersTerminated(pod *corev1.Pod) bool {
-	if pod == nil || len(pod.Spec.Containers) == 0 {
+	if workspacePodStatusUnreachable(pod) || (pod.Status.Phase != corev1.PodFailed && pod.Status.Phase != corev1.PodSucceeded) || len(pod.Spec.Containers) == 0 {
 		return false
 	}
 	for _, group := range []struct {
@@ -229,7 +255,7 @@ func workspaceAllContainersTerminated(pod *corev1.Pod) bool {
 		for _, container := range group.specs {
 			count := 0
 			for _, status := range group.statuses {
-				if status.Name == container.Name && status.State.Terminated != nil && status.ContainerID != "" && status.RestartCount == 0 {
+				if status.Name == container.Name && workspaceContainerExited(status) {
 					count++
 				}
 			}

@@ -3,7 +3,7 @@ import {authorityReadbackContract} from './authority-readback-targets.mjs';
 import {requireAuthorityAPIScope,requireWorkChatAuthorityScope} from './authority-api-scope.mjs';
 import {telegramPolicyTransition,telegramPolicyTargets,telegramPolicySource,validateTelegramPolicy,telegramAuthorityReadbackContract,telegramRegistrySource} from './authority-telegram-transition.mjs';
 import {personalIntegrationsAuthorityTransition,personalIntegrationsAuthorityReadbackContract,verifyPersonalIntegrationsAuthorityPolicy,validatePersonalIntegrationsAuthorityPolicy} from './authority-personal-integrations-source.mjs';
-import {workChatAuthorityTransition,workChatAuthorityReadbackContract,workChatPolicySource,validateWorkChatPolicy} from './authority-work-chat-transition.mjs';
+import {workChatAuthorityTransition,runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityReadbackContract,workChatPolicySource,validateWorkChatPolicy} from './authority-work-chat-transition.mjs';
 import { constants, openSync, closeSync, fstatSync, readFileSync, writeFileSync, fsyncSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve, dirname } from 'node:path';
@@ -45,18 +45,20 @@ export function authorityPolicyTransitionConfiguration(profile){
  if(profile===telegramPolicyTransition)return {profile,predecessorRevision:106,desiredRevision:107,registeredReadbackCount:telegramPolicyTargets};
  if(profile===personalIntegrationsAuthorityTransition)return {profile,predecessorRevision:107,desiredRevision:110,registeredReadbackCount:18};
  if(profile===workChatAuthorityTransition)return {profile,predecessorRevision:110,desiredRevision:121,registeredReadbackCount:18};
+ if(profile===runtimeInspectionAuthorityTransition)return {profile,predecessorRevision:121,desiredRevision:123,registeredReadbackCount:18};
+ if(profile===runtimeWebReadAuthorityTransition)return {profile,predecessorRevision:123,desiredRevision:124,registeredReadbackCount:18};
  throw Error('CATALOG_POLICY_TRANSITION_REQUIRED');
 }
 export function authorityPolicyReadbackContract(profile){
  authorityPolicyTransitionConfiguration(profile);
  if(profile===personalIntegrationsAuthorityTransition)return personalIntegrationsAuthorityReadbackContract();
- if(profile===workChatAuthorityTransition)return workChatAuthorityReadbackContract();
+ if(usesImmutableCatalogProjection(profile))return workChatAuthorityReadbackContract();
  return profile===catalogPolicyTransition?authorityReadbackContract(telegramRegistrySource('predecessor').raw):telegramAuthorityReadbackContract();
 }
-export function isPortableAuthorityTransition(profile){return profile===catalogPolicyTransition||profile===telegramPolicyTransition||profile===workChatAuthorityTransition;}
+export function isPortableAuthorityTransition(profile){return profile===catalogPolicyTransition||profile===telegramPolicyTransition||usesImmutableCatalogProjection(profile);}
 export function authorityPolicySource(role,profile){
  authorityPolicyTransitionConfiguration(profile);
- if(profile===workChatAuthorityTransition)return workChatPolicySource(role);
+ if(usesImmutableCatalogProjection(profile))return workChatPolicySource(role,profile);
  if(profile===personalIntegrationsAuthorityTransition){
   requireValue(role==='predecessor'||role==='desired','PERSONAL_INTEGRATIONS_POLICY_ROLE_REJECTED');
   return verifyPersonalIntegrationsAuthorityPolicy()[role];
@@ -65,7 +67,7 @@ export function authorityPolicySource(role,profile){
 }
 export function validateAuthorityPolicy(raw,role,transition){
  authorityPolicyTransitionConfiguration(transition?.profile);
- if(transition.profile===workChatAuthorityTransition)return validateWorkChatPolicy(raw,role,transition.environment);
+ if(usesImmutableCatalogProjection(transition.profile))return validateWorkChatPolicy(raw,role,transition.environment,transition.profile);
  if(transition.profile===personalIntegrationsAuthorityTransition)return validatePersonalIntegrationsAuthorityPolicy(raw,role,transition.environment);
  return transition.profile===catalogPolicyTransition?validateCatalogPolicy(raw,role,transition):validateTelegramPolicy(raw,role,transition);
 }
@@ -158,7 +160,7 @@ export async function readCatalogMaintenance(planPath,evidencePath,kube,{traffic
 export function verifyCatalogAdmission(maintenance,transition) {
   const configuration=authorityPolicyTransitionConfiguration(transition?.profile);
   if(configuration.profile===telegramPolicyTransition)requireValue(maintenance.proof?.authorityTransition===telegramPolicyTransition,'TELEGRAM_POLICY_ADMISSION_PROFILE_REQUIRED');
-  if(configuration.profile===workChatAuthorityTransition)requireValue(maintenance.proof?.authorityTransition===workChatAuthorityTransition,'WORK_CHAT_POLICY_ADMISSION_PROFILE_REQUIRED');
+  if(usesImmutableCatalogProjection(configuration.profile))requireValue(maintenance.proof?.authorityTransition===configuration.profile,'WORK_CHAT_POLICY_ADMISSION_PROFILE_REQUIRED');
   if(configuration.profile===personalIntegrationsAuthorityTransition)return verifyPersonalIntegrationsAuthorityAPI(maintenance,transition);
   const resources=transition.targetProfile.resources;
   const api=resources.find(resource=>resource.apiVersion==='apps/v1'&&resource.kind==='Deployment'&&resource.name==='control-api-gateway');
@@ -236,13 +238,13 @@ export function readCatalogTarget(profile, context, get, transitionProfile=catal
   const names = [...new Set((app?.env ?? []).filter(field =>
     ['CONTROL_PLANE_OIDC_ISSUER','CONTROL_PLANE_OIDC_AUDIENCE'].includes(field.name))
     .map(field => field.valueFrom?.configMapKeyRef?.name).filter(Boolean))];
-  if(transitionProfile===workChatAuthorityTransition){
+  if(usesImmutableCatalogProjection(transitionProfile)){
     requireWorkChatAuthorityScope(profile);
     requireValue(names.length===1&&names[0]==='kodex-platform-endpoints','WORK_CHAT_AUTHORITY_OIDC_DEPENDENCY_REJECTED');
   }
   const configMaps = names.map(name => get('configmap', name));
   const environment = readAuthorityPolicyEnvironment(deployment, configMaps, target);
-  if(transitionProfile===workChatAuthorityTransition){
+  if(usesImmutableCatalogProjection(transitionProfile)){
     const references=environment.evidence.configMaps;
     requireValue(configMaps.length===1&&target.allows(configMaps[0])&&references.length===1&&
       references[0].name==='kodex-platform-endpoints'&&references[0].key==='oidcIssuer',

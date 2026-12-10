@@ -1,6 +1,7 @@
 package runtimecontract
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -8,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 )
 
 const (
@@ -17,6 +19,12 @@ const (
 	// maximumWebAccessGrantBytes bounds the decoded proxy grant payload.
 	// maximumWebAccessGrantBytes ограничивает размер разобранного разрешения proxy.
 	maximumWebAccessGrantBytes = 16 << 10
+	// runtimeProxyAudience protects the existing web and provider proxy grants from use outside runtime egress.
+	// runtimeProxyAudience ограничивает существующие web- и provider-grants контуром runtime egress.
+	runtimeProxyAudience = "kodex-runtime-egress"
+	// runtimeWebReadAudience partitions the exact HTTPS reader from general web and provider grants.
+	// runtimeWebReadAudience отделяет точное чтение HTTPS от общих web- и provider-grants.
+	runtimeWebReadAudience = "kodex-runtime-egress-web-read"
 )
 
 // RuntimeWebAccessGrant binds proxy access to the exact workload and immutable network-policy digest;
@@ -24,18 +32,19 @@ const (
 // RuntimeWebAccessGrant связывает доступ proxy с точной нагрузкой и неизменным дайджестом сетевой политики;
 // подписанное значение передаётся лишь в Proxy-Authorization, не в логах или событиях пользователя.
 type RuntimeWebAccessGrant struct {
-	Version       int                 `json:"v"`
-	Audience      string              `json:"aud"`
-	WorkloadRef   string              `json:"workload_ref"`
-	NetworkDigest string              `json:"network_digest"`
-	WebAccess     RuntimeWebAccess    `json:"web_access"`
-	ModelProvider *ModelProviderRoute `json:"model_provider,omitempty"`
+	Version       int                  `json:"v"`
+	Audience      string               `json:"aud"`
+	WorkloadRef   string               `json:"workload_ref"`
+	NetworkDigest string               `json:"network_digest"`
+	WebAccess     RuntimeWebAccess     `json:"web_access"`
+	ModelProvider *ModelProviderRoute  `json:"model_provider,omitempty"`
+	WebRead       *RuntimeWebReadGrant `json:"web_read,omitempty"`
 }
 
 // SignRuntimeWebAccessGrant validates bounded claims and signs their JSON bytes with HMAC-SHA256.
 // SignRuntimeWebAccessGrant проверяет ограниченные поля и подписывает их JSON-байты через HMAC-SHA256.
 func SignRuntimeWebAccessGrant(key []byte, workloadRef, networkDigest string, access RuntimeWebAccess) (string, error) {
-	claims := RuntimeWebAccessGrant{Version: runtimeWebAccessGrantVersion, Audience: "kodex-runtime-egress",
+	claims := RuntimeWebAccessGrant{Version: runtimeWebAccessGrantVersion, Audience: runtimeProxyAudience,
 		WorkloadRef: workloadRef, NetworkDigest: networkDigest, WebAccess: access}
 	return signRuntimeProxyClaims(key, claims)
 }
@@ -52,8 +61,29 @@ func SignRuntimeProxyAccessGrant(key []byte, workloadRef, networkDigest string, 
 	if err != nil {
 		return "", err
 	}
-	claims := RuntimeWebAccessGrant{Version: runtimeWebAccessGrantVersion, Audience: "kodex-runtime-egress",
+	claims := RuntimeWebAccessGrant{Version: runtimeWebAccessGrantVersion, Audience: runtimeProxyAudience,
 		WorkloadRef: workloadRef, NetworkDigest: networkDigest, WebAccess: access, ModelProvider: &route}
+	return signRuntimeProxyClaims(key, claims)
+}
+
+// SignRuntimeWebReadGrant signs one exact HTTPS target without broad web or model-provider authority.
+// The controller calls it only after authorizing the current workload and target.
+// SignRuntimeWebReadGrant подписывает один точный HTTPS-адрес без общих сетевых полномочий или прав провайдера.
+// Контроллер вызывает её после проверки текущего workload и адреса.
+func SignRuntimeWebReadGrant(key []byte, workloadRef, networkDigest, rawURL string, now time.Time) (string, error) {
+	target, err := ParseRuntimeWebReadURL(rawURL)
+	if err != nil {
+		return "", err
+	}
+	claims := RuntimeWebAccessGrant{
+		Version: runtimeWebAccessGrantVersion, Audience: runtimeWebReadAudience,
+		WorkloadRef: workloadRef, NetworkDigest: networkDigest,
+		WebAccess: RuntimeWebAccess{Mode: RuntimeWebAccessNone, Rules: []RuntimeWebAccessRule{}},
+		WebRead: &RuntimeWebReadGrant{
+			URL: target.String(), IssuedAtUnixMilli: now.UnixMilli(),
+			ExpiresAtUnixMilli: now.Add(runtimeWebReadTTL).UnixMilli(),
+		},
+	}
 	return signRuntimeProxyClaims(key, claims)
 }
 
@@ -98,13 +128,19 @@ func VerifyRuntimeWebAccessGrant(key []byte, token string) (RuntimeWebAccessGran
 	if decoder.Decode(&claims) != nil || validateRuntimeWebAccessGrant(claims) != nil {
 		return RuntimeWebAccessGrant{}, errors.New("runtime web access grant is invalid")
 	}
+	if claims.WebRead != nil {
+		canonical, err := json.Marshal(claims)
+		if err != nil || !bytes.Equal(payload, canonical) {
+			return RuntimeWebAccessGrant{}, errors.New("runtime web access grant is invalid")
+		}
+	}
 	return claims, nil
 }
 
 // validateRuntimeWebAccessGrant rejects wrong audience, workload, digest, or access policy.
 // validateRuntimeWebAccessGrant отклоняет неверные audience, нагрузку, дайджест или политику доступа.
 func validateRuntimeWebAccessGrant(claims RuntimeWebAccessGrant) error {
-	if claims.Version != runtimeWebAccessGrantVersion || claims.Audience != "kodex-runtime-egress" ||
+	if claims.Version != runtimeWebAccessGrantVersion ||
 		claims.WorkloadRef == "" || len(claims.WorkloadRef) > 512 ||
 		len(claims.NetworkDigest) != sha256.Size*2 || strings.ToLower(claims.NetworkDigest) != claims.NetworkDigest ||
 		validateRuntimeWebAccess(claims.WebAccess) != nil || claims.ModelProvider != nil && claims.ModelProvider.Validate() != nil {
@@ -112,6 +148,14 @@ func validateRuntimeWebAccessGrant(claims RuntimeWebAccessGrant) error {
 	}
 	if _, err := hex.DecodeString(claims.NetworkDigest); err != nil {
 		return errors.New("runtime web access grant digest is invalid")
+	}
+	if claims.WebRead == nil && claims.Audience == runtimeProxyAudience {
+		return nil
+	}
+	if claims.WebRead == nil || claims.Audience != runtimeWebReadAudience ||
+		claims.ModelProvider != nil || claims.WebAccess.Mode != RuntimeWebAccessNone ||
+		claims.NetworkDigest == strings.Repeat("0", sha256.Size*2) || claims.WebRead.validTarget() == nil {
+		return errors.New("runtime web access grant claims are invalid")
 	}
 	return nil
 }

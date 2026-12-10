@@ -137,6 +137,7 @@ async function editor(localized = false) {
     specification: Ref<RuntimeEnvironmentDraftSpecification>;
     imageArtifact: Ref<RoleImageArtifact | undefined>;
     imageInventoryReady: Ref<boolean>;
+    imagePublicationReady: Ref<boolean>;
     imageLoading: Ref<boolean>;
     imageProblem: Ref<unknown>;
     imageBadgeLabel: Ref<string>;
@@ -1298,22 +1299,118 @@ describe("i18n-поля окружения не изменяют серверн�
 });
 
 describe("ответы образа принадлежат текущему окружению", () => {
-  it("публикация требует inventory точного выбранного artifact, а не декларации", async () => {
+  it("разрешает публикацию без команд только для точного допущенного образа с каноническим UNAVAILABLE", async () => {
     const state = await editor();
-    state.input.imageArtifactRef = "image_1";
-    state.imageArtifact.value = {
-      ref: "image_1",
-      manifestDigest: `sha256:${"a".repeat(64)}`,
-      provenanceSha256: "b".repeat(64),
+    const artifact = {
+      ...promotedArtifact("image_1"),
       declaredTools: [{ name: "git", version: "2.53" }],
       verifiedToolInventory: unavailableInventoryFixture(),
-    } as RoleImageArtifact;
+    };
+    state.input.imageArtifactRef = "image_1";
+    expect(state.imagePublicationReady.value).toBe(false);
+    state.imageArtifact.value = artifact;
     expect(state.imageInventoryReady.value).toBe(false);
-    state.imageArtifact.value.verifiedToolInventory =
-      verifiedInventoryFixture();
+    expect(state.imagePublicationReady.value).toBe(true);
+
+    state.input.tools = [
+      { name: "Git", command: "git", description: "Git", usageHint: "" },
+    ];
+    expect(state.imagePublicationReady.value).toBe(false);
+    state.imageArtifact.value = {
+      ...artifact,
+      verifiedToolInventory: verifiedInventoryFixture(),
+    };
     expect(state.imageInventoryReady.value).toBe(true);
+    expect(state.imagePublicationReady.value).toBe(true);
+
+    state.input.tools = [];
+    for (const invalidArtifact of [
+      { ...artifact, promotionState: "PENDING" as const },
+      { ...artifact, admissionVerdict: "REJECTED" as const },
+      { ...artifact, projectRef: "project_other" },
+      { ...artifact, organizationRef: "org_other" },
+      { ...artifact, promotedReference: undefined },
+      {
+        ...artifact,
+        verifiedToolInventory: {
+          ...artifact.verifiedToolInventory,
+          sha256: "b".repeat(64),
+        },
+      },
+    ]) {
+      state.imageArtifact.value = invalidArtifact;
+      expect(state.imagePublicationReady.value).toBe(false);
+    }
+    state.imageArtifact.value = artifact;
+    state.imageLoading.value = true;
+    expect(state.imagePublicationReady.value).toBe(false);
+    state.imageLoading.value = false;
+    expect(state.imagePublicationReady.value).toBe(true);
     state.input.imageArtifactRef = "image_2";
     expect(state.imageInventoryReady.value).toBe(false);
+    expect(state.imagePublicationReady.value).toBe(false);
+  });
+  it("обращается к серверной подготовке и публикации VALID черновика без команд при UNAVAILABLE", async () => {
+    vi.stubGlobal("window", { sessionStorage: browserStorage() });
+    Reflect.deleteProperty(route.params, "environmentRef");
+    const state = await editor(true);
+    const artifact = {
+      ...promotedArtifact("image_own"),
+      verifiedToolInventory: unavailableInventoryFixture(),
+    };
+    runtime.loadPromotedRoleImageArtifact.mockResolvedValueOnce({
+      artifact,
+      recipeName: "Штатный образ",
+    });
+    state.input.imageArtifactRef = artifact.ref;
+    await state.loadImageArtifact(artifact.recipeRef, artifact.ref);
+    const draft: RuntimeEnvironmentDraft = {
+      ...savedDraft(),
+      environmentRef: undefined,
+      state: "VALID",
+      validationDigest: "c".repeat(64),
+      specification: {
+        ...savedDraft().specification,
+        imageArtifactRef: artifact.ref,
+        policy: {
+          ...defaultRuntimeEnvironmentPolicy(),
+          managedWorkspace: true,
+        },
+      },
+    };
+    state.applyServerDraft(draft);
+    expect(state.imageInventoryReady.value).toBe(false);
+    expect(state.imagePublicationReady.value).toBe(true);
+    expect(state.draftDirty.value).toBe(false);
+    const plan: RevisionImpactPlan = {
+      kind: "RUNTIME_ENVIRONMENT",
+      ref: "plan_synthetic",
+      version: 1,
+      sourceVersion: 0,
+      draftRef: draft.ref,
+      draftVersion: draft.version,
+      targetDigest: "d".repeat(64),
+      digest: "e".repeat(64),
+      total: 0,
+      state: "PREPARED",
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    draftApi.prepareEnvironmentPublication.mockResolvedValueOnce(plan);
+    await state.preparePublication();
+    expect(draftApi.prepareEnvironmentPublication).toHaveBeenCalledOnce();
+    expect(state.publicationPlan.value).toEqual(plan);
+
+    const refusal = new AppProblem({
+      status: 409,
+      code: "IMAGE_ARTIFACT_NOT_CURRENT",
+      kind: "conflict",
+      retryable: false,
+    });
+    draftApi.publishEnvironmentDraft.mockRejectedValueOnce(refusal);
+    await state.publish([]);
+    expect(draftApi.publishEnvironmentDraft).toHaveBeenCalledOnce();
+    expect(state.problem.value).toBe(refusal);
   });
   it("пустой черновик не показывает ложную загрузку восстановленного образа", async () => {
     const state = await editor();

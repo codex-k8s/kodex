@@ -81,6 +81,9 @@ func (server *Server) ClaimInteractionDeliveries(ctx context.Context, request *c
 		if snapshot, ok := item["telegram"].(integrationpackage.TelegramDeliverySnapshot); ok {
 			response.Claims[len(response.Claims)-1].Telegram = castTelegramDeliveryPin(snapshot, mapString(item, "inputDigest"))
 		}
+		if snapshot, ok := item["mattermostNotification"].(integrationpackage.MattermostNotificationSnapshot); ok {
+			response.Claims[len(response.Claims)-1].MattermostNotification = castMattermostNotificationPin(snapshot, mapString(item, "mattermostInputDigest"))
+		}
 	}
 	return response, nil
 }
@@ -97,6 +100,13 @@ func (server *Server) CompleteInteractionDelivery(ctx context.Context, request *
 		ExternalThreadRef: request.GetExternalThreadRef(), SafeErrorCode: request.GetSafeErrorCode(),
 		UnknownOutcome: request.GetUnknownOutcome(), ConfirmedNoEffect: request.GetConfirmedNoEffect(),
 		ExternalTeamRef: request.GetExternalTeamRef(), ExternalChannelRef: request.GetExternalChannelRef(),
+	}
+	if receipt := request.GetMattermostNotificationReceipt(); receipt != nil {
+		payload.MattermostNotificationReceipt = &entity.MattermostNotificationReceipt{
+			MattermostNotificationObservation: entity.MattermostNotificationObservation{
+				BotUserID: receipt.GetBotUserId(), TeamID: receipt.GetTeamId(), ChannelID: receipt.GetChannelId()},
+			PostID: receipt.GetPostId(),
+		}
 	}
 	if receipt := request.GetTelegramReceipt(); receipt != nil {
 		payload.TelegramReceipt = &entity.TelegramDeliveryReceipt{

@@ -2,6 +2,8 @@ package platform
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,7 +30,7 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 	defer cancel()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
 	defer pool.Close()
-	_, service, owner, worker, err := newRunComponentFixture(t, ctx, pool, true)
+	repository, service, owner, worker, err := newRunComponentFixture(t, ctx, pool, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +42,30 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 			t.Fatalf("execute %s: %v", kind, err)
 		}
 		return result
+	}
+	if !t.Run("identical_ordinary_user_input_is_preserved", func(t *testing.T) {
+		const userTask = "i18n:WORK_MESSAGE_PUMP"
+		project := execute(command.CreateProject, owner, "ordinary-task-project", command.ProjectInput{
+			Name: "Ordinary message fixture", Language: "en",
+		}, nil).Project
+		agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "ordinary-task-agent", "Ordinary task agent")
+		run := execute(command.LaunchRun, owner, "launch-ordinary-same-task", command.LaunchRunInput{
+			ProjectRef: project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, Task: userTask,
+		}, nil).Run
+		item := claimComponentExecution(t, ctx, service, worker, run.Ref, "ordinary-same-task")
+		events, _, _, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: run.Ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events {
+			if message := event.Delta.Message; message != nil && message.Phase == "USER" && message.Text == userTask && event.Actor.Kind == "USER" {
+				completeClaimedExecution(t, ctx, service, worker, item, "ordinary-same-task", false)
+				return
+			}
+		}
+		t.Fatal("ordinary user input was removed from the history")
+	}) {
+		return
 	}
 	project := execute(command.CreateProject, owner, "project", command.ProjectInput{Name: "Coordinator chat fixture", Language: "en"}, nil).Project
 	manager := createLifecycleAgent(t, ctx, service, owner, project.Ref, "chat-pinned-manager", "Manager")
@@ -111,6 +137,73 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 			t.Fatal(err)
 		}
 		return message
+	}
+	if !t.Run("coordinator_pre_credential_expiry_keeps_native_checkpoint", func(t *testing.T) {
+		message := send("coordinator-prepared-first", root.Ref, root.SessionRef)
+		var pumpRef string
+		if err := pool.QueryRow(ctx, `SELECT d.recovery_run_ref
+			FROM control_plane.work_message_deliveries d JOIN control_plane.work_messages m ON m.id=d.message_id
+			WHERE m.ref=$1`, message.Ref).Scan(&pumpRef); err != nil || pumpRef == "" {
+			t.Fatal("missing coordinator continuation owner run", err)
+		}
+		item := exercisePreparedWriterProjection(t, ctx, pool, repository, service, worker, "prepared-coordinator-component", pumpRef, root.SessionRef, "")
+		if item["workMessagePump"] != true || item["nativeSession"] == nil || stringMap(item, "agentRef") != manager.Ref {
+			t.Fatal("retry lost the exact coordinator and its checkpoint")
+		}
+		t.Run("pump_input_is_diagnostic", func(t *testing.T) {
+			const syntheticTask = "i18n:WORK_MESSAGE_PUMP"
+			ordinary, ordinaryCursor, ordinaryComplete, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: pumpRef})
+			if err != nil {
+				t.Fatal(err)
+			}
+			debug, debugCursor, debugComplete, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: pumpRef, Debug: true})
+			if err != nil || ordinaryCursor != debugCursor || ordinaryComplete != debugComplete || len(ordinary) != len(debug) {
+				t.Fatal("diagnostic projection changed event sequence or completeness", err)
+			}
+			var syntheticInputs int
+			for index, event := range debug {
+				public := ordinary[index]
+				if public.Ref != event.Ref || public.Type != event.Type || public.Sequence != event.Sequence || public.GraphRevision != event.GraphRevision {
+					t.Fatal("event identity changed between ordinary and diagnostic projections")
+				}
+				if node := public.Delta.Node; node != nil && node.InputSummary == syntheticTask {
+					t.Fatal("ordinary event leaked a pump node input into the graph")
+				}
+				if message := event.Delta.Message; message != nil && message.Phase == "USER" && message.Text == syntheticTask {
+					syntheticInputs++
+					if public.Delta.Message != nil || public.MessageKind != "STATE" || public.Actor.Kind != "PLATFORM" {
+						t.Fatal("ordinary history presents a pump task as user input")
+					}
+				}
+			}
+			if syntheticInputs == 0 {
+				t.Fatal("fixture did not publish the synthetic input in diagnostic history")
+			}
+			pump, pumpGraph, err := service.GetRunGraph(ctx, owner, pumpRef)
+			if err != nil || pump.Ref != pumpRef || pump.Task != "" {
+				t.Fatal("ordinary graph allows a fallback bubble from the synthetic task", err)
+			}
+			for _, node := range pumpGraph.Nodes {
+				if node.RunRef == pumpRef && node.InputSummary == syntheticTask {
+					t.Fatal("ordinary graph leaked a pump node input")
+				}
+			}
+		})
+		claimWorker, recordWorker := worker, worker
+		claimWorker.Permission = "platform.runtime.session-deliveries.claim"
+		recordWorker.Permission = "platform.runtime.session-deliveries.record"
+		intent, err := service.ClaimSessionDelivery(ctx, claimWorker, leaseInput(item))
+		if err != nil || intent == nil || intent.Text != message.Text || intent.ReadbackOnly {
+			t.Fatal("retry changed the coordinator message or claimed it early", err)
+		}
+		if err := service.RecordSessionDelivery(ctx, recordWorker, leaseInput(item), runtimecontract.SessionDeliveryReceipt{
+			Ref: intent.Ref, ClaimToken: intent.ClaimToken, NativeID: intent.NativeID, State: "DELIVERED",
+		}); err != nil {
+			t.Fatal("record exact continuation delivery", err)
+		}
+		completeClaimedExecution(t, ctx, service, worker, item, "prepared-coordinator-done", false)
+	}) {
+		return
 	}
 	_, err = service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: "specialist-duplicate-ref"}, platformrepo.WorkMessageInput{
 		RunRef: root.Ref, Mode: "STEER", Text: "One message.", SessionRefs: []string{child.SessionRef, latestChild.SessionRef},
@@ -189,6 +282,103 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 		}
 		completeClaimedExecution(t, ctx, service, worker, item, fmt.Sprintf("chat-pinned-pump-%d", index), false)
 	}
+	t.Run("coordinator_attachment_uses_only_exact_owner_delivery", func(t *testing.T) {
+		configureComponentArtifactScanner(t, repository)
+		const content = "Проверка вложения для координатора.\n"
+		file, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: "coordinator-attachment-file"}, platformrepo.ArtifactUpload{
+			ProjectRef: project.Ref, FileName: "coordinator-note.md", MediaType: "text/markdown", SizeBytes: int64(len(content)), Reader: strings.NewReader(content),
+		})
+		if err != nil {
+			t.Fatal("upload immutable fixture", err)
+		}
+		attachmentSet := finalizedAttachmentSetRef(t, ctx, service, owner, project.Ref, "SESSION_TURN", "coordinator-attachment-set", file.Ref)
+		input := platformrepo.WorkMessageInput{RunRef: root.Ref, SessionRefs: []string{root.SessionRef}, Mode: "STEER", AttachmentSetRef: attachmentSet}
+		preflight := func(expectedReason string) {
+			t.Helper()
+			preview, err := service.PreflightWorkMessageAttachments(ctx, owner, value.Mutation{IdempotencyKey: "coordinator-attachment-preflight"}, input)
+			if err != nil || preview.Reason != "" || len(preview.Recipients) != 1 || preview.Recipients[0].SessionRef != root.SessionRef ||
+				preview.Recipients[0].Reason != expectedReason || (preview.Recipients[0].State == "ACCEPTED") != (expectedReason == "") {
+				t.Fatalf("unexpected exact coordinator preflight: recipients=%d error=%v", len(preview.Recipients), err)
+			}
+		}
+		preflight("ATTACHMENT_ACCESS_DENIED")
+		if _, err := service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: "coordinator-attachment-opt-in-required"}, input); !errors.Is(err, errs.ErrConflict) {
+			t.Fatal("coordinator without file capability accepted attachment", err)
+		}
+		setArtifactCapability := func(key string, enabled bool) {
+			t.Helper()
+			manager = *execute(command.ChangeAgentCapability, owner, key, command.AgentBindingInput{
+				AgentRef: manager.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: enabled,
+			}, &manager.Version).Agent
+		}
+		setArtifactCapability("coordinator-attachment-allowed", true)
+		preflight("")
+		queue := func(key string) entity.WorkMessage {
+			t.Helper()
+			message, err := service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: key}, input)
+			if err != nil || message.AttachmentSetRef != attachmentSet || len(message.Recipients) != 1 ||
+				message.Recipients[0].SessionRef != root.SessionRef || message.Recipients[0].State != "ACCEPTED" {
+				t.Fatalf("queue exact coordinator attachment: recipients=%d error=%v", len(message.Recipients), err)
+			}
+			return message
+		}
+		claimPump := func(key string) map[string]any {
+			t.Helper()
+			items := execute(command.ClaimExecution, worker, key, command.LeaseInput{WorkloadInstance: "coordinator-attachments", Limit: 1}, nil).RuntimeItems
+			if len(items) != 1 || items[0]["workMessagePump"] != true || items[0]["nativeSession"] == nil ||
+				stringMap(items[0], "agentRef") != manager.Ref || stringMap(items[0], "sessionRef") != root.SessionRef {
+				t.Fatal("expected one exact coordinator pump with its original checkpoint")
+			}
+			item := items[0]
+			capabilities, _ := json.Marshal(item["capabilities"])
+			delegates, _ := json.Marshal(item["delegationTargets"])
+			if string(capabilities) != "[]" || string(delegates) != "[]" || stringMap(item, "attachmentSetRef") != "" {
+				t.Fatal("attachment delivery widened runtime tools or attached workflow input")
+			}
+			return item
+		}
+		queue("coordinator-attachment-positive")
+		item := claimPump("coordinator-attachment-claim")
+		lease := leaseInput(item)
+		intent, err := service.ClaimSessionDelivery(ctx, claimWorker, lease)
+		if err != nil || intent == nil || intent.SessionRef != root.SessionRef || len(intent.Attachments) != 1 {
+			t.Fatal("exact coordinator delivery did not receive bytes", err)
+		}
+		attachment := intent.Attachments[0]
+		digest := sha256.Sum256([]byte(content))
+		if attachment.Ref != file.Ref || attachment.Name != "coordinator-note.md" || attachment.MediaType != "text/markdown" ||
+			attachment.SizeBytes != int64(len(content)) || attachment.SHA256 != hex.EncodeToString(digest[:]) || string(attachment.Content) != content {
+			t.Fatal("coordinator received bytes outside the selected immutable file")
+		}
+		for _, purpose := range []string{"RESUME", "MODEL"} {
+			if err := service.AuthorizeSessionDeliveries(ctx, authorizeWorker, lease, purpose, []string{intent.NativeID}); err != nil {
+				t.Fatalf("authorize %s for the exact current coordinator: %v", purpose, err)
+			}
+		}
+		if err := service.RecordSessionDelivery(ctx, recordWorker, lease, runtimecontract.SessionDeliveryReceipt{
+			Ref: intent.Ref, ClaimToken: intent.ClaimToken, NativeID: intent.NativeID, State: "DELIVERED",
+		}); err != nil {
+			t.Fatal("record the exact coordinator attachment", err)
+		}
+		setArtifactCapability("coordinator-attachment-revoke-current", false)
+		if err := service.AuthorizeSessionDeliveries(ctx, authorizeWorker, lease, "MODEL", []string{intent.NativeID}); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatal("an existing pump reused native file access after revocation", err)
+		}
+		completeClaimedExecution(t, ctx, service, worker, item, "coordinator-attachment-done", false)
+		setArtifactCapability("coordinator-attachment-restore", true)
+		pending := queue("coordinator-attachment-revoke-before-runtime")
+		setArtifactCapability("coordinator-attachment-revoke", false)
+		revoked := claimPump("coordinator-attachment-revoke-claim")
+		if intent, err := service.ClaimSessionDelivery(ctx, claimWorker, leaseInput(revoked)); err != nil || intent != nil {
+			t.Fatal("attachment payload was returned after capability revocation before runtime", err)
+		}
+		items, err := service.ListWorkMessages(ctx, owner, query.Filter{ResourceRef: root.Ref, AfterSequence: pending.Sequence - 1, Limit: 1})
+		if err != nil || len(items) != 1 || items[0].Ref != pending.Ref || len(items[0].Recipients) != 1 ||
+			items[0].Recipients[0].State != "FAILED" || items[0].Recipients[0].Reason != "ATTACHMENT_ACCESS_DENIED" {
+			t.Fatal("the coordinator has no durable revocation outcome", err)
+		}
+		completeClaimedExecution(t, ctx, service, worker, revoked, "coordinator-attachment-revoke-done", false)
+	})
 	after, graph, err := service.GetRunGraph(ctx, owner, root.Ref)
 	if err != nil || after.State != "SUCCEEDED" || len(graph.Nodes) != len(originalGraph.Nodes) {
 		t.Fatalf("chat modified the finished business run: %v", err)

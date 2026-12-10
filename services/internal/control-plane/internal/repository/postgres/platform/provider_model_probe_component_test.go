@@ -1,0 +1,239 @@
+package platform
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
+	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/providercredentialclient"
+)
+
+// storePreviousProviderCatalogFixture writes the immutable result of a prior catalog generation
+// through the owner SQL, allowing tests to represent retired route inputs without reopening them.
+// storePreviousProviderCatalogFixture записывает неизменяемый результат прежней редакции каталога
+// через SQL владельца, чтобы представить снятые настройки без восстановления их допуска.
+func storePreviousProviderCatalogFixture(t *testing.T, ctx context.Context, repository *Repository, accountRef, source string, models []platformrepo.ProviderModelCatalogRecord) {
+	t.Helper()
+	claims, err := repository.ClaimProviderModelCatalogTasks(ctx, "previous-model-observation", 16, &providercredentialclient.Client{})
+	if err != nil || len(claims) != 1 || claims[0].AccountRef != accountRef {
+		t.Fatalf("claim fixture catalog observation: %d %v", len(claims), err)
+	}
+	var taskID string
+	if err := repository.pool.QueryRow(ctx, "SELECT id::text FROM control_plane.provider_model_catalog_tasks WHERE ref = $1", claims[0].Ref).Scan(&taskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.pool.Exec(ctx, queryModelCatalogComplete, taskID, strings.Repeat("a", 64),
+		source, "NONE", asJSON(models), strings.Repeat("b", 64), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestProviderModelCatalogRetainsLegacyObservationComponent preserves the last-known catalog
+// after a current credentialed-listing failure without admitting the legacy model to execution.
+// TestProviderModelCatalogRetainsLegacyObservationComponent сохраняет последний известный каталог
+// после ошибки текущего списка моделей и не допускает прежнюю модель к исполнению.
+func TestProviderModelCatalogRetainsLegacyObservationComponent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	repository := newSyntheticRuntimeComponentRepository(t, ctx, pool)
+	owner := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{
+		ExternalActorID: "20000000-0000-4000-8000-000000000001", ExternalTenantID: "20000000-0000-4000-8000-000000000002",
+		CallerWorkload: "control-api-gateway", Operation: "platform.query.provider-accounts.list",
+	}, "control-api-gateway")
+	service, err := platformservice.New(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts, _, _, err := service.ListProviderAccounts(ctx, owner, query.Filter{})
+	if err != nil || len(accounts) != 1 {
+		t.Fatalf("read fixture account: %d %v", len(accounts), err)
+	}
+	account := accounts[0]
+	storePreviousProviderCatalogFixture(t, ctx, repository, account.Ref, "REMOTE_CODEX", []platformrepo.ProviderModelCatalogRecord{{ID: "gpt-5"}})
+	if _, err := service.Execute(ctx, command.Command{
+		Kind: command.VerifyProviderAuthorization, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "legacy-catalog-current-failure", ExpectedVersion: &account.Version},
+		Payload:  command.ProviderAccountInput{AccountRef: account.Ref},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seedObservedCatalogFixture(t, ctx, repository, func(observation *platformrepo.ProviderModelCatalogObservation) {
+		observation.Source = ""
+		observation.Failure = "UNAVAILABLE"
+		observation.Models = nil
+	})
+	catalog, err := service.ListModelCatalog(ctx, owner, account.DefinitionKey, account.Ref, query.Filter{})
+	if err != nil || catalog.Status == nil || catalog.Status.State != "FAILED" ||
+		len(catalog.Models) != 1 || catalog.Models[0].ID != "gpt-5" || catalog.Models[0].Available {
+		t.Fatalf("account read hid the last-known model or admitted it without current evidence: %#v %v", catalog, err)
+	}
+}
+
+// TestProviderModelProbeComponent checks that a confirmed probe qualifies only its fixed model
+// and leaves the independent listing intact. A lost paid claim never triggers an automatic probe again.
+// TestProviderModelProbeComponent проверяет, что подтверждённый вызов допускает только свою
+// закреплённую модель и сохраняет независимый список. Потеря запроса не вызывает автоматический повтор.
+func TestProviderModelProbeComponent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	repository := newSyntheticRuntimeComponentRepository(t, ctx, pool, func(repository *Repository) {
+		profile := *repository.defaultModelProvider()
+		profile.Models = append(slices.Clone(profile.Models), runtimecontract.ModelProviderModel{
+			ID: "kept-model", ContextWindowTokens: 32768, MaximumOutputTokens: 1024,
+		})
+		if err := repository.ConfigureModelProvider(profile, "gpt-5"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	owner := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{
+		ExternalActorID: "20000000-0000-4000-8000-000000000001", ExternalTenantID: "20000000-0000-4000-8000-000000000002",
+		CallerWorkload: "control-api-gateway", Operation: "platform.command.provider-accounts.authorization.verify",
+	}, "control-api-gateway")
+	service, err := platformservice.New(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts, _, _, err := service.ListProviderAccounts(ctx, owner, query.Filter{})
+	if err != nil || len(accounts) != 1 {
+		t.Fatalf("read fixture account: %d %v", len(accounts), err)
+	}
+	account := accounts[0]
+	previousModels := []platformrepo.ProviderModelCatalogRecord{
+		{ID: "kept-model"},
+		{ID: "gpt-5", ReasoningQualificationSHA256: strings.Repeat("c", 64)},
+	}
+	for index := len(previousModels); index < 128; index++ {
+		previousModels = append(previousModels, platformrepo.ProviderModelCatalogRecord{ID: "retired-model-" + strconv.Itoa(index)})
+	}
+	storePreviousProviderCatalogFixture(t, ctx, repository, account.Ref, "REMOTE_API", previousModels)
+	baseline, err := service.ListModelCatalog(ctx, owner, account.DefinitionKey, account.Ref, query.Filter{})
+	if err != nil || baseline.Status == nil || baseline.Status.Source != "REMOTE_API" ||
+		slices.ContainsFunc(baseline.Models, func(item entity.ModelCapability) bool { return item.ID == "gpt-5" }) {
+		t.Fatalf("the old listing qualified the model with an obsolete digest: %#v %v", baseline, err)
+	}
+	probe := command.Command{Kind: command.VerifyProviderAuthorization, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "probe-uninstalled", ExpectedVersion: &account.Version},
+		Payload:  command.ProviderAccountInput{AccountRef: account.Ref, ProbeModelID: "uninstalled-model"}}
+	if _, err := service.Execute(ctx, probe); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("uninstalled model probe should be rejected: %v", err)
+	}
+	probe.Mutation.IdempotencyKey = "probe-exact"
+	probe.Payload = command.ProviderAccountInput{AccountRef: account.Ref, ProbeModelID: "gpt-5"}
+	pending, err := service.Execute(ctx, probe)
+	if err != nil || pending.ProviderAccount == nil || pending.ProviderAccount.Verification == nil ||
+		pending.ProviderAccount.Verification.ModelID != "gpt-5" || pending.ProviderAccount.Verification.Scope != "MODEL_EXECUTION_PROBE" ||
+		pending.ProviderAccount.Verification.State != "PENDING" || pending.ProviderAccount.Version != account.Version {
+		t.Fatalf("expected exact pending verification: %#v %v", pending.ProviderAccount, err)
+	}
+	claim := func(expectedModelID string) platformrepo.ProviderModelCatalogTask {
+		t.Helper()
+		tasks, err := repository.ClaimProviderModelCatalogTasks(ctx, "probe-model-fixture", 16, &providercredentialclient.Client{})
+		if err != nil || len(tasks) != 1 || tasks[0].AccountRef != account.Ref || tasks[0].ProbeModelID != expectedModelID {
+			t.Fatalf("unexpected probe task count or target: %d %v", len(tasks), err)
+		}
+		return tasks[0]
+	}
+	task := claim("gpt-5")
+	if !validModelCatalogDigest(task.ProbeConfigurationDigest) || task.AccountVersion != account.Version {
+		t.Fatal("probe claim lost exact route or account version")
+	}
+	observation := platformrepo.ProviderModelCatalogObservation{AccountRef: task.AccountRef, CredentialRef: task.CredentialRef,
+		Source: "MODEL_PROBE", Failure: "NONE", ObservedAt: time.Now(),
+		Models: []platformrepo.ProviderModelCatalogRecord{{ID: "different-model"}}}
+	if err := repository.CompleteProviderModelCatalogTask(ctx, task, observation); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("a receipt for another model was accepted: %v", err)
+	}
+	observation.Models[0].ID = "gpt-5"
+	if err := repository.CompleteProviderModelCatalogTask(ctx, task, observation); err != nil {
+		t.Fatal(err)
+	}
+	confirmed, err := service.Execute(ctx, probe)
+	if err != nil || confirmed.ProviderAccount == nil || confirmed.ProviderAccount.Verification == nil ||
+		confirmed.ProviderAccount.Verification.State != "VERIFIED" ||
+		confirmed.ProviderAccount.Verification.Ref != pending.ProviderAccount.Verification.Ref ||
+		confirmed.ProviderAccount.Version != account.Version {
+		t.Fatalf("verification completion changed owner version or receipt: %#v %v", confirmed.ProviderAccount, err)
+	}
+	catalog, err := service.ListModelCatalog(ctx, owner, account.DefinitionKey, account.Ref, query.Filter{})
+	if err != nil || catalog.Status == nil || catalog.Status.State != "READY" || catalog.Status.Source != "COMBINED" ||
+		len(catalog.Models) != 2 || catalog.Models[0].ID != "gpt-5" || !catalog.Models[0].Available ||
+		catalog.Models[1].ID != "kept-model" || !catalog.Models[1].Available ||
+		catalog.Digest == baseline.Digest {
+		t.Fatalf("probe was not joined to an independent catalog revision: %#v %v", catalog, err)
+	}
+	project, err := service.Execute(ctx, command.Command{Kind: command.CreateProject, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "probe-project"},
+		Payload:  command.ProjectInput{Name: "Model probe fixture", Language: "en"}})
+	if err != nil || project.Project == nil {
+		t.Fatalf("create probe fixture project: %v", err)
+	}
+	agent := createLifecycleAgent(t, ctx, service, owner, project.Project.Ref, "model-probe-agent", "Model probe agent")
+	view, err := service.GetAgentRuntimeConfiguration(ctx, owner, agent.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configuration, err := service.Execute(ctx, command.Command{Kind: command.PublishAgentRuntimeConfig, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "probe-derived-runtime", ExpectedVersion: &view.AgentVersion},
+		Payload: command.AgentRuntimeConfigurationInput{
+			AgentRef: agent.Ref, RuntimeProfileRef: view.Configuration.RuntimeProfileRef, Model: "gpt-5",
+			ProviderPolicyMode: "FIXED", ProviderAccounts: []entity.ProviderAccountCandidate{{
+				AccountRef: account.Ref, Weight: 1, CatalogRevision: catalog.Revision, CatalogDigest: catalog.Digest,
+				ProviderDefinitionKey: account.DefinitionKey,
+			}},
+		}})
+	if err != nil || configuration.RuntimeConfiguration == nil {
+		t.Fatalf("probe-derived exact runtime could not be published: %v", err)
+	}
+	launched, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "probe-derived-run"},
+		Payload: command.LaunchRunInput{
+			ProjectRef: project.Project.Ref, Task: "Use the fixture model.",
+			Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref},
+		}})
+	if err != nil || launched.Run == nil {
+		t.Fatalf("probe-derived exact runtime could not launch: %v", err)
+	}
+	probe.Mutation.IdempotencyKey = "probe-unknown-outcome"
+	if _, err := service.Execute(ctx, probe); err != nil {
+		t.Fatal(err)
+	}
+	lost := claim("gpt-5")
+	timer := time.NewTimer(time.Until(lost.ExpiresAt) + 100*time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	tasks, err := repository.ClaimProviderModelCatalogTasks(ctx, "probe-after-lost-response", 16, &providercredentialclient.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range tasks {
+		if task.ProbeModelID != "" {
+			t.Fatal("a lost paid request was automatically created again")
+		}
+	}
+	final, err := service.Execute(ctx, probe)
+	if err != nil || final.ProviderAccount == nil || final.ProviderAccount.Verification == nil ||
+		final.ProviderAccount.Verification.SafeReason != "MODEL_PROBE_FAILED" ||
+		final.ProviderAccount.Verification.State != "FAILED" {
+		t.Fatalf("lost response has no terminal outcome: %#v %v", final.ProviderAccount, err)
+	}
+}

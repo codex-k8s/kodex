@@ -9,9 +9,10 @@ import (
 	"github.com/codex-k8s/kodex/services/external/egress-gateway/internal/policy"
 )
 
-// TestRuntimePolicyDoesNotTreatGenericBaseDestinationsAsProviderAuthority separates provider routes from user web grants.
-// TestRuntimePolicyDoesNotTreatGenericBaseDestinationsAsProviderAuthority отделяет маршруты провайдера от web-grants пользователя.
-func TestRuntimePolicyDoesNotTreatGenericBaseDestinationsAsProviderAuthority(t *testing.T) {
+// runtimeBasePolicyFixture loads the checked-in base without changing any destinations or attaching a provider catalog.
+// runtimeBasePolicyFixture загружает базовую политику репозитория без изменения адресатов и подключения каталога провайдеров.
+func runtimeBasePolicyFixture(t *testing.T) *policy.Active {
+	t.Helper()
 	path := filepath.Join("..", "..", "..", "..", "..", "deploy/k8s/base/egress-gateway/policy.json")
 	digest, err := policy.DigestFile(path)
 	if err != nil {
@@ -21,8 +22,15 @@ func TestRuntimePolicyDoesNotTreatGenericBaseDestinationsAsProviderAuthority(t *
 	if err != nil {
 		t.Fatal(err)
 	}
+	return base
+}
+
+// TestRuntimePolicyDoesNotTreatGenericBaseDestinationsAsProviderAuthority separates provider routes from user web grants.
+// TestRuntimePolicyDoesNotTreatGenericBaseDestinationsAsProviderAuthority отделяет маршруты провайдера от web-grants пользователя.
+func TestRuntimePolicyDoesNotTreatGenericBaseDestinationsAsProviderAuthority(t *testing.T) {
+	base := runtimeBasePolicyFixture(t)
 	key := []byte(strings.Repeat("synthetic", 8))
-	active, err := New(base, key)
+	active, err := New(base, key, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

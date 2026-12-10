@@ -90,6 +90,7 @@ type Config struct {
 	RequestTimeout, WarmLongPoll                                                  time.Duration
 	FileTransferTimeout                                                           time.Duration
 	ArtifactSpoolDirectory                                                        string
+	PublicWebReader                                                               *PublicWebReader
 }
 
 // Coordinator holds process-local warm dispatch, completion channels and
@@ -647,7 +648,8 @@ func (server *Server) progress(writer http.ResponseWriter, request *http.Request
 	var payload runtimecontract.RunnerProgressRequest
 	if decode(request, &payload, runtimecontract.MaximumRuntimeMessageBytes*6+2048) != nil ||
 		payload.RuntimeRevisionDigest != input.RuntimeRevisionDigest ||
-		payload.ModelMeasurement == nil && payload.Financial == nil && payload.Message == nil && !progressCodePattern.MatchString(payload.Progress) ||
+		payload.ModelInput == nil && payload.ModelMeasurement == nil && payload.Financial == nil && payload.Message == nil && !progressCodePattern.MatchString(payload.Progress) ||
+		payload.ModelInput != nil && (payload.ModelMeasurement != nil || payload.Financial != nil || payload.Message != nil || payload.ProviderProcess != nil || payload.Progress != "" || payload.ModelInput.Validate() != nil) ||
 		payload.ModelMeasurement != nil && (payload.Financial != nil || payload.Message != nil || payload.ProviderProcess != nil || payload.Progress != "" || payload.ModelMeasurement.Validate() != nil) ||
 		payload.Financial != nil && (payload.Message != nil || payload.ProviderProcess != nil || payload.Progress != "" || payload.Financial.Validate() != nil) ||
 		payload.Message != nil && (payload.Progress != "" || payload.Message.Validate() != nil) ||
@@ -659,7 +661,9 @@ func (server *Server) progress(writer http.ResponseWriter, request *http.Request
 	ctx, cancel := context.WithTimeout(request.Context(), server.config.RequestTimeout)
 	defer cancel()
 	projection := &controlplanev1.ReportExecutionProgressRequest{LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration}
-	if payload.ModelMeasurement != nil {
+	if payload.ModelInput != nil {
+		projection.ModelInput = modelmeasurementwire.InputToProto(payload.ModelInput)
+	} else if payload.ModelMeasurement != nil {
 		projection.ModelMeasurement = modelmeasurementwire.ToProto(payload.ModelMeasurement)
 	} else if payload.Financial != nil {
 		projection.Financial = providerfinancewire.ObservationToProto(*payload.Financial)
@@ -839,6 +843,9 @@ func tools(input runtimecontract.RunnerInput) []map[string]any {
 	if runtimecontract.RuntimeWorkspaceToolsAvailable(input) {
 		result = append(result, workspacePolicyTool())
 	}
+	if runtimecontract.RuntimeWebReaderAvailable(input) {
+		result = append(result, publicWebReadTool())
+	}
 	if runtimecontract.RuntimeExecutionSnapshotAvailable(input) {
 		result = append(result, executionSnapshotTool())
 	}
@@ -1014,6 +1021,8 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 	switch params.Name {
 	case runtimecontract.WorkspacePolicyTool:
 		result, err = workspacePolicy(input, params.Arguments)
+	case runtimecontract.PublicWebReadTool:
+		result, err = server.readPublicWeb(request.Context(), input, params.Arguments)
 	case runtimecontract.ExecutionSnapshotTool:
 		result, err = server.executionSnapshot(input, params.Arguments)
 	case "get_configuration_catalog":
@@ -1104,6 +1113,9 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 	structured := result
 	if err != nil {
 		structured = map[string]any{"error_code": "TOOL_UNAVAILABLE", "retryable": false}
+		if params.Name == runtimecontract.PublicWebReadTool && projectionErr == nil {
+			structured = publicWebReadError(err)
+		}
 		if params.Name == "get_workflow_catalog" && workflowCatalogInputRejected && projectionErr == nil {
 			if guidance := workflowCatalogInputRecoveryGuidance(err); guidance != "" {
 				structured = map[string]any{"error_code": workflowCatalogInputInvalidCode, "retryable": true,
@@ -1341,6 +1353,10 @@ func decodeMCPToolCallParams(raw json.RawMessage) (mcpToolCallParams, error) {
 	return params, nil
 }
 
+// createProjectAssistantMemoryNote names an owner-approved note in the exact project assistant's memory.
+// createProjectAssistantMemoryNote обозначает согласуемую запись в памяти конкретного помощника проекта.
+const createProjectAssistantMemoryNote = "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE"
+
 // proposeAssistantPlan validates assistant proposal shape and bounded operations,
 // normalizes supported locators, assigns ordinal refs and clears caller versions
 // for owner-hydrated targets before a lease-fenced proposal RPC. Returned plan/
@@ -1373,6 +1389,9 @@ func (server *Server) proposeAssistantPlan(ctx context.Context, input runtimecon
 			return nil, normalizeErr
 		}
 		kind, _ := operation["type"].(string)
+		if kind == createProjectAssistantMemoryNote && len(rawOperations) != 1 {
+			return nil, invalidAssistantPlan("operation_scope")
+		}
 		if kind == "CREATE_PROJECT_ASSISTANT" && !input.IsSystemAssistant() {
 			return nil, invalidAssistantPlan("operation_scope")
 		}
@@ -1738,6 +1757,7 @@ func assistantOperationTitle(kind string, parameters map[string]any, entityName 
 		"CHANGE_PROJECT_ASSISTANT_INTEGRATION_GRANT": "Изменить права интеграции помощника проекта",
 	}
 	labels["PREPARE_PROJECT_ASSISTANT_INTEGRATION_CONNECTION"] = "Подготовить подключение помощника Проекта"
+	labels[createProjectAssistantMemoryNote] = "Сохранить в памяти помощника проекта"
 	label := labels[kind]
 	if strings.TrimSpace(name) == "" {
 		return label
@@ -1779,6 +1799,8 @@ func assistantProjectUpdateSummary(parameters map[string]any, projectName string
 // выполнения и не обход owner version/approval gate.
 func assistantServerHydratedOperation(kind string) bool {
 	switch kind {
+	case createProjectAssistantMemoryNote:
+		return true
 	case "CREATE_SYSTEM_ASSISTANT_ROLE_IMAGE_RECIPE", "UPDATE_SYSTEM_ASSISTANT_ROLE_IMAGE_RECIPE", "PREPARE_ASSISTANT_RUNTIME_CONFIGURATION", "PREPARE_AGENT_RUNTIME_CONFIGURATION", "CHANGE_SYSTEM_ASSISTANT_INTEGRATION_GRANT", "CHANGE_PROJECT_ASSISTANT_INTEGRATION_GRANT", "PREPARE_PROJECT_ASSISTANT_INTEGRATION_CONNECTION":
 		return true
 	case "CREATE_PROJECT", "CREATE_PROJECT_FILE", "CREATE_PROJECT_FILE_REVISION", "CREATE_AGENT", "CREATE_PROJECT_ASSISTANT", "CREATE_WORKFLOW", "CREATE_INTEGRATION_CONNECTION", "CREATE_SCHEDULE", "CREATE_RUNTIME_ENVIRONMENT_DRAFT", "CREATE_ROLE_IMAGE_RECIPE", "UPDATE_ROLE_IMAGE_RECIPE", "UPDATE_PROJECT", "UPDATE_AGENT", "CREATE_INSTRUCTION_DRAFT", "BIND_AGENT_RUNTIME_ENVIRONMENT", "CHANGE_CAPABILITY", "CHANGE_INTEGRATION_GRANT", "UPDATE_WORKFLOW", "PREPARE_RUNTIME_ENVIRONMENT_REVISION", "UPDATE_INTEGRATION_CONNECTION", "UPDATE_SCHEDULE", "PUBLISH_INTEGRATION_DEFINITION", "UPDATE_SYSTEM_ASSISTANT_INSTRUCTIONS":
@@ -1801,6 +1823,14 @@ func assistantConfigurationParametersAllowed(input runtimecontract.RunnerInput, 
 		return projectAssistantLocatorParametersAllowed(input, kind, parameters)
 	}
 	switch kind {
+	case createProjectAssistantMemoryNote:
+		if input.AssistantScope != runtimecontract.AssistantScopeProject || input.ProjectRef == "" || input.AgentRef == "" || parameters["agentRef"] != input.AgentRef ||
+			!onlyKeys(parameters, "agentRef", "noteTitle", "note", "retentionUntil") || !assistantRequiredStrings(parameters, "noteTitle", "note", "retentionUntil") {
+			return false
+		}
+		title, note := parameters["noteTitle"].(string), parameters["note"].(string)
+		_, err := time.Parse(time.RFC3339, parameters["retentionUntil"].(string))
+		return err == nil && assistantPlanTextWithinLimit(title, 160) && len(note) <= 8000 && utf8.ValidString(note) && !strings.ContainsRune(title+note, 0)
 	case "CREATE_PROJECT_FILE_REVISION":
 		if !assistantFileRevisionContextAllowed(input) || !onlyKeys(parameters, "artifactRef", "mediaType", "contentEncoding", "content") ||
 			!assistantRequiredStrings(parameters, "artifactRef", "mediaType") {
@@ -2126,6 +2156,9 @@ func assistantOperationTargetContext(input runtimecontract.RunnerInput, kind str
 // контекста. Текущие target refs и versions не назначаются;
 // владелец разрешает и авторизует их до применения.
 func assistantServerTarget(kind string, parameters map[string]any, context *runtimecontract.RunnerAssistantContext) map[string]any {
+	if kind == createProjectAssistantMemoryNote {
+		return map[string]any{"kind": "AGENT", "name": parameters["noteTitle"]}
+	}
 	if kind == "CREATE_PROJECT_FILE_REVISION" {
 		ref, _ := parameters["artifactRef"].(string)
 		if strings.TrimSpace(ref) == "" {
@@ -2427,6 +2460,8 @@ func safeToolCallParameters(input runtimecontract.RunnerInput, tool string, argu
 	switch tool {
 	case runtimecontract.WorkspacePolicyTool:
 		return map[string]any{}, runtimecontract.ArtifactCapability, "", len(arguments) == 0 && runtimecontract.RuntimeWorkspaceToolsAvailable(input)
+	case runtimecontract.PublicWebReadTool:
+		return map[string]any{"method": http.MethodGet}, "", "", runtimecontract.RuntimeWebReaderAvailable(input)
 	case runtimecontract.ExecutionSnapshotTool:
 		return map[string]any{}, "", "", len(arguments) == 0 && runtimecontract.RuntimeExecutionSnapshotAvailable(input)
 	case "get_configuration_catalog":
@@ -2599,6 +2634,9 @@ func safeInvocationRef(value string) bool {
 // workflow reads нужны специальные receipts в recordToolCallPhase; invocation
 // receipts требуют точные digest/ref и известное наблюдённое owner-состояние.
 func safeToolCallResult(tool string, result any, toolErr error) string {
+	if tool == runtimecontract.PublicWebReadTool {
+		return ""
+	}
 	if toolErr != nil {
 		var planErr *assistantPlanInputError
 		if tool == "propose_configuration_plan" && errors.As(toolErr, &planErr) {

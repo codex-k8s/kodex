@@ -16,6 +16,73 @@ FUNCTION = 'apply_job() {' + TEXT.split('apply_job() {',1)[1].split('\nwait_job_
 
 
 class Tests(unittest.TestCase):
+    def test_isolated_model_catalog_guard_uses_verified_render_and_target_before_mutation(self):
+        guard = '# Отдельный каталог нельзя применять' + TEXT.split(
+            '# Отдельный каталог нельзя применять', 1)[1].split('\n# Только проверенная квитанция', 1)[0]
+        self.assertLess(TEXT.index(guard), TEXT.index('adoption_result=$(verify_migration_adoption'))
+        self.assertLess(TEXT.index(guard), TEXT.index('apply_render custom-resource-definitions'))
+        setup = r'''
+set -euo pipefail
+repository_root=/synthetic
+render_file=/synthetic/verified-render.yaml
+context=synthetic-context
+kubeconfig_arguments=(--kubeconfig /synthetic/kubeconfig)
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+yq(){
+  [[ "$1" == -N && "$2" == -r && "$3" == *'has("kodex.dev/model-provider-catalog-delivery")'* && "$4" == "$render_file" ]] || exit 91
+  printf '%s' "$delivery_target"
+}
+python3(){
+  [[ "$*" == '-B /synthetic/tools/install/model-provider.py check-installation --render /synthetic/verified-render.yaml --context synthetic-context --kubeconfig /synthetic/kubeconfig' ]] || exit 90
+  printf 'guard\n'
+  [[ "$legacy" != true ]]
+}
+'''
+        for mode in ('prepare-preflight', 'preflight', 'defer-public-tls', 'apply', 'upgrade',
+                     'resume-authority-bootstrap', 'resume-authority-published', 'resume-workloads', 'readback'):
+            for delivery_target, legacy in (('', 'true'), ('egress-gateway', 'false'), ('egress-gateway', 'true')):
+                with self.subTest(mode=mode, delivery_target=delivery_target, legacy=legacy):
+                    result = subprocess.run(['bash'], input=setup + '\n' + guard, text=True, capture_output=True,
+                                            timeout=5, env={**os.environ, 'mode': mode, 'legacy': legacy,
+                                                            'delivery_target': delivery_target})
+                    called = mode != 'readback' and delivery_target
+                    self.assertEqual(result.returncode, 42 if called and legacy == 'true' else 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), 'guard' if called else '')
+
+    def test_local_model_catalog_guard_checks_only_egress_deployment_apply_stages(self):
+        source = (ROOT / 'tools/dev/deploy-local.sh').read_text()
+        start = '# Проверяем переход каталога только при применении Deployment базового egress.'
+        guard = start + source.split(start, 1)[1].split('\nfilter_render() {', 1)[0]
+        self.assertLess(source.index('cp -- "$render_input" "$render"'), source.index(start))
+        self.assertLess(source.index(start), source.index('apply_render() {'))
+        setup = r'''
+set -euo pipefail
+script_directory=/synthetic/tools/dev
+context=k3d-kodex
+render=/synthetic/private-render.yaml
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+python3(){
+  [[ "$*" == '-B /synthetic/tools/dev/../install/model-provider.py check-installation --render /synthetic/private-render.yaml --context k3d-kodex' ]] || exit 90
+  printf 'guard\n'
+  [[ "$legacy" != true ]]
+}
+'''
+        for stage, workload, writes_egress in (('full', '', True), ('core', '', True),
+                ('core', 'egress-gateway', True), ('core', 'staff-control-center', False),
+                ('core', 'control-plane', False), ('core', 'secret-broker', False),
+                ('migrate', 'control-plane-migrate', False), ('migrate', '', False), ('data', '', False),
+                ('network', '', False), ('integration-egress', '', False), ('supply-chain', '', False),
+                ('supply-chain-quiesce', '', False), ('builder-runtime', '', False), ('runtime-rbac', '', False)):
+            for mode in ('apply', 'readback'):
+                for legacy in ('false', 'true'):
+                    with self.subTest(stage=stage, workload=workload, mode=mode, legacy=legacy):
+                        env = {**os.environ, 'mode': mode, 'stage': stage, 'selected_workload': workload, 'legacy': legacy}
+                        result = subprocess.run(['bash'], input=setup + '\n' + guard, text=True, capture_output=True,
+                                                timeout=5, env=env)
+                        called = writes_egress and mode == 'apply'
+                        self.assertEqual(result.returncode, 42 if called and legacy == 'true' else 0, result.stderr)
+                        self.assertEqual(result.stdout.strip(), 'guard' if called else '')
+
     def test_receipt_selects_one_materializer_from_verified_snapshot_before_mutations(self):
         block = 'materializer_job_name=release-artifact-materializer' + TEXT.split(
             'materializer_job_name=release-artifact-materializer', 1)[1].split('\nrender_filter() {', 1)[0]
@@ -69,9 +136,17 @@ fail(){ printf '%s\n' "$*" >&2; exit 42; }
 python3(){
   case "$1" in
     -B)
-      [[ "$*" == '-B /synthetic/tools/install/release_materializer.py --render /synthetic/verified-render.yaml' ]] || exit 90
-      printf 'select\n' >>"$temporary_directory/calls"
-      printf '%s\n' "$selected_name" ;;
+      case "$2" in
+        */release_materializer.py)
+          [[ "$*" == '-B /synthetic/tools/install/release_materializer.py --render /synthetic/verified-render.yaml' ]] || exit 90
+          printf 'select\n' >>"$temporary_directory/calls"
+          printf '%s\n' "$selected_name" ;;
+        */provider_probe_rollout.py)
+          [[ "$3" == owners || "$3" == gateway ]] || exit 94
+          printf 'probe:%s\n' "$3" >>"$temporary_directory/calls"
+          [[ "$3" != "$phase_failure" ]] ;;
+        *) exit 93 ;;
+      esac ;;
     */authority_registry.py)
       [[ "${*: -1}" == "$selected_name" ]] || exit 91
       printf 'existing:%s\n' "${*: -1}" >>"$temporary_directory/calls"
@@ -91,23 +166,31 @@ kubectl(){
   printf '1'
 }
 ensure_email_projection_secret(){ :; }
-apply_render(){ :; }
+apply_render(){ printf 'render:%s\n' "$1" >>"$temporary_directory/calls"; }
 wait_workloads(){ :; }
 prune_role_environment_configmaps(){ :; }
 '''
         selected = 'release-materializer-' + 'b' * 40
-        for presence in ('PRESENT', 'ABSENT', 'UNKNOWN', 'REJECT'):
-            with self.subTest(presence=presence), tempfile.TemporaryDirectory() as directory:
+        stages = ['render:workloads', 'probe:owners', 'render:provider-probe-api',
+                  'probe:gateway', 'render:provider-probe-client']
+        for presence, stopped in [(value, '') for value in ('PRESENT', 'ABSENT', 'UNKNOWN', 'REJECT')] + [
+            ('PRESENT', 'owners'), ('PRESENT', 'gateway')
+        ]:
+            with self.subTest(presence=presence, stopped=stopped), tempfile.TemporaryDirectory() as directory:
                 script = setup + selection + '\n' + FUNCTION + '\n' + workloads + '\napply_workloads_after_authority\n' + readback
                 result = subprocess.run(['bash'], input=script, text=True, capture_output=True, timeout=5,
                     env={**os.environ, 'temporary_directory': directory, 'selected_name': selected,
-                         'synthetic_presence': presence})
+                         'synthetic_presence': presence, 'phase_failure': stopped})
                 calls = (Path(directory) / 'calls').read_text().splitlines()
-                expected = ['select', 'existing:' + selected]
-                if presence in ('PRESENT', 'ABSENT'):
+                expected = ['select']
+                if stopped:
+                    expected += stages[:stages.index('probe:' + stopped) + 1]
+                else:
+                    expected += stages + ['existing:' + selected]
+                if not stopped and presence in ('PRESENT', 'ABSENT'):
                     if presence == 'ABSENT': expected.append('apply:selected-manifest')
                     expected += ['wait:' + selected, 'readback:' + selected]
-                self.assertEqual(result.returncode, 0 if presence in ('PRESENT', 'ABSENT') else 42, result.stderr)
+                self.assertEqual(result.returncode, 0 if not stopped and presence in ('PRESENT', 'ABSENT') else 42, result.stderr)
                 self.assertEqual(calls, expected)
 
     def test_upgrade_never_reconciles_versioned_materializer_script_by_deleting_it(self):

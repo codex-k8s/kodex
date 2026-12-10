@@ -1,6 +1,7 @@
 import { expect, test, type WebSocketRoute } from "@playwright/test";
 import type {
   IntegrationConnection,
+  MattermostSubscription,
   PersonalTelegramDestination,
   TelegramSubscription,
   TelegramSubscriptionInput,
@@ -45,6 +46,18 @@ function subscription(version: number, enabled: boolean): TelegramSubscription {
     maxEffects: 25,
     usedEffects: 0,
   };
+}
+
+function unconfiguredMattermost(url: URL) {
+  if (
+    !/^\/api\/v1\/projects\/prj_fixture\d+\/mattermost-subscription$/u.test(
+      url.pathname,
+    )
+  )
+    return undefined;
+  const audience = url.searchParams.get("audience");
+  expect(["PROJECT", "PERSONAL"]).toContain(audience);
+  return { audience, canManage: false };
 }
 const unknown: InteractionDeliveryView = {
   ref: "idl_fixture01",
@@ -190,6 +203,8 @@ test("форма запуска сохраняет общий и личный к
   const second = "prj_fixture02";
   const sharedRef = "tgs_project_fixture";
   const personalRef = "tgs_owner_fixture";
+  const projectMattermostRef = "mnt_project_fixture";
+  const personalMattermostRef = "mnt_owner_fixture";
   const failures: string[] = [];
   const launches: unknown[] = [];
   let channelsAvailable = true;
@@ -212,6 +227,38 @@ test("форма запуска сохраняет общий и личный к
             language: "ru",
             lifecycle: "ACTIVE",
             nextActions: ["CREATE_RUN"],
+          },
+        });
+        return;
+      }
+      if (
+        request.method() === "GET" &&
+        url.pathname ===
+          `/api/v1/projects/${projectRef}/mattermost-subscription`
+      ) {
+        const audience = url.searchParams.get("audience");
+        expect(["PROJECT", "PERSONAL"]).toContain(audience);
+        const personal = audience === "PERSONAL";
+        const ref = personal ? personalMattermostRef : projectMattermostRef;
+        const mattermost: MattermostSubscription = {
+          ref,
+          projectRef,
+          connectionRef: "int_mattermost_fixture",
+          version: 1,
+          personal,
+          enabled: true,
+          state: "ACTIVE",
+          eventTypes: ["FINISHED"],
+          updatedAt: "2026-11-14T12:00:00Z",
+        };
+        await route.fulfill({
+          json: {
+            audience,
+            canManage: false,
+            ...(projectRef === second && {
+              subscription: mattermost,
+              launchChannels: [{ ref, kind: "MATTERMOST" }],
+            }),
           },
         });
         return;
@@ -337,9 +384,22 @@ test("форма запуска сохраняет общий и личный к
   await expect(personalTelegram).toBeChecked();
 
   await page.goto(fixture + second);
-  await notifications.getByText("Дополнительные каналы · выбрано 2").click();
+  await notifications.getByText("Дополнительные каналы · выбрано 4").click();
   await expect(projectTelegram).toBeChecked();
   await expect(personalTelegram).toBeChecked();
+  const projectMattermost = notifications.getByRole("checkbox", {
+    name: "Mattermost · канал проекта",
+  });
+  const personalMattermost = notifications.getByRole("checkbox", {
+    name: "Mattermost · личные сообщения",
+  });
+  await expect(projectMattermost).toBeChecked();
+  await expect(personalMattermost).toBeChecked();
+  await personalMattermost.uncheck();
+  await page.reload();
+  await notifications.getByText("Дополнительные каналы · выбрано 3").click();
+  await expect(projectMattermost).toBeChecked();
+  await expect(personalMattermost).not.toBeChecked();
 
   await page.goto(fixture + first);
   await notifications.getByText("Дополнительные каналы · выбрано 1").click();
@@ -386,6 +446,9 @@ for (const width of [1440, 390]) {
       await page.route("**/*", async (route) => {
         const url = new URL(route.request().url());
         if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+        const mattermost = unconfiguredMattermost(url);
+        if (mattermost && route.request().method() === "GET")
+          return route.fulfill({ json: mattermost });
         if (
           url.pathname ===
           "/api/v1/projects/prj_fixture01/telegram-subscription"
@@ -554,6 +617,9 @@ test("synthetic: channels create independent project and personal subscriptions 
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+    const mattermost = unconfiguredMattermost(url);
+    if (mattermost && route.request().method() === "GET")
+      return route.fulfill({ json: mattermost });
     if (url.pathname === "/api/v1/projects")
       return route.fulfill({ json: { items: [project] } });
     if (url.pathname === `/api/v1/projects/${project.ref}`)
@@ -688,6 +754,9 @@ test("участник настраивает своего бота в прое�
     const request = route.request();
     const url = new URL(request.url());
     if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+    const mattermost = unconfiguredMattermost(url);
+    if (mattermost && route.request().method() === "GET")
+      return route.fulfill({ json: mattermost });
     if (url.pathname === "/api/v1/projects")
       return route.fulfill({ json: { items: [project] } });
     if (url.pathname === `/api/v1/projects/${project.ref}`)

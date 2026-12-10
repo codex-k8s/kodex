@@ -22,11 +22,23 @@ var v2ManagedPlugin []byte
 //go:embed model_measurement.mjs
 var v2Measurement []byte
 
+// v2ModelInputSnapshot contains the managed pre-fetch sanitizer, embedded with the plugin.
+// v2ModelInputSnapshot содержит санитаризацию перед отправкой, встроенную в управляемый plugin.
+//
+//go:embed model_input_snapshot.mjs
+var v2ModelInputSnapshot []byte
+
 // v2ModelAttachmentAccess links the native request and privately validates owner file access.
 // v2ModelAttachmentAccess связывает запрос модели с приватной проверкой доступа владельца.
 //
 //go:embed model_attachment_access.mjs
 var v2ModelAttachmentAccess []byte
+
+// v2ManagedContext adds current, non-persisted owner-approved memory to the primary model request.
+// v2ManagedContext добавляет текущую утверждённую память только во вход основного запроса модели.
+//
+//go:embed managed_context.mjs
+var v2ManagedContext []byte
 
 // InstallV2Plugin writes a local V2 plugin package into a private, runner-owned HOME.
 // OpenCode requires its configured plugin target to be a directory.
@@ -43,6 +55,8 @@ func InstallV2Plugin(home string) (string, error) {
 	if os.WriteFile(filepath.Join(directory, "package.json"), []byte("{\"type\":\"module\"}\n"), 0o400) != nil ||
 		os.WriteFile(filepath.Join(directory, "index.js"), v2ManagedPlugin, 0o400) != nil ||
 		os.WriteFile(filepath.Join(directory, "model_measurement.mjs"), v2Measurement, 0o400) != nil ||
+		os.WriteFile(filepath.Join(directory, "model_input_snapshot.mjs"), v2ModelInputSnapshot, 0o400) != nil ||
+		os.WriteFile(filepath.Join(directory, "managed_context.mjs"), v2ManagedContext, 0o400) != nil ||
 		os.WriteFile(filepath.Join(directory, "model_attachment_access.mjs"), v2ModelAttachmentAccess, 0o400) != nil {
 		return "", ErrProtocol
 	}

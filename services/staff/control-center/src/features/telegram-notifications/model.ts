@@ -111,6 +111,7 @@ export function deliveryView(
     !reference.test(value.runRef) ||
     !validVersion(value.version) ||
     !deliveryStates.includes(value.state) ||
+    value.eventType === "TEST" ||
     (value.eventType !== "" && !notificationEvents.includes(value.eventType)) ||
     !Number.isInteger(value.attempt) ||
     value.attempt < 0 ||

@@ -31,13 +31,22 @@ func completeRunSnapshotFixture() *cp.GetRunGraphResponse {
 // TestCompleteRunSnapshotBindingAndClosedFailures независимо меняет отсутствующие, повторные и чужие запуски, ссылки графа, тело корня, готовность сессии, курсор и пределы размера и количества, требуя закрытого отказа; допустимые ребёнок, межкорневой ребёнок и одиночный корень остаются принятыми.
 func TestCompleteRunSnapshotBindingAndClosedFailures(t *testing.T) {
 	t.Parallel()
-	stale := completeRunSnapshotFixture()
-	stale.Runs[1].SessionReadiness.Reason = cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_DEFAULT_ROLE_IMAGE_STALE
-	projected, err := projectCompleteRunSnapshot(stale, &runSubscription{rootRef: stale.Run.Ref}, nil)
-	if err != nil || len(projected.Runs) != 2 || projected.Runs[1].SessionReadiness == nil ||
-		projected.Runs[1].SessionReadiness.Reason != "DEFAULT_ROLE_IMAGE_STALE" ||
-		string(projected.Runs[1].SessionReadiness.SessionRef) != stale.Runs[1].SessionRef {
-		t.Fatal("stale role-image reason did not round-trip for the exact graph member", err)
+	for _, candidate := range []struct {
+		internal cp.RunSessionReadinessReason
+		public   string
+	}{
+		{cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_DEFAULT_ROLE_IMAGE_STALE, "DEFAULT_ROLE_IMAGE_STALE"},
+		{cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_WORKSPACE_SNAPSHOT_FAILED, "WORKSPACE_SNAPSHOT_FAILED"},
+	} {
+		fixture := completeRunSnapshotFixture()
+		fixture.Runs[1].SessionReadiness.Reason = candidate.internal
+		projected, err := projectCompleteRunSnapshot(fixture, &runSubscription{rootRef: fixture.Run.Ref}, nil)
+		if err != nil || len(projected.Runs) != 2 || projected.Runs[1].SessionReadiness == nil ||
+			string(projected.Runs[1].SessionReadiness.Reason) != candidate.public ||
+			string(projected.Runs[1].SessionReadiness.SessionRef) != fixture.Runs[1].SessionRef ||
+			projected.Runs[0].SessionReadiness.Reason != "NO_SESSION_BLOCKER" {
+			t.Fatalf("reason %s did not round-trip for the exact graph member: %v", candidate.public, err)
+		}
 	}
 	for _, tc := range []struct {
 		name   string
@@ -145,8 +154,8 @@ type snapshotQueryRecorder struct {
 	fail bool
 }
 
-// TestRunSnapshotContinuationLineage requires the exact CONTINUES edge from a succeeded root sharing the session and rejects missing edge, wrong session/state/node, retry pin or duplicate lineage without creating runs.
-// TestRunSnapshotContinuationLineage требует точное CONTINUES от успешного корня с общей сессией и отклоняет отсутствие ребра, неверные сессию, состояние, узел, retry-привязку и повтор связи без создания запусков.
+// TestRunSnapshotContinuationLineage requires the exact CONTINUES edge from a terminal root sharing the session and rejects missing edge, wrong session/state/node, retry pin or duplicate lineage without creating runs.
+// TestRunSnapshotContinuationLineage требует точное CONTINUES от завершённого корня с общей сессией и отклоняет отсутствие ребра, неверные сессию, состояние, узел, retry-привязку и повтор связи без создания запусков.
 func TestRunSnapshotContinuationLineage(t *testing.T) {
 	fixture := func() *cp.GetRunGraphResponse {
 		v := completeRunSnapshotFixture()
@@ -156,9 +165,14 @@ func TestRunSnapshotContinuationLineage(t *testing.T) {
 		v.Graph.Edges = []*cp.RunEdge{{Ref: "edg_continue1", RunRef: v.Run.Ref, SourceNodeRef: "nod_previous", TargetNodeRef: "nod_current1", Type: cp.RunEdgeType_RUN_EDGE_TYPE_CONTINUES}}
 		return v
 	}
-	v := fixture()
-	if _, err := projectCompleteRunSnapshot(v, &runSubscription{rootRef: v.Run.Ref}, nil); err != nil {
-		t.Fatal("exact continuation predecessor rejected", err)
+	for _, state := range []cp.RunState{cp.RunState_RUN_STATE_SUCCEEDED, cp.RunState_RUN_STATE_FAILED, cp.RunState_RUN_STATE_CANCELLED} {
+		t.Run(state.String(), func(t *testing.T) {
+			v := fixture()
+			v.Runs[1].State = state
+			if _, err := projectCompleteRunSnapshot(v, &runSubscription{rootRef: v.Run.Ref}, nil); err != nil {
+				t.Fatal("exact continuation predecessor rejected", err)
+			}
+		})
 	}
 	for name, mutate := range map[string]func(*cp.GetRunGraphResponse){
 		"missing":   func(v *cp.GetRunGraphResponse) { v.Graph.Edges = nil },

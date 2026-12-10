@@ -94,8 +94,9 @@ func testWorkspaceRestoreOwner(t *testing.T, ctx context.Context, repository *Re
 		t.Fatal("completed restore lease retained authority")
 	}
 	claimed := execute(command.ClaimExecution, worker, "restore-model-claim", command.LeaseInput{WorkloadInstance: "workspace-restore-controller", Limit: 1})
-	if len(claimed.RuntimeItems) != 1 {
-		t.Fatal("restored tree did not unblock the current model request")
+	if len(claimed.RuntimeItems) != 1 || stringMap(claimed.RuntimeItems[0], "leaseRef") == oldBind.LeaseRef ||
+		stringMap(claimed.RuntimeItems[0], "revisionDigest") == oldBind.RuntimeRevisionDigest {
+		t.Fatal("restored tree did not issue a fresh revision for the current model request")
 	}
 	binding, err := runtimeWorkspaceSnapshotBinding(claimed.RuntimeItems[0])
 	if err != nil || binding == nil || binding.Generation != generation || binding.Source == nil || *binding.Source != *source ||
@@ -121,6 +122,21 @@ func testWorkspaceRestoreOwner(t *testing.T, ctx context.Context, repository *Re
 	bound := execute(command.ObserveWorkspace, observer, "restore-fresh-bind", newBind)
 	if stringMap(bound.Runtime, "workspaceStorageState") != "WRITING" {
 		t.Fatal("current generation could not bind its restored workspace")
+	}
+	var preMainProfile bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_proc f JOIN pg_namespace n ON n.oid=f.pronamespace
+		WHERE n.nspname='control_plane' AND f.proname='guard_session_workspace_storage' AND f.prosrc LIKE '%stopped_before_main%')`).Scan(&preMainProfile); err != nil {
+		t.Fatal("read pre-main workspace profile", err)
+	}
+	if preMainProfile {
+		ack, err := runtimecontract.DecodeWorkspaceWriterAcknowledgement([]byte(stringMap(bound.Runtime, "workspaceWriterAck")))
+		if err != nil {
+			t.Fatal("read the new writer acknowledgement", err)
+		}
+		t.Run("pre_main_release_preserves_live_checkpoint", func(t *testing.T) {
+			testBoundWorkspacePreMainRelease(t, ctx, pool, service, worker, observer, newBind, ack, true, nil)
+		})
+		return
 	}
 	current, err := service.GetRun(ctx, owner, run.Ref)
 	if err != nil {

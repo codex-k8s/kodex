@@ -237,6 +237,11 @@ func (repository *Repository) ClaimInteractionDeliveries(ctx context.Context, pr
 		return nil, err
 	}
 	result = append(result, telegramItems...)
+	mattermostItems, err := repository.claimMattermostNotificationsTx(ctx, tx, scope, workloadInstance, limit-int32(len(result)))
+	if err != nil {
+		return nil, err
+	}
+	result = append(result, mattermostItems...)
 	if err := tx.Commit(ctx); err != nil {
 		return nil, errs.ErrConflict
 	}
@@ -254,6 +259,12 @@ func (repository *Repository) ClaimInteractionDeliveries(ctx context.Context, pr
 // принадлежат внешней команде.
 func (repository *Repository) completeInteractionDelivery(ctx context.Context, tx pgx.Tx, scope scope, input command.Command) (commandOutcome, error) {
 	payload, ok := input.Payload.(command.InteractionDeliveryInput)
+	if ok && payload.MattermostNotificationReceipt != nil {
+		if payload.TelegramReceipt != nil {
+			return commandOutcome{}, errs.ErrInvalid
+		}
+		return repository.completeMattermostNotificationTx(ctx, tx, scope, payload)
+	}
 	if ok && (payload.InputDigest != "" || payload.TelegramReceipt != nil || payload.RetryAfterSeconds != 0) {
 		return repository.completeTelegramDeliveryTx(ctx, tx, scope, input, payload)
 	}
@@ -653,6 +664,9 @@ func (repository *Repository) enqueueGateInteractionDeliveries(ctx context.Conte
 	}); err != nil {
 		return errs.ErrUnavailable
 	}
+	if err := repository.enqueueMattermostNotificationsTx(ctx, tx, scope, projectID, rootRunID, gateID); err != nil {
+		return err
+	}
 	return repository.enqueueTelegramDeliveryTx(ctx, tx, scope, projectID, rootRunID, gateID)
 }
 
@@ -667,6 +681,9 @@ func (repository *Repository) enqueueTerminalInteractionDeliveries(ctx context.C
 		return nil
 	}
 	if err := repository.enqueueApprovedTerminalInteraction(ctx, tx, scope, projectID, rootRunID); err != nil {
+		return err
+	}
+	if err := repository.enqueueMattermostNotificationsTx(ctx, tx, scope, projectID, rootRunID, ""); err != nil {
 		return err
 	}
 	return repository.enqueueTelegramDeliveryTx(ctx, tx, scope, projectID, rootRunID, "")

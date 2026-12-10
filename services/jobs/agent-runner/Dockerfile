@@ -29,7 +29,7 @@ RUN --mount=type=tmpfs,target=/tmp,size=4294967296 \
 # Локальный runtime сохраняет тот же защищенный entrypoint и UID-контракт, но
 # не собирает полный набор инструментов роли. Production-образ остается
 # последним stage этого Dockerfile и не зависит от local-runtime.
-FROM docker.io/library/node:24.22.1-bookworm@sha256:d862bb5d082c5ae0210ac07e8c0344cb8cf7bef6d78e9b8c50c179da923108ea AS opencode-binary
+FROM docker.io/library/node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS opencode-binary
 
 # Версия и checksum принадлежат source; private configuration не попадает в build.
 RUN command -v curl \
@@ -46,15 +46,17 @@ RUN command -v curl \
 	&& rm -f /tmp/opencode.tar.gz
 
 
-FROM docker.io/library/node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c AS node-runtime
+FROM docker.io/library/node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS node-runtime
 
 FROM docker.io/library/debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171 AS local-runtime
 
-# Явное включение libpcre2 обновляет уже установленную в pinned base библиотеку:
-# иначе установка новых инструментов оставляет её прежнюю уязвимую версию.
+# Установка инструментов не обновляет все библиотеки, уже внесённые базовым
+# образом. Берём исправленные пакеты APT, PAM, zlib и PCRE2 из репозиториев Debian.
 RUN set -eu; \
-	apt-get update; \
-	apt-get install -y --no-install-recommends bubblewrap ca-certificates git libpcre2-8-0 openssh-client tini; \
+	apt-get -o APT::Update::Error-Mode=any update; \
+	apt-get install -y --no-install-recommends \
+		apt libapt-pkg6.0 libpam-modules libpam-modules-bin libpam-runtime libpam0g zlib1g \
+		bubblewrap ca-certificates git libpcre2-8-0 openssh-client tini; \
 	groupadd --gid 10001 kodex; \
 	useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin kodex; \
 	mkdir -p /home/kodex /workspace /run/secrets/kodex/runtime/provider; \
@@ -149,7 +151,7 @@ RUN --mount=type=cache,id=kodex-public-go-mod,target=/go/pkg/mod,sharing=shared 
 	test "$("${GOBIN}/helm" version --template '{{.Version}} {{.GoVersion}}')" = "${HELM_VERSION} go1.26.11"
 
 
-FROM docker.io/library/node:24.22.1-bookworm@sha256:d862bb5d082c5ae0210ac07e8c0344cb8cf7bef6d78e9b8c50c179da923108ea AS full-runtime
+FROM docker.io/library/node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS full-runtime
 
 COPY --from=opencode-binary --chown=0:0 --chmod=0555 /out/opencode /usr/local/bin/opencode
 
@@ -171,6 +173,7 @@ ENV PATH=/opt/kodex/bootstrap-go/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/u
 
 COPY --from=build /usr/local/go/ /opt/kodex/bootstrap-go/
 COPY services/jobs/agent-runner/npm-toolchain/package.json services/jobs/agent-runner/npm-toolchain/package-lock.json services/jobs/agent-runner/npm-toolchain/install.mjs services/jobs/agent-runner/npm-toolchain/npm-source.json /opt/kodex/npm-toolchain/
+COPY services/jobs/agent-runner/npm-toolchain/npm-tar8.patch /opt/kodex/npm-toolchain/npm-tar8.patch
 COPY services/jobs/agent-runner/npm-toolchain/npm-cli/package.json services/jobs/agent-runner/npm-toolchain/npm-cli/package-lock.json /opt/kodex/npm-toolchain/npm-cli/
 
 RUN set -eu; \
@@ -238,6 +241,7 @@ RUN set -eu; \
 	node /opt/kodex/npm-toolchain/install.mjs prepare-npm; \
 	npm ci --prefix /opt/kodex/npm-toolchain --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/; \
 	npm ci --prefix /opt/kodex/npm-toolchain/npm-cli --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/; \
+	node /opt/kodex/npm-toolchain/install.mjs apply-npm-patches; \
 	node /opt/kodex/npm-toolchain/install.mjs verify; \
 	node /opt/kodex/npm-toolchain/npm-cli/bin/npm-cli.js uninstall --global npm --prefix /usr/local --ignore-scripts --no-audit --no-fund; \
 	test ! -e /usr/local/lib/node_modules/npm; \
@@ -329,6 +333,12 @@ RUN chmod 0444 /opt/kodex/npm-toolchain/package.json /opt/kodex/npm-toolchain/pa
 	&& test "$(runuser -u kodex -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent \
 		NPM_CONFIG_LOGS_MAX=0 NPM_CONFIG_UPDATE_NOTIFIER=false npm --version)" = \
 		"$(node -p 'require("/opt/kodex/npm-toolchain/npm-cli/package.json").version')"
+
+RUN set -eu; \
+	pnpm_version=$(node -p 'require("/opt/kodex/npm-toolchain/package.json").optionalDependencies["@pnpm/exe.linux-" + process.arch]'); \
+	for command in pnpm pnpx pn pnx; do \
+		test "$(runuser -u kodex -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent "$command" --version)" = "$pnpm_version"; \
+	done
 
 USER 10001:10001
 

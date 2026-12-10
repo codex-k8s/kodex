@@ -3,6 +3,7 @@ package workload
 import (
 	"context"
 	"testing"
+	"time"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
@@ -10,6 +11,15 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 )
+
+// stoppedWorkspaceContainerFixture represents the API status produced when CRI reports an exited container.
+// stoppedWorkspaceContainerFixture воспроизводит статус API для завершённого контейнера по данным CRI.
+func stoppedWorkspaceContainerFixture(name string) corev1.ContainerStatus {
+	id := "containerd://synthetic-" + name
+	return corev1.ContainerStatus{Name: name, ContainerID: id, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+		ContainerID: id, Reason: "Completed", StartedAt: metav1.NewTime(time.Unix(1000, 0)), FinishedAt: metav1.NewTime(time.Unix(2000, 0)),
+	}}}
+}
 
 // workspaceStoragePodFixture builds the actual Pod producer with safe V2 scope and fake Kubernetes objects.
 // It performs no network and never treats fake UID values as a production ownership proof.
@@ -210,7 +220,7 @@ func TestWorkspaceBindAcceptsJoinedPreparationWithoutInitContainers(t *testing.T
 	name, _ := runtimecontract.SessionPVCName(input.SessionRef)
 	helper := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "volume-preparation", Namespace: manager.config.RuntimeNamespace, UID: "40000000-0000-4000-8000-000000000001"},
 		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: "volume"}}, Volumes: []corev1.Volume{{Name: "session", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: name}}}}},
-		Status: corev1.PodStatus{Phase: corev1.PodSucceeded, ContainerStatuses: []corev1.ContainerStatus{{Name: "volume", ContainerID: "containerd://synthetic-preparation", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}}}}}
+		Status: corev1.PodStatus{Phase: corev1.PodSucceeded, ContainerStatuses: []corev1.ContainerStatus{stoppedWorkspaceContainerFixture("volume")}}}
 	if _, err := client.CoreV1().Pods(manager.config.RuntimeNamespace).Create(ctx, helper, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -229,6 +239,23 @@ func TestWorkspaceBindAcceptsJoinedPreparationWithoutInitContainers(t *testing.T
 		"waiting": func(p *corev1.Pod) {
 			p.Status.ContainerStatuses[0].State = corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{}}
 		},
+		"kubelet synthetic termination preserves old container ID": func(p *corev1.Pod) {
+			p.Status.Phase = corev1.PodFailed
+			p.Status.ContainerStatuses[0].State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "ContainerStatusUnknown"}}
+		},
+		"different termination container ID": func(p *corev1.Pod) {
+			p.Status.ContainerStatuses[0].State.Terminated.ContainerID = "containerd://other-container"
+		},
+		"missing finish timestamp": func(p *corev1.Pod) {
+			p.Status.ContainerStatuses[0].State.Terminated.FinishedAt = metav1.Time{}
+		},
+		"finish before start": func(p *corev1.Pod) {
+			p.Status.ContainerStatuses[0].State.Terminated.FinishedAt = metav1.NewTime(time.Unix(999, 0))
+		},
+		"all exited before Pod became terminal": func(p *corev1.Pod) { p.Status.Phase = corev1.PodRunning },
+		"node lost": func(p *corev1.Pod) {
+			p.Status.Phase, p.Status.Reason = corev1.PodFailed, "NodeLost"
+		},
 		"missing container identity": func(p *corev1.Pod) { p.Status.ContainerStatuses[0].ContainerID = "" },
 		"prior restart":              func(p *corev1.Pod) { p.Status.ContainerStatuses[0].RestartCount = 1 },
 		"unexpected init status":     func(p *corev1.Pod) { p.Status.InitContainerStatuses = p.Status.ContainerStatuses },
@@ -239,6 +266,161 @@ func TestWorkspaceBindAcceptsJoinedPreparationWithoutInitContainers(t *testing.T
 			change(changed)
 			if workspaceAllContainersTerminated(changed) {
 				t.Fatal("uncertain preparation considered joined")
+			}
+		})
+	}
+}
+
+// TestWorkspaceQuiescenceRequiresClosedRoleAndSidecars checks independent proof of role join and
+// every container's exit before releasing a Pod finalizer.
+// TestWorkspaceQuiescenceRequiresClosedRoleAndSidecars проверяет отдельные подтверждения join
+// исполнителя и выхода каждого контейнера перед снятием finalizer.
+func TestWorkspaceQuiescenceRequiresClosedRoleAndSidecars(t *testing.T) {
+	manager, client, input, pod := workspaceStoragePodFixture(t)
+	ctx := t.Context()
+	storage := input.WorkspaceStorage
+	writer := runtimecontract.WorkspaceWriterCommitment{
+		RunRef: input.RunRef, NodeRef: input.NodeRef, TurnRef: input.TurnRef, RuntimeRevisionRef: input.RuntimeRevisionRef,
+		RuntimeRevisionVersion: input.RuntimeRevisionVersion, RuntimeRevisionDigest: input.RuntimeRevisionDigest,
+		ExecutionBindingDigest: input.ExecutionBindingDigest, InputDigest: input.InputDigest, LeaseRef: input.LeaseRef,
+		LeaseGeneration: input.LeaseGeneration, Attempt: input.Attempt, PodUID: string(pod.UID), PVCUID: storage.VolumeReady.Preparation.PVCUID,
+	}
+	record := runtimecontract.WorkspaceQuiescence{Schema: runtimecontract.WorkspaceQuiescenceSchema, Scope: storage.Scope,
+		WorkspaceRef: storage.WorkspaceRef, Generation: storage.Generation, Joined: true, Writer: writer}
+	raw, err := runtimecontract.EncodeWorkspaceQuiescence(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod.Status.Phase = corev1.PodFailed
+	for _, container := range pod.Spec.InitContainers {
+		pod.Status.InitContainerStatuses = append(pod.Status.InitContainerStatuses, stoppedWorkspaceContainerFixture(container.Name))
+	}
+	for _, container := range pod.Spec.Containers {
+		status := stoppedWorkspaceContainerFixture(container.Name)
+		if container.Name == "role-runtime" {
+			status.State.Terminated.Message = string(raw)
+		}
+		pod.Status.ContainerStatuses = append(pod.Status.ContainerStatuses, status)
+	}
+	deletion := metav1.NewTime(time.Unix(2100, 0))
+	pod.DeletionTimestamp = &deletion
+	if _, err := client.CoreV1().Pods(manager.config.RuntimeNamespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.ObserveWorkspaceQuiescence(ctx, input, record); err != nil {
+		t.Fatalf("complete init and main exit evidence was rejected: %v", err)
+	}
+	ack := runtimecontract.WorkspaceWriterAcknowledgement{Schema: runtimecontract.WorkspaceWriterAcknowledgementSchema,
+		Scope: storage.Scope, WorkspaceRef: storage.WorkspaceRef, Generation: storage.Generation, Writer: writer}
+	for name, mutate := range map[string]func(*corev1.Pod){
+		"synthetic sidecar exit": func(candidate *corev1.Pod) {
+			candidate.Status.ContainerStatuses[1].State.Terminated = &corev1.ContainerStateTerminated{
+				Reason: "ContainerStatusUnknown", ExitCode: 137,
+			}
+		},
+		"real role exit without join": func(candidate *corev1.Pod) {
+			ended := candidate.Status.ContainerStatuses[0].State.Terminated
+			ended.Reason, ended.ExitCode, ended.Message = "Error", 137, ""
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := pod.DeepCopy()
+			mutate(candidate)
+			if _, err := client.CoreV1().Pods(manager.config.RuntimeNamespace).UpdateStatus(ctx, candidate, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if manager.ObserveWorkspaceQuiescence(ctx, input, record) == nil || manager.ReleaseWorkspacePod(ctx, WorkspaceQuiescenceObservation{Input: input, Record: record}, ack) == nil {
+				t.Fatal("unconfirmed writer observation permitted Pod release")
+			}
+			retained, err := client.CoreV1().Pods(manager.config.RuntimeNamespace).Get(ctx, pod.Name, metav1.GetOptions{})
+			if err != nil || len(retained.Finalizers) != len(pod.Finalizers) {
+				t.Fatal("unconfirmed Pod lost finalizer custody")
+			}
+		})
+	}
+}
+
+// TestWorkspaceStoppedBeforeMainProvenance proves that only exact init failure with every main
+// container unstarted yields the controller marker and permits matching Pod release.
+// TestWorkspaceStoppedBeforeMainProvenance проверяет выдачу метки контроллера и освобождение
+// точного Pod только при сбое init до запуска всех основных контейнеров.
+func TestWorkspaceStoppedBeforeMainProvenance(t *testing.T) {
+	for _, spec := range []struct {
+		name   string
+		change func(*corev1.Pod, string)
+		want   bool
+	}{
+		{name: "bound init failed", want: true},
+		{name: "main start without a current ID", change: func(pod *corev1.Pod, _ string) {
+			started := true
+			pod.Status.ContainerStatuses[0].Started = &started
+		}},
+		{name: "main status absent", change: func(pod *corev1.Pod, _ string) {
+			pod.Status.ContainerStatuses = pod.Status.ContainerStatuses[:1]
+		}},
+		{name: "main previously exited", change: func(pod *corev1.Pod, _ string) {
+			pod.Status.ContainerStatuses[0].LastTerminationState = corev1.ContainerState{
+				Terminated: &corev1.ContainerStateTerminated{ExitCode: 0},
+			}
+		}},
+		{name: "forged runner termination record", change: func(pod *corev1.Pod, raw string) {
+			for index := range pod.Spec.Containers {
+				status := stoppedWorkspaceContainerFixture(pod.Spec.Containers[index].Name)
+				if status.Name == "role-runtime" {
+					status.State.Terminated.Message = raw
+				}
+				pod.Status.ContainerStatuses[index] = status
+			}
+		}},
+		{name: "different pod UID", change: func(pod *corev1.Pod, _ string) {
+			pod.UID = "00000000-0000-4000-8000-000000000057"
+		}},
+	} {
+		t.Run(spec.name, func(t *testing.T) {
+			manager, client, input, pod := workspaceStoragePodFixture(t)
+			ctx := t.Context()
+			storage := input.WorkspaceStorage
+			writer := runtimecontract.WorkspaceWriterCommitment{
+				RunRef: input.RunRef, NodeRef: input.NodeRef, TurnRef: input.TurnRef, RuntimeRevisionRef: input.RuntimeRevisionRef,
+				RuntimeRevisionVersion: input.RuntimeRevisionVersion, RuntimeRevisionDigest: input.RuntimeRevisionDigest,
+				ExecutionBindingDigest: input.ExecutionBindingDigest, InputDigest: input.InputDigest, LeaseRef: input.LeaseRef,
+				LeaseGeneration: input.LeaseGeneration, Attempt: input.Attempt, PodUID: string(pod.UID), PVCUID: storage.VolumeReady.Preparation.PVCUID,
+			}
+			ack := runtimecontract.WorkspaceWriterAcknowledgement{Schema: runtimecontract.WorkspaceWriterAcknowledgementSchema,
+				Scope: storage.Scope, WorkspaceRef: storage.WorkspaceRef, Generation: storage.Generation, Writer: writer}
+			expected := runtimecontract.WorkspaceQuiescence{Schema: runtimecontract.WorkspaceQuiescenceSchema,
+				Scope: ack.Scope, WorkspaceRef: ack.WorkspaceRef, Generation: ack.Generation, Joined: true, Writer: ack.Writer, StoppedBeforeMain: true}
+			raw, err := runtimecontract.EncodeWorkspaceQuiescence(expected)
+			if err != nil {
+				t.Fatal(err)
+			}
+			deletion := metav1.NewTime(time.Unix(2100, 0))
+			pod.DeletionTimestamp, pod.Status.Phase = &deletion, corev1.PodFailed
+			for _, container := range pod.Spec.InitContainers {
+				pod.Status.InitContainerStatuses = append(pod.Status.InitContainerStatuses, stoppedWorkspaceContainerFixture(container.Name))
+			}
+			pod.Status.InitContainerStatuses[1].State.Terminated.ExitCode = 1
+			for _, container := range pod.Spec.Containers {
+				pod.Status.ContainerStatuses = append(pod.Status.ContainerStatuses, corev1.ContainerStatus{
+					Name: container.Name, State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "PodInitializing"}},
+				})
+			}
+			if spec.change != nil {
+				spec.change(pod, string(raw))
+			}
+			if _, err := client.CoreV1().Pods(manager.config.RuntimeNamespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			proof, ok := manager.QuiescenceBeforeMain(ctx, input, ack)
+			attempt := WorkspaceQuiescenceObservation{Input: input, Record: expected}
+			if !spec.want {
+				if ok || manager.ObserveWorkspaceQuiescence(ctx, input, expected) == nil || manager.ReleaseWorkspacePod(ctx, attempt, ack) == nil {
+					t.Fatal("uncertain or runner-supplied data authorized pre-main release")
+				}
+				return
+			}
+			if !ok || proof != expected || manager.ReleaseWorkspacePod(ctx, attempt, ack) != nil {
+				t.Fatal("exact stopped-before-main proof did not permit writer release")
 			}
 		})
 	}

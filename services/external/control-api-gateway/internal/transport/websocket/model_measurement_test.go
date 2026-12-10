@@ -25,3 +25,24 @@ func TestModelMeasurementRealtimeProjection(t *testing.T) {
 		t.Fatal("unknown measurement source accepted")
 	}
 }
+
+// TestModelCostEstimateRealtimeProjection keeps a terminal estimate attached to exact execution and separates zero from unknown.
+// TestModelCostEstimateRealtimeProjection связывает итоговую оценку с точным исполнением и отделяет ноль от неизвестной суммы.
+func TestModelCostEstimateRealtimeProjection(t *testing.T) {
+	value := &cp.ModelCostEstimate{State: "ESTIMATED", MeasurementRef: "usage_fixture_001", Amount: "0", Currency: "USD"}
+	event := &cp.RunEvent{Type: cp.RunEventType_RUN_EVENT_TYPE_TURN_COMPLETED, ModelCostEstimate: value,
+		Execution: &cp.RunEventExecution{RunRef: "run_fixture01", NodeRef: "nod_fixture01", SessionRef: "ses_fixture01", TurnRef: "trn_fixture01", TurnNumber: 1, Attempt: 1}}
+	got, err := projectRunEvent(event, nil)
+	if err != nil || got.ModelCostEstimate == nil || got.ModelCostEstimate.Amount == nil || *got.ModelCostEstimate.Amount != "0" {
+		t.Fatalf("zero estimate was not preserved: %v", err)
+	}
+	value.State, value.Amount, value.Currency = "UNKNOWN", "", ""
+	got, err = projectRunEvent(event, nil)
+	if err != nil || got.ModelCostEstimate == nil || got.ModelCostEstimate.Amount != nil || got.ModelCostEstimate.Currency != nil {
+		t.Fatalf("unknown estimate acquired amount or currency: %v", err)
+	}
+	event.Execution = nil
+	if _, err := projectRunEvent(event, nil); err == nil {
+		t.Fatal("an unbound estimate reached the browser")
+	}
+}

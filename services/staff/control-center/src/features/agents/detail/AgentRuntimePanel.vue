@@ -62,11 +62,14 @@ import type {
 } from "@/shared/ui/async-entity-picker";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useUnsavedChanges } from "@/shared/ui/unsaved-changes";
+import AgentModelTest from "./AgentModelTest.vue";
 
 const props = withDefaults(
   defineProps<{
     agentRef: string;
     canEdit: boolean;
+    testProjectRef?: string;
+    testAgentReady?: boolean;
     advancedCollapsed?: boolean;
   }>(),
   { advancedCollapsed: false },
@@ -732,6 +735,7 @@ onBeforeUnmount(reset);
                 form.providerAccounts.map((account) => account.accountRef)
               "
               :disabled="!canEdit || busy"
+              :return-to="route.fullPath"
               @update:model-value="chooseModel"
               @availability-change="modelAvailable = $event"
               @selection-change="modelSelection = $event"
@@ -849,6 +853,32 @@ onBeforeUnmount(reset);
             <dd>{{ form.providerAccounts.length }}</dd>
           </div>
         </dl>
+        <AgentModelTest
+          v-if="
+            testProjectRef &&
+            managesSharedAccounts &&
+            platform.projects[testProjectRef]?.nextActions.includes(
+              'CREATE_RUN',
+            )
+          "
+          :project-ref="testProjectRef"
+          :configuration="view.configuration"
+          :blocked="
+            !testAgentReady ||
+            runtimeDirty ||
+            overlayDirty ||
+            busy ||
+            view.environment.currentVersion.tools.length > 0 ||
+            view.environment.currentVersion.secretDescriptors.length > 0 ||
+            view.environment.currentVersion.policy.managedWorkspace === true ||
+            view.environment.currentVersion.policy.kubernetesAccess.kind !==
+              'NONE' ||
+            view.environment.currentVersion.policy.network.webAccess.mode !==
+              'NONE' ||
+            view.skillBindings.length > 0 ||
+            view.memoryBindings.length > 0
+          "
+        />
         <section
           v-if="personalPolicy"
           class="runtime-panel__account-capability"
@@ -858,7 +888,10 @@ onBeforeUnmount(reset);
             class="button"
             :to="{
               name: 'personal-provider-accounts',
-              query: { returnTo: route.fullPath },
+              query: {
+                returnTo: route.fullPath,
+                model: form.model || undefined,
+              },
             }"
           >
             <KeyRound :size="16" aria-hidden="true" />
@@ -1018,6 +1051,7 @@ onBeforeUnmount(reset);
           :published-content="view.publishedOverlay.content"
           :schema="view.overlaySchema"
           :disabled="!canEdit || busy"
+          :hide-thinking-budget="runtimeDirty || catalogPinsChanged"
           @update:content="updateOverlay"
         />
         <CodeEditorSurface

@@ -21,6 +21,10 @@ const invalidModelCatalog = "provider model catalog binding is invalid"
 // modelCatalogRequest проверяет способ авторизации, точные привязки задачи/аккаунта/учётных данных/заявки, ограниченные версии и запись времени.
 // Создаётся запрос наблюдения провайдера без проверки свежести срока или самостоятельного разрешения доступа.
 func modelCatalogRequest(task platformrepo.ProviderModelCatalogTask) (*controlplanev1.ObserveProviderModelCatalogRequest, error) {
+	if (task.ProbeModelID == "") != (task.ProbeConfigurationDigest == "") ||
+		task.ProbeModelID != "" && (!validBoundedSafeText(task.ProbeModelID, 128) || !validLowerHexSHA256(task.ProbeConfigurationDigest)) {
+		return nil, errors.New(invalidModelCatalog)
+	}
 	method, ok := controlplanev1.ProviderAuthorizationMethod_value["PROVIDER_AUTHORIZATION_METHOD_"+task.AuthorizationMethod]
 	if !ok || task.AuthorizationMethod != "API_KEY" || !strings.HasPrefix(task.ProviderDefinitionKey, "opencode-") || !validBoundedSafeText(task.ProviderDefinitionKey, 128) || !validProviderCredentialRef(task.Ref, "mcattsk_") || !validProviderCredentialRef(task.AccountRef, "pacc_") || task.AccountVersion < 1 || task.AccountVersion > 9007199254740991 || task.CredentialRevision < 1 || task.CredentialRevision > 9007199254740991 || task.ClaimGeneration < 1 || task.ClaimGeneration > 9007199254740991 || !validBoundedSafeText(task.ClaimantID, 128) || !validBoundedSafeText(task.Fence, 128) || !validBoundedSafeText(task.CredentialRef, 96) || !validProviderCredentialDescriptor(task.Credential) || task.ExpiresAt.IsZero() {
 		return nil, errors.New(invalidModelCatalog)
@@ -34,6 +38,7 @@ func modelCatalogRequest(task platformrepo.ProviderModelCatalogTask) (*controlpl
 		AccountRef: task.AccountRef, AccountVersion: task.AccountVersion, CredentialRevisionRef: task.CredentialRef, CredentialRevision: task.CredentialRevision,
 		Credential:          &controlplanev1.ProviderCredentialDescriptor{SecretName: task.Credential.SecretName, SecretUid: task.Credential.SecretUID, SecretResourceVersion: task.Credential.SecretResourceVersion, ContentSha256: task.Credential.ContentSHA256},
 		AuthorizationMethod: controlplanev1.ProviderAuthorizationMethod(method), ExpiresAt: expires,
+		ProbeModelId: task.ProbeModelID, ProbeConfigurationSha256: task.ProbeConfigurationDigest,
 	}, nil
 }
 
@@ -84,8 +89,12 @@ func modelCatalogObservation(task platformrepo.ProviderModelCatalogTask, respons
 	switch response.GetFailure() {
 	case controlplanev1.ProviderModelCatalogFailure_PROVIDER_MODEL_CATALOG_FAILURE_NONE:
 		result.Failure = "NONE"
-		if response.GetSource() == controlplanev1.ProviderModelCatalogSource_PROVIDER_MODEL_CATALOG_SOURCE_REMOTE_API && task.AuthorizationMethod == "API_KEY" {
+		if response.GetSource() == controlplanev1.ProviderModelCatalogSource_PROVIDER_MODEL_CATALOG_SOURCE_REMOTE_API && task.AuthorizationMethod == "API_KEY" && task.ProbeModelID == "" {
 			result.Source = "REMOTE_API"
+		} else if response.GetSource() == controlplanev1.ProviderModelCatalogSource_PROVIDER_MODEL_CATALOG_SOURCE_MODEL_PROBE &&
+			task.AuthorizationMethod == "API_KEY" && task.ProbeModelID != "" &&
+			len(response.GetModels()) == 1 && response.GetModels()[0].GetId() == task.ProbeModelID {
+			result.Source = "MODEL_PROBE"
 		} else {
 			return invalid()
 		}
@@ -117,10 +126,18 @@ func modelCatalogObservation(task platformrepo.ProviderModelCatalogTask, respons
 				return invalid()
 			}
 		}
-		if len(efforts) == 0 && model.GetDefaultReasoningEffort() != "" || len(efforts) > 0 && !slices.Contains(efforts, model.GetDefaultReasoningEffort()) {
+		qualification := model.GetReasoningQualificationSha256()
+		// The catalog owner checks digest-only qualification against the exact installation budget.
+		// Владелец каталога проверяет квалификацию без именованных уровней по точному бюджету установки.
+		if (len(efforts) == 0 && model.GetDefaultReasoningEffort() != "") ||
+			(len(efforts) > 0 && !slices.Contains(efforts, model.GetDefaultReasoningEffort())) ||
+			(qualification != "" && !validLowerHexSHA256(qualification)) {
 			return invalid()
 		}
-		result.Models = append(result.Models, platformrepo.ProviderModelCatalogRecord{ID: model.GetId(), ReasoningEfforts: efforts, DefaultReasoningEffort: model.GetDefaultReasoningEffort(), IsDefault: model.GetIsDefault()})
+		result.Models = append(result.Models, platformrepo.ProviderModelCatalogRecord{
+			ID: model.GetId(), ReasoningEfforts: efforts, DefaultReasoningEffort: model.GetDefaultReasoningEffort(), IsDefault: model.GetIsDefault(),
+			ReasoningQualificationSHA256: qualification,
+		})
 	}
 	return result, nil
 }

@@ -90,6 +90,10 @@ func (repository *Repository) prepareAssistantPlanProposalTx(ctx context.Context
 	seen := make(map[string]struct{}, len(payload.Operations))
 	normalizedOperations := make([]entity.AssistantPlanOperation, 0, len(payload.Operations))
 	for index, operation := range payload.Operations {
+		if operation.Type == createProjectAssistantMemoryNote && (len(payload.Operations) != 1 || assistant.Scope != "PROJECT" ||
+			projectRef == "" || assistant.ProjectRef != projectRef || assistantString(operation.Parameters, "agentRef") != assistant.Ref) {
+			return assistantPlanProposal{}, errs.ErrForbidden
+		}
 		if operation.Type == changeProjectAssistantIntegrationGrant && (assistant.Scope != "PROJECT" || assistantString(operation.Parameters, "projectAssistantRef") != assistant.Ref) {
 			return assistantPlanProposal{}, errs.ErrForbidden
 		}
@@ -284,7 +288,7 @@ func (repository *Repository) proposeAssistantPlan(ctx context.Context, tx pgx.T
 // отклоняет; распознавание само не авторизует цель и субъекта.
 func projectAssistantOperation(operationType string) bool {
 	switch operationType {
-	case prepareProjectAssistantConnection, changeProjectAssistantIntegrationGrant:
+	case prepareProjectAssistantConnection, changeProjectAssistantIntegrationGrant, createProjectAssistantMemoryNote:
 		return true
 	case "CREATE_PROJECT_FILE", createProjectFileRevision, "UPDATE_PROJECT", "CREATE_AGENT", "UPDATE_AGENT", "CREATE_INSTRUCTION_DRAFT",
 		"CREATE_WORKFLOW", "UPDATE_WORKFLOW", "CHANGE_CAPABILITY", "CHANGE_INTEGRATION_GRANT", "CREATE_SCHEDULE",
@@ -317,7 +321,7 @@ func assistantSelfConfigurationOperation(assistantRef, assistantScope string, op
 	}
 	if assistantScope == "PROJECT" {
 		return assistantRef != "" && assistantString(operation.Parameters, "agentRef") == assistantRef &&
-			(operation.Type == "CREATE_INSTRUCTION_DRAFT" || operation.Type == "BIND_AGENT_RUNTIME_ENVIRONMENT" || operation.Type == "UPDATE_AGENT" || operation.Type == "CHANGE_CAPABILITY")
+			(operation.Type == "CREATE_INSTRUCTION_DRAFT" || operation.Type == "BIND_AGENT_RUNTIME_ENVIRONMENT" || operation.Type == "UPDATE_AGENT" || operation.Type == "CHANGE_CAPABILITY" || operation.Type == createProjectAssistantMemoryNote)
 	}
 	requestedRef := assistantString(operation.Parameters, "systemAssistantRef")
 	if assistantScope != "SYSTEM" || assistantRef == "" || requestedRef != assistantRef {
@@ -345,7 +349,7 @@ func assistantPlanDigest(summary string, rawOperations []byte) string {
 // специализированные виды остаются отделены от авторизации команды и сохранения.
 func assistantOperationType(value string) bool {
 	switch value {
-	case prepareProjectAssistantConnection, changeProjectAssistantIntegrationGrant:
+	case prepareProjectAssistantConnection, changeProjectAssistantIntegrationGrant, createProjectAssistantMemoryNote:
 		return true
 	case "CREATE_PROJECT", "CREATE_PROJECT_ASSISTANT", "CREATE_PROJECT_FILE", createProjectFileRevision, "UPDATE_PROJECT", "CREATE_AGENT", "UPDATE_AGENT", "CREATE_INSTRUCTION_DRAFT", "CREATE_WORKFLOW", "UPDATE_WORKFLOW", "CHANGE_CAPABILITY",
 		"CHANGE_INTEGRATION_GRANT", "CHANGE_SYSTEM_ASSISTANT_INTEGRATION_GRANT", "CREATE_SCHEDULE", "UPDATE_SCHEDULE", "LAUNCH_RUN",
@@ -429,6 +433,9 @@ func (repository *Repository) hydrateAssistantOperation(
 	}
 	if operation.Type == createProjectFileRevision {
 		return repository.hydrateAssistantFileRevision(ctx, tx, actorScope, projectRef, operation)
+	}
+	if operation.Type == createProjectAssistantMemoryNote {
+		return repository.hydrateAssistantMemoryNote(ctx, tx, actorScope, projectRef, operation)
 	}
 	if operation.Type == prepareProjectAssistantConnection {
 		return repository.hydrateProjectAssistantConnection(ctx, tx, actorScope, operation)
@@ -1289,7 +1296,7 @@ func normalizeAssistantOperation(operation entity.AssistantPlanOperation) (entit
 		}
 		operation.After = expectedAfter
 	}
-	if expectedAction == "CREATE" && operation.Type != prepareProjectAssistantConnection {
+	if expectedAction == "CREATE" && operation.Type != prepareProjectAssistantConnection && operation.Type != createProjectAssistantMemoryNote {
 		kind, name, supported := assistantCreateTarget(operation.Type, operation.Parameters)
 		if !supported || operation.Target.Kind != kind || operation.Target.Name != name || operation.Target.Ref != "" || operation.Target.Version != nil {
 			return entity.AssistantPlanOperation{}, errs.ErrInvalid
@@ -1305,6 +1312,12 @@ func normalizeAssistantOperation(operation entity.AssistantPlanOperation) (entit
 	}
 	expectedTargetKind, expectedTargetRef := "", ""
 	switch operation.Type {
+	case createProjectAssistantMemoryNote:
+		expectedTargetKind = "AGENT"
+		expectedTargetRef = assistantString(operation.Parameters, "agentRef")
+		if _, err := assistantMemoryNoteCommand(operation); err != nil {
+			return entity.AssistantPlanOperation{}, err
+		}
 	case createProjectFileRevision:
 		expectedTargetKind, expectedTargetRef = "ARTIFACT", assistantString(operation.Parameters, "artifactRef")
 		if operation.Target.Version == nil || operation.ExpectedVersion == nil || *operation.Target.Version != *operation.ExpectedVersion ||
@@ -1443,6 +1456,9 @@ func bindAssistantOperationProject(operation entity.AssistantPlanOperation, proj
 // строит специализированно. Сохраняет назначенный сервером launch source, ничего не исполняет и не
 // сохраняет, не назначает actor authority и не обходит последующую command authorization.
 func assistantOperationCommand(operation entity.AssistantPlanOperation) (command.Command, error) {
+	if operation.Type == createProjectAssistantMemoryNote {
+		return assistantMemoryNoteCommand(operation)
+	}
 	if operation.Type == createProjectFileRevision {
 		return assistantFileRevisionCommand(operation)
 	}

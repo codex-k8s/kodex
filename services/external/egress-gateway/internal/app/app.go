@@ -13,6 +13,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/dnsresolver"
 	"github.com/codex-k8s/kodex/libs/go/httpserver"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/libs/go/securefile"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/external/egress-gateway/internal/gateway"
@@ -116,7 +117,7 @@ func runSingleDestination(
 	runContext, cancelRun := context.WithCancel(lifecycle)
 	current := &runtime{policy: activePolicy, cancelRun: cancelRun}
 	defer func() { resultErr = errors.Join(resultErr, current.shutdown(context.WithoutCancel(shutdownBase))) }()
-	resolver, technicalResult, err := current.startPolicy(activePolicy, servers, config.TechnicalAddress, readiness, metrics, business)
+	resolver, technicalResult, err := current.startPolicy(activePolicy, "", servers, config.TechnicalAddress, readiness, metrics, business)
 	if err != nil {
 		return err
 	}
@@ -151,10 +152,18 @@ func runActive(
 	metrics *sharedobservability.Metrics,
 	business *internalobservability.Metrics,
 ) (resultErr error) {
+	providers, err := loadModelProviderAccess(config, activePolicy)
+	if err != nil {
+		return runTechnicalOnly(lifecycle, shutdownBase, config, newInvalidPolicyState(readiness, metrics, business), metrics, business)
+	}
+	var brokerPolicy gateway.AccessPolicy = activePolicy
+	if providers != nil {
+		brokerPolicy = providers
+	}
 	runContext, cancelRun := context.WithCancel(lifecycle)
 	current := &runtime{policy: activePolicy, cancelRun: cancelRun}
 	defer func() { resultErr = errors.Join(resultErr, current.shutdown(context.WithoutCancel(shutdownBase))) }()
-	resolver, technicalResult, err := current.startPolicy(activePolicy, servers, config.TechnicalAddress, readiness, metrics, business)
+	resolver, technicalResult, err := current.startPolicy(activePolicy, config.ModelProviderConfigurationSHA256, servers, config.TechnicalAddress, readiness, metrics, business)
 	if err != nil {
 		return err
 	}
@@ -169,12 +178,12 @@ func runActive(
 	}
 	listeners := []struct {
 		address string
-		profile *policy.Active
-	}{{config.ConnectAddress, activePolicy}, {config.STTConnectAddress, sttPolicy}}
+		profile gateway.AccessPolicy
+	}{{config.ConnectAddress, brokerPolicy}, {config.STTConnectAddress, sttPolicy}}
 	if telegramPolicy != nil {
 		listeners = append(listeners, struct {
 			address string
-			profile *policy.Active
+			profile gateway.AccessPolicy
 		}{config.TelegramConnectAddress, telegramPolicy})
 	}
 	for _, listener := range listeners {
@@ -188,7 +197,7 @@ func runActive(
 	if err != nil {
 		return errors.New("read runtime egress signing key")
 	}
-	runtimePolicy, err := runtimepolicy.New(activePolicy, runtimeKey)
+	runtimePolicy, err := runtimepolicy.New(activePolicy, runtimeKey, providers)
 	if err != nil {
 		return err
 	}
@@ -209,6 +218,14 @@ func runActive(
 		return err
 	}
 	current.connects = append(current.connects, runtimeServer)
+	webReadServer, err := gateway.NewPublicWebReadServer(runContext, ":"+runtimecontract.RuntimeWebReadProxyPort, runtimePolicy, resolver, &gateway.NetDialer{}, current.state, business, runtimeProxyCA)
+	if err != nil {
+		return err
+	}
+	current.connects = append(current.connects, webReadServer)
+	if err := webReadServer.ShareConnectionLimit(runtimeServer); err != nil {
+		return err
+	}
 	mailResolver, err := newObservedResolver(activePolicy, servers, business)
 	if err != nil {
 		return err
@@ -357,6 +374,7 @@ func newObservedResolver(activePolicy *policy.Active, servers []netip.AddrPort, 
 // startPolicy по порядку настраивает активное состояние, DNS и технический HTTP.
 func (current *runtime) startPolicy(
 	activePolicy *policy.Active,
+	modelCatalogDigest string,
 	servers []netip.AddrPort,
 	address string,
 	readiness *serviceruntime.Readiness,
@@ -364,6 +382,7 @@ func (current *runtime) startPolicy(
 	business *internalobservability.Metrics,
 ) (*dnsresolver.Resolver, <-chan error, error) {
 	current.state = newState(activePolicy, readiness, metrics, business)
+	current.state.modelProviderCatalogDigest = modelCatalogDigest
 	resolver, err := newObservedResolver(activePolicy, servers, business)
 	if err != nil {
 		return nil, nil, err

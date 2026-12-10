@@ -25,7 +25,8 @@ func (repository *Repository) reportModelMeasurement(ctx context.Context, tx pgx
 	if measurement == nil || measurement.Validate() != nil || payload.Financial != nil || payload.Message != nil || payload.Progress != "" {
 		return commandOutcome{}, errs.ErrInvalid
 	}
-	event, err := repository.emitRunEventWithBinding(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), stringMap(lease, "nodeRef"), "TURN_PROGRESS", stringMap(lease, "nodeRef"), "", "", "", nil, nil, modelMeasurementRecordedSummary, "RUNNING", "RUNNING", "", measurement)
+	measurementCopy := *measurement
+	event, err := repository.emitRunEventWithBinding(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), stringMap(lease, "nodeRef"), "TURN_PROGRESS", stringMap(lease, "nodeRef"), "", "", "", nil, nil, modelMeasurementRecordedSummary, "RUNNING", "RUNNING", "", runEventEvidence{modelMeasurement: &measurementCopy})
 	if err != nil {
 		return commandOutcome{}, err
 	}

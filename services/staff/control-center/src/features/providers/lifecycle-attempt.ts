@@ -4,7 +4,8 @@ const prefix = "kodex.provider-lifecycle:";
 type Base = { accountRef: string; version: number; key: string };
 export type ProviderLifecycleAttempt = Base &
   (
-    | { action: "DELETE" | "VERIFY" | "REAUTHORIZE" | "START_DEVICE" }
+    | { action: "DELETE" | "REAUTHORIZE" | "START_DEVICE" }
+    | { action: "VERIFY"; modelId?: string; previousVerificationRef?: string }
     | {
         action: "CANCEL_QUEUED";
         body: ProviderAccountQueuedWorkCancellationInput;
@@ -30,9 +31,24 @@ function checked(value: unknown, accountRef: string): ProviderLifecycleAttempt {
   )
     throw new Error("Invalid provider lifecycle recovery intent");
   const base = { accountRef, version: record.version, key: record.key };
+  if (record.action === "VERIFY") {
+    if (record.modelId === undefined) return { ...base, action: "VERIFY" };
+    if (
+      typeof record.modelId === "string" &&
+      /^[A-Za-z0-9._:/-]{1,128}$/.test(record.modelId) &&
+      (record.previousVerificationRef === undefined ||
+        validRef(record.previousVerificationRef))
+    )
+      return {
+        ...base,
+        action: "VERIFY",
+        modelId: record.modelId,
+        previousVerificationRef: record.previousVerificationRef,
+      };
+    throw new Error("Invalid provider model probe recovery intent");
+  }
   if (
     record.action === "DELETE" ||
-    record.action === "VERIFY" ||
     record.action === "REAUTHORIZE" ||
     record.action === "START_DEVICE"
   )

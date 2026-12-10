@@ -7,7 +7,10 @@ import (
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 )
@@ -127,14 +130,121 @@ func TestLeadershipRemainsHeldUntilVoluntaryDrainCompletes(t *testing.T) {
 // TestLeadershipLossIsDistinctFromVoluntaryShutdown cancels the leadership
 // context before running the worker and requires the closed ErrLeadershipLost
 // cause rather than conflating leadership loss with normal lifecycle shutdown.
+// A concurrent worker failure remains discoverable alongside leadership loss.
 // TestLeadershipLossIsDistinctFromVoluntaryShutdown отменяет leadership context
 // до worker и требует закрытую причину ErrLeadershipLost, не смешивая
 // потерю лидерства с обычной остановкой lifecycle.
+// Одновременная ошибка работника сохраняется вместе с потерей лидерства.
 func TestLeadershipLossIsDistinctFromVoluntaryShutdown(t *testing.T) {
 	leadership, cancel := context.WithCancel(t.Context())
 	cancel()
 	err := runWithLeadership(t.Context(), leadership, func(ctx context.Context) error { <-ctx.Done(); return context.Cause(ctx) })
 	if !errors.Is(err, ErrLeadershipLost) {
 		t.Fatal("leadership loss was not closed separately")
+	}
+	workerErr := errors.New("cleanup failed")
+	err = runWithLeadership(t.Context(), leadership, func(ctx context.Context) error {
+		<-ctx.Done()
+		return workerErr
+	})
+	if !errors.Is(err, ErrLeadershipLost) || !errors.Is(err, workerErr) {
+		t.Fatalf("leadership loss discarded the worker failure: %v", err)
+	}
+}
+
+// TestLeadershipLossStopsWorkerGroupAfterDrain reproduces the dispatcher returning plain
+// context.Canceled on lease loss. The production worker group must terminate its peers
+// only after the dispatcher has finished draining.
+// TestLeadershipLossStopsWorkerGroupAfterDrain воспроизводит возврат context.Canceled
+// диспетчером после потери аренды. Рабочая группа завершает соседей после завершения
+// drain диспетчера.
+func TestLeadershipLossStopsWorkerGroupAfterDrain(t *testing.T) {
+	leadership, loseLeadership := context.WithCancel(t.Context())
+	defer loseLeadership()
+	draining, peerStopped := make(chan struct{}), make(chan struct{})
+	drainComplete := make(chan struct{}, 1)
+	group := serviceruntime.StartWorkers(t.Context(), func(ctx context.Context) error {
+		return runWithLeadership(ctx, leadership, func(worker context.Context) error {
+			<-worker.Done()
+			close(draining)
+			<-drainComplete
+			return worker.Err()
+		})
+	}, func(ctx context.Context) error {
+		<-ctx.Done()
+		close(peerStopped)
+		return ctx.Err()
+	})
+	defer group.Stop()
+	defer close(drainComplete)
+	wait, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	loseLeadership()
+	select {
+	case <-draining:
+	case <-wait.Done():
+		t.Fatal("dispatcher did not begin draining after leadership loss")
+	}
+	select {
+	case <-peerStopped:
+		t.Fatal("worker group stopped before the dispatcher drained")
+	default:
+	}
+	drainComplete <- struct{}{}
+	if err := group.Wait(wait); !errors.Is(err, ErrLeadershipLost) || errors.Is(err, context.Canceled) {
+		t.Fatalf("worker group did not terminate for leadership loss: %v", err)
+	}
+	select {
+	case <-peerStopped:
+	default:
+		t.Fatal("worker group returned before joining its peer")
+	}
+}
+
+// TestStandbyLeadershipCancellationStopsNormally checks that a controller waiting for a held
+// lease neither runs the dispatcher nor reports a failed process on ordinary shutdown.
+// TestStandbyLeadershipCancellationStopsNormally проверяет, что контроллер в ожидании
+// занятой аренды не запускает диспетчер и завершает процесс штатно при остановке.
+func TestStandbyLeadershipCancellationStopsNormally(t *testing.T) {
+	client := fake.NewSimpleClientset(&coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Name: "runtime-controller-leader", Namespace: "kodex-system"},
+		Spec: coordinationv1.LeaseSpec{
+			HolderIdentity: new("other-controller"), LeaseDurationSeconds: new(int32(15)),
+			RenewTime: &metav1.MicroTime{Time: time.Now()},
+		},
+	})
+	manager := newTestManager(t, client)
+	observed, dispatched := make(chan struct{}, 1), make(chan struct{}, 1)
+	client.PrependReactor("get", "leases", func(ktesting.Action) (bool, runtime.Object, error) {
+		select {
+		case observed <- struct{}{}:
+		default:
+		}
+		return false, nil, nil
+	})
+	parent, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	group := serviceruntime.StartWorkers(parent, func(ctx context.Context) error {
+		return manager.RunAsLeader(ctx, func(context.Context) error {
+			dispatched <- struct{}{}
+			return errors.New("standby ran the dispatcher")
+		})
+	})
+	defer group.Stop()
+	wait, waitCancel := context.WithTimeout(t.Context(), time.Second)
+	defer waitCancel()
+	select {
+	case <-observed:
+	case <-wait.Done():
+		t.Fatal("standby did not observe the held lease")
+	}
+	cancel()
+	if err := group.Wait(wait); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-dispatched:
+		t.Fatal("standby acquired another controller's lease")
+	default:
 	}
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Synthetic validation, secret-file and complete optional release render regressions."""
+import copy
 import hashlib
 import importlib.util
 import json
@@ -9,6 +10,7 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location('model_provider', ROOT / 'tools/install/model-provider.py')
@@ -28,6 +30,309 @@ def fixture():
     second = {**provider_fixture(), 'provider_id': 'second-gateway', 'base_url': 'https://second.example.invalid/v1', 'address_cidrs': ['192.0.2.5/32']}
     return dict(schema='kodex.model-provider-catalog/v1', managed_by='git', source_revision=first['source_revision'],
                 default_provider='opencode-test-gateway', default_model=first['models'][0]['id'], providers=[first, second])
+
+
+def registration_fixture():
+    return dict(schema='kodex.model-provider-registration/v1', provider_id='candidate-gateway',
+                base_url='https://models.example.com/v1', api='CHAT_COMPLETIONS', route_kind='VLLM',
+                route_version='0.8.4',
+                models=[dict(id='vendor/registered-v1', context_window_tokens=32768, maximum_output_tokens=2048)])
+
+
+class ModelProviderRegistrationTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.configuration = self.directory / 'installed.json'
+        self.registration = self.directory / 'registration.json'
+        self.output = self.directory / 'candidate.json'
+        self.base = fixture()
+        self.configuration.write_text(json.dumps(self.base), encoding='utf-8')
+        self.registration.write_text(json.dumps(registration_fixture()), encoding='utf-8')
+
+    def command(self, *addresses, configuration=None, registration=None, output=None, revision='b' * 40):
+        command = ['python3', '-B', str(ROOT / 'tools/install/model-provider.py'), 'prepare-registration',
+                   '--registration', str(registration or self.registration),
+                   '--configuration', str(configuration or self.configuration),
+                   '--source-revision', revision, '--output', str(output or self.output)]
+        for address in addresses:
+            command.extend(('--address-cidr', address))
+        return subprocess.run(command, capture_output=True, timeout=135, check=False)
+
+    def test_prepare_registration_appends_without_rewriting_pins_or_default(self):
+        installed_bytes = self.configuration.read_bytes()
+        registration_bytes = self.registration.read_bytes()
+        addresses = ('8.8.8.8/32', '2606:4700:4700::1111/128')
+        result = self.command(*addresses)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        candidate = MODULE.configuration(self.output)
+        self.assertEqual(candidate['source_revision'], 'b' * 40)
+        self.assertEqual(candidate['default_provider'], self.base['default_provider'])
+        self.assertEqual(candidate['default_model'], self.base['default_model'])
+        self.assertEqual(candidate['providers'][:-1], self.base['providers'])
+        self.assertEqual(candidate['providers'][-1], {
+            **registration_fixture(), 'schema': 'kodex.model-provider/v1', 'managed_by': 'git',
+            'source_revision': 'b' * 40, 'address_cidrs': list(addresses), 'engine': 'opencode',
+            'engine_version': '2.4.6', 'tool_mode': 'managed_mcp',
+        })
+        self.assertEqual(self.configuration.read_bytes(), installed_bytes)
+        self.assertEqual(self.registration.read_bytes(), registration_bytes)
+        self.assertEqual(self.output.stat().st_mode & 0o777, 0o600)
+        written = self.output.read_bytes()
+        inode = self.output.stat().st_ino
+
+        self.assertEqual(self.command(*addresses).returncode, 0)
+        self.assertEqual(self.output.read_bytes(), written)
+        self.assertEqual(self.output.stat().st_ino, inode)
+        repeat = self.directory / 'repeated.json'
+        self.assertEqual(self.command(*addresses, configuration=self.output, output=repeat).returncode, 0)
+        self.assertEqual(repeat.read_bytes(), written)
+        self.assertNotEqual(self.command('8.8.4.4/32', configuration=self.output, output=repeat).returncode, 0)
+        self.assertEqual(repeat.read_bytes(), written)
+
+        self.assertNotEqual(self.command('8.8.4.4/32').returncode, 0)
+        self.assertEqual(self.output.read_bytes(), written)
+        self.assertNotEqual(self.command(*addresses, configuration=self.output, output=self.output).returncode, 0)
+
+    def test_prepare_registration_replays_route_after_another_catalog_release(self):
+        addresses = ('8.8.8.8/32',)
+        prepared = self.command(*addresses)
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        candidate = MODULE.configuration(self.output)
+        subsequent_catalog = self.directory / 'subsequent-catalog.json'
+        candidate['source_revision'] = 'c' * 40
+        candidate['providers'].append({**provider_fixture(), 'provider_id': 'another-gateway'})
+        candidate['default_provider'] = 'opencode-another-gateway'
+        subsequent_catalog.write_text(json.dumps(candidate), encoding='utf-8')
+        replay = self.directory / 'replay.json'
+
+        bad_revision = self.command(*addresses, configuration=subsequent_catalog, output=replay, revision='invalid')
+        self.assertNotEqual(bad_revision.returncode, 0)
+        self.assertFalse(replay.exists())
+        repeated = self.command(*addresses, configuration=subsequent_catalog, output=replay, revision='d' * 40)
+        self.assertEqual(repeated.returncode, 0, repeated.stderr)
+        self.assertEqual(MODULE.configuration(replay), candidate)
+
+        variants = (
+            ('url', {'base_url': 'https://different.example.com/v1'}, addresses),
+            ('version', {'route_version': '0.8.5'}, addresses),
+            ('pins', {}, ('8.8.4.4/32',)),
+        )
+        for variant, changed, supplied_addresses in variants:
+            with self.subTest(variant=variant):
+                self.registration.write_text(json.dumps({**registration_fixture(), **changed}), encoding='utf-8')
+                rejected_output = self.directory / f'rejected-{variant}.json'
+                rejected = self.command(*supplied_addresses, configuration=subsequent_catalog, output=rejected_output,
+                                        revision='d' * 40)
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertFalse(rejected_output.exists())
+                self.assertEqual(MODULE.configuration(replay), candidate)
+
+    def test_prepare_registration_preserves_reasoning_in_immutable_render(self):
+        cases = {
+            'CHAT_COMPLETIONS': {'reasoning_effort': {'allowed_efforts': ['high', 'low', 'medium'], 'default_effort': 'low'}},
+            'RESPONSES': {'reasoning_effort': {
+                'allowed_efforts': ['max', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh'], 'default_effort': 'xhigh',
+            }},
+            'MESSAGES': {'thinking_budget_tokens': 2048},
+        }
+        prepared = self.configuration
+        expected = {}
+        for api, settings in cases.items():
+            provider_id = 'candidate-' + api.lower().replace('_', '-')
+            request = {**registration_fixture(), 'provider_id': provider_id, 'api': api}
+            request['models'] = [
+                {**request['models'][0], 'maximum_output_tokens': 4097, **settings},
+                {**request['models'][0], 'id': 'vendor/no-reasoning'},
+            ]
+            self.registration.write_text(json.dumps(request), encoding='utf-8')
+            output = self.directory / f'{provider_id}.json'
+            result = self.command('8.8.8.8/32', configuration=prepared, output=output)
+            self.assertEqual(result.returncode, 0, (api, result.stderr))
+            prepared = output
+            expected[provider_id] = request['models']
+
+        candidate = MODULE.configuration(prepared)
+        self.assertEqual(candidate['providers'][:len(self.base['providers'])], self.base['providers'])
+        self.assertEqual(
+            {route['provider_id']: route['models'] for route in candidate['providers'] if route['provider_id'] in expected},
+            expected,
+        )
+        self.assertEqual(candidate['default_provider'], self.base['default_provider'])
+        self.assertEqual(candidate['default_model'], self.base['default_model'])
+
+        resources, _ = deployment_fixture()
+        rendered = self.directory / 'release.yaml'
+        rendered.write_text(MODULE.yaml.safe_dump_all(resources), encoding='utf-8')
+        result = subprocess.run(
+            ['python3', '-B', str(ROOT / 'tools/install/model-provider.py'), 'render',
+             '--configuration', str(prepared), '--render', str(rendered)],
+            capture_output=True, timeout=120, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        maps = [resource for resource in MODULE.yaml.safe_load_all(rendered.read_text(encoding='utf-8'))
+                if resource['kind'] == 'ConfigMap']
+        provider = next(item for item in maps if item['metadata']['name'].startswith('kodex-model-provider-'))
+        egress = next(item for item in maps if item['metadata']['name'].startswith('egress-gateway-policy-'))
+        normalized = json.dumps(candidate, ensure_ascii=False, separators=(',', ':'), sort_keys=True)
+        self.assertTrue(provider['immutable'])
+        self.assertEqual(provider['data']['provider.json'], normalized)
+        self.assertIn(egress, resources)
+
+    def test_prepare_registration_rejects_protocol_crossovers_and_invalid_reasoning(self):
+        effort = {'reasoning_effort': {'allowed_efforts': ['low', 'high'], 'default_effort': 'high'}}
+        budget = {'thinking_budget_tokens': 1024}
+        schema_rejects = (
+            ('MESSAGES', effort),
+            ('CHAT_COMPLETIONS', budget),
+            ('RESPONSES', budget),
+            ('CHAT_COMPLETIONS', {'reasoning_effort': {'allowed_efforts': ['none'], 'default_effort': 'none'}}),
+            ('RESPONSES', {'reasoning_effort': {'allowed_efforts': ['adaptive'], 'default_effort': 'adaptive'}}),
+            ('RESPONSES', {'reasoning_effort': {'allowed_efforts': ['low', 'low'], 'default_effort': 'low'}}),
+            ('RESPONSES', {'reasoning_effort': {'allowed_efforts': [], 'default_effort': 'low'}}),
+            ('RESPONSES', {'reasoning_effort': {'allowed_efforts': ['low'], 'default_effort': 'low', 'extra': True}}),
+            ('RESPONSES', {'reasoning_effort': {'allowed_efforts': ['low']}}),
+            ('MESSAGES', {'thinking_budget_tokens': 1023}),
+            ('MESSAGES', {'thinking_budget_tokens': 16001, 'maximum_output_tokens': 32768}),
+            ('MESSAGES', {'thinking_budget_tokens': True}),
+        )
+        catalog_rejects = (
+            ('RESPONSES', {'reasoning_effort': {'allowed_efforts': ['low'], 'default_effort': 'high'}}),
+            ('MESSAGES', {'thinking_budget_tokens': 1024.0}),
+            ('MESSAGES', {'thinking_budget_tokens': 1024, 'maximum_output_tokens': 2047}),
+        )
+        schema = json.loads((ROOT / 'contracts/model-provider/v1/registration.schema.json').read_text(encoding='utf-8'))
+        validator = MODULE.jsonschema.Draft202012Validator(schema)
+        for api, settings in (*schema_rejects, *catalog_rejects):
+            with self.subTest(api=api, settings=settings):
+                request = {**registration_fixture(), 'api': api}
+                request['models'][0].update(settings)
+                # Зависимость от соседнего поля и точное целое wire-значение проверяет каталог.
+                self.assertEqual(validator.is_valid(request), (api, settings) in catalog_rejects)
+                self.registration.write_text(json.dumps(request), encoding='utf-8')
+                self.assertNotEqual(self.command('8.8.8.8/32').returncode, 0)
+                self.assertFalse(self.output.exists())
+
+    def test_prepare_registration_denies_reserved_pin_before_publication(self):
+        result = self.command('8.8.8.8/32', '192.31.196.1/32')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'Model provider operation rejected', result.stderr)
+        self.assertNotIn(b'192.31.196.1', result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_registration_inputs_are_bounded_regular_and_exact(self):
+        declaration = registration_fixture()
+        broken = (
+            {**declaration, 'address_cidrs': ['8.8.8.8/32']},
+            {**declaration, 'route_version': ''},
+            {**declaration, 'api': 'UNQUALIFIED_SDK'},
+            {**declaration, 'base_url': 'https://models.example.com/v1?redirect=opaque'},
+            {**declaration, 'models': [{**declaration['models'][0], 'maximum_output_tokens': 100000}]},
+        )
+        for candidate in broken:
+            with self.subTest(candidate=candidate), self.assertRaises((ValueError, MODULE.jsonschema.ValidationError)):
+                self.registration.write_text(json.dumps(candidate), encoding='utf-8')
+                MODULE.prepare_registration(self.registration, self.configuration, 'b' * 40, ['8.8.8.8/32'], self.output)
+        raw = json.dumps(declaration)
+        self.registration.write_text(raw[:-1] + ', "provider_id": "other"}', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            MODULE.prepare_registration(self.registration, self.configuration, 'b' * 40, ['8.8.8.8/32'], self.output)
+        self.registration.write_bytes(b' ' * (MODULE.REGISTRATION_MAX_BYTES + 1))
+        with self.assertRaises(ValueError):
+            MODULE.prepare_registration(self.registration, self.configuration, 'b' * 40, ['8.8.8.8/32'], self.output)
+
+        self.registration.write_text(raw, encoding='utf-8')
+        linked = self.directory / 'linked.json'
+        linked.symlink_to(self.registration)
+        with self.assertRaises(OSError):
+            MODULE.prepare_registration(linked, self.configuration, 'b' * 40, ['8.8.8.8/32'], self.output)
+        fifo = self.directory / 'config.fifo'
+        os.mkfifo(fifo)
+        with self.assertRaises(ValueError):
+            MODULE.prepare_registration(self.registration, fifo, 'b' * 40, ['8.8.8.8/32'], self.output)
+
+        self.configuration.write_text('{ "providers": [], "providers": [] }', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            MODULE.prepare_registration(self.registration, self.configuration, 'b' * 40, ['8.8.8.8/32'], self.output)
+        self.assertFalse(self.output.exists())
+
+
+def deployment_fixture():
+    base = ROOT / 'deploy/k8s/base'
+    egress = base / 'egress-gateway'
+    resources = [MODULE.yaml.safe_load((base / name / 'deployment.yaml').read_text())
+                 for name in ('control-plane', 'secret-broker', 'email-bridge', 'integration-gateway', 'egress-gateway')]
+    for resource in resources:
+        resource['metadata']['namespace'] = 'kodex-system'
+    gateway = resources[-1]['spec']['template']
+    container = next(c for c in gateway['spec']['containers'] if c['name'] == 'egress-gateway')
+    digest = next(v['value'] for v in container['env'] if v['name'] == 'EGRESS_GATEWAY_EXPECTED_POLICY_DIGEST')
+    name = 'egress-gateway-policy-' + digest[:12]
+    gateway['metadata']['annotations']['kodex.dev/egress-policy-sha256'] = digest
+    next(v for v in gateway['spec']['volumes'] if v['name'] == 'policy')['configMap']['name'] = name
+    resources.append({'apiVersion': 'v1', 'kind': 'ConfigMap', 'immutable': True,
+                      'metadata': {'name': name, 'namespace': 'kodex-system'},
+                      'data': {'policy.json': (egress / 'policy.json').read_text()}})
+    for kind in ('mail', 'integration'):
+        projection = egress / kind
+        resources.append(json.loads((projection / (kind + '-configmap.json')).read_text()))
+        patch = json.loads((projection / (kind + '-deployment-patch.json')).read_text())['spec']['template']
+        gateway['metadata']['annotations'].update(patch['metadata']['annotations'])
+        container['env'].extend(patch['spec']['containers'][0]['env'])
+        gateway['spec']['volumes'].extend(patch['spec']['volumes'])
+    resources.extend([
+        MODULE.yaml.safe_load((base / 'email-bridge/runtime.yaml').read_text()),
+        next(MODULE.yaml.safe_load_all((base / 'control-plane/email-projection.yaml').read_text())),
+    ])
+    return resources, digest
+
+
+def live_egress_fixture():
+    # Политики и Deployment на следующем пользовательском поколении, с действующими pins.
+    import native_integration_egress as native
+
+    resources, digest = deployment_fixture()
+    egress = ROOT / 'deploy/k8s/base/egress-gateway'
+    template, container = native.container(resources, 'egress-gateway')
+    for kind, sequence, host, port in (('mail', 'configurationRevision', 'mail.example.com', 465),
+                                       ('integration', 'generation', 'integration.example.com', 443)):
+        projection = next(item for item in resources if kind + '-policy.json' in item.get('data', {}))
+        key = kind + '-policy.json'
+        policy = json.loads(projection['data'][key])
+        policy[sequence] = 7
+        destination = {'hostname': host, 'port': port, 'addresses': ['8.8.8.8']}
+        if kind == 'mail':
+            destination = {'hostname': host, 'port': port, 'protocol': 'smtp', 'tlsMode': 'implicit',
+                           'addresses': ['8.8.8.8']}
+            policy['configurationDigest'] = '7' * 64
+            template['metadata']['annotations']['kodex.dev/mail-configuration-revision'] = '7'
+            template['metadata']['annotations']['kodex.dev/mail-configuration-digest'] = policy['configurationDigest']
+        else:
+            policy['sourceDigest'] = hashlib.sha256(json.dumps([host], separators=(',', ':')).encode()).hexdigest()
+            template['metadata']['annotations']['kodex.dev/integration-egress-generation'] = '7'
+            template['metadata']['annotations']['kodex.dev/integration-egress-source-digest'] = policy['sourceDigest']
+        policy['destinations'] = [destination]
+        raw = json.dumps(policy, separators=(',', ':'))
+        projection['data'][key] = raw
+        checksum = hashlib.sha256(raw.encode()).hexdigest()
+        name = f'egress-gateway-{kind}-' + checksum[:24]
+        projection['metadata']['name'] = name
+        entry = next(item for item in container['env'] if item['name'] == f'EGRESS_GATEWAY_{kind.upper()}_POLICY_DIGEST')
+        entry['value'] = checksum
+        volume = next(item for item in template['spec']['volumes'] if item['name'] == kind + '-policy')
+        volume['configMap']['name'] = name
+        network = json.loads((egress / kind / f'{kind}-networkpolicy.json').read_text())
+        network['spec']['egress'] = [{'to': [{'ipBlock': {'cidr': '8.8.8.8/32'}}],
+                                     'ports': [{'protocol': 'TCP', 'port': port}]}]
+        resources.append(network)
+
+    resources.append({'apiVersion': 'v1', 'kind': 'ConfigMap', 'immutable': True,
+                      'metadata': {'name': 'egress-gateway-telegram-policy', 'namespace': 'kodex-system'},
+                      'data': {'policy.json': (egress / 'telegram-policy.json').read_text()}})
+    native_document = {'schema': native.SCHEMA, 'generation': 5, 'gateway_policy_digest': digest,
+                       'destinations': [{'hostname': 'gitlab.example.invalid', 'port': 443, 'address_cidrs': ['10.77.0.4/32']}]}
+    return native.transform(resources, native_document), digest
 
 
 class ModelProviderTests(unittest.TestCase):
@@ -59,9 +364,9 @@ class ModelProviderTests(unittest.TestCase):
             self.assertEqual(result['source_revision'], 'b' * 40)
             self.assertEqual(result['default_provider'], base['default_provider'])
             self.assertEqual(result['default_model'], base['default_model'])
-            self.assertEqual(result['providers'][:2], [{**provider, 'source_revision': 'b' * 40}
-                                                      for provider in base['providers']])
+            self.assertEqual(result['providers'][:2], base['providers'])
             self.assertEqual(result['providers'][2]['provider_id'], 'zai-coding-plan')
+            self.assertEqual(result['providers'][2]['source_revision'], 'b' * 40)
             self.assertEqual(config.read_text(), original)
             self.assertEqual(output.stat().st_mode & 0o777, 0o600)
 
@@ -77,9 +382,68 @@ class ModelProviderTests(unittest.TestCase):
         preset = MODULE.zai_coding_plan('b' * 40, ['192.0.2.6/32'], 'glm-5.3')
         extended = MODULE.extend_with_zai_coding_plan(base, preset, False)
         self.assertEqual(MODULE.extend_with_zai_coding_plan(extended, preset, False), extended)
+        same_route = MODULE.zai_coding_plan('c' * 40, ['192.0.2.6/32'], 'glm-5.3')
+        next_catalog = MODULE.extend_with_zai_coding_plan(extended, same_route, False)
+        self.assertEqual(next_catalog['providers'], extended['providers'])
+        self.assertEqual(next_catalog['source_revision'], 'c' * 40)
         changed_egress = MODULE.zai_coding_plan('c' * 40, ['192.0.2.7/32'], 'glm-5.3')
         with self.assertRaises(ValueError):
             MODULE.extend_with_zai_coding_plan(extended, changed_egress, False)
+
+    def test_exact_chat_and_responses_reasoning_effort_policy(self):
+        value = fixture()
+        provider = value['providers'][0]
+        provider['api'] = 'CHAT_COMPLETIONS'
+        policy = dict(allowed_efforts=['low', 'high'], default_effort='high')
+        provider['models'][0]['reasoning_effort'] = policy
+        self.assertEqual(MODULE.validate_configuration(value), value)
+
+        policy['default_effort'] = 'medium'
+        with self.assertRaises(ValueError):
+            MODULE.validate_configuration(value)
+        policy['default_effort'] = 'high'
+        provider['api'] = 'RESPONSES'
+        policy.update(allowed_efforts=['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], default_effort='none')
+        self.assertEqual(MODULE.validate_configuration(value), value)
+        for api in ('CHAT_COMPLETIONS', 'MESSAGES', None):
+            with self.subTest(api=api):
+                if api is None:
+                    del provider['api']
+                else:
+                    provider['api'] = api
+                with self.assertRaises(ValueError):
+                    MODULE.validate_configuration(value)
+        provider['api'] = 'RESPONSES'
+        policy.update(allowed_efforts=['adaptive'], default_effort='adaptive')
+        with self.assertRaises(MODULE.jsonschema.ValidationError):
+            MODULE.validate_configuration(value)
+
+    def test_exact_messages_thinking_budget(self):
+        value = fixture()
+        provider = value['providers'][0]
+        provider['api'] = 'MESSAGES'
+        model = provider['models'][0]
+        model.update(maximum_output_tokens=4096, thinking_budget_tokens=2048)
+        self.assertEqual(MODULE.validate_configuration(value), value)
+        for invalid in (False, None, 1023, 16001, 1024.5):
+            with self.subTest(budget=invalid):
+                model['thinking_budget_tokens'] = invalid
+                with self.assertRaises(MODULE.jsonschema.ValidationError):
+                    MODULE.validate_configuration(value)
+        for invalid in (1024.0, 2049):
+            with self.subTest(budget=invalid):
+                model['thinking_budget_tokens'] = invalid
+                with self.assertRaises(ValueError):
+                    MODULE.validate_configuration(value)
+        model['thinking_budget_tokens'] = 1024
+        for api in ('RESPONSES', 'CHAT_COMPLETIONS', None):
+            with self.subTest(api=api):
+                if api is None:
+                    del provider['api']
+                else:
+                    provider['api'] = api
+                with self.assertRaises(ValueError):
+                    MODULE.validate_configuration(value)
 
     def assert_role_catalog_authority(self, resources, expected_component):
         deployment = next(item for item in resources if item['kind'] == 'Deployment' and item['metadata']['name'] == 'control-plane')
@@ -158,7 +522,8 @@ class ModelProviderTests(unittest.TestCase):
                 lambda c: c.update(default_provider='opencode-missing'),
                 lambda c: c.update(default_model='missing-model'),
                 lambda c: c['providers'][1].update(provider_id=c['providers'][0]['provider_id']),
-                lambda c: c['providers'][1].update(source_revision='b' * 40),
+                lambda c: c.update(source_revision='invalid'),
+                lambda c: c['providers'][1].update(source_revision='invalid'),
                 lambda c: c['providers'][1].update(base_url=c['providers'][0]['base_url']),
                 lambda c: c.update(unregistered=True),
             ):
@@ -201,6 +566,133 @@ class ModelProviderTests(unittest.TestCase):
                 '--output',str(directory/'render.yaml'),'--public-host','console.example.invalid','--public-origin','https://console.example.invalid','--model-provider-configuration',str(config),'--model-provider-default-model','vendor/model-v1'],capture_output=True,timeout=15)
             self.assertNotEqual(value.returncode,0)
             self.assertIn(b'OpenCode requires a matching role-base runtime profile',value.stderr)
+
+    def test_model_catalog_update_preserves_live_base_and_all_egress_projections(self):
+        import native_integration_egress as native
+
+        resources, base_digest = live_egress_fixture()
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / 'release.yaml'
+            output.write_text(MODULE.yaml.safe_dump_all(resources))
+            old_catalog = fixture()
+            MODULE.render(old_catalog, output, '')
+            predecessor = output.read_bytes()
+            MODULE.render(old_catalog, output, '')
+            self.assertEqual(predecessor, output.read_bytes())
+
+            preset = MODULE.zai_coding_plan('b' * 40, ['8.8.4.4/32'], 'glm-5.3')
+            catalog = MODULE.extend_with_zai_coding_plan(old_catalog, preset, False)
+            MODULE.render(catalog, output, '')
+            rendered = list(MODULE.yaml.safe_load_all(output.read_text()))
+            self.assertEqual(native.check(rendered), native.check(resources))
+            configmaps = [item for item in rendered if item['kind'] == 'ConfigMap'
+                          and item['metadata']['name'].startswith('kodex-model-provider-')]
+            self.assertEqual(len(configmaps), 1)
+            configmap = configmaps[0]
+            raw = configmap['data']['provider.json']
+            checksum = hashlib.sha256(raw.encode('utf-8')).hexdigest()
+            self.assertEqual(json.loads(raw), catalog)
+            self.assertEqual(configmap['metadata']['name'], 'kodex-model-provider-' + checksum[:16])
+            self.assertTrue(configmap['immutable'])
+            for identity in ('control-plane', 'secret-broker', 'egress-gateway'):
+                template = native.selected(rendered, 'Deployment', identity)['spec']['template']
+                pod = template['spec']
+                container = next(item for item in pod['containers'] if item['name'] == identity)
+                env = {item['name']: item.get('value') for item in container['env']}
+                path = '/var/run/config/kodex/model-provider'
+                prefix = identity.upper().replace('-', '_')
+                self.assertEqual(env[prefix + '_MODEL_PROVIDER_CONFIGURATION_FILE'], path + '/provider.json')
+                self.assertIn({'name': 'model-provider', 'mountPath': path, 'readOnly': True}, container['volumeMounts'])
+                self.assertIn({'name': 'model-provider', 'configMap': {'name': configmap['metadata']['name'],
+                                                                     'defaultMode': 0o444}}, pod['volumes'])
+                if identity == 'egress-gateway':
+                    self.assertEqual(env['EGRESS_GATEWAY_MODEL_PROVIDER_CONFIGURATION_SHA256'], checksum)
+                    self.assertEqual(env['EGRESS_GATEWAY_EXPECTED_POLICY_DIGEST'], base_digest)
+                    self.assertEqual(template['metadata']['annotations']['kodex.dev/egress-policy-sha256'], base_digest)
+                container['env'] = [item for item in container['env'] if '_MODEL_PROVIDER_CONFIGURATION_' not in item['name']]
+                container['volumeMounts'] = [item for item in container['volumeMounts'] if item['name'] != 'model-provider']
+                pod['volumes'] = [item for item in pod['volumes'] if item['name'] != 'model-provider']
+
+            rendered.remove(configmap)
+            self.assertEqual(rendered, resources)
+
+    def test_model_catalog_refuses_embedded_base_policy_without_rewriting(self):
+        import native_integration_egress as native
+
+        resources, digest = deployment_fixture()
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / 'release.yaml'
+            for field, value in (('modelProvider', None), ('modelProviderCatalog', fixture())):
+                with self.subTest(field=field):
+                    occupied = copy.deepcopy(resources)
+                    base = native.selected(occupied, 'ConfigMap', 'egress-gateway-policy-' + digest[:12])
+                    policy = json.loads(base['data']['policy.json'])
+                    policy['spec'][field] = value
+                    base['data']['policy.json'] = json.dumps(policy)
+                    output.write_text(MODULE.yaml.safe_dump_all(occupied))
+                    before = output.read_bytes()
+                    with self.assertRaisesRegex(ValueError, 'requires an approved base policy upgrade'):
+                        MODULE.render(fixture(), output, '')
+                    self.assertEqual(output.read_bytes(), before)
+
+    def test_isolated_installation_checks_the_exact_live_base_for_configured_and_deferred_targets(self):
+        import native_integration_egress as native
+
+        resources, digest = deployment_fixture()
+        installed_gateway = copy.deepcopy(native.selected(resources, 'Deployment', 'egress-gateway'))
+        del installed_gateway['metadata']['annotations']['kodex.dev/model-provider-catalog-delivery']
+        base_name = 'egress-gateway-policy-' + digest[:12]
+        installed_base = copy.deepcopy(native.selected(resources, 'ConfigMap', base_name))
+        for item in (installed_gateway, installed_base):
+            item['metadata'].update(uid='5a1f9864-a789-40bd-8448-4efb72c67277', resourceVersion='7')
+        embedded = copy.deepcopy(installed_base)
+        policy = json.loads(embedded['data']['policy.json'])
+        policy['spec']['modelProviderCatalog'] = fixture()
+        embedded['data']['policy.json'] = json.dumps(policy)
+
+        def result(resource):
+            raw = b'' if resource is None else json.dumps(resource).encode()
+            return subprocess.CompletedProcess(['kubectl'], 0, stdout=raw, stderr=b'')
+
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / 'release.yaml'
+            for configured in (False, True):
+                profile = {'apiVersion': 'v1', 'kind': 'ConfigMap',
+                           'metadata': {'name': 'kodex-installation-profile', 'namespace': 'kodex-system'},
+                           'data': {'profile.json': json.dumps({'model_provider': 'configured' if configured else 'deferred'})}}
+                output.write_text(MODULE.yaml.safe_dump_all([*resources, profile]))
+                if configured:
+                    MODULE.render(fixture(), output, '')
+                with self.subTest(configured=configured), patch.object(MODULE.subprocess, 'run',
+                        side_effect=[result(installed_gateway), result(embedded)]) as kube:
+                    with self.assertRaises(MODULE.EmbeddedModelProviderPolicy):
+                        MODULE.check_installation(output, 'synthetic-context', '/synthetic/kubeconfig')
+                    self.assertEqual(kube.call_count, 2)
+                    for call, resource in zip(kube.call_args_list, ('deployment.apps/egress-gateway', 'configmap/' + base_name)):
+                        self.assertEqual(call.args[0], ['kubectl', '--kubeconfig', '/synthetic/kubeconfig',
+                                                       '--context', 'synthetic-context', '--namespace',
+                                                       'kodex-system', '--request-timeout=12s', 'get', resource,
+                                                       '--ignore-not-found', '-o', 'json'])
+                        self.assertTrue(call.kwargs['check'])
+                with patch.object(MODULE.subprocess, 'run', side_effect=[result(installed_gateway), result(installed_base)]):
+                    MODULE.check_installation(output, 'synthetic-context')
+                with patch.object(MODULE.subprocess, 'run', side_effect=[result(installed_gateway), result(None)]):
+                    with self.assertRaisesRegex(ValueError, 'base egress policy is absent'):
+                        MODULE.check_installation(output, 'synthetic-context')
+                with patch.object(MODULE.subprocess, 'run', return_value=result(None)) as kube:
+                    MODULE.check_installation(output, 'synthetic-context')
+                    self.assertEqual(kube.call_count, 1)
+                with patch.object(MODULE.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, ['kubectl'])):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        MODULE.check_installation(output, 'synthetic-context')
+
+            old_render = copy.deepcopy(resources)
+            old_gateway = native.selected(old_render, 'Deployment', 'egress-gateway')
+            del old_gateway['metadata']['annotations']['kodex.dev/model-provider-catalog-delivery']
+            output.write_text(MODULE.yaml.safe_dump_all(old_render))
+            with patch.object(MODULE.subprocess, 'run') as kube:
+                MODULE.check_installation(output, 'synthetic-context')
+                kube.assert_not_called()
 
     def test_complete_optional_render_binds_images_provider_and_egress(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -247,17 +739,25 @@ class ModelProviderTests(unittest.TestCase):
             self.assertEqual(json.loads(projections[0]['data']['provider.json']), catalog)
             self.assertTrue(projections[0]['immutable'])
             self.assertTrue(all(item['metadata'].get('labels',{}).get('app.kubernetes.io/part-of')=='kodex' for item in resources if item['kind']!='Secret'))
-            for identity in ('control-plane', 'secret-broker'):
+            raw_catalog = projections[0]['data']['provider.json']
+            catalog_digest = hashlib.sha256(raw_catalog.encode('utf-8')).hexdigest()
+            self.assertEqual(projections[0]['metadata']['name'], 'kodex-model-provider-' + catalog_digest[:16])
+            for identity in ('control-plane', 'secret-broker', 'egress-gateway'):
                 deployment = next(item for item in resources if item['kind'] == 'Deployment' and item['metadata']['name'] == identity)
                 pod = deployment['spec']['template']['spec']
                 container = next(item for item in pod['containers'] if item['name'] == identity)
                 env = {item['name']: item.get('value') for item in container['env']}
-                self.assertIn(identity.upper().replace('-', '_') + '_MODEL_PROVIDER_CONFIGURATION_FILE', env)
-                self.assertTrue(any(item.get('configMap', {}).get('name') == projections[0]['metadata']['name'] for item in pod['volumes']))
+                self.assertEqual(env[identity.upper().replace('-', '_') + '_MODEL_PROVIDER_CONFIGURATION_FILE'],
+                                 '/var/run/config/kodex/model-provider/provider.json')
+                self.assertIn({'name': 'model-provider', 'configMap': {'name': projections[0]['metadata']['name'],
+                                                                     'defaultMode': 0o444}}, pod['volumes'])
+                if identity == 'egress-gateway':
+                    self.assertEqual(env['EGRESS_GATEWAY_MODEL_PROVIDER_CONFIGURATION_SHA256'], catalog_digest)
             policy = next(json.loads(item['data']['policy.json']) for item in resources if item['kind'] == 'ConfigMap' and item['metadata']['name'].startswith('egress-gateway-policy-'))
-            self.assertEqual(policy['spec']['modelProviderCatalog'], catalog)
-            for host in ('gateway.example.invalid', 'second.example.invalid', 'api.z.ai',
-                         'ghcr.io', 'pkg-containers.githubusercontent.com'):
+            self.assertNotIn('modelProviderCatalog', policy['spec'])
+            for host in ('gateway.example.invalid', 'second.example.invalid', 'api.z.ai'):
+                self.assertNotIn({'hostname': host, 'port': 443}, policy['spec']['destinations'])
+            for host in ('ghcr.io', 'pkg-containers.githubusercontent.com'):
                 self.assertIn({'hostname': host, 'port': 443}, policy['spec']['destinations'])
             from referencing import Registry, Resource
             import jsonschema

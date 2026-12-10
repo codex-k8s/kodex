@@ -22,7 +22,7 @@ const maximumCatalogAssetBytes = 16 << 20
 
 // upstreamSchemaSourceSHA256 identifies the inspected upstream TypeScript schema source; it is provenance rather than a claim that the upstream API was validated against Zod.
 // upstreamSchemaSourceSHA256 обозначает проверенный исходник TypeScript schema upstream; это provenance, а не заявление о проверке upstream API через Zod.
-const upstreamSchemaSourceSHA256 = "311d8d6fd567011417344ca66ea0e823564044673acdc16702070025e442deb5"
+const upstreamSchemaSourceSHA256 = "5b1d82ebc84db1360c366ca4af68b9d0cf3b6fc97be21dcd15ad71ff338e0cf8"
 
 // readCatalogAsset rejects oversized or nonregular files before reading immutable local asset bytes.
 // readCatalogAsset отклоняет слишком большие и не обычные файлы до чтения immutable local assets.
@@ -105,6 +105,9 @@ func validateCatalogRecords(records []entity.ModelDiscoveryRecord) error {
 			}
 			protocols[api.Protocol] = true
 		}
+		if !validDiscoveryDetails(record.Details, record.Reasoning, protocols) {
+			return ErrCatalog
+		}
 		for _, effort := range record.ReasoningEfforts {
 			if len(effort) > 32 {
 				return ErrCatalog
@@ -144,6 +147,34 @@ func validateCatalogRecords(records []entity.ModelDiscoveryRecord) error {
 		}
 	}
 	return nil
+}
+
+// validDiscoveryDetails verifies snapshot relationships that are not expressed by JSON Schema.
+// validDiscoveryDetails проверяет связи в снимке, которые не выражены JSON Schema.
+func validDiscoveryDetails(details *entity.ModelDiscoveryDetails, reasoning string, protocols map[string]bool) bool {
+	if details == nil {
+		return true
+	}
+	if details.RecommendedAPI != "" && !protocols[details.RecommendedAPI] ||
+		len(details.CanonicalID) > 512 || strings.ContainsAny(details.CanonicalID, "\x00\r\n\t") ||
+		reasoning != "SUPPORTED" && (details.ReasoningBudgetMin != nil || details.ReasoningBudgetMax != nil) ||
+		details.ReasoningBudgetMin != nil && details.ReasoningBudgetMax != nil && *details.ReasoningBudgetMin > *details.ReasoningBudgetMax {
+		return false
+	}
+	if details.PricingKind == "METERED" && len(details.Tariffs) == 0 ||
+		(details.PricingKind == "UNKNOWN" || details.PricingKind == "SUBSCRIPTION") && len(details.Tariffs) != 0 {
+		return false
+	}
+	seen := make(map[[5]string]bool, len(details.Tariffs))
+	for _, tariff := range details.Tariffs {
+		key := [5]string{tariff.Direction, tariff.Modality, tariff.Unit, tariff.Cache, tariff.TTL}
+		cache := strings.HasPrefix(tariff.Direction, "CACHE_")
+		if seen[key] || cache != (tariff.Cache != "") || tariff.TTL != "" && tariff.Direction != "CACHE_WRITE" {
+			return false
+		}
+		seen[key] = true
+	}
+	return true
 }
 
 // loadCatalogAssets publishes no partial model on any malformed manifest, schema, hash, compressed stream, record or overlay; custom overrides may replace one upstream identity only after each input set is independently unique.

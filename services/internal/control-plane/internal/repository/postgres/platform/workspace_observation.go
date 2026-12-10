@@ -40,6 +40,10 @@ var (
 	// queryWorkspaceObservationReleased допускает checkpoint work после подтверждённого исчезновения Pod.
 	//go:embed sql/workspace_observation__released.sql
 	queryWorkspaceObservationReleased string
+	// queryWorkspaceObservationRetirePreMainNative releases only the exact stopped native writer.
+	// queryWorkspaceObservationRetirePreMainNative освобождает только точного остановленного native writer.
+	//go:embed sql/workspace_observation__retire_pre_main_native.sql
+	queryWorkspaceObservationRetirePreMainNative string
 	// queryWorkspaceObservationReceipt retains semantic stopped-writer replay beyond generic request TTL.
 	// queryWorkspaceObservationReceipt сохраняет semantic stopped-writer replay дольше generic request TTL.
 	//go:embed sql/workspace_observation__receipt.sql
@@ -113,6 +117,7 @@ func readWorkspaceObservationLease(ctx context.Context, tx pgx.Tx, current scope
 		return result, errs.ErrConflict
 	}
 	input.Mode, input.AssistantScope = runtimecontract.RunnerModeTurn, runtimecontract.AssistantScopeNone
+	input.Provider = stringMap(snapshot, "runtimeProvider")
 	input.LeaseRef, input.LeaseFence, input.LeaseGeneration = payload.LeaseRef, payload.Fence, payload.Generation
 	input.ExecutionBindingDigest = payload.ExecutionBindingDigest
 	input.RoleRuntimeContractRevision = uint64(runtimeRevisionMapInt64(snapshot, "roleRuntimeContractRevision"))
@@ -376,10 +381,12 @@ func workspaceObservationCurrentReadback(locked workspaceObservationLease, paylo
 	return result, nil
 }
 
-// observeWorkspaceReleased commits absence only for the already-known same positively joined writer.
-// Its immutable receipt is replayable after later generations, without opening their current authority.
-// observeWorkspaceReleased фиксирует отсутствие лишь для уже известного same positively joined writer.
-// Immutable receipt доступна после новых generations без открытия их current authority.
+// observeWorkspaceReleased commits absence for the same positively joined writer. A terminal
+// pre-main OpenCode writer is retired in that transaction without changing its saved checkpoint.
+// Its immutable receipt can be replayed after later generations without affecting their authority.
+// observeWorkspaceReleased фиксирует отсутствие того же остановленного писателя. Остановленный до
+// main OpenCode writer с закрытой арендой освобождается в той же транзакции с сохранением снимка.
+// Неизменяемый результат можно перечитать после смены поколения без влияния на нового писателя.
 func (repository *Repository) observeWorkspaceReleased(ctx context.Context, tx pgx.Tx, current scope, locked workspaceObservationLease) (commandOutcome, error) {
 	ack, err := runtimecontract.DecodeWorkspaceWriterAcknowledgement([]byte(locked.ackRaw))
 	joined, joinErr := runtimecontract.DecodeWorkspaceQuiescence([]byte(locked.joinRaw))
@@ -388,10 +395,25 @@ func (repository *Repository) observeWorkspaceReleased(ctx context.Context, tx p
 		return commandOutcome{}, errs.ErrForbidden
 	}
 	if !locked.writerReleased {
-		var version int64
-		if err := tx.QueryRow(ctx, queryWorkspaceObservationReleased, pgx.StrictNamedArgs{"organization_id": current.organizationID, "workspace_id": locked.storageID,
-			"workspace_generation": locked.storageGeneration, "version": locked.storageVersion, "lease_id": locked.leaseID, "ack": locked.ackRaw, "record": locked.joinRaw}).Scan(&version); err != nil {
+		retireNative := joined.StoppedBeforeMain && locked.input.Provider == "opencode"
+		if retireNative && !contains([]string{"COMPLETED", "CANCELLED", "EXPIRED"}, locked.leaseState) {
 			return commandOutcome{}, errs.ErrConflict
+		}
+		var version int64
+		args := pgx.StrictNamedArgs{"organization_id": current.organizationID, "workspace_id": locked.storageID,
+			"workspace_generation": locked.storageGeneration, "version": locked.storageVersion, "lease_id": locked.leaseID, "ack": locked.ackRaw, "record": locked.joinRaw}
+		if err := tx.QueryRow(ctx, queryWorkspaceObservationReleased, args).Scan(&version); err != nil {
+			return commandOutcome{}, errs.ErrConflict
+		}
+		if retireNative {
+			args["version"] = version
+			var safeToRelease bool
+			if err := tx.QueryRow(ctx, queryWorkspaceObservationRetirePreMainNative, args).Scan(&safeToRelease); err != nil {
+				return commandOutcome{}, errs.ErrUnavailable
+			}
+			if !safeToRelease {
+				return commandOutcome{}, errs.ErrConflict
+			}
 		}
 		locked.writerReleased = true
 	}

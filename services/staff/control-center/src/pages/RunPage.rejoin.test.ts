@@ -24,7 +24,7 @@ const api = vi.hoisted(() => ({
   listOwnerGates: vi.fn(),
 }));
 const streams = vi.hoisted(() => ({
-  state: {},
+  state: {} as Record<string, { state: string; problemCode?: string }>,
   platformState: { state: "live" },
   platformSequence: 0,
   openRun: vi.fn(),
@@ -96,6 +96,7 @@ function workspace(version = 1): RunWorkspace {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  streams.state = {};
   selectProjectRef(projectRef);
   vi.stubGlobal("window", {
     setTimeout,
@@ -256,6 +257,24 @@ describe("Восстановление точного Run route", () => {
     );
   });
 
+  it("обновляет текущий запуск без сброса задержки повтора подписки", async () => {
+    const { platform, state } = await mount();
+    api.getRunGraph.mockResolvedValue({
+      data: workspace(2),
+      response: new Response(null, { status: 200 }),
+    });
+    streams.state[runRef] = {
+      state: "recovering",
+      problemCode: "RUN_UNAVAILABLE",
+    };
+    platform.clearRunReadinessSnapshot(runRef);
+    expect(state.hasAuthoritativeSnapshot.value).toBe(false);
+    await vi.waitFor(() => expect(state.run.value?.version).toBe(2));
+    expect(api.getRunGraph).toHaveBeenCalledTimes(2);
+    expect(streams.closeRun).not.toHaveBeenCalled();
+    expect(streams.openRun).toHaveBeenCalledTimes(1);
+  });
+
   it("возвращает прежний route после нового owner bootstrap и fresh readback", async () => {
     const { platform, router, state, path } = await mount();
     platform.clearOwnerState();
@@ -273,7 +292,7 @@ describe("Восстановление точного Run route", () => {
   });
 
   it.each([403, 404])(
-    "после потери cache показывает authoritative %s и не повторяет чтение бесконечно",
+    "закрывает подписку после подтверждённого HTTP %s",
     async (status) => {
       const { platform, state } = await mount();
       api.getRunGraph.mockResolvedValue({
@@ -284,7 +303,11 @@ describe("Восстановление точного Run route", () => {
         },
         response: new Response(null, { status }),
       });
-      platform.applyRealtimeAvailability([], projectRef);
+      streams.state[runRef] = {
+        state: "recovering",
+        problemCode: "RUN_UNAVAILABLE",
+      };
+      platform.clearRunReadinessSnapshot(runRef);
       await vi.waitFor(() =>
         expect(state.fatalLoadProblem.value?.status).toBe(status),
       );
@@ -292,7 +315,9 @@ describe("Восстановление точного Run route", () => {
       expect(state.run.value).toBeUndefined();
       expect(state.hasAuthoritativeSnapshot.value).toBe(false);
       expect(api.getRunGraph).toHaveBeenCalledTimes(2);
-      expect(streams.closeRun).toHaveBeenCalledWith(runRef);
+      await vi.waitFor(() =>
+        expect(streams.closeRun).toHaveBeenCalledWith(runRef),
+      );
       expect(streams.openRun).toHaveBeenCalledTimes(1);
     },
   );

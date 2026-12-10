@@ -7,31 +7,24 @@ import (
 	"unicode/utf8"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// validSkillManifestPath permits bounded normalized relative paths with approved
-// document/image suffixes, no hidden/space-padded components or traversal syntax.
-// The root entry name is case-sensitive SKILL.md; no file is opened by this check.
-// validSkillManifestPath допускает ограниченные нормализованные относительные
-// пути документов/изображений без hidden/space-padded частей и traversal.
-// Имя корневого входа — точное SKILL.md; эта проверка не открывает файлы.
+// validSkillManifestPath applies canonical bundle-relative path rules, then permits the owner's
+// document and image extensions and Bash sources under the exact scripts directory.
+// validSkillManifestPath применяет правила канонических относительных путей и разрешает
+// расширения документов и изображений владельца, а также исходники Bash в точном каталоге scripts.
 func validSkillManifestPath(value string) bool {
-	if value == "" || len(value) > 240 || !utf8.ValidString(value) || value == "." || strings.ContainsAny(value, "\\:\x00\r\n") || strings.HasPrefix(value, "/") || strings.HasPrefix(value, "../") || value == ".." || path.Clean(value) != value {
+	if !runtimecontract.ValidSkillPath(value) {
 		return false
-	}
-	for _, part := range strings.Split(value, "/") {
-		if strings.TrimSpace(part) != part || strings.HasPrefix(part, ".") {
-			return false
-		}
-	}
-	if strings.EqualFold(value, "SKILL.md") {
-		return value == "SKILL.md"
 	}
 	switch strings.ToLower(path.Ext(value)) {
 	case ".md", ".txt", ".json", ".csv", ".png", ".jpg", ".jpeg", ".webp":
 		return true
+	case ".sh":
+		return strings.HasPrefix(value, "scripts/")
 	default:
 		return false
 	}
@@ -46,7 +39,7 @@ func validSkillManifestPath(value string) bool {
 // регистра. Корневой SKILL.md обязателен; scan/provenance не принимаются
 // как редактируемые поля и здесь не выдумываются.
 func skillSpecificationInput(value generated.SkillBundleSpecification) (*controlplanev1.SkillBundleSpecification, bool) {
-	if strings.TrimSpace(value.Name) == "" || utf8.RuneCountInString(value.Name) > 160 || utf8.RuneCountInString(value.Description) > 2000 || !utf8.ValidString(value.Name+value.Description) || strings.ContainsRune(value.Name+value.Description, 0) || len(value.Files) == 0 || len(value.Files) > 128 {
+	if strings.TrimSpace(value.Name) == "" || utf8.RuneCountInString(value.Name) > 160 || utf8.RuneCountInString(value.Description) > 2000 || !utf8.ValidString(value.Name+value.Description) || strings.ContainsRune(value.Name+value.Description, 0) || len(value.Files) == 0 || len(value.Files) > runtimecontract.MaximumSkillFiles {
 		return nil, false
 	}
 	result := &controlplanev1.SkillBundleSpecification{Name: value.Name, Description: value.Description}

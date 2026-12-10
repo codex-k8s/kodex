@@ -231,6 +231,9 @@ onBeforeUnmount(() => {
         <Plus :size="18" />{{ $t("contextResources.addManifest") }}
       </button>
     </template>
+    <p v-if="mode === 'FILES'" class="secondary-text">
+      {{ $t("contextResources.skillScriptImportHint") }}
+    </p>
     <div class="skill-import-actions">
       <button
         class="button"

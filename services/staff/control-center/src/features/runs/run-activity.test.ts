@@ -69,6 +69,7 @@ it("скрывает в чате успешные служебные опера�
     "propose_run_metadata",
     "delegate_agent",
     "get_execution_snapshot",
+    "get_workspace_policy",
   ]) {
     const operation = { ...receipt, toolCall: { ...metadata, tool } };
     expect(ordinaryChatItem(operation), tool).toBe(false);

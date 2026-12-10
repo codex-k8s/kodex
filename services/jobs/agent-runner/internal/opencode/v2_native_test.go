@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,6 +21,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 )
 
 // v2BinarySHA256 is the executable extracted from the official v2.4.6 Linux x64 baseline archive.
@@ -57,6 +60,13 @@ func startV2Fixture(t *testing.T, binary, home, location, modelURL string, confi
 // startV2FixtureWithData оставляет SQLite независимой от credentials и временного HOME.
 func startV2FixtureWithData(t *testing.T, binary, home, location, dataRoot, modelURL string, configure ...func(map[string]any)) *Server {
 	t.Helper()
+	return startV2FixtureWithEnvironment(t, binary, home, location, dataRoot, modelURL, nil, configure...)
+}
+
+// startV2FixtureWithEnvironment adds explicit synthetic callback hooks without inheriting ambient credentials.
+// startV2FixtureWithEnvironment добавляет явные синтетические callback-маршруты без унаследованных реквизитов.
+func startV2FixtureWithEnvironment(t *testing.T, binary, home, location, dataRoot, modelURL string, extraEnvironment []string, configure ...func(map[string]any)) *Server {
+	t.Helper()
 	if err := os.Chmod(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +78,18 @@ func startV2FixtureWithData(t *testing.T, binary, home, location, dataRoot, mode
 	instructions := filepath.Join(home, "current-instructions.md")
 	if _, err := os.Lstat(instructions); os.IsNotExist(err) {
 		if _, err := InstallCurrentInstructions(home, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	memory := filepath.Join(home, "current-memory.txt")
+	if _, err := os.Lstat(memory); os.IsNotExist(err) {
+		if _, err := InstallCurrentMemory(home, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skills := filepath.Join(home, "current-skills.json")
+	if _, err := os.Lstat(skills); os.IsNotExist(err) {
+		if _, err := InstallCurrentSkills(home, "[]"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -121,9 +143,11 @@ func startV2FixtureWithData(t *testing.T, binary, home, location, dataRoot, mode
 		"OPENCODE_DISABLE_MODELS_FETCH=true", "KODEX_MODEL_TRANSPORT=" + string(transport),
 		"KODEX_MCP_PROXY_TOKEN=" + strings.Repeat("a", 64), "KODEX_NATIVE_REVISION=" + strings.Repeat("b", 64),
 		"KODEX_NATIVE_CURRENT_INSTRUCTIONS=" + instructions,
+		"KODEX_NATIVE_CURRENT_MEMORY=" + memory,
+		"KODEX_NATIVE_CURRENT_SKILLS=" + skills,
 		"KODEX_MODEL_FILE_ACCESS_URL=" + modelURL + "/executions/lease_fixture/delivery-access",
 	}
-	server, err := startV2WithData(t.Context(), binary, home, location, dataRoot, environment)
+	server, err := startV2WithData(t.Context(), binary, home, location, dataRoot, append(environment, extraEnvironment...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,6 +259,12 @@ func TestNativeV2DeliveryPersistsAndPreservesImmutableAttachment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("native state checkpoint failed: %v", err)
 	}
+	assertV2CheckpointRejections(t, checkpointPath, checkpoint)
+	select {
+	case <-requests:
+		t.Fatal("an invalid checkpoint caused a model request")
+	default:
+	}
 	replacement := t.TempDir()
 	if err := os.Chmod(replacement, 0o700); err != nil {
 		t.Fatal(err)
@@ -281,6 +311,84 @@ func TestNativeV2DeliveryPersistsAndPreservesImmutableAttachment(t *testing.T) {
 	}
 	if state, err := second.Client.CancelOwnedPending(ctx, sessionID, cancelled.ID, false); err != nil || state != DeliveryAbsent {
 		t.Fatalf("absence after ambiguous custody invented an outcome: state=%s, err=%v", state, err)
+	}
+}
+
+// assertV2CheckpointRejections exercises the runner's SQLite restore using a real, stopped
+// OpenCode checkpoint. Independent faults must leave the destination empty and the source intact.
+// assertV2CheckpointRejections проверяет восстановление SQLite на настоящем снимке остановленного
+// OpenCode. Каждый отказ сохраняет пустую папку назначения и исходные байты.
+func assertV2CheckpointRejections(t *testing.T, source string, checkpoint Checkpoint) {
+	t.Helper()
+	good, err := os.ReadFile(source)
+	if err != nil || len(good) < 2 || good[len(good)-1] != '}' {
+		t.Fatal("fixture did not produce a complete checkpoint")
+	}
+	var state v2State
+	if err := json.Unmarshal(good, &state); err != nil {
+		t.Fatal("fixture checkpoint envelope is invalid")
+	}
+	foreign := state
+	foreign.SessionID = "ses_foreign_fixture"
+	retired := state
+	retired.Version = "1.19.5"
+	damaged := state
+	if len(state.Database) < 100 {
+		t.Fatal("fixture did not produce a SQLite database")
+	}
+	damaged.Database = bytes.Clone(state.Database)
+	damaged.Database[0] ^= 0xff
+	for _, variant := range []struct {
+		name  string
+		body  []byte
+		state *v2State
+		sha   string
+	}{
+		{name: "missing-file", sha: checkpoint.SHA256},
+		{name: "digest-mismatch", body: good, sha: strings.Repeat("0", 64)},
+		{name: "truncated-json-with-matching-digest", body: good[:len(good)-1]},
+		{name: "foreign-session", state: &foreign},
+		{name: "retired-version", state: &retired},
+		{name: "damaged-sqlite", state: &damaged},
+	} {
+		t.Run(variant.name, func(t *testing.T) {
+			caseRoot := t.TempDir()
+			if err := os.Chmod(caseRoot, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			input := filepath.Join(caseRoot, "source.json")
+			destination := filepath.Join(caseRoot, "data")
+			if err := os.Mkdir(destination, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			body, digest := variant.body, variant.sha
+			if variant.state != nil {
+				encoded, err := json.Marshal(variant.state)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body = encoded
+			}
+			if body != nil {
+				if err := os.WriteFile(input, body, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if digest == "" {
+					sha := sha256.Sum256(body)
+					digest = hex.EncodeToString(sha[:])
+				}
+			}
+			if err := RestoreV2StateCheckpoint(destination, input, checkpoint.SessionID, digest); !errors.Is(err, ErrCheckpoint) {
+				t.Fatalf("invalid checkpoint did not fail closed: %v", err)
+			}
+			if contents, err := os.ReadDir(destination); err != nil || len(contents) != 0 {
+				t.Fatal("failed restore left files in the destination")
+			}
+		})
+	}
+	verified, err := os.ReadFile(source)
+	if err != nil || !bytes.Equal(verified, good) {
+		t.Fatal("original checkpoint changed while testing isolated copies")
 	}
 }
 
@@ -561,19 +669,56 @@ func TestNativeV2HardKillPreservesPendingSQLite(t *testing.T) {
 	assertV2Delivery(t, ctx, replacement.Client, sessionID, queued, DeliveryDelivered)
 }
 
-// TestNativeV2CompactionKeepsHistory confirms a real native compaction replaces active model
-// context while stable original message identity remains accessible in the full transcript.
-// TestNativeV2CompactionKeepsHistory проверяет сохранность ID исходного сообщения после сжатия активного контекста.
+// TestNativeV2CompactionKeepsHistory verifies that the native transfer preserves full
+// history and that a replacement process uses the imported summary for its next model call.
+// TestNativeV2CompactionKeepsHistory проверяет сохранность полной истории при переносе
+// и фактическую передачу импортированного резюме модели после замены процесса.
 func TestNativeV2CompactionKeepsHistory(t *testing.T) {
 	binary := qualifiedV2Binary(t)
+	const originalText = "original retained fixture"
+	const summaryText = "fixture persisted compaction summary"
+	const continuationText = "continue after compaction and import"
+	var summaryCalls, continuationCalls atomic.Int32
+	snapshots := make(chan runtimecontract.ModelInputChunk, 6)
 	model := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/model-inputs":
+			var snapshot runtimecontract.ModelInputChunk
+			if json.NewDecoder(io.LimitReader(request.Body, 64<<10)).Decode(&snapshot) != nil || snapshot.Validate() != nil {
+				response.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			select {
+			case snapshots <- snapshot:
+				response.WriteHeader(http.StatusNoContent)
+			default:
+				response.WriteHeader(http.StatusTooManyRequests)
+			}
+			return
+		case "/model-measurements":
+			response.WriteHeader(http.StatusNoContent)
+			return
+		case "/v1/chat/completions":
+		default:
+			response.WriteHeader(http.StatusNotFound)
+			return
+		}
 		body, err := io.ReadAll(io.LimitReader(request.Body, 4<<20))
 		if err != nil {
 			response.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if strings.Contains(string(body), "## Objective") {
-			writeV2FixtureText(response, "## Objective\nFixture summary")
+		wire := string(body)
+		if strings.Contains(wire, continuationText) {
+			continuationCalls.Add(1)
+			if !strings.Contains(wire, summaryText) || strings.Contains(wire, originalText) {
+				t.Error("continuation did not use only the imported compacted context")
+				response.WriteHeader(http.StatusBadRequest)
+				return
+			}
+		} else if strings.Contains(wire, "## Objective") {
+			summaryCalls.Add(1)
+			writeV2FixtureText(response, "## Objective\n"+summaryText)
 			return
 		}
 		writeV2FixtureReply(response)
@@ -582,11 +727,13 @@ func TestNativeV2CompactionKeepsHistory(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	home := t.TempDir()
-	server := startV2Fixture(t, binary, home, home, model.URL+"/v1", func(config map[string]any) {
-		config["compaction"] = map[string]any{"auto": false, "background": false, "keep": 0}
-	})
+	configure := func(config map[string]any) {
+		config["compaction"] = map[string]any{"auto": false, "background": false, "keep": map[string]int{"tokens": 0}}
+	}
+	measurementEnv := []string{"KODEX_MODEL_MEASUREMENT_URL=" + model.URL + "/model-measurements"}
+	server := startV2FixtureWithEnvironment(t, binary, home, home, filepath.Join(home, "data"), model.URL+"/v1", measurementEnv, configure)
 	sessionID := newV2FixtureSession(t, ctx, server.Client)
-	original := Input{ID: "msg_compactioninitial", Text: "original retained fixture", Delivery: DeliverySteer}
+	original := Input{ID: "msg_compactioninitial", Text: originalText, Delivery: DeliverySteer}
 	if _, err := server.Client.ExecuteV2Turn(ctx, sessionID, home, original, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -617,10 +764,43 @@ func TestNativeV2CompactionKeepsHistory(t *testing.T) {
 	if len(active.Data) < 1 || active.Data[0].Type != "compaction" || active.Data[0].Status != "completed" {
 		t.Fatal("compaction did not start active context", states)
 	}
-	assertV2Delivery(t, ctx, server.Client, sessionID, original, DeliveryDelivered)
-	next := Input{ID: "msg_compactioncontinued", Text: "continue after compaction", Delivery: DeliverySteer}
-	if _, err := server.Client.ExecuteV2Turn(ctx, sessionID, home, next, nil); err != nil {
-		t.Fatal("native continuation after compaction failed", err)
+	transcript, err := server.Client.ExportV2Transcript(ctx, sessionID)
+	if err != nil || !strings.Contains(string(transcript), originalText) || !strings.Contains(string(transcript), summaryText) {
+		t.Fatal("native compaction export did not include both full history and the summary", err)
+	}
+	if err := server.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	location := t.TempDir()
+	if err := os.Chmod(location, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	replacementHome := t.TempDir()
+	replacement := startV2FixtureWithEnvironment(t, binary, replacementHome, location, filepath.Join(replacementHome, "data"), model.URL+"/v1", measurementEnv, configure)
+	if err := importFixtureTranscript(ctx, replacement.Client, transcript, sessionID, location); err != nil {
+		t.Fatal("native compaction history could not be imported", err)
+	}
+	assertV2Delivery(t, ctx, replacement.Client, sessionID, original, DeliveryDelivered)
+	next := Input{ID: "msg_compactioncontinued", Text: continuationText, Delivery: DeliverySteer}
+	if result, err := replacement.Client.ExecuteV2Turn(ctx, sessionID, location, next, nil); err != nil || result.FinalText != "fixture response" {
+		t.Fatal("native continuation after importing compacted context failed", err)
+	}
+	if summaryCalls.Load() != 1 || continuationCalls.Load() != 1 {
+		t.Fatalf("unexpected model calls after transfer: summary=%d continuation=%d", summaryCalls.Load(), continuationCalls.Load())
+	}
+	for _, step := range []struct{ phase, marker string }{
+		{phase: "NORMAL", marker: originalText},
+		{phase: "COMPACTION", marker: originalText},
+		{phase: "NORMAL", marker: summaryText},
+	} {
+		select {
+		case snapshot := <-snapshots:
+			if snapshot.Phase != step.phase || snapshot.Status != "CAPTURED" || !strings.Contains(string(snapshot.Content), step.marker) {
+				t.Fatalf("unexpected input snapshot for %s", step.phase)
+			}
+		case <-ctx.Done():
+			t.Fatalf("no input snapshot received for %s", step.phase)
+		}
 	}
 }
 

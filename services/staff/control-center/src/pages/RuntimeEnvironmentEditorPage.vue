@@ -283,6 +283,34 @@ const imageInventory = computed(() =>
     : undefined,
 );
 const imageInventoryReady = computed(() => imageInventory.value === "verified");
+const imagePublicationReady = computed(() => {
+  const artifact = imageArtifact.value;
+  const expected = imageEditorTarget.value;
+  const organizationRef = platform.bootstrap?.organizationRef;
+  if (
+    imageLoading.value ||
+    imageProblem.value ||
+    !artifact ||
+    !expected ||
+    !organizationRef ||
+    artifact.organizationRef !== organizationRef ||
+    artifact.scopeKind !== "PROJECT" ||
+    artifact.projectRef !== projectRef.value ||
+    !artifact.recipeRef ||
+    !Number.isSafeInteger(artifact.recipeGeneration) ||
+    artifact.recipeGeneration < 1
+  )
+    return false;
+  try {
+    assertPromotedRuntimeImageIdentity(artifact, expected);
+  } catch {
+    return false;
+  }
+  return (
+    imageInventoryReady.value ||
+    (imageInventory.value === "unavailable" && input.tools.length === 0)
+  );
+});
 const imageBadgeLabel = computed(() =>
   imageLoading.value
     ? t("common.loading")
@@ -937,7 +965,12 @@ async function preparePublication(): Promise<void> {
       }
       return;
     }
-    if (!imageInventoryReady.value) return;
+    if (
+      !imagePublicationReady.value ||
+      serverDraft.value.state !== "VALID" ||
+      !serverDraft.value.validationDigest
+    )
+      return;
     publicationPlan.value = await prepareEnvironmentPublication(
       serverDraft.value,
       draftController.signal,
@@ -1061,7 +1094,7 @@ async function publish(selected: string[]): Promise<void> {
     !serverDraft.value.validationDigest ||
     draftDirty.value ||
     !canPublish.value ||
-    (!hadUnknownAttempt && !imageInventoryReady.value) ||
+    (!hadUnknownAttempt && !imagePublicationReady.value) ||
     !publicationPlan.value ||
     publicationUnknown.value
   )
@@ -1313,7 +1346,7 @@ onBeforeUnmount(() => {
             :disabled="
               busy ||
               !canPublish ||
-              !imageInventoryReady ||
+              !imagePublicationReady ||
               serverDraft?.state !== 'VALID' ||
               !serverDraft?.validationDigest ||
               draftDirty

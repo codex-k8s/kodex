@@ -4,6 +4,13 @@ import { modelDiscoveryMessages } from "./model-discovery-messages";
 import { createI18n } from "vue-i18n";
 import { describe, expect, it, vi } from "vitest";
 
+const fixture = vi.hoisted(() => ({
+  key: undefined as string | undefined,
+  known: "KNOWN",
+  adapter: "BUNDLED",
+  type: "chat",
+}));
+
 vi.mock("./model-discovery", () => ({
   useModelDiscovery: () => {
     const model = {
@@ -21,12 +28,14 @@ vi.mock("./model-discovery", () => ({
       cache: "IMPLICIT",
       inputModalities: ["text"],
       outputModalities: ["text"],
-      known: "KNOWN",
-      adapter: "BUNDLED",
+      known: fixture.known,
+      adapter: fixture.adapter,
+      type: fixture.type,
       account: "UNKNOWN",
       allowed: "UNAVAILABLE",
       tested: "NOT_RUN",
-      routeConfigured: false,
+      routeConfigured: Boolean(fixture.key),
+      configuredDefinitionKey: fixture.key,
     };
     return {
       query: ref("glm"),
@@ -87,4 +96,61 @@ describe("панель поиска моделей", () => {
     expect(html).toContain("a".repeat(40));
     expect(html).toContain("b".repeat(64));
   });
+
+  it("предлагает подключение через точный профиль только при разрешённом создании аккаунта", async () => {
+    fixture.key = "opencode-qualified";
+    try {
+      for (const connectEnabled of [true, false]) {
+        const app = createSSRApp(ModelDiscoveryCatalog, { connectEnabled });
+        app.use(
+          createI18n({
+            legacy: false,
+            locale: "ru",
+            messages: { ru: { modelDiscovery: modelDiscoveryMessages.ru } },
+          }),
+        );
+        const html = await renderToString(app);
+        expect(html.includes("Подключить через opencode-qualified")).toBe(
+          connectEnabled,
+        );
+      }
+    } finally {
+      fixture.key = undefined;
+    }
+  });
+
+  it.each([
+    [true, undefined, "KNOWN", "BUNDLED", "chat", true],
+    [false, undefined, "KNOWN", "BUNDLED", "chat", false],
+    [true, "opencode-qualified", "KNOWN", "BUNDLED", "chat", false],
+    [true, undefined, "REMOVED", "BUNDLED", "chat", false],
+    [true, undefined, "KNOWN", "UNSUPPORTED", "chat", false],
+    [true, undefined, "KNOWN", "BUNDLED", "embedding", false],
+  ] as const)(
+    "показывает заявку с учётом права %s, маршрута %s, записи %s и адаптера %s для типа %s",
+    async (prepareEnabled, key, known, adapter, type, expected) => {
+      Object.assign(fixture, { key, known, adapter, type });
+      try {
+        const app = createSSRApp(ModelDiscoveryCatalog, { prepareEnabled });
+        app.use(
+          createI18n({
+            legacy: false,
+            locale: "ru",
+            messages: { ru: { modelDiscovery: modelDiscoveryMessages.ru } },
+          }),
+        );
+        const html = await renderToString(app);
+        expect(html.includes("Подготовить заявку на провайдера")).toBe(
+          expected,
+        );
+      } finally {
+        Object.assign(fixture, {
+          key: undefined,
+          known: "KNOWN",
+          adapter: "BUNDLED",
+          type: "chat",
+        });
+      }
+    },
+  );
 });

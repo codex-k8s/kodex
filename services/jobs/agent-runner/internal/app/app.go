@@ -161,7 +161,7 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 		if err := contextfiles.Materialize(lifecycleContext, input, snapshot, client); err != nil {
 			return runtimecontract.InitializationError("CONTEXT_FILES", initializationFilesystemReason(err), err)
 		}
-		return nil
+		return materializeBoundWorkingDirectory(lifecycleContext, input)
 	}
 	if os.Geteuid() != 10001 {
 		return errors.New("agent-runner runtime UID is invalid")
@@ -360,6 +360,9 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 			err = client.ProviderProcess(ctx, input, *activity.ProviderProcess)
 		} else if activity.ModelMeasurement != nil {
 			err = client.ModelMeasurement(ctx, input, *activity.ModelMeasurement)
+		} else if activity.ModelInput != nil {
+			// Снимок имеет собственный исход хранения, независимо от результата сотрудника.
+			_ = client.ModelInput(ctx, input, *activity.ModelInput)
 		} else if activity.Financial != nil {
 			err = client.FinancialObservation(ctx, input, *activity.Financial)
 		} else if activity.Message != nil {

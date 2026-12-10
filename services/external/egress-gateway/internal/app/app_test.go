@@ -29,6 +29,7 @@ func TestStateAndSharedTechnicalServerPublishEffectiveReadinessAndReadback(t *te
 		t.Fatal(err)
 	}
 	current := newState(active, readiness, metrics, business)
+	current.modelProviderCatalogDigest = strings.Repeat("a", 64)
 	if ready, _ := current.Ready(); ready {
 		t.Fatal("BOOTING state must not be ready")
 	}
@@ -41,7 +42,9 @@ func TestStateAndSharedTechnicalServerPublishEffectiveReadinessAndReadback(t *te
 	response := httptest.NewRecorder()
 	newPolicyHandler(current).ServeHTTP(response, request)
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"policyState":"ACTIVE"`) ||
-		!strings.Contains(response.Body.String(), `"resolverState":"CONFIGURED"`) || !strings.Contains(response.Body.String(), active.Digest()) {
+		!strings.Contains(response.Body.String(), `"resolverState":"CONFIGURED"`) ||
+		!strings.Contains(response.Body.String(), `"digest":"`+active.Digest()+`"`) ||
+		!strings.Contains(response.Body.String(), `"modelProviderCatalogDigest":"`+current.modelProviderCatalogDigest+`"`) {
 		t.Fatalf("unexpected safe readback: %d %s", response.Code, response.Body.String())
 	}
 	current.setProcess(processDraining)

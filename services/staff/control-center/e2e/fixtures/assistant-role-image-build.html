@@ -23,6 +23,11 @@
         history: createMemoryHistory(),
         routes: [
           {
+            path: "/administration/providers",
+            name: "provider-accounts",
+            component: AssistantRoleImageBuildFixture,
+          },
+          {
             path: "/organization/role-images/:recipeRef",
             name: "system-role-image",
             component: AssistantRoleImageBuildFixture,

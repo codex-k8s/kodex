@@ -19,11 +19,14 @@ fake_bin="$temporary_directory/bin"
 state_directory="$temporary_directory/state"
 command_log="$temporary_directory/commands.log"
 kubeconfig="$temporary_directory/kubeconfig"
+github_token_file="$temporary_directory/github-fixture-token"
 mkdir -p -- "$fixture_root/scripts/tests" \
   "$fixture_root/services/staff/control-center/node_modules/.bin" "$fake_bin" "$state_directory"
 chmod 0700 -- "$state_directory"
 cp -- "$repository_root/scripts/tests/integration-deployed-e2e.sh" "$fixture_root/scripts/tests/"
 printf 'fixture\n' >"$kubeconfig"
+printf 'contract-github-token\n' >"$github_token_file"
+chmod 0600 -- "$github_token_file"
 
 cat >"$fake_bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
@@ -88,7 +91,7 @@ jq -e '
 env "${common_environment[@]}" \
   KODEX_E2E_RESOURCE_PREFIX=integration-enabled \
   KODEX_INTEGRATION_E2E_GITHUB=1 \
-  KODEX_GITHUB_BOT_PAT=contract-github-token \
+  KODEX_INTEGRATION_E2E_GITHUB_PAT_FILE="$github_token_file" \
   KODEX_PROVIDER_E2E_API_KEY=1 \
   OPENAI_API_KEY=contract-provider-key \
   "$fixture_root/scripts/tests/integration-deployed-e2e.sh" >/dev/null
@@ -106,7 +109,7 @@ jq -e '
 if env "${common_environment[@]}" \
   KODEX_E2E_RESOURCE_PREFIX=integration-failed \
   KODEX_INTEGRATION_E2E_GITHUB=1 \
-  KODEX_GITHUB_BOT_PAT=contract-github-token \
+  KODEX_INTEGRATION_E2E_GITHUB_PAT_FILE="$github_token_file" \
   KODEX_PROVIDER_E2E_API_KEY=1 \
   OPENAI_API_KEY=contract-provider-key \
   KODEX_TEST_FAIL_PROFILE=github \

@@ -134,18 +134,32 @@ func (repository *Repository) PreflightWorkMessageAttachments(ctx context.Contex
 	return result, nil
 }
 
-// resolveWorkMessageAttachmentRecipient checks the current actual node or the exact idle agent.
-// A resumed run still requires its own live pinned capability before file bytes leave the owner.
-// resolveWorkMessageAttachmentRecipient проверяет активный узел или точного свободного сотрудника.
-// Новый запуск потребует собственной закреплённой возможности до выдачи байтов.
-func resolveWorkMessageAttachmentRecipient(ctx context.Context, tx pgx.Tx, organizationID, projectID string, recipient workMessageAdmission) (string, string, error) {
+// resolveWorkMessageAttachmentRecipient checks the current execution node or the exact idle
+// recipient. A finished coordinator needs current artifact opt-in on both sides; a new lease
+// rechecks the owner pins before transferring bytes.
+// resolveWorkMessageAttachmentRecipient проверяет текущий узел или точного свободного адресата.
+// Для завершившегося координатора нужен допуск автора и агента, а новая аренда сверяет pins.
+func (repository *Repository) resolveWorkMessageAttachmentRecipient(ctx context.Context, tx pgx.Tx, current scope, projectID string, recipient workMessageAdmission) (string, string, error) {
+	if coordinator := recipient.coordinator; coordinator.agentID != "" {
+		if coordinator.projectID != projectID || !coordinator.artifactCapability {
+			return "", workMessageAttachmentAccessDenied, nil
+		}
+		authority, err := repository.capabilityAuthority(ctx, tx, current, coordinator.launch.ProjectRef, coordinator.agentRef)
+		if err != nil {
+			return "", "", err
+		}
+		if !authority.platformAllowed(runtimecontract.ArtifactCapability) {
+			return "", workMessageAttachmentAccessDenied, nil
+		}
+		return coordinator.agentID, "", nil
+	}
 	if !recipient.idleAttachmentAllowed {
-		return resolveWorkMessageAttachmentAgent(ctx, tx, organizationID, projectID, recipient.sessionID, recipient.runRef, "")
+		return resolveWorkMessageAttachmentAgent(ctx, tx, current.organizationID, projectID, recipient.sessionID, recipient.runRef, "")
 	}
 	var agentID string
 	var allowed bool
 	err := tx.QueryRow(ctx, workMessageAttachmentIdleAgent, pgx.StrictNamedArgs{
-		"organization_id": organizationID, "project_id": projectID, "session_id": recipient.sessionID,
+		"organization_id": current.organizationID, "project_id": projectID, "session_id": recipient.sessionID,
 	}).Scan(&agentID, &allowed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", workMessageAttachmentSessionUnavailable, nil

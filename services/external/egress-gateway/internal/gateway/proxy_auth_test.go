@@ -67,7 +67,7 @@ func authenticatedRuntimePolicyFixture(t *testing.T) (*runtimepolicy.Active, []b
 		t.Fatal(err)
 	}
 	key := []byte(strings.Repeat("synthetic", 8))
-	active, err := runtimepolicy.New(base, key)
+	active, err := runtimepolicy.New(base, key, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
