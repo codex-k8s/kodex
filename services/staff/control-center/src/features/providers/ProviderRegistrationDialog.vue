@@ -428,7 +428,7 @@ async function submit(): Promise<void> {
         class="button button--primary"
         :form="formId"
         type="submit"
-        :disabled="exportBusy"
+        :aria-disabled="exportBusy || undefined"
       >
         <Download :size="16" aria-hidden="true" />{{
           t("providers.registration.download")

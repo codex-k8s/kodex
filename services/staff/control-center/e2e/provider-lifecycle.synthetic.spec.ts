@@ -805,11 +805,6 @@ test("публикация заявки проверяется точно и з�
   let retryCount = 0;
   let heldFinished: (() => void) | undefined;
   const creates: Array<{ input: unknown; key: string | undefined }> = [];
-  const unexpectedAccountReads: string[] = [];
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/v1/provider-accounts/create")
-      unexpectedAccountReads.push(request.method());
-  });
   await page.route("**/api/v1/provider-definitions?**", async (route) => {
     if (
       new URL(route.request().url()).searchParams.get("query") !== definitionKey
@@ -901,6 +896,7 @@ test("публикация заявки проверяется точно и з�
   }
   const sha256 = await downloadRegistration();
   expect(definitionReads).toBe(0);
+  expect(creates).toEqual([]);
   expect(fixture.writes).toEqual([]);
   await page.keyboard.press("Escape");
 
@@ -998,8 +994,6 @@ test("публикация заявки проверяется точно и з�
     name: "Аккаунт проверенной редакции",
     expectedRegistrationSha256: sha256,
   });
-  expect(unexpectedAccountReads).toEqual([]);
-
   let releaseRead!: () => void;
   held = new Promise((resolve) => {
     releaseRead = resolve;
