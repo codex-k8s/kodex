@@ -7,13 +7,15 @@ import { useSessionStore } from "@/features/session/store";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import {
+  modelInputRequestForItem,
   readModelInput,
   type ModelInputDocument,
   type ModelInputRequest,
 } from "./model-input";
-import type { RunActivityItem } from "./run-activity";
+import { executionKey, type RunActivityItem } from "./run-activity";
 
 const props = defineProps<{ items: readonly RunActivityItem[] }>();
+const executionScope = ref<string>();
 const entries = computed(() => {
   const attempts = new Map<
     string,
@@ -24,21 +26,13 @@ const entries = computed(() => {
     }
   >();
   for (const item of props.items) {
-    const value = item.modelMeasurement;
-    const execution = item.execution;
     if (
-      !execution ||
-      value?.source !== "HTTP_REQUEST" ||
-      !/^request_[a-f0-9]{48}$/.test(value.ref)
+      executionScope.value &&
+      executionKey(item.execution) !== executionScope.value
     )
       continue;
-    const request = {
-      runRef: execution.runRef,
-      sessionRef: execution.sessionRef,
-      turnRef: execution.turnRef,
-      requestRef: value.ref,
-      phase: value.phase,
-    };
+    const request = modelInputRequestForItem(item);
+    if (!request) continue;
     const key = JSON.stringify([
       request.runRef,
       request.sessionRef,
@@ -121,10 +115,12 @@ async function load(): Promise<void> {
   }
 }
 
-function show(): void {
-  open.value = true;
+function show(scope?: string): void {
+  executionScope.value = scope;
   selected.value = entries.value[0]?.key ?? "";
+  open.value = true;
 }
+defineExpose({ show });
 
 function close(): void {
   open.value = false;
@@ -167,7 +163,7 @@ onBeforeUnmount(clear);
 </script>
 
 <template>
-  <button class="button button--ghost" type="button" @click="show">
+  <button class="button button--ghost" type="button" @click="show()">
     {{ $t("modelMeasurements.inputInspector.title") }}
   </button>
   <Teleport to="body">

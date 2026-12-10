@@ -3,6 +3,7 @@ import { getRunModelInputs } from "@/shared/api/generated/openapi/sdk.gen";
 import type { ModelInputSnapshot } from "@/shared/api/generated/openapi/types.gen";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import { unwrap } from "@/shared/api/problem";
+import type { RunActivityItem } from "./run-activity";
 
 const chunkBytes = 32 * 1024;
 
@@ -16,6 +17,25 @@ export type ModelInputRequest = Pick<
   ModelInputSnapshot,
   "requestRef" | "phase" | "sessionRef"
 > & { runRef: string; turnRef: string };
+
+export function modelInputRequestForItem(
+  item: RunActivityItem,
+): ModelInputRequest | undefined {
+  const { execution, modelMeasurement } = item;
+  if (
+    !execution ||
+    modelMeasurement?.source !== "HTTP_REQUEST" ||
+    !/^request_[a-f0-9]{48}$/.test(modelMeasurement.ref)
+  )
+    return undefined;
+  return {
+    runRef: execution.runRef,
+    sessionRef: execution.sessionRef,
+    turnRef: execution.turnRef,
+    requestRef: modelMeasurement.ref,
+    phase: modelMeasurement.phase,
+  };
+}
 
 export async function readModelInput(
   request: ModelInputRequest,

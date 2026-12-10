@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { renderToString } from "@vue/server-renderer";
 import { createSSRApp, h } from "vue";
+import { createMemoryHistory, createRouter } from "vue-router";
 import { describe, expect, it, vi } from "vitest";
 
 import { i18n } from "@/app/i18n";
@@ -108,6 +109,72 @@ it("показывает в ленте точный аватар сотрудн�
   expect(html.match(/class="chat-avatar"/g)).toHaveLength(2);
   expect(html).toContain(">АП</span>");
   expect(html).toContain(`src="${image}"`);
+});
+
+it("показывает вход модели в отладке только у ответа с измерением точной попытки", async () => {
+  const execution = {
+    runRef: "run_fixture",
+    nodeRef: "nod_fixture",
+    sessionRef: "ses_fixture",
+    turnRef: "trn_fixture",
+    turnNumber: 1,
+    attempt: 1,
+  };
+  const answer: RunActivityItem = {
+    id: "answer-observed",
+    kind: "agent",
+    actor: "Помощник",
+    phase: "FINAL",
+    messageKind: "FINAL_MESSAGE",
+    occurredAt: "2026-12-10T00:00:02Z",
+    historical: false,
+    summary: "Проверенный ответ",
+    execution,
+  };
+  const items: RunActivityItem[] = [
+    {
+      id: "request-event",
+      kind: "system",
+      actor: "Kodex",
+      occurredAt: "2026-12-10T00:00:01Z",
+      historical: false,
+      execution,
+      modelMeasurement: {
+        ref: `request_${"a".repeat(48)}`,
+        source: "HTTP_REQUEST",
+        phase: "NORMAL",
+        outcome: "COMPLETED",
+        completeness: "UNKNOWN",
+      },
+    },
+    answer,
+    {
+      ...answer,
+      id: "answer-unobserved-attempt",
+      execution: { ...execution, attempt: 2 },
+      occurredAt: "2026-12-10T00:00:03Z",
+      summary: "Ответ другой попытки",
+    },
+  ];
+  const transcript = async (debug: boolean) => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/", component: { render: () => null } }],
+    });
+    await router.push("/");
+    return renderToString(
+      createSSRApp({
+        render: () => h(RunTranscript, { items, conversation: true, debug }),
+      })
+        .use(router)
+        .use(i18n),
+    );
+  };
+
+  const debug = await transcript(true);
+  expect(debug.match(/run-transcript__model-input/g)).toHaveLength(1);
+  expect(debug).toMatch(/run-transcript__model-input[^]*?Проверенный ответ/);
+  expect(await transcript(false)).not.toContain("run-transcript__model-input");
 });
 
 it("generic root completion остаётся в закрытых details exact failed этапа, не отдельной карточкой", async () => {

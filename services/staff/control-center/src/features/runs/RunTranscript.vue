@@ -2,6 +2,7 @@
 import ModelMeasurements from "./ModelMeasurements.vue";
 import ModelCostEstimates from "./ModelCostEstimates.vue";
 import ModelInputInspector from "./ModelInputInspector.vue";
+import { modelInputRequestForItem } from "./model-input";
 import RunFileReadPreview from "./RunFileReadPreview.vue";
 import {
   configurationCatalogActivity,
@@ -88,6 +89,29 @@ const emit = defineEmits<{
 const { locale, n, t } = useI18n();
 const chatAvatarUrl = inject(chatAgentAvatarLookup, () => undefined);
 const serverMessage = useServerMessage();
+const inputInspector = ref<{ show(scope: string): void }>();
+const modelInputScopes = computed(() => {
+  const scopes = new Set<string>();
+  if (props.debug) {
+    for (const item of props.items) {
+      const scope = executionKey(item.execution);
+      if (scope && modelInputRequestForItem(item)) scopes.add(scope);
+    }
+  }
+  return scopes;
+});
+
+function inputScopeForAnswer(item: RunActivityItem): string | undefined {
+  if (item.kind !== "agent" || item.phase !== "FINAL") return undefined;
+  const scope = executionKey(item.execution);
+  return scope && modelInputScopes.value.has(scope) ? scope : undefined;
+}
+
+function openModelInput(item: RunActivityItem): void {
+  const scope = inputScopeForAnswer(item);
+  if (scope) inputInspector.value?.show(scope);
+}
+
 function showAuthorAvatar(item: RunActivityItem): boolean {
   return (
     props.conversation &&
@@ -817,7 +841,11 @@ function time(value: string): string {
   >
     <ModelMeasurements v-if="!conversation || debug" :items="props.items" />
     <ModelCostEstimates :items="props.items" />
-    <ModelInputInspector v-if="debug" :items="props.items" />
+    <ModelInputInspector
+      v-if="debug"
+      ref="inputInspector"
+      :items="props.items"
+    />
     <template
       v-for="(section, sectionIndex) in sections"
       :key="String(section.historical)"
@@ -1019,6 +1047,14 @@ function time(value: string): string {
                     <time :datetime="item.occurredAt">{{
                       time(item.occurredAt)
                     }}</time>
+                    <button
+                      v-if="inputScopeForAnswer(item)"
+                      class="button button--ghost run-transcript__model-input"
+                      type="button"
+                      @click="openModelInput(item)"
+                    >
+                      {{ $t("modelMeasurements.inputInspector.title") }}
+                    </button>
                     <details
                       v-if="item.toolCall"
                       class="run-tool-event__details"
@@ -1724,6 +1760,11 @@ function time(value: string): string {
 }
 .run-activity-item time {
   margin-left: auto;
+}
+.run-transcript__model-input {
+  min-height: 24px;
+  padding: 2px 6px;
+  font-size: 0.75rem;
 }
 .run-activity-item time,
 .run-transcript__phase,
