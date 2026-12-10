@@ -915,6 +915,7 @@ const attachmentAccess = ref<DeliveryAttachmentCheck>();
 const attachmentPreflightProblem = ref<AppProblem>();
 const retryAttachmentAccess = ref(0);
 const checkingAttachments = ref(false);
+let attachmentCheckController: AbortController | undefined;
 const attachmentSelectionKey = computed(() =>
   JSON.stringify([
     attachmentTargetKey.value,
@@ -931,6 +932,19 @@ const activeAttachmentProof = computed(() =>
   attachmentProof.value?.key === attachmentSelectionKey.value
     ? attachmentProof.value
     : undefined,
+);
+function cancelAttachmentCheck(): void {
+  attachmentCheckController?.abort();
+  attachmentCheckController = undefined;
+  checkingAttachments.value = false;
+}
+watch(
+  attachmentSelectionKey,
+  () => {
+    cancelAttachmentCheck();
+    attachmentProof.value = undefined;
+  },
+  { flush: "sync" },
 );
 const canAttachDuringWork = computed(() =>
   Boolean(
@@ -976,15 +990,17 @@ watch(
     const recipients = addressedRecipients.value.map(
       (session) => session.sessionRef,
     );
+    const isCurrent = () =>
+      !signal.aborted && attachmentTargetKey.value === key;
     try {
       const defaults = defaultRecipientProof.value;
       let access =
         key !== previousKey && defaults?.scope === defaultRecipientScope.value
-          ? defaults?.preview
+          ? defaults.preview
           : undefined;
       access ??= await workMessages.preflight("STEER", recipients, signal);
       for (const delay of [750, 2500, 6000]) {
-        if (signal.aborted || attachmentTargetKey.value !== key) return;
+        if (!isCurrent()) return;
         attachmentAccess.value = access;
         if (!waitingForAttachmentSession(access)) return;
         // Пока исполнитель получает аренду записи, сервер может ненадолго
@@ -995,14 +1011,12 @@ watch(
             AbortSignal.timeout(delay),
           ]).addEventListener("abort", () => resolve(), { once: true });
         });
-        if (signal.aborted || attachmentTargetKey.value !== key) return;
+        if (!isCurrent()) return;
         access = await workMessages.preflight("STEER", recipients, signal);
       }
-      if (!signal.aborted && attachmentTargetKey.value === key)
-        attachmentAccess.value = access;
+      if (isCurrent()) attachmentAccess.value = access;
     } catch (error) {
-      if (!signal.aborted && attachmentTargetKey.value === key)
-        attachmentPreflightProblem.value = asProblem(error);
+      if (isCurrent()) attachmentPreflightProblem.value = asProblem(error);
     }
   },
   { immediate: true },
@@ -1010,11 +1024,25 @@ watch(
 function attachmentModeAvailable(mode: WorkMessageMode): boolean {
   const preview = activeAttachmentProof.value;
   return (
+    attachmentNeedsCheck(mode) || attachmentProofAllowsSending(preview?.result)
+  );
+}
+function attachmentProofAllowsSending(
+  preview?: DeliveryAttachmentCheck,
+): boolean {
+  return Boolean(
+    preview &&
+    !preview.reason &&
+    preview.recipients.some((recipient) => recipient.state === "ACCEPTED"),
+  );
+}
+function attachmentNeedsCheck(mode: WorkMessageMode): boolean {
+  const preview = activeAttachmentProof.value;
+  return (
     preview?.mode !== mode ||
     (!preview.result.reason &&
-      preview.result.recipients.some(
-        (recipient) => recipient.state === "ACCEPTED",
-      ))
+      !attachmentProofAllowsSending(preview.result) &&
+      waitingForAttachmentSession(preview.result))
   );
 }
 async function checkAttachmentDelivery(
@@ -1024,19 +1052,23 @@ async function checkAttachmentDelivery(
   const composer = turnAttachmentComposer.value;
   if (!composer || checkingAttachments.value) return;
   const selection = attachmentSelectionKey.value;
-  const signal = ownerRequestSignal();
+  const controller = new AbortController();
+  attachmentCheckController = controller;
+  const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
+  const isCurrent = () =>
+    !signal.aborted && selection === attachmentSelectionKey.value;
   attachmentPreflightProblem.value = undefined;
   checkingAttachments.value = true;
   try {
     const attachmentSetRef = await composer.finalize();
-    if (!attachmentSetRef || selection !== attachmentSelectionKey.value) return;
+    if (!attachmentSetRef || !isCurrent()) return;
     const result = await workMessages.preflight(
       mode,
       sessionRefs,
       signal,
       attachmentSetRef,
     );
-    if (!signal.aborted && selection === attachmentSelectionKey.value)
+    if (isCurrent())
       attachmentProof.value = {
         key: selection,
         mode,
@@ -1044,10 +1076,12 @@ async function checkAttachmentDelivery(
         result,
       };
   } catch (error) {
-    if (!signal.aborted && selection === attachmentSelectionKey.value)
-      attachmentPreflightProblem.value = asProblem(error);
+    if (isCurrent()) attachmentPreflightProblem.value = asProblem(error);
   } finally {
-    checkingAttachments.value = false;
+    if (attachmentCheckController === controller) {
+      attachmentCheckController = undefined;
+      checkingAttachments.value = false;
+    }
   }
 }
 const pendingWorkMessage = useTabValue(
@@ -1267,7 +1301,7 @@ async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
     : undefined;
   if (hasFiles && !retrying) {
     const proof = activeAttachmentProof.value;
-    if (proof?.mode !== mode) {
+    if (!proof || attachmentNeedsCheck(mode)) {
       await checkAttachmentDelivery(mode, sessionRefs);
       return;
     }
@@ -1972,6 +2006,7 @@ onMounted(async () => {
   if (runRef.value === initialRef) openCurrentStream();
 });
 onBeforeUnmount(() => {
+  cancelAttachmentCheck();
   artifactController?.abort();
   mutationGeneration++;
   refreshScheduler.dispose();
@@ -2406,7 +2441,7 @@ onBeforeUnmount(() => {
                     $t(
                       canDeliverWorkMessage &&
                         turnAttachmentState.count > 0 &&
-                        activeAttachmentProof?.mode !== 'STEER'
+                        attachmentNeedsCheck('STEER')
                         ? 'runs.delivery.checkFiles'
                         : 'common.send',
                     )
@@ -2556,7 +2591,7 @@ onBeforeUnmount(() => {
                       {{
                         $t(
                           turnAttachmentState.count > 0 &&
-                            activeAttachmentProof?.mode !== "QUEUE"
+                            attachmentNeedsCheck("QUEUE")
                             ? "runs.delivery.checkFilesQueue"
                             : "runs.delivery.queue",
                         )
@@ -2578,7 +2613,7 @@ onBeforeUnmount(() => {
                       {{
                         $t(
                           turnAttachmentState.count > 0 &&
-                            activeAttachmentProof?.mode !== "INTERRUPT"
+                            attachmentNeedsCheck("INTERRUPT")
                             ? "runs.delivery.checkFilesInterrupt"
                             : "runs.delivery.interrupt",
                         )
@@ -2702,7 +2737,6 @@ onBeforeUnmount(() => {
                     <ProblemNotice
                       v-if="attachmentPreflightProblem"
                       :problem="attachmentPreflightProblem"
-                      compact
                       @retry="retryAttachmentAccess++"
                     />
                     <p v-if="checkingAttachments" role="status">
@@ -2712,9 +2746,11 @@ onBeforeUnmount(() => {
                       <p role="status">
                         {{
                           $t(
-                            activeAttachmentProof.result.reason
-                              ? "runs.delivery.attachmentRejected"
-                              : "runs.delivery.attachmentChecked",
+                            attachmentProofAllowsSending(
+                              activeAttachmentProof.result,
+                            )
+                              ? "runs.delivery.attachmentChecked"
+                              : "runs.delivery.attachmentRejected",
                           )
                         }}
                       </p>
