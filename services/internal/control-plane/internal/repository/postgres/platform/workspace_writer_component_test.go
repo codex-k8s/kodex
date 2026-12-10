@@ -106,6 +106,16 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		t.Fatal("grant explicit workspace authority", grantErr)
 	}
 	agent = *granted.Agent
+	if preMain == "snapshot-exhausted" {
+		delegation, err := service.Execute(ctx, command.Command{Kind: command.ChangeAgentCapability, Principal: owner,
+			Mutation: value.Mutation{IdempotencyKey: "snapshot-delegation", ExpectedVersion: &agent.Version},
+			Payload:  command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: "platform.run.delegate", Enabled: true},
+		})
+		if err != nil || delegation.Agent == nil {
+			t.Fatal("grant explicit fixture delegation", err)
+		}
+		agent = *delegation.Agent
+	}
 	target := entity.RunTarget{Type: "AGENT", Ref: agent.Ref}
 	var workflowVersionRef string
 	if workflowMode {
@@ -183,6 +193,10 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 			t.Fatal("foreign workspace was not rejected", err)
 		}
 	})
+	var healthySession string
+	if preMain == "snapshot-exhausted" {
+		healthySession = prepareWorkspaceSnapshotPeer(t, ctx, repository, service, owner, worker, observer, project.Ref, payload, execute)
+	}
 	currentRun, err := service.GetRun(ctx, owner, run.Ref)
 	if err != nil {
 		t.Fatal("read running workspace run", err)
@@ -274,7 +288,7 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		t.Fatal("native checkpoint revived cancelled run or was not recorded")
 	}
 	if preMain == "snapshot-exhausted" {
-		exerciseWorkspaceSnapshotAdmission(t, ctx, repository, service, pool, owner, claimPrincipal, *project, *run)
+		exerciseWorkspaceSnapshotAdmission(t, ctx, repository, service, pool, owner, claimPrincipal, *project, *run, healthySession)
 		return
 	}
 	testWorkspaceCheckpointOwner(t, ctx, repository, service, pool, owner, claimPrincipal, binding, run.Ref, "CANCELLED")
