@@ -102,6 +102,7 @@ class ModelProviderRegistrationTests(unittest.TestCase):
         subsequent_catalog = self.directory / 'subsequent-catalog.json'
         candidate['source_revision'] = 'c' * 40
         candidate['providers'].append({**provider_fixture(), 'provider_id': 'another-gateway'})
+        candidate['default_provider'] = 'opencode-another-gateway'
         subsequent_catalog.write_text(json.dumps(candidate), encoding='utf-8')
         replay = self.directory / 'replay.json'
 
@@ -112,11 +113,19 @@ class ModelProviderRegistrationTests(unittest.TestCase):
         self.assertEqual(repeated.returncode, 0, repeated.stderr)
         self.assertEqual(MODULE.configuration(replay), candidate)
 
-        for changed in ({'base_url': 'https://different.example.com/v1'}, {'route_version': '0.8.5'}):
-            with self.subTest(changed=changed):
+        variants = (
+            ('url', {'base_url': 'https://different.example.com/v1'}, addresses),
+            ('version', {'route_version': '0.8.5'}, addresses),
+            ('pins', {}, ('8.8.4.4/32',)),
+        )
+        for variant, changed, supplied_addresses in variants:
+            with self.subTest(variant=variant):
                 self.registration.write_text(json.dumps({**registration_fixture(), **changed}), encoding='utf-8')
-                rejected = self.command(*addresses, configuration=subsequent_catalog, output=replay, revision='d' * 40)
+                rejected_output = self.directory / f'rejected-{variant}.json'
+                rejected = self.command(*supplied_addresses, configuration=subsequent_catalog, output=rejected_output,
+                                        revision='d' * 40)
                 self.assertNotEqual(rejected.returncode, 0)
+                self.assertFalse(rejected_output.exists())
                 self.assertEqual(MODULE.configuration(replay), candidate)
 
     def test_prepare_registration_preserves_reasoning_in_immutable_render(self):
