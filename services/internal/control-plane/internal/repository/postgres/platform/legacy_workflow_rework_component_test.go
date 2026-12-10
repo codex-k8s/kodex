@@ -297,13 +297,26 @@ func runLegacyWorkflowReworkScenario(t *testing.T, decision string) {
 			t.Fatal("legacy rework expiry fixture deadline")
 		case <-timer.C:
 		}
-		reworked = claim("expired-owned-claim")
-		if len(reworked) != 1 || stringMap(reworked[0], "nodeRef") != stringMap(leaseBefore, "nodeRef") || stringMap(reworked[0], "leaseRef") == stringMap(leaseBefore, "leaseRef") || stringMap(reworked[0], "runtimeRevisionRef") == stringMap(leaseBefore, "runtimeRevisionRef") || runtimeRevisionMapInt64(reworked[0], "generation") <= runtimeRevisionMapInt64(leaseBefore, "generation") {
-			t.Fatal("canonical owner rework expiry did not fence and reclaim same node")
+		if pending := claim("expired-before-stopped-writer"); len(pending) != 0 {
+			t.Fatal("rework writer was replaced without confirmed native stop")
 		}
-		_, err = service.Execute(ctx, command.Command{Kind: command.RenewExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "legacy-rework-expired-renew"}, Payload: command.LeaseInput{LeaseRef: stringMap(leaseBefore, "leaseRef"), Fence: stringMap(leaseBefore, "fence"), Generation: runtimeRevisionMapInt64(leaseBefore, "generation")}})
+		leaseRef := stringMap(leaseBefore, "leaseRef")
+		fence := stringMap(leaseBefore, "fence")
+		generation := runtimeRevisionMapInt64(leaseBefore, "generation")
+		_, err = service.Execute(ctx, command.Command{Kind: command.RenewExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "legacy-rework-expired-renew"}, Payload: command.LeaseInput{LeaseRef: leaseRef, Fence: fence, Generation: generation}})
 		if !errors.Is(err, errs.ErrForbidden) {
 			t.Fatal("expired owner rework lease renewed", completionOutcomeClass(err))
+		}
+		stopped := execute(worker, command.CompleteExecution, "expired-rework-checkpoint", nil, command.CompleteExecutionInput{
+			LeaseRef: leaseRef, Fence: fence, Generation: generation, Success: true, Usage: turnUsageFixture(),
+			NativeSession: nativeCheckpointForClaimFixture(leaseBefore), ResultSummary: "Подтверждена остановка прежнего исполнителя.",
+		})
+		if stopped.Runtime["nativeCheckpointRecorded"] != true {
+			t.Fatal("stopped rework writer checkpoint was not recorded")
+		}
+		reworked = claim("expired-owned-claim")
+		if len(reworked) != 1 || stringMap(reworked[0], "nodeRef") != stringMap(leaseBefore, "nodeRef") || stringMap(reworked[0], "leaseRef") == leaseRef || stringMap(reworked[0], "runtimeRevisionRef") == stringMap(leaseBefore, "runtimeRevisionRef") || runtimeRevisionMapInt64(reworked[0], "generation") <= generation {
+			t.Fatal("canonical owner rework expiry did not fence and reclaim same node")
 		}
 	}
 	if decision == "CANCEL_RUNNING" {
@@ -536,7 +549,7 @@ func runLegacyWorkflowReworkScenario(t *testing.T, decision string) {
 			}
 			execute(owner, command.DeleteArtifact, "delete-early-result", &artifact.Version, command.ArtifactLifecycleInput{ArtifactRef: artifact.Ref, ImpactDigest: impact.Digest})
 			frozen := read()
-			_, err = service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "legacy-rework-deleted-source-completion"}, Payload: command.CompleteExecutionInput{LeaseRef: execution.LeaseRef, Fence: execution.Fence, Generation: execution.Generation, Success: true, Usage: turnUsageFixture(), ResultSummary: "Завершение без подмены отсутствующего раннего результата."}})
+			_, err = service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "legacy-rework-deleted-source-completion"}, Payload: command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(acknowledgements[0]), LeaseRef: execution.LeaseRef, Fence: execution.Fence, Generation: execution.Generation, Success: true, Usage: turnUsageFixture(), ResultSummary: "Завершение без подмены отсутствующего раннего результата."}})
 			if !errors.Is(err, errs.ErrLegacyReworkDeliveryBlocked) || read() != frozen {
 				t.Fatal("deleted early producer was silently omitted or partial callback committed", completionOutcomeClass(err))
 			}

@@ -189,9 +189,10 @@ Postcondition проверяет прежние schema/authority/retention/purge
 не принимают013. Ошибка postcondition блокирует продолжение; повтор inspect
 и resume не запускает уже применённый DDL второй раз.
 
-Публичная точка входа `make test-workflow-upstream-rework-postgres` ограничена
-300 секундами плюс 10 секунд на завершение. Она проверяет upstream lifecycle,
-контекст менеджера и наследуемые schema proofs на disposable PostgreSQL.
+Публичная точка входа `make test-workflow-upstream-rework-postgres` выполняет
+upgrade отдельным прогоном до 240 секунд. Функциональные сценарии, контекст
+менеджера и проверки каталога работают в следующем прогоне до 600 секунд
+на одноразовой PostgreSQL. У каждого прогона есть 10 секунд на завершение.
 Негативные schema fixtures независимо меняют ACL, SECURITY DEFINER, search_path,
 тело функции, overload, FK, trigger либо constraint. Они не создают готовые
 бизнес-состояния. Наличие target не означает успешного запуска.

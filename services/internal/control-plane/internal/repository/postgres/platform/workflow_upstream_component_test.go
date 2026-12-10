@@ -432,12 +432,21 @@ func testWorkflowUpstreamScenario(t *testing.T, scenario string) {
 			t.Fatal("read before owner cancel")
 		}
 		execute(command.CancelRun, "cancel", &root.Version, command.RunCommandInput{RunRef: run.Ref})
-		_, err = service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "upstream-late-after-cancel"}, Payload: completion(author2, `{"schema":"kodex.workflow-result.v1","results":[]}`, nil)})
-		if !errors.Is(err, errs.ErrForbidden) && !errors.Is(err, errs.ErrConflict) {
-			t.Fatal("cancel did not fence late completion")
+		terminal := read()
+		if terminal.State != "CANCELLED" || terminal.ClaimedLeases != 0 {
+			t.Fatal("cancel left the workflow or its execution lease active")
 		}
-		if read().State != "CANCELLED" {
-			t.Fatal("cancel reopened the workflow")
+		stopped := completion(author2, `{"schema":"kodex.workflow-result.v1","results":[]}`, nil)
+		late := stopped
+		late.NativeSession = nil
+		_, err = service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "upstream-late-after-cancel"}, Payload: late})
+		if (!errors.Is(err, errs.ErrForbidden) && !errors.Is(err, errs.ErrConflict)) || !reflect.DeepEqual(terminal, read()) {
+			t.Fatal("cancel did not fence late business completion", completionOutcomeClass(err))
+		}
+		result := execute(command.CompleteExecution, "checkpoint-after-cancel", nil, stopped)
+		if result.Run == nil || result.Run.State != "CANCELLED" || result.Runtime["nativeCheckpointRecorded"] != true ||
+			!reflect.DeepEqual(terminal, read()) {
+			t.Fatal("stopped writer changed the cancelled business graph")
 		}
 		return
 	}
