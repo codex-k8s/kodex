@@ -1869,19 +1869,31 @@ watch(
     // Старый граф не заменяет новое авторитетное чтение и его проверку доступа.
     refreshScheduler.cancel();
     lastRefreshKey = undefined;
-    if (openedStreamRef.value) {
-      realtime.closeRun(openedStreamRef.value);
+    const streamRef = openedStreamRef.value;
+    const stream = streamRef ? realtime.state[streamRef] : undefined;
+    const retryingRef =
+      stream?.state === "recovering" && stream.problemCode === "RUN_UNAVAILABLE"
+        ? streamRef
+        : undefined;
+    // У временного отказа уже есть ограниченный повтор подписки в realtime.
+    // Переподписка из маршрута сбросила бы задержку и создала цикл чтений.
+    if (streamRef && !retryingRef) {
+      realtime.closeRun(streamRef);
       openedStreamRef.value = undefined;
     }
     const generation = mutationGeneration;
     const ownerScope = ownerRequestSignal();
     void load(ref).then(() => {
-      if (
-        !ownerScope.aborted &&
-        mutationCurrent(generation, ref) &&
-        hasAuthoritativeSnapshot.value
-      )
-        openCurrentStream();
+      if (ownerScope.aborted || !mutationCurrent(generation, ref)) return;
+      if (retryingRef && openedStreamRef.value === retryingRef) {
+        const status = platform.runProblems[ref]?.status;
+        if (status === 403 || status === 404) {
+          realtime.closeRun(retryingRef);
+          openedStreamRef.value = undefined;
+        }
+        return;
+      }
+      if (hasAuthoritativeSnapshot.value) openCurrentStream();
     });
   },
 );
