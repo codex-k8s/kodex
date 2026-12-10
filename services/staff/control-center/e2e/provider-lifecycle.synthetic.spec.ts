@@ -970,6 +970,7 @@ test("публикация заявки проверяется точно и з�
   await connect.click();
   const create = page.getByRole("dialog", { name: "Добавить учётную запись" });
   await expect(create.getByText(candidate.name, { exact: true })).toBeVisible();
+  await expect(create.getByText(definitionKey, { exact: true })).toBeVisible();
   await expect(create.getByRole("button", { name: "Провайдер" })).toHaveCount(
     0,
   );

@@ -1420,9 +1420,12 @@ onBeforeUnmount(() => {
         </label>
         <div class="field">
           <span>{{ $t("providers.definition") }}</span>
-          <strong v-if="lockedRegistration">{{
-            lockedRegistration.definition.name
-          }}</strong>
+          <template v-if="lockedRegistration">
+            <strong>{{ lockedRegistration.definition.name }}</strong>
+            <small class="muted provider-registration-key">{{
+              lockedRegistration.definition.key
+            }}</small>
+          </template>
           <AsyncEntityPicker
             v-else
             :model-value="createForm.definitionKey || null"
@@ -1809,6 +1812,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.provider-registration-key {
+  overflow-wrap: anywhere;
+}
+
 .authorization-boundary {
   border: 0;
   padding: 0;
