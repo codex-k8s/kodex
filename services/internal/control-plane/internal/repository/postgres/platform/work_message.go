@@ -408,6 +408,10 @@ func (repository *Repository) admitWorkMessageTarget(ctx context.Context, tx pgx
 		selectWorkMessageControl(&recipient, control, mode)
 		return recipient, nil
 	}
+	if control.unconfirmedStop && !control.hasTurn && contains([]string{"SUCCEEDED", "FAILED", "CANCELLED"}, state) {
+		recipient.state, recipient.reason = "FAILED", "SESSION_STOP_PENDING"
+		return recipient, nil
+	}
 	recipient.idleAttachmentAllowed = !control.hasWriter && recipient.targetType == "AGENT"
 	if control.hasWriter || control.hasTurn || state == "WAITING_HUMAN" {
 		return recipient, nil

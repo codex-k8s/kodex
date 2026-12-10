@@ -742,11 +742,14 @@ const pendingContinuation = useTabValue(
 function activeDeliveryState(state: string): boolean {
   return ["QUEUED", "RUNNING", "WAITING_HUMAN"].includes(state);
 }
-const hasActiveDeliveryTarget = computed(() =>
-  addressedRecipients.value.some((session) =>
+const hasActiveDeliveryTarget = computed(() => {
+  const exact = activityTarget.value;
+  if (targetedChatSession.value)
+    return Boolean(exact && activeDeliveryState(exact.state));
+  return addressedRecipients.value.some((session) =>
     activeDeliveryState(session.state),
-  ),
-);
+  );
+});
 const canDeliverWithoutTerminalPreflight = computed(
   () =>
     activityVisible.value &&
@@ -1519,9 +1522,11 @@ async function refreshContinuationTarget(): Promise<void> {
   const chat = logicalChatKey.value;
   const target = targetedChatScope.value;
   const node = graphChatNodeRef.value;
+  const terminalKey = terminalFollowUpTarget.value && attachmentTargetKey.value;
   await refreshLogicalChat();
   if (!chat || logicalChatKey.value !== chat) return;
-  if (terminalFollowUpTarget.value) retryAttachmentAccess.value++;
+  if (terminalKey && attachmentTargetKey.value === terminalKey)
+    retryAttachmentAccess.value++;
   if (node && graphChatNodeRef.value === node) graphTargetRetry.value++;
   else if (
     (target && targetedChatScope.value === target) ||

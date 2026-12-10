@@ -121,6 +121,20 @@ func TestNativeSessionOwnerComponent(t *testing.T) {
 	if err != nil || cancelled.Run == nil || cancelled.Run.State != "CANCELLED" {
 		t.Fatal("stop native execution", err)
 	}
+	input := port.WorkMessageInput{RunRef: launched.Run.Ref, Mode: "STEER", SessionRefs: []string{launched.Run.SessionRef}}
+	preview, err := service.PreflightWorkMessageAttachments(ctx, owner, value.Mutation{IdempotencyKey: "native-stop-preview"}, input)
+	if err != nil || len(preview.Recipients) != 1 || preview.Recipients[0].State != "FAILED" || preview.Recipients[0].Reason != "SESSION_STOP_PENDING" {
+		t.Fatal("preflight permitted continuation before writer stop was confirmed", err)
+	}
+	input.Text = "Continue after stop confirmation."
+	refused, err := service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: "native-stop-write"}, input)
+	if !errors.Is(err, errs.ErrConflict) || refused.Ref != "" {
+		t.Fatal("send accepted an unconfirmed stopped writer", err)
+	}
+	messages, err := service.ListWorkMessages(ctx, owner, query.Filter{ResourceRef: launched.Run.Ref, Limit: 5})
+	if err != nil || len(messages) != 0 {
+		t.Fatal("refused continuation changed the delivery ledger", err)
+	}
 	checkpoint.Generation = 2
 	checkpoint.RelativePath, _ = runtimecontract.NativeSessionExportPath(checkpoint.SessionID, 2)
 	checkpoint.SHA256 = strings.Repeat("e", 64)
@@ -135,6 +149,11 @@ func TestNativeSessionOwnerComponent(t *testing.T) {
 		if err != nil || fact.Run == nil || fact.Run.State != "CANCELLED" || fact.Graph == nil || fact.Runtime["nativeCheckpointRecorded"] != true {
 			t.Fatal("stopped checkpoint revived the run or was lost", err)
 		}
+	}
+	input.Text = ""
+	preview, err = service.PreflightWorkMessageAttachments(ctx, owner, value.Mutation{IdempotencyKey: "native-stopped-preview"}, input)
+	if err != nil || len(preview.Recipients) != 1 || (preview.Recipients[0].State != "ACCEPTED" && preview.Recipients[0].Reason != "ATTACHMENT_ACCESS_DENIED") {
+		t.Fatal("confirmed stop did not restore continuation eligibility", err)
 	}
 	continued, err = service.Execute(ctx, command.Command{Kind: command.AddSessionTurn, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "native-explicit-resume"}, Payload: command.SessionTurnInput{SessionRef: launched.Run.SessionRef, RunRef: continued.Run.Ref, Task: "Explicitly resume the stopped native session."}})
 	if err != nil || continued.Run == nil {

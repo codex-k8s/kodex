@@ -215,6 +215,23 @@ it.each([
     const { state, platform, send } = await page(runState, {
       fullChat: true,
       prepare(run) {
+        if (reason === "ACCESS_REVOKED") {
+          readLogicalChat.mockResolvedValue({
+            work: {
+              rootRunRef: run.ref,
+              projectRef: run.projectRef,
+              executionRootRefs: [run.ref],
+              sessions: [
+                {
+                  sessionRef: run.sessionRef,
+                  runRef: run.ref,
+                  state: "RUNNING",
+                },
+              ],
+            },
+            executions: [],
+          });
+        }
         readChatRecipient.mockResolvedValue({
           ...run,
           target: { ...run.target, type: targetType },

@@ -55,9 +55,11 @@ var workMessageWorkflowCoordinator string
 var workMessageResolveStops string
 
 // workMessageControlState describes whether the exact session may be paused, resumed or reopened.
+// unconfirmedStop marks retained writer custody after its active lease ends.
 // workMessageControlState описывает допустимость паузы, возобновления и нового хода точной сессии.
+// unconfirmedStop обозначает сохранённое владение записью после завершения активной аренды.
 type workMessageControlState struct {
-	paused, hasTurn, hasWriter, hasCheckpoint, hasPending, hasWorkflowExecution bool
+	paused, hasTurn, hasWriter, unconfirmedStop, hasCheckpoint, hasPending, hasWorkflowExecution bool
 }
 
 // readWorkMessageControlState reads current owner facts after the caller has resolved session scope.
@@ -66,7 +68,7 @@ func readWorkMessageControlState(ctx context.Context, tx pgx.Tx, current scope, 
 	var state workMessageControlState
 	err := tx.QueryRow(ctx, workMessageSessionControl, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "session_id": sessionID, "native_version": runtimecontract.OpenCodeVersion,
-	}).Scan(&state.paused, &state.hasTurn, &state.hasWriter, &state.hasCheckpoint, &state.hasPending, &state.hasWorkflowExecution)
+	}).Scan(&state.paused, &state.hasTurn, &state.hasWriter, &state.unconfirmedStop, &state.hasCheckpoint, &state.hasPending, &state.hasWorkflowExecution)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return workMessageControlState{}, errs.ErrNotFound
 	}

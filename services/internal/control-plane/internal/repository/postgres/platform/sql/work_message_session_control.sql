@@ -9,6 +9,12 @@ SELECT EXISTS (SELECT 1 FROM control_plane.work_message_pauses pause WHERE pause
            WHERE lease.organization_id=session.organization_id AND turn.session_id=session.id
              AND lease.state='CLAIMED'
        ),
+       storage.native_writer_lease_ref IS NOT NULL AND NOT EXISTS (
+           SELECT 1 FROM control_plane.runtime_leases writer
+           JOIN control_plane.runs writer_run ON writer_run.id=writer.run_id AND writer_run.organization_id=writer.organization_id
+           WHERE writer.organization_id=session.organization_id AND writer.ref=storage.native_writer_lease_ref
+             AND writer_run.session_id=session.id AND writer.state='CLAIMED' AND writer.expires_at>statement_timestamp()
+       ),
        COALESCE(storage.state='LIVE' AND storage.native_checkpoint->>'version'=@native_version, FALSE),
        EXISTS (
            SELECT 1 FROM control_plane.work_message_deliveries delivery
