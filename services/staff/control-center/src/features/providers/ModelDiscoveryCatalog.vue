@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
+import type { ModelDiscoveryModel } from "@/shared/api/generated/openapi/types.gen";
 import { useModelDiscovery } from "./model-discovery";
 import ModelOfferPricing from "./ModelOfferPricing.vue";
 
@@ -7,8 +8,12 @@ defineProps<{
   connectEnabled?: boolean;
   connectPending?: boolean;
   connectMissing?: boolean;
+  prepareEnabled?: boolean;
 }>();
-const emit = defineEmits<{ connect: [key: string] }>();
+const emit = defineEmits<{
+  connect: [key: string];
+  prepare: [model: ModelDiscoveryModel];
+}>();
 const { t } = useI18n();
 const {
   query,
@@ -231,6 +236,26 @@ function opened(event: Event): void {
                 profile: model.configuredDefinitionKey,
               })
             }}
+          </button>
+          <button
+            v-if="
+              prepareEnabled &&
+              !model.routeConfigured &&
+              model.type === 'chat' &&
+              model.adapter === 'BUNDLED' &&
+              model.known !== 'REMOVED'
+            "
+            class="button button--secondary"
+            type="button"
+            :aria-label="
+              t('modelDiscovery.prepareProviderFor', {
+                provider: model.providerName,
+                model: model.name,
+              })
+            "
+            @click="emit('prepare', model)"
+          >
+            {{ t("modelDiscovery.prepareProvider") }}
           </button>
           <dl>
             <template

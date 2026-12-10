@@ -4526,6 +4526,13 @@ const ru = {
       api: "Протокол API",
       routeKind: "Тип маршрута",
       routeVersion: "Версия посредника",
+      chooseApi: "Выберите протокол",
+      reasoningEfforts: "Степени рассуждений (необязательно)",
+      defaultReasoningEffort: "Степень рассуждений по умолчанию",
+      chooseDefaultReasoning: "Выберите степень",
+      thinkingBudget: "Бюджет рассуждений в токенах (необязательно)",
+      thinkingBudgetUnavailable:
+        "Чтобы указать бюджет, задайте не менее {minimumOutput} токенов в ответе.",
       apis: {
         CHAT_COMPLETIONS: "Chat Completions",
         RESPONSES: "Responses",
@@ -4558,6 +4565,12 @@ const ru = {
           "Укажите целый размер контекста от 1 до {limit} для модели {number}.",
         outputTokens:
           "Укажите целый предел ответа от 1 до размера контекста для модели {number}.",
+        reasoningEfforts:
+          "Проверьте доступные степени рассуждений для модели {number}.",
+        defaultReasoningEffort:
+          "Выберите степень рассуждений по умолчанию из отмеченных для модели {number}.",
+        thinkingBudgetTokens:
+          "Введите целый бюджет рассуждений модели {number} в допустимом диапазоне или оставьте поле пустым.",
       },
     },
     personalTitle: "Мои аккаунты моделей",
@@ -10282,6 +10295,13 @@ const en = {
       api: "API protocol",
       routeKind: "Route type",
       routeVersion: "Proxy version",
+      chooseApi: "Select a protocol",
+      reasoningEfforts: "Reasoning efforts (optional)",
+      defaultReasoningEffort: "Default reasoning effort",
+      chooseDefaultReasoning: "Select an effort",
+      thinkingBudget: "Thinking budget in tokens (optional)",
+      thinkingBudgetUnavailable:
+        "Set an output limit of at least {minimumOutput} tokens to enter a budget.",
       apis: ru.providers.registration.apis,
       routes: {
         DIRECT: "Direct connection",
@@ -10310,6 +10330,12 @@ const en = {
           "Enter a whole number from 1 through {limit} for the context window of model {number}.",
         outputTokens:
           "Enter a whole number from 1 through the context window for the output limit of model {number}.",
+        reasoningEfforts:
+          "Check the reasoning efforts available for model {number}.",
+        defaultReasoningEffort:
+          "Choose a default reasoning effort from the selected options for model {number}.",
+        thinkingBudgetTokens:
+          "Enter a whole thinking budget within the allowed range for model {number}, or leave the field blank.",
       },
     },
     personalTitle: "My model accounts",

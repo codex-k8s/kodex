@@ -4,7 +4,12 @@ import { modelDiscoveryMessages } from "./model-discovery-messages";
 import { createI18n } from "vue-i18n";
 import { describe, expect, it, vi } from "vitest";
 
-const fixture = vi.hoisted(() => ({ key: undefined as string | undefined }));
+const fixture = vi.hoisted(() => ({
+  key: undefined as string | undefined,
+  known: "KNOWN",
+  adapter: "BUNDLED",
+  type: "chat",
+}));
 
 vi.mock("./model-discovery", () => ({
   useModelDiscovery: () => {
@@ -23,8 +28,9 @@ vi.mock("./model-discovery", () => ({
       cache: "IMPLICIT",
       inputModalities: ["text"],
       outputModalities: ["text"],
-      known: "KNOWN",
-      adapter: "BUNDLED",
+      known: fixture.known,
+      adapter: fixture.adapter,
+      type: fixture.type,
       account: "UNKNOWN",
       allowed: "UNAVAILABLE",
       tested: "NOT_RUN",
@@ -112,4 +118,39 @@ describe("панель поиска моделей", () => {
       fixture.key = undefined;
     }
   });
+
+  it.each([
+    [true, undefined, "KNOWN", "BUNDLED", "chat", true],
+    [false, undefined, "KNOWN", "BUNDLED", "chat", false],
+    [true, "opencode-qualified", "KNOWN", "BUNDLED", "chat", false],
+    [true, undefined, "REMOVED", "BUNDLED", "chat", false],
+    [true, undefined, "KNOWN", "UNSUPPORTED", "chat", false],
+    [true, undefined, "KNOWN", "BUNDLED", "embedding", false],
+  ] as const)(
+    "показывает заявку с учётом права %s, маршрута %s, записи %s и адаптера %s для типа %s",
+    async (prepareEnabled, key, known, adapter, type, expected) => {
+      Object.assign(fixture, { key, known, adapter, type });
+      try {
+        const app = createSSRApp(ModelDiscoveryCatalog, { prepareEnabled });
+        app.use(
+          createI18n({
+            legacy: false,
+            locale: "ru",
+            messages: { ru: { modelDiscovery: modelDiscoveryMessages.ru } },
+          }),
+        );
+        const html = await renderToString(app);
+        expect(html.includes("Подготовить заявку на провайдера")).toBe(
+          expected,
+        );
+      } finally {
+        Object.assign(fixture, {
+          key: undefined,
+          known: "KNOWN",
+          adapter: "BUNDLED",
+          type: "chat",
+        });
+      }
+    },
+  );
 });

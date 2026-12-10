@@ -1,3 +1,5 @@
+import type { ModelDiscoveryModel } from "@/shared/api/generated/openapi/types.gen";
+
 export const providerRegistrationSchema =
   "kodex.model-provider-registration/v1";
 export const providerRegistrationApis = [
@@ -12,6 +14,26 @@ export const providerRegistrationRouteKinds = [
 ] as const;
 export const maximumRegistrationModels = 128;
 export const maximumRegistrationTokens = 2_000_000;
+export const minimumRegistrationThinkingBudget = 1_024;
+export const maximumRegistrationThinkingBudget = 16_000;
+
+const chatReasoningEfforts = ["low", "medium", "high"] as const;
+const responsesReasoningEfforts = [
+  "none",
+  "minimal",
+  ...chatReasoningEfforts,
+  "xhigh",
+  "max",
+] as const;
+type RegistrationReasoningEffort = (typeof responsesReasoningEfforts)[number];
+
+export function registrationEffortsForApi(
+  api: string,
+): readonly RegistrationReasoningEffort[] {
+  if (api === "CHAT_COMPLETIONS") return chatReasoningEfforts;
+  if (api === "RESPONSES") return responsesReasoningEfforts;
+  return [];
+}
 
 type RegistrationApi = (typeof providerRegistrationApis)[number];
 type RegistrationRouteKind = (typeof providerRegistrationRouteKinds)[number];
@@ -20,6 +42,9 @@ export interface ProviderRegistrationModelDraft {
   id: string;
   contextTokens: number | string;
   outputTokens: number | string;
+  reasoningEfforts?: readonly string[];
+  defaultReasoningEffort?: string;
+  thinkingBudgetTokens?: number | string;
 }
 
 export interface ProviderRegistrationDraft {
@@ -35,6 +60,11 @@ interface RegistrationModel {
   id: string;
   context_window_tokens: number;
   maximum_output_tokens: number;
+  reasoning_effort?: {
+    allowed_efforts: RegistrationReasoningEffort[];
+    default_effort: RegistrationReasoningEffort;
+  };
+  thinking_budget_tokens?: number;
 }
 
 // Формат оператора из contracts/model-provider/v1/registration.schema.json.
@@ -59,7 +89,13 @@ type RegistrationIssue =
         | "models";
     }
   | {
-      field: "id" | "contextTokens" | "outputTokens";
+      field:
+        | "id"
+        | "contextTokens"
+        | "outputTokens"
+        | "reasoningEfforts"
+        | "defaultReasoningEffort"
+        | "thinkingBudgetTokens";
       modelIndex: number;
       duplicate?: boolean;
     };
@@ -131,6 +167,57 @@ function registrationTokenCount(value: number | string): number | undefined {
     : undefined;
 }
 
+export function registrationThinkingBudgetMaximum(
+  outputTokens: number | string,
+): number {
+  return Math.min(
+    maximumRegistrationThinkingBudget,
+    Math.floor((registrationTokenCount(outputTokens) ?? 0) / 2),
+  );
+}
+
+type ModelDiscoverySeed = Pick<
+  ModelDiscoveryModel,
+  | "providerId"
+  | "modelId"
+  | "contextKnown"
+  | "contextTokens"
+  | "outputKnown"
+  | "outputTokens"
+>;
+
+export function registrationSeed(
+  model?: ModelDiscoverySeed,
+): ProviderRegistrationDraft {
+  const providerId = model?.providerId ?? "";
+  const modelId = model?.modelId ?? "";
+  const context =
+    model?.contextKnown && /^[1-9][0-9]*$/u.test(model.contextTokens)
+      ? registrationTokenCount(model.contextTokens)
+      : undefined;
+  const output =
+    model?.outputKnown && /^[1-9][0-9]*$/u.test(model.outputTokens)
+      ? registrationTokenCount(model.outputTokens)
+      : undefined;
+  return {
+    providerId:
+      providerId.length <= 63 && dnsLabelPattern.test(providerId)
+        ? providerId
+        : "",
+    baseUrl: "",
+    api: model ? "" : "CHAT_COMPLETIONS",
+    routeKind: "DIRECT",
+    routeVersion: "",
+    models: [
+      {
+        id: modelIdPattern.test(modelId) ? modelId : "",
+        contextTokens: context ?? "",
+        outputTokens: context && output && output <= context ? output : "",
+      },
+    ],
+  };
+}
+
 export function buildProviderRegistration(
   input: ProviderRegistrationDraft,
 ): RegistrationResult {
@@ -168,12 +255,47 @@ export function buildProviderRegistration(
     const outputTokens = registrationTokenCount(model.outputTokens);
     if (!outputTokens || outputTokens > contextTokens)
       return { issue: { field: "outputTokens", modelIndex } };
-    ids.add(id);
-    models.push({
+    const registrationModel: RegistrationModel = {
       id,
       context_window_tokens: contextTokens,
       maximum_output_tokens: outputTokens,
-    });
+    };
+    const selectedEfforts = model.reasoningEfforts ?? [];
+    const selectedDefault = model.defaultReasoningEffort ?? "";
+    if (selectedEfforts.length || selectedDefault) {
+      // Правило протокола и устойчивый порядок проверяются независимо от формы.
+      const supported = registrationEffortsForApi(api);
+      const allowed = supported.filter((effort) =>
+        selectedEfforts.includes(effort),
+      );
+      if (!supported.length || allowed.length !== selectedEfforts.length)
+        return { issue: { field: "reasoningEfforts", modelIndex } };
+      const defaultEffort = allowed.find(
+        (effort) => effort === selectedDefault,
+      );
+      if (!defaultEffort)
+        return { issue: { field: "defaultReasoningEffort", modelIndex } };
+      registrationModel.reasoning_effort = {
+        allowed_efforts: allowed,
+        default_effort: defaultEffort,
+      };
+    }
+
+    const requestedBudget = model.thinkingBudgetTokens;
+    if (requestedBudget !== undefined && requestedBudget !== "") {
+      const budget = registrationTokenCount(requestedBudget);
+      if (
+        api !== "MESSAGES" ||
+        !budget ||
+        budget < minimumRegistrationThinkingBudget ||
+        budget > registrationThinkingBudgetMaximum(outputTokens)
+      )
+        return { issue: { field: "thinkingBudgetTokens", modelIndex } };
+      registrationModel.thinking_budget_tokens = budget;
+    }
+
+    ids.add(id);
+    models.push(registrationModel);
   }
 
   return {

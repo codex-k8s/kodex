@@ -44,6 +44,8 @@ export const modelDiscoveryMessages = {
     route: "Маршрут настроен",
     noRoute: "Маршрут не настроен",
     connect: "Подключить через {profile}",
+    prepareProvider: "Подготовить заявку на провайдера",
+    prepareProviderFor: "Подготовить заявку на провайдера {provider} для модели {model}",
     connectionUnavailable:
       "Маршрут больше недоступен. Обновите результаты поиска.",
     known: "Известна каталогу",
@@ -193,6 +195,8 @@ export const modelDiscoveryMessages = {
     route: "Route configured",
     noRoute: "Route not configured",
     connect: "Connect via {profile}",
+    prepareProvider: "Prepare provider request",
+    prepareProviderFor: "Prepare a request for {provider} and model {model}",
     connectionUnavailable:
       "The route is unavailable. Refresh the search results.",
     known: "Catalog knowledge",

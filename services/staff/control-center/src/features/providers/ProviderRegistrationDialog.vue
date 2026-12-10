@@ -1,18 +1,24 @@
 <script setup lang="ts">
 import { Download, Plus, Trash2 } from "@lucide/vue";
-import { computed, nextTick, reactive, ref, useId } from "vue";
+import { computed, nextTick, reactive, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
+import type { ModelDiscoveryModel } from "@/shared/api/generated/openapi/types.gen";
 import {
   buildProviderRegistration,
   maximumRegistrationModels,
   maximumRegistrationTokens,
+  minimumRegistrationThinkingBudget,
   providerRegistrationApis,
   providerRegistrationRouteKinds,
+  registrationEffortsForApi,
+  registrationSeed,
+  registrationThinkingBudgetMaximum,
   type ProviderRegistration,
   type ProviderRegistrationModelDraft,
 } from "./registration";
 
+const props = defineProps<{ initialModel?: ModelDiscoveryModel }>();
 const emit = defineEmits<{
   close: [];
   export: [registration: ProviderRegistration];
@@ -23,18 +29,53 @@ const issueId = useId();
 const formElement = ref<HTMLFormElement>();
 const submitted = ref(false);
 let nextModelKey = 0;
-function emptyModel(): ProviderRegistrationModelDraft & { key: number } {
-  return { key: ++nextModelKey, id: "", contextTokens: "", outputTokens: "" };
+function emptyModel(initial?: ProviderRegistrationModelDraft) {
+  return {
+    key: ++nextModelKey,
+    id: initial?.id ?? "",
+    contextTokens: initial?.contextTokens ?? "",
+    outputTokens: initial?.outputTokens ?? "",
+    reasoningEfforts: [] as string[],
+    defaultReasoningEffort: "",
+    thinkingBudgetTokens: "" as number | string,
+  };
 }
 
-const input = reactive({
-  providerId: "",
-  baseUrl: "",
-  api: "CHAT_COMPLETIONS",
-  routeKind: "DIRECT",
-  routeVersion: "",
-  models: [emptyModel()],
-});
+const seed = registrationSeed(props.initialModel);
+const input = reactive({ ...seed, models: seed.models.map(emptyModel) });
+const availableEfforts = computed(() => registrationEffortsForApi(input.api));
+
+function clearUnavailableDefault(model: ReturnType<typeof emptyModel>): void {
+  if (!model.reasoningEfforts.includes(model.defaultReasoningEffort))
+    model.defaultReasoningEffort = "";
+}
+
+watch(
+  () => input.api,
+  (api) => {
+    for (const model of input.models) {
+      model.reasoningEfforts = availableEfforts.value.filter((effort) =>
+        model.reasoningEfforts.includes(effort),
+      );
+      clearUnavailableDefault(model);
+      if (api !== "MESSAGES") model.thinkingBudgetTokens = "";
+    }
+  },
+  { flush: "sync" },
+);
+
+function changeEffort(
+  model: ReturnType<typeof emptyModel>,
+  effort: string,
+  event: Event,
+): void {
+  if (!(event.currentTarget instanceof HTMLInputElement)) return;
+  model.reasoningEfforts = event.currentTarget.checked
+    ? [...model.reasoningEfforts, effort]
+    : model.reasoningEfforts.filter((chosen) => chosen !== effort);
+  clearUnavailableDefault(model);
+}
+
 const validation = computed(() => buildProviderRegistration(input));
 const issue = computed(() =>
   submitted.value ? validation.value.issue : undefined,
@@ -156,6 +197,9 @@ async function submit(): Promise<void> {
             :aria-invalid="invalid('api')"
             :aria-describedby="invalid('api') ? issueId : undefined"
           >
+            <option v-if="initialModel" value="" disabled>
+              {{ t("providers.registration.chooseApi") }}
+            </option>
             <option
               v-for="api in providerRegistrationApis"
               :key="api"
@@ -252,6 +296,91 @@ async function submit(): Promise<void> {
             />
           </label>
         </div>
+        <fieldset
+          v-if="availableEfforts.length"
+          class="provider-registration__reasoning"
+        >
+          <legend>{{ t("providers.registration.reasoningEfforts") }}</legend>
+          <div
+            class="provider-registration__efforts"
+            tabindex="-1"
+            :aria-invalid="invalid('reasoningEfforts', index)"
+            :aria-describedby="
+              invalid('reasoningEfforts', index) ? issueId : undefined
+            "
+          >
+            <label v-for="effort in availableEfforts" :key="effort">
+              <input
+                type="checkbox"
+                name="provider-model-reasoning-effort"
+                :value="effort"
+                :checked="model.reasoningEfforts.includes(effort)"
+                @change="changeEffort(model, effort, $event)"
+              />
+              {{ effort }}
+            </label>
+          </div>
+          <label v-if="model.reasoningEfforts.length" class="field">
+            <span>{{
+              t("providers.registration.defaultReasoningEffort")
+            }}</span>
+            <select
+              v-model="model.defaultReasoningEffort"
+              name="provider-model-default-reasoning-effort"
+              required
+              :aria-invalid="invalid('defaultReasoningEffort', index)"
+              :aria-describedby="
+                invalid('defaultReasoningEffort', index) ? issueId : undefined
+              "
+            >
+              <option value="" disabled>
+                {{ t("providers.registration.chooseDefaultReasoning") }}
+              </option>
+              <option
+                v-for="effort in availableEfforts.filter((value) =>
+                  model.reasoningEfforts.includes(value),
+                )"
+                :key="effort"
+                :value="effort"
+              >
+                {{ effort }}
+              </option>
+            </select>
+          </label>
+        </fieldset>
+        <label v-else-if="input.api === 'MESSAGES'" class="field">
+          <span>{{ t("providers.registration.thinkingBudget") }}</span>
+          <input
+            v-model="model.thinkingBudgetTokens"
+            name="provider-model-thinking-budget"
+            type="number"
+            :min="minimumRegistrationThinkingBudget"
+            :max="registrationThinkingBudgetMaximum(model.outputTokens)"
+            step="1"
+            :aria-invalid="invalid('thinkingBudgetTokens', index)"
+            :aria-describedby="
+              invalid('thinkingBudgetTokens', index) ? issueId : undefined
+            "
+          />
+          <small
+            v-if="
+              registrationThinkingBudgetMaximum(model.outputTokens) >=
+              minimumRegistrationThinkingBudget
+            "
+          >
+            {{
+              t("runtimeOverlay.thinkingBudgetRange", {
+                minimum: minimumRegistrationThinkingBudget,
+                maximum: registrationThinkingBudgetMaximum(model.outputTokens),
+              })
+            }}
+          </small>
+          <small v-else>{{
+            t("providers.registration.thinkingBudgetUnavailable", {
+              minimumOutput: minimumRegistrationThinkingBudget * 2,
+            })
+          }}</small>
+        </label>
         <button
           v-if="input.models.length > 1"
           class="button button--ghost"
@@ -315,6 +444,24 @@ async function submit(): Promise<void> {
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
+}
+.provider-registration__reasoning {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.provider-registration__efforts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.provider-registration__efforts label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 @media (max-width: 560px) {
   .provider-registration .form-grid {

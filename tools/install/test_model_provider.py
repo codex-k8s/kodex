@@ -94,6 +94,91 @@ class ModelProviderRegistrationTests(unittest.TestCase):
         self.assertEqual(self.output.read_bytes(), written)
         self.assertNotEqual(self.command(*addresses, configuration=self.output, output=self.output).returncode, 0)
 
+    def test_prepare_registration_preserves_reasoning_in_immutable_render(self):
+        cases = {
+            'CHAT_COMPLETIONS': {'reasoning_effort': {'allowed_efforts': ['high', 'low', 'medium'], 'default_effort': 'low'}},
+            'RESPONSES': {'reasoning_effort': {
+                'allowed_efforts': ['max', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh'], 'default_effort': 'xhigh',
+            }},
+            'MESSAGES': {'thinking_budget_tokens': 2048},
+        }
+        prepared = self.configuration
+        expected = {}
+        for api, settings in cases.items():
+            provider_id = 'candidate-' + api.lower().replace('_', '-')
+            request = {**registration_fixture(), 'provider_id': provider_id, 'api': api}
+            request['models'] = [
+                {**request['models'][0], 'maximum_output_tokens': 4097, **settings},
+                {**request['models'][0], 'id': 'vendor/no-reasoning'},
+            ]
+            self.registration.write_text(json.dumps(request), encoding='utf-8')
+            output = self.directory / f'{provider_id}.json'
+            result = self.command('8.8.8.8/32', configuration=prepared, output=output)
+            self.assertEqual(result.returncode, 0, (api, result.stderr))
+            prepared = output
+            expected[provider_id] = request['models']
+
+        candidate = MODULE.configuration(prepared)
+        self.assertEqual(candidate['providers'][:len(self.base['providers'])], self.base['providers'])
+        self.assertEqual(
+            {route['provider_id']: route['models'] for route in candidate['providers'] if route['provider_id'] in expected},
+            expected,
+        )
+        self.assertEqual(candidate['default_provider'], self.base['default_provider'])
+        self.assertEqual(candidate['default_model'], self.base['default_model'])
+
+        resources, _ = release_overlay_fixture()
+        rendered = self.directory / 'release.yaml'
+        rendered.write_text(MODULE.yaml.safe_dump_all(resources), encoding='utf-8')
+        result = subprocess.run(
+            ['python3', '-B', str(ROOT / 'tools/install/model-provider.py'), 'render', '--release-overlay',
+             '--configuration', str(prepared), '--render', str(rendered)],
+            capture_output=True, timeout=120, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        maps = [resource for resource in MODULE.yaml.safe_load_all(rendered.read_text(encoding='utf-8'))
+                if resource['kind'] == 'ConfigMap']
+        provider = next(item for item in maps if item['metadata']['name'].startswith('kodex-model-provider-'))
+        egress = next(item for item in maps if item['metadata']['name'].startswith('egress-gateway-policy-'))
+        normalized = json.dumps(candidate, ensure_ascii=False, separators=(',', ':'), sort_keys=True)
+        self.assertTrue(provider['immutable'])
+        self.assertEqual(provider['data']['provider.json'], normalized)
+        self.assertEqual(json.loads(egress['data']['policy.json'])['spec']['modelProviderCatalog'], candidate)
+
+    def test_prepare_registration_rejects_protocol_crossovers_and_invalid_reasoning(self):
+        effort = {'reasoning_effort': {'allowed_efforts': ['low', 'high'], 'default_effort': 'high'}}
+        budget = {'thinking_budget_tokens': 1024}
+        schema_rejects = (
+            ('MESSAGES', effort),
+            ('CHAT_COMPLETIONS', budget),
+            ('RESPONSES', budget),
+            ('CHAT_COMPLETIONS', {'reasoning_effort': {'allowed_efforts': ['none'], 'default_effort': 'none'}}),
+            ('RESPONSES', {'reasoning_effort': {'allowed_efforts': ['adaptive'], 'default_effort': 'adaptive'}}),
+            ('RESPONSES', {'reasoning_effort': {'allowed_efforts': ['low', 'low'], 'default_effort': 'low'}}),
+            ('RESPONSES', {'reasoning_effort': {'allowed_efforts': [], 'default_effort': 'low'}}),
+            ('RESPONSES', {'reasoning_effort': {'allowed_efforts': ['low'], 'default_effort': 'low', 'extra': True}}),
+            ('RESPONSES', {'reasoning_effort': {'allowed_efforts': ['low']}}),
+            ('MESSAGES', {'thinking_budget_tokens': 1023}),
+            ('MESSAGES', {'thinking_budget_tokens': 16001, 'maximum_output_tokens': 32768}),
+            ('MESSAGES', {'thinking_budget_tokens': True}),
+        )
+        catalog_rejects = (
+            ('RESPONSES', {'reasoning_effort': {'allowed_efforts': ['low'], 'default_effort': 'high'}}),
+            ('MESSAGES', {'thinking_budget_tokens': 1024.0}),
+            ('MESSAGES', {'thinking_budget_tokens': 1024, 'maximum_output_tokens': 2047}),
+        )
+        schema = json.loads((ROOT / 'contracts/model-provider/v1/registration.schema.json').read_text(encoding='utf-8'))
+        validator = MODULE.jsonschema.Draft202012Validator(schema)
+        for api, settings in (*schema_rejects, *catalog_rejects):
+            with self.subTest(api=api, settings=settings):
+                request = {**registration_fixture(), 'api': api}
+                request['models'][0].update(settings)
+                # Зависимость от соседнего поля и точное целое wire-значение проверяет каталог.
+                self.assertEqual(validator.is_valid(request), (api, settings) in catalog_rejects)
+                self.registration.write_text(json.dumps(request), encoding='utf-8')
+                self.assertNotEqual(self.command('8.8.8.8/32').returncode, 0)
+                self.assertFalse(self.output.exists())
+
     def test_prepare_registration_denies_reserved_pin_before_publication(self):
         result = self.command('8.8.8.8/32', '192.31.196.1/32')
         self.assertNotEqual(result.returncode, 0)

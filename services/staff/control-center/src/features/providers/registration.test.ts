@@ -3,11 +3,15 @@ import { describe, expect, it } from "vitest";
 import {
   buildProviderRegistration,
   maximumRegistrationModels,
+  maximumRegistrationThinkingBudget,
   maximumRegistrationTokens,
+  minimumRegistrationThinkingBudget,
   providerRegistrationApis,
   providerRegistrationFile,
   providerRegistrationRouteKinds,
   providerRegistrationSchema,
+  registrationEffortsForApi,
+  registrationSeed,
   type ProviderRegistrationDraft,
 } from "./registration";
 
@@ -65,11 +69,33 @@ describe("заявка на модельный маршрут", () => {
                 minimum: 1,
                 maximum: maximumRegistrationTokens,
               },
+              reasoning_effort: {
+                additionalProperties: false,
+                required: ["allowed_efforts", "default_effort"],
+                properties: {
+                  allowed_efforts: {
+                    minItems: 1,
+                    maxItems: registrationEffortsForApi("RESPONSES").length,
+                    uniqueItems: true,
+                    items: { $ref: "#/$defs/responses_effort" },
+                  },
+                  default_effort: { $ref: "#/$defs/responses_effort" },
+                },
+              },
+              thinking_budget_tokens: {
+                type: "integer",
+                minimum: minimumRegistrationThinkingBudget,
+                maximum: maximumRegistrationThinkingBudget,
+              },
             },
           },
         },
       },
       then: { required: ["route_version"] },
+      $defs: {
+        chat_effort: { enum: registrationEffortsForApi("CHAT_COMPLETIONS") },
+        responses_effort: { enum: registrationEffortsForApi("RESPONSES") },
+      },
     });
   });
 
@@ -113,6 +139,192 @@ describe("заявка на модельный маршрут", () => {
         },
       ],
     });
+  });
+
+  it("экспортирует поддержанные степени каждого ID с выбранным default без вывода квалификации", () => {
+    const { registration } = buildProviderRegistration({
+      ...draft,
+      api: "RESPONSES",
+      models: [
+        {
+          ...model,
+          reasoningEfforts: ["max", "none", "low"],
+          defaultReasoningEffort: "max",
+        },
+        {
+          ...model,
+          id: "research/another",
+          reasoningEfforts: ["xhigh", "minimal"],
+          defaultReasoningEffort: "minimal",
+        },
+        { ...model, id: "research/no-effort" },
+      ],
+    });
+    expect(registration?.models).toEqual([
+      {
+        id: model.id,
+        context_window_tokens: 32_768,
+        maximum_output_tokens: 8_192,
+        reasoning_effort: {
+          allowed_efforts: ["none", "low", "max"],
+          default_effort: "max",
+        },
+      },
+      {
+        id: "research/another",
+        context_window_tokens: 32_768,
+        maximum_output_tokens: 8_192,
+        reasoning_effort: {
+          allowed_efforts: ["minimal", "xhigh"],
+          default_effort: "minimal",
+        },
+      },
+      {
+        id: "research/no-effort",
+        context_window_tokens: 32_768,
+        maximum_output_tokens: 8_192,
+      },
+    ]);
+  });
+
+  it.each([
+    ["CHAT_COMPLETIONS", ["low", "high"], "high"],
+    ["RESPONSES", ["minimal", "medium", "xhigh"], "medium"],
+  ])(
+    "поддерживает точный набор степеней для %s",
+    (api, reasoningEfforts, defaultReasoningEffort) => {
+      const { registration } = buildProviderRegistration({
+        ...draft,
+        api,
+        models: [{ ...model, reasoningEfforts, defaultReasoningEffort }],
+      });
+      expect(registration?.models[0]?.reasoning_effort).toEqual({
+        allowed_efforts: reasoningEfforts,
+        default_effort: defaultReasoningEffort,
+      });
+    },
+  );
+
+  it.each([
+    ["CHAT_COMPLETIONS", ["xhigh"], "xhigh", "reasoningEfforts"],
+    ["CHAT_COMPLETIONS", ["medium", "medium"], "medium", "reasoningEfforts"],
+    ["RESPONSES", ["unknown"], "unknown", "reasoningEfforts"],
+    ["MESSAGES", ["low"], "low", "reasoningEfforts"],
+    ["RESPONSES", ["low"], "medium", "defaultReasoningEffort"],
+    ["RESPONSES", ["low"], "", "defaultReasoningEffort"],
+    ["RESPONSES", [], "low", "defaultReasoningEffort"],
+  ] as const)(
+    "отклоняет несовместимую или неполную политику %s %j / %s",
+    (api, reasoningEfforts, defaultReasoningEffort, field) => {
+      expect(
+        buildProviderRegistration({
+          ...draft,
+          api,
+          models: [{ ...model, reasoningEfforts, defaultReasoningEffort }],
+        }),
+      ).toEqual({ issue: { field, modelIndex: 0 } });
+    },
+  );
+
+  it.each([
+    [2_048, 1_024],
+    [2_049, 1_024],
+    [32_000, 16_000],
+  ])(
+    "экспортирует Messages budget %s / %s как число",
+    (outputTokens, thinkingBudgetTokens) => {
+      const { registration } = buildProviderRegistration({
+        ...draft,
+        api: "MESSAGES",
+        models: [
+          {
+            ...model,
+            outputTokens,
+            thinkingBudgetTokens: String(thinkingBudgetTokens),
+          },
+        ],
+      });
+      expect(registration?.models[0]).toEqual({
+        id: model.id,
+        context_window_tokens: 32_768,
+        maximum_output_tokens: outputTokens,
+        thinking_budget_tokens: thinkingBudgetTokens,
+      });
+    },
+  );
+
+  it.each([
+    ["CHAT_COMPLETIONS", 32_000, 1_024],
+    ["RESPONSES", 32_000, 1_024],
+    ["MESSAGES", 32_000, 1_023],
+    ["MESSAGES", 32_001, 16_001],
+    ["MESSAGES", 2_047, 1_024],
+    ["MESSAGES", 6_000, 3_001],
+    ["MESSAGES", 6_000, 2_048.5],
+  ])(
+    "отклоняет неверный Messages budget %s / %s / %s",
+    (api, outputTokens, thinkingBudgetTokens) => {
+      expect(
+        buildProviderRegistration({
+          ...draft,
+          api,
+          models: [{ ...model, outputTokens, thinkingBudgetTokens }],
+        }),
+      ).toEqual({ issue: { field: "thinkingBudgetTokens", modelIndex: 0 } });
+    },
+  );
+
+  it("берёт только допустимые справочные ID и известные пределы", () => {
+    const source = {
+      providerId: "catalog-provider",
+      modelId: "vendor/catalog-model",
+      contextKnown: true,
+      contextTokens: "32768",
+      outputKnown: true,
+      outputTokens: "16384",
+      reasoningEfforts: ["high"],
+      details: { recommendedApi: "MESSAGES" },
+    };
+    expect(registrationSeed(source)).toEqual({
+      providerId: "catalog-provider",
+      baseUrl: "",
+      api: "",
+      routeKind: "DIRECT",
+      routeVersion: "",
+      models: [
+        {
+          id: "vendor/catalog-model",
+          contextTokens: 32_768,
+          outputTokens: 16_384,
+        },
+      ],
+    });
+    expect(
+      registrationSeed({
+        ...source,
+        providerId: "bad id",
+        modelId: "invalid?model",
+        contextKnown: false,
+        outputTokens: "2000001",
+      }),
+    ).toMatchObject({
+      providerId: "",
+      baseUrl: "",
+      api: "",
+      models: [{ id: "", contextTokens: "", outputTokens: "" }],
+    });
+    expect(
+      registrationSeed({ ...source, outputTokens: "32769" }).models[0]
+        ?.outputTokens,
+    ).toBe("");
+    expect(
+      registrationSeed({ ...source, contextTokens: "2000001" }).models[0]
+        ?.contextTokens,
+    ).toBe("");
+    expect(
+      registrationSeed({ ...source, outputKnown: false }).models[0]
+        ?.outputTokens,
+    ).toBe("");
   });
 
   it("собирает прямой маршрут без версии посредника и поддерживает верхнюю границу числа моделей", () => {

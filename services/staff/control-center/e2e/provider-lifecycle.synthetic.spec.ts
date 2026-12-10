@@ -790,6 +790,103 @@ test("заявка скачивается без записи аккаунта �
   await expect(open).toBeFocused();
 });
 
+test("заявка перезаполняет степени и бюджет при смене протокола", async ({
+  page,
+}) => {
+  const fixture = await install(page, false, false, []);
+  await page.goto("/e2e/fixtures/impact.html?kind=provider&realtime=1");
+  await page
+    .getByRole("button", { name: "Подготовить заявку на провайдера" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Заявка на новый маршрут провайдера",
+  });
+  await dialog.getByLabel("Постоянный ID провайдера").fill("test-reasoning");
+  await dialog
+    .getByLabel("Базовый HTTPS-адрес API")
+    .fill("https://models.example.com/v1");
+  await dialog.getByLabel("Точный ID модели").fill("test/model");
+  await dialog.getByLabel("Размер контекста в токенах").fill("8192");
+  await dialog.getByLabel("Максимум токенов в ответе").fill("4096");
+  const api = dialog.getByLabel("Протокол API");
+  const submit = dialog.getByRole("button", { name: "Скачать заявку JSON" });
+  const effort = dialog.getByLabel("Степень рассуждений по умолчанию");
+  await api.selectOption("RESPONSES");
+  await dialog.getByRole("checkbox", { name: "xhigh", exact: true }).check();
+  await dialog.getByRole("checkbox", { name: "low", exact: true }).check();
+  await effort.selectOption("xhigh");
+  let pending = page.waitForEvent("download");
+  await submit.click();
+  let download = await pending;
+  expect(
+    JSON.parse(await readFile(await download.path(), "utf8")),
+  ).toMatchObject({
+    api: "RESPONSES",
+    models: [
+      {
+        reasoning_effort: {
+          allowed_efforts: ["low", "xhigh"],
+          default_effort: "xhigh",
+        },
+      },
+    ],
+  });
+
+  await api.selectOption("CHAT_COMPLETIONS");
+  await expect(
+    dialog.getByRole("checkbox", { name: "xhigh", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    dialog.getByRole("checkbox", { name: "low", exact: true }),
+  ).toBeChecked();
+  await expect(effort).toHaveValue("");
+  await submit.click();
+  await expect(effort).toBeFocused();
+  await expect(effort).toHaveAttribute("aria-invalid", "true");
+  await effort.selectOption("low");
+
+  await api.selectOption("MESSAGES");
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  const budget = dialog.getByLabel(
+    "Бюджет рассуждений в токенах (необязательно)",
+  );
+  await expect(budget).toHaveAttribute("max", "2048");
+  await budget.fill("2049");
+  await submit.click();
+  await expect(budget).toBeFocused();
+  await expect(budget).toHaveAttribute("aria-invalid", "true");
+  await budget.fill("2048");
+  pending = page.waitForEvent("download");
+  await submit.click();
+  download = await pending;
+  expect(
+    JSON.parse(await readFile(await download.path(), "utf8")),
+  ).toMatchObject({
+    api: "MESSAGES",
+    models: [
+      {
+        id: "test/model",
+        context_window_tokens: 8192,
+        maximum_output_tokens: 4096,
+        thinking_budget_tokens: 2048,
+      },
+    ],
+  });
+  const messagePayload = JSON.parse(
+    await readFile(await download.path(), "utf8"),
+  ) as unknown;
+  expect(messagePayload).not.toHaveProperty("models.0.reasoning_effort");
+  await api.selectOption("RESPONSES");
+  await expect(budget).toHaveCount(0);
+  await expect(
+    dialog.getByRole("checkbox", { name: "low", exact: true }),
+  ).not.toBeChecked();
+  await api.selectOption("MESSAGES");
+  await expect(budget).toHaveValue("");
+  expect(fixture.writes).toEqual([]);
+  expect(fixture.failures).toEqual([]);
+});
+
 test("выбор одноимённых провайдеров сохраняет точный ключ", async ({
   page,
 }) => {

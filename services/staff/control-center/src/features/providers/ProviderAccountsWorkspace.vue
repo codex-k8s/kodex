@@ -26,11 +26,13 @@ import {
   onMounted,
   reactive,
   ref,
+  shallowRef,
   useId,
   watch,
 } from "vue";
 
 import { asProblem, type AppProblem } from "@/shared/api/problem";
+import type { ModelDiscoveryModel } from "@/shared/api/generated/openapi/types.gen";
 import { usePlatformStore } from "@/features/platform/store";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
@@ -238,6 +240,7 @@ const canCreate = computed(() =>
   pageAllowsAccountCreation(pageNextActions.value),
 );
 const registrationOpen = ref(false);
+const registrationModel = shallowRef<ModelDiscoveryModel>();
 const registrationOwner = computed(() =>
   tabOwnerKey(
     platform.bootstrap?.organizationRef,
@@ -252,13 +255,20 @@ const canPrepareRegistration = computed(
     canCreate.value &&
     pageAllowsAccountCreation(snapshotNextActions.value),
 );
-watch(
-  [registrationOwner, canPrepareRegistration],
-  () => {
-    registrationOpen.value = false;
-  },
-  { flush: "sync" },
-);
+watch([registrationOwner, canPrepareRegistration], closeRegistration, {
+  flush: "sync",
+});
+function openRegistration(model?: ModelDiscoveryModel): void {
+  if (!canPrepareRegistration.value) return;
+  registrationModel.value = model;
+  registrationOpen.value = true;
+}
+
+function closeRegistration(): void {
+  registrationOpen.value = false;
+  registrationModel.value = undefined;
+}
+
 function exportRegistration(registration: ProviderRegistration): void {
   if (!registrationOpen.value || !canPrepareRegistration.value) return;
   const { body, name } = providerRegistrationFile(registration);
@@ -717,7 +727,7 @@ onBeforeUnmount(() => {
         v-if="canPrepareRegistration"
         class="button button--secondary"
         type="button"
-        @click="registrationOpen = true"
+        @click="openRegistration()"
       >
         {{ $t("providers.registration.action") }}
       </button>
@@ -1084,6 +1094,8 @@ onBeforeUnmount(() => {
       :pending="configuredDefinitionLoading"
       :missing="configuredDefinitionMissing"
       :connect="openConfiguredDefinition"
+      :prepare-enabled="canPrepareRegistration"
+      :prepare="openRegistration"
     />
 
     <ProblemNotice
@@ -1095,7 +1107,8 @@ onBeforeUnmount(() => {
 
     <ProviderRegistrationDialog
       v-if="registrationOpen && canPrepareRegistration"
-      @close="registrationOpen = false"
+      :initial-model="registrationModel"
+      @close="closeRegistration"
       @export="exportRegistration"
     />
 
