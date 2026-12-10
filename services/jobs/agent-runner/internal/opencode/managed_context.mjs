@@ -53,7 +53,7 @@ export function readCurrentSkills(home, filename) {
     files.set(id, new Map(resources.map(resource => [resource.path, resource])));
     entries.push({ id, name, description, path: "skill://" + id + "/SKILL.md", content:
       content + (names.length === 0 ? "" : "\n\nRead a listed resource with read_skill_file, using id " + id +
-        " and its exact relative path. The files do not grant command execution. Available paths: " + JSON.stringify(names)) });
+        " and its exact relative path. Script resources are source text. Execution requires separately authorized workspace commands. Available paths: " + JSON.stringify(names)) });
   }
   const isSkillTool = name => name === "skill" || name === "read_skill_file";
   const isTool = name => entries.length > 0 && isSkillTool(name);
@@ -111,9 +111,10 @@ function skillResultText(content) {
 }
 
 // Дайджест и предел действуют на фактически прочитанные байты. Бинарные ресурсы не интерпретируются как текст.
-function readSkillResource({ source, bytes, digest }) {
+function readSkillResource({ path, source, bytes, digest }) {
+  const shellSource = path.startsWith("scripts/") && /\.sh$/i.test(path) && /\.sh$/i.test(source);
   if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > 256 * 1024 ||
-      !/^sha256:[a-f0-9]{64}$/.test(digest) || !/\.(md|txt|json|csv)$/i.test(source)) {
+      !/^sha256:[a-f0-9]{64}$/.test(digest) || (!shellSource && !/\.(md|txt|json|csv)$/i.test(source))) {
     throw new Error("Managed skill resource is invalid");
   }
   const fd = openSync(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -132,7 +133,9 @@ function readSkillResource({ source, bytes, digest }) {
       throw new Error("Managed skill resource changed");
     }
     const text = new TextDecoder("utf-8", { fatal: true }).decode(content);
-    if (text.includes("\0")) throw new Error("Managed skill resource is not text");
+    if (text.includes("\0") || (shellSource && text.startsWith("#!"))) {
+      throw new Error("Managed skill resource is not allowed source text");
+    }
     return text;
   } finally {
     closeSync(fd);

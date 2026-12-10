@@ -57,6 +57,8 @@ describe("Skill import boundary", () => {
     "references/context.md",
     "assets/example.png",
     "data.json",
+    "scripts/check.sh",
+    "scripts/tools/CHECK.SH",
   ])("принимает разрешенный путь %s", (path) => {
     expect(validSkillPath(path)).toBe(true);
   });
@@ -68,6 +70,12 @@ describe("Skill import boundary", () => {
     "a//x.md",
     "a/ x.md",
     ".hidden.md",
+    "check.sh",
+    "references/check.sh",
+    "references/scripts/check.sh",
+    "Scripts/check.sh",
+    "scripts/../check.sh",
+    "scripts/.hidden/check.sh",
     "scripts/run.py",
     "a\\x.md",
     "a:x.md",
@@ -95,6 +103,39 @@ describe("Skill import boundary", () => {
         Array.from({ length: 128 }, (_, index) => `${String(index)}.md`),
       ),
     ).toThrow();
+  });
+  it("добавляет исходник из папки навыка и сохраняет действующие условия для спецификации", () => {
+    const script = new File(["value=example\n"], "check.sh");
+    const existingPaths = ["SKILL.md"];
+    expect(() => importFiles([script], existingPaths)).toThrow();
+    Object.defineProperty(script, "webkitRelativePath", {
+      value: "bundle/scripts/tools/check.sh",
+    });
+    expect(importFiles([script], existingPaths)).toEqual([
+      { file: script, path: "scripts/tools/check.sh" },
+    ]);
+    expect(() =>
+      importFiles([script], [...existingPaths, "SCRIPTS/TOOLS/CHECK.SH"]),
+    ).toThrow();
+    const oversizedScript = new File([" ".repeat((256 << 10) + 1)], "check.sh");
+    Object.defineProperty(oversizedScript, "webkitRelativePath", {
+      value: "bundle/scripts/tools/check.sh",
+    });
+    expect(() => importFiles([oversizedScript], existingPaths)).toThrow();
+    expect(
+      validSkillSpecification({
+        name: "Skill",
+        description: "",
+        files: [
+          { path: "SKILL.md", artifactRef: "manifest", artifactRevision: 1 },
+          {
+            path: "scripts/tools/check.sh",
+            artifactRef: "script",
+            artifactRevision: 2,
+          },
+        ],
+      }),
+    ).toBe(true);
   });
   it("не принимает измененную revision и чужой scope после scan refresh", () => {
     const artifact = {

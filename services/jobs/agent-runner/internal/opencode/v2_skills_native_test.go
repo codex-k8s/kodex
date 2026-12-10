@@ -16,10 +16,10 @@ import (
 	"time"
 )
 
-// TestNativeV2OnlyCurrentSkillsAreAvailable loads a pinned native skill and one verified relative
-// resource with the real process. Other tools and unlisted paths remain inaccessible.
-// TestNativeV2OnlyCurrentSkillsAreAvailable загружает закреплённый нативный навык и проверенный
-// относительный файл через реальный процесс. Посторонние инструменты и пути закрыты.
+// TestNativeV2OnlyCurrentSkillsAreAvailable uses the real process to read pinned reference and
+// script sources. Executable formats, unlisted paths and withdrawn skill content remain closed.
+// TestNativeV2OnlyCurrentSkillsAreAvailable читает закреплённый справочник и исходник скрипта
+// через реальный процесс. Исполняемый формат, посторонние пути и отозванный навык закрыты.
 func TestNativeV2OnlyCurrentSkillsAreAvailable(t *testing.T) {
 	binary := qualifiedV2Binary(t)
 	home, cwd := t.TempDir(), t.TempDir()
@@ -30,6 +30,7 @@ func TestNativeV2OnlyCurrentSkillsAreAvailable(t *testing.T) {
 	}
 	files := t.TempDir()
 	const resource = "bound-reference-marker"
+	const script = "printf '%s' bound-script-marker"
 	pin := func(path, source, body string) map[string]any {
 		t.Helper()
 		if err := os.WriteFile(source, []byte(body), 0o400); err != nil {
@@ -41,7 +42,11 @@ func TestNativeV2OnlyCurrentSkillsAreAvailable(t *testing.T) {
 	catalog, err := json.Marshal([]any{map[string]any{
 		"id": "skill-1", "name": "Fixture skill", "description": "Bound native skill description",
 		"manifest": pin("SKILL.md", filepath.Join(files, "SKILL.md"), "bound-manifest-marker"),
-		"files":    []any{pin("references/template.txt", filepath.Join(files, "internal-bundle-ref.txt"), resource)},
+		"files": []any{
+			pin("references/template.txt", filepath.Join(files, "internal-bundle-ref.txt"), resource),
+			pin("scripts/check.sh", filepath.Join(files, "internal-shell-source.sh"), script),
+			pin("scripts/quarantined.sh", filepath.Join(files, "internal-quarantined.sh"), "#!/bin/sh\nprintf '%s' quarantined-script-marker"),
+		},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +63,8 @@ func TestNativeV2OnlyCurrentSkillsAreAvailable(t *testing.T) {
 			return
 		}
 		wire := string(raw)
-		if strings.Contains(wire, "internal-bundle-ref") || strings.Contains(wire, `"name":"read"`) ||
+		if strings.Contains(wire, "internal-bundle-ref") || strings.Contains(wire, "internal-shell-source") ||
+			strings.Contains(wire, "quarantined-script-marker") || strings.Contains(wire, `"name":"read"`) ||
 			strings.Contains(wire, `"name":"bash"`) || strings.Contains(wire, "__kodex_native") {
 			t.Error("model saw an unrelated tool or private file location")
 		}
@@ -78,15 +84,25 @@ func TestNativeV2OnlyCurrentSkillsAreAvailable(t *testing.T) {
 			if !strings.Contains(wire, resource) {
 				t.Error("exact relative file bytes did not reach the model")
 			}
-			writeV2FixtureToolCall(response, sequence, "read_skill_file", `{"id":"skill-1","path":"../../private.txt"}`)
+			writeV2FixtureToolCall(response, sequence, "read_skill_file", `{"id":"skill-1","path":"scripts/check.sh"}`)
 		case 4:
+			if !strings.Contains(wire, script) {
+				t.Error("pinned script source did not reach the model as text")
+			}
+			writeV2FixtureToolCall(response, sequence, "read_skill_file", `{"id":"skill-1","path":"scripts/quarantined.sh"}`)
+		case 5:
+			if !strings.Contains(wire, "Managed skill access is invalid or unavailable") {
+				t.Error("script with an executable header did not produce the closed error")
+			}
+			writeV2FixtureToolCall(response, sequence, "read_skill_file", `{"id":"skill-1","path":"../../private.txt"}`)
+		case 6:
 			if !strings.Contains(wire, "Managed skill access is invalid") {
 				t.Error("unlisted file attempt did not produce the closed error")
 			}
 			writeV2FixtureReply(response)
-		case 5:
+		case 7:
 			if strings.Contains(wire, "Bound native skill description") || strings.Contains(wire, "bound-manifest-marker") ||
-				strings.Contains(wire, resource) {
+				strings.Contains(wire, resource) || strings.Contains(wire, script) {
 				t.Error("rejoin sent data from a withdrawn skill to the model")
 			}
 			writeV2FixtureReply(response)
@@ -115,7 +131,7 @@ func TestNativeV2OnlyCurrentSkillsAreAvailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	transcript, err := native.Client.ExportV2Transcript(ctx, id)
-	if err != nil || !strings.Contains(string(transcript), resource) {
+	if err != nil || !strings.Contains(string(transcript), resource) || !strings.Contains(string(transcript), script) {
 		t.Fatalf("native history did not retain the settled skill result: %v", err)
 	}
 	if err := native.Stop(); err != nil {
@@ -128,7 +144,7 @@ func TestNativeV2OnlyCurrentSkillsAreAvailable(t *testing.T) {
 	if _, err := replacement.Client.ExecuteV2Turn(ctx, id, cwd, Input{ID: "msg_withdrawnskill", Text: "Continue after withdrawal", Delivery: DeliverySteer}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if requests.Load() != 5 {
+	if requests.Load() != 7 {
 		t.Fatalf("unexpected model request count %d", requests.Load())
 	}
 }

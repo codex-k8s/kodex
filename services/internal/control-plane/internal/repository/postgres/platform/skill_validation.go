@@ -82,13 +82,13 @@ func (repository *Repository) readSkillFile(ctx context.Context, tx pgx.Tx, curr
 }
 
 // inspectSkill requires the caller-checked draft and configured scanner, validates paths and reads
-// each pinned file with current artifact access. SKILL.md must match revision manifest identity;
-// every successful scan has a nonempty consistent engine. It returns safe ERROR/INFECTED/CLEAN
+// each pinned file with current artifact access. SKILL.md must match revision manifest identity,
+// Bash sources must be bounded plain text and scans must share a nonempty engine. It returns safe ERROR/INFECTED/CLEAN
 // diagnostics, stopping on the first failure without storing state or exposing raw file/scanner
 // errors.
 // inspectSkill требует проверенный caller draft и настроенный scanner, проверяет paths и читает
-// каждый pinned file с текущим artifact access. SKILL.md должен совпасть с manifest identity
-// ревизии, каждый успешный scan имеет непустой согласованный engine. Возвращает safe
+// каждый pinned file с текущим artifact access. SKILL.md сверяется с manifest identity ревизии,
+// исходники Bash проверяются как ограниченный текст и все scan имеют один непустой engine. Возвращает safe
 // ERROR/INFECTED/CLEAN diagnostics, останавливаясь на первой ошибке без записи state и раскрытия
 // исходных file/scanner errors.
 func (repository *Repository) inspectSkill(ctx context.Context, tx pgx.Tx, current scope, bundle skillBundleRow) (string, string, []string) {
@@ -114,6 +114,9 @@ func (repository *Repository) inspectSkill(ctx context.Context, tx pgx.Tx, curre
 			if err != nil || manifest.Name != revision.Name || manifest.Description != revision.Description {
 				return "ERROR", "", []string{"SKILL_MANIFEST_INVALID"}
 			}
+		}
+		if skillpolicy.IsBashSourcePath(file.Path) && skillpolicy.ValidateBashSource(file.Path, body) != nil {
+			return "ERROR", "", []string{"SKILL_STRUCTURE_INVALID"}
 		}
 		verdict, err := repository.skillScanner.Scan(ctx, body)
 		if err != nil || verdict.Engine == "" || (engine != "" && verdict.Engine != engine) {

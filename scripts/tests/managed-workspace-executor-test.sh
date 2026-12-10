@@ -60,7 +60,16 @@ docker volume create "$work" >/dev/null
 docker volume create "$socket" >/dev/null
 docker run --rm --network none --user 0 --entrypoint /bin/sh \
   --mount "type=volume,src=$work,dst=/fixture/work" --mount "type=volume,src=$socket,dst=/fixture/socket" \
-  "$image" -c 'chown 10001:29000 /fixture/work; chmod 2770 /fixture/work; chown 0:29000 /fixture/socket; chmod 2770 /fixture/socket'
+  "$image" -c '
+    set -eu
+    chown 10001:29000 /fixture/work
+    chmod 2770 /fixture/work
+    printf "%s\n" "printf skill-source-result" > /fixture/work/skill-check.sh
+    chown 10001:29000 /fixture/work/skill-check.sh
+    chmod 0640 /fixture/work/skill-check.sh
+    chown 0:29000 /fixture/socket
+    chmod 2770 /fixture/socket
+  '
 daemon=$(docker run -d --network none --read-only --user 10002:29000 --cap-drop ALL \
   --entrypoint /usr/local/bin/kodex-agent-runner \
   --security-opt no-new-privileges --pids-limit 256 --memory 256m --cpus 1 \

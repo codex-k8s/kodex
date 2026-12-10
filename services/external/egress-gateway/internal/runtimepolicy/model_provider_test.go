@@ -11,8 +11,8 @@ import (
 	"github.com/codex-k8s/kodex/services/external/egress-gateway/internal/policy"
 )
 
-// TestRuntimeGatewayGrantRequiresExactDeploymentConfiguration rejects a validly signed route with different pins or configuration.
-// TestRuntimeGatewayGrantRequiresExactDeploymentConfiguration отклоняет validly signed route с другими pins или configuration.
+// TestRuntimeGatewayGrantRequiresExactDeploymentConfiguration rejects different provider pins and prevents the provider grant from falling back to web destinations.
+// TestRuntimeGatewayGrantRequiresExactDeploymentConfiguration отклоняет подмену привязки провайдера и исключает переход с модельного допуска на веб-направления.
 func TestRuntimeGatewayGrantRequiresExactDeploymentConfiguration(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "deploy/k8s/base/egress-gateway/policy.json"))
 	if err != nil {
@@ -54,7 +54,9 @@ func TestRuntimeGatewayGrantRequiresExactDeploymentConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	web := runtimecontract.RuntimeWebAccess{Mode: runtimecontract.RuntimeWebAccessNone, Rules: []runtimecontract.RuntimeWebAccessRule{}}
+	web := runtimecontract.RuntimeWebAccess{Mode: runtimecontract.RuntimeWebAccessAllowlistReadOnly, Rules: []runtimecontract.RuntimeWebAccessRule{
+		{DomainPattern: "other.example.invalid", Protocol: runtimecontract.RuntimeWebProtocolHTTPS, Port: 443, HTTPMethods: []string{"GET"}},
+	}}
 	grant, err := runtimecontract.SignRuntimeProxyAccessGrant(key, "synthetic-execution", strings.Repeat("a", 64), web, &config)
 	if err != nil {
 		t.Fatal(err)
@@ -67,6 +69,14 @@ func TestRuntimeGatewayGrantRequiresExactDeploymentConfiguration(t *testing.T) {
 		if _, ok := active.AuthorizeAuthenticated(host, 443, grant); ok {
 			t.Fatal("gateway grant fell back")
 		}
+	}
+	webGrant, err := runtimecontract.SignRuntimeWebAccessGrant(key, "synthetic-web-execution", strings.Repeat("a", 64), web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	webAccess, ok := active.AuthorizeAuthenticated("other.example.invalid", 443, webGrant)
+	if !ok || webAccess.ProviderAccess || !runtimecontract.RuntimeWebAccessAllowsRequest(webAccess.WebAccess, "other.example.invalid", "GET") {
+		t.Fatal("separate web grant did not admit its configured HTTPS GET")
 	}
 	secondGrant, err := runtimecontract.SignRuntimeProxyAccessGrant(key, "synthetic-execution", strings.Repeat("a", 64), web, &second)
 	if err != nil {

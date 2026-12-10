@@ -447,6 +447,8 @@ const ru = {
     fileRevision: "Ревизия файла {revision}",
     skillManifestHint:
       "Для сохранения нужен файл SKILL.md. Импортируйте его или добавьте уже проверенный файл Проекта.",
+    skillScriptImportHint:
+      "Чтобы добавить текстовые файлы .sh, выберите папку навыка с каталогом scripts/. Перед добавлением файлы проходят серверную проверку.",
     agentBinding: "Привязка к ИИ-сотруднику",
     bind: "Привязать ревизию",
     unbind: "Отвязать",
@@ -2138,7 +2140,7 @@ const ru = {
     },
     mandatoryDestination: "Обязательно",
     scopedAccessEnabled: "Доступ в разрешённой области",
-    webAccessMode: "Доступ к публичной сети",
+    webAccessMode: "Режим публичного HTTPS-транспорта",
     webAccessModeLabel: {
       NONE: "Без веб-доступа",
       ALLOWLIST_READ_ONLY: "Указанные домены · только чтение",
@@ -2146,14 +2148,16 @@ const ru = {
       FULL_PUBLIC: "Полный публичный доступ",
     },
     webAccessModeHelp: {
-      NONE: "Рабочие инструменты не могут обращаться к публичным сайтам; соединение с моделью сохраняется.",
+      NONE: "Публичный HTTPS-транспорт среды выключен.",
       ALLOWLIST_READ_ONLY:
         "Для указанных доменов можно выбрать непустой набор из GET, HEAD и OPTIONS.",
       ALLOWLIST_FULL:
         "Для указанных доменов можно выбрать непустой набор из GET, HEAD, OPTIONS, POST, PUT, PATCH и DELETE.",
       FULL_PUBLIC:
-        "HTTPS-доступ к публичным адресам проходит через прокси платформы с защитой от запросов к внутренней сети.",
+        "При наличии отдельно настроенного веб-клиента правило допускает публичные HTTPS-адреса через прокси платформы с защитой внутренней сети.",
     },
+    webAccessToolBoundary:
+      "Веб-чтение и веб-поиск OpenCode отключены. Команды окружения выполняются без веб-прокси. Внешние действия доступны через настроенные интеграции.",
     webAccessDomain: "Домен или шаблон поддоменов",
     webAccessMethods: "HTTP-методы",
     addWebAccessRule: "Добавить домен",
@@ -6299,6 +6303,8 @@ const en = {
     fileRevision: "File revision {revision}",
     skillManifestHint:
       "A SKILL.md file is required before saving. Import it or add an already verified project file.",
+    skillScriptImportHint:
+      "To add .sh source files, select the skill folder containing scripts/. Files must pass server checks before they can be added.",
     agentBinding: "Agent binding",
     bind: "Bind revision",
     unbind: "Unbind",
@@ -7989,7 +7995,7 @@ const en = {
     },
     mandatoryDestination: "Required",
     scopedAccessEnabled: "Scoped access",
-    webAccessMode: "Public network access",
+    webAccessMode: "Public HTTPS transport mode",
     webAccessModeLabel: {
       NONE: "No web access",
       ALLOWLIST_READ_ONLY: "Allowlist: read only",
@@ -7997,14 +8003,16 @@ const en = {
       FULL_PUBLIC: "Full public access",
     },
     webAccessModeHelp: {
-      NONE: "Workspace tools cannot access public sites; model connectivity remains available.",
+      NONE: "Public HTTPS transport is disabled for this environment.",
       ALLOWLIST_READ_ONLY:
         "Choose any non-empty subset of GET, HEAD and OPTIONS for the listed domains.",
       ALLOWLIST_FULL:
         "Choose any non-empty subset of GET, HEAD, OPTIONS, POST, PUT, PATCH and DELETE for the listed domains.",
       FULL_PUBLIC:
-        "HTTPS access to public addresses is allowed through the managed SSRF-protected proxy.",
+        "If a separate web client is configured, this rule allows public HTTPS destinations through the managed proxy with protection for internal networks.",
     },
+    webAccessToolBoundary:
+      "OpenCode web reading and web search are disabled. Environment commands run without the web proxy. Configured integrations provide external actions.",
     webAccessDomain: "Domain or scoped wildcard",
     webAccessMethods: "HTTP methods",
     addWebAccessRule: "Add domain",

@@ -355,6 +355,17 @@ onBeforeUnmount(() => {
             <dd>{{ view.environment.currentVersion.image.reference }}</dd>
           </div>
         </dl>
+        <p class="environment-web-access__help">
+          <template
+            v-if="
+              view.environment.currentVersion.policy.network.webAccess.mode ===
+              'NONE'
+            "
+          >
+            {{ $t("runtime.webAccessModeHelp.NONE") }}
+          </template>
+          {{ $t("runtime.webAccessToolBoundary") }}
+        </p>
         <section
           v-if="
             view.environment.currentVersion.policy.network.webAccess.rules
@@ -616,6 +627,9 @@ onBeforeUnmount(() => {
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
   text-align: right;
+}
+.environment-web-access__help {
+  color: var(--muted);
 }
 .environment-tools {
   display: grid;

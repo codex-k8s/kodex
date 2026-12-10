@@ -217,6 +217,34 @@ for (const width of [1440, 390])
       await expect(advanced).not.toHaveAttribute("open");
       await advanced.locator("summary").click();
       await expect(advanced.locator(".runtime-policy-fields")).toBeVisible();
+      const webAccessNote = advanced.locator(
+        ".web-access-editor .secondary-text",
+      );
+      await expect(webAccessNote).toContainText(
+        locale === "ru"
+          ? "Публичный HTTPS-транспорт среды выключен."
+          : "Public HTTPS transport is disabled for this environment.",
+      );
+      await expect(webAccessNote).toContainText(
+        locale === "ru"
+          ? "Веб-чтение и веб-поиск OpenCode отключены."
+          : "OpenCode web reading and web search are disabled.",
+      );
+      await expect(webAccessNote).toContainText(
+        locale === "ru"
+          ? "Команды окружения выполняются без веб-прокси."
+          : "Environment commands run without the web proxy.",
+      );
+      await expect(webAccessNote).toContainText(
+        locale === "ru"
+          ? "Внешние действия доступны через настроенные интеграции."
+          : "Configured integrations provide external actions.",
+      );
+      expect(
+        await webAccessNote.evaluate(
+          (note) => note.scrollWidth <= note.clientWidth,
+        ),
+      ).toBe(true);
       const workspace = advanced.locator('input[name="managed-workspace"]');
       if (embedded) {
         await expect(workspace).toBeChecked();
