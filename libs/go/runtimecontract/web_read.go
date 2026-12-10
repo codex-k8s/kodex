@@ -13,6 +13,12 @@ const (
 	// PublicWebReadTool identifies the controller-owned bounded public HTTPS reader in the primary MCP catalog.
 	// PublicWebReadTool обозначает принадлежащий контроллеру ограниченный инструмент чтения публичного HTTPS в основном каталоге MCP.
 	PublicWebReadTool = "read_public_web"
+	// RuntimeWebReadProxyHost pins the TLS identity of the controller-only proxy listener.
+	// RuntimeWebReadProxyHost закрепляет TLS-идентичность прокси для контроллера.
+	RuntimeWebReadProxyHost = "egress-gateway.kodex-system.svc"
+	// RuntimeWebReadProxyPort keeps controller grants on the dedicated encrypted listener.
+	// RuntimeWebReadProxyPort закрепляет допуски контроллера за отдельным TLS-слушателем.
+	RuntimeWebReadProxyPort = "8087"
 	// maximumRuntimeWebReadURLBytes bounds the exact target before parsing and signing its escaped representation.
 	// maximumRuntimeWebReadURLBytes ограничивает точный адрес до разбора и подписи его экранированного представления.
 	maximumRuntimeWebReadURLBytes = 2048

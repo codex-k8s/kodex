@@ -4,6 +4,7 @@ package gateway
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"io"
@@ -145,6 +146,7 @@ type Server struct {
 	active        map[net.Conn]bool
 	perSource     map[string]int
 	authenticated bool
+	transportTLS  *tls.Config
 	interceptCA   *TLSInterceptAuthority
 	upstreamRoots *x509.CertPool
 }
@@ -178,6 +180,27 @@ func NewAuthenticated(parent context.Context, address string, accessPolicy Authe
 	}
 	server.authenticated = true
 	server.interceptCA = interceptCA
+	return server, nil
+}
+
+// NewPublicWebReadServer requires verified TLS before accepting a controller web-read grant.
+// NewPublicWebReadServer требует проверенный TLS до приёма допуска контроллера на веб-чтение.
+func NewPublicWebReadServer(parent context.Context, address string, accessPolicy AuthenticatedAccessPolicy, resolver Resolver, dialer LiteralDialer, readiness Readiness, metrics *observability.Metrics, interceptCA *TLSInterceptAuthority) (*Server, error) {
+	server, err := NewAuthenticated(parent, address, accessPolicy, resolver, dialer, readiness, metrics, interceptCA)
+	if err != nil {
+		return nil, err
+	}
+	server.transportTLS = &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		NextProtos: []string{"http/1.1"},
+		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if hello.ServerName != runtimecontract.RuntimeWebReadProxyHost {
+				return nil, errors.New("public web proxy TLS identity is invalid")
+			}
+			certificate, err := interceptCA.certificateFor(runtimecontract.RuntimeWebReadProxyHost)
+			return &certificate, err
+		},
+	}
 	return server, nil
 }
 
@@ -228,6 +251,9 @@ func (server *Server) Listen() error {
 	listener, err := net.Listen("tcp", server.address)
 	if err != nil {
 		return errors.New("listen CONNECT server")
+	}
+	if server.transportTLS != nil {
+		listener = tls.NewListener(listener, server.transportTLS)
 	}
 	server.listener = listener
 	return nil
@@ -313,6 +339,17 @@ func (server *Server) Shutdown(ctx context.Context) error {
 // handle проверяет один CONNECT-запрос, повторно сверяет готовность, закрепляет DNS и ведёт туннель.
 func (server *Server) handle(client net.Conn) {
 	limits := server.policy.Limits()
+	webReadListener := server.transportTLS != nil
+	if webReadListener {
+		connection := client.(*tls.Conn)
+		handshake, cancel := context.WithTimeout(server.context, duration(limits.ClientHelloTimeoutMilliseconds))
+		err := connection.HandshakeContext(handshake)
+		cancel()
+		if err != nil {
+			server.metrics.Connection("rejected", "proxy", "tls")
+			return
+		}
+	}
 	var request connect.Request
 	var reader *bufio.Reader
 	var err error
@@ -321,7 +358,7 @@ func (server *Server) handle(client net.Conn) {
 		request, reader, err = connect.ParseAuthenticated(client, limits.MaximumHeaderBytes, duration(limits.HeaderTimeoutMilliseconds), func(hostname string, port int, credential string) bool {
 			var allowed bool
 			webAccess, allowed = server.policy.(AuthenticatedAccessPolicy).AuthorizeAuthenticated(hostname, port, credential)
-			return allowed
+			return allowed && (webAccess.WebRead != nil) == webReadListener
 		})
 	} else {
 		request, reader, err = connect.Parse(client, limits.MaximumHeaderBytes, duration(limits.HeaderTimeoutMilliseconds), server.policy.Allows)

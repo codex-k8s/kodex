@@ -13,6 +13,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/dnsresolver"
 	"github.com/codex-k8s/kodex/libs/go/httpserver"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/libs/go/securefile"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/external/egress-gateway/internal/gateway"
@@ -209,6 +210,14 @@ func runActive(
 		return err
 	}
 	current.connects = append(current.connects, runtimeServer)
+	webReadServer, err := gateway.NewPublicWebReadServer(runContext, ":"+runtimecontract.RuntimeWebReadProxyPort, runtimePolicy, resolver, &gateway.NetDialer{}, current.state, business, runtimeProxyCA)
+	if err != nil {
+		return err
+	}
+	current.connects = append(current.connects, webReadServer)
+	if err := webReadServer.ShareConnectionLimit(runtimeServer); err != nil {
+		return err
+	}
 	mailResolver, err := newObservedResolver(activePolicy, servers, business)
 	if err != nil {
 		return err

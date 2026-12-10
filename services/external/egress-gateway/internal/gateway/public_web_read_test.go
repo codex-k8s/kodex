@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -39,7 +41,7 @@ func TestRuntimeExactWebReadUsesOneTarget(t *testing.T) {
 	defer upstream.Close()
 	resolver := &webRedirectResolver{}
 	dialer := discoveryHTTP2Dialer{address: upstream.Listener.Addr().String()}
-	server, err := NewAuthenticated(t.Context(), "127.0.0.1:0", active, resolver, dialer, readyStub(true), newTestMetrics(t), proxyCA)
+	server, err := NewPublicWebReadServer(t.Context(), "127.0.0.1:0", active, resolver, dialer, readyStub(true), newTestMetrics(t), proxyCA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,15 +63,19 @@ func TestRuntimeExactWebReadUsesOneTarget(t *testing.T) {
 	}()
 	signedURL := "https://example.com" + requestURI
 	for _, step := range []struct {
-		name, grantURL, requestURL string
-		age                        time.Duration
-		status                     int
-		dns, upstream              int32
+		name, grantURL, requestURL      string
+		age                             time.Duration
+		status                          int
+		dns, upstream                   int32
+		plain, wrongIdentity, untrusted bool
 	}{
 		{name: "unauthorized_redirect", grantURL: signedURL, requestURL: signedURL, status: http.StatusForbidden, dns: 1, upstream: 1},
 		{name: "wrong_host", grantURL: signedURL, requestURL: "https://example.org" + requestURI},
 		{name: "expired_connect", grantURL: signedURL, requestURL: signedURL, age: time.Minute},
 		{name: "private_dns", grantURL: "https://private.example.org/", requestURL: "https://private.example.org/", status: http.StatusBadGateway, dns: 1},
+		{name: "plaintext_proxy", grantURL: signedURL, requestURL: signedURL, plain: true},
+		{name: "wrong_proxy_identity", grantURL: signedURL, requestURL: signedURL, wrongIdentity: true},
+		{name: "untrusted_proxy", grantURL: signedURL, requestURL: signedURL, untrusted: true},
 	} {
 		t.Run(step.name, func(t *testing.T) {
 			grant, err := runtimecontract.SignRuntimeWebReadGrant(key, "synthetic-web-read", strings.Repeat("a", 64),
@@ -77,8 +83,28 @@ func TestRuntimeExactWebReadUsesOneTarget(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			proxy := &url.URL{Scheme: "http", Host: server.Address().String(), User: url.UserPassword("kodex", grant)}
-			transport := &http.Transport{Proxy: http.ProxyURL(proxy), TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: proxyRoots}}
+			scheme, host, roots := "https", runtimecontract.RuntimeWebReadProxyHost, proxyRoots
+			if step.plain {
+				scheme = "http"
+			}
+			if step.wrongIdentity {
+				host = "other.example.com"
+			}
+			if step.untrusted {
+				roots = x509.NewCertPool()
+			}
+			proxy := &url.URL{Scheme: scheme, Host: net.JoinHostPort(host, runtimecontract.RuntimeWebReadProxyPort), User: url.UserPassword("kodex", grant)}
+			transport := &http.Transport{
+				Proxy:           http.ProxyURL(proxy),
+				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots},
+				DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+					if address != proxy.Host {
+						t.Error("transport attempted to bypass the proxy")
+						return nil, net.ErrClosed
+					}
+					return (&net.Dialer{}).DialContext(ctx, network, server.Address().String())
+				},
+			}
 			defer transport.CloseIdleConnections()
 			client := &http.Client{Transport: transport, Timeout: 3 * time.Second}
 			beforeDNS, beforeUpstream := resolver.queries.Load(), upstreamRequests.Load()

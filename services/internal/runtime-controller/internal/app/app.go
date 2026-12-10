@@ -146,7 +146,7 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	if err != nil {
 		return errors.New("read runtime public web proxy trust")
 	}
-	publicWebReader, err := callback.NewPublicWebReader(config.ProviderHTTPSProxy, webProxyCA, egressSigningKey)
+	publicWebReader, err := callback.NewPublicWebReader(webProxyCA, egressSigningKey)
 	if err != nil {
 		return err
 	}

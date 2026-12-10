@@ -16,6 +16,7 @@ spec:
     - {name: tg-connect, port: 8086, targetPort: tg-connect, protocol: TCP}
     - {name: mail-connect, port: 8082, targetPort: mail-connect, protocol: TCP}
     - {name: runtime-connect, port: 8084, targetPort: runtime-connect, protocol: TCP}
+    - {name: web-read-tls, port: 8087, targetPort: web-read-tls, protocol: TCP}
 ---
 apiVersion: v1
 kind: Service

@@ -185,17 +185,24 @@ yq -o=json -I=0 '.' "$render" | jq -s -e '
   any($resources[];
     .kind == "NetworkPolicy" and .metadata.name == "runtime-controller-exact-paths" and
     any(.spec.egress[];
-      .ports == [{"protocol":"TCP","port":8084}] and
+      .ports == [{"protocol":"TCP","port":8087}] and
       .to == [{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"egress-gateway",
         "app.kubernetes.io/component":"platform-egress"}}}])) and
   any($resources[];
     .kind == "NetworkPolicy" and .metadata.name == "egress-gateway-exact-runtime-paths" and
     any(.spec.ingress[];
-      .ports == [{"protocol":"TCP","port":8084}] and
-      any(.from[]?;
-        .namespaceSelector.matchLabels["kubernetes.io/metadata.name"] == "kodex-system" and
-        .podSelector.matchLabels == {"app.kubernetes.io/name":"runtime-controller",
-          "app.kubernetes.io/component":"internal-controller"}))) and
+      .ports == [{"protocol":"TCP","port":8087}] and
+      .from == [{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kodex-system"}},
+        "podSelector":{"matchLabels":{"app.kubernetes.io/name":"runtime-controller",
+          "app.kubernetes.io/component":"internal-controller"}}}])) and
+  any($resources[];
+    .kind == "Service" and .metadata.name == "egress-gateway" and
+    any(.spec.ports[]?;
+      .name == "web-read-tls" and .port == 8087 and .targetPort == "web-read-tls")) and
+  any($resources[];
+    .kind == "Deployment" and .metadata.name == "egress-gateway" and
+    any(.spec.template.spec.containers[]?.ports[]?;
+      .name == "web-read-tls" and .containerPort == 8087 and .protocol == "TCP")) and
   any($resources[];
     .kind == "PrometheusRule" and .metadata.name == "runtime-controller" and
     any(.spec.groups[].rules[];

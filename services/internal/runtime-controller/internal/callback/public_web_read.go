@@ -57,17 +57,16 @@ type PublicWebReader struct {
 
 // NewPublicWebReader validates the same fixed proxy used by runtime, with a dedicated certificate trust pool.
 // NewPublicWebReader проверяет тот же фиксированный прокси runtime и отдельный набор доверенных сертификатов.
-func NewPublicWebReader(proxyEndpoint string, caPEM, signingKey []byte) (*PublicWebReader, error) {
-	proxy, err := url.Parse(proxyEndpoint)
-	if err != nil || proxy.Scheme != "http" || proxy.Host != "egress-gateway.kodex-system.svc:8084" ||
-		proxy.Opaque != "" || proxy.User != nil || proxy.RequestURI() != "/" || proxy.Fragment != "" || len(signingKey) < 32 {
+func NewPublicWebReader(caPEM, signingKey []byte) (*PublicWebReader, error) {
+	if len(signingKey) < 32 {
 		return nil, errors.New("public web proxy configuration is invalid")
 	}
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(caPEM) {
 		return nil, errors.New("public web proxy trust is invalid")
 	}
-	return &PublicWebReader{proxy: *proxy, roots: roots, key: append([]byte(nil), signingKey...)}, nil
+	proxy := url.URL{Scheme: "https", Host: runtimecontract.RuntimeWebReadProxyHost + ":" + runtimecontract.RuntimeWebReadProxyPort}
+	return &PublicWebReader{proxy: proxy, roots: roots, key: append([]byte(nil), signingKey...)}, nil
 }
 
 // publicWebText contains only decoded text and its normalized media type, without headers or the target URL.
