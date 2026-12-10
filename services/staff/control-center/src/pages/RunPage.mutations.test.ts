@@ -375,7 +375,7 @@ it.each(["ru", "en"] as const)(
 it.each([true, false])(
   "при 51 сессии блокирует только общую отправку, повторяющиеся сотрудники: %s",
   async (repeatedEmployee) => {
-    const { state, router, send } = await page("RUNNING");
+    const { state, router, send, platform } = await page("RUNNING");
     const sessions: LogicalWorkSession[] = Array.from(
       { length: 51 },
       (_, index) => ({
@@ -403,11 +403,19 @@ it.each([true, false])(
     expect(sendWorkMessage).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
 
+    readChatRecipient.mockResolvedValue({
+      ...platform.runs.run_one,
+      ref: "run_50",
+      sessionRef: "session_50",
+    });
     await state.addRecipient("session_50");
     expect(state.broadcastSessionLimitExceeded.value).toBe(false);
     expect(
       state.addressedRecipients.value.map((entry) => entry.sessionRef),
     ).toEqual(["session_50"]);
+    await vi.waitFor(() =>
+      expect(state.canDeliverWorkMessage.value).toBe(true),
+    );
     await state.submitChat();
     expect(sendWorkMessage).toHaveBeenCalledExactlyOnceWith(
       "STEER",
