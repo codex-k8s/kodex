@@ -2010,8 +2010,8 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 	for rows.Next() {
 		var e entity.RunEvent
 		var delta, toolCall []byte
-		var aggregateRef string
-		if err := rows.Scan(&e.Ref, &e.RunRef, &e.Sequence, &e.Type, &e.NodeRef, &e.EdgeRef, &e.GateRef, &e.ArtifactRef, &e.Summary, &e.Progress, &e.RunState, &e.NodeState, &delta, &e.Actor.Kind, &e.Actor.Ref, &e.Actor.Name, &e.MessageKind, &toolCall, &e.OccurredAt, &aggregateRef); err != nil {
+		var aggregateRef, pumpTurnRef string
+		if err := rows.Scan(&e.Ref, &e.RunRef, &e.Sequence, &e.Type, &e.NodeRef, &e.EdgeRef, &e.GateRef, &e.ArtifactRef, &e.Summary, &e.Progress, &e.RunState, &e.NodeState, &delta, &e.Actor.Kind, &e.Actor.Ref, &e.Actor.Name, &e.MessageKind, &toolCall, &e.OccurredAt, &aggregateRef, &pumpTurnRef); err != nil {
 			return nil, 0, false, errs.ErrUnavailable
 		}
 		if err := json.Unmarshal(delta, &e.Delta); err != nil || e.Delta.Run == nil {
@@ -2034,6 +2034,9 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 		}
 		applyEventActionPermissions(&e, permissions)
 		visibility.restrictEventGrouping(&e)
+		if !filter.Debug && pumpTurnRef != "" {
+			projectOrdinaryWorkMessagePump(&e, pumpTurnRef)
+		}
 		result = append(result, e)
 	}
 	if err := rows.Err(); err != nil {
@@ -2091,6 +2094,25 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 		return nil, 0, false, errs.ErrUnavailable
 	}
 	return result, graph.Sequence, complete, nil
+}
+
+// projectOrdinaryWorkMessagePump presents the initial system turn as execution state while keeping
+// its event identity, cursor and topology. The pump turn comes from persisted root lineage;
+// neither text nor localization identifies a system turn.
+// projectOrdinaryWorkMessagePump показывает начальный служебный ход как состояние выполнения,
+// сохраняя идентификатор события, курсор и граф. Ход берётся из сохранённой связи с корнем;
+// текст и локализация служебное происхождение не определяют.
+func projectOrdinaryWorkMessagePump(event *entity.RunEvent, pumpTurnRef string) {
+	if node := event.Delta.Node; node != nil && node.RunRef == event.RunRef && node.TurnRef == pumpTurnRef && (node.Type == "ROOT_PROCESS" || node.Type == "AGENT_EXECUTION") {
+		node.InputSummary = ""
+	}
+	message, execution := event.Delta.Message, event.Delta.Execution
+	if message == nil || message.Phase != "USER" || message.Ref != pumpTurnRef || execution == nil || execution.RunRef != event.RunRef || execution.TurnRef != pumpTurnRef {
+		return
+	}
+	event.Delta.Message = nil
+	event.MessageKind = "STATE"
+	event.Actor = entity.RunEventActor{Kind: "PLATFORM", Ref: "platform", Name: "Kodex"}
 }
 
 // projectChatEvent removes diagnostic payload while preserving event sequence, tool action state,

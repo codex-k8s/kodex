@@ -1,5 +1,13 @@
 -- name: queries_getrungraph_select_artifacts_node_id_ref :many
-SELECT n.ref,run.ref,COALESCE(parent.ref,''),n.type,n.state,n.display_name,n.role,COALESCE(a.ref,''),COALESCE(t.ref,''),n.attempt,n.input_summary,n.progress_summary,n.integration_names,n.callback_summary,n.safe_error_code,n.safe_error_message,n.next_actions,n.materialization_state,n.created_at,n.started_at,n.finished_at,
+SELECT n.ref,run.ref,COALESCE(parent.ref,''),n.type,n.state,n.display_name,n.role,COALESCE(a.ref,''),COALESCE(t.ref,''),n.attempt,
+       CASE WHEN run.work_message_pump AND n.type IN ('ROOT_PROCESS', 'AGENT_EXECUTION') AND EXISTS (
+           SELECT 1 FROM control_plane.run_nodes pump_node
+           WHERE pump_node.organization_id = run.organization_id
+             AND pump_node.root_run_id = run.id AND pump_node.run_id = run.id
+             AND pump_node.type = 'ROOT_PROCESS' AND pump_node.parent_node_id IS NULL
+             AND pump_node.turn_id = n.turn_id
+       ) THEN '' ELSE n.input_summary END,
+       n.progress_summary,n.integration_names,n.callback_summary,n.safe_error_code,n.safe_error_message,n.next_actions,n.materialization_state,n.created_at,n.started_at,n.finished_at,
 		COALESCE((SELECT array_agg(ar.ref ORDER BY ar.created_at) FROM control_plane.artifacts ar WHERE ar.node_id=n.id),'{}'),
         COALESCE((
            SELECT array_agg(child.ref ORDER BY child.created_at, child.ref)

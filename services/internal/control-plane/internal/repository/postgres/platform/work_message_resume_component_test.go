@@ -126,6 +126,45 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 		if item["workMessagePump"] != true || item["nativeSession"] == nil || stringMap(item, "agentRef") != manager.Ref {
 			t.Fatal("retry lost the exact coordinator and its checkpoint")
 		}
+		t.Run("pump_input_is_diagnostic", func(t *testing.T) {
+			const syntheticTask = "i18n:WORK_MESSAGE_PUMP"
+			ordinary, ordinaryCursor, ordinaryComplete, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: pumpRef})
+			if err != nil {
+				t.Fatal(err)
+			}
+			debug, debugCursor, debugComplete, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: pumpRef, Debug: true})
+			if err != nil || ordinaryCursor != debugCursor || ordinaryComplete != debugComplete || len(ordinary) != len(debug) {
+				t.Fatal("diagnostic projection changed event sequence or completeness", err)
+			}
+			var syntheticInputs int
+			for index, event := range debug {
+				public := ordinary[index]
+				if public.Ref != event.Ref || public.Type != event.Type || public.Sequence != event.Sequence || public.GraphRevision != event.GraphRevision {
+					t.Fatal("event identity changed between ordinary and diagnostic projections")
+				}
+				if node := public.Delta.Node; node != nil && node.InputSummary == syntheticTask {
+					t.Fatal("ordinary event leaked a pump node input into the graph")
+				}
+				if message := event.Delta.Message; message != nil && message.Phase == "USER" && message.Text == syntheticTask {
+					syntheticInputs++
+					if public.Delta.Message != nil || public.MessageKind != "STATE" || public.Actor.Kind != "PLATFORM" {
+						t.Fatal("ordinary history presents a pump task as user input")
+					}
+				}
+			}
+			if syntheticInputs == 0 {
+				t.Fatal("fixture did not publish the synthetic input in diagnostic history")
+			}
+			pump, pumpGraph, err := service.GetRunGraph(ctx, owner, pumpRef)
+			if err != nil || pump.Ref != pumpRef || pump.Task != "" {
+				t.Fatal("ordinary graph allows a fallback bubble from the synthetic task", err)
+			}
+			for _, node := range pumpGraph.Nodes {
+				if node.RunRef == pumpRef && node.InputSummary == syntheticTask {
+					t.Fatal("ordinary graph leaked a pump node input")
+				}
+			}
+		})
 		claimWorker, recordWorker := worker, worker
 		claimWorker.Permission = "platform.runtime.session-deliveries.claim"
 		recordWorker.Permission = "platform.runtime.session-deliveries.record"
@@ -344,6 +383,23 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 	if !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("technical server root acquired a delivery: %v", err)
 	}
+	t.Run("identical_ordinary_user_input_is_preserved", func(t *testing.T) {
+		const userTask = "i18n:WORK_MESSAGE_PUMP"
+		run := execute(command.LaunchRun, owner, "launch-ordinary-same-task", command.LaunchRunInput{
+			ProjectRef: project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: manager.Ref}, Task: userTask,
+		}, nil).Run
+		claimComponentExecution(t, ctx, service, worker, run.Ref, "ordinary-same-task")
+		events, _, _, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: run.Ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events {
+			if message := event.Delta.Message; message != nil && message.Phase == "USER" && message.Text == userTask && event.Actor.Kind == "USER" {
+				return
+			}
+		}
+		t.Fatal("ordinary user input was removed from the history")
+	})
 }
 
 // TestWorkMessageResumeComponent exercises durable unclaimed recovery, explicit idle pause and
