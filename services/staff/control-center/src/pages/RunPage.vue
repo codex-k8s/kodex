@@ -92,6 +92,7 @@ import {
   decodeWorkMessageAttempt,
   freezeWorkMessageAttempt,
   isExecutionControl,
+  workMessageTextAllowed,
 } from "@/features/runs/work-messages";
 import ChatComposer from "@/shared/ui/ChatComposer.vue";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
@@ -677,6 +678,26 @@ const canSendCoordinatorFollowUp = computed(() => {
     readiness.reason === "NO_SESSION_BLOCKER"
   );
 });
+const terminalFollowUpTarget = computed(() => {
+  const target = activityTarget.value;
+  const session = targetedChatSession.value;
+  const readiness = target?.sessionReadiness;
+  if (
+    !target ||
+    !session ||
+    target.ref !== session.runRef ||
+    readiness?.sessionRef !== session.sessionRef ||
+    readiness.storageState !== "LIVE" ||
+    readiness.reason !== "NO_SESSION_BLOCKER" ||
+    (target.state !== "FAILED" && target.state !== "CANCELLED") ||
+    target.safeErrorCode === "RUNTIME_DELIVERY_ACCESS_DENIED" ||
+    canContinueDirectly.value ||
+    (target.target.type !== "AGENT" &&
+      !(target.target.type === "WORKFLOW" && target.ref === target.rootRunRef))
+  )
+    return undefined;
+  return target;
+});
 const graphStorageBlocker = computed(() =>
   runSessionStorageBlocker(run.value, platform.bootstrap?.organizationRef),
 );
@@ -726,12 +747,54 @@ const hasActiveDeliveryTarget = computed(() =>
     activeDeliveryState(session.state),
   ),
 );
-const canDeliverWorkMessage = computed(
+const canDeliverWithoutTerminalPreflight = computed(
   () =>
     activityVisible.value &&
     (hasActiveDeliveryTarget.value ||
       addressedRecipients.value.length > 1 ||
       canSendCoordinatorFollowUp.value),
+);
+const attachmentTargetKey = computed(() => {
+  const work = logicalChat.value?.work;
+  const terminal = terminalFollowUpTarget.value;
+  return (canDeliverWithoutTerminalPreflight.value || terminal) &&
+    work?.projectRef
+    ? JSON.stringify([
+        runTabOwner(),
+        work.rootRunRef,
+        work.projectRef,
+        addressedRecipients.value.map((session) => session.sessionRef).sort(),
+        terminal && [terminal.ref, terminal.version, terminal.state],
+      ])
+    : "";
+});
+const attachmentAccessResult = ref<{
+  key: string;
+  preview: WorkMessageAttachmentPreflight;
+}>();
+const attachmentAccess = computed(() =>
+  attachmentAccessResult.value?.key === attachmentTargetKey.value
+    ? attachmentAccessResult.value.preview
+    : undefined,
+);
+const terminalFollowUpRecipient = computed(() => {
+  const target = terminalFollowUpTarget.value;
+  const preview = attachmentAccess.value;
+  return target && preview && !preview.reason
+    ? preview.recipients.find(
+        (recipient) => recipient.sessionRef === target.sessionRef,
+      )
+    : undefined;
+});
+const attachmentPreflightProblem = ref<AppProblem>();
+const retryAttachmentAccess = ref(0);
+const canDeliverWorkMessage = computed(
+  () =>
+    canDeliverWithoutTerminalPreflight.value ||
+    Boolean(
+      terminalFollowUpRecipient.value &&
+      workMessageTextAllowed(terminalFollowUpRecipient.value),
+    ),
 );
 const continuationNotificationProject = computed(() => {
   const target = activityTarget.value;
@@ -848,6 +911,17 @@ const continuationNotice = computed<
     }
   }
   if (canSend || pausedRecipients.value.length) return undefined;
+  if (terminalFollowUpTarget.value) {
+    if (attachmentPreflightProblem.value || attachmentAccess.value?.reason)
+      return { message: "runs.chatRecipientUnconfirmed", action: "REFRESH" };
+    const recipient = terminalFollowUpRecipient.value;
+    return {
+      message: recipient
+        ? `runs.delivery.reasons.${recipient.reason ?? "UNKNOWN"}`
+        : "runs.chatCheckingContinuation",
+      action: "REFRESH",
+    };
+  }
   if (activeDeliveryState(target.state))
     return { message: "runs.chatDeliveryNotReady", action: "REFRESH" };
   return target.state === "CANCELLING"
@@ -897,23 +971,6 @@ watch(
   },
   { immediate: true },
 );
-const attachmentTargetKey = computed(() => {
-  const work = logicalChat.value?.work;
-  return canDeliverWorkMessage.value && work?.projectRef
-    ? JSON.stringify([
-        runTabOwner(),
-        work.rootRunRef,
-        work.projectRef,
-        addressedRecipients.value.map((session) => session.sessionRef).sort(),
-      ])
-    : "";
-});
-type DeliveryAttachmentCheck = Awaited<
-  ReturnType<typeof workMessages.preflight>
->;
-const attachmentAccess = ref<DeliveryAttachmentCheck>();
-const attachmentPreflightProblem = ref<AppProblem>();
-const retryAttachmentAccess = ref(0);
 const checkingAttachments = ref(false);
 let attachmentCheckController: AbortController | undefined;
 const attachmentSelectionKey = computed(() =>
@@ -926,7 +983,7 @@ const attachmentProof = ref<{
   key: string;
   mode: WorkMessageMode;
   attachmentSetRef: string;
-  result: DeliveryAttachmentCheck;
+  result: WorkMessageAttachmentPreflight;
 }>();
 const activeAttachmentProof = computed(() =>
   attachmentProof.value?.key === attachmentSelectionKey.value
@@ -955,7 +1012,7 @@ const canAttachDuringWork = computed(() =>
   ),
 );
 function waitingForAttachmentSession(
-  preview?: DeliveryAttachmentCheck,
+  preview?: WorkMessageAttachmentPreflight,
 ): boolean {
   return Boolean(
     preview?.recipients.some(
@@ -979,7 +1036,7 @@ watch(
   [attachmentTargetKey, retryAttachmentAccess],
   async ([key], [previousKey], onCleanup) => {
     if (key !== previousKey) {
-      attachmentAccess.value = undefined;
+      attachmentAccessResult.value = undefined;
       attachmentProof.value = undefined;
     }
     attachmentPreflightProblem.value = undefined;
@@ -1001,7 +1058,7 @@ watch(
       access ??= await workMessages.preflight("STEER", recipients, signal);
       for (const delay of [750, 2500, 6000]) {
         if (!isCurrent()) return;
-        attachmentAccess.value = access;
+        attachmentAccessResult.value = { key, preview: access };
         if (!waitingForAttachmentSession(access)) return;
         // Пока исполнитель получает аренду записи, сервер может ненадолго
         // отклонить вложение. Повторяем только этот временный результат.
@@ -1014,7 +1071,7 @@ watch(
         if (!isCurrent()) return;
         access = await workMessages.preflight("STEER", recipients, signal);
       }
-      if (isCurrent()) attachmentAccess.value = access;
+      if (isCurrent()) attachmentAccessResult.value = { key, preview: access };
     } catch (error) {
       if (isCurrent()) attachmentPreflightProblem.value = asProblem(error);
     }
@@ -1028,7 +1085,7 @@ function attachmentModeAvailable(mode: WorkMessageMode): boolean {
   );
 }
 function attachmentProofAllowsSending(
-  preview?: DeliveryAttachmentCheck,
+  preview?: WorkMessageAttachmentPreflight,
 ): boolean {
   return Boolean(
     preview &&
@@ -1464,6 +1521,7 @@ async function refreshContinuationTarget(): Promise<void> {
   const node = graphChatNodeRef.value;
   await refreshLogicalChat();
   if (!chat || logicalChatKey.value !== chat) return;
+  if (terminalFollowUpTarget.value) retryAttachmentAccess.value++;
   if (node && graphChatNodeRef.value === node) graphTargetRetry.value++;
   else if (
     (target && targetedChatScope.value === target) ||

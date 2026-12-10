@@ -9,6 +9,7 @@ import {
 import type {
   WorkMessage,
   WorkMessageMode,
+  WorkMessageRecipient,
 } from "@/shared/api/generated/openapi/types.gen";
 import { requestSignal } from "@/shared/api/client";
 import { mutateWithRetry } from "@/shared/api/mutation";
@@ -27,6 +28,19 @@ const modes = new Set<string>([
 
 export function isExecutionControl(mode: WorkMessageMode): boolean {
   return mode === "STOP" || mode === "RESUME";
+}
+
+// В preflight отказы вложения возникают только после допуска той же сессии к тексту.
+export function workMessageTextAllowed(
+  recipient: WorkMessageRecipient,
+): boolean {
+  return (
+    recipient.state === "ACCEPTED" ||
+    (recipient.state === "FAILED" &&
+      (recipient.reason === "ATTACHMENT_ACCESS_DENIED" ||
+        recipient.reason === "ATTACHMENT_FORMAT_UNSUPPORTED" ||
+        recipient.reason === "ATTACHMENT_SESSION_UNAVAILABLE"))
+  );
 }
 
 export interface WorkMessageAttempt {

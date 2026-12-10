@@ -2714,6 +2714,7 @@ const ru = {
     chatSessionStopping: "Исполнитель ещё останавливается.",
     chatDeliveryNotReady:
       "Состояние сессии изменилось. Обновите список получателей.",
+    chatCheckingContinuation: "Проверяем возможность продолжить сессию…",
     chatNoContinuation:
       "Сессия завершена. Сервер не разрешил новый ход в этой сессии.",
     debugMode: "Режим отладки",
@@ -8444,6 +8445,7 @@ const en = {
       "An earlier execution in this session is still pending.",
     chatSessionStopping: "The worker is still stopping.",
     chatDeliveryNotReady: "The session status changed. Refresh the recipients.",
+    chatCheckingContinuation: "Checking whether the session can be resumed…",
     chatNoContinuation:
       "The session ended. The server has not enabled a new turn for it.",
     debugMode: "Debug mode",

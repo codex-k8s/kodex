@@ -70,7 +70,10 @@ afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
   vi.unstubAllGlobals();
 });
-async function page(runState: Run["state"] = "SUCCEEDED") {
+async function page(
+  runState: Run["state"] = "SUCCEEDED",
+  options: { fullChat?: boolean; prepare?: (run: Run) => void } = {},
+) {
   preflightWorkMessages.mockReset().mockResolvedValue({ recipients: [] });
   sendWorkMessage.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("window", {
@@ -105,6 +108,7 @@ async function page(runState: Run["state"] = "SUCCEEDED") {
   readLogicalChat.mockReset().mockResolvedValue({
     work: {
       rootRunRef: run.ref,
+      projectRef: run.projectRef,
       executionRootRefs: [run.ref],
       sessions: [
         { sessionRef: run.sessionRef, runRef: run.ref, state: run.state },
@@ -113,11 +117,14 @@ async function page(runState: Run["state"] = "SUCCEEDED") {
     executions: [],
   });
   readChatRecipient.mockReset().mockResolvedValue(run);
+  options.prepare?.(run);
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: "/runs/:runRef", component: RunPage }],
   });
-  await router.push("/runs/run_one");
+  await router.push(
+    options.fullChat ? "/runs/run_one?chat=1" : "/runs/run_one",
+  );
   const send = vi.spyOn(platform, "continueSession").mockResolvedValue(run);
   const loadRun = vi.spyOn(platform, "loadRun").mockResolvedValue();
   loadAttachmentEligibility
@@ -129,6 +136,8 @@ async function page(runState: Run["state"] = "SUCCEEDED") {
     turn: Ref<string>;
     busy: Ref<boolean>;
     canAttachToTurn: Ref<boolean>;
+    canAttachDuringWork: Ref<boolean>;
+    canDeliverWorkMessage: Ref<boolean>;
     broadcastSessionLimitExceeded: Ref<boolean>;
     addressedRecipients: Ref<LogicalWorkSession[]>;
     continuationNotice: Ref<{ message: string; action: string } | undefined>;
@@ -195,6 +204,71 @@ it("обновляет авторитетные nextActions при открыт�
 
   await vi.waitFor(() => expect(loadRun).toHaveBeenCalledWith("run_one"));
 });
+
+it.each([
+  ["FAILED", "WORKFLOW", "ATTACHMENT_ACCESS_DENIED", true],
+  ["CANCELLED", "AGENT", "ATTACHMENT_SESSION_UNAVAILABLE", true],
+  ["FAILED", "WORKFLOW", "ACCESS_REVOKED", false],
+] as const)(
+  "проверяет точное текстовое продолжение %s/%s при отказе %s",
+  async (runState, targetType, reason, allowed) => {
+    const { state, platform, send } = await page(runState, {
+      fullChat: true,
+      prepare(run) {
+        readChatRecipient.mockResolvedValue({
+          ...run,
+          target: { ...run.target, type: targetType },
+          nextActions: ["OPEN"],
+          sessionReadiness: {
+            sessionRef: run.sessionRef,
+            storageState: "LIVE",
+            reason: "NO_SESSION_BLOCKER",
+          },
+        });
+        preflightWorkMessages.mockResolvedValue({
+          recipients: [
+            {
+              sessionRef: run.sessionRef,
+              title: "Исполнитель",
+              state: "FAILED",
+              reason,
+            },
+          ],
+        });
+      },
+    });
+    const run = platform.runs.run_one;
+    if (!run?.sessionRef) throw new Error("Synthetic session is missing");
+    await vi.waitFor(() =>
+      expect(preflightWorkMessages).toHaveBeenCalledWith(
+        "STEER",
+        [run.sessionRef],
+        expect.any(AbortSignal),
+      ),
+    );
+    await vi.waitFor(() => {
+      expect(state.continuationNotice.value?.message).toBe(
+        allowed ? undefined : `runs.delivery.reasons.${reason}`,
+      );
+      expect(state.canDeliverWorkMessage.value).toBe(allowed);
+    });
+    expect(state.canAttachDuringWork.value).toBe(false);
+    state.turn.value = "Продолжи эту сессию";
+    await state.submitChat();
+    expect(send).not.toHaveBeenCalled();
+    if (allowed) {
+      expect(sendWorkMessage).toHaveBeenCalledWith(
+        "STEER",
+        "Продолжи эту сессию",
+        [run.sessionRef],
+        expect.any(String),
+        undefined,
+      );
+    } else {
+      expect(sendWorkMessage).not.toHaveBeenCalled();
+    }
+  },
+);
 
 it("фиксирует по одному адресату на сотрудника и сохраняет явную старую сессию", async () => {
   const { state, router } = await page("RUNNING");
