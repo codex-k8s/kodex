@@ -26,11 +26,32 @@ func TestWorkspaceWriterOwnerComponent(t *testing.T) {
 	testWorkspaceWriterOwnerComponent(t, false)
 }
 
+// TestWorkspacePreMainWriterOwnerComponent follows a bound initialization failure through
+// terminal owner completion, exact physical release and checkpoint of the preserved workspace.
+// TestWorkspacePreMainWriterOwnerComponent проверяет сбой подготовки после BIND, закрытие
+// аренды владельцем, точное физическое освобождение и сохранение снимка рабочего каталога.
+func TestWorkspacePreMainWriterOwnerComponent(t *testing.T) {
+	t.Run("retire_empty_initialization", func(t *testing.T) {
+		runWorkspaceWriterOwnerComponent(t, false, "empty")
+	})
+	t.Run("release_already_closed_native_writer", func(t *testing.T) {
+		runWorkspaceWriterOwnerComponent(t, false, "checkpoint-already-saved")
+	})
+}
+
 // testWorkspaceWriterOwnerComponent runs the complete custody lifecycle for an employee or a
 // workflow coordinator using the same observations, fencing, checkpoint and restore assertions.
 // testWorkspaceWriterOwnerComponent проводит полный custody lifecycle сотрудника либо
 // координатора с одинаковыми проверками observations, fencing, checkpoint и restore.
 func testWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool) {
+	t.Helper()
+	runWorkspaceWriterOwnerComponent(t, workflowMode, "")
+}
+
+// runWorkspaceWriterOwnerComponent reuses the real owner fixture for regular and pre-main release.
+// runWorkspaceWriterOwnerComponent использует общую проверку владельца для обычного освобождения
+// писателя и остановки до запуска основных контейнеров.
+func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
@@ -138,6 +159,22 @@ func testWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool) {
 	if err != nil || ack.Scope != binding.Scope || ack.Generation != binding.Generation {
 		t.Fatal("bound writer receipt lost exact scope", err)
 	}
+	if preMain != "" {
+		var existingCompletion *runtimecontract.NativeSessionCheckpoint
+		if preMain == "checkpoint-already-saved" {
+			existingCompletion = nativeCheckpointForClaimFixture(item)
+			existingCompletion.WorkspaceRef, existingCompletion.WorkspaceGeneration = binding.WorkspaceRef, binding.Generation
+		}
+		testBoundWorkspacePreMainRelease(t, ctx, pool, service, worker, observer, payload, ack, false, existingCompletion)
+		claimer := sessionArchivePrincipal(t, ctx, repository, "platform.session-archive.tasks.claim")
+		testWorkspaceCheckpointOwner(t, ctx, repository, service, pool, owner, claimer, binding, run.Ref, "FAILED")
+		if existingCompletion != nil && !t.Failed() {
+			t.Run("retry_claims_new_runtime_revision_after_marked_release", func(t *testing.T) {
+				testWorkspaceRestoreOwner(t, ctx, repository, service, pool, owner, worker, observer, binding, payload, target, execute)
+			})
+		}
+		return
+	}
 	t.Run("foreign_writer_rejected", func(t *testing.T) {
 		foreign := payload
 		foreign.WorkspaceRef = "wks_foreign000"
@@ -236,7 +273,7 @@ func testWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool) {
 	if fact.Run == nil || fact.Run.State != "CANCELLED" || fact.Runtime["nativeCheckpointRecorded"] != true {
 		t.Fatal("native checkpoint revived cancelled run or was not recorded")
 	}
-	testWorkspaceCheckpointOwner(t, ctx, repository, service, pool, owner, claimPrincipal, binding, run.Ref)
+	testWorkspaceCheckpointOwner(t, ctx, repository, service, pool, owner, claimPrincipal, binding, run.Ref, "CANCELLED")
 	var restoreProfile bool
 	if err := pool.QueryRow(ctx, "SELECT to_regclass('control_plane.session_archive_tasks_workspace_restore') IS NOT NULL").Scan(&restoreProfile); err != nil {
 		t.Fatal("read disposable restore profile", err)

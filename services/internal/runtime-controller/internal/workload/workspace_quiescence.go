@@ -142,7 +142,7 @@ func (manager *Manager) PendingWorkspaceQuiescence(ctx context.Context) ([]Works
 		for _, status := range pod.Status.ContainerStatuses {
 			if status.Name == "role-runtime" && status.State.Terminated != nil {
 				value.Record, err = runtimecontract.DecodeWorkspaceQuiescence([]byte(status.State.Terminated.Message))
-				found = err == nil
+				found = err == nil && !value.Record.StoppedBeforeMain
 			}
 		}
 		if !found {
@@ -177,6 +177,9 @@ func (manager *Manager) ObserveWorkspaceQuiescence(ctx context.Context, input ru
 	}
 	pod, err := manager.client.CoreV1().Pods(manager.config.RuntimeNamespace).Get(ctx, runtimecontract.RuntimeTurnPodName(input.LeaseRef), metav1.GetOptions{})
 	if err != nil || !manager.workspaceStoragePodMatches(input, pod) || (!workspaceAllContainersTerminated(pod) && !workspaceStoppedBeforeMain(pod)) || !slices.Contains(pod.Finalizers, workspaceWriterFinalizer) {
+		return denied
+	}
+	if record.StoppedBeforeMain && !workspaceStoppedBeforeMain(pod) {
 		return denied
 	}
 	raw, err := runtimecontract.EncodeWorkspaceQuiescence(record)
@@ -215,7 +218,8 @@ func (manager *Manager) ReleaseWorkspacePod(ctx context.Context, value Workspace
 		return errors.New("runtime workspace owner acknowledgement does not match stopped writer")
 	}
 	pod, err := manager.client.CoreV1().Pods(manager.config.RuntimeNamespace).Get(ctx, runtimecontract.RuntimeTurnPodName(value.Input.LeaseRef), metav1.GetOptions{})
-	if err != nil || string(pod.UID) != ack.Writer.PodUID || !manager.workspaceStoragePodMatches(value.Input, pod) || (!workspaceAllContainersTerminated(pod) && !workspaceStoppedBeforeMain(pod)) || pod.DeletionTimestamp == nil {
+	if err != nil || string(pod.UID) != ack.Writer.PodUID || !manager.workspaceStoragePodMatches(value.Input, pod) || (!workspaceAllContainersTerminated(pod) && !workspaceStoppedBeforeMain(pod)) || pod.DeletionTimestamp == nil ||
+		value.Record.StoppedBeforeMain && !workspaceStoppedBeforeMain(pod) {
 		return errors.New("runtime workspace finalizer ownership is unconfirmed")
 	}
 	finalizers := slices.DeleteFunc(slices.Clone(pod.Finalizers), func(name string) bool { return name == workspaceWriterFinalizer })
@@ -301,7 +305,7 @@ func (manager *Manager) QuiescenceBeforeMain(ctx context.Context, input runtimec
 	if err != nil || !workspaceStoppedBeforeMain(pod) || !manager.workspaceStoragePodMatches(input, pod) || string(pod.UID) != ack.Writer.PodUID {
 		return runtimecontract.WorkspaceQuiescence{}, false
 	}
-	record := runtimecontract.WorkspaceQuiescence{Schema: runtimecontract.WorkspaceQuiescenceSchema, Scope: ack.Scope, WorkspaceRef: ack.WorkspaceRef, Generation: ack.Generation, Joined: true, Writer: ack.Writer}
+	record := runtimecontract.WorkspaceQuiescence{Schema: runtimecontract.WorkspaceQuiescenceSchema, Scope: ack.Scope, WorkspaceRef: ack.WorkspaceRef, Generation: ack.Generation, Joined: true, Writer: ack.Writer, StoppedBeforeMain: true}
 	return record, manager.ObserveWorkspaceQuiescence(ctx, input, record) == nil
 }
 

@@ -15,17 +15,18 @@ const (
 	MaximumWorkspaceQuiescenceBytes = 2048
 )
 
-// WorkspaceQuiescence records only an observed joined writer and exact protected generation.
-// The controller must additionally prove image, Pod/container ownership and terminal status.
-// WorkspaceQuiescence записывает только observed joined writer и exact protected generation.
-// Controller дополнительно доказывает image, Pod/container ownership и terminal status.
+// WorkspaceQuiescence records an observed joined writer and its protected generation. Only the
+// controller can set StoppedBeforeMain after proving init failure with every main container unstarted.
+// WorkspaceQuiescence хранит наблюдение об остановленном писателе и защищённое поколение. Только
+// контроллер выставляет StoppedBeforeMain, подтвердив сбой init до старта всех основных контейнеров.
 type WorkspaceQuiescence struct {
-	Schema       string                    `json:"schema"`
-	Scope        WorkspaceStorageScope     `json:"scope"`
-	WorkspaceRef string                    `json:"workspace_ref"`
-	Generation   int64                     `json:"generation"`
-	Joined       bool                      `json:"joined"`
-	Writer       WorkspaceWriterCommitment `json:"writer"`
+	Schema            string                    `json:"schema"`
+	Scope             WorkspaceStorageScope     `json:"scope"`
+	WorkspaceRef      string                    `json:"workspace_ref"`
+	Generation        int64                     `json:"generation"`
+	Joined            bool                      `json:"joined"`
+	Writer            WorkspaceWriterCommitment `json:"writer"`
+	StoppedBeforeMain bool                      `json:"stopped_before_main,omitempty"`
 }
 
 // Validate rejects missing join and recursive hashes; it is not a filesystem or process witness.

@@ -768,7 +768,7 @@ test-session-workspace-archive-wire: check-go-toolchain
 
 .PHONY: test-runtime-workspace-owner-postgres
 test-runtime-workspace-owner-postgres: check-go-toolchain
-	@timeout --kill-after=10s 240s bash scripts/tests/control-plane-postgres-test.sh '^TestWorkspaceWriterOwnerComponent$$'
+	@timeout --kill-after=10s 240s bash scripts/tests/control-plane-postgres-test.sh '^TestWorkspace(PreMain)?WriterOwnerComponent$$'
 
 .PHONY: test-workflow-workspace-postgres
 test-workflow-workspace-postgres: check-go-toolchain

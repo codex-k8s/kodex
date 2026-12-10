@@ -20,7 +20,7 @@ import (
 // testWorkspaceCheckpointOwner проверяет persisted tasks и atomic metadata acceptance после настоящих writer commands.
 // Receipts здесь trusted worker fixtures; actual source objects и PVC bytes проверяет отдельный worker/live contour.
 func testWorkspaceCheckpointOwner(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, pool *pgxpool.Pool,
-	owner, claimPrincipal value.Principal, binding *runtimecontract.WorkspaceStorageBinding, runRef string,
+	owner, claimPrincipal value.Principal, binding *runtimecontract.WorkspaceStorageBinding, runRef, terminalState string,
 ) {
 	t.Helper()
 	claim := func() (runtimecontract.WorkspaceArchiveWork, command.SessionArchiveTaskInput) {
@@ -135,8 +135,8 @@ func testWorkspaceCheckpointOwner(t *testing.T, ctx context.Context, repository 
 			t.Fatal("accepted checkpoint created another logical archive action", err)
 		}
 		run, err := service.GetRun(ctx, owner, runRef)
-		if err != nil || run.State != "CANCELLED" {
-			t.Fatal("checkpoint acceptance changed cancelled business result", err)
+		if err != nil || run.State != terminalState {
+			t.Fatal("checkpoint acceptance changed terminal business result", err)
 		}
 	})
 }
