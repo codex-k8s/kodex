@@ -195,6 +195,11 @@ test-internal-rpc-authority-abi-render:
 test-worker-authority-projections:
 	@./scripts/tests/worker-authority-projections-test.sh
 
+# Опциональная интеграционная проверка с уже загруженными точными Docker-образами.
+.PHONY: test-mattermost-real-peer
+test-mattermost-real-peer: check-go-toolchain
+	@timeout --kill-after=20s 360s ./scripts/tests/mattermost-real-peer-test.sh
+
 .PHONY: test-interaction-gateway-render test-interaction-gateway-postgres
 test-interaction-gateway-render:
 	@./scripts/tests/interaction-gateway-render-test.sh
