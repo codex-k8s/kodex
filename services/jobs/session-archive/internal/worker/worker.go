@@ -13,8 +13,21 @@ import (
 	"github.com/caarlos0/env/v11"
 	"github.com/codex-k8s/kodex/libs/go/objectstorage"
 	"github.com/codex-k8s/kodex/libs/go/objectstorage/s3store"
+	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/jobs/session-archive/internal/archive"
 	"github.com/codex-k8s/kodex/services/jobs/session-archive/internal/model"
+)
+
+const (
+	// snapshotStorageWait leaves time for streaming in even the shortest configured job.
+	// snapshotStorageWait оставляет время на передачу снимка даже при минимальном бюджете задачи.
+	snapshotStorageWait = 30 * time.Second
+	// snapshotStorageProbeBudget bounds one read-only probe, including SDK retries.
+	// snapshotStorageProbeBudget ограничивает одну проверку чтения вместе с повторами SDK.
+	snapshotStorageProbeBudget = 4 * time.Second
+	// snapshotStorageProbeDelay spaces sequential probes of the same bucket.
+	// snapshotStorageProbeDelay задаёт паузу между последовательными проверками одного бакета.
+	snapshotStorageProbeDelay = 2 * time.Second
 )
 
 // config holds the task/workspace mounts, protected storage credentials and bounded worker execution settings.
@@ -63,7 +76,7 @@ func Run(lifecycle context.Context) error {
 	defer cancel()
 	store, err := s3store.New(ctx, s3store.Config{Endpoint: configuration.Endpoint, Region: configuration.Region,
 		Bucket: configuration.Bucket, AccessKeyID: accessKey, SecretKey: secretKey, UsePathStyle: configuration.UsePathStyle})
-	if err != nil || store.Check(ctx) != nil {
+	if err != nil || checkArchiveStorage(ctx, store.Check, task) != nil {
 		return writeFailure(configuration.ResultFile, "SESSION_ARCHIVE_OBJECT_WRITE_FAILED", errors.New("object storage is unavailable"))
 	}
 	var result model.Result
@@ -96,6 +109,25 @@ func Run(lifecycle context.Context) error {
 		return writeFailure(configuration.ResultFile, code, err)
 	}
 	return writeResult(configuration.ResultFile, result)
+}
+
+// checkArchiveStorage waits for the read-only bucket probe before using initial snapshot write authority.
+// Later attempts keep reconciliation-only semantics and the original single probe.
+// checkArchiveStorage ждёт успешной проверки бакета перед использованием первого допуска к записи снимка.
+// Поздние попытки сохраняют право только на сверку и выполняют прежнюю одиночную проверку.
+func checkArchiveStorage(ctx context.Context, check func(context.Context) error, task model.Task) error {
+	if task.Kind != "SNAPSHOT" || task.Workspace == nil || task.Workspace.ReconcileOnly {
+		return check(ctx)
+	}
+	wait, cancel := context.WithTimeout(ctx, snapshotStorageWait)
+	defer cancel()
+	failed := serviceruntime.WaitStartupProbe(wait, check, func(err error) bool {
+		return errors.Is(err, objectstorage.ErrUnavailable) || errors.Is(err, context.DeadlineExceeded)
+	}, snapshotStorageProbeBudget, snapshotStorageProbeDelay)
+	if failed == nil {
+		return nil
+	}
+	return errors.Join(failed.Cause, failed.Budget)
 }
 
 // validateConfig checks canonical absolute paths, deployment environment, storage boundary and execution timeout.
