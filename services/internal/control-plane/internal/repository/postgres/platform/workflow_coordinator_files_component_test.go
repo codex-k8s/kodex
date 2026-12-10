@@ -582,12 +582,16 @@ func testWorkflowCoordinatorFilesComponent(t *testing.T, freshRetry bool) {
 	if deleted == nil {
 		t.Fatal("deleted artifact receipt missing")
 	}
-	execute(command.RestoreArtifact, "restore-result", command.ArtifactLifecycleInput{ArtifactRef: deleted.Ref}, &deleted.Version)
+	restored := execute(command.RestoreArtifact, "restore-result", command.ArtifactLifecycleInput{ArtifactRef: deleted.Ref}, &deleted.Version).Artifact
 	// Restore меняет lifecycle version, но не immutable revision/digest receipt.
 	// Каноническое чтение возвращает только прежний exact body после ACTIVE.
 	manifest(final, 2)
-	if _, err = service.GetExecutionFileMetadata(ctx, metadataReader, finalContext, firstExact); err != nil {
+	metadata, err := service.GetExecutionFileMetadata(ctx, metadataReader, finalContext, firstExact)
+	if err != nil {
 		t.Fatal("restored immutable revision did not rejoin its exact result pin", err)
+	}
+	if restored == nil || restored.Version <= firstVersion || metadata.File.Version != firstVersion {
+		t.Fatal("restored result adopted mutable artifact version")
 	}
 	for _, file := range all {
 		if file.ArtifactRef == firstExact.ArtifactRef {
