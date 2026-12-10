@@ -2092,7 +2092,12 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 			return nil, 0, false, err
 		}
 		if visibility.complete {
-			result[index].Delta.Run.NextActions = runActions(result[index].Delta.Run.State, permissions.canCancelRuns, slices.Contains(run.NextActions, "ADD_TURN"))
+			delta := result[index].Delta.Run
+			canContinue := slices.Contains(run.NextActions, "ADD_TURN")
+			delta.NextActions = runActions(delta.State, permissions.canCancelRuns, canContinue)
+			if delta.State == "FAILED" && run.State == "FAILED" && canContinue {
+				delta.NextActions = append(delta.NextActions, "ADD_TURN")
+			}
 		}
 		if !filter.Debug {
 			projectChatEvent(&result[index])

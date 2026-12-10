@@ -33,13 +33,12 @@ import (
 //go:embed sql/resumable_sessions__candidates.sql
 var queryResumableSessionCandidates string
 
-// queryResumableSessionGet Embeds the exact organization/run lookup for a successful run in an
-// active session without active turns, scoped by project authority and run-view access. It does
-// not require the latest session run; callers separately validate current target and catalog
-// compatibility.
-// queryResumableSessionGet Встраивает поиск успешного запуска активной сессии по организации и
-// ссылке без активных turn, с проверкой проектной границы и просмотра. Не требует последнего
-// запуска сессии; совместимость текущей цели и каталога проверяют вызывающие.
+// queryResumableSessionGet finds a successful run or a failed agent turn with a settled checkpoint.
+// It verifies the active session, absence of running turns, project scope and run-view access.
+// Callers separately validate current target and catalog compatibility.
+// queryResumableSessionGet находит успешный запуск или сбойный ход сотрудника с подтверждённым
+// checkpoint. Проверяет активную сессию, отсутствие активных ходов, границу проекта и право
+// просмотра. Совместимость с текущей целью и каталогом проверяют вызывающие.
 //
 //go:embed sql/resumable_sessions__get.sql
 var queryResumableSessionGet string
@@ -76,20 +75,18 @@ func (repository *Repository) applyContinuationEventAction(ctx context.Context, 
 	return nil
 }
 
-// applyContinuationAction Removes an existing ADD_TURN hint before validation and only considers
-// successful runs. Requires a transaction, treats missing/ineligible candidates as absent hints,
-// propagates infrastructure failures and appends the hint only after current target/catalog
-// validation; the hint itself grants no authority.
-// applyContinuationAction Удаляет прежнюю подсказку ADD_TURN до проверки и рассматривает лишь
-// успешные запуски. Требует транзакцию, скрывает подсказку для отсутствующих или неподходящих
-// кандидатов, возвращает инфраструктурную ошибку и добавляет действие после проверки цели и
-// каталога. Подсказка не выдаёт полномочия.
+// applyContinuationAction recalculates ADD_TURN from the exact run, current target and model
+// catalog. A failed agent turn also requires a settled checkpoint and no unresolved side effect.
+// Infrastructure errors propagate. The hint supplies no permission to execute a turn.
+// applyContinuationAction пересчитывает ADD_TURN по точному запуску, текущей цели и каталогу.
+// После ошибки сотрудника нужны подтверждённый checkpoint и отсутствие невыясненных внешних действий.
+// Ошибка инфраструктуры возвращается вызывающему. Подсказка сама не даёт разрешения выполнить ход.
 func (repository *Repository) applyContinuationAction(ctx context.Context, runner queryRunner, current scope, run *entity.Run) error {
 	if run == nil {
 		return nil
 	}
 	run.NextActions = slices.DeleteFunc(run.NextActions, func(action string) bool { return action == "ADD_TURN" })
-	if run.State != "SUCCEEDED" {
+	if run.State != "SUCCEEDED" && run.State != "FAILED" {
 		return nil
 	}
 	tx, ok := runner.(pgx.Tx)
@@ -106,6 +103,17 @@ func (repository *Repository) applyContinuationAction(ctx context.Context, runne
 	}
 	if err != nil {
 		return errs.ErrUnavailable
+	}
+	if run.State == "FAILED" {
+		var unresolved bool
+		if err := tx.QueryRow(ctx, queryNativeSessionUnresolvedEffects, pgx.StrictNamedArgs{
+			"organization_id": current.organizationID, "session_ref": item.SessionRef,
+		}).Scan(&unresolved); err != nil {
+			return errs.ErrUnavailable
+		}
+		if unresolved {
+			return nil
+		}
 	}
 	readBlocker := run.SessionReadiness != nil && run.SessionReadiness.SessionRef == item.SessionRef &&
 		run.SessionReadiness.Reason == "NO_SESSION_BLOCKER"
