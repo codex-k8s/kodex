@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -258,6 +259,12 @@ func TestNativeV2DeliveryPersistsAndPreservesImmutableAttachment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("native state checkpoint failed: %v", err)
 	}
+	assertV2CheckpointRejections(t, checkpointPath, checkpoint)
+	select {
+	case <-requests:
+		t.Fatal("an invalid checkpoint caused a model request")
+	default:
+	}
 	replacement := t.TempDir()
 	if err := os.Chmod(replacement, 0o700); err != nil {
 		t.Fatal(err)
@@ -304,6 +311,84 @@ func TestNativeV2DeliveryPersistsAndPreservesImmutableAttachment(t *testing.T) {
 	}
 	if state, err := second.Client.CancelOwnedPending(ctx, sessionID, cancelled.ID, false); err != nil || state != DeliveryAbsent {
 		t.Fatalf("absence after ambiguous custody invented an outcome: state=%s, err=%v", state, err)
+	}
+}
+
+// assertV2CheckpointRejections exercises the runner's SQLite restore using a real, stopped
+// OpenCode checkpoint. Independent faults must leave the destination empty and the source intact.
+// assertV2CheckpointRejections проверяет восстановление SQLite на настоящем снимке остановленного
+// OpenCode. Каждый отказ сохраняет пустую папку назначения и исходные байты.
+func assertV2CheckpointRejections(t *testing.T, source string, checkpoint Checkpoint) {
+	t.Helper()
+	good, err := os.ReadFile(source)
+	if err != nil || len(good) < 2 || good[len(good)-1] != '}' {
+		t.Fatal("fixture did not produce a complete checkpoint")
+	}
+	var state v2State
+	if err := json.Unmarshal(good, &state); err != nil {
+		t.Fatal("fixture checkpoint envelope is invalid")
+	}
+	foreign := state
+	foreign.SessionID = "ses_foreign_fixture"
+	retired := state
+	retired.Version = "1.19.5"
+	damaged := state
+	if len(state.Database) < 100 {
+		t.Fatal("fixture did not produce a SQLite database")
+	}
+	damaged.Database = bytes.Clone(state.Database)
+	damaged.Database[0] ^= 0xff
+	for _, variant := range []struct {
+		name  string
+		body  []byte
+		state *v2State
+		sha   string
+	}{
+		{name: "missing-file", sha: checkpoint.SHA256},
+		{name: "digest-mismatch", body: good, sha: strings.Repeat("0", 64)},
+		{name: "truncated-json-with-matching-digest", body: good[:len(good)-1]},
+		{name: "foreign-session", state: &foreign},
+		{name: "retired-version", state: &retired},
+		{name: "damaged-sqlite", state: &damaged},
+	} {
+		t.Run(variant.name, func(t *testing.T) {
+			caseRoot := t.TempDir()
+			if err := os.Chmod(caseRoot, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			input := filepath.Join(caseRoot, "source.json")
+			destination := filepath.Join(caseRoot, "data")
+			if err := os.Mkdir(destination, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			body, digest := variant.body, variant.sha
+			if variant.state != nil {
+				encoded, err := json.Marshal(variant.state)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body = encoded
+			}
+			if body != nil {
+				if err := os.WriteFile(input, body, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if digest == "" {
+					sha := sha256.Sum256(body)
+					digest = hex.EncodeToString(sha[:])
+				}
+			}
+			if err := RestoreV2StateCheckpoint(destination, input, checkpoint.SessionID, digest); !errors.Is(err, ErrCheckpoint) {
+				t.Fatalf("invalid checkpoint did not fail closed: %v", err)
+			}
+			if contents, err := os.ReadDir(destination); err != nil || len(contents) != 0 {
+				t.Fatal("failed restore left files in the destination")
+			}
+		})
+	}
+	verified, err := os.ReadFile(source)
+	if err != nil || !bytes.Equal(verified, good) {
+		t.Fatal("original checkpoint changed while testing isolated copies")
 	}
 }
 
