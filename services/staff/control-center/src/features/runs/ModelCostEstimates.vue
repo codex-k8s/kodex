@@ -36,7 +36,7 @@ const costs = computed(() => {
       <template v-for="entry in costs" :key="entry.key">
         <dt>
           <time :datetime="entry.time">{{
-            $d(new Date(entry.time), "short")
+            $d(new Date(entry.time), { dateStyle: "short", timeStyle: "short" })
           }}</time>
         </dt>
         <dd v-if="entry.cost.state === 'ESTIMATED'">
