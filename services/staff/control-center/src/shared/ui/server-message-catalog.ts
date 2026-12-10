@@ -332,6 +332,10 @@ export const serverTokenTranslations = {
     "Не удалось проверить или сохранить файлы рабочего каталога",
     "Could not validate or save workspace files",
   ],
+  WORKSPACE_SNAPSHOT_FAILED: [
+    "Не удалось сохранить снимок рабочей области. История доступна. Для продолжения откройте новый чат.",
+    "The workspace snapshot failed. The history is available. Open a new chat to continue.",
+  ],
   RUNTIME_DELIVERY_ACCESS_DENIED: [
     "Не удалось подтвердить доступ к сообщениям перед отправкой модели",
     "Could not confirm message access before contacting the model",

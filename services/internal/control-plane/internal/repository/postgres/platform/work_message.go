@@ -102,7 +102,15 @@ func (repository *Repository) SendWorkMessage(ctx context.Context, principal val
 	if err := repository.startWorkMessageContinuations(ctx, tx, current, recipients); err != nil {
 		return empty, err
 	}
+	if err := recheckWorkMessageSnapshotAdmission(ctx, tx, current, input.Mode, recipients); err != nil {
+		return empty, err
+	}
 	if !slices.ContainsFunc(recipients, func(recipient workMessageAdmission) bool { return recipient.state != "FAILED" }) {
+		if len(recipients) > 0 && !slices.ContainsFunc(recipients, func(recipient workMessageAdmission) bool {
+			return recipient.reason != errs.WorkspaceSnapshotFailedReason
+		}) {
+			return empty, errs.ErrWorkspaceSnapshotFailed
+		}
 		return empty, errs.ErrConflict
 	}
 	ref, err = newRef("msg")
@@ -383,6 +391,14 @@ func (repository *Repository) admitWorkMessageTarget(ctx context.Context, tx pgx
 	}
 	if err != nil {
 		return workMessageAdmission{}, err
+	}
+	if control.workspaceSnapshotFailed && mode != "STOP" {
+		if mode == "RESUME" {
+			selectWorkMessageControl(&recipient, control, mode)
+		} else {
+			recipient.state, recipient.reason = "FAILED", errs.WorkspaceSnapshotFailedReason
+		}
+		return recipient, nil
 	}
 	recipient.canReopen = recipient.targetType == "AGENT"
 	if mode != "STOP" && recipient.targetType == "WORKFLOW" {

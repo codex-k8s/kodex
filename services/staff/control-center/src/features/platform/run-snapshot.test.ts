@@ -378,6 +378,21 @@ describe("полный owner run snapshot", () => {
     );
     expect(store.hasRunReadinessSnapshot(value.graph.runRef, 7)).toBe(true);
   });
+  it("принимает workspace blocker с прежним LIVE и прежним курсором графа", () => {
+    const store = usePlatformStore();
+    const value = fixture();
+    store.applyRunReadinessSnapshot(value.graph, value.runs);
+    const child = requiredFixture(value.runs[1]);
+    const readiness = requiredFixture(child.sessionReadiness);
+    readiness.reason = "WORKSPACE_SNAPSHOT_FAILED";
+    store.applyRunReadinessSnapshot(value.graph, structuredClone(value.runs));
+    expect(store.runs[child.ref]?.sessionReadiness).toMatchObject({
+      storageState: "LIVE",
+      reason: "WORKSPACE_SNAPSHOT_FAILED",
+    });
+    expect(store.hasRunReadinessSnapshot(value.graph.runRef, 7)).toBe(true);
+  });
+
   it("принимает точный canonical child root из graph", () => {
     const store = usePlatformStore(),
       value = fixture();

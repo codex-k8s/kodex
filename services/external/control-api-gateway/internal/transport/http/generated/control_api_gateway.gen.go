@@ -9777,6 +9777,7 @@ const (
 	SESSIONACCOUNTUNAVAILABLE RunSessionReadinessReason = "SESSION_ACCOUNT_UNAVAILABLE"
 	STORAGENOTLIVE            RunSessionReadinessReason = "STORAGE_NOT_LIVE"
 	UNSUPPORTEDNATIVEVERSION  RunSessionReadinessReason = "UNSUPPORTED_NATIVE_VERSION"
+	WORKSPACESNAPSHOTFAILED   RunSessionReadinessReason = "WORKSPACE_SNAPSHOT_FAILED"
 )
 
 // Valid indicates whether the value is a known member of the RunSessionReadinessReason enum.
@@ -9793,6 +9794,8 @@ func (e RunSessionReadinessReason) Valid() bool {
 	case STORAGENOTLIVE:
 		return true
 	case UNSUPPORTEDNATIVEVERSION:
+		return true
+	case WORKSPACESNAPSHOTFAILED:
 		return true
 	default:
 		return false
@@ -19828,7 +19831,7 @@ type Run struct {
 	SafeErrorCode    *string         `json:"safeErrorCode,omitempty"`
 	SafeErrorMessage *string         `json:"safeErrorMessage,omitempty"`
 
-	// SessionReadiness Текущие session-gates в одном защищённом read snapshot. NO_SESSION_BLOCKER не доказывает глобальную claim readiness. Отсутствие проекции не означает готовность.
+	// SessionReadiness Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
 	SessionReadiness *RunSessionReadiness `json:"sessionReadiness,omitempty"`
 	SessionRef       OpaqueRef            `json:"sessionRef"`
 	Source           RunSource            `json:"source"`
@@ -20159,7 +20162,7 @@ type RunSessionArchiveTaskSafeErrorCode string
 // RunSessionArchiveTaskState defines model for RunSessionArchiveTask.State.
 type RunSessionArchiveTaskState string
 
-// RunSessionReadiness Текущие session-gates в одном защищённом read snapshot. NO_SESSION_BLOCKER не доказывает глобальную claim readiness. Отсутствие проекции не означает готовность.
+// RunSessionReadiness Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
 type RunSessionReadiness struct {
 	// LatestArchiveTask Последняя задача изменения storage этой exact session, без cleanup DELETE_OBJECT и содержимого архива.
 	LatestArchiveTask *RunSessionArchiveTask          `json:"latestArchiveTask,omitempty"`
@@ -21798,6 +21801,7 @@ type WorkMessage struct {
 
 // WorkMessageAttachmentPreflight defines model for WorkMessageAttachmentPreflight.
 type WorkMessageAttachmentPreflight struct {
+	// Reason Причина недоступности выбранного набора адресатов
 	Reason     *string                `json:"reason,omitempty"`
 	Recipients []WorkMessageRecipient `json:"recipients"`
 }
@@ -21807,6 +21811,7 @@ type WorkMessageMode string
 
 // WorkMessageRecipient defines model for WorkMessageRecipient.
 type WorkMessageRecipient struct {
+	// Reason Причина состояния доставки. WORKSPACE_SNAPSHOT_FAILED означает окончательный отказ снимка текущей рабочей области
 	Reason     *string                   `json:"reason,omitempty"`
 	SessionRef OpaqueRef                 `json:"sessionRef"`
 	State      WorkMessageRecipientState `json:"state"`

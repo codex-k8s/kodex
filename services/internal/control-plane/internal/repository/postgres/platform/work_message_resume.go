@@ -59,7 +59,7 @@ var workMessageResolveStops string
 // workMessageControlState описывает допустимость паузы, возобновления и нового хода точной сессии.
 // unconfirmedStop обозначает сохранённое владение записью после завершения активной аренды.
 type workMessageControlState struct {
-	paused, hasTurn, hasWriter, unconfirmedStop, hasCheckpoint, hasPending, hasWorkflowExecution bool
+	paused, hasTurn, hasWriter, unconfirmedStop, hasCheckpoint, hasPending, hasWorkflowExecution, workspaceSnapshotFailed bool
 }
 
 // readWorkMessageControlState reads current owner facts after the caller has resolved session scope.
@@ -68,7 +68,7 @@ func readWorkMessageControlState(ctx context.Context, tx pgx.Tx, current scope, 
 	var state workMessageControlState
 	err := tx.QueryRow(ctx, workMessageSessionControl, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "session_id": sessionID, "native_version": runtimecontract.OpenCodeVersion,
-	}).Scan(&state.paused, &state.hasTurn, &state.hasWriter, &state.unconfirmedStop, &state.hasCheckpoint, &state.hasPending, &state.hasWorkflowExecution)
+	}).Scan(&state.paused, &state.hasTurn, &state.hasWriter, &state.unconfirmedStop, &state.hasCheckpoint, &state.hasPending, &state.hasWorkflowExecution, &state.workspaceSnapshotFailed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return workMessageControlState{}, errs.ErrNotFound
 	}
@@ -94,6 +94,8 @@ func selectWorkMessageControl(recipient *workMessageAdmission, control workMessa
 			recipient.state, recipient.reason = "FAILED", "SESSION_NOT_PAUSED"
 		case control.hasWriter:
 			recipient.state, recipient.reason = "FAILED", "SESSION_STOP_PENDING"
+		case control.workspaceSnapshotFailed:
+			recipient.state, recipient.reason = "FAILED", errs.WorkspaceSnapshotFailedReason
 		case control.hasTurn:
 			recipient.state = "RESUMED"
 		case !control.hasPending:
@@ -242,6 +244,9 @@ func (repository *Repository) startWorkMessageContinuations(ctx context.Context,
 			return err
 		}
 		recipient.state, recipient.reason = "FAILED", "SESSION_NOT_RESUMABLE"
+		if errors.Is(err, errs.ErrWorkspaceSnapshotFailed) {
+			recipient.reason = errs.WorkspaceSnapshotFailedReason
+		}
 	}
 	return nil
 }

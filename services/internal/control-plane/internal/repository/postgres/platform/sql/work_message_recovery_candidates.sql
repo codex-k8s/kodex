@@ -14,6 +14,7 @@ FROM (
       AND project.lifecycle='ACTIVE' AND session.state='ACTIVE' AND session.target_type IN ('AGENT','WORKFLOW')
       AND storage.state='LIVE' AND storage.native_checkpoint->>'version'=@native_version
       AND storage.native_writer_lease_ref IS NULL
+      AND NOT control_plane.session_workspace_snapshot_failed(session.organization_id, session.project_id, session.id)
       AND NOT EXISTS (SELECT 1 FROM control_plane.work_message_pauses pause WHERE pause.session_id=session.id)
       AND NOT EXISTS (SELECT 1 FROM control_plane.session_turns turn WHERE turn.session_id=session.id AND turn.state IN ('QUEUED','RUNNING'))
       AND NOT EXISTS (SELECT 1 FROM control_plane.runs run WHERE run.session_id=session.id

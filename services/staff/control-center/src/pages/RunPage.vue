@@ -53,6 +53,8 @@ import type { PresentedRunEvent } from "@/features/runs/run-activity";
 import {
   runNodeExecutionLabels,
   runSessionStorageBlocker,
+  runWorkspaceSnapshotFailed,
+  workspaceSnapshotFailedReason,
 } from "@/features/runs/run-owner";
 import {
   presentRuntimeText,
@@ -572,6 +574,78 @@ const activityTarget = computed(() => {
     ? recipient
     : undefined;
 });
+// Читаем защищённый снимок физического корня даже для уже завершённой ветки.
+// run.changed обновляет его при неизменных версии запуска и курсоре графа.
+watch(
+  () => {
+    const rootRef = activityTarget.value?.rootRunRef;
+    return rootRef && rootRef !== openedStreamRef.value ? rootRef : undefined;
+  },
+  (rootRef, _, onCleanup) => {
+    if (rootRef) onCleanup(realtime.acquireRun(rootRef));
+  },
+);
+const workspaceSnapshotMessage =
+  `serverMessages.${workspaceSnapshotFailedReason}` as const;
+const workspaceConflict = ref<{ key: string; refs: readonly string[] }>();
+const workspaceRecipientKey = computed(() =>
+  JSON.stringify([
+    logicalChatKey.value,
+    addressedRecipients.value
+      .map(({ sessionRef, runRef }) => `${sessionRef}:${runRef}`)
+      .sort(),
+  ]),
+);
+function recordWorkspaceFailures(key: string, refs: readonly string[]): void {
+  if (key !== workspaceRecipientKey.value || !refs.length) return;
+  const previous = workspaceConflict.value;
+  workspaceConflict.value = {
+    key,
+    refs: [
+      ...new Set([...(previous?.key === key ? previous.refs : []), ...refs]),
+    ],
+  };
+}
+function recordWorkspaceConflict(
+  error: AppProblem | undefined,
+  key: string,
+  refs: readonly string[],
+): void {
+  if (error?.status === 409 && error.code === workspaceSnapshotFailedReason)
+    recordWorkspaceFailures(key, refs);
+}
+const workspaceReadinessFailures = computed(() => {
+  const snapshot = logicalChat.value;
+  const exact = activityTarget.value;
+  const organizationRef = platform.bootstrap?.organizationRef;
+  const failures = new Set(
+    workspaceConflict.value?.key === workspaceRecipientKey.value
+      ? workspaceConflict.value.refs
+      : [],
+  );
+  for (const { runRef, sessionRef } of addressedRecipients.value) {
+    const cached = platform.runs[runRef];
+    const current =
+      cached?.sessionRef === sessionRef &&
+      cached.projectRef === snapshot?.work.projectRef &&
+      snapshot?.work.executionRootRefs.includes(cached.rootRunRef)
+        ? cached
+        : undefined;
+    if (
+      runWorkspaceSnapshotFailed(current, organizationRef) ||
+      (exact?.ref === runRef &&
+        runWorkspaceSnapshotFailed(exact, organizationRef)) ||
+      snapshot?.executions.some(
+        ({ run }) =>
+          run.ref === runRef &&
+          run.sessionRef === sessionRef &&
+          runWorkspaceSnapshotFailed(run, organizationRef),
+      )
+    )
+      failures.add(sessionRef);
+  }
+  return failures;
+});
 const staleEnvironmentTarget = computed(() => {
   const target = activityTarget.value;
   if (
@@ -621,7 +695,9 @@ const staleEnvironmentLink = computed(() => {
     : undefined;
 });
 const startAgain = computed(() => {
-  const target = activityTarget.value;
+  const target =
+    activityTarget.value ??
+    (workspaceSendBlocked.value ? run.value : undefined);
   if (!target) return undefined;
   if (target.target.type === "SYSTEM_ASSISTANT") {
     if (target.assistantPin?.scope === "PROJECT" && target.projectRef)
@@ -662,7 +738,8 @@ const canContinueDirectly = computed(() => {
   return (
     target?.target.type !== "WORKFLOW" &&
     Boolean(target?.nextActions.includes("ADD_TURN")) &&
-    !sessionStorageBlocker.value
+    !sessionStorageBlocker.value &&
+    !workspaceReadinessFailures.value.has(target?.sessionRef ?? "")
   );
 });
 const canSendCoordinatorFollowUp = computed(() => {
@@ -780,6 +857,24 @@ const attachmentAccess = computed(() =>
     ? attachmentAccessResult.value.preview
     : undefined,
 );
+const workspaceFailures = computed(() => {
+  const failures = new Set(workspaceReadinessFailures.value);
+  for (const recipient of attachmentAccess.value?.recipients ?? []) {
+    if (
+      recipient.state === "FAILED" &&
+      recipient.reason === workspaceSnapshotFailedReason
+    )
+      failures.add(recipient.sessionRef);
+  }
+  return failures;
+});
+const workspaceSendBlocked = computed(
+  () =>
+    addressedRecipients.value.length > 0 &&
+    addressedRecipients.value.every(({ sessionRef }) =>
+      workspaceFailures.value.has(sessionRef),
+    ),
+);
 const terminalFollowUpRecipient = computed(() => {
   const target = terminalFollowUpTarget.value;
   const preview = attachmentAccess.value;
@@ -793,11 +888,12 @@ const attachmentPreflightProblem = ref<AppProblem>();
 const retryAttachmentAccess = ref(0);
 const canDeliverWorkMessage = computed(
   () =>
-    canDeliverWithoutTerminalPreflight.value ||
-    Boolean(
-      terminalFollowUpRecipient.value &&
-      workMessageTextAllowed(terminalFollowUpRecipient.value),
-    ),
+    !workspaceSendBlocked.value &&
+    (canDeliverWithoutTerminalPreflight.value ||
+      Boolean(
+        terminalFollowUpRecipient.value &&
+        workMessageTextAllowed(terminalFollowUpRecipient.value),
+      )),
 );
 const continuationNotificationProject = computed(() => {
   const target = activityTarget.value;
@@ -866,6 +962,8 @@ const continuationNotice = computed<
         : "runs.chatSessionUnavailable",
       action: participants.value.length ? "SESSIONS" : "REFRESH",
     };
+  if (workspaceSendBlocked.value)
+    return { message: workspaceSnapshotMessage, action: "START_NEW" };
   const target = activityTarget.value;
   if (!target) {
     if (canDeliverWorkMessage.value) return undefined;
@@ -1010,7 +1108,9 @@ const canAttachDuringWork = computed(() =>
   Boolean(
     attachmentTargetKey.value &&
     attachmentAccess.value?.recipients.some(
-      (recipient) => recipient.state === "ACCEPTED",
+      (recipient) =>
+        recipient.state === "ACCEPTED" &&
+        !workspaceReadinessFailures.value.has(recipient.sessionRef),
     ),
   ),
 );
@@ -1026,7 +1126,9 @@ function waitingForAttachmentSession(
   );
 }
 const activeAttachmentProject = computed(() =>
-  canDeliverWorkMessage.value ? logicalChat.value?.work.projectRef : undefined,
+  canDeliverWorkMessage.value || workspaceSendBlocked.value
+    ? logicalChat.value?.work.projectRef
+    : undefined,
 );
 const nativeInputReady = computed(
   () =>
@@ -1112,6 +1214,7 @@ async function checkAttachmentDelivery(
   const composer = turnAttachmentComposer.value;
   if (!composer || checkingAttachments.value) return;
   const selection = attachmentSelectionKey.value;
+  const recipientKey = workspaceRecipientKey.value;
   const controller = new AbortController();
   attachmentCheckController = controller;
   const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
@@ -1128,15 +1231,29 @@ async function checkAttachmentDelivery(
       signal,
       attachmentSetRef,
     );
-    if (isCurrent())
+    if (isCurrent()) {
       attachmentProof.value = {
         key: selection,
         mode,
         attachmentSetRef,
         result,
       };
+      recordWorkspaceFailures(
+        recipientKey,
+        result.recipients
+          .filter(
+            ({ state, reason }) =>
+              state === "FAILED" && reason === workspaceSnapshotFailedReason,
+          )
+          .map(({ sessionRef }) => sessionRef),
+      );
+    }
   } catch (error) {
-    if (isCurrent()) attachmentPreflightProblem.value = asProblem(error);
+    if (isCurrent()) {
+      const problem = asProblem(error);
+      attachmentPreflightProblem.value = problem;
+      recordWorkspaceConflict(problem, recipientKey, sessionRefs);
+    }
   } finally {
     if (attachmentCheckController === controller) {
       attachmentCheckController = undefined;
@@ -1337,6 +1454,15 @@ async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
       : mode === "STOP"
         ? stoppableRecipients.value
         : addressedRecipients.value;
+  if (
+    mode !== "STOP" &&
+    (workspaceSendBlocked.value ||
+      (recipients.length > 0 &&
+        recipients.every(({ sessionRef }) =>
+          workspaceFailures.value.has(sessionRef),
+        )))
+  )
+    return;
   const available = control
     ? recipients.length > 0
     : mode === "STEER"
@@ -1354,6 +1480,7 @@ async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
   const sessionRefs = recipients.map((session) => session.sessionRef);
   if (!sessionRefs.length && !retrying) return;
   const context = activityDraftContext();
+  const recipientKey = workspaceRecipientKey.value;
   const selection = attachmentSelectionKey.value;
   const composer = turnAttachmentComposer.value;
   let attachmentSetRef = retrying
@@ -1384,6 +1511,12 @@ async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
     attempt.key,
     attempt.attachmentSetRef,
   );
+  if (!sent && mode !== "STOP")
+    recordWorkspaceConflict(
+      workMessages.problem.value,
+      recipientKey,
+      attempt.sessionRefs,
+    );
   if (
     sent &&
     context === activityDraftContext() &&
@@ -1651,6 +1784,7 @@ async function continueRun() {
     busy.value ||
     !current ||
     !canContinueDirectly.value ||
+    workspaceSendBlocked.value ||
     !turn.value.trim() ||
     !turnAttachmentState.value.ready
   )
@@ -1658,6 +1792,7 @@ async function continueRun() {
   const generation = mutationGeneration;
   const anchor = runRef.value;
   const sessionRef = current.sessionRef;
+  const recipientKey = workspaceRecipientKey.value;
   const stillSelected = () =>
     mutationCurrent(generation, anchor) &&
     activityTarget.value?.ref === current.ref &&
@@ -1683,6 +1818,7 @@ async function continueRun() {
     )
       return;
     if (
+      workspaceFailures.value.has(sessionRef) ||
       runSessionStorageBlocker(
         activityTarget.value,
         platform.bootstrap?.organizationRef,
@@ -1712,7 +1848,11 @@ async function continueRun() {
     composer?.clear();
     void refreshLogicalChat();
   } catch (error) {
-    if (stillSelected()) problem.value = asProblem(error);
+    if (stillSelected()) {
+      problem.value = asProblem(error);
+      if (sessionRef)
+        recordWorkspaceConflict(problem.value, recipientKey, [sessionRef]);
+    }
   } finally {
     if (mutationCurrent(generation, anchor)) busy.value = false;
   }
@@ -2480,6 +2620,17 @@ onBeforeUnmount(() => {
                 >
                   {{ $t("runtime.viewEnvironment") }}
                 </RouterLink>
+                <RouterLink
+                  v-else-if="
+                    continuationNotice.action === 'START_NEW' &&
+                    startAgain &&
+                    !fullChat
+                  "
+                  class="button button--ghost"
+                  :to="startAgain.path"
+                >
+                  {{ $t(startAgain.label) }}
+                </RouterLink>
                 <button
                   v-else-if="continuationNotice.action === 'SESSIONS'"
                   class="button button--ghost"
@@ -2524,6 +2675,7 @@ onBeforeUnmount(() => {
                   :send-disabled="
                     broadcastSessionLimitExceeded ||
                     resolvingDefaultRecipients ||
+                    workspaceSendBlocked ||
                     (canDeliverWorkMessage
                       ? !nativeInputReady || !attachmentModeAvailable('STEER')
                       : !turn.trim() ||
@@ -2588,6 +2740,14 @@ onBeforeUnmount(() => {
                           <span v-if="session.paused">
                             · {{ $t("runs.delivery.paused") }}</span
                           >
+                          <span
+                            v-if="
+                              !workspaceSendBlocked &&
+                              workspaceFailures.has(session.sessionRef)
+                            "
+                          >
+                            · {{ $t(workspaceSnapshotMessage) }}
+                          </span>
                           <button
                             v-if="
                               !selectedChatSessionRef &&
@@ -2642,7 +2802,11 @@ onBeforeUnmount(() => {
                   </template>
                   <template #actions>
                     <button
-                      v-if="retryWorkMode && workMessages.problem.value"
+                      v-if="
+                        retryWorkMode &&
+                        workMessages.problem.value &&
+                        (!workspaceSendBlocked || retryWorkMode === 'STOP')
+                      "
                       class="button"
                       type="button"
                       :disabled="busy || workMessages.busy.value"
@@ -2651,7 +2815,7 @@ onBeforeUnmount(() => {
                       {{ $t("runs.delivery.retry") }}
                     </button>
                     <button
-                      v-if="hasActiveDeliveryTarget"
+                      v-if="hasActiveDeliveryTarget && !workspaceSendBlocked"
                       type="button"
                       class="button"
                       :disabled="
@@ -2673,7 +2837,7 @@ onBeforeUnmount(() => {
                       }}
                     </button>
                     <button
-                      v-if="hasActiveDeliveryTarget"
+                      v-if="hasActiveDeliveryTarget && !workspaceSendBlocked"
                       type="button"
                       class="button"
                       :disabled="
@@ -2710,7 +2874,12 @@ onBeforeUnmount(() => {
                       type="button"
                       class="button"
                       :disabled="
-                        busy || workMessages.busy.value || checkingAttachments
+                        busy ||
+                        workMessages.busy.value ||
+                        checkingAttachments ||
+                        pausedRecipients.every(({ sessionRef }) =>
+                          workspaceFailures.has(sessionRef),
+                        )
                       "
                       @click="submitChat('RESUME')"
                     >
@@ -2765,7 +2934,8 @@ onBeforeUnmount(() => {
                         activeAttachmentProject ?? activityTarget?.projectRef
                       "
                       :additions-disabled="
-                        canDeliverWorkMessage && !canAttachDuringWork
+                        workspaceSendBlocked ||
+                        (canDeliverWorkMessage && !canAttachDuringWork)
                       "
                       :disabled="
                         busy || workMessages.busy.value || checkingAttachments

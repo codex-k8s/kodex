@@ -2104,8 +2104,16 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		if err := bindSessionModelCatalog(ctx, tx, scope.organizationID, sessionID, targetAgentRefs[0]); err != nil {
 			return commandOutcome{}, err
 		}
-	} else if err := tx.QueryRow(ctx, queryCommandsLaunchrunSelectSessionsOrganizationIdProjectIdRef, scope.organizationID, projectID, sessionRef, payload.Target.Type, payload.Target.Ref, personalSubjectID, runtimecontract.OpenCodeVersion).Scan(&sessionID); err != nil {
-		return commandOutcome{}, fmt.Errorf("resolve continuation session: %w", errs.ErrConflict)
+	} else {
+		if err := tx.QueryRow(ctx, queryCommandsLaunchrunSelectSessionsOrganizationIdProjectIdRef, scope.organizationID, projectID, sessionRef, payload.Target.Type, payload.Target.Ref, personalSubjectID, runtimecontract.OpenCodeVersion).Scan(&sessionID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return commandOutcome{}, fmt.Errorf("resolve continuation session: %w", errs.ErrConflict)
+			}
+			return commandOutcome{}, fmt.Errorf("lock continuation session: %w", errs.ErrUnavailable)
+		}
+		if err := checkLockedContinuationSession(ctx, tx, scope.organizationID, sessionID); err != nil {
+			return commandOutcome{}, err
+		}
 	}
 	if err := validateSessionRuntimeCatalog(ctx, tx, scope.organizationID, sessionID, targetAgentRefs[0]); err != nil {
 		return commandOutcome{}, err

@@ -30,6 +30,8 @@ const message = computed(() => {
     return translator.t("common.freshAuthenticationHelp");
   if (props.problem?.code === "PERSONAL_MODEL_ACCOUNT_REQUIRED")
     return translator.t("runtime.personalAccountHelp");
+  if (props.problem?.code === "WORKSPACE_SNAPSHOT_FAILED")
+    return translator.t("serverMessages.WORKSPACE_SNAPSHOT_FAILED");
   if (props.problem?.title) return props.problem.title;
   const key = `errors.${props.problem?.code ?? "default"}`;
   return translator.te(key)

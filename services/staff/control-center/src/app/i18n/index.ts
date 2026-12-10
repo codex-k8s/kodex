@@ -2679,6 +2679,7 @@ const ru = {
         RESUMED: "Возобновлено",
       },
       reasons: {
+        WORKSPACE_SNAPSHOT_FAILED: "@:serverMessages.WORKSPACE_SNAPSHOT_FAILED",
         ATTACHMENT_ACCESS_DENIED: "У участника нет доступа к файлу.",
         ATTACHMENT_FORMAT_UNSUPPORTED:
           "Формат файла недоступен для этой доставки.",
@@ -8407,6 +8408,7 @@ const en = {
         RESUMED: "Resumed",
       },
       reasons: {
+        WORKSPACE_SNAPSHOT_FAILED: "@:serverMessages.WORKSPACE_SNAPSHOT_FAILED",
         ATTACHMENT_ACCESS_DENIED: "This participant cannot access the file.",
         ATTACHMENT_FORMAT_UNSUPPORTED:
           "This file format is unavailable for this delivery.",

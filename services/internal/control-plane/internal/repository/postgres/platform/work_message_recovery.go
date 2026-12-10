@@ -246,6 +246,9 @@ func (repository *Repository) recoverIdleWorkMessage(ctx context.Context, tx pgx
 	if err != nil {
 		return err
 	}
+	if recipient.reason == errs.WorkspaceSnapshotFailedReason {
+		return nil
+	}
 	if recipient.state == "FAILED" {
 		return recordWorkMessageReopen(ctx, tx, candidate, messageID, "", recipient.reason)
 	}
@@ -270,6 +273,9 @@ func (repository *Repository) recoverIdleWorkMessage(ctx context.Context, tx pgx
 	recipients := []workMessageAdmission{recipient}
 	if err := repository.startWorkMessageContinuations(ctx, tx, author, recipients); err != nil {
 		return err
+	}
+	if recipients[0].reason == errs.WorkspaceSnapshotFailedReason {
+		return nil
 	}
 	return recordWorkMessageReopen(ctx, tx, candidate, messageID, recipients[0].recoveryRunRef, recipients[0].reason)
 }

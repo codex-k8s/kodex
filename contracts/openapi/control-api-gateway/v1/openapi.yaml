@@ -19426,7 +19426,7 @@ components:
     RunSessionReadiness:
       type: object
       additionalProperties: false
-      description: Текущие session-gates в одном защищённом read snapshot. NO_SESSION_BLOCKER не доказывает глобальную claim readiness. Отсутствие проекции не означает готовность.
+      description: Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
       required: [sessionRef, storageState, reason]
       properties:
         sessionRef: { $ref: "#/components/schemas/OpaqueRef" }
@@ -19456,6 +19456,7 @@ components:
               NO_SESSION_BLOCKER,
               UNSUPPORTED_NATIVE_VERSION,
               DEFAULT_ROLE_IMAGE_STALE,
+              WORKSPACE_SNAPSHOT_FAILED,
             ]
         latestArchiveTask:
           { $ref: "#/components/schemas/RunSessionArchiveTask" }
@@ -19666,7 +19667,7 @@ components:
       additionalProperties: false
       required: [recipients]
       properties:
-        reason: { type: string }
+        reason: { type: string, description: Причина недоступности выбранного набора адресатов }
         recipients:
           type: array
           items: { $ref: "#/components/schemas/WorkMessageRecipient" }
@@ -19680,7 +19681,7 @@ components:
         state:
           type: string
           enum: [ACCEPTED, WAIT_STEP, WAIT_TASK, DELIVERED, FAILED, CANCEL_PENDING, CANCELLED, STOPPED, RESUMED]
-        reason: { type: string }
+        reason: { type: string, description: Причина состояния доставки. WORKSPACE_SNAPSHOT_FAILED означает окончательный отказ снимка текущей рабочей области }
     ChatPinKind:
       type: string
       enum: [PROJECT, AGENT, WORKFLOW, WORK, SESSION, PROJECT_AGENTS, PROJECT_WORKFLOWS, PROJECT_WORKS, WORK_SESSIONS]

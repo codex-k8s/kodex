@@ -335,6 +335,8 @@ func transportError(err error) error {
 		return statusErrorWithReason(codes.FailedPrecondition, errs.ErrPersonalModelAccountRequired.Error(), "PERSONAL_MODEL_ACCOUNT_REQUIRED")
 	case errors.Is(err, errs.ErrInstallationMaintenance):
 		return statusErrorWithReason(codes.FailedPrecondition, errs.ErrInstallationMaintenance.Error(), "INSTALLATION_MAINTENANCE")
+	case errors.Is(err, errs.ErrWorkspaceSnapshotFailed):
+		return statusErrorWithReason(codes.FailedPrecondition, errs.ErrWorkspaceSnapshotFailed.Error(), errs.WorkspaceSnapshotFailedReason)
 	case errors.Is(err, errs.ErrCapabilityRequired):
 		return status.Error(codes.FailedPrecondition, "required capability is not enabled")
 	case errors.Is(err, errs.ErrAlreadyResolved):

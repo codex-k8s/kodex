@@ -3915,12 +3915,12 @@ export type RunGraph = {
 };
 
 /**
- * Текущие session-gates в одном защищённом read snapshot. NO_SESSION_BLOCKER не доказывает глобальную claim readiness. Отсутствие проекции не означает готовность.
+ * Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
  */
 export type RunSessionReadiness = {
     sessionRef: OpaqueRef;
     storageState: 'INITIALIZING' | 'UNTRACKED' | 'LIVE' | 'SNAPSHOT_READY' | 'SNAPSHOTTING' | 'DELETE_PVC_READY' | 'ARCHIVED' | 'RESTORE_READY' | 'RESTORING' | 'ERROR' | 'PURGED';
-    reason: 'STORAGE_NOT_LIVE' | 'SESSION_ACCOUNT_UNAVAILABLE' | 'EARLIER_EXECUTION' | 'NO_SESSION_BLOCKER' | 'UNSUPPORTED_NATIVE_VERSION' | 'DEFAULT_ROLE_IMAGE_STALE';
+    reason: 'STORAGE_NOT_LIVE' | 'SESSION_ACCOUNT_UNAVAILABLE' | 'EARLIER_EXECUTION' | 'NO_SESSION_BLOCKER' | 'UNSUPPORTED_NATIVE_VERSION' | 'DEFAULT_ROLE_IMAGE_STALE' | 'WORKSPACE_SNAPSHOT_FAILED';
     latestArchiveTask?: RunSessionArchiveTask;
 };
 
@@ -4051,6 +4051,9 @@ export type WorkMessage = {
 };
 
 export type WorkMessageAttachmentPreflight = {
+    /**
+     * Причина недоступности выбранного набора адресатов
+     */
     reason?: string;
     recipients: Array<WorkMessageRecipient>;
 };
@@ -4059,6 +4062,9 @@ export type WorkMessageRecipient = {
     sessionRef: OpaqueRef;
     title: string;
     state: 'ACCEPTED' | 'WAIT_STEP' | 'WAIT_TASK' | 'DELIVERED' | 'FAILED' | 'CANCEL_PENDING' | 'CANCELLED' | 'STOPPED' | 'RESUMED';
+    /**
+     * Причина состояния доставки. WORKSPACE_SNAPSHOT_FAILED означает окончательный отказ снимка текущей рабочей области
+     */
     reason?: string;
 };
 

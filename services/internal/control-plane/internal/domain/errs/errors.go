@@ -43,6 +43,9 @@ var (
 	// ErrConflict marks an operation incompatible with current state, separately from an explicit optimistic-version mismatch.
 	// ErrConflict обозначает операцию, несовместимую с текущим состоянием, отдельно от явного несовпадения оптимистической версии.
 	ErrConflict = errors.New("conflict")
+	// ErrWorkspaceSnapshotFailed rejects a new session continuation after its current durable workspace snapshot exhausted retries.
+	// ErrWorkspaceSnapshotFailed отклоняет новое продолжение сессии после исчерпания попыток сохранения текущей рабочей области.
+	ErrWorkspaceSnapshotFailed = errors.Join(ErrConflict, errors.New("session workspace snapshot failed"))
 	// ErrPersonalModelAccountRequired blocks launch without an eligible account owned by the initiator.
 	// ErrPersonalModelAccountRequired блокирует запуск без подходящего личного аккаунта инициатора.
 	ErrPersonalModelAccountRequired = errors.New("an authorized personal model account is required")

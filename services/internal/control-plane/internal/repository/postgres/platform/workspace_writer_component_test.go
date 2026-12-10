@@ -159,7 +159,7 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 	if err != nil || ack.Scope != binding.Scope || ack.Generation != binding.Generation {
 		t.Fatal("bound writer receipt lost exact scope", err)
 	}
-	if preMain != "" {
+	if preMain != "" && preMain != "snapshot-exhausted" {
 		var existingCompletion *runtimecontract.NativeSessionCheckpoint
 		if preMain == "checkpoint-already-saved" {
 			existingCompletion = nativeCheckpointForClaimFixture(item)
@@ -272,6 +272,10 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		Success: true, ResultSummary: "Synthetic stopped native checkpoint", Usage: turnUsageFixture(), NativeSession: checkpoint})
 	if fact.Run == nil || fact.Run.State != "CANCELLED" || fact.Runtime["nativeCheckpointRecorded"] != true {
 		t.Fatal("native checkpoint revived cancelled run or was not recorded")
+	}
+	if preMain == "snapshot-exhausted" {
+		exerciseWorkspaceSnapshotAdmission(t, ctx, repository, service, pool, owner, claimPrincipal, *project, *run)
+		return
 	}
 	testWorkspaceCheckpointOwner(t, ctx, repository, service, pool, owner, claimPrincipal, binding, run.Ref, "CANCELLED")
 	var restoreProfile bool

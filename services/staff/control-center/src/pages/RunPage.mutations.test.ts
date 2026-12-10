@@ -18,6 +18,7 @@ import type {
   Run,
   WorkMessageMode,
 } from "@/shared/api/generated/openapi/types.gen";
+import { AppProblem } from "@/shared/api/problem";
 import RunPage from "./RunPage.vue";
 
 const {
@@ -209,6 +210,7 @@ it.each([
   ["FAILED", "WORKFLOW", "ATTACHMENT_ACCESS_DENIED", true],
   ["CANCELLED", "AGENT", "ATTACHMENT_SESSION_UNAVAILABLE", true],
   ["FAILED", "WORKFLOW", "ACCESS_REVOKED", false],
+  ["FAILED", "WORKFLOW", "WORKSPACE_SNAPSHOT_FAILED", false],
 ] as const)(
   "проверяет точное текстовое продолжение %s/%s при отказе %s",
   async (runState, targetType, reason, allowed) => {
@@ -265,7 +267,11 @@ it.each([
     );
     await vi.waitFor(() => {
       expect(state.continuationNotice.value?.message).toBe(
-        allowed ? undefined : `runs.delivery.reasons.${reason}`,
+        allowed
+          ? undefined
+          : reason === "WORKSPACE_SNAPSHOT_FAILED"
+            ? "serverMessages.WORKSPACE_SNAPSHOT_FAILED"
+            : `runs.delivery.reasons.${reason}`,
       );
       expect(state.canDeliverWorkMessage.value).toBe(allowed);
     });
@@ -477,6 +483,138 @@ it.each([
     });
   },
 );
+
+it.each([true, false])(
+  "сохраняет черновик и закрывает продолжение при точном отказе снимка, полный чат: %s",
+  async (fullChat) => {
+    const { state, platform, send } = await page("RUNNING", { fullChat });
+    if (!fullChat) state.openActivity();
+    await vi.waitFor(() =>
+      expect(state.canDeliverWorkMessage.value).toBe(true),
+    );
+    state.turn.value = "Черновик после ошибки";
+    const run = platform.runs.run_one;
+    if (!run?.sessionRef) throw new Error("Synthetic session is missing");
+
+    // Прежняя версия запуска и логическая сессия сохраняются в run.changed.
+    platform.runs[run.ref] = {
+      ...run,
+      sessionReadiness: {
+        sessionRef: run.sessionRef,
+        storageState: "LIVE",
+        reason: "WORKSPACE_SNAPSHOT_FAILED",
+      },
+    };
+    await vi.waitFor(() =>
+      expect(state.continuationNotice.value).toEqual({
+        message: "serverMessages.WORKSPACE_SNAPSHOT_FAILED",
+        action: "START_NEW",
+      }),
+    );
+    expect(state.startAgain.value?.path).toMatchObject({
+      name: "new-run",
+      query: { chat: "1", targetRef: "agent_one" },
+    });
+    expect(state.canAttachToTurn.value).toBe(false);
+    expect(readChatRecipient).toHaveBeenCalledTimes(1);
+    await state.continueRun();
+    for (const mode of ["STEER", "QUEUE", "INTERRUPT", "RESUME"] as const)
+      await state.submitChat(mode);
+    expect(send).not.toHaveBeenCalled();
+    expect(sendWorkMessage).not.toHaveBeenCalled();
+    expect(state.turn.value).toBe("Черновик после ошибки");
+
+    await state.submitChat("STOP");
+    expect(sendWorkMessage).toHaveBeenCalledExactlyOnceWith(
+      "STOP",
+      "",
+      [run.sessionRef],
+      expect.any(String),
+      undefined,
+    );
+    expect(state.turn.value).toBe("Черновик после ошибки");
+  },
+);
+
+it("сохраняет черновик после точного HTTP 409 и не повторяет прямое продолжение", async () => {
+  const { state, send } = await page("SUCCEEDED", { fullChat: true });
+  await vi.waitFor(() => expect(readChatRecipient).toHaveBeenCalledOnce());
+  state.turn.value = "Черновик из завершённой сессии";
+  send.mockRejectedValueOnce(
+    new AppProblem({
+      status: 409,
+      code: "WORKSPACE_SNAPSHOT_FAILED",
+      kind: "conflict",
+      retryable: false,
+    }),
+  );
+
+  await state.submitChat();
+  expect(state.continuationNotice.value).toEqual({
+    message: "serverMessages.WORKSPACE_SNAPSHOT_FAILED",
+    action: "START_NEW",
+  });
+  await state.submitChat();
+  expect(send).toHaveBeenCalledOnce();
+  expect(sendWorkMessage).not.toHaveBeenCalled();
+  expect(state.turn.value).toBe("Черновик из завершённой сессии");
+});
+
+it("даёт рассылку доступному адресату, сохраняя exact recipient для серверной квитанции отказа", async () => {
+  const { state, send } = await page("RUNNING", {
+    fullChat: true,
+    prepare(run) {
+      const first = {
+        sessionRef: run.sessionRef,
+        runRef: run.ref,
+        state: "RUNNING",
+        title: "Снимок",
+      };
+      const second = {
+        sessionRef: "session_two",
+        runRef: "run_two",
+        state: "RUNNING",
+        title: "Доступен",
+      };
+      readLogicalChat.mockResolvedValue({
+        work: {
+          rootRunRef: run.ref,
+          projectRef: run.projectRef,
+          executionRootRefs: [run.ref],
+          sessions: [first, second],
+        },
+        executions: [],
+      });
+      preflightWorkMessages.mockResolvedValue({
+        recipients: [
+          {
+            sessionRef: first.sessionRef,
+            title: first.title,
+            state: "FAILED",
+            reason: "WORKSPACE_SNAPSHOT_FAILED",
+          },
+          {
+            sessionRef: second.sessionRef,
+            title: second.title,
+            state: "ACCEPTED",
+          },
+        ],
+      });
+    },
+  });
+  await vi.waitFor(() => expect(state.canAttachDuringWork.value).toBe(true));
+  expect(state.continuationNotice.value).toBeUndefined();
+  state.turn.value = "Продолжите задачу";
+  await state.submitChat();
+  expect(send).not.toHaveBeenCalled();
+  expect(sendWorkMessage).toHaveBeenCalledExactlyOnceWith(
+    "STEER",
+    "Продолжите задачу",
+    ["session_one", "session_two"],
+    expect.any(String),
+    undefined,
+  );
+});
 
 it.each([true, false])(
   "показывает переход к точному окружению только при доступе к сотруднику: %s",

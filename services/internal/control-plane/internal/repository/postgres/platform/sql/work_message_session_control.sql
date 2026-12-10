@@ -28,7 +28,8 @@ SELECT EXISTS (SELECT 1 FROM control_plane.work_message_pauses pause WHERE pause
            JOIN control_plane.session_turns turn ON turn.id=node.turn_id AND turn.organization_id=run.organization_id
            WHERE run.session_id=session.id AND run.organization_id=session.organization_id AND turn.session_id=session.id
              AND node.type='AGENT_EXECUTION' AND node.materialization_state='MATERIALIZED'
-       )
+       ),
+       control_plane.session_workspace_snapshot_failed(session.organization_id, session.project_id, session.id)
 FROM control_plane.sessions session
 LEFT JOIN control_plane.session_storage storage ON storage.session_id=session.id AND storage.organization_id=session.organization_id
 WHERE session.organization_id=@organization_id::uuid AND session.id=@session_id::uuid AND session.state='ACTIVE';

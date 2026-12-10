@@ -22,6 +22,7 @@ SELECT session.ref, COALESCE(storage.state, 'UNTRACKED'), COALESCE(storage.nativ
                   OR (earlier_run.dispatch_priority = run.dispatch_priority AND earlier.created_at < current_node.created_at))
              AND earlier.type = 'AGENT_EXECUTION' AND earlier.state IN ('QUEUED','RUNNING','WAITING')
        ),
+       control_plane.session_workspace_snapshot_failed(session.organization_id, session.project_id, session.id),
        COALESCE(task.ref, ''), COALESCE(task.kind, ''), COALESCE(task.state, ''),
        COALESCE(task.attempt, 0), COALESCE(task.maximum_attempts, 0), COALESCE(task.safe_error_code, '')
 FROM control_plane.runs run
