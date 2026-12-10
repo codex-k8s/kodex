@@ -2,15 +2,21 @@ package main
 
 import (
 	"context"
+	"io"
+	"net"
 	"strings"
 	"testing"
+	"time"
 
 	containersapi "github.com/containerd/containerd/api/services/containers/v1"
 	imagesapi "github.com/containerd/containerd/api/services/images/v1"
 	"github.com/containerd/containerd/api/types"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
@@ -64,10 +70,57 @@ type fixtureContainers struct {
 	bindings []*containersapi.Container
 }
 
-// List returns the exact configured bindings and never contacts a runtime.
-// List возвращает точные настроенные привязки и не обращается к runtime.
-func (client *fixtureContainers) List(context.Context, *containersapi.ListContainersRequest, ...grpc.CallOption) (*containersapi.ListContainersResponse, error) {
-	return &containersapi.ListContainersResponse{Containers: client.bindings}, nil
+// ListStream returns the exact configured bindings without contacting a runtime.
+// ListStream возвращает точные настроенные привязки без обращения к runtime.
+func (client *fixtureContainers) ListStream(context.Context, *containersapi.ListContainersRequest, ...grpc.CallOption) (containersapi.Containers_ListStreamClient, error) {
+	return &fixtureContainerStream{bindings: client.bindings}, nil
+}
+
+// fixtureContainerStream supplies records individually and signals completed inventory.
+// fixtureContainerStream передаёт записи по одной и обозначает завершение списка.
+type fixtureContainerStream struct {
+	containersapi.Containers_ListStreamClient
+	bindings []*containersapi.Container
+}
+
+// Recv returns one synthetic container or a clean end of stream.
+// Recv возвращает один тестовый контейнер или штатное окончание потока.
+func (stream *fixtureContainerStream) Recv() (*containersapi.ListContainerMessage, error) {
+	if len(stream.bindings) == 0 {
+		return nil, io.EOF
+	}
+	item := stream.bindings[0]
+	stream.bindings = stream.bindings[1:]
+	return &containersapi.ListContainerMessage{Container: item}, nil
+}
+
+// fixtureContainerService exercises real gRPC receiving limits and errors after a partial listing.
+// fixtureContainerService проверяет реальный лимит gRPC и ошибку после частичной выдачи списка.
+type fixtureContainerService struct {
+	containersapi.UnimplementedContainersServer
+	bindings  []*containersapi.Container
+	streamErr error
+}
+
+// List returns the complete synthetic inventory in a single unary response.
+// List выдаёт весь тестовый список одним ответом unary.
+func (service *fixtureContainerService) List(context.Context, *containersapi.ListContainersRequest) (*containersapi.ListContainersResponse, error) {
+	return &containersapi.ListContainersResponse{Containers: service.bindings}, nil
+}
+
+// ListStream sends the same inventory one message at a time and optionally returns a late transport error.
+// ListStream выдаёт тот же список по одной записи и может вернуть отложенную ошибку транспорта.
+func (service *fixtureContainerService) ListStream(_ *containersapi.ListContainersRequest, stream containersapi.Containers_ListStreamServer) error {
+	bindings := service.bindings
+	if service.streamErr != nil {
+		bindings = bindings[:len(bindings)/2]
+	}
+	for _, item := range bindings {
+		if err := stream.Send(&containersapi.ListContainerMessage{Container: item}); err != nil {
+			return err
+		}
+	}
+	return service.streamErr
 }
 
 // TestErasePreconditionsAndRejoin proves server-side target binding and absence-only rejoin after lost ACK.
@@ -117,6 +170,70 @@ func TestEraseRejectsForeignAliasesConsumersAndTargetDrift(t *testing.T) {
 				t.Fatal("unsafe image deletion accepted")
 			}
 		})
+	}
+}
+
+// TestEraseScansCompleteInventoryAboveUnaryReceiveLimit protects late consumers and errors before EOF.
+// TestEraseScansCompleteInventoryAboveUnaryReceiveLimit защищает поздние записи и ошибки до окончания потока.
+func TestEraseScansCompleteInventoryAboveUnaryReceiveLimit(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	name := imagePrefix + "agent-runner@" + digest
+	for _, scenario := range []string{"complete", "late-consumer", "partial-error"} {
+		t.Run(scenario, func(t *testing.T) {
+			bindings := make([]*containersapi.Container, 100)
+			spec := &anypb.Any{TypeUrl: "fixture", Value: make([]byte, 48<<10)}
+			for index := range bindings {
+				bindings[index] = &containersapi.Container{Image: "fixture.example/untouched:1", Spec: spec}
+			}
+			service := &fixtureContainerService{bindings: bindings}
+			if scenario == "late-consumer" {
+				bindings[len(bindings)-1].Image = name
+			}
+			if scenario == "partial-error" {
+				service.streamErr = status.Error(codes.Unavailable, "synthetic inventory read failure")
+			}
+			listener := bufconn.Listen(1 << 20)
+			server := grpc.NewServer()
+			containersapi.RegisterContainersServer(server, service)
+			go func() { _ = server.Serve(listener) }()
+			t.Cleanup(server.Stop)
+			connection, err := grpc.NewClient("passthrough:///fixture",
+				grpc.WithTransportCredentials(insecure.NewCredentials()),
+				grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+					return listener.DialContext(ctx)
+				}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = connection.Close() })
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			containers := containersapi.NewContainersClient(connection)
+			if _, err := containers.List(ctx, &containersapi.ListContainersRequest{}); status.Code(err) != codes.ResourceExhausted {
+				t.Fatalf("fixture did not exceed the unary receive limit: %v", err)
+			}
+			images := &fixtureImages{records: []*imagesapi.Image{{Name: name, Target: &types.Descriptor{Digest: digest}}}}
+			err = erase(ctx, images, containers, name, digest, "")
+			shouldDelete := scenario == "complete"
+			if (err == nil) != shouldDelete || (images.deleted != nil) != shouldDelete {
+				t.Fatalf("unexpected deletion decision: %v", err)
+			}
+		})
+	}
+}
+
+// TestEraseRejectsContainerInventoryAboveRecordLimit ensures a large valid stream cannot extend the safe bound.
+// TestEraseRejectsContainerInventoryAboveRecordLimit проверяет, что корректный большой поток ограничен по числу записей.
+func TestEraseRejectsContainerInventoryAboveRecordLimit(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	name := imagePrefix + "agent-runner@" + digest
+	bindings := make([]*containersapi.Container, maxContainerRecords+1)
+	for index := range bindings {
+		bindings[index] = &containersapi.Container{Image: "fixture.example/untouched:1"}
+	}
+	images := &fixtureImages{records: []*imagesapi.Image{{Name: name, Target: &types.Descriptor{Digest: digest}}}}
+	if err := erase(context.Background(), images, &fixtureContainers{bindings: bindings}, name, digest, ""); err == nil || images.deleted != nil {
+		t.Fatal("oversized container inventory authorized deletion")
 	}
 }
 
