@@ -199,7 +199,7 @@ render_sha_file="$temporary_directory/render/release.sha256"
 # Public CI sees only the synthetic release render; deployment-specific routing stays in this local overlay.
 # Public CI получает лишь synthetic release render; deployment-specific routing остаётся в local overlay.
 if [[ -n "$model_provider_configuration" ]]; then
-  python3 "$repository_root/tools/install/model-provider.py" render --configuration "$model_provider_configuration" \
+  env -u GH_TOKEN python3 -B "$repository_root/tools/install/model-provider.py" render --release-overlay --configuration "$model_provider_configuration" \
     --render "$render_file" --default-model "$model_provider_default_model" >/dev/null || fail 'local model provider overlay rejected'
   sha256sum "$render_file" | awk '{print $1}' >"$render_sha_file"
 elif [[ -n "$model_provider_default_model" ]]; then

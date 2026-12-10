@@ -3,12 +3,15 @@
 import argparse
 import copy
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 
 import yaml
+
+import native_integration_egress
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -17,6 +20,58 @@ def one(items):
     if len(items) != 1:
         raise ValueError("exact bootstrap consumer required")
     return items[0]
+
+
+def run_producer(arguments):
+    process = subprocess.run(['go', 'run', *arguments], cwd=ROOT / 'services/external/egress-gateway',
+                             env={**os.environ, 'GOWORK': 'off'}, capture_output=True, timeout=120)
+    if process.returncode != 0:
+        raise ValueError('egress projection producer failed')
+    return process.stdout
+
+
+def bind_release_policy(resources, previous_policy):
+    """Проверяет исходный pin выпуска и закрепляет итоговую policy со штатными проекциями."""
+    gateway = one([r for r in resources if r['kind'] == 'Deployment' and r['metadata']['name'] == 'egress-gateway'])
+    base = one([r for r in resources if r['kind'] == 'ConfigMap' and r['metadata']['name'].startswith('egress-gateway-policy-')])
+    if gateway['metadata'].get('namespace') != 'kodex-system' or base['metadata'].get('namespace') != 'kodex-system' or base.get('immutable') is not True:
+        raise ValueError('exact immutable base policy required')
+    template = gateway['spec']['template']
+    container = one([c for c in template['spec']['containers'] if c['name'] == 'egress-gateway'])
+    expected = {}
+    for key in ('REVISION', 'DIGEST'):
+        entry = one([e for e in container['env'] if e['name'] == 'EGRESS_GATEWAY_EXPECTED_POLICY_' + key])
+        if set(entry) != {'name', 'value'} or not isinstance(entry['value'], str):
+            raise ValueError('literal base policy assertion required')
+        expected[key] = entry
+    previous_digest = expected['DIGEST']['value']
+    name = base['metadata']['name']
+    annotations = template['metadata']['annotations']
+    volume = one([v for v in template['spec']['volumes'] if v['name'] == 'policy'])
+    if (re.fullmatch('[a-f0-9]{64}', previous_digest) is None or name != 'egress-gateway-policy-' + previous_digest[:12]
+            or annotations.get('kodex.dev/egress-policy-sha256') != previous_digest or volume['configMap']['name'] != name):
+        raise ValueError('exact base policy reference required')
+    current_policy = base['data']['policy.json']
+    revision = expected['REVISION']['value']
+    if not revision or any(json.loads(raw)['metadata']['revision'] != revision for raw in (previous_policy, current_policy)):
+        raise ValueError('exact base policy revision required')
+    with tempfile.TemporaryDirectory(prefix='kodex-egress-release-') as directory:
+        source = Path(directory) / 'policy.json'
+        source.write_text(previous_policy)
+        if run_producer(['./cmd/policy-digest', str(source)]).decode().strip() != previous_digest:
+            raise ValueError('previous base policy digest differs')
+        source.write_text(current_policy)
+        digest = run_producer(['./cmd/policy-digest', str(source)]).decode().strip()
+    if re.fullmatch('[a-f0-9]{64}', digest) is None:
+        raise ValueError('new base policy digest is invalid')
+    name = 'egress-gateway-policy-' + digest[:12]
+    base['metadata']['name'] = name
+    volume['configMap']['name'] = name
+    annotations['kodex.dev/egress-policy-sha256'] = digest
+    expected['DIGEST']['value'] = digest
+    # Отдельная сетевая декларация оператора не переносится на новый base digest.
+    native_integration_egress.check(resources)
+    return bind(resources)
 
 
 def bind_owner_policy(resources):
@@ -71,14 +126,12 @@ def bind(resources):
         mailbox_file.write_text(mailbox_raw)
         for kind in ('mail', 'integration'):
             output = root / kind
-            args = ['go', 'run', './cmd/' + kind + '-projection', '-policy', str(source),
+            args = ['./cmd/' + kind + '-projection', '-policy', str(source),
                     '-revision', expected('EGRESS_GATEWAY_EXPECTED_POLICY_REVISION'),
                     '-digest', expected('EGRESS_GATEWAY_EXPECTED_POLICY_DIGEST'), '-output', str(output)]
             if kind == 'mail':
                 args += ['-configuration', str(mailbox_file)]
-            process = subprocess.run(args, cwd=ROOT / 'services/external/egress-gateway', capture_output=True, timeout=120)
-            if process.returncode != 0:
-                raise ValueError("bootstrap projection producer failed")
+            run_producer(args)
             cm = json.loads((output / (kind + '-configmap.json')).read_bytes())
             np = json.loads((output / (kind + '-networkpolicy.json')).read_bytes())
             patch = json.loads((output / (kind + '-deployment-patch.json')).read_bytes())['spec']['template']

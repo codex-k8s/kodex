@@ -167,10 +167,12 @@ def upsert_named(items, updates):
     return output
 
 
-def render(config, path, default_model):
+def render(config, path, default_model, *, release_overlay=False):
     if default_model and default_model != config['default_model']:
         raise ValueError()
-    resources = [r for r in yaml.safe_load_all(Path(path).read_text()) if r]
+    target = Path(path)
+    resources = [r for r in yaml.safe_load_all(target.read_text()) if r]
+    previous_policy = None
     raw = json.dumps(config, ensure_ascii=False, separators=(',', ':'), sort_keys=True)
     name = 'kodex-model-provider-' + hashlib.sha256(raw.encode()).hexdigest()[:16]
     wanted = {'apiVersion': 'v1', 'kind': 'ConfigMap', 'metadata': {'name': name, 'namespace': 'kodex-system', 'labels': {'app.kubernetes.io/part-of': 'kodex'}},
@@ -184,7 +186,10 @@ def render(config, path, default_model):
     for resource in resources:
         kind, identity = resource['kind'], resource['metadata']['name']
         if kind == 'ConfigMap' and identity.startswith('egress-gateway-policy-'):
-            policy = json.loads(resource['data']['policy.json'])
+            if previous_policy is not None:
+                raise ValueError('exact base egress policy required')
+            previous_policy = resource['data']['policy.json']
+            policy = json.loads(previous_policy, object_pairs_hook=unique_object)
             if 'modelProvider' in policy['spec']:
                 raise ValueError()
             policy['spec']['modelProviderCatalog'] = config
@@ -208,7 +213,10 @@ def render(config, path, default_model):
             seen.add(identity)
     if seen != {'control-plane', 'secret-broker', 'egress-gateway'}:
         raise ValueError()
-    Path(path).write_text(yaml.safe_dump_all(resources, sort_keys=False))
+    if release_overlay:
+        import egress_bootstrap_projection
+        resources = egress_bootstrap_projection.bind_release_policy(resources, previous_policy)
+    target.write_text(yaml.safe_dump_all(resources, sort_keys=False))
 
 
 def prepare_auth(config, input_path, output_path):
@@ -255,10 +263,13 @@ def main():
     parser.add_argument('--source-revision')
     parser.add_argument('--address-cidr', action='append')
     parser.add_argument('--render')
+    parser.add_argument('--release-overlay', action='store_true')
     parser.add_argument('--default-model', default='')
     parser.add_argument('--api-key-file')
     parser.add_argument('--output')
     args = parser.parse_args()
+    if args.release_overlay and args.mode != 'render':
+        raise ValueError()
     if args.mode == 'preset-zai-coding-plan':
         if args.render or args.api_key_file or not args.output or not args.source_revision or not args.address_cidr:
             raise ValueError()
@@ -277,7 +288,7 @@ def main():
         raise ValueError()
     config = configuration(args.configuration)
     if args.mode == 'render':
-        render(config, args.render, args.default_model)
+        render(config, args.render, args.default_model, release_overlay=args.release_overlay)
     elif args.mode == 'prepare-auth':
         prepare_auth(config, args.api_key_file, args.output)
     print('Model provider operation completed')
