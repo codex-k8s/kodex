@@ -314,15 +314,17 @@ async function installChatNavigationFixture(
     | "NAVIGATION"
     | "LAUNCH"
     | "ACTIVITY"
+    | "ATTACHMENT_PREPARING"
     | "CONTINUATION"
     | "ASSISTANT"
     | "ASSISTANT_STALE"
     | "RECIPE" = "NAVIGATION",
   finishedCoordinator = false,
 ) {
+  const withActivity =
+    scenario === "ACTIVITY" || scenario === "ATTACHMENT_PREPARING";
   const withWorkflow =
-    scenario === "LAUNCH" || scenario === "ACTIVITY" || scenario === "RECIPE";
-  const withActivity = scenario === "ACTIVITY";
+    scenario === "LAUNCH" || withActivity || scenario === "RECIPE";
   const withContinuation = scenario === "CONTINUATION";
   const withAssistant =
     scenario === "ASSISTANT" ||
@@ -437,6 +439,7 @@ async function installChatNavigationFixture(
   const launches: RunInput[] = [];
   const continuedTurns: TurnInput[] = [];
   const sentMessages: WorkMessage[] = [];
+  let exactAttachmentChecks = 0;
   let participantPaused = false;
   let allFinished = finishedCoordinator;
   const activityRoot = finishedCoordinator
@@ -656,6 +659,9 @@ async function installChatNavigationFixture(
       const { sessionRefs } = request.postDataJSON() as {
         sessionRefs: string[];
       };
+      const preparing = scenario === "ATTACHMENT_PREPARING";
+      if (preparing && sessionRefs.length) exactAttachmentChecks++;
+      const allowed = preparing && exactAttachmentChecks > 1;
       await route.fulfill({
         json: {
           recipients: sessionRefs.map((sessionRef) => ({
@@ -664,8 +670,14 @@ async function installChatNavigationFixture(
               sessionRef === participantRun.sessionRef
                 ? participantNode.displayName
                 : coordinator.name,
-            state: "FAILED",
-            reason: "AGENT_CAPABILITY_REQUIRED",
+            state: allowed ? "ACCEPTED" : "FAILED",
+            ...(allowed
+              ? {}
+              : {
+                  reason: preparing
+                    ? "ATTACHMENT_SESSION_UNAVAILABLE"
+                    : "AGENT_CAPABILITY_REQUIRED",
+                }),
           })),
         },
       });
@@ -1128,6 +1140,7 @@ async function installChatNavigationFixture(
     completeWork: () => {
       allFinished = true;
     },
+    exactAttachmentChecks: () => exactAttachmentChecks,
     publishProjectEnvironment: () => {
       projectEnvironmentReady = true;
     },
@@ -1741,6 +1754,30 @@ test("недоступная цель чата объясняет отказ и 
   await chat.getByRole("button", { name: "Обновить", exact: true }).click();
   await expect(input).toHaveValue("Черновик для выбранного сотрудника");
   expect(launches).toHaveLength(0);
+  expect(unexpected).toEqual([]);
+});
+
+test("чат повторно проверяет вложения после подготовки выбранной сессии", async ({
+  context,
+  page,
+}) => {
+  const { exactAttachmentChecks, unexpected, sentMessages } =
+    await installChatNavigationFixture(context, "ATTACHMENT_PREPARING");
+  await page.goto(
+    `/projects/${alpha.project.ref}/runs/${workflowRun.ref}?chat=1&sessionRef=${participantRun.sessionRef}`,
+  );
+  const chat = page.getByRole("region", { name: "Ход работы" });
+  const file = chat.locator('input[type="file"]');
+  const message = chat.getByRole("textbox", { name: "Дополнительное задание" });
+  await expect(
+    chat.getByText("Пока сессия готовится, вложения недоступны."),
+  ).toBeVisible();
+  await expect(file).toBeDisabled();
+  await message.fill("Черновик во время подготовки");
+  await expect(file).toBeEnabled();
+  await expect(message).toHaveValue("Черновик во время подготовки");
+  expect(exactAttachmentChecks()).toBe(2);
+  expect(sentMessages).toEqual([]);
   expect(unexpected).toEqual([]);
 });
 

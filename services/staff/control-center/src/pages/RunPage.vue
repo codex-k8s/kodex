@@ -913,6 +913,7 @@ type DeliveryAttachmentCheck = Awaited<
 >;
 const attachmentAccess = ref<DeliveryAttachmentCheck>();
 const attachmentPreflightProblem = ref<AppProblem>();
+const retryAttachmentAccess = ref(0);
 const checkingAttachments = ref(false);
 const attachmentSelectionKey = computed(() =>
   JSON.stringify([
@@ -939,6 +940,17 @@ const canAttachDuringWork = computed(() =>
     ),
   ),
 );
+function waitingForAttachmentSession(
+  preview?: DeliveryAttachmentCheck,
+): boolean {
+  return Boolean(
+    preview?.recipients.some(
+      (recipient) =>
+        recipient.state === "FAILED" &&
+        recipient.reason === "ATTACHMENT_SESSION_UNAVAILABLE",
+    ),
+  );
+}
 const activeAttachmentProject = computed(() =>
   canDeliverWorkMessage.value ? logicalChat.value?.work.projectRef : undefined,
 );
@@ -950,29 +962,46 @@ const nativeInputReady = computed(
       : Boolean(turn.value.trim())),
 );
 watch(
-  attachmentTargetKey,
-  async (key, _, onCleanup) => {
-    attachmentAccess.value = undefined;
-    attachmentPreflightProblem.value = undefined;
-    attachmentProof.value = undefined;
-    if (!key) return;
-    const defaults = defaultRecipientProof.value;
-    if (defaults && defaults.scope === defaultRecipientScope.value) {
-      attachmentAccess.value = defaults.preview;
-      return;
+  [attachmentTargetKey, retryAttachmentAccess],
+  async ([key], [previousKey], onCleanup) => {
+    if (key !== previousKey) {
+      attachmentAccess.value = undefined;
+      attachmentProof.value = undefined;
     }
+    attachmentPreflightProblem.value = undefined;
+    if (!key) return;
     const controller = new AbortController();
     onCleanup(() => controller.abort());
+    const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
+    const recipients = addressedRecipients.value.map(
+      (session) => session.sessionRef,
+    );
     try {
-      const access = await workMessages.preflight(
-        "STEER",
-        addressedRecipients.value.map((session) => session.sessionRef),
-        controller.signal,
-      );
-      if (!controller.signal.aborted && attachmentTargetKey.value === key)
+      const defaults = defaultRecipientProof.value;
+      let access =
+        key !== previousKey && defaults?.scope === defaultRecipientScope.value
+          ? defaults?.preview
+          : undefined;
+      access ??= await workMessages.preflight("STEER", recipients, signal);
+      for (const delay of [750, 2500, 6000]) {
+        if (signal.aborted || attachmentTargetKey.value !== key) return;
+        attachmentAccess.value = access;
+        if (!waitingForAttachmentSession(access)) return;
+        // Пока исполнитель получает аренду записи, сервер может ненадолго
+        // отклонить вложение. Повторяем только этот временный результат.
+        await new Promise<void>((resolve) => {
+          AbortSignal.any([
+            signal,
+            AbortSignal.timeout(delay),
+          ]).addEventListener("abort", () => resolve(), { once: true });
+        });
+        if (signal.aborted || attachmentTargetKey.value !== key) return;
+        access = await workMessages.preflight("STEER", recipients, signal);
+      }
+      if (!signal.aborted && attachmentTargetKey.value === key)
         attachmentAccess.value = access;
     } catch (error) {
-      if (!controller.signal.aborted && attachmentTargetKey.value === key)
+      if (!signal.aborted && attachmentTargetKey.value === key)
         attachmentPreflightProblem.value = asProblem(error);
     }
   },
@@ -2654,12 +2683,27 @@ onBeforeUnmount(() => {
                       class="chat-composer__attachment-status"
                       role="status"
                     >
-                      {{ $t("runs.delivery.activeFilesUnavailable") }}
+                      {{
+                        $t(
+                          waitingForAttachmentSession(attachmentAccess)
+                            ? "runs.delivery.attachmentSessionPreparing"
+                            : "runs.delivery.activeFilesUnavailable",
+                        )
+                      }}
+                      <button
+                        v-if="waitingForAttachmentSession(attachmentAccess)"
+                        type="button"
+                        class="button button--ghost"
+                        @click="retryAttachmentAccess++"
+                      >
+                        {{ $t("common.retry") }}
+                      </button>
                     </p>
                     <ProblemNotice
                       v-if="attachmentPreflightProblem"
                       :problem="attachmentPreflightProblem"
                       compact
+                      @retry="retryAttachmentAccess++"
                     />
                     <p v-if="checkingAttachments" role="status">
                       {{ $t("runs.delivery.checkingFiles") }}

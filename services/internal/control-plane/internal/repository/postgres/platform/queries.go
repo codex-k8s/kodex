@@ -1926,14 +1926,8 @@ func (repository *Repository) getRunGraph(ctx context.Context, principal value.P
 		if run.Ref != graph.RunRef {
 			return entity.Run{}, entity.RunGraph{}, errs.ErrInvalid
 		}
-		if err := repository.attachGraphRuns(ctx, tx, scope, &graph); err != nil {
+		if err := repository.attachGraphRuns(ctx, tx, scope, &graph, run); err != nil {
 			return entity.Run{}, entity.RunGraph{}, err
-		}
-		for _, item := range graph.Runs {
-			if item.Ref == graph.RunRef {
-				run = item
-				break
-			}
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {

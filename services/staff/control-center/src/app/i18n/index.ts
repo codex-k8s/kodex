@@ -2658,6 +2658,7 @@ const ru = {
       clarify: "Отправить уточнение",
       activeFilesUnavailable:
         "Прикрепление файлов недоступно выбранным участникам.",
+      attachmentSessionPreparing: "Пока сессия готовится, вложения недоступны.",
       checkFiles: "Проверить вложения",
       checkFilesQueue: "Проверить вложения для очереди",
       checkFilesInterrupt: "Проверить вложения перед прерыванием",
@@ -8384,6 +8385,8 @@ const en = {
       clarify: "Send a clarification",
       activeFilesUnavailable:
         "Attachments are unavailable to the selected participants.",
+      attachmentSessionPreparing:
+        "Attachments are unavailable while the session is starting.",
       checkFiles: "Check attachments",
       checkFilesQueue: "Check attachments for the queue",
       checkFilesInterrupt: "Check attachments before interrupting",

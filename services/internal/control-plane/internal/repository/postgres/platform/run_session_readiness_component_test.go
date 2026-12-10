@@ -137,23 +137,23 @@ func TestRunSessionReadinessComponent(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
-		pinned, err := r.readRunWithIncidents(ctx, tx, current, run.Ref)
+		pinned, err := r.readRunProjection(ctx, tx, current, run.Ref, true)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := attachRunSessionReadiness(ctx, tx, current, &pinned); err != nil || pinned.SessionReadiness.StorageState != "ERROR" {
+		if pinned.SessionReadiness == nil || pinned.SessionReadiness.StorageState != "ERROR" {
 			t.Fatal("initial MVCC state missing", err)
 		}
 		if _, err := pool.Exec(ctx, "UPDATE control_plane.session_storage SET state='LIVE',version=version+1 WHERE session_id=(SELECT id FROM control_plane.sessions WHERE ref=$1)", run.SessionRef); err != nil {
 			t.Fatal(err)
 		}
 		graph := entity.RunGraph{RunRef: run.Ref}
-		if err := r.attachGraphRuns(ctx, tx, current, &graph); err != nil || len(graph.Runs) != 1 || graph.Runs[0].SessionReadiness.StorageState != "ERROR" {
+		if err := r.attachGraphRuns(ctx, tx, current, &graph, pinned); err != nil || len(graph.Runs) != 1 || graph.Runs[0].SessionReadiness.StorageState != "ERROR" {
 			t.Fatal("storage drift escaped repeatable snapshot", err)
 		}
 		for _, locator := range []string{"private/foreign", "run_missing_fixture"} {
 			invalid := entity.RunGraph{RunRef: run.Ref, Nodes: []entity.RunNode{{RunRef: run.Ref, ChildRunRefs: []string{locator}}}}
-			if err := r.attachGraphRuns(ctx, tx, current, &invalid); err == nil || len(invalid.Runs) != 0 {
+			if err := r.attachGraphRuns(ctx, tx, current, &invalid, pinned); err == nil || len(invalid.Runs) != 0 {
 				t.Fatal("malformed or missing child published partial owner snapshot")
 			}
 		}
@@ -161,7 +161,7 @@ func TestRunSessionReadinessComponent(t *testing.T) {
 		for i := 0; i < maximumGraphRunSnapshots; i++ {
 			invalid.Nodes[0].ChildRunRefs = append(invalid.Nodes[0].ChildRunRefs, fmt.Sprintf("run_bound_%03d", i))
 		}
-		if err := r.attachGraphRuns(ctx, tx, current, &invalid); !errors.Is(err, errs.ErrUnavailable) || len(invalid.Runs) != 0 {
+		if err := r.attachGraphRuns(ctx, tx, current, &invalid, pinned); !errors.Is(err, errs.ErrUnavailable) || len(invalid.Runs) != 0 {
 			t.Fatal("snapshot owner read escaped member bound")
 		}
 		fresh, _, err := service.GetRunGraphSnapshot(ctx, owner, run.Ref)
