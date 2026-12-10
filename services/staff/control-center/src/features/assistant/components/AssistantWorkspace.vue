@@ -25,6 +25,7 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
+  shallowReactive,
   useId,
   watch,
 } from "vue";
@@ -93,6 +94,10 @@ import {
 } from "@/features/assistant/workspace-state";
 import RunActivityView from "@/features/runs/RunActivityView.vue";
 import { useChatDebug } from "@/features/runs/chat-debug";
+import {
+  readChatExecutionHistory,
+  type ChatExecutionHistory,
+} from "@/features/runs/logical-chat";
 import ChatMessageAttachments from "@/features/files/ChatMessageAttachments.vue";
 import {
   buildAssistantChatTimeline,
@@ -121,7 +126,8 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import { getAgent } from "@/shared/api/generated/openapi/sdk.gen";
 import { requestSignal } from "@/shared/api/client";
-import { AppProblem, unwrap } from "@/shared/api/problem";
+import { AppProblem, asProblem, unwrap } from "@/shared/api/problem";
+import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import {
   focusableElements,
   trappedFocusTarget,
@@ -217,6 +223,31 @@ const assistantAvatar = computed(() => {
 const titleFieldName = `assistant-conversation-title-${useId()}`;
 const platform = usePlatformStore();
 const realtime = useRealtimeStore();
+const { canDebug, debugMode, chatDebug } = useChatDebug(draftOwner);
+const diagnosticHistory = shallowReactive(
+  new Map<string, ChatExecutionHistory>(),
+);
+const diagnosticProblems = shallowReactive(new Map<string, AppProblem>());
+const diagnosticScope = ref<string>();
+const transcriptScope = computed(() => {
+  const owner = draftOwner();
+  const conversation = store.selectedConversation;
+  if (
+    !owner ||
+    !open.value ||
+    !props.live ||
+    !conversation ||
+    conversation.assistantScope !== store.assistantScope
+  )
+    return undefined;
+  return JSON.stringify([
+    owner,
+    conversation.assistantScope,
+    conversation.projectRef,
+    conversation.ref,
+    chatDebug.value,
+  ]);
+});
 const conversationRunRefs = computed(() => [
   ...new Set(
     store.selectedConversation?.turns.flatMap((turn) =>
@@ -225,9 +256,19 @@ const conversationRunRefs = computed(() => [
   ),
 ]);
 const conversationRunEvents = computed(() =>
-  conversationRunRefs.value.flatMap((runRef) =>
-    Object.values(platform.events[runRef] ?? {}),
-  ),
+  conversationRunRefs.value.flatMap((runRef) => {
+    const publicEvents = Object.values(platform.events[runRef] ?? {});
+    const diagnostic =
+      chatDebug.value && diagnosticScope.value === transcriptScope.value
+        ? diagnosticHistory.get(runRef)
+        : undefined;
+    if (!diagnostic) return publicEvents;
+    const throughSequence = diagnostic.graph.sequence;
+    return [
+      ...diagnostic.events,
+      ...publicEvents.filter((event) => event.sequence > throughSequence),
+    ];
+  }),
 );
 const closedTranscriptExecutionKeys = computed(() =>
   conversationRunRefs.value.flatMap((runRef) => {
@@ -316,19 +357,49 @@ const chatActiveItemId = computed(() =>
     closedTranscriptExecutionKeys.value,
   ),
 );
+
+async function loadTranscriptHistory(runRef: string, signal: AbortSignal) {
+  if (!chatDebug.value) return platform.loadRunTranscript(runRef, signal);
+  const organizationRef = platform.bootstrap?.organizationRef;
+  const conversation = store.selectedConversation;
+  const scope = transcriptScope.value;
+  if (!scope || !organizationRef || !conversation) return;
+  const request = AbortSignal.any([signal, ownerRequestSignal()]);
+  const active = () => !request.aborted && scope === transcriptScope.value;
+  diagnosticProblems.delete(runRef);
+  try {
+    const history = await readChatExecutionHistory(
+      runRef,
+      conversation.projectRef,
+      organizationRef,
+      true,
+      request,
+      diagnosticHistory.get(runRef),
+    );
+    if (active()) diagnosticHistory.set(runRef, history);
+  } catch (error) {
+    if (active()) diagnosticProblems.set(runRef, asProblem(error));
+  }
+}
+
 const transcriptSubscriptions = createAssistantTranscriptSubscriptions({
   loadRun: (runRef, signal) => platform.loadRun(runRef, signal),
-  loadHistory: (runRef, signal) => platform.loadRunTranscript(runRef, signal),
+  loadHistory: loadTranscriptHistory,
   ready: (runRef) =>
     Boolean(platform.graphs[runRef]) && !platform.runProblems[runRef],
   sequence: (runRef) => platform.graphs[runRef]?.sequence ?? -1,
-  historySequence: (runRef) => platform.runTranscriptSequence(runRef),
+  historySequence: (runRef) =>
+    chatDebug.value
+      ? (diagnosticHistory.get(runRef)?.graph.sequence ?? 0)
+      : platform.runTranscriptSequence(runRef),
   acquire: (runRef) => realtime.acquireRun(runRef),
 });
 const transcriptProblem = computed(() => {
   for (const runRef of [...conversationRunRefs.value].reverse()) {
-    const problem =
-      platform.runTranscriptProblems[runRef] ?? platform.runProblems[runRef];
+    const historyProblem = chatDebug.value
+      ? diagnosticProblems.get(runRef)
+      : platform.runTranscriptProblems[runRef];
+    const problem = historyProblem ?? platform.runProblems[runRef];
     if (problem) return { runRef, problem };
   }
   return undefined;
@@ -797,11 +868,11 @@ const currentDraftKey = computed(
     (props.routeScope ? requestedConversationRef.value : store.selectedRef) ??
     `${props.routeScope ?? store.assistantScope}:${store.activeAssistantRef ?? "unconfigured"}:context:${contextIdentity.value}`,
 );
-const draftOwner = () => {
+function draftOwner(): string {
   const bootstrap = platform.bootstrap;
   const user = bootstrap?.currentUser;
   return tabOwnerKey(bootstrap?.organizationRef, user?.ref);
-};
+}
 const messageDrafts = useTabValue<Record<string, string>>(
   draftOwner,
   () => "",
@@ -2042,23 +2113,19 @@ watch(
 
 watch(
   [
-    open,
-    () => props.live,
-    () => store.selectedConversation?.ref,
-    () => store.assistantScope,
-    () => platform.bootstrap?.organizationRef,
+    transcriptScope,
     () =>
       conversationRunRefs.value.map((runRef) => [
         runRef,
         platform.graphs[runRef]?.sequence,
       ]),
   ],
-  () => {
-    const conversation = store.selectedConversation;
-    const scope =
-      open.value && props.live && conversation
-        ? `${store.assistantScope}:${platform.bootstrap?.organizationRef ?? ""}:${conversation.ref}`
-        : undefined;
+  ([scope]) => {
+    if (diagnosticScope.value !== scope) {
+      diagnosticHistory.clear();
+      diagnosticProblems.clear();
+      diagnosticScope.value = scope;
+    }
     transcriptSubscriptions.sync(scope, conversationRunRefs.value);
   },
   { immediate: true },
@@ -2086,7 +2153,6 @@ onBeforeUnmount(() => {
   window.removeEventListener(openAssistantEvent, handleOpenAssistant);
   persistAssistantWorkspaceOpen(false);
 });
-const { canDebug, debugMode, chatDebug } = useChatDebug(draftOwner);
 </script>
 
 <template>
