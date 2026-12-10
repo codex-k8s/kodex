@@ -43,6 +43,30 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 		}
 		return result
 	}
+	if !t.Run("identical_ordinary_user_input_is_preserved", func(t *testing.T) {
+		const userTask = "i18n:WORK_MESSAGE_PUMP"
+		project := execute(command.CreateProject, owner, "ordinary-task-project", command.ProjectInput{
+			Name: "Ordinary message fixture", Language: "en",
+		}, nil).Project
+		agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "ordinary-task-agent", "Ordinary task agent")
+		run := execute(command.LaunchRun, owner, "launch-ordinary-same-task", command.LaunchRunInput{
+			ProjectRef: project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, Task: userTask,
+		}, nil).Run
+		item := claimComponentExecution(t, ctx, service, worker, run.Ref, "ordinary-same-task")
+		events, _, _, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: run.Ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events {
+			if message := event.Delta.Message; message != nil && message.Phase == "USER" && message.Text == userTask && event.Actor.Kind == "USER" {
+				completeClaimedExecution(t, ctx, service, worker, item, "ordinary-same-task", false)
+				return
+			}
+		}
+		t.Fatal("ordinary user input was removed from the history")
+	}) {
+		return
+	}
 	project := execute(command.CreateProject, owner, "project", command.ProjectInput{Name: "Coordinator chat fixture", Language: "en"}, nil).Project
 	manager := createLifecycleAgent(t, ctx, service, owner, project.Ref, "chat-pinned-manager", "Manager")
 	specialist := createLifecycleAgent(t, ctx, service, owner, project.Ref, "chat-pinned-specialist", "Specialist")
@@ -383,23 +407,6 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 	if !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("technical server root acquired a delivery: %v", err)
 	}
-	t.Run("identical_ordinary_user_input_is_preserved", func(t *testing.T) {
-		const userTask = "i18n:WORK_MESSAGE_PUMP"
-		run := execute(command.LaunchRun, owner, "launch-ordinary-same-task", command.LaunchRunInput{
-			ProjectRef: project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: manager.Ref}, Task: userTask,
-		}, nil).Run
-		claimComponentExecution(t, ctx, service, worker, run.Ref, "ordinary-same-task")
-		events, _, _, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: run.Ref})
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, event := range events {
-			if message := event.Delta.Message; message != nil && message.Phase == "USER" && message.Text == userTask && event.Actor.Kind == "USER" {
-				return
-			}
-		}
-		t.Fatal("ordinary user input was removed from the history")
-	})
 }
 
 // TestWorkMessageResumeComponent exercises durable unclaimed recovery, explicit idle pause and

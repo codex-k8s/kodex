@@ -2001,6 +2001,14 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 	if limit > 500 {
 		limit = 500
 	}
+	var pumpTurnRef string
+	if !filter.Debug {
+		if err := tx.QueryRow(ctx, queryRunHistoryPumpTurn, pgx.StrictNamedArgs{
+			"organization_id": scope.organizationID, "root_run_ref": run.RootRunRef,
+		}).Scan(&pumpTurnRef); err != nil {
+			return nil, 0, false, errs.ErrUnavailable
+		}
+	}
 	rows, err := tx.Query(ctx, queryQueriesListruneventsSelectRunEventsOrganizationIdRef, scope.organizationID, run.RootRunRef, filter.AfterSequence, limit)
 	if err != nil {
 		return nil, 0, false, errs.ErrUnavailable
@@ -2010,8 +2018,8 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 	for rows.Next() {
 		var e entity.RunEvent
 		var delta, toolCall []byte
-		var aggregateRef, pumpTurnRef string
-		if err := rows.Scan(&e.Ref, &e.RunRef, &e.Sequence, &e.Type, &e.NodeRef, &e.EdgeRef, &e.GateRef, &e.ArtifactRef, &e.Summary, &e.Progress, &e.RunState, &e.NodeState, &delta, &e.Actor.Kind, &e.Actor.Ref, &e.Actor.Name, &e.MessageKind, &toolCall, &e.OccurredAt, &aggregateRef, &pumpTurnRef); err != nil {
+		var aggregateRef string
+		if err := rows.Scan(&e.Ref, &e.RunRef, &e.Sequence, &e.Type, &e.NodeRef, &e.EdgeRef, &e.GateRef, &e.ArtifactRef, &e.Summary, &e.Progress, &e.RunState, &e.NodeState, &delta, &e.Actor.Kind, &e.Actor.Ref, &e.Actor.Name, &e.MessageKind, &toolCall, &e.OccurredAt, &aggregateRef); err != nil {
 			return nil, 0, false, errs.ErrUnavailable
 		}
 		if err := json.Unmarshal(delta, &e.Delta); err != nil || e.Delta.Run == nil {
@@ -2034,7 +2042,7 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 		}
 		applyEventActionPermissions(&e, permissions)
 		visibility.restrictEventGrouping(&e)
-		if !filter.Debug && pumpTurnRef != "" {
+		if pumpTurnRef != "" {
 			projectOrdinaryWorkMessagePump(&e, pumpTurnRef)
 		}
 		result = append(result, e)
