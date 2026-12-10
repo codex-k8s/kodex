@@ -93,6 +93,7 @@ const chatServiceTools = new Set([
   "propose_run_metadata",
   "delegate_agent",
   "get_execution_snapshot",
+  "get_workspace_policy",
 ]);
 
 export function ordinaryChatItem(item: RunActivityItem): boolean {
