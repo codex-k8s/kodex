@@ -194,6 +194,17 @@ func providerDiscoveryBodyFailure(err error) string {
 	return "IO"
 }
 
+// modelPOSTUpstreamOutcome reports TLS failures from the observed handshake, including TLS timeouts.
+// A caller cancellation retains its own classification.
+// modelPOSTUpstreamOutcome выделяет ошибки наблюдаемого TLS-рукопожатия, включая истечение его срока.
+// Отмена вызывающей стороны сохраняет свой класс.
+func modelPOSTUpstreamOutcome(err error, tlsFailed bool) string {
+	if tlsFailed && !errors.Is(err, context.Canceled) {
+		return "upstream_tls"
+	}
+	return "upstream_" + strings.ToLower(providerDiscoveryFailure(err, false))
+}
+
 // proxyResponseNeedsChunked selects HTTP/1.1 chunking only when an eligible response body has unknown length.
 // proxyResponseNeedsChunked выбирает HTTP/1.1 chunked лишь для допустимого тела неизвестной длины.
 func proxyResponseNeedsChunked(response *http.Response, method string) bool {
@@ -258,6 +269,9 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 		server.metrics.Connection("rejected", "proxy", "policy")
 		return
 	}
+	websocket := hasWebSocketUpgrade(request.Header)
+	modelPOST := access.WebRead == nil && !websocket && request.Method == http.MethodPost && request.URL.RawPath == "" &&
+		access.ProviderAllowsRequest(target.Hostname, request.URL.Path, request.Method)
 	upstream := upstreamRequest(request, target)
 	upstreamContext, cancelUpstream := context.WithCancelCause(server.context)
 	defer cancelUpstream(nil)
@@ -272,12 +286,11 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 		log.Printf(runtimeProxyProviderDiscoveryLog, route, "POLICY", "ALLOWED", "NONE", "NONE")
 	}
 	responsesDiagnostic.policy(true, "NONE")
-	if route != "" || responsesDiagnostic.enabled() {
+	if modelPOST || route != "" || responsesDiagnostic.enabled() {
 		upstream = upstream.WithContext(httptrace.WithClientTrace(upstream.Context(), &httptrace.ClientTrace{
 			TLSHandshakeDone: func(_ tls.ConnectionState, err error) { tlsFailed.Store(err != nil) },
 		}))
 	}
-	websocket := hasWebSocketUpgrade(request.Header)
 	transport := server.proxyTransportForAccess(target, limits, access)
 	// RFC 6455 Upgrade требует HTTP/1.1, а не HTTP/2 extended CONNECT.
 	transport.ForceAttemptHTTP2 = !websocket
@@ -288,6 +301,9 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 	}
 	response, roundTripErr := transport.RoundTrip(upstream)
 	if roundTripErr != nil {
+		if modelPOST {
+			server.metrics.ModelPOST(modelPOSTUpstreamOutcome(roundTripErr, tlsFailed.Load()), "NONE")
+		}
 		responsesDiagnostic.upstream(0, roundTripErr, tlsFailed.Load())
 		if route != "" {
 			log.Printf(runtimeProxyProviderDiscoveryLog, route, "UPSTREAM", "FAILED", "NONE", providerDiscoveryFailure(roundTripErr, tlsFailed.Load()))
@@ -303,6 +319,9 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 	}
 	if response.StatusCode == http.StatusSwitchingProtocols {
 		if !websocket || !validWebSocketResponse(response, request) {
+			if modelPOST {
+				server.metrics.ModelPOST("proxy_protocol", providerDiscoveryStatusClass(response.StatusCode))
+			}
 			responsesDiagnostic.upgrade("REJECTED", response.StatusCode)
 			_ = response.Body.Close()
 			writeProxyError(connection, http.StatusBadGateway, limits)
@@ -334,6 +353,9 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 	}
 	writeErr := writeProxyHTTPResponse(connection, response, limits, upstreamContext, cancelUpstream)
 	if writeErr != nil {
+		if modelPOST {
+			server.metrics.ModelPOST("proxy_"+strings.ToLower(providerDiscoveryBodyFailure(writeErr)), providerDiscoveryStatusClass(response.StatusCode))
+		}
 		responsesDiagnostic.body(response.StatusCode, writeErr)
 		if capture != nil {
 			capture.clear()
@@ -357,6 +379,9 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 		capture.clear()
 	}
 	_ = response.Body.Close()
+	if modelPOST {
+		server.metrics.ModelPOST("forwarded", providerDiscoveryStatusClass(response.StatusCode))
+	}
 	responsesDiagnostic.body(response.StatusCode, nil)
 	if route != "" {
 		log.Printf(runtimeProxyProviderDiscoveryLog, route, "UPSTREAM_BODY", "COMPLETED", providerDiscoveryStatusClass(response.StatusCode), "NONE")
@@ -511,7 +536,11 @@ func (server *Server) proxyTransportForAccess(target connect.Target, limits poli
 				if !access.ProviderAccess || !access.ModelProvider.AllowsHost(target.Hostname) || target.Port != 443 {
 					return nil, proxyUpstreamDialFailure
 				}
-				return server.dialModelProvider(ctx, *access.ModelProvider, duration(limits.DialTimeoutMilliseconds))
+				connection, err := server.dialModelProvider(ctx, *access.ModelProvider, duration(limits.DialTimeoutMilliseconds))
+				if err != nil {
+					return nil, proxyUpstreamDialFailure
+				}
+				return connection, nil
 			}
 			snapshot, err := server.resolver.Resolve(ctx, target.Hostname)
 			if err != nil || dnsresolver.ValidateAddresses(snapshot.Addresses) != nil || !time.Now().Before(snapshot.ExpiresAt) {

@@ -244,6 +244,27 @@ func TestProviderDiscoveryFailureAndStatusClassesRemainClosed(t *testing.T) {
 	}
 }
 
+// TestModelPOSTUpstreamOutcomesStayClosed verifies classification of failures before an HTTP response.
+// TestModelPOSTUpstreamOutcomesStayClosed проверяет закрытую классификацию ошибок до получения HTTP-ответа.
+func TestModelPOSTUpstreamOutcomesStayClosed(t *testing.T) {
+	for _, test := range []struct {
+		err       error
+		tlsFailed bool
+		want      string
+	}{
+		{fmt.Errorf("private DNS detail: %w", proxyUpstreamDNSFailure), false, "upstream_dns"},
+		{proxyUpstreamDialFailure, false, "upstream_dial"},
+		{context.DeadlineExceeded, true, "upstream_tls"},
+		{context.DeadlineExceeded, false, "upstream_timeout"},
+		{context.Canceled, true, "upstream_cancelled"},
+		{errors.New("private TLS/provider detail"), false, "upstream_unknown"},
+	} {
+		if got := modelPOSTUpstreamOutcome(test.err, test.tlsFailed); got != test.want {
+			t.Fatalf("model POST outcome=%q, want %q", got, test.want)
+		}
+	}
+}
+
 // TestAuthenticatedProxyTerminatesTLSAndForwardsAllowedRequest preserves an authorized POST through both TLS legs.
 // TestAuthenticatedProxyTerminatesTLSAndForwardsAllowedRequest передаёт разрешённый POST через оба TLS-сегмента.
 func TestAuthenticatedProxyTerminatesTLSAndForwardsAllowedRequest(t *testing.T) {

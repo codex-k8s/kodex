@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -15,15 +16,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/codex-k8s/kodex/libs/go/dnsresolver"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/external/egress-gateway/internal/observability"
 	"github.com/codex-k8s/kodex/services/external/egress-gateway/internal/policy"
 	"github.com/codex-k8s/kodex/services/external/egress-gateway/internal/runtimepolicy"
 )
 
 // providerGatewayFixture attaches an independently configured model route to the unmodified base policy.
 // providerGatewayFixture добавляет отдельно настроенный модельный маршрут к неизменённой базовой политике.
-func providerGatewayFixture(t *testing.T, host string) (*policy.Active, *policy.ModelProviderAccess, runtimecontract.ModelProviderConfiguration) {
+func providerGatewayFixture(t *testing.T, baseURL, api string) (*policy.Active, *policy.ModelProviderAccess, runtimecontract.ModelProviderConfiguration) {
 	t.Helper()
 	path := filepath.Join("..", "..", "..", "..", "..", "deploy/k8s/base/egress-gateway/policy.json")
 	digest, err := policy.DigestFile(path)
@@ -37,8 +41,8 @@ func providerGatewayFixture(t *testing.T, host string) (*policy.Active, *policy.
 	config := runtimecontract.ModelProviderConfiguration{
 		Schema: runtimecontract.ModelProviderConfigurationSchema, ManagedBy: "git", SourceRevision: strings.Repeat("a", 40),
 		Engine: "opencode", EngineVersion: runtimecontract.OpenCodeVersion, ToolMode: "managed_mcp",
-		ProviderID: "synthetic", API: runtimecontract.ModelAPIResponses,
-		BaseURL: "https://" + host + "/v1", AddressCIDRs: []string{"93.184.216.34/32"},
+		ProviderID: "synthetic", API: api,
+		BaseURL: baseURL, AddressCIDRs: []string{"93.184.216.34/32"},
 		Models: []runtimecontract.ModelProviderModel{{ID: "synthetic", ContextWindowTokens: 32768, MaximumOutputTokens: 1024}},
 	}
 	catalog := &runtimecontract.ModelProviderCatalog{
@@ -53,11 +57,35 @@ func providerGatewayFixture(t *testing.T, host string) (*policy.Active, *policy.
 	return base, providers, config
 }
 
-// providerProxyFixture establishes an authenticated CONNECT tunnel with synthetic downstream and upstream TLS roots.
-// providerProxyFixture создаёт аутентифицированный CONNECT-туннель с тестовым TLS-доверием клиента и upstream.
+// providerProxyFixture establishes a signed Responses route with isolated synthetic transport dependencies.
+// providerProxyFixture создаёт подписанный маршрут Responses с изолированным тестовым транспортом.
 func providerProxyFixture(t *testing.T, host string, access runtimecontract.RuntimeWebAccess, upstreamRoots *x509.CertPool) (securedReader, *fakeResolver, *fakeDialer, <-chan struct{}) {
 	t.Helper()
-	base, providers, config := providerGatewayFixture(t, host)
+	resolver := &fakeResolver{err: errors.New("unexpected DNS lookup for a pinned provider")}
+	dialer := &fakeDialer{peers: make(chan net.Conn, 1)}
+	client, done := connectProviderProxyFixture(t, host, access, providerProxyTransportFixture{
+		basePath: "/v1", api: runtimecontract.ModelAPIResponses, upstreamRoots: upstreamRoots,
+		resolver: resolver, dialer: dialer, metrics: newTestMetrics(t),
+	})
+	return client, resolver, dialer, done
+}
+
+// providerProxyTransportFixture keeps catalog routing and observability independent of real DNS, sockets and registries.
+// providerProxyTransportFixture отделяет тестовые маршрутизацию и метрики от внешних DNS, сокетов и реестров.
+type providerProxyTransportFixture struct {
+	basePath      string
+	api           string
+	upstreamRoots *x509.CertPool
+	resolver      Resolver
+	dialer        LiteralDialer
+	metrics       *observability.Metrics
+}
+
+// connectProviderProxyFixture exercises CONNECT authorization and downstream TLS with a signed synthetic route.
+// connectProviderProxyFixture проверяет авторизацию CONNECT и клиентский TLS на подписанном тестовом маршруте.
+func connectProviderProxyFixture(t *testing.T, host string, access runtimecontract.RuntimeWebAccess, fixture providerProxyTransportFixture) (securedReader, <-chan struct{}) {
+	t.Helper()
+	base, providers, config := providerGatewayFixture(t, "https://"+host+fixture.basePath, fixture.api)
 	key := []byte(strings.Repeat("synthetic", 8))
 	active, err := runtimepolicy.New(base, key, providers)
 	if err != nil {
@@ -68,13 +96,11 @@ func providerProxyFixture(t *testing.T, host string, access runtimecontract.Runt
 		t.Fatal(err)
 	}
 	proxyCA, roots := proxyAuthorityFixture(t)
-	resolver := &fakeResolver{err: errors.New("unexpected DNS lookup for a pinned provider")}
-	dialer := &fakeDialer{peers: make(chan net.Conn, 1)}
-	server, err := NewAuthenticated(t.Context(), ":8084", active, resolver, dialer, readyStub(true), newTestMetrics(t), proxyCA)
+	server, err := NewAuthenticated(t.Context(), ":8084", active, fixture.resolver, fixture.dialer, readyStub(true), fixture.metrics, proxyCA)
 	if err != nil {
 		t.Fatal(err)
 	}
-	server.upstreamRoots = upstreamRoots
+	server.upstreamRoots = fixture.upstreamRoots
 	serverSide, clientSide := net.Pipe()
 	t.Cleanup(func() { _ = clientSide.Close(); server.cancel() })
 	_ = clientSide.SetDeadline(time.Now().Add(5 * time.Second))
@@ -93,7 +119,7 @@ func providerProxyFixture(t *testing.T, host string, access runtimecontract.Runt
 	if err := secured.HandshakeContext(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	return securedReader{conn: secured, reader: bufio.NewReader(secured)}, resolver, dialer, done
+	return securedReader{conn: secured, reader: bufio.NewReader(secured)}, done
 }
 
 // TestProviderPOSTIsIndependentOfUserReadOnlyAndPreservesSSE keeps provider POST available and SSE unbuffered.
@@ -180,7 +206,7 @@ func TestProviderPOSTIsIndependentOfUserReadOnlyAndPreservesSSE(t *testing.T) {
 // TestBrokerModelCatalogCONNECTUsesExactProviderPins проверяет сквозной TLS на статическом входе брокера для хоста из отдельного каталога.
 func TestBrokerModelCatalogCONNECTUsesExactProviderPins(t *testing.T) {
 	const host = "models.example.com"
-	base, providers, _ := providerGatewayFixture(t, host)
+	base, providers, _ := providerGatewayFixture(t, "https://"+host+"/v1", runtimecontract.ModelAPIResponses)
 	if base.Allows(host, 443) {
 		t.Fatal("fixture model host already exists in the base allowlist")
 	}
@@ -290,5 +316,132 @@ func TestRuntimeModelCatalogCONNECTRejectsForeignProviderPath(t *testing.T) {
 	}
 	if resolver.calls != 0 || len(dialer.targets) != 0 {
 		t.Fatal("foreign provider path caused DNS or a dial")
+	}
+}
+
+// TestModelPOSTOutcomes records one safe terminal metric from the real signed proxy path for each outcome.
+// TestModelPOSTOutcomes проверяет единственный безопасный итог для каждого сценария подписанного прокси.
+func TestModelPOSTOutcomes(t *testing.T) {
+	const (
+		host       = "models.example.com"
+		basePath   = "/api/coding/paas/v4"
+		modelPath  = basePath + "/chat/completions"
+		metricName = "kodex_egress_gateway_model_post_outcomes_total"
+	)
+	certificate, roots := serverCertificateFixture(t, host)
+	for _, test := range []struct {
+		name, method, path, outcome, statusClass string
+		upstreamStatus, downstreamStatus         int
+		failDial, failTLS, truncate              bool
+	}{
+		{name: "forwarded success", method: "POST", path: modelPath, upstreamStatus: 200, downstreamStatus: 200, outcome: "forwarded", statusClass: "2XX"},
+		{name: "forwarded redirect", method: "POST", path: modelPath, upstreamStatus: 302, downstreamStatus: 302, outcome: "forwarded", statusClass: "3XX"},
+		{name: "forwarded refusal", method: "POST", path: modelPath, upstreamStatus: 429, downstreamStatus: 429, outcome: "forwarded", statusClass: "4XX"},
+		{name: "forwarded upstream 503", method: "POST", path: modelPath, upstreamStatus: 503, downstreamStatus: 503, outcome: "forwarded", statusClass: "5XX"},
+		{name: "literal dial failure", method: "POST", path: modelPath, downstreamStatus: 502, failDial: true, outcome: "upstream_dial", statusClass: "NONE"},
+		{name: "upstream TLS failure", method: "POST", path: modelPath, downstreamStatus: 502, failTLS: true, outcome: "upstream_tls", statusClass: "NONE"},
+		{name: "proxy stream failure", method: "POST", path: modelPath, upstreamStatus: 200, downstreamStatus: 200, truncate: true, outcome: "proxy_io", statusClass: "2XX"},
+		{name: "denied foreign POST", method: "POST", path: basePath + "/other", downstreamStatus: 403},
+		{name: "catalog GET", method: "GET", path: basePath + "/models", upstreamStatus: 200, downstreamStatus: 200},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			registry := prometheus.NewRegistry()
+			metrics, err := observability.New(func(collectors ...prometheus.Collector) error {
+				registry.MustRegister(collectors...)
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			resolver := &fakeResolver{err: errors.New("synthetic DNS should not be used by a pinned model route")}
+			pipeDialer := &fakeDialer{peers: make(chan net.Conn, 1)}
+			fixture := providerProxyTransportFixture{basePath: basePath, api: runtimecontract.ModelAPIChatCompletions,
+				upstreamRoots: roots, resolver: resolver, dialer: pipeDialer, metrics: metrics}
+			if test.failDial {
+				fixture.dialer = &operatorPinsDialer{}
+			}
+			if test.failTLS {
+				fixture.upstreamRoots = x509.NewCertPool()
+			}
+			web := runtimecontract.RuntimeWebAccess{Mode: runtimecontract.RuntimeWebAccessNone, Rules: []runtimecontract.RuntimeWebAccessRule{}}
+			client, done := connectProviderProxyFixture(t, host, web, fixture)
+			if test.upstreamStatus != 0 || test.failTLS {
+				go func() {
+					var peer net.Conn
+					select {
+					case peer = <-pipeDialer.peers:
+					case <-t.Context().Done():
+						return
+					}
+					defer peer.Close()
+					_ = peer.SetDeadline(time.Now().Add(3 * time.Second))
+					upstream := tls.Server(peer, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}})
+					request, err := http.ReadRequest(bufio.NewReader(upstream))
+					if err != nil {
+						return
+					}
+					_, _ = io.Copy(io.Discard, request.Body)
+					_ = request.Body.Close()
+					upstreamBody := "synthetic private diagnostic body"
+					length := len(upstreamBody)
+					if test.truncate {
+						length++
+					}
+					_, _ = fmt.Fprintf(upstream, "HTTP/1.1 %d %s\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s",
+						test.upstreamStatus, http.StatusText(test.upstreamStatus), length, upstreamBody)
+				}()
+			}
+			request, err := http.NewRequest(test.method, "https://"+host+test.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("Authorization", "Bearer synthetic-private-test-token")
+			if err := request.Write(client.conn); err != nil {
+				t.Fatal(err)
+			}
+			response, err := http.ReadResponse(client.reader, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, readErr := io.Copy(io.Discard, response.Body)
+			_ = response.Body.Close()
+			if response.StatusCode != test.downstreamStatus || (readErr != nil) != test.truncate {
+				t.Fatalf("downstream status=%d stream_failed=%t", response.StatusCode, readErr != nil)
+			}
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				t.Fatal("model proxy did not complete")
+			}
+			if resolver.calls != 0 {
+				t.Fatal("pinned model route used DNS")
+			}
+			if test.upstreamStatus == 0 && !test.failDial && !test.failTLS && len(pipeDialer.targets) != 0 {
+				t.Fatal("denied model request reached upstream")
+			}
+			families, err := registry.Gather()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var observations int
+			for _, family := range families {
+				if family.GetName() != metricName {
+					continue
+				}
+				for _, metric := range family.GetMetric() {
+					observations++
+					labels := make(map[string]string, len(metric.GetLabel()))
+					for _, label := range metric.GetLabel() {
+						labels[label.GetName()] = label.GetValue()
+					}
+					if len(labels) != 2 || labels["outcome"] != test.outcome || labels["status_class"] != test.statusClass || metric.GetCounter().GetValue() != 1 {
+						t.Fatal("model metric did not contain exactly the expected closed outcome and status family")
+					}
+				}
+			}
+			if observations != 0 && test.outcome == "" || observations != 1 && test.outcome != "" {
+				t.Fatalf("model outcome series count=%d, outcome=%q", observations, test.outcome)
+			}
+		})
 	}
 }

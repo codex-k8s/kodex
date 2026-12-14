@@ -4,8 +4,8 @@ title: Регламент эксплуатации Egress Gateway
 type: runbook
 status: approved
 owner: SRE
-version: 1.2.0
-updated: 2026-12-11
+version: 1.2.1
+updated: 2026-12-14
 ---
 
 # Egress Gateway Runbook
@@ -33,6 +33,14 @@ Technical Service
 
 Эти endpoints доступны только точному monitoring namespace/Pod selector.
 Readback не принимает hostname, policy, destination или credentials от caller.
+
+Для обычного обращения к модели на `8084` сравните изменения
+`kodex_egress_gateway_model_post_outcomes_total` у готовых реплик за окно
+исполнения. `forwarded` с `4XX` или `5XX` показывает, что шлюз передал ответ
+провайдера. `upstream_tls` с `NONE` указывает на сбой TLS до заголовков.
+`proxy_io` с `2XX` указывает на сбой передачи после заголовков. Счётчик
+агрегирует вызовы без идентификаторов. В общем трафике корреляция с одним
+запросом требует отдельного подтверждения по времени или изолированной проверки.
 
 Тот же consumer URL
 `http://egress-gateway.kodex-system.svc.cluster.local:8080` обслуживает

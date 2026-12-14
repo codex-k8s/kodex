@@ -76,6 +76,16 @@ readiness до ответа и до внешнего dial.
 `NetworkPolicy` разрешает CONNECT не к объекту Service, а к указанным устойчивым
 Pod labels в точном namespace и на точном порту.
 
+На `/metrics` счётчик `kodex_egress_gateway_model_post_outcomes_total` учитывает
+один итог каждого разрешённого модельного POST на `8084`. Метка `status_class`
+содержит класс ответа upstream (`1XX`–`5XX`) или `NONE` до получения ответа.
+`forwarded` означает передачу всего HTTP-ответа, в том числе `4XX` и `5XX`.
+Причины до ответа обозначаются `upstream_dns`, `upstream_dial`, `upstream_tls`,
+`upstream_timeout`, `upstream_cancelled` или `upstream_unknown`. Отдельные
+`proxy_*` относятся к обработке и передаче уже полученного ответа. Маршрут с
+закреплёнными IP обращается к ним напрямую. Счётчик содержит только эти категории
+и не включает адреса, данные запроса и идентификаторы исполнения.
+
 Secret Broker допускается только из `kodex-system` с обоими labels
 `app.kubernetes.io/name=secret-broker` и
 `app.kubernetes.io/component=secret-broker` к `8080/TCP`. Это путь наблюдения
