@@ -233,7 +233,7 @@ def desired_rollout(deployments, base, candidate, directory):
     defaults = [env for env in plane['env'] if env['name'] == 'CONTROL_PLANE_MODEL_PROVIDER_DEFAULT_MODEL']
     require(len(defaults) <= 1 and all(env == {'name': env['name'], 'value': candidate['default_model']} for env in defaults),
             'PROVIDER_PUBLICATION_DEFAULT_DRIFT')
-    installer.render(candidate, file, candidate['default_model'] if defaults else '')
+    installer.render(candidate, file, candidate['default_model'] if defaults else '', preserve_catalog_volume_mode=True)
     resources = list(yaml.safe_load_all(file.read_text()))
     catalog = next(item for item in resources if item['kind'] == 'ConfigMap' and
                    item['metadata']['name'].startswith(installer.CATALOG_CONFIGMAP_PREFIX))

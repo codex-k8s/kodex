@@ -240,6 +240,31 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(Rejected):
                     rollout.validate_append(before, altered, plan['registrationSha256'], SOURCE)
 
+    def test_live_catalog_rollout_preserves_observed_mount_mode_and_exact_spec(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            plan, deployments, _, base = setup_publication(path)
+            candidate = json.loads(plan['catalog']['data']['provider.json'])
+            for name in ('control-plane', 'secret-broker'):
+                deployment = deployments[name]
+                _, volume, _, _ = rollout.catalog_mount(deployment, name)
+                deployment['spec']['template']['spec']['volumes'][volume]['configMap']['defaultMode'] = 0o644
+            catalog, desired = rollout.desired_rollout(deployments, base, candidate, path)
+            self.assertEqual(catalog, plan['catalog'])
+            rendered = list(yaml.safe_load_all((path / 'render.yaml').read_text()))
+            for name, deployment in deployments.items():
+                mounted, volume, container, pin = rollout.catalog_mount(deployment, name)
+                self.assertNotEqual(mounted, catalog['metadata']['name'])
+                expected = copy.deepcopy(deployment)
+                pod = expected['spec']['template']['spec']
+                pod['volumes'][volume]['configMap']['name'] = catalog['metadata']['name']
+                if pin is not None:
+                    pod['containers'][container]['env'][pin]['value'] = rollout.digest(catalog['data']['provider.json'].encode())
+                after = next(item for item in rendered if item['kind'] == 'Deployment' and item['metadata']['name'] == name)
+                self.assertEqual(after, expected)
+                self.assertEqual(desired[name]['before'], rollout.deployment_seal(deployment))
+                self.assertEqual(desired[name]['after'], rollout.deployment_seal(expected))
+
     def test_reconciles_lost_ack_and_orders_cas_operations(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
