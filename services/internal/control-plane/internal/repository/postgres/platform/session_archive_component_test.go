@@ -183,6 +183,9 @@ func testSessionArchiveLifecycle(t *testing.T, ctx context.Context, repository *
 	t.Run("exact object deletion keeps its exhausted retry budget", func(t *testing.T) {
 		testSessionArchiveObjectDeletionBudget(t, ctx, pool, archiveRef)
 	})
+	t.Run("archive cleanup requires a versioned receipt", func(t *testing.T) {
+		testSessionArchiveGCReceiptAdmission(t, ctx, pool, archiveRef)
+	})
 	if _, err := pool.Exec(ctx, "UPDATE control_plane.session_archives SET retention_until = clock_timestamp() - interval '1 second' WHERE ref = $1", archiveRef); err != nil {
 		t.Fatalf("make superseded session archive eligible for GC: %v", err)
 	}
@@ -201,12 +204,17 @@ func testSessionArchiveLifecycle(t *testing.T, ctx context.Context, repository *
 	if invalid, err := service.ClaimSessionArchiveTasks(ctx, claimPrincipal, "session-archive-component", 1); err != nil || len(invalid) != 0 {
 		t.Fatalf("archive deletion received a claim without an exact version: count=%d err=%v", len(invalid), err)
 	}
-	if tag, err := pool.Exec(ctx, `UPDATE control_plane.session_archive_tasks SET object_version = $2
-		WHERE ref = $1 AND state = 'READY' AND attempt = 0`, invalidTaskRef, snapshotPayload.ObjectVersion); err != nil || tag.RowsAffected() != 1 {
-		t.Fatalf("the refused claim changed the durable task: %v", err)
+	var cancelled bool
+	if err := pool.QueryRow(ctx, `SELECT state = 'CANCELLED' AND completed_at IS NOT NULL AND attempt = 0
+		AND safe_error_code = 'SESSION_ARCHIVE_GC_RECEIPT_INVALID' AND lease_ref IS NULL
+		FROM control_plane.session_archive_tasks WHERE ref = $1`, invalidTaskRef).Scan(&cancelled); err != nil || !cancelled {
+		t.Fatalf("invalid deletion must be cancelled without a worker grant: %v", err)
 	}
 
 	objectDeletion := claimSingleSessionArchiveTask(t, ctx, service, claimPrincipal, "DELETE_OBJECT")
+	if stringMap(objectDeletion, "taskRef") == invalidTaskRef {
+		t.Fatal("the cancelled task was reused instead of deriving a new task from the valid receipt")
+	}
 	for _, key := range []string{"contentGeneration", "providerAccountRef", "runtimeRevisionRef", "runtimeRevisionVersion",
 		"runtimeRevisionDigest", "nativeSessionID", "sourceRelativePath", "sourceSHA256", "sourceSizeBytes"} {
 		if objectDeletion[key] != snapshot[key] {

@@ -5989,12 +5989,21 @@ func testNestedDelegation(t *testing.T, ctx context.Context, repository *Reposit
 		t.Fatalf("create delegation project: result=%#v err=%v", project.Project, err)
 	}
 	runtimes, err := service.ListRuntimes(ctx, owner)
-	if err != nil || len(runtimes) != 4 {
-		t.Fatalf("list enabled runtime catalog: runtimes=%#v err=%v", runtimes, err)
+	if err != nil {
+		t.Fatalf("list enabled runtime catalog: %v", err)
+	}
+	expectedModels := map[string]int{
+		"gpt-5": 2, "non-reasoning": 1, "secondary-only": 1, bootstrapCatalogPagingModel: 1,
 	}
 	for _, runtime := range runtimes {
-		if !runtime.Ready || runtime.Provider != "opencode-synthetic" {
-			t.Fatal("runtime catalog exposed an unconfigured provider")
+		if !runtime.Ready || runtime.Provider != "opencode-synthetic" || expectedModels[runtime.Model] == 0 {
+			t.Fatalf("runtime catalog exposed an unexpected selection: %#v", runtime)
+		}
+		expectedModels[runtime.Model]--
+	}
+	for model, missing := range expectedModels {
+		if missing != 0 {
+			t.Fatalf("runtime catalog is missing %d selections for %q", missing, model)
 		}
 	}
 	if _, err := service.Execute(ctx, command.Command{Kind: command.CreateAgent, Principal: owner,

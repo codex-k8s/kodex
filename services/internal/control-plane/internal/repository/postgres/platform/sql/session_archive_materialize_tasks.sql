@@ -1,5 +1,21 @@
 -- name: session_archive_materialize_tasks :many
-WITH expired_locked AS MATERIALIZED (
+WITH versioned_gc_receipts AS NOT MATERIALIZED (
+    SELECT archive.id, archive.organization_id, archive.project_id, archive.session_id,
+           archive.content_generation, archive.object_key, archive.object_version
+    FROM control_plane.session_archives archive
+    JOIN control_plane.organizations organization ON organization.id = archive.organization_id
+    JOIN control_plane.sessions session ON session.id = archive.session_id AND session.organization_id = archive.organization_id
+    LEFT JOIN control_plane.projects project ON project.id = archive.project_id AND project.organization_id = archive.organization_id
+    WHERE archive.format_version = 3
+      AND (archive.project_id IS NULL OR project.id IS NOT NULL)
+      AND octet_length(archive.object_version) BETWEEN 1 AND 1024 AND lower(archive.object_version) <> 'null'
+      AND position(chr(10) IN archive.object_version) = 0 AND position(chr(13) IN archive.object_version) = 0
+      -- При переносе системной сессии в проект исходный ключ /_system/ остаётся неизменным.
+      AND regexp_match(archive.object_key,
+          '^session-archive/v3/([^/]+)/([^/]+)/([^/]+)/g([1-9][0-9]*)/sat_[A-Za-z0-9_-]{8,89}-a(?:[1-9]|10)[.]tar$') IN (
+          ARRAY[organization.ref, COALESCE(project.ref, '_system'), session.ref, archive.content_generation::text],
+          ARRAY[organization.ref, '_system', session.ref, archive.content_generation::text])
+), expired_locked AS MATERIALIZED (
     SELECT task.id, task.session_id, task.kind, task.object_key, task.object_version,
            task.content_generation, task.attempt, task.maximum_attempts, task.organization_id,
            task.project_id, task.archive_id
@@ -164,17 +180,37 @@ WITH expired_locked AS MATERIALIZED (
       FROM restores_inserted inserted
      WHERE storage.session_id = inserted.session_id
     RETURNING storage.session_id
+), invalid_gc_tasks AS MATERIALIZED (
+    SELECT task.id
+    FROM control_plane.session_archive_tasks task
+    WHERE task.kind = 'DELETE_OBJECT' AND task.state = 'READY' AND task.archive_id IS NOT NULL
+      AND NOT EXISTS (
+          SELECT 1 FROM versioned_gc_receipts receipt
+          WHERE receipt.id = task.archive_id AND receipt.organization_id = task.organization_id
+            AND receipt.project_id IS NOT DISTINCT FROM task.project_id AND receipt.session_id = task.session_id
+            AND receipt.content_generation = task.content_generation
+            AND receipt.object_key = task.object_key AND receipt.object_version = task.object_version
+      )
+    FOR UPDATE OF task SKIP LOCKED
+), cancelled_invalid_gc_tasks AS (
+    UPDATE control_plane.session_archive_tasks task
+       SET state = 'CANCELLED', safe_error_code = 'SESSION_ARCHIVE_GC_RECEIPT_INVALID',
+           completed_at = clock_timestamp(), updated_at = clock_timestamp()
+      FROM invalid_gc_tasks invalid
+     WHERE task.id = invalid.id AND task.state = 'READY'
 ), gc_candidates AS MATERIALIZED (
     SELECT archive.*
     FROM control_plane.session_archives archive
+    JOIN versioned_gc_receipts receipt ON receipt.id = archive.id
     JOIN control_plane.sessions session ON session.id = archive.session_id
+    JOIN control_plane.session_storage storage ON storage.session_id = archive.session_id
     LEFT JOIN control_plane.projects gc_project ON gc_project.id=archive.project_id
     WHERE archive.retention_until <= clock_timestamp()
-      AND archive.format_version=3
       AND NOT EXISTS (SELECT 1 FROM control_plane.session_workspace_storage workspace WHERE workspace.session_id=archive.session_id)
       AND (archive.project_id IS NULL OR gc_project.lifecycle <> 'PURGE_PENDING')
-      AND archive.lifecycle_state IN ('SUPERSEDED', 'AVAILABLE')
-      AND (archive.lifecycle_state = 'SUPERSEDED' OR session.state = 'CLOSED')
+      AND ((archive.lifecycle_state = 'SUPERSEDED'
+              AND (storage.current_archive_id IS DISTINCT FROM archive.id OR session.state = 'CLOSED'))
+           OR (archive.lifecycle_state = 'AVAILABLE' AND session.state = 'CLOSED'))
       AND NOT EXISTS (
           SELECT 1 FROM control_plane.session_archive_tasks task
           WHERE task.object_key = archive.object_key AND task.kind = 'DELETE_OBJECT'

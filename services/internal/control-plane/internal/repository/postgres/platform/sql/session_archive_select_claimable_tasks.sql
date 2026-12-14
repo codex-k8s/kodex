@@ -39,6 +39,12 @@ WHERE task.organization_id = @organization_id::uuid
       AND archive.object_key = task.object_key AND archive.object_version = task.object_version
       AND octet_length(archive.object_version) BETWEEN 1 AND 1024 AND lower(archive.object_version) <> 'null'
       AND position(chr(10) IN archive.object_version) = 0 AND position(chr(13) IN archive.object_version) = 0
+      AND session.organization_id = task.organization_id
+      AND (task.project_id IS NULL OR project.organization_id = task.organization_id)
+      AND regexp_match(archive.object_key,
+          '^session-archive/v3/([^/]+)/([^/]+)/([^/]+)/g([1-9][0-9]*)/sat_[A-Za-z0-9_-]{8,89}-a(?:[1-9]|10)[.]tar$') IN (
+          ARRAY[organization.ref, COALESCE(project.ref, '_system'), session.ref, archive.content_generation::text],
+          ARRAY[organization.ref, '_system', session.ref, archive.content_generation::text])
       AND archive.retention_until <= clock_timestamp()
       AND ((archive.lifecycle_state = 'SUPERSEDED'
               AND (storage.current_archive_id IS DISTINCT FROM archive.id OR session.state = 'CLOSED'))
