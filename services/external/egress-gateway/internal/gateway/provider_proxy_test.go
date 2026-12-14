@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -319,30 +320,34 @@ func TestRuntimeModelCatalogCONNECTRejectsForeignProviderPath(t *testing.T) {
 	}
 }
 
-// TestModelPOSTOutcomes records one safe terminal metric from the real signed proxy path for each outcome.
-// TestModelPOSTOutcomes проверяет единственный безопасный итог для каждого сценария подписанного прокси.
+// TestModelPOSTOutcomes verifies terminal and upstream HTTP error counters independently on the signed proxy path.
+// TestModelPOSTOutcomes раздельно проверяет итоговые счётчики и HTTP-отказы upstream на подписанном маршруте.
 func TestModelPOSTOutcomes(t *testing.T) {
 	const (
 		host       = "models.example.com"
 		basePath   = "/api/coding/paas/v4"
 		modelPath  = basePath + "/chat/completions"
-		metricName = "kodex_egress_gateway_model_post_outcomes_total"
+		outcomes   = "kodex_egress_gateway_model_post_outcomes_total"
+		httpErrors = "kodex_egress_gateway_model_post_http_errors_total"
 	)
 	certificate, roots := serverCertificateFixture(t, host)
 	for _, test := range []struct {
-		name, method, path, outcome, statusClass string
-		upstreamStatus, downstreamStatus         int
-		failDial, failTLS, truncate              bool
+		name, method, path, outcome, statusClass, httpErrorCode string
+		upstreamStatus, downstreamStatus                        int
+		failDial, failTLS, truncate                             bool
 	}{
 		{name: "forwarded success", method: "POST", path: modelPath, upstreamStatus: 200, downstreamStatus: 200, outcome: "forwarded", statusClass: "2XX"},
 		{name: "forwarded redirect", method: "POST", path: modelPath, upstreamStatus: 302, downstreamStatus: 302, outcome: "forwarded", statusClass: "3XX"},
-		{name: "forwarded refusal", method: "POST", path: modelPath, upstreamStatus: 429, downstreamStatus: 429, outcome: "forwarded", statusClass: "4XX"},
-		{name: "forwarded upstream 503", method: "POST", path: modelPath, upstreamStatus: 503, downstreamStatus: 503, outcome: "forwarded", statusClass: "5XX"},
+		{name: "forwarded bad request", method: "POST", path: modelPath, upstreamStatus: 400, downstreamStatus: 400, outcome: "forwarded", statusClass: "4XX", httpErrorCode: "400"},
+		{name: "forwarded rate limit", method: "POST", path: modelPath, upstreamStatus: 429, downstreamStatus: 429, outcome: "forwarded", statusClass: "4XX", httpErrorCode: "429"},
+		{name: "unlisted upstream refusal", method: "POST", path: modelPath, upstreamStatus: 418, downstreamStatus: 418, outcome: "forwarded", statusClass: "4XX", httpErrorCode: "OTHER"},
+		{name: "forwarded upstream 503", method: "POST", path: modelPath, upstreamStatus: 503, downstreamStatus: 503, outcome: "forwarded", statusClass: "5XX", httpErrorCode: "503"},
 		{name: "literal dial failure", method: "POST", path: modelPath, downstreamStatus: 502, failDial: true, outcome: "upstream_dial", statusClass: "NONE"},
 		{name: "upstream TLS failure", method: "POST", path: modelPath, downstreamStatus: 502, failTLS: true, outcome: "upstream_tls", statusClass: "NONE"},
 		{name: "proxy stream failure", method: "POST", path: modelPath, upstreamStatus: 200, downstreamStatus: 200, truncate: true, outcome: "proxy_io", statusClass: "2XX"},
+		{name: "upstream 503 was received before stream failure", method: "POST", path: modelPath, upstreamStatus: 503, downstreamStatus: 503, truncate: true, outcome: "proxy_io", statusClass: "5XX", httpErrorCode: "503"},
 		{name: "denied foreign POST", method: "POST", path: basePath + "/other", downstreamStatus: 403},
-		{name: "catalog GET", method: "GET", path: basePath + "/models", upstreamStatus: 200, downstreamStatus: 200},
+		{name: "catalog GET rejected upstream", method: "GET", path: basePath + "/models", upstreamStatus: 429, downstreamStatus: 429},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			registry := prometheus.NewRegistry()
@@ -423,24 +428,34 @@ func TestModelPOSTOutcomes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var observations int
+			expected := map[string]map[string]string{}
+			if test.outcome != "" {
+				expected[outcomes] = map[string]string{"outcome": test.outcome, "status_class": test.statusClass}
+			}
+			if test.httpErrorCode != "" {
+				expected[httpErrors] = map[string]string{"status_class": test.statusClass, "code": test.httpErrorCode}
+			}
 			for _, family := range families {
-				if family.GetName() != metricName {
+				name := family.GetName()
+				if name != outcomes && name != httpErrors {
 					continue
 				}
-				for _, metric := range family.GetMetric() {
-					observations++
-					labels := make(map[string]string, len(metric.GetLabel()))
-					for _, label := range metric.GetLabel() {
-						labels[label.GetName()] = label.GetValue()
-					}
-					if len(labels) != 2 || labels["outcome"] != test.outcome || labels["status_class"] != test.statusClass || metric.GetCounter().GetValue() != 1 {
-						t.Fatal("model metric did not contain exactly the expected closed outcome and status family")
-					}
+				want, ok := expected[name]
+				if !ok || len(family.GetMetric()) != 1 {
+					t.Fatalf("unexpected model metric series for %s", name)
 				}
+				metric := family.GetMetric()[0]
+				labels := make(map[string]string, len(metric.GetLabel()))
+				for _, label := range metric.GetLabel() {
+					labels[label.GetName()] = label.GetValue()
+				}
+				if !maps.Equal(labels, want) || metric.GetCounter().GetValue() != 1 {
+					t.Fatalf("model metric %s did not contain exactly the expected closed labels", name)
+				}
+				delete(expected, name)
 			}
-			if observations != 0 && test.outcome == "" || observations != 1 && test.outcome != "" {
-				t.Fatalf("model outcome series count=%d, outcome=%q", observations, test.outcome)
+			if len(expected) != 0 {
+				t.Fatalf("model metric series missing: %v", expected)
 			}
 		})
 	}

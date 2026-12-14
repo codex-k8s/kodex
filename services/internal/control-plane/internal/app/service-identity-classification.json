@@ -798,6 +798,16 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.command.provider-route-registrations.cancel",
+      "source_binding_sha256": "878e2cd06bd99c90246cecc472fa07b76a10e794df841eea96378e00fba58769",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.provider-route-registrations.submit",
+      "source_binding_sha256": "a869bde24f58a46ae89b916b765315865e7091bfc2c3393b5d7f37112af55cb1",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
       "operation_id": "platform.command.role-image-impact-plans.prepare",
       "source_binding_sha256": "d3e4067cdbe633ff41f5aecad38cf23db79e387b5f932757ec9fd7ae0af8a84a",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
@@ -1920,6 +1930,11 @@
     {
       "operation_id": "platform.query.provider-model-offers.list",
       "source_binding_sha256": "a6a5eeccb8daf30bf2e9a52dd6af20ad86f23e895a08534a70e987104751bc55",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.provider-route-registrations.list",
+      "source_binding_sha256": "e29e7df371ddffd3dd0b8723b668e34cc30de3b1b2817c4a3413ce50bd5d175a",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {

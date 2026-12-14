@@ -497,6 +497,8 @@ func (repository *Repository) applyCommand(ctx context.Context, tx pgx.Tx, scope
 		return repository.changeAttachmentSet(ctx, tx, scope, input)
 	case command.CreateSchedule, command.UpdateSchedule, command.SetScheduleEnabled, command.ArchiveSchedule, command.DeleteSchedule:
 		return repository.changeSchedule(ctx, tx, scope, input)
+	case command.SubmitProviderRouteRegistration, command.CancelProviderRouteRegistration:
+		return repository.changeProviderRouteRegistration(ctx, tx, scope, input)
 	case command.CreateProviderAccount, command.StartProviderDeviceAuth, command.AuthorizeProviderAPIKey,
 		command.RefreshProviderAuthorization, command.VerifyProviderAuthorization, command.CancelProviderAccountQueuedWork, command.RevokeProviderAccount, command.DeleteProviderAccount, command.SetProviderAccountEnabled, command.SetProviderAccountConcurrency:
 		return repository.changeProviderAccount(ctx, tx, scope, input)

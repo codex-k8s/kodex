@@ -109,6 +109,7 @@ const (
 	PlatformQueryService_ListRuntimeEnvironmentAgents_FullMethodName                  = "/controlplane.v1.PlatformQueryService/ListRuntimeEnvironmentAgents"
 	PlatformQueryService_ListTemplateVariables_FullMethodName                         = "/controlplane.v1.PlatformQueryService/ListTemplateVariables"
 	PlatformQueryService_ListProviderDefinitions_FullMethodName                       = "/controlplane.v1.PlatformQueryService/ListProviderDefinitions"
+	PlatformQueryService_ListProviderRouteRegistrations_FullMethodName                = "/controlplane.v1.PlatformQueryService/ListProviderRouteRegistrations"
 	PlatformQueryService_ListModelDiscovery_FullMethodName                            = "/controlplane.v1.PlatformQueryService/ListModelDiscovery"
 	PlatformQueryService_ListModelCapabilities_FullMethodName                         = "/controlplane.v1.PlatformQueryService/ListModelCapabilities"
 	PlatformQueryService_ListRoleImageRecipeRevisions_FullMethodName                  = "/controlplane.v1.PlatformQueryService/ListRoleImageRecipeRevisions"
@@ -231,6 +232,7 @@ type PlatformQueryServiceClient interface {
 	ListRuntimeEnvironmentAgents(ctx context.Context, in *ListRuntimeEnvironmentAgentsRequest, opts ...grpc.CallOption) (*ListRuntimeEnvironmentAgentsResponse, error)
 	ListTemplateVariables(ctx context.Context, in *ListTemplateVariablesRequest, opts ...grpc.CallOption) (*ListTemplateVariablesResponse, error)
 	ListProviderDefinitions(ctx context.Context, in *ListProviderDefinitionsRequest, opts ...grpc.CallOption) (*ListProviderDefinitionsResponse, error)
+	ListProviderRouteRegistrations(ctx context.Context, in *ListProviderRouteRegistrationsRequest, opts ...grpc.CallOption) (*ListProviderRouteRegistrationsResponse, error)
 	// Справочный каталог не разрешает запуск модели и не читает credentials.
 	ListModelDiscovery(ctx context.Context, in *ListModelDiscoveryRequest, opts ...grpc.CallOption) (*ListModelDiscoveryResponse, error)
 	ListModelCapabilities(ctx context.Context, in *ListModelCapabilitiesRequest, opts ...grpc.CallOption) (*ListModelCapabilitiesResponse, error)
@@ -1164,6 +1166,16 @@ func (c *platformQueryServiceClient) ListProviderDefinitions(ctx context.Context
 	return out, nil
 }
 
+func (c *platformQueryServiceClient) ListProviderRouteRegistrations(ctx context.Context, in *ListProviderRouteRegistrationsRequest, opts ...grpc.CallOption) (*ListProviderRouteRegistrationsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListProviderRouteRegistrationsResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_ListProviderRouteRegistrations_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *platformQueryServiceClient) ListModelDiscovery(ctx context.Context, in *ListModelDiscoveryRequest, opts ...grpc.CallOption) (*ListModelDiscoveryResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListModelDiscoveryResponse)
@@ -1482,6 +1494,7 @@ type PlatformQueryServiceServer interface {
 	ListRuntimeEnvironmentAgents(context.Context, *ListRuntimeEnvironmentAgentsRequest) (*ListRuntimeEnvironmentAgentsResponse, error)
 	ListTemplateVariables(context.Context, *ListTemplateVariablesRequest) (*ListTemplateVariablesResponse, error)
 	ListProviderDefinitions(context.Context, *ListProviderDefinitionsRequest) (*ListProviderDefinitionsResponse, error)
+	ListProviderRouteRegistrations(context.Context, *ListProviderRouteRegistrationsRequest) (*ListProviderRouteRegistrationsResponse, error)
 	// Справочный каталог не разрешает запуск модели и не читает credentials.
 	ListModelDiscovery(context.Context, *ListModelDiscoveryRequest) (*ListModelDiscoveryResponse, error)
 	ListModelCapabilities(context.Context, *ListModelCapabilitiesRequest) (*ListModelCapabilitiesResponse, error)
@@ -1784,6 +1797,9 @@ func (UnimplementedPlatformQueryServiceServer) ListTemplateVariables(context.Con
 }
 func (UnimplementedPlatformQueryServiceServer) ListProviderDefinitions(context.Context, *ListProviderDefinitionsRequest) (*ListProviderDefinitionsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListProviderDefinitions not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) ListProviderRouteRegistrations(context.Context, *ListProviderRouteRegistrationsRequest) (*ListProviderRouteRegistrationsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListProviderRouteRegistrations not implemented")
 }
 func (UnimplementedPlatformQueryServiceServer) ListModelDiscovery(context.Context, *ListModelDiscoveryRequest) (*ListModelDiscoveryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListModelDiscovery not implemented")
@@ -3492,6 +3508,24 @@ func _PlatformQueryService_ListProviderDefinitions_Handler(srv interface{}, ctx 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformQueryService_ListProviderRouteRegistrations_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListProviderRouteRegistrationsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).ListProviderRouteRegistrations(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_ListProviderRouteRegistrations_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).ListProviderRouteRegistrations(ctx, req.(*ListProviderRouteRegistrationsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PlatformQueryService_ListModelDiscovery_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListModelDiscoveryRequest)
 	if err := dec(in); err != nil {
@@ -4256,6 +4290,10 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _PlatformQueryService_ListProviderDefinitions_Handler,
 		},
 		{
+			MethodName: "ListProviderRouteRegistrations",
+			Handler:    _PlatformQueryService_ListProviderRouteRegistrations_Handler,
+		},
+		{
 			MethodName: "ListModelDiscovery",
 			Handler:    _PlatformQueryService_ListModelDiscovery_Handler,
 		},
@@ -4461,6 +4499,8 @@ const (
 	PlatformCommandService_ArchiveSchedule_FullMethodName                            = "/controlplane.v1.PlatformCommandService/ArchiveSchedule"
 	PlatformCommandService_DeleteSchedule_FullMethodName                             = "/controlplane.v1.PlatformCommandService/DeleteSchedule"
 	PlatformCommandService_CreateProviderAccount_FullMethodName                      = "/controlplane.v1.PlatformCommandService/CreateProviderAccount"
+	PlatformCommandService_SubmitProviderRouteRegistration_FullMethodName            = "/controlplane.v1.PlatformCommandService/SubmitProviderRouteRegistration"
+	PlatformCommandService_CancelProviderRouteRegistration_FullMethodName            = "/controlplane.v1.PlatformCommandService/CancelProviderRouteRegistration"
 	PlatformCommandService_CreateProviderModelOffer_FullMethodName                   = "/controlplane.v1.PlatformCommandService/CreateProviderModelOffer"
 	PlatformCommandService_UpdateProviderModelOffer_FullMethodName                   = "/controlplane.v1.PlatformCommandService/UpdateProviderModelOffer"
 	PlatformCommandService_StartProviderAccountDeviceAuthorization_FullMethodName    = "/controlplane.v1.PlatformCommandService/StartProviderAccountDeviceAuthorization"
@@ -4665,6 +4705,8 @@ type PlatformCommandServiceClient interface {
 	ArchiveSchedule(ctx context.Context, in *ArchiveScheduleRequest, opts ...grpc.CallOption) (*ArchiveScheduleResponse, error)
 	DeleteSchedule(ctx context.Context, in *DeleteScheduleRequest, opts ...grpc.CallOption) (*DeleteScheduleResponse, error)
 	CreateProviderAccount(ctx context.Context, in *CreateProviderAccountRequest, opts ...grpc.CallOption) (*CreateProviderAccountResponse, error)
+	SubmitProviderRouteRegistration(ctx context.Context, in *SubmitProviderRouteRegistrationRequest, opts ...grpc.CallOption) (*SubmitProviderRouteRegistrationResponse, error)
+	CancelProviderRouteRegistration(ctx context.Context, in *CancelProviderRouteRegistrationRequest, opts ...grpc.CallOption) (*CancelProviderRouteRegistrationResponse, error)
 	CreateProviderModelOffer(ctx context.Context, in *CreateProviderModelOfferRequest, opts ...grpc.CallOption) (*CreateProviderModelOfferResponse, error)
 	UpdateProviderModelOffer(ctx context.Context, in *UpdateProviderModelOfferRequest, opts ...grpc.CallOption) (*UpdateProviderModelOfferResponse, error)
 	StartProviderAccountDeviceAuthorization(ctx context.Context, in *StartProviderAccountDeviceAuthorizationRequest, opts ...grpc.CallOption) (*StartProviderAccountDeviceAuthorizationResponse, error)
@@ -5903,6 +5945,26 @@ func (c *platformCommandServiceClient) CreateProviderAccount(ctx context.Context
 	return out, nil
 }
 
+func (c *platformCommandServiceClient) SubmitProviderRouteRegistration(ctx context.Context, in *SubmitProviderRouteRegistrationRequest, opts ...grpc.CallOption) (*SubmitProviderRouteRegistrationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SubmitProviderRouteRegistrationResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_SubmitProviderRouteRegistration_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) CancelProviderRouteRegistration(ctx context.Context, in *CancelProviderRouteRegistrationRequest, opts ...grpc.CallOption) (*CancelProviderRouteRegistrationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelProviderRouteRegistrationResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_CancelProviderRouteRegistration_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *platformCommandServiceClient) CreateProviderModelOffer(ctx context.Context, in *CreateProviderModelOfferRequest, opts ...grpc.CallOption) (*CreateProviderModelOfferResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CreateProviderModelOfferResponse)
@@ -6825,6 +6887,8 @@ type PlatformCommandServiceServer interface {
 	ArchiveSchedule(context.Context, *ArchiveScheduleRequest) (*ArchiveScheduleResponse, error)
 	DeleteSchedule(context.Context, *DeleteScheduleRequest) (*DeleteScheduleResponse, error)
 	CreateProviderAccount(context.Context, *CreateProviderAccountRequest) (*CreateProviderAccountResponse, error)
+	SubmitProviderRouteRegistration(context.Context, *SubmitProviderRouteRegistrationRequest) (*SubmitProviderRouteRegistrationResponse, error)
+	CancelProviderRouteRegistration(context.Context, *CancelProviderRouteRegistrationRequest) (*CancelProviderRouteRegistrationResponse, error)
 	CreateProviderModelOffer(context.Context, *CreateProviderModelOfferRequest) (*CreateProviderModelOfferResponse, error)
 	UpdateProviderModelOffer(context.Context, *UpdateProviderModelOfferRequest) (*UpdateProviderModelOfferResponse, error)
 	StartProviderAccountDeviceAuthorization(context.Context, *StartProviderAccountDeviceAuthorizationRequest) (*StartProviderAccountDeviceAuthorizationResponse, error)
@@ -7251,6 +7315,12 @@ func (UnimplementedPlatformCommandServiceServer) DeleteSchedule(context.Context,
 }
 func (UnimplementedPlatformCommandServiceServer) CreateProviderAccount(context.Context, *CreateProviderAccountRequest) (*CreateProviderAccountResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateProviderAccount not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) SubmitProviderRouteRegistration(context.Context, *SubmitProviderRouteRegistrationRequest) (*SubmitProviderRouteRegistrationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SubmitProviderRouteRegistration not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) CancelProviderRouteRegistration(context.Context, *CancelProviderRouteRegistrationRequest) (*CancelProviderRouteRegistrationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelProviderRouteRegistration not implemented")
 }
 func (UnimplementedPlatformCommandServiceServer) CreateProviderModelOffer(context.Context, *CreateProviderModelOfferRequest) (*CreateProviderModelOfferResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateProviderModelOffer not implemented")
@@ -9483,6 +9553,42 @@ func _PlatformCommandService_CreateProviderAccount_Handler(srv interface{}, ctx 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformCommandService_SubmitProviderRouteRegistration_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SubmitProviderRouteRegistrationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).SubmitProviderRouteRegistration(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_SubmitProviderRouteRegistration_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).SubmitProviderRouteRegistration(ctx, req.(*SubmitProviderRouteRegistrationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_CancelProviderRouteRegistration_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelProviderRouteRegistrationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).CancelProviderRouteRegistration(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_CancelProviderRouteRegistration_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).CancelProviderRouteRegistration(ctx, req.(*CancelProviderRouteRegistrationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PlatformCommandService_CreateProviderModelOffer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CreateProviderModelOfferRequest)
 	if err := dec(in); err != nil {
@@ -11357,6 +11463,14 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CreateProviderAccount",
 			Handler:    _PlatformCommandService_CreateProviderAccount_Handler,
+		},
+		{
+			MethodName: "SubmitProviderRouteRegistration",
+			Handler:    _PlatformCommandService_SubmitProviderRouteRegistration_Handler,
+		},
+		{
+			MethodName: "CancelProviderRouteRegistration",
+			Handler:    _PlatformCommandService_CancelProviderRouteRegistration_Handler,
 		},
 		{
 			MethodName: "CreateProviderModelOffer",

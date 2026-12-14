@@ -3,6 +3,8 @@ import { Download, Plus, Trash2 } from "@lucide/vue";
 import { computed, nextTick, reactive, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
+import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import type { AppProblem } from "@/shared/api/problem";
 import type { ModelDiscoveryModel } from "@/shared/api/generated/openapi/types.gen";
 import {
   buildProviderRegistration,
@@ -22,10 +24,13 @@ const props = defineProps<{
   initialModel?: ModelDiscoveryModel;
   exportBusy?: boolean;
   exportFailed?: boolean;
+  submitBusy?: boolean;
+  submitProblem?: AppProblem;
 }>();
 const emit = defineEmits<{
   close: [];
   export: [registration: ProviderRegistration];
+  submit: [registration: ProviderRegistration];
 }>();
 const { t } = useI18n();
 const formId = useId();
@@ -130,12 +135,15 @@ function removeModel(index: number): void {
   void focusModel(Math.min(index, input.models.length - 1));
 }
 
-async function submit(): Promise<void> {
-  if (props.exportBusy) return;
+const busy = computed(() => props.exportBusy || props.submitBusy);
+
+async function complete(action: "submit" | "export"): Promise<void> {
+  if (busy.value) return;
   submitted.value = true;
   const { registration } = validation.value;
   if (registration) {
-    emit("export", registration);
+    if (action === "submit") emit("submit", registration);
+    else emit("export", registration);
     return;
   }
   await nextTick();
@@ -148,7 +156,7 @@ async function submit(): Promise<void> {
 <template>
   <ModalDialog
     :title="t('providers.registration.title')"
-    :busy="exportBusy"
+    :busy="busy"
     size="lg"
     @close="emit('close')"
   >
@@ -157,9 +165,10 @@ async function submit(): Promise<void> {
       ref="formElement"
       class="provider-registration"
       novalidate
-      @submit.prevent="submit"
+      @submit.prevent="complete('submit')"
     >
       <p>{{ t("providers.registration.handoff") }}</p>
+      <ProblemNotice v-if="submitProblem" :problem="submitProblem" />
       <p v-if="exportFailed" class="field-error" role="alert">
         {{ t("providers.registration.fingerprintFailed") }}
       </p>
@@ -419,20 +428,28 @@ async function submit(): Promise<void> {
       <button
         class="button button--secondary"
         type="button"
-        :disabled="exportBusy"
+        :disabled="busy"
         @click="emit('close')"
       >
         {{ t("common.cancel") }}
       </button>
       <button
-        class="button button--primary"
-        :form="formId"
-        type="submit"
-        :aria-disabled="exportBusy || undefined"
+        class="button button--secondary"
+        type="button"
+        :aria-disabled="busy || undefined"
+        @click="complete('export')"
       >
         <Download :size="16" aria-hidden="true" />{{
           t("providers.registration.download")
         }}
+      </button>
+      <button
+        class="button button--primary"
+        :form="formId"
+        type="submit"
+        :aria-disabled="busy || undefined"
+      >
+        {{ t("providers.registration.requests.submit") }}
       </button>
     </template>
   </ModalDialog>

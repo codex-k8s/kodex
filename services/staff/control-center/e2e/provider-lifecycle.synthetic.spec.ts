@@ -540,6 +540,13 @@ async function install(
       await route.fulfill({ json: { items: [account], nextActions } });
       return;
     }
+    if (
+      url.pathname === "/api/v1/provider-route-registrations" &&
+      request.method() === "GET"
+    ) {
+      await route.fulfill({ json: { items: [] } });
+      return;
+    }
     const prefix = `/api/v1/provider-accounts/${account.ref}`;
     if (url.pathname === prefix && request.method() === "GET") {
       if (account.verification?.state === "PENDING") {
@@ -957,9 +964,7 @@ test("публикация заявки проверяется точно и з�
     available: true,
     registrationSha256: "a".repeat(64),
   };
-  await checkStatus(
-    "Опубликованная редакция маршрута отличается от скачанной заявки.",
-  );
+  await checkStatus("Опубликованная редакция маршрута отличается от заявки.");
   readFails = true;
   await checkStatus("Не удалось проверить публикацию. Повторите проверку.");
   readFails = false;
@@ -1038,6 +1043,160 @@ test("публикация заявки проверяется точно и з�
   expect(creates[1]?.key).toBeTruthy();
   expect(creates[1]?.key).not.toBe(creates[0]?.key);
   await expect(check).toHaveCount(0);
+  expect(fixture.failures).toEqual([]);
+});
+
+test("отправленная заявка переживает reload и требует проверки установленной редакции", async ({
+  page,
+}) => {
+  const fixture = await install(page, false, false, []);
+  const providerId = "durable-request";
+  const definitionKey = `opencode-${providerId}`;
+  const registrationRef = "preg_0123456789ABCDEFGHIJKLMN";
+  const registrationURL = "/api/v1/provider-route-registrations";
+  let registration:
+    | {
+        ref: string;
+        version: number;
+        providerId: string;
+        definitionKey: string;
+        registrationSha256: string;
+        state: string;
+        submittedAt: string;
+        updatedAt: string;
+      }
+    | undefined;
+  const submissionKeys: (string | undefined)[] = [];
+  const cancellationConditions: (string | undefined)[] = [];
+  const installed: { definition?: ProviderDefinition } = {};
+  await page.route(`**${registrationURL}`, async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        json: { items: registration ? [registration] : [] },
+      });
+      return;
+    }
+    expect(route.request().method()).toBe("POST");
+    submissionKeys.push(route.request().headers()["idempotency-key"]);
+    const body = route.request().postDataJSON() as unknown;
+    expect(body).toEqual({
+      schema: "kodex.model-provider-registration/v1",
+      provider_id: providerId,
+      base_url: "https://models.example.com/v1",
+      api: "CHAT_COMPLETIONS",
+      route_kind: "DIRECT",
+      models: [
+        {
+          id: "test/model",
+          context_window_tokens: 8192,
+          maximum_output_tokens: 512,
+        },
+      ],
+    });
+    registration ??= {
+      ref: registrationRef,
+      version: 1,
+      providerId,
+      definitionKey,
+      registrationSha256: createHash("sha256")
+        .update(JSON.stringify(body))
+        .digest("hex"),
+      state: "SUBMITTED",
+      submittedAt: "2026-12-14T09:00:00Z",
+      updatedAt: "2026-12-14T09:00:00Z",
+    };
+    if (submissionKeys.length === 1) {
+      await route.abort("failed");
+      return;
+    }
+    await route.fulfill({ status: 201, json: { registration } });
+  });
+  await page.route("**/api/v1/provider-definitions?**", async (route) => {
+    if (
+      new URL(route.request().url()).searchParams.get("query") !== definitionKey
+    ) {
+      await route.fallback();
+      return;
+    }
+    await route.fulfill({
+      json: { items: installed.definition ? [installed.definition] : [] },
+    });
+  });
+  await page.route(
+    `**${registrationURL}/${registrationRef}/cancel`,
+    async (route) => {
+      expect(route.request().method()).toBe("POST");
+      expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+      cancellationConditions.push(route.request().headers()["if-match"]);
+      if (!registration) throw new Error("Registration receipt missing");
+      registration = { ...registration, state: "PUBLISHED", version: 2 };
+      await route.fulfill({
+        status: 412,
+        json: {
+          status: 412,
+          code: "VERSION_OR_STATE_CONFLICT",
+          retryable: true,
+        },
+      });
+    },
+  );
+  await page.goto("/e2e/fixtures/impact.html?kind=provider&realtime=1");
+  await page
+    .getByRole("button", { name: "Подготовить заявку на провайдера" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Заявка на новый маршрут провайдера",
+  });
+  await dialog.getByLabel("Постоянный ID провайдера").fill(providerId);
+  await dialog
+    .getByLabel("Базовый HTTPS-адрес API")
+    .fill("https://models.example.com/v1");
+  await dialog.getByLabel("Точный ID модели").fill("test/model");
+  await dialog.getByLabel("Размер контекста в токенах").fill("8192");
+  await dialog.getByLabel("Максимум токенов в ответе").fill("512");
+  await dialog.getByRole("button", { name: "Отправить заявку" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(submissionKeys).toEqual([expect.any(String), submissionKeys[0]]);
+  await page.reload();
+  await expect(
+    page.getByText("Ожидает решения оператора установки"),
+  ).toBeVisible();
+  await expect(page.getByText(registrationRef, { exact: true })).toBeVisible();
+  const cancel = page.getByRole("button", { name: "Отменить заявку" });
+  await expect(cancel).toBeVisible();
+  const verify = page.getByRole("button", {
+    name: "Проверить установленный маршрут",
+  });
+  await expect(verify).toHaveCount(0);
+  await cancel.click();
+  await expect(cancel).toHaveCount(0);
+  expect(cancellationConditions).toEqual(['"1"']);
+  if (!registration) throw new Error("Registration receipt missing");
+  await verify.click();
+  await expect(page.getByText("Маршрут пока не опубликован.")).toBeVisible();
+  const connect = page.getByRole("button", {
+    name: "Подключить аккаунт по заявке",
+  });
+  await expect(connect).toHaveCount(0);
+  installed.definition = {
+    key: definitionKey,
+    name: "Проверенный маршрут",
+    description: "",
+    authorizationMethods: ["API_KEY"],
+    modelIds: ["test/model"],
+    defaultModelId: "test/model",
+    available: true,
+    ready: false,
+    readinessBlockers: [],
+    registrationSha256: registration.registrationSha256,
+  };
+  await verify.click();
+  await connect.click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Добавить учётную запись" })
+      .getByText(definitionKey, { exact: true }),
+  ).toBeVisible();
   expect(fixture.failures).toEqual([]);
 });
 

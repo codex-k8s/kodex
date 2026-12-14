@@ -12,7 +12,7 @@ import { inspectSource } from "./application-source.mjs";
 import { validateRotationPolicy } from "./authority-rotation-transition.mjs";
 import { readAuthorityPolicyEnvironment, renderAuthorityPolicyEnvironment, verifyAuthorityPolicyEnvironmentReadback } from "./authority-policy-environment.mjs";
 import { telegramPolicyTransition } from './authority-telegram-transition.mjs';
-import { runtimeInspectionAuthorityTransition, runtimeWebReadAuthorityTransition, usesImmutableCatalogProjection, workChatAuthorityTransition } from './authority-work-chat-transition.mjs';
+import { runtimeInspectionAuthorityTransition, providerRouteRegistrationAuthorityTransition, runtimeWebReadAuthorityTransition, usesImmutableCatalogProjection, workChatAuthorityTransition } from './authority-work-chat-transition.mjs';
 import { catalogPolicyTransition, validateCatalogPolicy, isPortableAuthorityTransition, validateAuthorityPolicy, readAuthorityPrivateJSON, readCatalogTarget, catalogKubeconfig, verifyCatalogTransition, readCatalogMaintenance, verifyCatalogAdmission, openCatalogProjectionJournal, validateCatalogProjectionEvents, readAuthorityPrivateText, parseAuthorityPrivateJSON, writeAuthorityPrivatePlan } from './authority-catalog-transition.mjs';
 
 const namespace="kodex-system";
@@ -25,6 +25,7 @@ const immutableProjectionIssues={
   [workChatAuthorityTransition]:workChatProjectionIssue,
   [runtimeInspectionAuthorityTransition]:'2510',
   [runtimeWebReadAuthorityTransition]:'2514',
+  [providerRouteRegistrationAuthorityTransition]:'2512',
 };
 function requireValue(ok,code){if(!ok)throw new Error(code);}
 
@@ -315,7 +316,8 @@ async function catalogProjectionMain(command,options,{source,revision,kubeconfig
       acknowledged.get('CP_POINTER_CAS')===current.deployment.metadata.uid&&acknowledged.get('CREATE_PROJECTION')===projection.metadata.uid,'POLICY_PROJECTION_READBACK_MISMATCH');
     process.stdout.write(JSON.stringify({status:'APPLIED',target:'control-plane',policySHA256:plan.renderedPolicySHA256})+'\n');return;
   }
-  const confirmation=transitionProfile===runtimeWebReadAuthorityTransition?'APPLY-RUNTIME-WEB-READ-PROJECTION'
+  const confirmation=transitionProfile===providerRouteRegistrationAuthorityTransition?'APPLY-PROVIDER-ROUTE-REGISTRATION-PROJECTION'
+    :transitionProfile===runtimeWebReadAuthorityTransition?'APPLY-RUNTIME-WEB-READ-PROJECTION'
     :transitionProfile===runtimeInspectionAuthorityTransition?'APPLY-RUNTIME-INSPECTION-PROJECTION'
     :transitionProfile===workChatAuthorityTransition?'APPLY-WORK-CHAT-PROJECTION'
     :transitionProfile===telegramPolicyTransition?'APPLY-PORTABLE-TELEGRAM-PROJECTION':'APPLY-PORTABLE-CATALOG-PROJECTION';

@@ -1508,6 +1508,61 @@ paths:
                 },
             }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/provider-route-registrations:
+    get:
+      tags: [Agents]
+      operationId: listProviderRouteRegistrations
+      responses:
+        "200":
+          description: Недавние заявки организации, доступные управляющему подключениями
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items: { $ref: "#/components/schemas/ProviderRouteRegistration" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [Agents]
+      operationId: submitProviderRouteRegistration
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SubmitProviderRouteRegistration" }
+      responses:
+        "201":
+          description: Сохранена заявка для решения установочного оператора
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderRouteRegistrationReceipt" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/provider-route-registrations/{registrationRef}/cancel:
+    post:
+      tags: [Agents]
+      operationId: cancelProviderRouteRegistration
+      parameters:
+        - name: registrationRef
+          in: path
+          required: true
+          schema: { type: string, pattern: "^preg_[A-Za-z0-9_-]{24}$" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "200":
+          description: Отозвана указанная редакция ожидающей заявки
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderRouteRegistrationReceipt" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/model-discovery:
     get:
       tags: [Agents]
@@ -16249,6 +16304,74 @@ components:
             enum:
               [NONE, UNAVAILABLE, UNVERIFIED_SOURCE, AUTHORIZATION_REJECTED],
           }
+    ProviderRouteRegistrationReceipt:
+      type: object
+      required: [registration]
+      properties:
+        registration: { $ref: "#/components/schemas/ProviderRouteRegistration" }
+    ProviderRouteRegistration:
+      type: object
+      required:
+        [ref, providerId, definitionKey, registrationSha256, state, version, submittedAt, updatedAt]
+      properties:
+        ref: { type: string, pattern: "^preg_[A-Za-z0-9_-]{24}$" }
+        providerId: { type: string, maxLength: 63 }
+        definitionKey: { type: string, maxLength: 96 }
+        registrationSha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        state:
+          type: string
+          enum: [SUBMITTED, CANCELLED, APPROVED, APPLYING, PUBLISHED, DECLINED, RECONCILIATION_REQUIRED]
+        version: { type: integer, format: int64, minimum: 1 }
+        submittedAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        problemCode:
+          type: string
+          enum: [DECLINED_BY_OPERATOR, CATALOG_CHANGED, DEPLOYMENT_STATE_UNKNOWN, TLS_PROOF_FAILED]
+    SubmitProviderRouteRegistration:
+      type: object
+      additionalProperties: false
+      required: [schema, provider_id, base_url, api, route_kind, models]
+      properties:
+        schema:
+          type: string
+          enum: [kodex.model-provider-registration/v1]
+        provider_id: { type: string, maxLength: 63, pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" }
+        base_url: { type: string, minLength: 1, maxLength: 512 }
+        api:
+          type: string
+          enum: [CHAT_COMPLETIONS, RESPONSES, MESSAGES]
+        route_kind:
+          type: string
+          enum: [DIRECT, LITELLM, VLLM]
+        route_version: { type: string, minLength: 1, maxLength: 64 }
+        models:
+          type: array
+          minItems: 1
+          maxItems: 128
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, context_window_tokens, maximum_output_tokens]
+            properties:
+              id: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$" }
+              context_window_tokens: { type: integer, minimum: 1, maximum: 2000000 }
+              maximum_output_tokens: { type: integer, minimum: 1, maximum: 2000000 }
+              reasoning_effort:
+                type: object
+                additionalProperties: false
+                required: [allowed_efforts, default_effort]
+                properties:
+                  allowed_efforts:
+                    type: array
+                    minItems: 1
+                    maxItems: 7
+                    uniqueItems: true
+                    items: { $ref: "#/components/schemas/ProviderRegistrationReasoningEffort" }
+                  default_effort: { $ref: "#/components/schemas/ProviderRegistrationReasoningEffort" }
+              thinking_budget_tokens: { type: integer, minimum: 1024, maximum: 16000 }
+    ProviderRegistrationReasoningEffort:
+      type: string
+      enum: [none, minimal, low, medium, high, xhigh, max]
     ProviderDefinition:
       type: object
       additionalProperties: false

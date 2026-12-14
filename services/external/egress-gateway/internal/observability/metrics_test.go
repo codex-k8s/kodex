@@ -73,6 +73,46 @@ func TestConnectionUnknownLabelsRemainBounded(t *testing.T) {
 	}
 }
 
+// TestModelPOSTHTTPErrorsRemainBounded verifies the full HTTP code range against the fixed error metric vocabulary.
+// TestModelPOSTHTTPErrorsRemainBounded проверяет весь диапазон HTTP-кодов относительно закрытых меток счётчика ошибок.
+func TestModelPOSTHTTPErrorsRemainBounded(t *testing.T) {
+	metrics, registry := newTestMetrics(t)
+	for status := 0; status <= 999; status++ {
+		metrics.ModelPOSTHTTPError(status)
+	}
+	want := map[[2]string]float64{
+		{"4XX", "400"}: 1, {"4XX", "401"}: 1, {"4XX", "403"}: 1,
+		{"4XX", "404"}: 1, {"4XX", "408"}: 1, {"4XX", "409"}: 1,
+		{"4XX", "413"}: 1, {"4XX", "422"}: 1, {"4XX", "429"}: 1, {"4XX", "OTHER"}: 91,
+		{"5XX", "500"}: 1, {"5XX", "502"}: 1, {"5XX", "503"}: 1,
+		{"5XX", "504"}: 1, {"5XX", "OTHER"}: 96,
+	}
+	got := make(map[[2]string]float64)
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() != "kodex_egress_gateway_model_post_http_errors_total" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			labels := make(map[string]string, len(metric.GetLabel()))
+			for _, label := range metric.GetLabel() {
+				labels[label.GetName()] = label.GetValue()
+			}
+			if len(labels) != 2 || labels["status_class"] == "" || labels["code"] == "" {
+				t.Fatal("unexpected model POST HTTP error labels")
+			}
+			key := [2]string{labels["status_class"], labels["code"]}
+			got[key] = metric.GetCounter().GetValue()
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("model POST HTTP error counters = %v, want %v", got, want)
+	}
+}
+
 // newTestMetrics registers collectors in an isolated registry for each test.
 // newTestMetrics регистрирует коллекторы в отдельном реестре для каждого теста.
 func newTestMetrics(t *testing.T) (*Metrics, *prometheus.Registry) {

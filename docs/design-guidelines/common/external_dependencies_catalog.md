@@ -1,6 +1,6 @@
 ---
 status: approved
-updated: 2026-12-06
+updated: 2026-12-14
 ---
 
 # Каталог внешних зависимостей
@@ -65,6 +65,16 @@ lock-файлом; точный image — Dockerfile либо release lock.
 
 Go 1.26.11 включает исправление `GO-2026-6859`. [Бюллетень Go](https://pkg.go.dev/vuln/GO-2026-6859)
 
+Go 1.26.12 исправляет уязвимости стандартной библиотеки в `net/http` и
+`mime/multipart`. Исправления `GO-2026-7051` и `GO-2026-7052` в `golang.org/x/net`
+доступны с `v0.64.0`. OpenTelemetry SDK и Trace обновлены до `v1.47.0` для
+`GO-2026-6974`. Integration Gateway использует `autoexport v0.72.0`, совместимый
+со стабильным OpenTelemetry Logs API из `v1.47.0`. [История выпусков Go](https://go.dev/doc/devel/release) ·
+[GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051) ·
+[GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052) ·
+[GO-2026-6974](https://pkg.go.dev/vuln/GO-2026-6974) ·
+[Выпуск OpenTelemetry Go](https://github.com/open-telemetry/opentelemetry-go/releases/tag/v1.47.0)
+
 ## Agent runtime и role images
 
 | Tool | Active version/source | Scope |
@@ -72,7 +82,7 @@ Go 1.26.11 включает исправление `GO-2026-6859`. [Бюллет
 | `@openai/codex` | `0.153.4` | первый provider adapter через typed app-server contract, Astra и отдельные API capabilities #1100 |
 | `kodex-agent-runner` | текущий release digest | защищённый runtime ABI каждого role image |
 | Node.js | `24.22.1` | Codex/provider process и role tooling |
-| Go | `1.26.11` | runtime/toolchain для ролей, которым это разрешено recipe |
+| Go | `1.26.12` | runtime/toolchain для ролей, которым это разрешено recipe |
 | `git`, `gh`, browser, office/analysis CLI | только по role recipe | инструменты конкретной роли, не обязательный core набор |
 
 Обычный Agent запускается в exact promoted role image. Наличие GitHub,
@@ -108,7 +118,7 @@ direct-production prototype registry и hardcoded installation domain не вх�
 
 | Tool | Active version | Scope |
 |---|---:|---|
-| Go toolchain | `1.26.11` | format/build/test всех modules |
+| Go toolchain | `1.26.12` | format/build/test всех modules |
 | `buf` | `v1.71.0` | Proto lint/build/codegen |
 | `protoc-gen-go` | `v1.36.11` | Go Proto messages |
 | `protoc-gen-go-grpc` | `v1.6.2` | Go gRPC clients/servers |

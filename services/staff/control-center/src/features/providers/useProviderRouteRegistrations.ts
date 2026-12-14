@@ -1,0 +1,135 @@
+import { onScopeDispose, ref, shallowRef, watch } from "vue";
+import { idempotencyKey } from "@/shared/api/mutation";
+import { asProblem, type AppProblem } from "@/shared/api/problem";
+import {
+  cancelProviderRouteRegistration,
+  listProviderRouteRegistrations,
+} from "./route-registration-api";
+import type { ProviderRouteRegistration } from "./route-registration";
+
+export function useProviderRouteRegistrations(
+  owner: () => string,
+  enabled: () => boolean,
+) {
+  const items = shallowRef<ProviderRouteRegistration[]>([]);
+  const loading = ref(false);
+  const problem = shallowRef<AppProblem>();
+  const cancelProblem = shallowRef<AppProblem>();
+  const cancellingRef = ref<string>();
+  let listRequest: AbortController | undefined;
+  let cancelRequest: AbortController | undefined;
+  let cancelAttempt: { ref: string; version: number; key: string } | undefined;
+
+  function invalidateListing(): void {
+    listRequest?.abort();
+    listRequest = undefined;
+    loading.value = false;
+  }
+
+  function reset(): void {
+    invalidateListing();
+    cancelRequest?.abort();
+    cancelRequest = undefined;
+    cancelAttempt = undefined;
+    items.value = [];
+    problem.value = undefined;
+    cancelProblem.value = undefined;
+    cancellingRef.value = undefined;
+  }
+
+  async function refresh(): Promise<void> {
+    if (!enabled() || listRequest) return;
+    const request = new AbortController();
+    listRequest = request;
+    loading.value = true;
+    problem.value = undefined;
+    try {
+      const readback = await listProviderRouteRegistrations(request.signal);
+      if (listRequest === request) items.value = readback;
+    } catch (error) {
+      if (listRequest === request) {
+        const failure = asProblem(error);
+        if (failure.status === 401 || failure.status === 403) items.value = [];
+        problem.value = failure;
+      }
+    } finally {
+      if (listRequest === request) invalidateListing();
+    }
+  }
+
+  function accept(item: ProviderRouteRegistration): void {
+    if (!enabled()) return;
+    invalidateListing();
+    const current = items.value.find((known) => known.ref === item.ref);
+    if (!current) items.value = [item, ...items.value];
+    else if (item.version >= current.version)
+      items.value = items.value.map((known) =>
+        known.ref === item.ref ? item : known,
+      );
+  }
+
+  async function cancel(item: ProviderRouteRegistration): Promise<void> {
+    if (
+      !enabled() ||
+      cancelRequest ||
+      item.state !== "SUBMITTED" ||
+      !items.value.includes(item)
+    )
+      return;
+    const request = new AbortController();
+    cancelRequest = request;
+    cancellingRef.value = item.ref;
+    cancelProblem.value = undefined;
+    try {
+      if (
+        cancelAttempt?.ref !== item.ref ||
+        cancelAttempt.version !== item.version
+      )
+        cancelAttempt = {
+          ref: item.ref,
+          version: item.version,
+          key: idempotencyKey(),
+        };
+      const cancelled = await cancelProviderRouteRegistration(
+        item,
+        cancelAttempt.key,
+        request.signal,
+      );
+      if (cancelRequest !== request) return;
+      cancelAttempt = undefined;
+      accept(cancelled);
+    } catch (error) {
+      if (cancelRequest !== request) return;
+      cancelProblem.value = asProblem(error);
+      // Применение решения оператора могло опередить отмену.
+      invalidateListing();
+      void refresh();
+    } finally {
+      if (cancelRequest === request) {
+        cancelRequest = undefined;
+        cancellingRef.value = undefined;
+      }
+    }
+  }
+
+  watch(
+    [owner, enabled],
+    () => {
+      reset();
+      void refresh();
+    },
+    { immediate: true, flush: "sync" },
+  );
+  onScopeDispose(reset);
+
+  return {
+    items,
+    loading,
+    problem,
+    cancelProblem,
+    cancellingRef,
+    refresh,
+    accept,
+    cancel,
+  };
+}

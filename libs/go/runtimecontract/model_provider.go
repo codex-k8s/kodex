@@ -105,22 +105,42 @@ func DecodeModelProviderConfiguration(raw []byte) (ModelProviderConfiguration, e
 // Validate проверяет закреплённый engine, exact HTTPS authority, адресные pins и bounded aliases.
 // DNS lookup не выполняется; wildcard destination, secret и заголовки вызывающего не принимаются.
 func (config ModelProviderConfiguration) Validate() error {
-	if !validModelProviderAPI(config.API) || !validModelRouteKind(config.RouteKind, config.RouteVersion) {
-		return ErrModelProviderConfiguration
-	}
 	if config.Schema != ModelProviderConfigurationSchema || config.ManagedBy != "git" ||
 		len(config.SourceRevision) != 40 || !lowerHex(config.SourceRevision) ||
 		config.Engine != "opencode" || config.EngineVersion != OpenCodeVersion || config.ToolMode != "managed_mcp" ||
+		!ValidOperatorAddressPins(config.AddressCIDRs) {
+		return ErrModelProviderConfiguration
+	}
+	return config.validateDefinition()
+}
+
+// ValidateRegistrationFields checks the fields that a user may propose before installation authority
+// selects address pins, verifies TLS and publishes a catalog. Callers must still use Validate for
+// installed descriptors, and must independently authorize admission to the installation.
+// ValidateRegistrationFields проверяет поля, которые пользователь может предложить до выбора
+// адресов, проверки TLS и публикации каталога оператором. Установленный дескриптор проходит Validate,
+// а разрешение на установку проверяется отдельно.
+func (config ModelProviderConfiguration) ValidateRegistrationFields() error {
+	if config.API == "" || config.RouteKind == "" || !strings.HasPrefix(config.BaseURL, "https://") ||
+		(config.RouteKind == "DIRECT" && config.RouteVersion != "") {
+		return ErrModelProviderConfiguration
+	}
+	if _, err := ParseRuntimeWebReadURL(config.BaseURL); err != nil {
+		return ErrModelProviderConfiguration
+	}
+	return config.validateDefinition()
+}
+
+// validateDefinition shares bounded provider, transport and model semantics across installed and proposed routes.
+// validateDefinition задаёт общие пределы провайдера, транспорта и моделей для установленных маршрутов и заявок.
+func (config ModelProviderConfiguration) validateDefinition() error {
+	if !validModelProviderAPI(config.API) || !validModelRouteKind(config.RouteKind, config.RouteVersion) ||
 		!ValidDNSLabel(config.ProviderID) || len(config.ProviderID) > 63 ||
-		len(config.AddressCIDRs) < 1 || len(config.AddressCIDRs) > 32 ||
 		len(config.Models) < 1 || len(config.Models) > 128 {
 		return ErrModelProviderConfiguration
 	}
 	if _, err := modelProviderEndpoint(config.BaseURL); err != nil {
 		return err
-	}
-	if !ValidOperatorAddressPins(config.AddressCIDRs) {
-		return ErrModelProviderConfiguration
 	}
 	models := map[string]bool{}
 	for _, model := range config.Models {

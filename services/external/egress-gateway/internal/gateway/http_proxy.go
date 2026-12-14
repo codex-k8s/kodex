@@ -313,6 +313,9 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 		server.metrics.Connection("failed", "proxy", "upstream")
 		return
 	}
+	if modelPOST {
+		server.metrics.ModelPOSTHTTPError(response.StatusCode)
+	}
 	responsesDiagnostic.upstream(response.StatusCode, nil, false)
 	if route != "" {
 		log.Printf(runtimeProxyProviderDiscoveryLog, route, "UPSTREAM", "RESPONSE", providerDiscoveryStatusClass(response.StatusCode), "NONE")

@@ -24,19 +24,19 @@ const (
 
 // Defines values for AccessBindingManagementKind.
 const (
-	DIRECT             AccessBindingManagementKind = "DIRECT"
-	PLATFORMMEMBERSHIP AccessBindingManagementKind = "PLATFORM_MEMBERSHIP"
-	PROJECTMEMBERSHIP  AccessBindingManagementKind = "PROJECT_MEMBERSHIP"
+	AccessBindingManagementKindDIRECT             AccessBindingManagementKind = "DIRECT"
+	AccessBindingManagementKindPLATFORMMEMBERSHIP AccessBindingManagementKind = "PLATFORM_MEMBERSHIP"
+	AccessBindingManagementKindPROJECTMEMBERSHIP  AccessBindingManagementKind = "PROJECT_MEMBERSHIP"
 )
 
 // Valid indicates whether the value is a known member of the AccessBindingManagementKind enum.
 func (e AccessBindingManagementKind) Valid() bool {
 	switch e {
-	case DIRECT:
+	case AccessBindingManagementKindDIRECT:
 		return true
-	case PLATFORMMEMBERSHIP:
+	case AccessBindingManagementKindPLATFORMMEMBERSHIP:
 		return true
-	case PROJECTMEMBERSHIP:
+	case AccessBindingManagementKindPROJECTMEMBERSHIP:
 		return true
 	default:
 		return false
@@ -8254,6 +8254,96 @@ func (e ProviderModelOfferSpecTools) Valid() bool {
 	}
 }
 
+// Defines values for ProviderRegistrationReasoningEffort.
+const (
+	High    ProviderRegistrationReasoningEffort = "high"
+	Low     ProviderRegistrationReasoningEffort = "low"
+	Max     ProviderRegistrationReasoningEffort = "max"
+	Medium  ProviderRegistrationReasoningEffort = "medium"
+	Minimal ProviderRegistrationReasoningEffort = "minimal"
+	None    ProviderRegistrationReasoningEffort = "none"
+	Xhigh   ProviderRegistrationReasoningEffort = "xhigh"
+)
+
+// Valid indicates whether the value is a known member of the ProviderRegistrationReasoningEffort enum.
+func (e ProviderRegistrationReasoningEffort) Valid() bool {
+	switch e {
+	case High:
+		return true
+	case Low:
+		return true
+	case Max:
+		return true
+	case Medium:
+		return true
+	case Minimal:
+		return true
+	case None:
+		return true
+	case Xhigh:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderRouteRegistrationProblemCode.
+const (
+	CATALOGCHANGED         ProviderRouteRegistrationProblemCode = "CATALOG_CHANGED"
+	DECLINEDBYOPERATOR     ProviderRouteRegistrationProblemCode = "DECLINED_BY_OPERATOR"
+	DEPLOYMENTSTATEUNKNOWN ProviderRouteRegistrationProblemCode = "DEPLOYMENT_STATE_UNKNOWN"
+	TLSPROOFFAILED         ProviderRouteRegistrationProblemCode = "TLS_PROOF_FAILED"
+)
+
+// Valid indicates whether the value is a known member of the ProviderRouteRegistrationProblemCode enum.
+func (e ProviderRouteRegistrationProblemCode) Valid() bool {
+	switch e {
+	case CATALOGCHANGED:
+		return true
+	case DECLINEDBYOPERATOR:
+		return true
+	case DEPLOYMENTSTATEUNKNOWN:
+		return true
+	case TLSPROOFFAILED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderRouteRegistrationState.
+const (
+	ProviderRouteRegistrationStateAPPLYING               ProviderRouteRegistrationState = "APPLYING"
+	ProviderRouteRegistrationStateAPPROVED               ProviderRouteRegistrationState = "APPROVED"
+	ProviderRouteRegistrationStateCANCELLED              ProviderRouteRegistrationState = "CANCELLED"
+	ProviderRouteRegistrationStateDECLINED               ProviderRouteRegistrationState = "DECLINED"
+	ProviderRouteRegistrationStatePUBLISHED              ProviderRouteRegistrationState = "PUBLISHED"
+	ProviderRouteRegistrationStateRECONCILIATIONREQUIRED ProviderRouteRegistrationState = "RECONCILIATION_REQUIRED"
+	ProviderRouteRegistrationStateSUBMITTED              ProviderRouteRegistrationState = "SUBMITTED"
+)
+
+// Valid indicates whether the value is a known member of the ProviderRouteRegistrationState enum.
+func (e ProviderRouteRegistrationState) Valid() bool {
+	switch e {
+	case ProviderRouteRegistrationStateAPPLYING:
+		return true
+	case ProviderRouteRegistrationStateAPPROVED:
+		return true
+	case ProviderRouteRegistrationStateCANCELLED:
+		return true
+	case ProviderRouteRegistrationStateDECLINED:
+		return true
+	case ProviderRouteRegistrationStatePUBLISHED:
+		return true
+	case ProviderRouteRegistrationStateRECONCILIATIONREQUIRED:
+		return true
+	case ProviderRouteRegistrationStateSUBMITTED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProviderUsageDimensionReason.
 const (
 	ProviderUsageDimensionReasonACCOUNTDISABLED              ProviderUsageDimensionReason = "ACCOUNT_DISABLED"
@@ -11467,6 +11557,63 @@ func (e SpeechTranscriptionReceiptCompletedStage) Valid() bool {
 	}
 }
 
+// Defines values for SubmitProviderRouteRegistrationApi.
+const (
+	CHATCOMPLETIONS SubmitProviderRouteRegistrationApi = "CHAT_COMPLETIONS"
+	MESSAGES        SubmitProviderRouteRegistrationApi = "MESSAGES"
+	RESPONSES       SubmitProviderRouteRegistrationApi = "RESPONSES"
+)
+
+// Valid indicates whether the value is a known member of the SubmitProviderRouteRegistrationApi enum.
+func (e SubmitProviderRouteRegistrationApi) Valid() bool {
+	switch e {
+	case CHATCOMPLETIONS:
+		return true
+	case MESSAGES:
+		return true
+	case RESPONSES:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SubmitProviderRouteRegistrationRouteKind.
+const (
+	SubmitProviderRouteRegistrationRouteKindDIRECT  SubmitProviderRouteRegistrationRouteKind = "DIRECT"
+	SubmitProviderRouteRegistrationRouteKindLITELLM SubmitProviderRouteRegistrationRouteKind = "LITELLM"
+	SubmitProviderRouteRegistrationRouteKindVLLM    SubmitProviderRouteRegistrationRouteKind = "VLLM"
+)
+
+// Valid indicates whether the value is a known member of the SubmitProviderRouteRegistrationRouteKind enum.
+func (e SubmitProviderRouteRegistrationRouteKind) Valid() bool {
+	switch e {
+	case SubmitProviderRouteRegistrationRouteKindDIRECT:
+		return true
+	case SubmitProviderRouteRegistrationRouteKindLITELLM:
+		return true
+	case SubmitProviderRouteRegistrationRouteKindVLLM:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SubmitProviderRouteRegistrationSchema.
+const (
+	KodexModelProviderRegistrationv1 SubmitProviderRouteRegistrationSchema = "kodex.model-provider-registration/v1"
+)
+
+// Valid indicates whether the value is a known member of the SubmitProviderRouteRegistrationSchema enum.
+func (e SubmitProviderRouteRegistrationSchema) Valid() bool {
+	switch e {
+	case KodexModelProviderRegistrationv1:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SystemAssistantRemovable.
 const (
 	SystemAssistantRemovableFalse SystemAssistantRemovable = false
@@ -14067,16 +14214,16 @@ func (e ListVFSNodesParamsLifecycleState) Valid() bool {
 
 // Defines values for SearchVFSParamsLifecycleState.
 const (
-	SearchVFSParamsLifecycleStateACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
-	SearchVFSParamsLifecycleStateDELETED SearchVFSParamsLifecycleState = "DELETED"
+	ACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
+	DELETED SearchVFSParamsLifecycleState = "DELETED"
 )
 
 // Valid indicates whether the value is a known member of the SearchVFSParamsLifecycleState enum.
 func (e SearchVFSParamsLifecycleState) Valid() bool {
 	switch e {
-	case SearchVFSParamsLifecycleStateACTIVE:
+	case ACTIVE:
 		return true
-	case SearchVFSParamsLifecycleStateDELETED:
+	case DELETED:
 		return true
 	default:
 		return false
@@ -19230,6 +19377,33 @@ type ProviderModelOfferUpdate struct {
 	Spec     ProviderModelOfferSpec `json:"spec"`
 }
 
+// ProviderRegistrationReasoningEffort defines model for ProviderRegistrationReasoningEffort.
+type ProviderRegistrationReasoningEffort string
+
+// ProviderRouteRegistration defines model for ProviderRouteRegistration.
+type ProviderRouteRegistration struct {
+	DefinitionKey      string                                `json:"definitionKey"`
+	ProblemCode        *ProviderRouteRegistrationProblemCode `json:"problemCode,omitempty"`
+	ProviderId         string                                `json:"providerId"`
+	Ref                string                                `json:"ref"`
+	RegistrationSha256 string                                `json:"registrationSha256"`
+	State              ProviderRouteRegistrationState        `json:"state"`
+	SubmittedAt        time.Time                             `json:"submittedAt"`
+	UpdatedAt          time.Time                             `json:"updatedAt"`
+	Version            int64                                 `json:"version"`
+}
+
+// ProviderRouteRegistrationProblemCode defines model for ProviderRouteRegistration.ProblemCode.
+type ProviderRouteRegistrationProblemCode string
+
+// ProviderRouteRegistrationState defines model for ProviderRouteRegistration.State.
+type ProviderRouteRegistrationState string
+
+// ProviderRouteRegistrationReceipt defines model for ProviderRouteRegistrationReceipt.
+type ProviderRouteRegistrationReceipt struct {
+	Registration ProviderRouteRegistration `json:"registration"`
+}
+
 // ProviderUsageDimension defines model for ProviderUsageDimension.
 type ProviderUsageDimension struct {
 	Reason      ProviderUsageDimensionReason      `json:"reason"`
@@ -21412,6 +21586,35 @@ type SpeechTranscriptionReceipt struct {
 
 // SpeechTranscriptionReceiptCompletedStage defines model for SpeechTranscriptionReceipt.CompletedStage.
 type SpeechTranscriptionReceiptCompletedStage string
+
+// SubmitProviderRouteRegistration defines model for SubmitProviderRouteRegistration.
+type SubmitProviderRouteRegistration struct {
+	Api     SubmitProviderRouteRegistrationApi `json:"api"`
+	BaseUrl string                             `json:"base_url"`
+	Models  []struct {
+		ContextWindowTokens int    `json:"context_window_tokens"`
+		Id                  string `json:"id"`
+		MaximumOutputTokens int    `json:"maximum_output_tokens"`
+		ReasoningEffort     *struct {
+			AllowedEfforts []ProviderRegistrationReasoningEffort `json:"allowed_efforts"`
+			DefaultEffort  ProviderRegistrationReasoningEffort   `json:"default_effort"`
+		} `json:"reasoning_effort,omitempty"`
+		ThinkingBudgetTokens *int `json:"thinking_budget_tokens,omitempty"`
+	} `json:"models"`
+	ProviderId   string                                   `json:"provider_id"`
+	RouteKind    SubmitProviderRouteRegistrationRouteKind `json:"route_kind"`
+	RouteVersion *string                                  `json:"route_version,omitempty"`
+	Schema       SubmitProviderRouteRegistrationSchema    `json:"schema"`
+}
+
+// SubmitProviderRouteRegistrationApi defines model for SubmitProviderRouteRegistration.Api.
+type SubmitProviderRouteRegistrationApi string
+
+// SubmitProviderRouteRegistrationRouteKind defines model for SubmitProviderRouteRegistration.RouteKind.
+type SubmitProviderRouteRegistrationRouteKind string
+
+// SubmitProviderRouteRegistrationSchema defines model for SubmitProviderRouteRegistration.Schema.
+type SubmitProviderRouteRegistrationSchema string
 
 // SystemAssistant defines model for SystemAssistant.
 type SystemAssistant struct {
@@ -24551,6 +24754,19 @@ type ListProviderDefinitionsParams struct {
 	PageToken *PageToken `form:"pageToken,omitempty" json:"pageToken,omitempty"`
 }
 
+// SubmitProviderRouteRegistrationParams defines parameters for SubmitProviderRouteRegistration.
+type SubmitProviderRouteRegistrationParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// CancelProviderRouteRegistrationParams defines parameters for CancelProviderRouteRegistration.
+type CancelProviderRouteRegistrationParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
 // GetRevisionImpactPlanParams defines parameters for GetRevisionImpactPlan.
 type GetRevisionImpactPlanParams struct {
 	Query     *string    `form:"query,omitempty" json:"query,omitempty"`
@@ -25675,6 +25891,9 @@ type CancelProviderAccountQueuedWorkJSONRequestBody = ProviderAccountQueuedWorkC
 
 // VerifyProviderAccountAuthorizationJSONRequestBody defines body for VerifyProviderAccountAuthorization for application/json ContentType.
 type VerifyProviderAccountAuthorizationJSONRequestBody VerifyProviderAccountAuthorizationJSONBody
+
+// SubmitProviderRouteRegistrationJSONRequestBody defines body for SubmitProviderRouteRegistration for application/json ContentType.
+type SubmitProviderRouteRegistrationJSONRequestBody = SubmitProviderRouteRegistration
 
 // CopyRoleImageConfigurationJSONRequestBody defines body for CopyRoleImageConfiguration for application/json ContentType.
 type CopyRoleImageConfigurationJSONRequestBody = RoleImageConfigurationCopyInput
@@ -28256,6 +28475,15 @@ type ServerInterface interface {
 
 	// (GET /api/v1/provider-definitions)
 	ListProviderDefinitions(w http.ResponseWriter, r *http.Request, params ListProviderDefinitionsParams)
+
+	// (GET /api/v1/provider-route-registrations)
+	ListProviderRouteRegistrations(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/provider-route-registrations)
+	SubmitProviderRouteRegistration(w http.ResponseWriter, r *http.Request, params SubmitProviderRouteRegistrationParams)
+
+	// (POST /api/v1/provider-route-registrations/{registrationRef}/cancel)
+	CancelProviderRouteRegistration(w http.ResponseWriter, r *http.Request, registrationRef string, params CancelProviderRouteRegistrationParams)
 
 	// (GET /api/v1/revision-impact-plans/{planRef})
 	GetRevisionImpactPlan(w http.ResponseWriter, r *http.Request, planRef OpaqueRef, params GetRevisionImpactPlanParams)
@@ -54979,6 +55207,206 @@ func (siw *ServerInterfaceWrapper) ListProviderDefinitions(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// ListProviderRouteRegistrations operation middleware
+func (siw *ServerInterfaceWrapper) ListProviderRouteRegistrations(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProviderRouteRegistrations(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SubmitProviderRouteRegistration operation middleware
+func (siw *ServerInterfaceWrapper) SubmitProviderRouteRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SubmitProviderRouteRegistrationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SubmitProviderRouteRegistration(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelProviderRouteRegistration operation middleware
+func (siw *ServerInterfaceWrapper) CancelProviderRouteRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "registrationRef" -------------
+	var registrationRef string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "registrationRef", r.PathValue("registrationRef"), &registrationRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "registrationRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CancelProviderRouteRegistrationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelProviderRouteRegistration(w, r, registrationRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetRevisionImpactPlan operation middleware
 func (siw *ServerInterfaceWrapper) GetRevisionImpactPlan(w http.ResponseWriter, r *http.Request) {
 
@@ -64787,6 +65215,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/provider-accounts/{providerAccountRef}/revocation", wrapper.RevokeProviderAccount)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/provider-accounts/{providerAccountRef}/verification", wrapper.VerifyProviderAccountAuthorization)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/provider-definitions", wrapper.ListProviderDefinitions)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/provider-route-registrations", wrapper.ListProviderRouteRegistrations)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/provider-route-registrations", wrapper.SubmitProviderRouteRegistration)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/provider-route-registrations/{registrationRef}/cancel", wrapper.CancelProviderRouteRegistration)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/revision-impact-plans/{planRef}", wrapper.GetRevisionImpactPlan)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/role-environments", wrapper.ListRoleEnvironments)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/role-image-configurations/copies", wrapper.CopyRoleImageConfiguration)

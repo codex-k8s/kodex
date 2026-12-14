@@ -323,7 +323,7 @@ def check_installation(path, context, kubeconfig=None):
     require_isolated_base(live)
 
 
-def render(config, path, default_model):
+def render(config, path, default_model, *, preserve_catalog_volume_mode=False):
     """Подключает один каталог к точным потребителям поверх готовой базовой политики."""
     if default_model and default_model != config['default_model']:
         raise ValueError()
@@ -373,8 +373,18 @@ def render(config, path, default_model):
         container['env'] = upsert_named(container.get('env', []), entries, before=native_env)
         mount = {'name': 'model-provider', 'mountPath': CATALOG_MOUNT_PATH, 'readOnly': True}
         container['volumeMounts'] = upsert_named(container.get('volumeMounts', []), {'model-provider': mount}, before=native_volume)
+        volumes = pod.get('volumes', [])
         volume = {'name': 'model-provider', 'configMap': {'name': name, 'defaultMode': 0o444}}
-        pod['volumes'] = upsert_named(pod.get('volumes', []), {'model-provider': volume}, before=native_volume)
+        if preserve_catalog_volume_mode:
+            # Штатный patch установленного каталога меняет имя ConfigMap по
+            # прежнему индексу. Kubernetes сохраняет режим уже принятого тома.
+            previous = [item for item in volumes if item['name'] == 'model-provider']
+            if (len(previous) != 1 or set(previous[0]) != {'name', 'configMap'} or
+                    not isinstance(previous[0]['configMap'], dict) or
+                    not {'name'} <= previous[0]['configMap'].keys() <= {'name', 'defaultMode'}):
+                raise ValueError('exact installed model provider volume required')
+            volume['configMap'] = {**previous[0]['configMap'], 'name': name}
+        pod['volumes'] = upsert_named(volumes, {'model-provider': volume}, before=native_volume)
     target.write_text(yaml.safe_dump_all(resources, sort_keys=False))
 
 

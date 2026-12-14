@@ -62,7 +62,7 @@ jq -e '
     "platform.provider-credentials.readiness.check"
   ];
   .v == 1 and .policy.default_decision == "DENY" and
-  .policy_revision == 124 and .policy.authority_abi_version == 2 and
+  .policy_revision == 125 and .policy.authority_abi_version == 2 and
   ([
     .policy.operation_bindings[] |
     select(.full_method | startswith("/controlplane.v1.PersonalEmailMailboxService/"))
@@ -693,7 +693,7 @@ runtime_web_read_candidate="$temporary_directory/authority-policy-124.json"
 (
   cd -- "$repository_root/libs/go/controlplaneclient"
   env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$runtime_web_read_candidate" \
-    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+    --policy-revision 124 --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
 )
 jq -e --slurpfile predecessor "$runtime_inspection_candidate" '
   "platform.runtime.web-read.authorize" as $operation |
@@ -711,6 +711,30 @@ jq -e --slurpfile predecessor "$runtime_inspection_candidate" '
     .policy.operation_bindings |= map(select(.operation_id != $operation)) |
     .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. != $operation))) == $predecessor[0])
 ' "$runtime_web_read_candidate" >/dev/null || fail 'runtime web read policy changes a predecessor binding'
-cmp -s "$runtime_web_read_candidate" "$canonical" || fail 'generated revision 124 differs from the canonical publisher file'
+provider_registration_candidate="$temporary_directory/authority-policy-125.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$provider_registration_candidate" \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$runtime_web_read_candidate" '
+  {
+    "platform.command.provider-route-registrations.cancel": ["REQUIRED", "REQUIRED", "REQUIRED"],
+    "platform.command.provider-route-registrations.submit": ["FORBIDDEN", "FORBIDDEN", "REQUIRED"],
+    "platform.query.provider-route-registrations.list": ["FORBIDDEN", "FORBIDDEN", "FORBIDDEN"]
+  } as $operations |
+  .policy_revision == 125 and
+  ([.policy.operation_bindings[] | select($operations[.operation_id] != null)] as $registrations |
+    ($registrations | length) == 3 and all($registrations[]; .operation_id as $id |
+      .caller_workload_id == "control-api-gateway" and .target_workload_id == "control-plane" and
+      .authority_proof_producer_id == "control-plane.oidc" and .permission == $id and
+      .authority_sources == ["OIDC_SESSION", "DOMAIN_STATE"] and .project_required == false and
+      .request_profile.mode == "UNARY_PROTO_SHA256" and .request_profile.attempt == "FORBIDDEN" and
+      [.request_profile.resource, .request_profile.version, .request_profile.idempotency] == $operations[$id])) and
+  ((.policy_revision = 124 |
+    .policy.operation_bindings |= map(select($operations[.operation_id] == null)) |
+    .policy.authority_proof_producers[].allowed_operation_ids |= map(select($operations[.] == null))) == $predecessor[0])
+' "$provider_registration_candidate" >/dev/null || fail 'provider route registration policy changes a predecessor binding'
+cmp -s "$provider_registration_candidate" "$canonical" || fail 'generated revision 125 differs from the canonical publisher file'
 
 printf 'Authority policy codegen tests passed\n'

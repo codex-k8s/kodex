@@ -212,6 +212,12 @@ PROVIDER_ACCOUNT_CREATED:
   other: Model account created
 PROVIDER_ACCOUNT_UPDATED:
   other: Model account updated
+MODEL_PROVIDER_ROUTE_REGISTRATION_SUBMITTED:
+  other: "Model provider route request submitted"
+MODEL_PROVIDER_ROUTE_REGISTRATION_CANCELLED:
+  other: "Model provider route request withdrawn"
+MODEL_PROVIDER_ROUTE_INSTALLATION_TRANSITIONED:
+  other: "Model provider route rollout status updated"
 PROVIDER_MODEL_OFFER_REVISION:
   other: Model offer revision saved
 AGENT_AVATAR_UPDATED:

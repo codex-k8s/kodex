@@ -1,6 +1,6 @@
 # syntax=docker.io/docker/dockerfile:1.19.0@sha256:b6afd42430b15f2d2a4c5a02b919e98a525b785b1aaff16747d2f623364e39b6
 
-FROM docker.io/library/golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
+FROM docker.io/library/golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef AS build
 ENV GOTOOLCHAIN=local
 ARG VERSION=dev
 WORKDIR /workspace
@@ -28,7 +28,7 @@ COPY libs/go/serviceruntime/ libs/go/serviceruntime/
 COPY libs/go/securefile/ libs/go/securefile/
 COPY services/jobs/automation-scheduler/ services/jobs/automation-scheduler/
 WORKDIR /workspace/services/jobs/automation-scheduler
-RUN test "$(go env GOVERSION)" = "go1.26.11"
+RUN test "$(go env GOVERSION)" = "go1.26.12"
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false \
     -ldflags="-s -w -X main.version=${VERSION}" \
     -o /out/automation-scheduler ./cmd/automation-scheduler

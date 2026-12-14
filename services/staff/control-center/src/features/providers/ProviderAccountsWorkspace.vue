@@ -61,6 +61,10 @@ import ProviderAccountLifecyclePanel from "./ProviderAccountLifecyclePanel.vue";
 import ProviderLifecycleRecovery from "./ProviderLifecycleRecovery.vue";
 import ProviderModelOffersPanel from "./ProviderModelOffersPanel.vue";
 import ProviderRegistrationDialog from "./ProviderRegistrationDialog.vue";
+import ProviderRouteRegistrationsPanel from "./ProviderRouteRegistrationsPanel.vue";
+import type { ProviderRouteRegistration } from "./route-registration";
+import { submitProviderRouteRegistration } from "./route-registration-api";
+import { useProviderRouteRegistrations } from "./useProviderRouteRegistrations";
 import {
   decodeProviderRegistrationReference,
   providerRegistrationDefinitionKey,
@@ -271,28 +275,62 @@ const savedRegistration = useTabValue<ProviderRegistrationReference | null>(
   null,
   decodeProviderRegistrationReference,
 );
+const routeRegistrations = useProviderRouteRegistrations(
+  () => registrationOwner.value,
+  () => canPrepareRegistration.value,
+);
+const {
+  items: submittedRegistrations,
+  loading: registrationListLoading,
+  problem: registrationListProblem,
+  cancellingRef: cancellingRegistrationRef,
+  cancelProblem: registrationCancelProblem,
+} = routeRegistrations;
+const selectedRouteRegistration = shallowRef<{
+  ref: string;
+  version: number;
+  reference: ProviderRegistrationReference;
+}>();
+const publicationReference = computed(() => {
+  const selected = selectedRouteRegistration.value;
+  return selected &&
+    submittedRegistrations.value.some(
+      (item) =>
+        item.ref === selected.ref &&
+        item.version === selected.version &&
+        item.state === "PUBLISHED" &&
+        item.registrationSha256 === selected.reference.sha256,
+    )
+    ? selected.reference
+    : savedRegistration.value;
+});
 const registrationStatus = shallowRef<ProviderRegistrationPublication>();
 const registrationCheckButton = ref<HTMLButtonElement>();
 const registrationChecking = ref(false);
 const registrationExporting = ref(false);
 const registrationExportFailed = ref(false);
+const registrationSubmitting = ref(false);
+const registrationSubmitProblem = shallowRef<AppProblem>();
 const lockedRegistration = shallowRef<{
   reference: ProviderRegistrationReference;
   definition: ProviderDefinition;
 }>();
 let registrationRead: AbortController | undefined;
 let registrationExport: AbortController | undefined;
+let registrationSubmit: AbortController | undefined;
+let registrationSubmitAttempt: { sha256: string; key: string } | undefined;
 let createGeneration = 0;
 let registrationCreateAttempt: { name: string; key: string } | undefined;
 watch(
   [registrationOwner, canPrepareRegistration],
   () => {
     closeRegistration();
+    selectedRouteRegistration.value = undefined;
     resetRegistrationPublication();
   },
   { flush: "sync" },
 );
-watch(savedRegistration, resetRegistrationPublication, { flush: "sync" });
+watch(publicationReference, resetRegistrationPublication, { flush: "sync" });
 
 function openRegistration(model?: ModelDiscoveryModel): void {
   if (!canPrepareRegistration.value) return;
@@ -305,6 +343,11 @@ function closeRegistration(): void {
   registrationExport = undefined;
   registrationExporting.value = false;
   registrationExportFailed.value = false;
+  registrationSubmit?.abort();
+  registrationSubmit = undefined;
+  registrationSubmitAttempt = undefined;
+  registrationSubmitting.value = false;
+  registrationSubmitProblem.value = undefined;
   registrationOpen.value = false;
   registrationModel.value = undefined;
 }
@@ -338,6 +381,7 @@ async function exportRegistration(
     if (!isCurrent()) return;
     const { body, name } = providerRegistrationFile(registration);
     downloadBlob(body, name);
+    selectedRouteRegistration.value = undefined;
     savedRegistration.value = reference;
   } catch {
     if (isCurrent()) registrationExportFailed.value = true;
@@ -349,8 +393,74 @@ async function exportRegistration(
   }
 }
 
+async function submitRegistration(
+  registration: ProviderRegistration,
+): Promise<void> {
+  if (
+    !registrationOpen.value ||
+    !canPrepareRegistration.value ||
+    registrationSubmitting.value ||
+    registrationExporting.value
+  )
+    return;
+  const controller = new AbortController();
+  const owner = registrationOwner.value;
+  const isCurrent = () =>
+    registrationSubmit === controller &&
+    canPrepareRegistration.value &&
+    registrationOwner.value === owner;
+  registrationSubmit = controller;
+  registrationSubmitting.value = true;
+  registrationSubmitProblem.value = undefined;
+  try {
+    const reference = await providerRegistrationReference(registration);
+    if (!isCurrent()) return;
+    if (registrationSubmitAttempt?.sha256 !== reference.sha256)
+      registrationSubmitAttempt = {
+        sha256: reference.sha256,
+        key: idempotencyKey(),
+      };
+    const item = await submitProviderRouteRegistration(
+      registration,
+      registrationSubmitAttempt.key,
+      controller.signal,
+    );
+    if (!isCurrent()) return;
+    if (
+      item.providerId !== reference.providerId ||
+      item.registrationSha256 !== reference.sha256
+    )
+      throw new Error("Provider route submission receipt mismatch");
+    routeRegistrations.accept(item);
+    void routeRegistrations.refresh();
+    closeRegistration();
+  } catch (error) {
+    if (isCurrent()) registrationSubmitProblem.value = asProblem(error);
+  } finally {
+    if (registrationSubmit === controller) {
+      registrationSubmit = undefined;
+      registrationSubmitting.value = false;
+    }
+  }
+}
+
+function verifySubmittedRegistration(item: ProviderRouteRegistration): void {
+  if (
+    !canPrepareRegistration.value ||
+    item.state !== "PUBLISHED" ||
+    !submittedRegistrations.value.includes(item)
+  )
+    return;
+  selectedRouteRegistration.value = {
+    ref: item.ref,
+    version: item.version,
+    reference: { providerId: item.providerId, sha256: item.registrationSha256 },
+  };
+  void checkRegistrationPublication();
+}
+
 async function checkRegistrationPublication(): Promise<void> {
-  const reference = savedRegistration.value;
+  const reference = publicationReference.value;
   if (!reference || !canPrepareRegistration.value || registrationChecking.value)
     return;
   const controller = new AbortController();
@@ -360,7 +470,7 @@ async function checkRegistrationPublication(): Promise<void> {
     registrationRead === controller &&
     canPrepareRegistration.value &&
     registrationOwner.value === owner &&
-    savedRegistration.value === reference;
+    publicationReference.value === reference;
   registrationRead = controller;
   registrationChecking.value = true;
   registrationStatus.value = undefined;
@@ -385,7 +495,7 @@ async function checkRegistrationPublication(): Promise<void> {
 }
 
 function openPublishedRegistration(): void {
-  const reference = savedRegistration.value;
+  const reference = publicationReference.value;
   const published = registrationStatus.value;
   if (
     !reference ||
@@ -394,6 +504,12 @@ function openPublishedRegistration(): void {
   )
     return;
   openCreate(published.definition, reference);
+}
+
+function dismissRegistrationPublication(): void {
+  if (publicationReference.value === savedRegistration.value)
+    savedRegistration.value = null;
+  selectedRouteRegistration.value = undefined;
 }
 
 const accountListLoading = computed(
@@ -554,7 +670,7 @@ function openCreate(
     registration &&
     (!definition ||
       !canPrepareRegistration.value ||
-      savedRegistration.value !== registration)
+      publicationReference.value !== registration)
   )
     return;
   createGeneration++;
@@ -633,7 +749,7 @@ async function createAccount(): Promise<void> {
   if (
     published &&
     (!canPrepareRegistration.value ||
-      published.reference !== savedRegistration.value)
+      published.reference !== publicationReference.value)
   )
     return;
   const generation = createGeneration;
@@ -659,7 +775,7 @@ async function createAccount(): Promise<void> {
     if (!isCurrent()) return;
     if (published && account.definitionKey !== definitionKey)
       throw new Error("Provider registration account scope changed");
-    if (published) savedRegistration.value = null;
+    if (published) dismissRegistrationPublication();
     closeCreate();
     openAuthorization(account);
   } catch (error) {
@@ -936,14 +1052,26 @@ onBeforeUnmount(() => {
       </button>
     </header>
 
+    <ProviderRouteRegistrationsPanel
+      v-if="canPrepareRegistration"
+      :items="submittedRegistrations"
+      :loading="registrationListLoading"
+      :problem="registrationListProblem"
+      :cancel-problem="registrationCancelProblem"
+      :cancelling-ref="cancellingRegistrationRef"
+      @refresh="routeRegistrations.refresh"
+      @cancel="routeRegistrations.cancel"
+      @verify="verifySubmittedRegistration"
+    />
+
     <aside
-      v-if="canPrepareRegistration && savedRegistration"
+      v-if="canPrepareRegistration && publicationReference"
       class="provider-speech-setup"
     >
       <div>
         <strong>{{
           $t("providers.registration.saved", {
-            id: savedRegistration.providerId,
+            id: publicationReference.providerId,
           })
         }}</strong>
         <p role="status">
@@ -977,9 +1105,15 @@ onBeforeUnmount(() => {
         <button
           class="button button--ghost"
           type="button"
-          @click="savedRegistration = null"
+          @click="dismissRegistrationPublication"
         >
-          {{ $t("providers.registration.dismiss") }}
+          {{
+            $t(
+              publicationReference === savedRegistration
+                ? "providers.registration.dismiss"
+                : "common.close",
+            )
+          }}
         </button>
       </div>
     </aside>
@@ -1352,8 +1486,11 @@ onBeforeUnmount(() => {
       :initial-model="registrationModel"
       :export-busy="registrationExporting"
       :export-failed="registrationExportFailed"
+      :submit-busy="registrationSubmitting"
+      :submit-problem="registrationSubmitProblem"
       @close="closeRegistration"
       @export="exportRegistration"
+      @submit="submitRegistration"
     />
 
     <ModalDialog

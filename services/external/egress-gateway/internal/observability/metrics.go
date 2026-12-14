@@ -4,6 +4,8 @@ package observability
 
 import (
 	"errors"
+	"net/http"
+	"strconv"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -15,12 +17,13 @@ type RegisterCollectors func(...prometheus.Collector) error
 // Metrics holds only gateway-specific collectors with closed label sets.
 // Metrics содержит только коллекторы шлюза с закрытыми наборами меток.
 type Metrics struct {
-	connections  *prometheus.CounterVec
-	modelPosts   *prometheus.CounterVec
-	dns          *prometheus.CounterVec
-	dials        *prometheus.CounterVec
-	active       prometheus.Gauge
-	policyActive prometheus.Gauge
+	connections     *prometheus.CounterVec
+	modelPosts      *prometheus.CounterVec
+	modelHTTPErrors *prometheus.CounterVec
+	dns             *prometheus.CounterVec
+	dials           *prometheus.CounterVec
+	active          prometheus.Gauge
+	policyActive    prometheus.Gauge
 }
 
 // New creates gateway collectors and registers them through the service registry.
@@ -35,6 +38,10 @@ func New(register RegisterCollectors) (*Metrics, error) {
 			Namespace: "kodex", Subsystem: "egress_gateway", Name: "model_post_outcomes_total",
 			Help: "Total terminal proxy outcomes of authorized model POST requests by upstream HTTP status family.",
 		}, []string{"outcome", "status_class"}),
+		modelHTTPErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "kodex", Subsystem: "egress_gateway", Name: "model_post_http_errors_total",
+			Help: "Total HTTP error responses received upstream for authorized model POST requests by approved status code.",
+		}, []string{"status_class", "code"}),
 		dns: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "kodex", Subsystem: "egress_gateway", Name: "dns_resolutions_total",
 			Help: "Total number of server-owned DNS resolution outcomes.",
@@ -55,7 +62,7 @@ func New(register RegisterCollectors) (*Metrics, error) {
 	if register == nil {
 		return nil, errors.New("gateway metrics registry is required")
 	}
-	if err := register(metrics.connections, metrics.modelPosts, metrics.dns, metrics.dials, metrics.active, metrics.policyActive); err != nil {
+	if err := register(metrics.connections, metrics.modelPosts, metrics.modelHTTPErrors, metrics.dns, metrics.dials, metrics.active, metrics.policyActive); err != nil {
 		return nil, err
 	}
 	return metrics, nil
@@ -84,6 +91,31 @@ func (metrics *Metrics) ModelPOST(outcome, statusClass string) {
 		statusClass = "UNKNOWN"
 	}
 	metrics.modelPosts.WithLabelValues(outcome, statusClass).Inc()
+}
+
+// ModelPOSTHTTPError counts an actual upstream HTTP error for one authorized model POST.
+// Only known error codes get individual labels; other 4xx and 5xx share a fallback within their family.
+// ModelPOSTHTTPError учитывает полученный от upstream HTTP-отказ одного разрешённого модельного POST.
+// Только известные коды получают отдельные метки, остальные 4xx и 5xx группируются в пределах класса.
+func (metrics *Metrics) ModelPOSTHTTPError(status int) {
+	var statusClass string
+	switch {
+	case status >= 400 && status < 500:
+		statusClass = "4XX"
+	case status >= 500 && status < 600:
+		statusClass = "5XX"
+	default:
+		return
+	}
+	code := "OTHER"
+	switch status {
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound,
+		http.StatusRequestTimeout, http.StatusConflict, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity,
+		http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		code = strconv.Itoa(status)
+	}
+	metrics.modelHTTPErrors.WithLabelValues(statusClass, code).Inc()
 }
 
 // DNSObserver records closed DNS outcome and reason without host or IP labels.

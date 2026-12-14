@@ -10,7 +10,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {fingerprint,withPrivatePatchFile} from './scoped-release.mjs';
 import {catalogPolicyTransition,authorityPolicyTransitionConfiguration,authorityPolicyReadbackContract} from './authority-catalog-transition.mjs';
 import {telegramPolicyTransition} from './authority-telegram-transition.mjs';
-import {runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition} from './authority-work-chat-transition.mjs';
+import {runtimeInspectionAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition} from './authority-work-chat-transition.mjs';
 import {resolveTelegramExecutorSource} from './telegram-executor-source.mjs';
 import {resolvePersonalIntegrationsExecutorSource,migrationInspectTimeoutMs} from './personal-integrations-executor-source.mjs';
 import {readPrivateJSON} from '../../infra/public-ingress/edge-plan.mjs';
@@ -19,7 +19,7 @@ import {privateJournal} from '../dev/role-image-acceptance.mjs';
 import {portableRunnerTarget} from './portable-runner-target.mjs';
 import {readComponentServingInventory,componentServingInventory,componentServingReady} from './portable-component-migration.mjs';
 import {activeDeploymentPods} from './stable-archive-transition.mjs';
-import {confirmedAPIMaintenance,requireClosedAPIMaintenance} from './component-api-maintenance.mjs';
+import {confirmedAPIMaintenance,requireClosedAPIMaintenance,requireOpenedAPIMaintenance} from './component-api-maintenance.mjs';
 import {readCatalogAuthorityBaseline,validateCatalogAuthorityBaseline,sameCatalogAuthorityBaseline} from './catalog-authority-baseline.mjs';
 import {isRoutineMigrationAPIRestoreProfile,validateRoutineMigrationIsolation} from './component-migration-api-admission.mjs';
 import {personalTerminalInspectionExecutor} from './backup-controller-maintenance-cli.mjs';
@@ -28,6 +28,8 @@ import {readWorkflowFileIsolationWitness} from './workflow-file-provenance-isola
 import {readMigrationAPITerminal,readPersonalIntegrationsAPITerminal,validateMigrationAPITerminal,sameMigrationAPITerminal} from './component-migration-api-terminal.mjs';
 import {planWorkflowFileUnboundAPI,readWorkflowFileUnboundAPI,validateWorkflowFileUnboundAPI,workflowFileUnboundAPISchema} from './workflow-file-provenance-unbound-api.mjs';
 import {readAuthorityPrivateJSON,readAuthorityPrivateText,parseAuthorityPrivateJSON} from './authority-catalog-transition.mjs';
+import {readProviderCatalogPublicationInput,readProviderCatalogAuthorityIdentity,readProviderCatalogReopenJournal,providerCatalogReopenTerminal,
+  validateProviderCatalogReopenBinding,validateProviderCatalogReopenTerminal,requireProviderCatalogApproved} from './provider-catalog-api-reopen.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url)),name='control-api-gateway',key='kodex.dev/component-traffic-isolation';
 const requireValue=(ok,code)=>{if(!ok)throw Error(code);};
@@ -77,6 +79,7 @@ export function sameAuthorityOutcome(left,right){
   return same(outcome(left),outcome(right));
 }
 function validateTerminal(proof,plan,now=Date.now()){
+  if(plan.providerCatalogPublication)return validateProviderCatalogReopenTerminal(proof,plan,now);
   if(proof?.schema===workflowFileUnboundAPISchema)return validateWorkflowFileUnboundAPI(proof,plan,now);
   if(plan.migrationRestoreProfile)return validateMigrationAPITerminal(proof,plan,now);
   const digest=v=>/^[a-f0-9]{64}$/.test(v??''),uuid=v=>/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v??'');
@@ -97,6 +100,11 @@ function validateTerminal(proof,plan,now=Date.now()){
     'COMPONENT_API_TRAFFIC_AUTHORITY_TERMINAL_REQUIRED');
 }
 function validate(plan){
+  if(plan?.providerCatalogPublication!==undefined){
+    requireValue(!plan.authorityTransition&&!plan.migrationRestore&&!plan.migrationRestoreProfile&&!plan.adoptedIsolation&&
+      !plan.authorityExecutorSHA&&!plan.authoritySourceEquivalentSHA&&!plan.sourceCompatibility,'PROVIDER_CATALOG_API_REOPEN_REJECTED');
+    validateProviderCatalogReopenBinding(plan.providerCatalogPublication);
+  }
   requireValue(!(plan?.migrationRestore||plan?.migrationRestoreProfile)||plan.authorityTransition===undefined,'COMPONENT_API_TRAFFIC_MIGRATION_PROFILE_INVALID');
   requireValue(plan?.authorityTransition===undefined||plan.authorityTransition===telegramPolicyTransition||
     usesImmutableCatalogProjection(plan.authorityTransition),'COMPONENT_API_TRAFFIC_AUTHORITY_PROFILE_INVALID');
@@ -171,9 +179,15 @@ export function requireClosedAPIAdmission(deployment,resources,closed,traffic){
   confirmedIsolation(plan,events);requireIsolatedAPIService(service,slices,pods,plan);
   return {...proof,trafficPlanSHA256:fingerprint(plan),serviceUID:plan.serviceUID,...(plan.authorityTransition?{authorityTransition:plan.authorityTransition}:{})};
 }
-export function planComponentAPITraffic({service,deployment,resources,target,observed,sourceSHA,action,closed,previous,terminal,authorityTransition,authorityExecutorSHA,authoritySourceEquivalentSHA,migrationRestore,migrationRestoreProfile,migrationSourceSHA,handoffWitness}){
+export function planComponentAPITraffic({service,deployment,resources,target,observed,sourceSHA,action,closed,previous,terminal,authorityTransition,authorityExecutorSHA,authoritySourceEquivalentSHA,migrationRestore,migrationRestoreProfile,migrationSourceSHA,handoffWitness,providerCatalogPublication}){
  if(action==='restore')requirePersonalIntegrationsDeliveryPrerequisite(migrationRestoreProfile,'restore-api-traffic');
   const profile=authorityTransition??previous?.plan?.authorityTransition??catalogPolicyTransition;
+  if(action==='restore'){
+    requireValue(providerCatalogPublication===undefined,'PROVIDER_CATALOG_API_REOPEN_REJECTED');
+    providerCatalogPublication=previous?.plan?.providerCatalogPublication;
+  }
+  requireValue(!providerCatalogPublication||authorityTransition===undefined&&!migrationRestore&&!migrationRestoreProfile&&!handoffWitness,
+    'PROVIDER_CATALOG_API_REOPEN_REJECTED');
   authorityPolicyTransitionConfiguration(profile);
   requireValue(!(migrationRestore||migrationRestoreProfile)||profile===catalogPolicyTransition,
     'COMPONENT_API_TRAFFIC_MIGRATION_PROFILE_INVALID');
@@ -216,6 +230,7 @@ export function planComponentAPITraffic({service,deployment,resources,target,obs
     serviceUID:service.metadata.uid,beforeResourceVersion:service.metadata.resourceVersion,beforeSpec:structuredClone(service.spec),afterSpec:structuredClone(service.spec),
     beforeAnnotations:{...service.metadata.annotations},afterAnnotations:{...service.metadata.annotations},
     ...(adoptedIsolation?{adoptedIsolation}:{}),
+    ...(providerCatalogPublication?{providerCatalogPublication}:{}),
     ...(authoritySourceEquivalentSHA?{authoritySourceEquivalentSHA}:{}),
     ...(action==='restore'?{previousIsolationSHA256:fingerprint(previous.plan),authority:terminal,
       ...(migrationRestoreProfile?{migrationRestoreProfile,migrationSourceSHA}:{}),...(authorityExecutorSHA?{authorityExecutorSHA}:{})}:
@@ -258,6 +273,9 @@ export function componentAPITrafficStep({phase,plan,journal,get,slices,pods,gate
   if(plan.action==='restore'){
     validateTerminal(terminal,plan);requireValue((plan.migrationRestoreProfile?sameMigrationAPITerminal:sameAuthorityOutcome)(terminal,plan.authority),'COMPONENT_API_TRAFFIC_AUTHORITY_CHANGED');
     journal.append({type:plan.migrationRestoreProfile?'MIGRATION_CONFIRMED':'AUTHORITY_CONFIRMED',plannedTerminalSHA256:plan.authority.terminalSHA256,authority:terminal});
+  }else if(plan.providerCatalogPublication){
+    requireValue(terminal===plan.providerCatalogPublication.authorityIdentitySHA256,'COMPONENT_API_TRAFFIC_AUTHORITY_CHANGED');
+    journal.append({type:'BASELINE_CONFIRMED',authorityIdentitySHA256:terminal});
   }else if(plan.migrationRestore){
     validateCatalogAuthorityBaseline(terminal,Date.now(),baselinePolicyRevision(plan.migrationRestore.profile));
     requireValue(sameCatalogAuthorityBaseline(plan.migrationRestore.authority,terminal),'COMPONENT_API_TRAFFIC_AUTHORITY_CHANGED');
@@ -289,6 +307,7 @@ async function main(args){
   while(args.length){const k=args.shift();requireValue(['--action','--target','--plan','--evidence','--closed-plan','--closed-evidence',
     '--isolation-plan','--isolation-evidence','--authority-plan','--authority-evidence','--authority-status-plan','--authority-status-evidence',
     '--approved-plan-sha','--await-authority-status','--kubeconfig','--context','--predecessor-executor-sha','--policy-transition','--authority-executor-sha','--authority-source-equivalent-sha','--migration-profile','--migration-source-sha','--migration-plan','--migration-evidence','--workflow-file-backup-stop-plan',
+    '--provider-catalog-plan','--provider-catalog-plan-sha256','--provider-catalog-state','--provider-catalog-authority-target',
     '--workflow-file-isolation-evidence','--workflow-file-unbound','--adopt-personal-isolation','--api-open-plan','--api-open-evidence','--application-source','--application-revision','--telegram-port-repair-plan','--telegram-port-repair-executor-sha'].includes(k)&&!Object.hasOwn(options,k)&&args.length,
     'COMPONENT_API_TRAFFIC_ARGUMENTS_INVALID');options[k]=args.shift();}
   requireValue(['plan','apply','status'].includes(phase)&&options['--plan']&&options['--closed-plan']&&options['--closed-evidence']&&
@@ -309,8 +328,12 @@ async function main(args){
     'COMPONENT_API_TRAFFIC_AUTHORITY_EQUIVALENT_INVALID');
   requireValue(migrationSourceSHA===undefined||phase==='plan'&&options['--action']==='restore'&&migrationProfile&&/^[a-f0-9]{40}$/.test(migrationSourceSHA),
     'COMPONENT_API_TRAFFIC_MIGRATION_SOURCE_INVALID');
+  const providerArgs=['--provider-catalog-plan','--provider-catalog-plan-sha256','--provider-catalog-state','--provider-catalog-authority-target'];
+  const providerIsolate=providerArgs.some(key=>options[key]!==undefined);
+  requireValue(!providerIsolate||phase==='plan'&&options['--action']==='isolate'&&providerArgs.every(key=>options[key]),
+    'PROVIDER_CATALOG_API_REOPEN_REJECTED');
   const env=Object.fromEntries(['HOME','PATH','LANG'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
-  const run=(command,argv,input)=>{try{return execFileSync(command,argv,{cwd:root,env,input,encoding:'utf8',timeout:35000,maxBuffer:8<<20,stdio:[input===undefined?'ignore':'pipe','pipe','pipe']});}
+  const run=(command,argv,input,timeout=35000)=>{try{return execFileSync(command,argv,{cwd:root,env,input,encoding:'utf8',timeout,maxBuffer:8<<20,stdio:[input===undefined?'ignore':'pipe','pipe','pipe']});}
     catch{throw Error('COMPONENT_API_TRAFFIC_OPERATION_FAILED_OR_UNKNOWN');}};
   const kube=(argv,input)=>run('kubectl',['--kubeconfig',options['--kubeconfig'],'--context',options['--context'],'--request-timeout=25s',...argv],input);
   const get=(kind,n)=>JSON.parse(kube(['-n','kodex-system','get',kind,n,'-o','json']));
@@ -360,7 +383,14 @@ async function main(args){
     requireValue(options['--isolation-evidence'],'COMPONENT_API_TRAFFIC_ARGUMENTS_INVALID');
     const plan=await readPrivateJSON(resolve(options['--isolation-plan']));previous={plan,events:readEvidence(options['--isolation-evidence'],header(plan))};
   }else requireValue(!options['--isolation-evidence'],'COMPONENT_API_TRAFFIC_ARGUMENTS_INVALID');
-  let terminal,verifiedPersonalAPI,verifiedWorkChatAPI,rotationPlan,handoffWitness;
+  let providerCatalogPublication=retained?.providerCatalogPublication??previous?.plan?.providerCatalogPublication;
+  const providerCatalogMode=providerIsolate||!!providerCatalogPublication;
+  const providerRestore=providerCatalogMode&&(retained?.action??options['--action'])==='restore';
+  requireValue(!providerCatalogMode||!migrationProfile&&!profile&&!adoptionFlag&&!unbound&&!selected&&!authorityExecutorSHA&&
+    ['--authority-plan','--authority-evidence','--authority-status-plan','--authority-status-evidence','--await-authority-status'].every(key=>!options[key])&&
+    (!providerRestore||phase==='status'||!!previous&&['--api-open-plan','--api-open-evidence'].every(key=>options[key]?.startsWith('/'))),
+    'PROVIDER_CATALOG_API_REOPEN_REJECTED');
+  let terminal,verifiedPersonalAPI,verifiedWorkChatAPI,verifiedProviderAPI,rotationPlan,handoffWitness;
   const readBaseline=expected=>{
     requireValue(options['--authority-plan']&&options['--authority-evidence']&&!options['--authority-status-plan']&&!options['--authority-status-evidence'],
       'COMPONENT_API_TRAFFIC_BASELINE_INPUT_REQUIRED');
@@ -384,7 +414,23 @@ async function main(args){
     return readWorkflowFileIsolationWitness({rotation:rotationPlan,authority:terminal,previous,previousPlanPath,previousEvidencePath,closed,
       openPlanPath:resolve(options['--api-open-plan']),openEvidencePath:resolve(options['--api-open-evidence']),earlyRecovery,kube});
   };
+  const readPublication=p=>parseAuthorityPrivateJSON(run('python3',['-B',resolve(root,'tools/install/provider_catalog_rollout.py'),'readback',
+    '--kubeconfig',options['--kubeconfig'],'--context',options['--context'],'--plan',p.planPath,'--plan-sha256',p.planSHA256],undefined,120000));
+  const readProviderTerminal=()=>{
+    const p=providerCatalogPublication,input=readProviderCatalogPublicationInput(p,previous.plan.target);
+    requireValue(same({...input,authorityIdentitySHA256:p.authorityIdentitySHA256},p),'PROVIDER_CATALOG_API_REOPEN_REJECTED');
+    const openPlan=readAuthorityPrivateJSON(options['--api-open-plan']);
+    const opened={plan:openPlan,events:readEvidence(options['--api-open-evidence'],apiHeader(openPlan))};
+    const receipt=readPublication(p);
+    const authorityIdentitySHA256=readProviderCatalogAuthorityIdentity(p,previous.plan.target,kube);
+    const d=deployment(),resources=readComponentServingInventory(kube,name,d.metadata.uid,{batchScopedReads:true});
+    const currentService=service();
+    const admission=requireOpenedAPIMaintenance(d,resources,closed,opened,{...previous,service:currentService,slices:slices(),pods:pods(previous.plan)});
+    verifiedProviderAPI={deployment:d,service:currentService,resources};
+    return providerCatalogReopenTerminal({binding:p,receipt,journal:readProviderCatalogReopenJournal(p,get('configmap',p.catalogName)),admission,authorityIdentitySHA256});
+  };
   const readTerminal=async()=>{
+    if(providerRestore)return readProviderTerminal();
     if(unbound){
       const prior=previous?.plan,early=prior?.migrationRestore?.earlyRecovery;
       requireValue(early&&!prior.adoptedIsolation&&isWorkflowFileProvenanceMigrationProfile(migrationProfile)&&migrationSourceSHA===sourceSHA&&
@@ -446,9 +492,10 @@ async function main(args){
     }
     requireValue(['--authority-plan','--authority-evidence','--authority-status-plan','--authority-status-evidence'].every(k=>options[k]),
       'COMPONENT_API_TRAFFIC_AUTHORITY_TERMINAL_REQUIRED');
-    const {readCatalogAuthorityTerminal,readTelegramAuthorityTerminal,readWorkChatAuthorityTerminal,readRuntimeInspectionAuthorityTerminal,readRuntimeWebReadAuthorityTerminal}=await import('./authority-rotation-transition.mjs');
+    const {readCatalogAuthorityTerminal,readTelegramAuthorityTerminal,readWorkChatAuthorityTerminal,readRuntimeInspectionAuthorityTerminal,readRuntimeWebReadAuthorityTerminal,readProviderRouteRegistrationAuthorityTerminal}=await import('./authority-rotation-transition.mjs');
     const profile=previous?.plan?.authorityTransition??catalogPolicyTransition;
-    const readTerminal=profile===runtimeWebReadAuthorityTransition?readRuntimeWebReadAuthorityTerminal
+    const readTerminal=profile===providerRouteRegistrationAuthorityTransition?readProviderRouteRegistrationAuthorityTerminal
+      :profile===runtimeWebReadAuthorityTransition?readRuntimeWebReadAuthorityTerminal
       :profile===runtimeInspectionAuthorityTransition?readRuntimeInspectionAuthorityTerminal
       :profile===workChatAuthorityTransition?readWorkChatAuthorityTerminal
       :profile===telegramPolicyTransition?readTelegramAuthorityTerminal:readCatalogAuthorityTerminal;
@@ -477,19 +524,28 @@ async function main(args){
       'WORK_CHAT_API_TERMINAL_CHANGED');
     // Inventory обоих Deployment читается в одной проверке перед возвратом трафика.
     // CAS повторно проверяет Deployment, Service и EndpointSlice.
-    const verified=personal?verifiedPersonalAPI:workChat?verifiedWorkChatAPI:undefined;
+    if(providerRestore)requireValue(verifiedProviderAPI&&same(d,verifiedProviderAPI.deployment)&&same(currentService,verifiedProviderAPI.service),
+      'PROVIDER_CATALOG_API_REOPEN_REJECTED');
+    const verified=personal?verifiedPersonalAPI:workChat?verifiedWorkChatAPI:providerRestore?verifiedProviderAPI:undefined;
     const resources=verified?.resources??readComponentServingInventory(kube,name,d.metadata.uid,{
       batchScopedReads:usesImmutableCatalogProjection(profile)});
     return {...planComponentAPITraffic({service:currentService,deployment:d,resources,
       target,observed,sourceSHA,action,closed,authorityTransition:profile,previous:previous?{...previous,slices:slices(),pods:pods(previous.plan)}:undefined,terminal,authorityExecutorSHA,authoritySourceEquivalentSHA,handoffWitness,
+      ...(action==='isolate'&&providerCatalogPublication?{providerCatalogPublication}:{}),
       ...(action==='isolate'?{migrationRestore:routineIsolation}:migrationProfile?{migrationRestoreProfile:migrationProfile,migrationSourceSHA}:{})}),...(sourceCompatibility?{sourceCompatibility}:{})};
   };
   if(phase==='plan'){
     requireValue(options['--target']&&!options['--evidence']&&!options['--approved-plan-sha'],'COMPONENT_API_TRAFFIC_ARGUMENTS_INVALID');
     requireValue(migrationProfile&&options['--action']==='restore'||!['--migration-plan','--migration-evidence',
-      ...(adopting?[]:['--api-open-plan','--api-open-evidence'])].some(key=>options[key]),
+      ...(adopting||providerRestore?[]:['--api-open-plan','--api-open-evidence'])].some(key=>options[key]),
       'COMPONENT_API_TRAFFIC_MIGRATION_ARGUMENT_INVALID');
     const target=await readPrivateJSON(resolve(options['--target']));
+    if(providerIsolate){
+      const input=readProviderCatalogPublicationInput({planPath:options['--provider-catalog-plan'],planSHA256:options['--provider-catalog-plan-sha256'],
+        stateDirectory:options['--provider-catalog-state'],authorityTarget:readAuthorityPrivateJSON(options['--provider-catalog-authority-target'])},target);
+      requireProviderCatalogApproved(input,readPublication(input));
+      providerCatalogPublication={...input,authorityIdentitySHA256:readProviderCatalogAuthorityIdentity(input,target,kube)};
+    }
     if(options['--action']==='isolate'&&migrationProfile){
       const authority=readBaseline();
       routineIsolation={profile:migrationProfile,closedPlanPath:resolve(options['--closed-plan']),closedEvidencePath:resolve(options['--closed-evidence']),authority};
@@ -507,7 +563,7 @@ async function main(args){
   migrationProfile=plan.migrationRestore?.profile??plan.migrationRestoreProfile;migrationSourceSHA=plan.migrationSourceSHA;
   routineIsolation=plan.migrationRestore;
   requireValue(migrationProfile&&plan.action==='restore'&&phase==='apply'||!['--migration-plan','--migration-evidence',
-    ...(adopting&&phase==='apply'?[]:['--api-open-plan','--api-open-evidence'])].some(key=>options[key]),
+    ...((adopting||providerRestore)&&phase==='apply'?[]:['--api-open-plan','--api-open-evidence'])].some(key=>options[key]),
     'COMPONENT_API_TRAFFIC_MIGRATION_ARGUMENT_INVALID');
   // Исправленный successor может только наблюдать прежнюю изоляцию. Старые
   // plan/header/nonce не переписываются; apply и restore остаются exact-source.
@@ -545,7 +601,7 @@ async function main(args){
     }
     journal=privateJournal(options['--evidence'],header(plan));
     if(options['--predecessor-executor-sha'])journal.append({type:'READBACK_EXECUTOR',sourceSHA,predecessorExecutorSHA:plan.sourceSHA});
-    if(phase==='apply'&&plan.action==='restore'&&before())terminal=await readTerminal();
+    if(phase==='apply'&&plan.action==='restore'&&!providerRestore&&before())terminal=await readTerminal();
     if(phase==='apply'&&plan.action==='isolate'&&routineIsolation&&before()){
       const early=routineIsolation.earlyRecovery;
       if(early)requireValue(same(planWorkflowFileUnboundAPI(kube,plan.target,observed,sourceSHA,early.backupMaintenance.planPath),
@@ -558,6 +614,13 @@ async function main(args){
       }
     }
     const result=componentAPITrafficStep({phase,plan,journal,get:service,slices,pods:()=>pods(plan),gate:()=>{
+      if(providerRestore)terminal=readProviderTerminal();
+      if(plan.action==='isolate'&&plan.providerCatalogPublication){
+        const p=plan.providerCatalogPublication,input=readProviderCatalogPublicationInput(p,plan.target);
+        requireValue(same({...input,authorityIdentitySHA256:p.authorityIdentitySHA256},p),'PROVIDER_CATALOG_API_REOPEN_REJECTED');
+        requireProviderCatalogApproved(input,readPublication(input));
+        terminal=readProviderCatalogAuthorityIdentity(p,plan.target,kube);
+      }
       const fresh=build(plan.target,plan.action);
       if(plan.action==='restore'){
         requireValue((plan.migrationRestoreProfile?sameMigrationAPITerminal:sameAuthorityOutcome)(fresh.authority,plan.authority),'COMPONENT_API_TRAFFIC_AUTHORITY_CHANGED');

@@ -1,0 +1,222 @@
+package platform
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/modelcatalog"
+	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// TestProviderRouteRegistrationComponent exercises saved requests, exact replay, guarded withdrawal
+// and separation from provider-account and rollout authority on isolated PostgreSQL.
+// TestProviderRouteRegistrationComponent проверяет сохранение заявки, точный повтор, условный отзыв
+// и отделение от полномочий аккаунта и установки на одноразовой PostgreSQL.
+func TestProviderRouteRegistrationComponent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	repository := newConfiguredAssistantComponentRepository(t, pool, "gpt-5")
+	if err := repository.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	service, err := platformservice.New(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := func(operation string) value.Principal {
+		return resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{
+			ExternalActorID: "20000000-0000-4000-8000-000000000001", ExternalTenantID: "20000000-0000-4000-8000-000000000002",
+			CallerWorkload: "control-api-gateway", Operation: operation,
+		}, "control-api-gateway")
+	}
+	submit := owner(providerRouteRegistrationSubmitOperation)
+	read := owner(providerRouteRegistrationListOperation)
+	withdraw := owner(providerRouteRegistrationCancelOperation)
+	const document = `{"schema":"kodex.model-provider-registration/v1","provider_id":"candidate-model-provider","base_url":"https://models.example.com/v1","api":"RESPONSES","route_kind":"DIRECT","models":[{"id":"test-model","context_window_tokens":32768,"maximum_output_tokens":4096}]}`
+	input := command.Command{Kind: command.SubmitProviderRouteRegistration, Principal: submit,
+		Mutation: value.Mutation{IdempotencyKey: "route-registration-create"},
+		Payload:  command.ProviderRouteRegistrationInput{Document: []byte(document)},
+	}
+	if items, err := service.ListProviderRouteRegistrations(ctx, read); err != nil || len(items) != 0 {
+		t.Fatalf("new organization did not have an empty history: %d %v", len(items), err)
+	}
+	if _, err := service.ListProviderRouteRegistrations(ctx, submit); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("write authority could read requests: %v", err)
+	}
+	wrong := input
+	wrong.Principal = owner("platform.command.provider-accounts.create")
+	if _, err := service.Execute(ctx, wrong); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("account authority created a route request: %v", err)
+	}
+	initial, err := service.Execute(ctx, input)
+	if err != nil || initial.ProviderRouteRegistration == nil || initial.ProviderRouteRegistration.State != "SUBMITTED" ||
+		initial.ProviderRouteRegistration.Version != 1 || initial.ProviderRouteRegistration.DefinitionKey != "opencode-candidate-model-provider" {
+		t.Fatalf("submission did not persist its request: %#v %v", initial.ProviderRouteRegistration, err)
+	}
+	item := *initial.ProviderRouteRegistration
+	replay := input
+	replay.Payload = command.ProviderRouteRegistrationInput{Document: []byte(" \n" + document + "\n")}
+	again, err := service.Execute(ctx, replay)
+	if err != nil || again.ProviderRouteRegistration == nil || again.ProviderRouteRegistration.Ref != item.Ref ||
+		again.ProviderRouteRegistration.Version != item.Version || again.ProviderRouteRegistration.RegistrationSHA256 != item.RegistrationSHA256 {
+		t.Fatalf("canonical replay lost the original receipt: %v", err)
+	}
+	replay.Payload = command.ProviderRouteRegistrationInput{Document: []byte(strings.Replace(document, "test-model", "other-model", 1))}
+	if _, err := service.Execute(ctx, replay); !errors.Is(err, errs.ErrIdempotencyReuse) {
+		t.Fatalf("changed proposal reused past receipt: %v", err)
+	}
+	replay.Mutation.IdempotencyKey = "route-registration-duplicate"
+	if _, err := service.Execute(ctx, replay); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("second pending proposal used the same provider ID: %v", err)
+	}
+	_, rewriteErr := pool.Exec(ctx, "UPDATE control_plane.model_provider_route_registrations SET provider_id='replaced' WHERE ref=$1", item.Ref)
+	var permissionErr *pgconn.PgError
+	if !errors.As(rewriteErr, &permissionErr) || permissionErr.Code != "42501" {
+		t.Fatalf("database did not protect immutable request column privileges: %v", rewriteErr)
+	}
+
+	stale := int64(2)
+	cancelInput := command.Command{Kind: command.CancelProviderRouteRegistration, Principal: withdraw,
+		Mutation: value.Mutation{IdempotencyKey: "route-registration-cancel", ExpectedVersion: &stale},
+		Payload:  command.ProviderRouteRegistrationInput{Ref: item.Ref},
+	}
+	if _, err := service.Execute(ctx, cancelInput); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("stale version cancelled the request: %v", err)
+	}
+	cancelInput.Mutation.ExpectedVersion = &item.Version
+	cancelled, err := service.Execute(ctx, cancelInput)
+	if err != nil || cancelled.ProviderRouteRegistration == nil || cancelled.ProviderRouteRegistration.State != "CANCELLED" ||
+		cancelled.ProviderRouteRegistration.Version != 2 || cancelled.ProviderRouteRegistration.RegistrationSHA256 != item.RegistrationSHA256 {
+		t.Fatalf("conditional withdrawal did not preserve the request digest: %v", err)
+	}
+	repeated, err := service.Execute(ctx, cancelInput)
+	if err != nil || repeated.ProviderRouteRegistration == nil || repeated.ProviderRouteRegistration.Ref != item.Ref ||
+		repeated.ProviderRouteRegistration.Version != 2 {
+		t.Fatalf("withdrawal replay did not use the committed receipt: %v", err)
+	}
+	items, err := service.ListProviderRouteRegistrations(ctx, read)
+	if err != nil || len(items) != 1 || items[0].State != "CANCELLED" {
+		t.Fatalf("cancelled proposal was not observable by its organization: %d %v", len(items), err)
+	}
+	var requests, audits, definitions, routeEvents int
+	err = pool.QueryRow(ctx, `SELECT
+	    (SELECT count(*) FROM control_plane.model_provider_route_registrations WHERE ref=$1),
+	    (SELECT count(*) FROM control_plane.audit_events WHERE resource_ref=$1 AND resource_kind='MODEL_PROVIDER_ROUTE_REGISTRATION'),
+	    (SELECT count(*) FROM control_plane.provider_definitions WHERE stable_key=$2),
+	    (SELECT count(*) FROM control_plane.outbox_events WHERE convert_from(payload,'UTF8')::jsonb->>'aggregateRef'=$1)`,
+		item.Ref, item.DefinitionKey).Scan(&requests, &audits, &definitions, &routeEvents)
+	if err != nil || requests != 1 || audits != 2 || definitions != 0 || routeEvents != 0 {
+		t.Fatalf("unexpected effects: requests=%d audit=%d definitions=%d route events=%d err=%v", requests, audits, definitions, routeEvents, err)
+	}
+
+	input.Mutation.IdempotencyKey = "route-registration-after-withdrawal"
+	replacement, err := service.Execute(ctx, input)
+	if err != nil || replacement.ProviderRouteRegistration == nil || replacement.ProviderRouteRegistration.Ref == item.Ref {
+		t.Fatalf("withdrawal prevented a later independent proposal: %v", err)
+	}
+	item = *replacement.ProviderRouteRegistration
+
+	config, err := pgx.ParseConfig(os.Getenv("KODEX_CONTROL_PLANE_TEST_ADMIN_DSN"))
+	runtimeConfig := pool.Config().ConnConfig
+	if err != nil || config.User != "postgres" || config.Database != "postgres" ||
+		config.Host != runtimeConfig.Host || config.Port != runtimeConfig.Port ||
+		!strings.HasPrefix(runtimeConfig.Database, "kodex_assistant_test_") {
+		t.Fatal("operator fixture did not identify the same disposable database")
+	}
+	config.Database = runtimeConfig.Database
+	operator, err := pgx.ConnectConfig(ctx, config)
+	if err != nil {
+		t.Fatal("open exact disposable operator connection")
+	}
+	defer func() { _ = operator.Close(context.WithoutCancel(ctx)) }()
+	const transitionSQL = `SELECT control_plane.transition_model_provider_route_registration(
+	    $1::text,$2::bigint,$3::text,$4::text,$5::text,$6::text,$7::uuid,$8::uuid,$9::jsonb)`
+	planSHA, catalogSHA := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	const clusterUID = "bebc5f8c-f2cc-4ff3-a4f8-47307f820b4a"
+	const namespaceUID = "98f3b937-0801-4a47-88fc-0347be162208"
+	err = pool.QueryRow(ctx, transitionSQL, item.Ref, item.Version, item.RegistrationSHA256, "approve",
+		planSHA, catalogSHA, clusterUID, namespaceUID, nil).Scan(new([]byte))
+	if !errors.As(err, &permissionErr) || permissionErr.Code != "42501" {
+		t.Fatalf("application database identity acquired operator authority: %v", err)
+	}
+	transition := func(action, plan string, descriptor []byte, want string) {
+		t.Helper()
+		var result struct {
+			Ref                string `json:"ref"`
+			State              string `json:"state"`
+			Version            int64  `json:"version"`
+			RegistrationSHA256 string `json:"registrationSha256"`
+		}
+		var raw []byte
+		err := operator.QueryRow(ctx, transitionSQL, item.Ref, item.Version, item.RegistrationSHA256, action,
+			plan, catalogSHA, clusterUID, namespaceUID, descriptor).Scan(&raw)
+		if want == "" {
+			var rejection *pgconn.PgError
+			if !errors.As(err, &rejection) || rejection.Code != "23514" {
+				t.Fatalf("operation %s crossed its installation guard: %v", action, err)
+			}
+			return
+		}
+		if err != nil || json.Unmarshal(raw, &result) != nil || result.State != want || result.Ref != item.Ref ||
+			result.RegistrationSHA256 != item.RegistrationSHA256 || result.Version != item.Version+1 {
+			t.Fatalf("operator operation %s did not record %s: %v", action, want, err)
+		}
+		item.Version = result.Version
+	}
+	transition("approve", planSHA, nil, "APPROVED")
+	transition("begin", planSHA, nil, "")
+	if _, err := operator.Exec(ctx, "UPDATE control_plane.installation_maintenance SET enabled=true WHERE singleton"); err != nil {
+		t.Fatal(err)
+	}
+	transition("begin", strings.Repeat("e", 64), nil, "")
+	transition("begin", planSHA, nil, "APPLYING")
+	transition("reconcile", planSHA, nil, "RECONCILIATION_REQUIRED")
+	transition("resume", planSHA, nil, "APPLYING")
+
+	profile := runtimecontract.ModelProviderConfiguration{
+		Schema: runtimecontract.ModelProviderConfigurationSchema, ManagedBy: "git", SourceRevision: strings.Repeat("c", 40),
+		Engine: "opencode", EngineVersion: runtimecontract.OpenCodeVersion, ToolMode: "managed_mcp",
+		ProviderID: item.ProviderID, BaseURL: "https://models.example.com/v1", AddressCIDRs: []string{"8.8.8.8/32"},
+		API: runtimecontract.ModelAPIResponses, RouteKind: "DIRECT",
+		Models: []runtimecontract.ModelProviderModel{{ID: "test-model", ContextWindowTokens: 32768, MaximumOutputTokens: 4096}},
+	}
+	if modelcatalog.RegistrationSHA256(profile) != item.RegistrationSHA256 {
+		t.Fatal("fixture model descriptor differs from the request")
+	}
+	descriptor, err := json.Marshal(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transition("publish", planSHA, descriptor, "")
+	catalog, err := repository.modelProviderCatalog.Clone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.SourceRevision = profile.SourceRevision
+	catalog.Providers = append(catalog.Providers, profile)
+	if err := repository.ConfigureModelProviderCatalog(catalog); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	transition("publish", planSHA, descriptor, "PUBLISHED")
+	items, err = service.ListProviderRouteRegistrations(ctx, read)
+	if err != nil || len(items) != 2 || items[0].State != "PUBLISHED" || items[0].Ref != item.Ref {
+		t.Fatalf("installed route receipt did not return to the organization: %v", err)
+	}
+}

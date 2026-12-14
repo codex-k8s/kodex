@@ -438,8 +438,8 @@ class ImageUpgradeTests(unittest.TestCase):
         with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
             upgrade.validate(forward | {'schema': upgrade.SCHEMA})
 
-    def test_current_forward_installation_accepts_exact_published_predecessors(self):
-        _, _, _, _, profile, _, _ = self.prepared(upgrade.CURRENT_IMAGE_SCHEMA)
+    def test_workspace_snapshot_forward_accepts_its_published_predecessors(self):
+        _, _, _, _, profile, _, _ = self.prepared(upgrade.WORKSPACE_SNAPSHOT_FAILED_IMAGE_SCHEMA)
         forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
         forward['schema'] = upgrade.SCHEMA
         for predecessor in (upgrade.RUNTIME_IMAGE_PURGE_SCHEMA, upgrade.WORKFLOW_CONFLUENCE_IMAGE_SCHEMA,
@@ -451,9 +451,22 @@ class ImageUpgradeTests(unittest.TestCase):
                 forward['from_schema_heads'] = forward['from_schema_heads'] | {'control-plane': predecessor}
                 self.assertEqual(upgrade.validate(forward), forward)
         for invalid in (upgrade.RUNTIME_IMAGE_PREPARATION_SCHEMA, upgrade.CHAT_RESUME_IMAGE_SCHEMA,
-                        upgrade.CURRENT_IMAGE_SCHEMA):
+                        upgrade.WORKSPACE_SNAPSHOT_FAILED_IMAGE_SCHEMA):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
                 upgrade.validate(forward | {'from_schema_heads': forward['from_schema_heads'] | {'control-plane': invalid}})
+
+    def test_provider_route_registration_requires_the_proved_workspace_snapshot_predecessor(self):
+        _, _, _, _, profile, _, _ = self.prepared(upgrade.CURRENT_IMAGE_SCHEMA)
+        forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
+        forward['schema'] = upgrade.SCHEMA
+        for mode in ('plain', 'backup'):
+            with self.subTest(mode=mode):
+                forward['schema_profile'] = mode
+                forward['from_schema_heads']['control-plane'] = upgrade.WORKSPACE_SNAPSHOT_FAILED_IMAGE_SCHEMA
+                self.assertEqual(upgrade.validate(forward), forward)
+                forward['from_schema_heads']['control-plane'] = upgrade.WORKFLOW_QUEUED_INITIAL_STEP_IMAGE_SCHEMA
+                with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
+                    upgrade.validate(forward)
 
     def test_chat_pins_schema_is_still_available_with_its_original_proofs(self):
         version = upgrade.CHAT_PINS_IMAGE_SCHEMA

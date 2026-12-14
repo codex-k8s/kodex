@@ -4518,7 +4518,33 @@ const ru = {
       action: "Подготовить заявку на провайдера",
       title: "Заявка на новый маршрут провайдера",
       handoff:
-        "Скачайте файл и передайте его оператору установки для проверки и публикации. Аккаунт и API-ключ можно настроить после публикации маршрута.",
+        "Отправьте параметры на проверку оператору установки. Аккаунт и API-ключ можно настроить после публикации маршрута.",
+      requests: {
+        title: "Заявки на маршруты",
+        reference: "Идентификатор заявки",
+        submit: "Отправить заявку",
+        refresh: "Обновить заявки",
+        empty: "Заявок на маршруты пока нет.",
+        cancel: "Отменить заявку",
+        verify: "Проверить установленный маршрут",
+        states: {
+          SUBMITTED: "Ожидает решения оператора установки",
+          CANCELLED: "Отменена",
+          APPROVED: "Одобрена к установке",
+          APPLYING: "Выполняется установка",
+          PUBLISHED: "Установка подтверждена",
+          DECLINED: "Отклонена оператором",
+          RECONCILIATION_REQUIRED:
+            "Результат установки требует сверки оператором",
+        },
+        problems: {
+          DECLINED_BY_OPERATOR: "Оператор отказал в установке маршрута.",
+          CATALOG_CHANGED: "Редакция каталога изменилась после согласования.",
+          DEPLOYMENT_STATE_UNKNOWN:
+            "Фактическое состояние установки пока не подтверждено.",
+          TLS_PROOF_FAILED: "Проверка TLS для указанного маршрута не пройдена.",
+        },
+      },
       providerId: "Постоянный ID провайдера",
       providerIdHint:
         "До 63 символов. Строчные латинские буквы, цифры и дефис между ними.",
@@ -4563,8 +4589,7 @@ const ru = {
         ABSENT: "Маршрут пока не опубликован.",
         INACTIVE: "Маршрут опубликован, но подключение недоступно.",
         NO_DIGEST: "У опубликованного маршрута отсутствует отпечаток заявки.",
-        MISMATCH:
-          "Опубликованная редакция маршрута отличается от скачанной заявки.",
+        MISMATCH: "Опубликованная редакция маршрута отличается от заявки.",
         READ_FAILED: "Не удалось проверить публикацию. Повторите проверку.",
         CHANGED:
           "Маршрут изменился после проверки. Проверьте публикацию ещё раз.",
@@ -10306,7 +10331,33 @@ const en = {
       action: "Prepare provider request",
       title: "New provider route request",
       handoff:
-        "Download the file and give it to the installation operator for review and publication. You can connect an account and set up its API key once the route is published.",
+        "Send the route details to the installation operator for review. You can connect an account and set up its API key once the route is published.",
+      requests: {
+        title: "Route requests",
+        reference: "Request ID",
+        submit: "Submit request",
+        refresh: "Refresh requests",
+        empty: "There are no route requests yet.",
+        cancel: "Cancel request",
+        verify: "Check installed route",
+        states: {
+          SUBMITTED: "Waiting for the installation operator",
+          CANCELLED: "Cancelled",
+          APPROVED: "Approved for installation",
+          APPLYING: "Installation in progress",
+          PUBLISHED: "Installation confirmed",
+          DECLINED: "Declined by the operator",
+          RECONCILIATION_REQUIRED:
+            "The operator needs to verify the installation result",
+        },
+        problems: {
+          DECLINED_BY_OPERATOR: "The operator declined to install the route.",
+          CATALOG_CHANGED: "The catalog revision changed after approval.",
+          DEPLOYMENT_STATE_UNKNOWN:
+            "The installation state has yet to be verified.",
+          TLS_PROOF_FAILED: "TLS verification failed for this route.",
+        },
+      },
       providerId: "Stable provider ID",
       providerIdHint:
         "Up to 63 characters. Use lowercase Latin letters, digits and internal hyphens.",
@@ -10347,7 +10398,7 @@ const en = {
         ABSENT: "The route has yet to be published.",
         INACTIVE: "The route is published but cannot accept connections.",
         NO_DIGEST: "The published route has no request fingerprint.",
-        MISMATCH: "The published route differs from the downloaded request.",
+        MISMATCH: "The published route differs from the request.",
         READ_FAILED: "Publication could not be checked. Try again.",
         CHANGED:
           "The route changed after verification. Check publication again.",

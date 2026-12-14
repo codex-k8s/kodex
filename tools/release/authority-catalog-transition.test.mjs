@@ -7,7 +7,7 @@ import {catalogPolicySource,catalogPolicyTransition,validateCatalogPolicy,readCa
 import {renderAuthorityPolicyEnvironment} from './authority-policy-environment.mjs';
 import {createRegistryCAS,deriveCanonicalRegistryAdvance,validateRotationPolicy,validatePredecessorPolicy,createCanonicalRotationTemplate,createRotationJob,advanceWorkChatAuthorityRegistry,deriveRegistryRotationIdentity} from './authority-rotation-transition.mjs';
 import {planCatalogPolicyProjection,projectionPatch,projectionMatches,readWorkChatPolicyProjection} from './control-plane-policy-projection.mjs';
-import {workChatAuthorityTransition,workChatRegistrySource} from './authority-work-chat-transition.mjs';
+import {providerRouteRegistrationAuthorityTransition,runtimeWebReadAuthorityTransition,workChatAuthorityTransition,workChatRegistrySource} from './authority-work-chat-transition.mjs';
 import {fingerprint} from './scoped-release.mjs';
 
 import {fixture,uid,image,metadata} from './fixtures/authority-catalog-synthetic.mjs';
@@ -201,4 +201,30 @@ test('projection journal survives two UNKNOWN ACKs and binds every resumed recor
       const changed=structuredClone(events);change(changed);assert.throws(()=>validateCatalogProjectionEvents(changed,plan),/JOURNAL_DRIFT/);
     }
   } finally {rmSync(directory,{recursive:true,force:true});}
+});
+
+
+test('124→125 сохраняет опубликованный 124 и добавляет ровно три операции заявки',()=>{
+  const f=fixture(),profile=providerRouteRegistrationAuthorityTransition;
+  const transition={...f.target.transition,profile};
+  assert.deepEqual(authorityPolicyTransitionConfiguration(profile),{
+    profile,predecessorRevision:124,desiredRevision:125,registeredReadbackCount:18,
+  });
+  assert.equal(authorityPolicyReadbackContract(profile).expectedReadbackCount,16);
+  const before=authorityPolicySource('predecessor',profile),after=authorityPolicySource('desired',profile);
+  assert.equal(before.raw,authorityPolicySource('desired',runtimeWebReadAuthorityTransition).raw);
+  const original=JSON.parse(before.raw),candidate=JSON.parse(after.raw);
+  const accepted=new Set(original.policy.operation_bindings.map(item=>item.operation_id));
+  assert.deepEqual(candidate.policy.operation_bindings.filter(item=>!accepted.has(item.operation_id)).map(item=>item.operation_id),[
+    'platform.command.provider-route-registrations.cancel',
+    'platform.command.provider-route-registrations.submit',
+    'platform.query.provider-route-registrations.list',
+  ]);
+  const prior=renderAuthorityPolicyEnvironment(before.raw,transition.environment).raw;
+  const desired=renderAuthorityPolicyEnvironment(after.raw,transition.environment).raw;
+  assert.equal(validatePredecessorPolicy(prior,transition).revision,124);
+  assert.equal(validateRotationPolicy(desired,transition).revision,125);
+  assert.throws(()=>validateRotationPolicy(prior,transition),/WORK_CHAT_POLICY_RENDER_CHANGED/);
+  assert.throws(()=>validateRotationPolicy(desired.replace('provider-route-registrations.submit','provider-route-registrations.other'),transition),/WORK_CHAT_POLICY_RENDER_CHANGED/);
+  assert.throws(()=>verifyCatalogAdmission({proof:{authorityTransition:runtimeWebReadAuthorityTransition}},transition),/WORK_CHAT_POLICY_ADMISSION_PROFILE_REQUIRED/);
 });
