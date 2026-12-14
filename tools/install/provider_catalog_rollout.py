@@ -21,7 +21,7 @@ from bootstrap_upgrade import write_new
 from deployment_profile import Rejected, require
 from portable_state import State, seal
 from provider_catalog_request import REQUEST_REF, read_request, request_for_plan, transition
-from provider_probe_rollout import controller, metadata, pod_stopped, read_cohort, technical_pod_readback
+from provider_probe_rollout import LABEL, POD_DNS, controller, metadata, pod_stopped, read_cohort, technical_pod_readback, valid_uid
 from provider_sandbox_transition import bound_fence, postgres_binding, postgres_command, private_json, state_lock
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -116,6 +116,61 @@ def read(state, resource, namespace=NAMESPACE, optional=False):
         return None
     require(0 < len(raw) <= 8 << 20, 'PROVIDER_PUBLICATION_READBACK_SIZE')
     return exact_json(raw)
+
+
+def workload_inventory(state, name, deployment_uid):
+    """Читает spec только для Pod и ReplicaSet точного Deployment и его serving selector."""
+    projection = ('{range .items[*]}{.kind}{"\\t"}{.metadata.name}{"\\t"}{.metadata.uid}{"\\t"}'
+                  '{.metadata.resourceVersion}{"\\t"}{.metadata.namespace}{"\\t"}'
+                  '{.metadata.labels.app\\.kubernetes\\.io/name}{"\\t"}{.metadata.ownerReferences}{"\\n"}{end}')
+    kinds = {'Pod': 'pods', 'ReplicaSet': 'replicasets.apps'}
+    rejected = 'PROVIDER_PUBLICATION_OBJECT_DISCOVERY_CHANGED'
+
+    def discovery():
+        raw = state.call(['-n', NAMESPACE, 'get', 'replicasets.apps,pods', '-o', 'jsonpath=' + projection])
+        require(len(raw) <= 1 << 20, 'PROVIDER_PUBLICATION_READBACK_SIZE')
+        lines = raw.decode().splitlines()
+        require(len(lines) <= 4096, 'PROVIDER_PUBLICATION_READBACK_SIZE')
+        pins = {}
+        for line in lines:
+            kind, resource, uid, version, namespace, label, owner_refs = line.split('\t')
+            require(kind in kinds and re.fullmatch(POD_DNS, resource) and valid_uid(uid) and version.isdecimal()
+                    and namespace == NAMESPACE, rejected)
+            owners = exact_json(owner_refs) if owner_refs else []
+            require(isinstance(owners, list) and all(isinstance(owner, dict) for owner in owners)
+                    and (kind, resource) not in pins, rejected)
+            pins[kind, resource] = (uid, version, label, owners)
+        replicas = {key: pin for key, pin in pins.items() if key[0] == 'ReplicaSet'
+                    and any(owner.get('controller') is True and owner.get('uid') == deployment_uid
+                            for owner in pin[3])}
+        replica_uids = {pin[0] for pin in replicas.values()}
+        scoped = {key: pin for key, pin in pins.items() if key[0] == 'Pod'
+                  and (pin[2] == name or any(owner.get('controller') is True and owner.get('uid') in replica_uids
+                                            for owner in pin[3]))}
+        return replicas | scoped
+
+    before = discovery()
+    require(len(before) <= 512, 'PROVIDER_PUBLICATION_READBACK_SIZE')
+    result = {kind: [] for kind in kinds}
+    identity = sorted(before)
+    for offset in range(0, len(identity), 6):
+        group = set(identity[offset:offset + 6])
+        selectors = [f'{kinds[kind]}/{resource}' for kind, resource in sorted(group)]
+        raw = state.call(['-n', NAMESPACE, 'get', *selectors, '-o', 'json'])
+        require(0 < len(raw) <= 8 << 20, 'PROVIDER_PUBLICATION_READBACK_SIZE')
+        value = exact_json(raw)
+        items = value['items'] if value.get('kind') == 'List' else [value]
+        for item in items:
+            info = item['metadata']
+            key = item['kind'], info['name']
+            require(key in group and info.get('namespace') == NAMESPACE and before[key] ==
+                    (info['uid'], info['resourceVersion'], info.get('labels', {}).get(LABEL, ''),
+                     info.get('ownerReferences', [])), rejected)
+            group.remove(key)
+            result[key[0]].append(item)
+        require(not group, rejected)
+    require(discovery() == before, rejected)
+    return result['ReplicaSet'], result['Pod']
 
 
 def target(state):
@@ -523,7 +578,8 @@ def broker_resume_fingerprint(state, deployment, catalog_uid, ready=None):
     require(facts['name'] == name and replicas > 0, 'PROVIDER_PUBLICATION_BROKER_RESUME_DRIFT')
     owned = {}
     active = []
-    for replica in read(state, 'replicasets.apps')['items']:
+    replicasets, workload_pods = workload_inventory(state, name, uid)
+    for replica in replicasets:
         if not any(owner.get('controller') is True and owner.get('uid') == uid
                    for owner in replica['metadata'].get('ownerReferences', [])):
             continue
@@ -540,7 +596,7 @@ def broker_resume_fingerprint(state, deployment, catalog_uid, ready=None):
     owned_uids = {locator[1] for locator in owned}
     pods = {}
     pod_revisions = {}
-    for pod in read(state, 'pods')['items']:
+    for pod in workload_pods:
         if pod_stopped(pod) or not (pod['metadata'].get('labels', {}).get('app.kubernetes.io/name') == name or
                 any(owner.get('controller') is True and owner.get('uid') in owned_uids
                     for owner in pod['metadata'].get('ownerReferences', []))):
@@ -595,9 +651,8 @@ def require_stopped(state, deployment):
             deployment.get('status', {}).get('observedGeneration') and
             all(deployment['status'].get(field, 0) == 0 for field in ('replicas', 'readyReplicas', 'availableReplicas', 'updatedReplicas')),
             'PROVIDER_PUBLICATION_STOP_PENDING')
-    sets = read(state, 'replicasets.apps')['items']
-    pods = read(state, 'pods')['items']
     uid = deployment['metadata']['uid']
+    sets, pods = workload_inventory(state, name, uid)
     owned = set()
     for replica in sets:
         owners = replica['metadata'].get('ownerReferences', [])

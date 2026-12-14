@@ -92,9 +92,31 @@ class FakeInstallation:
         self.broker_depends_on_plane = False
         self.broker_ready = True
         self.alter_inventory = lambda replicasets, pods: None
+        self.alter_scoped_read = lambda resources: None
+        self.scoped_reads = []
 
     def call(self, args, value=None):
         if args[:3] == ['-n', rollout.NAMESPACE, 'get']:
+            if args[3] == 'replicasets.apps,pods':
+                assert args[-1].startswith('jsonpath=')
+                replicasets, pods = self.inventory()
+                self.alter_inventory(replicasets, pods)
+                lines = []
+                for resource in replicasets + pods:
+                    info = resource['metadata']
+                    lines.append('\t'.join((resource['kind'], info['name'], info['uid'], info['resourceVersion'],
+                                            info['namespace'], info.get('labels', {}).get(rollout.LABEL, ''),
+                                            json.dumps(info['ownerReferences']))))
+                return '\n'.join(lines).encode()
+            if args[3].startswith(('replicasets.apps/', 'pods/')):
+                replicasets, pods = self.inventory()
+                self.alter_inventory(replicasets, pods)
+                requested = args[3:-2]
+                self.scoped_reads.extend(requested)
+                items = [item for key, group in (('replicasets.apps', replicasets), ('pods', pods)) for item in group
+                         if key + '/' + item['metadata']['name'] in requested]
+                self.alter_scoped_read(items)
+                return rollout.compact({'kind': 'List', 'items': items})
             if args[3] in ('replicasets.apps', 'pods'):
                 replicasets, pods = self.inventory()
                 self.alter_inventory(replicasets, pods)
@@ -216,6 +238,34 @@ class FakeRequestOwner:
 
 
 class Tests(unittest.TestCase):
+    def test_scoped_inventory_reads_owned_and_labelled_pods_only(self):
+        uid = str(uuid.UUID(int=101))
+        deployment = {'metadata': {'uid': uid}, 'spec': {'replicas': 1, 'template': {'spec': {}}}}
+        placeholder = {'metadata': {'name': 'config-fixture'}}
+        installation = FakeInstallation({'secret-broker': deployment}, placeholder, placeholder)
+
+        def extra_pods(_replicasets, pods):
+            owned = pods[0]
+            owned['metadata']['labels'] = {}
+            claimed = copy.deepcopy(owned)
+            claimed['metadata'].update(name='foreign-serving', labels={rollout.LABEL: 'secret-broker'},
+                                       ownerReferences=[{'uid': str(uuid.UUID(int=102)), 'controller': True}])
+            resource_metadata(claimed, 501)
+            unrelated = copy.deepcopy(claimed)
+            unrelated['metadata'].update(name='unrelated', labels={})
+            unrelated['spec']['synthetic'] = 'x' * (8 << 20)
+            resource_metadata(unrelated, 502)
+            pods.extend((claimed, unrelated))
+
+        installation.alter_inventory = extra_pods
+        replicasets, pods = rollout.workload_inventory(installation, 'secret-broker', uid)
+        self.assertEqual(len(replicasets), 1)
+        self.assertEqual({pod['metadata']['name'] for pod in pods}, {'secret-broker-synthetic', 'foreign-serving'})
+        self.assertNotIn('pods/unrelated', installation.scoped_reads)
+        installation.alter_scoped_read = lambda items: items[0]['metadata'].update(resourceVersion='987')
+        with self.assertRaisesRegex(Rejected, 'PROVIDER_PUBLICATION_OBJECT_DISCOVERY_CHANGED'):
+            rollout.workload_inventory(installation, 'secret-broker', uid)
+
     def test_browser_registration_fingerprint(self):
         request = dict(models=[dict(maximum_output_tokens=8192, id='research/model:7b', context_window_tokens=32768),
                                dict(id='large/tool-model', context_window_tokens=2_000_000, maximum_output_tokens=1)],
