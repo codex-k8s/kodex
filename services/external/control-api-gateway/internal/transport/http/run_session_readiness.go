@@ -91,7 +91,7 @@ func validateRunSessionReadinessShape(value map[string]any, descriptor protorefl
 		}
 		reason := value["reason"]
 		switch reason {
-		case "STORAGE_NOT_LIVE", "SESSION_ACCOUNT_UNAVAILABLE", "EARLIER_EXECUTION", "NO_SESSION_BLOCKER", "UNSUPPORTED_NATIVE_VERSION", "DEFAULT_ROLE_IMAGE_STALE":
+		case "STORAGE_NOT_LIVE", "SESSION_ACCOUNT_UNAVAILABLE", "EARLIER_EXECUTION", "NO_SESSION_BLOCKER", "UNSUPPORTED_NATIVE_VERSION", "DEFAULT_ROLE_IMAGE_STALE", workspaceSnapshotFailedReason:
 		default:
 			return errRunSessionReadinessShape
 		}

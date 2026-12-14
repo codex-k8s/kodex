@@ -14,20 +14,23 @@ export function notificationPreferenceKey(
 export function readNotificationPreference(key: string): string[] | undefined {
   try {
     const stored = window.localStorage.getItem(key);
-    if (stored === null) return undefined;
-    const value: unknown = JSON.parse(stored);
-    if (!Array.isArray(value) || value.length > 8) return undefined;
-    return [
-      ...new Set(
-        value.filter(
-          (ref): ref is string =>
-            typeof ref === "string" && opaqueRef.test(ref),
-        ),
-      ),
-    ];
+    return stored === null
+      ? undefined
+      : decodeNotificationRefs(JSON.parse(stored));
   } catch {
     return undefined;
   }
+}
+
+export function decodeNotificationRefs(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length > 8) return undefined;
+  return [
+    ...new Set(
+      value.filter(
+        (ref): ref is string => typeof ref === "string" && opaqueRef.test(ref),
+      ),
+    ),
+  ];
 }
 
 export function saveNotificationPreference(key: string, refs: string[]): void {

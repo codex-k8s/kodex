@@ -47,7 +47,9 @@ describe("NewRunPage layout", () => {
   });
 
   it("передаёт выбор каналов для нового запуска и продолжения", () => {
-    expect(source).toContain("readSubscription(ref, controller.signal)");
+    expect(source).toMatch(
+      /useRunNotificationChannels\(\s*\(\) => notificationOwner.value,\s*\(\) => projectRef.value/,
+    );
     expect(source).toContain(
       "...(notificationSelection ? { notificationSelection } : {})",
     );

@@ -14,31 +14,33 @@ import (
 // Config maps deployment inputs to the exact policy files and listener addresses.
 // Config связывает параметры установки с точными файлами policy и адресами слушателей.
 type Config struct {
-	Mode                      string `env:"EGRESS_GATEWAY_MODE"`
-	PolicyFile                string `env:"EGRESS_GATEWAY_POLICY_FILE,required"`
-	ExpectedRevision          string `env:"EGRESS_GATEWAY_EXPECTED_POLICY_REVISION,required"`
-	ExpectedDigest            string `env:"EGRESS_GATEWAY_EXPECTED_POLICY_DIGEST,required"`
-	ConnectAddress            string `env:"EGRESS_GATEWAY_CONNECT_LISTEN,required"`
-	STTConnectAddress         string `env:"EGRESS_GATEWAY_STT_CONNECT_LISTEN"`
-	TelegramConnectAddress    string `env:"EGRESS_GATEWAY_TELEGRAM_CONNECT_LISTEN"`
-	TelegramPolicyFile        string `env:"EGRESS_GATEWAY_TELEGRAM_POLICY_FILE"`
-	TelegramExpectedRevision  string `env:"EGRESS_GATEWAY_TELEGRAM_POLICY_REVISION"`
-	TelegramExpectedDigest    string `env:"EGRESS_GATEWAY_TELEGRAM_POLICY_DIGEST"`
-	MailConnectAddress        string `env:"EGRESS_GATEWAY_MAIL_CONNECT_LISTEN"`
-	MailPolicyFile            string `env:"EGRESS_GATEWAY_MAIL_POLICY_FILE"`
-	MailExpectedDigest        string `env:"EGRESS_GATEWAY_MAIL_POLICY_DIGEST"`
-	IntegrationConnectAddress string `env:"EGRESS_GATEWAY_INTEGRATION_CONNECT_LISTEN"`
-	RuntimeConnectAddress     string `env:"EGRESS_GATEWAY_RUNTIME_CONNECT_LISTEN"`
-	RuntimeSigningKeyFile     string `env:"EGRESS_GATEWAY_RUNTIME_SIGNING_KEY_FILE"`
-	RuntimeProxyCACertificate string `env:"EGRESS_GATEWAY_RUNTIME_PROXY_CA_CERTIFICATE_FILE"`
-	RuntimeProxyCAPrivateKey  string `env:"EGRESS_GATEWAY_RUNTIME_PROXY_CA_PRIVATE_KEY_FILE"`
-	IntegrationPolicyFile     string `env:"EGRESS_GATEWAY_INTEGRATION_POLICY_FILE"`
-	IntegrationExpectedDigest string `env:"EGRESS_GATEWAY_INTEGRATION_POLICY_DIGEST"`
-	NativeConnectAddress      string `env:"EGRESS_GATEWAY_NATIVE_CONNECT_LISTEN"`
-	NativePolicyFile          string `env:"EGRESS_GATEWAY_NATIVE_POLICY_FILE"`
-	NativeExpectedDigest      string `env:"EGRESS_GATEWAY_NATIVE_POLICY_DIGEST"`
-	TechnicalAddress          string `env:"EGRESS_GATEWAY_TECHNICAL_LISTEN,required"`
-	ResolverConfig            string `env:"EGRESS_GATEWAY_RESOLV_CONF,required"`
+	Mode                             string `env:"EGRESS_GATEWAY_MODE"`
+	ModelProviderConfigurationFile   string `env:"EGRESS_GATEWAY_MODEL_PROVIDER_CONFIGURATION_FILE"`
+	ModelProviderConfigurationSHA256 string `env:"EGRESS_GATEWAY_MODEL_PROVIDER_CONFIGURATION_SHA256"`
+	PolicyFile                       string `env:"EGRESS_GATEWAY_POLICY_FILE,required"`
+	ExpectedRevision                 string `env:"EGRESS_GATEWAY_EXPECTED_POLICY_REVISION,required"`
+	ExpectedDigest                   string `env:"EGRESS_GATEWAY_EXPECTED_POLICY_DIGEST,required"`
+	ConnectAddress                   string `env:"EGRESS_GATEWAY_CONNECT_LISTEN,required"`
+	STTConnectAddress                string `env:"EGRESS_GATEWAY_STT_CONNECT_LISTEN"`
+	TelegramConnectAddress           string `env:"EGRESS_GATEWAY_TELEGRAM_CONNECT_LISTEN"`
+	TelegramPolicyFile               string `env:"EGRESS_GATEWAY_TELEGRAM_POLICY_FILE"`
+	TelegramExpectedRevision         string `env:"EGRESS_GATEWAY_TELEGRAM_POLICY_REVISION"`
+	TelegramExpectedDigest           string `env:"EGRESS_GATEWAY_TELEGRAM_POLICY_DIGEST"`
+	MailConnectAddress               string `env:"EGRESS_GATEWAY_MAIL_CONNECT_LISTEN"`
+	MailPolicyFile                   string `env:"EGRESS_GATEWAY_MAIL_POLICY_FILE"`
+	MailExpectedDigest               string `env:"EGRESS_GATEWAY_MAIL_POLICY_DIGEST"`
+	IntegrationConnectAddress        string `env:"EGRESS_GATEWAY_INTEGRATION_CONNECT_LISTEN"`
+	RuntimeConnectAddress            string `env:"EGRESS_GATEWAY_RUNTIME_CONNECT_LISTEN"`
+	RuntimeSigningKeyFile            string `env:"EGRESS_GATEWAY_RUNTIME_SIGNING_KEY_FILE"`
+	RuntimeProxyCACertificate        string `env:"EGRESS_GATEWAY_RUNTIME_PROXY_CA_CERTIFICATE_FILE"`
+	RuntimeProxyCAPrivateKey         string `env:"EGRESS_GATEWAY_RUNTIME_PROXY_CA_PRIVATE_KEY_FILE"`
+	IntegrationPolicyFile            string `env:"EGRESS_GATEWAY_INTEGRATION_POLICY_FILE"`
+	IntegrationExpectedDigest        string `env:"EGRESS_GATEWAY_INTEGRATION_POLICY_DIGEST"`
+	NativeConnectAddress             string `env:"EGRESS_GATEWAY_NATIVE_CONNECT_LISTEN"`
+	NativePolicyFile                 string `env:"EGRESS_GATEWAY_NATIVE_POLICY_FILE"`
+	NativeExpectedDigest             string `env:"EGRESS_GATEWAY_NATIVE_POLICY_DIGEST"`
+	TechnicalAddress                 string `env:"EGRESS_GATEWAY_TECHNICAL_LISTEN,required"`
+	ResolverConfig                   string `env:"EGRESS_GATEWAY_RESOLV_CONF,required"`
 }
 
 // loadConfig parses the process environment once and rejects invalid combinations.
@@ -61,6 +63,13 @@ func (config Config) validate() error {
 		return errors.New("egress gateway mode is invalid")
 	}
 	paths := []string{config.PolicyFile, config.ResolverConfig}
+	hasModelCatalog := config.ModelProviderConfigurationFile != "" || config.ModelProviderConfigurationSHA256 != ""
+	if hasModelCatalog {
+		if config.Mode != "" || config.ModelProviderConfigurationFile == "" || config.ModelProviderConfigurationSHA256 == "" {
+			return errors.New("egress gateway model provider catalog configuration is incomplete")
+		}
+		paths = append(paths, config.ModelProviderConfigurationFile)
+	}
 	if config.NativeConnectAddress != "" || config.NativePolicyFile != "" || config.NativeExpectedDigest != "" {
 		if config.Mode != "" || config.NativeConnectAddress == "" || config.NativePolicyFile == "" || config.NativeExpectedDigest == "" {
 			return errors.New("egress gateway native configuration is incomplete")
@@ -112,6 +121,9 @@ func (config Config) validate() error {
 		return errors.New("egress gateway deployment expectation is invalid")
 	}
 	digests := []string{config.ExpectedDigest}
+	if hasModelCatalog {
+		digests = append(digests, config.ModelProviderConfigurationSHA256)
+	}
 	if config.TelegramConnectAddress != "" {
 		digests = append(digests, config.TelegramExpectedDigest)
 	}

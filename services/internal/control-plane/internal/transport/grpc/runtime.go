@@ -607,7 +607,7 @@ func (server *Server) RenewExecution(ctx context.Context, request *controlplanev
 // ReportExecutionProgress преобразует необязательные финансовое наблюдение и обычное сообщение,
 // затем возвращает запуск, событие и соответствующий узел команды.
 func (server *Server) ReportExecutionProgress(ctx context.Context, request *controlplanev1.ReportExecutionProgressRequest) (*controlplanev1.ReportExecutionProgressResponse, error) {
-	payload := command.LeaseInput{LeaseRef: request.GetLeaseRef(), Fence: request.GetFence(), Generation: request.GetGeneration(), Progress: request.GetProgress(), ModelMeasurement: modelmeasurementwire.FromProto(request.GetModelMeasurement())}
+	payload := command.LeaseInput{LeaseRef: request.GetLeaseRef(), Fence: request.GetFence(), Generation: request.GetGeneration(), Progress: request.GetProgress(), ModelMeasurement: modelmeasurementwire.FromProto(request.GetModelMeasurement()), ModelInput: modelmeasurementwire.InputFromProto(request.GetModelInput())}
 	if financial := request.GetFinancial(); financial != nil {
 		payload.Financial = &entity.ProviderFinancialSummary{Observation: financialObservation(financial)}
 	}
@@ -617,6 +617,9 @@ func (server *Server) ReportExecutionProgress(ctx context.Context, request *cont
 	result, err := execute(ctx, server.service, controlplanev1.RuntimeWorkService_ReportExecutionProgress_FullMethodName, command.ReportExecutionProgress, nil, payload)
 	if err != nil {
 		return nil, err
+	}
+	if payload.ModelInput != nil {
+		return &controlplanev1.ReportExecutionProgressResponse{}, nil
 	}
 	response := &controlplanev1.ReportExecutionProgressResponse{Run: castRun(*result.Run), Event: castEvent(*result.Event)}
 	for _, node := range result.Graph.Nodes {

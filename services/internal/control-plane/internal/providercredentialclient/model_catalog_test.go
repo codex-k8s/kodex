@@ -2,6 +2,7 @@ package providercredentialclient
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,6 +83,14 @@ func TestModelCatalogObservationPreservesCapabilitiesAndRejectsUnverifiedModels(
 	result, err := modelCatalogObservation(task, base)
 	if err != nil || len(result.Models) != 2 || result.Models[0].DefaultReasoningEffort != "adaptive" || !result.Models[0].IsDefault || result.Models[1].DefaultReasoningEffort != "" || result.Models[1].IsDefault {
 		t.Fatalf("capabilities lost: %+v %v", result, err)
+	}
+	budget := proto.Clone(base).(*controlplanev1.ObserveProviderModelCatalogResponse)
+	digest := strings.Repeat("a", 64)
+	budget.Models[1].ReasoningQualificationSha256 = digest
+	observed, err := modelCatalogObservation(task, budget)
+	if err != nil || len(observed.Models) != 2 || observed.Models[1].ReasoningQualificationSHA256 != digest ||
+		observed.Models[1].DefaultReasoningEffort != "" || len(observed.Models[1].ReasoningEfforts) != 0 {
+		t.Fatal("digest-only Messages qualification lost or presented as a selectable effort", err)
 	}
 	for name, change := range map[string]func(*controlplanev1.ObserveProviderModelCatalogResponse){
 		"unknown source": func(r *controlplanev1.ObserveProviderModelCatalogResponse) { r.Source = 99 },

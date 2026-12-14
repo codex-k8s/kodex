@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -326,9 +327,12 @@ func testWorkflowCoordinatorFilesComponent(t *testing.T, freshRetry bool) {
 	if initialProjection.Mode != "INITIAL_ROOT" || initialProjection.RootRunRef != outer.Ref || initialProjection.RetryOfRunRef != "" {
 		t.Fatal("initial claim lacks its own root projection")
 	}
-	// READ не даёт права опубликовать даже маленький собственный результат.
+	// Assert the write denial without a stopped checkpoint, which would settle the lease.
+	// Проверяем запрет записи без checkpoint остановленной сессии, который закрыл бы lease.
+	unauthorized := completion(initial, "unauthorized")
+	unauthorized.NativeSession = nil
 	_, err = service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker,
-		Mutation: value.Mutation{IdempotencyKey: "coordinator-files-denied-write"}, Payload: completion(initial, "unauthorized")})
+		Mutation: value.Mutation{IdempotencyKey: "coordinator-files-denied-write"}, Payload: unauthorized})
 	if !errors.Is(err, errs.ErrForbidden) {
 		t.Fatal("coordinator gained artifact WRITE", err)
 	}
@@ -372,7 +376,13 @@ func testWorkflowCoordinatorFilesComponent(t *testing.T, freshRetry bool) {
 			t.Fatal(err)
 		}
 		currentRun = *execute(command.CancelRun, "retry-source-cancel", command.RunCommandInput{RunRef: outer.Ref}, &currentRun.Version).Run
-		retried := execute(command.RetryRun, "retry", command.RunCommandInput{RunRef: outer.Ref}, &currentRun.Version).Run
+		// Confirm that the cancelled callback writer stopped before reusing its native session.
+		// Подтверждаем остановку писателя отменённого callback перед продолжением его сессии.
+		stoppedInput := completion(callback, "")
+		stopped := execute(command.CompleteExecution, "retry-source-stopped", stoppedInput, nil)
+		if stopped.Run == nil || stopped.Run.State != "CANCELLED" || stopped.Run.Version != currentRun.Version || stopped.Runtime["nativeCheckpointRecorded"] != true {
+			t.Fatal("stopped callback checkpoint changed the terminal run or was not recorded")
+		}
 		completedHistory := func() string {
 			var contents string
 			if err := fixtureAdmin.QueryRow(ctx, `SELECT COALESCE(jsonb_agg(jsonb_build_object('ref',ref,'content',content) ORDER BY turn_number),'[]'::jsonb)::text FROM control_plane.session_turns WHERE session_id=(SELECT id FROM control_plane.sessions WHERE ref=$1) AND state='COMPLETED'`, stringMap(initial, "sessionRef")).Scan(&contents); err != nil {
@@ -380,22 +390,33 @@ func testWorkflowCoordinatorFilesComponent(t *testing.T, freshRetry bool) {
 			}
 			return contents
 		}
-		var previousHistory string
-		if largeNotice {
-			previousHistory = completedHistory()
-		}
+		previousHistory := completedHistory()
+		retried := execute(command.RetryRun, "retry", command.RunCommandInput{RunRef: outer.Ref}, &currentRun.Version).Run
 		retryLease := claim("retry-claim", retried.Ref)
+		if previousHistory == "[]" || completedHistory() != previousHistory {
+			t.Fatal("native retry lost or rewrote persisted completed history")
+		}
+		checkpointJSON, err := json.Marshal(retryLease["nativeSession"])
+		if err != nil {
+			t.Fatal("read claimed native checkpoint", err)
+		}
+		checkpoint, err := runtimecontract.DecodeNativeSessionCheckpoint(checkpointJSON)
+		if err != nil || checkpoint != *stoppedInput.NativeSession {
+			t.Fatal("native retry lost the stopped checkpoint", err)
+		}
+		notices, ok := retryLease["sessionContext"].([]map[string]string)
+		if !ok || len(notices) != 1 || notices[0]["role"] != "USER" ||
+			len(notices[0]["content"]) > runtimecontract.MaximumContinuationNoticeBytes ||
+			!strings.Contains(notices[0]["content"], retried.Ref) {
+			t.Fatalf("native retry must send one bounded notice for the new root, got %d messages", len(notices))
+		}
 		if largeNotice {
-			if completedHistory() != previousHistory {
-				t.Fatal("large task projection rewrote persisted completed history")
-			}
 			if len(stringMap(retryLease, "task")) <= runtimecontract.MaximumContinuationNoticeBytes {
 				t.Fatal("fixture lacks the actual large generated coordinator task")
 			}
 			continuation := retryLease["continuationPromptSnapshot"].(entity.PromptMaterializationSnapshot)
-			if len(retryLease["sessionContext"].([]map[string]string)[len(retryLease["sessionContext"].([]map[string]string))-1]["content"]) > runtimecontract.MaximumContinuationNoticeBytes ||
-				continuation.Variables["task"] != stringMap(retryLease, "task") {
-				t.Fatal("large native retry changed full task or notice bound")
+			if continuation.Variables["task"] != stringMap(retryLease, "task") {
+				t.Fatal("large native retry changed the full task")
 			}
 		}
 		manifest(retryLease, 0)
@@ -410,16 +431,6 @@ func testWorkflowCoordinatorFilesComponent(t *testing.T, freshRetry bool) {
 			if step.State != "PLANNED" || step.MaterializationState != "PLANNED" || !step.Ready {
 				t.Fatal("native retry inherited historical completed steps")
 			}
-		}
-		history, ok := retryLease["sessionContext"].([]map[string]string)
-		minimumHistory := 3
-		if largeNotice {
-			// Неизменный boundedRuntimeSessionHistory исключает целое старое
-			// USER-сообщение вне обычного лимита; persisted history выше неизменна.
-			minimumHistory = 2
-		}
-		if !ok || len(history) < minimumHistory || !strings.Contains(history[len(history)-1]["content"], retried.Ref) {
-			t.Fatalf("fresh continuation lost history or lacks current-root guidance: typed=%t count=%d lastPins=%t", ok, len(history), ok && len(history) > 0 && strings.Contains(history[len(history)-1]["content"], retried.Ref))
 		}
 		retriedFirst := delegate("retry-first-delegate", retryLease, "first")
 		if retriedFirst.Ref == first.Ref {
@@ -579,12 +590,16 @@ func testWorkflowCoordinatorFilesComponent(t *testing.T, freshRetry bool) {
 	if deleted == nil {
 		t.Fatal("deleted artifact receipt missing")
 	}
-	execute(command.RestoreArtifact, "restore-result", command.ArtifactLifecycleInput{ArtifactRef: deleted.Ref}, &deleted.Version)
+	restored := execute(command.RestoreArtifact, "restore-result", command.ArtifactLifecycleInput{ArtifactRef: deleted.Ref}, &deleted.Version).Artifact
 	// Restore меняет lifecycle version, но не immutable revision/digest receipt.
 	// Каноническое чтение возвращает только прежний exact body после ACTIVE.
 	manifest(final, 2)
-	if _, err = service.GetExecutionFileMetadata(ctx, metadataReader, finalContext, firstExact); err != nil {
+	metadata, err := service.GetExecutionFileMetadata(ctx, metadataReader, finalContext, firstExact)
+	if err != nil {
 		t.Fatal("restored immutable revision did not rejoin its exact result pin", err)
+	}
+	if restored == nil || restored.Version <= firstVersion || metadata.File.Version != firstVersion {
+		t.Fatal("restored result adopted mutable artifact version")
 	}
 	for _, file := range all {
 		if file.ArtifactRef == firstExact.ArtifactRef {

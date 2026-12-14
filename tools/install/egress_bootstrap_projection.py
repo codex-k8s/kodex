@@ -3,6 +3,7 @@
 import argparse
 import copy
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -17,6 +18,14 @@ def one(items):
     if len(items) != 1:
         raise ValueError("exact bootstrap consumer required")
     return items[0]
+
+
+def run_producer(arguments):
+    process = subprocess.run(['go', 'run', *arguments], cwd=ROOT / 'services/external/egress-gateway',
+                             env={**os.environ, 'GOWORK': 'off'}, capture_output=True, timeout=120)
+    if process.returncode != 0:
+        raise ValueError('egress projection producer failed')
+    return process.stdout
 
 
 def bind_owner_policy(resources):
@@ -71,14 +80,12 @@ def bind(resources):
         mailbox_file.write_text(mailbox_raw)
         for kind in ('mail', 'integration'):
             output = root / kind
-            args = ['go', 'run', './cmd/' + kind + '-projection', '-policy', str(source),
+            args = ['./cmd/' + kind + '-projection', '-policy', str(source),
                     '-revision', expected('EGRESS_GATEWAY_EXPECTED_POLICY_REVISION'),
                     '-digest', expected('EGRESS_GATEWAY_EXPECTED_POLICY_DIGEST'), '-output', str(output)]
             if kind == 'mail':
                 args += ['-configuration', str(mailbox_file)]
-            process = subprocess.run(args, cwd=ROOT / 'services/external/egress-gateway', capture_output=True, timeout=120)
-            if process.returncode != 0:
-                raise ValueError("bootstrap projection producer failed")
+            run_producer(args)
             cm = json.loads((output / (kind + '-configmap.json')).read_bytes())
             np = json.loads((output / (kind + '-networkpolicy.json')).read_bytes())
             patch = json.loads((output / (kind + '-deployment-patch.json')).read_bytes())['spec']['template']

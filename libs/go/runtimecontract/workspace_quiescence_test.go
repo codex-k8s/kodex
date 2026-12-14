@@ -92,3 +92,34 @@ func TestWorkspaceQuiescenceNeverUpgradesMalformedTerminationBytes(t *testing.T)
 		t.Fatal("recursive self-hash entered the immutable source record")
 	}
 }
+
+// TestWorkspaceQuiescencePreservesPreMainArchiveProof proves the exact marked record is committed
+// by the archive identity, while the ordinary record keeps its canonical encoding and meaning.
+// TestWorkspaceQuiescencePreservesPreMainArchiveProof проверяет digest полной отмеченной
+// квитанции в архиве и сохранение прежнего канонического формата обычной квитанции.
+func TestWorkspaceQuiescencePreservesPreMainArchiveProof(t *testing.T) {
+	record, _, binding := workspaceQuiescenceFixture()
+	ordinary, err := EncodeWorkspaceQuiescence(record)
+	if err != nil || bytes.Contains(ordinary, []byte("stopped_before_main")) {
+		t.Fatal("ordinary record lost its canonical form", err)
+	}
+	record.StoppedBeforeMain = true
+	marked, err := EncodeWorkspaceQuiescence(record)
+	if err != nil {
+		t.Fatal("encode stopped-before-main record", err)
+	}
+	decoded, err := DecodeWorkspaceQuiescence(marked)
+	if err != nil || decoded != record {
+		t.Fatal("canonical marked record lost its provenance", err)
+	}
+	archive := WorkspaceArchiveTask{Target: binding, CheckpointRef: workspaceArchiveFixture().CheckpointRef,
+		PVCUID: record.Writer.PVCUID, Quiescence: string(marked)}
+	identity, err := archive.SnapshotIdentity()
+	if err != nil || identity.Writer.JoinSHA256 != sha256Sum(marked) || identity.Writer.JoinSHA256 == sha256Sum(ordinary) {
+		t.Fatal("archive identity did not commit to the complete marked record", err)
+	}
+	archive.Quiescence = string(bytes.Replace(marked, []byte(`"stopped_before_main":true`), []byte(`"stopped_before_main":false`), 1))
+	if _, err := archive.SnapshotIdentity(); err == nil {
+		t.Fatal("noncanonical explicit false marker was accepted")
+	}
+}

@@ -16,17 +16,16 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	promptservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/prompt"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/jackc/pgx/v5"
 )
 
-// queryPromptContinuationPrevious Reads the latest stored runtime revision of the exact
-// organization/session, ordered by creation/ref, for continuation comparison. It does not itself
-// prove session authority or authorize a retry.
-// queryPromptContinuationPrevious Читает последнюю сохранённую runtime-ревизию точных организации
-// и сессии по времени и ссылке для сравнения продолжения. Самостоятельно не подтверждает
-// полномочия сессии и не разрешает retry.
+// queryPromptContinuationPrevious reads the latest revision of the exact organization/session
+// for continuation comparison, excluding revisions still pending writer admission.
+// queryPromptContinuationPrevious читает последнюю ревизию точных организации и сессии
+// для сравнения продолжения, исключая ревизии со всё ещё ожидающим допуском писателя.
 //
 //go:embed sql/prompt_continuation_previous.sql
 var queryPromptContinuationPrevious string
@@ -66,14 +65,13 @@ const defaultContinuationTemplateRef = "prompt_continuation_default_v1"
 // RUNTIME_CHANGES и INPUT. Байты хешируются и сохраняются без изменения исторических уведомлений.
 const defaultContinuationTemplate = "Continue the Session with the current approved runtime context.\n{{slot \"RUNTIME_CHANGES\"}}\n{{slot \"INPUT\"}}"
 
-// preparedContinuationNotice Carries the prior internal runtime revision ID, safe component diff,
+// preparedContinuationNotice carries the prior revision in the safe component diff, the
 // exact prompt snapshot and complete materialization pending insertion in the caller transaction.
 // Preparation does not grant execution authority or persist on its own.
-// preparedContinuationNotice Хранит внутренний ID прежней runtime-ревизии, безопасный diff
-// компонентов, точный снимок prompt и полную материализацию до вставки транзакцией вызывающего.
+// preparedContinuationNotice хранит прежнюю ревизию в безопасном diff компонентов, точный
+// снимок промпта и полную материализацию до вставки транзакцией вызывающего.
 // Подготовка сама не выдаёт полномочия и ничего не сохраняет.
 type preparedContinuationNotice struct {
-	PreviousID      string
 	Diff            promptservice.RuntimeDiff
 	Snapshot        entity.PromptMaterializationSnapshot
 	Materialization promptservice.Materialization
@@ -92,9 +90,9 @@ type preparedContinuationNotice struct {
 func (repository *Repository) prepareRuntimeContinuationNotice(ctx context.Context, tx pgx.Tx, current scope,
 	snapshot map[string]any, promptSnapshot entity.PromptMaterializationSnapshot,
 ) (*preparedContinuationNotice, error) {
-	var previousID, previousRef string
+	var previousRef string
 	var rawPrevious []byte
-	if err := tx.QueryRow(ctx, queryPromptContinuationPrevious, pgx.StrictNamedArgs{"organization_id": current.organizationID, "session_ref": stringMap(snapshot, "sessionRef")}).Scan(&previousID, &previousRef, &rawPrevious); err != nil {
+	if err := tx.QueryRow(ctx, queryPromptContinuationPrevious, pgx.StrictNamedArgs{"organization_id": current.organizationID, "session_ref": stringMap(snapshot, "sessionRef")}).Scan(&previousRef, &rawPrevious); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// Retry до первого успешного claim не имеет предыдущего runtime snapshot.
 			return nil, nil
@@ -178,7 +176,7 @@ func (repository *Repository) prepareRuntimeContinuationNotice(ctx context.Conte
 		return nil, runtimeEligibilityDiagnostic(runtimeReasonContinuationSessionContext, err)
 	}
 	snapshot["continuationPromptSnapshot"], snapshot["continuationRuntimeDiff"], snapshot["continuationNoticeDigest"] = noticeSnapshot, diff, materialized.Digest
-	return &preparedContinuationNotice{PreviousID: previousID, Diff: diff, Snapshot: noticeSnapshot, Materialization: materialized}, nil
+	return &preparedContinuationNotice{Diff: diff, Snapshot: noticeSnapshot, Materialization: materialized}, nil
 }
 
 // bindRuntimeContinuationCoreProjection Only for a PROJECT assistant core, verifies the exact
@@ -288,7 +286,7 @@ func appendRuntimeContinuationContext(snapshot map[string]any, materialized prom
 // снимок и вставляет содержимое со всеми привязками происхождения между ревизиями владельца,
 // требуя одну строку. Ошибка кодирования, записи или числа строк даёт Conflict; commit принадлежит
 // вызывающему.
-func (repository *Repository) persistRuntimeContinuationNotice(ctx context.Context, tx pgx.Tx, current scope, currentID string, notice *preparedContinuationNotice) error {
+func persistRuntimeContinuationNotice(ctx context.Context, tx pgx.Tx, current scope, currentID string, notice *preparedContinuationNotice) error {
 	if notice == nil {
 		return nil
 	}
@@ -296,7 +294,7 @@ func (repository *Repository) persistRuntimeContinuationNotice(ctx context.Conte
 	if err != nil {
 		return errs.ErrConflict
 	}
-	result, err := tx.Exec(ctx, queryPromptContinuationInsert, pgx.StrictNamedArgs{"organization_id": current.organizationID, "current_id": currentID, "previous_id": notice.PreviousID,
+	result, err := tx.Exec(ctx, queryPromptContinuationInsert, pgx.StrictNamedArgs{"organization_id": current.organizationID, "current_id": currentID, "previous_ref": notice.Diff.PreviousRevisionRef,
 		"template_ref": notice.Materialization.TemplateRef, "template_digest": notice.Materialization.TemplateDigest,
 		"service_revision": notice.Materialization.ServiceTemplateRevision, "service_digest": notice.Materialization.ServiceTemplateDigest,
 		"variable_digest": notice.Materialization.VariableSnapshotDigest, "diff_digest": notice.Diff.Digest, "materialization_digest": notice.Materialization.Digest,
@@ -305,6 +303,44 @@ func (repository *Repository) persistRuntimeContinuationNotice(ctx context.Conte
 		return errs.ErrConflict
 	}
 	return nil
+}
+
+// persistAdmittedRuntimeContinuationNotice writes the already frozen notice only when the
+// prepared lease acquires its writers. It verifies the reconstructed bytes and scope before insert.
+// persistAdmittedRuntimeContinuationNotice записывает закреплённое уведомление при допуске
+// писателей подготовленной аренды. Перед вставкой сверяет восстановленные байты и область выполнения.
+func persistAdmittedRuntimeContinuationNotice(ctx context.Context, tx pgx.Tx, current scope, revisionID string,
+	input platformrepo.RuntimeCredentialProjectionInput, rawSnapshot []byte,
+) error {
+	var snapshot struct {
+		Prompt  *entity.PromptMaterializationSnapshot `json:"continuationPromptSnapshot"`
+		Diff    *promptservice.RuntimeDiff            `json:"continuationRuntimeDiff"`
+		Digest  string                                `json:"continuationNoticeDigest"`
+		Context []map[string]string                   `json:"sessionContext"`
+	}
+	if json.Unmarshal(rawSnapshot, &snapshot) != nil {
+		return errs.ErrConflict
+	}
+	if snapshot.Prompt == nil && snapshot.Diff == nil && snapshot.Digest == "" {
+		return nil
+	}
+	if snapshot.Prompt == nil || snapshot.Diff == nil || !runtimecontract.ValidSHA256Text(snapshot.Digest) || len(snapshot.Context) == 0 {
+		return errs.ErrConflict
+	}
+	diff := *snapshot.Diff
+	if diff.CurrentRevisionRef != input.RuntimeRevisionRef || diff.SessionRef != input.SessionRef || diff.TurnRef != input.TurnRef ||
+		diff.Attempt != input.Attempt || promptservice.ValidateRuntimeDiff(diff) != nil {
+		return errs.ErrConflict
+	}
+	prompt := *snapshot.Prompt
+	materialized, err := promptservice.Materialize(prompt.TemplateContent, promptservice.FromSnapshot(prompt))
+	lastMessage := snapshot.Context[len(snapshot.Context)-1]
+	if err != nil || !materialized.Complete || materialized.Digest != snapshot.Digest || materialized.RuntimeDiff == nil ||
+		materialized.RuntimeDiff.Digest != diff.Digest || lastMessage["role"] != "USER" || lastMessage["content"] != materialized.Prompt {
+		return errs.ErrConflict
+	}
+	return persistRuntimeContinuationNotice(ctx, tx, current, revisionID,
+		&preparedContinuationNotice{Diff: diff, Snapshot: prompt, Materialization: materialized})
 }
 
 // continuationComponents Normalizes a snapshot through JSON and builds sorted closed runtime

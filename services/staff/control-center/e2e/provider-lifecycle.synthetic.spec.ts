@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { installSyntheticCsrf } from "./fixtures/browser-session";
 import { forwardSyntheticStaticRequest } from "./synthetic-runtime-route";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
@@ -6,6 +8,9 @@ import type {
   ProviderAccountBlocker,
   ProviderAccountQueuedWorkCancellation,
   ProviderDefinition,
+  ProviderModelOffer,
+  ProviderModelOfferCreate,
+  ProviderModelOfferUpdate,
 } from "../src/shared/api/generated/openapi/types.gen";
 
 test.afterEach(async ({ page }) => {
@@ -13,17 +18,302 @@ test.afterEach(async ({ page }) => {
   expect((await page.pageErrors()).map((error) => error.message)).toEqual([]);
 });
 
+test("редакции предложения принадлежат точному аккаунту и сохраняют явный нулевой тариф", async ({
+  page,
+}) => {
+  const accountRef = "pacc_lifecycle";
+  const modelId = "synthetic/model-coder";
+  const definitionKey = "opencode-openai";
+  const fixture = await install(page, false, false, undefined, {
+    key: definitionKey,
+    modelProbeAvailable: true,
+  });
+  const digest = "a".repeat(64);
+  let exactReads = 0;
+  const base = `/api/v1/provider-accounts/${accountRef}/model-offers`;
+  let offer: ProviderModelOffer | undefined;
+  const writeKeys = new Set<string>();
+  await page.route("**/api/v1/model-capabilities?**", async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(route.request().method()).toBe("GET");
+    expect(query.get("providerAccountRef")).toBe(accountRef);
+    expect(query.get("providerDefinitionKey")).toBe(definitionKey);
+    const exact = query.has("query");
+    if (exact) {
+      expect(query.get("query")).toBe(modelId);
+      exactReads++;
+    }
+    const expired = exact && exactReads === 1;
+    await route.fulfill({
+      json: {
+        items: exact
+          ? [
+              {
+                id: modelId,
+                providerDefinitionKey: definitionKey,
+                reasoningEfforts: [],
+                defaultReasoningEffort: "",
+                available: true,
+                eligibleProviderAccountRefs: [accountRef],
+                readinessBlockers: [],
+              },
+            ]
+          : [],
+        catalogDigest: digest,
+        catalogRevision: `mcat_${digest}`,
+        catalogStatus: {
+          state: expired ? "EXPIRED" : "READY",
+          observedAt: "2000-01-01T00:00:00Z",
+          expiresAt: expired ? "2001-01-01T00:00:00Z" : "2099-01-01T00:00:00Z",
+          source: "REMOTE_API",
+          failure: "NONE",
+        },
+        total: exact ? 1 : 0,
+      },
+    });
+  });
+  await page.route(`**${base}**`, async (route) => {
+    const request = route.request();
+    if (request.method() === "GET") {
+      await route.fulfill({
+        json: { items: offer ? [offer] : [], canEdit: true },
+      });
+      return;
+    }
+    const key = request.headers()["idempotency-key"];
+    expect(key).toBeTruthy();
+    expect(writeKeys.has(key ?? "")).toBe(false);
+    writeKeys.add(key ?? "");
+    if (request.method() === "POST") {
+      const input = request.postDataJSON() as ProviderModelOfferCreate;
+      expect(input.spec.inputTokens).toBeUndefined();
+      expect(input.spec.tariffs[0]).toMatchObject({
+        amount: "0",
+        direction: "INPUT",
+        unit: "MILLION_TOKENS",
+      });
+      offer = {
+        ref: "moffer_fixture_model",
+        accountRef,
+        providerDefinitionKey: definitionKey,
+        version: 1,
+        modelId: input.modelId,
+        plan: input.plan,
+        spec: input.spec,
+        archived: false,
+        catalogProviderId: "",
+        catalogDigest: "",
+        createdAt: "2026-09-06T00:00:00Z",
+      };
+      await route.fulfill({ status: 201, json: offer });
+      return;
+    }
+    if (!offer) throw new Error("Synthetic offer was not created");
+    expect(request.method()).toBe("PATCH");
+    expect(new URL(request.url()).pathname).toBe(`${base}/${offer.ref}`);
+    expect(request.headers()["if-match"]).toBe(`"${String(offer.version)}"`);
+    const input = request.postDataJSON() as ProviderModelOfferUpdate;
+    offer = { ...offer, ...input, version: offer.version + 1 };
+    await route.fulfill({ json: offer });
+  });
+
+  await page.goto("/e2e/fixtures/impact.html?kind=provider&realtime=1");
+  await page
+    .getByRole("button", { name: "Модели аккаунта Учётная запись проверки" })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Подготовить заявку на провайдера" }),
+  ).toHaveCount(0);
+  const dialog = page.getByRole("dialog", {
+    name: "Модели аккаунта Учётная запись проверки",
+  });
+  await dialog.getByRole("button", { name: "Добавить вручную" }).click();
+  await dialog.getByLabel("ID модели на endpoint").fill(modelId);
+  await dialog.getByLabel("Название предложения").fill("Тариф для проверки");
+  await dialog
+    .getByRole("combobox", { name: "Тарифы", exact: true })
+    .selectOption("METERED");
+  await dialog.getByLabel("Валюта").fill("USD");
+  await dialog.getByRole("button", { name: "Добавить ставку" }).click();
+  await dialog.getByLabel("Ставка", { exact: true }).fill("0");
+  await dialog.getByRole("button", { name: "Сохранить" }).click();
+  await dialog.getByText(/Тариф для проверки.*synthetic\/model-coder/).click();
+  await expect(
+    dialog.getByText("0 USD / 1 млн токенов", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByText("Модель не допущена для этого аккаунта", { exact: true }),
+  ).toBeVisible();
+  const checkModel = dialog.getByRole("button", {
+    name: "Проверить допуск модели",
+  });
+  await checkModel.click();
+  await expect(
+    dialog.getByText("Допуск для этого аккаунта не подтверждён", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await checkModel.click();
+  await expect(
+    dialog.getByText("Модель допущена для этого аккаунта", { exact: true }),
+  ).toBeVisible();
+  expect(exactReads).toBe(2);
+  expect(fixture.writes).toEqual([]);
+
+  await dialog.getByRole("button", { name: "Проверить вызов модели" }).click();
+  await expect(
+    dialog.getByText(/Провайдер может списать плату за запрос/),
+  ).toBeVisible();
+  expect(fixture.writes).toEqual([]);
+  await dialog
+    .getByRole("button", { name: "Отправить пробный запрос" })
+    .click();
+  const authorization = page.getByRole("dialog", {
+    name: "Авторизация: Учётная запись проверки",
+  });
+  await expect(
+    authorization.getByText(
+      `Минимальный запрос к модели ${modelId} с текущими учётными данными`,
+    ),
+  ).toBeVisible();
+  expect(fixture.writes).toHaveLength(1);
+  expect(fixture.writes[0]?.body).toEqual({ modelId });
+  expect(fixture.writes[0]?.headers["if-match"]).toBe('"7"');
+  await expect.poll(fixture.realtimeReady).toBe(true);
+  fixture.completeVerification();
+  await expect(
+    authorization.getByText("Минимальный вызов подтверждён"),
+  ).toBeVisible();
+  await authorization
+    .getByRole("button", { name: "Закрыть", exact: true })
+    .last()
+    .click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByText(/Тариф для проверки.*synthetic\/model-coder/).click();
+
+  await dialog
+    .getByRole("button", { name: "Проверить сейчас", exact: true })
+    .click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    authorization.getByText(
+      /Проверяется доступность каталога с текущими учётными данными/,
+    ),
+  ).toBeVisible();
+  expect(fixture.writes.map((write) => write.path)).toEqual([
+    `/api/v1/provider-accounts/${accountRef}/verification`,
+    `/api/v1/provider-accounts/${accountRef}/verification`,
+  ]);
+  await authorization
+    .getByRole("button", { name: "Закрыть", exact: true })
+    .last()
+    .click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByText(/Тариф для проверки.*synthetic\/model-coder/).click();
+  await dialog.getByRole("button", { name: "Архивировать" }).click();
+  await expect.poll(() => offer?.archived).toBe(true);
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Модели аккаунта Учётная запись проверки" })
+    .click();
+  await dialog.getByText(/Тариф для проверки.*synthetic\/model-coder/).click();
+  await expect(dialog.getByText(/Редакция 2.*В архиве/)).toBeVisible();
+  expect(writeKeys.size).toBe(2);
+  expect(fixture.failures).toEqual([]);
+  await page.unrouteAll({ behavior: "wait" });
+});
+
+for (const definition of [
+  { name: "Z.ai Coding Plan", key: "opencode-zai-coding-plan" },
+  {
+    name: "свой endpoint OpenAI",
+    key: "opencode-openai",
+    modelProbeAvailable: false,
+  },
+  { name: "прежняя проекция OpenAI", key: "opencode-openai" },
+]) {
+  test(`для профиля «${definition.name}» без подтверждённого допуска используется OpenCode`, async ({
+    page,
+  }) => {
+    const fixture = await install(page, false, false, undefined, definition);
+    const offer: ProviderModelOffer = {
+      ref: "moffer_probe_fallback",
+      accountRef: "pacc_lifecycle",
+      providerDefinitionKey: definition.key,
+      version: 1,
+      modelId: "fixture-model",
+      plan: "standard",
+      spec: {
+        title: "Модель для проверки",
+        family: "fixture",
+        inputModalities: [],
+        outputModalities: [],
+        tools: "UNKNOWN",
+        structuredOutput: "UNKNOWN",
+        streaming: "UNKNOWN",
+        reasoningEfforts: [],
+        pricingKind: "UNKNOWN",
+        currency: "",
+        tariffs: [],
+      },
+      catalogProviderId: "",
+      catalogDigest: "",
+      archived: false,
+      createdAt: "2026-09-06T00:00:00Z",
+    };
+    await page.route(
+      "**/api/v1/provider-accounts/pacc_lifecycle/model-offers",
+      (route) => route.fulfill({ json: { items: [offer], canEdit: true } }),
+    );
+    await page.route("**/api/v1/model-capabilities?**", (route) =>
+      route.fulfill({
+        json: {
+          items: [],
+          catalogDigest: "a".repeat(64),
+          catalogRevision: `mcat_${"a".repeat(64)}`,
+          catalogStatus: { state: "PENDING" },
+        },
+      }),
+    );
+    await page.goto("/e2e/fixtures/impact.html?kind=provider");
+    await page
+      .getByRole("button", { name: "Модели аккаунта Учётная запись проверки" })
+      .click();
+    const dialog = page.getByRole("dialog", {
+      name: "Модели аккаунта Учётная запись проверки",
+    });
+    await expect(
+      dialog.getByText(
+        "Прямой запрос для этого профиля недоступен. Для настроенной модели используйте пробный запуск OpenCode.",
+      ),
+    ).toBeVisible();
+    await dialog.getByText(/Модель для проверки.*fixture-model/).click();
+    await expect(
+      dialog.getByRole("button", { name: "Проверить допуск модели" }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: "Проверить вызов модели" }),
+    ).toHaveCount(0);
+    expect(fixture.writes).toEqual([]);
+    expect(fixture.failures).toEqual([]);
+    await page.unrouteAll({ behavior: "wait" });
+  });
+}
+
 async function install(
   page: Page,
   failedDeletion = false,
   deferProviderSnapshot = false,
   creationCandidates?: ProviderDefinition[],
+  definitionProfile: Pick<ProviderDefinition, "key" | "modelProbeAvailable"> = {
+    key: "opencode-synthetic",
+  },
 ) {
   let account: ProviderAccount = {
     ref: "pacc_lifecycle",
     version: 7,
     maximumConcurrentExecutions: 10,
-    definitionKey: "opencode-synthetic",
+    definitionKey: definitionProfile.key,
     name: "Учётная запись проверки",
     externalAccountMasked: "fixture",
     state: "AUTHORIZED",
@@ -123,7 +413,8 @@ async function install(
   let sessionRequestRef = "";
   let platformCursor = 0;
   const providerDefinition: ProviderDefinition = {
-    key: "opencode-synthetic",
+    key: definitionProfile.key,
+    modelProbeAvailable: definitionProfile.modelProbeAvailable,
     name: "OpenAI",
     description: "Fixture",
     authorizationMethods: ["API_KEY"],
@@ -370,15 +661,19 @@ async function install(
         return;
       }
       if (url.pathname === `${prefix}/verification`) {
+        const probe = request.postDataJSON() as { modelId?: string } | null;
         account = {
           ...account,
-          version: account.version + 1,
+          version: probe?.modelId ? account.version : account.version + 1,
           verification: {
             ref: "verification_current",
             accountVersion: account.version,
             credentialRevision: 4,
             state: "PENDING",
-            scope: "CREDENTIALED_CATALOG_REACHABILITY",
+            scope: probe?.modelId
+              ? "MODEL_EXECUTION_PROBE"
+              : "CREDENTIALED_CATALOG_REACHABILITY",
+            modelId: probe?.modelId,
             requestedAt: "2026-09-06T00:00:01Z",
             safeReason: "VERIFICATION_PENDING",
           },
@@ -422,12 +717,16 @@ async function install(
         throw new Error("Provider realtime verification fixture is not ready");
       account = {
         ...account,
-        version: account.version + 1,
+        version: account.verification.modelId
+          ? account.version
+          : account.version + 1,
         verification: {
           ...account.verification,
           state: "VERIFIED",
           completedAt: "2026-09-06T00:01:00Z",
-          safeReason: "CREDENTIAL_REACHABILITY_VERIFIED",
+          safeReason: account.verification.modelId
+            ? "MODEL_PROBE_VERIFIED"
+            : "CREDENTIAL_REACHABILITY_VERIFIED",
         },
       };
       platformCursor += 1;
@@ -438,6 +737,406 @@ async function install(
     },
   };
 }
+
+test("заявка скачивается без записи аккаунта и отклоняет локальный DNS", async ({
+  page,
+}) => {
+  const fixture = await install(page, false, false, []);
+  await page.goto("/e2e/fixtures/impact.html?kind=provider&realtime=1");
+  const open = page.getByRole("button", {
+    name: "Подготовить заявку на провайдера",
+  });
+  await open.click();
+  const dialog = page.getByRole("dialog", {
+    name: "Заявка на новый маршрут провайдера",
+  });
+  const providerId = dialog.getByLabel("Постоянный ID провайдера");
+  const url = dialog.getByLabel("Базовый HTTPS-адрес API");
+  await expect(providerId).toBeFocused();
+  await providerId.fill("test-managed-provider");
+  await url.fill("https://models.example.invalid/v1");
+  const submit = dialog.getByRole("button", { name: "Скачать заявку JSON" });
+  await submit.click();
+  await expect(url).toBeFocused();
+  await expect(url).toHaveAttribute("aria-invalid", "true");
+  await expect(dialog.getByRole("alert")).toContainText("публичным DNS-именем");
+
+  await url.fill("https://models.example.com/v1");
+  await dialog.getByLabel("Точный ID модели").fill("test/model");
+  await dialog.getByLabel("Размер контекста в токенах").fill("8192");
+  await dialog.getByLabel("Максимум токенов в ответе").fill("512");
+  const downloadEvent = page.waitForEvent("download");
+  await submit.click();
+  const download = await downloadEvent;
+  expect(download.suggestedFilename()).toBe(
+    "test-managed-provider-registration.json",
+  );
+  expect(JSON.parse(await readFile(await download.path(), "utf8"))).toEqual({
+    schema: "kodex.model-provider-registration/v1",
+    provider_id: "test-managed-provider",
+    base_url: "https://models.example.com/v1",
+    api: "CHAT_COMPLETIONS",
+    route_kind: "DIRECT",
+    models: [
+      {
+        id: "test/model",
+        context_window_tokens: 8192,
+        maximum_output_tokens: 512,
+      },
+    ],
+  });
+  expect(fixture.writes).toEqual([]);
+  expect(fixture.failures).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
+});
+
+test("публикация заявки проверяется точно и закрепляет определение аккаунта", async ({
+  page,
+}) => {
+  const fixture = await install(page, false, false, []);
+  const definitionKey = "opencode-test-publish-request";
+  const requestUrl = "/e2e/fixtures/impact.html?kind=provider&realtime=1";
+  let result: ProviderDefinition | undefined;
+  let readFails = false;
+  let held: Promise<void> | undefined;
+  let definitionReads = 0;
+  let rejectCreate = true;
+  let retryCount = 0;
+  let heldFinished: (() => void) | undefined;
+  const creates: Array<{ input: unknown; key: string | undefined }> = [];
+  await page.route("**/api/v1/provider-definitions?**", async (route) => {
+    if (
+      new URL(route.request().url()).searchParams.get("query") !== definitionKey
+    ) {
+      await route.fallback();
+      return;
+    }
+    definitionReads++;
+    if (held) await held;
+    if (readFails) {
+      await route.abort("failed");
+      return;
+    }
+    try {
+      await route.fulfill({
+        json: { items: result ? [result] : [], nextPageToken: "" },
+      });
+    } finally {
+      heldFinished?.();
+    }
+  });
+  await page.route("**/api/v1/provider-accounts", async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.fallback();
+      return;
+    }
+    creates.push({
+      input: route.request().postDataJSON() as unknown,
+      key: route.request().headers()["idempotency-key"],
+    });
+    if (rejectCreate) {
+      await route.fulfill({
+        status: 412,
+        json: {
+          status: 412,
+          code: "VERSION_OR_STATE_CONFLICT",
+          title: "Registration changed",
+          retryable: false,
+        },
+      });
+      return;
+    }
+    const successful: ProviderAccount = {
+      ref: "pacc_registration",
+      version: 1,
+      definitionKey,
+      name: "Аккаунт проверенной редакции",
+      externalAccountMasked: "",
+      state: "PENDING_AUTHORIZATION",
+      enabled: true,
+      ready: false,
+      maximumConcurrentExecutions: 1,
+      nextActions: ["CONFIGURE_CREDENTIAL"],
+      createdAt: "2026-09-06T00:00:00Z",
+      updatedAt: "2026-09-06T00:00:00Z",
+    };
+    if (retryCount++ === 0) {
+      await route.abort("failed");
+      return;
+    }
+    await route.fulfill({ status: 201, json: successful });
+  });
+  await page.goto(requestUrl);
+  const prepare = page.getByRole("button", {
+    name: "Подготовить заявку на провайдера",
+  });
+  async function downloadRegistration(): Promise<string> {
+    await prepare.click();
+    const dialog = page.getByRole("dialog", {
+      name: "Заявка на новый маршрут провайдера",
+    });
+    await dialog
+      .getByLabel("Постоянный ID провайдера")
+      .fill("test-publish-request");
+    await dialog
+      .getByLabel("Базовый HTTPS-адрес API")
+      .fill("https://models.example.com/v1");
+    await dialog.getByLabel("Точный ID модели").fill("test/model");
+    await dialog.getByLabel("Размер контекста в токенах").fill("8192");
+    await dialog.getByLabel("Максимум токенов в ответе").fill("4096");
+    const pending = page.waitForEvent("download");
+    await dialog.getByRole("button", { name: "Скачать заявку JSON" }).click();
+    const downloaded = JSON.parse(
+      await readFile(await (await pending).path(), "utf8"),
+    ) as unknown;
+    return createHash("sha256")
+      .update(JSON.stringify(downloaded), "utf8")
+      .digest("hex");
+  }
+  const sha256 = await downloadRegistration();
+  expect(definitionReads).toBe(0);
+  expect(creates).toEqual([]);
+  expect(fixture.writes).toEqual([]);
+  await page.keyboard.press("Escape");
+
+  const other = await page.context().newPage();
+  try {
+    await install(other, false, false, []);
+    await other.goto(requestUrl);
+    await expect(
+      other.getByRole("button", { name: "Подготовить заявку на провайдера" }),
+    ).toBeVisible();
+    await expect(
+      other.getByRole("button", { name: "Проверить публикацию" }),
+    ).toHaveCount(0);
+  } finally {
+    await other.close();
+  }
+
+  await page.reload();
+  const check = page.getByRole("button", { name: "Проверить публикацию" });
+  const connect = page.getByRole("button", {
+    name: "Подключить аккаунт по заявке",
+  });
+  await expect(check).toBeVisible();
+  expect(definitionReads).toBe(0);
+  const saved = await page.evaluate(() => {
+    const key = Object.keys(window.sessionStorage).find(
+      (candidate) =>
+        candidate.startsWith("kodex.tab.") &&
+        candidate.includes("organization-provider-accounts"),
+    );
+    return key ? window.sessionStorage.getItem(key) : null;
+  });
+  expect(saved).toBe(
+    JSON.stringify({ providerId: "test-publish-request", sha256 }),
+  );
+  async function checkStatus(message: string): Promise<void> {
+    await check.click();
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
+  }
+  await checkStatus("Маршрут пока не опубликован.");
+  const candidate: ProviderDefinition = {
+    key: definitionKey,
+    name: "Точное установочное определение",
+    description: "",
+    authorizationMethods: ["API_KEY"],
+    modelIds: ["test/model"],
+    defaultModelId: "test/model",
+    available: false,
+    ready: false,
+    readinessBlockers: [],
+  };
+  result = { ...candidate, registrationSha256: sha256 };
+  await checkStatus("Маршрут опубликован, но подключение недоступно.");
+  result = { ...candidate, available: true };
+  await checkStatus("У опубликованного маршрута отсутствует отпечаток заявки.");
+  result = {
+    ...candidate,
+    available: true,
+    registrationSha256: "a".repeat(64),
+  };
+  await checkStatus(
+    "Опубликованная редакция маршрута отличается от скачанной заявки.",
+  );
+  readFails = true;
+  await checkStatus("Не удалось проверить публикацию. Повторите проверку.");
+  readFails = false;
+  await expect(connect).toHaveCount(0);
+
+  result = { ...candidate, available: true, registrationSha256: sha256 };
+  await checkStatus("Отпечаток опубликованного маршрута совпал с заявкой.");
+  await connect.click();
+  const create = page.getByRole("dialog", { name: "Добавить учётную запись" });
+  await expect(create.getByText(candidate.name, { exact: true })).toBeVisible();
+  await expect(create.getByText(definitionKey, { exact: true })).toBeVisible();
+  await expect(create.getByRole("button", { name: "Провайдер" })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press("Escape");
+  await expect(create).toHaveCount(0);
+  await expect(connect).toBeFocused();
+  await connect.click();
+  await create.getByLabel("Название").fill("Аккаунт проверенной редакции");
+  await create.getByRole("button", { name: "Создать" }).click();
+  await expect(
+    page.getByText(
+      "Маршрут изменился после проверки. Проверьте публикацию ещё раз.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Registration changed", { exact: true }),
+  ).toHaveCount(0);
+  await expect(check).toBeFocused();
+  expect(creates).toHaveLength(1);
+  expect(creates[0]?.input).toEqual({
+    definitionKey,
+    name: "Аккаунт проверенной редакции",
+    expectedRegistrationSha256: sha256,
+  });
+  let releaseRead!: () => void;
+  held = new Promise((resolve) => {
+    releaseRead = resolve;
+  });
+  const heldDone = new Promise<void>((resolve) => {
+    heldFinished = resolve;
+  });
+  const nextRead = definitionReads + 1;
+  try {
+    await check.click();
+    await expect(
+      page.getByText("Проверяем опубликованный маршрут…"),
+    ).toBeVisible();
+    await expect.poll(() => definitionReads).toBe(nextRead);
+    await page.getByRole("button", { name: "Убрать заявку" }).click();
+  } finally {
+    releaseRead();
+  }
+  await heldDone;
+  held = undefined;
+  heldFinished = undefined;
+  await expect(check).toHaveCount(0);
+  await expect(connect).toHaveCount(0);
+
+  expect(await downloadRegistration()).toBe(sha256);
+  await page.keyboard.press("Escape");
+  await checkStatus("Отпечаток опубликованного маршрута совпал с заявкой.");
+  await connect.click();
+  rejectCreate = false;
+  await create.getByLabel("Название").fill("Аккаунт проверенной редакции");
+  await create.getByRole("button", { name: "Создать" }).click();
+  await expect(
+    page.getByRole("dialog", {
+      name: "Авторизация: Аккаунт проверенной редакции",
+    }),
+  ).toBeVisible();
+  expect(creates).toHaveLength(3);
+  expect(creates[1]?.input).toEqual(creates[0]?.input);
+  expect(creates[2]).toEqual(creates[1]);
+  expect(creates[1]?.key).toBeTruthy();
+  expect(creates[1]?.key).not.toBe(creates[0]?.key);
+  await expect(check).toHaveCount(0);
+  expect(fixture.failures).toEqual([]);
+});
+
+test("заявка перезаполняет степени и бюджет при смене протокола", async ({
+  page,
+}) => {
+  const fixture = await install(page, false, false, []);
+  await page.goto("/e2e/fixtures/impact.html?kind=provider&realtime=1");
+  await page
+    .getByRole("button", { name: "Подготовить заявку на провайдера" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Заявка на новый маршрут провайдера",
+  });
+  await dialog.getByLabel("Постоянный ID провайдера").fill("test-reasoning");
+  await dialog
+    .getByLabel("Базовый HTTPS-адрес API")
+    .fill("https://models.example.com/v1");
+  await dialog.getByLabel("Точный ID модели").fill("test/model");
+  await dialog.getByLabel("Размер контекста в токенах").fill("8192");
+  await dialog.getByLabel("Максимум токенов в ответе").fill("4096");
+  const api = dialog.getByLabel("Протокол API");
+  const submit = dialog.getByRole("button", { name: "Скачать заявку JSON" });
+  const effort = dialog.getByLabel("Степень рассуждений по умолчанию");
+  await api.selectOption("RESPONSES");
+  await dialog.getByRole("checkbox", { name: "xhigh", exact: true }).check();
+  await dialog.getByRole("checkbox", { name: "low", exact: true }).check();
+  await effort.selectOption("xhigh");
+  let pending = page.waitForEvent("download");
+  await submit.click();
+  let download = await pending;
+  expect(
+    JSON.parse(await readFile(await download.path(), "utf8")),
+  ).toMatchObject({
+    api: "RESPONSES",
+    models: [
+      {
+        reasoning_effort: {
+          allowed_efforts: ["low", "xhigh"],
+          default_effort: "xhigh",
+        },
+      },
+    ],
+  });
+
+  await api.selectOption("CHAT_COMPLETIONS");
+  await expect(
+    dialog.getByRole("checkbox", { name: "xhigh", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    dialog.getByRole("checkbox", { name: "low", exact: true }),
+  ).toBeChecked();
+  await expect(effort).toHaveValue("");
+  await submit.click();
+  await expect(effort).toBeFocused();
+  await expect(effort).toHaveAttribute("aria-invalid", "true");
+  await effort.selectOption("low");
+
+  await api.selectOption("MESSAGES");
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  const budget = dialog.getByLabel(
+    "Бюджет рассуждений в токенах (необязательно)",
+  );
+  await expect(budget).toHaveAttribute("max", "2048");
+  await budget.fill("2049");
+  await submit.click();
+  await expect(budget).toBeFocused();
+  await expect(budget).toHaveAttribute("aria-invalid", "true");
+  await budget.fill("2048");
+  pending = page.waitForEvent("download");
+  await submit.click();
+  download = await pending;
+  expect(
+    JSON.parse(await readFile(await download.path(), "utf8")),
+  ).toMatchObject({
+    api: "MESSAGES",
+    models: [
+      {
+        id: "test/model",
+        context_window_tokens: 8192,
+        maximum_output_tokens: 4096,
+        thinking_budget_tokens: 2048,
+      },
+    ],
+  });
+  const messagePayload = JSON.parse(
+    await readFile(await download.path(), "utf8"),
+  ) as unknown;
+  expect(messagePayload).not.toHaveProperty("models.0.reasoning_effort");
+  await api.selectOption("RESPONSES");
+  await expect(budget).toHaveCount(0);
+  await expect(
+    dialog.getByRole("checkbox", { name: "low", exact: true }),
+  ).not.toBeChecked();
+  await api.selectOption("MESSAGES");
+  await expect(budget).toHaveValue("");
+  expect(fixture.writes).toEqual([]);
+  expect(fixture.failures).toEqual([]);
+});
 
 test("выбор одноимённых провайдеров сохраняет точный ключ", async ({
   page,

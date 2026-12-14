@@ -191,6 +191,10 @@ const (
 // ErrProviderCredentialRefreshRejected отделяет отклонённое происхождение либо сверку учётных данных от обычных ошибок доступности Kubernetes; права повторить операцию или переключить ревизию не даёт.
 var ErrProviderCredentialRefreshRejected = errors.New("provider credential refresh is rejected")
 
+// ErrRuntimePodSpec marks a rejected Pod specification before the Kubernetes create request.
+// ErrRuntimePodSpec отмечает отклонённую спецификацию Pod до запроса создания в Kubernetes.
+var ErrRuntimePodSpec = errors.New("runtime Pod specification is invalid")
+
 // Config supplies controller/runtime namespaces and identity, image/ABI pins, storage, callback and egress settings; private signing material stays controller-side rather than entering the role input.
 // Config задаёт пространства и идентичность контроллера и runtime, привязки образа и ABI, хранилище, callback и исходящие соединения; закрытый материал подписи остаётся у контроллера, не во входе роли.
 type Config struct {
@@ -368,7 +372,7 @@ func (manager *Manager) RunAsLeader(ctx context.Context, run func(context.Contex
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return errors.New("runtime leadership lost")
+		return ErrLeadershipLost
 	}
 }
 
@@ -394,7 +398,9 @@ func LeadershipDone(ctx context.Context) <-chan struct{} {
 }
 
 // runWithLeadership removes inherited cancellation while retaining leadership values, then explicitly links lifecycle and leadership completion with distinct cancel causes for the synchronous worker.
+// After the worker has joined, losing leadership while the service is still active fails the group and keeps any independent worker failure.
 // runWithLeadership убирает наследуемую отмену, сохраняя значения лидерства, затем явно связывает завершение жизненного цикла и лидерства с разными причинами отмены синхронного работника.
+// После завершения работника потеря лидерства при активном сервисе приводит к ошибке рабочей группы и сохраняет самостоятельную ошибку работника.
 func runWithLeadership(lifecycle, leadership context.Context, run func(context.Context) error) error {
 	ctx, cancel := context.WithCancelCause(context.WithValue(context.WithoutCancel(leadership), leadershipContextKey{}, leadership))
 	defer cancel(context.Canceled)
@@ -402,7 +408,14 @@ func runWithLeadership(lifecycle, leadership context.Context, run func(context.C
 	defer stopLifecycle()
 	stopLeadership := context.AfterFunc(leadership, func() { cancel(ErrLeadershipLost) })
 	defer stopLeadership()
-	return run(ctx)
+	err := run(ctx)
+	if lifecycle.Err() == nil && leadership.Err() != nil {
+		if err == nil || err == context.Canceled || err == ErrLeadershipLost {
+			return ErrLeadershipLost
+		}
+		return errors.Join(ErrLeadershipLost, err)
+	}
+	return err
 }
 
 // CleanupStaleTurns paginates managed turn Pods and dependent policy/ticket/projection resources, retains hashes of Pods marked with the current controller and joins cleanup failures; successful deletes are not rolled back and session PVCs are untouched.
@@ -1236,7 +1249,7 @@ func (manager *Manager) ensureTurnGuarded(ctx context.Context, input runtimecont
 	}
 	pod := manager.runtimePod(input, providerBinding, &credentials, secretName, podName, "turn")
 	if pod == nil {
-		return errors.New("materialize runtime egress grant")
+		return ErrRuntimePodSpec
 	}
 	if preparedNode != "" {
 		pod.Spec.Affinity = runtimePreparationNodeAffinity(preparedNode)
@@ -1463,7 +1476,7 @@ func (manager *Manager) EnsureWarm(ctx context.Context, input runtimecontract.Ru
 		}
 		pod := manager.runtimePod(input, providerBinding, nil, secretName, podName, "warm")
 		if pod == nil {
-			return false, errors.New("materialize warm runtime egress grant")
+			return false, ErrRuntimePodSpec
 		}
 		existing, err = manager.client.CoreV1().Pods(manager.config.RuntimeNamespace).Create(ctx, pod, metav1.CreateOptions{})
 		if apierrors.IsAlreadyExists(err) {

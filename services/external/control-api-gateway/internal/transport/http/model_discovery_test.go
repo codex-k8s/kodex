@@ -38,6 +38,34 @@ func TestModelDiscoveryHTTPPreservesIndependentZeroValues(t *testing.T) {
 	if page["nextPageToken"] != "" || page["total"] != "1" || model["contextTokens"] != "0" || model["routeConfigured"] != false || model["tools"] != "UNKNOWN" || len(model["reasoningEfforts"].([]any)) != 0 || model["allowed"] != "UNAVAILABLE" || model["tested"] != "NOT_RUN" {
 		t.Fatal("discovery zero values or independent evidence lost")
 	}
+	if _, exists := model["configuredDefinitionKey"]; exists {
+		t.Fatal("an absent configured account route must be omitted")
+	}
+}
+
+// TestModelDiscoveryHTTPConfiguredDefinition accepts only a safe key tied to available route metadata.
+// TestModelDiscoveryHTTPConfiguredDefinition принимает только безопасный ключ доступного настроенного маршрута.
+func TestModelDiscoveryHTTPConfiguredDefinition(t *testing.T) {
+	response := modelDiscoveryFixture()
+	model := response.Models[0]
+	model.ConfiguredDefinitionKey = "opencode-qualified"
+	model.RouteConfigured, model.Allowed, model.Adapter = true, "UNKNOWN", "BUNDLED"
+	client := &catalogRPCRecorder{response: response}
+	w := httptest.NewRecorder()
+	catalogTestHandler(client).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/model-discovery", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"configuredDefinitionKey":"opencode-qualified"`) {
+		t.Fatal("exact configured definition was lost")
+	}
+	for _, key := range []string{"https://invalid.example", "opencode_unqualified"} {
+		model.ConfiguredDefinitionKey = key
+		if validModelDiscoveryResponse(response) {
+			t.Fatal("invalid configured definition key was accepted")
+		}
+	}
+	model.ConfiguredDefinitionKey, model.RouteConfigured = "opencode-qualified", false
+	if validModelDiscoveryResponse(response) {
+		t.Fatal("an unconfigured route supplied a definition key")
+	}
 }
 
 // TestModelDiscoveryHTTPRejectsInventedEvidence rejects fabricated PASS and invalid provenance before serialization, and bounds request filters before contacting the owner.

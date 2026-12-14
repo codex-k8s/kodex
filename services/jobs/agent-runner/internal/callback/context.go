@@ -16,8 +16,8 @@ import (
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/model"
 )
 
-// WriteSkillFile requires an exact skill bundle/file pin in the current context snapshot before using its typed artifact query. It checks bounded length and digest, but may write bytes before the final check; callers must discard failed output. Controller resolves snapshot authority, not the supplied ref alone.
-// WriteSkillFile требует точную привязку bundle/файла навыка в текущем снимке контекста до типизированного artifact-запроса. Проверяет ограниченный размер и дайджест, но может записать байты до последней проверки; неуспешный результат нужно отбросить. Controller разрешает полномочия снимка, а не одной переданной ссылки.
+// WriteSkillFile requires an exact bundle/file pin, retries only a 503 before copying bytes and verifies the entire response within one transfer deadline. Callers must discard failed output.
+// WriteSkillFile требует точную привязку пакета и файла, повторяет только ответ 503 до копирования байтов и проверяет весь ответ в пределах единого срока передачи. Неуспешный результат нужно отбросить.
 func (client *Client) WriteSkillFile(ctx context.Context, input model.Input, skill runtimecontract.RuntimeSkillBundle, pin runtimecontract.RuntimeSkillFile, destination io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, filetransfer.TotalTimeout)
 	defer cancel()
@@ -52,10 +52,29 @@ func (client *Client) WriteSkillFile(ctx context.Context, input model.Input, ski
 	request.Header.Set("Authorization", "Bearer "+client.token)
 	bindExecutionHeaders(request, input, "artifact")
 	request.Header.Set("Accept", "application/octet-stream")
-	response, err := client.files.Do(request)
-	if err != nil {
-		return errors.New("runtime skill file callback is unavailable")
+	// Общий spool контроллера может быть временно занят другими Pod. Повторный GET
+	// использует тот же pin и проходит все штатные проверки полномочий заново.
+	delays := [...]time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second, 1250 * time.Millisecond}
+	for attempt := 0; ; attempt++ {
+		response, err := client.files.Do(request.Clone(ctx))
+		if err != nil {
+			return errors.New("runtime skill file callback is unavailable")
+		}
+		if response.StatusCode != http.StatusServiceUnavailable || attempt == len(delays) {
+			return readSkillFileResponse(response, pin, destination)
+		}
+		_ = response.Body.Close()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delays[attempt]):
+		}
 	}
+}
+
+// readSkillFileResponse validates one final response and may write partial bytes before reporting a body failure.
+// readSkillFileResponse проверяет итоговый ответ и может записать часть байтов до ошибки чтения тела.
+func readSkillFileResponse(response *http.Response, pin runtimecontract.RuntimeSkillFile, destination io.Writer) error {
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") == "" ||
 		response.Header.Get("X-Kodex-Artifact-Digest") != pin.Digest || response.ContentLength != pin.SizeBytes {

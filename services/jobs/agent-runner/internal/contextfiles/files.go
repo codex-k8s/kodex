@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -28,11 +29,15 @@ import (
 // ErrContextFiles задаёт фиксированный отказ при неверной материализации снимка, правах, структуре или целостности без копирования содержимого файлов в диагностику.
 var ErrContextFiles = errors.New("runtime context files are invalid")
 
+// maximumConcurrentSkillReads bounds one startup materializer to the controller's two-slot verified artifact spool capacity.
+// maximumConcurrentSkillReads ограничивает один материализатор начальной подготовки двумя местами в проверяемом spool файлов контроллера.
+const maximumConcurrentSkillReads = 2
+
 // FileSource writes skill bytes for already validated immutable bundle/file pins; it accepts neither caller URLs nor arbitrary filesystem paths.
 // FileSource записывает байты навыка по уже проверенным неизменяемым привязкам пакета и файла, не принимая URL вызывающей стороны или произвольные файловые пути.
 type FileSource interface {
-	// WriteSkillFile streams one pinned skill file into the supplied bounded writer under the caller context; materialization verifies exact size and hash afterward.
-	// WriteSkillFile передаёт один закреплённый файл навыка в ограниченный writer под контекстом вызывающего; материализация затем сверяет точные размер и хеш.
+	// WriteSkillFile streams one pinned skill file into the supplied bounded writer; calls for distinct pins can overlap and must honor context cancellation.
+	// WriteSkillFile передаёт закреплённый файл навыка в ограниченный writer. Вызовы с разными привязками могут пересекаться и должны учитывать отмену контекста.
 	WriteSkillFile(context.Context, runtimecontract.RunnerInput, runtimecontract.RuntimeSkillBundle, runtimecontract.RuntimeSkillFile, io.Writer) error
 }
 
@@ -97,6 +102,7 @@ func materializeAt(ctx context.Context, directory string, input runtimecontract.
 			return ErrContextFiles
 		}
 	}
+	var files []skillFile
 	for _, skill := range snapshot.Skills {
 		for _, pin := range skill.Files {
 			if ctx.Err() != nil {
@@ -106,20 +112,12 @@ func materializeAt(ctx context.Context, directory string, input runtimecontract.
 			if makeDirectories(root, path.Dir(relative)) != nil {
 				return ErrContextFiles
 			}
-			file, err := root.OpenFile(relative, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o440)
-			if err != nil {
-				return ErrContextFiles
-			}
-			hash := sha256.New()
-			bounded := &boundedWriter{writer: io.MultiWriter(file, hash), remaining: pin.SizeBytes}
-			writeErr := source.WriteSkillFile(ctx, input, skill, pin, bounded)
-			modeErr := exactMode(file, 0o440)
-			syncErr, closeErr := file.Sync(), file.Close()
-			if writeErr != nil || modeErr != nil || syncErr != nil || closeErr != nil || bounded.failed || bounded.remaining != 0 ||
-				"sha256:"+hex.EncodeToString(hash.Sum(nil)) != pin.Digest {
-				return ErrContextFiles
-			}
+			// ValidateFor уже проверил уникальность путей и отсутствие коллизий файла с каталогом.
+			files = append(files, skillFile{relative: relative, skill: skill, pin: pin})
 		}
+	}
+	if err := writeSkillFiles(ctx, root, input, source, files); err != nil {
+		return err
 	}
 	for _, memory := range snapshot.Memories {
 		if err := writeFile(root, path.Join("memory", memory.RecordRef+".md"), MemoryRepresentation(memory)); err != nil {
@@ -127,6 +125,9 @@ func materializeAt(ctx context.Context, directory string, input runtimecontract.
 		}
 	}
 	if err := validateSkillManifests(root, snapshot); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	raw, err := manifestBytes(input, snapshot)
@@ -139,7 +140,73 @@ func materializeAt(ctx context.Context, directory string, input runtimecontract.
 	if err := verifyTree(root, input, snapshot); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	complete = true
+	return nil
+}
+
+// skillFile couples a validated pin with its exclusive local destination under an already prepared directory.
+// skillFile связывает проверенную привязку файла с его уникальным локальным путём в подготовленном каталоге.
+type skillFile struct {
+	relative string
+	skill    runtimecontract.RuntimeSkillBundle
+	pin      runtimecontract.RuntimeSkillFile
+}
+
+// writeSkillFiles checks out at most two pinned reads, cancels remaining work on failure and joins every worker before the caller verifies or cleans the tree.
+// writeSkillFiles одновременно запускает не больше двух чтений закреплённых файлов, отменяет оставшиеся при ошибке и дожидается всех обработчиков перед проверкой или очисткой дерева.
+func writeSkillFiles(ctx context.Context, root *os.Root, input runtimecontract.RunnerInput, source FileSource, files []skillFile) error {
+	reads, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	jobs := make(chan skillFile)
+	var workers sync.WaitGroup
+	for range min(len(files), maximumConcurrentSkillReads) {
+		workers.Go(func() {
+			for file := range jobs {
+				if reads.Err() != nil {
+					return
+				}
+				if err := writeSkillFile(reads, root, input, source, file); err != nil {
+					cancel(err)
+					return
+				}
+			}
+		})
+	}
+dispatch:
+	for _, file := range files {
+		select {
+		case jobs <- file:
+		case <-reads.Done():
+			break dispatch
+		}
+	}
+	close(jobs)
+	workers.Wait()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return context.Cause(reads)
+}
+
+// writeSkillFile streams exact pinned bytes into one exclusive file and syncs verified content and mode before closing it.
+// writeSkillFile передаёт точные закреплённые байты в один эксклюзивно созданный файл и синхронизирует содержимое и режим до закрытия.
+func writeSkillFile(ctx context.Context, root *os.Root, input runtimecontract.RunnerInput, source FileSource, job skillFile) error {
+	file, err := root.OpenFile(job.relative, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o440)
+	if err != nil {
+		return ErrContextFiles
+	}
+	hash := sha256.New()
+	bounded := &boundedWriter{writer: io.MultiWriter(file, hash), remaining: job.pin.SizeBytes}
+	writeErr := source.WriteSkillFile(ctx, input, job.skill, job.pin, bounded)
+	modeErr := exactMode(file, 0o440)
+	syncErr, closeErr := file.Sync(), file.Close()
+	if writeErr != nil || modeErr != nil || syncErr != nil || closeErr != nil || bounded.failed || bounded.remaining != 0 ||
+		"sha256:"+hex.EncodeToString(hash.Sum(nil)) != job.pin.Digest {
+		return ErrContextFiles
+	}
 	return nil
 }
 

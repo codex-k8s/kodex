@@ -723,6 +723,9 @@ type Repository interface {
 	// GetPromptMaterializationSnapshot разрешает выбранные вид и ссылку цели и зависимости промпта в
 	// снимок владельца; rendering и исполнение остаются отдельными от чтения.
 	GetPromptMaterializationSnapshot(context.Context, value.Principal, string, string) (entity.PromptMaterializationSnapshot, error)
+	// GetRunModelInputs reads a finite page or exact diagnostic chunk behind current full prompt authority.
+	// GetRunModelInputs читает ограниченную страницу или точную часть диагностики за текущей проверкой полного доступа к промпту.
+	GetRunModelInputs(context.Context, value.Principal, query.ModelInputFilter) (entity.ModelInputRead, error)
 	// GetPromptPreviewContextSnapshot resolves preview context for the selected target kind/reference and
 	// typed agent/workflow context, without executing that target.
 	// GetPromptPreviewContextSnapshot разрешает preview-контекст выбранных вида, ссылки цели и
@@ -948,6 +951,15 @@ type Repository interface {
 	// ReplaceChatPins stores an ordered collection at the expected version for its current subject.
 	// ReplaceChatPins сохраняет порядок закреплений при ожидаемой версии текущего субъекта.
 	ReplaceChatPins(context.Context, value.Principal, value.Mutation, []entity.ChatPinIdentity) (entity.ChatPinPage, error)
+	// ListProviderModelOffers reads the current offer revisions after exact account access.
+	// ListProviderModelOffers читает текущие редакции предложений после проверки доступа к аккаунту.
+	ListProviderModelOffers(context.Context, value.Principal, string) (entity.ProviderModelOfferPage, error)
+	// CreateProviderModelOffer assigns an identity without changing connections or model eligibility.
+	// CreateProviderModelOffer назначает идентификатор без изменения подключения и доступности модели.
+	CreateProviderModelOffer(context.Context, value.Principal, string, value.Mutation, entity.ProviderModelOfferCreate) (entity.ProviderModelOffer, error)
+	// UpdateProviderModelOffer appends an exact version after the account's owner check.
+	// UpdateProviderModelOffer добавляет точную редакцию после проверки владельца аккаунта.
+	UpdateProviderModelOffer(context.Context, value.Principal, string, string, value.Mutation, entity.ProviderModelOfferSpec, bool) (entity.ProviderModelOffer, error)
 	// ListWorkMessages reads the authorized work's durable inputs in their persisted order.
 	// ListWorkMessages читает сохранённые сообщения доступной работы по порядку.
 	ListWorkMessages(context.Context, value.Principal, query.Filter) ([]entity.WorkMessage, error)
@@ -966,6 +978,9 @@ type Repository interface {
 	// AuthorizeSessionDeliveries checks the exact lease and every native ID before use.
 	// AuthorizeSessionDeliveries проверяет точную аренду и каждый native ID перед использованием.
 	AuthorizeSessionDeliveries(context.Context, value.Principal, command.LeaseInput, string, []string) error
+	// AuthorizeRuntimeWebRead checks one canonical URL against the current owner lease and environment.
+	// AuthorizeRuntimeWebRead сверяет один канонический URL с текущей арендой и окружением.
+	AuthorizeRuntimeWebRead(context.Context, value.Principal, command.LeaseInput, string, string) error
 	// RecordSessionDelivery persists the exact native observation from its fenced execution.
 	// RecordSessionDelivery сохраняет точное нативное наблюдение от действующей аренды.
 	RecordSessionDelivery(context.Context, value.Principal, command.LeaseInput, runtimecontract.SessionDeliveryReceipt) error

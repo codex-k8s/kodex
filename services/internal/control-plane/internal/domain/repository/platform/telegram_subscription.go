@@ -29,6 +29,7 @@ type TelegramLaunchChannels struct {
 type InteractionDeliveryBeginInput struct {
 	DeliveryRef, LeaseRef, Fence, InputDigest string
 	Generation                                int64
+	MattermostNotification                    *entity.MattermostNotificationObservation
 }
 
 // TelegramSubscriptionOwner keeps project subscription commands and status reads separate from generic grants or arbitrary transitions.

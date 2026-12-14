@@ -179,6 +179,14 @@ func (task Task) Validate() error {
 		if task.TargetObjectKey == "" {
 			return errors.New("session object deletion task is invalid")
 		}
+		if task.Archive != nil {
+			version := task.TargetObjectVersion
+			if task.Archive.Validate() != nil || task.TargetObjectKey != task.Archive.ObjectKey ||
+				version == "" || len(version) > 1024 || strings.EqualFold(version, "null") ||
+				strings.ContainsAny(version, "\r\n\x00") || version != task.Archive.ObjectVersion {
+				return errors.New("session object deletion archive binding is invalid")
+			}
+		}
 	default:
 		return errors.New("session archive task kind is invalid")
 	}

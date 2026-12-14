@@ -108,5 +108,5 @@ func castProviderAccountVerification(value *entity.ProviderAccountVerification) 
 	return &cp.ProviderAccountVerification{Ref: value.Ref, AccountVersion: value.AccountVersion, CredentialRevision: value.CredentialRevision,
 		State:       cp.ProviderAccountVerificationState(cp.ProviderAccountVerificationState_value["PROVIDER_ACCOUNT_VERIFICATION_STATE_"+value.State]),
 		Scope:       cp.ProviderAccountVerificationScope(cp.ProviderAccountVerificationScope_value["PROVIDER_ACCOUNT_VERIFICATION_SCOPE_"+value.Scope]),
-		RequestedAt: timestamp(value.RequestedAt), CompletedAt: optionalTimestamp(value.CompletedAt), SafeReason: value.SafeReason}
+		RequestedAt: timestamp(value.RequestedAt), CompletedAt: optionalTimestamp(value.CompletedAt), SafeReason: value.SafeReason, ModelId: value.ModelID}
 }

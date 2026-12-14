@@ -42,6 +42,45 @@ import type {
 import { i18n } from "@/app/i18n";
 import { appliedFilePlanFixture } from "./project-file-plan.fixtures";
 
+it("показывает точную заметку в плане памяти помощника проекта", () => {
+  const plan = appliedFilePlanFixture();
+  const [original] = plan.operations;
+  if (!original) throw new Error("Synthetic operation is missing");
+  const parameters = {
+    agentRef: "agt_helper",
+    projectRef: "prj_fixture",
+    noteTitle: "Ревизия документа",
+    note: "Первая строка\nВторая строка",
+    retentionUntil: "2026-12-11T00:00:00Z",
+  };
+  plan.operations = [
+    {
+      ...original,
+      type: "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE",
+      action: "CREATE",
+      target: {
+        kind: "AGENT",
+        ref: parameters.agentRef,
+        name: "Помощник проекта",
+        version: 3,
+      },
+      expectedVersion: 3,
+      parameters,
+      before: {},
+      after: parameters,
+    },
+  ];
+  const operations = editableOperations(plan.operations);
+  const [operation] = operations;
+  if (!operation) throw new Error("Editable operation is missing");
+  expect(friendlyPlanOperationType(operation)).toBe(
+    "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE",
+  );
+  expect(operationInputs(operations)[0]?.parameters).toEqual(parameters);
+  operation.value.target.ref = "agt_foreign";
+  expect(friendlyPlanOperationType(operation)).toBeUndefined();
+});
+
 describe("assistant terminal card edit hints", () => {
   it("fallback первой APPLIED markdown-карточки использует ту же проекцию, не raw turn.content", () => {
     const workspace = readFileSync(

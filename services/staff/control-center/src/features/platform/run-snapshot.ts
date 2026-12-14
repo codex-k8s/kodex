@@ -5,7 +5,11 @@ import type {
   RunNode,
 } from "@/shared/api/generated/openapi/types.gen";
 import { validWorkflowAttemptEvidence } from "./workflow-evidence";
-import { assertRunOwner, sameAssistantRunPin } from "@/features/runs/run-owner";
+import {
+  assertRunOwner,
+  sameAssistantRunPin,
+  workspaceSnapshotFailedReason,
+} from "@/features/runs/run-owner";
 
 const refPattern = /^[A-Za-z0-9_-]{8,128}$/;
 const storageStates = new Set([
@@ -27,6 +31,8 @@ const reasons = new Set([
   "SESSION_ACCOUNT_UNAVAILABLE",
   "UNSUPPORTED_NATIVE_VERSION",
   "EARLIER_EXECUTION",
+  "DEFAULT_ROLE_IMAGE_STALE",
+  workspaceSnapshotFailedReason,
 ]);
 const archiveErrors = new Set([
   "NONE",
@@ -220,7 +226,7 @@ function snapshotRetryPredecessors(
       (edge.type === "CONTINUES" &&
         (!old.sessionRef ||
           fresh.sessionRef !== old.sessionRef ||
-          old.state !== "SUCCEEDED" ||
+          !["SUCCEEDED", "FAILED", "CANCELLED"].includes(old.state) ||
           fresh.retryOfRunRef))
     )
       throw new Error("Invalid run predecessor snapshot pin");

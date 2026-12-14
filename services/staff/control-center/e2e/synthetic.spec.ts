@@ -527,6 +527,12 @@ for (const { width, height, part, title, navigationOnly } of [
               : { canManage: project.nextActions.includes("EDIT") },
           ]),
         ),
+        ...Object.fromEntries(
+          projects.map((project) => [
+            `/api/v1/projects/${project.ref}/mattermost-subscription`,
+            { audience: url.searchParams.get("audience"), canManage: false },
+          ]),
+        ),
         "/api/v1/branding": { version: 1 },
         "/api/v1/me/integration-approval-consents": { items: [] },
         "/api/v1/me/integration-connections": { items: [] },

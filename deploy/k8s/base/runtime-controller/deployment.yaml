@@ -118,6 +118,7 @@ spec:
             - {name: otel-ca, mountPath: /var/run/config/kodex/runtime-controller/observability, readOnly: true}
             - {name: sentry-dsn, mountPath: /var/run/secrets/kodex/runtime-controller/observability, readOnly: true}
             - {name: egress-signing, mountPath: /var/run/secrets/kodex/runtime-controller/egress-signing, readOnly: true}
+            - {name: runtime-egress-ca, mountPath: /var/run/config/kodex/runtime-controller/egress-ca, readOnly: true}
       volumes:
         - name: artifact-spool
           emptyDir: {sizeLimit: 2Gi}
@@ -147,3 +148,5 @@ spec:
           secret: {secretName: kodex-sentry, defaultMode: 0440}
         - name: egress-signing
           secret: {secretName: runtime-egress-signing, defaultMode: 0440}
+        - name: runtime-egress-ca
+          secret: {secretName: runtime-egress-proxy-ca, defaultMode: 0440, items: [{key: tls.crt, path: ca.crt}]}

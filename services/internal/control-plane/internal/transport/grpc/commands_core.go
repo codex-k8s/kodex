@@ -324,13 +324,19 @@ func (server *Server) ArchiveWorkflow(ctx context.Context, request *controlplane
 	})
 }
 
-// LaunchRun maps target/input/session/attachment locators and title-source intent into the
-// specialized launch command; actor/root lineage remain server-owned.
-// LaunchRun преобразует target, input, session и attachment locators и title-source intent в
-// специализированную launch command; actor и root lineage остаются server-owned.
+// LaunchRun maps the target, input, session, attachments and optional published revision expectations
+// into the specialized launch command. The actor and root lineage remain server-owned.
+// LaunchRun передаёт цель, ввод, сессию, вложения и ожидаемые опубликованные редакции специальной
+// команде запуска. Субъект и корневой запуск определяются сервером.
 func (server *Server) LaunchRun(ctx context.Context, request *controlplanev1.LaunchRunRequest) (*controlplanev1.LaunchRunResponse, error) {
 	titleSource := launchRunTitleSource(request.GetTitle())
-	payload := command.LaunchRunInput{ProjectRef: request.GetProjectRef(), Title: request.GetTitle(), TitleSource: titleSource, Task: request.GetTask(), SessionRef: request.GetSessionRef(), Source: enumSuffix(request.GetSource(), "RUN_SOURCE_"), Target: runTarget(request.GetTarget()), Input: asMap(request.GetInput()), AttachmentSetRef: request.GetAttachmentSetRef(), Notifications: runNotificationSelection(request.GetNotificationSelection()), ExpectedWorkflowRevisionRef: request.GetExpectedWorkflowRevisionRef()}
+	payload := command.LaunchRunInput{
+		ProjectRef: request.GetProjectRef(), Title: request.GetTitle(), TitleSource: titleSource,
+		Task: request.GetTask(), SessionRef: request.GetSessionRef(), Source: enumSuffix(request.GetSource(), "RUN_SOURCE_"),
+		Target: runTarget(request.GetTarget()), Input: asMap(request.GetInput()), AttachmentSetRef: request.GetAttachmentSetRef(),
+		Notifications: runNotificationSelection(request.GetNotificationSelection()), ExpectedWorkflowRevisionRef: request.GetExpectedWorkflowRevisionRef(),
+		ExpectedAgentRuntimeConfigurationRef: request.GetExpectedAgentRuntimeConfigurationRef(),
+	}
 	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_LaunchRun_FullMethodName, command.LaunchRun, request.GetMutation(), payload, func(result command.Result) *controlplanev1.LaunchRunResponse {
 		return &controlplanev1.LaunchRunResponse{Run: castRun(*result.Run), Graph: castGraph(*result.Graph)}
 	})

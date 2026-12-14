@@ -44,9 +44,10 @@ var runtimeToolCommandPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{
 // ConfigOverlay contains only owner-editable non-authorizing preferences; provider, credentials, sandbox, approvals, permissions, MCP and shell environment remain server materializations.
 // ConfigOverlay содержит только редактируемые владельцем настройки без полномочий; провайдер, реквизиты, sandbox, подтверждения, права, MCP и shell-окружение материализуются сервером.
 type ConfigOverlay struct {
-	Context              *OverlayContext `toml:"context,omitempty" json:"context,omitempty"`
-	Cache                *OverlayCache   `toml:"cache,omitempty" json:"cache,omitempty"`
-	ModelReasoningEffort string          `toml:"model_reasoning_effort,omitempty" json:"modelReasoningEffort,omitempty"`
+	Context                   *OverlayContext `toml:"context,omitempty" json:"context,omitempty"`
+	Cache                     *OverlayCache   `toml:"cache,omitempty" json:"cache,omitempty"`
+	ModelReasoningEffort      string          `toml:"model_reasoning_effort,omitempty" json:"modelReasoningEffort,omitempty"`
+	ModelThinkingBudgetTokens *int64          `toml:"model_thinking_budget_tokens,omitempty" json:"modelThinkingBudgetTokens,omitempty"`
 }
 
 // OverlayContext holds native switches and an optional lower-only window within the unchanged model catalog.
@@ -137,14 +138,16 @@ func RenderSafeEffectiveConfig(input SafeEffectiveConfigInput) (string, error) {
 	// safeReadback fixes the effective TOML layout without embedding credential values or transport-authority configuration.
 	// safeReadback закрепляет формат итогового TOML без значений реквизитов и конфигурации транспортных полномочий.
 	type safeReadback struct {
-		Model                string          `toml:"model"`
-		ModelReasoningEffort string          `toml:"model_reasoning_effort,omitempty"`
-		Context              *OverlayContext `toml:"context,omitempty"`
-		Cache                *OverlayCache   `toml:"cache,omitempty"`
-		Kodex                struct {
-			Context       *RuntimeModelContext `toml:"Context,omitempty"`
-			Cache         *EffectiveModelCache `toml:"Cache,omitempty"`
-			RuntimeConfig struct {
+		Model                     string          `toml:"model"`
+		ModelReasoningEffort      string          `toml:"model_reasoning_effort,omitempty"`
+		ModelThinkingBudgetTokens *int64          `toml:"model_thinking_budget_tokens,omitempty"`
+		Context                   *OverlayContext `toml:"context,omitempty"`
+		Cache                     *OverlayCache   `toml:"cache,omitempty"`
+		Kodex                     struct {
+			Context              *RuntimeModelContext `toml:"Context,omitempty"`
+			Cache                *EffectiveModelCache `toml:"Cache,omitempty"`
+			ThinkingBudgetTokens *int32               `toml:"ThinkingBudgetTokens,omitempty"`
+			RuntimeConfig        struct {
 				Ref, Digest string
 				Version     int64
 			}
@@ -169,7 +172,8 @@ func RenderSafeEffectiveConfig(input SafeEffectiveConfigInput) (string, error) {
 			Provider, RuntimeProfile string
 		}
 	}
-	readback := safeReadback{Model: input.Model, ModelReasoningEffort: overlay.ModelReasoningEffort, Context: overlay.Context, Cache: overlay.Cache}
+	readback := safeReadback{Model: input.Model, ModelReasoningEffort: overlay.ModelReasoningEffort,
+		ModelThinkingBudgetTokens: overlay.ModelThinkingBudgetTokens, Context: overlay.Context, Cache: overlay.Cache}
 	if config := input.ModelProvider; config != nil && config.DefinitionKey() == input.Provider {
 		model, found := config.Model(input.Model)
 		if config.Validate() != nil || !found {
@@ -181,6 +185,11 @@ func RenderSafeEffectiveConfig(input SafeEffectiveConfigInput) (string, error) {
 		}
 		cachePolicy, _ := config.ResolveRuntimeModelCache(input.Model, input.Overlay)
 		readback.Kodex.Context, readback.Kodex.Cache = &contextPolicy, &cachePolicy
+		budget, err := config.ResolveRuntimeThinkingBudget(input.Model, input.Overlay)
+		if err != nil {
+			return "", err
+		}
+		readback.Kodex.ThinkingBudgetTokens = budget
 	}
 	readback.Kodex.Provider, readback.Kodex.RuntimeProfile = input.Provider, input.RuntimeProfileRef
 	readback.Kodex.RuntimeConfig.Ref, readback.Kodex.RuntimeConfig.Version, readback.Kodex.RuntimeConfig.Digest = input.RuntimeConfigRef, input.RuntimeConfigVersion, input.RuntimeConfigDigest

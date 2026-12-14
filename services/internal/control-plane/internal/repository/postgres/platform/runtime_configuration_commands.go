@@ -489,12 +489,20 @@ func (repository *Repository) publishAgentRuntimeConfigurationWithOverlay(ctx co
 	if err != nil || defaultModel == "" || runtimeRevision == "" {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
-	_, overlay, err := readRuntimeCatalogConfiguration(ctx, tx, scope.organizationID, payload.AgentRef, "")
+	previousConfiguration, overlay, err := readRuntimeCatalogConfiguration(ctx, tx, scope.organizationID, payload.AgentRef, "")
 	if err != nil {
 		return commandOutcome{}, err
 	}
 	if preparedOverlay != nil {
 		overlay = *preparedOverlay
+	}
+	preferences, err := runtimecontract.ParseConfigOverlay(overlay)
+	if err != nil {
+		return commandOutcome{}, errs.ErrInvalid
+	}
+	if preferences.ModelThinkingBudgetTokens != nil &&
+		(previousConfiguration.Provider != provider || previousConfiguration.Model != payload.Model) {
+		return commandOutcome{}, errs.ErrConflict
 	}
 	if _, _, err := repository.runtimeProviderSelection(provider, payload.Model); err != nil {
 		return commandOutcome{}, err

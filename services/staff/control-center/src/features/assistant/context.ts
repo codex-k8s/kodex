@@ -29,7 +29,9 @@ export interface ResolvedAssistantContext {
 }
 
 export const assistantContextOperations = assistantOperationTypes.filter(
-  (operation) => operation !== "CREATE_PROJECT_FILE_REVISION",
+  (operation) =>
+    operation !== "CREATE_PROJECT_FILE_REVISION" &&
+    operation !== "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE",
 );
 
 export function readableContextKind(kind: string) {

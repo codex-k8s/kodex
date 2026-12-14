@@ -78,6 +78,16 @@ spec:
               kubernetes.io/metadata.name: kodex-system
           podSelector:
             matchLabels:
+              app.kubernetes.io/name: runtime-controller
+              app.kubernetes.io/component: internal-controller
+      ports:
+        - {protocol: TCP, port: 8087}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kodex-system
+          podSelector:
+            matchLabels:
               app.kubernetes.io/name: stt-tts-service
               app.kubernetes.io/component: internal-service
       ports:

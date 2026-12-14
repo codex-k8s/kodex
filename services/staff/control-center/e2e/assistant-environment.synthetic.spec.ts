@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { syntheticAssistantRuntimeConfig } from "./fixtures/assistant-runtime-config";
 import { forwardSyntheticStaticRequest } from "./synthetic-runtime-route";
+import type { RuntimeWebAccess } from "../src/shared/api/generated/openapi/types.gen";
 import {
   unavailableInventoryFixture,
   verifiedInventoryFixture,
@@ -93,7 +94,7 @@ const environment = {
       resources,
       volumes: [],
       network: {
-        webAccess: { mode: "NONE", rules: [] },
+        webAccess: { mode: "NONE", rules: [] } as RuntimeWebAccess,
         denyByDefault: true,
         egress: [
           { destination: "DNS", protocol: "TCP", port: 53 },
@@ -131,12 +132,18 @@ async function assistantEnvironmentFixture(
           configuration: { agentRef: "agent_fixture" },
           environmentBinding: {
             agentRef: "agent_fixture",
-            environmentRef: environment.ref,
+            environmentRef: assistantEnvironment.ref,
+            versionRef: assistantEnvironment.currentVersion.ref,
           },
           environment: assistantEnvironment,
         },
       });
     }
+    if (
+      url.pathname ===
+      `/api/v1/runtime-environments/${assistantEnvironment.ref}`
+    )
+      return route.fulfill({ json: assistantEnvironment });
     if (
       url.pathname === "/api/v1/organization/role-image-recipes/recipe_fixture"
     ) {
@@ -217,6 +224,34 @@ for (const width of [1440, 390])
       await expect(advanced).not.toHaveAttribute("open");
       await advanced.locator("summary").click();
       await expect(advanced.locator(".runtime-policy-fields")).toBeVisible();
+      const webAccessNote = advanced.locator(
+        ".web-access-editor .secondary-text",
+      );
+      await expect(webAccessNote).toContainText(
+        locale === "ru"
+          ? "Публичный HTTPS-транспорт среды выключен."
+          : "Public HTTPS transport is disabled for this environment.",
+      );
+      await expect(webAccessNote).toContainText(
+        locale === "ru"
+          ? "Встроенные веб-чтение и веб-поиск OpenCode отключены."
+          : "Built-in OpenCode web reading and web search are disabled.",
+      );
+      await expect(webAccessNote).toContainText(
+        locale === "ru"
+          ? "Команды окружения выполняются без веб-прокси."
+          : "Environment commands run without the web proxy.",
+      );
+      await expect(webAccessNote).toContainText(
+        locale === "ru"
+          ? "Внешние действия доступны через настроенные интеграции."
+          : "Configured integrations provide external actions.",
+      );
+      expect(
+        await webAccessNote.evaluate(
+          (note) => note.scrollWidth <= note.clientWidth,
+        ),
+      ).toBe(true);
       const workspace = advanced.locator('input[name="managed-workspace"]');
       if (embedded) {
         await expect(workspace).toBeChecked();
@@ -258,6 +293,59 @@ for (const width of [1440, 390])
       }
       expect(errors).toEqual([]);
     });
+
+test("Окружение сотрудника показывает условия управляемого веб-чтения", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const { errors } = await assistantEnvironmentFixture(
+    page,
+    {
+      ...environment,
+      scopeKind: "PROJECT",
+      projectRef: "project_fixture",
+      currentVersion: {
+        ...environment.currentVersion,
+        policy: {
+          ...environment.currentVersion.policy,
+          network: {
+            ...environment.currentVersion.policy.network,
+            webAccess: {
+              mode: "ALLOWLIST_READ_ONLY",
+              rules: [
+                {
+                  domainPattern: "docs.example",
+                  protocol: "HTTPS",
+                  port: 443,
+                  httpMethods: ["GET"],
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+    artifact,
+  );
+  await page.goto("/e2e/fixtures/assistant-environment.html?agent");
+  const webRead = page.getByRole("region", {
+    name: "Управляемое веб-чтение",
+    exact: true,
+  });
+  await expect(webRead).toContainText("Условия настроены");
+  await expect(webRead).toContainText("Права проверяются при обращении.");
+  await expect(webRead).toContainText(
+    "В чатах помощников этот инструмент недоступен.",
+  );
+  await expect(page.getByText("docs.example", { exact: true })).toBeVisible();
+  await expect(page.getByText("GET", { exact: true })).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  expect(errors).toEqual([]);
+});
 
 for (const { locale, inventory, message } of [
   {

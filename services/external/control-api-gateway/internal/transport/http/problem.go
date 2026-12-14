@@ -24,6 +24,9 @@ const (
 	// resourceInUseReason preserves the trusted resource-in-use reason only for FailedPrecondition from the exact control-plane domain.
 	// resourceInUseReason сохраняет доверенную причину занятости ресурса только для FailedPrecondition с точным доменом control-plane.
 	resourceInUseReason = "RESOURCE_IN_USE"
+	// workspaceSnapshotFailedReason identifies a final snapshot blocker for the current workspace.
+	// workspaceSnapshotFailedReason обозначает окончательный отказ снимка текущей рабочей области.
+	workspaceSnapshotFailedReason = "WORKSPACE_SNAPSHOT_FAILED"
 )
 
 // writeRPCProblem maps gRPC status into closed HTTP status/code/retryability values without exposing upstream text. Typed local-authority cancellation becomes retryable unavailable; bare cancellation remains a request timeout.
@@ -66,6 +69,9 @@ func writeRPCProblem(writer http.ResponseWriter, err error) {
 		}
 		if rpcErrorHasClosedReason(err, installationMaintenanceReason) {
 			name = installationMaintenanceReason
+		}
+		if rpcErrorHasClosedReason(err, workspaceSnapshotFailedReason) {
+			name = workspaceSnapshotFailedReason
 		}
 		if rpcErrorHasClosedReason(err, managedkubernetes.ConfigurationPlanUnsupportedReason) {
 			name = managedkubernetes.ConfigurationPlanUnsupportedReason

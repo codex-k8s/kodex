@@ -3,6 +3,7 @@ import { Plus, Send, Settings2 } from "@lucide/vue";
 import { computed, onScopeDispose, ref, shallowRef } from "vue";
 import { useI18n } from "vue-i18n";
 import type {
+  MattermostSubscription,
   Project,
   TelegramSubscription,
 } from "@/shared/api/generated/openapi/types.gen";
@@ -18,17 +19,20 @@ import { readSubscription } from "./api";
 import { telegramSubscriptionStateMessages } from "./messages";
 import type { NotificationAudience } from "./model";
 import TelegramNotifications from "./TelegramNotifications.vue";
+import MattermostNotifications from "./MattermostNotifications.vue";
+import { readMattermostSubscription } from "./mattermost-api";
 
 const props = defineProps<{ initialProjectRef?: string }>();
 const { t } = useI18n();
 const platform = usePlatformStore();
 const owner = ownerInvalidationSignal();
 const audiences = ["PROJECT", "PERSONAL"] as const;
-interface Channel {
-  project: Project;
-  audience: NotificationAudience;
-  subscription: TelegramSubscription;
-}
+const providers = ["TELEGRAM", "MATTERMOST"] as const;
+type NotificationProvider = (typeof providers)[number];
+type Channel = { project: Project; audience: NotificationAudience } & (
+  | { provider: "TELEGRAM"; subscription: TelegramSubscription }
+  | { provider: "MATTERMOST"; subscription: MattermostSubscription }
+);
 const rows = shallowRef<Channel[]>([]);
 const loading = ref(false);
 const listProblem = ref<AppProblem>();
@@ -40,6 +44,7 @@ const projectLoading = ref(false);
 const projectProblem = ref<AppProblem>();
 const project = shallowRef<Project>();
 const audience = ref<NotificationAudience>("PROJECT");
+const provider = ref<NotificationProvider>("TELEGRAM");
 const editorAudiences = computed(() =>
   !editing.value && project.value?.nextActions.includes("EDIT")
     ? audiences
@@ -73,14 +78,25 @@ async function loadChannel(
   project: Project,
   audience: NotificationAudience,
   signal: AbortSignal,
+  provider: NotificationProvider,
 ): Promise<Channel | undefined> {
   try {
+    if (provider === "MATTERMOST") {
+      const { subscription } = await readMattermostSubscription(
+        project.ref,
+        signal,
+        audience,
+      );
+      return subscription
+        ? { project, audience, provider, subscription }
+        : undefined;
+    }
     const { subscription } = await readSubscription(
       project.ref,
       signal,
       audience,
     );
-    if (subscription) return { project, audience, subscription };
+    if (subscription) return { project, audience, provider, subscription };
   } catch (error) {
     const problem = asProblem(error);
     if (problem.kind !== "forbidden" && problem.kind !== "not-found")
@@ -106,7 +122,11 @@ async function refresh(append = false) {
       page.items
         .filter((project) => project.lifecycle === "ACTIVE")
         .flatMap((project) =>
-          audiences.map((audience) => loadChannel(project, audience, signal)),
+          audiences.flatMap((audience) =>
+            providers.map((provider) =>
+              loadChannel(project, audience, signal, provider),
+            ),
+          ),
         ),
     );
     if (signal.aborted) return;
@@ -154,6 +174,7 @@ function open(channel?: Channel) {
   editing.value = !!channel;
   project.value = channel?.project;
   audience.value = channel?.audience ?? "PROJECT";
+  provider.value = channel?.provider ?? "TELEGRAM";
   dialog.value = true;
   if (!channel && props.initialProjectRef)
     void selectProject(props.initialProjectRef);
@@ -177,10 +198,26 @@ function applied(
   loading.value = false;
   rows.value = [
     ...rows.value.filter((row) => row.subscription.ref !== subscription.ref),
-    { project: current, audience: scope, subscription },
+    { project: current, audience: scope, provider: "TELEGRAM", subscription },
   ];
   saving.value = false;
   close();
+}
+
+function applyMattermost(subscription: MattermostSubscription) {
+  const current = project.value;
+  if (!current || current.ref !== subscription.projectRef) return;
+  listRequest?.abort();
+  loading.value = false;
+  rows.value = [
+    ...rows.value.filter((row) => row.subscription.ref !== subscription.ref),
+    {
+      project: current,
+      audience: audience.value,
+      provider: "MATTERMOST",
+      subscription,
+    },
+  ];
 }
 
 void refresh();
@@ -227,8 +264,10 @@ void refresh();
           <tr v-for="row in rows" :key="row.subscription.ref">
             <td>
               <span class="channels__provider"
-                ><Send :size="16" aria-hidden="true" />Telegram</span
-              ><small>{{
+                ><Send :size="16" aria-hidden="true" />{{
+                  row.provider === "MATTERMOST" ? "Mattermost" : "Telegram"
+                }}</span
+              ><small v-if="row.provider === 'TELEGRAM'">{{
                 t("telegramNotifications.target", {
                   bot: row.subscription.botId,
                   chat: row.subscription.chatDisplay,
@@ -242,7 +281,15 @@ void refresh();
               <StatusBadge
                 :state="row.subscription.state"
                 :label="
-                  t(telegramSubscriptionStateMessages[row.subscription.state])
+                  row.provider === 'TELEGRAM'
+                    ? t(
+                        telegramSubscriptionStateMessages[
+                          row.subscription.state
+                        ],
+                      )
+                    : t(
+                        `telegramNotifications.mattermost.state.${row.subscription.state}`,
+                      )
                 "
               />
             </td>
@@ -312,6 +359,18 @@ void refresh();
         </div>
         <p v-if="projectLoading" role="status">{{ t("common.loading") }}</p>
         <template v-if="project">
+          <fieldset v-if="!editing" class="channels__scope" :disabled="saving">
+            <legend>{{ t("telegramNotifications.type") }}</legend>
+            <label v-for="choice in providers" :key="choice">
+              <input
+                v-model="provider"
+                type="radio"
+                name="channel-provider"
+                :value="choice"
+              />
+              {{ choice === "MATTERMOST" ? "Mattermost" : "Telegram" }}
+            </label>
+          </fieldset>
           <p v-if="editing" class="muted">{{ audienceLabel(audience) }}</p>
           <fieldset v-else class="channels__scope" :disabled="saving">
             <legend>{{ t("telegramNotifications.audience") }}</legend>
@@ -328,7 +387,7 @@ void refresh();
               {{ audienceLabel(choice) }}
             </label>
           </fieldset>
-          <div class="channels__settings">
+          <div v-if="provider === 'TELEGRAM'" class="channels__settings">
             <TelegramNotifications
               v-for="scope in editorAudiences"
               :key="`${project.ref}:${scope}`"
@@ -342,6 +401,13 @@ void refresh();
               @saved="applied(scope, $event)"
             />
           </div>
+          <MattermostNotifications
+            v-else
+            :project-ref="project.ref"
+            :audience="audience"
+            @saving="saving = $event"
+            @changed="applyMattermost"
+          />
         </template>
       </div>
       <template #actions>

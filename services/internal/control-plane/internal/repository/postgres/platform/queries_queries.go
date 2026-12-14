@@ -95,6 +95,12 @@ var (
 	// queryQueriesListruneventsSelectRunEventsOrganizationIdRef присоединяет поток событий разрешённого корня после точного sequence cursor по возрастанию номера с ограниченной страницей, включая safe deltas и actor/message/tool проекции вместо приватных runtime-трасс.
 	//go:embed sql/queries_listrunevents_select_run_events_organization_id_ref.sql
 	queryQueriesListruneventsSelectRunEventsOrganizationIdRef string
+	// queryRunHistoryPumpTurn resolves the initial turn only for the already authorized physical
+	// pump root. Ordinary history uses it before reading its page; exact private event replay does not.
+	// queryRunHistoryPumpTurn находит начальный ход только уже авторизованного физического корня
+	// доставки. Его читает обычная история перед страницей; закрытый повтор точного события независим.
+	//go:embed sql/run_history_pump_turn.sql
+	queryRunHistoryPumpTurn string
 	// queryQueriesListownergatesSelectOwnerGatesOrganizationIdRefState computes visible project/owned-organization assistant gates before descending time/ref pagination and returns the total even for an empty page. Organization gates additionally require unscoped owner/admin and organization.manage; filters include states and display text.
 	// queryQueriesListownergatesSelectOwnerGatesOrganizationIdRefState вычисляет видимые проектные/gates собственного системного помощника до убывающей time/ref-пагинации и возвращает общее количество даже при пустой странице. Gates организации дополнительно требуют unscoped owner/admin и organization.manage; фильтры включают состояния и отображаемый текст.
 	//go:embed sql/queries_listownergates_select_owner_gates_organization_id_ref_state.sql

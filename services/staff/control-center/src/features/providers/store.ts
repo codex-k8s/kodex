@@ -285,12 +285,14 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
       },
       async create(
         input: ProviderAccountCreateInput,
+        attemptKey?: string,
       ): Promise<ProviderAccount> {
         if (!pageAllowsAccountCreation(this.pageNextActions))
           throw new Error("Provider account creation is unavailable");
         return this.execute("create", () =>
           createProviderAccount(
             personal ? { ...input, personal: true } : input,
+            attemptKey,
           ),
         );
       },
@@ -361,6 +363,20 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
         } finally {
           if (background) automaticRefreshes.delete(account.ref);
         }
+      },
+      async verifyModel(
+        account: ProviderAccount,
+        modelId: string,
+      ): Promise<ProviderAccount> {
+        return this.execute(account.ref, async () => {
+          const result = await startProviderLifecycle(
+            account,
+            { action: "VERIFY", modelId },
+            window.sessionStorage,
+            requestSignal(),
+          );
+          return result.account;
+        });
       },
       async authorizeApiKey(
         account: ProviderAccount,

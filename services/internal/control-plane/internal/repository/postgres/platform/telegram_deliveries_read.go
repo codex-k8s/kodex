@@ -17,6 +17,12 @@ import (
 //go:embed sql/telegram_list_deliveries.sql
 var queryTelegramListDeliveries string
 
+// queryMattermostNotificationHistory reads only scoped receipt metadata from the common delivery ledger.
+// queryMattermostNotificationHistory читает только разрешённые сведения квитанций из общего журнала.
+//
+//go:embed sql/mattermost_notification_history.sql
+var queryMattermostNotificationHistory string
+
 // ListInteractionDeliveries reads an authorized bounded snapshot using the same domain Run visibility as direct Run queries; cursors remain tenant, actor and project scoped.
 // ListInteractionDeliveries читает разрешённый ограниченный snapshot с тем же domain Run visibility, что прямые Run queries; cursors ограничены tenant, actor и project.
 func (repository *Repository) ListInteractionDeliveries(ctx context.Context, p value.Principal, filter query.Filter) ([]entity.InteractionDeliveryView, string, error) {
@@ -38,12 +44,21 @@ func (repository *Repository) ListInteractionDeliveries(ctx context.Context, p v
 	if err != nil {
 		return nil, "", err
 	}
-	const kind = "INTERACTION_DELIVERY"
+	kind := "INTERACTION_DELIVERY"
+	statement := queryTelegramListDeliveries
+	switch filter.InteractionDeliveryProvider {
+	case "", "TELEGRAM":
+	case "MATTERMOST":
+		kind = "MATTERMOST_NOTIFICATION_DELIVERY"
+		statement = queryMattermostNotificationHistory
+	default:
+		return nil, "", errs.ErrInvalid
+	}
 	after, err := decodeCatalogCursor(current, kind, filter)
 	if err != nil {
 		return nil, "", err
 	}
-	rows, err := tx.Query(ctx, queryTelegramListDeliveries, pgx.StrictNamedArgs{"organization_id": current.organizationID,
+	rows, err := tx.Query(ctx, statement, pgx.StrictNamedArgs{"organization_id": current.organizationID,
 		"actor_id": current.actorID, "project_id": projectID, "personal": filter.PersonalTelegram, "after": after, "limit": filter.Page.Size + 1})
 	if err != nil {
 		return nil, "", errs.ErrUnavailable

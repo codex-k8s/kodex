@@ -1137,6 +1137,14 @@ onBeforeUnmount(() => {
             <AgentRuntimePanel
               :agent-ref="agent.ref"
               :can-edit="canEdit"
+              :test-project-ref="projectRef"
+              :test-agent-ready="
+                agent.enabled &&
+                agent.state === 'READY' &&
+                agent.capabilities.length === 0 &&
+                agent.integrations.length === 0 &&
+                agent.knowledgeArtifactRefs.length === 0
+              "
               @apply-state="updateApplyState"
               @runtime-saved="refreshRuntimeSummary"
             />

@@ -9,6 +9,7 @@ import {
   createProjectAssistant,
   getProjectAssistant,
   getAgent,
+  getAgentRuntimeConfiguration,
   getSystemAssistant,
   listAssistantConversations,
   moveAssistantConversationToProject,
@@ -28,6 +29,7 @@ import type {
   AssistantPlanOperationInput,
   SystemAssistant,
   ProjectAssistantProfile,
+  RuntimeEnvironmentSet,
   Agent,
   AssistantScope,
   ListAssistantConversationsResponse,
@@ -94,6 +96,21 @@ export async function readProjectAssistantAgent(
   if (agent.ref !== profile.agentRef || agent.projectRef !== profile.projectRef)
     throw new Error("Project assistant agent scope mismatch");
   return agent;
+}
+
+export async function readProjectAssistantEnvironment(
+  profile: ProjectAssistantProfile,
+  signal: AbortSignal,
+): Promise<RuntimeEnvironmentSet> {
+  const { data } = await unwrap(
+    getAgentRuntimeConfiguration({
+      path: { agentRef: profile.agentRef },
+      signal: requestSignal(signal),
+    }),
+  );
+  if (data.environmentBinding.agentRef !== profile.agentRef)
+    throw new Error("Project assistant environment scope mismatch");
+  return data.environment;
 }
 
 export async function createProjectAssistantProfile(

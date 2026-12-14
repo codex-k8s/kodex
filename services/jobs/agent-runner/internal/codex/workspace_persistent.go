@@ -2,12 +2,13 @@ package codex
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/rand"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -27,13 +28,16 @@ type persistentInput struct {
 	missing  bool
 }
 
-// preparePersistentWorkingTree keeps source files and edited copies, refreshing only the guide.
+// preparePersistentWorkingTree keeps source files, edited copies and any existing guide.
 // Originals are revalidated even when copies exist; any unsafe entry refuses without deleting work.
-// preparePersistentWorkingTree сохраняет исходники и изменённые копии, обновляя только справочник.
+// preparePersistentWorkingTree сохраняет исходники, изменённые копии и существующий справочник.
 // Оригиналы проверяются и при существующей копии; unsafe entry даёт отказ без удаления работы.
 func preparePersistentWorkingTree(ctx context.Context, input model.Input, root *os.Root, directory *os.File, sourceUID uint32) error {
+	workFD := int(directory.Fd())
+	var workInfo unix.Stat_t
 	if input.WorkspaceStorage.ValidateForInput(input) != nil ||
-		validatePersistentTree(ctx, int(directory.Fd()), int(directory.Fd()), "", sourceUID, input.WorkspacePolicy, new(workspaceAccessUsage)) != nil {
+		unix.Fstat(workFD, &workInfo) != nil ||
+		validatePersistentTree(ctx, workFD, workFD, "", sourceUID, input.WorkspacePolicy, new(workspaceAccessUsage)) != nil {
 		return errWorkingDirectory
 	}
 	bytes, _, entries, err := workspacepolicy.WritableUsageUnderLock(ctx, input.WorkspaceRoot, input.WorkspacePolicy)
@@ -42,14 +46,13 @@ func preparePersistentWorkingTree(ctx context.Context, input model.Input, root *
 	}
 	guide := materializedWorkspaceGuide(input)
 	additionalBytes, additionalEntries := int64(len(guide)), int64(1)
-	previousGuideBytes, previousGuideEntries := int64(0), int64(0)
 	if info, err := root.Lstat(workspaceGuideName); err == nil {
 		if !info.Mode().IsRegular() {
 			return errWorkingDirectory
 		}
-		additionalBytes -= info.Size()
+		guide = ""
+		additionalBytes = 0
 		additionalEntries = 0
-		previousGuideBytes, previousGuideEntries = info.Size(), 1
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return errWorkingDirectory
 	}
@@ -67,46 +70,122 @@ func preparePersistentWorkingTree(ctx context.Context, input model.Input, root *
 		if validatePersistentOriginal(input.WorkspaceRoot, relative, artifact, sourceUID) != nil {
 			return errWorkingDirectory
 		}
+		for parent := filepath.Dir(relative); parent != "."; parent = filepath.Dir(parent) {
+			info, err := root.Lstat(parent)
+			if errors.Is(err, os.ErrNotExist) {
+				newDirectories[parent] = struct{}{}
+			} else if err != nil || !info.IsDir() || !workingInputGroupMatches(info, workInfo.Gid) {
+				return errWorkingDirectory
+			}
+		}
 		info, err := root.Lstat(relative)
 		missing := errors.Is(err, os.ErrNotExist)
-		if err != nil && !missing || !missing && !info.Mode().IsRegular() {
+		if !missing && (err != nil || !info.Mode().IsRegular() || !workingInputGroupMatches(info, workInfo.Gid)) {
 			return errWorkingDirectory
 		}
 		if missing {
 			additionalBytes += artifact.SizeBytes
 			additionalEntries++
-			for parent := filepath.Dir(relative); parent != "."; parent = filepath.Dir(parent) {
-				info, err := root.Lstat(parent)
-				if errors.Is(err, os.ErrNotExist) {
-					newDirectories[parent] = struct{}{}
-				} else if err != nil || !info.IsDir() {
-					return errWorkingDirectory
-				}
-			}
 		}
 		inputs = append(inputs, persistentInput{relative: relative, artifact: artifact, missing: missing})
 	}
 	additionalEntries += int64(len(newDirectories))
-	// Резерв включает временный новый guide до его atomic rename поверх старого.
-	if ctx.Err() != nil || additionalBytes+previousGuideBytes > input.WorkspacePolicy.MaximumWritableBytes-bytes ||
-		additionalEntries+previousGuideEntries > input.WorkspacePolicy.MaximumFileCount-entries {
+	if ctx.Err() != nil || additionalBytes > input.WorkspacePolicy.MaximumWritableBytes-bytes ||
+		additionalEntries > input.WorkspacePolicy.MaximumFileCount-entries {
 		return errWorkingDirectory
+	}
+	for _, relative := range slices.Sorted(maps.Keys(newDirectories)) {
+		if ctx.Err() != nil || createBoundWorkingDirectory(workFD, relative) != nil {
+			return errWorkingDirectory
+		}
 	}
 	for _, item := range inputs {
 		if !item.missing {
 			continue
 		}
-		file, info, err := openProtectedFile(input.WorkspaceRoot, filepath.Join(input.WorkspaceRoot, item.relative))
-		if err != nil {
-			return errWorkingDirectory
-		}
-		err = copyWorkingInput(root, item.relative, file, info, item.artifact, sourceUID)
-		closeErr := file.Close()
-		if err != nil || closeErr != nil || ctx.Err() != nil {
+		if err := copyBoundWorkingInput(ctx, workFD, input.WorkspaceRoot, item, sourceUID); err != nil {
 			return errWorkingDirectory
 		}
 	}
-	return replacePersistentGuide(root, directory, guide)
+	if guide != "" {
+		return publishNewWorkingFile(ctx, workFD, workspaceGuideName, 0o640, func(target *os.File) error {
+			_, err := io.WriteString(target, guide)
+			return err
+		})
+	}
+	return nil
+}
+
+// workingInputGroupMatches requires the workspace group on the exact copy and its directories.
+// workingInputGroupMatches требует группу workspace у точной копии и её каталогов.
+func workingInputGroupMatches(info os.FileInfo, group uint32) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Gid == group && info.Mode().Perm()&0o002 == 0
+}
+
+// createBoundWorkingDirectory creates one known missing path through its pinned parent descriptor.
+// The parent supplies the workspace group. Existing user directories and their modes are preserved.
+// createBoundWorkingDirectory создаёт один отсутствующий каталог через закреплённый родительский
+// дескриптор. Группа наследуется от родителя, прежние каталоги и их права сохраняются.
+func createBoundWorkingDirectory(workFD int, relative string) error {
+	parentFD, err := openWorkspaceAccessDirectory(workFD, filepath.Dir(relative))
+	if err != nil {
+		return errWorkingDirectory
+	}
+	defer unix.Close(parentFD)
+	name := filepath.Base(relative)
+	if unix.Mkdirat(parentFD, name, 0o2770) != nil {
+		return errWorkingDirectory
+	}
+	fd, err := openWorkspaceAccessDirectory(parentFD, name)
+	if err != nil {
+		return errWorkingDirectory
+	}
+	defer unix.Close(fd)
+	if unix.Fchmod(fd, 0o2770) != nil || unix.Fsync(fd) != nil || unix.Fsync(parentFD) != nil {
+		return errWorkingDirectory
+	}
+	return nil
+}
+
+// copyBoundWorkingInput prepares a retry-safe editable file in the exact workspace generation.
+// The closed descriptor-relative path cannot cross another mount or follow a replaced parent.
+// copyBoundWorkingInput готовит безопасную при повторе копию в точном поколении рабочего каталога.
+// Путь от дескриптора не пересекает другой mount и не следует подменённому родителю.
+func copyBoundWorkingInput(ctx context.Context, workFD int, workspaceRoot string, item persistentInput, sourceUID uint32) error {
+	source, info, err := openProtectedFile(workspaceRoot, filepath.Join(workspaceRoot, item.relative))
+	if err != nil {
+		return errWorkingDirectory
+	}
+	defer source.Close()
+	parentFD, err := openWorkspaceAccessDirectory(workFD, filepath.Dir(item.relative))
+	if err != nil {
+		return errWorkingDirectory
+	}
+	defer unix.Close(parentFD)
+	return publishNewWorkingFile(ctx, parentFD, filepath.Base(item.relative), 0o660, func(target *os.File) error {
+		return writeVerifiedWorkingInput(target, source, info, item.artifact, sourceUID)
+	})
+}
+
+// publishNewWorkingFile syncs a private staged file before renaming it to an absent target and
+// syncing the parent. A failed copy can leave directories but never an incomplete final file.
+// publishNewWorkingFile синхронизирует приватный временный файл перед переименованием на свободное
+// имя и синхронизирует родителя. Отказ может оставить каталоги, но не частичный конечный файл.
+func publishNewWorkingFile(ctx context.Context, parentFD int, name string, mode os.FileMode, write func(*os.File) error) error {
+	stage := ".kodex-work-input-" + rand.Text()
+	fd, err := unix.Openat(parentFD, stage, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return errWorkingDirectory
+	}
+	defer unix.Unlinkat(parentFD, stage, 0)
+	file := os.NewFile(uintptr(fd), "bound-workspace-staged-file")
+	defer file.Close()
+	if write(file) != nil || file.Chmod(mode) != nil || file.Sync() != nil || file.Close() != nil || ctx.Err() != nil ||
+		unix.Renameat2(parentFD, stage, parentFD, name, unix.RENAME_NOREPLACE) != nil || unix.Fsync(parentFD) != nil {
+		return errWorkingDirectory
+	}
+	return nil
 }
 
 // validatePersistentOriginal proves the current read-only INPUT bytes without trusting an edited copy.
@@ -119,22 +198,7 @@ func validatePersistentOriginal(workspaceRoot, relative string, artifact runtime
 		return errWorkingDirectory
 	}
 	defer file.Close()
-	stat, ok := before.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != sourceUID || stat.Nlink != 1 || before.Mode().Perm() != 0o440 || before.Size() != artifact.SizeBytes {
-		return errWorkingDirectory
-	}
-	digest := sha256.New()
-	written, err := io.Copy(digest, io.LimitReader(file, artifact.SizeBytes+1))
-	after, statErr := file.Stat()
-	if err != nil || written != artifact.SizeBytes || statErr != nil {
-		return errWorkingDirectory
-	}
-	afterStat, ok := after.Sys().(*syscall.Stat_t)
-	if !ok || !os.SameFile(before, after) || before.Size() != after.Size() || stat.Mtim != afterStat.Mtim || stat.Ctim != afterStat.Ctim ||
-		"sha256:"+hex.EncodeToString(digest.Sum(nil)) != artifact.Digest {
-		return errWorkingDirectory
-	}
-	return nil
+	return writeVerifiedWorkingInput(io.Discard, file, before, artifact, sourceUID)
 }
 
 // validatePersistentTree rejects foreign ownership, hardlinks and nested mounts before any writes.
@@ -191,25 +255,6 @@ func validatePersistentTree(ctx context.Context, parent, workFD int, relative st
 		default:
 			return errWorkingDirectory
 		}
-	}
-	return nil
-}
-
-// replacePersistentGuide exclusively stages and syncs only the platform guide before atomic replace.
-// An existing staging name fails closed; it is never removed as untrusted disposable data.
-// replacePersistentGuide создаёт и sync только platform guide до atomic replace.
-// Существующее staging имя даёт отказ; оно не удаляется как чужие временные данные.
-func replacePersistentGuide(root *os.Root, directory *os.File, guide string) error {
-	const staged = ".kodex-workspace-guide.next"
-	file, err := root.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
-	if err != nil {
-		return errWorkingDirectory
-	}
-	written, writeErr := io.WriteString(file, guide)
-	syncErr := file.Sync()
-	closeErr := file.Close()
-	if writeErr != nil || written != len(guide) || syncErr != nil || closeErr != nil || root.Rename(staged, workspaceGuideName) != nil || directory.Sync() != nil {
-		return errWorkingDirectory
 	}
 	return nil
 }

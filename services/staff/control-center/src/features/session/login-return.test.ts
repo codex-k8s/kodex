@@ -50,6 +50,38 @@ describe("Путь после входа", () => {
     expect(takeLoginReturnPath(storage, "new")).toBeUndefined();
   });
 
+  it("возвращает в выбранную сессию чата после повторного входа", () => {
+    const path =
+      "/projects/prj_fixture/runs/run_fixture?chat=1&sessionRef=ses_fixture";
+    const storage = storageFixture();
+    recordLoginReturnPath(storage, { state: "fresh", path });
+    expect(takeLoginReturnPath(storage, "fresh")).toBe(path);
+    expect(safeLoginReturnPath(path + "&sessionRef=ses_other")).toBe(
+      "/projects/prj_fixture/runs/run_fixture?chat=1",
+    );
+  });
+
+  it("восстанавливает точный диалог помощника после свежего входа", () => {
+    const storage = storageFixture();
+    for (const path of [
+      "/chats/kodex",
+      "/projects/prj_fixture/chats/assistant",
+    ]) {
+      const selected = path + "?conversationRef=cnv_fixture";
+      recordLoginReturnPath(storage, { state: "fresh", path: selected });
+      expect(takeLoginReturnPath(storage, "fresh")).toBe(selected);
+      expect(safeLoginReturnPath(selected + "&conversationRef=cnv_other")).toBe(
+        path,
+      );
+      expect(safeLoginReturnPath(path + "?conversationRef=%2Fother")).toBe(
+        path,
+      );
+    }
+    expect(safeLoginReturnPath("/projects?conversationRef=cnv_fixture")).toBe(
+      "/projects",
+    );
+  });
+
   it("не блокирует вход при недоступном хранилище подсказки", () => {
     const blocked = vi.fn(() => {
       throw new Error("Unavailable");

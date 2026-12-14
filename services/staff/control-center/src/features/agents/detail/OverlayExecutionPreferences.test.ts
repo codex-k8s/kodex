@@ -10,6 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { i18n } from "@/app/i18n";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 import { overlaySchemaFixture as schema } from "@/test-utils/runtime-catalog-fixture";
+import type { ConfigOverlaySchema } from "@/shared/api/generated/openapi/types.gen";
 import { parse } from "smol-toml";
 import Component from "./OverlayExecutionPreferences.vue";
 vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
@@ -17,8 +18,14 @@ const disposers: (() => void)[] = [];
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
 });
-function mount(content: string, disabled = false) {
-  const props = reactive({ content, publishedContent: "", schema, disabled });
+function mount(content: string, disabled = false, config = schema) {
+  const props = reactive({
+    content,
+    publishedContent: "",
+    schema: config,
+    disabled,
+    hideThinkingBudget: false,
+  });
   const changes: string[] = [];
   let state!: { change(key: string, event: Event): void };
   const renderer = createNoopRenderer();
@@ -122,4 +129,76 @@ it("окно показывает requested/inherit и не публикует i
   expect(html).toContain('data-minimum="2049"');
   expect(html).toContain('data-maximum="32768"');
   expect(html).toContain("32768");
+});
+
+const thinkingBudgetKey = "model_thinking_budget_tokens";
+const thinkingBudgetSchema: ConfigOverlaySchema = {
+  ...schema,
+  fields: [
+    ...schema.fields,
+    {
+      key: thinkingBudgetKey,
+      valueType: "integer",
+      allowedValues: [],
+      defaultValue: "4096",
+      description: "Бюджет Anthropic Messages",
+      completion: `${thinkingBudgetKey} = `,
+      hover: "Наследование профиля подключения",
+      minimum: 1024,
+      maximum: 4096,
+    },
+  ],
+};
+
+it("бюджет использует серверные границы и сброс удаляет только его из черновика", async () => {
+  const editor = mount("[context]\nprune = false", false, thinkingBudgetSchema);
+  editor.change(thinkingBudgetKey, "1024");
+  expect(parse(editor.props.content)).toEqual({
+    model_thinking_budget_tokens: 1024,
+    context: { prune: false },
+  });
+  editor.change(thinkingBudgetKey, "4096");
+  expect(parse(editor.props.content).model_thinking_budget_tokens).toBe(4096);
+  for (const invalid of ["1023", "4097", "1e4", "1024.5"]) {
+    editor.change(thinkingBudgetKey, invalid);
+    expect(editor.changes).toHaveLength(2);
+  }
+  editor.change(thinkingBudgetKey, "");
+  expect(parse(editor.props.content)).toEqual({ context: { prune: false } });
+
+  const html = await renderToString(
+    createSSRApp(Component, {
+      ...editor.props,
+      publishedContent: `${thinkingBudgetKey} = 2048`,
+    }).use(i18n),
+  );
+  expect(html).toContain("Бюджет рассуждений");
+  expect(html).toContain('data-minimum="1024"');
+  expect(html).toContain('data-maximum="4096"');
+  expect(html).toContain("Допустимый бюджет в токенах — от 1024 до 4096.");
+  expect(html).toContain("Из профиля подключения · 4096 токенов");
+  expect(html).toContain("Опубликовано · 2048 токенов");
+});
+
+it("бюджет недоступен без утверждённых границ или при смене подключения", async () => {
+  const unavailable = mount("");
+  unavailable.change(thinkingBudgetKey, "2048");
+  expect(unavailable.changes).toEqual([]);
+  const pending = mount("", false, thinkingBudgetSchema);
+  pending.props.hideThinkingBudget = true;
+  pending.change(thinkingBudgetKey, "2048");
+  expect(pending.changes).toEqual([]);
+  const html = await renderToString(
+    createSSRApp(Component, pending.props).use(i18n),
+  );
+  expect(html).not.toContain("Бюджет рассуждений");
+  pending.props.content = `${thinkingBudgetKey} = 2048`;
+  const withOverride = await renderToString(
+    createSSRApp(Component, pending.props).use(i18n),
+  );
+  expect(withOverride).toContain(
+    "Сбросьте прежний бюджет перед сменой модели или профиля.",
+  );
+  pending.change(thinkingBudgetKey, "");
+  expect(parse(pending.props.content)).toEqual({});
 });

@@ -8,6 +8,7 @@ usePlatformStore().bootstrap = {
   assistant: { ref: "agt_system_fixture" },
 } as BootstrapState;
 import AssistantEnvironmentSettingsPanel from "../../src/features/assistant/components/AssistantEnvironmentSettingsPanel.vue";
+import AgentEnvironmentPanel from "../../src/features/agents/detail/AgentEnvironmentPanel.vue";
 import { createRuntimeResourceCatalogs } from "../../src/features/runtime/resource-catalog-api";
 import AssistantPlanEditor from "../../src/features/assistant/components/AssistantPlanEditor.vue";
 import AssistantEnvironmentDraftCard from "../../src/features/assistant/components/AssistantEnvironmentDraftCard.vue";
@@ -67,6 +68,12 @@ const saved = ref<AssistantPlanOperationInput[]>([]);
         helperPlan.projectRef ?? "SYSTEM_WITHOUT_PROJECT"
       }}</output>
     </template>
+    <AgentEnvironmentPanel
+      v-else-if="query.has('agent')"
+      agent-ref="agent_fixture"
+      project-ref="project_fixture"
+      :can-edit="false"
+    />
     <AssistantEnvironmentSettingsPanel
       v-else
       agent-ref="agent_fixture"

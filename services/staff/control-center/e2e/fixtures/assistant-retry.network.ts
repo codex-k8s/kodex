@@ -462,6 +462,16 @@ export class AssistantRetryNetwork {
       }
       if (url.pathname === `/api/v1/agents/${profile.agentRef}`)
         return route.fulfill({ json: agent });
+      if (
+        url.pathname ===
+        `/api/v1/agents/${profile.agentRef}/runtime-configuration`
+      )
+        return route.fulfill({
+          json: {
+            environmentBinding: { agentRef: profile.agentRef },
+            environment: { ready: true, readinessBlockers: [] },
+          },
+        });
       if (url.pathname === "/api/v1/assistant-conversations") {
         expect(url.searchParams.get("assistantScope")).toBe(this.scope);
         expect(url.searchParams.get("projectRef")).toBe(

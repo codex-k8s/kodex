@@ -38,6 +38,7 @@ type Filter struct {
 	RuntimeResourceScopeKind                                                        string                              `json:",omitempty"`
 	ProviderUsage                                                                   *entity.ProviderAccountUsageContext `json:",omitempty"`
 	PersonalProviderAccounts                                                        bool                                `json:",omitempty"`
+	InteractionDeliveryProvider                                                     string                              `json:",omitempty"`
 	PersonalTelegram                                                                bool                                `json:",omitempty"`
 	VFSKinds                                                                        []string                            `json:",omitempty"`
 	TargetType, TargetRef                                                           string                              `json:",omitempty"`

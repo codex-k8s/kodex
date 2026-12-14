@@ -54,6 +54,27 @@ export function assertRunOwner(
   } else throw new Error("Assistant run scope is invalid");
 }
 
+export const workspaceSnapshotFailedReason = "WORKSPACE_SNAPSHOT_FAILED";
+
+export function runWorkspaceSnapshotFailed(
+  run: Run | undefined,
+  organizationRef: string | undefined,
+): boolean {
+  if (
+    !run ||
+    !validRef(run.sessionRef) ||
+    run.sessionReadiness?.sessionRef !== run.sessionRef ||
+    run.sessionReadiness.reason !== workspaceSnapshotFailedReason
+  )
+    return false;
+  try {
+    assertRunOwner(run, organizationRef);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function runSessionStorageBlocker(
   run: Run | undefined,
   organizationRef: string | undefined,

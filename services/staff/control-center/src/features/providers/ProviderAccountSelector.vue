@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ChevronDown, X } from "@lucide/vue";
-import { computed, ref, useId, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue";
 import type { ProviderAccountUsageContext } from "@/shared/api/generated/openapi/types.gen";
 import { hasCurrentUsage, usageContextKey } from "./usage";
 import { asProblem } from "@/shared/api/problem";
@@ -45,6 +45,8 @@ const route = useRoute();
 const open = ref(false);
 const resolved = ref<Record<string, ProviderAccount>>({});
 const resolvingSelection = ref(false);
+const choiceMessage = ref<string>();
+let choiceRequest: AbortController | undefined;
 const failedSelection = ref(new Set<string>());
 const freshness = ref(Date.now());
 const refreshRequest = ref({ background: false });
@@ -124,7 +126,11 @@ async function loadAccounts(
     props.usageContext,
     request.pageSize,
   );
-  if (request.signal.aborted || expectedContext !== contextKey.value)
+  if (
+    request.signal.aborted ||
+    expectedContext !== contextKey.value ||
+    key !== definitionKey.value
+  )
     return { items: [], nextCursor: null };
   if (page.items.some((account) => !Object.is(account.definitionKey, key)))
     throw new Error("Provider account catalog scope mismatch");
@@ -144,6 +150,11 @@ async function loadAccounts(
     nextCursor: page.nextPageToken || null,
   };
 }
+const optionsLoader = shallowRef(loadAccounts);
+function reloadOptions(): void {
+  optionsLoader.value = (request) => loadAccounts(request);
+}
+
 watch(
   [
     definitionKey,
@@ -274,8 +285,48 @@ watch(
 function setOpen(value: boolean): void {
   open.value = value && !props.disabled && !!definitionKey.value;
 }
-function choose(value: string | null | readonly string[]): void {
-  if (props.disabled) return;
+function cancelChoice(): void {
+  choiceRequest?.abort();
+  choiceRequest = undefined;
+  choiceMessage.value = undefined;
+}
+
+watch(
+  [
+    open,
+    contextKey,
+    definitionKey,
+    () => props.disabled,
+    () => props.policyMode,
+    () => JSON.stringify(props.modelValue),
+    () => route.fullPath,
+  ],
+  cancelChoice,
+  { flush: "sync" },
+);
+onBeforeUnmount(cancelChoice);
+
+function accountDenial(account: ProviderAccount): string {
+  const usage = account.usage;
+  const reason =
+    usage &&
+    [
+      usage.lifecycle,
+      usage.credential,
+      usage.actorEligibility,
+      usage.modelCompatibility,
+      usage.providerHealth,
+    ].find((dimension) => dimension.state === "BLOCKED")?.reason;
+  return reason
+    ? `providerUsage.reasons.${reason}`
+    : "providerUsage.selectionUnavailable";
+}
+
+async function choose(value: string | null | readonly string[]): Promise<void> {
+  const key = definitionKey.value;
+  if (props.disabled || !key) return;
+  cancelChoice();
+  const context = { ...props.usageContext };
   const refs = typeof value === "string" ? [value] : (value ?? []);
   const candidates = refs.map(
     (ref) =>
@@ -284,24 +335,94 @@ function choose(value: string | null | readonly string[]): void {
         weight: 1,
       },
   );
-  if (
-    candidates.some((item) => {
-      const account = resolved.value[item.accountRef];
-      return (
-        !account ||
-        failedSelection.value.has(item.accountRef) ||
-        !hasCurrentUsage(account, props.usageContext) ||
-        account.usage?.eligibleForSelection !== true
+  const staleRefs: string[] = [];
+  for (const { accountRef } of candidates) {
+    const account = resolved.value[accountRef];
+    if (
+      !account ||
+      account.definitionKey !== key ||
+      usageContextKey(account.usage?.context) !== contextKey.value
+    ) {
+      choiceMessage.value = "providerUsage.refreshFailed";
+      return;
+    }
+    if (
+      !hasCurrentUsage(account, context) ||
+      failedSelection.value.has(accountRef)
+    )
+      staleRefs.push(accountRef);
+  }
+  if (staleRefs.length) {
+    const request = new AbortController();
+    choiceRequest = request;
+    choiceMessage.value = "providerUsage.refreshingSelection";
+    try {
+      const refreshed = await Promise.all(
+        staleRefs.map(async (ref) => {
+          const account = await loadProviderAccount(
+            ref,
+            request.signal,
+            context,
+          );
+          if (
+            account.ref !== ref ||
+            account.definitionKey !== key ||
+            !hasCurrentUsage(account, context)
+          )
+            throw new Error("Provider account usage context is stale");
+          return account;
+        }),
       );
-    })
-  )
-    return;
+      if (choiceRequest !== request) return;
+      for (const account of refreshed) {
+        resolved.value[account.ref] = account;
+        failedSelection.value.delete(account.ref);
+      }
+      if (
+        refreshed.some(
+          (account) => account.usage?.eligibleForSelection !== true,
+        )
+      )
+        reloadOptions();
+    } catch (error) {
+      if (choiceRequest !== request) return;
+      request.abort();
+      const problem = asProblem(error);
+      const inaccessible =
+        problem.kind === "forbidden" || problem.kind === "not-found";
+      choiceMessage.value = inaccessible
+        ? "providerUsage.selectionUnavailable"
+        : "providerUsage.refreshFailed";
+      if (inaccessible) reloadOptions();
+      return;
+    } finally {
+      if (choiceRequest === request) choiceRequest = undefined;
+    }
+  }
+  for (const { accountRef } of candidates) {
+    const account = resolved.value[accountRef];
+    if (
+      !account ||
+      !hasCurrentUsage(account, context) ||
+      failedSelection.value.has(accountRef)
+    ) {
+      choiceMessage.value = "providerUsage.refreshFailed";
+      return;
+    }
+    if (account.usage?.eligibleForSelection !== true) {
+      choiceMessage.value = accountDenial(account);
+      return;
+    }
+  }
+  choiceMessage.value = undefined;
+  freshness.value = Date.now();
   emit(
     "update:modelValue",
     normalizeProviderAccountCandidates(candidates, props.policyMode),
   );
   if (props.policyMode === "FIXED") open.value = false;
 }
+
 function remove(accountRef: string): void {
   if (!props.disabled)
     emit(
@@ -347,9 +468,16 @@ function changeWeight(accountRef: string, event: Event): void {
         </button>
       </template>
       <section class="provider-selector__popover">
+        <p
+          v-if="choiceMessage"
+          class="provider-selector__observation"
+          role="status"
+        >
+          {{ $t(choiceMessage) }}
+        </p>
         <AsyncEntityPicker
           :key="contextKey"
-          :load-items="loadAccounts"
+          :load-items="optionsLoader"
           :labels="labels"
           :model-value="selectedRefs"
           :multiple="policyMode !== 'FIXED'"

@@ -21,6 +21,7 @@ export type PresentedRunEvent = RunEvent & {
 
 export interface RunActivityItem {
   modelMeasurement?: RunEvent["modelMeasurement"];
+  modelCostEstimate?: RunEvent["modelCostEstimate"];
   id: string;
   kind: "initiator" | "agent" | "tool" | "system";
   actor: string;
@@ -92,6 +93,7 @@ const chatServiceTools = new Set([
   "propose_run_metadata",
   "delegate_agent",
   "get_execution_snapshot",
+  "get_workspace_policy",
 ]);
 
 export function ordinaryChatItem(item: RunActivityItem): boolean {
@@ -461,7 +463,8 @@ export function buildRunTranscriptItems(
       id: previous?.id ?? key ?? event.ref,
       kind,
       avatarAgentRef:
-        event.actor?.kind === "AGENT" || event.actor?.kind === "SYSTEM_ASSISTANT"
+        event.actor?.kind === "AGENT" ||
+        event.actor?.kind === "SYSTEM_ASSISTANT"
           ? event.actor.ref
           : undefined,
       actor:
@@ -504,6 +507,10 @@ export function buildRunTranscriptItems(
         event.modelMeasurement &&
         validModelMeasurement(event.modelMeasurement)
           ? event.modelMeasurement
+          : undefined,
+      modelCostEstimate:
+        scope && event.type === "TURN_COMPLETED"
+          ? event.modelCostEstimate
           : undefined,
       artifactRef: event.artifactRef,
       artifact: event.artifact,

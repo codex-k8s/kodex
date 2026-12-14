@@ -8,9 +8,14 @@ import (
 	"unicode/utf8"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+// maximumSkillBashSourceBytes verifies the size ceiling on the owner's immutable file metadata.
+// maximumSkillBashSourceBytes проверяет предельный размер в неизменяемых метаданных файла владельца.
+const maximumSkillBashSourceBytes = 256 << 10
 
 // contextTimestamp requires a present, valid protobuf timestamp and converts it
 // to time.Time; nil or out-of-range metadata is not replaced with a made-up date.
@@ -72,7 +77,7 @@ func skillRevisionView(value *controlplanev1.SkillBundleRevision) (generated.Ski
 	if !ok || !opaqueHTTPReference.MatchString(value.GetRef()) || !validManagedVersion(value.GetRevision()) || !validManagedDigest(value.GetDigest()) ||
 		value.GetState() < controlplanev1.SkillRevisionState_SKILL_REVISION_STATE_DRAFT || value.GetState() > controlplanev1.SkillRevisionState_SKILL_REVISION_STATE_DISCARDED ||
 		value.GetScanState() < controlplanev1.SkillScanState_SKILL_SCAN_STATE_PENDING || value.GetScanState() > controlplanev1.SkillScanState_SKILL_SCAN_STATE_ERROR ||
-		len(value.GetFiles()) > 128 || len(value.GetDiagnostics()) > 128 || utf8.RuneCountInString(value.GetName()) > 160 || utf8.RuneCountInString(value.GetDescription()) > 2000 || strings.ContainsRune(value.GetName()+value.GetDescription(), 0) {
+		len(value.GetFiles()) > runtimecontract.MaximumSkillFiles || len(value.GetDiagnostics()) > 128 || utf8.RuneCountInString(value.GetName()) > 160 || utf8.RuneCountInString(value.GetDescription()) > 2000 || strings.ContainsRune(value.GetName()+value.GetDescription(), 0) {
 		return generated.SkillBundleRevision{}, false
 	}
 	result := generated.SkillBundleRevision{Ref: value.GetRef(), Revision: value.GetRevision(), State: generated.SkillBundleRevisionState(strings.TrimPrefix(value.GetState().String(), "SKILL_REVISION_STATE_")),
@@ -98,11 +103,14 @@ func skillRevisionView(value *controlplanev1.SkillBundleRevision) (generated.Ski
 	var totalSize int64
 	for _, file := range value.GetFiles() {
 		key := strings.ToLower(file.GetPath())
-		if !validSkillManifestPath(file.GetPath()) || seen[key] || !opaqueHTTPReference.MatchString(file.GetArtifactRef()) || !validManagedVersion(file.GetArtifactRevision()) || !strings.HasPrefix(file.GetDigest(), "sha256:") || !validManagedDigest(strings.TrimPrefix(file.GetDigest(), "sha256:")) || file.GetSizeBytes() < 0 || file.GetSizeBytes() > 32<<20 {
+		if !validSkillManifestPath(file.GetPath()) || seen[key] || !opaqueHTTPReference.MatchString(file.GetArtifactRef()) || !validManagedVersion(file.GetArtifactRevision()) || !strings.HasPrefix(file.GetDigest(), "sha256:") || !validManagedDigest(strings.TrimPrefix(file.GetDigest(), "sha256:")) || file.GetSizeBytes() < 0 || file.GetSizeBytes() > runtimecontract.MaximumSkillFileBytes {
+			return result, false
+		}
+		if strings.HasSuffix(key, ".sh") && file.GetSizeBytes() > maximumSkillBashSourceBytes {
 			return result, false
 		}
 		totalSize += file.GetSizeBytes()
-		if totalSize > 64<<20 {
+		if totalSize > runtimecontract.MaximumSkillBundleBytes {
 			return result, false
 		}
 		seen[key] = true

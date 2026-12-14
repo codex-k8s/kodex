@@ -47,12 +47,12 @@ const selectedCandidate = ref<EnvironmentPickerOption>();
 const busy = ref(false);
 const loading = ref(false);
 const problem = ref<AppProblem>();
-const currentEnvironmentLink = ref<ReturnType<typeof environmentLink>>();
+const currentEnvironmentHead = ref<RuntimeEnvironmentSet>();
 let request: AbortController | undefined;
 
 const dirty = computed(() => {
   const current = view.value;
-  const candidate = selectedCandidate.value;
+  const candidate = selectedOption.value;
   return Boolean(
     props.canEdit &&
     current &&
@@ -88,6 +88,36 @@ function environmentLink(environment: RuntimeEnvironmentSet) {
   } as const;
 }
 
+const currentEnvironmentLink = computed(() =>
+  currentEnvironmentHead.value
+    ? environmentLink(currentEnvironmentHead.value)
+    : undefined,
+);
+
+const webReadStatus = computed(() => {
+  const current = view.value;
+  if (!current) return;
+  const { environment, environmentBinding } = current;
+  if (
+    environmentBinding.agentRef !== props.agentRef ||
+    environmentBinding.environmentRef !== environment.ref ||
+    environmentBinding.versionRef !== environment.currentVersion.ref
+  ) {
+    return { badge: "UNAVAILABLE", reason: "bindingUnavailable" } as const;
+  }
+  if (environment.state !== "ACTIVE" || !environment.ready) {
+    return { badge: "UNAVAILABLE", reason: "environmentUnavailable" } as const;
+  }
+  const { mode, rules } = environment.currentVersion.policy.network.webAccess;
+  if (
+    mode !== "ALLOWLIST_READ_ONLY" ||
+    !rules.some((rule) => rule.httpMethods.includes("GET"))
+  ) {
+    return { badge: "DISABLED", reason: "getRuleRequired" } as const;
+  }
+  return { badge: "READY", reason: "limits" } as const;
+});
+
 function notify(state: "APPLIED" | "DRAFT" | "RUNNING" | "FAILED"): void {
   emit("apply-state", state, copy.value.environment.catalog, "next-turn");
 }
@@ -120,8 +150,13 @@ const selectedOption = computed<EnvironmentPickerOption | undefined>(() => {
   if (selectedCandidate.value?.ref === selectedEnvironment.value)
     return selectedCandidate.value;
   const environment = view.value?.environment;
+  const head = currentEnvironmentHead.value;
   return environment?.ref === selectedEnvironment.value
-    ? environmentOption(environment)
+    ? environmentOption(
+        props.canEdit && head?.ready && head.state === "ACTIVE"
+          ? head
+          : environment,
+      )
     : undefined;
 });
 
@@ -132,11 +167,12 @@ const candidateEnvironmentLink = computed(() => {
     : undefined;
 });
 
-async function loadCurrentEnvironmentLink(controller: AbortController) {
-  currentEnvironmentLink.value = undefined;
+async function loadCurrentEnvironmentHead(controller: AbortController) {
+  currentEnvironmentHead.value = undefined;
   const current = view.value;
-  if (!props.projectRef || !current) return;
-  // Карточка показывает закреплённую ревизию, права на переход читаются отдельно.
+  const { agentRef, projectRef } = props;
+  if (!projectRef || !current) return;
+  // Карточка сохраняет закреплённую ревизию, а каталог предлагает актуальную.
   const environmentRef = current.environmentBinding.environmentRef;
   try {
     const environment = await loadRuntimeEnvironment(
@@ -145,11 +181,17 @@ async function loadCurrentEnvironmentLink(controller: AbortController) {
     );
     if (
       request === controller &&
+      !controller.signal.aborted &&
+      props.agentRef === agentRef &&
+      props.projectRef === projectRef &&
       view.value === current &&
       environment.ref === environmentRef &&
-      current.environment.ref === environmentRef
+      current.environment.ref === environmentRef &&
+      current.environment.currentVersion.ref ===
+        current.environmentBinding.versionRef &&
+      environmentLink(environment)
     )
-      currentEnvironmentLink.value = environmentLink(environment);
+      currentEnvironmentHead.value = environment;
   } catch {
     // Недоступное окружение не скрывает закреплённую ревизию агента.
   }
@@ -159,9 +201,9 @@ function sync(controller: AbortController): void {
   const current = view.value;
   if (!current) return;
   selectedEnvironment.value = current.environment.ref;
-  selectedCandidate.value = environmentOption(current.environment);
+  selectedCandidate.value = undefined;
   notify("APPLIED");
-  void loadCurrentEnvironmentLink(controller);
+  void loadCurrentEnvironmentHead(controller);
 }
 
 async function load(): Promise<void> {
@@ -171,7 +213,7 @@ async function load(): Promise<void> {
   view.value = undefined;
   selectedEnvironment.value = "";
   selectedCandidate.value = undefined;
-  currentEnvironmentLink.value = undefined;
+  currentEnvironmentHead.value = undefined;
   busy.value = false;
   loading.value = true;
   problem.value = undefined;
@@ -294,9 +336,27 @@ onBeforeUnmount(() => {
           </ul>
         </div>
         <dl class="environment-current__meta">
-          <div v-if="view.environment.currentVersion.policy.managedWorkspace">
+          <div>
             <dt>{{ $t("runtime.managedWorkspace") }}</dt>
-            <dd><StatusBadge state="ACTIVE" /></dd>
+            <dd>
+              <StatusBadge
+                :state="
+                  view.environment.currentVersion.policy.managedWorkspace
+                    ? 'ACTIVE'
+                    : 'DISABLED'
+                "
+              />
+            </dd>
+          </div>
+          <div>
+            <dt>{{ $t("runtime.webAccessMode") }}</dt>
+            <dd>
+              {{
+                $t(
+                  `runtime.webAccessModeLabel.${view.environment.currentVersion.policy.network.webAccess.mode}`,
+                )
+              }}
+            </dd>
           </div>
           <div>
             <dt>
@@ -319,6 +379,60 @@ onBeforeUnmount(() => {
             <dd>{{ view.environment.currentVersion.image.reference }}</dd>
           </div>
         </dl>
+        <p class="environment-web-access__help">
+          <template
+            v-if="
+              view.environment.currentVersion.policy.network.webAccess.mode ===
+              'NONE'
+            "
+          >
+            {{ $t("runtime.webAccessModeHelp.NONE") }}
+          </template>
+          {{ $t("runtime.webAccessToolBoundary") }}
+        </p>
+        <section
+          v-if="webReadStatus"
+          class="environment-tools"
+          aria-labelledby="environment-web-read"
+        >
+          <div class="environment-tools__head">
+            <h3 id="environment-web-read">
+              {{ $t("runtime.managedWebRead.title") }}
+            </h3>
+            <StatusBadge
+              :state="webReadStatus.badge"
+              :label="
+                webReadStatus.badge === 'READY'
+                  ? $t('runtime.managedWebRead.configured')
+                  : undefined
+              "
+            />
+          </div>
+          <p>{{ $t(`runtime.managedWebRead.${webReadStatus.reason}`) }}</p>
+        </section>
+        <section
+          v-if="
+            view.environment.currentVersion.policy.network.webAccess.rules
+              .length
+          "
+          class="environment-tools"
+        >
+          <div class="environment-tools__head">
+            <h3>{{ $t("capabilityAuthority.webRules") }}</h3>
+          </div>
+          <ul>
+            <li
+              v-for="rule in view.environment.currentVersion.policy.network
+                .webAccess.rules"
+              :key="rule.domainPattern"
+            >
+              <div>
+                <strong>{{ rule.domainPattern }}</strong>
+                <code>{{ rule.httpMethods.join(", ") }}</code>
+              </div>
+            </li>
+          </ul>
+        </section>
         <section class="environment-tools">
           <div class="environment-tools__head">
             <h3>{{ copy.environment.tools }}</h3>
@@ -386,6 +500,10 @@ onBeforeUnmount(() => {
           </div>
           <p>{{ selectedOption.environment.description }}</p>
           <dl>
+            <div>
+              <dt>{{ $t("runtime.revision") }}</dt>
+              <dd>{{ selectedOption.environment.currentVersion.revision }}</dd>
+            </div>
             <div>
               <dt>{{ copy.environment.image }}</dt>
               <dd>
@@ -553,6 +671,9 @@ onBeforeUnmount(() => {
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
   text-align: right;
+}
+.environment-web-access__help {
+  color: var(--muted);
 }
 .environment-tools {
   display: grid;

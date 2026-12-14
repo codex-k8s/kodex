@@ -16,7 +16,6 @@ import {
 import {
   computed,
   nextTick,
-  onMounted,
   onScopeDispose,
   reactive,
   ref,
@@ -47,7 +46,7 @@ import {
 import NewRunSessionPolicy from "@/features/new-run/components/NewRunSessionPolicy.vue";
 import { type NewRunTargetType } from "@/features/new-run/model";
 import { usePlatformStore } from "@/features/platform/store";
-import { readSubscription } from "@/features/telegram-notifications/api";
+import { useRunNotificationChannels } from "@/features/telegram-notifications/run-selection";
 import { telegramSubscriptionStateMessages } from "@/features/telegram-notifications/messages";
 import { useRealtimeStore } from "@/features/realtime/store";
 import {
@@ -171,41 +170,19 @@ const notificationKeys = computed(() => {
 const notificationOwner = computed(() => notificationKeys.value?.legacy);
 const preferredNotificationRefs = ref<string[]>();
 const explicitNotificationRefs = ref<string[]>();
-const notificationSubscription =
-  ref<Awaited<ReturnType<typeof readSubscription>>>();
-const personalNotifications = ref(false);
-const notificationStatus = ref<"LOADING" | "READY" | "UNAVAILABLE">("LOADING");
-let notificationRequest: AbortController | undefined;
-
-async function refreshNotificationChannel(): Promise<void> {
-  notificationRequest?.abort();
-  if (!notificationOwner.value) return;
-  const ref = projectRef.value;
-  const controller = new AbortController();
-  notificationRequest = controller;
-  try {
-    const result = await readSubscription(ref, controller.signal);
-    if (controller.signal.aborted) return;
-    notificationSubscription.value = result;
-    notificationStatus.value = "READY";
-    if (result.personalLaunchSelectionSupported) {
-      personalNotifications.value = false;
-    } else {
-      void readSubscription(ref, controller.signal, "PERSONAL")
-        .then(({ subscription }) => {
-          if (!controller.signal.aborted)
-            personalNotifications.value = subscription?.state === "ACTIVE";
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) personalNotifications.value = false;
-        });
-    }
-  } catch {
-    if (controller.signal.aborted) return;
-    notificationStatus.value = "UNAVAILABLE";
-  }
-}
-
+const {
+  notificationSubscription,
+  mattermostChannels,
+  notificationStatus,
+  notificationChannels: availableNotificationChannels,
+  explicitPersonalSelection,
+  notificationBase,
+  notificationBaseOnly,
+  refreshNotificationChannel,
+} = useRunNotificationChannels(
+  () => notificationOwner.value,
+  () => projectRef.value,
+);
 watch(
   notificationOwner,
   (owner) => {
@@ -215,58 +192,26 @@ watch(
     explicitNotificationRefs.value = notificationKeys.value
       ? readNotificationPreference(notificationKeys.value.explicit)
       : undefined;
-    notificationSubscription.value = undefined;
-    personalNotifications.value = false;
-    notificationStatus.value = "LOADING";
-    void refreshNotificationChannel();
   },
   { immediate: true },
 );
-function onNotificationFocus(): void {
-  void refreshNotificationChannel();
-}
 
-onMounted(() => window.addEventListener("focus", onNotificationFocus));
-onScopeDispose(() => {
-  notificationRequest?.abort();
-  window.removeEventListener("focus", onNotificationFocus);
-});
-
-const explicitPersonalSelection = computed(
-  () =>
-    notificationSubscription.value?.personalLaunchSelectionSupported === true,
-);
 const savedNotificationChoiceUnavailable = computed(
   () =>
     explicitNotificationRefs.value !== undefined &&
     !explicitPersonalSelection.value,
 );
-const notificationChannels = computed(() => {
-  const subscription = notificationSubscription.value;
-  if (!subscription?.launchChannels || savedNotificationChoiceUnavailable.value)
-    return undefined;
-  const channels = subscription.launchChannels.map((channel) => ({
-    ref: channel.ref,
-    label:
-      channel.displayName ??
-      t(
-        subscription.personalLaunchChannel
-          ? "runs.newRun.projectTelegramChannel"
-          : "runs.newRun.telegramChannel",
-      ),
-  }));
-  const personal = subscription.personalLaunchChannel;
-  if (personal)
-    channels.push({
-      ref: personal.ref,
-      label: personal.displayName ?? t("runs.newRun.personalTelegramChannel"),
-    });
-  return channels;
-});
+const notificationChannels = computed(() =>
+  savedNotificationChoiceUnavailable.value
+    ? undefined
+    : availableNotificationChannels.value,
+);
 const selectedNotificationRefs = computed(() => {
   const channels = notificationChannels.value ?? [];
-  const personalRef =
-    notificationSubscription.value?.personalLaunchChannel?.ref;
+  const personalRefs = [
+    notificationSubscription.value?.personalLaunchChannel?.ref,
+    mattermostChannels.value.PERSONAL?.ref,
+  ];
   const preferred = preferredNotificationRefs.value;
   const explicit = explicitPersonalSelection.value
     ? explicitNotificationRefs.value
@@ -275,7 +220,7 @@ const selectedNotificationRefs = computed(() => {
     .filter(({ ref }) =>
       explicit
         ? explicit.includes(ref)
-        : ref === personalRef || !preferred || preferred.includes(ref),
+        : personalRefs.includes(ref) || !preferred || preferred.includes(ref),
     )
     .map(({ ref }) => ref);
 });
@@ -293,18 +238,6 @@ function selectNotificationChannels(refs: string[]): void {
     saveNotificationPreference(keys.legacy, selected);
   }
 }
-const notificationBase = computed(() =>
-  t(
-    personalNotifications.value
-      ? "runs.newRun.controlCenterAndPersonal"
-      : "runs.newRun.controlCenterChannel",
-  ),
-);
-const notificationBaseOnly = computed(() =>
-  personalNotifications.value
-    ? notificationBase.value
-    : t("runs.controlCenterOnly"),
-);
 const notificationSummary = computed(() => {
   if (notificationChannels.value) {
     const labels = notificationChannels.value

@@ -37,7 +37,7 @@ func workspaceUnboundEvidence(pod *corev1.Pod) string {
 				if state.RestartCount != 0 || state.LastTerminationState.Terminated != nil || state.LastTerminationState.Running != nil || state.LastTerminationState.Waiting != nil {
 					return ""
 				}
-				firstFailure := groupIndex == 0 && index == 0 && state.State.Terminated != nil && state.State.Running == nil && state.State.Waiting == nil && state.State.Terminated.ExitCode != 0 && state.ContainerID != "" && !state.State.Terminated.FinishedAt.IsZero()
+				firstFailure := groupIndex == 0 && index == 0 && workspaceContainerExited(state) && state.State.Terminated.ExitCode != 0
 				if firstFailure {
 					evidence = "FIRST_INIT_FAILED"
 					continue

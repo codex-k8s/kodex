@@ -705,6 +705,7 @@ const (
 	AssistantContextDescriptorAllowedOperationsCREATEINTEGRATIONCONNECTION                  AssistantContextDescriptorAllowedOperations = "CREATE_INTEGRATION_CONNECTION"
 	AssistantContextDescriptorAllowedOperationsCREATEPROJECT                                AssistantContextDescriptorAllowedOperations = "CREATE_PROJECT"
 	AssistantContextDescriptorAllowedOperationsCREATEPROJECTASSISTANT                       AssistantContextDescriptorAllowedOperations = "CREATE_PROJECT_ASSISTANT"
+	AssistantContextDescriptorAllowedOperationsCREATEPROJECTASSISTANTMEMORYNOTE             AssistantContextDescriptorAllowedOperations = "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE"
 	AssistantContextDescriptorAllowedOperationsCREATEPROJECTFILE                            AssistantContextDescriptorAllowedOperations = "CREATE_PROJECT_FILE"
 	AssistantContextDescriptorAllowedOperationsCREATEPROJECTFILEREVISION                    AssistantContextDescriptorAllowedOperations = "CREATE_PROJECT_FILE_REVISION"
 	AssistantContextDescriptorAllowedOperationsCREATEROLEIMAGERECIPE                        AssistantContextDescriptorAllowedOperations = "CREATE_ROLE_IMAGE_RECIPE"
@@ -755,6 +756,8 @@ func (e AssistantContextDescriptorAllowedOperations) Valid() bool {
 	case AssistantContextDescriptorAllowedOperationsCREATEPROJECT:
 		return true
 	case AssistantContextDescriptorAllowedOperationsCREATEPROJECTASSISTANT:
+		return true
+	case AssistantContextDescriptorAllowedOperationsCREATEPROJECTASSISTANTMEMORYNOTE:
 		return true
 	case AssistantContextDescriptorAllowedOperationsCREATEPROJECTFILE:
 		return true
@@ -915,6 +918,7 @@ const (
 	AssistantPlanOperationTypeCREATEINTEGRATIONCONNECTION                  AssistantPlanOperationType = "CREATE_INTEGRATION_CONNECTION"
 	AssistantPlanOperationTypeCREATEPROJECT                                AssistantPlanOperationType = "CREATE_PROJECT"
 	AssistantPlanOperationTypeCREATEPROJECTASSISTANT                       AssistantPlanOperationType = "CREATE_PROJECT_ASSISTANT"
+	AssistantPlanOperationTypeCREATEPROJECTASSISTANTMEMORYNOTE             AssistantPlanOperationType = "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE"
 	AssistantPlanOperationTypeCREATEPROJECTFILE                            AssistantPlanOperationType = "CREATE_PROJECT_FILE"
 	AssistantPlanOperationTypeCREATEPROJECTFILEREVISION                    AssistantPlanOperationType = "CREATE_PROJECT_FILE_REVISION"
 	AssistantPlanOperationTypeCREATEROLEIMAGERECIPE                        AssistantPlanOperationType = "CREATE_ROLE_IMAGE_RECIPE"
@@ -965,6 +969,8 @@ func (e AssistantPlanOperationType) Valid() bool {
 	case AssistantPlanOperationTypeCREATEPROJECT:
 		return true
 	case AssistantPlanOperationTypeCREATEPROJECTASSISTANT:
+		return true
+	case AssistantPlanOperationTypeCREATEPROJECTASSISTANTMEMORYNOTE:
 		return true
 	case AssistantPlanOperationTypeCREATEPROJECTFILE:
 		return true
@@ -1371,15 +1377,16 @@ func (e ConfigOverlayDiagnosticCode) Valid() bool {
 
 // Defines values for ConfigOverlayFieldKey.
 const (
-	ConfigOverlayFieldKeyCacheNoReuse          ConfigOverlayFieldKey = "cache.no_reuse"
-	ConfigOverlayFieldKeyCacheNoStore          ConfigOverlayFieldKey = "cache.no_store"
-	ConfigOverlayFieldKeyCacheOptimization     ConfigOverlayFieldKey = "cache.optimization"
-	ConfigOverlayFieldKeyCacheRequired         ConfigOverlayFieldKey = "cache.required"
-	ConfigOverlayFieldKeyCacheReuseScope       ConfigOverlayFieldKey = "cache.reuse_scope"
-	ConfigOverlayFieldKeyContextAutoCompaction ConfigOverlayFieldKey = "context.auto_compaction"
-	ConfigOverlayFieldKeyContextPrune          ConfigOverlayFieldKey = "context.prune"
-	ConfigOverlayFieldKeyContextWindowTokens   ConfigOverlayFieldKey = "context.window_tokens"
-	ConfigOverlayFieldKeyModelReasoningEffort  ConfigOverlayFieldKey = "model_reasoning_effort"
+	ConfigOverlayFieldKeyCacheNoReuse              ConfigOverlayFieldKey = "cache.no_reuse"
+	ConfigOverlayFieldKeyCacheNoStore              ConfigOverlayFieldKey = "cache.no_store"
+	ConfigOverlayFieldKeyCacheOptimization         ConfigOverlayFieldKey = "cache.optimization"
+	ConfigOverlayFieldKeyCacheRequired             ConfigOverlayFieldKey = "cache.required"
+	ConfigOverlayFieldKeyCacheReuseScope           ConfigOverlayFieldKey = "cache.reuse_scope"
+	ConfigOverlayFieldKeyContextAutoCompaction     ConfigOverlayFieldKey = "context.auto_compaction"
+	ConfigOverlayFieldKeyContextPrune              ConfigOverlayFieldKey = "context.prune"
+	ConfigOverlayFieldKeyContextWindowTokens       ConfigOverlayFieldKey = "context.window_tokens"
+	ConfigOverlayFieldKeyModelReasoningEffort      ConfigOverlayFieldKey = "model_reasoning_effort"
+	ConfigOverlayFieldKeyModelThinkingBudgetTokens ConfigOverlayFieldKey = "model_thinking_budget_tokens"
 )
 
 // Valid indicates whether the value is a known member of the ConfigOverlayFieldKey enum.
@@ -1402,6 +1409,8 @@ func (e ConfigOverlayFieldKey) Valid() bool {
 	case ConfigOverlayFieldKeyContextWindowTokens:
 		return true
 	case ConfigOverlayFieldKeyModelReasoningEffort:
+		return true
+	case ConfigOverlayFieldKeyModelThinkingBudgetTokens:
 		return true
 	default:
 		return false
@@ -3460,12 +3469,31 @@ func (e IntegrationResourceScopeKind) Valid() bool {
 	}
 }
 
+// Defines values for InteractionDeliveryPageProvider.
+const (
+	InteractionDeliveryPageProviderMATTERMOST InteractionDeliveryPageProvider = "MATTERMOST"
+	InteractionDeliveryPageProviderTELEGRAM   InteractionDeliveryPageProvider = "TELEGRAM"
+)
+
+// Valid indicates whether the value is a known member of the InteractionDeliveryPageProvider enum.
+func (e InteractionDeliveryPageProvider) Valid() bool {
+	switch e {
+	case InteractionDeliveryPageProviderMATTERMOST:
+		return true
+	case InteractionDeliveryPageProviderTELEGRAM:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InteractionDeliveryViewEventType.
 const (
 	InteractionDeliveryViewEventTypeEmpty     InteractionDeliveryViewEventType = ""
 	InteractionDeliveryViewEventTypeFAILED    InteractionDeliveryViewEventType = "FAILED"
 	InteractionDeliveryViewEventTypeFINISHED  InteractionDeliveryViewEventType = "FINISHED"
 	InteractionDeliveryViewEventTypeHUMANGATE InteractionDeliveryViewEventType = "HUMAN_GATE"
+	InteractionDeliveryViewEventTypeTEST      InteractionDeliveryViewEventType = "TEST"
 )
 
 // Valid indicates whether the value is a known member of the InteractionDeliveryViewEventType enum.
@@ -3478,6 +3506,8 @@ func (e InteractionDeliveryViewEventType) Valid() bool {
 	case InteractionDeliveryViewEventTypeFINISHED:
 		return true
 	case InteractionDeliveryViewEventTypeHUMANGATE:
+		return true
+	case InteractionDeliveryViewEventTypeTEST:
 		return true
 	default:
 		return false
@@ -5212,6 +5242,96 @@ func (e ManagedConfigurationSummaryNextActions) Valid() bool {
 	}
 }
 
+// Defines values for MattermostSubscriptionEventTypes.
+const (
+	MattermostSubscriptionEventTypesFAILED    MattermostSubscriptionEventTypes = "FAILED"
+	MattermostSubscriptionEventTypesFINISHED  MattermostSubscriptionEventTypes = "FINISHED"
+	MattermostSubscriptionEventTypesHUMANGATE MattermostSubscriptionEventTypes = "HUMAN_GATE"
+)
+
+// Valid indicates whether the value is a known member of the MattermostSubscriptionEventTypes enum.
+func (e MattermostSubscriptionEventTypes) Valid() bool {
+	switch e {
+	case MattermostSubscriptionEventTypesFAILED:
+		return true
+	case MattermostSubscriptionEventTypesFINISHED:
+		return true
+	case MattermostSubscriptionEventTypesHUMANGATE:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MattermostSubscriptionState.
+const (
+	MattermostSubscriptionStateACTIVE        MattermostSubscriptionState = "ACTIVE"
+	MattermostSubscriptionStateCHECKFAILED   MattermostSubscriptionState = "CHECK_FAILED"
+	MattermostSubscriptionStateCHECKING      MattermostSubscriptionState = "CHECKING"
+	MattermostSubscriptionStateCHECKREQUIRED MattermostSubscriptionState = "CHECK_REQUIRED"
+	MattermostSubscriptionStateDISABLED      MattermostSubscriptionState = "DISABLED"
+)
+
+// Valid indicates whether the value is a known member of the MattermostSubscriptionState enum.
+func (e MattermostSubscriptionState) Valid() bool {
+	switch e {
+	case MattermostSubscriptionStateACTIVE:
+		return true
+	case MattermostSubscriptionStateCHECKFAILED:
+		return true
+	case MattermostSubscriptionStateCHECKING:
+		return true
+	case MattermostSubscriptionStateCHECKREQUIRED:
+		return true
+	case MattermostSubscriptionStateDISABLED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MattermostSubscriptionInputAction.
+const (
+	MattermostSubscriptionInputActionDISABLE MattermostSubscriptionInputAction = "DISABLE"
+	MattermostSubscriptionInputActionSAVE    MattermostSubscriptionInputAction = "SAVE"
+	MattermostSubscriptionInputActionTEST    MattermostSubscriptionInputAction = "TEST"
+)
+
+// Valid indicates whether the value is a known member of the MattermostSubscriptionInputAction enum.
+func (e MattermostSubscriptionInputAction) Valid() bool {
+	switch e {
+	case MattermostSubscriptionInputActionDISABLE:
+		return true
+	case MattermostSubscriptionInputActionSAVE:
+		return true
+	case MattermostSubscriptionInputActionTEST:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MattermostSubscriptionInputEventTypes.
+const (
+	MattermostSubscriptionInputEventTypesFAILED    MattermostSubscriptionInputEventTypes = "FAILED"
+	MattermostSubscriptionInputEventTypesFINISHED  MattermostSubscriptionInputEventTypes = "FINISHED"
+	MattermostSubscriptionInputEventTypesHUMANGATE MattermostSubscriptionInputEventTypes = "HUMAN_GATE"
+)
+
+// Valid indicates whether the value is a known member of the MattermostSubscriptionInputEventTypes enum.
+func (e MattermostSubscriptionInputEventTypes) Valid() bool {
+	switch e {
+	case MattermostSubscriptionInputEventTypesFAILED:
+		return true
+	case MattermostSubscriptionInputEventTypesFINISHED:
+		return true
+	case MattermostSubscriptionInputEventTypesHUMANGATE:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MembershipPermissions.
 const (
 	MembershipPermissionsCANCELRUNS         MembershipPermissions = "CANCEL_RUNS"
@@ -5554,6 +5674,168 @@ func (e ModelContextPolicyRevision) Valid() bool {
 	}
 }
 
+// Defines values for ModelCostEstimateState.
+const (
+	ModelCostEstimateStateESTIMATED ModelCostEstimateState = "ESTIMATED"
+	ModelCostEstimateStateUNKNOWN   ModelCostEstimateState = "UNKNOWN"
+)
+
+// Valid indicates whether the value is a known member of the ModelCostEstimateState enum.
+func (e ModelCostEstimateState) Valid() bool {
+	switch e {
+	case ModelCostEstimateStateESTIMATED:
+		return true
+	case ModelCostEstimateStateUNKNOWN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelDiscoveryDetailsCurrency.
+const (
+	USD ModelDiscoveryDetailsCurrency = "USD"
+)
+
+// Valid indicates whether the value is a known member of the ModelDiscoveryDetailsCurrency enum.
+func (e ModelDiscoveryDetailsCurrency) Valid() bool {
+	switch e {
+	case USD:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelDiscoveryDetailsPricingKind.
+const (
+	ModelDiscoveryDetailsPricingKindCONDITIONAL  ModelDiscoveryDetailsPricingKind = "CONDITIONAL"
+	ModelDiscoveryDetailsPricingKindMETERED      ModelDiscoveryDetailsPricingKind = "METERED"
+	ModelDiscoveryDetailsPricingKindSUBSCRIPTION ModelDiscoveryDetailsPricingKind = "SUBSCRIPTION"
+	ModelDiscoveryDetailsPricingKindUNKNOWN      ModelDiscoveryDetailsPricingKind = "UNKNOWN"
+)
+
+// Valid indicates whether the value is a known member of the ModelDiscoveryDetailsPricingKind enum.
+func (e ModelDiscoveryDetailsPricingKind) Valid() bool {
+	switch e {
+	case ModelDiscoveryDetailsPricingKindCONDITIONAL:
+		return true
+	case ModelDiscoveryDetailsPricingKindMETERED:
+		return true
+	case ModelDiscoveryDetailsPricingKindSUBSCRIPTION:
+		return true
+	case ModelDiscoveryDetailsPricingKindUNKNOWN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelDiscoveryDetailsStreamUsage.
+const (
+	ModelDiscoveryDetailsStreamUsageSUPPORTED   ModelDiscoveryDetailsStreamUsage = "SUPPORTED"
+	ModelDiscoveryDetailsStreamUsageUNKNOWN     ModelDiscoveryDetailsStreamUsage = "UNKNOWN"
+	ModelDiscoveryDetailsStreamUsageUNSUPPORTED ModelDiscoveryDetailsStreamUsage = "UNSUPPORTED"
+)
+
+// Valid indicates whether the value is a known member of the ModelDiscoveryDetailsStreamUsage enum.
+func (e ModelDiscoveryDetailsStreamUsage) Valid() bool {
+	switch e {
+	case ModelDiscoveryDetailsStreamUsageSUPPORTED:
+		return true
+	case ModelDiscoveryDetailsStreamUsageUNKNOWN:
+		return true
+	case ModelDiscoveryDetailsStreamUsageUNSUPPORTED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelDiscoveryDetailsStructuredOutput.
+const (
+	ModelDiscoveryDetailsStructuredOutputSUPPORTED   ModelDiscoveryDetailsStructuredOutput = "SUPPORTED"
+	ModelDiscoveryDetailsStructuredOutputUNKNOWN     ModelDiscoveryDetailsStructuredOutput = "UNKNOWN"
+	ModelDiscoveryDetailsStructuredOutputUNSUPPORTED ModelDiscoveryDetailsStructuredOutput = "UNSUPPORTED"
+)
+
+// Valid indicates whether the value is a known member of the ModelDiscoveryDetailsStructuredOutput enum.
+func (e ModelDiscoveryDetailsStructuredOutput) Valid() bool {
+	switch e {
+	case ModelDiscoveryDetailsStructuredOutputSUPPORTED:
+		return true
+	case ModelDiscoveryDetailsStructuredOutputUNKNOWN:
+		return true
+	case ModelDiscoveryDetailsStructuredOutputUNSUPPORTED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelDiscoveryDetailsTemperature.
+const (
+	ModelDiscoveryDetailsTemperatureSUPPORTED   ModelDiscoveryDetailsTemperature = "SUPPORTED"
+	ModelDiscoveryDetailsTemperatureUNKNOWN     ModelDiscoveryDetailsTemperature = "UNKNOWN"
+	ModelDiscoveryDetailsTemperatureUNSUPPORTED ModelDiscoveryDetailsTemperature = "UNSUPPORTED"
+)
+
+// Valid indicates whether the value is a known member of the ModelDiscoveryDetailsTemperature enum.
+func (e ModelDiscoveryDetailsTemperature) Valid() bool {
+	switch e {
+	case ModelDiscoveryDetailsTemperatureSUPPORTED:
+		return true
+	case ModelDiscoveryDetailsTemperatureUNKNOWN:
+		return true
+	case ModelDiscoveryDetailsTemperatureUNSUPPORTED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelDiscoveryDetailsTopK.
+const (
+	ModelDiscoveryDetailsTopKSUPPORTED   ModelDiscoveryDetailsTopK = "SUPPORTED"
+	ModelDiscoveryDetailsTopKUNKNOWN     ModelDiscoveryDetailsTopK = "UNKNOWN"
+	ModelDiscoveryDetailsTopKUNSUPPORTED ModelDiscoveryDetailsTopK = "UNSUPPORTED"
+)
+
+// Valid indicates whether the value is a known member of the ModelDiscoveryDetailsTopK enum.
+func (e ModelDiscoveryDetailsTopK) Valid() bool {
+	switch e {
+	case ModelDiscoveryDetailsTopKSUPPORTED:
+		return true
+	case ModelDiscoveryDetailsTopKUNKNOWN:
+		return true
+	case ModelDiscoveryDetailsTopKUNSUPPORTED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelDiscoveryDetailsTopP.
+const (
+	ModelDiscoveryDetailsTopPSUPPORTED   ModelDiscoveryDetailsTopP = "SUPPORTED"
+	ModelDiscoveryDetailsTopPUNKNOWN     ModelDiscoveryDetailsTopP = "UNKNOWN"
+	ModelDiscoveryDetailsTopPUNSUPPORTED ModelDiscoveryDetailsTopP = "UNSUPPORTED"
+)
+
+// Valid indicates whether the value is a known member of the ModelDiscoveryDetailsTopP enum.
+func (e ModelDiscoveryDetailsTopP) Valid() bool {
+	switch e {
+	case ModelDiscoveryDetailsTopPSUPPORTED:
+		return true
+	case ModelDiscoveryDetailsTopPUNKNOWN:
+		return true
+	case ModelDiscoveryDetailsTopPUNSUPPORTED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelDiscoveryModelAccount.
 const (
 	ModelDiscoveryModelAccountAVAILABLE   ModelDiscoveryModelAccount = "AVAILABLE"
@@ -5884,6 +6166,192 @@ func (e ModelDiscoverySourceUpstreamSchemaValidation) Valid() bool {
 	}
 }
 
+// Defines values for ModelDiscoveryTariffCache.
+const (
+	ModelDiscoveryTariffCacheDEFAULT  ModelDiscoveryTariffCache = "DEFAULT"
+	ModelDiscoveryTariffCacheEXPLICIT ModelDiscoveryTariffCache = "EXPLICIT"
+	ModelDiscoveryTariffCacheEmpty    ModelDiscoveryTariffCache = ""
+)
+
+// Valid indicates whether the value is a known member of the ModelDiscoveryTariffCache enum.
+func (e ModelDiscoveryTariffCache) Valid() bool {
+	switch e {
+	case ModelDiscoveryTariffCacheDEFAULT:
+		return true
+	case ModelDiscoveryTariffCacheEXPLICIT:
+		return true
+	case ModelDiscoveryTariffCacheEmpty:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelDiscoveryTariffDirection.
+const (
+	ModelDiscoveryTariffDirectionCACHEREAD    ModelDiscoveryTariffDirection = "CACHE_READ"
+	ModelDiscoveryTariffDirectionCACHESTORAGE ModelDiscoveryTariffDirection = "CACHE_STORAGE"
+	ModelDiscoveryTariffDirectionCACHEWRITE   ModelDiscoveryTariffDirection = "CACHE_WRITE"
+	ModelDiscoveryTariffDirectionINPUT        ModelDiscoveryTariffDirection = "INPUT"
+	ModelDiscoveryTariffDirectionOUTPUT       ModelDiscoveryTariffDirection = "OUTPUT"
+	ModelDiscoveryTariffDirectionREASONING    ModelDiscoveryTariffDirection = "REASONING"
+	ModelDiscoveryTariffDirectionREQUEST      ModelDiscoveryTariffDirection = "REQUEST"
+)
+
+// Valid indicates whether the value is a known member of the ModelDiscoveryTariffDirection enum.
+func (e ModelDiscoveryTariffDirection) Valid() bool {
+	switch e {
+	case ModelDiscoveryTariffDirectionCACHEREAD:
+		return true
+	case ModelDiscoveryTariffDirectionCACHESTORAGE:
+		return true
+	case ModelDiscoveryTariffDirectionCACHEWRITE:
+		return true
+	case ModelDiscoveryTariffDirectionINPUT:
+		return true
+	case ModelDiscoveryTariffDirectionOUTPUT:
+		return true
+	case ModelDiscoveryTariffDirectionREASONING:
+		return true
+	case ModelDiscoveryTariffDirectionREQUEST:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelDiscoveryTariffModality.
+const (
+	Audio     ModelDiscoveryTariffModality = "audio"
+	Image     ModelDiscoveryTariffModality = "image"
+	Text      ModelDiscoveryTariffModality = "text"
+	Video     ModelDiscoveryTariffModality = "video"
+	WebSearch ModelDiscoveryTariffModality = "web_search"
+)
+
+// Valid indicates whether the value is a known member of the ModelDiscoveryTariffModality enum.
+func (e ModelDiscoveryTariffModality) Valid() bool {
+	switch e {
+	case Audio:
+		return true
+	case Image:
+		return true
+	case Text:
+		return true
+	case Video:
+		return true
+	case WebSearch:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelDiscoveryTariffUnit.
+const (
+	ModelDiscoveryTariffUnitIMAGE             ModelDiscoveryTariffUnit = "IMAGE"
+	ModelDiscoveryTariffUnitMEGAPIXEL         ModelDiscoveryTariffUnit = "MEGAPIXEL"
+	ModelDiscoveryTariffUnitMILLIONCHARACTERS ModelDiscoveryTariffUnit = "MILLION_CHARACTERS"
+	ModelDiscoveryTariffUnitMILLIONTOKENS     ModelDiscoveryTariffUnit = "MILLION_TOKENS"
+	ModelDiscoveryTariffUnitMINUTE            ModelDiscoveryTariffUnit = "MINUTE"
+	ModelDiscoveryTariffUnitSECOND            ModelDiscoveryTariffUnit = "SECOND"
+	ModelDiscoveryTariffUnitTHOUSANDREQUESTS  ModelDiscoveryTariffUnit = "THOUSAND_REQUESTS"
+)
+
+// Valid indicates whether the value is a known member of the ModelDiscoveryTariffUnit enum.
+func (e ModelDiscoveryTariffUnit) Valid() bool {
+	switch e {
+	case ModelDiscoveryTariffUnitIMAGE:
+		return true
+	case ModelDiscoveryTariffUnitMEGAPIXEL:
+		return true
+	case ModelDiscoveryTariffUnitMILLIONCHARACTERS:
+		return true
+	case ModelDiscoveryTariffUnitMILLIONTOKENS:
+		return true
+	case ModelDiscoveryTariffUnitMINUTE:
+		return true
+	case ModelDiscoveryTariffUnitSECOND:
+		return true
+	case ModelDiscoveryTariffUnitTHOUSANDREQUESTS:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelInputSnapshotKind.
+const (
+	Compaction ModelInputSnapshotKind = "compaction"
+	Generate   ModelInputSnapshotKind = "generate"
+	Primary    ModelInputSnapshotKind = "primary"
+	Title      ModelInputSnapshotKind = "title"
+)
+
+// Valid indicates whether the value is a known member of the ModelInputSnapshotKind enum.
+func (e ModelInputSnapshotKind) Valid() bool {
+	switch e {
+	case Compaction:
+		return true
+	case Generate:
+		return true
+	case Primary:
+		return true
+	case Title:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelInputSnapshotPhase.
+const (
+	ModelInputSnapshotPhaseAUXILIARY  ModelInputSnapshotPhase = "AUXILIARY"
+	ModelInputSnapshotPhaseCOMPACTION ModelInputSnapshotPhase = "COMPACTION"
+	ModelInputSnapshotPhaseNORMAL     ModelInputSnapshotPhase = "NORMAL"
+)
+
+// Valid indicates whether the value is a known member of the ModelInputSnapshotPhase enum.
+func (e ModelInputSnapshotPhase) Valid() bool {
+	switch e {
+	case ModelInputSnapshotPhaseAUXILIARY:
+		return true
+	case ModelInputSnapshotPhaseCOMPACTION:
+		return true
+	case ModelInputSnapshotPhaseNORMAL:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelInputSnapshotStatus.
+const (
+	ModelInputSnapshotStatusCAPTURED       ModelInputSnapshotStatus = "CAPTURED"
+	ModelInputSnapshotStatusINCOMPLETE     ModelInputSnapshotStatus = "INCOMPLETE"
+	ModelInputSnapshotStatusNOTCAPTURED    ModelInputSnapshotStatus = "NOT_CAPTURED"
+	ModelInputSnapshotStatusSIZELIMIT      ModelInputSnapshotStatus = "SIZE_LIMIT"
+	ModelInputSnapshotStatusSTRUCTURELIMIT ModelInputSnapshotStatus = "STRUCTURE_LIMIT"
+)
+
+// Valid indicates whether the value is a known member of the ModelInputSnapshotStatus enum.
+func (e ModelInputSnapshotStatus) Valid() bool {
+	switch e {
+	case ModelInputSnapshotStatusCAPTURED:
+		return true
+	case ModelInputSnapshotStatusINCOMPLETE:
+		return true
+	case ModelInputSnapshotStatusNOTCAPTURED:
+		return true
+	case ModelInputSnapshotStatusSIZELIMIT:
+		return true
+	case ModelInputSnapshotStatusSTRUCTURELIMIT:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelMeasurementCompleteness.
 const (
 	ModelMeasurementCompletenessCOMPLETE ModelMeasurementCompleteness = "COMPLETE"
@@ -5928,19 +6396,19 @@ func (e ModelMeasurementOutcome) Valid() bool {
 
 // Defines values for ModelMeasurementPhase.
 const (
-	AUXILIARY  ModelMeasurementPhase = "AUXILIARY"
-	COMPACTION ModelMeasurementPhase = "COMPACTION"
-	NORMAL     ModelMeasurementPhase = "NORMAL"
+	ModelMeasurementPhaseAUXILIARY  ModelMeasurementPhase = "AUXILIARY"
+	ModelMeasurementPhaseCOMPACTION ModelMeasurementPhase = "COMPACTION"
+	ModelMeasurementPhaseNORMAL     ModelMeasurementPhase = "NORMAL"
 )
 
 // Valid indicates whether the value is a known member of the ModelMeasurementPhase enum.
 func (e ModelMeasurementPhase) Valid() bool {
 	switch e {
-	case AUXILIARY:
+	case ModelMeasurementPhaseAUXILIARY:
 		return true
-	case COMPACTION:
+	case ModelMeasurementPhaseCOMPACTION:
 		return true
-	case NORMAL:
+	case ModelMeasurementPhaseNORMAL:
 		return true
 	default:
 		return false
@@ -7284,25 +7752,25 @@ func (e ProviderAccountBlockerKind) Valid() bool {
 
 // Defines values for ProviderAccountDeletionSafeReason.
 const (
-	ProviderAccountDeletionSafeReasonACCOUNTDELETED              ProviderAccountDeletionSafeReason = "ACCOUNT_DELETED"
-	ProviderAccountDeletionSafeReasonCREDENTIALCLEANUPFAILED     ProviderAccountDeletionSafeReason = "CREDENTIAL_CLEANUP_FAILED"
-	ProviderAccountDeletionSafeReasonCREDENTIALCLEANUPINPROGRESS ProviderAccountDeletionSafeReason = "CREDENTIAL_CLEANUP_IN_PROGRESS"
-	ProviderAccountDeletionSafeReasonCREDENTIALCLEANUPPENDING    ProviderAccountDeletionSafeReason = "CREDENTIAL_CLEANUP_PENDING"
-	ProviderAccountDeletionSafeReasonWAITINGFORDEPENDENCIES      ProviderAccountDeletionSafeReason = "WAITING_FOR_DEPENDENCIES"
+	ACCOUNTDELETED              ProviderAccountDeletionSafeReason = "ACCOUNT_DELETED"
+	CREDENTIALCLEANUPFAILED     ProviderAccountDeletionSafeReason = "CREDENTIAL_CLEANUP_FAILED"
+	CREDENTIALCLEANUPINPROGRESS ProviderAccountDeletionSafeReason = "CREDENTIAL_CLEANUP_IN_PROGRESS"
+	CREDENTIALCLEANUPPENDING    ProviderAccountDeletionSafeReason = "CREDENTIAL_CLEANUP_PENDING"
+	WAITINGFORDEPENDENCIES      ProviderAccountDeletionSafeReason = "WAITING_FOR_DEPENDENCIES"
 )
 
 // Valid indicates whether the value is a known member of the ProviderAccountDeletionSafeReason enum.
 func (e ProviderAccountDeletionSafeReason) Valid() bool {
 	switch e {
-	case ProviderAccountDeletionSafeReasonACCOUNTDELETED:
+	case ACCOUNTDELETED:
 		return true
-	case ProviderAccountDeletionSafeReasonCREDENTIALCLEANUPFAILED:
+	case CREDENTIALCLEANUPFAILED:
 		return true
-	case ProviderAccountDeletionSafeReasonCREDENTIALCLEANUPINPROGRESS:
+	case CREDENTIALCLEANUPINPROGRESS:
 		return true
-	case ProviderAccountDeletionSafeReasonCREDENTIALCLEANUPPENDING:
+	case CREDENTIALCLEANUPPENDING:
 		return true
-	case ProviderAccountDeletionSafeReasonWAITINGFORDEPENDENCIES:
+	case WAITINGFORDEPENDENCIES:
 		return true
 	default:
 		return false
@@ -7427,6 +7895,8 @@ func (e ProviderAccountUsageContextPurpose) Valid() bool {
 const (
 	CREDENTIALREACHABILITYVERIFIED ProviderAccountVerificationSafeReason = "CREDENTIAL_REACHABILITY_VERIFIED"
 	CREDENTIALVERIFICATIONFAILED   ProviderAccountVerificationSafeReason = "CREDENTIAL_VERIFICATION_FAILED"
+	MODELPROBEFAILED               ProviderAccountVerificationSafeReason = "MODEL_PROBE_FAILED"
+	MODELPROBEVERIFIED             ProviderAccountVerificationSafeReason = "MODEL_PROBE_VERIFIED"
 	VERIFICATIONPENDING            ProviderAccountVerificationSafeReason = "VERIFICATION_PENDING"
 	VERIFICATIONSOURCECHANGED      ProviderAccountVerificationSafeReason = "VERIFICATION_SOURCE_CHANGED"
 )
@@ -7437,6 +7907,10 @@ func (e ProviderAccountVerificationSafeReason) Valid() bool {
 	case CREDENTIALREACHABILITYVERIFIED:
 		return true
 	case CREDENTIALVERIFICATIONFAILED:
+		return true
+	case MODELPROBEFAILED:
+		return true
+	case MODELPROBEVERIFIED:
 		return true
 	case VERIFICATIONPENDING:
 		return true
@@ -7450,12 +7924,15 @@ func (e ProviderAccountVerificationSafeReason) Valid() bool {
 // Defines values for ProviderAccountVerificationScope.
 const (
 	ProviderAccountVerificationScopeCREDENTIALEDCATALOGREACHABILITY ProviderAccountVerificationScope = "CREDENTIALED_CATALOG_REACHABILITY"
+	ProviderAccountVerificationScopeMODELEXECUTIONPROBE             ProviderAccountVerificationScope = "MODEL_EXECUTION_PROBE"
 )
 
 // Valid indicates whether the value is a known member of the ProviderAccountVerificationScope enum.
 func (e ProviderAccountVerificationScope) Valid() bool {
 	switch e {
 	case ProviderAccountVerificationScopeCREDENTIALEDCATALOGREACHABILITY:
+		return true
+	case ProviderAccountVerificationScopeMODELEXECUTIONPROBE:
 		return true
 	default:
 		return false
@@ -7647,12 +8124,18 @@ func (e ProviderModelCatalogStatusFailure) Valid() bool {
 
 // Defines values for ProviderModelCatalogStatusSource.
 const (
-	REMOTEAPI ProviderModelCatalogStatusSource = "REMOTE_API"
+	COMBINED   ProviderModelCatalogStatusSource = "COMBINED"
+	MODELPROBE ProviderModelCatalogStatusSource = "MODEL_PROBE"
+	REMOTEAPI  ProviderModelCatalogStatusSource = "REMOTE_API"
 )
 
 // Valid indicates whether the value is a known member of the ProviderModelCatalogStatusSource enum.
 func (e ProviderModelCatalogStatusSource) Valid() bool {
 	switch e {
+	case COMBINED:
+		return true
+	case MODELPROBE:
+		return true
 	case REMOTEAPI:
 		return true
 	default:
@@ -7678,6 +8161,93 @@ func (e ProviderModelCatalogStatusState) Valid() bool {
 	case ProviderModelCatalogStatusStatePENDING:
 		return true
 	case ProviderModelCatalogStatusStateREADY:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderModelOfferSpecPricingKind.
+const (
+	ProviderModelOfferSpecPricingKindCONDITIONAL  ProviderModelOfferSpecPricingKind = "CONDITIONAL"
+	ProviderModelOfferSpecPricingKindMETERED      ProviderModelOfferSpecPricingKind = "METERED"
+	ProviderModelOfferSpecPricingKindSUBSCRIPTION ProviderModelOfferSpecPricingKind = "SUBSCRIPTION"
+	ProviderModelOfferSpecPricingKindUNKNOWN      ProviderModelOfferSpecPricingKind = "UNKNOWN"
+)
+
+// Valid indicates whether the value is a known member of the ProviderModelOfferSpecPricingKind enum.
+func (e ProviderModelOfferSpecPricingKind) Valid() bool {
+	switch e {
+	case ProviderModelOfferSpecPricingKindCONDITIONAL:
+		return true
+	case ProviderModelOfferSpecPricingKindMETERED:
+		return true
+	case ProviderModelOfferSpecPricingKindSUBSCRIPTION:
+		return true
+	case ProviderModelOfferSpecPricingKindUNKNOWN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderModelOfferSpecStreaming.
+const (
+	ProviderModelOfferSpecStreamingSUPPORTED   ProviderModelOfferSpecStreaming = "SUPPORTED"
+	ProviderModelOfferSpecStreamingUNKNOWN     ProviderModelOfferSpecStreaming = "UNKNOWN"
+	ProviderModelOfferSpecStreamingUNSUPPORTED ProviderModelOfferSpecStreaming = "UNSUPPORTED"
+)
+
+// Valid indicates whether the value is a known member of the ProviderModelOfferSpecStreaming enum.
+func (e ProviderModelOfferSpecStreaming) Valid() bool {
+	switch e {
+	case ProviderModelOfferSpecStreamingSUPPORTED:
+		return true
+	case ProviderModelOfferSpecStreamingUNKNOWN:
+		return true
+	case ProviderModelOfferSpecStreamingUNSUPPORTED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderModelOfferSpecStructuredOutput.
+const (
+	ProviderModelOfferSpecStructuredOutputSUPPORTED   ProviderModelOfferSpecStructuredOutput = "SUPPORTED"
+	ProviderModelOfferSpecStructuredOutputUNKNOWN     ProviderModelOfferSpecStructuredOutput = "UNKNOWN"
+	ProviderModelOfferSpecStructuredOutputUNSUPPORTED ProviderModelOfferSpecStructuredOutput = "UNSUPPORTED"
+)
+
+// Valid indicates whether the value is a known member of the ProviderModelOfferSpecStructuredOutput enum.
+func (e ProviderModelOfferSpecStructuredOutput) Valid() bool {
+	switch e {
+	case ProviderModelOfferSpecStructuredOutputSUPPORTED:
+		return true
+	case ProviderModelOfferSpecStructuredOutputUNKNOWN:
+		return true
+	case ProviderModelOfferSpecStructuredOutputUNSUPPORTED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderModelOfferSpecTools.
+const (
+	ProviderModelOfferSpecToolsSUPPORTED   ProviderModelOfferSpecTools = "SUPPORTED"
+	ProviderModelOfferSpecToolsUNKNOWN     ProviderModelOfferSpecTools = "UNKNOWN"
+	ProviderModelOfferSpecToolsUNSUPPORTED ProviderModelOfferSpecTools = "UNSUPPORTED"
+)
+
+// Valid indicates whether the value is a known member of the ProviderModelOfferSpecTools enum.
+func (e ProviderModelOfferSpecTools) Valid() bool {
+	switch e {
+	case ProviderModelOfferSpecToolsSUPPORTED:
+		return true
+	case ProviderModelOfferSpecToolsUNKNOWN:
+		return true
+	case ProviderModelOfferSpecToolsUNSUPPORTED:
 		return true
 	default:
 		return false
@@ -9078,13 +9648,16 @@ func (e RunNodeType) Valid() bool {
 
 // Defines values for RunNotificationChannelKind.
 const (
-	TELEGRAM RunNotificationChannelKind = "TELEGRAM"
+	RunNotificationChannelKindMATTERMOST RunNotificationChannelKind = "MATTERMOST"
+	RunNotificationChannelKindTELEGRAM   RunNotificationChannelKind = "TELEGRAM"
 )
 
 // Valid indicates whether the value is a known member of the RunNotificationChannelKind enum.
 func (e RunNotificationChannelKind) Valid() bool {
 	switch e {
-	case TELEGRAM:
+	case RunNotificationChannelKindMATTERMOST:
+		return true
+	case RunNotificationChannelKindTELEGRAM:
 		return true
 	default:
 		return false
@@ -9204,6 +9777,7 @@ const (
 	SESSIONACCOUNTUNAVAILABLE RunSessionReadinessReason = "SESSION_ACCOUNT_UNAVAILABLE"
 	STORAGENOTLIVE            RunSessionReadinessReason = "STORAGE_NOT_LIVE"
 	UNSUPPORTEDNATIVEVERSION  RunSessionReadinessReason = "UNSUPPORTED_NATIVE_VERSION"
+	WORKSPACESNAPSHOTFAILED   RunSessionReadinessReason = "WORKSPACE_SNAPSHOT_FAILED"
 )
 
 // Valid indicates whether the value is a known member of the RunSessionReadinessReason enum.
@@ -9220,6 +9794,8 @@ func (e RunSessionReadinessReason) Valid() bool {
 	case STORAGENOTLIVE:
 		return true
 	case UNSUPPORTEDNATIVEVERSION:
+		return true
+	case WORKSPACESNAPSHOTFAILED:
 		return true
 	default:
 		return false
@@ -10347,31 +10923,31 @@ func (e SchedulePreviewOverlapPolicy) Valid() bool {
 
 // Defines values for SchedulePreviewInputDayOfWeek.
 const (
-	SchedulePreviewInputDayOfWeekFRIDAY    SchedulePreviewInputDayOfWeek = "FRIDAY"
-	SchedulePreviewInputDayOfWeekMONDAY    SchedulePreviewInputDayOfWeek = "MONDAY"
-	SchedulePreviewInputDayOfWeekSATURDAY  SchedulePreviewInputDayOfWeek = "SATURDAY"
-	SchedulePreviewInputDayOfWeekSUNDAY    SchedulePreviewInputDayOfWeek = "SUNDAY"
-	SchedulePreviewInputDayOfWeekTHURSDAY  SchedulePreviewInputDayOfWeek = "THURSDAY"
-	SchedulePreviewInputDayOfWeekTUESDAY   SchedulePreviewInputDayOfWeek = "TUESDAY"
-	SchedulePreviewInputDayOfWeekWEDNESDAY SchedulePreviewInputDayOfWeek = "WEDNESDAY"
+	FRIDAY    SchedulePreviewInputDayOfWeek = "FRIDAY"
+	MONDAY    SchedulePreviewInputDayOfWeek = "MONDAY"
+	SATURDAY  SchedulePreviewInputDayOfWeek = "SATURDAY"
+	SUNDAY    SchedulePreviewInputDayOfWeek = "SUNDAY"
+	THURSDAY  SchedulePreviewInputDayOfWeek = "THURSDAY"
+	TUESDAY   SchedulePreviewInputDayOfWeek = "TUESDAY"
+	WEDNESDAY SchedulePreviewInputDayOfWeek = "WEDNESDAY"
 )
 
 // Valid indicates whether the value is a known member of the SchedulePreviewInputDayOfWeek enum.
 func (e SchedulePreviewInputDayOfWeek) Valid() bool {
 	switch e {
-	case SchedulePreviewInputDayOfWeekFRIDAY:
+	case FRIDAY:
 		return true
-	case SchedulePreviewInputDayOfWeekMONDAY:
+	case MONDAY:
 		return true
-	case SchedulePreviewInputDayOfWeekSATURDAY:
+	case SATURDAY:
 		return true
-	case SchedulePreviewInputDayOfWeekSUNDAY:
+	case SUNDAY:
 		return true
-	case SchedulePreviewInputDayOfWeekTHURSDAY:
+	case THURSDAY:
 		return true
-	case SchedulePreviewInputDayOfWeekTUESDAY:
+	case TUESDAY:
 		return true
-	case SchedulePreviewInputDayOfWeekWEDNESDAY:
+	case WEDNESDAY:
 		return true
 	default:
 		return false
@@ -12696,16 +13272,16 @@ func (e DownloadArtifactParamsPurpose) Valid() bool {
 
 // Defines values for GetArtifactImpactParamsAction.
 const (
-	GetArtifactImpactParamsActionDELETE GetArtifactImpactParamsAction = "DELETE"
-	GetArtifactImpactParamsActionPURGE  GetArtifactImpactParamsAction = "PURGE"
+	DELETE GetArtifactImpactParamsAction = "DELETE"
+	PURGE  GetArtifactImpactParamsAction = "PURGE"
 )
 
 // Valid indicates whether the value is a known member of the GetArtifactImpactParamsAction enum.
 func (e GetArtifactImpactParamsAction) Valid() bool {
 	switch e {
-	case GetArtifactImpactParamsActionDELETE:
+	case DELETE:
 		return true
-	case GetArtifactImpactParamsActionPURGE:
+	case PURGE:
 		return true
 	default:
 		return false
@@ -13065,19 +13641,19 @@ func (e ListArtifactsParamsLifecycleState) Valid() bool {
 
 // Defines values for ListArtifactsParamsType.
 const (
-	DOCUMENT ListArtifactsParamsType = "DOCUMENT"
-	IMAGE    ListArtifactsParamsType = "IMAGE"
-	TEXT     ListArtifactsParamsType = "TEXT"
+	ListArtifactsParamsTypeDOCUMENT ListArtifactsParamsType = "DOCUMENT"
+	ListArtifactsParamsTypeIMAGE    ListArtifactsParamsType = "IMAGE"
+	ListArtifactsParamsTypeTEXT     ListArtifactsParamsType = "TEXT"
 )
 
 // Valid indicates whether the value is a known member of the ListArtifactsParamsType enum.
 func (e ListArtifactsParamsType) Valid() bool {
 	switch e {
-	case DOCUMENT:
+	case ListArtifactsParamsTypeDOCUMENT:
 		return true
-	case IMAGE:
+	case ListArtifactsParamsTypeIMAGE:
 		return true
-	case TEXT:
+	case ListArtifactsParamsTypeTEXT:
 		return true
 	default:
 		return false
@@ -13162,6 +13738,24 @@ func (e ListArtifactsParamsSourceKinds) Valid() bool {
 	case INTERACTIONATTACHMENT:
 		return true
 	case KNOWLEDGESOURCE:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListInteractionDeliveriesParamsProvider.
+const (
+	ListInteractionDeliveriesParamsProviderMATTERMOST ListInteractionDeliveriesParamsProvider = "MATTERMOST"
+	ListInteractionDeliveriesParamsProviderTELEGRAM   ListInteractionDeliveriesParamsProvider = "TELEGRAM"
+)
+
+// Valid indicates whether the value is a known member of the ListInteractionDeliveriesParamsProvider enum.
+func (e ListInteractionDeliveriesParamsProvider) Valid() bool {
+	switch e {
+	case ListInteractionDeliveriesParamsProviderMATTERMOST:
+		return true
+	case ListInteractionDeliveriesParamsProviderTELEGRAM:
 		return true
 	default:
 		return false
@@ -13407,31 +14001,31 @@ func (e ListRunsParamsTargetType) Valid() bool {
 
 // Defines values for ListRunsParamsStates.
 const (
-	CANCELLED    ListRunsParamsStates = "CANCELLED"
-	CANCELLING   ListRunsParamsStates = "CANCELLING"
-	FAILED       ListRunsParamsStates = "FAILED"
-	QUEUED       ListRunsParamsStates = "QUEUED"
-	RUNNING      ListRunsParamsStates = "RUNNING"
-	SUCCEEDED    ListRunsParamsStates = "SUCCEEDED"
-	WAITINGHUMAN ListRunsParamsStates = "WAITING_HUMAN"
+	ListRunsParamsStatesCANCELLED    ListRunsParamsStates = "CANCELLED"
+	ListRunsParamsStatesCANCELLING   ListRunsParamsStates = "CANCELLING"
+	ListRunsParamsStatesFAILED       ListRunsParamsStates = "FAILED"
+	ListRunsParamsStatesQUEUED       ListRunsParamsStates = "QUEUED"
+	ListRunsParamsStatesRUNNING      ListRunsParamsStates = "RUNNING"
+	ListRunsParamsStatesSUCCEEDED    ListRunsParamsStates = "SUCCEEDED"
+	ListRunsParamsStatesWAITINGHUMAN ListRunsParamsStates = "WAITING_HUMAN"
 )
 
 // Valid indicates whether the value is a known member of the ListRunsParamsStates enum.
 func (e ListRunsParamsStates) Valid() bool {
 	switch e {
-	case CANCELLED:
+	case ListRunsParamsStatesCANCELLED:
 		return true
-	case CANCELLING:
+	case ListRunsParamsStatesCANCELLING:
 		return true
-	case FAILED:
+	case ListRunsParamsStatesFAILED:
 		return true
-	case QUEUED:
+	case ListRunsParamsStatesQUEUED:
 		return true
-	case RUNNING:
+	case ListRunsParamsStatesRUNNING:
 		return true
-	case SUCCEEDED:
+	case ListRunsParamsStatesSUCCEEDED:
 		return true
-	case WAITINGHUMAN:
+	case ListRunsParamsStatesWAITINGHUMAN:
 		return true
 	default:
 		return false
@@ -13473,16 +14067,16 @@ func (e ListVFSNodesParamsLifecycleState) Valid() bool {
 
 // Defines values for SearchVFSParamsLifecycleState.
 const (
-	ACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
-	DELETED SearchVFSParamsLifecycleState = "DELETED"
+	SearchVFSParamsLifecycleStateACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
+	SearchVFSParamsLifecycleStateDELETED SearchVFSParamsLifecycleState = "DELETED"
 )
 
 // Valid indicates whether the value is a known member of the SearchVFSParamsLifecycleState enum.
 func (e SearchVFSParamsLifecycleState) Valid() bool {
 	switch e {
-	case ACTIVE:
+	case SearchVFSParamsLifecycleStateACTIVE:
 		return true
-	case DELETED:
+	case SearchVFSParamsLifecycleStateDELETED:
 		return true
 	default:
 		return false
@@ -15935,10 +16529,14 @@ type IntegrationResourceScopeKind string
 
 // InteractionDeliveryPage defines model for InteractionDeliveryPage.
 type InteractionDeliveryPage struct {
-	Audience      *TelegramSubscriptionAudience `json:"audience,omitempty"`
-	Items         []InteractionDeliveryView     `json:"items"`
-	NextPageToken *string                       `json:"nextPageToken,omitempty"`
+	Audience      *TelegramSubscriptionAudience    `json:"audience,omitempty"`
+	Items         []InteractionDeliveryView        `json:"items"`
+	NextPageToken *string                          `json:"nextPageToken,omitempty"`
+	Provider      *InteractionDeliveryPageProvider `json:"provider,omitempty"`
 }
+
+// InteractionDeliveryPageProvider defines model for InteractionDeliveryPage.Provider.
+type InteractionDeliveryPageProvider string
 
 // InteractionDeliveryView defines model for InteractionDeliveryView.
 type InteractionDeliveryView struct {
@@ -15952,10 +16550,12 @@ type InteractionDeliveryView struct {
 	ReceiptRef    string                           `json:"receiptRef"`
 	Ref           OpaqueRef                        `json:"ref"`
 	Retryable     bool                             `json:"retryable"`
-	RunRef        OpaqueRef                        `json:"runRef"`
-	SafeErrorCode string                           `json:"safeErrorCode"`
-	State         InteractionDeliveryViewState     `json:"state"`
-	Version       int64                            `json:"version"`
+
+	// RunRef Пустая строка только для тестового сообщения.
+	RunRef        string                       `json:"runRef"`
+	SafeErrorCode string                       `json:"safeErrorCode"`
+	State         InteractionDeliveryViewState `json:"state"`
+	Version       int64                        `json:"version"`
 }
 
 // InteractionDeliveryViewEventType defines model for InteractionDeliveryView.EventType.
@@ -16979,6 +17579,47 @@ type ManagedConfigurationSummaryManagedBy string
 // ManagedConfigurationSummaryNextActions defines model for ManagedConfigurationSummary.NextActions.
 type ManagedConfigurationSummaryNextActions string
 
+// MattermostSubscription defines model for MattermostSubscription.
+type MattermostSubscription struct {
+	ConnectionRef OpaqueRef                          `json:"connectionRef"`
+	Enabled       bool                               `json:"enabled"`
+	EventTypes    []MattermostSubscriptionEventTypes `json:"eventTypes"`
+	Personal      bool                               `json:"personal"`
+	ProjectRef    OpaqueRef                          `json:"projectRef"`
+	Ref           OpaqueRef                          `json:"ref"`
+	State         MattermostSubscriptionState        `json:"state"`
+	UpdatedAt     Timestamp                          `json:"updatedAt"`
+	Version       int64                              `json:"version"`
+}
+
+// MattermostSubscriptionEventTypes defines model for MattermostSubscription.EventTypes.
+type MattermostSubscriptionEventTypes string
+
+// MattermostSubscriptionState defines model for MattermostSubscription.State.
+type MattermostSubscriptionState string
+
+// MattermostSubscriptionInput defines model for MattermostSubscriptionInput.
+type MattermostSubscriptionInput struct {
+	Action          MattermostSubscriptionInputAction        `json:"action"`
+	ConnectionRef   *OpaqueRef                               `json:"connectionRef,omitempty"`
+	EventTypes      *[]MattermostSubscriptionInputEventTypes `json:"eventTypes,omitempty"`
+	RecipientUserId *string                                  `json:"recipientUserId,omitempty"`
+}
+
+// MattermostSubscriptionInputAction defines model for MattermostSubscriptionInput.Action.
+type MattermostSubscriptionInputAction string
+
+// MattermostSubscriptionInputEventTypes defines model for MattermostSubscriptionInput.EventTypes.
+type MattermostSubscriptionInputEventTypes string
+
+// MattermostSubscriptionReadback defines model for MattermostSubscriptionReadback.
+type MattermostSubscriptionReadback struct {
+	Audience       *TelegramSubscriptionAudience `json:"audience,omitempty"`
+	CanManage      bool                          `json:"canManage"`
+	LaunchChannels *[]RunNotificationChannel     `json:"launchChannels,omitempty"`
+	Subscription   *MattermostSubscription       `json:"subscription,omitempty"`
+}
+
 // Membership defines model for Membership.
 type Membership struct {
 	Active       bool                    `json:"active"`
@@ -17147,33 +17788,87 @@ type ModelContextPolicy struct {
 // ModelContextPolicyRevision defines model for ModelContextPolicy.Revision.
 type ModelContextPolicyRevision int
 
+// ModelCostEstimate defines model for ModelCostEstimate.
+type ModelCostEstimate struct {
+	Amount         *string                `json:"amount,omitempty"`
+	Currency       *string                `json:"currency,omitempty"`
+	MeasurementRef string                 `json:"measurementRef"`
+	State          ModelCostEstimateState `json:"state"`
+}
+
+// ModelCostEstimateState defines model for ModelCostEstimate.State.
+type ModelCostEstimateState string
+
+// ModelDiscoveryDetails defines model for ModelDiscoveryDetails.
+type ModelDiscoveryDetails struct {
+	CanonicalId        string                                `json:"canonicalId"`
+	Currency           ModelDiscoveryDetailsCurrency         `json:"currency"`
+	InputTokens        *string                               `json:"inputTokens,omitempty"`
+	LastUpdated        string                                `json:"lastUpdated"`
+	PricingKind        ModelDiscoveryDetailsPricingKind      `json:"pricingKind"`
+	ReasoningBudgetMax *string                               `json:"reasoningBudgetMax,omitempty"`
+	ReasoningBudgetMin *string                               `json:"reasoningBudgetMin,omitempty"`
+	RecommendedApi     string                                `json:"recommendedApi"`
+	StreamUsage        ModelDiscoveryDetailsStreamUsage      `json:"streamUsage"`
+	StructuredOutput   ModelDiscoveryDetailsStructuredOutput `json:"structuredOutput"`
+	Tariffs            []ModelDiscoveryTariff                `json:"tariffs"`
+	Temperature        ModelDiscoveryDetailsTemperature      `json:"temperature"`
+	TopK               ModelDiscoveryDetailsTopK             `json:"topK"`
+	TopP               ModelDiscoveryDetailsTopP             `json:"topP"`
+}
+
+// ModelDiscoveryDetailsCurrency defines model for ModelDiscoveryDetails.Currency.
+type ModelDiscoveryDetailsCurrency string
+
+// ModelDiscoveryDetailsPricingKind defines model for ModelDiscoveryDetails.PricingKind.
+type ModelDiscoveryDetailsPricingKind string
+
+// ModelDiscoveryDetailsStreamUsage defines model for ModelDiscoveryDetails.StreamUsage.
+type ModelDiscoveryDetailsStreamUsage string
+
+// ModelDiscoveryDetailsStructuredOutput defines model for ModelDiscoveryDetails.StructuredOutput.
+type ModelDiscoveryDetailsStructuredOutput string
+
+// ModelDiscoveryDetailsTemperature defines model for ModelDiscoveryDetails.Temperature.
+type ModelDiscoveryDetailsTemperature string
+
+// ModelDiscoveryDetailsTopK defines model for ModelDiscoveryDetails.TopK.
+type ModelDiscoveryDetailsTopK string
+
+// ModelDiscoveryDetailsTopP defines model for ModelDiscoveryDetails.TopP.
+type ModelDiscoveryDetailsTopP string
+
 // ModelDiscoveryModel defines model for ModelDiscoveryModel.
 type ModelDiscoveryModel struct {
-	Account          ModelDiscoveryModelAccount       `json:"account"`
-	Adapter          ModelDiscoveryModelAdapter       `json:"adapter"`
-	Allowed          ModelDiscoveryModelAllowed       `json:"allowed"`
-	Cache            ModelDiscoveryModelCache         `json:"cache"`
-	CacheExplicit    ModelDiscoveryModelCacheExplicit `json:"cacheExplicit"`
-	CacheImplicit    ModelDiscoveryModelCacheImplicit `json:"cacheImplicit"`
-	ContextKnown     bool                             `json:"contextKnown"`
-	ContextTokens    string                           `json:"contextTokens"`
-	Family           string                           `json:"family"`
-	InputModalities  []string                         `json:"inputModalities"`
-	Known            ModelDiscoveryModelKnown         `json:"known"`
-	ModelId          string                           `json:"modelId"`
-	Name             string                           `json:"name"`
-	OutputKnown      bool                             `json:"outputKnown"`
-	OutputModalities []string                         `json:"outputModalities"`
-	OutputTokens     string                           `json:"outputTokens"`
-	ProviderId       string                           `json:"providerId"`
-	ProviderName     string                           `json:"providerName"`
-	Reasoning        ModelDiscoveryModelReasoning     `json:"reasoning"`
-	ReasoningEfforts []string                         `json:"reasoningEfforts"`
-	RouteConfigured  bool                             `json:"routeConfigured"`
-	Tested           ModelDiscoveryModelTested        `json:"tested"`
-	Tools            ModelDiscoveryModelTools         `json:"tools"`
-	Type             string                           `json:"type"`
-	UpstreamStatus   string                           `json:"upstreamStatus"`
+	Account       ModelDiscoveryModelAccount       `json:"account"`
+	Adapter       ModelDiscoveryModelAdapter       `json:"adapter"`
+	Allowed       ModelDiscoveryModelAllowed       `json:"allowed"`
+	Cache         ModelDiscoveryModelCache         `json:"cache"`
+	CacheExplicit ModelDiscoveryModelCacheExplicit `json:"cacheExplicit"`
+	CacheImplicit ModelDiscoveryModelCacheImplicit `json:"cacheImplicit"`
+
+	// ConfiguredDefinitionKey Единственное доступное точное определение для заполнения формы подключения.
+	ConfiguredDefinitionKey *string                      `json:"configuredDefinitionKey,omitempty"`
+	ContextKnown            bool                         `json:"contextKnown"`
+	ContextTokens           string                       `json:"contextTokens"`
+	Details                 *ModelDiscoveryDetails       `json:"details,omitempty"`
+	Family                  string                       `json:"family"`
+	InputModalities         []string                     `json:"inputModalities"`
+	Known                   ModelDiscoveryModelKnown     `json:"known"`
+	ModelId                 string                       `json:"modelId"`
+	Name                    string                       `json:"name"`
+	OutputKnown             bool                         `json:"outputKnown"`
+	OutputModalities        []string                     `json:"outputModalities"`
+	OutputTokens            string                       `json:"outputTokens"`
+	ProviderId              string                       `json:"providerId"`
+	ProviderName            string                       `json:"providerName"`
+	Reasoning               ModelDiscoveryModelReasoning `json:"reasoning"`
+	ReasoningEfforts        []string                     `json:"reasoningEfforts"`
+	RouteConfigured         bool                         `json:"routeConfigured"`
+	Tested                  ModelDiscoveryModelTested    `json:"tested"`
+	Tools                   ModelDiscoveryModelTools     `json:"tools"`
+	Type                    string                       `json:"type"`
+	UpstreamStatus          string                       `json:"upstreamStatus"`
 }
 
 // ModelDiscoveryModelAccount defines model for ModelDiscoveryModel.Account.
@@ -17259,6 +17954,28 @@ type ModelDiscoverySourceUpstreamSchema string
 // ModelDiscoverySourceUpstreamSchemaValidation defines model for ModelDiscoverySource.UpstreamSchemaValidation.
 type ModelDiscoverySourceUpstreamSchemaValidation string
 
+// ModelDiscoveryTariff defines model for ModelDiscoveryTariff.
+type ModelDiscoveryTariff struct {
+	Amount    string                        `json:"amount"`
+	Cache     ModelDiscoveryTariffCache     `json:"cache"`
+	Direction ModelDiscoveryTariffDirection `json:"direction"`
+	Modality  ModelDiscoveryTariffModality  `json:"modality"`
+	Ttl       string                        `json:"ttl"`
+	Unit      ModelDiscoveryTariffUnit      `json:"unit"`
+}
+
+// ModelDiscoveryTariffCache defines model for ModelDiscoveryTariff.Cache.
+type ModelDiscoveryTariffCache string
+
+// ModelDiscoveryTariffDirection defines model for ModelDiscoveryTariff.Direction.
+type ModelDiscoveryTariffDirection string
+
+// ModelDiscoveryTariffModality defines model for ModelDiscoveryTariff.Modality.
+type ModelDiscoveryTariffModality string
+
+// ModelDiscoveryTariffUnit defines model for ModelDiscoveryTariff.Unit.
+type ModelDiscoveryTariffUnit string
+
 // ModelExecutionPolicy defines model for ModelExecutionPolicy.
 type ModelExecutionPolicy struct {
 	Cache               ModelCacheResolution `json:"cache"`
@@ -17268,6 +17985,32 @@ type ModelExecutionPolicy struct {
 	MaximumOutputTokens int                  `json:"maximumOutputTokens"`
 	ModelId             string               `json:"modelId"`
 }
+
+// ModelInputSnapshot defines model for ModelInputSnapshot.
+type ModelInputSnapshot struct {
+	Kind               ModelInputSnapshotKind   `json:"kind"`
+	Model              string                   `json:"model"`
+	OccurredAt         time.Time                `json:"occurredAt"`
+	PartCount          *int32                   `json:"partCount,omitempty"`
+	Phase              ModelInputSnapshotPhase  `json:"phase"`
+	Provider           string                   `json:"provider"`
+	RequestRef         string                   `json:"requestRef"`
+	RuntimeRevisionRef OpaqueRef                `json:"runtimeRevisionRef"`
+	SessionRef         OpaqueRef                `json:"sessionRef"`
+	Sha256             *string                  `json:"sha256,omitempty"`
+	Status             ModelInputSnapshotStatus `json:"status"`
+	TotalBytes         *int64                   `json:"totalBytes,omitempty"`
+	TurnRef            *OpaqueRef               `json:"turnRef,omitempty"`
+}
+
+// ModelInputSnapshotKind defines model for ModelInputSnapshot.Kind.
+type ModelInputSnapshotKind string
+
+// ModelInputSnapshotPhase defines model for ModelInputSnapshot.Phase.
+type ModelInputSnapshotPhase string
+
+// ModelInputSnapshotStatus defines model for ModelInputSnapshot.Status.
+type ModelInputSnapshotStatus string
 
 // ModelMeasurement defines model for ModelMeasurement.
 type ModelMeasurement struct {
@@ -18147,8 +18890,11 @@ type ProviderAccountConcurrencyInput struct {
 // ProviderAccountCreateInput defines model for ProviderAccountCreateInput.
 type ProviderAccountCreateInput struct {
 	DefinitionKey string `json:"definitionKey"`
-	Name          string `json:"name"`
-	Personal      *bool  `json:"personal,omitempty"`
+
+	// ExpectedRegistrationSha256 Требовать совпадения параметров действующего профиля с проверенной заявкой при создании аккаунта. При несовпадении сервер возвращает конфликт.
+	ExpectedRegistrationSha256 *string `json:"expectedRegistrationSha256,omitempty"`
+	Name                       string  `json:"name"`
+	Personal                   *bool   `json:"personal,omitempty"`
 }
 
 // ProviderAccountDeletion defines model for ProviderAccountDeletion.
@@ -18264,6 +19010,7 @@ type ProviderAccountVerification struct {
 	AccountVersion     int64                                 `json:"accountVersion"`
 	CompletedAt        *Timestamp                            `json:"completedAt,omitempty"`
 	CredentialRevision int64                                 `json:"credentialRevision"`
+	ModelId            *string                               `json:"modelId,omitempty"`
 	Ref                OpaqueRef                             `json:"ref"`
 	RequestedAt        Timestamp                             `json:"requestedAt"`
 	SafeReason         ProviderAccountVerificationSafeReason `json:"safeReason"`
@@ -18312,12 +19059,18 @@ type ProviderDefinition struct {
 	Key                  string                                   `json:"key"`
 	ManagedBy            *ProviderDefinitionManagedBy             `json:"managedBy,omitempty"`
 	ModelIds             []string                                 `json:"modelIds"`
-	Models               *[]ModelCapability                       `json:"models,omitempty"`
-	Name                 string                                   `json:"name"`
-	ReadinessBlockers    []string                                 `json:"readinessBlockers"`
-	Ready                bool                                     `json:"ready"`
-	RuntimePolicies      *[]ModelExecutionPolicy                  `json:"runtimePolicies,omitempty"`
-	SourceRevision       *string                                  `json:"sourceRevision,omitempty"`
+
+	// ModelProbeAvailable Установленный и доступный профиль поддерживает прямую проверку модели. Отсутствие поля означает недоступность.
+	ModelProbeAvailable *bool              `json:"modelProbeAvailable,omitempty"`
+	Models              *[]ModelCapability `json:"models,omitempty"`
+	Name                string             `json:"name"`
+	ReadinessBlockers   []string           `json:"readinessBlockers"`
+	Ready               bool               `json:"ready"`
+
+	// RegistrationSha256 Отпечаток параметров заявки для активного установленного профиля. Операторские сетевые адреса и ревизия установки в отпечаток не входят.
+	RegistrationSha256 *string                 `json:"registrationSha256,omitempty"`
+	RuntimePolicies    *[]ModelExecutionPolicy `json:"runtimePolicies,omitempty"`
+	SourceRevision     *string                 `json:"sourceRevision,omitempty"`
 }
 
 // ProviderDefinitionAuthorizationMethods defines model for ProviderDefinition.AuthorizationMethods.
@@ -18408,6 +19161,74 @@ type ProviderModelCatalogStatusSource string
 
 // ProviderModelCatalogStatusState defines model for ProviderModelCatalogStatus.State.
 type ProviderModelCatalogStatusState string
+
+// ProviderModelOffer defines model for ProviderModelOffer.
+type ProviderModelOffer struct {
+	AccountRef            string                 `json:"accountRef"`
+	Archived              bool                   `json:"archived"`
+	CatalogDigest         string                 `json:"catalogDigest"`
+	CatalogProviderId     string                 `json:"catalogProviderId"`
+	CreatedAt             time.Time              `json:"createdAt"`
+	ModelId               string                 `json:"modelId"`
+	Plan                  string                 `json:"plan"`
+	ProviderDefinitionKey string                 `json:"providerDefinitionKey"`
+	Ref                   string                 `json:"ref"`
+	Spec                  ProviderModelOfferSpec `json:"spec"`
+	Version               int32                  `json:"version"`
+}
+
+// ProviderModelOfferCreate defines model for ProviderModelOfferCreate.
+type ProviderModelOfferCreate struct {
+	CatalogDigest     *string                `json:"catalogDigest,omitempty"`
+	CatalogProviderId *string                `json:"catalogProviderId,omitempty"`
+	ModelId           string                 `json:"modelId"`
+	Plan              string                 `json:"plan"`
+	Spec              ProviderModelOfferSpec `json:"spec"`
+}
+
+// ProviderModelOfferPage defines model for ProviderModelOfferPage.
+type ProviderModelOfferPage struct {
+	CanEdit bool                 `json:"canEdit"`
+	Items   []ProviderModelOffer `json:"items"`
+}
+
+// ProviderModelOfferSpec defines model for ProviderModelOfferSpec.
+type ProviderModelOfferSpec struct {
+	ContextTokens      *string                                `json:"contextTokens,omitempty"`
+	Currency           string                                 `json:"currency"`
+	Family             string                                 `json:"family"`
+	InputModalities    []string                               `json:"inputModalities"`
+	InputTokens        *string                                `json:"inputTokens,omitempty"`
+	OutputModalities   []string                               `json:"outputModalities"`
+	OutputTokens       *string                                `json:"outputTokens,omitempty"`
+	PricingKind        ProviderModelOfferSpecPricingKind      `json:"pricingKind"`
+	ReasoningBudgetMax *string                                `json:"reasoningBudgetMax,omitempty"`
+	ReasoningBudgetMin *string                                `json:"reasoningBudgetMin,omitempty"`
+	ReasoningEfforts   []string                               `json:"reasoningEfforts"`
+	Streaming          ProviderModelOfferSpecStreaming        `json:"streaming"`
+	StructuredOutput   ProviderModelOfferSpecStructuredOutput `json:"structuredOutput"`
+	Tariffs            []ModelDiscoveryTariff                 `json:"tariffs"`
+	Title              string                                 `json:"title"`
+	Tools              ProviderModelOfferSpecTools            `json:"tools"`
+}
+
+// ProviderModelOfferSpecPricingKind defines model for ProviderModelOfferSpec.PricingKind.
+type ProviderModelOfferSpecPricingKind string
+
+// ProviderModelOfferSpecStreaming defines model for ProviderModelOfferSpec.Streaming.
+type ProviderModelOfferSpecStreaming string
+
+// ProviderModelOfferSpecStructuredOutput defines model for ProviderModelOfferSpec.StructuredOutput.
+type ProviderModelOfferSpecStructuredOutput string
+
+// ProviderModelOfferSpecTools defines model for ProviderModelOfferSpec.Tools.
+type ProviderModelOfferSpecTools string
+
+// ProviderModelOfferUpdate defines model for ProviderModelOfferUpdate.
+type ProviderModelOfferUpdate struct {
+	Archived bool                   `json:"archived"`
+	Spec     ProviderModelOfferSpec `json:"spec"`
+}
 
 // ProviderUsageDimension defines model for ProviderUsageDimension.
 type ProviderUsageDimension struct {
@@ -19016,7 +19837,7 @@ type Run struct {
 	SafeErrorCode    *string         `json:"safeErrorCode,omitempty"`
 	SafeErrorMessage *string         `json:"safeErrorMessage,omitempty"`
 
-	// SessionReadiness Текущие session-gates в одном защищённом read snapshot. NO_SESSION_BLOCKER не доказывает глобальную claim readiness. Отсутствие проекции не означает готовность.
+	// SessionReadiness Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
 	SessionReadiness *RunSessionReadiness `json:"sessionReadiness,omitempty"`
 	SessionRef       OpaqueRef            `json:"sessionRef"`
 	Source           RunSource            `json:"source"`
@@ -19154,6 +19975,7 @@ type RunEvent struct {
 	IntegrationInvocationRef *string              `json:"integrationInvocationRef,omitempty"`
 	Message                  *RunMessage          `json:"message,omitempty"`
 	MessageKind              *RunEventMessageKind `json:"messageKind,omitempty"`
+	ModelCostEstimate        *ModelCostEstimate   `json:"modelCostEstimate,omitempty"`
 	ModelMeasurement         *ModelMeasurement    `json:"modelMeasurement,omitempty"`
 	Node                     *RunNode             `json:"node,omitempty"`
 	NodeRef                  *OpaqueRef           `json:"nodeRef,omitempty"`
@@ -19236,6 +20058,9 @@ type RunGraph struct {
 // RunInput defines model for RunInput.
 type RunInput struct {
 	AttachmentSetRef *OpaqueRef `json:"attachmentSetRef,omitempty"`
+
+	// ExpectedAgentRuntimeConfigurationRef Опубликованная настройка с единственным FIXED аккаунтом для пробного запуска сотрудника в новой сессии, без вложений, входных параметров и уведомлений. Устаревшая настройка отклоняется до создания запуска.
+	ExpectedAgentRuntimeConfigurationRef *OpaqueRef `json:"expectedAgentRuntimeConfigurationRef,omitempty"`
 
 	// ExpectedWorkflowRevisionRef Опубликованная редакция схемы, показанная человеку при запуске Процесса.
 	ExpectedWorkflowRevisionRef *OpaqueRef                `json:"expectedWorkflowRevisionRef,omitempty"`
@@ -19343,7 +20168,7 @@ type RunSessionArchiveTaskSafeErrorCode string
 // RunSessionArchiveTaskState defines model for RunSessionArchiveTask.State.
 type RunSessionArchiveTaskState string
 
-// RunSessionReadiness Текущие session-gates в одном защищённом read snapshot. NO_SESSION_BLOCKER не доказывает глобальную claim readiness. Отсутствие проекции не означает готовность.
+// RunSessionReadiness Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
 type RunSessionReadiness struct {
 	// LatestArchiveTask Последняя задача изменения storage этой exact session, без cleanup DELETE_OBJECT и содержимого архива.
 	LatestArchiveTask *RunSessionArchiveTask          `json:"latestArchiveTask,omitempty"`
@@ -20982,6 +21807,7 @@ type WorkMessage struct {
 
 // WorkMessageAttachmentPreflight defines model for WorkMessageAttachmentPreflight.
 type WorkMessageAttachmentPreflight struct {
+	// Reason Причина недоступности выбранного набора адресатов
 	Reason     *string                `json:"reason,omitempty"`
 	Recipients []WorkMessageRecipient `json:"recipients"`
 }
@@ -20991,6 +21817,7 @@ type WorkMessageMode string
 
 // WorkMessageRecipient defines model for WorkMessageRecipient.
 type WorkMessageRecipient struct {
+	// Reason Причина состояния доставки. WORKSPACE_SNAPSHOT_FAILED означает окончательный отказ снимка текущей рабочей области
 	Reason     *string                   `json:"reason,omitempty"`
 	SessionRef OpaqueRef                 `json:"sessionRef"`
 	State      WorkMessageRecipientState `json:"state"`
@@ -23197,9 +24024,28 @@ type SetProjectIconParams struct {
 // ListInteractionDeliveriesParams defines parameters for ListInteractionDeliveries.
 type ListInteractionDeliveriesParams struct {
 	// Audience По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
-	Audience  *TelegramSubscriptionAudience `form:"audience,omitempty" json:"audience,omitempty"`
-	PageSize  *PageSize                     `form:"pageSize,omitempty" json:"pageSize,omitempty"`
-	PageToken *PageToken                    `form:"pageToken,omitempty" json:"pageToken,omitempty"`
+	Audience  *TelegramSubscriptionAudience            `form:"audience,omitempty" json:"audience,omitempty"`
+	Provider  *ListInteractionDeliveriesParamsProvider `form:"provider,omitempty" json:"provider,omitempty"`
+	PageSize  *PageSize                                `form:"pageSize,omitempty" json:"pageSize,omitempty"`
+	PageToken *PageToken                               `form:"pageToken,omitempty" json:"pageToken,omitempty"`
+}
+
+// ListInteractionDeliveriesParamsProvider defines parameters for ListInteractionDeliveries.
+type ListInteractionDeliveriesParamsProvider string
+
+// GetMattermostSubscriptionParams defines parameters for GetMattermostSubscription.
+type GetMattermostSubscriptionParams struct {
+	// Audience По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+	Audience *TelegramSubscriptionAudience `form:"audience,omitempty" json:"audience,omitempty"`
+}
+
+// ConfigureMattermostSubscriptionParams defines parameters for ConfigureMattermostSubscription.
+type ConfigureMattermostSubscriptionParams struct {
+	// Audience По умолчанию PROJECT. PERSONAL относится только к текущему авторизованному пользователю в выбранном проекте.
+	Audience       *TelegramSubscriptionAudience `form:"audience,omitempty" json:"audience,omitempty"`
+	IdempotencyKey IdempotencyKey                `json:"Idempotency-Key"`
+	IfMatch        *IfMatchOptional              `json:"If-Match,omitempty"`
+	XCSRFToken     CsrfToken                     `json:"X-CSRF-Token"`
 }
 
 // ListProjectMembershipsParams defines parameters for ListProjectMemberships.
@@ -23659,6 +24505,19 @@ type SetProviderAccountEnabledParams struct {
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
 }
 
+// CreateProviderModelOfferParams defines parameters for CreateProviderModelOffer.
+type CreateProviderModelOfferParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// UpdateProviderModelOfferParams defines parameters for UpdateProviderModelOffer.
+type UpdateProviderModelOfferParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
 // CancelProviderAccountQueuedWorkParams defines parameters for CancelProviderAccountQueuedWork.
 type CancelProviderAccountQueuedWorkParams struct {
 	IfMatch        IfMatch        `json:"If-Match"`
@@ -23671,6 +24530,11 @@ type RevokeProviderAccountParams struct {
 	IfMatch        IfMatch        `json:"If-Match"`
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// VerifyProviderAccountAuthorizationJSONBody defines parameters for VerifyProviderAccountAuthorization.
+type VerifyProviderAccountAuthorizationJSONBody struct {
+	ModelId string `json:"modelId"`
 }
 
 // VerifyProviderAccountAuthorizationParams defines parameters for VerifyProviderAccountAuthorization.
@@ -23876,6 +24740,14 @@ type CancelWorkMessageParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 	IfMatch        IfMatch        `json:"If-Match"`
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// GetRunModelInputsParams defines parameters for GetRunModelInputs.
+type GetRunModelInputsParams struct {
+	RequestRef *string `form:"requestRef,omitempty" json:"requestRef,omitempty"`
+	PartIndex  *int32  `form:"partIndex,omitempty" json:"partIndex,omitempty"`
+	Formed     *bool   `form:"formed,omitempty" json:"formed,omitempty"`
+	Offset     *int32  `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // ListManagedKubernetesCapturesParams defines parameters for ListManagedKubernetesCaptures.
@@ -24696,6 +25568,9 @@ type CreateAttachmentSetDraftJSONRequestBody = AttachmentSetDraftInput
 // SetProjectIconJSONRequestBody defines body for SetProjectIcon for application/json ContentType.
 type SetProjectIconJSONRequestBody = ChatResourceIconInput
 
+// ConfigureMattermostSubscriptionJSONRequestBody defines body for ConfigureMattermostSubscription for application/json ContentType.
+type ConfigureMattermostSubscriptionJSONRequestBody = MattermostSubscriptionInput
+
 // AddProjectMembershipJSONRequestBody defines body for AddProjectMembership for application/json ContentType.
 type AddProjectMembershipJSONRequestBody = ProjectMembershipCreateInput
 
@@ -24789,8 +25664,17 @@ type SetProviderAccountConcurrencyJSONRequestBody = ProviderAccountConcurrencyIn
 // SetProviderAccountEnabledJSONRequestBody defines body for SetProviderAccountEnabled for application/json ContentType.
 type SetProviderAccountEnabledJSONRequestBody = EnabledInput
 
+// CreateProviderModelOfferJSONRequestBody defines body for CreateProviderModelOffer for application/json ContentType.
+type CreateProviderModelOfferJSONRequestBody = ProviderModelOfferCreate
+
+// UpdateProviderModelOfferJSONRequestBody defines body for UpdateProviderModelOffer for application/json ContentType.
+type UpdateProviderModelOfferJSONRequestBody = ProviderModelOfferUpdate
+
 // CancelProviderAccountQueuedWorkJSONRequestBody defines body for CancelProviderAccountQueuedWork for application/json ContentType.
 type CancelProviderAccountQueuedWorkJSONRequestBody = ProviderAccountQueuedWorkCancellationInput
+
+// VerifyProviderAccountAuthorizationJSONRequestBody defines body for VerifyProviderAccountAuthorization for application/json ContentType.
+type VerifyProviderAccountAuthorizationJSONRequestBody VerifyProviderAccountAuthorizationJSONBody
 
 // CopyRoleImageConfigurationJSONRequestBody defines body for CopyRoleImageConfiguration for application/json ContentType.
 type CopyRoleImageConfigurationJSONRequestBody = RoleImageConfigurationCopyInput
@@ -27162,6 +28046,12 @@ type ServerInterface interface {
 	// Прочитать безопасную историю доступных доставок проекта
 	// (GET /api/v1/projects/{projectRef}/interaction-deliveries)
 	ListInteractionDeliveries(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params ListInteractionDeliveriesParams)
+	// Прочитать исходящую подписку Mattermost выбранной аудитории
+	// (GET /api/v1/projects/{projectRef}/mattermost-subscription)
+	GetMattermostSubscription(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params GetMattermostSubscriptionParams)
+	// Настроить, проверить тестовым сообщением или отключить исходящую подписку Mattermost
+	// (PUT /api/v1/projects/{projectRef}/mattermost-subscription)
+	ConfigureMattermostSubscription(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params ConfigureMattermostSubscriptionParams)
 
 	// (GET /api/v1/projects/{projectRef}/members)
 	ListProjectMemberships(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params ListProjectMembershipsParams)
@@ -27346,6 +28236,15 @@ type ServerInterface interface {
 	// (PUT /api/v1/provider-accounts/{providerAccountRef}/enabled)
 	SetProviderAccountEnabled(w http.ResponseWriter, r *http.Request, providerAccountRef ProviderAccountRef, params SetProviderAccountEnabledParams)
 
+	// (GET /api/v1/provider-accounts/{providerAccountRef}/model-offers)
+	ListProviderModelOffers(w http.ResponseWriter, r *http.Request, providerAccountRef ProviderAccountRef)
+
+	// (POST /api/v1/provider-accounts/{providerAccountRef}/model-offers)
+	CreateProviderModelOffer(w http.ResponseWriter, r *http.Request, providerAccountRef ProviderAccountRef, params CreateProviderModelOfferParams)
+
+	// (PATCH /api/v1/provider-accounts/{providerAccountRef}/model-offers/{offerRef})
+	UpdateProviderModelOffer(w http.ResponseWriter, r *http.Request, providerAccountRef ProviderAccountRef, offerRef string, params UpdateProviderModelOfferParams)
+
 	// (POST /api/v1/provider-accounts/{providerAccountRef}/queued-work/cancellation)
 	CancelProviderAccountQueuedWork(w http.ResponseWriter, r *http.Request, providerAccountRef ProviderAccountRef, params CancelProviderAccountQueuedWorkParams)
 
@@ -27435,6 +28334,9 @@ type ServerInterface interface {
 
 	// (POST /api/v1/runs/{runRef}/messages/{messageRef}/cancel)
 	CancelWorkMessage(w http.ResponseWriter, r *http.Request, runRef RunRef, messageRef OpaqueRef, params CancelWorkMessageParams)
+
+	// (GET /api/v1/runs/{runRef}/model-inputs)
+	GetRunModelInputs(w http.ResponseWriter, r *http.Request, runRef RunRef, params GetRunModelInputsParams)
 
 	// (GET /api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-captures)
 	ListManagedKubernetesCaptures(w http.ResponseWriter, r *http.Request, runRef RunRef, nodeRef OpaqueRef, params ListManagedKubernetesCapturesParams)
@@ -47502,6 +48404,19 @@ func (siw *ServerInterfaceWrapper) ListInteractionDeliveries(w http.ResponseWrit
 		return
 	}
 
+	// ------------- Optional query parameter "provider" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "provider", r.URL.Query(), &params.Provider, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "provider"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "pageSize" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "pageSize", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
@@ -47530,6 +48445,169 @@ func (siw *ServerInterfaceWrapper) ListInteractionDeliveries(w http.ResponseWrit
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListInteractionDeliveries(w, r, projectRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMattermostSubscription operation middleware
+func (siw *ServerInterfaceWrapper) GetMattermostSubscription(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetMattermostSubscriptionParams
+
+	// ------------- Optional query parameter "audience" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "audience", r.URL.Query(), &params.Audience, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "audience"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "audience", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMattermostSubscription(w, r, projectRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ConfigureMattermostSubscription operation middleware
+func (siw *ServerInterfaceWrapper) ConfigureMattermostSubscription(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ConfigureMattermostSubscriptionParams
+
+	// ------------- Optional query parameter "audience" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "audience", r.URL.Query(), &params.Audience, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "audience"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "audience", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatchOptional
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConfigureMattermostSubscription(w, r, projectRef, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -53288,6 +54366,236 @@ func (siw *ServerInterfaceWrapper) SetProviderAccountEnabled(w http.ResponseWrit
 	handler.ServeHTTP(w, r)
 }
 
+// ListProviderModelOffers operation middleware
+func (siw *ServerInterfaceWrapper) ListProviderModelOffers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "providerAccountRef" -------------
+	var providerAccountRef ProviderAccountRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "providerAccountRef", r.PathValue("providerAccountRef"), &providerAccountRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "providerAccountRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProviderModelOffers(w, r, providerAccountRef)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateProviderModelOffer operation middleware
+func (siw *ServerInterfaceWrapper) CreateProviderModelOffer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "providerAccountRef" -------------
+	var providerAccountRef ProviderAccountRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "providerAccountRef", r.PathValue("providerAccountRef"), &providerAccountRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "providerAccountRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateProviderModelOfferParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateProviderModelOffer(w, r, providerAccountRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateProviderModelOffer operation middleware
+func (siw *ServerInterfaceWrapper) UpdateProviderModelOffer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "providerAccountRef" -------------
+	var providerAccountRef ProviderAccountRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "providerAccountRef", r.PathValue("providerAccountRef"), &providerAccountRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "providerAccountRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "offerRef" -------------
+	var offerRef string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "offerRef", r.PathValue("offerRef"), &offerRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offerRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateProviderModelOfferParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateProviderModelOffer(w, r, providerAccountRef, offerRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CancelProviderAccountQueuedWork operation middleware
 func (siw *ServerInterfaceWrapper) CancelProviderAccountQueuedWork(w http.ResponseWriter, r *http.Request) {
 
@@ -56004,6 +57312,93 @@ func (siw *ServerInterfaceWrapper) CancelWorkMessage(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CancelWorkMessage(w, r, runRef, messageRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRunModelInputs operation middleware
+func (siw *ServerInterfaceWrapper) GetRunModelInputs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "runRef" -------------
+	var runRef RunRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "runRef", r.PathValue("runRef"), &runRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "runRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetRunModelInputsParams
+
+	// ------------- Optional query parameter "requestRef" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "requestRef", r.URL.Query(), &params.RequestRef, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "requestRef"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "requestRef", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "partIndex" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "partIndex", r.URL.Query(), &params.PartIndex, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "partIndex"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "partIndex", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "formed" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "formed", r.URL.Query(), &params.Formed, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "formed"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "formed", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRunModelInputs(w, r, runRef, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -63322,6 +64717,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/attachment-sets", wrapper.CreateAttachmentSetDraft)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/projects/{projectRef}/icon", wrapper.SetProjectIcon)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/interaction-deliveries", wrapper.ListInteractionDeliveries)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/mattermost-subscription", wrapper.GetMattermostSubscription)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/projects/{projectRef}/mattermost-subscription", wrapper.ConfigureMattermostSubscription)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/members", wrapper.ListProjectMemberships)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/members", wrapper.AddProjectMembership)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/projects/{projectRef}/members/{membershipRef}", wrapper.RemoveProjectMembership)
@@ -63383,6 +64780,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/provider-accounts/{providerAccountRef}/device-authorization", wrapper.StartProviderAccountDeviceAuthorization)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/provider-accounts/{providerAccountRef}/device-reauthorizations", wrapper.ReauthorizeProviderAccountDeviceCode)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/provider-accounts/{providerAccountRef}/enabled", wrapper.SetProviderAccountEnabled)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/provider-accounts/{providerAccountRef}/model-offers", wrapper.ListProviderModelOffers)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/provider-accounts/{providerAccountRef}/model-offers", wrapper.CreateProviderModelOffer)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/provider-accounts/{providerAccountRef}/model-offers/{offerRef}", wrapper.UpdateProviderModelOffer)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/provider-accounts/{providerAccountRef}/queued-work/cancellation", wrapper.CancelProviderAccountQueuedWork)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/provider-accounts/{providerAccountRef}/revocation", wrapper.RevokeProviderAccount)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/provider-accounts/{providerAccountRef}/verification", wrapper.VerifyProviderAccountAuthorization)
@@ -63413,6 +64813,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/runs/{runRef}/messages", wrapper.SendWorkMessage)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/runs/{runRef}/messages/attachment-preflight", wrapper.PreflightWorkMessageAttachments)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/runs/{runRef}/messages/{messageRef}/cancel", wrapper.CancelWorkMessage)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/model-inputs", wrapper.GetRunModelInputs)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-captures", wrapper.ListManagedKubernetesCaptures)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-stream-inputs", wrapper.ListManagedKubernetesStreamInputs)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-tools", wrapper.ListManagedKubernetesTools)

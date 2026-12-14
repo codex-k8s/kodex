@@ -147,8 +147,8 @@ func (client *Client) executeV2Turn(ctx context.Context, sessionID, location str
 }
 
 // v2Message captures the fields used for delivery, successful stop and bounded output.
-// It discards file contents, reasoning, credentials and provider error bodies.
-// v2Message содержит нужные поля завершения и вывода без содержимого файлов или ответов провайдера.
+// It discards file contents and reasoning. The private terminal error body only supplies a closed error classification.
+// v2Message исключает файлы и рассуждения. Закрытое тело ошибки используется только для классификации.
 type v2Message struct {
 	ID      string `json:"id"`
 	Type    string `json:"type"`
@@ -159,7 +159,10 @@ type v2Message struct {
 		Completed int64 `json:"completed"`
 	} `json:"time"`
 	Error *struct {
-		Status int `json:"status"`
+		Status   int `json:"status"`
+		Response *struct {
+			Body string `json:"body"`
+		} `json:"response"`
 	} `json:"error"`
 	Content []struct {
 		Type string `json:"type"`
@@ -200,6 +203,9 @@ func (client *Client) ReadV2Final(ctx context.Context, sessionID, messageID stri
 	case "interrupted":
 		return "", ErrTurnInterrupted
 	default:
+		if idle.Outcome == "failed" && idle.Error != nil && idle.Error.Response != nil && isProviderQuotaFailure(idle.Error.Response.Body) {
+			return "", ErrQuotaExceeded
+		}
 		return "", ErrUnavailable
 	}
 	final, err := client.latestV2Message(ctx, path, "assistant")
@@ -224,6 +230,20 @@ func (client *Client) ReadV2Final(ctx context.Context, sessionID, messageID stri
 		return "", ErrProtocol
 	}
 	return text.String(), nil
+}
+
+// isProviderQuotaFailure recognizes the OpenAI wire error in a bounded JSON document, including a failed SSE request with HTTP 200.
+// isProviderQuotaFailure распознаёт код OpenAI в ограниченном JSON, включая отказ внутри потока SSE с HTTP 200.
+func isProviderQuotaFailure(body string) bool {
+	if len(body) == 0 || len(body) > 64<<10 {
+		return false
+	}
+	var failure struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	return decodeNativeJSON([]byte(body), &failure) == nil && failure.Error.Type == "insufficient_quota"
 }
 
 // latestV2Message retrieves exactly one newest bounded native record of the requested kind.

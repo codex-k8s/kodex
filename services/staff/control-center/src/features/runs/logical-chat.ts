@@ -70,7 +70,7 @@ export async function readLogicalChat(
     executions.push(
       ...(await Promise.all(
         rootRefs.map((ref) =>
-          readExecutionHistory(
+          readChatExecutionHistory(
             ref,
             work.projectRef,
             organizationRef,
@@ -85,7 +85,7 @@ export async function readLogicalChat(
   return { work, executions };
 }
 
-async function readExecutionHistory(
+export async function readChatExecutionHistory(
   ref: string,
   projectRef: string | undefined,
   organizationRef: string,

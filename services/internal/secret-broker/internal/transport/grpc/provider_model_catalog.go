@@ -99,7 +99,7 @@ func (server *Server) ObserveProviderModelCatalog(ctx context.Context, request *
 	method := providercredential.CatalogMethodAPIKey
 	descriptor := request.GetCredential()
 	exact := kubernetesstore.ProviderCredentialDescriptor{SecretName: descriptor.GetSecretName(), SecretUID: descriptor.GetSecretUid(), SecretResourceVersion: descriptor.GetSecretResourceVersion(), ContentSHA256: descriptor.GetContentSha256()}
-	result, err := server.providerCredentials.ObserveModelCatalogForDefinition(ctx, request.GetAccountRef(), exact, method, request.GetProviderDefinitionKey())
+	result, err := server.providerCredentials.ObserveProviderModels(ctx, request.GetAccountRef(), exact, method, request.GetProviderDefinitionKey(), request.GetProbeModelId(), request.GetProbeConfigurationSha256())
 
 	if ctx.Err() != nil {
 		return nil, status.FromContextError(ctx.Err()).Err()
@@ -116,11 +116,16 @@ func (server *Server) ObserveProviderModelCatalog(ctx context.Context, request *
 		response.Failure = cp.ProviderModelCatalogFailure_PROVIDER_MODEL_CATALOG_FAILURE_NONE
 		if result.Source == providercredential.CatalogRemoteAPI {
 			response.Source = cp.ProviderModelCatalogSource_PROVIDER_MODEL_CATALOG_SOURCE_REMOTE_API
+		} else if result.Source == providercredential.CatalogModelProbe {
+			response.Source = cp.ProviderModelCatalogSource_PROVIDER_MODEL_CATALOG_SOURCE_MODEL_PROBE
 		} else {
 			return nil, status.Error(codes.Unavailable, "provider catalog source is invalid")
 		}
 		for _, model := range result.Models {
-			response.Models = append(response.Models, &cp.ProviderModelCatalogRecord{Id: model.ID, DefaultReasoningEffort: model.DefaultReasoningEffort, ReasoningEfforts: append([]string(nil), model.ReasoningEfforts...), IsDefault: model.IsDefault})
+			response.Models = append(response.Models, &cp.ProviderModelCatalogRecord{
+				Id: model.ID, DefaultReasoningEffort: model.DefaultReasoningEffort, ReasoningEfforts: append([]string(nil), model.ReasoningEfforts...),
+				IsDefault: model.IsDefault, ReasoningQualificationSha256: model.ReasoningQualificationSHA256,
+			})
 		}
 	case providercredential.CatalogFailureUnavailable:
 		response.Failure = cp.ProviderModelCatalogFailure_PROVIDER_MODEL_CATALOG_FAILURE_UNAVAILABLE
@@ -178,6 +183,10 @@ func validCatalogRequest(request *cp.ObserveProviderModelCatalogRequest) bool {
 		}
 	}
 	descriptor := request.GetCredential()
+	modelID, digest := request.GetProbeModelId(), request.GetProbeConfigurationSha256()
+	if (modelID == "") != (digest == "") || modelID != "" && (len(modelID) > 128 || !validProjectionSHA256(digest)) {
+		return false
+	}
 	return descriptor != nil && len(descriptor.ProtoReflect().GetUnknown()) == 0 && descriptor.GetSecretName() != "" && descriptor.GetSecretUid() != "" && descriptor.GetSecretResourceVersion() != "" && validProjectionSHA256(descriptor.GetContentSha256()) &&
 		request.GetExpiresAt() != nil && request.GetExpiresAt().CheckValid() == nil &&
 		request.GetAuthorizationMethod() == cp.ProviderAuthorizationMethod_PROVIDER_AUTHORIZATION_METHOD_API_KEY &&

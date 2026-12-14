@@ -308,6 +308,37 @@ class Tests(unittest.TestCase):
                 else:bad['spec']['restartPolicy']='Always'
                 self.assertIsNone(delivery.retained_initialization_lease(bad))
 
+    def test_retained_initialization_uses_sandbox_teardown_after_failed_first_init(self):
+        pod = retained_initialization_pod()
+        expected = pod['metadata']['annotations']['runtime.kodex.dev/lease-ref']
+        pod['spec']['nodeName'] = 'synthetic-node'
+        status = pod['status']
+        status.update(podIP='192.0.2.23', podIPs=[{'ip': '192.0.2.23'}])
+        sandbox = next(c for c in status['conditions'] if c['type'] == 'PodReadyToStartContainers')
+        failed = status['initContainerStatuses'][0]['state']['terminated']
+        failed['exitCode'] = 1
+        sandbox['lastTransitionTime'] = '2026-10-28T15:00:02Z'
+        self.assertEqual(delivery.retained_initialization_lease(pod), expected)
+
+        for change in ('initial-condition', 'no-transition', 'not-deleting', 'init-succeeded', 'both-started'):
+            with self.subTest(change=change):
+                candidate = copy.deepcopy(pod)
+                current = candidate['status']
+                sandbox = next(c for c in current['conditions'] if c['type'] == 'PodReadyToStartContainers')
+                if change == 'initial-condition':
+                    sandbox['lastTransitionTime'] = '2026-10-28T14:59:59Z'
+                elif change == 'no-transition':
+                    sandbox.pop('lastTransitionTime')
+                elif change == 'not-deleting':
+                    candidate['metadata'].pop('deletionTimestamp')
+                elif change == 'init-succeeded':
+                    current['initContainerStatuses'][0]['state']['terminated']['exitCode'] = 0
+                else:
+                    first, second = current['initContainerStatuses']
+                    second['containerID'] = first['containerID']
+                    second['state'] = copy.deepcopy(first['state'])
+                self.assertIsNone(delivery.retained_initialization_lease(candidate))
+
     def test_retained_initialization_is_verified_before_plan_and_during_fenced_apply(self):
         before,target=self.reconciliation()
         pod=retained_initialization_pod()

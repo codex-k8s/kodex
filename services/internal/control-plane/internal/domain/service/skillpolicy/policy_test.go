@@ -5,21 +5,46 @@ import (
 	"testing"
 )
 
-// TestValidatePaths checks supported documentation/assets and exact SKILL.md casing, rejecting
-// absent/duplicate manifest, traversal, hidden paths, case collisions and active/script
-// extensions.
-// TestValidatePaths проверяет допустимые документацию и assets и точный регистр SKILL.md с отказом
-// отсутствующему либо повторному manifest, traversal, hidden путям, коллизиям регистра и
-// active/script расширениям.
+// TestValidatePaths checks documentation, assets and Bash sources under the exact scripts directory,
+// rejecting alternate roots, traversal, hidden paths, case collisions and unsupported file types.
+// TestValidatePaths проверяет документацию, файлы и исходники Bash в точном каталоге scripts,
+// отклоняя другие корни, traversal, скрытые пути, коллизии регистра и неподдерживаемые типы.
 func TestValidatePaths(t *testing.T) {
-	for _, paths := range [][]string{{"SKILL.md"}, {"SKILL.md", "references/design.md", "assets/icon.png"}} {
+	for _, paths := range [][]string{{"SKILL.md"}, {"SKILL.md", "references/design.md", "assets/icon.png"},
+		{"SKILL.md", "scripts/run.sh", "scripts/helpers/report.SH"}} {
 		if err := ValidatePaths(paths); err != nil {
 			t.Fatalf("valid paths rejected: %v", err)
 		}
 	}
-	for _, paths := range [][]string{nil, {"notes.md"}, {"skill.md"}, {"SKILL.md", "SKILL.md"}, {"SKILL.md", "../secret.txt"}, {"SKILL.md", "/secret.txt"}, {"SKILL.md", "a/../secret.txt"}, {"SKILL.md", ".git/config"}, {"SKILL.md", "a\\file.txt"}, {"SKILL.md", "run.sh"}, {"SKILL.md", "page.html"}, {"SKILL.md", "a.txt", "A.txt"}, {"SKILL.md", " folder/a.txt"}, {"SKILL.md", "a\x00.txt"}} {
+	for _, paths := range [][]string{nil, {"notes.md"}, {"skill.md"}, {"SKILL.md", "SKILL.md"}, {"SKILL.md", "../secret.txt"}, {"SKILL.md", "/secret.txt"}, {"SKILL.md", "a/../secret.txt"}, {"SKILL.md", ".git/config"}, {"SKILL.md", "a\\file.txt"}, {"SKILL.md", "page.html"}, {"SKILL.md", "a.txt", "A.txt"}, {"SKILL.md", " folder/a.txt"}, {"SKILL.md", "a\x00.txt"},
+		{"SKILL.md", "run.sh"}, {"SKILL.md", "Scripts/run.sh"}, {"SKILL.md", "assets/scripts/run.sh"},
+		{"SKILL.md", "scripts/../run.sh"}, {"SKILL.md", "scripts/.hidden/run.sh"}, {"SKILL.md", "scripts//run.sh"},
+		{"SKILL.md", "scripts/run.sh", "scripts/RUN.SH"}, {"SKILL.md", "scripts/run.py"},
+		{"SKILL.md", "scripts/sub.sh", "scripts/sub.sh/child.sh"}, {"SKILL.md", "scripts/Sub.sh/child.sh", "scripts/sub.sh"}} {
 		if ValidatePaths(paths) == nil {
 			t.Fatalf("unsafe paths accepted: %q", paths)
+		}
+	}
+}
+
+// TestValidateBashSource checks the byte limit, UTF-8 and quarantine for a source submitted under
+// scripts, including clean non-text artifacts supplied under a script name.
+// TestValidateBashSource проверяет размер, UTF-8 и карантин исходника в scripts, включая чистые
+// нетекстовые артефакты, переданные под именем скрипта.
+func TestValidateBashSource(t *testing.T) {
+	valid := []byte("# Отчёт\nprintf '%s\\n' 'ok'\n")
+	for _, source := range [][]byte{valid, []byte(strings.Repeat("#", MaximumBashSourceBytes))} {
+		if err := ValidateBashSource("scripts/nested/report.SH", source); err != nil {
+			t.Fatalf("valid source rejected: %v", err)
+		}
+	}
+	for _, source := range [][]byte{
+		[]byte("#!/usr/bin/env bash\nprintf 'ok\\n'\n"), []byte("\ufeff#!/bin/bash\n"), []byte("MZ source"), []byte("\x7fELF source"),
+		[]byte("printf '\xff'\n"), []byte("text\x00tail"), []byte("%PDF-1.4\n%%EOF\n"),
+		[]byte("\x89PNG\r\n\x1a\n"), []byte(strings.Repeat("#", MaximumBashSourceBytes+1)),
+	} {
+		if ValidateBashSource("scripts/report.sh", source) == nil {
+			t.Fatalf("unsupported source accepted: %.120q", source)
 		}
 	}
 }

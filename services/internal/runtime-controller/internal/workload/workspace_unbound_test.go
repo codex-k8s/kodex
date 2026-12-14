@@ -15,7 +15,7 @@ import (
 // TestWorkspaceUnboundStopRequiresExactTerminalNeverStartedProof проверяет actual qualified
 // Pod producer и отказ active/later init, missing status, node replacement и changed identity.
 func TestWorkspaceUnboundStopRequiresExactTerminalNeverStartedProof(t *testing.T) {
-	for _, variant := range []string{"unstarted", "first-failed", "active", "later-init", "missing-status", "node-replaced", "node-unready", "foreign-pod", "old-start", "node-lost", "restart", "command", "environment", "mount", "lifecycle", "image-id"} {
+	for _, variant := range []string{"unstarted", "first-failed", "synthetic-first-exit", "active", "later-init", "missing-status", "node-replaced", "node-unready", "foreign-pod", "old-start", "node-lost", "restart", "command", "environment", "mount", "lifecycle", "image-id"} {
 		t.Run(variant, func(t *testing.T) {
 			manager, client, input, pod := workspaceStoragePodFixture(t)
 			created := metav1.NewTime(time.Unix(1000, 0))
@@ -36,10 +36,13 @@ func TestWorkspaceUnboundStopRequiresExactTerminalNeverStartedProof(t *testing.T
 			}
 			node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: pod.Spec.NodeName, UID: "40000000-0000-4000-8000-000000000001", CreationTimestamp: metav1.NewTime(time.Unix(500, 0))}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}}
 			switch variant {
-			case "first-failed":
-				pod.Status.InitContainerStatuses[0].State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, FinishedAt: deleted}}
-				pod.Status.InitContainerStatuses[0].ContainerID = "containerd://synthetic"
+			case "first-failed", "synthetic-first-exit":
+				pod.Status.InitContainerStatuses[0] = stoppedWorkspaceContainerFixture(pod.Spec.InitContainers[0].Name)
 				pod.Status.InitContainerStatuses[0].ImageID = input.ImageReference
+				pod.Status.InitContainerStatuses[0].State.Terminated.ExitCode = 1
+				if variant == "synthetic-first-exit" {
+					pod.Status.InitContainerStatuses[0].State.Terminated = &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "ContainerStatusUnknown"}
+				}
 			case "command":
 				pod.Spec.InitContainers[0].Command = []string{"/bin/sh"}
 			case "environment":

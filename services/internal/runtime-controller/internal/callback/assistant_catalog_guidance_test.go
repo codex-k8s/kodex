@@ -18,13 +18,13 @@ func TestConfigurationCatalogGuidanceMatchesContext(t *testing.T) {
 		operations               []string
 		reads                    []string
 	}{
-		{name: "absent context", reads: []string{"AGENT_RUNTIME_CONFIGURATION", "WORKFLOW_METADATA"}, schemaDigest: "4798c89a63028ee3d8f2f45911d844bd0fb8441a52a4af691a18d55a44bbcb13"},
-		{name: "RUN", kind: "RUN", reads: []string{"AGENT_RUNTIME_CONFIGURATION", "WORKFLOW_METADATA"}, schemaDigest: "1de378f92cbcb33b532a94d1cfa14b5c03e549ab75d2c71a2f32d3bce1c3a168"},
-		{name: "WORKFLOW", kind: "WORKFLOW", operations: []string{"UPDATE_WORKFLOW"}, reads: []string{"WORKFLOW_CONFIGURATION", "AGENT_RUNTIME_CONFIGURATION", "WORKFLOW_METADATA"}, schemaDigest: "972ffbb80c92b78c3e9a9c0ee37ed00dde28210a12c821d0c6c045e99daa3a9f"},
-		{name: "AGENT update", kind: "AGENT", operations: []string{"UPDATE_AGENT"}, reads: []string{"AGENT_CONFIGURATION", "AGENT_RUNTIME_CONFIGURATION", "WORKFLOW_METADATA"}, schemaDigest: "3eb1feab8659b175f53f04af4942929286f0638cf4cc376a3bab83a893aa1a8c"},
-		{name: "AGENT instruction", kind: "AGENT", operations: []string{"CREATE_INSTRUCTION_DRAFT"}, reads: []string{"AGENT_CONFIGURATION", "AGENT_RUNTIME_CONFIGURATION", "WORKFLOW_METADATA"}, schemaDigest: "3eb1feab8659b175f53f04af4942929286f0638cf4cc376a3bab83a893aa1a8c"},
-		{name: "WORKFLOW revoked", kind: "WORKFLOW", reads: []string{"AGENT_RUNTIME_CONFIGURATION", "WORKFLOW_METADATA"}, schemaDigest: "1de378f92cbcb33b532a94d1cfa14b5c03e549ab75d2c71a2f32d3bce1c3a168"},
-		{name: "AGENT revoked", kind: "AGENT", reads: []string{"AGENT_RUNTIME_CONFIGURATION", "WORKFLOW_METADATA"}, schemaDigest: "1de378f92cbcb33b532a94d1cfa14b5c03e549ab75d2c71a2f32d3bce1c3a168"},
+		{name: "absent context", reads: []string{"AGENT_RUNTIME_CONFIGURATION", "WORKFLOW_METADATA"}, schemaDigest: "b3348132faaa5ea140363183a7cd27f2c5387ab063bfb4327aab0c667e7dfd27"},
+		{name: "RUN", kind: "RUN", reads: []string{"AGENT_RUNTIME_CONFIGURATION", "WORKFLOW_METADATA"}, schemaDigest: "a8016e66f939749409589b7fa1ba77d503b6d316a9876366f490e4edb2d03c50"},
+		{name: "WORKFLOW", kind: "WORKFLOW", operations: []string{"UPDATE_WORKFLOW"}, reads: []string{"WORKFLOW_CONFIGURATION", "AGENT_RUNTIME_CONFIGURATION", "WORKFLOW_METADATA"}, schemaDigest: "bb9ad3fce4a46bde86e86aa30a3ea9a61baf250af26e62383d3acd78175fdae9"},
+		{name: "AGENT update", kind: "AGENT", operations: []string{"UPDATE_AGENT"}, reads: []string{"AGENT_CONFIGURATION", "AGENT_RUNTIME_CONFIGURATION", "WORKFLOW_METADATA"}, schemaDigest: "76b75e71c52e08760e2db56630ab9c0f1ecde0b4abd78ca76dac440f780ae7d5"},
+		{name: "AGENT instruction", kind: "AGENT", operations: []string{"CREATE_INSTRUCTION_DRAFT"}, reads: []string{"AGENT_CONFIGURATION", "AGENT_RUNTIME_CONFIGURATION", "WORKFLOW_METADATA"}, schemaDigest: "76b75e71c52e08760e2db56630ab9c0f1ecde0b4abd78ca76dac440f780ae7d5"},
+		{name: "WORKFLOW revoked", kind: "WORKFLOW", reads: []string{"AGENT_RUNTIME_CONFIGURATION", "WORKFLOW_METADATA"}, schemaDigest: "a8016e66f939749409589b7fa1ba77d503b6d316a9876366f490e4edb2d03c50"},
+		{name: "AGENT revoked", kind: "AGENT", reads: []string{"AGENT_RUNTIME_CONFIGURATION", "WORKFLOW_METADATA"}, schemaDigest: "a8016e66f939749409589b7fa1ba77d503b6d316a9876366f490e4edb2d03c50"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			input := runtimecontract.RunnerInput{AssistantScope: runtimecontract.AssistantScopeProject, AgentRef: "agt_helper123", ProjectRef: "prj_project123"}

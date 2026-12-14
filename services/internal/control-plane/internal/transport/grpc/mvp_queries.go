@@ -8,6 +8,7 @@ import (
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/providerfinancewire"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/modelcatalog"
 	scheduleservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/schedule"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -101,8 +102,8 @@ func (server *Server) GetProviderAccount(ctx context.Context, request *controlpl
 	})
 }
 
-// castProviderDefinition projects provider availability/readiness and ordered authorization-method/model catalogs through distinct typed casters, without probing the provider or selecting an eligible account.
-// castProviderDefinition отображает доступность и готовность провайдера и упорядоченные каталоги способов авторизации и моделей через разные типизированные преобразователи без проверки провайдера или выбора подходящего аккаунта.
+// castProviderDefinition projects availability, catalogs, and the registration fingerprint for the active exact profile without probing the provider or selecting an account.
+// castProviderDefinition отображает доступность, каталоги и отпечаток заявки для действующего точного профиля без запроса к провайдеру или выбора аккаунта.
 func castProviderDefinition(value entity.ProviderDefinition) *controlplanev1.ProviderDefinition {
 	result := &controlplanev1.ProviderDefinition{
 		Key: value.Key, Name: value.Name, Description: value.Description, ModelIds: value.ModelIDs,
@@ -114,6 +115,10 @@ func castProviderDefinition(value entity.ProviderDefinition) *controlplanev1.Pro
 		result.SourceRevision = profile.SourceRevision
 		result.EngineVersion = profile.EngineVersion
 		result.RuntimePolicies = castModelExecutionPolicies(*profile)
+		result.ModelProbeAvailable = value.Available && profile.DefinitionKey() == value.Key && profile.ModelProbeLimitField() != ""
+		if value.Available && profile.DefinitionKey() == value.Key {
+			result.RegistrationSha256 = modelcatalog.RegistrationSHA256(*profile)
+		}
 	}
 	for _, method := range value.AuthorizationMethods {
 		result.AuthorizationMethods = append(result.AuthorizationMethods, providerAuthorizationMethod(method))

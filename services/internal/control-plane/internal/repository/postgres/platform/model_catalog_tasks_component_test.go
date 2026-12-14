@@ -14,6 +14,21 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/providercredentialclient"
 )
 
+const (
+	// bootstrapCatalogPagingModel is an installed synthetic model used to force a second effective catalog page.
+	// bootstrapCatalogPagingModel — установленная синтетическая модель для проверки второй страницы доступного каталога.
+	bootstrapCatalogPagingModel = "catalog-page-fixture"
+	// uninstalledObservedModel appears in fixture observations and has no installed execution route.
+	// uninstalledObservedModel присутствует в тестовых наблюдениях без установленного маршрута исполнения.
+	uninstalledObservedModel = "future-model"
+)
+
+// queryUninstalledCatalogObservation confirms that the raw exact task receipt retained the uninstalled model.
+// queryUninstalledCatalogObservation проверяет сохранение неподключённой модели в исходной квитанции точной задачи.
+//
+//go:embed testdata/sql/model_catalog_uninstalled_raw_readback.sql
+var queryUninstalledCatalogObservation string
+
 // queryCatalogFixtureExpiredTask embeds creation of an already expired CLAIMED task from the exact
 // fixture tenant/account current credential. It arranges a negative proof/completion case without
 // issuing provider authority or contacting the provider.
@@ -133,7 +148,8 @@ func testCatalogOwnerProbe(t *testing.T, ctx context.Context, repository *Reposi
 	if _, err := repository.ResolveProviderModelCatalogProof(ctx, wrong); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("foreign digest: %v", err)
 	}
-	observation := platformrepo.ProviderModelCatalogObservation{AccountRef: task.AccountRef, CredentialRef: task.CredentialRef, Source: "REMOTE_API", Failure: "NONE", ObservedAt: time.Now(), Models: []platformrepo.ProviderModelCatalogRecord{{ID: "gpt-5", DefaultReasoningEffort: "high", ReasoningEfforts: []string{"low", "medium", "high"}}, {ID: "future-model", DefaultReasoningEffort: "adaptive", ReasoningEfforts: []string{"adaptive"}}, {ID: "non-reasoning"}}}
+	observation := platformrepo.ProviderModelCatalogObservation{AccountRef: task.AccountRef, CredentialRef: task.CredentialRef,
+		Source: "REMOTE_API", Failure: "NONE", ObservedAt: time.Now(), Models: fixtureObservedCatalogModels(repository, task.ProviderDefinitionKey, false)}
 	if task.AuthorizationMethod != "API_KEY" {
 		t.Fatal("retired catalog method claimed")
 	}
@@ -158,12 +174,17 @@ func testCatalogOwnerProbe(t *testing.T, ctx context.Context, repository *Reposi
 	defer func() { _ = tx.Rollback(ctx) }()
 	catalog, err := readModelCatalogTx(ctx, tx, scope{organizationID: task.OrganizationID}, task.ProviderDefinitionKey, task.AccountRef)
 	if err != nil || catalog.Total != 3 || catalog.Status == nil || catalog.Status.State != "READY" || catalog.Status.ObservedAt == nil {
-		t.Fatalf("account catalog readback: %+v %v", catalog, err)
+		t.Fatalf("account effective catalog readback: total=%d error=%v", catalog.Total, err)
 	}
-	for _, model := range catalog.Models {
-		if !model.Available {
-			t.Fatalf("observed model unavailable: %+v", model)
+	for index, expected := range []string{bootstrapCatalogPagingModel, "gpt-5", "non-reasoning"} {
+		model := catalog.Models[index]
+		if model.ID != expected || !model.Available || len(model.EligibleProviderAccountRefs) != 1 || model.EligibleProviderAccountRefs[0] != task.AccountRef {
+			t.Fatal("an installed model lost its exact provider account eligibility")
 		}
+	}
+	var rawRetained bool
+	if err := tx.QueryRow(ctx, queryUninstalledCatalogObservation, task.OrganizationID, task.Ref, uninstalledObservedModel).Scan(&rawRetained); err != nil || !rawRetained {
+		t.Fatal("the raw observation discarded the uninstalled model", err)
 	}
 	observation.Models[0].DefaultReasoningEffort = "low"
 	if err := repository.CompleteProviderModelCatalogTask(ctx, task, observation); !errors.Is(err, errs.ErrConflict) {
@@ -217,11 +238,8 @@ func seedObservedCatalogFixture(t *testing.T, ctx context.Context, repository *R
 			t.Fatal("retired catalog method claimed")
 		}
 		source := "REMOTE_API"
-		observation := platformrepo.ProviderModelCatalogObservation{AccountRef: task.AccountRef, CredentialRef: task.CredentialRef, Source: source, Failure: "NONE", ObservedAt: time.Now(), Models: []platformrepo.ProviderModelCatalogRecord{
-			{ID: "gpt-5", DefaultReasoningEffort: "high", ReasoningEfforts: []string{"low", "medium", "high"}, IsDefault: true},
-			{ID: "future-model", DefaultReasoningEffort: "adaptive", ReasoningEfforts: []string{"adaptive"}},
-			{ID: "non-reasoning"},
-		}}
+		observation := platformrepo.ProviderModelCatalogObservation{AccountRef: task.AccountRef, CredentialRef: task.CredentialRef,
+			Source: source, Failure: "NONE", ObservedAt: time.Now(), Models: fixtureObservedCatalogModels(repository, task.ProviderDefinitionKey, true)}
 		for _, mutate := range mutations {
 			mutate(&observation)
 		}
@@ -229,4 +247,22 @@ func seedObservedCatalogFixture(t *testing.T, ctx context.Context, repository *R
 			t.Fatal(err)
 		}
 	}
+}
+
+// fixtureObservedCatalogModels keeps the provider's raw model observation separate from installation eligibility.
+// Only the dedicated Bootstrap profile adds the additional installed model used for cursor assertions.
+// fixtureObservedCatalogModels сохраняет исходное наблюдение отдельно от допуска установленного профиля.
+// Дополнительная модель для проверки курсоров добавляется только в отдельном профиле Bootstrap.
+func fixtureObservedCatalogModels(repository *Repository, definitionKey string, withDefault bool) []platformrepo.ProviderModelCatalogRecord {
+	models := []platformrepo.ProviderModelCatalogRecord{
+		{ID: "gpt-5", DefaultReasoningEffort: "high", ReasoningEfforts: []string{"low", "medium", "high"}, IsDefault: withDefault},
+		{ID: uninstalledObservedModel, DefaultReasoningEffort: "adaptive", ReasoningEfforts: []string{"adaptive"}},
+		{ID: "non-reasoning"},
+	}
+	if config := repository.configuredModelProvider(definitionKey); config != nil {
+		if _, present := config.Model(bootstrapCatalogPagingModel); present {
+			models = append(models, platformrepo.ProviderModelCatalogRecord{ID: bootstrapCatalogPagingModel})
+		}
+	}
+	return models
 }

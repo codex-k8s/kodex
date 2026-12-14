@@ -17,10 +17,4 @@ WHERE session.organization_id = $1::uuid
     WHERE account.id = session.provider_account_id AND account.organization_id = session.organization_id
       AND (account.personal_owner_subject_id IS NULL OR account.personal_owner_subject_id = NULLIF($6, '')::uuid)
   )
-  AND NOT EXISTS (
-    SELECT 1
-    FROM control_plane.session_turns AS active_turn
-    WHERE active_turn.session_id = session.id
-      AND active_turn.state IN ('QUEUED', 'RUNNING')
-  )
 FOR UPDATE

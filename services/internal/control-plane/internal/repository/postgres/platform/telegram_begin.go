@@ -37,6 +37,9 @@ func (repository *Repository) BeginInteractionDelivery(ctx context.Context, p va
 	if p.CallerWorkload != "interaction-gateway" || p.Permission != "platform.interactions.deliveries.begin" {
 		return result, errs.ErrForbidden
 	}
+	if input.MattermostNotification != nil {
+		return repository.beginMattermostNotification(ctx, p, input)
+	}
 	current, tx, err := repository.beginScopedTransaction(ctx, p, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
 		return result, err

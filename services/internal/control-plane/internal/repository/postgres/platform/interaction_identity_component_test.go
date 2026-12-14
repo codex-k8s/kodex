@@ -169,4 +169,7 @@ WHERE run.organization_id=$1::uuid AND run.ref=$2 ORDER BY node.id LIMIT 1 RETUR
 	}
 	_ = tx.Rollback(ctx)
 	testInteractionDeliveryApproval(t, ctx, repository, pool, owner, connectionRef, ackRunRef)
+	t.Run("mattermost_notifications", func(t *testing.T) {
+		testMattermostNotificationSubscriptions(t, ctx, repository, service, owner, connectionRef, ackRunRef)
+	})
 }

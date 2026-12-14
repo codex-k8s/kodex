@@ -59,11 +59,15 @@ type ModelProviderConfiguration struct {
 // ModelProviderModel задаёт разрешённый alias и консервативные пределы запросов владельца установки.
 // Эти пределы не доказывают возможности upstream, квоту или размер контекста модели.
 type ModelProviderModel struct {
-	ID                  string              `json:"id"`
-	ContextWindowTokens int                 `json:"context_window_tokens"`
-	MaximumOutputTokens int                 `json:"maximum_output_tokens"`
-	CachePolicy         *ModelCachePolicy   `json:"cache_policy,omitempty"`
-	ContextPolicy       *ModelContextPolicy `json:"context_policy,omitempty"`
+	ID                  string                      `json:"id"`
+	ContextWindowTokens int                         `json:"context_window_tokens"`
+	MaximumOutputTokens int                         `json:"maximum_output_tokens"`
+	CachePolicy         *ModelCachePolicy           `json:"cache_policy,omitempty"`
+	ContextPolicy       *ModelContextPolicy         `json:"context_policy,omitempty"`
+	ReasoningEffort     *ModelReasoningEffortPolicy `json:"reasoning_effort,omitempty"`
+	// ThinkingBudgetTokens fixes manual Messages thinking for this model within its output limit.
+	// ThinkingBudgetTokens закрепляет ручной бюджет рассуждений Messages для модели в пределах её вывода.
+	ThinkingBudgetTokens *int32 `json:"thinking_budget_tokens,omitempty"`
 }
 
 // ModelProviderRoute is the small nonsecret transport projection carried in a signed proxy grant.
@@ -129,6 +133,12 @@ func (config ModelProviderConfiguration) Validate() error {
 			return ErrModelProviderConfiguration
 		}
 		if model.CachePolicy != nil && model.CachePolicy.validate() != nil {
+			return ErrModelProviderConfiguration
+		}
+		if model.ReasoningEffort != nil && !model.ReasoningEffort.validFor(config.API) {
+			return ErrModelProviderConfiguration
+		}
+		if budget := model.ThinkingBudgetTokens; budget != nil && !validMessagesThinkingBudget(config.API, model.MaximumOutputTokens, *budget) {
 			return ErrModelProviderConfiguration
 		}
 		models[model.ID] = true
@@ -342,21 +352,30 @@ func ValidateOpenCodeOverlay(raw string) error {
 	return nil
 }
 
-// ValidateRuntimePreferences binds an owner-selected effort to an exact model and qualified API. Catalog eligibility and fresh authorization remain separate owner checks; this method never infers remote model capabilities.
-// ValidateRuntimePreferences связывает выбранную владельцем степень рассуждений с точной моделью и проверенным API. Каталог и свежие полномочия проверяет владелец отдельно; возможности удалённой модели не выводятся из этого метода.
+// ValidateRuntimePreferences binds the selected effort or budget to the exact installed model and protocol. Catalog and account authority remain owner checks.
+// ValidateRuntimePreferences связывает выбранную степень или бюджет с точной моделью установки и протоколом. Каталог и полномочия аккаунта проверяет владелец.
 func (config ModelProviderConfiguration) ValidateRuntimePreferences(model, overlay, effort, mode string) error {
 	if config.Validate() != nil || ValidateOpenCodeOverlay(overlay) != nil || ValidateEffectiveReasoningEffort(overlay, effort, mode) != nil {
 		return ErrModelProviderConfiguration
 	}
-	if _, found := config.Model(model); !found {
+	selected, found := config.Model(model)
+	if !found {
 		return ErrModelProviderConfiguration
 	}
-	selected, _ := config.Model(model)
 	if _, err := selected.ResolveRuntimeContext(overlay); err != nil {
 		return err
 	}
 	if _, err := config.ResolveRuntimeModelCache(model, overlay); err != nil {
 		return err
+	}
+	if _, err := config.ResolveRuntimeThinkingBudget(model, overlay); err != nil {
+		return err
+	}
+	if selected.ReasoningEffort != nil {
+		if !selected.ReasoningEffort.Allows(effort) {
+			return ErrModelProviderConfiguration
+		}
+		return nil
 	}
 	if effort == "" {
 		return nil

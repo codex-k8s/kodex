@@ -41,6 +41,18 @@ const chatPinsFixtureVersion int64 = 20261209000600
 // workMessageCancelFixtureVersion выбирает схему с отдельной причиной неопределённой отмены.
 const workMessageCancelFixtureVersion int64 = 20261209000700
 
+// runtimeInspectionFixtureVersion pins the complete runtime diagnostics, provider offers and Mattermost schema.
+// runtimeInspectionFixtureVersion закрепляет полную схему диагностики, предложений моделей и Mattermost.
+const runtimeInspectionFixtureVersion int64 = 20261209001000
+
+// providerModelProbeFixtureVersion selects the schema that admits account-scoped execution evidence.
+// providerModelProbeFixtureVersion выбирает схему с подтверждением исполнения модели для конкретного аккаунта.
+const providerModelProbeFixtureVersion int64 = 20261209001100
+
+// queuedWorkflowInitialStepFixtureVersion pins the schema for first-step materialization while the root is queued.
+// queuedWorkflowInitialStepFixtureVersion закрепляет схему первого назначения шага при корне в очереди.
+const queuedWorkflowInitialStepFixtureVersion int64 = 20261210000100
+
 // imagePurgeCatalogPinJSON stores the exact catalog and history of the image-preparation predecessor.
 // imagePurgeCatalogPinJSON хранит точные каталог и историю предшествующей схемы подготовки образа.
 //
@@ -77,6 +89,24 @@ var chatPinsCatalogPinJSON []byte
 //go:embed testdata/work_message_cancel_workspace_catalog.json
 var workMessageCancelCatalogPinJSON []byte
 
+// runtimeInspectionCatalogPinJSON validates the exact installation under both backup privilege profiles.
+// runtimeInspectionCatalogPinJSON проверяет точную установку для двух профилей резервного копирования.
+//
+//go:embed testdata/runtime_inspection_catalog.json
+var runtimeInspectionCatalogPinJSON []byte
+
+// providerModelProbeCatalogPinJSON binds the new probe schema to both backup privilege profiles.
+// providerModelProbeCatalogPinJSON связывает схему проверки моделей с обоими профилями резервного копирования.
+//
+//go:embed testdata/provider_model_probe_catalog.json
+var providerModelProbeCatalogPinJSON []byte
+
+// queuedWorkflowInitialStepCatalogPinJSON binds the new function body to the exact schemas with and without backup access.
+// queuedWorkflowInitialStepCatalogPinJSON закрепляет новое тело функции в точных схемах с правами и без прав резервного копирования.
+//
+//go:embed testdata/workflow_queued_initial_step_catalog.json
+var queuedWorkflowInitialStepCatalogPinJSON []byte
+
 // queryCurrentWorkspaceHistoryDigest reads the ordered Goose history identity without changing catalogue or owner state.
 // queryCurrentWorkspaceHistoryDigest читает отпечаток упорядоченной истории Goose без изменения каталога или состояния владельца.
 //
@@ -110,6 +140,12 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 		raw = chatPinsCatalogPinJSON
 	case workMessageCancelFixtureVersion:
 		raw = workMessageCancelCatalogPinJSON
+	case runtimeInspectionFixtureVersion:
+		raw = runtimeInspectionCatalogPinJSON
+	case providerModelProbeFixtureVersion:
+		raw = providerModelProbeCatalogPinJSON
+	case queuedWorkflowInitialStepFixtureVersion:
+		raw = queuedWorkflowInitialStepCatalogPinJSON
 	default:
 		t.Fatal("workspace catalog fixture version is unknown")
 	}
@@ -133,7 +169,9 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 func usesWorkspaceReleaseCatalog(version int64) bool {
 	return version == workflowFileProvenanceFixtureVersion || version == runtimeImagePurgeFixtureVersion ||
 		version == workflowConfluenceFixtureVersion || version == chatDeliveryFixtureVersion ||
-		version == chatResumeFixtureVersion || version == chatPinsFixtureVersion || version == workMessageCancelFixtureVersion
+		version == chatResumeFixtureVersion || version == chatPinsFixtureVersion || version == workMessageCancelFixtureVersion ||
+		version == runtimeInspectionFixtureVersion || version == providerModelProbeFixtureVersion ||
+		version == queuedWorkflowInitialStepFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.
@@ -318,11 +356,12 @@ func workspaceComponentSchemaVersion(t *testing.T, ctx context.Context, conn *pg
 	if err := conn.QueryRow(ctx, "SELECT max(version_id) FROM public.goose_db_version WHERE is_applied").Scan(&version); err != nil {
 		t.Fatal("read disposable workspace schema")
 	}
+	if usesWorkspaceReleaseCatalog(version) {
+		return version
+	}
 	switch version {
 	case 20261027000100, 20261028000100, 20261029000100, 20261029000200, 20261029000300, 20261030000100,
-		20261105000100, 20261106000100, 20261107000100, 20261108000100, 20261109000100, 20261110000100, 20261110000200, 20261111000100, 20261111000200, 20261112000100, 20261113000100,
-		workflowFileProvenanceFixtureVersion, runtimeImagePurgeFixtureVersion, workflowConfluenceFixtureVersion,
-		chatDeliveryFixtureVersion, chatResumeFixtureVersion, chatPinsFixtureVersion:
+		20261105000100, 20261106000100, 20261107000100, 20261108000100, 20261109000100, 20261110000100, 20261110000200, 20261111000100, 20261111000200, 20261112000100, 20261113000100:
 	default:
 		t.Fatal("unregistered disposable workspace schema")
 	}

@@ -81,6 +81,26 @@ class CatalogRefreshTest(unittest.TestCase):
                 self.refresh(raw, 'b' * 40, output)
             self.assertEqual(previous, (output / 'snapshot.json.gz').read_bytes())
 
+    def test_base_prices_keep_zero_cache_duration_and_subscription_separate(self):
+        fixture = self.fixture()
+        model = fixture['fixture']['models']['same']
+        model['cost'] = {'text': {'input': {'price': 0, 'cache': {'read': 0.125, 'write': {'5m': 1.25, '1h': 2}}},
+                                  'output': {'price': 8, 'overrides': [{'when': {'context': {'gt': 100000}}, 'price': 12}]}}}
+        model['limit']['input'] = 4096
+        model['capabilities'] = {'structured_output': False, 'reasoning': {'supported': True, 'budget': {'min': -1, 'max': 512}}}
+        fixture['zai-coding-plan'] = {**fixture['fixture'], 'id': 'zai-coding-plan'}
+        rates, plan = [record['details'] for record in CATALOG.project(json.dumps(fixture).encode())]
+        self.assertEqual(rates['pricing_kind'], 'CONDITIONAL')
+        self.assertEqual(rates['input_tokens'], 4096)
+        self.assertNotIn('reasoning_budget_min', rates)
+        self.assertEqual(rates['reasoning_budget_max'], 512)
+        self.assertEqual(rates['structured_output'], 'UNSUPPORTED')
+        self.assertEqual(rates['stream_usage'], 'UNKNOWN')
+        self.assertEqual([(t['direction'], t.get('ttl'), t['amount']) for t in rates['tariffs']],
+                         [('INPUT', None, '0'), ('CACHE_READ', None, '0.125'), ('CACHE_WRITE', '1h', '2'),
+                          ('CACHE_WRITE', '5m', '1.25'), ('OUTPUT', None, '8')])
+        self.assertEqual((plan['pricing_kind'], plan['tariffs']), ('SUBSCRIPTION', []))
+
     def test_projection_expansion_fails_before_replacing_any_asset(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)

@@ -249,16 +249,20 @@ func readModelCatalogTx(ctx context.Context, tx pgx.Tx, current scope, definitio
 	positions := map[string]int{}
 	conflicts := map[string]bool{}
 	for rows.Next() {
-		var key, ref, blocker, source string
+		var key, ref, blocker, source, configurationDigest string
 		var raw []byte
 		var status entity.ModelCatalogStatus
-		if rows.Scan(&key, &ref, &raw, &blocker, &status.State, &status.ObservedAt, &status.ExpiresAt, &status.Source, &status.Failure, &source) != nil {
+		var qualifiedModels []string
+		if rows.Scan(&key, &ref, &raw, &blocker, &status.State, &status.ObservedAt, &status.ExpiresAt, &status.Source, &status.Failure, &source, &configurationDigest, &qualifiedModels) != nil {
 			return entity.ModelCatalog{}, errs.ErrUnavailable
+		}
+		if len(sources) == 4096 || len(raw) > 131072 || len(source) > 1048576 {
+			return entity.ModelCatalog{}, errs.ErrUnavailable
+		}
+		if len(qualifiedModels) > 0 {
+			source += "\x00" + configurationDigest
 		}
 		sources = append(sources, source)
-		if len(sources) > 4096 || len(raw) > 131072 || len(source) > 1048576 {
-			return entity.ModelCatalog{}, errs.ErrUnavailable
-		}
 		if accountRef != "" {
 			result.Status = &status
 		}
@@ -267,12 +271,23 @@ func readModelCatalogTx(ctx context.Context, tx pgx.Tx, current scope, definitio
 			return entity.ModelCatalog{}, errs.ErrUnavailable
 		}
 		for _, record := range records {
+			explicit := slices.Contains(qualifiedModels, record.ID)
+			qualified := record.ReasoningQualificationSHA256 != "" && record.ReasoningQualificationSHA256 == configurationDigest
+			if (explicit && !qualified) || (!explicit && record.ReasoningQualificationSHA256 != "") {
+				if status.State == "READY" {
+					status.State = "PENDING"
+				}
+				continue
+			}
 			modelKey := key + "\x00" + record.ID
 			position, exists := positions[modelKey]
 			if !exists {
 				position = len(result.Models)
 				positions[modelKey] = position
-				result.Models = append(result.Models, entity.ModelCapability{ID: record.ID, ProviderDefinitionKey: key, DefaultReasoningEffort: record.DefaultReasoningEffort, ReasoningEfforts: append([]string{}, record.ReasoningEfforts...), IsDefault: record.IsDefault})
+				result.Models = append(result.Models, entity.ModelCapability{
+					ID: record.ID, ProviderDefinitionKey: key, DefaultReasoningEffort: record.DefaultReasoningEffort, ReasoningEfforts: append([]string{}, record.ReasoningEfforts...),
+					IsDefault: record.IsDefault, ReasoningQualificationSHA256: record.ReasoningQualificationSHA256,
+				})
 			}
 			item := &result.Models[position]
 			if item.DefaultReasoningEffort != record.DefaultReasoningEffort || !slices.Equal(item.ReasoningEfforts, record.ReasoningEfforts) {

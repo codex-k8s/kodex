@@ -12,12 +12,9 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/textproto"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/codex-k8s/kodex/libs/go/dnsresolver"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
@@ -197,6 +194,17 @@ func providerDiscoveryBodyFailure(err error) string {
 	return "IO"
 }
 
+// modelPOSTUpstreamOutcome reports TLS failures from the observed handshake, including TLS timeouts.
+// A caller cancellation retains its own classification.
+// modelPOSTUpstreamOutcome выделяет ошибки наблюдаемого TLS-рукопожатия, включая истечение его срока.
+// Отмена вызывающей стороны сохраняет свой класс.
+func modelPOSTUpstreamOutcome(err error, tlsFailed bool) string {
+	if tlsFailed && !errors.Is(err, context.Canceled) {
+		return "upstream_tls"
+	}
+	return "upstream_" + strings.ToLower(providerDiscoveryFailure(err, false))
+}
+
 // proxyResponseNeedsChunked selects HTTP/1.1 chunking only when an eligible response body has unknown length.
 // proxyResponseNeedsChunked выбирает HTTP/1.1 chunked лишь для допустимого тела неизвестной длины.
 func proxyResponseNeedsChunked(response *http.Response, method string) bool {
@@ -249,31 +257,40 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 	}
 	route := providerDiscoveryRoute(request, target, access)
 	responsesDiagnostic := newProviderResponsesDiagnostic(request, target, access)
-	if !proxyRequestAllowed(request, target, access) {
+	if !proxyRequestAllowed(request, target, access) || access.WebRead != nil && requests.Buffered() != 0 {
 		responsesDiagnostic.policy(false, providerResponsesPolicyFailure(request, target, access))
 		if route != "" {
 			log.Printf(runtimeProxyProviderDiscoveryLog, route, "POLICY", "DENIED", "NONE", "NONE")
 		}
-		_ = request.Body.Close()
+		if access.WebRead == nil {
+			_ = request.Body.Close()
+		}
 		writeProxyError(connection, http.StatusForbidden, limits)
 		server.metrics.Connection("rejected", "proxy", "policy")
 		return
 	}
+	websocket := hasWebSocketUpgrade(request.Header)
+	modelPOST := access.WebRead == nil && !websocket && request.Method == http.MethodPost && request.URL.RawPath == "" &&
+		access.ProviderAllowsRequest(target.Hostname, request.URL.Path, request.Method)
 	upstream := upstreamRequest(request, target)
 	upstreamContext, cancelUpstream := context.WithCancelCause(server.context)
 	defer cancelUpstream(nil)
+	if access.WebRead != nil {
+		readContext, cancelRead := context.WithDeadline(upstreamContext, time.UnixMilli(access.WebRead.ExpiresAtUnixMilli))
+		defer cancelRead()
+		upstreamContext = readContext
+	}
 	upstream = upstream.WithContext(upstreamContext)
 	var tlsFailed atomic.Bool
 	if route != "" {
 		log.Printf(runtimeProxyProviderDiscoveryLog, route, "POLICY", "ALLOWED", "NONE", "NONE")
 	}
 	responsesDiagnostic.policy(true, "NONE")
-	if route != "" || responsesDiagnostic.enabled() {
+	if modelPOST || route != "" || responsesDiagnostic.enabled() {
 		upstream = upstream.WithContext(httptrace.WithClientTrace(upstream.Context(), &httptrace.ClientTrace{
 			TLSHandshakeDone: func(_ tls.ConnectionState, err error) { tlsFailed.Store(err != nil) },
 		}))
 	}
-	websocket := hasWebSocketUpgrade(request.Header)
 	transport := server.proxyTransportForAccess(target, limits, access)
 	// RFC 6455 Upgrade требует HTTP/1.1, а не HTTP/2 extended CONNECT.
 	transport.ForceAttemptHTTP2 = !websocket
@@ -284,6 +301,9 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 	}
 	response, roundTripErr := transport.RoundTrip(upstream)
 	if roundTripErr != nil {
+		if modelPOST {
+			server.metrics.ModelPOST(modelPOSTUpstreamOutcome(roundTripErr, tlsFailed.Load()), "NONE")
+		}
 		responsesDiagnostic.upstream(0, roundTripErr, tlsFailed.Load())
 		if route != "" {
 			log.Printf(runtimeProxyProviderDiscoveryLog, route, "UPSTREAM", "FAILED", "NONE", providerDiscoveryFailure(roundTripErr, tlsFailed.Load()))
@@ -299,6 +319,9 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 	}
 	if response.StatusCode == http.StatusSwitchingProtocols {
 		if !websocket || !validWebSocketResponse(response, request) {
+			if modelPOST {
+				server.metrics.ModelPOST("proxy_protocol", providerDiscoveryStatusClass(response.StatusCode))
+			}
 			responsesDiagnostic.upgrade("REJECTED", response.StatusCode)
 			_ = response.Body.Close()
 			writeProxyError(connection, http.StatusBadGateway, limits)
@@ -330,6 +353,9 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 	}
 	writeErr := writeProxyHTTPResponse(connection, response, limits, upstreamContext, cancelUpstream)
 	if writeErr != nil {
+		if modelPOST {
+			server.metrics.ModelPOST("proxy_"+strings.ToLower(providerDiscoveryBodyFailure(writeErr)), providerDiscoveryStatusClass(response.StatusCode))
+		}
 		responsesDiagnostic.body(response.StatusCode, writeErr)
 		if capture != nil {
 			capture.clear()
@@ -353,6 +379,9 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 		capture.clear()
 	}
 	_ = response.Body.Close()
+	if modelPOST {
+		server.metrics.ModelPOST("forwarded", providerDiscoveryStatusClass(response.StatusCode))
+	}
 	responsesDiagnostic.body(response.StatusCode, nil)
 	if route != "" {
 		log.Printf(runtimeProxyProviderDiscoveryLog, route, "UPSTREAM_BODY", "COMPLETED", providerDiscoveryStatusClass(response.StatusCode), "NONE")
@@ -408,6 +437,9 @@ func proxyRequestAllowed(request *http.Request, target connect.Target, access ru
 	if request == nil || request.Method == http.MethodConnect || request.URL == nil || request.URL.IsAbs() || request.RequestURI == "" {
 		return false
 	}
+	if access.WebRead != nil {
+		return exactWebReadRequestAllowed(request, target, *access.WebRead)
+	}
 	host := request.Host
 	if host == "" {
 		host = request.URL.Host
@@ -428,39 +460,32 @@ func proxyRequestAllowed(request *http.Request, target connect.Target, access ru
 	if request.URL.RawPath == "" && access.ProviderAllowsRequest(host, request.URL.Path, request.Method) {
 		return true
 	}
-	return runtimecontract.RuntimeWebAccessAllowsRequest(access.WebAccess, host, request.Method) && validProxyWebPath(request.URL)
+	return runtimecontract.RuntimeWebAccessAllowsRequest(access.WebAccess, host, request.Method) && runtimecontract.RuntimeProxyWebPathAllowed(request.URL)
 }
 
-// validProxyWebPath rejects ambiguous or nested escapes while preserving the original upstream path.
-// validProxyWebPath отклоняет неоднозначные и вложенные escape, сохраняя исходный путь для upstream.
-// User WebAccess authorizes host and method, not a path or provider authority.
-// Пользовательский WebAccess разрешает host и method, но не путь и не полномочия провайдера.
-func validProxyWebPath(target *url.URL) bool {
-	if target.Opaque != "" || target.Host != "" || target.User != nil || target.Fragment != "" {
+// exactWebReadRequestAllowed applies the short signed target scope after TLS and before DNS or upstream I/O.
+// exactWebReadRequestAllowed применяет короткий подписанный допуск после TLS и до DNS или обращения к upstream.
+func exactWebReadRequestAllowed(request *http.Request, target connect.Target, grant runtimecontract.RuntimeWebReadGrant) bool {
+	endpoint, ok := grant.TargetAt(time.Now())
+	if !ok || target.Port != 443 || target.Hostname != endpoint.Hostname() ||
+		!strings.EqualFold(request.Host, endpoint.Host) && !strings.EqualFold(request.Host, endpoint.Host+":443") ||
+		request.Method != http.MethodGet || request.RequestURI != endpoint.RequestURI() ||
+		request.URL.RequestURI() != request.RequestURI || !runtimecontract.RuntimeProxyWebPathAllowed(request.URL) ||
+		request.ContentLength != 0 || request.Body != nil && request.Body != http.NoBody ||
+		len(request.TransferEncoding) != 0 || len(request.Trailer) != 0 {
 		return false
 	}
-	escaped := target.EscapedPath()
-	decoded, err := url.PathUnescape(escaped)
-	if err != nil || decoded != target.Path || target.RawPath != "" && escaped != target.RawPath ||
-		!strings.HasPrefix(decoded, "/") || strings.HasPrefix(decoded, "//") || !utf8.ValidString(decoded) {
-		return false
-	}
-	for _, character := range decoded {
-		if unicode.IsControl(character) || character == '\\' {
+	for key, values := range request.Header {
+		switch strings.ToLower(key) {
+		case "authorization", "cookie", "cookie2", "proxy-authorization", "upgrade", "expect", "trailer", "transfer-encoding":
 			return false
-		}
-	}
-	for _, segment := range strings.Split(decoded, "/") {
-		if segment == "." || segment == ".." {
-			return false
-		}
-	}
-	// Литерал % допустим, но вложенный escape не должен получить второй смысл
-	// у upstream decoder. Запрет действует и для канонического пустого RawPath.
-	for index := 0; index+2 < len(decoded); index++ {
-		if decoded[index] == '%' {
-			if _, err := url.PathUnescape(decoded[index : index+3]); err == nil {
-				return false
+		case "connection":
+			for _, value := range values {
+				for _, token := range strings.Split(value, ",") {
+					if strings.EqualFold(strings.TrimSpace(token), "upgrade") {
+						return false
+					}
+				}
 			}
 		}
 	}
@@ -511,7 +536,11 @@ func (server *Server) proxyTransportForAccess(target connect.Target, limits poli
 				if !access.ProviderAccess || !access.ModelProvider.AllowsHost(target.Hostname) || target.Port != 443 {
 					return nil, proxyUpstreamDialFailure
 				}
-				return server.dialModelProvider(ctx, *access.ModelProvider, duration(limits.DialTimeoutMilliseconds))
+				connection, err := server.dialModelProvider(ctx, *access.ModelProvider, duration(limits.DialTimeoutMilliseconds))
+				if err != nil {
+					return nil, proxyUpstreamDialFailure
+				}
+				return connection, nil
 			}
 			snapshot, err := server.resolver.Resolve(ctx, target.Hostname)
 			if err != nil || dnsresolver.ValidateAddresses(snapshot.Addresses) != nil || !time.Now().Before(snapshot.ExpiresAt) {

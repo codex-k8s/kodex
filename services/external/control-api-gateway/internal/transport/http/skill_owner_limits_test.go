@@ -28,7 +28,13 @@ func TestSkillOwnerPathAndDescriptionLimits(t *testing.T) {
 		{"dotfile", "references/.hidden.md", false},
 		{"space", "references/ hidden.md", false},
 		{"space-directory", "references /data.md", false},
-		{"script", "scripts/run.sh", false},
+		{"script", "scripts/run.sh", true},
+		{"nested script uppercase extension", "scripts/nested/run.SH", true},
+		{"script outside scripts", "references/run.sh", false},
+		{"root script", "run.sh", false},
+		{"wrong case scripts directory", "Scripts/run.sh", false},
+		{"script traversal", "scripts/../run.sh", false},
+		{"hidden script", "scripts/.hidden/run.sh", false},
 		{"html", "references/page.html", false},
 		{"archive", "data.zip", false},
 	} {
@@ -58,13 +64,13 @@ func TestSkillOwnerPathAndDescriptionLimits(t *testing.T) {
 }
 
 // TestSkillOwnerRejectsIncompleteOrAliasedFilesBeforeRPC checks absent manifest, empty bundles,
-// case-aliased paths and executable scripts fail before skill revision save RPC.
+// case-aliased paths and scripts outside the approved directory fail before skill revision save RPC.
 // TestSkillOwnerRejectsIncompleteOrAliasedFilesBeforeRPC проверяет отказ отсутствующему manifest,
-// пустым наборам, путям с совпадением без учёта регистра и исполняемым скриптам до RPC сохранения
-// ревизии навыка.
+// пустым наборам, путям с совпадением без учёта регистра и скриптам вне разрешённого каталога
+// до RPC сохранения ревизии навыка.
 func TestSkillOwnerRejectsIncompleteOrAliasedFilesBeforeRPC(t *testing.T) {
 	for _, paths := range [][]string{
-		{}, {"references/notes.md"}, {"SKILL.md", "references/Notes.md", "references/notes.md"}, {"SKILL.md", "scripts/run.sh"},
+		{}, {"references/notes.md"}, {"SKILL.md", "references/Notes.md", "references/notes.md"}, {"SKILL.md", "references/run.sh"}, {"SKILL.md", "scripts/../run.sh"},
 	} {
 		input := generated.SkillBundleSpecification{Name: "Fixture", Description: "Fixture", Files: []generated.SkillBundleFileInput{}}
 		for _, path := range paths {
@@ -83,20 +89,24 @@ func TestSkillOwnerRejectsIncompleteOrAliasedFilesBeforeRPC(t *testing.T) {
 	}
 }
 
-// TestSkillOwnerResponseFileSizeLimits checks inclusive thirty-two MiB per-file and sixty-four MiB
-// aggregate limits on projected owner skill revision files.
-// TestSkillOwnerResponseFileSizeLimits проверяет включительные лимиты тридцать два MiB на файл и
-// шестьдесят четыре MiB суммарно у файлов проекции ревизии навыка владельца.
+// TestSkillOwnerResponseFileSizeLimits checks inclusive general file, aggregate bundle and Bash
+// source limits on projected owner revision files.
+// TestSkillOwnerResponseFileSizeLimits проверяет включительные лимиты файла, набора и исходника Bash
+// в проекции ревизии навыка владельца.
 func TestSkillOwnerResponseFileSizeLimits(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		sizes []int64
+		path  string
 		valid bool
 	}{
-		{"per-file", []int64{32 << 20}, true},
-		{"per-file-overflow", []int64{(32 << 20) + 1}, false},
-		{"total", []int64{32 << 20, 32 << 20}, true},
-		{"total-overflow", []int64{32 << 20, 32 << 20, 1}, false},
+		{"per-file", []int64{32 << 20}, "SKILL.md", true},
+		{"per-file-overflow", []int64{(32 << 20) + 1}, "SKILL.md", false},
+		{"total", []int64{32 << 20, 32 << 20}, "SKILL.md", true},
+		{"total-overflow", []int64{32 << 20, 32 << 20, 1}, "SKILL.md", false},
+		{"bash-file", []int64{256 << 10}, "scripts/check.sh", true},
+		{"bash-file-overflow", []int64{(256 << 10) + 1}, "scripts/nested/check.SH", false},
+		{"bash-file-outside-scripts", []int64{1}, "references/check.sh", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			skill, _, _ := contextFixtures()
@@ -106,6 +116,7 @@ func TestSkillOwnerResponseFileSizeLimits(t *testing.T) {
 			for i, size := range tc.sizes {
 				item := proto.Clone(file).(*controlplanev1.SkillBundleFile)
 				item.SizeBytes = size
+				item.Path = tc.path
 				if i > 0 {
 					item.Path = strings.Repeat("a", i) + ".md"
 				}

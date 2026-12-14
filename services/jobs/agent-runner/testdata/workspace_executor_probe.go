@@ -47,8 +47,10 @@ func call(client *http.Client, action string, fields map[string]any) (result, er
 	return output, nil
 }
 
-// run checks secret-free execution, filesystem confinement, detached-child cleanup and timeout.
-// run проверяет execution без секретов, filesystem confinement, detached-child cleanup и timeout.
+// run checks script invocation through an approved interpreter, secret-free execution,
+// filesystem confinement, detached-child cleanup and timeout.
+// run проверяет запуск исходника утверждённым интерпретатором, исполнение без секретов,
+// файловую изоляцию, остановку отделившихся процессов и таймаут.
 func run() error {
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", "/run/kodex/workspace/authority/executor.sock")
@@ -66,6 +68,14 @@ func run() error {
 	initialized, err := call(client, "INITIALIZE", map[string]any{"commands": []string{"bash"}})
 	if err != nil || initialized.Status != "READY" {
 		return fmt.Errorf("initialize failed: %v", err)
+	}
+	source, err := call(client, "RUN", map[string]any{"command": "bash", "arguments": []string{"skill-check.sh"}, "directory": "work", "timeout_seconds": 5})
+	if err != nil || source.Status != "SUCCEEDED" || source.Output != "skill-source-result" || source.Truncated {
+		return fmt.Errorf("approved interpreter failed to read the workspace script: %v", err)
+	}
+	_, err = call(client, "RUN", map[string]any{"command": "skill-check.sh", "arguments": []string{}, "directory": "work", "timeout_seconds": 5})
+	if err == nil || err.Error() != "executor HTTP status 409" {
+		return fmt.Errorf("unapproved command did not return the expected denial: %v", err)
 	}
 	checks := []struct {
 		script, status, output string
@@ -88,7 +98,7 @@ func run() error {
 	if err != nil || stopped.Status != "QUIESCENT" {
 		return fmt.Errorf("quiescence failed: %v", err)
 	}
-	fmt.Println("PASS credentials, control socket, detached children, timeout and quiescence")
+	fmt.Println("PASS script source via approved interpreter, credentials, control socket, detached children, timeout and quiescence")
 	return nil
 }
 

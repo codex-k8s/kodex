@@ -211,6 +211,43 @@ func TestRuntimeOverlayNativePreferencesReadPath(t *testing.T) {
 	}
 }
 
+// TestRuntimeOverlayThinkingBudgetReadPath serves only an owner digest with the exact optional integer bounds.
+// TestRuntimeOverlayThinkingBudgetReadPath выдаёт только дайджест владельца с точными ограничениями необязательного целого числа.
+func TestRuntimeOverlayThinkingBudgetReadPath(t *testing.T) {
+	view := runtimeContextFixture()
+	schema := view.OverlaySchema
+	field := &cp.ConfigOverlayField{Key: "model_thinking_budget_tokens", ValueType: "integer", Minimum: 1024, Maximum: 2048, DefaultValue: "2048"}
+	schema.Fields = append(schema.Fields, field)
+	resignRuntimeOverlayFixture(t, schema)
+	client := &contextRPCRecorder{corrupt: func(response proto.Message) {
+		result := response.ProtoReflect()
+		result.Set(result.Descriptor().Fields().ByName("runtime_configuration"), protoreflect.ValueOfMessage(view.ProtoReflect()))
+	}}
+	w := httptest.NewRecorder()
+	contextHandler(client).ServeHTTP(w, managedTestRequest(http.MethodGet, "/api/v1/agents/agt_fixture01/runtime-configuration", ""))
+	var body struct {
+		Schema struct {
+			Fields []generated.ConfigOverlayField `json:"fields"`
+		} `json:"overlaySchema"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.Schema.Fields) != 10 ||
+		!body.Schema.Fields[9].Key.Valid() || body.Schema.Fields[9].Minimum == nil || *body.Schema.Fields[9].Minimum != 1024 ||
+		body.Schema.Fields[9].Maximum == nil || *body.Schema.Fields[9].Maximum != 2048 {
+		t.Fatal("authorized budget bounds were not served")
+	}
+	field.Minimum = 1
+	resignRuntimeOverlayFixture(t, schema)
+	if validOverlaySchema(schema) {
+		t.Fatal("signed but unsafe budget range passed")
+	}
+	field.Minimum = 1024
+	schema.Fields = schema.Fields[1:]
+	resignRuntimeOverlayFixture(t, schema)
+	if validOverlaySchema(schema) {
+		t.Fatal("optional budget replaced a required overlay field")
+	}
+}
+
 // TestRuntimeOverlayNativePreferencesRemainsClosed checks rejection of unknown, missing or repeated
 // schema fields and altered search modes or defaults even after recomputing their digest.
 // TestRuntimeOverlayNativePreferencesRemainsClosed проверяет отказ неизвестным, отсутствующим либо

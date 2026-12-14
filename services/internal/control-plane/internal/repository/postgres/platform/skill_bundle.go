@@ -178,6 +178,9 @@ func (repository *Repository) resolveSkillFiles(ctx context.Context, tx pgx.Tx, 
 		if state != "ACTIVE" || file.SizeBytes < 0 || file.SizeBytes > 32<<20 {
 			return specification, "", errs.ErrConflict
 		}
+		if skillpolicy.IsBashSourcePath(file.Path) && file.SizeBytes > skillpolicy.MaximumBashSourceBytes {
+			return specification, "", errs.ErrInvalid
+		}
 		total += file.SizeBytes
 		if total > 64<<20 {
 			return specification, "", errs.ErrInvalid

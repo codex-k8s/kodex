@@ -44,6 +44,7 @@ func (message RuntimeAgentMessage) Validate() error {
 // RuntimeActivity — закрытое объединение безопасных наблюдений от provider broker.
 type RuntimeActivity struct {
 	ModelMeasurement *ModelMeasurement             `json:"model_measurement,omitempty"`
+	ModelInput       *ModelInputChunk              `json:"model_input,omitempty"`
 	Progress         string                        `json:"progress,omitempty"`
 	Message          *RuntimeAgentMessage          `json:"message,omitempty"`
 	ToolCall         *NativeToolCall               `json:"tool_call,omitempty"`
@@ -55,7 +56,7 @@ type RuntimeActivity struct {
 // Validate требует ровно один вариант события и проверяет его собственный конверт.
 func (activity RuntimeActivity) Validate() error {
 	count := 0
-	for _, present := range []bool{activity.Progress != "", activity.Message != nil, activity.ToolCall != nil, activity.ProviderProcess != nil, activity.Financial != nil, activity.ModelMeasurement != nil} {
+	for _, present := range []bool{activity.Progress != "", activity.Message != nil, activity.ToolCall != nil, activity.ProviderProcess != nil, activity.Financial != nil, activity.ModelMeasurement != nil, activity.ModelInput != nil} {
 		if present {
 			count++
 		}
@@ -71,6 +72,9 @@ func (activity RuntimeActivity) Validate() error {
 	}
 	if activity.ModelMeasurement != nil {
 		return activity.ModelMeasurement.Validate()
+	}
+	if activity.ModelInput != nil {
+		return activity.ModelInput.Validate()
 	}
 	if activity.Financial != nil {
 		return activity.Financial.Validate()

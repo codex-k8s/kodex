@@ -39,10 +39,13 @@ const brokerDeliveryReceipt = "SESSION_DELIVERY_RECEIPT"
 // validBrokerDelivery checks scope and frame bounds before provider code accepts a command.
 // validBrokerDelivery проверяет сессию и пределы пакета до обработки provider.
 func validBrokerDelivery(input model.Input, intent runtimecontract.SessionDeliveryIntent) bool {
+	// Продолжение принимает только owner frames, проверяемые перед wake и каждым запросом
+	// модели. Право на инструменты для работы с файлами берётся отдельно из Capabilities.
+	attachmentInput := slices.Contains(input.Capabilities, runtimecontract.ArtifactCapability) || input.WorkMessagePump
 	if input.SessionRef == "" || intent.SessionRef != input.SessionRef || intent.Revision < 1 ||
 		len(intent.Ref) < 8 || len(intent.Ref) > 128 || len(intent.ClaimToken) < 8 || len(intent.ClaimToken) > 256 ||
 		len(intent.Text) > 64<<10 || !utf8.ValidString(intent.Text) || strings.ContainsRune(intent.Text, 0) ||
-		len(intent.Attachments) > 8 || len(intent.Attachments) > 0 && !slices.Contains(input.Capabilities, runtimecontract.ArtifactCapability) {
+		len(intent.Attachments) > 8 || len(intent.Attachments) > 0 && !attachmentInput {
 		return false
 	}
 	var total int64

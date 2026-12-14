@@ -9,6 +9,12 @@ JOIN LATERAL (
     FROM control_plane.runtime_revisions revision
     JOIN control_plane.runs run ON run.id=revision.run_id
     WHERE revision.session_id=session.id AND revision.organization_id=session.organization_id
+      AND NOT EXISTS (
+          SELECT FROM control_plane.runtime_leases lease
+          WHERE lease.organization_id=revision.organization_id AND lease.runtime_revision_id=revision.id
+              AND lease.node_id=revision.node_id AND lease.generation=revision.generation
+              AND lease.writer_admission='PENDING'
+      )
     ORDER BY revision.created_at DESC, revision.ref DESC LIMIT 1
 ) latest ON true
 WHERE session.organization_id=@organization_id::uuid AND session.ref=@session_ref

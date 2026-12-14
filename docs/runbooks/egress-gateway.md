@@ -4,8 +4,8 @@ title: Регламент эксплуатации Egress Gateway
 type: runbook
 status: approved
 owner: SRE
-version: 1.1.0
-updated: 2026-09-24
+version: 1.2.1
+updated: 2026-12-14
 ---
 
 # Egress Gateway Runbook
@@ -34,6 +34,14 @@ Technical Service
 Эти endpoints доступны только точному monitoring namespace/Pod selector.
 Readback не принимает hostname, policy, destination или credentials от caller.
 
+Для обычного обращения к модели на `8084` сравните изменения
+`kodex_egress_gateway_model_post_outcomes_total` у готовых реплик за окно
+исполнения. `forwarded` с `4XX` или `5XX` показывает, что шлюз передал ответ
+провайдера. `upstream_tls` с `NONE` указывает на сбой TLS до заголовков.
+`proxy_io` с `2XX` указывает на сбой передачи после заголовков. Счётчик
+агрегирует вызовы без идентификаторов. В общем трафике корреляция с одним
+запросом требует отдельного подтверждения по времени или изолированной проверки.
+
 Тот же consumer URL
 `http://egress-gateway.kodex-system.svc.cluster.local:8080` обслуживает
 HTTP CONNECT и узкую compatibility-проверку: только bodyless `GET /readyz` без
@@ -47,6 +55,24 @@ control-plane: набор точных HTTPS origin, проверенных DNS-
 `8083` возвращает `503`, при этом общая готовность Pod и остальные listener
 не зависят от наличия интеграций. Произвольный `CONNECT` вне проекции
 закрыто отклоняется. Проекция не содержит credential values.
+
+## Каталог модельных маршрутов
+
+Установка с модельными маршрутами монтирует отдельный `provider.json` из
+неизменяемого ConfigMap. Одновременно задаются
+`EGRESS_GATEWAY_MODEL_PROVIDER_CONFIGURATION_FILE` и
+`EGRESS_GATEWAY_MODEL_PROVIDER_CONFIGURATION_SHA256`. Некорректный файл
+переводит Egress Gateway в `INVALID` и оставляет доступным технический
+вход для проверки готовности. В установке с отложенным подключением
+модельного провайдера обе переменные отсутствуют.
+
+В `GET /policy` на `9090` поле `digest` относится к базовой политике,
+а `modelProviderCatalogDigest` к проверенным байтам каталога. Сверяйте оба
+значения для каждого обновлённого Pod. Для почтового, интеграционного и
+native-профилей отдельно проверяйте готовность их входов с учётом
+ожидаемого состояния проекции. Перед первым переходом со встроенного
+каталога требуется выпуск новых проекций при смене базового дайджеста.
+[Порядок перехода](../operations/model-offers-2512.md#заявка-на-подключение-собственного-адреса).
 
 ## Alerts и первичная диагностика
 

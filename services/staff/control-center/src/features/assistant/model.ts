@@ -647,6 +647,7 @@ export type FriendlyPlanOperationType =
   | "CREATE_PROJECT"
   | "CREATE_PROJECT_FILE"
   | "CREATE_PROJECT_FILE_REVISION"
+  | "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE"
   | "UPDATE_PROJECT"
   | "CREATE_AGENT"
   | "CREATE_PROJECT_ASSISTANT"
@@ -725,6 +726,17 @@ export function friendlyPlanOperationType(
     parseObject(operation.afterText);
   } catch {
     return undefined;
+  }
+  if (operation.value.type === "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE") {
+    return operation.value.action === "CREATE" &&
+      operation.value.target.kind === "AGENT" &&
+      Boolean(operation.value.target.ref) &&
+      operation.value.target.ref === parameters.agentRef &&
+      typeof parameters.noteTitle === "string" &&
+      typeof parameters.note === "string" &&
+      typeof parameters.retentionUntil === "string"
+      ? operationType
+      : undefined;
   }
   if (operation.value.type === "LAUNCH_RUN") {
     const targetType = parameters.targetType;

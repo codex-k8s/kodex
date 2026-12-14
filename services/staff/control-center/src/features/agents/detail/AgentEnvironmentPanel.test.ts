@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createI18n } from "vue-i18n";
 
 import { defaultRuntimeEnvironmentPolicy } from "@/features/runtime/environment-form";
-import type { RuntimeEnvironmentSet } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  RuntimeEnvironmentSet,
+  RuntimeWebAccess,
+} from "@/shared/api/generated/openapi/types.gen";
 import type { AsyncEntityOption } from "@/shared/ui/async-entity-picker";
 import { runtimePolicyFixture } from "@/test-utils/runtime-policy-fixture";
 import { captureSetupState } from "@/test-utils/setup-harness";
@@ -77,7 +80,9 @@ interface State {
   view: Ref<{ environment: RuntimeEnvironmentSet }>;
   currentEnvironmentLink: Ref<Link | undefined>;
   candidateEnvironmentLink: Readonly<Ref<Link | undefined>>;
+  selectedOption: Readonly<Ref<Option | undefined>>;
   dirty: Readonly<Ref<boolean>>;
+  webReadStatus: Readonly<Ref<{ badge: string; reason: string } | undefined>>;
   loadEnvironmentPage(search: string): Promise<{ items: Option[] }>;
   select(value: string): void;
   selectOption(value: Option): void;
@@ -106,15 +111,91 @@ async function panel(canEdit: boolean): Promise<State> {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  const pinned = environment("env_pinned", [], 1);
-  api.loadAgentRuntime.mockResolvedValue({
-    environment: pinned,
+  api.loadAgentRuntime.mockResolvedValue(
+    agentRuntime(environment("env_pinned", [], 1), 3),
+  );
+});
+
+function agentRuntime(value: RuntimeEnvironmentSet, agentVersion: number) {
+  return {
+    environment: value,
     environmentBinding: {
-      environmentRef: pinned.ref,
-      versionRef: pinned.currentVersion.ref,
+      agentRef: "agt_sales",
+      environmentRef: value.ref,
+      versionRef: value.currentVersion.ref,
     },
-    agentVersion: 3,
-  });
+    agentVersion,
+  };
+}
+
+describe("Условия управляемого веб-чтения", () => {
+  it.each([
+    ["ALLOWLIST_READ_ONLY", ["GET", "HEAD"], true, true, "READY", "limits"],
+    [
+      "ALLOWLIST_READ_ONLY",
+      ["HEAD"],
+      true,
+      true,
+      "DISABLED",
+      "getRuleRequired",
+    ],
+    ["ALLOWLIST_FULL", ["GET"], true, true, "DISABLED", "getRuleRequired"],
+    ["FULL_PUBLIC", [], true, true, "DISABLED", "getRuleRequired"],
+    ["NONE", [], true, true, "DISABLED", "getRuleRequired"],
+    [
+      "ALLOWLIST_READ_ONLY",
+      ["GET"],
+      false,
+      true,
+      "UNAVAILABLE",
+      "environmentUnavailable",
+    ],
+    [
+      "ALLOWLIST_READ_ONLY",
+      ["GET"],
+      true,
+      false,
+      "UNAVAILABLE",
+      "bindingUnavailable",
+    ],
+  ] satisfies Array<
+    [
+      RuntimeWebAccess["mode"],
+      RuntimeWebAccess["rules"][number]["httpMethods"],
+      boolean,
+      boolean,
+      string,
+      string,
+    ]
+  >)(
+    "%s с методами %j, готовность %s и точной привязкой %s",
+    async (mode, httpMethods, ready, exactBinding, badge, reason) => {
+      const current = environment("env_pinned", [], 1);
+      current.ready = ready;
+      current.currentVersion.policy.network.webAccess = {
+        mode,
+        rules: httpMethods.length
+          ? [
+              {
+                domainPattern: "docs.example",
+                protocol: "HTTPS",
+                port: 443,
+                httpMethods,
+              },
+            ]
+          : [],
+      };
+      const view = agentRuntime(current, 3);
+      if (!exactBinding) view.environmentBinding.versionRef = "env_other_1";
+      api.loadAgentRuntime.mockResolvedValue(view);
+      api.loadRuntimeEnvironment.mockResolvedValue(
+        environment("env_pinned", ["OPEN"], 2),
+      );
+      const state = await panel(false);
+
+      expect(state.webReadStatus.value).toEqual({ badge, reason });
+    },
+  );
 });
 
 describe("Переход из окружения агента в редактор", () => {
@@ -137,6 +218,63 @@ describe("Переход из окружения агента в редакто�
       "env_pinned_1",
     );
     expect(state.candidateEnvironmentLink.value).toBeUndefined();
+    expect(state.dirty.value).toBe(false);
+    expect(api.bindRuntimeEnvironment).not.toHaveBeenCalled();
+  });
+
+  it("предлагает готовую ревизию без повторного выбора и обновляет pin только по явной команде", async () => {
+    const head = environment("env_pinned", ["OPEN"]);
+    api.loadRuntimeEnvironment.mockResolvedValue(head);
+    api.bindRuntimeEnvironment.mockResolvedValue(agentRuntime(head, 4));
+    const state = await panel(true);
+
+    expect(state.selectedOption.value?.environment.currentVersion.ref).toBe(
+      "env_pinned_2",
+    );
+    expect(state.view.value.environment.currentVersion.ref).toBe(
+      "env_pinned_1",
+    );
+    expect(state.dirty.value).toBe(true);
+    expect(api.bindRuntimeEnvironment).not.toHaveBeenCalled();
+
+    await state.bind();
+
+    expect(api.bindRuntimeEnvironment).toHaveBeenCalledExactlyOnceWith(
+      "agt_sales",
+      "env_pinned",
+      3,
+    );
+    expect(state.view.value.environment.currentVersion.ref).toBe(
+      "env_pinned_2",
+    );
+    expect(state.dirty.value).toBe(false);
+  });
+
+  it("сохраняет выбор другого окружения, пока приходит ответ об актуальной ревизии", async () => {
+    let receiveHead: (head: RuntimeEnvironmentSet) => void = () => undefined;
+    api.loadRuntimeEnvironment.mockReturnValue(
+      new Promise<RuntimeEnvironmentSet>((resolve) => {
+        receiveHead = resolve;
+      }),
+    );
+    api.searchRuntimeEnvironments.mockResolvedValue({
+      items: [environment("env_candidate", ["OPEN"])],
+    });
+    const state = await panel(true);
+    expect(state.dirty.value).toBe(false);
+    const {
+      items: [option],
+    } = await state.loadEnvironmentPage("candidate");
+    if (!option) throw new Error("Catalog fixture is missing");
+    state.select(option.ref);
+    state.selectOption(option);
+    receiveHead(environment("env_pinned", ["OPEN"]));
+
+    await vi.waitFor(() =>
+      expect(state.currentEnvironmentLink.value).toBeDefined(),
+    );
+    expect(state.selectedOption.value?.ref).toBe("env_candidate");
+    expect(state.dirty.value).toBe(true);
     expect(api.bindRuntimeEnvironment).not.toHaveBeenCalled();
   });
 

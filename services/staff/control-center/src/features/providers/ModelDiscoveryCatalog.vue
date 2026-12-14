@@ -1,7 +1,19 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
+import type { ModelDiscoveryModel } from "@/shared/api/generated/openapi/types.gen";
 import { useModelDiscovery } from "./model-discovery";
+import ModelOfferPricing from "./ModelOfferPricing.vue";
 
+defineProps<{
+  connectEnabled?: boolean;
+  connectPending?: boolean;
+  connectMissing?: boolean;
+  prepareEnabled?: boolean;
+}>();
+const emit = defineEmits<{
+  connect: [key: string];
+  prepare: [model: ModelDiscoveryModel];
+}>();
 const { t } = useI18n();
 const {
   query,
@@ -31,7 +43,6 @@ function opened(event: Event): void {
   <details class="model-discovery" @toggle="opened">
     <summary>{{ t("modelDiscovery.title") }}</summary>
     <p>{{ t("modelDiscovery.notice") }}</p>
-    <p>{{ t("modelDiscovery.zai") }}</p>
     <form class="model-discovery__search" @submit.prevent="search()">
       <label>
         <span>{{ t("modelDiscovery.search") }}</span>
@@ -121,6 +132,9 @@ function opened(event: Event): void {
       </fieldset>
     </form>
     <p v-if="failed" role="alert">{{ t("modelDiscovery.failed") }}</p>
+    <p v-if="connectMissing" role="status">
+      {{ t("modelDiscovery.connectionUnavailable") }}
+    </p>
     <p v-if="loading" role="status">{{ t("modelDiscovery.loading") }}</p>
     <p v-if="loaded && !items.length && !loading">
       {{ t("modelDiscovery.empty") }}
@@ -210,6 +224,39 @@ function opened(event: Event): void {
               )
             }}
           </p>
+          <button
+            v-if="connectEnabled && model.configuredDefinitionKey"
+            class="button"
+            type="button"
+            :disabled="connectPending"
+            @click="emit('connect', model.configuredDefinitionKey)"
+          >
+            {{
+              t("modelDiscovery.connect", {
+                profile: model.configuredDefinitionKey,
+              })
+            }}
+          </button>
+          <button
+            v-if="
+              prepareEnabled &&
+              !model.routeConfigured &&
+              model.type === 'chat' &&
+              model.adapter === 'BUNDLED' &&
+              model.known !== 'REMOVED'
+            "
+            class="button button--secondary"
+            type="button"
+            :aria-label="
+              t('modelDiscovery.prepareProviderFor', {
+                provider: model.providerName,
+                model: model.name,
+              })
+            "
+            @click="emit('prepare', model)"
+          >
+            {{ t("modelDiscovery.prepareProvider") }}
+          </button>
           <dl>
             <template
               v-for="dimension in [
@@ -225,6 +272,77 @@ function opened(event: Event): void {
               <dd>{{ t(`modelDiscovery.statuses.${model[dimension]}`) }}</dd>
             </template>
           </dl>
+          <details v-if="model.details" class="model-discovery__source">
+            <summary>{{ t("modelDiscovery.details") }}</summary>
+            <dl>
+              <dt>{{ t("modelDiscovery.canonicalId") }}</dt>
+              <dd>
+                <code>{{
+                  model.details.canonicalId || t("modelDiscovery.unknown")
+                }}</code>
+              </dd>
+              <dt>{{ t("modelDiscovery.updated") }}</dt>
+              <dd>
+                {{ model.details.lastUpdated || t("modelDiscovery.unknown") }}
+              </dd>
+              <dt>{{ t("modelDiscovery.protocol") }}</dt>
+              <dd>
+                <code>{{
+                  model.details.recommendedApi || t("modelDiscovery.unknown")
+                }}</code>
+              </dd>
+              <dt>{{ t("modelDiscovery.inputTokens") }}</dt>
+              <dd>
+                {{ model.details.inputTokens ?? t("modelDiscovery.unknown") }}
+              </dd>
+              <dt>{{ t("modelDiscovery.structuredOutput") }}</dt>
+              <dd>
+                {{
+                  t(
+                    `modelDiscovery.capabilityStates.${model.details.structuredOutput}`,
+                  )
+                }}
+              </dd>
+              <dt>{{ t("modelDiscovery.streamUsage") }}</dt>
+              <dd>
+                {{
+                  t(
+                    `modelDiscovery.capabilityStates.${model.details.streamUsage}`,
+                  )
+                }}
+              </dd>
+              <dt v-if="model.reasoningEfforts.length">
+                {{ t("modelDiscovery.reasoning") }}
+              </dt>
+              <dd v-if="model.reasoningEfforts.length">
+                {{ model.reasoningEfforts.join(", ") }}
+              </dd>
+              <dt>{{ t("modelDiscovery.reasoningBudget") }}</dt>
+              <dd>
+                {{ model.details.reasoningBudgetMin ?? "—" }} /
+                {{ model.details.reasoningBudgetMax ?? "—" }}
+              </dd>
+              <dt>{{ t("modelDiscovery.generation") }}</dt>
+              <dd>
+                <ul>
+                  <li
+                    v-for="key in ['temperature', 'topP', 'topK'] as const"
+                    :key="key"
+                  >
+                    <code>{{ key }}</code> ·
+                    {{
+                      t(`modelDiscovery.capabilityStates.${model.details[key]}`)
+                    }}
+                  </li>
+                </ul>
+              </dd>
+            </dl>
+            <ModelOfferPricing
+              :pricing-kind="model.details.pricingKind"
+              :currency="model.details.currency"
+              :tariffs="model.details.tariffs"
+            />
+          </details>
         </li>
       </ul>
     </section>

@@ -22,14 +22,19 @@ export interface ModelSelection {
   providerDefinitionKey: string;
   accounts: AccountModelSnapshot[];
 }
+export function accountCatalogCurrent(
+  status: ProviderModelCatalogStatus | undefined,
+  now = Date.now(),
+): boolean {
+  return status?.state === "READY" && Date.parse(status.expiresAt ?? "") > now;
+}
+
 export function accountSnapshotAvailable(
   snapshot: AccountModelSnapshot,
   now = Date.now(),
 ): boolean {
   return (
-    snapshot.catalogStatus.state === "READY" &&
-    Number.isFinite(Date.parse(snapshot.catalogStatus.expiresAt ?? "")) &&
-    Date.parse(snapshot.catalogStatus.expiresAt ?? "") > now &&
+    accountCatalogCurrent(snapshot.catalogStatus, now) &&
     accountModelAvailable(snapshot.model, snapshot.accountRef)
   );
 }

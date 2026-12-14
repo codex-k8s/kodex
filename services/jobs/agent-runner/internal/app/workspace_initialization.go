@@ -8,11 +8,26 @@ import (
 	"syscall"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/codex"
 )
 
 // initializationTerminationPath is a kubelet-owned per-container file outside model workspace.
 // initializationTerminationPath задаёт kubelet-owned файл контейнера вне model workspace.
 const initializationTerminationPath = "/dev/termination-log"
+
+// materializeBoundWorkingDirectory finishes ordinary V2 initialization after the original bytes
+// and context have been verified. A delivery pump uses native parts separately from mounted inputs.
+// materializeBoundWorkingDirectory завершает инициализацию обычного V2-хода после проверки
+// оригиналов и контекста. Ход доставки сообщений использует native parts отдельно от mounts.
+func materializeBoundWorkingDirectory(ctx context.Context, input runtimecontract.RunnerInput) error {
+	if input.WorkspaceStorage == nil || input.WorkMessagePump || !runtimecontract.RuntimeWorkspaceToolsAvailable(input) {
+		return nil
+	}
+	if err := codex.PrepareBoundWorkingDirectory(ctx, input); err != nil {
+		return runtimecontract.InitializationError("WORKSPACE_LAYOUT", initializationFilesystemReason(err), err)
+	}
+	return nil
+}
 
 // initializationFilesystemReason recognizes typed local failures without parsing path/error text.
 // initializationFilesystemReason распознаёт typed local failures без разбора path/error text.

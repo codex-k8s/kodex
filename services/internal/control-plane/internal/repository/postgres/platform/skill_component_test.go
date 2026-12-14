@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
@@ -49,6 +50,15 @@ func testSkillBundleDraft(t *testing.T, ctx context.Context, repository *Reposit
 		}
 		spec.Files = append(spec.Files, entity.SkillBundleFile{Path: path, ArtifactRef: file.Ref, ArtifactRevision: file.Revision})
 	}
+	scriptBody := []byte("# Печатает результат проверки\nprintf '%s\\n' 'ok'\n")
+	script, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: "skill-bash-source"}, platformrepo.ArtifactUpload{
+		ProjectRef: project.Project.Ref, FileName: "report.sh", MediaType: "application/x-shellscript", SizeBytes: int64(len(scriptBody)), Reader: bytes.NewReader(scriptBody),
+	})
+	if err != nil || script.ScanState != "CLEAN" || script.MediaType != "text/plain" {
+		t.Fatalf("upload Bash source: scan=%s media=%s err=%v", script.ScanState, script.MediaType, err)
+	}
+	scriptPath := "scripts/helpers/report.SH"
+	spec.Files = append(spec.Files, entity.SkillBundleFile{Path: scriptPath, ArtifactRef: script.Ref, ArtifactRevision: script.Revision})
 	invoke := func(kind command.Kind, key string, version *int64, payload command.SkillBundleInput) (command.Result, error) {
 		return service.Execute(ctx, command.Command{Kind: kind, Principal: owner, Mutation: value.Mutation{IdempotencyKey: key, ExpectedVersion: version}, Payload: payload})
 	}
@@ -60,8 +70,8 @@ func testSkillBundleDraft(t *testing.T, ctx context.Context, repository *Reposit
 	testContextVFS(t, ctx, service, owner, project.Project.Ref, bundle.Ref, "SKILL", bundle.DraftRevision.Digest, true)
 	rootPath := "/projects/" + project.Project.Ref + "/skills/" + bundle.Ref
 	nodes, total, _, err := service.ListVFSNodes(ctx, owner, query.Filter{ResourceRef: rootPath})
-	if err != nil || total != 2 || len(nodes) != 2 {
-		t.Fatalf("skill files and distinct supporting directory: total=%d err=%v", total, err)
+	if err != nil || total != 3 || len(nodes) != 3 {
+		t.Fatalf("skill files and distinct supporting directories: total=%d err=%v", total, err)
 	}
 	for _, node := range nodes {
 		if node.Name == "SKILL.md" && (node.EntityRef != artifact.Ref || node.Selectable || node.SelectionReason != "IMMUTABLE_CONTEXT" || node.Revision != artifact.Revision) {
@@ -154,6 +164,12 @@ func testSkillBundleDraft(t *testing.T, ctx context.Context, repository *Reposit
 		t.Fatalf("publication: %v", err)
 	}
 	bundle = published.SkillBundle
+	if !slices.ContainsFunc(bundle.CurrentRevision.Files, func(file entity.SkillBundleFile) bool {
+		return file.Path == scriptPath && file.ArtifactRef == script.Ref && file.ArtifactRevision == script.Revision &&
+			file.Digest == script.Digest && file.SizeBytes == script.SizeBytes
+	}) {
+		t.Fatal("published Bash source lost its immutable artifact binding")
+	}
 	testContextVFS(t, ctx, service, owner, project.Project.Ref, bundle.Ref, "SKILL", bundle.CurrentRevision.Digest, true)
 	reader := contextProjectReader(t, ctx, repository, service, owner, project.Project.Ref, "SKILL")
 	testContextVFS(t, ctx, service, reader, project.Project.Ref, bundle.Ref, "SKILL", bundle.CurrentRevision.Digest, false)
@@ -187,6 +203,49 @@ func testSkillBundleDraft(t *testing.T, ctx context.Context, repository *Reposit
 	history, total, _, err = service.ListSkillBundleRevisions(ctx, owner, bundle.Ref, query.Page{Size: 1})
 	if err != nil || total != 1 || len(history) != 1 || len(history[0].Files) != 0 {
 		t.Fatalf("purged skill history: %v", err)
+	}
+	for _, candidate := range []struct {
+		name, scanState, diagnostic string
+		body                        []byte
+	}{
+		{name: "shebang", scanState: "QUARANTINED", diagnostic: "SKILL_FILE_UNAVAILABLE", body: []byte("#!/bin/bash\nprintf 'ok\\n'\n")},
+		{name: "bom-shebang", scanState: "CLEAN", diagnostic: "SKILL_STRUCTURE_INVALID", body: []byte("\ufeff#!/bin/bash\n")},
+		{name: "pdf", scanState: "CLEAN", diagnostic: "SKILL_STRUCTURE_INVALID", body: []byte("%PDF-1.4\n%%EOF\n")},
+		{name: "oversized", scanState: "CLEAN", body: bytes.Repeat([]byte("#"), skillpolicy.MaximumBashSourceBytes+1)},
+	} {
+		t.Run(candidate.name, func(t *testing.T) {
+			candidateArtifact, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: "skill-source-" + candidate.name}, platformrepo.ArtifactUpload{
+				ProjectRef: project.Project.Ref, FileName: candidate.name + ".sh", MediaType: "application/octet-stream",
+				SizeBytes: int64(len(candidate.body)), Reader: bytes.NewReader(candidate.body),
+			})
+			if err != nil || candidateArtifact.ScanState != candidate.scanState {
+				t.Fatalf("source artifact scan: state=%s err=%v", candidateArtifact.ScanState, err)
+			}
+			candidateSpec := entity.SkillBundleSpecification{Name: spec.Name, Description: spec.Description, Files: []entity.SkillBundleFile{
+				spec.Files[0], {Path: "scripts/candidate.sh", ArtifactRef: candidateArtifact.Ref, ArtifactRevision: candidateArtifact.Revision},
+			}}
+			created, err := invoke(command.CreateSkillBundleDraft, "skill-source-draft-"+candidate.name, nil,
+				command.SkillBundleInput{ProjectRef: project.Project.Ref, Specification: candidateSpec})
+			if candidate.diagnostic == "" {
+				if !errors.Is(err, errs.ErrInvalid) {
+					t.Fatalf("oversized source accepted in draft: %v", err)
+				}
+				return
+			}
+			if err != nil || created.SkillBundle == nil {
+				t.Fatalf("create draft fixture: %v", err)
+			}
+			draft := created.SkillBundle.DraftRevision
+			payload := command.SkillBundleInput{BundleRef: created.SkillBundle.Ref, RevisionRef: draft.Ref, ExpectedDigest: draft.Digest}
+			checked, err := invoke(command.ValidateSkillBundleDraft, "skill-source-validate-"+candidate.name, &created.SkillBundle.Version, payload)
+			if err != nil || checked.SkillBundle.DraftRevision.State != "INVALID" ||
+				!slices.Contains(checked.SkillBundle.DraftRevision.Diagnostics, candidate.diagnostic) {
+				t.Fatalf("unsupported script passed validation or lost diagnostic: %v", err)
+			}
+			if _, err := invoke(command.PublishSkillBundleDraft, "skill-source-publish-"+candidate.name, &checked.SkillBundle.Version, payload); !errors.Is(err, errs.ErrConflict) {
+				t.Fatalf("invalid script accepted for publication: %v", err)
+			}
+		})
 	}
 }
 

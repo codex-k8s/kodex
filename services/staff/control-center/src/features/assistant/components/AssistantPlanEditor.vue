@@ -147,6 +147,7 @@ function projectConnectionReady(operation: EditablePlanOperation): boolean {
 function allowRawOperationEdit(operation: EditablePlanOperation): boolean {
   return (
     !isProjectFileOperation(operation.value.type) &&
+    operation.value.type !== "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE" &&
     operation.value.type !==
       "PREPARE_PROJECT_ASSISTANT_INTEGRATION_CONNECTION" &&
     !friendlyPlanOperationType(operation)
@@ -2055,6 +2056,27 @@ function validationProblemLabel(problem: string): string {
                 {{ $t("assistant.planEditor.integrationPublicationNextSteps") }}
               </p>
             </div>
+            <section
+              v-else-if="
+                operation.value.type === 'CREATE_PROJECT_ASSISTANT_MEMORY_NOTE'
+              "
+              class="assistant-plan-friendly__snapshot"
+            >
+              <h4>{{ operationParameter(operation, "noteTitle") }}</h4>
+              <SafeStructuredData
+                :value="operationParameter(operation, 'note')"
+                literal
+              />
+              <p>
+                {{
+                  $t("assistant.planEditor.memoryRetention", {
+                    date: operationParameter(operation, "retentionUntil"),
+                  })
+                }}
+              </p>
+              <p>{{ $t("assistant.planEditor.memoryVisibility") }}</p>
+              <p>{{ $t("assistant.planEditor.memoryHistory") }}</p>
+            </section>
             <template v-else>
               <label
                 v-if="

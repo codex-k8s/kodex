@@ -429,7 +429,7 @@ export const useSessionStore = defineStore("session", () => {
     }
   }
 
-  async function beginLogin(returnPath?: string): Promise<void> {
+  async function beginLogin(returnPath?: string, freshAuthentication = false): Promise<void> {
     if (loginRedirectRequest) return await loginRedirectRequest;
     const current = ++generation;
     loginFailed.value = false;
@@ -444,7 +444,7 @@ export const useSessionStore = defineStore("session", () => {
     pendingEmailConfirmation.value = undefined;
     const pending = (async () => {
       try {
-        await redirectAuthorization({}, returnPath);
+        await redirectAuthorization(freshAuthentication ? { freshAuthentication } : {}, returnPath);
       } catch (error) {
         const normalized = asProblem(error);
         if (current === generation) {

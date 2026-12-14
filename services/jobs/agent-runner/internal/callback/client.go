@@ -458,3 +458,14 @@ func (client *Client) ModelMeasurement(ctx context.Context, input model.Input, v
 	defer cancel()
 	return client.postRetriable(delivery, input, "/v1/executions/"+url.PathEscape(input.LeaseRef)+"/progress", runtimecontract.RunnerProgressRequest{RuntimeRevisionDigest: input.RuntimeRevisionDigest, ModelMeasurement: &value})
 }
+
+// ModelInput forwards an immutable diagnostic part on the existing lease-fenced progress path.
+// ModelInput передаёт неизменяемую часть диагностического снимка по существующему пути с ограждением lease.
+func (client *Client) ModelInput(ctx context.Context, input model.Input, part runtimecontract.ModelInputChunk) error {
+	if err := part.Validate(); err != nil {
+		return err
+	}
+	delivery, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return client.postRetriable(delivery, input, "/v1/executions/"+url.PathEscape(input.LeaseRef)+"/progress", runtimecontract.RunnerProgressRequest{RuntimeRevisionDigest: input.RuntimeRevisionDigest, ModelInput: &part})
+}

@@ -26,6 +26,35 @@ func testClient(t *testing.T, handler http.HandlerFunc) *Client {
 	return client
 }
 
+// TestReadV2FinalClassifiesProviderQuotaFromFailedStream exercises the exact idle record returned by OpenCode after a provider rejects a Responses stream.
+// TestReadV2FinalClassifiesProviderQuotaFromFailedStream проверяет запись завершения OpenCode после ошибки в потоке Responses.
+func TestReadV2FinalClassifiesProviderQuotaFromFailedStream(t *testing.T) {
+	for _, item := range []struct {
+		name string
+		body string
+		want error
+	}{
+		{"quota", `{"error":{"type":"insufficient_quota","message":"synthetic private detail"}}`, ErrQuotaExceeded},
+		{"arbitrary text", `{"error":{"type":"generic_error","message":"insufficient_quota"}}`, ErrUnavailable},
+		{"duplicate", `{"error":{"type":"generic_error","type":"insufficient_quota"}}`, ErrUnavailable},
+		{"non-json", `insufficient_quota`, ErrUnavailable},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("type") == "idle" {
+					fmt.Fprintf(w, `{"data":[{"id":"msg_idle","type":"idle","outcome":"failed","time":{"created":2},"error":{"status":200,"response":{"body":%q}}}]}`, item.body)
+					return
+				}
+				io.WriteString(w, `{"data":{"id":"msg_user","type":"user","time":{"created":1}}}`)
+			})
+			_, err := client.ReadV2Final(t.Context(), "ses_fixture", "msg_user")
+			if !errors.Is(err, item.want) || strings.Contains(err.Error(), "synthetic private detail") {
+				t.Fatalf("expected safe classification %v, got %v", item.want, err)
+			}
+		})
+	}
+}
+
 // TestClientRejectsExternalAndAmbiguousEndpoints prevents local API auth from reaching another origin.
 // TestClientRejectsExternalAndAmbiguousEndpoints не позволяет отправить локальную авторизацию на другой origin.
 func TestClientRejectsExternalAndAmbiguousEndpoints(t *testing.T) {

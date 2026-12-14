@@ -21,10 +21,10 @@ const (
 	MaximumModelProviders = 16
 )
 
-// ModelProviderCatalog binds one immutable Git source and explicit default to a closed set of independent provider definitions.
-// It carries no credentials or execution grants; each runtime snapshot still selects exactly one descriptor.
-// ModelProviderCatalog связывает immutable Git source и явный default с закрытым набором независимых provider definitions.
-// Каталог не содержит credentials или execution grants; каждый runtime snapshot выбирает ровно один descriptor.
+// ModelProviderCatalog binds the immutable source of an entire published catalog and its default.
+// Each provider retains the source of its own descriptor and therefore its exact configuration digest across catalog additions.
+// ModelProviderCatalog закрепляет неизменяемый источник всей опубликованной редакции каталога и её выбор по умолчанию.
+// Каждый провайдер сохраняет источник своего дескриптора и точный дайджест при добавлении других маршрутов.
 type ModelProviderCatalog struct {
 	Schema          string                       `json:"schema"`
 	ManagedBy       string                       `json:"managed_by"`
@@ -50,10 +50,14 @@ func DecodeModelProviderCatalog(raw []byte) (ModelProviderCatalog, error) {
 	return result, nil
 }
 
-// Validate verifies all child descriptors and the exact default; shared TLS hosts must use identical operator address sets so static catalog CONNECT cannot widen a route.
-// Validate проверяет дочерние descriptors и точный default; общий TLS host требует одинаковый набор адресов, чтобы static catalog CONNECT не расширял маршрут.
+// Validate checks the catalog and provider source revisions independently, validates the exact default,
+// and requires identical address sets for shared TLS hosts so static catalog CONNECT cannot widen a route.
+// Validate независимо проверяет ревизии каталога и провайдеров, точный выбор по умолчанию и одинаковые
+// наборы адресов общего TLS-хоста, чтобы статический CONNECT каталога не расширял маршрут.
 func (catalog ModelProviderCatalog) Validate() error {
-	if catalog.Schema != ModelProviderCatalogSchema || catalog.ManagedBy != "git" || len(catalog.Providers) < 1 || len(catalog.Providers) > MaximumModelProviders {
+	if catalog.Schema != ModelProviderCatalogSchema || catalog.ManagedBy != "git" ||
+		len(catalog.SourceRevision) != 40 || !lowerHex(catalog.SourceRevision) ||
+		len(catalog.Providers) < 1 || len(catalog.Providers) > MaximumModelProviders {
 		return ErrModelProviderConfiguration
 	}
 	keys := make(map[string]bool, len(catalog.Providers))
@@ -61,7 +65,7 @@ func (catalog ModelProviderCatalog) Validate() error {
 	foundDefault := false
 	for _, provider := range catalog.Providers {
 		raw, err := json.Marshal(provider)
-		if err != nil || len(raw) > MaximumModelProviderConfigurationBytes || provider.Validate() != nil || provider.SourceRevision != catalog.SourceRevision || keys[provider.DefinitionKey()] {
+		if err != nil || len(raw) > MaximumModelProviderConfigurationBytes || provider.Validate() != nil || keys[provider.DefinitionKey()] {
 			return ErrModelProviderConfiguration
 		}
 		keys[provider.DefinitionKey()] = true

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	domainerrs "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
@@ -147,27 +148,108 @@ func testSessionArchiveLifecycle(t *testing.T, ctx context.Context, repository *
 	if _, err := pool.Exec(ctx, "UPDATE control_plane.session_turns SET state = 'COMPLETED', completed_at = clock_timestamp() WHERE session_id = (SELECT id FROM control_plane.sessions WHERE ref = $1)", launched.Run.SessionRef); err != nil {
 		t.Fatalf("complete restore fixture turn: %v", err)
 	}
+	continued, err := service.Execute(ctx, command.Command{Kind: command.AddSessionTurn, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "session-archive-next-turn"}, Payload: command.SessionTurnInput{
+			RunRef: launched.Run.Ref, SessionRef: launched.Run.SessionRef, Task: "Create a newer checkpoint in the same session."}})
+	if err != nil || continued.Run == nil || continued.Run.SessionRef != launched.Run.SessionRef {
+		t.Fatalf("continue the restored session: %v", err)
+	}
+	currentClaims, err := service.Execute(ctx, command.Command{Kind: command.ClaimExecution, Principal: runtimeWorker,
+		Mutation: value.Mutation{IdempotencyKey: "session-archive-next-runtime-claim"},
+		Payload:  command.LeaseInput{WorkloadInstance: "session-archive-runtime", Limit: 1}})
+	if err != nil || len(currentClaims.RuntimeItems) != 1 {
+		t.Fatalf("claim a newer revision of the restored session: %v", err)
+	}
+	currentLease := currentClaims.RuntimeItems[0]
+	currentRevision := stringMap(currentLease, "runtimeRevisionRef")
+	if currentRevision == "" || currentRevision == stringMap(snapshot, "runtimeRevisionRef") ||
+		stringMap(currentLease, "sessionRef") != launched.Run.SessionRef {
+		t.Fatal("the fixture must advance the runtime revision of the original session")
+	}
+	const currentPath = ".kodex/state/opencode/checkpoints/g2/ses_NativeFixture3.json"
+	currentSHA := strings.Repeat("d", 64)
+	currentResult, err := service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: runtimeWorker,
+		Mutation: value.Mutation{IdempotencyKey: "session-archive-next-runtime-complete"}, Payload: command.CompleteExecutionInput{
+			LeaseRef: stringMap(currentLease, "leaseRef"), Fence: stringMap(currentLease, "fence"), Generation: currentLease["generation"].(int64),
+			Success: true, ResultSummary: "Newer archive fixture checkpoint", Usage: turnUsageFixture(), NativeSession: &runtimecontract.NativeSessionCheckpoint{
+				SessionID: nativeSessionID, Version: runtimecontract.OpenCodeVersion, Generation: 2, RelativePath: currentPath, SHA256: currentSHA, SizeBytes: sourceSize + 1},
+		}})
+	if err != nil || currentResult.Run == nil || currentResult.Run.State != "SUCCEEDED" {
+		t.Fatalf("complete and retain the newer checkpoint: %v", err)
+	}
 	if _, err := pool.Exec(ctx, "UPDATE control_plane.session_storage SET idle_since = clock_timestamp() WHERE session_id = (SELECT id FROM control_plane.sessions WHERE ref = $1)", launched.Run.SessionRef); err != nil {
 		t.Fatalf("make restored session ineligible for snapshot: %v", err)
 	}
+	t.Run("exact object deletion keeps its exhausted retry budget", func(t *testing.T) {
+		testSessionArchiveObjectDeletionBudget(t, ctx, pool, archiveRef)
+	})
+	t.Run("archive cleanup requires a versioned receipt", func(t *testing.T) {
+		testSessionArchiveGCReceiptAdmission(t, ctx, pool, archiveRef)
+	})
 	if _, err := pool.Exec(ctx, "UPDATE control_plane.session_archives SET retention_until = clock_timestamp() - interval '1 second' WHERE ref = $1", archiveRef); err != nil {
 		t.Fatalf("make superseded session archive eligible for GC: %v", err)
 	}
+	if _, err := pool.Exec(ctx, querySessionArchiveMaterializeTasks, pgx.StrictNamedArgs{
+		"idle_seconds": int64(sessionArchiveIdleAfter / time.Second), "retention_seconds": int64(sessionArchiveRetention / time.Second),
+		"maximum_attempts": sessionArchiveMaxAttempts,
+	}); err != nil {
+		t.Fatalf("materialize the superseded archive deletion: %v", err)
+	}
+	var invalidTaskRef string
+	if err := pool.QueryRow(ctx, `UPDATE control_plane.session_archive_tasks task SET object_version = 'different-version'
+		FROM control_plane.session_archives archive WHERE archive.ref = $1 AND task.archive_id = archive.id
+		AND task.kind = 'DELETE_OBJECT' AND task.state = 'READY' RETURNING task.ref`, archiveRef).Scan(&invalidTaskRef); err != nil {
+		t.Fatalf("create the mismatched archive deletion fixture: %v", err)
+	}
+	if invalid, err := service.ClaimSessionArchiveTasks(ctx, claimPrincipal, "session-archive-component", 1); err != nil || len(invalid) != 0 {
+		t.Fatalf("archive deletion received a claim without an exact version: count=%d err=%v", len(invalid), err)
+	}
+	var cancelled bool
+	if err := pool.QueryRow(ctx, `SELECT state = 'CANCELLED' AND completed_at IS NOT NULL AND attempt = 0
+		AND safe_error_code = 'SESSION_ARCHIVE_GC_RECEIPT_INVALID' AND lease_ref IS NULL
+		FROM control_plane.session_archive_tasks WHERE ref = $1`, invalidTaskRef).Scan(&cancelled); err != nil || !cancelled {
+		t.Fatalf("invalid deletion must be cancelled without a worker grant: %v", err)
+	}
 
 	objectDeletion := claimSingleSessionArchiveTask(t, ctx, service, claimPrincipal, "DELETE_OBJECT")
+	if stringMap(objectDeletion, "taskRef") == invalidTaskRef {
+		t.Fatal("the cancelled task was reused instead of deriving a new task from the valid receipt")
+	}
+	for _, key := range []string{"contentGeneration", "providerAccountRef", "runtimeRevisionRef", "runtimeRevisionVersion",
+		"runtimeRevisionDigest", "nativeSessionID", "sourceRelativePath", "sourceSHA256", "sourceSizeBytes"} {
+		if objectDeletion[key] != snapshot[key] {
+			t.Fatalf("archive deletion must retain its original snapshot pin %s", key)
+		}
+	}
 	objectPayload := claimedSessionArchivePayload(objectDeletion)
 	objectPayload.ObjectKey = stringMap(objectDeletion, "objectKey")
 	objectPayload.ObjectVersion = stringMap(objectDeletion, "objectVersion")
+	if objectPayload.ObjectKey != snapshotPayload.ObjectKey || objectPayload.ObjectVersion != snapshotPayload.ObjectVersion {
+		t.Fatal("object deletion did not target the exact archived version")
+	}
+	wrongObject := objectPayload
+	wrongObject.ObjectVersion = "another-object-version"
+	if _, err := service.Execute(ctx, command.Command{Kind: command.CompleteSessionObjectDeletion, Principal: objectPrincipal,
+		Mutation: value.Mutation{IdempotencyKey: "session-archive-wrong-object-version"}, Payload: wrongObject}); !errors.Is(err, domainerrs.ErrInvalid) {
+		t.Fatalf("archive deletion accepted a different version: %v", err)
+	}
 	if _, err := service.Execute(ctx, command.Command{Kind: command.CompleteSessionObjectDeletion, Principal: objectPrincipal,
 		Mutation: value.Mutation{IdempotencyKey: "session-archive-object-complete"}, Payload: objectPayload}); err != nil {
 		t.Fatalf("complete session archive object deletion: %v", err)
 	}
-	var lifecycle, storageState string
-	if err := pool.QueryRow(ctx, "SELECT archive.lifecycle_state, storage.state FROM control_plane.session_archives archive JOIN control_plane.session_storage storage ON storage.session_id = archive.session_id WHERE archive.ref = $1", archiveRef).Scan(&lifecycle, &storageState); err != nil {
+	var lifecycle, storageState, revisionRef, storagePath, storageSHA string
+	var storageGeneration int64
+	if err := pool.QueryRow(ctx, `SELECT archive.lifecycle_state, storage.state, revision.ref,
+		storage.content_generation, storage.source_relative_path, storage.source_sha256
+		FROM control_plane.session_archives archive
+		JOIN control_plane.session_storage storage ON storage.session_id = archive.session_id
+		JOIN control_plane.runtime_revisions revision ON revision.id = storage.runtime_revision_id
+		WHERE archive.ref = $1`, archiveRef).Scan(&lifecycle, &storageState, &revisionRef, &storageGeneration, &storagePath, &storageSHA); err != nil {
 		t.Fatalf("read session archive lifecycle: %v", err)
 	}
-	if lifecycle != "DELETED" || storageState != "LIVE" {
-		t.Fatalf("unexpected final session archive lifecycle: archive=%s storage=%s", lifecycle, storageState)
+	if lifecycle != "DELETED" || storageState != "LIVE" || revisionRef != currentRevision ||
+		storageGeneration != 2 || storagePath != currentPath || storageSHA != currentSHA {
+		t.Fatalf("archive deletion changed the newer session checkpoint: archive=%s storage=%s generation=%d", lifecycle, storageState, storageGeneration)
 	}
 	testFailedSessionSnapshotTerminatesLifecycle(t, ctx, service, pool, claimPrincipal, failPrincipal, launched.Run.SessionRef, "SESSION_ARCHIVE_PVC_MISSING")
 	testFailedSessionSnapshotTerminatesLifecycle(t, ctx, service, pool, claimPrincipal, failPrincipal, launched.Run.SessionRef, "SESSION_ARCHIVE_WORKER_FAILED")

@@ -167,6 +167,13 @@ func (repository *Repository) prepareAssistantPlanDraftTx(ctx context.Context, t
 			continue
 		}
 		switch operation.Type {
+		case createProjectAssistantMemoryNote:
+			// Память согласуется по тексту конкретного предложения. Изменения текста
+			// или цели требуют нового предложения, включая повтор после конфликта.
+			if state == "STALE" || !assistantJSONEqual(operation.Parameters, original.Parameters) || !operation.Selected {
+				return assistantPlanDraftPrepared{}, errs.ErrConflict
+			}
+			payload.Operations[index] = original
 		case "CREATE_SYSTEM_ASSISTANT_ROLE_IMAGE_RECIPE", "UPDATE_SYSTEM_ASSISTANT_ROLE_IMAGE_RECIPE", "PREPARE_ASSISTANT_RUNTIME_CONFIGURATION", prepareAgentRuntimeConfiguration, "CHANGE_SYSTEM_ASSISTANT_INTEGRATION_GRANT", changeProjectAssistantIntegrationGrant, prepareProjectAssistantConnection:
 			updated, err := repository.rehydrateEditedAssistantConfiguration(ctx, tx, scope, original, operation, state == "STALE")
 			if err != nil {
@@ -521,6 +528,10 @@ func (repository *Repository) validateAssistantPlan(ctx context.Context, tx pgx.
 			problems = append(problems, fmt.Sprintf("operation-%d-invalid", index+1))
 			continue
 		}
+		if operation.Type == createProjectAssistantMemoryNote && !assistantMemoryNoteSpecCurrent(planned.Payload.(command.MemoryRecordInput).Specification, time.Now()) {
+			problems = append(problems, fmt.Sprintf("operation-%d-invalid", index+1))
+			continue
+		}
 		if commandErr = repository.authorizeAssistantPreparedOperation(ctx, tx, scope, operation, planned); commandErr != nil {
 			problems = append(problems, assistantPlanAuthorizationProblem(index, commandErr))
 			continue
@@ -825,7 +836,7 @@ func (repository *Repository) assistantTargetVersion(ctx context.Context, tx pgx
 	switch operation.Type {
 	case "UPDATE_PROJECT":
 		kind, ref = "PROJECT", assistantString(operation.Input, "projectRef")
-	case "UPDATE_AGENT", "CREATE_INSTRUCTION_DRAFT", "BIND_AGENT_RUNTIME_ENVIRONMENT":
+	case "UPDATE_AGENT", "CREATE_INSTRUCTION_DRAFT", "BIND_AGENT_RUNTIME_ENVIRONMENT", createProjectAssistantMemoryNote:
 		kind, ref = "AGENT", assistantString(operation.Input, "agentRef")
 	case "CHANGE_CAPABILITY", "ARCHIVE_AGENT":
 		kind, ref = "AGENT", assistantString(operation.Input, "agentRef")

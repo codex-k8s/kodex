@@ -16,6 +16,7 @@ type RegisterCollectors func(...prometheus.Collector) error
 // Metrics содержит только коллекторы шлюза с закрытыми наборами меток.
 type Metrics struct {
 	connections  *prometheus.CounterVec
+	modelPosts   *prometheus.CounterVec
 	dns          *prometheus.CounterVec
 	dials        *prometheus.CounterVec
 	active       prometheus.Gauge
@@ -30,6 +31,10 @@ func New(register RegisterCollectors) (*Metrics, error) {
 			Namespace: "kodex", Subsystem: "egress_gateway", Name: "connection_attempts_total",
 			Help: "Total number of bounded CONNECT connection outcomes.",
 		}, []string{"outcome", "stage", "reason"}),
+		modelPosts: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "kodex", Subsystem: "egress_gateway", Name: "model_post_outcomes_total",
+			Help: "Total terminal proxy outcomes of authorized model POST requests by upstream HTTP status family.",
+		}, []string{"outcome", "status_class"}),
 		dns: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "kodex", Subsystem: "egress_gateway", Name: "dns_resolutions_total",
 			Help: "Total number of server-owned DNS resolution outcomes.",
@@ -50,7 +55,7 @@ func New(register RegisterCollectors) (*Metrics, error) {
 	if register == nil {
 		return nil, errors.New("gateway metrics registry is required")
 	}
-	if err := register(metrics.connections, metrics.dns, metrics.dials, metrics.active, metrics.policyActive); err != nil {
+	if err := register(metrics.connections, metrics.modelPosts, metrics.dns, metrics.dials, metrics.active, metrics.policyActive); err != nil {
 		return nil, err
 	}
 	return metrics, nil
@@ -60,6 +65,25 @@ func New(register RegisterCollectors) (*Metrics, error) {
 // Connection учитывает исход туннеля после нормализации каждой метки в закрытый набор.
 func (metrics *Metrics) Connection(outcome, stage, reason string) {
 	metrics.connections.WithLabelValues(normalizeOutcome(outcome), normalizeStage(stage), normalizeReason(reason)).Inc()
+}
+
+// ModelPOST counts one terminal outcome for an already authorized normal model POST.
+// Both labels are closed, and NONE means no upstream HTTP response was observed.
+// ModelPOST учитывает один итог уже авторизованного обычного модельного POST.
+// Обе метки закрыты, а NONE означает отсутствие полученного upstream HTTP-ответа.
+func (metrics *Metrics) ModelPOST(outcome, statusClass string) {
+	switch outcome {
+	case "forwarded", "upstream_dns", "upstream_dial", "upstream_tls", "upstream_timeout", "upstream_cancelled",
+		"upstream_unknown", "proxy_protocol", "proxy_io", "proxy_timeout", "proxy_cancelled":
+	default:
+		outcome = "unknown"
+	}
+	switch statusClass {
+	case "NONE", "1XX", "2XX", "3XX", "4XX", "5XX":
+	default:
+		statusClass = "UNKNOWN"
+	}
+	metrics.modelPosts.WithLabelValues(outcome, statusClass).Inc()
 }
 
 // DNSObserver records closed DNS outcome and reason without host or IP labels.

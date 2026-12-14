@@ -10,12 +10,17 @@ import re
 import tempfile
 import jsonschema
 from datetime import datetime
+from decimal import Decimal
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "services/internal/control-plane/internal/domain/service/modeldiscovery/data"
 MAXIMUM_BYTES = 16 * 1024 * 1024
 SCHEMA = "kodex.model-provider-discovery/v1"
-UPSTREAM_SCHEMA_SHA256 = '311d8d6fd567011417344ca66ea0e823564044673acdc16702070025e442deb5'
+UPSTREAM_SCHEMA_SHA256 = '5b1d82ebc84db1360c366ca4af68b9d0cf3b6fc97be21dcd15ad71ff338e0cf8'
+SUBSCRIPTION_PROVIDERS = frozenset({
+    'alibaba-coding-plan', 'alibaba-coding-plan-cn', 'alibaba-token-plan',
+    'alibaba-token-plan-cn', 'zai-coding-plan', 'zhipuai-coding-plan',
+})
 
 
 def unique(pairs):
@@ -41,7 +46,7 @@ def read_bounded(path):
 def decode(raw):
     def invalid_constant(_value):
         raise ValueError('non-JSON numeric constant')
-    value = json.loads(raw, object_pairs_hook=unique, parse_constant=invalid_constant)
+    value = json.loads(raw, object_pairs_hook=unique, parse_constant=invalid_constant, parse_float=Decimal)
     def depth(item, level=0):
         if level > 16:
             raise ValueError('catalog nesting exceeds limit')
@@ -108,6 +113,102 @@ def text(value, maximum=512):
     return value
 
 
+def optional_support(capabilities, key):
+    if key not in capabilities:
+        return 'UNKNOWN'
+    if type(capabilities[key]) is not bool:
+        raise ValueError('catalog capability is invalid')
+    return 'SUPPORTED' if capabilities[key] else 'UNSUPPORTED'
+
+
+def token_limit(value):
+    if isinstance(value, bool) or not isinstance(value, (int, Decimal)) or not 0 <= value <= 10**12 or int(value) != value:
+        raise ValueError('catalog limit is invalid')
+    return int(value)
+
+
+def price_term(direction, modality, unit, value, *, cache='', ttl=''):
+    if isinstance(value, bool) or not isinstance(value, (int, Decimal)) or not 0 <= value < 10**14:
+        raise ValueError('catalog amount is invalid')
+    value = Decimal(value) if value else Decimal(0)
+    if value.as_tuple().exponent < -15:
+        raise ValueError('catalog amount scale is invalid')
+    amount = format(value, 'f')
+    if '.' in amount:
+        amount = amount.rstrip('0').rstrip('.')
+    return {'direction': direction, 'modality': modality, 'unit': unit, 'amount': amount,
+            **({'cache': cache} if cache else {}), **({'ttl': ttl} if ttl else {})}
+
+
+def cache_terms(modality, unit, cache, kind):
+    terms = [price_term(direction, modality, unit, cache[field], cache=kind)
+             for field, direction in [('read', 'CACHE_READ'), ('storage', 'CACHE_STORAGE')]
+             if field in cache]
+    write = cache.get('write')
+    if isinstance(write, dict):
+        terms.extend(price_term('CACHE_WRITE', modality, unit, value, cache=kind, ttl=ttl)
+                     for ttl, value in sorted(write.items()))
+    elif 'write' in cache:
+        terms.append(price_term('CACHE_WRITE', modality, unit, write, cache=kind))
+    return terms
+
+
+def model_prices(provider, costs):
+    if provider in SUBSCRIPTION_PROVIDERS:
+        return 'SUBSCRIPTION', []
+    terms = []
+    conditional = bool(costs.get('multipliers'))
+    unit_types = {'token': 'MILLION_TOKENS', 'character': 'MILLION_CHARACTERS',
+                  'image': 'IMAGE', 'megapixel': 'MEGAPIXEL', 'second': 'SECOND', 'minute': 'MINUTE'}
+    for modality in ('text', 'image', 'audio', 'video'):
+        for field in ('input', 'output'):
+            price = costs.get(modality, {}).get(field)
+            if price is None:
+                continue
+            unit = unit_types[price.get('unit', 'token')]
+            terms.append(price_term(field.upper(), modality, unit, price['price']))
+            conditional = conditional or bool(price.get('overrides'))
+            if field == 'input' and 'cache' in price:
+                cache = price['cache']
+                terms.extend(cache_terms(modality, unit, cache, 'DEFAULT'))
+                terms.extend(cache_terms(modality, unit, cache.get('explicit', {}), 'EXPLICIT'))
+            if field == 'output' and 'reasoning' in price:
+                terms.append(price_term('REASONING', modality, unit, price['reasoning']))
+    if 'web_search' in costs:
+        search = costs['web_search']
+        terms.append(price_term('REQUEST', 'web_search', 'THOUSAND_REQUESTS', search['price']))
+        conditional = conditional or bool(search.get('overrides'))
+    if conditional:
+        return 'CONDITIONAL', terms
+    return ('METERED' if terms else 'UNKNOWN'), terms
+
+
+def model_details(provider, model, capabilities, limits):
+    price_kind, tariffs = model_prices(provider, model.get('cost', {}))
+    budget = capabilities.get('reasoning', {}).get('budget', {})
+    recommended = model.get('recommended_api')
+    if recommended is not None and recommended not in model.get('api', {}):
+        raise ValueError('catalog recommended protocol is not offered')
+    details = {'pricing_kind': price_kind, 'tariffs': tariffs,
+               'structured_output': optional_support(capabilities, 'structured_output'),
+               'stream_usage': optional_support(capabilities, 'stream_usage'),
+               'temperature': optional_support(capabilities, 'temperature'),
+               'top_p': optional_support(capabilities, 'top_p'),
+               'top_k': optional_support(capabilities, 'top_k')}
+    for key, maximum in [('canonical_id', 512), ('last_updated', 10), ('recommended_api', 128)]:
+        if key in model:
+            details[key] = text(model[key], maximum)
+    if 'input' in limits:
+        details['input_tokens'] = token_limit(limits['input'])
+    for bound in ('min', 'max'):
+        # Отрицательный sentinel источника не является количеством токенов.
+        if bound in budget and budget[bound] != -1:
+            details[f'reasoning_budget_{bound}'] = token_limit(budget[bound])
+    if details.get('reasoning_budget_min', 0) > details.get('reasoning_budget_max', 10**12):
+        raise ValueError('catalog reasoning budget bounds are invalid')
+    return details
+
+
 def project(raw):
     providers = decode(raw)
     if not isinstance(providers, dict) or not 1 <= len(providers) <= 1024:
@@ -129,14 +230,12 @@ def project(raw):
             limits = model.get("limit", {})
             reasoning = capabilities.get("reasoning", {})
             modalities = model.get("modalities", {})
-            context, output = limits.get("context", 0), limits.get("output", 0)
-            if any(isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 or v > 10**12 or int(v) != v for v in [context, output]):
-                raise ValueError("catalog limits are invalid")
+            context, output = token_limit(limits.get("context", 0)), token_limit(limits.get("output", 0))
             efforts = [text(v, 32) for v in reasoning.get("effort", [])]
             cache, implicit, explicit = cache_support(capabilities)
             records.append({"provider_id": text(provider_id, 128), "provider_name": text(provider["name"]),
                             "model_id": text(model_id), "name": text(model["name"]), "type": text(model.get("type", "UNKNOWN"), 64),
-                            "context_tokens": int(context), "output_tokens": int(output),
+                            "context_tokens": context, "output_tokens": output,
                             "family": text(model.get('family', 'UNKNOWN'), 128),
                             "tools": support(capabilities, 'tools'),
                             "reasoning": support(capabilities, 'reasoning'), "reasoning_efforts": efforts,
@@ -144,7 +243,8 @@ def project(raw):
                             "context_known": 'context' in limits, "output_known": 'output' in limits,
                             "input_modalities": [text(v, 128) for v in modalities.get("input", [])],
                             "output_modalities": [text(v, 128) for v in modalities.get("output", [])],
-                            "upstream_status": model.get("status", "UNKNOWN"), "apis": apis})
+                            "upstream_status": model.get("status", "UNKNOWN"), "apis": apis,
+                            "details": model_details(provider_id, model, capabilities, limits)})
     if not records or len(records) > 50000:
         raise ValueError("catalog model count is invalid")
     return validate_records(records)
@@ -193,6 +293,7 @@ def refresh(raw, revision, schema_raw, output=DATA, retrieved_at=''):
     # Каждый распакованный документ и каждый публикуемый файл укладываются в предел runtime loader до первой замены.
     artifacts = [("snapshot.json.gz", gzip.compress(payload, mtime=0)),
                  ("retired-models.json", retired_payload),
+                 ("upstream-schema-v2.ts", schema_raw),
                  ("snapshot.schema.json", schema_file('snapshot.schema.json')),
                  ("manifest.schema.json", schema_file('manifest.schema.json')),
                  ("manifest.json", json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2).encode() + b"\n")]

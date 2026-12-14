@@ -104,6 +104,18 @@ func TestTransportErrorPreservesAuthenticationBoundary(t *testing.T) {
 	}
 }
 
+// TestTransportErrorReportsWorkspaceSnapshotFailure checks that a blocked workspace produces a
+// non-retryable precondition failure with the structured reason, independent of status text.
+// TestTransportErrorReportsWorkspaceSnapshotFailure проверяет, что блокировка рабочей области
+// даёт отказ предусловия с типизированной причиной, независимо от текста статуса.
+func TestTransportErrorReportsWorkspaceSnapshotFailure(t *testing.T) {
+	t.Parallel()
+	actual := transportError(errs.ErrWorkspaceSnapshotFailed)
+	if status.Code(actual) != codes.FailedPrecondition || errorInfoReason(actual) != errs.WorkspaceSnapshotFailedReason {
+		t.Fatalf("workspace snapshot failure lost its typed precondition: %v", actual)
+	}
+}
+
 // errorInfoReason returns the first ErrorInfo reason in the control-plane domain, ignoring other
 // detail types and domains.
 // errorInfoReason возвращает первую причину ErrorInfo домена control-plane, пропуская другие типы

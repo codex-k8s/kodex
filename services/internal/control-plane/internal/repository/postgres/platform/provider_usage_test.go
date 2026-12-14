@@ -19,6 +19,7 @@ func providerUsageFixture() (providerUsageAccount, providerUsageContext) {
 	now := time.Now().UTC()
 	expires := now.Add(time.Minute)
 	return providerUsageAccount{Ref: "pacc_usage0001", Provider: "openai-codex", State: "AUTHORIZED", Version: 1, Enabled: true, ProviderEnabled: true, CredentialID: "credential-one", Maximum: 2, ObservedAt: now,
+			RemoteObservedAt: &now, RemoteExpiresAt: &expires,
 			Catalog:       entity.ModelCatalogStatus{State: "READY", Source: "REMOTE_API", Failure: "NONE", ObservedAt: &now, ExpiresAt: &expires},
 			CatalogSource: `{"account":"pacc_usage0001","content":"content-one"}`,
 			Models:        []platformrepo.ProviderModelCatalogRecord{{ID: "model-one", ReasoningEfforts: []string{"low", "medium"}, DefaultReasoningEffort: "medium"}}},
@@ -72,10 +73,12 @@ func TestProviderUsageSeparatesSubmissionAndOperationalEvidence(t *testing.T) {
 				allowed = false
 				modelReason = "EFFORT_UNSUPPORTED"
 			case "expired catalog":
+				account.RemoteObservedAt, account.RemoteExpiresAt = nil, nil
 				account.Catalog.State = "EXPIRED"
 				allowed = false
 				modelReason = "CATALOG_EXPIRED"
 			case "authorization rejected":
+				account.RemoteObservedAt, account.RemoteExpiresAt = nil, nil
 				account.Catalog.State = "FAILED"
 				account.Catalog.Source = ""
 				account.Catalog.Failure = "AUTHORIZATION_REJECTED"
@@ -100,6 +103,32 @@ func TestProviderUsageSeparatesSubmissionAndOperationalEvidence(t *testing.T) {
 				t.Fatal("authorization remediation lost")
 			}
 		})
+	}
+}
+
+// TestProviderUsageProbeDoesNotProveCatalogReachability verifies that a qualified model can be
+// selected without claiming freshness for the separate credentialed GET catalog.
+// TestProviderUsageProbeDoesNotProveCatalogReachability проверяет, что подтверждённая модель
+// доступна для выбора независимо от свежести отдельного запроса каталога по credential.
+func TestProviderUsageProbeDoesNotProveCatalogReachability(t *testing.T) {
+	account, context := providerUsageFixture()
+	account.Catalog.Source = "MODEL_PROBE"
+	account.RemoteObservedAt, account.RemoteExpiresAt = nil, nil
+	usage, err := providerAccountUsage(account, context)
+	if err != nil || usage.ProviderHealth.State != "UNKNOWN" || !usage.AllowedToSubmit ||
+		usage.ProviderHealthObservedAt != nil || usage.ProviderHealthExpiresAt != nil {
+		t.Fatalf("probe-only health or execution eligibility is wrong: %v", err)
+	}
+
+	remoteObserved := account.ObservedAt.Add(-time.Second)
+	remoteExpires := account.ObservedAt.Add(time.Minute)
+	account.Catalog.Source = "COMBINED"
+	account.RemoteObservedAt, account.RemoteExpiresAt = &remoteObserved, &remoteExpires
+	usage, err = providerAccountUsage(account, context)
+	if err != nil || usage.ProviderHealth.State != "READY" || !usage.AllowedToSubmit ||
+		usage.ProviderHealthObservedAt == nil || !usage.ProviderHealthObservedAt.Equal(remoteObserved) ||
+		usage.ProviderHealthExpiresAt == nil || !usage.ProviderHealthExpiresAt.Equal(remoteExpires) {
+		t.Fatalf("combined catalog did not retain the independent reachability timestamps: %v", err)
 	}
 }
 
@@ -270,6 +299,7 @@ func TestProviderUsageFreshHealthAndCandidateProfile(t *testing.T) {
 	}
 	for _, state := range []string{"PENDING", "FAILED", "EXPIRED"} {
 		account.Catalog.State = state
+		account.RemoteObservedAt, account.RemoteExpiresAt = nil, nil
 		next, err = providerAccountUsage(account, context)
 		if err != nil || next.ProviderHealth.State != "UNKNOWN" || next.ProviderHealthObservedAt != nil {
 			t.Fatal("stale or failed observation reported healthy")

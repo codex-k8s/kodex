@@ -310,7 +310,7 @@ func readBoundBrokerStream(reader io.Reader, input *model.Input, writerUID uint3
 				if nativeStream && call.Revision == 2 {
 					delete(toolStates, call.CallID)
 				}
-			} else if frame.Activity.Progress == "" && frame.Activity.ModelMeasurement == nil {
+			} else if frame.Activity.Progress == "" && frame.Activity.ModelMeasurement == nil && frame.Activity.ModelInput == nil {
 				return Result{}, brokerResponseError(brokerResponseActivitySchema, errProviderBrokerResponseInvalid)
 			}
 			// Validated progress and measurements only reach the callback; they neither

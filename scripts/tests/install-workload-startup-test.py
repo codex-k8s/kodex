@@ -19,6 +19,8 @@ namespace=kodex-system
 clamav_storage_profile=$FIXTURE_CLAMAV_STORAGE
 materializer_job_name=$FIXTURE_MATERIALIZER_JOB
 render_file=$FIXTURE_MANIFEST
+provider_arguments=()
+[[ "$FIXTURE_PROVIDER_MODE" != deferred ]] || provider_arguments+=(--allow-absent)
 yq() { "$FIXTURE_YQ" "$@"; }
 stage() {
   printf '%s\n' "$1" >>"$FIXTURE_TRACE"
@@ -27,13 +29,18 @@ stage() {
 fail() { printf 'Startup fixture rejected: %s\n' "$*" >&2; exit 1; }
 ensure_email_projection_secret() { stage email-projection; }
 apply_render() {
-  [[ $# == 2 && $1 == workloads ]] || fail 'unexpected apply phase'
+  [[ $# == 2 ]] || fail 'unexpected apply arguments'
   "$FIXTURE_YQ" -r -N "$2 | .kind + \"/\" + .metadata.name" "$FIXTURE_MANIFEST" >"$FIXTURE_SELECTED"
   local selected expected
   selected=$(<"$FIXTURE_SELECTED")
-  expected=$'Deployment/control-plane\nDeployment/secret-broker\nDeployment/internal-rpc-authority-readback-attestor\nDeployment/role-image-builder\nDaemonSet/synthetic-pull-guard\nCronJob/synthetic-housekeeping'
+  case "$1" in
+    workloads) expected=$'Deployment/control-plane\nDeployment/secret-broker\nDeployment/internal-rpc-authority-readback-attestor\nDeployment/role-image-builder\nDaemonSet/synthetic-pull-guard\nCronJob/synthetic-housekeeping' ;;
+    provider-probe-api) expected='Deployment/control-api-gateway' ;;
+    provider-probe-client) expected='Deployment/staff-control-center' ;;
+    *) fail 'unexpected apply phase' ;;
+  esac
   [[ "$selected" == "$expected" ]] || fail 'startup consumer or non-workload selection differs'
-  stage startup-consumers
+  if [[ "$1" == workloads ]]; then stage startup-consumers; else stage "apply:$1"; fi
 }
 kubectl() {
   [[ $# == 8 && $1 == --context && $2 == "$context" && $3 == -n && $4 == "$namespace" &&
@@ -46,9 +53,20 @@ kubectl() {
   stage "ready:$deployment"
 }
 python3() {
-  [[ $# == 4 && $1 == "$repository_root/tools/install/provider-bootstrap.py" && $2 == recover &&
-     $3 == --context && $4 == "$context" ]] || fail 'unexpected provider command'
-  stage provider-bootstrap
+  if [[ $1 == "$repository_root/tools/install/provider-bootstrap.py" ]]; then
+    [[ $2 == recover && $3 == --context && $4 == "$context" ]] || fail 'unexpected provider bootstrap command'
+    if [[ "$FIXTURE_PROVIDER_MODE" == deferred ]]; then
+      [[ $# == 5 && $5 == --allow-absent ]] || fail 'deferred provider mode was not forwarded'
+    else
+      [[ $# == 4 ]] || fail 'unexpected provider bootstrap arguments'
+    fi
+    stage provider-bootstrap
+    return
+  fi
+  [[ $# == 7 && $1 == -B && $2 == "$repository_root/tools/install/provider_probe_rollout.py" &&
+     ( $3 == owners || $3 == gateway ) && $4 == --context && $5 == "$context" &&
+     $6 == --render && $7 == "$render_file" ]] || fail 'unexpected provider rollout command'
+  stage "probe:$3"
 }
 apply_job() {
   [[ $# == 1 ]] || fail 'unexpected Job arguments'
@@ -68,11 +86,13 @@ apply_workloads_after_authority
 WORKLOADS = [
     ('Deployment', 'control-plane'), ('Deployment', 'secret-broker'),
     ('Deployment', 'internal-rpc-authority-readback-attestor'), ('Deployment', 'role-image-builder'),
+    ('Deployment', 'control-api-gateway'), ('Deployment', 'staff-control-center'),
     ('DaemonSet', 'synthetic-pull-guard'), ('CronJob', 'synthetic-housekeeping'),
     ('ConfigMap', 'not-a-workload'), ('Job', 'not-a-startup-job'), ('StatefulSet', 'not-a-startup-statefulset'),
 ]
 STAGES = [
     'email-projection', 'startup-consumers', 'ready:control-plane', 'provider-bootstrap',
+    'probe:owners', 'apply:provider-probe-api', 'probe:gateway', 'apply:provider-probe-client',
     'ready:egress-gateway', 'ready:kodex-image-registry-promotion', 'materializer-terminal',
     'ready:kodex-image-registry-pull', 'ready:kodex-buildkit', 'all-workloads-ready', 'prune-owned-role-catalog',
 ]
@@ -99,22 +119,25 @@ class InstallWorkloadStartupTest(unittest.TestCase):
             helper = temporary / 'helper.sh'; helper.write_text(installer_helper())
             harness = temporary / 'harness.sh'; harness.write_text(HARNESS)
             fixture = temporary / 'workloads.yaml'
-            fixture.write_text('---\n'.join('apiVersion: v1\nkind: '+kind+'\nmetadata:\n  name: '+name+'\n' for kind, name in WORKLOADS))
+            fixture.write_text('---\n'.join('apiVersion: v1\nkind: '+kind+'\nmetadata:\n  name: '+name+
+                                             '\n  namespace: kodex-system\n' for kind, name in WORKLOADS))
             for script in (helper, harness):
                 syntax = subprocess.run([bash, '-n', str(script)], capture_output=True, timeout=5)
                 self.assertEqual(syntax.returncode, 0, 'generated Bash fixture syntax differs')
             with fixture.open('a') as stream:stream.write('---\napiVersion: batch/v1\nkind: Job\nmetadata:\n  name: clamav-db-bootstrap-aaaaaaaaaaaaaaaa\n  annotations:\n    kodex.dev/clamav-bootstrap-sha256: '+ 'a'*64+'\n')
             scenarios=[]
-            for profile in ['shared-rwx','node-local-rwo']:
+            for profile, provider_mode in [('shared-rwx', 'configured'), ('node-local-rwo', 'deferred')]:
                 stages=STAGES if profile=='shared-rwx' else STAGES[:2]+['ready:clamav-egress-gateway','clamav-bootstrap-terminal']+STAGES[2:]
-                scenarios += [(profile,'success',stages)]+[(profile,'fail-'+stage,stages[:index+1]) for index,stage in enumerate(stages)]
+                scenarios += [(profile, provider_mode, 'success', stages)]
+                scenarios += [(profile, provider_mode, 'fail-'+stage, stages[:index+1]) for index, stage in enumerate(stages)]
             for materializer in ('release-artifact-materializer', 'release-materializer-' + 'a' * 40):
-                for index, (profile, scenario, expected) in enumerate(scenarios):
-                    with self.subTest(materializer=materializer, profile=profile, scenario=scenario):
+                for index, (profile, provider_mode, scenario, expected) in enumerate(scenarios):
+                    with self.subTest(materializer=materializer, profile=profile, provider_mode=provider_mode, scenario=scenario):
                         trace = temporary / f'trace-{materializer}-{index}'
                         selected = temporary / f'selected-{materializer}-{index}'
                         environment = {'PATH': str(temporary/'empty-path'), 'HOME': directory,
                                        'FIXTURE_REPOSITORY': str(ROOT), 'FIXTURE_YQ': yq, 'FIXTURE_CLAMAV_STORAGE': profile,
+                                       'FIXTURE_PROVIDER_MODE': provider_mode,
                                        'FIXTURE_MATERIALIZER_JOB': materializer,
                                        'FIXTURE_FUNCTION': str(helper), 'FIXTURE_MANIFEST': str(fixture),
                                        'FIXTURE_TRACE': str(trace), 'FIXTURE_SELECTED': str(selected), 'FIXTURE_SCENARIO': scenario}

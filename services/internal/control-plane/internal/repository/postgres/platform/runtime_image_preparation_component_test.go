@@ -4,10 +4,12 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	serviceplatform "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -33,6 +35,107 @@ var expireImagePreparationFixtureBudget string
 //
 //go:embed testdata/sql/runtime_image_preparation_purge_readback.sql
 var queryImagePreparationPurgeReadback string
+
+// lockWorkMessagePreparationFixture holds the same exact message row as an in-progress cancellation.
+// lockWorkMessagePreparationFixture блокирует ту же строку сообщения, что и незавершённая отмена.
+//
+//go:embed testdata/sql/work_message_lock_fixture.sql
+var lockWorkMessagePreparationFixture string
+
+// TestRuntimeImagePreparationWorkMessageComponent proves bounded retries and one terminal receipt for a delivery never issued to OpenCode.
+// TestRuntimeImagePreparationWorkMessageComponent проверяет ограниченные повторы и единственный итог для доставки, не выданной OpenCode.
+func TestRuntimeImagePreparationWorkMessageComponent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 80*time.Second)
+	defer cancel()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	_, service, owner, worker, err := newRunComponentFixture(t, ctx, pool, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportReadyUsingWorkerFixture(t, ctx, service, owner, worker)
+	execute := func(kind command.Kind, actor value.Principal, key string, payload any) command.Result {
+		t.Helper()
+		result, err := service.Execute(ctx, command.Command{Kind: kind, Principal: actor,
+			Mutation: value.Mutation{IdempotencyKey: "image-work-message-" + key}, Payload: payload})
+		if err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		return result
+	}
+	project := execute(command.CreateProject, owner, "project", command.ProjectInput{Name: "Synthetic preparation delivery", Language: "en"}).Project
+	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "preparation-delivery-agent", "Synthetic employee")
+	root := execute(command.LaunchRun, owner, "launch", command.LaunchRunInput{ProjectRef: project.Ref,
+		Task: "Initial conversation", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
+	lease := claimComponentExecution(t, ctx, service, worker, root.Ref, "image-work-message-initial")
+	completeClaimedExecution(t, ctx, service, worker, lease, "image-work-message-initial-done", false)
+	intent := platformrepo.WorkMessageInput{RunRef: root.Ref, Mode: "STEER", Text: "Continue with retained context.", SessionRefs: []string{root.SessionRef}}
+	mutation := value.Mutation{IdempotencyKey: "image-work-message-send"}
+	accepted, err := service.SendWorkMessage(ctx, owner, mutation, intent)
+	if err != nil || len(accepted.Recipients) != 1 || accepted.Recipients[0].State != "ACCEPTED" {
+		t.Fatalf("expected one accepted continuation: %v", err)
+	}
+	read := func(state, reason string, version int64) {
+		t.Helper()
+		rows, err := service.ListWorkMessages(ctx, owner, query.Filter{ResourceRef: root.Ref, AfterSequence: accepted.Sequence - 1, Limit: 1})
+		if err != nil || len(rows) != 1 || rows[0].Ref != accepted.Ref || rows[0].Version != version || len(rows[0].Recipients) != 1 {
+			t.Fatalf("load expected message version %d: %+v, %v", version, rows, err)
+		}
+		current := rows[0].Recipients[0]
+		if current.SessionRef != accepted.Recipients[0].SessionRef || current.State != state || current.Reason != reason {
+			t.Fatalf("unexpected recipient after preparation: %+v", current)
+		}
+	}
+	request := command.LeaseInput{WorkloadInstance: "image-work-message-controller", Limit: 1, ImagePreparationSupported: true}
+	prepared := execute(command.ClaimExecution, worker, "prepare", request)
+	for attempt := 1; attempt <= 3; attempt++ {
+		if prepared.ImagePreparation == nil || prepared.ImagePreparation.TaskAttempt != int32(attempt) || len(prepared.RuntimeItems) != 0 {
+			t.Fatal("expected bounded preparation without any runtime lease", attempt)
+		}
+		read("ACCEPTED", "", accepted.Version)
+		work := prepared.ImagePreparation
+		request.PreviousImagePreparationRef, request.ImagePreparationFence = work.TaskRef, prepared.ImagePreparationFence
+		request.ImagePreparation = &runtimecontract.RuntimeImagePreparationObservation{
+			RuntimeImagePreparationReceipt: runtimecontract.RuntimeImagePreparationReceipt{
+				TaskRef: work.TaskRef, TaskAttempt: work.TaskAttempt, InputDigest: work.InputDigest, ObservedAtUnix: time.Now().Unix(),
+			},
+			Failure: runtimecontract.RuntimeImagePreparationNodeChanged,
+		}
+		prepared = execute(command.ClaimExecution, worker, "replace-"+strconv.Itoa(attempt), request)
+	}
+	if prepared.ImagePreparation != nil || len(prepared.RuntimeItems) != 0 {
+		t.Fatal("terminal preparation issued work or scheduled another attempt")
+	}
+	request.PreviousImagePreparationRef, request.ImagePreparationFence, request.ImagePreparation = "", "", nil
+	locked, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = locked.Rollback(ctx) }()
+	var lockedRef string
+	if err := locked.QueryRow(ctx, lockWorkMessagePreparationFixture, accepted.Ref).Scan(&lockedRef); err != nil || lockedRef != accepted.Ref {
+		t.Fatal("lock the exact message row", err)
+	}
+	contended := execute(command.ClaimExecution, worker, "sweep-with-concurrent-message", request)
+	if contended.ImagePreparation != nil || len(contended.RuntimeItems) != 0 {
+		t.Fatal("concurrent message mutation triggered a new execution")
+	}
+	read("ACCEPTED", "", accepted.Version)
+	if err := locked.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		sweep := execute(command.ClaimExecution, worker, "sweep-"+strconv.Itoa(attempt), request)
+		if sweep.ImagePreparation != nil || len(sweep.RuntimeItems) != 0 {
+			t.Fatal("terminal delivery resurrected the failed continuation")
+		}
+		read("FAILED", "DELIVERY_UNAVAILABLE", accepted.Version+1)
+	}
+	replayed, err := service.SendWorkMessage(ctx, owner, mutation, intent)
+	if err != nil || replayed.Ref != accepted.Ref || replayed.Sequence != accepted.Sequence || len(replayed.Recipients) != 1 || replayed.Recipients[0].SessionRef != accepted.Recipients[0].SessionRef {
+		t.Fatal("replay changed message or recipient identity", err)
+	}
+}
 
 // TestRuntimeImagePreparationComponent covers the queue, fences, handoff, expiry and project purge without external effects.
 // TestRuntimeImagePreparationComponent проверяет очередь, барьеры, передачу, истечение срока и удаление проекта без внешних эффектов.

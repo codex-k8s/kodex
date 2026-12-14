@@ -110,35 +110,46 @@ describe("контекстный account selector", () => {
   });
 });
 
-function mountSelection() {
+function mountSelection(initialRef: string | null = "account-one") {
   const props = reactive({
-    modelValue: [{ accountRef: "account-one", weight: 1 }],
+    modelValue: initialRef ? [{ accountRef: initialRef, weight: 1 }] : [],
     definitionKey: "openai-codex",
     policyMode: "FIXED",
     usageContext: { ...context },
     disabled: false,
   });
   const submission = vi.fn<(allowed: boolean) => void>();
+  const selection = vi.fn();
   let state!: {
     resolved: Ref<Record<string, ProviderAccount>>;
     submissionAllowed: Ref<boolean>;
+    choiceMessage: Ref<string | undefined>;
+    loadAccounts(
+      request: AsyncEntityLoadRequest,
+    ): Promise<{ items: unknown[] }>;
+    setOpen(value: boolean): void;
+    choose(value: string | null | readonly string[]): Promise<void>;
   };
   const source = ProviderAccountSelector as unknown as {
     setup(value: typeof props, context: SetupContext): typeof state;
   };
   const app = createNoopRenderer().createApp(
     defineComponent({
-      emits: ["submission-allowed-change", "eligibility-state-change"],
+      emits: [
+        "submission-allowed-change",
+        "eligibility-state-change",
+        "update:modelValue",
+      ],
       setup(_props, context) {
         state = source.setup(props, context);
         return () => null;
       },
     }),
-    { onSubmissionAllowedChange: submission },
+    { onSubmissionAllowedChange: submission, "onUpdate:modelValue": selection },
   );
   app.provide(ssrContextKey, {});
   app.mount({});
-  return { props, state, submission, unmount: () => app.unmount() };
+  return { props, state, submission, selection, unmount: () => app.unmount() };
 }
 
 function currentAccount(selectedContext = context): ProviderAccount {
@@ -150,6 +161,123 @@ function currentAccount(selectedContext = context): ProviderAccount {
     }),
   };
 }
+
+describe("выбор записи из открытого списка после истечения проверки", () => {
+  async function loadOptions(
+    state: ReturnType<typeof mountSelection>["state"],
+    items: ProviderAccount[],
+  ) {
+    api.loadProviderAccounts.mockResolvedValueOnce({
+      items,
+      nextPageToken: "",
+      nextActions: [],
+    });
+    state.setOpen(true);
+    await state.loadAccounts({
+      query: "",
+      cursor: undefined,
+      signal: new AbortController().signal,
+    });
+  }
+
+  it("перепроверяет точную запись и выбирает только после свежего ответа", async () => {
+    vi.useFakeTimers();
+    const pending = createDeferred<ProviderAccount>();
+    api.loadProviderAccount.mockReturnValueOnce(pending.promise);
+    const { state, selection, unmount } = mountSelection(null);
+    try {
+      await loadOptions(state, [currentAccount()]);
+      await vi.advanceTimersByTimeAsync(10_001);
+      const choice = state.choose("account-one");
+      expect(api.loadProviderAccount).toHaveBeenCalledWith(
+        "account-one",
+        expect.any(AbortSignal),
+        context,
+      );
+      expect(state.choiceMessage.value).toBe(
+        "providerUsage.refreshingSelection",
+      );
+      expect(selection).not.toHaveBeenCalled();
+      pending.resolve(currentAccount());
+      await choice;
+      expect(selection).toHaveBeenCalledExactlyOnceWith([
+        { accountRef: "account-one", weight: 1 },
+      ]);
+    } finally {
+      pending.resolve(currentAccount());
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("оставляет прежний выбор и показывает причину отказа точного ответа", async () => {
+    vi.useFakeTimers();
+    const selected = { ...account(), ref: "account-two" };
+    api.loadProviderAccount.mockResolvedValueOnce(selected);
+    const { props, state, selection, unmount } = mountSelection(selected.ref);
+    try {
+      await loadOptions(state, [currentAccount()]);
+      await vi.advanceTimersByTimeAsync(10_001);
+      api.loadProviderAccount.mockResolvedValueOnce({
+        ...currentAccount(),
+        usage: providerUsageFixture(context, {
+          eligibleForSelection: false,
+          lifecycle: {
+            state: "BLOCKED",
+            reason: "ACCOUNT_DISABLED",
+            remediation: "ENABLE_ACCOUNT",
+          },
+        }),
+      });
+      await state.choose("account-one");
+      expect(state.choiceMessage.value).toBe(
+        "providerUsage.reasons.ACCOUNT_DISABLED",
+      );
+      expect(selection).not.toHaveBeenCalled();
+      expect(props.modelValue).toEqual([
+        { accountRef: selected.ref, weight: 1 },
+      ]);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["другого выбора", "смены scope"])(
+    "игнорирует позднее подтверждение после %s",
+    async (reason) => {
+      vi.useFakeTimers();
+      const pending = createDeferred<ProviderAccount>();
+      api.loadProviderAccount.mockReturnValueOnce(pending.promise);
+      const { props, state, selection, unmount } = mountSelection(null);
+      try {
+        await loadOptions(state, [
+          currentAccount(),
+          { ...account(), ref: "account-two" },
+        ]);
+        await vi.advanceTimersByTimeAsync(10_001);
+        const first = state.choose("account-one");
+        const signal = api.loadProviderAccount.mock
+          .calls[0]?.[1] as AbortSignal;
+        if (reason === "другого выбора") await state.choose("account-two");
+        else
+          props.usageContext = { ...context, runtimeProfileRef: "profile-two" };
+        expect(signal.aborted).toBe(true);
+        pending.resolve(currentAccount());
+        await first;
+        if (reason === "другого выбора")
+          expect(selection).toHaveBeenCalledExactlyOnceWith([
+            { accountRef: "account-two", weight: 1 },
+          ]);
+        else expect(selection).not.toHaveBeenCalled();
+      } finally {
+        pending.resolve(currentAccount());
+        unmount();
+        vi.useRealTimers();
+      }
+    },
+  );
+});
 
 describe("фоновое продление проверки учётной записи", () => {
   it("сохраняет допуск до исходного срока и закрывает его, если чтение задержалось", async () => {

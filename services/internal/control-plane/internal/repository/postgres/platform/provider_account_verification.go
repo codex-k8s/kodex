@@ -90,8 +90,11 @@ func (repository *Repository) hydrateProviderVerifications(ctx context.Context, 
 		var ref string
 		verification := &entity.ProviderAccountVerification{Scope: "CREDENTIALED_CATALOG_REACHABILITY"}
 		if rows.Scan(&ref, &verification.Ref, &verification.State, &verification.SafeReason, &verification.AccountVersion,
-			&verification.CredentialRevision, &verification.RequestedAt, &verification.CompletedAt) != nil || items[ref] == nil {
+			&verification.CredentialRevision, &verification.RequestedAt, &verification.CompletedAt, &verification.ModelID) != nil || items[ref] == nil {
 			return errs.ErrUnavailable
+		}
+		if verification.ModelID != "" {
+			verification.Scope = "MODEL_EXECUTION_PROBE"
 		}
 		items[ref].Verification = verification
 	}
@@ -107,9 +110,12 @@ func (repository *Repository) hydrateProviderVerifications(ctx context.Context, 
 // startProviderVerification сначала закрывает допустимые старые verifications, выделяет ref и
 // добавляет current pinned attempt до отмены прежней catalog work. Недопустимая вставка даёт
 // Conflict. Не запускает provider probe и не фиксирует caller transaction.
-func (repository *Repository) startProviderVerification(ctx context.Context, tx pgx.Tx, current scope, accountID string) error {
+func (repository *Repository) startProviderVerification(ctx context.Context, tx pgx.Tx, current scope, accountID, probeModelID string) error {
 	if repository.modelProviderCatalog == nil {
 		return errs.ErrConflict
+	}
+	if probeModelID != "" && !validModel(probeModelID) {
+		return errs.ErrInvalid
 	}
 	if err := repository.expireProviderVerifications(ctx, tx, accountID, false); err != nil {
 		return err
@@ -121,6 +127,7 @@ func (repository *Repository) startProviderVerification(ctx context.Context, tx 
 	var id string
 	err = tx.QueryRow(ctx, queryProviderVerificationStart, pgx.StrictNamedArgs{
 		"provider_definitions": repository.modelProviderDefinitionKeys(), "verification_ref": ref, "organization_id": current.organizationID, "account_id": accountID, "actor_id": current.actorID,
+		"probe_model_id": probeModelID,
 	}).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errs.ErrConflict

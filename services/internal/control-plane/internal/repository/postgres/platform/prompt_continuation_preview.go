@@ -197,9 +197,9 @@ func (repository *Repository) promptContinuationPreviewForActorTx(ctx context.Co
 	for _, item := range snapshot.Artifacts {
 		next["artifacts"] = append(next["artifacts"].([]any), map[string]any{"ref": item.Ref, "revision": item.Revision, "digest": item.Digest})
 	}
-	var previousID, readbackRef string
+	var readbackRef string
 	var raw []byte
-	if err := tx.QueryRow(ctx, queryPromptContinuationPrevious, pgx.StrictNamedArgs{"organization_id": current.organizationID, "session_ref": sessionRef}).Scan(&previousID, &readbackRef, &raw); err != nil || readbackRef != previousRef {
+	if err := tx.QueryRow(ctx, queryPromptContinuationPrevious, pgx.StrictNamedArgs{"organization_id": current.organizationID, "session_ref": sessionRef}).Scan(&readbackRef, &raw); err != nil || readbackRef != previousRef {
 		return entity.PromptMaterializationSnapshot{}, fmt.Errorf("resolve continuation predecessor: %w", errs.ErrConflict)
 	}
 	var previous map[string]any

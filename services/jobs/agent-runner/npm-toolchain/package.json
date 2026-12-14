@@ -13,7 +13,6 @@
     "create-vue": "3.22.4",
     "eslint": "10.5.0",
     "playwright": "1.61.1",
-    "pnpm": "11.28.11",
     "prettier": "3.8.4",
     "typescript": "6.0.3",
     "vite": "8.1.6",
@@ -28,10 +27,15 @@
     "brace-expansion@>=5 <6": "5.0.11",
     "ip-address@>=10 <11": "10.3.1",
     "js-yaml@>=4 <5": "4.3.2",
-    "tar@>=7 <8": "7.5.21",
     "undici@>=6 <7": "6.29.1",
     "undici@>=8 <9": "8.12.2",
     "joi@>=18 <19": "18.3.1",
-    "follow-redirects@>=1 <2": "1.16.2"
+    "follow-redirects@>=1 <2": "1.16.2",
+    "cross-spawn@>=7 <8": "7.1.0",
+    "ws@>=8 <9": "8.23.0"
+  },
+  "optionalDependencies": {
+    "@pnpm/exe.linux-arm64": "12.28.0",
+    "@pnpm/exe.linux-x64": "12.28.0"
   }
 }

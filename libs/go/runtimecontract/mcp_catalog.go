@@ -70,6 +70,9 @@ func RuntimeMCPToolNames(input RunnerInput) []string {
 	if RuntimeExecutionSnapshotAvailable(input) {
 		result = append(result, ExecutionSnapshotTool)
 	}
+	if RuntimeWebReaderAvailable(input) {
+		result = append(result, PublicWebReadTool)
+	}
 	if RuntimeFileToolsAvailable(input) {
 		result = append(result, FileToolSearch, FileToolMetadata, FileToolPreview, FileToolManifest, FileToolRead)
 	}

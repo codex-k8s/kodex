@@ -35,7 +35,7 @@ func (stub *cleanupProviderCredentialMaterializerStub) Check(context.Context) er
 
 // ObserveModelCatalogForDefinition refuses unexpected catalog access in cleanup-only fixtures.
 // ObserveModelCatalogForDefinition отклоняет неожиданный catalog access в cleanup-only fixtures.
-func (stub *cleanupProviderCredentialMaterializerStub) ObserveModelCatalogForDefinition(context.Context, string, kubernetesstore.ProviderCredentialDescriptor, string, string) (providercredential.ModelCatalog, error) {
+func (stub *cleanupProviderCredentialMaterializerStub) ObserveProviderModels(context.Context, string, kubernetesstore.ProviderCredentialDescriptor, string, string, string, string) (providercredential.ModelCatalog, error) {
 	return providercredential.ModelCatalog{}, errors.New("unexpected catalog observation")
 }
 

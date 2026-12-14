@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"sort"
@@ -26,6 +27,10 @@ import (
 // failureText hides runtime response bodies and limits diagnostics to one closed message.
 // failureText скрывает тела ответов runtime и ограничивает диагностику одним закрытым сообщением.
 const failureText = "Installation image operation rejected: scope, usage, target or readback mismatch"
+
+// maxContainerRecords bounds the metadata inspected before one deletion is authorized.
+// maxContainerRecords ограничивает число записей, проверяемых перед разрешением одного удаления.
+const maxContainerRecords = 4096
 
 // imagePrefix is the repository-owned local image namespace; other repositories are never deleted.
 // imagePrefix задаёт принадлежащую репозиторию локальную область образов; другие репозитории не удаляются.
@@ -70,6 +75,28 @@ func inspect(ctx context.Context, client imagesapi.ImagesClient) ([]imageRecord,
 	return result, nil
 }
 
+// requireUnused scans every existing container before deletion and rejects partial or oversized inventory.
+// requireUnused проверяет все существующие контейнеры перед удалением и отвергает неполный или слишком большой список.
+func requireUnused(ctx context.Context, containers containersapi.ContainersClient, byName map[string]string, name, expected string) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err := containers.ListStream(ctx, &containersapi.ListContainersRequest{})
+	if err != nil || stream == nil {
+		return errors.New(failureText)
+	}
+	for count := 0; ; count++ {
+		item, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		container := item.GetContainer()
+		if err != nil || count >= maxContainerRecords || container == nil || container.Image == "" ||
+			container.Image == name || byName[container.Image] == expected {
+			return errors.New(failureText)
+		}
+	}
+}
+
 // erase requires an unused exact target, preserves foreign aliases, and sends the digest as an atomic server precondition.
 // erase требует неиспользуемый exact target, сохраняет чужие aliases и передаёт digest как атомарное условие серверу.
 func erase(ctx context.Context, images imagesapi.ImagesClient, containers containersapi.ContainersClient, name, expected, witness string) error {
@@ -102,14 +129,8 @@ func erase(ctx context.Context, images imagesapi.ImagesClient, containers contai
 	if witness != "" && byName[witness] != expected {
 		return errors.New(failureText)
 	}
-	active, err := containers.List(ctx, &containersapi.ListContainersRequest{})
-	if err != nil || active == nil || len(active.Containers) > 4096 {
-		return errors.New(failureText)
-	}
-	for _, container := range active.Containers {
-		if container == nil || container.Image == "" || container.Image == name || byName[container.Image] == expected {
-			return errors.New(failureText)
-		}
+	if err := requireUnused(ctx, containers, byName, name, expected); err != nil {
+		return err
 	}
 	_, err = images.Delete(ctx, &imagesapi.DeleteImageRequest{Name: name, Sync: true, Target: &types.Descriptor{Digest: expected}})
 	if err != nil && status.Code(err) != codes.NotFound {

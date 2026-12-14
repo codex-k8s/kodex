@@ -29,7 +29,9 @@ Helper собирается из отдельного чистого checkout с
 | Apply | Тот же source/helper/target, план не старше2h, все archives проверены | Свежий inventory перед image, exact target deletion и durable intent/ABSENT journal |
 | Lost ACK | Нет положительного ABSENT | Остановка, readback и новый plan; blind replay запрещён |
 
-Helper сохраняет образы существующих контейнеров. Отдельно защищены refs
+Helper проверяет образы всех существующих контейнеров через `Containers.ListStream`.
+Удаление возможно после штатного окончания потока из не более 4096 записей.
+Ошибка чтения или неполный список останавливают операцию до удаления. Отдельно защищены refs
 нетерминальных Pods, Deployment/StatefulSet/DaemonSet, Jobs и
 CronJobs, включая init/ephemeral spec и фактические imageID всех трёх статусов.
 Factory/base pins сохраняются также по точным template annotations и двум

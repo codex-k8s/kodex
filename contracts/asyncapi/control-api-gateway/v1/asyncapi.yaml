@@ -1331,6 +1331,7 @@ components:
           maxLength: 96
           pattern: "^inv_[A-Za-z0-9_-]+$"
         modelMeasurement: { $ref: "#/components/schemas/ModelMeasurement" }
+        modelCostEstimate: { $ref: "#/components/schemas/ModelCostEstimate" }
         execution: { $ref: "#/components/schemas/RunEventExecution" }
         message: { $ref: "#/components/schemas/RunMessage" }
     RunEventServiceCode:
@@ -1343,6 +1344,18 @@ components:
           ASSISTANT_TURN_CANCELLED,
           ROOT_PROCESS_COMPLETED,
         ]
+    ModelCostEstimate:
+      type: object
+      additionalProperties: false
+      required: [state, measurementRef]
+      properties:
+        state: { $ref: "#/components/schemas/ModelCostEstimateState" }
+        measurementRef: { type: string, pattern: "^usage_[A-Za-z0-9_-]{8,80}$" }
+        amount: { type: string, pattern: '^(0|[1-9][0-9]{0,20})(\.[0-9]{1,21})?$' }
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
+    ModelCostEstimateState:
+      type: string
+      enum: [ESTIMATED, UNKNOWN]
     ModelMeasurement:
       type: object
       additionalProperties: false

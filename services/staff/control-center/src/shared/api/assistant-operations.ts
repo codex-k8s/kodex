@@ -35,4 +35,5 @@ export const assistantOperationTypes = [
   "ARCHIVE_AGENT",
   "ARCHIVE_WORKFLOW",
   "CREATE_PROJECT_FILE_REVISION",
+  "CREATE_PROJECT_ASSISTANT_MEMORY_NOTE",
 ] as const satisfies readonly AssistantPlanOperation["type"][];

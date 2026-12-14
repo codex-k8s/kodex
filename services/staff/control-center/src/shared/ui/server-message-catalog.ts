@@ -332,6 +332,10 @@ export const serverTokenTranslations = {
     "Не удалось проверить или сохранить файлы рабочего каталога",
     "Could not validate or save workspace files",
   ],
+  WORKSPACE_SNAPSHOT_FAILED: [
+    "Не удалось сохранить снимок рабочей области. История доступна. Для продолжения откройте новый чат.",
+    "The workspace snapshot failed. The history is available. Open a new chat to continue.",
+  ],
   RUNTIME_DELIVERY_ACCESS_DENIED: [
     "Не удалось подтвердить доступ к сообщениям перед отправкой модели",
     "Could not confirm message access before contacting the model",
@@ -1167,6 +1171,10 @@ export const serverTokenTranslations = {
   PROVIDER_ACCOUNT_UPDATED: [
     "Учётная запись провайдера обновлена",
     "Provider account updated",
+  ],
+  PROVIDER_MODEL_OFFER_REVISION: [
+    "Сохранена редакция предложения модели",
+    "Model offer revision saved",
   ],
   PROVIDER_AUTHORIZATION_FAILED: [
     "Авторизация провайдера завершилась ошибкой",

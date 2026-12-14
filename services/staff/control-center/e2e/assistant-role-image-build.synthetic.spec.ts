@@ -404,6 +404,23 @@ for (const width of [1440, 390]) {
           await page
             .getByRole("option", { name: "model-synthetic-new", exact: false })
             .click();
+          const modelAccount = page.getByRole("link", {
+            name: "Управление аккаунтом модели",
+          });
+          await expect(modelAccount).toHaveAttribute(
+            "href",
+            /^\/administration\/providers\?/,
+          );
+          const destination = new URL(
+            (await modelAccount.getAttribute("href")) ?? "",
+            page.url(),
+          );
+          expect(destination.searchParams.get("model")).toBe(
+            "model-synthetic-new",
+          );
+          expect(destination.searchParams.get("modelAccount")).toBe(
+            editor === "runtime-multi" ? null : "pacc_synthetic",
+          );
           if (editor === "runtime-nonreasoning") {
             await expect(effort).toBeDisabled();
             await expect(saveEvenWhenHidden).toHaveCount(0);

@@ -222,3 +222,17 @@ func TestCreateRunPinsPublishedWorkflowRevision(t *testing.T) {
 		t.Fatalf("expected workflow revision was not preserved: status=%d", response.Code)
 	}
 }
+
+// TestCreateRunPinsAgentModelTestConfiguration forwards an optional concurrency guard through the existing launch command.
+// TestCreateRunPinsAgentModelTestConfiguration передаёт условие проверки текущей настройки прежней команде запуска.
+func TestCreateRunPinsAgentModelTestConfiguration(t *testing.T) {
+	t.Parallel()
+	commandClient := &launchRunCommandStub{}
+	server := &Server{control: &controlplaneclient.Client{Command: commandClient}}
+	body := `{"projectRef":"prj_12345678","targetRef":"agent_12345678","targetType":"AGENT","task":"Return OK","expectedAgentRuntimeConfigurationRef":"rconf_12345678"}`
+	response := httptest.NewRecorder()
+	server.CreateRun(response, httptest.NewRequest("POST", "/", strings.NewReader(body)), generated.CreateRunParams{IdempotencyKey: "create-run-model-test-config"})
+	if response.Code != http.StatusCreated || commandClient.request.GetExpectedAgentRuntimeConfigurationRef() != "rconf_12345678" {
+		t.Fatalf("expected model test configuration was not preserved: status=%d", response.Code)
+	}
+}

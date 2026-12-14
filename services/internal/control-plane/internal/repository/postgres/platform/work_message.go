@@ -102,7 +102,15 @@ func (repository *Repository) SendWorkMessage(ctx context.Context, principal val
 	if err := repository.startWorkMessageContinuations(ctx, tx, current, recipients); err != nil {
 		return empty, err
 	}
+	if err := recheckWorkMessageSnapshotAdmission(ctx, tx, current, input.Mode, recipients); err != nil {
+		return empty, err
+	}
 	if !slices.ContainsFunc(recipients, func(recipient workMessageAdmission) bool { return recipient.state != "FAILED" }) {
+		if len(recipients) > 0 && !slices.ContainsFunc(recipients, func(recipient workMessageAdmission) bool {
+			return recipient.reason != errs.WorkspaceSnapshotFailedReason
+		}) {
+			return empty, errs.ErrWorkspaceSnapshotFailed
+		}
 		return empty, errs.ErrConflict
 	}
 	ref, err = newRef("msg")
@@ -190,6 +198,7 @@ func (repository *Repository) CancelWorkMessage(ctx context.Context, principal v
 type workMessageAdmission struct {
 	sessionID, sessionRef, title, state, reason, runRef, targetType, recoveryRunRef string
 	needsPump, canReopen, idleAttachmentAllowed                                     bool
+	coordinator                                                                     workMessageCoordinator
 }
 
 // workMessageCandidate pairs owner admission with the exact visible session and its employee.
@@ -299,7 +308,7 @@ func (repository *Repository) admitWorkMessageTargets(ctx context.Context, tx pg
 	for _, candidate := range candidates {
 		recipient := candidate.admission
 		if attachments != nil && recipient.state == "ACCEPTED" {
-			agentID, reason, err := resolveWorkMessageAttachmentRecipient(ctx, tx, current.organizationID, attachments.projectID, recipient)
+			agentID, reason, err := repository.resolveWorkMessageAttachmentRecipient(ctx, tx, current, attachments.projectID, recipient)
 			if err != nil {
 				return nil, err
 			}
@@ -383,6 +392,14 @@ func (repository *Repository) admitWorkMessageTarget(ctx context.Context, tx pgx
 	if err != nil {
 		return workMessageAdmission{}, err
 	}
+	if control.workspaceSnapshotFailed && mode != "STOP" {
+		if mode == "RESUME" {
+			selectWorkMessageControl(&recipient, control, mode)
+		} else {
+			recipient.state, recipient.reason = "FAILED", errs.WorkspaceSnapshotFailedReason
+		}
+		return recipient, nil
+	}
 	recipient.canReopen = recipient.targetType == "AGENT"
 	if mode != "STOP" && recipient.targetType == "WORKFLOW" {
 		if !control.hasWorkflowExecution {
@@ -390,10 +407,11 @@ func (repository *Repository) admitWorkMessageTarget(ctx context.Context, tx pgx
 			return recipient, nil
 		}
 		if !control.hasWriter && !control.hasTurn && control.hasCheckpoint && state != "WAITING_HUMAN" {
-			_, resolveErr := repository.resolveWorkMessageCoordinator(ctx, tx, current, recipient)
+			coordinator, resolveErr := repository.resolveWorkMessageCoordinator(ctx, tx, current, recipient)
 			switch {
 			case resolveErr == nil:
 				recipient.canReopen = true
+				recipient.coordinator = coordinator
 			case errors.Is(resolveErr, errs.ErrForbidden):
 				recipient.state, recipient.reason = "FAILED", "ACCESS_REVOKED"
 				return recipient, nil
@@ -404,6 +422,10 @@ func (repository *Repository) admitWorkMessageTarget(ctx context.Context, tx pgx
 	}
 	if mode == "STOP" || mode == "RESUME" {
 		selectWorkMessageControl(&recipient, control, mode)
+		return recipient, nil
+	}
+	if control.unconfirmedStop && !control.hasTurn && contains([]string{"SUCCEEDED", "FAILED", "CANCELLED"}, state) {
+		recipient.state, recipient.reason = "FAILED", "SESSION_STOP_PENDING"
 		return recipient, nil
 	}
 	recipient.idleAttachmentAllowed = !control.hasWriter && recipient.targetType == "AGENT"

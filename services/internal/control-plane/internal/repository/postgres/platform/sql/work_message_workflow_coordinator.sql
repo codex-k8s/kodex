@@ -1,5 +1,6 @@
 -- name: work_message_workflow_coordinator :one
-SELECT project.ref, workflow.ref, version.ref, coordinator.ref
+SELECT project.ref, workflow.ref, version.ref, coordinator.ref, coordinator.id::text, project.id::text,
+       'platform.artifact.manage'=ANY(coordinator.capabilities)
 FROM control_plane.runs predecessor
 JOIN control_plane.sessions session ON session.id=predecessor.session_id AND session.organization_id=predecessor.organization_id
   AND session.project_id=predecessor.project_id AND session.target_type='WORKFLOW' AND session.target_ref=predecessor.target_ref

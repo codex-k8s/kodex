@@ -21,11 +21,32 @@ import (
 // ObserveModelCatalogForDefinition verifies owner-selected engine affinity before reading or dispatching secret material.
 // ObserveModelCatalogForDefinition проверяет owner-selected engine affinity до чтения и dispatch secret material.
 func (service *Service) ObserveModelCatalogForDefinition(ctx context.Context, accountRef string, descriptor kubernetesstore.ProviderCredentialDescriptor, method, definitionKey string) (ModelCatalog, error) {
+	return service.ObserveProviderModels(ctx, accountRef, descriptor, method, definitionKey, "", "")
+}
+
+// ObserveProviderModels checks the definition and optional one-model probe pins before reading
+// credentials. A probe calls only the requested model on the installed route and never reads the remote listing.
+// ObserveProviderModels проверяет определение и привязки необязательной проверки одной модели до чтения
+// реквизитов. Проверка вызывает только указанную модель на установленном маршруте и не читает удалённый список.
+func (service *Service) ObserveProviderModels(ctx context.Context, accountRef string, descriptor kubernetesstore.ProviderCredentialDescriptor, method, definitionKey, probeModelID, probeConfigurationDigest string) (ModelCatalog, error) {
 	if ctx == nil || service == nil || service.lifecycle.Err() != nil || ctx.Err() != nil {
 		return ModelCatalog{}, errors.New("provider model catalog lifecycle is unavailable")
 	}
-	if method != CatalogMethodAPIKey || definitionKey == "" || service.configuredModelProvider(definitionKey) == nil {
+	config := service.configuredModelProvider(definitionKey)
+	if method != CatalogMethodAPIKey || definitionKey == "" || config == nil || (probeModelID == "") != (probeConfigurationDigest == "") {
 		return ModelCatalog{}, ErrInvalidInput
+	}
+	var model runtimecontract.ModelProviderModel
+	if probeModelID != "" {
+		selected, found := config.Model(probeModelID)
+		digest, err := config.Digest()
+		if !found || err != nil || digest != probeConfigurationDigest {
+			return ModelCatalog{}, ErrInvalidInput
+		}
+		if config.ModelProbeLimitField() == "" {
+			return catalogFailure(ctx, errModelCatalogUnverified)
+		}
+		model = selected
 	}
 	ctx, cancel := context.WithTimeout(ctx, modelCatalogTimeout)
 	defer cancel()
@@ -42,7 +63,12 @@ func (service *Service) ObserveModelCatalogForDefinition(ctx context.Context, ac
 	if decodeErr != nil {
 		return catalogFailure(ctx, errModelCatalogUnverified)
 	}
-	result, err := service.observeGatewayCatalog(ctx, definitionKey, raw)
+	var result ModelCatalog
+	if probeModelID != "" {
+		result, err = requestGatewayModelProbe(ctx, service.gatewayHTTP[definitionKey], *config, model, raw)
+	} else {
+		result, err = service.observeGatewayCatalog(ctx, definitionKey, raw)
+	}
 	if err != nil {
 		return catalogFailure(ctx, err)
 	}
@@ -53,7 +79,9 @@ func (service *Service) ObserveModelCatalogForDefinition(ctx context.Context, ac
 		return catalogFailure(ctx, atCatalogStage(catalogStageResult, errModelCatalogUnverified))
 	}
 	if result.Failure == CatalogFailureNone {
-		if result.Source != CatalogRemoteAPI || validateCatalogModels(result.Models) != nil {
+		if probeModelID == "" && result.Source != CatalogRemoteAPI ||
+			probeModelID != "" && (result.Source != CatalogModelProbe || len(result.Models) != 1 || result.Models[0].ID != probeModelID) ||
+			validateCatalogModels(result.Models) != nil {
 			return catalogFailure(ctx, atCatalogStage(catalogStageResult, errModelCatalogUnverified))
 		}
 	} else {

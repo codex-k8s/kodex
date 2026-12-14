@@ -134,11 +134,11 @@ func providerStageOf(err error) providerExecutionStage {
 }
 
 // openProtectedFile walks at most32 components from a caller-trusted root with directory-relative
-// no-follow opens, requiring a regular single-link leaf. It does not verify owner/mode/size, prohibit
+// no-follow opens, requiring a regular single-link leaf and never waiting for a FIFO writer. It does not verify owner/mode/size, prohibit
 // mount crossings or validate ancestors preceding the opened root; callers apply their own exact checks
 // and must not log returned OS errors as if they were automatically redacted.
 // openProtectedFile проходит максимум32 компонента от доверенного вызывающим root через relative
-// no-follow открытия, требуя regular single-link leaf. Она не проверяет owner/mode/size, mount
+// no-follow открытия, требуя regular single-link leaf без ожидания писателя FIFO. Она не проверяет owner/mode/size, mount
 // crossings или ancestors до root; вызывающий код добавляет свои точные проверки и не считает
 // возвращённые ошибки ОС автоматически безопасными для лога.
 func openProtectedFile(root, path string) (*os.File, os.FileInfo, error) {
@@ -166,7 +166,7 @@ func openProtectedFile(root, path string) (*os.File, os.FileInfo, error) {
 		}
 		directory = next
 	}
-	fd, err := unix.Openat(directory, components[len(components)-1], unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := unix.Openat(directory, components[len(components)-1], unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	unix.Close(directory)
 	if err != nil {
 		return nil, nil, err

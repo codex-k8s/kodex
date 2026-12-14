@@ -277,7 +277,7 @@ describe("RunPage runtime presentation", () => {
     );
   });
 
-  it.each(["ERROR", "PURGED", "late ERROR"] as const)(
+  it.each(["ERROR", "PURGED", "late ERROR", "late workspace failure"] as const)(
     "не продолжает сессию при %s и сохраняет ввод после async подготовки",
     async (state) => {
       const source = readFileSync(
@@ -288,14 +288,18 @@ describe("RunPage runtime presentation", () => {
         source.indexOf("async function continueRun()"),
         source.indexOf("async function decide("),
       );
-      const sessionStorageBlocker = {
-        value: state === "late ERROR" ? undefined : state,
-      };
+      const late = state === "late ERROR" || state === "late workspace failure";
+      const sessionStorageBlocker = { value: late ? undefined : state };
+      const workspaceFailures = { value: new Set<string>() };
       const turn = { value: "Сохранённый ввод" };
       const busy = { value: false };
       const continueSession = vi.fn();
       const finalize = vi.fn(() => {
-        sessionStorageBlocker.value = "ERROR";
+        if (state === "late workspace failure") {
+          workspaceFailures.value.add("ses_fixture");
+        } else {
+          sessionStorageBlocker.value = "ERROR";
+        }
         return Promise.resolve("attach_fixture");
       });
       const clear = vi.fn();
@@ -310,8 +314,12 @@ describe("RunPage runtime presentation", () => {
       const context = {
         activityTarget,
         runRef: { value: "run_fixture" },
-        sessionStorageBlocker,
+        canContinueDirectly: { value: !sessionStorageBlocker.value },
         runSessionStorageBlocker: () => sessionStorageBlocker.value,
+        workspaceSendBlocked: { value: false },
+        workspaceRecipientKey: { value: "fixture-recipient" },
+        workspaceFailures,
+        recordWorkspaceConflict: vi.fn(),
         turn,
         busy,
         turnAttachmentState: { value: { ready: true } },
@@ -320,6 +328,7 @@ describe("RunPage runtime presentation", () => {
         turnAttachmentComposer: { value: { finalize, clear } },
         canAttachToTurn: { value: true },
         turnAttachmentScopeKey: { value: "fixture-scope" },
+        continuationNotificationSelection: { value: undefined },
         selectedNode: { value: undefined },
         problem: { value: undefined },
         mutationCurrent: () => true,
@@ -331,11 +340,13 @@ describe("RunPage runtime presentation", () => {
       expect(clear).not.toHaveBeenCalled();
       expect(turn.value).toBe("Сохранённый ввод");
       expect(busy.value).toBe(false);
-      expect(finalize).toHaveBeenCalledTimes(state === "late ERROR" ? 1 : 0);
+      expect(finalize).toHaveBeenCalledTimes(late ? 1 : 0);
       expect(source).toMatch(
         /runSessionStorageBlocker\(\s*activityTarget.value,\s*platform.bootstrap\?\.organizationRef/,
       );
-      expect(source).toContain("Boolean(sessionStorageBlocker)");
+      expect(source).toMatch(
+        /!canContinueDirectly\s*\|\|\s*!turnAttachmentState.ready/,
+      );
     },
   );
   it("разделяет lifecycle и outcome и не показывает сырые runtime данные", async () => {

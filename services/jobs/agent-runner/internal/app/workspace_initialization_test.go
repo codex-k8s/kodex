@@ -13,6 +13,48 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 )
 
+// TestMaterializeBoundWorkingDirectoryRequiresBoundWritableTurn covers the production init gate.
+// The ordinary turn with an invalid owner binding reaches the guard, which refuses preparation.
+// TestMaterializeBoundWorkingDirectoryRequiresBoundWritableTurn проверяет допуск инициализатора.
+// Обычный ход с недействительной привязкой получает закрытый отказ в подготовке.
+func TestMaterializeBoundWorkingDirectoryRequiresBoundWritableTurn(t *testing.T) {
+	provider := &runtimecontract.ModelProviderConfiguration{
+		Schema: runtimecontract.ModelProviderConfigurationSchema, ManagedBy: "git", SourceRevision: strings.Repeat("a", 40),
+		Engine: "opencode", EngineVersion: runtimecontract.OpenCodeVersion, ToolMode: "managed_mcp", ProviderID: "test-gateway",
+		BaseURL: "https://gateway.example.invalid/v1", AddressCIDRs: []string{"192.0.2.40/32"},
+		Models: []runtimecontract.ModelProviderModel{{ID: "model-a", ContextWindowTokens: 32768, MaximumOutputTokens: 1024}},
+	}
+	claim := runtimecontract.RunnerInput{Mode: runtimecontract.RunnerModeTurn, WorkspaceRoot: runtimecontract.RuntimeWorkspaceRoot,
+		Provider: "opencode", ModelProvider: provider, AssistantScope: runtimecontract.AssistantScopeNone,
+		ProjectRef: "prj_fixture", LeaseRef: "lea_fixture", LeaseFence: "fence_fixture", LeaseGeneration: 1,
+		InputDigest: strings.Repeat("a", 64), RuntimeRevisionDigest: strings.Repeat("b", 64), Capabilities: []string{runtimecontract.ArtifactCapability},
+		WorkspaceAccess: "workspace-write", WorkspaceStorage: &runtimecontract.WorkspaceStorageBinding{},
+		WorkspacePolicy: runtimecontract.RuntimeWorkspacePolicyV1(), EnvironmentPolicy: runtimecontract.DefaultRuntimeEnvironmentPolicy()}
+	claim.EnvironmentPolicy.ManagedWorkspace = true
+	if !runtimecontract.RuntimeWorkspaceToolsAvailable(claim) {
+		t.Fatal("test fixture does not admit managed workspace tools")
+	}
+	if err := materializeBoundWorkingDirectory(t.Context(), claim); err == nil {
+		t.Fatal("turn accepted an invalid workspace binding")
+	} else if stage, _ := runtimecontract.InitializationErrorDetails(err); stage != "WORKSPACE_LAYOUT" {
+		t.Fatalf("unexpected initialization stage: %s", stage)
+	}
+	for _, edit := range []func(*runtimecontract.RunnerInput){
+		func(input *runtimecontract.RunnerInput) { input.WorkspaceStorage = nil },
+		func(input *runtimecontract.RunnerInput) { input.WorkspaceAccess = "read-only" },
+		func(input *runtimecontract.RunnerInput) { input.Mode = runtimecontract.RunnerModeWarm },
+		func(input *runtimecontract.RunnerInput) { input.WorkMessagePump = true },
+		func(input *runtimecontract.RunnerInput) { input.EnvironmentPolicy.ManagedWorkspace = false },
+		func(input *runtimecontract.RunnerInput) { input.Capabilities = nil },
+	} {
+		input := claim
+		edit(&input)
+		if err := materializeBoundWorkingDirectory(t.Context(), input); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // TestInitializationTerminationUsesExactClosedBytes performs real local descriptor writes.
 // No container, callback, model, credential read or external filesystem path is used.
 // TestInitializationTerminationUsesExactClosedBytes пишет через реальные local descriptors,

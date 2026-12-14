@@ -113,10 +113,11 @@ type ModelCatalog struct {
 // default и необязательный model-default признак; поля описывают наблюдённые возможности, не авторизацию
 // account.
 type CatalogModel struct {
-	ID                     string
-	DefaultReasoningEffort string
-	ReasoningEfforts       []string
-	IsDefault              bool
+	ID                           string
+	DefaultReasoningEffort       string
+	ReasoningEfforts             []string
+	ReasoningQualificationSHA256 string
+	IsDefault                    bool
 }
 
 // validateCatalogModels bounds models/efforts, rejects duplicate IDs or efforts and multiple default

@@ -22,6 +22,7 @@ cp "$entrypoint" "$fixture_root/tools/dev/full-local-e2e.sh"
 mkdir -p "$fixture_root/tools/dev/lib"
 cp "$repository_root/tools/dev/lib/local-credentials.sh" "$fixture_root/tools/dev/lib/"
 cp "$repository_root/tools/dev/local_credentials.py" "$fixture_root/tools/dev/"
+cp "$repository_root/tools/dev/validate-local-mattermost-host.py" "$fixture_root/tools/dev/"
 cat >"$fixture_root/tools/dev/verify-hot-reload.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -134,17 +135,32 @@ if grep -q '^dev ' "$command_log"; then
   fail '--check invoked mutating local development commands'
 fi
 
+if "$fixture_root/tools/dev/full-local-e2e.sh" \
+  --kubeconfig "$kubeconfig" --context fixture-local \
+  --state-directory "$state_directory" --resource-prefix missing-mattermost-host \
+  --profile web-with-mattermost >/dev/null 2>&1; then
+  fail 'Mattermost deployment accepted a missing hostname'
+fi
+if grep -q '^dev ' "$command_log"; then
+  fail 'invalid Mattermost configuration reached a local development command'
+fi
+
 : >"$command_log"
 KODEX_TEST_CREDENTIAL='must-not-be-persisted' \
   "$fixture_root/tools/dev/full-local-e2e.sh" \
     --kubeconfig "$kubeconfig" --context fixture-local \
     --state-directory "$state_directory" --resource-prefix contract-full \
-    --profile web-with-mattermost \
+    --profile web-with-mattermost --mattermost-host chat.example.invalid \
     --run-timeout-ms 60000 --target test-extra >/dev/null
 grep -Fq 'dev up ' "$command_log" || fail 'full run did not delegate deployment to dev.sh up'
 grep -Fq 'dev e2e ' "$command_log" || fail 'full run did not delegate browser E2E to dev.sh e2e'
 [[ $(grep '^dev \(up\|e2e\) ' "$command_log" | grep -c -- '--profile web-with-mattermost') == 2 ]] ||
   fail 'full run did not pass the selected profile to both deployment and browser E2E'
+grep '^dev up ' "$command_log" | grep -Fq -- '--mattermost-host chat.example.invalid' ||
+  fail 'full run did not pass the exact Mattermost hostname to the deployment'
+if grep '^dev e2e ' "$command_log" | grep -Fq -- '--mattermost-host'; then
+  fail 'full run passed a Mattermost deployment parameter to browser E2E'
+fi
 if grep -Fq 'hot-reload --kubeconfig ' "$command_log"; then
   fail 'default application acceptance mutated hot-reload sources'
 fi

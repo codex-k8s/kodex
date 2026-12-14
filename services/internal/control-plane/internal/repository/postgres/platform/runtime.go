@@ -324,6 +324,11 @@ func (repository *Repository) recordRunToolCall(ctx context.Context, tx pgx.Tx, 
 // map/slice формах. Не доказывает безвредность значений и не авторизует tool; ошибка JSON
 // serialization сохраняет прежнее asJSON поведение.
 func validToolCallProjection(input command.RunToolCallInput) bool {
+	if input.Tool == runtimecontract.PublicWebReadTool &&
+		(len(input.SafeParameters) != 1 || input.SafeParameters["method"] != runtimecontract.RuntimeHTTPMethodGet ||
+			input.CapabilityRef != "" || input.GrantRef != "" || input.SafeResult != "") {
+		return false
+	}
 	if input.Tool == runtimecontract.ExecutionSnapshotTool &&
 		(len(input.SafeParameters) != 0 || input.CapabilityRef != "" || input.GrantRef != "") {
 		return false
@@ -391,7 +396,7 @@ func toolCapabilityMatches(tool, capability string, integration, configurationAs
 		}
 	}
 	switch tool {
-	case runtimecontract.ExecutionSnapshotTool:
+	case runtimecontract.ExecutionSnapshotTool, runtimecontract.PublicWebReadTool:
 		return capability == ""
 	case runtimecontract.NativeToolKindShell, runtimecontract.NativeToolKindFileChange,
 		runtimecontract.NativeToolKindWebSearch, runtimecontract.NativeToolKindDynamicTool,
@@ -1234,7 +1239,11 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 				return commandOutcome{}, errs.ErrConflict
 			}
 			snapshot["revisionDigest"] = revisionDigestHex
-			rawSnapshot, err := json.Marshal(snapshot)
+			storedSnapshot, err := runtimeSnapshotWithTariff(ctx, tx, scope, providerAccountID, model, snapshot)
+			if err != nil {
+				return commandOutcome{}, err
+			}
+			rawSnapshot, err := json.Marshal(storedSnapshot)
 			if err != nil || len(rawSnapshot) > runtimecontract.MaximumRunnerInputBytes {
 				return commandOutcome{}, errs.ErrConflict
 			}
@@ -1260,20 +1269,23 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 				revisionDigestHex, rawSnapshot).Scan(&runtimeRevisionID); err != nil {
 				return commandOutcome{}, fmt.Errorf("insert runtime revision: %w", errs.ErrUnavailable)
 			}
-			if err := repository.persistRuntimeContinuationNotice(ctx, tx, scope, runtimeRevisionID, continuationNotice); err != nil {
+			var writerAdmission any
+			if preparedImages != nil {
+				writerAdmission = runtimeWriterAdmissionPending
+			} else if err := persistRuntimeContinuationNotice(ctx, tx, scope, runtimeRevisionID, continuationNotice); err != nil {
 				return commandOutcome{}, fmt.Errorf("persist continuation notice: %w", err)
 			}
 			expiresAt := time.Now().UTC().Add(30 * time.Second)
 			if _, err := tx.Exec(ctx, queryRuntimeClaimexecutionInsertRuntimeLeasesRefRunIdWorkloadInstance,
 				leaseRef, scope.organizationID, runID, nodeID, runtimeRevisionID,
 				payload.WorkloadInstance, hex.EncodeToString(fenceDigest[:]), generation,
-				inputDigestHex, expiresAt); err != nil {
+				inputDigestHex, expiresAt, writerAdmission); err != nil {
 				return commandOutcome{}, fmt.Errorf("insert runtime lease: %w", errs.ErrUnavailable)
 			}
-			if err := claimSessionWorkspaceTx(ctx, tx, scope, workspaceBinding, leaseRef); err != nil {
-				return commandOutcome{}, err
-			}
-			if provider == "opencode" {
+			if preparedImages == nil {
+				if err := claimSessionWorkspaceTx(ctx, tx, scope, workspaceBinding, leaseRef); err != nil {
+					return commandOutcome{}, err
+				}
 				if err := claimNativeSessionWriter(ctx, tx, scope, sessionID, runtimeRevisionID, leaseRef); err != nil {
 					return commandOutcome{}, err
 				}
@@ -2472,7 +2484,11 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 			return commandOutcome{}, err
 		}
 	}
-	event, err := repository.emitRunEvent(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), stringMap(lease, "nodeRef"), "TURN_COMPLETED", stringMap(lease, "nodeRef"), "", "", "", nonEmptyResult(payload), runState, nodeState)
+	modelCost, err := estimateRuntimeModelCost(ctx, tx, scope, lease, payload.Generation, payload.Usage)
+	if err != nil {
+		return commandOutcome{}, err
+	}
+	event, err := repository.emitRunEventWithBinding(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), stringMap(lease, "nodeRef"), "TURN_COMPLETED", stringMap(lease, "nodeRef"), "", "", "", nil, nil, nonEmptyResult(payload), runState, nodeState, "", runEventEvidence{modelCost: modelCost})
 	if err != nil {
 		return commandOutcome{}, err
 	}

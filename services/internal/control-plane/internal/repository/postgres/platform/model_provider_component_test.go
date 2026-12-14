@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,11 +23,20 @@ import (
 
 // TestModelProviderBootstrapComponent proves optional Git-owned registration and restart affinity in disposable PostgreSQL.
 // It never contacts a provider or interprets synthetic credential pins as verified secret material.
-// Catalog claims additionally prove API-key method, live owner proof, source binding and terminal replay.
+// Catalog claims additionally prove the API-key method, live owner proof, reasoning provenance and terminal replay.
 // TestModelProviderBootstrapComponent проверяет optional Git-owned registration и restart affinity в disposable PostgreSQL.
 // Не обращается к provider и не считает synthetic credential pins проверенным secret material.
-// Catalog claims дополнительно проверяют API-key method, live owner proof, source binding и terminal replay.
+// Catalog claims дополнительно проверяют API-key method, live owner proof, источник степеней рассуждений и terminal replay.
 func TestModelProviderBootstrapComponent(t *testing.T) {
+	for _, api := range []string{runtimecontract.ModelAPIChatCompletions, runtimecontract.ModelAPIMessages} {
+		t.Run(api, func(t *testing.T) { testModelProviderBootstrapProfile(t, api) })
+	}
+}
+
+// testModelProviderBootstrapProfile checks catalog and runtime eligibility for one exact installed reasoning profile.
+// testModelProviderBootstrapProfile проверяет доступность в каталоге и runtime для точного профиля рассуждений установки.
+func testModelProviderBootstrapProfile(t *testing.T, api string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
@@ -38,6 +48,21 @@ func TestModelProviderBootstrapComponent(t *testing.T) {
 	configureComponentArtifactScanner(t, repository)
 	configureComponentProviderAndRoleImages(t, repository)
 	config := runtimecontract.ModelProviderConfiguration{Schema: runtimecontract.ModelProviderConfigurationSchema, ManagedBy: "git", SourceRevision: strings.Repeat("a", 40), Engine: "opencode", EngineVersion: runtimecontract.OpenCodeVersion, ToolMode: "managed_mcp", ProviderID: "test-gateway", BaseURL: "https://gateway.example.invalid/v1", AddressCIDRs: []string{"192.0.2.4/32"}, Models: []runtimecontract.ModelProviderModel{{ID: "vendor/model-v1", ContextWindowTokens: 32768, MaximumOutputTokens: 1024}}}
+	config.API = api
+	var choices []string
+	var defaultEffort string
+	if api == runtimecontract.ModelAPIMessages {
+		budget := int32(2048)
+		config.Models[0].MaximumOutputTokens = 4096
+		config.Models[0].ThinkingBudgetTokens = &budget
+	} else {
+		choices, defaultEffort = []string{"high", "low"}, "high"
+		config.Models[0].ReasoningEffort = &runtimecontract.ModelReasoningEffortPolicy{AllowedEfforts: choices, DefaultEffort: defaultEffort}
+	}
+	digest, err := config.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := repository.ConfigureModelProvider(config, "vendor/model-v1"); err != nil {
 		t.Fatal(err)
 	}
@@ -75,6 +100,22 @@ func TestModelProviderBootstrapComponent(t *testing.T) {
 	if err := repository.CompleteProviderModelCatalogTask(ctx, task, wrong); !errors.Is(err, errs.ErrInvalid) {
 		t.Fatal("gateway accepted a device-code catalog source", err)
 	}
+	for _, staleDigest := range []string{"", strings.Repeat("f", 64)} {
+		observation.Models[0].ReasoningQualificationSHA256 = staleDigest
+		if err := repository.CompleteProviderModelCatalogTask(ctx, task, observation); !errors.Is(err, errs.ErrConflict) {
+			t.Fatal("gateway accepted missing or stale reasoning qualification", err)
+		}
+	}
+	observation.Models[0].ReasoningQualificationSHA256 = digest
+	if api == runtimecontract.ModelAPIMessages {
+		observation.Models[0].DefaultReasoningEffort = "high"
+		observation.Models[0].ReasoningEfforts = []string{"high"}
+	}
+	if err := repository.CompleteProviderModelCatalogTask(ctx, task, observation); !errors.Is(err, errs.ErrConflict) {
+		t.Fatal("gateway accepted a reasoning mode outside the pinned descriptor", err)
+	}
+	observation.Models[0].DefaultReasoningEffort = defaultEffort
+	observation.Models[0].ReasoningEfforts = choices
 	for i := 0; i < 2; i++ {
 		if err := repository.CompleteProviderModelCatalogTask(ctx, task, observation); err != nil {
 			t.Fatal("bootstrap catalog completion/replay rejected", err)
@@ -99,9 +140,45 @@ func TestModelProviderBootstrapComponent(t *testing.T) {
 		t.Fatal(err)
 	}
 	agents, readErr := readProviderUsageAgents(ctx, tx, organizationID, []string{agentRef})
+	catalog, catalogErr := readModelCatalogTx(ctx, tx, scope{organizationID: organizationID}, config.DefinitionKey(), task.AccountRef)
+	personalErr := validatePersonalRuntimePreferences(ctx, tx, config.DefinitionKey(), "vendor/model-v1", "")
+	budgetOverlay := "model_thinking_budget_tokens = 1024\n"
+	authority := scope{organizationID: organizationID}
+	runtime, _, err := readRuntimeCatalogConfiguration(ctx, tx, organizationID, agentRef, "")
+	if err != nil {
+		t.Fatal("runtime configuration unavailable", err)
+	}
+	editor, err := runtimeOverlaySchema(ctx, tx, authority, runtime)
+	if err != nil {
+		t.Fatal("runtime overlay schema unavailable", err)
+	}
+	fieldIndex := slices.IndexFunc(editor.Fields, func(field runtimecontract.ConfigOverlayField) bool {
+		return field.Key == runtimecontract.ModelThinkingBudgetOverlayKey
+	})
+	budgetErr := validateConfiguredOverlay(ctx, tx, authority, runtime, budgetOverlay)
+	if api == runtimecontract.ModelAPIMessages {
+		if fieldIndex < 0 || editor.Fields[fieldIndex].Minimum != 1024 || editor.Fields[fieldIndex].Maximum != 2048 || budgetErr != nil {
+			t.Fatal("authorized Messages model did not expose or validate its budget", budgetErr)
+		}
+		if err := validateConfiguredOverlay(ctx, tx, authority, runtime, "model_thinking_budget_tokens = 2049\n"); !errors.Is(err, errs.ErrConflict) {
+			t.Fatal("owner accepted a budget above the installation ceiling", err)
+		}
+		runtime.ProviderPolicy.AccountCandidates[0].RuntimeProfileRef = runtime.RuntimeProfileRef
+		runtime.ProviderPolicy.AccountCandidates[0].ProviderDefinitionKey = runtime.Provider
+		runtime.ProviderPolicy.AccountCandidates[0].Model = "other-model"
+		if err := validateConfiguredOverlay(ctx, tx, authority, runtime, budgetOverlay); !errors.Is(err, errs.ErrConflict) {
+			t.Fatal("alternate model reused the published route's budget", err)
+		}
+	} else if fieldIndex >= 0 || !errors.Is(budgetErr, errs.ErrConflict) {
+		t.Fatal("unqualified protocol exposed or accepted a Messages budget", budgetErr)
+	}
 	rollbackErr := tx.Rollback(ctx)
 	if readErr != nil || rollbackErr != nil || agents[agentRef].Provider != config.DefinitionKey() || agents[agentRef].NativeToolCount != 0 {
 		t.Fatal("managed assistant preflight snapshot failed", readErr)
+	}
+	if catalogErr != nil || personalErr != nil || len(catalog.Models) != 1 || catalog.Models[0].ReasoningQualificationSHA256 != digest ||
+		catalog.Models[0].DefaultReasoningEffort != defaultEffort || !slices.Equal(catalog.Models[0].ReasoningEfforts, choices) {
+		t.Fatal("exact reasoning policy unavailable in catalog or personal default", catalogErr, personalErr)
 	}
 	changed := config
 	changed.BaseURL = "https://other.example.invalid/v1"
@@ -114,6 +191,23 @@ func TestModelProviderBootstrapComponent(t *testing.T) {
 	var endpoint string
 	if err := pool.QueryRow(ctx, `SELECT capabilities->'modelProvider'->>'base_url' FROM control_plane.provider_definitions WHERE stable_key=$1`, config.DefinitionKey()).Scan(&endpoint); err != nil || endpoint != config.BaseURL {
 		t.Fatal("failed reconcile changed endpoint")
+	}
+	changed = config
+	changed.SourceRevision = strings.Repeat("b", 40)
+	if err := repository.ConfigureModelProvider(changed, "vendor/model-v1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.Bootstrap(ctx); err != nil {
+		t.Fatal("same-endpoint configuration revision did not advance", err)
+	}
+	tx, err = pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	stale, err := readModelCatalogTx(ctx, tx, scope{organizationID: organizationID}, config.DefinitionKey(), task.AccountRef)
+	if err != nil || stale.Status == nil || stale.Status.State != "PENDING" || len(stale.Models) != 0 || stale.Digest == catalog.Digest {
+		t.Fatal("stale reasoning qualification remained eligible after configuration revision", err)
 	}
 }
 
@@ -374,11 +468,44 @@ func TestAlternativeProviderAccountLaunchComponent(t *testing.T) {
 	secondary := accountCandidate(secondaryRef, second.DefinitionKey())
 	secondary.RuntimeProfileRef, secondary.Model = modelProviderProfileKey(second, second.Models[0].ID), second.Models[0].ID
 	primaryProfile := modelProviderProfileKey(first, first.Models[0].ID)
-	published, err := service.Execute(ctx, command.Command{Kind: command.PublishAgentRuntimeConfig, Principal: owner,
-		Mutation: value.Mutation{IdempotencyKey: "alternative-account-policy", ExpectedVersion: &view.AgentVersion},
+	primaryCandidate := accountCandidate(primaryRef, first.DefinitionKey())
+	fixed, err := service.Execute(ctx, command.Command{Kind: command.PublishAgentRuntimeConfig, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "single-fixed-account-policy", ExpectedVersion: &view.AgentVersion},
 		Payload: command.AgentRuntimeConfigurationInput{
 			AgentRef: agent.Ref, RuntimeProfileRef: primaryProfile, Model: first.Models[0].ID,
-			ProviderPolicyMode: "FIXED", ProviderAccounts: []entity.ProviderAccountCandidate{accountCandidate(primaryRef, first.DefinitionKey()), secondary},
+			ProviderPolicyMode: "FIXED", ProviderAccounts: []entity.ProviderAccountCandidate{primaryCandidate},
+		}})
+	if err != nil || fixed.RuntimeConfiguration == nil {
+		t.Fatal("publish single fixed route", err)
+	}
+	trialPayload := command.LaunchRunInput{
+		ProjectRef: project.Project.Ref, Task: "Return a synthetic result.",
+		Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, ExpectedAgentRuntimeConfigurationRef: view.Configuration.Ref,
+	}
+	if rejected, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "stale-fixed-account-trial"}, Payload: trialPayload}); !errors.Is(err, errs.ErrVersionMismatch) || rejected.Run != nil {
+		t.Fatal("stale test configuration created a run", err)
+	}
+	trialPayload.ExpectedAgentRuntimeConfigurationRef = fixed.RuntimeConfiguration.Configuration.Ref
+	trial, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "single-fixed-account-trial"}, Payload: trialPayload})
+	if err != nil || trial.Run == nil {
+		t.Fatal("exact test configuration failed to launch", err)
+	}
+	var trialAccount string
+	if err := pool.QueryRow(ctx, `SELECT a.ref FROM control_plane.sessions s JOIN control_plane.provider_accounts a ON a.id=s.provider_account_id WHERE s.ref=$1`, trial.Run.SessionRef).Scan(&trialAccount); err != nil || trialAccount != primaryRef {
+		t.Fatal("test launch selected another account", err)
+	}
+	if _, err := service.Execute(ctx, command.Command{Kind: command.CancelRun, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "cancel-single-fixed-account-trial", ExpectedVersion: &trial.Run.Version},
+		Payload:  command.RunCommandInput{RunRef: trial.Run.Ref, Reason: "End the synthetic test before claiming its execution."}}); err != nil {
+		t.Fatal("cancel fixed account test fixture", err)
+	}
+	published, err := service.Execute(ctx, command.Command{Kind: command.PublishAgentRuntimeConfig, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "alternative-account-policy", ExpectedVersion: &fixed.RuntimeConfiguration.AgentVersion},
+		Payload: command.AgentRuntimeConfigurationInput{
+			AgentRef: agent.Ref, RuntimeProfileRef: primaryProfile, Model: first.Models[0].ID,
+			ProviderPolicyMode: "FIXED", ProviderAccounts: []entity.ProviderAccountCandidate{primaryCandidate, secondary},
 		}})
 	if err != nil || published.RuntimeConfiguration == nil {
 		t.Fatal("publish alternative route", err)
@@ -386,6 +513,13 @@ func TestAlternativeProviderAccountLaunchComponent(t *testing.T) {
 	assigned := published.RuntimeConfiguration.Configuration.ProviderPolicy.AccountCandidates
 	if len(assigned) != 2 || assigned[0].AccountRef != primaryRef || assigned[1].Model != secondary.Model {
 		t.Fatalf("lost route order or model: %+v", assigned)
+	}
+	if rejected, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "reject-alternative-model-trial"}, Payload: command.LaunchRunInput{
+			ProjectRef: project.Project.Ref, Task: "Return a synthetic result.", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref},
+			ExpectedAgentRuntimeConfigurationRef: published.RuntimeConfiguration.Configuration.Ref,
+		}}); !errors.Is(err, errs.ErrConflict) || rejected.Run != nil {
+		t.Fatal("profile with an alternative account was accepted for a model test", err)
 	}
 	launch := func(key string) (command.Result, error) {
 		return service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,

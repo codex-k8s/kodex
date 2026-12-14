@@ -9,16 +9,17 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 )
 
-// TestSkillCallbackUsesExactExecutionAndContextPins checks exact skill query and execution headers, successful bytes, denied/corrupt/size/digest failures and pre-transport rejection of an unbound file revision.
-// TestSkillCallbackUsesExactExecutionAndContextPins проверяет точные skill-query и заголовки исполнения, успешные байты, отказы доступа/повреждения/размера/дайджеста и локальный отказ незакреплённой ревизии файла.
+// TestSkillCallbackUsesExactExecutionAndContextPins verifies exact request authority and bytes, and allows a second request only after 503 before copying a body.
+// TestSkillCallbackUsesExactExecutionAndContextPins проверяет точные полномочия запроса и байты, допуская второй запрос только после 503 до копирования тела.
 func TestSkillCallbackUsesExactExecutionAndContextPins(t *testing.T) {
-	for _, mode := range []string{"positive", "denied", "wrong digest", "wrong size", "corrupt body"} {
+	for _, mode := range []string{"positive", "temporary 503", "denied", "not found", "conflict", "wrong digest", "wrong size", "corrupt body", "partial body"} {
 		t.Run(mode, func(t *testing.T) {
 			body := []byte("synthetic skill bytes")
 			digest := sha256.Sum256(body)
@@ -35,9 +36,9 @@ func TestSkillCallbackUsesExactExecutionAndContextPins(t *testing.T) {
 			snapshot.Digest, _ = snapshot.ComputeDigest()
 			input.ContextSnapshot = &snapshot
 			input.ExecutionBindingDigest, input.MCPBindingDigest, _ = runtimecontract.RuntimeExecutionBindingDigests(input)
-			calls := 0
+			var calls atomic.Int32
 			server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				calls++
+				attempt := calls.Add(1)
 				query := request.URL.Query()
 				if request.Method != http.MethodGet || request.URL.Path != "/v1/executions/"+input.LeaseRef+"/artifacts/"+pin.ArtifactRef ||
 					len(query) != 5 || query.Get("context_kind") != "SKILL_BUNDLE" || query.Get("skill_ref") != skill.BundleRef || query.Get("skill_revision_ref") != skill.RevisionRef ||
@@ -47,8 +48,18 @@ func TestSkillCallbackUsesExactExecutionAndContextPins(t *testing.T) {
 					request.Header.Get("X-Kodex-Attempt") != strconv.Itoa(int(input.Attempt)) {
 					t.Error("callback lost exact context or execution binding")
 				}
-				if mode == "denied" {
+				switch {
+				case mode == "temporary 503" && attempt == 1:
+					http.Error(writer, "sensitive busy spool diagnostic", http.StatusServiceUnavailable)
+					return
+				case mode == "denied":
 					http.Error(writer, "sensitive owner diagnostic", http.StatusForbidden)
+					return
+				case mode == "not found":
+					writer.WriteHeader(http.StatusNotFound)
+					return
+				case mode == "conflict":
+					writer.WriteHeader(http.StatusConflict)
 					return
 				}
 				writer.Header().Set("Content-Type", "text/plain")
@@ -64,6 +75,9 @@ func TestSkillCallbackUsesExactExecutionAndContextPins(t *testing.T) {
 				if mode == "corrupt body" {
 					payload[0] = 'x'
 				}
+				if mode == "partial body" {
+					payload = payload[:len(payload)-1]
+				}
 				_, _ = writer.Write(payload)
 			}))
 			defer server.Close()
@@ -71,17 +85,25 @@ func TestSkillCallbackUsesExactExecutionAndContextPins(t *testing.T) {
 			client := &Client{http: server.Client(), files: server.Client(), base: base, token: "fixture-ticket"}
 			var destination bytes.Buffer
 			err := client.WriteSkillFile(t.Context(), input, skill, pin, &destination)
-			if (err == nil) != (mode == "positive") || calls != 1 {
+			succeeded := mode == "positive" || mode == "temporary 503"
+			wantCalls := int32(1)
+			if mode == "temporary 503" {
+				wantCalls = 2
+			}
+			if (err == nil) != succeeded || calls.Load() != wantCalls {
 				t.Fatalf("unexpected callback outcome: %v", err)
 			}
-			if mode == "positive" && !bytes.Equal(body, destination.Bytes()) {
+			if succeeded && !bytes.Equal(body, destination.Bytes()) {
 				t.Fatal("callback changed bytes")
+			}
+			if mode == "partial body" && !bytes.Equal(body[:len(body)-1], destination.Bytes()) {
+				t.Fatal("fixture did not exercise a failure after copying partial bytes")
 			}
 			if err != nil && strings.Contains(err.Error(), "sensitive") {
 				t.Fatal("callback exposed owner diagnostic")
 			}
 			pin.ArtifactRevision++
-			if client.WriteSkillFile(t.Context(), input, skill, pin, &destination) == nil || calls != 1 {
+			if client.WriteSkillFile(t.Context(), input, skill, pin, &destination) == nil || calls.Load() != wantCalls {
 				t.Fatal("unbound file reached callback")
 			}
 		})

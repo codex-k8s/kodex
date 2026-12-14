@@ -106,7 +106,8 @@ func (repository *Repository) ClaimProviderModelCatalogTasks(ctx context.Context
 		if err := rows.Scan(&item.accountID, &item.task.AccountRef, &item.task.OrganizationID, &item.task.AccountVersion,
 			&item.task.ProviderDefinitionKey, &item.credentialID, &item.task.CredentialRef, &item.task.CredentialRevision,
 			&item.task.Credential.SecretName, &item.task.Credential.SecretUID, &item.task.Credential.SecretResourceVersion,
-			&item.task.Credential.ContentSHA256, &item.task.AuthorizationMethod); err != nil {
+			&item.task.Credential.ContentSHA256, &item.task.AuthorizationMethod,
+			&item.task.ProbeModelID, &item.task.ProbeConfigurationDigest); err != nil {
 			rows.Close()
 			return nil, errs.ErrUnavailable
 		}
@@ -133,8 +134,14 @@ func (repository *Repository) ClaimProviderModelCatalogTasks(ctx context.Context
 			return nil, errs.ErrUnavailable
 		}
 		item.task.RequestDigest, err = encoder.ModelCatalogRequestDigest(item.task)
-		if _, linkErr := tx.Exec(ctx, queryProviderVerificationLinkTask, pgx.StrictNamedArgs{"task_id": taskID}); linkErr != nil {
+		link, linkErr := tx.Exec(ctx, queryProviderVerificationLinkTask, pgx.StrictNamedArgs{
+			"task_id": taskID, "probe_model_id": item.task.ProbeModelID, "probe_configuration_digest": item.task.ProbeConfigurationDigest,
+		})
+		if linkErr != nil {
 			return nil, errs.ErrUnavailable
+		}
+		if item.task.ProbeModelID != "" && link.RowsAffected() != 1 {
+			return nil, errs.ErrConflict
 		}
 		if err != nil || !validModelCatalogDigest(item.task.RequestDigest) {
 			return nil, errs.ErrInvalid

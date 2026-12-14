@@ -46,7 +46,7 @@ type catalogMaterializerFixture struct {
 // model only for the configured successful outcome.
 // ObserveModelCatalog сохраняет bounded call context и возвращает current-time metadata с одной fixture
 // model лишь для настроенного successful outcome.
-func (fixture *catalogMaterializerFixture) ObserveModelCatalogForDefinition(ctx context.Context, account string, descriptor kubernetesstore.ProviderCredentialDescriptor, method, definition string) (providercredential.ModelCatalog, error) {
+func (fixture *catalogMaterializerFixture) ObserveProviderModels(ctx context.Context, account string, descriptor kubernetesstore.ProviderCredentialDescriptor, method, definition, _, _ string) (providercredential.ModelCatalog, error) {
 	fixture.calls++
 	if definition != "opencode-fixture" {
 		return providercredential.ModelCatalog{}, providercredential.ErrInvalidInput

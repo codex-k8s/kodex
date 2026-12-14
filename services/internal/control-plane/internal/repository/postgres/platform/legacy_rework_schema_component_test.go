@@ -49,6 +49,9 @@ func TestLegacyWorkflowReworkMigrationProofComponent(t *testing.T) {
 					t.Fatal("apply disposable rework schema drift")
 				}
 			}
+			if assertCurrentWorkflowReworkCatalog(t, ctx, conn, fixture.rejected == "") {
+				return
+			}
 			source, err := os.ReadFile("../../../../../../../tools/release/workflow-upstream-rework-migration-postcondition.sql")
 			if err != nil {
 				t.Fatal("read shipped rework schema proof")

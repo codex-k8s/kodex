@@ -119,6 +119,7 @@ func TestImmutableArtifactRevisionComponent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	configureComponentModelProvider(t, repository)
 	configureSyntheticArtifactComponent(t, ctx, repository)
 	var nodes, edges int
 	var nodeHash, edgeHash string

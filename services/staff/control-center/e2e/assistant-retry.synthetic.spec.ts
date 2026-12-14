@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import type {
   AssistantConversation,
   Run,
+  RunEvent,
 } from "../src/shared/api/generated/openapi/types.gen";
 import {
   AssistantRetryNetwork,
@@ -48,6 +50,120 @@ async function openAssistant(page: Page, locale: "ru" | "en"): Promise<void> {
     await entry.click();
   }
 }
+
+for (const scope of ["SYSTEM", "PROJECT"] as const)
+  test(`Запрашивает сохранённый модельный вход помощника только в режиме отладки ${scope}`, async ({
+    page,
+  }) => {
+    const network = new AssistantRetryNetwork(scope);
+    const workspace = network.runs.get(failedRunRef);
+    const turn = network.conversations.get(firstConversationRef)?.turns[0];
+    const node = workspace?.graph.nodes[0];
+    if (!workspace || !turn || !node)
+      throw new Error("Synthetic diagnostic execution is missing");
+    node.turnRef = turn.ref;
+    workspace.graph.sequence = workspace.run.lastEventSequence = 1;
+
+    const requestRef = `request_${"a".repeat(48)}`;
+    const event: RunEvent = {
+      ref: "ev_diagnostic_fixture",
+      runRef: failedRunRef,
+      sequence: 1,
+      type: "TURN_PROGRESS",
+      messageKind: "STATE",
+      summary: "i18n:MODEL_MEASUREMENT_RECORDED",
+      occurredAt: turn.createdAt,
+      graphRevision: workspace.run.graphRevision,
+      run: workspace.run,
+      execution: {
+        runRef: failedRunRef,
+        sessionRef: workspace.run.sessionRef,
+        nodeRef: node.ref,
+        turnRef: turn.ref,
+        turnNumber: turn.sequence,
+        attempt: workspace.run.attempt,
+      },
+    };
+    const protectedReads: string[] = [];
+    const historyReads: boolean[] = [];
+    await network.install(page);
+    await page.route(`**/runs/${failedRunRef}/events?*`, (route) => {
+      const debug = new URL(route.request().url()).searchParams.has("debug");
+      historyReads.push(debug);
+      const measured: RunEvent = {
+        ...event,
+        modelMeasurement: {
+          ref: requestRef,
+          source: "HTTP_REQUEST",
+          phase: "NORMAL",
+          outcome: "COMPLETED",
+          completeness: "UNKNOWN",
+        },
+      };
+      return route.fulfill({
+        json: { items: [debug ? measured : event], complete: true },
+      });
+    });
+    await page.route(`**/runs/${failedRunRef}/model-inputs?*`, (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      expect(query.get("requestRef")).toBe(requestRef);
+      const formed = query.get("formed") === "true";
+      const marker = formed
+        ? "Синтетический шаблон"
+        : "Синтетический вход модели";
+      protectedReads.push(marker);
+      const bytes = Buffer.from(JSON.stringify({ diagnostic: marker }));
+      return route.fulfill({
+        json: {
+          selected: {
+            requestRef,
+            sessionRef: workspace.run.sessionRef,
+            turnRef: turn.ref,
+            runtimeRevisionRef: "rr_fixture",
+            phase: "NORMAL",
+            kind: "primary",
+            status: "CAPTURED",
+            occurredAt: turn.createdAt,
+            provider: "fixture",
+            model: "fixture-model",
+            partCount: 1,
+            totalBytes: bytes.length,
+            sha256: createHash("sha256").update(bytes).digest("hex"),
+          },
+          partIndex: 0,
+          part: bytes.toString("base64"),
+        },
+      });
+    });
+    await page.goto(`/e2e/fixtures/assistant-retry.html?scope=${scope}&locale=ru`);
+    await expect.poll(async () => (await diagnostic(page)).state).toBe("live");
+    await openAssistant(page, "ru");
+    await expect.poll(() => historyReads.length).toBeGreaterThan(0);
+    expect(historyReads).not.toContain(true);
+    expect(protectedReads).toEqual([]);
+
+    const debug = page.getByRole("checkbox", { name: "Режим отладки" });
+    await debug.check();
+    await expect.poll(() => historyReads).toContain(true);
+    await page
+      .getByRole("button", { name: "Вход модели", exact: true })
+      .last()
+      .click();
+    const inspector = page.getByRole("dialog", { name: "Вход модели" });
+    await inspector.getByRole("checkbox", { name: "Полный безопасный JSON" }).check();
+    await expect(inspector.getByText("Синтетический вход модели")).toBeVisible();
+    await inspector.getByRole("button", { name: "Сформировано Kodex" }).click();
+    await expect(inspector.getByText("Синтетический шаблон")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await debug.uncheck();
+    await expect(page.getByRole("button", { name: "Вход модели" })).toHaveCount(0);
+    expect(protectedReads).toEqual([
+      "Синтетический вход модели",
+      "Синтетический шаблон",
+    ]);
+    expect(network.unexpected).toEqual([]);
+  });
+
 for (const scope of ["SYSTEM", "PROJECT"] as const)
   for (const [width, locale] of [
     [1440, "ru"],

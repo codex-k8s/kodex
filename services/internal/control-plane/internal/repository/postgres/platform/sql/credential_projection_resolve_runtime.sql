@@ -7,7 +7,8 @@ SELECT revision.provider_account_ref,
        revision.provider_secret_resource_version,
        revision.provider_credential_sha256,
        revision.safe_snapshot -> 'secretProjections',
-       lease.expires_at
+       lease.expires_at,
+       COALESCE(lease.writer_admission,'')
 FROM control_plane.runtime_leases lease
 JOIN control_plane.runtime_revisions revision ON revision.id = lease.runtime_revision_id
 JOIN control_plane.runs root_run ON root_run.id = revision.root_run_id
@@ -54,6 +55,7 @@ WHERE lease.organization_id = @organization_id::uuid
   AND lease.generation = @generation
   AND lease.state = 'CLAIMED'
   AND lease.expires_at > clock_timestamp() AND control_plane.runtime_execution_before_deadline(lease.organization_id,lease.run_id)
+  AND (@fence <> '' OR lease.writer_admission IS NULL OR lease.writer_admission = 'ADMITTED')
   AND (@fence = '' OR lease.fence_digest = encode(digest(convert_to(@fence, 'UTF8'), 'sha256'), 'hex'))
   AND revision.ref = @runtime_revision_ref
   AND revision.revision_digest = @runtime_revision_digest

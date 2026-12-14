@@ -1824,7 +1824,11 @@ func (repository *Repository) applyAssistantPlanCommand(ctx context.Context, tx 
 			}
 		}
 		if err == nil {
-			outcome, err = repository.applyCommand(ctx, operationEffectsTx, operationScope, planned)
+			if operation.Type == createProjectAssistantMemoryNote {
+				outcome, err = repository.applyAssistantMemoryNote(ctx, operationEffectsTx, operationScope, conversationRef, operation, planned)
+			} else {
+				outcome, err = repository.applyCommand(ctx, operationEffectsTx, operationScope, planned)
+			}
 		}
 		if err != nil {
 			if errors.Is(err, errs.ErrVersionMismatch) || errors.Is(err, errs.ErrConflict) || errors.Is(err, errs.ErrNotFound) {

@@ -1,9 +1,6 @@
 package runtimepolicy
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,19 +8,11 @@ import (
 	"github.com/codex-k8s/kodex/services/external/egress-gateway/internal/policy"
 )
 
-// TestRuntimeGatewayGrantRequiresExactDeploymentConfiguration rejects a validly signed route with different pins or configuration.
-// TestRuntimeGatewayGrantRequiresExactDeploymentConfiguration отклоняет validly signed route с другими pins или configuration.
+// TestRuntimeGatewayGrantRequiresExactDeploymentConfiguration rejects different provider pins and prevents the provider grant from falling back to web destinations.
+// TestRuntimeGatewayGrantRequiresExactDeploymentConfiguration отклоняет подмену привязки провайдера и исключает переход с модельного допуска на веб-направления.
 func TestRuntimeGatewayGrantRequiresExactDeploymentConfiguration(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "deploy/k8s/base/egress-gateway/policy.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc policy.Document
-	if json.Unmarshal(raw, &doc) != nil {
-		t.Fatal("fixture policy invalid")
-	}
+	base := runtimeBasePolicyFixture(t)
 	config := runtimecontract.ModelProviderConfiguration{Schema: runtimecontract.ModelProviderConfigurationSchema, ManagedBy: "git", SourceRevision: strings.Repeat("a", 40), Engine: "opencode", EngineVersion: runtimecontract.OpenCodeVersion, ToolMode: "managed_mcp", ProviderID: "test-gateway", BaseURL: "https://gateway.example.invalid/v1", AddressCIDRs: []string{"192.0.2.4/32"}, Models: []runtimecontract.ModelProviderModel{{ID: "test-model", ContextWindowTokens: 32768, MaximumOutputTokens: 1024}}}
-	doc.Spec.ModelProviderCatalog = &runtimecontract.ModelProviderCatalog{Schema: runtimecontract.ModelProviderCatalogSchema, ManagedBy: "git", SourceRevision: config.SourceRevision, DefaultProvider: config.DefinitionKey(), DefaultModel: config.Models[0].ID, Providers: []runtimecontract.ModelProviderConfiguration{config}}
 	second, err := config.Clone()
 	if err != nil {
 		t.Fatal(err)
@@ -31,30 +20,23 @@ func TestRuntimeGatewayGrantRequiresExactDeploymentConfiguration(t *testing.T) {
 	second.ProviderID = "second-gateway"
 	second.BaseURL = "https://gateway.example.invalid/second/v1"
 	second.API = runtimecontract.ModelAPIResponses
-	doc.Spec.ModelProviderCatalog.Providers = append(doc.Spec.ModelProviderCatalog.Providers, second)
-	doc.Spec.Destinations = append(doc.Spec.Destinations, policy.Destination{Hostname: "gateway.example.invalid", Port: 443})
-	raw, err = json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
+	catalog := &runtimecontract.ModelProviderCatalog{
+		Schema: runtimecontract.ModelProviderCatalogSchema, ManagedBy: "git", SourceRevision: config.SourceRevision,
+		DefaultProvider: config.DefinitionKey(), DefaultModel: config.Models[0].ID,
+		Providers: []runtimecontract.ModelProviderConfiguration{config, second},
 	}
-	path := filepath.Join(t.TempDir(), "policy.json")
-	if os.WriteFile(path, raw, 0600) != nil {
-		t.Fatal("write fixture")
-	}
-	digest, err := policy.DigestFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	base, err := policy.Load(raw, doc.Metadata.Revision, digest)
+	providers, err := policy.NewModelProviderAccess(base, catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
 	key := []byte(strings.Repeat("synthetic", 8))
-	active, err := New(base, key)
+	active, err := New(base, key, providers)
 	if err != nil {
 		t.Fatal(err)
 	}
-	web := runtimecontract.RuntimeWebAccess{Mode: runtimecontract.RuntimeWebAccessNone, Rules: []runtimecontract.RuntimeWebAccessRule{}}
+	web := runtimecontract.RuntimeWebAccess{Mode: runtimecontract.RuntimeWebAccessAllowlistReadOnly, Rules: []runtimecontract.RuntimeWebAccessRule{
+		{DomainPattern: "other.example.invalid", Protocol: runtimecontract.RuntimeWebProtocolHTTPS, Port: 443, HTTPMethods: []string{"GET"}},
+	}}
 	grant, err := runtimecontract.SignRuntimeProxyAccessGrant(key, "synthetic-execution", strings.Repeat("a", 64), web, &config)
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +50,27 @@ func TestRuntimeGatewayGrantRequiresExactDeploymentConfiguration(t *testing.T) {
 			t.Fatal("gateway grant fell back")
 		}
 	}
+	webGrant, err := runtimecontract.SignRuntimeWebAccessGrant(key, "synthetic-web-execution", strings.Repeat("a", 64), web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	webAccess, ok := active.AuthorizeAuthenticated("other.example.invalid", 443, webGrant)
+	if !ok || webAccess.ProviderAccess || !runtimecontract.RuntimeWebAccessAllowsRequest(webAccess.WebAccess, "other.example.invalid", "GET") {
+		t.Fatal("separate web grant did not admit its configured HTTPS GET")
+	}
+	deferred, err := New(base, key, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := deferred.AuthorizeAuthenticated("other.example.invalid", 443, grant); ok {
+		t.Fatal("missing model catalog caused a model grant to fall back to web access")
+	}
+	if _, ok := deferred.AuthorizeAuthenticated("gateway.example.invalid", 443, grant); ok {
+		t.Fatal("model grant was accepted without a deployed catalog")
+	}
+	if _, ok := deferred.AuthorizeAuthenticated("other.example.invalid", 443, webGrant); !ok {
+		t.Fatal("deferred model catalog disabled unrelated web access")
+	}
 	secondGrant, err := runtimecontract.SignRuntimeProxyAccessGrant(key, "synthetic-execution", strings.Repeat("a", 64), web, &second)
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +81,7 @@ func TestRuntimeGatewayGrantRequiresExactDeploymentConfiguration(t *testing.T) {
 	}
 	forgedRoute, _ := second.Route()
 	forgedRoute.API = runtimecontract.ModelAPIChatCompletions
-	if base.MatchesModelProviderRoute("gateway.example.invalid", &forgedRoute) {
+	if providers.MatchesModelProviderRoute("gateway.example.invalid", &forgedRoute) {
 		t.Fatal("API substitution accepted under unchanged digest")
 	}
 	changed := config

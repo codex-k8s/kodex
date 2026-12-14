@@ -1,8 +1,12 @@
 package platform
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +20,10 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
+
+// diagnosticFixtureRequestRef ties the stored test parts to the exact protected reads.
+// diagnosticFixtureRequestRef связывает части тестового снимка с точными защищёнными запросами.
+const diagnosticFixtureRequestRef = "request_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 // TestRuntimeActivityMessagesAndToolLifecycleComponent checks exact runtime message provenance,
 // financial replay and tool start/finish history, rejecting activity after the terminal lease
@@ -120,6 +128,8 @@ func TestRuntimeActivityMessagesAndToolLifecycleComponent(t *testing.T) {
 		t.Fatal("rejected measurement changed durable state")
 	}
 	lease.ModelMeasurement = nil
+	verifyDiagnosticModelInput(t, ctx, service, owner, progress, lease, run.Ref, counts)
+	verifyDiagnosticRoleChange(t, ctx, r, service, owner, project.Ref, run.Ref)
 	message := entity.RunMessage{Ref: "msg_activity_commentary", Phase: "COMMENTARY", Revision: 1, Text: "Проверяю текущую задачу.\n" + strings.Repeat("Длинный опубликованный текст. ", 200), Source: entity.MessageSource{Origin: "CALLBACK_CONTINUATION"}}
 	lease.Message = &message
 	first := execute(command.ReportExecutionProgress, progress, "message", nil, lease).Event
@@ -195,5 +205,150 @@ func TestRuntimeActivityMessagesAndToolLifecycleComponent(t *testing.T) {
 	}
 	if _, err := service.Execute(ctx, command.Command{Kind: command.ReportExecutionProgress, Principal: progress, Mutation: value.Mutation{IdempotencyKey: "activity-message-after-terminal"}, Payload: lease}); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("terminal lease accepted message: %v", err)
+	}
+}
+
+// verifyDiagnosticModelInput exercises multipart storage, exact callbacks and fresh authorized reads without an event or audit copy.
+// verifyDiagnosticModelInput проверяет хранение по частям, точный callback и свежий авторизованный вход без копии в событиях и аудите.
+func verifyDiagnosticModelInput(t *testing.T, ctx context.Context, service *serviceplatform.Service, owner, progress value.Principal, lease command.LeaseInput, runRef string, counts func() [5]int64) {
+	t.Helper()
+	payload := []byte(`{"messages":[{"role":"system","content":"` + strings.Repeat("diagnostic-control-marker ", 1400) + `"}],"apiKey":"[REDACTED]"}`)
+	checksum := sha256.Sum256(payload)
+	chunk := runtimecontract.ModelInputChunk{
+		RequestRef: diagnosticFixtureRequestRef, Phase: "NORMAL", Kind: "primary", Status: "CAPTURED",
+		OccurredAtMS: time.Now().UnixMilli(), TotalBytes: int64(len(payload)), SHA256: hex.EncodeToString(checksum[:]),
+		Count: 2, Content: payload[:runtimecontract.ModelInputSnapshotChunkBytes],
+	}
+	lease.ModelInput = &chunk
+	report := func(key string, input command.LeaseInput) error {
+		_, err := service.Execute(ctx, command.Command{Kind: command.ReportExecutionProgress, Principal: progress,
+			Mutation: value.Mutation{IdempotencyKey: "activity-diagnostic-" + key}, Payload: input})
+		return err
+	}
+	before := counts()
+	if err := report("first", lease); err != nil {
+		t.Fatalf("diagnostic write failed: %v", err)
+	}
+	if err := report("exact-retry", lease); err != nil {
+		t.Fatalf("diagnostic exact replay failed: %v", err)
+	}
+	filter := query.ModelInputFilter{RunRef: runRef, RequestRef: chunk.RequestRef}
+	if _, err := service.GetRunModelInputs(ctx, owner, filter); !errors.Is(err, errs.ErrFreshAuthenticationRequired) {
+		t.Fatalf("diagnostic read accepted a stale login: %v", err)
+	}
+	owner.CredentialAuthenticatedAt = time.Now().UTC()
+	owner.CredentialACR = "component-interactive"
+	owner.CredentialAMR = []string{"pwd"}
+	read, err := service.GetRunModelInputs(ctx, owner, filter)
+	if err != nil || read.Selected == nil || read.Selected.Status != "INCOMPLETE" || len(read.Part) != 0 {
+		t.Fatalf("incomplete diagnostic disclosed partial content: status=%+v err=%v", read.Selected, err)
+	}
+	chunk.Index = 1
+	chunk.Content = payload[runtimecontract.ModelInputSnapshotChunkBytes:]
+	changed := chunk
+	changed.SHA256 = strings.Repeat("b", 64)
+	foreign := lease
+	foreign.ModelInput = &changed
+	if err := report("mismatched-manifest", foreign); !errors.Is(err, errs.ErrIdempotencyReuse) {
+		t.Fatalf("mismatched diagnostic manifest was accepted: %v", err)
+	}
+	foreign = lease
+	foreign.Fence = "foreign-diagnostic-fence"
+	if err := report("foreign-fence", foreign); err == nil {
+		t.Fatal("foreign runtime fence was accepted")
+	}
+	if err := report("second", lease); err != nil {
+		t.Fatalf("second diagnostic part was rejected: %v", err)
+	}
+	read, err = service.GetRunModelInputs(ctx, owner, filter)
+	if err != nil || read.Selected == nil || read.Selected.Status != "CAPTURED" || read.Selected.Provider != "synthetic" || read.Selected.Model != "gpt-5" || !bytes.Equal(read.Part, payload[:runtimecontract.ModelInputSnapshotChunkBytes]) {
+		t.Fatalf("captured diagnostic first part was unavailable: %v", err)
+	}
+	filter.PartIndex = 1
+	read, err = service.GetRunModelInputs(ctx, owner, filter)
+	if err != nil || read.Selected == nil || read.Selected.SHA256 != chunk.SHA256 || !bytes.Equal(read.Part, chunk.Content) {
+		t.Fatalf("captured diagnostic second part was unavailable: %v", err)
+	}
+	filter.PartIndex = 0
+	filter.Formed = true
+	read, err = service.GetRunModelInputs(ctx, owner, filter)
+	if err != nil || read.Selected == nil || read.Selected.RuntimeRevisionRef == "" || !bytes.Contains(read.Part, []byte(`"promptSnapshot"`)) ||
+		!bytes.Contains(read.Part, []byte(`"contextSnapshot"`)) || !bytes.Contains(read.Part, []byte(`"promptServiceTemplateRevision"`)) {
+		t.Fatalf("historical Kodex assembly was unavailable: %v", err)
+	}
+	if _, err := service.GetRunModelInputs(ctx, progress, filter); err == nil {
+		t.Fatal("ordinary runtime caller was able to read a snapshot")
+	}
+	if counts() != before {
+		t.Fatal("sensitive diagnostic write changed an event, audit or playback record")
+	}
+}
+
+// verifyDiagnosticRoleChange exercises the same interactive actor before and after a role
+// downgrade, ensuring ordinary run visibility does not grant model-input or debug history reads.
+// verifyDiagnosticRoleChange проверяет одного интерактивного субъекта до и после понижения роли.
+// Доступ к обычной истории запуска сохраняется, а диагностическая лента и вход модели закрываются.
+func verifyDiagnosticRoleChange(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner value.Principal, projectRef, runRef string) {
+	t.Helper()
+	input := port.ProofPrincipalInput{
+		ExternalActorID: "20000000-0000-4000-8000-000000009261", ExternalTenantID: "20000000-0000-4000-8000-000000000002",
+		ExternalDisplayName: "Diagnostic role fixture", CallerWorkload: "control-api-gateway", Operation: "platform.query.run-model-inputs.get",
+	}
+	if _, err := repository.ResolveProofAuthority(ctx, input); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatal("unbound diagnostic actor gained authority", err)
+	}
+	subjects, _, err := service.ListAccessSubjects(ctx, owner, query.Filter{Query: input.ExternalDisplayName, Page: query.Page{Size: 20}}, "USER")
+	if err != nil || len(subjects) != 1 {
+		t.Fatal("diagnostic actor is missing", err)
+	}
+	admin, err := service.Execute(ctx, command.Command{Kind: command.AddPlatformMembership, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "activity-diagnostic-admin"}, Payload: command.PlatformMembershipInput{
+			UserRef: subjects[0].Ref, Role: "ADMINISTRATOR", Active: true,
+		}})
+	if err != nil || admin.Membership == nil {
+		t.Fatal("diagnostic administrator membership is missing", err)
+	}
+	if _, err := service.Execute(ctx, command.Command{Kind: command.AddMembership, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "activity-diagnostic-project-view"}, Payload: command.MembershipInput{
+			ProjectRef: projectRef, UserRef: subjects[0].Ref, Permissions: []string{"VIEW"}, Active: true,
+		}}); err != nil {
+		t.Fatal("project viewer membership is missing", err)
+	}
+	operator := resolvedTestPrincipal(t, ctx, repository, input, "control-api-gateway")
+	operator.CredentialAuthenticatedAt = time.Now().UTC()
+	operator.CredentialACR = "component-interactive"
+	operator.CredentialAMR = []string{"pwd"}
+	filter := query.ModelInputFilter{RunRef: runRef, RequestRef: diagnosticFixtureRequestRef}
+	if snapshot, err := service.GetRunModelInputs(ctx, operator, filter); err != nil || snapshot.Selected == nil || snapshot.Selected.Status != "CAPTURED" || len(snapshot.Part) == 0 {
+		t.Fatal("scoped administrator could not read the captured snapshot", err)
+	}
+	history := query.Filter{ResourceRef: runRef, Debug: true}
+	if events, _, _, err := service.ListRunEvents(ctx, operator, history); err != nil || !slices.ContainsFunc(events, func(event entity.RunEvent) bool {
+		return event.Delta.ModelMeasurement != nil
+	}) {
+		t.Fatal("scoped administrator could not read the recorded model diagnostic", err)
+	}
+	version := admin.Membership.Version
+	if _, err := service.Execute(ctx, command.Command{Kind: command.ChangePlatformMembership, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "activity-diagnostic-member", ExpectedVersion: &version}, Payload: command.PlatformMembershipInput{
+			MembershipRef: admin.Membership.Ref, Role: "MEMBER", Active: true,
+		}}); err != nil {
+		t.Fatal("diagnostic actor role did not change", err)
+	}
+	if snapshot, err := service.GetRunModelInputs(ctx, operator, filter); !errors.Is(err, errs.ErrForbidden) || snapshot.Selected != nil || len(snapshot.Part) != 0 {
+		t.Fatal("downgraded actor retained protected model-input access", err)
+	}
+	if events, _, _, err := service.ListRunEvents(ctx, operator, history); !errors.Is(err, errs.ErrForbidden) || len(events) != 0 {
+		t.Fatal("downgraded actor retained diagnostic history access", err)
+	}
+	history.Debug = false
+	events, _, _, err := service.ListRunEvents(ctx, operator, history)
+	if err != nil || len(events) == 0 {
+		t.Fatal("downgraded actor lost ordinary project history", err)
+	}
+	for _, event := range events {
+		if event.Delta.ModelMeasurement != nil {
+			t.Fatal("ordinary project history included a model diagnostic")
+		}
 	}
 }

@@ -477,6 +477,7 @@ function changeWebRule(index: number, event: Event): void {
         </label>
         <p class="secondary-text">
           {{ $t(`runtime.webAccessModeHelp.${policy.webAccess.mode}`) }}
+          {{ $t("runtime.webAccessToolBoundary") }}
         </p>
         <template v-if="policy.webAccess.mode.startsWith('ALLOWLIST')">
           <article

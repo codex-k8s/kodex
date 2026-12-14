@@ -641,6 +641,13 @@ func assistantPlanOperationSchemas(input runtimecontract.RunnerInput) []map[stri
 			parameters))
 	}
 	projectSelfOperation := input.AssistantScope == runtimecontract.AssistantScopeProject && input.AgentRef != ""
+	if projectSelfOperation && input.ProjectRef != "" {
+		result = append(result, assistantOperationSchema(createProjectAssistantMemoryNote, objectSchema(
+			[]string{"agentRef", "noteTitle", "note", "retentionUntil"}, map[string]any{
+				"agentRef": enumSchema(input.AgentRef), "noteTitle": stringSchema(1, 160), "note": stringSchema(1, 8000),
+				"retentionUntil": map[string]any{"type": "string", "format": "date-time"},
+			})))
+	}
 	if projectSelfOperation {
 		result = append(result,
 			assistantOperationSchema("UPDATE_AGENT", agentUpdateInputSchema(projectSelfTargetSchema(input, "UPDATE_AGENT", "AGENT", input.AgentRef))),
@@ -695,6 +702,7 @@ func assistantPlanOperationSchemas(input runtimecontract.RunnerInput) []map[stri
 		kind := operation["properties"].(map[string]any)["type"].(map[string]any)["const"].(string)
 		if _, ok := allowed[kind]; ok ||
 			projectSelfOperation && kind == "CHANGE_PROJECT_ASSISTANT_INTEGRATION_GRANT" ||
+			projectSelfOperation && kind == createProjectAssistantMemoryNote ||
 			selfInstructionsOperation && kind == "CHANGE_SYSTEM_ASSISTANT_INTEGRATION_GRANT" ||
 			selfEnvironmentOperation && kind == "PREPARE_RUNTIME_ENVIRONMENT_REVISION" ||
 			selfInstructionsOperation && kind == "UPDATE_SYSTEM_ASSISTANT_INSTRUCTIONS" ||

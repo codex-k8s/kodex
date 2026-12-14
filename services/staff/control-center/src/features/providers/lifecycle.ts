@@ -36,7 +36,8 @@ export type ProviderLifecycleResult = {
   outcomes?: ProviderAccountQueuedWorkCancellation["outcomes"];
 };
 export type ProviderLifecycleAction =
-  | { action: "DELETE" | "VERIFY" | "REAUTHORIZE" | "START_DEVICE" }
+  | { action: "DELETE" | "REAUTHORIZE" | "START_DEVICE" }
+  | { action: "VERIFY"; modelId?: string }
   | Pick<
       Extract<ProviderLifecycleAttempt, { action: "CANCEL_QUEUED" }>,
       "action" | "body"
@@ -151,6 +152,8 @@ export async function startProviderLifecycle(
     key: idempotencyKey(),
     ...action,
   };
+  if (attempt.action === "VERIFY" && attempt.modelId)
+    attempt.previousVerificationRef = account.verification?.ref;
   rememberProviderLifecycleAttempt(attempt, storage);
   return await performProviderLifecycle(
     attempt,
@@ -210,7 +213,9 @@ async function performProviderLifecycle(
         break;
       case "VERIFY":
         result = {
-          account: await verifyAccountAuthorization(original, attempt.key),
+          account: await (attempt.modelId
+            ? verifyAccountAuthorization(original, attempt.key, attempt.modelId)
+            : verifyAccountAuthorization(original, attempt.key)),
         };
         break;
       case "REAUTHORIZE":
@@ -221,6 +226,16 @@ async function performProviderLifecycle(
     }
     if (result.account.ref !== attempt.accountRef)
       throw new Error("Invalid provider lifecycle receipt scope");
+    if (attempt.action === "VERIFY" && attempt.modelId) {
+      const verification = result.account.verification;
+      if (
+        verification?.scope !== "MODEL_EXECUTION_PROBE" ||
+        verification.modelId !== attempt.modelId ||
+        verification.accountVersion !== attempt.version ||
+        verification.ref === attempt.previousVerificationRef
+      )
+        throw new Error("Invalid provider model probe receipt");
+    }
     forgetProviderLifecycleAttempt(attempt.accountRef, storage);
     return result;
   } catch (error) {

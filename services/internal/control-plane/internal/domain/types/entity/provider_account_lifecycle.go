@@ -32,6 +32,7 @@ type ProviderAccountDeletion struct {
 // аккаунта и реквизитов с временем запроса и завершения. Это не заменяет текущие проверки реквизитов,
 // состояния провайдера или допустимости нагрузки.
 type ProviderAccountVerification struct {
+	ModelID                            string
 	Ref, State, Scope, SafeReason      string
 	AccountVersion, CredentialRevision int64
 	RequestedAt                        time.Time

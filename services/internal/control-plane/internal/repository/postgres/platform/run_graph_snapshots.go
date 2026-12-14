@@ -17,16 +17,21 @@ import (
 // прав вызывающего субъекта.
 const maximumGraphRunSnapshots = 128
 
-// attachGraphRuns collects bounded valid node/child refs, sorts them and reads root plus
-// run/session readiness within the caller snapshot. It enforces exact project and
+// attachGraphRuns collects bounded valid node/child refs, sorts them and reuses the fully
+// projected root from the caller snapshot. It reads each other run with session readiness
+// in that same snapshot and enforces exact project and
 // root/parent/retry-predecessor lineage before assigning graph.Runs. Root cursor/version is not a
 // SessionStorage version; errors do not publish a partial graph run list or commit.
-// attachGraphRuns собирает ограниченные корректные ссылки узлов и дочерних запусков, сортирует и
-// читает root и run/session readiness в снимке вызывающего кода. Проверяет точные проект и
+// attachGraphRuns собирает ограниченные корректные ссылки узлов и дочерних запусков, сортирует их
+// и повторно использует полную проекцию корня из снимка вызывающего кода. Остальные запуски читает
+// вместе с готовностью сессии из того же снимка. Проверяет точные проект и
 // root/parent/retry-predecessor связи до назначения graph.Runs. Версия и курсор root не являются
 // версией SessionStorage; ошибки не публикуют частичный список запусков графа и не завершают
 // транзакцию.
-func (repository *Repository) attachGraphRuns(ctx context.Context, tx pgx.Tx, current scope, graph *entity.RunGraph) error {
+func (repository *Repository) attachGraphRuns(ctx context.Context, tx pgx.Tx, current scope, graph *entity.RunGraph, root entity.Run) error {
+	if root.RootRunRef != graph.RunRef || root.Ref != graph.RunRef {
+		return errs.ErrUnavailable
+	}
 	refs := map[string]bool{graph.RunRef: true}
 	for _, node := range graph.Nodes {
 		if !validOverlayHistoryRef(node.RunRef) {
@@ -48,20 +53,18 @@ func (repository *Repository) attachGraphRuns(ctx context.Context, tx pgx.Tx, cu
 		keys = append(keys, ref)
 	}
 	sort.Strings(keys)
-	var projectRef string
-	root, err := repository.readRunWithIncidents(ctx, tx, current, graph.RunRef)
-	if err != nil || root.RootRunRef != graph.RunRef || root.Ref != graph.RunRef {
-		return errs.ErrUnavailable
-	}
-	projectRef = root.ProjectRef
 	values := make([]entity.Run, 0, len(keys))
 	byRef := make(map[string]entity.Run, len(keys))
 	for _, ref := range keys {
-		item, err := repository.readRunProjection(ctx, tx, current, ref, true)
-		if err != nil {
-			return err
+		item := root
+		if ref != root.Ref {
+			other, err := repository.readRunProjection(ctx, tx, current, ref, true)
+			if err != nil {
+				return err
+			}
+			item = other
 		}
-		if item.Ref != ref || item.ProjectRef != projectRef {
+		if item.Ref != ref || item.ProjectRef != root.ProjectRef {
 			return errs.ErrUnavailable
 		}
 		values = append(values, item)
@@ -144,7 +147,8 @@ func graphRetryPredecessorsWithRework(graph *entity.RunGraph, runs map[string]en
 			return nil, false
 		}
 		if (edge.Type == "RETRY_OF" && fresh.RetryOfRunRef != old.Ref) ||
-			(edge.Type == "CONTINUES" && (old.SessionRef == "" || fresh.SessionRef != old.SessionRef || old.State != "SUCCEEDED" || fresh.RetryOfRunRef != "")) {
+			(edge.Type == "CONTINUES" && (old.SessionRef == "" || fresh.SessionRef != old.SessionRef ||
+				!contains([]string{"SUCCEEDED", "FAILED", "CANCELLED"}, old.State) || fresh.RetryOfRunRef != "")) {
 			return nil, false
 		}
 		links[fresh.Ref] = old.Ref

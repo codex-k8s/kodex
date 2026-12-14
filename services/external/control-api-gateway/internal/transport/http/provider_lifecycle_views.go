@@ -77,13 +77,27 @@ func validProviderVerification(v *cp.ProviderAccountVerification) bool {
 		return true
 	}
 	if !effectiveCapabilityRef(v.Ref) || !validManagedVersion(v.AccountVersion) || !validManagedVersion(v.CredentialRevision) ||
-		v.Scope != cp.ProviderAccountVerificationScope_PROVIDER_ACCOUNT_VERIFICATION_SCOPE_CREDENTIALED_CATALOG_REACHABILITY || v.RequestedAt == nil || v.RequestedAt.CheckValid() != nil {
+		v.RequestedAt == nil || v.RequestedAt.CheckValid() != nil {
+		return false
+	}
+	verified, failed := "CREDENTIAL_REACHABILITY_VERIFIED", "CREDENTIAL_VERIFICATION_FAILED"
+	switch v.Scope {
+	case cp.ProviderAccountVerificationScope_PROVIDER_ACCOUNT_VERIFICATION_SCOPE_CREDENTIALED_CATALOG_REACHABILITY:
+		if v.ModelId != "" {
+			return false
+		}
+	case cp.ProviderAccountVerificationScope_PROVIDER_ACCOUNT_VERIFICATION_SCOPE_MODEL_EXECUTION_PROBE:
+		if !boundedModelText(v.ModelId, 128) {
+			return false
+		}
+		verified, failed = "MODEL_PROBE_VERIFIED", "MODEL_PROBE_FAILED"
+	default:
 		return false
 	}
 	reason := map[cp.ProviderAccountVerificationState]string{
 		cp.ProviderAccountVerificationState_PROVIDER_ACCOUNT_VERIFICATION_STATE_PENDING:  "VERIFICATION_PENDING",
-		cp.ProviderAccountVerificationState_PROVIDER_ACCOUNT_VERIFICATION_STATE_VERIFIED: "CREDENTIAL_REACHABILITY_VERIFIED",
-		cp.ProviderAccountVerificationState_PROVIDER_ACCOUNT_VERIFICATION_STATE_FAILED:   "CREDENTIAL_VERIFICATION_FAILED",
+		cp.ProviderAccountVerificationState_PROVIDER_ACCOUNT_VERIFICATION_STATE_VERIFIED: verified,
+		cp.ProviderAccountVerificationState_PROVIDER_ACCOUNT_VERIFICATION_STATE_FAILED:   failed,
 		cp.ProviderAccountVerificationState_PROVIDER_ACCOUNT_VERIFICATION_STATE_STALE:    "VERIFICATION_SOURCE_CHANGED",
 	}[v.State]
 	return reason != "" && v.SafeReason == reason && (v.State != cp.ProviderAccountVerificationState_PROVIDER_ACCOUNT_VERIFICATION_STATE_PENDING) == (v.CompletedAt != nil) &&

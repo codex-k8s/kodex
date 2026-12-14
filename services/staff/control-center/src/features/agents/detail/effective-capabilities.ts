@@ -8,6 +8,7 @@ export interface EffectiveCapabilityScope {
   agentVersion?: number;
   projectRef?: string;
   workflowRef?: string;
+  workflowVersionRef?: string;
   stepKey?: string;
 }
 
@@ -25,7 +26,10 @@ export async function loadEffectiveCapabilities(
   signal: AbortSignal,
   pageSize = 20,
 ) {
-  if (Boolean(scope.workflowRef) !== Boolean(scope.stepKey))
+  if (
+    Boolean(scope.workflowRef) !== Boolean(scope.stepKey) ||
+    Boolean(scope.workflowRef) !== Boolean(scope.workflowVersionRef)
+  )
     throw new Error("Incomplete workflow capability scope");
   const page = (
     await unwrap(
@@ -45,7 +49,8 @@ export async function loadEffectiveCapabilities(
   signal.throwIfAborted();
   if (
     page.agentRef !== scope.agentRef ||
-    (scope.projectRef && page.projectRef !== scope.projectRef) ||
+    (scope.projectRef !== undefined &&
+      (page.projectRef ?? "") !== scope.projectRef) ||
     (page.workflowRef ?? "") !== (scope.workflowRef ?? "") ||
     (page.stepKey ?? "") !== (scope.stepKey ?? "") ||
     !Number.isSafeInteger(page.total) ||
@@ -57,6 +62,8 @@ export async function loadEffectiveCapabilities(
   if (
     (scope.agentVersion !== undefined &&
       page.agentVersion !== scope.agentVersion) ||
+    (scope.workflowRef &&
+      page.workflowVersionRef !== scope.workflowVersionRef) ||
     (digest && page.digest !== digest)
   )
     throw new AppProblem({

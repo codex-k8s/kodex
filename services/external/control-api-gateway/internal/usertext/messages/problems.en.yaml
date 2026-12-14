@@ -118,6 +118,8 @@ LEGACY_REWORK_READ_LIMIT:
   other: Another attempt would exceed the graph or input readability budget. Cancel this run and start a separate workflow with smaller input.
 STATE_CONFLICT:
   other: This action is not available in the current state
+WORKSPACE_SNAPSHOT_FAILED:
+  other: The workspace snapshot could not be saved. Chat history is available. Start a new chat to continue working.
 RESOURCE_IN_USE:
   other: The resource is still in use; remove its assignments before trying again
 RATE_LIMITED:
@@ -210,6 +212,8 @@ PROVIDER_ACCOUNT_CREATED:
   other: Model account created
 PROVIDER_ACCOUNT_UPDATED:
   other: Model account updated
+PROVIDER_MODEL_OFFER_REVISION:
+  other: Model offer revision saved
 AGENT_AVATAR_UPDATED:
   other: Agent avatar updated
 MANAGED_CONFIGURATION_CHANGED:

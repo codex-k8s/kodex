@@ -4,19 +4,18 @@ title: agent-runner
 type: service
 status: approved
 owner: developer
-version: 3.1.4
-updated: 2026-11-14
+version: 3.1.5
+updated: 2026-12-10
 ---
 
 # agent-runner
 
-Текущие owner instructions передаются OpenCode штатным `config.instructions`
-через новый read-only файл в private provider HOME каждого turn. Файл не берётся
-из native history либо workspace; прежний `Prompt.System` не используется для
-этой authority. Поэтому NORMAL model requests сохраняют текущие инструкции после
-auto-compaction. Пользовательская задача остаётся USER input. Отдельный native
-summary request использует штатный upstream prompt и не получает обещания owner
-authority. Матрица и real-binary regression: [#2136](../../../docs/operations/opencode-native-sessions-2108.md#текущие-owner-instructions-после-auto-compaction--2136).
+Управляемый плагин OpenCode v2.4.6 читает текущие инструкции из файла в
+приватном HOME исполнителя. Runner материализует файл из закреплённой
+`RuntimeRevision` каждого хода. Плагин подаёт текущую редакцию на границе запроса
+к модели, в том числе при compaction и после восстановления сессии.
+Пользовательская задача остаётся сообщением `USER`.
+[Контракт V2 и проверки](../../../docs/operations/opencode-native-adapter-2108.md)
 
 Потоковый file consumer описан в
 [`runner-file-transfer-1026.md`](../../../docs/operations/runner-file-transfer-1026.md):
@@ -260,7 +259,7 @@ Model/MCP в этой проверке synthetic; hosted credentials и внеш
 
 ## Обновление зависимостей полного образа
 
-Compiler и builder stages закреплены на Go1.26.11; Node.js24.22.1 задаётся
+Compiler и builder stages закреплены на Go1.26.11; Node.js24.22.3 задаётся
 через digest образа. Обновление выполняется согласованно с host installer,
 встроенным Go guard и release capability tools. `build-go-tool.sh` пересобирает
 CLI с нижними границами уязвимых зависимостей только для уже присутствующих

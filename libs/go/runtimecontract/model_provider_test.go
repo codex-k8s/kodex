@@ -145,6 +145,162 @@ func TestModelProviderConfigurationDigestPinsMetadata(t *testing.T) {
 	}
 }
 
+// TestModelReasoningEffortPolicyPinsExactQualification rejects unsupported selections and stale or changed observations.
+// TestModelReasoningEffortPolicyPinsExactQualification отклоняет неподдерживаемые параметры и устаревшие либо изменённые наблюдения.
+func TestModelReasoningEffortPolicyPinsExactQualification(t *testing.T) {
+	config := modelProviderFixture()
+	config.API = runtimecontract.ModelAPIChatCompletions
+	choices := []string{"low", "high"}
+	config.Models[0].ReasoningEffort = &runtimecontract.ModelReasoningEffortPolicy{AllowedEfforts: choices, DefaultEffort: "high"}
+	digest, err := config.Digest()
+	if err != nil || !config.MatchesReasoningQualification("model-a", digest, "high", choices) {
+		t.Fatal("exact model qualification rejected", err)
+	}
+	if config.MatchesReasoningQualification("model-a", "", "high", choices) ||
+		config.MatchesReasoningQualification("model-a", digest, "low", choices) ||
+		config.MatchesReasoningQualification("model-a", digest, "high", []string{"medium", "high"}) ||
+		config.MatchesReasoningQualification("unconfigured-model", digest, "high", choices) {
+		t.Fatal("unqualified observation accepted")
+	}
+	for name, policy := range map[string]runtimecontract.ModelReasoningEffortPolicy{
+		"outside default": {AllowedEfforts: choices, DefaultEffort: "medium"},
+		"duplicate":       {AllowedEfforts: []string{"high", "high"}, DefaultEffort: "high"},
+		"unknown":         {AllowedEfforts: []string{"adaptive"}, DefaultEffort: "adaptive"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := modelProviderFixture()
+			candidate.API = runtimecontract.ModelAPIChatCompletions
+			candidate.Models[0].ReasoningEffort = &policy
+			if candidate.Validate() == nil {
+				t.Fatal("invalid reasoning policy accepted")
+			}
+		})
+	}
+	config.API = ""
+	if config.Validate() == nil {
+		t.Fatal("reasoning qualified without an explicit protocol")
+	}
+}
+
+// TestResponsesReasoningEffortRequiresExactModelPolicy checks that additional Responses settings need a qualified, deployment-owned model.
+// TestResponsesReasoningEffortRequiresExactModelPolicy проверяет привязку дополнительных уровней Responses к квалифицированной модели из конфигурации установки.
+func TestResponsesReasoningEffortRequiresExactModelPolicy(t *testing.T) {
+	config := modelProviderFixture()
+	config.API = runtimecontract.ModelAPIResponses
+	choices := []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+	config.Models[0].ReasoningEffort = &runtimecontract.ModelReasoningEffortPolicy{AllowedEfforts: choices, DefaultEffort: "none"}
+	digest, err := config.Digest()
+	if err != nil || !config.MatchesReasoningQualification("model-a", digest, "none", choices) {
+		t.Fatal("exact Responses profile rejected", err)
+	}
+	for _, effort := range choices {
+		if err := config.ValidateRuntimePreferences("model-a", "", effort, runtimecontract.ReasoningSupported); err != nil {
+			t.Fatalf("approved Responses effort %q rejected: %v", effort, err)
+		}
+	}
+	for _, effort := range []string{"", "adaptive", "MAX"} {
+		if config.ValidateRuntimePreferences("model-a", "", effort, runtimecontract.ReasoningSupported) == nil {
+			t.Fatalf("unapproved Responses effort %q accepted", effort)
+		}
+	}
+	for _, api := range []string{"", runtimecontract.ModelAPIChatCompletions, runtimecontract.ModelAPIMessages} {
+		candidate := config
+		candidate.API = api
+		if candidate.Validate() == nil {
+			t.Fatalf("Responses-only policy accepted for API %q", api)
+		}
+	}
+	config.Models[0].ReasoningEffort = nil
+	if config.Validate() != nil || config.ValidateRuntimePreferences("model-a", "", "xhigh", runtimecontract.ReasoningSupported) == nil ||
+		config.MatchesReasoningQualification("model-a", digest, "none", choices) {
+		t.Fatal("unqualified model accepted additional effort or its former qualification")
+	}
+}
+
+// TestMessagesThinkingBudgetPinsExactQualification checks numeric boundaries, protocol isolation and stale profile rejection.
+// TestMessagesThinkingBudgetPinsExactQualification проверяет числовые границы, привязку протокола и отказ устаревшему профилю.
+func TestMessagesThinkingBudgetPinsExactQualification(t *testing.T) {
+	config := modelProviderFixture()
+	config.API = runtimecontract.ModelAPIMessages
+	config.Models[0].MaximumOutputTokens = 4096
+	budget := int32(2048)
+	config.Models[0].ThinkingBudgetTokens = &budget
+	digest, err := config.Digest()
+	if err != nil || !config.MatchesReasoningQualification("model-a", digest, "", nil) ||
+		config.ValidateRuntimePreferences("model-a", "", "", runtimecontract.ReasoningUnsupported) != nil {
+		t.Fatal("exact Messages budget rejected", err)
+	}
+	if config.MatchesReasoningQualification("model-a", "", "", nil) ||
+		config.MatchesReasoningQualification("model-a", digest, "high", []string{"high"}) ||
+		config.ValidateRuntimePreferences("model-a", "", "high", runtimecontract.ReasoningSupported) == nil {
+		t.Fatal("missing qualification or an invented effort accepted")
+	}
+	for _, invalid := range []int32{-1, 0, 1023, 2049} {
+		budget = invalid
+		if config.Validate() == nil {
+			t.Fatalf("out-of-range budget %d accepted", budget)
+		}
+	}
+	budget = 16_001
+	config.Models[0].MaximumOutputTokens = 32_768
+	if config.Validate() == nil {
+		t.Fatal("budget beyond the supported native default accepted")
+	}
+	budget = 1024
+	if config.Validate() != nil || config.MatchesReasoningQualification("model-a", digest, "", nil) {
+		t.Fatal("changed budget reused its previous qualification")
+	}
+	for _, api := range []string{"", runtimecontract.ModelAPIChatCompletions, runtimecontract.ModelAPIResponses} {
+		candidate := config
+		candidate.API = api
+		if candidate.Validate() == nil {
+			t.Fatalf("Messages budget accepted for API %q", api)
+		}
+	}
+}
+
+// TestRuntimeThinkingBudgetOverlay verifies inheritance, exact model authority and isolation from the signed transport descriptor.
+// TestRuntimeThinkingBudgetOverlay проверяет наследование, полномочия точной модели и независимость подписанного транспортного дескриптора.
+func TestRuntimeThinkingBudgetOverlay(t *testing.T) {
+	config := modelProviderFixture()
+	config.API = runtimecontract.ModelAPIMessages
+	config.Models[0].MaximumOutputTokens = 4096
+	ceiling := int32(2048)
+	config.Models[0].ThinkingBudgetTokens = &ceiling
+	config.Models = append(config.Models, runtimecontract.ModelProviderModel{ID: "without-budget", ContextWindowTokens: 32768, MaximumOutputTokens: 4096})
+	before, err := config.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	override := "model_thinking_budget_tokens = 1024\n"
+	for raw, expected := range map[string]int32{"": 2048, override: 1024} {
+		resolved, err := config.ResolveRuntimeThinkingBudget("model-a", raw)
+		if err != nil || resolved == nil || *resolved != expected ||
+			config.ValidateRuntimePreferences("model-a", raw, "", runtimecontract.ReasoningUnsupported) != nil {
+			t.Fatalf("authorized Messages budget did not resolve to %d: %v", expected, err)
+		}
+	}
+	for _, invalid := range []string{"0", "1023", "2049", "16001", "1024.0", "true", "\"1024\""} {
+		if config.ValidateRuntimePreferences("model-a", "model_thinking_budget_tokens = "+invalid+"\n", "", runtimecontract.ReasoningUnsupported) == nil {
+			t.Fatalf("invalid Messages budget %q accepted", invalid)
+		}
+	}
+	for _, model := range []string{"unknown-model", "without-budget"} {
+		if config.ValidateRuntimePreferences(model, override, "", runtimecontract.ReasoningUnsupported) == nil {
+			t.Fatalf("Messages budget accepted for model %q without qualification", model)
+		}
+	}
+	unqualified := config
+	unqualified.API = runtimecontract.ModelAPIResponses
+	if _, err := unqualified.ResolveRuntimeThinkingBudget("model-a", override); err == nil {
+		t.Fatal("foreign protocol reused the installed Messages ceiling")
+	}
+	after, err := config.Route()
+	if err != nil || after.ConfigurationSHA256 != before || *config.Models[0].ThinkingBudgetTokens != ceiling {
+		t.Fatal("UI override changed the installed transport descriptor", err)
+	}
+}
+
 // TestRuntimeRevisionDigestPinsModelProvider prevents transport changes from reusing a revision digest.
 // TestRuntimeRevisionDigestPinsModelProvider запрещает смену transport при прежнем revision digest.
 func TestRuntimeRevisionDigestPinsModelProvider(t *testing.T) {

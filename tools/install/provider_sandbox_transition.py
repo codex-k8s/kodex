@@ -3,6 +3,7 @@
 import argparse
 import copy
 import contextlib
+from datetime import datetime
 import fcntl
 import hashlib
 import json
@@ -279,8 +280,8 @@ def retained_initialization_lease(pod):
             labels.get('runtime.kodex.dev/execution-hash') != identity_hash or
             spec.get('serviceAccountName') != 'runtime-sa-'+identity_hash or
             spec.get('restartPolicy') != 'Never' or spec.get('ephemeralContainers') or
-            status.get('phase') != 'Failed' or status.get('reason') in ('NodeLost','Unknown','Evicted') or
-            status.get('podIP') or status.get('podIPs') or status.get('ephemeralContainerStatuses')):
+            status.get('phase') != 'Failed' or status.get('reason') in ('NodeLost','Unknown','Evicted','Shutdown') or
+            status.get('ephemeralContainerStatuses')):
         return None
     conditions = status.get('conditions', [])
     observed = {c['type']: c['status'] for c in conditions}
@@ -323,7 +324,25 @@ def retained_initialization_lease(pod):
                 not finished or finished.startswith('0001-') or not terminated.get('containerID') or
                 container.get('containerID') != terminated['containerID']):
             return None
-    return ref if waiting else None
+    if not waiting:
+        return None
+    if status.get('podIP') or status.get('podIPs'):
+        # Удалённый sandbox может оставить прежний IP в терминальном статусе.
+        # Допускается только прерванный первый init без запуска writer, когда kubelet
+        # зафиксировал отсутствие sandbox после его остановки. Lease и grants
+        # проверяются отдельно под fence в runtime_guard.
+        if not metadata.get('deletionTimestamp') or not spec.get('nodeName') or init_names != ['workspace-prepare', 'workspace-init']:
+            return None
+        failed = by_name['workspace-prepare']['state'].get('terminated', {})
+        if not failed.get('exitCode') or not never_started(by_name['workspace-init']):
+            return None
+        sandbox = next(c for c in conditions if c['type'] == 'PodReadyToStartContainers')
+        try:
+            if datetime.fromisoformat(sandbox.get('lastTransitionTime', '')) < datetime.fromisoformat(failed['finishedAt']):
+                return None
+        except (KeyError, TypeError, ValueError):
+            return None
+    return ref
 
 
 def runtime_guard(state, previous, reconcile=False, verify_retained=None):

@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -135,23 +137,23 @@ func TestRunSessionReadinessComponent(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
-		pinned, err := r.readRunWithIncidents(ctx, tx, current, run.Ref)
+		pinned, err := r.readRunProjection(ctx, tx, current, run.Ref, true)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := attachRunSessionReadiness(ctx, tx, current, &pinned); err != nil || pinned.SessionReadiness.StorageState != "ERROR" {
+		if pinned.SessionReadiness == nil || pinned.SessionReadiness.StorageState != "ERROR" {
 			t.Fatal("initial MVCC state missing", err)
 		}
 		if _, err := pool.Exec(ctx, "UPDATE control_plane.session_storage SET state='LIVE',version=version+1 WHERE session_id=(SELECT id FROM control_plane.sessions WHERE ref=$1)", run.SessionRef); err != nil {
 			t.Fatal(err)
 		}
 		graph := entity.RunGraph{RunRef: run.Ref}
-		if err := r.attachGraphRuns(ctx, tx, current, &graph); err != nil || len(graph.Runs) != 1 || graph.Runs[0].SessionReadiness.StorageState != "ERROR" {
+		if err := r.attachGraphRuns(ctx, tx, current, &graph, pinned); err != nil || len(graph.Runs) != 1 || graph.Runs[0].SessionReadiness.StorageState != "ERROR" {
 			t.Fatal("storage drift escaped repeatable snapshot", err)
 		}
 		for _, locator := range []string{"private/foreign", "run_missing_fixture"} {
 			invalid := entity.RunGraph{RunRef: run.Ref, Nodes: []entity.RunNode{{RunRef: run.Ref, ChildRunRefs: []string{locator}}}}
-			if err := r.attachGraphRuns(ctx, tx, current, &invalid); err == nil || len(invalid.Runs) != 0 {
+			if err := r.attachGraphRuns(ctx, tx, current, &invalid, pinned); err == nil || len(invalid.Runs) != 0 {
 				t.Fatal("malformed or missing child published partial owner snapshot")
 			}
 		}
@@ -159,7 +161,7 @@ func TestRunSessionReadinessComponent(t *testing.T) {
 		for i := 0; i < maximumGraphRunSnapshots; i++ {
 			invalid.Nodes[0].ChildRunRefs = append(invalid.Nodes[0].ChildRunRefs, fmt.Sprintf("run_bound_%03d", i))
 		}
-		if err := r.attachGraphRuns(ctx, tx, current, &invalid); !errors.Is(err, errs.ErrUnavailable) || len(invalid.Runs) != 0 {
+		if err := r.attachGraphRuns(ctx, tx, current, &invalid, pinned); !errors.Is(err, errs.ErrUnavailable) || len(invalid.Runs) != 0 {
 			t.Fatal("snapshot owner read escaped member bound")
 		}
 		fresh, _, err := service.GetRunGraphSnapshot(ctx, owner, run.Ref)
@@ -211,12 +213,10 @@ func TestRunSessionReadinessComponent(t *testing.T) {
 	}
 }
 
-// TestRunSessionReadinessStaleDefaultBoundVersionComponent advances a synthetic environment
-// head while preserving a completed session's agent binding, then reads the same blocker through
-// both detail projections and confirms a real continuation remains ineligible.
-// TestRunSessionReadinessStaleDefaultBoundVersionComponent обновляет опубликованную версию
-// тестового окружения, сохраняя привязку сотрудника завершённой сессии, затем проверяет причину
-// в обеих проекциях и неизменный запрет команды продолжения.
+// TestRunSessionReadinessStaleDefaultBoundVersionComponent verifies trusted release publication,
+// the preserved old binding and its readiness conflict, and owner continuation of the same session.
+// TestRunSessionReadinessStaleDefaultBoundVersionComponent проверяет допущенную публикацию образа,
+// сохранение прежней привязки и её причины отказа, явное обновление и продолжение той же сессии.
 func TestRunSessionReadinessStaleDefaultBoundVersionComponent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
@@ -242,61 +242,74 @@ func TestRunSessionReadinessStaleDefaultBoundVersionComponent(t *testing.T) {
 		t.Fatal("synthetic execution claim missing")
 	}
 	lease := leases[0]
-	execute(command.CompleteExecution, worker, "complete", command.CompleteExecutionInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), NativeSession: nativeCheckpointFixture("00000000-0000-4000-8000-000000000033", 1, strings.Repeat("a", 64), 128)})
+	checkpoint := nativeCheckpointFixture("00000000-0000-4000-8000-000000000033", 1, strings.Repeat("a", 64), 128)
+	execute(command.CompleteExecution, worker, "complete", command.CompleteExecutionInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), NativeSession: checkpoint})
 	before, err := service.GetRun(ctx, owner, run.Ref)
 	if err != nil || before.SessionReadiness == nil || before.SessionReadiness.Reason != "NO_SESSION_BLOCKER" || !containsString(before.NextActions, "ADD_TURN") {
 		t.Fatalf("synthetic old default must initially be eligible: %v", err)
 	}
+	customProject := execute(command.CreateProject, owner, "custom-project", command.ProjectInput{Name: "Synthetic customized role", Language: "en"}).Project
+	customAgent := createLifecycleAgent(t, ctx, service, owner, customProject.Ref, "custom-role-agent", "Customized role")
+	if _, err := pool.Exec(ctx, `
+		UPDATE control_plane.runtime_environment_sets environment SET description = 'Owner customization'
+		FROM control_plane.agent_runtime_environment_bindings binding JOIN control_plane.agents agent ON agent.id = binding.agent_id
+		WHERE environment.id = binding.environment_set_id AND agent.ref = $1`, customAgent.Ref); err != nil {
+		t.Fatal(err)
+	}
 	previous := repository.roleImages
 	next := previous
 	next.DefaultImageReference = "registry.invalid/kodex/agent-runner@sha256:" + strings.Repeat("f", 64)
+	next.TrustedRoleBaseDigest = previous.DefaultImageDigest
 	if err := repository.ConfigureRoleImages(next); err != nil {
 		t.Fatal(err)
 	}
-	next = repository.roleImages
-	// Создание сотрудника материализует артефакт нового default в том же проекте.
-	createLifecycleAgent(t, ctx, service, owner, project.Ref, "stale-role-current-artifact", "Current role artifact")
-	// Тестовый переход head эквивалентен публикации новой версии без выбора старого сотрудника
-	// в плане переноса. Снимок выполнения и binding оставляем прежними.
-	tag, err := pool.Exec(ctx, `
-		WITH revised AS (
-			INSERT INTO control_plane.runtime_environment_versions
-				(ref, organization_id, environment_set_id, version_number, parent_version_id,
-				 non_secret_values, secret_descriptors, role_image_artifact_id, selected_tools, core_digest,
-				 managed_workspace, resource_policy, volume_policy, network_policy, kubernetes_access_profile,
-				 resources_digest, volumes_digest, network_digest, rbac_digest, digest, created_by)
-			SELECT 'renvv_stale_role_current', v.organization_id, v.environment_set_id, v.version_number + 1, v.id,
-				v.non_secret_values, v.secret_descriptors, artifact.id, v.selected_tools, v.core_digest,
-				v.managed_workspace, v.resource_policy, v.volume_policy, v.network_policy, v.kubernetes_access_profile,
-				v.resources_digest, v.volumes_digest, v.network_digest, v.rbac_digest, repeat('f', 64), v.created_by
+	readback := func(agentRef, wantBound, wantHead string, wantPublications int64) (string, string) {
+		t.Helper()
+		var environmentRef, headRef, boundDigest, headDigest string
+		var auditCount, eventCount int64
+		var hasExpectedParent bool
+		err := pool.QueryRow(ctx, `
+			SELECT environment.ref, head.ref, bound_image.manifest_digest, head_image.manifest_digest,
+			       coalesce(head.parent_version_id = bound_version.id, false),
+			       (SELECT count(*) FROM control_plane.audit_events audit
+			        WHERE audit.resource_ref = environment.ref AND audit.project_id = agent.project_id
+			          AND audit.action = 'runtime_environment.project_default_image_reconciled'),
+			       (SELECT count(*) FROM control_plane.outbox_events event
+			        WHERE convert_from(event.payload, 'UTF8')::jsonb ->> 'eventName' = 'RUNTIME_ENVIRONMENT_CHANGED'
+			          AND convert_from(event.payload, 'UTF8')::jsonb ->> 'aggregateRef' = environment.ref
+			          AND convert_from(event.payload, 'UTF8')::jsonb #>> '{data,safeSummary}' = 'i18n:RUNTIME_ENVIRONMENT_PUBLISHED'
+			          AND (convert_from(event.payload, 'UTF8')::jsonb ->> 'aggregateVersion')::bigint = environment.version)
 			FROM control_plane.agents agent
 			JOIN control_plane.agent_runtime_environment_bindings binding ON binding.agent_id = agent.id
-			JOIN control_plane.runtime_environment_versions v ON v.id = binding.environment_version_id
-			JOIN control_plane.image_artifacts artifact ON artifact.organization_id = agent.organization_id
-				AND artifact.project_id = agent.project_id AND artifact.manifest_digest = $2
-				AND artifact.signature_identity = 'platform-owned-bootstrap'
-			WHERE agent.ref = $1
-			RETURNING id, environment_set_id
-		)
-		UPDATE control_plane.runtime_environment_sets environment
-		SET current_version_id = revised.id, version = environment.version + 1
-		FROM revised WHERE environment.id = revised.environment_set_id`, agent.Ref, next.DefaultImageDigest)
-	if err != nil || tag.RowsAffected() != 1 {
-		t.Fatalf("prepare a current exact project head alongside the old binding: %v", err)
+			JOIN control_plane.runtime_environment_versions bound_version ON bound_version.id = binding.environment_version_id
+			JOIN control_plane.image_artifacts bound_image ON bound_image.id = bound_version.role_image_artifact_id
+			JOIN control_plane.runtime_environment_sets environment ON environment.id = binding.environment_set_id
+			JOIN control_plane.runtime_environment_versions head ON head.id = environment.current_version_id
+			JOIN control_plane.image_artifacts head_image ON head_image.id = head.role_image_artifact_id
+			WHERE agent.ref = $1`, agentRef).Scan(&environmentRef, &headRef, &boundDigest, &headDigest, &hasExpectedParent, &auditCount, &eventCount)
+		if err != nil || boundDigest != wantBound || headDigest != wantHead ||
+			hasExpectedParent != (wantBound != wantHead) || auditCount != wantPublications || eventCount != wantPublications {
+			t.Fatalf("release readback: bound=%q head=%q parent=%v audits=%d events=%d err=%v",
+				boundDigest, headDigest, hasExpectedParent, auditCount, eventCount, err)
+		}
+		return environmentRef, headRef
 	}
-	var boundDigest, headDigest string
-	if err := pool.QueryRow(ctx, `
-		SELECT bound_image.manifest_digest, head_image.manifest_digest
-		FROM control_plane.agents agent
-		JOIN control_plane.agent_runtime_environment_bindings binding ON binding.agent_id = agent.id
-		JOIN control_plane.runtime_environment_versions bound_version ON bound_version.id = binding.environment_version_id
-		JOIN control_plane.image_artifacts bound_image ON bound_image.id = bound_version.role_image_artifact_id
-		JOIN control_plane.runtime_environment_sets environment ON environment.id = binding.environment_set_id
-		JOIN control_plane.runtime_environment_versions head ON head.id = environment.current_version_id
-		JOIN control_plane.image_artifacts head_image ON head_image.id = head.role_image_artifact_id
-		WHERE agent.ref = $1`, agent.Ref).Scan(&boundDigest, &headDigest); err != nil || boundDigest != previous.DefaultImageDigest || headDigest != next.DefaultImageDigest || boundDigest == headDigest {
-		t.Fatalf("fixture did not preserve the old binding independently of the current head: %v", err)
+	if err := repository.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
 	}
+	readback(agent.Ref, previous.DefaultImageDigest, previous.DefaultImageDigest, 0)
+	next = repository.roleImages
+	next.TrustedRoleBaseDigest = next.DefaultImageDigest
+	if err := repository.ConfigureRoleImages(next); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := repository.Bootstrap(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	environmentRef, headRef := readback(agent.Ref, previous.DefaultImageDigest, next.DefaultImageDigest, 1)
+	readback(customAgent.Ref, previous.DefaultImageDigest, previous.DefaultImageDigest, 0)
 	stale, err := service.GetRun(ctx, owner, run.Ref)
 	if err != nil || stale.SessionReadiness == nil || stale.SessionReadiness.SessionRef != run.SessionRef ||
 		stale.SessionReadiness.StorageState != "LIVE" || stale.SessionReadiness.Reason != "DEFAULT_ROLE_IMAGE_STALE" ||
@@ -318,5 +331,40 @@ func TestRunSessionReadinessStaleDefaultBoundVersionComponent(t *testing.T) {
 	blocked, err := service.GetRun(ctx, owner, run.Ref)
 	if err != nil || blocked.SessionReadiness == nil || blocked.SessionReadiness.Reason != "STORAGE_NOT_LIVE" {
 		t.Fatalf("image diagnosis replaced an earlier session storage blocker: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE control_plane.session_storage SET state = 'LIVE', version = version + 1 WHERE session_id = (SELECT id FROM control_plane.sessions WHERE ref = $1)", run.SessionRef); err != nil {
+		t.Fatal(err)
+	}
+	currentAgent, err := service.GetAgent(ctx, owner, agent.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Execute(ctx, command.Command{
+		Kind: command.BindAgentRuntimeEnvironment, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "stale-role-readiness-bind", ExpectedVersion: &currentAgent.Version},
+		Payload:  command.RuntimeEnvironmentBindingInput{AgentRef: agent.Ref, EnvironmentRef: environmentRef, VersionRef: headRef},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ready, err := service.GetRun(ctx, owner, run.Ref)
+	if err != nil || ready.SessionReadiness == nil || ready.SessionReadiness.Reason != "NO_SESSION_BLOCKER" || !containsString(ready.NextActions, "ADD_TURN") {
+		t.Fatalf("owner update did not enable the original session: %v, %#v", err, ready.SessionReadiness)
+	}
+	continued := execute(command.AddSessionTurn, owner, "continue", command.SessionTurnInput{SessionRef: run.SessionRef, RunRef: run.Ref, Task: "Continue the same work"}).Run
+	if continued == nil || continued.SessionRef != run.SessionRef || continued.Ref == run.Ref {
+		t.Fatal("continuation must add a run to the same native session")
+	}
+	resumed := execute(command.ClaimExecution, worker, "claim-continued", command.LeaseInput{WorkloadInstance: "updated-role-readiness-runtime", Limit: 1}).RuntimeItems
+	if len(resumed) != 1 || stringMap(resumed[0], "sessionRef") != run.SessionRef ||
+		stringMap(resumed[0], "runtimeRevisionRef") == stringMap(lease, "runtimeRevisionRef") {
+		t.Fatal("continuation must claim a new runtime revision for the original session")
+	}
+	rawCheckpoint, err := json.Marshal(resumed[0]["nativeSession"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := runtimecontract.DecodeNativeSessionCheckpoint(rawCheckpoint)
+	if err != nil || restored != *checkpoint {
+		t.Fatal("continuation did not retain the exact original native checkpoint", err)
 	}
 }

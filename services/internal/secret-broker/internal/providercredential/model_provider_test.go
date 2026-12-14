@@ -57,6 +57,8 @@ func TestGatewayCatalogServiceIntersectsApprovedModelsBeforeAliasValidation(t *t
 		models     int
 	}{
 		{"unrelated-aliases", `{"data":[{"id":"allowed-model"},{"id":"unrelated alias with spaces"},{"id":"unrelated alias with spaces"},{"id":"unrelated@alias"}]}`, CatalogFailureNone, 1},
+		{"remote-effort-is-ignored", `{"data":[{"id":"allowed-model","reasoning_efforts":["adaptive"],"default_reasoning_effort":"adaptive"}]}`, CatalogFailureNone, 1},
+		{"fixed-messages-budget", `{"data":[{"id":"allowed-model","reasoning_efforts":["adaptive"],"thinking_budget_tokens":99999}]}`, CatalogFailureNone, 1},
 		{"approved-missing", `{"data":[{"id":"unrelated alias"}]}`, CatalogFailureNone, 0},
 		{"approved-duplicate", `{"data":[{"id":"allowed-model"},{"id":"allowed-model"}]}`, CatalogFailureUnverified, 0},
 		{"malformed-id", `{"data":[{"id":"allowed-model"},{"id":12}]}`, CatalogFailureUnverified, 0},
@@ -67,6 +69,26 @@ func TestGatewayCatalogServiceIntersectsApprovedModelsBeforeAliasValidation(t *t
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := gatewayCatalogFixture()
+			var digest, defaultEffort string
+			var choices []string
+			switch test.name {
+			case "remote-effort-is-ignored":
+				defaultEffort, choices = "high", []string{"low", "high"}
+				config.API = runtimecontract.ModelAPIChatCompletions
+				config.Models[0].ReasoningEffort = &runtimecontract.ModelReasoningEffortPolicy{AllowedEfforts: choices, DefaultEffort: defaultEffort}
+			case "fixed-messages-budget":
+				budget := int32(2048)
+				config.API = runtimecontract.ModelAPIMessages
+				config.Models[0].MaximumOutputTokens = 4096
+				config.Models[0].ThinkingBudgetTokens = &budget
+			}
+			if config.Models[0].ReasoningEffort != nil || config.Models[0].ThinkingBudgetTokens != nil {
+				var err error
+				digest, err = config.Digest()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			material, err := runtimecontract.EncodeGatewayProviderAuthentication(config.DefinitionKey(), []byte("synthetic-gateway-key"))
 			if err != nil {
 				t.Fatal(err)
@@ -89,8 +111,16 @@ func TestGatewayCatalogServiceIntersectsApprovedModelsBeforeAliasValidation(t *t
 			}
 			service.gatewayHTTP[config.DefinitionKey()] = catalogHTTPFunc(func(request *http.Request) (*http.Response, error) {
 				requests++
-				if request.URL.String() != config.BaseURL+"/models" || request.Method != http.MethodGet || request.Header.Get("Authorization") != "Bearer synthetic-gateway-key" {
+				if request.URL.String() != config.BaseURL+"/models" || request.Method != http.MethodGet {
 					t.Fatal("gateway request boundary changed")
+				}
+				if config.API == runtimecontract.ModelAPIMessages {
+					if request.Header.Get("x-api-key") != "synthetic-gateway-key" || request.Header.Get("anthropic-version") != "2023-06-01" ||
+						request.Header.Get("Authorization") != "" {
+						t.Fatal("Messages catalog authentication changed")
+					}
+				} else if request.Header.Get("Authorization") != "Bearer synthetic-gateway-key" || request.Header.Get("x-api-key") != "" {
+					t.Fatal("OpenAI catalog authentication changed")
 				}
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(test.body))}, nil
 			})
@@ -99,7 +129,8 @@ func TestGatewayCatalogServiceIntersectsApprovedModelsBeforeAliasValidation(t *t
 				t.Fatal("gateway catalog outcome or single-call boundary changed")
 			}
 			for _, model := range result.Models {
-				if model.ID != "allowed-model" || len(model.ReasoningEfforts) != 0 || model.DefaultReasoningEffort != "" || model.IsDefault {
+				if model.ID != "allowed-model" || !slices.Equal(model.ReasoningEfforts, choices) || model.DefaultReasoningEffort != defaultEffort ||
+					model.ReasoningQualificationSHA256 != digest || model.IsDefault {
 					t.Fatal("unapproved model or unsupported capability escaped the allowlist")
 				}
 			}

@@ -274,16 +274,8 @@
     },
     {
       "operation_id": "platform.command.artifact-scanning.set",
-      "actor_mode": "USER_CREDENTIAL_REQUIRED",
-      "trusted_binding": {
-        "actor_mode": "USER_CREDENTIAL_REQUIRED",
-        "caller_spiffe_id": "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
-        "full_method": "/controlplane.v1.PlatformCommandService/SetArtifactScanning",
-        "operation_id": "platform.command.artifact-scanning.set",
-        "permission": "platform.command.artifact-scanning.set",
-        "project_required": false
-      },
-      "trusted_binding_sha256": "83450d5bdf550e7f0986fa73ac94c2f97fb2a9d114fd46f60e6a4136543b9b2e"
+      "source_binding_sha256": "6da91a223181e9b27064810426a1b66c1261394e6590e43fde171be96a0ae810",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
       "operation_id": "platform.command.artifacts.delete",
@@ -571,6 +563,11 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.command.mattermost-subscription.configure",
+      "source_binding_sha256": "ca9bc76e272b3b4b48ea611189304affa8454c59a1d37c0c4252bee42361902d",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
       "operation_id": "platform.command.memberships.add",
       "source_binding_sha256": "9786d28a4d90ec491a1faf8c861aae81acd177d6bad981f005d1ebee3df299b5",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
@@ -788,6 +785,16 @@
     {
       "operation_id": "platform.command.provider-accounts.revoke",
       "source_binding_sha256": "4b3c499a0e4ffa6636e8f59439367315d06a12195a8036045819aad4311632fe",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.provider-model-offers.create",
+      "source_binding_sha256": "2f8a41580560313907b663acdde492a4855db5fcfe0197f008de08089a7d7448",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.provider-model-offers.update",
+      "source_binding_sha256": "fb008756de8ccc528a37880d27d38757797a3e66e62c79d359e35bec1ec79392",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
@@ -1781,6 +1788,11 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.query.mattermost-subscription.get",
+      "source_binding_sha256": "4a528062c2dffb4e62ef9e0436aa38932dc716cafe571ecdc5eec13f1c183de6",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
       "operation_id": "platform.query.membership-candidates.list",
       "source_binding_sha256": "2e03f3aefe68d9805f13915d777816c7633ca001f96d6c8b70f44c5cf2101798",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
@@ -1906,6 +1918,11 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.query.provider-model-offers.list",
+      "source_binding_sha256": "a6a5eeccb8daf30bf2e9a52dd6af20ad86f23e895a08534a70e987104751bc55",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
       "operation_id": "platform.query.revision-impact-plans.get",
       "source_binding_sha256": "7592f41834bc3c77fbb780c83b8f2946651c21ec12abc42f75c46bbf6acdf337",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
@@ -1943,6 +1960,11 @@
     {
       "operation_id": "platform.query.run-graph.get",
       "source_binding_sha256": "7ecf4c695d07ea351fccdc1dfd7f22237966ed0c9c73994c316582d53dc42751",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.run-model-inputs.get",
+      "source_binding_sha256": "046bc6a4361b665ad05569713cdec92212cb14d0308fc9604bb0ae0930bdf4c3",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
@@ -2694,6 +2716,11 @@
     {
       "operation_id": "platform.runtime.warm.report",
       "source_binding_sha256": "360ce8ae316211d8d1a4bef36195cdcef84bb7dd107d58b4dafb94900b9d086f",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.runtime.web-read.authorize",
+      "source_binding_sha256": "1d1640711ba7f2cf98d51dca6d7a8f19547707e23979d7dfbd94b630c866e455",
       "actor_mode": "SERVICE_OWNER_RESOLVED"
     },
     {
