@@ -97,7 +97,10 @@ export function readProviderCatalogAuthorityIdentity({authorityTarget},apiTarget
   const readers=authorityReadbackContract(registryRaw);
   requireValue(policy.revision===125&&same(readers,workChatAuthorityReadbackContract()));
   for(const component of [publisher,deployment]){
-    const peers=readComponentServingInventory(kube,component.metadata.name,component.metadata.uid);
+    // Установка с policy 125 может хранить завершённые Job прошлых миграций.
+    // Используем ту же строгую проверку владельца, spec и terminal state, что при её ротации.
+    const peers=readComponentServingInventory(kube,component.metadata.name,component.metadata.uid,
+      {workChatAuthorityRollout:component.metadata.name===controlPlane});
     requireValue(componentServingReady(component,activeDeploymentPods(peers,component.metadata.uid),component.spec.replicas));
   }
   const postgresIdentity=()=>authorityPostgresIdentity(kube),postgres=postgresIdentity();
