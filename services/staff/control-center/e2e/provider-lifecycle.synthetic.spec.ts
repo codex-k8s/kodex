@@ -1157,6 +1157,7 @@ test("отправленная заявка переживает reload и тр�
   await expect(
     page.getByText("Ожидает решения оператора установки"),
   ).toBeVisible();
+  await expect(page.getByText(registrationRef, { exact: true })).toBeVisible();
   const cancel = page.getByRole("button", { name: "Отменить заявку" });
   await expect(cancel).toBeVisible();
   const verify = page.getByRole("button", {

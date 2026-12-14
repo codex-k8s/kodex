@@ -4521,6 +4521,7 @@ const ru = {
         "Отправьте параметры на проверку оператору установки. Аккаунт и API-ключ можно настроить после публикации маршрута.",
       requests: {
         title: "Заявки на маршруты",
+        reference: "Идентификатор заявки",
         submit: "Отправить заявку",
         refresh: "Обновить заявки",
         empty: "Заявок на маршруты пока нет.",
@@ -10333,6 +10334,7 @@ const en = {
         "Send the route details to the installation operator for review. You can connect an account and set up its API key once the route is published.",
       requests: {
         title: "Route requests",
+        reference: "Request ID",
         submit: "Submit request",
         refresh: "Refresh requests",
         empty: "There are no route requests yet.",

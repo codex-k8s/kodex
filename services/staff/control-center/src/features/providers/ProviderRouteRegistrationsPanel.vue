@@ -55,6 +55,10 @@ const titleId = useId();
           <p>
             {{ $t(`providers.registration.requests.states.${item.state}`) }}
           </p>
+          <p class="muted">
+            {{ $t("providers.registration.requests.reference") }}
+            <code>{{ item.ref }}</code>
+          </p>
           <p v-if="item.problemCode" class="muted">
             {{
               $t(`providers.registration.requests.problems.${item.problemCode}`)
@@ -111,7 +115,8 @@ const titleId = useId();
 .route-registrations p {
   margin: 0;
 }
-.route-registrations strong {
+.route-registrations strong,
+.route-registrations code {
   overflow-wrap: anywhere;
 }
 </style>

@@ -9,7 +9,14 @@ export const runtimeInspectionAuthorityTransition = 'RUNTIME_INSPECTION_121_123'
 
 export const runtimeWebReadAuthorityTransition = 'RUNTIME_WEB_READ_123_124';
 
+export const providerRouteRegistrationAuthorityTransition = 'PROVIDER_ROUTE_REGISTRATION_124_125';
+
 const catalogPath = '../../deploy/k8s/base/internal-rpc-authority-publisher/authority-policy.json';
+const providerRouteRegistrationOperations = new Set([
+  'platform.command.provider-route-registrations.cancel',
+  'platform.command.provider-route-registrations.submit',
+  'platform.query.provider-route-registrations.list',
+]);
 const runtimeWebReadOperation = 'platform.runtime.web-read.authorize';
 const runtimeInspectionOperations = new Set([
   'platform.command.artifact-scanning.set',
@@ -24,12 +31,14 @@ const catalogSources = {
   110: {sha256:'08417f7f073c6fdaf2f0a0d1d2d803fa3997acaec39dae84746251fa467681fb', path:'./fixtures/authority-policy-revision110.json'},
   121: {sha256:'d28dd8f5a13fcf52d86550a8f0e33217469115d43ff234c007e52fe1719bd1e1'},
   123: {sha256:'5a4153a0aa1dbb454f96210314a3935bc7c85b31a038843059c7eaad9bc47a94'},
-  124: {sha256:'3e68d1a02d254a55399664953250b7f4dcb186126e5b1988a6929f406df8e590', path:catalogPath},
+  124: {sha256:'3e68d1a02d254a55399664953250b7f4dcb186126e5b1988a6929f406df8e590', path:'./fixtures/authority-policy-revision124.json'},
+  125: {sha256:'a421805ceb4840757f8275be4e3f429ee8dde827100943bb4816f2e4267c57d8', path:catalogPath},
 };
 const transitions = {
   [workChatAuthorityTransition]: {predecessor:110, desired:121},
   [runtimeInspectionAuthorityTransition]: {predecessor:121, desired:123},
   [runtimeWebReadAuthorityTransition]: {predecessor:123, desired:124},
+  [providerRouteRegistrationAuthorityTransition]: {predecessor:124, desired:125},
 };
 
 export function usesImmutableCatalogProjection(profile) {
@@ -71,6 +80,8 @@ export function workChatPolicySource(role, profile = workChatAuthorityTransition
   }
   requireValue(digest(raw) === source.sha256 && JSON.parse(raw).policy_revision === revision,
     'WORK_CHAT_POLICY_SOURCE_CHANGED');
+  if(revision===125)requireValue(digest(stripPolicyOperations(raw,124,providerRouteRegistrationOperations))===catalogSources[124].sha256,
+    'PROVIDER_ROUTE_REGISTRATION_POLICY_PREDECESSOR_CHANGED');
   return {raw, revision, sourceSHA256:source.sha256};
 }
 

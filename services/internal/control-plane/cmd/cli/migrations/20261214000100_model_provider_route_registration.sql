@@ -199,7 +199,7 @@ BEGIN
     ) VALUES (
         'aud_' || encode(public.gen_random_bytes(18), 'hex'), gate.organization_id, system_actor,
         'controlplane.installation.model_provider_registration.' || p_action, 'MODEL_PROVIDER_ROUTE_REGISTRATION',
-        gate.ref, 'SUCCEEDED', 'i18n:MODEL_PROVIDER_ROUTE_INSTALLATION_' || upper(p_action), gate.ref
+        gate.ref, 'SUCCEEDED', 'i18n:MODEL_PROVIDER_ROUTE_INSTALLATION_TRANSITIONED', gate.ref
     );
 
     RETURN jsonb_build_object('ref', gate.ref, 'version', gate.version, 'state', gate.state,

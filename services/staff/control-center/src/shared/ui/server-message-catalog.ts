@@ -1172,6 +1172,18 @@ export const serverTokenTranslations = {
     "Учётная запись провайдера обновлена",
     "Provider account updated",
   ],
+  MODEL_PROVIDER_ROUTE_REGISTRATION_SUBMITTED: [
+    "Заявка на модельный маршрут отправлена",
+    "Model provider route request submitted",
+  ],
+  MODEL_PROVIDER_ROUTE_REGISTRATION_CANCELLED: [
+    "Заявка на модельный маршрут отозвана",
+    "Model provider route request withdrawn",
+  ],
+  MODEL_PROVIDER_ROUTE_INSTALLATION_TRANSITIONED: [
+    "Состояние выпуска модельного маршрута изменено",
+    "Model provider route rollout status updated",
+  ],
   PROVIDER_MODEL_OFFER_REVISION: [
     "Сохранена редакция предложения модели",
     "Model offer revision saved",

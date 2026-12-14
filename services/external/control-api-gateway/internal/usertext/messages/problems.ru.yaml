@@ -212,6 +212,12 @@ PROVIDER_ACCOUNT_CREATED:
   other: Учётная запись модели создана
 PROVIDER_ACCOUNT_UPDATED:
   other: Учётная запись модели обновлена
+MODEL_PROVIDER_ROUTE_REGISTRATION_SUBMITTED:
+  other: "Заявка на модельный маршрут отправлена"
+MODEL_PROVIDER_ROUTE_REGISTRATION_CANCELLED:
+  other: "Заявка на модельный маршрут отозвана"
+MODEL_PROVIDER_ROUTE_INSTALLATION_TRANSITIONED:
+  other: "Состояние выпуска модельного маршрута изменено"
 PROVIDER_MODEL_OFFER_REVISION:
   other: Сохранена редакция предложения модели
 AGENT_AVATAR_UPDATED:

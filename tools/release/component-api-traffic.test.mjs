@@ -12,6 +12,7 @@ import {join} from 'node:path';
 import {readMigrationAPIAdmission} from './component-migration-api-admission.mjs';
 import {fingerprint} from './scoped-release.mjs';
 import {telegramPolicyTransition} from './authority-telegram-transition.mjs';
+import {providerRouteRegistrationAuthorityTransition} from './authority-work-chat-transition.mjs';
 import {verifyCatalogAdmission,authorityPolicyReadbackContract,catalogPolicyTransition} from './authority-catalog-transition.mjs';
 import {planComponentAPIMaintenance} from './component-api-maintenance.mjs';
 import {verifyAuthorityObserverSource,planComponentAPITraffic,componentAPITrafficStep,requireClosedAPIAdmission,requireIsolatedAPIService} from './component-api-traffic.mjs';
@@ -520,4 +521,20 @@ fs.appendFileSync(path.join(__dirname,'calls'),kind+'\\n');process.stdout.write(
  const observed=readFileSync(path('journal'),'utf8').trim().split('\n').map(JSON.parse);
  assert.equal(observed.filter(event=>event.type==='INTENT').length,1);
  assert.equal(observed.filter(event=>event.state==='ISOLATED').length,2);
+});
+
+
+test('изоляция 125 требует exact projection и терминальное подтверждение 125',()=>{
+  const f=fixture(),profile=providerRouteRegistrationAuthorityTransition;
+  f.plan=planComponentAPITraffic({...f,action:'isolate',authorityTransition:profile});
+  f.journal.events[0].planSHA256=fingerprint(f.plan);
+  assert.equal(f.step().state,'ISOLATED');
+  assert.equal(requireClosedAPIAdmission(f.deployment,f.resources,f.closed,f.traffic()).authorityTransition,profile);
+  ready(f);
+  const previous=f.traffic(),readers=authorityPolicyReadbackContract(profile);
+  const proof={policyRevision:125,projectionUID:uid,...readers,actualReadbackCount:readers.expectedReadbackCount};
+  assert.equal(planComponentAPITraffic({...f,action:'restore',previous,terminal:terminal(f,proof)}).authorityTransition,profile);
+  assert.throws(()=>planComponentAPITraffic({...f,action:'restore',previous,terminal:terminal(f,{...proof,policyRevision:124})}),/AUTHORITY_TERMINAL_REQUIRED/);
+  const {projectionUID,...unbound}=proof;
+  assert.throws(()=>planComponentAPITraffic({...f,action:'restore',previous,terminal:terminal(f,unbound)}),/AUTHORITY_PROJECTION_REQUIRED/);
 });
