@@ -40,6 +40,7 @@ def setup_publication(directory):
                    and item['metadata']['name'] in rollout.COMPONENTS}
     for index, deployment in enumerate(deployments.values(), 1):
         resource_metadata(deployment, index)
+        deployment['metadata'].setdefault('labels', {})['app.kubernetes.io/part-of'] = 'kodex'
         deployment['spec']['replicas'] = 1
     initial = next(item for item in resources if item['metadata']['name'].startswith(rollout.installer.CATALOG_CONFIGMAP_PREFIX))
     base = next(item for item in resources if item['metadata']['name'].startswith('egress-gateway-policy-'))
@@ -88,14 +89,23 @@ class FakeInstallation:
         self.unknown = False
         self.applied_before_unknown = True
         self.before_effect = lambda: None
+        self.broker_depends_on_plane = False
+        self.broker_ready = True
+        self.alter_inventory = lambda replicasets, pods: None
 
     def call(self, args, value=None):
         if args[:3] == ['-n', rollout.NAMESPACE, 'get']:
+            if args[3] in ('replicasets.apps', 'pods'):
+                replicasets, pods = self.inventory()
+                self.alter_inventory(replicasets, pods)
+                return rollout.compact({'items': replicasets if args[3] == 'replicasets.apps' else pods})
             kind, name = args[3].split('/')
             resource = self.deployments.get(name) if kind == 'deployment.apps' else self.configmaps.get(name)
             if resource is None and '--ignore-not-found' in args:
                 return b''
             if resource is not None:
+                if kind == 'deployment.apps':
+                    resource = self.observed_deployment(name)
                 return rollout.compact(resource)
         if args[2] == 'create':
             action = 'catalog'
@@ -128,17 +138,58 @@ class FakeInstallation:
                     parent[paths[-1]] = change['value']
             resource['metadata']['resourceVersion'] += '1'
             resource['metadata'].setdefault('annotations', {})['deployment.kubernetes.io/revision'] = '2'
+            if action == 'stop-control-plane' and self.broker_depends_on_plane:
+                self.broker_ready = False
         if self.unknown:
             self.unknown = False
             raise Rejected('UNKNOWN')
         return b''
 
-    def cohort(self, _state, resources):
-        result = {}
-        for name in resources:
-            meta = self.deployments[name]['metadata']
-            result[name] = (meta['uid'], meta['resourceVersion'], {}, {name + '-synthetic': ('pod', '1')})
-        return result
+    def observed_deployment(self, name):
+        resource = copy.deepcopy(self.deployments[name])
+        replicas = resource['spec']['replicas']
+        ready = 0 if name == 'secret-broker' and not self.broker_ready else replicas
+        resource['metadata']['generation'] = 1
+        resource['status'] = {'observedGeneration': 1, 'replicas': replicas, 'updatedReplicas': replicas,
+                              'readyReplicas': ready, 'availableReplicas': ready}
+        return resource
+
+    def inventory(self):
+        replicasets, pods = [], []
+        for index, (name, resource) in enumerate(self.deployments.items(), 1):
+            replicas = resource['spec']['replicas']
+            replica = {'apiVersion': 'apps/v1', 'kind': 'ReplicaSet', 'metadata': {'name': name + '-fixture',
+                       'ownerReferences': [{'apiVersion': 'apps/v1', 'kind': 'Deployment', 'name': name,
+                                            'uid': resource['metadata']['uid'], 'controller': True}]},
+                       'spec': {'replicas': replicas}, 'status': {'replicas': replicas}}
+            resource_metadata(replica, 100 + index)
+            replicasets.append(replica)
+            if replicas == 0:
+                continue
+            ready = name != 'secret-broker' or self.broker_ready
+            spec = copy.deepcopy(resource['spec']['template']['spec'])
+            status = {'phase': 'Running', 'conditions': [{'type': 'Ready', 'status': 'True' if ready else 'False'}]}
+            for field, status_field in (('containers', 'containerStatuses'), ('initContainers', 'initContainerStatuses')):
+                status[status_field] = []
+                for container in spec.get(field, []):
+                    running = field == 'containers' or container.get('restartPolicy') == 'Always'
+                    state = {'running': {'startedAt': '2026-12-14T05:30:00Z'}} if running else {'terminated': {'exitCode': 0}}
+                    status[status_field].append({'name': container['name'], 'ready': ready, 'restartCount': 0,
+                                                 'imageID': container['image'].rsplit('@', maxsplit=1)[-1],
+                                                 'containerID': 'containerd://fixture-' + container['name'], 'state': state})
+            pod = {'apiVersion': 'v1', 'kind': 'Pod', 'metadata': {'name': name + '-synthetic',
+                   'labels': {'app.kubernetes.io/name': name},
+                   'ownerReferences': [{'apiVersion': 'apps/v1', 'kind': 'ReplicaSet', 'name': replica['metadata']['name'],
+                                        'uid': replica['metadata']['uid'], 'controller': True}]},
+                   'spec': spec, 'status': status}
+            resource_metadata(pod, 200 + index)
+            if not ready:
+                pod['metadata']['resourceVersion'] += '1'
+            pods.append(pod)
+        return replicasets, pods
+
+    def technical(self, _state, pod, _path, _verify):
+        return pod != 'secret-broker-synthetic' or self.broker_ready
 
 
 class FakeRequestOwner:
@@ -201,8 +252,7 @@ class Tests(unittest.TestCase):
             with patch.object(rollout, 'maintenance_readback', return_value=MAINTENANCE), \
                     patch.object(rollout, 'bound_fence', side_effect=lambda *args: nullcontext(FakeFence())), \
                     patch.object(rollout, 'source_identity'), patch.object(rollout, 'target', return_value=CLUSTER), \
-                    patch.object(rollout, 'require_stopped'), patch.object(rollout, 'read_cohort', side_effect=installation.cohort), \
-                    patch.object(rollout, 'technical_pod_readback', return_value=True), \
+                    patch.object(rollout, 'technical_pod_readback', side_effect=installation.technical), \
                     patch.object(rollout, 'owner_definition_ready', return_value=True), \
                     patch.object(rollout, 'request_for_plan', side_effect=owner.read), \
                     patch.object(rollout, 'transition', side_effect=owner.transition):
@@ -221,6 +271,73 @@ class Tests(unittest.TestCase):
                 self.assertEqual(owner.actions, ['begin', 'reconcile', 'resume', 'publish'])
                 self.assertEqual(receipt['requestState'], 'PUBLISHED')
                 self.assertNotIn('8.8.8.8', json.dumps(receipt))
+
+    def test_control_plane_restart_uses_pre_stop_broker_proof_until_health_recovers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            plan, deployments, initial, base = setup_publication(path)
+            installation = FakeInstallation(deployments, initial, base)
+            installation.broker_depends_on_plane = True
+            owner = FakeRequestOwner(plan)
+
+            def apply(reconcile=False):
+                return rollout.apply_next(installation, plan, 'd' * 64, path / 'state', None, None, readback_only=reconcile)
+
+            with patch.object(rollout, 'maintenance_readback', return_value=MAINTENANCE), \
+                    patch.object(rollout, 'bound_fence', side_effect=lambda *args: nullcontext(FakeFence())), \
+                    patch.object(rollout, 'source_identity'), patch.object(rollout, 'target', return_value=CLUSTER), \
+                    patch.object(rollout, 'technical_pod_readback', side_effect=installation.technical), \
+                    patch.object(rollout, 'owner_definition_ready', return_value=True), \
+                    patch.object(rollout, 'request_for_plan', side_effect=owner.read), \
+                    patch.object(rollout, 'transition', side_effect=owner.transition):
+                for phase in rollout.PHASES[:3]:
+                    self.assertEqual(apply()['phase'], phase)
+                    self.assertEqual(apply()['state'], 'PHASE_OBSERVED')
+
+                installation.unknown = True
+                self.assertEqual(apply()['state'], 'RECONCILIATION_REQUIRED')
+                self.assertFalse(installation.broker_ready)
+                with self.assertRaisesRegex(Rejected, 'LIVE_WORKLOAD_NOT_READY'):
+                    broker = installation.observed_deployment('secret-broker')
+                    rollout.read_cohort(installation, {'secret-broker': broker})
+                self.assertEqual(apply(reconcile=True)['phase'], 'stop-control-plane')
+
+                def broker_object(resources):
+                    return next(item for item in resources if item['metadata']['name'].startswith('secret-broker-'))
+
+                def add_foreign_pod(_replicasets, pods):
+                    foreign = copy.deepcopy(broker_object(pods))
+                    foreign['metadata']['name'] = 'secret-broker-foreign'
+                    resource_metadata(foreign, 600)
+                    pods.append(foreign)
+
+                def replace_pod(_replicasets, pods):
+                    resource_metadata(broker_object(pods), 601)
+
+                def add_foreign_rs(replicasets, _pods):
+                    foreign = copy.deepcopy(broker_object(replicasets))
+                    foreign['metadata']['name'] = 'secret-broker-other'
+                    resource_metadata(foreign, 602)
+                    replicasets.append(foreign)
+
+                def change_catalog_mount(_replicasets, pods):
+                    volume = next(item for item in broker_object(pods)['spec']['volumes'] if item['name'] == 'model-provider')
+                    volume['configMap']['name'] = initial['metadata']['name']
+
+                for alter in (add_foreign_pod, replace_pod, add_foreign_rs, change_catalog_mount):
+                    installation.alter_inventory = alter
+                    with self.assertRaisesRegex(Rejected, 'BROKER_RESUME_DRIFT'):
+                        apply()
+                    self.assertEqual(installation.actions, list(rollout.PHASES[:4]))
+                installation.alter_inventory = lambda *_: None
+                self.assertEqual(apply()['phase'], 'control-plane')
+                self.assertEqual(apply()['state'], 'PHASE_OBSERVED')
+                self.assertEqual(apply()['state'], 'AWAITING_READBACK')
+                self.assertEqual(owner.item['state'], 'APPLYING')
+                installation.broker_ready = True
+                self.assertEqual(apply()['state'], 'PUBLISHED')
+                self.assertEqual(installation.actions, list(rollout.PHASES))
+                self.assertEqual(owner.actions, ['begin', 'reconcile', 'resume', 'publish'])
 
     def test_uncertain_untouched_preimage_never_reissues_write(self):
         with tempfile.TemporaryDirectory() as directory:

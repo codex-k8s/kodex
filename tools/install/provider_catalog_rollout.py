@@ -397,7 +397,7 @@ def owner_definition_ready(state, plan, provider):
     return result.stdout.strip() == b't' and postgres_binding(state) == plan['postgres']
 
 
-def observed_catalog(state, plan, plan_sha):
+def observed_catalog(state, plan, plan_sha, *, broker_resume=None):
     """Сверяет exact mounted bytes и живой cohort до terminal PUBLISHED."""
     prior = plan['priorCatalog']
     prior_resource, prior_raw, previous = live_catalog(state, prior['name'])
@@ -440,6 +440,13 @@ def observed_catalog(state, plan, plan_sha):
         return publication(plan, 'PLANNED', plan_sha, components)
     same, live_raw, _ = live_catalog(state, desired_name)
     require(live_raw == raw, 'PROVIDER_PUBLICATION_CATALOG_DRIFT')
+    resume_deployment = None
+    if broker_resume is not None:
+        require(components['control-plane']['state'] == 'STOPPED_PRIOR' and 'secret-broker' in eligible,
+                'PROVIDER_PUBLICATION_CP_RESUME_PREIMAGE_REQUIRED')
+        resume_deployment = eligible.pop('secret-broker')
+        require(broker_resume_fingerprint(state, resume_deployment, same['metadata']['uid']) == broker_resume,
+                'PROVIDER_PUBLICATION_BROKER_RESUME_DRIFT')
     try:
         cohort = read_cohort(state, eligible)
         for name, deployment in eligible.items():
@@ -461,8 +468,13 @@ def observed_catalog(state, plan, plan_sha):
         require(current_raw == raw and current['metadata']['uid'] == same['metadata']['uid'], 'PROVIDER_PUBLICATION_CATALOG_DRIFT')
     except (Rejected, OSError, urllib.error.URLError, subprocess.SubprocessError):
         return publication(plan, 'AWAITING_READBACK', plan_sha, components)
+    if resume_deployment is not None:
+        require(broker_resume_fingerprint(state, resume_deployment, same['metadata']['uid']) == broker_resume,
+                'PROVIDER_PUBLICATION_BROKER_RESUME_DRIFT')
     for name in eligible:
         components[name]['state'] = 'SERVED' if name == 'egress-gateway' else 'MOUNTED_AND_READY'
+    if resume_deployment is not None:
+        components['secret-broker']['state'] = 'MOUNTED_WAITING_CONTROL_PLANE'
     return publication(plan, 'PUBLISHED' if len(eligible) == len(COMPONENTS) else 'AWAITING_DEPLOYMENT', plan_sha, components)
 
 
@@ -500,6 +512,80 @@ def publish_after_readback(state, plan, plan_sha, request, allow_begin=False):
 
 
 PHASES = ('catalog', 'egress-gateway', 'secret-broker', 'stop-control-plane', 'control-plane')
+
+
+def broker_resume_fingerprint(state, deployment, catalog_uid, ready=None):
+    """Закрепляет прежний состав и процессы брокера независимо от статуса readiness его RPC к CP."""
+    name = 'secret-broker'
+    facts = metadata(deployment)
+    uid = facts['uid']
+    replicas = deployment['spec']['replicas']
+    require(facts['name'] == name and replicas > 0, 'PROVIDER_PUBLICATION_BROKER_RESUME_DRIFT')
+    owned = {}
+    active = []
+    for replica in read(state, 'replicasets.apps')['items']:
+        if not any(owner.get('controller') is True and owner.get('uid') == uid
+                   for owner in replica['metadata'].get('ownerReferences', [])):
+            continue
+        info = metadata(replica)
+        locator = (info['name'], info['uid'])
+        count = replica['spec'].get('replicas')
+        require(locator not in owned and controller(replica, 'Deployment') == (name, uid) and
+                (count == replicas or count == replica.get('status', {}).get('replicas', 0) == 0),
+                'PROVIDER_PUBLICATION_BROKER_RESUME_DRIFT')
+        owned[locator] = replica
+        if count == replicas:
+            active.append(locator)
+    require(len(active) == 1, 'PROVIDER_PUBLICATION_BROKER_RESUME_DRIFT')
+    owned_uids = {locator[1] for locator in owned}
+    pods = {}
+    pod_revisions = {}
+    for pod in read(state, 'pods')['items']:
+        if pod_stopped(pod) or not (pod['metadata'].get('labels', {}).get('app.kubernetes.io/name') == name or
+                any(owner.get('controller') is True and owner.get('uid') in owned_uids
+                    for owner in pod['metadata'].get('ownerReferences', []))):
+            continue
+        info = metadata(pod)
+        status = pod['status']
+        require(info['name'] not in pods and controller(pod, 'ReplicaSet') == active[0] and
+                status.get('phase') == 'Running' and not pod['spec'].get('ephemeralContainers') and
+                not status.get('ephemeralContainerStatuses') and status.get('containerStatuses') and
+                all(item.get('state', {}).get('running') and item.get('containerID')
+                    for item in status['containerStatuses']),
+                'PROVIDER_PUBLICATION_BROKER_RESUME_DRIFT')
+        pod_revisions[info['name']] = (info['uid'], info['resourceVersion'])
+        # Ready меняется при остановке CP. UID, spec, image/container IDs и state процессов остаются прежними.
+        processes = {field: sorted(({key: item.get(key) for key in ('name', 'imageID', 'containerID', 'restartCount', 'state')}
+                                    for item in status.get(field, [])), key=lambda item: item['name'])
+                     for field in ('containerStatuses', 'initContainerStatuses')}
+        pods[info['name']] = {'uid': info['uid'], 'seal': seal(pod), 'processes': processes}
+    require(len(pods) == len({revision[0] for revision in pod_revisions.values()}) == replicas,
+            'PROVIDER_PUBLICATION_BROKER_RESUME_DRIFT')
+    current = read(state, 'deployment.apps/' + name)
+    require(metadata(current)['uid'] == uid and metadata(current)['resourceVersion'] == facts['resourceVersion'],
+            'PROVIDER_PUBLICATION_BROKER_RESUME_DRIFT')
+    if ready is not None:
+        rs_revisions = {locator: item['metadata']['resourceVersion'] for locator, item in owned.items()}
+        require(ready == (uid, facts['resourceVersion'], rs_revisions, pod_revisions),
+                'PROVIDER_PUBLICATION_BROKER_RESUME_DRIFT')
+    return digest(compact({'uid': uid, 'catalogUID': catalog_uid, 'deployment': deployment_seal(current), 'pods': dict(sorted(pods.items())),
+                           'sets': [(locator, seal(item)) for locator, item in sorted(owned.items())]}))
+
+
+def capture_broker_resume(state, plan, catalog_uid):
+    """Сохраняет доказательство готовности точного брокера до CAS остановки Control Plane."""
+    name = 'secret-broker'
+    deployment = read(state, 'deployment.apps/' + name)
+    intent = plan['deployments'][name]
+    require(metadata(deployment)['uid'] == intent['uid'] and deployment_seal(deployment) == intent['after'],
+            'PROVIDER_PUBLICATION_BROKER_RESUME_DRIFT')
+    ready = read_cohort(state, {name: deployment})[name]
+    require(all(technical_pod_readback(state, pod, '/readyz', lambda response: response.status == 204) for pod in ready[3]),
+            'PROVIDER_PUBLICATION_BROKER_NOT_READY')
+    catalog, raw, _ = live_catalog(state, plan['catalog']['metadata']['name'])
+    require(catalog['metadata']['uid'] == catalog_uid and raw == plan['catalog']['data']['provider.json'],
+            'PROVIDER_PUBLICATION_CATALOG_DRIFT')
+    return broker_resume_fingerprint(state, deployment, catalog_uid, ready)
 
 
 def require_stopped(state, deployment):
@@ -624,6 +710,22 @@ def wait_network_consumer(state, plan, plan_sha, name, fence):
         time.sleep(2)
 
 
+def require_phase_consumers(state, plan, plan_sha, step, broker_resume):
+    """Требует живой egress и подходящее доказательство брокера перед изменениями Deployment."""
+    if step == 'control-plane':
+        require(isinstance(broker_resume, str) and SHA.fullmatch(broker_resume),
+                'PROVIDER_PUBLICATION_BROKER_RESUME_REQUIRED')
+        broker_state = 'MOUNTED_WAITING_CONTROL_PLANE'
+    else:
+        broker_resume = None
+        broker_state = 'MOUNTED_AND_READY'
+    receipt = observed_catalog(state, plan, plan_sha, broker_resume=broker_resume)
+    if step in ('secret-broker', 'stop-control-plane', 'control-plane'):
+        require(receipt['components']['egress-gateway']['state'] == 'SERVED', 'PROVIDER_PUBLICATION_EGRESS_NOT_READY')
+    if step in ('stop-control-plane', 'control-plane'):
+        require(receipt['components']['secret-broker']['state'] == broker_state, 'PROVIDER_PUBLICATION_BROKER_NOT_READY')
+
+
 def apply_next(state, plan, plan_sha, directory, closed_plan, closed_evidence, readback_only=False, acknowledge_unapplied=False):
     """Выполняет максимум один CAS, а после неизвестного результата допускает только сверку."""
     source_identity(plan['sourceSha'])
@@ -651,12 +753,10 @@ def apply_next(state, plan, plan_sha, directory, closed_plan, closed_evidence, r
         if len(observed) == len(PHASES):
             return publish_after_readback(state, plan, plan_sha, request)
         step = PHASES[len(observed)]
-        receipt = observed_catalog(state, plan, plan_sha)
-        if step in ('secret-broker', 'stop-control-plane', 'control-plane'):
-            require(receipt['components']['egress-gateway']['state'] == 'SERVED', 'PROVIDER_PUBLICATION_EGRESS_NOT_READY')
-        if step in ('stop-control-plane', 'control-plane'):
-            require(receipt['components']['secret-broker']['state'] == 'MOUNTED_AND_READY', 'PROVIDER_PUBLICATION_BROKER_NOT_READY')
+        broker_resume = journal.get('brokerResumeSHA256')
         args, value, version = phase_operation(state, plan, step)
+        if args is not None or step not in ('stop-control-plane', 'control-plane'):
+            require_phase_consumers(state, plan, plan_sha, step, broker_resume)
         if args is None:
             require(pending is not None or step == 'catalog', 'PROVIDER_PUBLICATION_UNOWNED_TRANSITION')
             if request['state'] == 'RECONCILIATION_REQUIRED':
@@ -697,6 +797,10 @@ def apply_next(state, plan, plan_sha, directory, closed_plan, closed_evidence, r
             require(maintenance_readback(state, closed_plan, closed_evidence) == bound,
                     'PROVIDER_PUBLICATION_MAINTENANCE_DRIFT')
             state.call([*args, '--dry-run=server'], value)
+            if step == 'stop-control-plane':
+                journal['brokerResumeSHA256'] = capture_broker_resume(state, plan, journal['catalogUID'])
+            elif step == 'control-plane':
+                require_phase_consumers(state, plan, plan_sha, step, broker_resume)
             if request['state'] == 'APPROVED':
                 request = transition(state, plan, plan_sha, request, 'begin')
             require(request['state'] == 'APPLYING' and request_for_plan(state, plan, plan_sha) == request,
