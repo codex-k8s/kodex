@@ -1132,7 +1132,11 @@ test("отправленная заявка переживает reload и тр�
       registration = { ...registration, state: "PUBLISHED", version: 2 };
       await route.fulfill({
         status: 412,
-        json: { status: 412, code: "VERSION_OR_STATE_CONFLICT" },
+        json: {
+          status: 412,
+          code: "VERSION_OR_STATE_CONFLICT",
+          retryable: true,
+        },
       });
     },
   );

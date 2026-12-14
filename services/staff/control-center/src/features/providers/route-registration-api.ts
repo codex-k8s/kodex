@@ -4,7 +4,7 @@ import {
   listProviderRouteRegistrations as listRouteRegistrationsRequest,
   submitProviderRouteRegistration as submitRouteRegistrationRequest,
 } from "@/shared/api/generated/openapi/sdk.gen";
-import { mutateWithRetry } from "@/shared/api/mutation";
+import { mutate, mutateWithRetry } from "@/shared/api/mutation";
 import { unwrap } from "@/shared/api/problem";
 import type { ProviderRegistration } from "./registration";
 import {
@@ -51,7 +51,7 @@ export async function cancelProviderRouteRegistration(
   attemptKey: string,
   signal: AbortSignal,
 ): Promise<ProviderRouteRegistration> {
-  const { data } = await mutateWithRetry(
+  const { data } = await mutate(
     (headers) => {
       signal.throwIfAborted();
       if (!headers["If-Match"])
