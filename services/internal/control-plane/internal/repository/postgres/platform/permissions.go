@@ -25,6 +25,9 @@ import (
 // capability/grant enablement и retry/publication/binding действия проходят свежие проверки до
 // сохранения устаревших прав receipt replay.
 func (repository *Repository) authorizeCommand(ctx context.Context, tx pgx.Tx, current scope, input command.Command) error {
+	if input.Kind == command.SubmitProviderRouteRegistration || input.Kind == command.CancelProviderRouteRegistration {
+		return repository.authorizeProviderRouteRegistration(ctx, tx, current, input)
+	}
 	if input.Kind == command.SetMaintenanceMode {
 		return repository.authorizeMaintenanceChange(ctx, tx, current, input)
 	}

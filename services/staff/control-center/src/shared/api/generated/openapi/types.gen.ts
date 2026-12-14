@@ -2375,6 +2375,43 @@ export type ProviderModelCatalogStatus = {
     failure?: 'NONE' | 'UNAVAILABLE' | 'UNVERIFIED_SOURCE' | 'AUTHORIZATION_REJECTED';
 };
 
+export type ProviderRouteRegistrationReceipt = {
+    registration: ProviderRouteRegistration;
+};
+
+export type ProviderRouteRegistration = {
+    ref: string;
+    providerId: string;
+    definitionKey: string;
+    registrationSha256: string;
+    state: 'SUBMITTED' | 'CANCELLED' | 'APPROVED' | 'APPLYING' | 'PUBLISHED' | 'DECLINED' | 'RECONCILIATION_REQUIRED';
+    version: number;
+    submittedAt: string;
+    updatedAt: string;
+    problemCode?: 'DECLINED_BY_OPERATOR' | 'CATALOG_CHANGED' | 'DEPLOYMENT_STATE_UNKNOWN' | 'TLS_PROOF_FAILED';
+};
+
+export type SubmitProviderRouteRegistration = {
+    schema: 'kodex.model-provider-registration/v1';
+    provider_id: string;
+    base_url: string;
+    api: 'CHAT_COMPLETIONS' | 'RESPONSES' | 'MESSAGES';
+    route_kind: 'DIRECT' | 'LITELLM' | 'VLLM';
+    route_version?: string;
+    models: Array<{
+        id: string;
+        context_window_tokens: number;
+        maximum_output_tokens: number;
+        reasoning_effort?: {
+            allowed_efforts: Array<ProviderRegistrationReasoningEffort>;
+            default_effort: ProviderRegistrationReasoningEffort;
+        };
+        thinking_budget_tokens?: number;
+    }>;
+};
+
+export type ProviderRegistrationReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
 export type ProviderDefinition = {
     /**
      * Установленный и доступный профиль поддерживает прямую проверку модели. Отсутствие поля означает недоступность.
@@ -8891,6 +8928,94 @@ export type ListProviderDefinitionsResponses = {
 };
 
 export type ListProviderDefinitionsResponse = ListProviderDefinitionsResponses[keyof ListProviderDefinitionsResponses];
+
+export type ListProviderRouteRegistrationsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/provider-route-registrations';
+};
+
+export type ListProviderRouteRegistrationsErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ListProviderRouteRegistrationsError = ListProviderRouteRegistrationsErrors[keyof ListProviderRouteRegistrationsErrors];
+
+export type ListProviderRouteRegistrationsResponses = {
+    /**
+     * Недавние заявки организации, доступные управляющему подключениями
+     */
+    200: {
+        items: Array<ProviderRouteRegistration>;
+    };
+};
+
+export type ListProviderRouteRegistrationsResponse = ListProviderRouteRegistrationsResponses[keyof ListProviderRouteRegistrationsResponses];
+
+export type SubmitProviderRouteRegistrationData = {
+    body: SubmitProviderRouteRegistration;
+    headers: {
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/provider-route-registrations';
+};
+
+export type SubmitProviderRouteRegistrationErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type SubmitProviderRouteRegistrationError = SubmitProviderRouteRegistrationErrors[keyof SubmitProviderRouteRegistrationErrors];
+
+export type SubmitProviderRouteRegistrationResponses = {
+    /**
+     * Сохранена заявка для решения установочного оператора
+     */
+    201: ProviderRouteRegistrationReceipt;
+};
+
+export type SubmitProviderRouteRegistrationResponse = SubmitProviderRouteRegistrationResponses[keyof SubmitProviderRouteRegistrationResponses];
+
+export type CancelProviderRouteRegistrationData = {
+    body?: never;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        registrationRef: string;
+    };
+    query?: never;
+    url: '/api/v1/provider-route-registrations/{registrationRef}/cancel';
+};
+
+export type CancelProviderRouteRegistrationErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type CancelProviderRouteRegistrationError = CancelProviderRouteRegistrationErrors[keyof CancelProviderRouteRegistrationErrors];
+
+export type CancelProviderRouteRegistrationResponses = {
+    /**
+     * Отозвана указанная редакция ожидающей заявки
+     */
+    200: ProviderRouteRegistrationReceipt;
+};
+
+export type CancelProviderRouteRegistrationResponse = CancelProviderRouteRegistrationResponses[keyof CancelProviderRouteRegistrationResponses];
 
 export type ListModelDiscoveryData = {
     body?: never;

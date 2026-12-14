@@ -96,8 +96,8 @@ test("Допуск к настройке личной почты требует 
 });
 test("control-plane policy preserves exact bindings and excludes STT continuation",() => {
   const policy=buildServicePolicy(source,classification);
-  assert.equal(source.policy_revision,124);
-  assert.equal(policy.bindings.length,553);
+  assert.equal(source.policy_revision,125);
+  assert.equal(policy.bindings.length,556);
   for (const [operation, method, caller] of [
     ["platform.runtime.ssh-compose.claim", "/controlplane.v1.RuntimeWorkService/ClaimSSHComposeInvocations", "integration-gateway"],
     ["platform.runtime.ssh-compose.renew", "/controlplane.v1.RuntimeWorkService/RenewSSHComposeInvocation", "integration-gateway"],
@@ -121,7 +121,7 @@ test("control-plane policy preserves exact bindings and excludes STT continuatio
     assert.equal(bindings[0].actor_mode,"SERVICE_OWNER_RESOLVED");
     assert.equal(bindings[0].project_required,false);
   }
-  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,395);
+  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,398);
   assert.equal(policy.bindings.filter(b=>b.actor_mode==="SERVICE_OWNER_RESOLVED").length,158);
   for (const binding of policy.bindings.filter(b=>b.full_method.includes(".ManagedSSH"))) {
     assert.match(binding.operation_id,/^platform\.(integrations|runtime)\.ssh\./);
@@ -321,4 +321,22 @@ test("каталог моделей сохраняет exact gateway mapping и 
   const changed=structuredClone(source);mutate(changed.policy.operation_bindings.find(binding=>binding.operation_id===operation));
   assert.throws(()=>buildServicePolicy(changed,classification),/service operation classification drift/);
  }
+});
+
+test("заявки на модельные маршруты используют только подписанный пользовательский запрос", () => {
+  const policy = buildServicePolicy(source, classification);
+  for (const [operation, method] of [
+    ["platform.query.provider-route-registrations.list", "/controlplane.v1.PlatformQueryService/ListProviderRouteRegistrations"],
+    ["platform.command.provider-route-registrations.submit", "/controlplane.v1.PlatformCommandService/SubmitProviderRouteRegistration"],
+    ["platform.command.provider-route-registrations.cancel", "/controlplane.v1.PlatformCommandService/CancelProviderRouteRegistration"],
+  ]) {
+    assert.deepEqual(policy.bindings.filter(binding => binding.operation_id === operation), [{
+      caller_spiffe_id: "spiffe://kodex.local/ns/kodex-system/sa/control-api-gateway",
+      full_method: method,
+      operation_id: operation,
+      permission: operation,
+      actor_mode: "USER_CREDENTIAL_REQUIRED",
+      project_required: false,
+    }]);
+  }
 });

@@ -141,3 +141,60 @@ func TestRegistrationSHA256RejectsUnsupportedProfiles(t *testing.T) {
 		})
 	}
 }
+
+// TestDecodeRegistrationCanonicalBoundaries proves that the creator and installed-route readback bind
+// the same semantics, and that unauthorized fields cannot enter the canonical registration.
+// TestDecodeRegistrationCanonicalBoundaries проверяет, что подача заявки и чтение установленного
+// маршрута связывают одни поля. Поля вне заявки не попадают в канонический документ.
+func TestDecodeRegistrationCanonicalBoundaries(t *testing.T) {
+	const document = `{
+	  "models":[{"maximum_output_tokens":8192,"context_window_tokens":32768,"id":"research/model:7b"}],
+	  "api":"CHAT_COMPLETIONS","route_kind":"DIRECT","provider_id":"test-provider",
+	  "base_url":"https://api.example.com/v1","schema":"kodex.model-provider-registration/v1"
+	}`
+	registration, err := DecodeRegistration([]byte(document))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, digest, err := registration.Canonical()
+	const canonical = `{"schema":"kodex.model-provider-registration/v1","provider_id":"test-provider","base_url":"https://api.example.com/v1","api":"CHAT_COMPLETIONS","route_kind":"DIRECT","models":[{"id":"research/model:7b","context_window_tokens":32768,"maximum_output_tokens":8192}]}`
+	if err != nil || string(raw) != canonical || digest == "" || digest != RegistrationSHA256(registrationProfileFixture()) {
+		t.Fatalf("canonical registration does not match installed route: err=%v", err)
+	}
+
+	for _, test := range []struct {
+		name, from, to string
+	}{
+		{"duplicate provider", `"provider_id":"test-provider"`, `"provider_id":"test-provider","provider_id":"other"`},
+		{"case alias", `"schema":`, `"Schema":`},
+		{"operator pins", `"schema":`, `"address_cidrs":["8.8.8.8/32"],"schema":`},
+		{"operator source", `"schema":`, `"source_revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","schema":`},
+		{"credential", `"schema":`, `"api_key":"synthetic-input","schema":`},
+		{"unreviewed model fields", `"id":`, `"cache_policy":{"revision":1},"id":`},
+		{"null optional field", `"id":`, `"reasoning_effort":null,"id":`},
+		{"null element", `[{"maximum_output_tokens"`, `[null,{"maximum_output_tokens"`},
+		{"trailing document", `"schema":"kodex.model-provider-registration/v1"`, `"schema":"kodex.model-provider-registration/v1"} {}`},
+		{"direct empty version", `"route_kind":"DIRECT"`, `"route_kind":"DIRECT","route_version":""`},
+		{"intermediary without version", `"route_kind":"DIRECT"`, `"route_kind":"VLLM"`},
+		{"private DNS suffix", `api.example.com`, `api.example.internal`},
+		{"literal address", `api.example.com`, `127.0.0.1`},
+		{"URL authentication", `api.example.com`, `name@api.example.com`},
+		{"URL query", `api.example.com/v1`, `api.example.com/v1?query=value`},
+		{"unknown protocol", `CHAT_COMPLETIONS`, `CHAT_STREAM`},
+		{"output above context", `8192`, `32769`},
+		{"malformed provider ID", `test-provider`, `test/provider`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			bad := strings.Replace(document, test.from, test.to, 1)
+			if bad == document {
+				t.Fatal("negative fixture did not change")
+			}
+			if _, err := DecodeRegistration([]byte(bad)); err != ErrInvalidRegistration {
+				t.Fatalf("invalid request crossed the boundary: %v", err)
+			}
+		})
+	}
+	if _, err := DecodeRegistration([]byte(strings.Repeat(" ", maximumRegistrationBytes) + document)); err != ErrInvalidRegistration {
+		t.Fatalf("oversized request crossed the boundary: %v", err)
+	}
+}

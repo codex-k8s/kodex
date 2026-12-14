@@ -76,6 +76,18 @@ const CreateProviderModelOfferOperation = "platform.command.provider-model-offer
 // UpdateProviderModelOfferOperation добавляет точную редакцию предложения модели аккаунта.
 const UpdateProviderModelOfferOperation = "platform.command.provider-model-offers.update"
 
+// ListProviderRouteRegistrationsOperation reads an organization's route requests.
+// ListProviderRouteRegistrationsOperation читает заявки организации на модельные маршруты.
+const ListProviderRouteRegistrationsOperation = "platform.query.provider-route-registrations.list"
+
+// SubmitProviderRouteRegistrationOperation submits a proposed route for an installation decision.
+// SubmitProviderRouteRegistrationOperation подаёт проект маршрута для принятия установочного решения.
+const SubmitProviderRouteRegistrationOperation = "platform.command.provider-route-registrations.submit"
+
+// CancelProviderRouteRegistrationOperation withdraws a still pending version of a route request.
+// CancelProviderRouteRegistrationOperation отзывает ожидающую редакцию заявки на маршрут.
+const CancelProviderRouteRegistrationOperation = "platform.command.provider-route-registrations.cancel"
+
 // ListWorkMessagesOperation binds message history to an authorized work.
 // ListWorkMessagesOperation связывает историю сообщений с доступной работой.
 const ListWorkMessagesOperation = "platform.query.work-messages.list"
@@ -155,6 +167,9 @@ func ControlAPIGatewayOperations() map[string]string {
 		ListProviderModelOffersOperation:                          controlplanev1.PlatformQueryService_ListProviderModelOffers_FullMethodName,
 		CreateProviderModelOfferOperation:                         controlplanev1.PlatformCommandService_CreateProviderModelOffer_FullMethodName,
 		UpdateProviderModelOfferOperation:                         controlplanev1.PlatformCommandService_UpdateProviderModelOffer_FullMethodName,
+		ListProviderRouteRegistrationsOperation:                   controlplanev1.PlatformQueryService_ListProviderRouteRegistrations_FullMethodName,
+		SubmitProviderRouteRegistrationOperation:                  controlplanev1.PlatformCommandService_SubmitProviderRouteRegistration_FullMethodName,
+		CancelProviderRouteRegistrationOperation:                  controlplanev1.PlatformCommandService_CancelProviderRouteRegistration_FullMethodName,
 		ListWorkMessagesOperation:                                 controlplanev1.PlatformQueryService_ListWorkMessages_FullMethodName,
 		SendWorkMessageOperation:                                  controlplanev1.PlatformCommandService_SendWorkMessage_FullMethodName,
 		CancelWorkMessageOperation:                                controlplanev1.PlatformCommandService_CancelWorkMessage_FullMethodName,

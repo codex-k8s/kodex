@@ -156,7 +156,14 @@ def read_cohort(state, desired):
 
 def broker_ready(context, pod):
     """Читает существующий /readyz через точный Pod loopback port-forward без изменения Policy."""
-    command = ['kubectl', '--context', context, '--request-timeout=10s', '-n', NAMESPACE,
+    return technical_pod_readback(State(context), pod, '/readyz', lambda response: response.status == 204)
+
+
+def technical_pod_readback(state, pod, path, verify):
+    """Ограничивает технический HTTP точным Pod и loopback без перенаправлений."""
+    require(re.fullmatch(POD_DNS, pod) and path in ('/readyz', '/policy'), NOT_READY)
+    selected = [] if state.kubeconfig is None else ['--kubeconfig', str(state.kubeconfig)]
+    command = ['kubectl', *selected, '--context', state.context, '--request-timeout=10s', '-n', NAMESPACE,
                'port-forward', 'pod/' + pod, ':9090', '--address', '127.0.0.1']
     with tempfile.TemporaryFile() as output:
         child = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT)
@@ -171,8 +178,8 @@ def broker_ready(context, pod):
                     port = int(found[1])
                     require(1 <= port <= 65535, NOT_READY)
                     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-                    with opener.open(f'http://127.0.0.1:{port}/readyz', timeout=5) as response:
-                        return response.status == 204 and child.poll() is None
+                    with opener.open(f'http://127.0.0.1:{port}{path}', timeout=5) as response:
+                        return verify(response) and child.poll() is None
                 time.sleep(.1)
             return False
         finally:

@@ -114,6 +114,7 @@ service PlatformQueryService {
   rpc ListRuntimeEnvironmentAgents(ListRuntimeEnvironmentAgentsRequest) returns (ListRuntimeEnvironmentAgentsResponse);
   rpc ListTemplateVariables(ListTemplateVariablesRequest) returns (ListTemplateVariablesResponse);
   rpc ListProviderDefinitions(ListProviderDefinitionsRequest) returns (ListProviderDefinitionsResponse);
+  rpc ListProviderRouteRegistrations(ListProviderRouteRegistrationsRequest) returns (ListProviderRouteRegistrationsResponse);
   // Справочный каталог не разрешает запуск модели и не читает credentials.
   rpc ListModelDiscovery(ListModelDiscoveryRequest) returns (ListModelDiscoveryResponse);
   rpc ListModelCapabilities(ListModelCapabilitiesRequest) returns (ListModelCapabilitiesResponse);
@@ -258,6 +259,8 @@ service PlatformCommandService {
   rpc ArchiveSchedule(ArchiveScheduleRequest) returns (ArchiveScheduleResponse);
   rpc DeleteSchedule(DeleteScheduleRequest) returns (DeleteScheduleResponse);
   rpc CreateProviderAccount(CreateProviderAccountRequest) returns (CreateProviderAccountResponse);
+  rpc SubmitProviderRouteRegistration(SubmitProviderRouteRegistrationRequest) returns (SubmitProviderRouteRegistrationResponse);
+  rpc CancelProviderRouteRegistration(CancelProviderRouteRegistrationRequest) returns (CancelProviderRouteRegistrationResponse);
   rpc CreateProviderModelOffer(CreateProviderModelOfferRequest) returns (CreateProviderModelOfferResponse);
   rpc UpdateProviderModelOffer(UpdateProviderModelOfferRequest) returns (UpdateProviderModelOfferResponse);
   rpc StartProviderAccountDeviceAuthorization(StartProviderAccountDeviceAuthorizationRequest) returns (StartProviderAccountDeviceAuthorizationResponse);
@@ -11043,4 +11046,44 @@ message SetArtifactScanningResponse {
 message RuntimeModelReasoningEffortPolicy {
   repeated string allowed_efforts = 1;
   string default_effort = 2;
+}
+
+// Квитанция заявки содержит сведения об её состоянии. Полномочие установки
+// проверяется отдельно от подачи и отзыва.
+message ProviderRouteRegistration {
+  string ref = 1;
+  int64 version = 2;
+  string provider_id = 3;
+  string definition_key = 4;
+  string registration_sha256 = 5;
+  string state = 6;
+  google.protobuf.Timestamp submitted_at = 7;
+  google.protobuf.Timestamp updated_at = 8;
+  string problem_code = 9;
+}
+
+message ListProviderRouteRegistrationsRequest {}
+
+message ListProviderRouteRegistrationsResponse {
+  repeated ProviderRouteRegistration items = 1;
+}
+
+message SubmitProviderRouteRegistrationRequest {
+  MutationContext mutation = 1;
+  // Исходный JSON заявки размером до 64 КиБ. Владелец выполняет точный
+  // разбор и сохранение канонических байтов.
+  bytes registration = 2;
+}
+
+message SubmitProviderRouteRegistrationResponse {
+  ProviderRouteRegistration registration = 1;
+}
+
+message CancelProviderRouteRegistrationRequest {
+  MutationContext mutation = 1;
+  string ref = 2;
+}
+
+message CancelProviderRouteRegistrationResponse {
+  ProviderRouteRegistration registration = 1;
 }

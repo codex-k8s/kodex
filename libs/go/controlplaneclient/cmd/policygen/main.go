@@ -99,6 +99,10 @@ const runtimeInspectionPolicyRevision uint64 = 123
 // runtimeWebReadPolicyRevision добавляет одно чтение владельца по аренде для runtime-controller.
 const runtimeWebReadPolicyRevision uint64 = 124
 
+// providerRouteRegistrationPolicyRevision adds only application request, list and withdrawal rights.
+// providerRouteRegistrationPolicyRevision добавляет только прикладные права подачи, чтения и отзыва заявки.
+const providerRouteRegistrationPolicyRevision uint64 = 125
+
 // document is the versioned policy envelope written as JSON.
 // document задаёт версионированную оболочку политики в JSON.
 type document struct {
@@ -178,12 +182,12 @@ func main() {
 	output := flag.String("output", "", "path to the resulting authority-policy.json")
 	oidcIssuer := flag.String("oidc-issuer", "", "exact OIDC issuer for this installation")
 	oidcAudience := flag.String("oidc-audience", "kodex-control-api", "exact Control Center OIDC audience")
-	policyRevision := flag.Uint64("policy-revision", runtimeWebReadPolicyRevision, "version of the authority policy to generate")
+	policyRevision := flag.Uint64("policy-revision", providerRouteRegistrationPolicyRevision, "version of the authority policy to generate")
 	flag.Parse()
 	if *output == "" || *oidcIssuer == "" || *oidcAudience == "" {
 		fatal("output path, OIDC issuer and audience are required")
 	}
-	if *policyRevision < predecessorPolicyRevision || *policyRevision > runtimeWebReadPolicyRevision {
+	if *policyRevision < predecessorPolicyRevision || *policyRevision > providerRouteRegistrationPolicyRevision {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
@@ -237,6 +241,11 @@ func main() {
 	if *policyRevision < chatPinsPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.ListChatPinsOperation)
 		delete(gatewayOperations, controlplaneclient.ReplaceChatPinsOperation)
+	}
+	if *policyRevision < providerRouteRegistrationPolicyRevision {
+		delete(gatewayOperations, controlplaneclient.ListProviderRouteRegistrationsOperation)
+		delete(gatewayOperations, controlplaneclient.SubmitProviderRouteRegistrationOperation)
+		delete(gatewayOperations, controlplaneclient.CancelProviderRouteRegistrationOperation)
 	}
 	if *policyRevision < providerModelOffersPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.ListProviderModelOffersOperation)
@@ -410,6 +419,12 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 		return result
 	}
 	switch operationID {
+	case controlplaneclient.ListProviderRouteRegistrationsOperation:
+		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
+	case controlplaneclient.SubmitProviderRouteRegistrationOperation:
+		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
+	case controlplaneclient.CancelProviderRouteRegistrationOperation:
+		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
 	case controlplaneclient.ListProviderModelOffersOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
 	case controlplaneclient.CreateProviderModelOfferOperation:

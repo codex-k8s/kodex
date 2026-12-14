@@ -1996,6 +1996,7 @@ type Result struct {
 	// OwnerGateExpired records a committed server expiry so exact receipt replay still rejects a late effect.
 	// OwnerGateExpired сохраняет серверное истечение, чтобы повтор квитанции также отклонял поздний эффект.
 	OwnerGateExpired          bool `json:"ownerGateExpired,omitempty"`
+	ProviderRouteRegistration *entity.ProviderRouteRegistration
 	ProviderQueuedWorkResults []entity.ProviderQueuedWorkCancellationResult
 	EmailMailbox              *entity.EmailMailboxConfigurationView
 	EmailPublication          *entity.EmailMailboxPublication
