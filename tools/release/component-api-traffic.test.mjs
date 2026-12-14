@@ -13,7 +13,7 @@ import {readMigrationAPIAdmission} from './component-migration-api-admission.mjs
 import {fingerprint} from './scoped-release.mjs';
 import {telegramPolicyTransition} from './authority-telegram-transition.mjs';
 import {providerRouteRegistrationAuthorityTransition} from './authority-work-chat-transition.mjs';
-import {verifyCatalogAdmission,authorityPolicyReadbackContract,catalogPolicyTransition} from './authority-catalog-transition.mjs';
+import {verifyCatalogAdmission,readCatalogMaintenance,authorityPolicyReadbackContract,catalogPolicyTransition} from './authority-catalog-transition.mjs';
 import {planComponentAPIMaintenance} from './component-api-maintenance.mjs';
 import {verifyAuthorityObserverSource,planComponentAPITraffic,componentAPITrafficStep,requireClosedAPIAdmission,requireIsolatedAPIService} from './component-api-traffic.mjs';
 import {syntheticMigrationBaseline,syntheticMigrationTerminal} from './fixtures/migration-api-terminal-synthetic.mjs';
@@ -538,6 +538,35 @@ test('изоляция 125 требует exact projection и терминаль
   assert.throws(()=>planComponentAPITraffic({...f,action:'restore',previous,terminal:terminal(f,{...proof,policyRevision:124})}),/AUTHORITY_TERMINAL_REQUIRED/);
   const {projectionUID,...unbound}=proof;
   assert.throws(()=>planComponentAPITraffic({...f,action:'restore',previous,terminal:terminal(f,unbound)}),/AUTHORITY_PROJECTION_REQUIRED/);
+});
+
+test('проекция 125 допускает открытый Deployment Gateway только внутри exact Service isolation',async t=>{
+  const f=fixture(),profile=providerRouteRegistrationAuthorityTransition;
+  f.plan=planComponentAPITraffic({...f,action:'isolate',authorityTransition:profile});
+  f.journal.events[0].planSHA256=fingerprint(f.plan);
+  assert.equal(f.step().state,'ISOLATED');
+  const directory=mkdtempSync(join(tmpdir(),'kodex-authority125-gateway-isolated-'));
+  t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  const paths=['close','close-journal','isolate','isolate-journal'].map(name=>join(directory,name));
+  const rows=events=>events.map(event=>JSON.stringify(event)).join('\n')+'\n';
+  for(const [index,content] of [JSON.stringify(f.closed.plan),rows(f.closed.events),JSON.stringify(f.plan),rows(f.journal.events)].entries())
+    writeFileSync(paths[index],content,{mode:0o600});
+  ready(f);
+  delete f.deployment.metadata.annotations['kodex.dev/component-maintenance'];
+  const read=(argv)=>{
+    const kind=argv[3];
+    const objects={deployment:f.deployment,service:f.service,endpointslices:f.slices,pods:f.pods};
+    assert.ok(Object.hasOwn(objects,kind));
+    return JSON.stringify(objects[kind]);
+  };
+  const maintenance=()=>readCatalogMaintenance(paths[0],paths[1],read,{trafficPlanPath:paths[2],trafficEvidencePath:paths[3]});
+  const proof=await maintenance();
+  assert.equal(proof.proof.maintenanceID,f.closed.plan.maintenanceID);
+  assert.doesNotThrow(()=>verifyCatalogAdmission(proof,{profile,targetProfile:f.target,targetSHA256:fingerprint(f.target)}));
+  f.slices.items=[{apiVersion:'discovery.k8s.io/v1',kind:'EndpointSlice',metadata:{namespace:'kodex-system',
+    labels:{'kubernetes.io/service-name':name},ownerReferences:[{kind:'Service',uid:serviceUID,controller:true}]},
+    endpoints:[{addresses:['192.0.2.2'],conditions:{ready:false,terminating:true}}]}];
+  await assert.rejects(maintenance,/COMPONENT_API_TRAFFIC_ENDPOINTS_REMAIN/);
 });
 
 test('provider catalog restore owns one same-authority release window and one Service CAS',()=>{
