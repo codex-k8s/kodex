@@ -647,3 +647,39 @@ SERVER proof и отдельными purpose/snapshot/enum/trigger/function/ACL 
 Неизвестный исход требует inspect того же intent; повтор DDL не разрешается.
 Rollback схемы не поддерживается: дальнейшее восстановление только совместимым
 образом и forward migration, без удаления purpose, receipt или immutable pins.
+
+## Возврат API после выпуска каталога провайдеров на policy 125
+
+Сначала оператор подготавливает и одобряет точный план публикации через
+`tools/install/provider_catalog_rollout.py`. После штатного `close` API передайте
+его квитанцию обычному `component-api-traffic.mjs plan --action isolate` и
+добавьте четыре параметра выпуска.
+
+```bash
+--provider-catalog-plan "$catalog_plan" \
+--provider-catalog-plan-sha256 "$catalog_plan_sha256" \
+--provider-catalog-state "$catalog_state_directory" \
+--provider-catalog-authority-target "$authority_target"
+```
+
+Пути абсолютные. `catalog_plan_sha256` относится к байтам плана выпуска.
+`authority_target` использует ту же установку и тот же контекст и штатный scope из
+шести ресурсов для authority с OIDC ConfigMap. Примените isolate обычной
+командой `apply` с хешем traffic-плана и сохраните её квитанцию.
+
+Дождитесь `PUBLISHED` в штатном издателе каталога. Затем выполните
+`component-api-maintenance.mjs plan --action open` и `apply` со штатными
+close/isolate receipts. Gateway запускается с изолированным Service.
+Для `component-api-traffic.mjs plan --action restore` и `apply` передайте
+обычные close/isolate receipts и добавьте `--api-open-plan` и
+`--api-open-evidence`. При `status` достаточно обычных аргументов своего плана
+и журнала. Этот профиль повторно проверяет текущий authority snapshot,
+квитанцию публикации, работающие компоненты и границы текущего окна перед
+изменением Service. Таймаут записи разрешается через `status` того же плана.
+
+Поддерживаются свежая установка с подтверждённым `PROMOTED` genesis и
+действующая установка с полностью закрытой `RETIRED` ротацией. Команда
+завершается ошибкой при изменившихся issuer, registry, workload или owner pins,
+незавершённой публикации и отсутствии квитанции открытия Gateway. При
+незавершённом выпуске оператор возвращается к штатному `reconcile` с тем же
+планом и журналом публикации.

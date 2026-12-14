@@ -17,6 +17,7 @@ import {verifyCatalogAdmission,authorityPolicyReadbackContract,catalogPolicyTran
 import {planComponentAPIMaintenance} from './component-api-maintenance.mjs';
 import {verifyAuthorityObserverSource,planComponentAPITraffic,componentAPITrafficStep,requireClosedAPIAdmission,requireIsolatedAPIService} from './component-api-traffic.mjs';
 import {syntheticMigrationBaseline,syntheticMigrationTerminal} from './fixtures/migration-api-terminal-synthetic.mjs';
+import {providerCatalogReopenTerminal,providerCatalogAuthorityOwnerState} from './provider-catalog-api-reopen.mjs';
 import {componentServingReady} from './portable-component-migration.mjs';
 
 const uid='11111111-1111-4111-8111-111111111111',serviceUID='22222222-2222-4222-8222-222222222222',source='a'.repeat(40),name='control-api-gateway';
@@ -537,4 +538,53 @@ test('изоляция 125 требует exact projection и терминаль
   assert.throws(()=>planComponentAPITraffic({...f,action:'restore',previous,terminal:terminal(f,{...proof,policyRevision:124})}),/AUTHORITY_TERMINAL_REQUIRED/);
   const {projectionUID,...unbound}=proof;
   assert.throws(()=>planComponentAPITraffic({...f,action:'restore',previous,terminal:terminal(f,unbound)}),/AUTHORITY_PROJECTION_REQUIRED/);
+});
+
+test('provider catalog restore owns one same-authority release window and one Service CAS',()=>{
+ const f=fixture(),sha='a'.repeat(64),other='b'.repeat(64),binding={planPath:'/private/catalog.json',planSHA256:sha,stateDirectory:'/private/state',
+   authorityTarget:f.target,authorityIdentitySHA256:other,requestRef:`preg_${'A'.repeat(24)}`,registrationSHA256:other,
+   catalogName:`kodex-model-provider-${other.slice(0,16)}`,catalogSHA256:other};
+ f.plan=planComponentAPITraffic({...f,action:'isolate',providerCatalogPublication:binding});
+ f.journal.events[0].planSHA256=fingerprint(f.plan);
+ assert.throws(()=>f.step(),/AUTHORITY_CHANGED/);
+ assert.equal(f.effects,0);
+ const isolated=componentAPITrafficStep({phase:'apply',plan:f.plan,journal:f.journal,get:()=>f.service,slices:()=>f.slices,pods:()=>f.pods,gate:()=>other,
+   patch:(_operations,dry)=>{if(!dry){f.service.spec=structuredClone(f.plan.afterSpec);f.service.metadata.annotations=structuredClone(f.plan.afterAnnotations);}}});
+ assert.equal(isolated.state,'ISOLATED');ready(f);
+ const previous=f.traffic(), admission={...requireClosedAPIAdmission(f.deployment,f.resources,f.closed,previous),openPlanSHA256:sha,openEvidenceSHA256:other};
+ const receipt={schema:'kodex.model-provider-publication/v1',requestVersion:4,state:'PUBLISHED',requestState:'PUBLISHED',requestRef:binding.requestRef,
+   registrationSha256:other,catalogSha256:other,planSha256:sha,components:Object.fromEntries(
+    [['egress-gateway','SERVED'],['control-plane','MOUNTED_AND_READY'],['secret-broker','MOUNTED_AND_READY']].map(([name,state])=>[name,{state,catalogSha256:other}]))};
+ const proof={binding,receipt,journal:{planSha256:sha,maintenance:{maintenanceID:admission.maintenanceID,deploymentUID:uid,serviceUID},
+   observed:['catalog','egress-gateway','secret-broker','stop-control-plane','control-plane'],intent:null,catalogUID:uid},admission,authorityIdentitySHA256:other};
+ for(const change of [p=>{p.receipt.requestState='APPLYING';},p=>{p.receipt.planSha256=other;},p=>{p.receipt.components['secret-broker'].state='PRIOR';},
+   p=>{p.journal.maintenance.maintenanceID=uid;},p=>{p.journal.intent={step:'control-plane'};},p=>{p.authorityIdentitySHA256=sha;}]){
+   const invalid=structuredClone(proof);change(invalid);assert.throws(()=>providerCatalogReopenTerminal(invalid),/PROVIDER_CATALOG_API_REOPEN_REJECTED/);
+ }
+ const input={...f,action:'restore',previous};
+ assert.throws(()=>planComponentAPITraffic({...input,terminal:terminal(f)}),/PROVIDER_CATALOG_API_REOPEN_REJECTED/);
+ assert.throws(()=>planComponentAPITraffic({...input,terminal:providerCatalogReopenTerminal({...proof,now:Date.now()-40000})}),/PROVIDER_CATALOG_API_REOPEN_REJECTED/);
+ const restored=planComponentAPITraffic({...input,terminal:providerCatalogReopenTerminal(proof)});
+ assert.deepEqual(restored.afterSpec,f.plan.beforeSpec);assert.deepEqual(restored.afterAnnotations,f.plan.beforeAnnotations);
+ const journal={events:[{type:'HEADER'}],append(event){this.events.push(event);}};
+ const step=()=>componentAPITrafficStep({phase:'apply',plan:restored,journal,get:()=>f.service,slices:()=>f.slices,pods:()=>f.pods,
+  gate:()=>providerCatalogReopenTerminal(proof),patch:(_operations,dry)=>{if(!dry){f.effects++;f.service.spec=restored.afterSpec;f.service.metadata.annotations=restored.afterAnnotations;}}});
+ assert.equal(step().state,'RESTORED');assert.equal(step().state,'RESTORED');assert.equal(f.effects,1);
+});
+
+test('provider catalog authority distinguishes terminal rotation and signed genesis from pending or wrong owner',()=>{
+ const now=Date.now(),observe=new Date(now).toISOString(),past=new Date(now-3000).toISOString(),middle=new Date(now-1000).toISOString();
+ const identity={sourceRevision:1,sourceDigestSHA256:'a'.repeat(64),ownerOperationID:uid},readers={expectedReadbackCount:16,registeredReadbackCount:18};
+ const state={observedAt:observe,sourceRevision:1,sourceDigestSHA256:'b'.repeat(64),registrySourceDigestSHA256:identity.sourceDigestSHA256,
+   predecessorRevision:0,predecessorDigestSHA256:'0'.repeat(64),status:'PROMOTED',promotedAt:past,intentId:uid,protocolVersion:2,
+   expectedReadbackCount:16,actualReadbackCount:17};
+ const genesis={status:state,fenceAllows:true,signedHeadMatches:true,genesisOnly:true};
+ assert.equal(providerCatalogAuthorityOwnerState(genesis,identity,readers,now),'GENESIS');
+ const retired={...genesis,genesisOnly:false,status:{...state,operationId:uid,operationStatus:'RETIRED',status:'RETIRED',phase:'RETIRE',registryRevision:2,
+   baseRevision:1,sourceRevision:4,switchNotBefore:past,previousNotAfter:middle,completedAt:observe}};
+ assert.equal(providerCatalogAuthorityOwnerState(retired,{...identity,sourceRevision:2},readers,now),'RETIRED');
+ for(const change of [p=>{p.genesisOnly=false;},p=>{p.status.status='DELIVERED';},p=>{p.status.actualReadbackCount=15;},
+  p=>{p.status.registrySourceDigestSHA256='c'.repeat(64);},p=>{p.signedHeadMatches=false;},p=>{p.fenceAllows=false;}]){
+  const invalid=structuredClone(genesis);change(invalid);assert.throws(()=>providerCatalogAuthorityOwnerState(invalid,identity,readers,now));
+ }
 });
