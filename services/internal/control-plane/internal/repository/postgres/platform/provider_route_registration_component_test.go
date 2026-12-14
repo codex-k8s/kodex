@@ -94,7 +94,7 @@ func TestProviderRouteRegistrationComponent(t *testing.T) {
 		Mutation: value.Mutation{IdempotencyKey: "route-registration-cancel", ExpectedVersion: &stale},
 		Payload:  command.ProviderRouteRegistrationInput{Ref: item.Ref},
 	}
-	if _, err := service.Execute(ctx, cancelInput); !errors.Is(err, errs.ErrConflict) {
+	if _, err := service.Execute(ctx, cancelInput); !errors.Is(err, errs.ErrVersionMismatch) {
 		t.Fatalf("stale version cancelled the request: %v", err)
 	}
 	cancelInput.Mutation.ExpectedVersion = &item.Version

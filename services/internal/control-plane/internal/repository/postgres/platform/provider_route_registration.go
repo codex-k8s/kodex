@@ -122,17 +122,28 @@ func (repository *Repository) authorizeProviderRouteRegistration(ctx context.Con
 	if !ok {
 		return errs.ErrInvalid
 	}
-	var ref string
+	_, err := lockedProviderRouteRegistrationVersion(ctx, tx, current, payload.Ref)
+	return err
+}
+
+// lockedProviderRouteRegistrationVersion resolves and locks an organization-owned registration.
+// A version read after a failed cancellation can distinguish a stale precondition from a current
+// registration that the operator has already claimed.
+// lockedProviderRouteRegistrationVersion разрешает заявку внутри организации и блокирует строку.
+// После отказа при отмене версия позволяет различить устаревшее предусловие и текущую заявку,
+// которую уже принял оператор.
+func lockedProviderRouteRegistrationVersion(ctx context.Context, tx pgx.Tx, current scope, ref string) (int64, error) {
+	var version int64
 	err := tx.QueryRow(ctx, queryProviderRouteRegistrationOwner, pgx.StrictNamedArgs{
-		"organization_id": current.organizationID, "ref": payload.Ref,
-	}).Scan(&ref)
+		"organization_id": current.organizationID, "ref": ref,
+	}).Scan(&version)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return errs.ErrNotFound
+		return 0, errs.ErrNotFound
 	}
 	if err != nil {
-		return errs.ErrUnavailable
+		return 0, errs.ErrUnavailable
 	}
-	return nil
+	return version, nil
 }
 
 // changeProviderRouteRegistration persists a proposed route or cancels an unclaimed proposal.
@@ -158,6 +169,13 @@ func (repository *Repository) changeProviderRouteRegistration(ctx context.Contex
 			"organization_id": current.organizationID, "ref": payload.Ref, "expected_version": payload.ExpectedVersion,
 		}))
 		if errors.Is(err, pgx.ErrNoRows) {
+			version, readErr := lockedProviderRouteRegistrationVersion(ctx, tx, current, payload.Ref)
+			if readErr != nil {
+				return commandOutcome{}, readErr
+			}
+			if version != payload.ExpectedVersion {
+				return commandOutcome{}, errs.ErrVersionMismatch
+			}
 			return commandOutcome{}, errs.ErrConflict
 		}
 		err = mapWriteError(err)
