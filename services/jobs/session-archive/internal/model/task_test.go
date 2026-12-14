@@ -43,6 +43,41 @@ func TestFromProtoRejectsPVCFromAnotherSession(t *testing.T) {
 	}
 }
 
+// TestFromProtoBindsArchivedDeletionToItsExactObjectVersion preserves the older checkpoint binding and the distinct orphan cleanup path.
+// TestFromProtoBindsArchivedDeletionToItsExactObjectVersion сохраняет привязку старой контрольной точки и отдельный путь уборки объекта неудавшейся попытки.
+func TestFromProtoBindsArchivedDeletionToItsExactObjectVersion(t *testing.T) {
+	t.Parallel()
+	for _, mismatch := range []string{"", "key", "version", "unversioned", "null", "orphan"} {
+		t.Run(mismatch, func(t *testing.T) {
+			input := validSnapshotProto()
+			input.Kind = controlplanev1.SessionArchiveTaskKind_SESSION_ARCHIVE_TASK_KIND_DELETE_OBJECT
+			input.TargetObjectVersion = "version-1"
+			input.Archive = &controlplanev1.SessionArchiveBinding{
+				ArchiveRef: "sar_fixture01", FormatVersion: FormatVersion, ObjectKey: input.TargetObjectKey,
+				ObjectVersion: input.TargetObjectVersion, ObjectEtag: "etag", ObjectDigest: "sha256:" + strings.Repeat("e", 64),
+				ObjectSizeBytes: input.SourceSizeBytes + 1024, SourceRelativePath: input.SourceRelativePath,
+				SourceSha256: input.SourceSha256, SourceSizeBytes: input.SourceSizeBytes,
+			}
+			switch mismatch {
+			case "key":
+				input.TargetObjectKey += ".different"
+			case "version":
+				input.TargetObjectVersion = "version-2"
+			case "unversioned":
+				input.TargetObjectVersion, input.Archive.ObjectVersion = "", ""
+			case "null":
+				input.TargetObjectVersion, input.Archive.ObjectVersion = "null", "null"
+			case "orphan":
+				input.TargetObjectVersion, input.Archive = "", nil
+			}
+			_, err := FromProto(input)
+			if (err == nil) != (mismatch == "" || mismatch == "orphan") {
+				t.Fatalf("unexpected archive deletion admission: %v", err)
+			}
+		})
+	}
+}
+
 // validSnapshotProto constructs a synthetic snapshot with consistent session path and derived PVC identity.
 // RU: validSnapshotProto создаёт синтетический снимок с согласованным путём сессии и производной идентичностью PVC.
 func validSnapshotProto() *controlplanev1.SessionArchiveTask {

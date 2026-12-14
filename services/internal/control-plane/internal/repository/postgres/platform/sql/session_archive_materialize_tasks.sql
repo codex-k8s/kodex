@@ -180,6 +180,12 @@ WITH expired_locked AS MATERIALIZED (
           WHERE task.object_key = archive.object_key AND task.kind = 'DELETE_OBJECT'
             AND task.state IN ('READY', 'CLAIMED')
       )
+      AND NOT EXISTS (
+          SELECT 1 FROM control_plane.session_archive_tasks task
+          WHERE task.kind = 'DELETE_OBJECT' AND task.state = 'DEAD_LETTER'
+            AND task.archive_id = archive.id AND task.content_generation = archive.content_generation
+            AND task.object_key = archive.object_key AND task.object_version = archive.object_version
+      )
     FOR UPDATE OF archive SKIP LOCKED
 ), gc_prepared AS (
     SELECT gen_random_uuid() AS task_id, candidate.* FROM gc_candidates candidate
