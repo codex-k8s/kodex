@@ -247,7 +247,7 @@ Fixture не подтверждает SSO, TLS/mTLS до сервиса либо
 настоящие owner reads, account disable/enable/revoke, необходимость нового
 catalog observation после смены версии account, чужие actor/tenant и отмена.
 Credential metadata и наблюдения синтетические, model API не вызывается.
-Все Go-проверки выполняются с явным `GOTOOLCHAIN=go1.26.11`; private
+Все Go-проверки выполняются с явным `GOTOOLCHAIN=go1.26.12`; private
 `GOCACHE`, `GOTMPDIR` и временные файлы располагаются на выбранном локальном
 диске. В Go1.26 `testing.TempDir` использует `GOTMPDIR`; длина пути для Unix
 socket fixtures должна учитывать системный лимит108 bytes.

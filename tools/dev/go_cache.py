@@ -29,7 +29,7 @@ ORIGINS = (
     "https://github.com/codex-k8s/kodex.git",
     "git@github.com:codex-k8s/kodex.git",
 )
-GO_VERSION = "go1.26.11"
+GO_VERSION = "go1.26.12"
 
 
 class Failure(Exception):

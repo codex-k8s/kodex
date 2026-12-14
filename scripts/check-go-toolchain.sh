@@ -7,8 +7,8 @@ fail() {
 }
 
 repository_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-expected_version=1.26.11
-expected_builder='docker.io/library/golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab'
+expected_version=1.26.12
+expected_builder='docker.io/library/golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef'
 
 [[ "$(env -u GOFLAGS GOENV=off GOWORK=off go env GOVERSION)" == "go$expected_version" ]] ||
   fail "go$expected_version is required"
@@ -34,7 +34,7 @@ while IFS= read -r dockerfile; do
   done
   [[ "$(rg -c '^ENV GOTOOLCHAIN=local$' "$dockerfile")" -ge "${#go_stages[@]}" ]] ||
     fail "GOTOOLCHAIN is not fixed in ${dockerfile#"$repository_root"/}"
-  [[ "$(rg -c -F 'RUN test "$(go env GOVERSION)" = "go1.26.11"' "$dockerfile")" == "${#go_stages[@]}" ]] ||
+  [[ "$(rg -c -F 'RUN test "$(go env GOVERSION)" = "go1.26.12"' "$dockerfile")" == "${#go_stages[@]}" ]] ||
     fail "builder does not verify its Go version in ${dockerfile#"$repository_root"/}"
 done < <(find "$repository_root/services" "$repository_root/infra" -type f \
   \( -name Dockerfile -o -name '*.Dockerfile' \) -print | sort)

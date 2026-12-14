@@ -80,7 +80,7 @@ export function validateFreshnessWatch(job,lines,now=Date.now(),capability,inspe
   ['freshness-status','freshness-watch'].includes(c.args?.[2])&&c.args?.[0]==='services/internal/internal-rpc-authority'&&c.args?.[1]==='./cmd/cli','EXACT_FRESHNESS_READBACK_JOB_REQUIRED');
  const mount=c.volumeMounts?.find(m=>m.mountPath==='/workspace');
  const source=p.volumes?.find(v=>v.name===mount?.name)?.hostPath;
- requireValue(c.image==='docker.io/library/golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab'&&p.containers.length===1&&p.automountServiceAccountToken===false&&mount?.readOnly===true&&!mount.subPath&&!mount.subPathExpr&&source?.type==='Directory'&&capability?.protocol===2&&inspect(source.path).revision===capability.revision,'EXACT_FRESHNESS_READBACK_SOURCE_REQUIRED');
+ requireValue(c.image==='docker.io/library/golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef'&&p.containers.length===1&&p.automountServiceAccountToken===false&&mount?.readOnly===true&&!mount.subPath&&!mount.subPathExpr&&source?.type==='Directory'&&capability?.protocol===2&&inspect(source.path).revision===capability.revision,'EXACT_FRESHNESS_READBACK_SOURCE_REQUIRED');
  const rows=lines.trim().split('\n').filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));const last=rows.at(-1);
  requireValue(last&&[1,2].includes(last.version)&&Number.isFinite(Date.parse(last.observedAt))&&now-Date.parse(last.observedAt)>=0&&now-Date.parse(last.observedAt)<=5000,'FRESH_POLICY_READBACK_REQUIRED');
  return last.version;

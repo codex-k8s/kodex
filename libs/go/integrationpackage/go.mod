@@ -1,6 +1,6 @@
 module github.com/codex-k8s/kodex/libs/go/integrationpackage
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/codex-k8s/kodex/libs/go/managedkubernetes v0.0.0
@@ -34,8 +34,8 @@ require (
 	github.com/oasdiff/yaml3 v0.0.14 // indirect
 	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/valyala/fastjson v1.6.10 // indirect
-	golang.org/x/sys v0.48.0 // indirect
-	golang.org/x/text v0.42.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	k8s.io/apimachinery v0.36.3 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
 	k8s.io/utils v0.0.0-20260210185600-b8788abfbbc2 // indirect
