@@ -591,11 +591,14 @@ watch(
         :key="pinKey(pin)"
         class="chat-navigation__pin-item"
         :class="{
+          'chat-navigation__pin-item--target':
+            draggingPin && draggingPin !== pinKey(pin),
           'chat-navigation__pin-item--drop-before':
             pinDrop?.key === pinKey(pin) && !pinDrop.after,
           'chat-navigation__pin-item--drop-after':
             pinDrop?.key === pinKey(pin) && pinDrop.after,
         }"
+        @dragenter="markPinDrop($event, pin)"
         @dragover="markPinDrop($event, pin)"
         @drop="completePinDrop($event, pin)"
       >
@@ -797,7 +800,15 @@ watch(
 .chat-navigation__pin-item {
   position: relative;
 }
-.chat-navigation__pin-item--drop-before::before,
+/* Пока переносим закрепление, вся соседняя строка принимает сброс.
+   При смене цели с подписи на ссылку WebKit может пропустить drop. */
+.chat-navigation__pin-item--target::before {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  content: "";
+}
+.chat-navigation__pin-item--drop-before::after,
 .chat-navigation__pin-item--drop-after::after {
   position: absolute;
   inset-inline: 0;
@@ -808,7 +819,7 @@ watch(
   pointer-events: none;
   content: "";
 }
-.chat-navigation__pin-item--drop-before::before {
+.chat-navigation__pin-item--drop-before::after {
   top: 0;
 }
 .chat-navigation__pin-item--drop-after::after {
