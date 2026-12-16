@@ -27,10 +27,27 @@ export const documentImportLimit = 64 * 1024;
 const maximumCharacters = 2 * 1024 * 1024;
 const maximumParts = 500;
 
-export function documentFormat(file: File): string | undefined {
+export function documentFormat(
+  file: Pick<File, "name" | "type">,
+): string | undefined {
   const extension = /\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase();
-  if (extension) return formats.has(extension) ? extension : undefined;
-  return [...formats].find(([, mime]) => file.type === mime)?.[0];
+  if (extension && formats.has(extension)) return extension;
+  if (extension === "csv" && file.type === "application/vnd.ms-excel")
+    return undefined;
+  const type = file.type.split(";")[0]?.trim().toLowerCase();
+  return [...formats].find(([, mime]) => type === mime)?.[0];
+}
+
+export function isUnsupportedArchive(
+  file: Pick<File, "name" | "type">,
+): boolean {
+  if (documentFormat(file)) return false;
+  return (
+    /\.(zip|docm|xlsm|xlsb|ppt|pptm|odp|dotx|xltx|ppsx)$/i.test(file.name) ||
+    /^application\/(?:zip|x-zip-compressed|vnd\.(?:ms-powerpoint|ms-(?:word|excel|powerpoint)\.|openxmlformats-officedocument\.|oasis\.opendocument\.))/i.test(
+      file.type,
+    )
+  );
 }
 
 export interface DocumentPart {
@@ -41,7 +58,13 @@ export interface DocumentPart {
 
 export class DocumentImportError extends Error {
   constructor(
-    readonly reason: "empty" | "restricted" | "large" | "invalid" | "timeout",
+    readonly reason:
+      | "access"
+      | "empty"
+      | "restricted"
+      | "large"
+      | "invalid"
+      | "timeout",
   ) {
     super("Document import failed");
   }

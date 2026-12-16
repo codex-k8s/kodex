@@ -17,6 +17,19 @@ const ru = computed(() => locale.value.startsWith("ru"));
 const open = ref(false);
 const access = ref<RuntimeWebAccess>();
 const source = ref("");
+const confirmSearch = ref(false);
+const customSearch = computed(
+  () =>
+    Boolean(source.value) &&
+    !searchSources.some((host) => host === source.value),
+);
+watch(
+  source,
+  () => {
+    confirmSearch.value = false;
+  },
+  { flush: "sync" },
+);
 const loading = ref(false);
 const failed = ref(false);
 const hosts = computed(() => searchHosts(access.value));
@@ -59,7 +72,7 @@ function label(host: string) {
     return ru.value
       ? "OpenAlex · публикации на русском"
       : "OpenAlex · Russian publications";
-  return "SearXNG · " + host;
+  return (ru.value ? "Свой сервер · " : "Custom server · ") + host;
 }
 </script>
 <template>
@@ -73,7 +86,7 @@ function label(host: string) {
       <p>
         {{
           ru
-            ? "Шаблон дополняет черновик. Для файлов нужны права на артефакты. Сетевые права задаются в окружении."
+            ? "Шаблон дополняет черновик. Для вложений включите «Файлы» в возможностях сотрудника. Для поиска укажите разрешённый домен в рабочем окружении."
             : "Append to the draft. Files require artifact permissions. Network permissions are set in the environment."
         }}
       </p>
@@ -105,21 +118,19 @@ function label(host: string) {
             : "To search, publish read-only access and GET for the exact source domain. Apply the version to this employee."
         }}
       </p>
-      <p
-        v-if="source && !searchSources.some((host) => host === source)"
-        role="status"
-      >
-        {{
+      <label v-if="customSearch" class="office-preset__confirm">
+        <input v-model="confirmSearch" type="checkbox" :disabled="busy" />
+        <span>{{
           ru
-            ? "Выбирайте только свой сервер SearXNG с выдачей JSON. Наличие домена в списке не подтверждает установку поиска."
-            : "Only select your own SearXNG server with JSON enabled. An allowed domain does not imply search is installed."
-        }}
-      </p>
+            ? "Подтверждаю, что на этом домене работает наш SearXNG с выдачей JSON. Запросы передаются поисковым системам."
+            : "This host runs our SearXNG instance with JSON enabled. Queries are forwarded to search engines."
+        }}</span>
+      </label>
       <pre>{{ preview }}</pre>
       <button
         class="button"
         type="button"
-        :disabled="busy || loading || added"
+        :disabled="busy || loading || added || (customSearch && !confirmSearch)"
         @click="emit('append', preview)"
       >
         {{
@@ -141,6 +152,11 @@ function label(host: string) {
   border: 1px solid var(--border);
   padding: 12px;
   border-radius: 8px;
+}
+.office-preset__confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
 }
 summary {
   cursor: pointer;

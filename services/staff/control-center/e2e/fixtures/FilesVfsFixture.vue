@@ -37,6 +37,24 @@ const artifact: Artifact = {
 };
 const open = ref(true);
 const canAdd = ref(true);
+const ready = ref(false);
+const external = shallowRef(
+  options.has("external")
+    ? [
+        {
+          artifact: {
+            ...artifact,
+            digest: options.get("digest") ?? "",
+            sizeBytes: Number(options.get("size")),
+          },
+          ref: artifact.ref,
+          name: artifact.fileName,
+          mediaType: artifact.mediaType,
+          size: Number(options.get("size")),
+        },
+      ]
+    : [],
+);
 const body = shallowRef<Blob>();
 const text = ref<string>();
 const loading = ref(true);
@@ -77,11 +95,17 @@ onMounted(async () => {
     <VfsBrowser v-if="isVfs" project-ref="prj_fixture123456" />
     <AttachmentComposer
       v-else-if="options.has('import')"
-      project-ref="prj_fixture123456"
-      purpose="SESSION_TURN"
+      :project-ref="options.has('assistant') ? undefined : 'prj_fixture123456'"
+      :purpose="options.has('assistant') ? 'ASSISTANT_MESSAGE' : 'SESSION_TURN'"
       :additions-disabled="!canAdd"
       :work-message="options.has('active')"
-      compact
+      :compact="!options.has('professional')"
+      :external-selections="external"
+      :reserved-bytes="options.has('external') ? 65_200 : 0"
+      draft-owner="fixture"
+      draft-context="example"
+      @change="ready = $event.ready"
+      @detach-external="external = []"
     />
     <FilePreviewDialog
       v-else-if="open"
@@ -99,6 +123,12 @@ onMounted(async () => {
       :lifecycle-available="false"
       @close="open = false"
     />
+    <button v-if="options.has('import')" type="button" :disabled="!ready">
+      Отправить
+    </button>
+    <button v-if="external.length" type="button" @click="external = []">
+      Заменить выбор
+    </button>
     <button v-if="options.has('import')" type="button" @click="canAdd = false">
       Отозвать доступ
     </button>

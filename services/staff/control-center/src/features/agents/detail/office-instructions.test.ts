@@ -40,7 +40,7 @@ describe("Настройка документов и поиска", () => {
       expect(searchHosts(disabled)).toEqual([]);
     }
     const limited = addSearchSource(access, wiki);
-    limited.rules[0]!.httpMethods = ["HEAD"];
+    for (const rule of limited.rules) rule.httpMethods = ["HEAD"];
     expect(addSearchSource(limited, wiki)).toBe(limited);
     expect(officeInstructions(true, wiki, limited)).not.toContain(wiki);
   });

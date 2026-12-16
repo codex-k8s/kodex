@@ -24,16 +24,24 @@ import {
   restoreAttachmentArtifact,
   type AttachmentArtifactPickerItem,
 } from "@/shared/api/attachment-artifacts";
+import {
+  documentAccessProblem,
+  assertDocumentAccess,
+} from "@/shared/api/attachment-document";
 import { createAttachmentSetDraftStore } from "@/shared/api/attachment-set-store";
 import {
   attachmentTerminalScanState,
   isAttachmentScopeAvailable,
   uploadCleanAttachmentArtifact,
 } from "@/shared/api/attachment-sets";
-import type { AttachmentSetPurpose } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  Artifact,
+  AttachmentSetPurpose,
+} from "@/shared/api/generated/openapi/types.gen";
 import { asProblem } from "@/shared/api/problem";
 import {
   documentFormat,
+  isUnsupportedArchive,
   documentImportLimit,
 } from "@/shared/lib/document-import";
 import DocumentImportDialog from "@/shared/ui/DocumentImportDialog.vue";
@@ -84,7 +92,8 @@ const addFilesButton = ref<HTMLButtonElement>();
 const existingFilesButton = ref<HTMLButtonElement>();
 const queueRoot = ref<HTMLElement>();
 const dragDepth = ref(0);
-const documents = shallowRef<File[]>([]);
+const documents = shallowRef<(File | Artifact)[]>([]);
+const derivedFiles = new WeakMap<File, Artifact>();
 const documentIndex = ref(0);
 const existingPickerOpen = ref(false);
 const existingRefs = ref<string[]>([]);
@@ -109,13 +118,21 @@ const attachmentSetStore = createAttachmentSetDraftStore({
   },
 });
 const queue = createAttachmentUploadQueue({
-  upload: (file, request) =>
-    uploadCleanAttachmentArtifact(
-      props.projectRef,
-      props.purpose,
-      file,
-      request,
-    ),
+  upload: async (file, request) => {
+    const source = derivedFiles.get(file);
+    const projectRef = props.projectRef;
+    const purpose = props.purpose;
+    if (source) {
+      await assertDocumentAccess(source, projectRef, request.signal);
+      if (
+        cannotAdd.value ||
+        props.projectRef !== projectRef ||
+        props.purpose !== purpose
+      )
+        throw new Error("Attachment scope unavailable");
+    }
+    return uploadCleanAttachmentArtifact(projectRef, purpose, file, request);
+  },
   disabled: () => cannotAdd.value,
   reservedBytes: () => props.reservedBytes,
   classifyFailure: (error) => {
@@ -171,6 +188,7 @@ const existingSelections = computed<ExistingAttachmentSelection[]>(() => {
     return item
       ? [
           {
+            artifact: item.artifact,
             mediaType: item.artifact.mediaType,
             name: item.artifact.fileName,
             ref: item.artifact.ref,
@@ -188,13 +206,28 @@ const existingSelections = computed<ExistingAttachmentSelection[]>(() => {
 const selectionState = computed(() =>
   attachmentComposerState(uploadState.value, existingSelections.value),
 );
+function needsText(item: ExistingAttachmentSelection) {
+  const file = { name: item.name, type: item.mediaType };
+  return (
+    props.compact && Boolean(documentFormat(file) || isUnsupportedArchive(file))
+  );
+}
+const pendingDocuments = computed(() =>
+  existingSelections.value.filter(needsText),
+);
+const sendReferences = computed(() => {
+  const blocked = new Set(pendingDocuments.value.map((item) => item.ref));
+  return selectionState.value.references.filter(
+    (reference) => !blocked.has(reference),
+  );
+});
 const draftState = computed(() => {
   void storeRevision.value;
   return attachmentSetStore.state();
 });
 const synchronized = computed(() => {
   const current = draftState.value.references;
-  const desired = selectionState.value.references;
+  const desired = sendReferences.value;
   return (
     current.length === desired.length &&
     current.every((reference, index) => reference === desired[index])
@@ -210,13 +243,17 @@ const state = computed<AttachmentComposerState>(() => ({
           ...existingSelections.value.map((item) => item.name),
           ...items.value.map((item) => item.name),
         ],
-        fileRefs: selectionState.value.references,
+        fileRefs: sendReferences.value,
       }
     : {}),
   busy: restoring.value || selectionState.value.busy || draftState.value.busy,
-  hasErrors: selectionState.value.hasErrors || Boolean(draftState.value.error),
+  hasErrors:
+    pendingDocuments.value.length > 0 ||
+    selectionState.value.hasErrors ||
+    Boolean(draftState.value.error),
   overLimit: selectionState.value.overLimit,
   ready:
+    pendingDocuments.value.length === 0 &&
     selectionState.value.ready &&
     !restoring.value &&
     !draftState.value.busy &&
@@ -245,7 +282,7 @@ watch(state, (value) => emit("change", { ...value }), {
   immediate: true,
 });
 watch(
-  () => selectionState.value.references,
+  sendReferences,
   (references) => {
     void attachmentSetStore.reconcile(references);
   },
@@ -269,7 +306,7 @@ watch(
   () => props.purpose,
   () => {
     attachmentSetStore.reset();
-    void attachmentSetStore.reconcile(selectionState.value.references);
+    void attachmentSetStore.reconcile(sendReferences.value);
   },
 );
 watch(
@@ -334,18 +371,24 @@ function enqueue(files: Iterable<File>): void {
   const ordinary: File[] = [];
   const pending: File[] = [];
   for (const file of files) {
-    if (props.compact && documentFormat(file)) pending.push(file);
+    if (props.compact && (documentFormat(file) || isUnsupportedArchive(file)))
+      pending.push(file);
     else ordinary.push(file);
   }
   if (ordinary.length) queue.enqueue(ordinary);
   documents.value = documents.value.concat(pending);
 }
 
+const activeDocument = computed(() => documents.value[0]);
 const availableDocumentBytes = computed(() => {
-  if (props.workMessage && state.value.count >= 8) return 0;
+  const source = activeDocument.value;
+  const replaced = source && "ref" in source ? source : undefined;
+  if (props.workMessage && state.value.count - (replaced ? 1 : 0) >= 8)
+    return 0;
   const remaining =
     (props.workMessage ? documentImportLimit : 8 * 1024 * 1024) -
-    state.value.totalBytes;
+    state.value.totalBytes +
+    (replaced?.sizeBytes ?? 0);
   return Math.max(0, Math.min(documentImportLimit, remaining));
 });
 
@@ -357,6 +400,7 @@ watch(
     () => props.draftOwner,
     () => props.draftContext,
     () => props.workMessage,
+    () => props.compact,
   ],
   () => {
     documents.value = [];
@@ -364,16 +408,43 @@ watch(
   { flush: "sync" },
 );
 
+watch(
+  existingSelections,
+  () => {
+    if (activeDocument.value && "ref" in activeDocument.value)
+      documents.value = [];
+  },
+  { deep: true, flush: "sync" },
+);
+
+function startDocument(item: ExistingAttachmentSelection) {
+  const artifact = item.artifact;
+  if (
+    !artifact ||
+    cannotAdd.value ||
+    activeDocument.value ||
+    !needsText(item) ||
+    documentAccessProblem(artifact, props.projectRef)
+  )
+    return;
+  documents.value = [{ ...artifact, nextActions: [...artifact.nextActions] }];
+}
+
 function finishDocument(file?: File) {
-  const current = documents.value[0];
+  const current = activeDocument.value;
   if (!current || cannotAdd.value) return;
   if (file) {
     if (
-      file === current
-        ? props.workMessage
-        : file.type !== "text/plain" || file.size > availableDocumentBytes.value
+      file === current ||
+      file.type !== "text/plain" ||
+      !file.size ||
+      file.size > availableDocumentBytes.value
     )
       return;
+    if ("ref" in current) {
+      derivedFiles.set(file, current);
+      detachExisting(current.ref);
+    }
     queue.enqueue([file]);
   }
   documentIndex.value++;
@@ -405,7 +476,7 @@ async function removeAttachment(
   update: () => void,
   fallback: HTMLButtonElement | undefined,
 ): Promise<void> {
-  if (cannotAdd.value) return;
+  if (effectivelyDisabled.value) return;
 
   const control = event.currentTarget;
   const wasFocused = control === document.activeElement;
@@ -500,10 +571,11 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
     @dragleave.prevent="handleDragLeave"
     @drop.prevent="handleDrop"
   >
-    <Teleport v-if="documents[0] && !cannotAdd" to="body">
+    <Teleport v-if="activeDocument && !cannotAdd" to="body">
       <DocumentImportDialog
         :key="documentIndex"
-        :file="documents[0]"
+        :source="activeDocument"
+        :project-ref="projectRef"
         :available-bytes="availableDocumentBytes"
         :work-message="workMessage"
         @attach="finishDocument"
@@ -618,8 +690,26 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
           />
           <small>
             {{ formatAttachmentSize(item.size, locale) }} ·
-            {{ t("attachments.existing.attached") }}
+            {{
+              needsText(item)
+                ? t(
+                    `documentImport.${documentAccessProblem(item.artifact, projectRef) ?? "needsText"}`,
+                  )
+                : t("attachments.existing.attached")
+            }}
           </small>
+          <button
+            v-if="
+              needsText(item) &&
+              !documentAccessProblem(item.artifact, projectRef)
+            "
+            type="button"
+            class="button attachment-composer__extract"
+            :disabled="cannotAdd"
+            @click="startDocument(item)"
+          >
+            {{ t("documentImport.extract") }}
+          </button>
         </span>
         <span class="attachment-composer__detach-hint">
           {{ t("attachments.existing.detachHint") }}
@@ -862,6 +952,11 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
   display: grid;
   min-width: 0;
   gap: 2px;
+}
+.attachment-composer__extract {
+  justify-self: start;
+  max-width: 100%;
+  white-space: normal;
 }
 .attachment-composer__copy strong {
   overflow: hidden;

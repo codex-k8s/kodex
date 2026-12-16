@@ -17,7 +17,9 @@ interface AttachmentMutationOptions {
 
 const createProjectDraftMock = vi.hoisted(() => vi.fn());
 const createOrganizationDraftMock = vi.hoisted(() => vi.fn());
-const uploadProjectArtifactMock = vi.hoisted(() => vi.fn());
+const uploadProjectArtifactMock = vi.hoisted(() =>
+  vi.fn<(options: OrganizationUploadOptions) => Promise<{ data: Artifact }>>(),
+);
 const uploadOrganizationArtifactMock = vi.hoisted(() =>
   vi.fn<(options: OrganizationUploadOptions) => Promise<{ data: Artifact }>>(),
 );

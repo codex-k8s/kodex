@@ -1,10 +1,24 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  watch,
+} from "vue";
 import { useI18n } from "vue-i18n";
+import {
+  assertDocumentAccess,
+  assertDocumentUploadAccess,
+  readAttachmentDocument,
+} from "@/shared/api/attachment-document";
+import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
 
 import {
   DocumentImportError,
   documentFormat,
+  isUnsupportedArchive,
   importDocument,
   type DocumentPart,
 } from "@/shared/lib/document-import";
@@ -12,20 +26,29 @@ import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import { formatAttachmentSize } from "./attachment-composer";
 
 const props = defineProps<{
-  file: File;
+  source: File | Artifact;
+  projectRef?: string;
   availableBytes: number;
   workMessage: boolean;
 }>();
 const emit = defineEmits<{ close: []; attach: [file: File] }>();
 const { t, locale } = useI18n();
-const canAttachOriginal = computed(
-  () =>
-    !props.workMessage &&
-    !["odt", "ods"].includes(documentFormat(props.file) ?? ""),
+const stored = computed(() =>
+  "ref" in props.source ? props.source : undefined,
 );
+const file = computed(() =>
+  "ref" in props.source
+    ? {
+        name: props.source.fileName,
+        type: props.source.mediaType,
+        size: props.source.sizeBytes,
+      }
+    : props.source,
+);
+const verifying = ref(false);
 let controller = new AbortController();
 const loading = ref(false);
-const error = ref("");
+const error = ref(isUnsupportedArchive(file.value) ? "unsupported" : "");
 const parts = shallowRef<DocumentPart[]>([]);
 const selected = ref(-1);
 const start = ref(1);
@@ -66,7 +89,7 @@ const body = computed(() =>
 const heading = computed(() =>
   [
     t("documentImport.source", {
-      name: props.file.name.replace(/[\p{Cc}]/gu, " "),
+      name: file.value.name.replace(/[\p{Cc}]/gu, " "),
     }),
     part.value ? label(part.value) : t("documentImport.all"),
     t("documentImport.lines", {
@@ -99,6 +122,13 @@ watch([start, end], () => {
   fragment.value = undefined;
 });
 onBeforeUnmount(() => controller.abort());
+onMounted(() => {
+  if (stored.value) void extract();
+});
+function close() {
+  controller.abort();
+  emit("close");
+}
 
 async function extract() {
   if (loading.value) return;
@@ -106,7 +136,18 @@ async function extract() {
   loading.value = true;
   error.value = "";
   try {
-    const data = await importDocument(props.file, controller);
+    const input =
+      "ref" in props.source
+        ? await readAttachmentDocument(
+            props.source,
+            props.projectRef,
+            controller.signal,
+          ).catch(() => {
+            throw new DocumentImportError("access");
+          })
+        : props.source;
+    controller.signal.throwIfAborted();
+    const data = await importDocument(input, controller);
     parts.value = data;
     if (data.length === 1) selected.value = 0;
   } catch (reason) {
@@ -126,9 +167,29 @@ function takeSelection() {
     };
 }
 
-function attach() {
-  if (!ready.value || controller.signal.aborted) return;
-  const stem = props.file.name
+function canAttach() {
+  return ready.value && !controller.signal.aborted && !verifying.value;
+}
+async function attach() {
+  if (!canAttach()) return;
+  verifying.value = true;
+  try {
+    if (stored.value)
+      await assertDocumentAccess(
+        stored.value,
+        props.projectRef,
+        controller.signal,
+      );
+    await assertDocumentUploadAccess(props.projectRef, controller.signal);
+  } catch {
+    parts.value = [];
+    error.value = stored.value ? "access" : "uploadAccess";
+    return;
+  } finally {
+    verifying.value = false;
+  }
+  if (!canAttach()) return;
+  const stem = file.value.name
     .replace(/\.[^.]*$/, "")
     .replace(/[^\p{L}\p{N}_-]+/gu, "-")
     .replace(/^-+|-+$/g, "")
@@ -137,7 +198,7 @@ function attach() {
     "attach",
     new File(
       [payload.value],
-      `${stem || "document"}-${documentFormat(props.file) ?? "text"}-${crypto.randomUUID().slice(0, 8)}.txt`,
+      `${stem || "document"}-${documentFormat(file.value) ?? "text"}-${crypto.randomUUID().slice(0, 8)}.txt`,
       { type: "text/plain" },
     ),
   );
@@ -145,16 +206,15 @@ function attach() {
 </script>
 
 <template>
-  <ModalDialog :title="t('documentImport.title')" @close="emit('close')">
-    <div class="document-import">
+  <ModalDialog :title="t('documentImport.title')" @close="close">
+    <div class="document-import" :inert="verifying">
       <strong
         >{{ file.name }} · {{ formatAttachmentSize(file.size, locale) }}</strong
       >
       <p>{{ t("documentImport.disclosure") }}</p>
       <p v-if="workMessage">{{ t("documentImport.working") }}</p>
-      <p v-else-if="canAttachOriginal && !parts.length">
-        {{ t("documentImport.originalHint") }}
-      </p>
+      <p v-if="stored">{{ t("documentImport.stored") }}</p>
+      <p v-if="verifying" role="status">{{ t("documentImport.verifying") }}</p>
       <p v-if="loading" role="status">{{ t("documentImport.loading") }}</p>
       <p v-else-if="error" role="alert">{{ t(`documentImport.${error}`) }}</p>
       <template v-else-if="parts.length">
@@ -238,19 +298,11 @@ function attach() {
       </template>
     </div>
     <template #actions>
-      <button type="button" class="button" @click="emit('close')">
+      <button type="button" class="button" @click="close">
         {{ t("common.cancel") }}
       </button>
       <button
-        v-if="canAttachOriginal && !loading && !parts.length"
-        type="button"
-        class="button"
-        @click="emit('attach', file)"
-      >
-        {{ t("documentImport.original") }}
-      </button>
-      <button
-        v-if="!parts.length && (!error || error === 'timeout')"
+        v-if="!parts.length && ((!stored && !error) || error === 'timeout')"
         type="button"
         class="button button--primary"
         :disabled="loading"
@@ -262,7 +314,7 @@ function attach() {
         v-if="parts.length"
         type="button"
         class="button button--primary"
-        :disabled="!ready"
+        :disabled="!ready || verifying"
         @click="attach"
       >
         {{ t("documentImport.attach") }}

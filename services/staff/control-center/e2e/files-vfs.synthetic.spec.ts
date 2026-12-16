@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { zipSync, strToU8 } from "fflate";
 import { CFB, utils, write } from "xlsx";
@@ -517,16 +518,95 @@ for (const kind of ["AGENT", "ENVIRONMENT"] as const) {
 
 test.describe("Импорт текста вложений", () => {
   const selector = 'input[name="attachments"]';
-  async function setup(page: Page, active = true) {
+  function storedPdf() {
+    const content = pdf();
+    const metadata = {
+      ref: "art_fixture123456",
+      version: 1,
+      revision: 1,
+      projectRef: "prj_fixture123456",
+      currentRevisionRef: "arev_fixture123456",
+      mediaType: "application/pdf",
+      fileName: "Синтетический файл.pdf",
+      nextActions: ["DOWNLOAD"],
+      sizeBytes: content.length,
+      createdAt: "2026-10-04T00:00:00Z",
+      scanState: "CLEAN",
+      lifecycleState: "ACTIVE",
+      source: "CONTROL_CENTER",
+      previewAvailable: true,
+      digest: `sha256:${createHash("sha256").update(content).digest("hex")}`,
+    };
+    return { metadata, content, downloads: 0, added: [] as string[] };
+  }
+  async function setup(
+    page: Page,
+    active = true,
+    mode = "",
+    stored = storedPdf(),
+  ) {
     await installSyntheticCsrf(page.context(), "f");
+    const assistant = mode.includes("assistant=1");
+    const scope = assistant ? "/api/v1" : "/api/v1/projects/prj_fixture123456";
     const uploads: { name: string; bytes: Buffer }[] = [];
     await mount(
       page,
-      active ? "import=1&active=1" : "import=1",
+      `import=1&type=pdf&${active ? "active=1" : ""}&${mode}&size=${String(stored.metadata.sizeBytes)}&digest=${stored.metadata.digest}`,
       async (route, url) => {
         const request = route.request();
+        if (request.method() === "GET") {
+          const path = "/api/v1/artifacts/art_fixture123456";
+          const revision = path + "/revisions/arev_fixture123456";
+          if (url.pathname === `${scope}/artifacts`)
+            return route.fulfill({
+              json: { items: [stored.metadata], total: 1 },
+            });
+          if (url.pathname === path)
+            return route.fulfill({ json: stored.metadata });
+          if (url.pathname === revision)
+            return route.fulfill({
+              json: {
+                ...stored.metadata,
+                artifactRef: stored.metadata.ref,
+                ref: stored.metadata.currentRevisionRef,
+              },
+            });
+          if (url.pathname === revision + "/content") {
+            expect(url.searchParams.get("purpose")).toBe("DOWNLOAD");
+            stored.downloads++;
+            return route.fulfill({
+              body: stored.content,
+              contentType: "application/pdf",
+            });
+          }
+        }
         if (
-          url.pathname === "/api/v1/projects/prj_fixture123456/artifacts" &&
+          url.pathname ===
+          "/api/v1/administration/access/effective-access/query"
+        ) {
+          const target = assistant
+            ? { kind: "ORGANIZATION" }
+            : { kind: "PROJECT", projectRef: stored.metadata.projectRef };
+          expect(request.postDataJSON()).toEqual({
+            target,
+            permissionKeys: ["artifact.upload"],
+          });
+          return route.fulfill({
+            json: {
+              items: [
+                {
+                  target,
+                  permissionKey: "artifact.upload",
+                  decision: mode.includes("denied=1") ? "DENIED" : "ALLOWED",
+                },
+              ],
+            },
+          });
+        }
+        if (url.pathname.endsWith("/items/additions"))
+          stored.added.push(request.postData() ?? "");
+        if (
+          url.pathname === `${scope}/artifacts` &&
           request.method() === "POST"
         ) {
           const bytes = request.postDataBuffer() ?? Buffer.alloc(0);
@@ -534,10 +614,10 @@ test.describe("Импорт текста вложений", () => {
           uploads.push({ name, bytes });
           return route.fulfill({
             json: {
-              ref: "art_fixture123456",
+              ref: "art_uploaded_text",
               revision: 1,
               version: 1,
-              projectRef: "prj_fixture123456",
+              projectRef: assistant ? undefined : "prj_fixture123456",
               fileName: name,
               sizeBytes: bytes.length,
               mediaType: "text/plain",
@@ -547,8 +627,7 @@ test.describe("Импорт текста вложений", () => {
           });
         }
         if (
-          url.pathname ===
-            "/api/v1/projects/prj_fixture123456/attachment-sets" ||
+          url.pathname === `${scope}/attachment-sets` ||
           url.pathname ===
             "/api/v1/attachment-sets/ats_fixture123456/items/additions"
         )
@@ -557,8 +636,8 @@ test.describe("Импорт текста вложений", () => {
               ref: "ats_fixture123456",
               version: 1,
               state: "DRAFT",
-              projectRef: "prj_fixture123456",
-              purpose: "SESSION_TURN",
+              projectRef: assistant ? undefined : "prj_fixture123456",
+              purpose: assistant ? "ASSISTANT_MESSAGE" : "SESSION_TURN",
             },
           });
         throw new Error("Unexpected attachment request");
@@ -658,10 +737,152 @@ test.describe("Импорт текста вложений", () => {
       mimeType: "application/octet-stream",
       buffer: docx(),
     });
-    await page.getByRole("button", { name: "Приложить оригинал" }).click();
+    await expect(
+      page.getByRole("button", { name: "Приложить оригинал" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Извлечь текст" }),
+    ).toBeVisible();
+  });
+
+  test("Профессиональный режим по-прежнему загружает оригинал", async ({
+    page,
+  }) => {
+    const uploads = await setup(page, false, "professional=1");
+    await page.locator(selector).setInputFiles({
+      name: "file.docx",
+      mimeType: "application/octet-stream",
+      buffer: docx(),
+    });
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect.poll(() => uploads.length).toBe(1);
+    await expect(page.getByRole("button", { name: "Отправить" })).toBeEnabled();
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
     expect(uploads[0]?.name).toEqual("file.docx");
     expect(uploads[0]?.bytes.subarray(0, 2).toString()).toEqual("PK");
+  });
+
+  test("Помощник без проекта принимает производный TXT и обычное текстовое вложение", async ({
+    page,
+  }) => {
+    const uploads = await setup(page, false, "assistant=1");
+    await extract(page, "docx", docx());
+    await page.getByRole("button", { name: "Прикрепить TXT" }).click();
+    await expect.poll(() => uploads.length).toBe(1);
+    expect(uploads[0]?.bytes.toString()).toContain("Second fixture page");
+    await page.locator(selector).setInputFiles({
+      name: "notes.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Обычный текст"),
+    });
+    await expect.poll(() => uploads.length).toBe(2);
+    expect(uploads[1]?.name).toBe("notes.txt");
+  });
+
+  test("Без права загрузки участник не передаёт серверу даже извлечённый TXT", async ({
+    page,
+  }) => {
+    const uploads = await setup(page, false, "denied=1");
+    await extract(page, "docx", docx());
+    await page.getByRole("button", { name: "Прикрепить TXT" }).click();
+    await expect(page.getByRole("alert")).toHaveText(/право на загрузку/);
+    expect(uploads).toHaveLength(0);
+  });
+
+  test("Без допуска DOWNLOAD не скачивается даже точная ревизия", async ({
+    page,
+  }) => {
+    const source = storedPdf();
+    source.metadata.nextActions = [];
+    const uploads = await setup(page, true, "external=1", source);
+    await page.getByRole("button", { name: "Извлечь текст" }).click();
+    await expect(page.getByRole("alert")).toHaveText(/Нет доступа/);
+    await expect(
+      page.getByRole("button", { name: "Прикрепить TXT" }),
+    ).toHaveCount(0);
+    expect(source.downloads).toBe(0);
+    expect(uploads).toHaveLength(0);
+  });
+
+  test("Архив не попадает в чат под видом офисного файла", async ({ page }) => {
+    const uploads = await setup(page, false);
+    await page.locator(selector).setInputFiles({
+      name: "archive.zip",
+      mimeType: "application/zip",
+      buffer: docx(),
+    });
+    await expect(page.getByRole("alert")).toHaveText(/формат нельзя/);
+    expect(uploads).toHaveLength(0);
+  });
+
+  test("Внешний выбор заменяется на TXT после проверки ревизии без повторного учёта размера", async ({
+    page,
+  }) => {
+    const source = storedPdf();
+    const uploads = await setup(page, true, "external=1", source);
+    const send = page.getByRole("button", { name: "Отправить" });
+    const extractStored = page.getByRole("button", { name: "Извлечь текст" });
+    await expect(send).toBeDisabled();
+    expect(source.downloads).toBe(0);
+    await extractStored.click();
+    await expect(page.locator("textarea")).toHaveValue(/First fixture page/);
+    await page.getByRole("button", { name: "Отмена" }).click();
+    await expect(send).toBeDisabled();
+    expect(source.added).toEqual([]);
+    expect(uploads).toHaveLength(0);
+    await extractStored.click();
+    await page.locator("select").selectOption({ label: "Страница 2" });
+    await page.getByRole("button", { name: "Прикрепить TXT" }).click();
+    await expect(send).toBeEnabled();
+    expect(source.downloads).toBe(2);
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0]?.bytes.toString()).toContain("Second fixture page");
+    expect(source.added).toHaveLength(1);
+    expect(source.added[0]).toContain("art_uploaded_text");
+    expect(source.added[0]).not.toContain(source.metadata.ref);
+  });
+
+  test("Выбор из хранилища и восстановленный черновик не отправляют бинарный документ", async ({
+    page,
+  }) => {
+    const source = storedPdf();
+    const uploads = await setup(page, false, "", source);
+    await page.getByRole("button", { name: "Выбрать загруженные" }).click();
+    await page.getByRole("option", { name: /Синтетический файл/ }).click();
+    const send = page.getByRole("button", { name: "Отправить" });
+    await expect(send).toBeDisabled();
+    await page.reload();
+    await expect(
+      page.getByRole("button", { name: "Извлечь текст" }),
+    ).toBeVisible();
+    await expect(send).toBeDisabled();
+    expect(source.downloads).toBe(0);
+    expect(source.added).toEqual([]);
+    await page.getByRole("button", { name: "Извлечь текст" }).click();
+    await expect(page.locator("textarea")).toHaveValue(/Second fixture page/);
+    source.metadata.nextActions = [];
+    await page.getByRole("button", { name: "Прикрепить TXT" }).click();
+    await expect(page.getByRole("alert")).toHaveText(/Нет доступа/);
+    await page.getByRole("button", { name: "Отмена" }).click();
+    await page.getByRole("button", { name: /Убрать файл/ }).click();
+    await expect(send).toBeEnabled();
+    expect(uploads).toHaveLength(0);
+  });
+
+  test("Смена выбора закрывает просмотр и не загружает производный файл", async ({
+    page,
+  }) => {
+    const source = storedPdf();
+    const uploads = await setup(page, true, "external=1", source);
+    await page.getByRole("button", { name: "Извлечь текст" }).click();
+    await expect(page.locator("textarea")).toHaveValue(/Second fixture page/);
+    await page
+      .getByRole("button", { name: "Заменить выбор" })
+      .dispatchEvent("click");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(uploads).toHaveLength(0);
   });
 
   test("Таблицы позволяют сократить слишком большой текст до листа, диапазона и выделения", async ({

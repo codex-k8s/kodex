@@ -34,8 +34,6 @@ export function searchHosts(access?: RuntimeWebAccess): string[] {
     .filter(
       (rule) =>
         rule.httpMethods.includes("GET") &&
-        rule.protocol === "HTTPS" &&
-        rule.port === 443 &&
         /^[a-z0-9][a-z0-9.-]*\.[a-z]+$/.test(rule.domainPattern),
     )
     .map((rule) => rule.domainPattern);

@@ -4,11 +4,18 @@ export const documentImportMessages = {
     hint: "Добавить файлы или извлечь текст из PDF, Word, Excel, PowerPoint и OpenDocument",
     disclosure:
       "Извлечение на устройстве, до 16 МиБ. Изображения и оформление не переносятся. Проверьте текст перед отправкой. После нажатия «Прикрепить TXT» загрузится только показанный текст.",
-    originalHint: "Можно приложить оригинал, но модель может не прочитать его.",
+    unsupported:
+      "Этот формат нельзя приложить к чату. Сохраните нужный текст в TXT.",
+    needsText: "Для чата нужен текст. Извлеките его или уберите документ.",
+    stored:
+      "Загрузим точную версию на устройство. После подтверждения TXT заменит документ только в этом сообщении. Оригинал останется в хранилище.",
+    access:
+      "Нет доступа к файлам или версия документа изменилась. Уберите файл и проверьте доступ.",
+    uploadAccess: "Не удалось подтвердить право на загрузку файлов.",
+    verifying: "Проверяем доступ…",
     working:
       "Во время работы сотруднику доступны только TXT и Markdown. До 8 файлов общим объёмом до 64 КиБ.",
     extract: "Извлечь текст",
-    original: "Приложить оригинал",
     attach: "Прикрепить TXT",
     loading: "Извлекаем текст…",
     invalid:
@@ -47,12 +54,18 @@ export const documentImportMessages = {
     hint: "Add files or extract text from PDF, Word, Excel, PowerPoint and OpenDocument",
     disclosure:
       "Text is extracted on your device from files up to 16 MiB. Images and formatting are omitted. Review the text before sending. Clicking “Attach TXT” uploads only the text shown.",
-    originalHint:
-      "You can attach the original, but the model may be unable to read it.",
+    unsupported:
+      "This format is unavailable in chat. Save the relevant text as TXT.",
+    needsText: "Chat requires text. Extract it or remove the document.",
+    stored:
+      "The selected revision will be downloaded to your device. Once confirmed, TXT replaces the document in this message only. The original stays in storage.",
+    access:
+      "File access is unavailable or the document revision changed. Remove the file and check access.",
+    uploadAccess: "Unable to verify permission to upload files.",
+    verifying: "Checking access…",
     working:
       "While the agent is working, you can send up to 8 TXT or Markdown files, 64 KiB in total.",
     extract: "Extract text",
-    original: "Attach original",
     attach: "Attach TXT",
     loading: "Extracting text…",
     invalid:

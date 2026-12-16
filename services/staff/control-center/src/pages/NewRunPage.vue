@@ -475,6 +475,8 @@ const coordinatorName = computed(() => {
 });
 const attachmentSelections = computed<ExistingAttachmentSelection[]>(() =>
   selectedArtifactItems.value.map((artifact) => ({
+    artifact,
+    scanState: artifact.scanState,
     ref: artifact.ref,
     name: artifact.fileName,
     mediaType: artifact.mediaType,
@@ -1724,6 +1726,7 @@ watch(
 }
 .new-run-main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   gap: 14px;
 }
@@ -2196,7 +2199,7 @@ details[open] > .new-run-chat__notification-button svg:last-child {
     grid-template-columns: minmax(0, 1fr) 330px;
   }
   .new-run-two-column {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .section-heading--split {
     align-items: flex-start;
@@ -2204,7 +2207,7 @@ details[open] > .new-run-chat__notification-button svg:last-child {
 }
 @media (max-width: 900px) {
   .new-run-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .launch-summary {
     position: static;

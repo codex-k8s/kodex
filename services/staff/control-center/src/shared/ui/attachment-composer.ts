@@ -1,4 +1,5 @@
 import { computed, ref } from "vue";
+import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
 
 export const attachmentAggregateLimitBytes = 512 * 1024 * 1024;
 export const attachmentUploadConcurrency = 2;
@@ -61,6 +62,7 @@ export interface AttachmentSelectionState extends AttachmentComposerState {
 }
 
 export interface ExistingAttachmentSelection {
+  artifact?: Artifact;
   scanState?: string;
   ref: string;
   name: string;
