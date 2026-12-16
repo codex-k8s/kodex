@@ -1385,6 +1385,8 @@ test("две вкладки сохраняют проекты и деревья 
       exact: true,
     }),
   ).toBeVisible();
+  await Promise.all([first.close(), second.close()]);
+  await context.unrouteAll({ behavior: "wait" });
   expect(unexpected).toEqual([]);
   expect(exceptions).toEqual([]);
 });
