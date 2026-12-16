@@ -44,7 +44,8 @@ vi.mock("@/features/agents/catalog/api", () => ({ loadAssignedAgent }));
 vi.mock("@/features/new-run/attachment-eligibility", () => ({
   loadAttachmentEligibility,
 }));
-vi.mock("@/features/runs/logical-chat", () => ({
+vi.mock("@/features/runs/logical-chat", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/runs/logical-chat")>()),
   readLogicalChat,
   readChatRecipient,
 }));
@@ -121,7 +122,10 @@ async function page(
   options.prepare?.(run);
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: "/runs/:runRef", component: RunPage }],
+    routes: [
+      { path: "/runs/:runRef", component: RunPage },
+      { path: "/projects/:projectRef/runs/:runRef", component: RunPage },
+    ],
   });
   await router.push(
     options.fullChat ? "/runs/run_one?chat=1" : "/runs/run_one",
@@ -149,6 +153,9 @@ async function page(
     turnAttachmentComposer: Ref<
       { finalize(): Promise<string>; clear(): void } | undefined
     >;
+    command(action: "CANCEL" | "RETRY"): Promise<void>;
+    actionRun: Ref<Run | undefined>;
+    retryAlternative: Ref<{ path: object } | undefined>;
     continueRun(): Promise<void>;
     submitChat(mode?: WorkMessageMode): Promise<void>;
     addRecipient(sessionRef: string): Promise<void>;
@@ -197,6 +204,61 @@ async function page(
     realtime,
   };
 }
+
+it.each([true, false])(
+  "после повтора сохраняет режим просмотра запуска, чат %s",
+  async (fullChat) => {
+    const { state, platform, router } = await page("FAILED", {
+      fullChat,
+      prepare(run) {
+        run.nextActions = ["RETRY"];
+        readLogicalChat.mockResolvedValue({
+          work: {
+            rootRunRef: run.ref,
+            latestRunRef: run.ref,
+            state: run.state,
+            projectRef: run.projectRef,
+            executionRootRefs: [run.ref],
+            sessions: [],
+          },
+          executions: [{ run, graph: { nodes: [] }, events: [] }],
+        });
+      },
+    });
+    await vi.waitFor(() => expect(state.actionRun.value?.ref).toBe("run_one"));
+    const change = vi.spyOn(platform, "changeRun").mockResolvedValue({
+      ...platform.runs.run_one,
+      ref: "run_next",
+      rootRunRef: "run_next",
+    } as Run);
+    await state.command("RETRY");
+    expect(change).toHaveBeenCalledOnce();
+    expect(router.currentRoute.value.fullPath).toBe(
+      "/projects/project_one/runs/run_next" + (fullChat ? "?chat=1" : ""),
+    );
+  },
+);
+
+it("при недоступной рабочей области не ставит повтор в очередь прежней сессии", async () => {
+  const { state, platform } = await page("FAILED", {
+    prepare(run) {
+      run.nextActions = ["RETRY"];
+      run.sessionReadiness = {
+        sessionRef: "session_one",
+        reason: "STORAGE_NOT_LIVE",
+        storageState: "INITIALIZING",
+      };
+    },
+  });
+  const command = vi.spyOn(platform, "changeRun");
+  await state.command("RETRY");
+  expect(command).not.toHaveBeenCalled();
+  expect(state.retryAlternative.value?.path).toEqual({
+    name: "new-run",
+    params: { projectRef: "project_one" },
+    query: { chat: "1", targetType: "AGENT", targetRef: "agent_one" },
+  });
+});
 
 it("обновляет авторитетные nextActions при открытии хода работы", async () => {
   const { state, loadRun } = await page();

@@ -2758,6 +2758,9 @@ const ru = {
     chatNoSessions: "Для этой работы пока нет доступных сессий.",
     chatStoragePurged: "Рабочие данные сессии удалены.",
     chatStorageArchived: "Рабочие данные сессии находятся в архиве.",
+    retryStorageUnavailable:
+      "Повтор недоступен, пока хранилище сессии не готово.",
+    openSeparateChat: "Открыть отдельный чат",
     chatStorageNotReady: "Хранилище сессии ещё не готово к продолжению.",
     chatAccountUnavailable: "Модельная учётная запись сессии недоступна.",
     chatEarlierExecution:
@@ -8660,6 +8663,9 @@ const en = {
     chatNoSessions: "This work has no available sessions yet.",
     chatStoragePurged: "The session’s workspace data has been deleted.",
     chatStorageArchived: "The session’s workspace data is archived.",
+    retryStorageUnavailable:
+      "Retry is unavailable until session storage is ready.",
+    openSeparateChat: "Open a separate chat",
     chatStorageNotReady: "The session’s storage is not ready to continue yet.",
     chatAccountUnavailable:
       "The model account bound to this session is unavailable.",

@@ -601,6 +601,17 @@ const actionRun = computed(() =>
       : chatHeader.value?.commandRun
     : run.value,
 );
+// Повтор сотрудника или процесса использует прежнюю сессию. Сервер может
+// вернуть RETRY ещё до подтверждения готовности её рабочей области.
+const retryStorageUnavailable = computed(() => {
+  const target = actionRun.value;
+  return Boolean(
+    target?.nextActions.includes("RETRY") &&
+    (target.target.type === "AGENT" || target.target.type === "WORKFLOW") &&
+    target.sessionReadiness?.reason === "STORAGE_NOT_LIVE" &&
+    target.sessionReadiness.sessionRef === target.sessionRef,
+  );
+});
 const chatState = computed(() => {
   const state = chatHeader.value?.state;
   const current = actionRun.value;
@@ -744,10 +755,7 @@ const staleEnvironmentLink = computed(() => {
       }
     : undefined;
 });
-const startAgain = computed(() => {
-  const target =
-    activityTarget.value ??
-    (workspaceSendBlocked.value ? run.value : undefined);
+function freshChat(target?: Run) {
   if (!target) return undefined;
   if (target.target.type === "SYSTEM_ASSISTANT") {
     if (target.assistantPin?.scope === "PROJECT" && target.projectRef)
@@ -776,7 +784,16 @@ const startAgain = computed(() => {
     },
     label: "runs.new",
   };
-});
+}
+const startAgain = computed(() =>
+  freshChat(
+    activityTarget.value ??
+      (workspaceSendBlocked.value ? run.value : undefined),
+  ),
+);
+const retryAlternative = computed(() =>
+  retryStorageUnavailable.value ? freshChat(actionRun.value) : undefined,
+);
 const sessionStorageBlocker = computed(() =>
   runSessionStorageBlocker(
     activityTarget.value,
@@ -1800,7 +1817,12 @@ async function load(ref = runRef.value): Promise<void> {
 async function command(action: "CANCEL" | "RETRY") {
   const current = actionRun.value;
   const anchor = runRef.value;
-  if (busy.value || !current?.nextActions.includes(action)) return;
+  if (
+    busy.value ||
+    !current?.nextActions.includes(action) ||
+    (action === "RETRY" && retryStorageUnavailable.value)
+  )
+    return;
   const generation = mutationGeneration;
   const project = routeProjectRef.value ?? current.projectRef;
   busy.value = true;
@@ -1813,7 +1835,10 @@ async function command(action: "CANCEL" | "RETRY") {
     )
       return;
     if (action === "RETRY" && next.ref !== runRef.value)
-      await router.replace(runPath(next.ref, project));
+      await router.replace({
+        path: runPath(next.ref, project),
+        query: fullChat.value ? { chat: "1" } : {},
+      });
   } catch (error) {
     if (mutationCurrent(generation, anchor)) problem.value = asProblem(error);
   } finally {
@@ -2394,7 +2419,9 @@ onBeforeUnmount(() => {
           $t("runs.delegateDiagnostics")
         }}</template></button
       ><button
-        v-if="actionRun?.nextActions.includes('RETRY')"
+        v-if="
+          actionRun?.nextActions.includes('RETRY') && !retryStorageUnavailable
+        "
         :class="fullChat ? 'icon-button' : 'button button--primary'"
         :aria-label="$t('runs.retry')"
         :title="$t('runs.retry')"
@@ -2431,7 +2458,11 @@ onBeforeUnmount(() => {
             {{ streamState.problemTitle }}
           </div>
           <p
-            v-if="run.state === 'FAILED' && run.safeErrorCode"
+            v-if="
+              run.state === 'FAILED' &&
+              run.safeErrorCode &&
+              (!fullChat || chatHeader?.execution?.run.ref === run.ref)
+            "
             class="offline-banner"
             role="status"
           >
@@ -2445,7 +2476,17 @@ onBeforeUnmount(() => {
           />
           <ProblemNotice v-if="problem" :problem="problem" compact />
           <p
-            v-if="!fullChat && graphStorageBlocker"
+            v-if="!fullChat && retryStorageUnavailable"
+            class="offline-banner"
+            role="status"
+          >
+            {{ $t("runs.retryStorageUnavailable") }}
+            <RouterLink v-if="retryAlternative" :to="retryAlternative.path">
+              {{ $t("runs.openSeparateChat") }}
+            </RouterLink>
+          </p>
+          <p
+            v-else-if="!fullChat && graphStorageBlocker"
             class="offline-banner"
             role="alert"
           >
@@ -2731,6 +2772,17 @@ onBeforeUnmount(() => {
                 class="run-chat-actions run-chat-actions--notice"
               >
                 <span role="status">{{ $t(continuationNotice.message) }}</span>
+                <RouterLink
+                  v-if="
+                    fullChat &&
+                    retryAlternative &&
+                    continuationNotice.message === 'runs.chatStorageNotReady'
+                  "
+                  class="button button--ghost"
+                  :to="retryAlternative.path"
+                >
+                  {{ $t("runs.openSeparateChat") }}
+                </RouterLink>
                 <RouterLink
                   v-if="
                     continuationNotice.action === 'ENVIRONMENT' &&
