@@ -45,14 +45,14 @@ func validBrokerDelivery(input model.Input, intent runtimecontract.SessionDelive
 	if input.SessionRef == "" || intent.SessionRef != input.SessionRef || intent.Revision < 1 ||
 		len(intent.Ref) < 8 || len(intent.Ref) > 128 || len(intent.ClaimToken) < 8 || len(intent.ClaimToken) > 256 ||
 		len(intent.Text) > 64<<10 || !utf8.ValidString(intent.Text) || strings.ContainsRune(intent.Text, 0) ||
-		len(intent.Attachments) > 8 || len(intent.Attachments) > 0 && !attachmentInput {
+		len(intent.Attachments) > runtimecontract.MaximumSessionDeliveryAttachments || len(intent.Attachments) > 0 && !attachmentInput {
 		return false
 	}
 	var total int64
 	seen := make(map[string]bool, len(intent.Attachments))
 	for _, artifact := range intent.Attachments {
 		if len(artifact.Ref) < 8 || len(artifact.Ref) > 128 || !strings.HasPrefix(artifact.Ref, "art_") || seen[artifact.Ref] ||
-			artifact.SizeBytes < 1 || artifact.SizeBytes > 64<<10-total || int64(len(artifact.Content)) != artifact.SizeBytes {
+			artifact.SizeBytes < 1 || artifact.SizeBytes > runtimecontract.MaximumSessionDeliveryAttachmentBytes-total || int64(len(artifact.Content)) != artifact.SizeBytes {
 			return false
 		}
 		total += artifact.SizeBytes
@@ -213,7 +213,7 @@ func runNativeBrokerDelivery(ctx context.Context, client *native.Client, session
 		}
 		return receipt
 	}
-	input, err := nativeWorkMessageInput(intent)
+	input, err := nativeWorkMessageInput(ctx, client.ImageInput, intent)
 	if err != nil {
 		receipt.State, receipt.Reason = "FAILED", "ATTACHMENT_UNAVAILABLE"
 		return receipt
@@ -253,12 +253,12 @@ func runNativeBrokerDelivery(ctx context.Context, client *native.Client, session
 
 // nativeWorkMessageInput materializes the exact owner input for admission and native readback.
 // nativeWorkMessageInput формирует точный вход владельца для приёма и сверки состояния.
-func nativeWorkMessageInput(intent runtimecontract.SessionDeliveryIntent) (native.Input, error) {
+func nativeWorkMessageInput(ctx context.Context, vision bool, intent runtimecontract.SessionDeliveryIntent) (native.Input, error) {
 	mode := native.DeliverySteer
 	if intent.NativeMode == "QUEUE" {
 		mode = native.DeliveryQueue
 	}
-	files, err := sealedBrokerAttachments(intent.Attachments)
+	files, err := sealedBrokerAttachments(ctx, vision, intent.Attachments)
 	if err != nil {
 		return native.Input{}, err
 	}
@@ -267,19 +267,27 @@ func nativeWorkMessageInput(intent runtimecontract.SessionDeliveryIntent) (nativ
 
 // sealedBrokerAttachments accepts only exact bytes already authorized under the recipient claim.
 // sealedBrokerAttachments принимает точные байты, допущенные по claim адресата.
-func sealedBrokerAttachments(artifacts []runtimecontract.SessionDeliveryAttachment) ([]native.Attachment, error) {
+func sealedBrokerAttachments(ctx context.Context, vision bool, artifacts []runtimecontract.SessionDeliveryAttachment) ([]native.Attachment, error) {
+	if len(artifacts) > runtimecontract.MaximumSessionDeliveryAttachments {
+		return nil, native.ErrUnsupportedAttachment
+	}
 	var files []native.Attachment
+	var total int64
 	for _, artifact := range artifacts {
-		actual := sha256.Sum256(artifact.Content)
-		if hex.EncodeToString(actual[:]) != artifact.SHA256 ||
-			(artifact.MediaType != "text/plain" && artifact.MediaType != "text/markdown") {
+		if artifact.SizeBytes < 1 || artifact.SizeBytes > runtimecontract.MaximumSessionDeliveryAttachmentBytes-total {
 			return nil, native.ErrUnsupportedAttachment
 		}
-		file, err := native.NewAttachment(artifact.Name, artifact.MediaType, artifact.Content)
+		total += artifact.SizeBytes
+		actual := sha256.Sum256(artifact.Content)
+		if hex.EncodeToString(actual[:]) != artifact.SHA256 ||
+			int64(len(artifact.Content)) != artifact.SizeBytes || !runtimecontract.ValidDocumentContent(artifact.Name, artifact.MediaType, artifact.Content) {
+			return nil, native.ErrUnsupportedAttachment
+		}
+		file, err := materializeDocument(ctx, artifact.Name, artifact.MediaType, artifact.Content, vision)
 		if err != nil {
 			return nil, err
 		}
-		files = append(files, file)
+		files = append(files, file...)
 	}
 	return files, nil
 }

@@ -2077,6 +2077,11 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		if !allowed {
 			return commandOutcome{}, errs.ErrCapabilityRequired
 		}
+		// Cap interactive prompts before persisting a run. Storage and knowledge catalog limits are independent.
+		// Ограничиваем интерактивный запрос до записи запуска. Хранилище и каталог знаний имеют свои лимиты.
+		if source == "CONTROL_CENTER" && attachmentSet.TotalSizeBytes > runtimecontract.MaximumNativeAttachmentBytes {
+			return commandOutcome{}, errs.ErrInvalid
+		}
 	}
 	personalSubjectID := interactiveModelAccountSubject(source, scope.actorID)
 	sessionRef := payload.SessionRef

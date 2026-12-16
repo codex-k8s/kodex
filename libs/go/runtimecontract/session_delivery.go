@@ -29,9 +29,9 @@ type SessionDeliveryIntent struct {
 	Attachments  []SessionDeliveryAttachment `json:"attachments,omitempty"`
 }
 
-// SessionDeliveryAttachment carries a verified, bounded UTF-8 revision into the private owner
+// SessionDeliveryAttachment carries a verified, bounded document revision into the private owner
 // callback. SHA256 is the raw hexadecimal digest of Content; source locations stay private.
-// SessionDeliveryAttachment передаёт ограниченную проверенную UTF-8 ревизию по закрытому
+// SessionDeliveryAttachment передаёт ограниченную проверенную ревизию документа по закрытому
 // callback владельца. SHA256 содержит hex-дайджест Content, адрес источника остаётся закрытым.
 type SessionDeliveryAttachment struct {
 	Ref       string `json:"ref"`

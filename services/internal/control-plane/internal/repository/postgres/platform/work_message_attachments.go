@@ -7,10 +7,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"mime"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
@@ -21,20 +19,14 @@ import (
 )
 
 const (
-	// workMessageMaximumAttachments retains a bounded private callback even after JSON encoding.
-	// workMessageMaximumAttachments ограничивает размер закрытого callback после кодирования JSON.
-	workMessageMaximumAttachments = 8
-	// workMessageMaximumAttachmentBytes bounds the total UTF-8 bytes before native serialization.
-	// workMessageMaximumAttachmentBytes ограничивает общий UTF-8 размер до native сериализации.
-	workMessageMaximumAttachmentBytes = 64 << 10
 	// workMessageAttachmentAccessDenied identifies a current sender, capability or VFS denial.
 	// workMessageAttachmentAccessDenied означает отсутствие права автора, возможности или VFS-доступа.
 	workMessageAttachmentAccessDenied = "ATTACHMENT_ACCESS_DENIED"
 	// workMessageAttachmentSessionUnavailable identifies an absent eligible active owner lease.
 	// workMessageAttachmentSessionUnavailable означает отсутствие подходящей действующей аренды.
 	workMessageAttachmentSessionUnavailable = "ATTACHMENT_SESSION_UNAVAILABLE"
-	// workMessageAttachmentFormatUnsupported identifies unsupported MIME, size or UTF-8 encoding.
-	// workMessageAttachmentFormatUnsupported означает неподдерживаемый MIME, размер или кодировку.
+	// workMessageAttachmentFormatUnsupported identifies unsupported MIME, size or content.
+	// workMessageAttachmentFormatUnsupported означает неподдерживаемый MIME, размер или содержимое.
 	workMessageAttachmentFormatUnsupported = "ATTACHMENT_FORMAT_UNSUPPORTED"
 )
 
@@ -205,7 +197,7 @@ func (repository *Repository) resolveWorkMessageAttachmentSet(ctx context.Contex
 	if err != nil || itemCount != set.ItemCount {
 		return output, "", errs.ErrUnavailable
 	}
-	if set.ItemCount > workMessageMaximumAttachments || set.TotalSizeBytes > workMessageMaximumAttachmentBytes {
+	if set.ItemCount > runtimecontract.MaximumSessionDeliveryAttachments || set.TotalSizeBytes > runtimecontract.MaximumSessionDeliveryAttachmentBytes {
 		return output, workMessageAttachmentFormatUnsupported, nil
 	}
 	output.id, output.count = set.ID, set.ItemCount
@@ -256,7 +248,7 @@ func loadWorkMessageAttachmentPins(ctx context.Context, tx pgx.Tx, organizationI
 			return nil, "", errs.ErrUnavailable
 		}
 	}
-	if set.count <= 0 || set.count > workMessageMaximumAttachments {
+	if set.count <= 0 || set.count > runtimecontract.MaximumSessionDeliveryAttachments {
 		return nil, workMessageAttachmentFormatUnsupported, nil
 	}
 	arguments["agent_id"] = agentID
@@ -273,12 +265,11 @@ func loadWorkMessageAttachmentPins(ctx context.Context, tx pgx.Tx, organizationI
 		if rows.Scan(&file.Ref, &file.Name, &file.MediaType, &digest, &file.SizeBytes, &file.key, &file.version, &file.etag) != nil {
 			return nil, "", errs.ErrUnavailable
 		}
-		normalized, _, err := mime.ParseMediaType(file.MediaType)
-		total += file.SizeBytes
-		if err != nil || normalized != "text/plain" && normalized != "text/markdown" ||
-			file.SizeBytes <= 0 || total > workMessageMaximumAttachmentBytes || file.key == "" {
+		normalized, ok := runtimecontract.NormalizeDocumentMediaType(file.Name, file.MediaType)
+		if !ok || file.SizeBytes <= 0 || file.SizeBytes > runtimecontract.MaximumSessionDeliveryAttachmentBytes-total || file.key == "" {
 			return nil, workMessageAttachmentFormatUnsupported, nil
 		}
+		total += file.SizeBytes
 		file.MediaType = normalized
 		file.SHA256 = strings.TrimPrefix(digest, "sha256:")
 		files = append(files, file)
@@ -292,9 +283,9 @@ func loadWorkMessageAttachmentPins(ctx context.Context, tx pgx.Tx, organizationI
 	return files, "", nil
 }
 
-// materializeWorkMessageAttachments reads and verifies the actual UTF-8 bytes of each
+// materializeWorkMessageAttachments reads and verifies the exact bytes and signature of each
 // previously authorized exact revision. It never uses an input URL or a current revision alias.
-// materializeWorkMessageAttachments читает и сверяет реальные UTF-8 байты разрешённых
+// materializeWorkMessageAttachments читает и сверяет байты и сигнатуры разрешённых
 // ревизий. Не использует URL из запроса и ссылку на изменяемую текущую ревизию.
 func (repository *Repository) materializeWorkMessageAttachments(ctx context.Context, files []workMessageAttachmentFile) ([]runtimecontract.SessionDeliveryAttachment, string, error) {
 	result := make([]runtimecontract.SessionDeliveryAttachment, 0, len(files))
@@ -314,7 +305,7 @@ func (repository *Repository) materializeWorkMessageAttachments(ctx context.Cont
 		if err != nil || closeErr != nil || int64(len(content)) != file.SizeBytes || hex.EncodeToString(digest[:]) != file.SHA256 {
 			return nil, "", errs.ErrUnavailable
 		}
-		if !utf8.Valid(content) || strings.ContainsRune(string(content), '\x00') {
+		if !runtimecontract.ValidDocumentContent(file.Name, file.MediaType, content) {
 			return nil, workMessageAttachmentFormatUnsupported, nil
 		}
 		file.Content = content

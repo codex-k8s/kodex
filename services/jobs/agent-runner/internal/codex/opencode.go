@@ -95,6 +95,10 @@ func OpenCodeConfiguration(input model.Input, bridgeURL string) ([]byte, error) 
 	if effectiveCache.Mechanism == "ANTHROPIC_EPHEMERAL" {
 		modelSettings["cacheControl"] = map[string]string{"type": "ephemeral"}
 	}
+	modelConfig := map[string]any{"name": input.Model, "settings": modelSettings, "limit": map[string]int{"context": contextPolicy.WindowTokens, "output": selected.MaximumOutputTokens}}
+	if supportsImageInput(input) {
+		modelConfig["capabilities"] = map[string]any{"input": []string{"text", "image"}}
+	}
 	configuration := map[string]any{
 		"$schema": "https://opencode.ai/config.json", "model": modelRef,
 		"update": "disable", "share": "disabled", "snapshots": false, "automations": false, "default_agent": "build",
@@ -103,8 +107,7 @@ func OpenCodeConfiguration(input model.Input, bridgeURL string) ([]byte, error) 
 		"providers": map[string]any{provider.ProviderID: map[string]any{
 			"package": provider.AdapterPackage(), "name": "Kodex managed model gateway",
 			"settings": map[string]any{"baseURL": provider.BaseURL, "apiKey": "{env:" + openCodeAPIKeyEnvironment + "}"},
-			"models": map[string]any{input.Model: map[string]any{"name": input.Model, "settings": modelSettings,
-				"limit": map[string]int{"context": contextPolicy.WindowTokens, "output": selected.MaximumOutputTokens}}},
+			"models":   map[string]any{input.Model: modelConfig},
 		}},
 		"mcp": map[string]any{"servers": mcpServers},
 	}
@@ -297,6 +300,7 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 		}
 		return Result{}, atProviderStage(providerStageProcessStart, err)
 	}
+	server.Client.ImageInput = supportsImageInput(input)
 	sessionID := ""
 	defer func() {
 		if resultErr != nil && sessionID != "" {

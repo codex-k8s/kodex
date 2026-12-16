@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"encoding/xml"
 	"io"
 	"mime"
 	"net/http"
@@ -291,7 +292,8 @@ func inspectOfficeArchive(content Reader, sizeBytes int64) Verdict {
 		return Verdict{MediaType: "application/zip", ScanState: ScanQuarantined, PreviewState: PreviewBlocked}
 	}
 	var total uint64
-	var contentTypes []byte
+	var contentTypes, mimetype, manifest []byte
+	var hasContent bool
 	for _, file := range reader.File {
 		name := strings.ReplaceAll(file.Name, "\\", "/")
 		cleaned := path.Clean(name)
@@ -303,16 +305,72 @@ func inspectOfficeArchive(content Reader, sizeBytes int64) Verdict {
 			return Verdict{MediaType: "application/zip", ScanState: ScanQuarantined, PreviewState: PreviewBlocked}
 		}
 		total += file.UncompressedSize64
-		if lower == "[content_types].xml" {
+		switch {
+		case lower == "[content_types].xml":
 			contentTypes, err = readBounded(file, 256<<10)
-			if err != nil {
-				return Verdict{MediaType: "application/zip", ScanState: ScanQuarantined, PreviewState: PreviewBlocked}
-			}
+		case file.Name == "mimetype":
+			mimetype, err = readBounded(file, 128)
+		case file.Name == "content.xml":
+			hasContent = file.UncompressedSize64 > 0
+		case file.Name == "META-INF/manifest.xml":
+			manifest, err = readBounded(file, 256<<10)
+		case strings.HasPrefix(lower, "basic/") || strings.HasPrefix(lower, "scripts/"):
+			return Verdict{MediaType: "application/zip", ScanState: ScanQuarantined, PreviewState: PreviewBlocked}
 		}
+		if err != nil {
+			return Verdict{MediaType: "application/zip", ScanState: ScanQuarantined, PreviewState: PreviewBlocked}
+		}
+	}
+	if len(mimetype) > 0 {
+		if len(contentTypes) > 0 {
+			return Verdict{MediaType: "application/zip", ScanState: ScanQuarantined, PreviewState: PreviewBlocked}
+		}
+		return inspectOpenDocument(string(mimetype), manifest, hasContent, sizeBytes)
 	}
 	mediaType := officeMediaType(contentTypes)
 	if mediaType == "" {
 		return Verdict{MediaType: "application/zip", ScanState: ScanFailed, PreviewState: PreviewUnavailable}
+	}
+	return documentVerdict(mediaType, sizeBytes)
+}
+
+// inspectOpenDocument requires the package type to agree with the manifest root and the
+// content stream to be present. Encrypted entries cannot be inspected and stay quarantined.
+// inspectOpenDocument требует совпадения типа пакета с корневой записью манифеста
+// и наличия содержимого. Непроверяемые зашифрованные элементы остаются в карантине.
+func inspectOpenDocument(mediaType string, manifest []byte, hasContent bool, sizeBytes int64) Verdict {
+	failed := Verdict{MediaType: "application/zip", ScanState: ScanFailed, PreviewState: PreviewUnavailable}
+	if !hasContent || (mediaType != "application/vnd.oasis.opendocument.text" && mediaType != "application/vnd.oasis.opendocument.spreadsheet") {
+		return failed
+	}
+	var description struct {
+		XMLName xml.Name `xml:"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0 manifest"`
+		Entries []struct {
+			Path       string    `xml:"full-path,attr"`
+			MediaType  string    `xml:"media-type,attr"`
+			Encryption *struct{} `xml:"encryption-data"`
+		} `xml:"file-entry"`
+	}
+	if xml.Unmarshal(manifest, &description) != nil {
+		return failed
+	}
+	var root, body bool
+	for _, entry := range description.Entries {
+		if entry.Encryption != nil {
+			return Verdict{MediaType: "application/zip", ScanState: ScanQuarantined, PreviewState: PreviewBlocked}
+		}
+		switch entry.Path {
+		case "/":
+			if root || entry.MediaType != mediaType {
+				return failed
+			}
+			root = true
+		case "content.xml":
+			body = true
+		}
+	}
+	if !root || !body {
+		return failed
 	}
 	return documentVerdict(mediaType, sizeBytes)
 }

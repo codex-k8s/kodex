@@ -129,12 +129,12 @@ func TestBrokerAttachmentsRequireCapabilityAndExactText(t *testing.T) {
 	if !validBrokerDelivery(input, intent) {
 		t.Fatal("native attachment claim rejected with capability")
 	}
-	files, err := sealedBrokerAttachments(intent.Attachments)
+	files, err := sealedBrokerAttachments(t.Context(), false, intent.Attachments)
 	if err != nil || len(files) != 1 {
 		t.Fatal("exact verified attachment bytes were lost")
 	}
 	intent.Attachments[0].Content[0] = '!'
-	if _, err := sealedBrokerAttachments(intent.Attachments); err == nil {
+	if _, err := sealedBrokerAttachments(t.Context(), false, intent.Attachments); err == nil {
 		t.Fatal("changed bytes were accepted")
 	}
 }
@@ -183,7 +183,7 @@ func TestBrokerPumpAttachmentRequiresOwnerWake(t *testing.T) {
 	if err := authorizeWorkMessageWake(t.Context(), authority.URL, "synthetic-test", []string{intent.NativeID}); err != nil {
 		t.Fatal("valid owner grant did not authorize wake", err)
 	}
-	turn, err := nativeWorkMessageInput(intent)
+	turn, err := nativeWorkMessageInput(t.Context(), false, intent)
 	if err != nil || turn.ID != intent.NativeID || !turn.WorkDelivery || len(turn.Files) != 1 {
 		t.Fatal("owner-verified bytes did not become a native attachment", err)
 	}

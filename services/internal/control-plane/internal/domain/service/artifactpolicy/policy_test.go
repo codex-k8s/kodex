@@ -150,3 +150,51 @@ func (reader repeatedByteReaderAt) ReadAt(target []byte, offset int64) (int, err
 	}
 	return count, nil
 }
+
+// TestInspectOpenDocument checks both package types, a mismatched root, encryption and scripts.
+// TestInspectOpenDocument проверяет оба типа пакетов, чужой тип в манифесте, шифрование и скрипты.
+func TestInspectOpenDocument(t *testing.T) {
+	t.Parallel()
+	for _, item := range []struct {
+		name, mediaType string
+	}{
+		{"data.ods", "application/vnd.oasis.opendocument.spreadsheet"},
+		{"note.odt", "application/vnd.oasis.opendocument.text"},
+	} {
+		for _, test := range []struct {
+			marker, encryption, script, expected string
+		}{
+			{item.mediaType, "", "", ScanClean},
+			{"application/zip", "", "", ScanFailed},
+			{item.mediaType, "<manifest:encryption-data/>", "", ScanQuarantined},
+			{item.mediaType, "", "Basic/Standard/main.xml", ScanQuarantined},
+		} {
+			var buffer bytes.Buffer
+			writer := zip.NewWriter(&buffer)
+			parts := map[string]string{
+				"mimetype":              item.mediaType,
+				"content.xml":           "<document/>",
+				"META-INF/manifest.xml": `<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="` + test.marker + `"/><manifest:file-entry manifest:full-path="content.xml">` + test.encryption + `</manifest:file-entry></manifest:manifest>`,
+			}
+			if test.script != "" {
+				parts[test.script] = "script"
+			}
+			for name, content := range parts {
+				part, err := writer.Create(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := io.WriteString(part, content); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			verdict := Inspect(item.name, "application/octet-stream", buffer.Bytes())
+			if verdict.ScanState != test.expected || (test.expected == ScanClean && (verdict.MediaType != item.mediaType || verdict.PreviewState != PreviewUnavailable)) {
+				t.Fatalf("unexpected OpenDocument verdict for %s: %#v", item.name, verdict)
+			}
+		}
+	}
+}

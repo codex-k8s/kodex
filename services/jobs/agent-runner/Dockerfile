@@ -48,14 +48,22 @@ RUN command -v curl \
 
 FROM docker.io/library/node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS node-runtime
 
+# Контекст сборки может быть приватным. Скрипт доступен непривилегированному
+# пользователю только на время проверки и не попадает в runtime.
+FROM scratch AS document-check
+COPY --chmod=0555 services/jobs/agent-runner/check-document-tools.sh /check-document-tools.sh
+
 FROM docker.io/library/debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171 AS local-runtime
 
 # Установка инструментов не обновляет все библиотеки, уже внесённые базовым
 # образом. Берём исправленные пакеты APT, PAM, zlib и PCRE2 из репозиториев Debian.
 RUN set -eu; \
+	export DEBIAN_FRONTEND=noninteractive; \
 	apt-get -o APT::Update::Error-Mode=any update; \
 	apt-get install -y --no-install-recommends \
 		apt libapt-pkg6.0 libpam-modules libpam-modules-bin libpam-runtime libpam0g zlib1g \
+		fonts-dejavu-core libreoffice-calc libreoffice-impress libreoffice-writer \
+		poppler-utils python3 python3-minimal tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus \
 		bubblewrap ca-certificates git libpcre2-8-0 openssh-client tini; \
 	groupadd --gid 10001 kodex; \
 	useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin kodex; \
@@ -81,6 +89,9 @@ ENV HOME=/home/kodex \
 	XDG_CACHE_HOME=/home/kodex/.cache
 
 USER 10001:10001
+
+RUN --network=none --mount=type=bind,from=document-check,target=/tmp/document-check,readonly \
+	/bin/sh /tmp/document-check/check-document-tools.sh
 
 ENTRYPOINT ["/usr/local/bin/kodex-init", "entrypoint", "/usr/local/bin/kodex-agent-runner"]
 CMD ["runtime-session"]
@@ -340,7 +351,18 @@ RUN set -eu; \
 		test "$(runuser -u kodex -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent "$command" --version)" = "$pnpm_version"; \
 	done
 
+# Отдельный слой сохраняет общий toolchain при обновлении офисных пакетов.
+RUN set -eu; export DEBIAN_FRONTEND=noninteractive; \
+    apt-get -o APT::Update::Error-Mode=any update; \
+    apt-get install -y --no-install-recommends \
+        fonts-dejavu-core libreoffice-calc libreoffice-impress libreoffice-writer \
+        poppler-utils python3 python3-minimal tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus; \
+    rm -rf /var/lib/apt/lists/*
+
 USER 10001:10001
+
+RUN --network=none --mount=type=bind,from=document-check,target=/tmp/document-check,readonly \
+	/bin/sh /tmp/document-check/check-document-tools.sh
 
 ENTRYPOINT ["/usr/local/bin/kodex-init", "entrypoint", "/usr/local/bin/kodex-agent-runner"]
 

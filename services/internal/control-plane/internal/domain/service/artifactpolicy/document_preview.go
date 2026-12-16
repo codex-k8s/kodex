@@ -34,12 +34,14 @@ func documentVerdict(mediaType string, size int64) Verdict {
 	return verdict
 }
 
-// inspectLegacyOffice admits Word 97+ and Excel BIFF compound documents only
-// after checking their root streams and rejecting active compound members.
+// inspectLegacyOffice checks root streams of legacy Word, Excel and PowerPoint documents
+// and rejects active compound members before returning the derived MIME type.
+// inspectLegacyOffice сверяет корневые потоки старых документов Word, Excel и PowerPoint
+// и отклоняет активные вложения до возврата вычисленного MIME.
 func inspectLegacyOffice(content io.ReaderAt, size int64, extension string) Verdict {
 	failed := Verdict{MediaType: "application/octet-stream", ScanState: ScanFailed, PreviewState: PreviewUnavailable}
 	blocked := Verdict{MediaType: "application/octet-stream", ScanState: ScanQuarantined, PreviewState: PreviewBlocked}
-	if size < 512 || size > maximumDocumentPreviewBytes || (extension != ".doc" && extension != ".xls") {
+	if size < 512 || size > maximumDocumentPreviewBytes || (extension != ".doc" && extension != ".xls" && extension != ".ppt") {
 		return failed
 	}
 	document, err := mscfb.New(content)
@@ -77,6 +79,18 @@ func inspectLegacyOffice(content io.ReaderAt, size int64, extension string) Verd
 				return failed
 			}
 			mediaType = "application/vnd.ms-excel"
+		case extension == ".ppt" && name == "current user":
+			// MS-PPT 2.3.2 identifies the current user record and its encryption token.
+			// MS-PPT 2.3.2 задаёт тип записи текущего пользователя и признак шифрования.
+			var header [20]byte
+			if _, err := io.ReadFull(file, header[:]); err != nil ||
+				binary.LittleEndian.Uint32(header[:4]) != 0x0ff60000 || binary.LittleEndian.Uint32(header[8:12]) != 20 {
+				return failed
+			}
+			if binary.LittleEndian.Uint32(header[12:16]) != 0xe391c05f {
+				return blocked
+			}
+			tableName, mediaType = "powerpoint document", "application/vnd.ms-powerpoint"
 		}
 	}
 	if mediaType == "" || (tableName != "" && !tableStreams[tableName]) {

@@ -29,7 +29,7 @@ func executeWorkMessagePump(ctx context.Context, client *native.Client, sessionI
 	if err != nil {
 		return native.TurnResult{}, "", err
 	}
-	input, err := nativeWorkMessageInput(intent)
+	input, err := nativeWorkMessageInput(ctx, client.ImageInput, intent)
 	if err != nil {
 		return native.TurnResult{}, "", err
 	}
