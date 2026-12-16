@@ -128,6 +128,8 @@ async function mount(
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     expect(url.origin).toBe("https://kodex.test");
+    // WebKit читает локальный Blob при разборе File. Его не обслуживает Vite.
+    if (url.protocol === "blob:") return route.continue();
     if (url.pathname === "/config/runtime-config.json")
       return route.fulfill({
         json: {
@@ -549,6 +551,33 @@ test.describe("Импорт текста вложений", () => {
     const assistant = mode.includes("assistant=1");
     const scope = assistant ? "/api/v1" : "/api/v1/projects/prj_fixture123456";
     const uploads: { name: string; bytes: Buffer }[] = [];
+    // В WebKit перехваченный POST с File не содержит postDataBuffer.
+    // Снимаем копию тела реального Request на границе fetch и связываем
+    // её с запросом из route. Байты вложения из тестовых данных не подставляем.
+    const pending: Buffer[] = [];
+    const webkit = page.context().browser()?.browserType().name() === "webkit";
+    if (webkit) {
+      await page.exposeFunction("captureUpload", (bytes: number[]) => {
+        pending.push(Buffer.from(bytes));
+      });
+      await page.addInitScript((path) => {
+        const original = window.fetch.bind(window);
+        window.fetch = async (input, init) => {
+          if (
+            input instanceof Request &&
+            input.method === "POST" &&
+            new URL(input.url).pathname === path
+          ) {
+            const body = await input.clone().arrayBuffer();
+            const capture = window as unknown as {
+              captureUpload(bytes: number[]): Promise<void>;
+            };
+            await capture.captureUpload(Array.from(new Uint8Array(body)));
+          }
+          return original(input, init);
+        };
+      }, scope + "/artifacts");
+    }
     await mount(
       page,
       `import=1&type=pdf&${active ? "active=1" : ""}&${mode}&size=${String(stored.metadata.sizeBytes)}&digest=${stored.metadata.digest}`,
@@ -622,7 +651,10 @@ test.describe("Импорт текста вложений", () => {
           url.pathname === `${scope}/artifacts` &&
           request.method() === "POST"
         ) {
-          const bytes = request.postDataBuffer() ?? Buffer.alloc(0);
+          const intercepted = request.postDataBuffer();
+          const bytes = webkit ? pending.shift() : intercepted;
+          if (!bytes?.length) throw new Error("Missing upload bytes");
+          if (webkit && intercepted?.length) expect(bytes).toEqual(intercepted);
           const name = request.headers()["x-file-name"] ?? "";
           uploads.push({ name, bytes });
           return route.fulfill({
