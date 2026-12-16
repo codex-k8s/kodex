@@ -16,9 +16,9 @@ const { t } = useI18n();
   <article class="agent-card">
     <div class="agent-card__head">
       <AgentAvatar
-        :initials="item.initials"
+        :entity-ref="item.ref"
         :source="item.avatarUrl"
-        :tone="item.avatarTone"
+        :name="item.name"
       />
       <div class="agent-card__identity">
         <RouterLink :to="to" class="agent-card__name">{{

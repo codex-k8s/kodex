@@ -3,6 +3,7 @@ import { createRuntimeResourceCatalogs } from "@/features/runtime/resource-catal
 import { environmentReadinessMessage } from "@/features/runtime/environment-readiness-message";
 import {
   Activity,
+  Bug,
   Check,
   ChevronDown,
   EllipsisVertical,
@@ -34,6 +35,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
 import AssistantPlanEditor from "@/features/assistant/components/AssistantPlanEditor.vue";
+import { inlineLaunchRecipe } from "../launch-recipe";
 import AssistantPlanRecord from "./AssistantPlanRecord.vue";
 import AssistantPlanCard from "./AssistantPlanCard.vue";
 import AgentRuntimePanel from "@/features/agents/detail/AgentRuntimePanel.vue";
@@ -208,8 +210,11 @@ const assistantFormActive = computed(() => route.query.assistantForm === "1");
 const store = useAssistantStore();
 const lookupAvatar = inject(chatAgentAvatarLookup, () => undefined);
 const systemAvatar = ref<{ agentRef: string; path?: string }>();
+const assistantAvatarKind = computed(() =>
+  (props.routeScope ?? store.assistantScope) === "PROJECT" ? "agent" : "kodex",
+);
 const assistantName = computed(() =>
-  props.routeScope === "PROJECT" || store.assistantScope === "PROJECT"
+  assistantAvatarKind.value === "agent"
     ? (store.projectAssistant?.name ?? t("assistant.projectProfile.title"))
     : (store.assistant?.name ?? "Kodex"),
 );
@@ -755,6 +760,27 @@ const currentPlan = computed<AssistantPlan | undefined>(() => {
   }
   return undefined;
 });
+const inlinePlan = computed(() => {
+  const conversation = store.selectedConversation;
+  if (
+    !props.routeScope ||
+    !conversation ||
+    props.routeScope !== conversation.assistantScope ||
+    conversation.ref !== requestedConversationRef.value ||
+    conversation.projectRef !== props.projectRef
+  )
+    return;
+  return inlineLaunchRecipe(conversation);
+});
+function inlineActionAllowed(plan: AssistantPlan): boolean {
+  return (
+    plan === inlinePlan.value &&
+    !currentPlan.value &&
+    !composerDisabled.value &&
+    !store.loading &&
+    !store.problem
+  );
+}
 const assistantRuntimeState = computed(() =>
   store.assistantScope === "PROJECT"
     ? projectAssistantCanRun.value
@@ -1860,19 +1886,18 @@ function handlePlanDialogKeydown(event: KeyboardEvent): void {
 async function savePlan(
   summary: string,
   operations: Parameters<typeof store.saveDraft>[2],
+  plan = currentPlan.value,
 ): Promise<void> {
-  const plan = currentPlan.value;
-  if (!plan) return;
+  if (!plan || store.busy) return;
   await handleStoreMutation(() => store.saveDraft(plan, summary, operations));
 }
 
-async function validatePlan(): Promise<void> {
-  const plan = currentPlan.value;
-  if (plan) await handleStoreMutation(() => store.validate(plan));
+async function validatePlan(plan = currentPlan.value): Promise<void> {
+  if (plan && !store.busy)
+    await handleStoreMutation(() => store.validate(plan));
 }
 
-async function applyPlan(): Promise<void> {
-  const plan = currentPlan.value;
+async function applyPlan(plan = currentPlan.value): Promise<void> {
   if (!plan || store.busy) return;
   const context = contextIdentity.value;
   let receipt: AssistantPlanReceipt | undefined;
@@ -1975,7 +2000,14 @@ async function rejectPlan(): Promise<void> {
 }
 
 async function requestPlanChanges(): Promise<void> {
-  const plan = currentPlan.value;
+  await preparePlanChanges(currentPlan.value, false);
+}
+
+async function preparePlanChanges(
+  plan: AssistantPlan | undefined,
+  inline: boolean,
+  note = "",
+): Promise<void> {
   const conversation = store.selectedConversation;
   if (
     !plan ||
@@ -1993,8 +2025,12 @@ async function requestPlanChanges(): Promise<void> {
   const sameConversation = () =>
     contextIdentity.value === context &&
     store.selectedConversation?.ref === conversation.ref;
-  if (!sameConversation() || openPlanRef.value !== plan.ref) return;
-  await closePlan();
+  if (
+    !sameConversation() ||
+    openPlanRef.value !== (inline ? undefined : plan.ref)
+  )
+    return;
+  if (!inline) await closePlan();
   if (!sameConversation() || openPlanRef.value) return;
   const request = t(
     launch
@@ -2007,7 +2043,9 @@ async function requestPlanChanges(): Promise<void> {
       summary: plan.auditSummary.slice(0, 160),
     },
   );
-  if (launch) message.value = request + message.value;
+  if (launch)
+    message.value =
+      request + [note.trim(), message.value].filter(Boolean).join("\n");
   else if (!message.value.trim()) message.value = request;
   await nextTick();
   if (sameConversation() && !openPlanRef.value) composer.value?.focus();
@@ -2296,12 +2334,25 @@ onBeforeUnmount(() => {
       <header class="assistant-drawer__header">
         <ChatAvatar
           class="assistant-drawer__mark"
+          :kind="assistantAvatarKind"
+          :entity-ref="store.activeAssistantRef"
           :name="assistantName"
           :image-url="assistantAvatar"
         />
         <div class="assistant-drawer__identity">
-          <strong>{{ assistantName }}</strong>
-          <span v-if="contextTitle">{{ contextTitle }}</span>
+          <strong :title="assistantName">{{ assistantName }}</strong>
+          <button
+            v-if="!routeScope || contextTitle"
+            class="assistant-context-strip"
+            type="button"
+            :aria-label="$t('assistant.context')"
+            :title="contextTitle"
+            :aria-expanded="contextOpen"
+            @click="contextOpen = true"
+          >
+            <span>{{ contextTitle }}</span>
+            <ChevronDown :size="14" aria-hidden="true" />
+          </button>
         </div>
         <label
           v-if="projectRef && !routeScope"
@@ -2627,17 +2678,6 @@ onBeforeUnmount(() => {
                 {{ $t("assistant.projectProfile.configure") }}
               </button>
             </div>
-            <button
-              type="button"
-              v-if="!routeScope || contextTitle"
-              class="assistant-context-strip"
-              :aria-label="$t('assistant.context')"
-              :aria-expanded="contextOpen"
-              @click="contextOpen = true"
-            >
-              <span>{{ $t("assistant.context") }}</span>
-              <strong>{{ contextTitle }}</strong>
-            </button>
             <section
               v-if="createdDefinitionRef"
               class="assistant-integration-draft"
@@ -2889,6 +2929,16 @@ onBeforeUnmount(() => {
                         <span class="assistant-message__author">
                           <ChatAvatar
                             :name="turnAuthor(turn)"
+                            :kind="
+                              turn.role === 'USER'
+                                ? 'user'
+                                : assistantAvatarKind
+                            "
+                            :entity-ref="
+                              turn.role === 'USER'
+                                ? platform.bootstrap?.currentUser.ref
+                                : store.activeAssistantRef
+                            "
                             :image-url="
                               turn.role === 'ASSISTANT'
                                 ? assistantAvatar
@@ -2897,7 +2947,10 @@ onBeforeUnmount(() => {
                           />
                           <strong>{{ turnAuthor(turn) }}</strong>
                         </span>
-                        <StatusBadge :state="turn.state" />
+                        <StatusBadge
+                          v-if="!routeScope || turn.state !== 'COMPLETED'"
+                          :state="turn.state"
+                        />
                         <time :datetime="turn.createdAt">{{
                           turnTime(turn.createdAt)
                         }}</time>
@@ -2966,8 +3019,45 @@ onBeforeUnmount(() => {
                         :project-ref="store.selectedConversation?.projectRef"
                         purpose="ASSISTANT_MESSAGE"
                       />
+                      <AssistantPlanEditor
+                        v-if="turn.plan && turn.plan === inlinePlan"
+                        :key="turn.plan.ref"
+                        inline
+                        :plan="turn.plan"
+                        :busy="store.busy || store.loading"
+                        :readonly="composerDisabled || Boolean(store.problem)"
+                        :can-request-changes="props.live"
+                        @save="
+                          (summary, operations) => {
+                            if (turn.plan && inlineActionAllowed(turn.plan))
+                              savePlan(summary, operations, turn.plan);
+                          }
+                        "
+                        @validate="
+                          inlineActionAllowed(turn.plan) &&
+                          validatePlan(turn.plan)
+                        "
+                        @apply="
+                          inlineActionAllowed(turn.plan) && applyPlan(turn.plan)
+                        "
+                        @request-changes="
+                          inlineActionAllowed(turn.plan) &&
+                          preparePlanChanges(turn.plan, true, $event)
+                        "
+                      >
+                        <template #details="{ disabled }">
+                          <button
+                            class="button button--ghost"
+                            type="button"
+                            :disabled="disabled"
+                            @click="turn.plan && openPlan(turn.plan, $event)"
+                          >
+                            {{ $t("assistant.openPlan") }}
+                          </button>
+                        </template>
+                      </AssistantPlanEditor>
                       <AssistantPlanRecord
-                        v-if="turn.plan"
+                        v-else-if="turn.plan"
                         :plan="turn.plan"
                         :variant="planVariantNumber(turn.plan.ref)"
                       >
@@ -3253,6 +3343,17 @@ onBeforeUnmount(() => {
                   />
                 </template>
                 <template #meta>
+                  <label
+                    v-if="canDebug"
+                    class="assistant-composer__debug"
+                    :title="$t('runs.debugMode')"
+                  >
+                    <input v-model="debugMode" type="checkbox" />
+                    <Bug v-if="routeScope" :size="16" aria-hidden="true" />
+                    <span :class="{ 'sr-only': routeScope }">{{
+                      $t("runs.debugMode")
+                    }}</span>
+                  </label>
                   <button
                     v-if="projectRef"
                     class="assistant-composer__protected-link"
@@ -3265,10 +3366,6 @@ onBeforeUnmount(() => {
                   <small v-if="!routeScope">{{ $t("assistant.audit") }}</small>
                 </template>
               </ChatComposer>
-              <label v-if="canDebug" class="assistant-composer__debug">
-                <input v-model="debugMode" type="checkbox" />
-                {{ $t("runs.debugMode") }}
-              </label>
             </footer>
           </div>
         </div>
@@ -3351,8 +3448,8 @@ onBeforeUnmount(() => {
         :problem="store.problem"
         @close="closePlan"
         @save="savePlan"
-        @validate="validatePlan"
-        @apply="applyPlan"
+        @validate="validatePlan()"
+        @apply="applyPlan()"
         @reject="rejectPlan"
         @request-changes="requestPlanChanges"
         @prepare-secret="openSuggestedSecretForm"
@@ -3771,21 +3868,19 @@ onBeforeUnmount(() => {
 .assistant-fab:focus-visible {
   filter: brightness(0.94);
 }
-@media (min-width: 901px) {
-  .assistant-fab--toolbar {
-    position: static;
-    flex: 0 0 36px;
-    width: 36px;
-    height: 36px;
-    border-radius: 8px;
-    background: var(--accent-soft);
-    color: var(--accent-strong);
-    box-shadow: none;
-  }
-  .assistant-fab--toolbar svg {
-    width: 20px;
-    height: 20px;
-  }
+.assistant-fab--toolbar {
+  position: static;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  box-shadow: none;
+}
+.assistant-fab--toolbar svg {
+  width: 20px;
+  height: 20px;
 }
 /* Контекстная панель и модалка не должны делить кнопки с помощником. */
 :global(
@@ -4039,6 +4134,7 @@ onBeforeUnmount(() => {
   background: var(--surface);
 }
 .assistant-drawer__mark {
+  --chat-avatar-size: 38px;
   display: grid;
   width: 38px;
   height: 38px;
@@ -4178,28 +4274,21 @@ onBeforeUnmount(() => {
   color: var(--accent);
 }
 .assistant-context-strip {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 2px 10px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel);
-  width: 100%;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+  padding: 2px 0;
   border: 0;
-  border-bottom: 1px solid var(--border);
-  color: var(--text);
-  text-align: left;
+  color: var(--muted);
+  background: transparent;
   cursor: pointer;
 }
-.assistant-context-strip > strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.assistant-context-strip:hover span {
+  color: var(--accent);
 }
-.assistant-context-strip > span,
-.assistant-context-strip > small {
-  color: var(--subtle);
-  font-size: 0.76rem;
+.assistant-context-strip svg {
+  flex: none;
 }
 .assistant-context-details {
   grid-column: 1 / -1;
@@ -4209,12 +4298,6 @@ onBeforeUnmount(() => {
   margin: 6px 0 0;
   font-size: 0.76rem;
   overflow-wrap: anywhere;
-}
-.assistant-context-strip > small {
-  grid-column: 2;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .assistant-conversation-title {
   display: flex;
@@ -4546,7 +4629,7 @@ onBeforeUnmount(() => {
   outline-offset: 2px;
 }
 @media (max-width: 900px) {
-  .assistant-fab {
+  .assistant-fab:not(.assistant-fab--toolbar) {
     right: 16px;
     bottom: calc(var(--mobile-tabs-height) + 14px);
   }
@@ -4741,5 +4824,59 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 0;
   box-shadow: none;
+}
+.assistant-overlay--routed .assistant-drawer__header {
+  flex: 0 0 auto;
+  min-height: 60px;
+  height: auto;
+  padding: 8px var(--page-frame-gutter);
+  gap: 8px;
+}
+.assistant-overlay--routed .assistant-conversation-title {
+  padding: 3px var(--page-frame-gutter);
+  min-height: 40px;
+  flex: none;
+}
+.assistant-overlay--routed .assistant-drawer__identity strong {
+  font-size: 1.05rem;
+}
+.assistant-overlay--routed .assistant-message {
+  padding: 8px 12px;
+}
+.assistant-overlay--routed .assistant-message--with-plan {
+  width: min(100%, 1180px);
+  padding: 0;
+  border: 0;
+}
+.assistant-overlay--routed .assistant-message__author {
+  --chat-avatar-size: 30px;
+}
+.assistant-overlay--routed .assistant-message > header {
+  justify-content: flex-start;
+  font-size: 0.83rem;
+}
+.assistant-overlay--routed .assistant-composer__debug {
+  min-height: 32px;
+  padding-inline: 5px;
+  cursor: pointer;
+}
+.assistant-overlay--routed .assistant-composer__debug:has(input:checked) {
+  color: var(--accent);
+}
+.assistant-overlay--routed .assistant-composer {
+  min-width: 0;
+  max-height: 48dvh;
+  overflow: auto;
+  padding: 8px var(--page-frame-gutter);
+}
+.assistant-overlay--routed .assistant-chat-log {
+  padding: 12px var(--page-frame-gutter);
+}
+@media (max-width: 720px) {
+  .assistant-overlay--routed .assistant-new-conversation,
+  .assistant-overlay--routed .assistant-drawer__header > .icon-button {
+    width: 40px;
+    height: 40px;
+  }
 }
 </style>

@@ -2,10 +2,40 @@ import { readAttachmentSet } from "@/shared/api/attachment-sets";
 import { requestSignal } from "@/shared/api/client";
 import { getAgent, getProject } from "@/shared/api/generated/openapi/sdk.gen";
 import type {
+  AssistantConversation,
   AttachmentSetItem,
   Workflow,
 } from "@/shared/api/generated/openapi/types.gen";
 import { unwrap } from "@/shared/api/problem";
+
+// В истории оставляем прежние варианты доступными через полную карточку.
+// Встроенная форма работает только с последним предложением текущего диалога.
+export function inlineLaunchRecipe(
+  conversation?: Pick<
+    AssistantConversation,
+    "ref" | "state" | "turns" | "projectRef"
+  >,
+) {
+  if (conversation?.state !== "ACTIVE") return;
+  const turn = [...conversation.turns].reverse().find((item) => item.plan);
+  const plan = turn?.plan;
+  if (
+    !plan ||
+    turn.role !== "ASSISTANT" ||
+    plan.conversationRef !== conversation.ref ||
+    !plan.projectRef ||
+    (conversation.projectRef && plan.projectRef !== conversation.projectRef) ||
+    plan.applied ||
+    plan.state === "APPLIED" ||
+    plan.state === "REJECTED" ||
+    plan.operations.length !== 1
+  )
+    return;
+  const launch = plan.operations[0];
+  return launch?.type === "LAUNCH_RUN" && launch.selected && launch.permitted
+    ? plan
+    : undefined;
+}
 
 interface LaunchRecipeScope {
   projectRef: string;

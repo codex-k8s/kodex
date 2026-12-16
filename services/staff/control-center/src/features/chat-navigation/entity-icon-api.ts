@@ -10,14 +10,7 @@ import type {
 import { mutateWithRetry } from "@/shared/api/mutation";
 import { versionedMutationHeaders } from "@/shared/api/versioned-mutation-headers";
 
-export function resourceIconPath(value?: string): string | undefined {
-  return value &&
-    /^\/api\/v1\/artifacts\/[A-Za-z0-9_-]{8,96}\/revisions\/[A-Za-z0-9_-]{8,96}\/content\?purpose=PREVIEW$/.test(
-      value,
-    )
-    ? value
-    : undefined;
-}
+export { resourceIconPath } from "@/shared/lib/avatar";
 
 export async function saveProjectIcon(
   project: Project,

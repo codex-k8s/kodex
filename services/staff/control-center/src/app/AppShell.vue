@@ -215,10 +215,42 @@ const pickedProject = computed(() =>
   pickerRef.value ? platform.projects[pickerRef.value] : undefined,
 );
 const sidebar = ref<HTMLElement>();
+const menuToggle = ref<HTMLButtonElement>();
+function dismissMenu() {
+  if (!mobileOpen.value) return;
+  mobileOpen.value = false;
+  menuToggle.value?.focus({ preventScroll: true });
+}
+function toggleMenu() {
+  if (mobileOpen.value) {
+    dismissMenu();
+    return;
+  }
+  mobileOpen.value = true;
+  void nextTick(() => {
+    sidebar.value
+      ?.querySelector<HTMLButtonElement>(
+        '.app-navigation-mode [aria-pressed="true"]',
+      )
+      ?.focus({ preventScroll: true });
+  });
+}
+function activateMenuLink(event: MouseEvent) {
+  if (
+    mobileOpen.value &&
+    event.target instanceof Element &&
+    event.target.closest("a[href]") &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    !event.altKey
+  )
+    dismissMenu();
+}
 const sidebarWidthMin = 264;
 const sidebarWidthMax = 448;
 const sidebarWidthStep = 12;
-const sidebarWidthDefault = 310;
+const sidebarWidthDefault = 348;
 function clampSidebarWidth(width: number): number {
   return Math.min(
     sidebarWidthMax,
@@ -348,6 +380,10 @@ watch(
       element.removeEventListener("keydown", finish);
     };
     const restore = () => {
+      if (element.querySelector('.chat-navigation [aria-current="page"]')) {
+        finish();
+        return;
+      }
       element.scrollTop = intended;
       if (element.scrollTop >= intended) finish();
     };
@@ -810,6 +846,12 @@ watch(
     if (chatRoute.value) {
       navigationMode.value = "chats";
       chatPath.value = path;
+      if (
+        chatProjectRef.value &&
+        projectRef.value &&
+        chatProjectRef.value !== projectRef.value
+      )
+        chatProjectRef.value = projectRef.value;
     } else {
       navigationMode.value = "platform";
       platformPath.value = path;
@@ -863,7 +905,7 @@ onBeforeUnmount(() => {
   <div
     class="app-shell"
     :style="{ '--sidebar-width': `${displayedSidebarWidth}px` }"
-    @keydown.esc="mobileOpen = false"
+    @keydown.esc="dismissMenu"
   >
     <a class="skip-link" href="#main-content">{{
       $t("common.skipToContent")
@@ -875,7 +917,8 @@ onBeforeUnmount(() => {
         :aria-label="$t('app.menu')"
         :aria-expanded="mobileOpen"
         aria-controls="primary-navigation"
-        @click="mobileOpen = !mobileOpen"
+        ref="menuToggle"
+        @click="toggleMenu"
       >
         <Menu :size="20" aria-hidden="true" />
       </button>
@@ -890,12 +933,13 @@ onBeforeUnmount(() => {
         </span>
         <span class="brand-name">{{ brandName }}</span>
       </RouterLink>
-      <div class="topbar-project-picker">
+      <div class="topbar-project-picker chat-pin-reveal">
         <ProjectPicker
           :key="pickerRef"
           :project="pickedProject"
           @select="changeProject"
         />
+        <div id="chat-project-pin" />
       </div>
       <div ref="searchRoot" class="global-search-wrap">
         <form
@@ -1040,11 +1084,12 @@ onBeforeUnmount(() => {
       class="sidebar-backdrop mobile-only"
       type="button"
       :aria-label="$t('common.close')"
-      @click="mobileOpen = false"
+      @click="dismissMenu"
     />
     <aside
       id="primary-navigation"
       ref="sidebar"
+      @click="activateMenuLink"
       class="sidebar"
       @scroll.passive="rememberSidebarScroll"
       :class="{ 'sidebar--open': mobileOpen }"
@@ -1172,7 +1217,7 @@ onBeforeUnmount(() => {
       :class="{ 'app-content--run-workspace': fullBleedRunWorkspace }"
     >
       <nav
-        v-if="!embeddedAssistant && !chatLaunch"
+        v-if="!chatRoute"
         class="breadcrumbs"
         :aria-label="$t('app.breadcrumbs')"
       >
@@ -1242,6 +1287,10 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .sidebar {
+  padding: 0 10px 12px;
+  border-top: 12px solid var(--panel);
+  scroll-padding-block: 54px 12px;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
   scrollbar-gutter: stable;
@@ -1280,11 +1329,46 @@ onBeforeUnmount(() => {
   }
 }
 .app-navigation-mode {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  flex: none;
+  background: var(--surface);
+  box-shadow:
+    0 -12px 0 12px var(--panel),
+    0 5px 0 2px var(--panel);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-bottom: 10px;
 }
 .app-navigation-mode > button {
   padding-inline: 5px;
+}
+.topbar-project-picker {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.topbar-project-picker > :first-child {
+  min-width: 0;
+  flex: 1;
+}
+#chat-project-pin:empty {
+  display: none;
+}
+@media (max-width: 900px) {
+  .app-navigation-mode,
+  .app-navigation-mode > button {
+    transition-property: background-color, color;
+  }
+  .sidebar:not(.sidebar--open) {
+    visibility: hidden;
+  }
+  .sidebar {
+    width: min(360px, 94vw);
+  }
+  .topbar-actions {
+    gap: 3px;
+  }
 }
 </style>

@@ -6,7 +6,19 @@ import { downloadBlob } from "@/shared/ui/download-blob";
 import { useServerMessage } from "@/shared/ui/server-message";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
-import { Bell, Bot, ListChecks, Sparkles, Workflow } from "@lucide/vue";
+import {
+  Bell,
+  Bot,
+  ListChecks,
+  Sparkles,
+  Workflow,
+  X,
+  UsersRound,
+  Maximize2,
+  RotateCw,
+  Square,
+  Plus,
+} from "@lucide/vue";
 import {
   type ComponentPublicInstance,
   computed,
@@ -42,6 +54,8 @@ import { validIntegrationConsent } from "@/features/workboard/integration-approv
 import type { IntegrationApprovalConsentSelection } from "@/shared/api/generated/openapi/types.gen";
 import IntegrationIntentPreview from "@/features/workboard/components/IntegrationIntentPreview.vue";
 import { canApproveIntegrationPreview } from "@/features/workboard/integration-effect-preview";
+import RunChatSessions from "@/features/runs/RunChatSessions.vue";
+import { useChatSessionLabel } from "@/shared/lib/chat-session-label";
 import RunActivityDrawer from "@/features/runs/RunActivityDrawer.vue";
 import RunGraphCanvas from "@/features/runs/RunGraphCanvas.vue";
 import RunTokenUsage from "@/features/runs/RunTokenUsage.vue";
@@ -78,7 +92,7 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import { AppProblem, asProblem } from "@/shared/api/problem";
 import { runPath } from "@/shared/routes";
-import { chatAgentAvatarLookup } from "@/shared/lib/avatar";
+import { chatAgentAvatarLookup, resourceIconPath } from "@/shared/lib/avatar";
 import { runListSummary } from "@/shared/ui/run-summary";
 import { idempotencyKey } from "@/shared/api/mutation";
 import { decodeRunChatReadingPosition } from "@/features/runs/run-activity";
@@ -422,6 +436,9 @@ const {
     return undefined;
   return { anchor, organizationRef, ownerKey, debug: chatDebug.value };
 });
+const chatTarget = computed(
+  () => logicalChat.value?.work.target ?? run.value?.target,
+);
 const relatedExecutions = computed(
   () =>
     logicalChat.value?.executions.map((execution) => ({
@@ -1292,18 +1309,18 @@ const retryWorkMode = computed(() => {
     : undefined;
 });
 const mentionCaret = ref<number>();
-const mentionDismissed = ref("");
+const mentionDismissed = ref(false);
 const mentionList = ref<HTMLElement>();
 const mentionMenuId = `chat-mentions-${useId()}`;
-const mentionToken = computed(() =>
-  JSON.stringify([turn.value, mentionCaret.value]),
-);
+watch([turn, mentionCaret, selectedChatSessionRef, activityVisible], () => {
+  mentionDismissed.value = false;
+});
 const mention = computed(() => {
   if (
     !activityVisible.value ||
     unresolvedGraphTarget.value ||
     selectedChatSessionRef.value ||
-    mentionDismissed.value === mentionToken.value
+    mentionDismissed.value
   )
     return null;
   const end = mentionCaret.value ?? turn.value.length;
@@ -1321,30 +1338,18 @@ const mentionCandidates = computed(() => {
   const pattern = mention.value;
   if (!pattern) return [];
   const query = pattern.query.toLocaleLowerCase();
-  return participants.value
-    .filter(
-      (session) =>
-        !chatRecipients.value.includes(session.sessionRef) &&
-        session.title.toLocaleLowerCase().includes(query),
-    )
-    .slice(0, 8);
+  return participants.value.filter(
+    (session) =>
+      !chatRecipients.value.includes(session.sessionRef) &&
+      recipientLabel(session).toLocaleLowerCase().includes(query),
+  );
 });
+const sessionLabel = useChatSessionLabel();
 function recipientLabel(session: {
   sessionRef: string;
   title: string;
 }): string {
-  const sameTitle = participants.value
-    .filter((entry) => entry.title === session.title)
-    .sort((left, right) => left.sessionRef.localeCompare(right.sessionRef));
-  if (sameTitle.length <= 1) return session.title;
-  const index = sameTitle.findIndex(
-    (entry) => entry.sessionRef === session.sessionRef,
-  );
-  if (index < 0) return session.title;
-  return translator.t("runs.delivery.sessionLabel", {
-    name: session.title,
-    index: index + 1,
-  });
+  return sessionLabel(session, participants.value);
 }
 const chatAvatarUrl = inject(chatAgentAvatarLookup, () => undefined);
 function recipientAvatar(agentRef?: string): string | undefined {
@@ -1370,7 +1375,7 @@ function mentionKey(event: KeyboardEvent): void {
   if (!mentionCandidates.value.length || event.isComposing) return;
   if (event.key === "Escape") {
     event.stopPropagation();
-    mentionDismissed.value = mentionToken.value;
+    mentionDismissed.value = true;
     return;
   }
   if (
@@ -1392,7 +1397,7 @@ function mentionListKey(event: KeyboardEvent): void {
   const index = options.findIndex((option) => option === event.target);
   if (event.key === "Escape") {
     event.stopPropagation();
-    mentionDismissed.value = mentionToken.value;
+    mentionDismissed.value = true;
     chatComposer.value?.focus();
   } else if (event.key === "Home" || event.key === "End") {
     event.preventDefault();
@@ -2229,9 +2234,59 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <PageFrame class="run-page" :title="runDisplayTitle" :subtitle="runSubtitle"
-    ><template #actions
-      ><div v-if="run" class="run-statuses">
+  <PageFrame
+    class="run-page"
+    :class="{ 'run-page--chat': fullChat }"
+    :title="runDisplayTitle"
+    :subtitle="fullChat ? undefined : runSubtitle"
+  >
+    <template v-if="fullChat && chatTarget" #avatar>
+      <ChatAvatar
+        :name="chatTarget.displayName"
+        :title="chatTarget.displayName"
+        :kind="
+          chatTarget.type === 'WORKFLOW'
+            ? 'workflow'
+            : chatTarget.type === 'SYSTEM_ASSISTANT'
+              ? 'kodex'
+              : 'agent'
+        "
+        :entity-ref="chatTarget.ref"
+        :image-url="
+          chatTarget.type === 'WORKFLOW'
+            ? resourceIconPath(
+                platform.workflows[chatTarget.ref]?.iconContentPath,
+              )
+            : recipientAvatar(chatTarget.ref)
+        "
+      />
+    </template>
+    <template #actions>
+      <template v-if="fullChat && run">
+        <StatusBadge
+          :state="
+            resultOutcomeState === 'OUTCOME_NEEDS_ATTENTION'
+              ? resultOutcomeState
+              : run.state
+          "
+          :label="queueMessage ? $t('states.QUEUED') : undefined"
+          :tone="
+            queueMessage
+              ? 'warning'
+              : run.state === 'RUNNING'
+                ? 'accent'
+                : undefined
+          "
+          :title="queueMessage ? runSubtitle : undefined"
+        />
+        <RunChatSessions
+          v-if="!unresolvedGraphTarget && !unresolvedSession"
+          :sessions="participants"
+          :selection="selectedChatSessionRef"
+          @select="selectActivitySession"
+        />
+      </template>
+      <div v-else-if="run" class="run-statuses">
         <span>
           <small>{{ $t("common.status") }}</small>
           <StatusBadge
@@ -2259,43 +2314,60 @@ onBeforeUnmount(() => {
         v-if="
           fullChat && continuationNotice?.action === 'START_NEW' && startAgain
         "
-        class="button button--ghost"
+        class="icon-button"
+        :aria-label="$t(startAgain.label)"
+        :title="$t(startAgain.label)"
         :to="startAgain.path"
       >
-        {{ $t(startAgain.label) }}
+        <Plus :size="18" aria-hidden="true" />
       </RouterLink>
-      <span v-if="run" class="run-connection" role="status">{{
-        $t(streamStatusKey)
-      }}</span>
+      <span
+        v-if="run && (!fullChat || streamState?.state === 'offline')"
+        class="run-connection"
+        role="status"
+        >{{ $t(streamStatusKey) }}</span
+      >
       <button
         v-if="run?.nextActions.includes('CANCEL')"
-        class="button button--danger"
+        :class="
+          fullChat ? 'icon-button run-chat-cancel' : 'button button--danger'
+        "
+        :aria-label="$t('runs.cancel')"
+        :title="$t('runs.cancel')"
         type="button"
         :disabled="busy"
         @click="command('CANCEL')"
       >
-        {{ $t("runs.cancel") }}</button
+        <Square v-if="fullChat" :size="16" aria-hidden="true" />
+        <template v-else>{{ $t("runs.cancel") }}</template></button
       ><button
         v-if="
           run?.state === 'FAILED' &&
           run.target.type !== 'SYSTEM_ASSISTANT' &&
           failedDiagnosticNodes.length > 0
         "
-        class="button"
+        :class="fullChat ? 'icon-button' : 'button'"
+        :aria-label="$t('runs.delegateDiagnostics')"
+        :title="$t('runs.delegateDiagnostics')"
         type="button"
         :disabled="busy"
         @click="delegateDiagnostics"
       >
         <Bot :size="16" aria-hidden="true" />
-        {{ $t("runs.delegateDiagnostics") }}</button
+        <template v-if="!fullChat">{{
+          $t("runs.delegateDiagnostics")
+        }}</template></button
       ><button
         v-if="run?.nextActions.includes('RETRY')"
-        class="button button--primary"
+        :class="fullChat ? 'icon-button' : 'button button--primary'"
+        :aria-label="$t('runs.retry')"
+        :title="$t('runs.retry')"
         type="button"
         :disabled="busy"
         @click="command('RETRY')"
       >
-        {{ $t("runs.retry") }}
+        <RotateCw v-if="fullChat" :size="16" aria-hidden="true" />
+        <template v-else>{{ $t("runs.retry") }}</template>
       </button></template
     ><AsyncState
       :loading="platform.runLoading[runRef] && !hasAuthoritativeSnapshot"
@@ -2522,6 +2594,7 @@ onBeforeUnmount(() => {
             fullChat
               ? { class: 'run-page-chat', 'aria-label': $t('runs.activityAll') }
               : {
+                  class: 'run-chat-modal',
                   size: 'xl',
                   title: activityNodeRef
                     ? $t('runs.activityForNode', {
@@ -2542,6 +2615,7 @@ onBeforeUnmount(() => {
             :other-executions="otherChatExecutions"
             :work-sessions="logicalChat?.work.sessions"
             :label-session="recipientLabel"
+            :external-session-filter="fullChat"
             :work-messages="workMessages.items.value"
             :command-busy="workMessages.busy.value"
             @cancel-message="workMessages.cancel($event)"
@@ -2661,6 +2735,11 @@ onBeforeUnmount(() => {
                   @caret="mentionCaret = $event"
                   @keydown="mentionKey"
                   :label="$t('runs.continueTask')"
+                  :placeholder="
+                    !selectedChatSessionRef && participants.length > 1
+                      ? $t('runs.chatPrompt', { mention: '@' })
+                      : $t('runs.chatDirectPrompt')
+                  "
                   :maxlength="8000"
                   send-type="submit"
                   :send-label="
@@ -2706,19 +2785,33 @@ onBeforeUnmount(() => {
                       "
                       class="run-chat-recipients"
                       :open="
-                        Boolean(selectedChatSessionRef || chatRecipients.length)
+                        Boolean(
+                          !selectedChatSessionRef && chatRecipients.length,
+                        )
                       "
                     >
                       <summary>
-                        {{
-                          selectedChatSessionRef || chatRecipients.length
-                            ? $t("runs.delivery.recipients", {
-                                count: addressedRecipients.length,
-                              })
-                            : $t("runs.delivery.everyone", {
-                                count: addressedRecipients.length,
-                              })
-                        }}
+                        <ChatAvatar
+                          v-if="selectedChatSessionRef && targetedChatSession"
+                          kind="agent"
+                          :entity-ref="targetedChatSession.agentRef"
+                          :name="targetedChatSession.title"
+                          :image-url="
+                            recipientAvatar(targetedChatSession.agentRef)
+                          "
+                        />
+                        <UsersRound v-else :size="16" aria-hidden="true" />
+                        <span>{{
+                          selectedChatSessionRef && targetedChatSession
+                            ? recipientLabel(targetedChatSession)
+                            : chatRecipients.length
+                              ? $t("runs.delivery.recipients", {
+                                  count: addressedRecipients.length,
+                                })
+                              : $t("runs.delivery.everyone", {
+                                  count: addressedRecipients.length,
+                                })
+                        }}</span>
                       </summary>
                       <p
                         v-if="defaultRecipientScope"
@@ -2733,6 +2826,8 @@ onBeforeUnmount(() => {
                           class="run-chat-recipient"
                         >
                           <ChatAvatar
+                            kind="agent"
+                            :entity-ref="session.agentRef"
                             :name="session.title"
                             :image-url="recipientAvatar(session.agentRef)"
                           />
@@ -2753,7 +2848,13 @@ onBeforeUnmount(() => {
                               !selectedChatSessionRef &&
                               chatRecipients.length > 1
                             "
-                            class="button button--ghost"
+                            class="icon-button"
+                            :aria-label="
+                              $t('runs.delivery.removeRecipient') +
+                              ' · ' +
+                              recipientLabel(session)
+                            "
+                            :title="$t('runs.delivery.removeRecipient')"
                             type="button"
                             @click="
                               chatRecipients = chatRecipients.filter(
@@ -2761,7 +2862,7 @@ onBeforeUnmount(() => {
                               )
                             "
                           >
-                            {{ $t("runs.delivery.removeRecipient") }}
+                            <X :size="14" aria-hidden="true" />
                           </button>
                         </li>
                       </ul>
@@ -2774,6 +2875,8 @@ onBeforeUnmount(() => {
                         {{ $t("runs.allSessions") }}
                       </button>
                     </details>
+                  </template>
+                  <template #suggestions>
                     <ul
                       v-if="mentionCandidates.length"
                       :id="mentionMenuId"
@@ -2787,15 +2890,19 @@ onBeforeUnmount(() => {
                         :key="candidate.sessionRef"
                       >
                         <button
-                          class="button button--ghost run-chat-recipient"
+                          class="run-chat-recipient"
+                          @mousedown.prevent
                           type="button"
                           @click="addRecipient(candidate.sessionRef)"
                         >
                           <ChatAvatar
+                            kind="agent"
+                            :entity-ref="candidate.agentRef"
                             :name="candidate.title"
                             :image-url="recipientAvatar(candidate.agentRef)"
                           />
-                          {{ recipientLabel(candidate) }}
+                          <span>{{ recipientLabel(candidate) }}</span>
+                          <small>{{ $t(`states.${candidate.state}`) }}</small>
                         </button>
                       </li>
                     </ul>
@@ -2889,11 +2996,13 @@ onBeforeUnmount(() => {
                   <template v-if="canDebug || !fullChat" #meta>
                     <button
                       v-if="!fullChat"
-                      class="button button--ghost"
+                      class="icon-button"
+                      :title="$t('runs.openFullChat')"
+                      :aria-label="$t('runs.openFullChat')"
                       type="button"
                       @click="openFullChat"
                     >
-                      {{ $t("runs.openFullChat") }}
+                      <Maximize2 :size="16" aria-hidden="true" />
                     </button>
                     <label v-if="canDebug" class="run-chat-debug">
                       <input v-model="debugMode" type="checkbox" />
@@ -3043,30 +3152,107 @@ onBeforeUnmount(() => {
 .run-page-chat :deep(.run-activity-drawer) {
   height: 100%;
 }
+
+.run-chat-recipients {
+  --chat-avatar-size: 24px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.81rem;
+}
+.run-chat-recipients > summary {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 30px;
+  gap: 7px;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  cursor: pointer;
+}
+.run-chat-recipients > summary > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.run-chat-recipients > summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+}
+.run-chat-recipients[open] > summary::after {
+  transform: translateY(2px) rotate(225deg);
+}
 .run-chat-recipients ul,
 .run-chat-mentions {
   display: grid;
   gap: 4px;
   margin: 4px 0;
   padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
   list-style: none;
 }
-.run-chat-mentions {
-  max-height: 12rem;
-  overflow: auto;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+.run-chat-recipients ul {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-height: 6rem;
 }
 .run-chat-recipient {
-  --chat-avatar-size: 24px;
   display: inline-flex;
+  min-width: 0;
   align-items: center;
   gap: 6px;
+  border: 0;
+  border-radius: 6px;
+  padding: 3px 6px;
+  background: var(--accent-soft);
+  color: var(--text);
   text-align: start;
+  overflow-wrap: anywhere;
+}
+.run-chat-mentions {
+  --chat-avatar-size: 32px;
+  max-height: clamp(5rem, 19dvh, 15rem);
+  margin: 0 0 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 -4px 14px rgb(0 0 0 / 6%);
+}
+.run-chat-mentions li {
+  min-width: 0;
 }
 .run-chat-mentions .run-chat-recipient {
   width: 100%;
+  min-height: 44px;
+  padding: 5px 8px;
+  gap: 10px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.run-chat-mentions .run-chat-recipient small {
+  margin-inline-start: auto;
+  color: var(--muted);
+}
+.run-chat-mentions .run-chat-recipient:hover,
+.run-chat-mentions .run-chat-recipient:focus-visible {
+  background: var(--accent-soft);
+}
+.run-chat-recipients > .button,
+.run-continuation :deep(.chat-composer__footer .button) {
+  padding: 4px 8px;
+  font-size: 0.81rem;
+}
+.run-continuation :deep(.chat-composer__attachment-status) {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
 }
 .run-chat-delivery-notice {
   margin: 0;
@@ -3124,6 +3310,101 @@ onBeforeUnmount(() => {
   flex: 1 0 480px;
   margin: 0 calc(var(--page-frame-gutter) * -1);
   overflow: hidden;
+}
+.run-page--chat {
+  container: run-chat-page / inline-size;
+}
+.run-page--chat :deep(.page-header),
+.run-chat-modal :deep(.modal__header) {
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.run-page--chat :deep(.page-header h1),
+.run-chat-modal :deep(.modal__header h2) {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  font-size: 1.14rem;
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.run-page--chat :deep(.page-header__actions) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.run-page--chat .run-chat-cancel {
+  color: var(--danger);
+}
+.run-page--chat .run-page-body {
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
+.run-page--chat .run-notices {
+  position: static;
+  flex: none;
+  width: 100%;
+  max-height: 22%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+  transform: none;
+}
+.run-page--chat .run-notices > * {
+  margin: 0;
+}
+.run-chat-modal :deep(.modal__body) {
+  display: flex;
+  padding: 0;
+  overflow: hidden;
+}
+.run-chat-modal :deep(.run-activity-drawer) {
+  height: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.run-chat-modal :deep(.modal) {
+  height: min(86dvh, 820px);
+}
+@container run-chat-page (max-width: 800px) {
+  .run-page--chat :deep(.page-header) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 5px 8px;
+    padding-bottom: 6px;
+  }
+  .run-page--chat :deep(.page-header__actions) {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    gap: 4px;
+  }
+  .run-page--chat :deep(.run-chat-sessions) {
+    flex: 1 1 8rem;
+  }
+  .run-page--chat :deep(.run-chat-sessions select) {
+    flex: 1;
+  }
+}
+@media (max-width: 520px) {
+  .run-chat-modal {
+    padding: 0;
+  }
+  .run-chat-modal :deep(.modal) {
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  .run-chat-modal :deep(.modal__header) {
+    padding: 8px 10px;
+  }
+  .run-page--chat :deep(.page-header h1) {
+    font-size: 1rem;
+  }
 }
 .run-notices {
   position: absolute;

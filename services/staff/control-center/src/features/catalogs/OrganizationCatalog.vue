@@ -15,6 +15,7 @@ import { asProblem, type AppProblem } from "@/shared/api/problem";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
+import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import AgentAvatar from "@/features/agents/catalog/AgentAvatar.vue";
 import { toAgentCatalogItem } from "@/features/agents/catalog/model";
 import { workflowLaunchReadiness } from "@/features/platform/workflow-launch";
@@ -357,10 +358,17 @@ onBeforeUnmount(() => {
               <div class="organization-catalog__identity">
                 <AgentAvatar
                   v-if="entry.agent"
-                  :initials="toAgentCatalogItem(entry.agent).initials"
+                  :entity-ref="entry.agent.ref"
                   :source="toAgentCatalogItem(entry.agent).avatarUrl"
-                  :tone="toAgentCatalogItem(entry.agent).avatarTone"
+                  :name="entry.agent.name"
                   size="compact"
+                />
+                <ChatAvatar
+                  v-else-if="entry.workflow"
+                  kind="workflow"
+                  :name="entry.workflow.name"
+                  :entity-ref="entry.workflow.ref"
+                  :image-url="entry.workflow.iconContentPath"
                 />
                 <EntityIcon v-else :kind="entityIconKind" />
                 <RouterLink :to="entryRoute(entry)" :title="entry.title">{{

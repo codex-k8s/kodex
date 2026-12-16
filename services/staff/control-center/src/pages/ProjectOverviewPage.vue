@@ -193,12 +193,9 @@ function refresh(): void {
       :subtitle="project?.purpose ?? $t('project.subtitle')"
       :eyebrow="$t('app.project')"
     >
-      <template
-        v-if="canCreateRun || canEditProject || project?.iconContentPath"
-        #actions
-      >
+      <template v-if="project" #actions>
         <ResourceIconEditor
-          v-if="project && !assistantForm"
+          v-if="projectReady && !assistantForm"
           :target="project"
         />
         <button

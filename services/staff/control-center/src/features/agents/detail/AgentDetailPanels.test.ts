@@ -31,6 +31,7 @@ const messages = {
       unavailable: "Недоступно",
       unknownStatus: "Неизвестно",
     },
+    avatarLibrary: { open: "Из библиотеки" },
     agents: {
       avatar: "Аватар",
       instructions: "Инструкции",
@@ -111,6 +112,7 @@ describe("agent detail panels", () => {
         roleDescription: "Работает с фактами",
       },
       roleName: "Аналитик",
+      agentRef: "agent_sales",
       avatarUrl: "/api/v1/artifacts/avatar/content",
       avatarAsset: {
         state: "UNAVAILABLE",
@@ -127,6 +129,10 @@ describe("agent detail panels", () => {
     expect(html).toContain('aria-label="Загрузить изображение"');
     expect(html).toContain("avatar_asset");
     expect(html).toContain("Операция не представлена API");
+    expect(html).toMatch(
+      /<button[^>]*disabled[^>]*aria-haspopup="dialog"[^>]*>[\s\S]*Из библиотеки/,
+    );
+    expect(html).toContain("data:image/svg+xml,");
     expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*Загрузить/);
   });
 
@@ -138,6 +144,7 @@ describe("agent detail panels", () => {
         roleDescription: "Работает с фактами",
       },
       roleName: "Аналитик",
+      agentRef: "agent_sales",
       avatarUrl: "/api/v1/artifacts/art_avatar01/content?purpose=PREVIEW",
       avatarAsset: { state: "AVAILABLE", code: "avatar_asset" },
       canEdit: true,
@@ -149,6 +156,10 @@ describe("agent detail panels", () => {
     const uploadButton = html.slice(
       html.lastIndexOf("<button", uploadLabelPosition),
       html.indexOf(">", html.lastIndexOf("<button", uploadLabelPosition)) + 1,
+    );
+    expect(html).toContain("Из библиотеки");
+    expect(html).toContain(
+      'src="/api/v1/artifacts/art_avatar01/content?purpose=PREVIEW"',
     );
     expect(uploadLabelPosition).toBeGreaterThan(0);
     expect(uploadButton).not.toContain("disabled");

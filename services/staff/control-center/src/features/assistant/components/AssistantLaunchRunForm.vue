@@ -39,6 +39,7 @@ const props = defineProps<{
   operation: EditablePlanOperation;
   projectRef?: string;
   disabled: boolean;
+  inline?: boolean;
 }>();
 const { locale, t } = useI18n();
 const fieldPrefix = `assistant-launch-${useId()}`;
@@ -305,187 +306,227 @@ const { load: loadPage, change: setWorkflowInput } =
 </script>
 
 <template>
-  <div class="assistant-launch-form">
-    <label class="field">
-      <span>{{ $t("assistant.planEditor.runTitle") }}</span>
-      <input
-        :value="stringParameter('title')"
-        :id="`${fieldPrefix}-title`"
-        :name="`${fieldPrefix}-title`"
-        maxlength="240"
-        :disabled="disabled"
-        @input="changed('title', ($event.target as HTMLInputElement).value)"
-      />
-    </label>
-    <label class="field">
-      <span>{{ $t("assistant.planEditor.runTargetType") }}</span>
-      <select
-        :value="targetType"
-        :id="`${fieldPrefix}-target-type`"
-        :name="`${fieldPrefix}-target-type`"
-        :disabled="disabled"
-        @change="setTargetType"
-      >
-        <option value="AGENT">{{ $t("assistant.planEditor.runAgent") }}</option>
-        <option value="WORKFLOW">
-          {{ $t("assistant.planEditor.runWorkflow") }}
-        </option>
-      </select>
-    </label>
-    <div class="field">
-      <span>{{ $t("assistant.planEditor.runTarget") }}</span>
-      <AsyncEntityPicker
-        :key="targetType"
-        :model-value="targetRef"
-        :selected="selectedOption"
-        :load-page="loadPage"
-        :context-key="`${projectRef}:${targetType}`"
-        :trigger-label="$t('assistant.planEditor.runTarget')"
-        :placeholder="$t('assistant.planEditor.runChooseTarget')"
-        :search-placeholder="$t('assistant.planEditor.runSearchTarget')"
-        :disabled="disabled || !projectRef || !targetType"
-        @update:model-value="setTargetRef"
-        @select="selectTarget"
-      />
-      <small v-if="targetProblem" class="field-error" role="alert">
-        {{ $t("assistant.planEditor.runTargetUnavailable") }}
-      </small>
-      <small
-        v-if="
-          !disabled &&
-          targetType === 'WORKFLOW' &&
-          ['UNPINNED', 'STALE'].includes(workflowPublication)
-        "
-        class="field-error"
-        role="status"
-      >
-        {{
-          $t(
-            workflowPublication === "STALE"
-              ? "assistant.planEditor.runPublicationChanged"
-              : "assistant.planEditor.runPublicationUnpinned",
-          )
-        }}
-      </small>
-      <small
-        v-if="selectedEnvironment && !selectedEnvironment.ready"
-        class="field-error"
-        role="status"
-      >
-        {{ $t("assistant.planEditor.runEnvironmentUnavailable") }}
-        {{ selectedEnvironment.name }}.
-        {{
-          selectedEnvironment.readinessBlockers
-            .map((code) => environmentReadinessMessage(code, t))
-            .join(" · ")
-        }}
-      </small>
-      <small v-else-if="environmentProblem" class="field-error" role="status">
-        {{ $t("assistant.planEditor.runEnvironmentCheckFailed") }}
-      </small>
-    </div>
-    <label class="field">
-      <span>{{ $t("assistant.planEditor.runTask") }}</span>
-      <textarea
-        :value="stringParameter('task')"
-        :id="`${fieldPrefix}-task`"
-        :name="`${fieldPrefix}-task`"
-        rows="5"
-        maxlength="32768"
-        :disabled="disabled"
-        @input="changed('task', ($event.target as HTMLTextAreaElement).value)"
-      />
-    </label>
-    <template v-if="workflow?.inputFields.length">
-      <strong>{{ $t("assistant.planEditor.runWorkflowInput") }}</strong>
-      <label
-        v-for="field in workflow.inputFields"
-        :key="field.key"
-        class="field"
-      >
-        <span>{{ field.label }}</span>
-        <select
-          v-if="field.valueType === 'SELECT'"
-          :value="rawInput[field.key] ?? ''"
-          :id="workflowInputName(field.key)"
-          :name="workflowInputName(field.key)"
-          :disabled="disabled"
-          @change="
-            setWorkflowInput(field, ($event.target as HTMLSelectElement).value)
-          "
+  <div
+    class="assistant-launch-form"
+    :class="{ 'assistant-launch-form--inline': inline }"
+  >
+    <div class="assistant-launch-fields">
+      <label class="field field--wide">
+        <span
+          >{{ $t("assistant.planEditor.runTitle")
+          }}<span aria-hidden="true" class="required-mark"> *</span></span
         >
-          <option value=""></option>
-          <option v-for="choice in field.options" :key="choice" :value="choice">
-            {{ choice }}
+        <input
+          :value="stringParameter('title')"
+          :id="`${fieldPrefix}-title`"
+          :name="`${fieldPrefix}-title`"
+          maxlength="240"
+          required
+          :disabled="disabled"
+          @input="changed('title', ($event.target as HTMLInputElement).value)"
+        />
+      </label>
+      <label class="field">
+        <span>{{ $t("assistant.planEditor.runTargetType") }}</span>
+        <select
+          :value="targetType"
+          :id="`${fieldPrefix}-target-type`"
+          :name="`${fieldPrefix}-target-type`"
+          :disabled="disabled"
+          @change="setTargetType"
+        >
+          <option value="AGENT">
+            {{ $t("assistant.planEditor.runAgent") }}
+          </option>
+          <option value="WORKFLOW">
+            {{ $t("assistant.planEditor.runWorkflow") }}
           </option>
         </select>
-        <input
-          v-else-if="field.valueType === 'BOOLEAN'"
-          :id="workflowInputName(field.key)"
-          :name="workflowInputName(field.key)"
-          type="checkbox"
-          :checked="rawInput[field.key] === 'true'"
-          :disabled="disabled"
-          @change="
-            setWorkflowInput(
-              field,
-              ($event.target as HTMLInputElement).checked ? 'true' : 'false',
-            )
-          "
+      </label>
+      <div class="field">
+        <span>{{ $t("assistant.planEditor.runTarget") }}</span>
+        <AsyncEntityPicker
+          :key="targetType"
+          :model-value="targetRef"
+          :selected="selectedOption"
+          :load-page="loadPage"
+          :context-key="`${projectRef}:${targetType}`"
+          :trigger-label="$t('assistant.planEditor.runTarget')"
+          :placeholder="$t('assistant.planEditor.runChooseTarget')"
+          :search-placeholder="$t('assistant.planEditor.runSearchTarget')"
+          :disabled="disabled || !projectRef || !targetType"
+          @update:model-value="setTargetRef"
+          @select="selectTarget"
         />
+        <small v-if="targetProblem" class="field-error" role="alert">
+          {{ $t("assistant.planEditor.runTargetUnavailable") }}
+        </small>
+        <small
+          v-if="
+            !disabled &&
+            targetType === 'WORKFLOW' &&
+            ['UNPINNED', 'STALE'].includes(workflowPublication)
+          "
+          class="field-error"
+          role="status"
+        >
+          {{
+            $t(
+              workflowPublication === "STALE"
+                ? "assistant.planEditor.runPublicationChanged"
+                : "assistant.planEditor.runPublicationUnpinned",
+            )
+          }}
+        </small>
+        <small
+          v-if="selectedEnvironment && !selectedEnvironment.ready"
+          class="field-error"
+          role="status"
+        >
+          {{ $t("assistant.planEditor.runEnvironmentUnavailable") }}
+          {{ selectedEnvironment.name }}.
+          {{
+            selectedEnvironment.readinessBlockers
+              .map((code) => environmentReadinessMessage(code, t))
+              .join(" · ")
+          }}
+        </small>
+        <small v-else-if="environmentProblem" class="field-error" role="status">
+          {{ $t("assistant.planEditor.runEnvironmentCheckFailed") }}
+        </small>
+      </div>
+      <label class="field field--wide">
+        <span
+          >{{ $t("assistant.planEditor.runTask")
+          }}<span aria-hidden="true" class="required-mark"> *</span></span
+        >
         <textarea
-          v-else-if="field.valueType === 'LONG_TEXT'"
-          :value="rawInput[field.key] ?? ''"
-          :id="workflowInputName(field.key)"
-          :name="workflowInputName(field.key)"
-          rows="4"
+          :value="stringParameter('task')"
+          :id="`${fieldPrefix}-task`"
+          :name="`${fieldPrefix}-task`"
+          :rows="inline ? 2 : 5"
+          required
           maxlength="32768"
           :disabled="disabled"
-          @input="
-            setWorkflowInput(
-              field,
-              ($event.target as HTMLTextAreaElement).value,
-            )
-          "
+          @input="changed('task', ($event.target as HTMLTextAreaElement).value)"
         />
-        <input
-          v-else
-          :value="rawInput[field.key] ?? ''"
-          :id="workflowInputName(field.key)"
-          :name="workflowInputName(field.key)"
-          :type="
-            field.valueType === 'NUMBER'
-              ? 'number'
-              : field.valueType === 'DATE'
-                ? 'date'
-                : 'text'
-          "
-          :maxlength="field.valueType === 'TEXT' ? 4000 : undefined"
-          :required="field.required"
-          :disabled="disabled"
-          @input="
-            setWorkflowInput(field, ($event.target as HTMLInputElement).value)
-          "
-        />
-        <small v-if="field.description">{{ field.description }}</small>
-        <small v-if="inputProblems[field.key]" class="field-error">
-          {{ $t("assistant.planEditor.runInputInvalid") }}
-        </small>
       </label>
-      <p v-if="inputProblems.unknown" class="field-error" role="alert">
-        {{ $t("assistant.planEditor.runUnknownInput") }}
-      </p>
-    </template>
-    <details
-      v-if="
-        targetType === 'AGENT' &&
-        inputObject() &&
-        Object.keys(inputObject() ?? {}).length
-      "
-    >
-      <summary>{{ $t("assistant.planEditor.runAdditionalInput") }}</summary>
-      <SafeStructuredData :value="inputObject() ?? {}" literal />
-    </details>
+      <template v-if="workflow?.inputFields.length">
+        <strong v-if="!inline">{{
+          $t("assistant.planEditor.runWorkflowInput")
+        }}</strong>
+        <label
+          v-for="field in workflow.inputFields"
+          :key="field.key"
+          class="field"
+          :class="{
+            'field--wide': field.valueType === 'LONG_TEXT',
+            'field--boolean': field.valueType === 'BOOLEAN',
+          }"
+        >
+          <span
+            >{{ field.label
+            }}<span
+              v-if="field.required && field.valueType !== 'BOOLEAN'"
+              class="required-mark"
+              aria-hidden="true"
+            >
+              *</span
+            ></span
+          >
+          <select
+            v-if="field.valueType === 'SELECT'"
+            :required="field.required"
+            :value="rawInput[field.key] ?? ''"
+            :id="workflowInputName(field.key)"
+            :name="workflowInputName(field.key)"
+            :disabled="disabled"
+            @change="
+              setWorkflowInput(
+                field,
+                ($event.target as HTMLSelectElement).value,
+              )
+            "
+          >
+            <option value=""></option>
+            <option
+              v-for="choice in field.options"
+              :key="choice"
+              :value="choice"
+            >
+              {{ choice }}
+            </option>
+          </select>
+          <input
+            v-else-if="field.valueType === 'BOOLEAN'"
+            :id="workflowInputName(field.key)"
+            :name="workflowInputName(field.key)"
+            type="checkbox"
+            :checked="rawInput[field.key] === 'true'"
+            :disabled="disabled"
+            @change="
+              setWorkflowInput(
+                field,
+                ($event.target as HTMLInputElement).checked ? 'true' : 'false',
+              )
+            "
+          />
+          <textarea
+            v-else-if="field.valueType === 'LONG_TEXT'"
+            :value="rawInput[field.key] ?? ''"
+            :id="workflowInputName(field.key)"
+            :name="workflowInputName(field.key)"
+            :rows="inline ? 2 : 4"
+            :required="field.required"
+            maxlength="32768"
+            :disabled="disabled"
+            @input="
+              setWorkflowInput(
+                field,
+                ($event.target as HTMLTextAreaElement).value,
+              )
+            "
+          />
+          <input
+            v-else
+            :value="rawInput[field.key] ?? ''"
+            :id="workflowInputName(field.key)"
+            :name="workflowInputName(field.key)"
+            :type="
+              field.valueType === 'NUMBER'
+                ? 'number'
+                : field.valueType === 'DATE'
+                  ? 'date'
+                  : 'text'
+            "
+            :maxlength="field.valueType === 'TEXT' ? 4000 : undefined"
+            :step="field.valueType === 'NUMBER' ? 'any' : undefined"
+            :required="field.required"
+            :disabled="disabled"
+            @input="
+              setWorkflowInput(field, ($event.target as HTMLInputElement).value)
+            "
+          />
+          <small v-if="field.description">{{ field.description }}</small>
+          <small v-if="inputProblems[field.key]" class="field-error">
+            {{ $t("assistant.planEditor.runInputInvalid") }}
+          </small>
+        </label>
+        <p v-if="inputProblems.unknown" class="field-error" role="alert">
+          {{ $t("assistant.planEditor.runUnknownInput") }}
+        </p>
+      </template>
+      <details
+        v-if="
+          targetType === 'AGENT' &&
+          inputObject() &&
+          Object.keys(inputObject() ?? {}).length
+        "
+      >
+        <summary>{{ $t("assistant.planEditor.runAdditionalInput") }}</summary>
+        <SafeStructuredData :value="inputObject() ?? {}" literal />
+      </details>
+    </div>
     <aside
       v-if="projectRef && targetType"
       class="panel assistant-launch-summary"
@@ -514,6 +555,10 @@ const { load: loadPage, change: setWorkflowInput } =
               $t(recipeLoading ? "common.loading" : "common.noData")
             }}
           </dd>
+        </div>
+        <div v-if="stringParameter('title').trim()">
+          <dt>{{ $t("runs.runTitle") }}</dt>
+          <dd>{{ stringParameter("title") }}</dd>
         </div>
         <div v-if="stringParameter('task').trim()">
           <dt>{{ $t("runs.task") }}</dt>
@@ -555,14 +600,15 @@ const { load: loadPage, change: setWorkflowInput } =
     <p v-if="!valid" class="field-error" role="status">
       {{ $t("assistant.planEditor.runNotReady") }}
     </p>
-    <p class="assistant-plan-friendly__hint">
+    <p v-if="!inline" class="assistant-plan-friendly__hint">
       {{ $t("assistant.planEditor.runNextSteps") }}
     </p>
   </div>
 </template>
 
 <style scoped>
-.assistant-launch-form {
+.assistant-launch-form,
+.assistant-launch-fields {
   display: grid;
   gap: 12px;
   min-width: 0;
@@ -573,7 +619,7 @@ const { load: loadPage, change: setWorkflowInput } =
 }
 .assistant-launch-summary dl > div {
   display: grid;
-  grid-template-columns: minmax(7rem, 0.6fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 35%) minmax(0, 1fr);
   gap: 8px;
 }
 .assistant-launch-summary dt {
@@ -593,5 +639,62 @@ const { load: loadPage, change: setWorkflowInput } =
 }
 .assistant-launch-form details {
   min-width: 0;
+}
+.assistant-launch-form--inline {
+  align-items: start;
+}
+.assistant-launch-form--inline .assistant-launch-fields {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.assistant-launch-fields .field--wide,
+.assistant-launch-form > p {
+  grid-column: 1 / -1;
+}
+.assistant-launch-fields .field--boolean {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: center;
+}
+.assistant-launch-fields .field--boolean input {
+  order: -1;
+  width: 18px;
+  min-height: 18px;
+  accent-color: var(--accent);
+}
+.assistant-launch-fields .field--boolean small {
+  flex: 1 1 100%;
+}
+.assistant-launch-fields .required-mark {
+  color: var(--danger);
+}
+.assistant-launch-summary h3,
+.assistant-launch-summary dl {
+  margin: 0;
+}
+.assistant-launch-summary h3 {
+  font-size: 0.94rem;
+}
+.assistant-launch-summary dl {
+  margin-top: 10px;
+  font-size: 0.85rem;
+}
+.assistant-launch-summary dl > div {
+  padding-top: 7px;
+  border-top: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
+}
+.assistant-launch-form--inline .assistant-launch-summary {
+  min-width: 0;
+}
+@container recipe (min-width: 760px) {
+  .assistant-launch-form--inline {
+    grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
+  }
+  .assistant-launch-form--inline .assistant-launch-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>

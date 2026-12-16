@@ -1,17 +1,9 @@
 <script setup lang="ts">
 import type { Agent } from "@/shared/api/generated/openapi/types.gen";
+import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
 defineProps<{ agents: readonly Agent[] }>();
-
-function initials(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part.slice(0, 1).toLocaleUpperCase())
-    .join("");
-}
 </script>
 
 <template>
@@ -26,10 +18,13 @@ function initials(name: string): string {
         class="project-agent-list__item"
         :to="`/projects/${encodeURIComponent(agent.projectRef)}/agents/${encodeURIComponent(agent.ref)}`"
       >
-        <span class="project-agent-list__avatar" aria-hidden="true">
-          <img v-if="agent.avatarUrl" :src="agent.avatarUrl" alt="" />
-          <span v-else>{{ initials(agent.name) }}</span>
-        </span>
+        <ChatAvatar
+          class="project-agent-list__avatar"
+          kind="agent"
+          :name="agent.name"
+          :entity-ref="agent.ref"
+          :image-url="agent.avatar?.contentPath ?? agent.avatarUrl"
+        />
         <span class="project-agent-list__copy">
           <strong>{{ agent.name }}</strong>
           <small>{{ agent.purpose || agent.roleDescription }}</small>
@@ -68,21 +63,7 @@ function initials(name: string): string {
   text-decoration: none;
 }
 .project-agent-list__avatar {
-  display: grid;
-  width: 42px;
-  height: 42px;
-  place-items: center;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  font-weight: 700;
-}
-.project-agent-list__avatar img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+  --chat-avatar-size: 42px;
 }
 .project-agent-list__copy {
   display: grid;

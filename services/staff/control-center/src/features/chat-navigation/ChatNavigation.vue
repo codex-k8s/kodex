@@ -29,7 +29,12 @@ import {
   useTabValue,
 } from "@/shared/lib/tab-state";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
-import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
+import { useRoute } from "vue-router";
+import {
+  sessionNumber,
+  useChatSessionLabel,
+} from "@/shared/lib/chat-session-label";
+import { provideChatSelection } from "./selection";
 import AssistantChatBranch from "./AssistantChatBranch.vue";
 import ChatNavRow from "./ChatNavRow.vue";
 import { resourceIconPath } from "./entity-icon-api";
@@ -48,6 +53,10 @@ import { pinKey, useChatPins } from "./pins";
 const props = defineProps<{ owner: string; projectRef?: string }>();
 const emit = defineEmits<{ selectProject: [ref: string] }>();
 const { t } = useI18n();
+const route = useRoute();
+const sessionLabel = useChatSessionLabel();
+provideChatSelection();
+const navigation = ref<HTMLElement>();
 const platform = usePlatformStore();
 const owner = () => props.owner;
 const expanded = useTabValue(
@@ -188,6 +197,15 @@ watch(
   { flush: "sync" },
 );
 onBeforeUnmount(clearProjectWorks);
+watch(page, (pins) => {
+  for (const pin of pins?.items ?? []) {
+    if (
+      pin.projectRef &&
+      ["WORK", "SESSION", "WORK_SESSIONS"].includes(pin.kind)
+    )
+      ensureProjectWorks(pin.projectRef);
+  }
+});
 const unavailableProject = ref(false);
 const { items, cursor, loading, problem, load } = useChatTreePage(
   () => (owner() ? JSON.stringify([owner(), props.projectRef]) : ""),
@@ -232,11 +250,6 @@ const projects = computed(() =>
       title: project.name,
     }))
     .sort((left, right) => compareLastUse(lastUsed.value, left, right)),
-);
-const selectedProjectIcon = computed(() =>
-  props.projectRef
-    ? resourceIconPath(projects.value[0]?.iconContentPath)
-    : undefined,
 );
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch(
@@ -313,18 +326,54 @@ function pinnedPath(pin: ChatPin): string | undefined {
     );
   return undefined;
 }
+function pinWork(pin: ChatPin) {
+  if (!pin.projectRef) return;
+  return projectWorkCatalogs
+    .get(pin.projectRef)
+    ?.catalog.items.value.find(
+      (work) => work.rootRunRef === (pin.workRef ?? pin.ref),
+    );
+}
 function pinTitle(pin: ChatPin): string {
   if (pin.kind === "WORK_SESSIONS")
     return t("chatNavigation.sessionBranch", { work: pin.title });
+  if (pin.kind === "SESSION") {
+    const work = pinWork(pin);
+    const child = work?.sessions.find((item) => item.sessionRef === pin.ref);
+    if (work && child) return sessionLabel(child, work.sessions);
+  }
   const section = chatSections.find(
     (category) => branchKinds[category] === pin.kind,
   );
-  return section
-    ? t("chatNavigation.projectBranch", {
-        project: pin.title,
-        section: t(`chatNavigation.${section}`),
-      })
-    : pin.title;
+  return section ? t(`chatNavigation.${section}`) : pin.title;
+}
+function pinSessionNumber(pin: ChatPin) {
+  if (pin.kind !== "SESSION") return;
+  const work = pinWork(pin);
+  const child = work?.sessions.find((item) => item.sessionRef === pin.ref);
+  if (work && child) return sessionNumber(child, work.sessions);
+}
+function pinAvatar(pin: ChatPin) {
+  if (pin.kind === "PROJECT")
+    return { kind: "project" as const, entityRef: pin.ref };
+  const work = pinWork(pin);
+  if (pin.kind === "SESSION")
+    return {
+      kind: "agent" as const,
+      entityRef:
+        work?.sessions.find((item) => item.sessionRef === pin.ref)?.agentRef ??
+        pin.ref,
+    };
+  const target = work?.target ?? platform.runs[pin.ref]?.target;
+  return {
+    kind:
+      pin.kind === "WORKFLOW" || target?.type === "WORKFLOW"
+        ? ("workflow" as const)
+        : target?.type === "SYSTEM_ASSISTANT"
+          ? ("kodex" as const)
+          : ("agent" as const),
+    entityRef: target?.ref ?? pin.ref,
+  };
 }
 const sectionIcons = {
   agents: "AGENT",
@@ -354,10 +403,7 @@ function pinImage(pin: ChatPin): string | undefined {
     return resourceIconPath(platform.workflows[pin.ref]?.iconContentPath);
   if (!pin.projectRef || (pin.kind !== "WORK" && pin.kind !== "SESSION"))
     return;
-  const workRef = pin.kind === "WORK" ? pin.ref : pin.workRef;
-  const work = projectWorkCatalogs
-    .get(pin.projectRef)
-    ?.catalog.items.value.find((candidate) => candidate.rootRunRef === workRef);
+  const work = pinWork(pin);
   if (pin.kind === "SESSION")
     return agentImage(
       work?.sessions.find((session) => session.sessionRef === pin.ref)
@@ -368,6 +414,84 @@ function pinImage(pin: ChatPin): string | undefined {
     ? resourceIconPath(platform.workflows[target.ref]?.iconContentPath)
     : agentImage(target?.ref);
 }
+function sectionOpen(section: ChatSection): boolean {
+  return expanded.value[sectionKey(section)] ?? Boolean(props.projectRef);
+}
+// Число сотрудников проекта не включает отдельный профиль помощника.
+// Убираем пустую ветку только после ответа обоих каталогов.
+const emptyBranches = ref<Record<string, boolean>>({});
+watch([owner, () => props.projectRef], () => {
+  emptyBranches.value = {};
+  revealBranch.value = undefined;
+});
+function available(project: Project, section: ChatSection) {
+  if (section === "runs")
+    return (projectWorkCatalogs.get(project.ref)?.catalog.total.value ?? 1) > 0;
+  if (
+    section === "workflows" &&
+    project.workflowCount === 0 &&
+    project.ref !== currentProject.value
+  )
+    return false;
+  return !emptyBranches.value[pinKey(branchIdentity(project.ref, section))];
+}
+const currentProject = computed(() =>
+  typeof route.params.projectRef === "string" ? route.params.projectRef : "",
+);
+const currentSection = computed<ChatSection | undefined>(() => {
+  if (route.name === "chat-project-assistant") return "agents";
+  if (route.name === "new-run")
+    return route.query.targetType === "WORKFLOW" ? "workflows" : "agents";
+  if (route.params.runRef) return "runs";
+  return undefined;
+});
+watch(
+  [owner, () => props.projectRef, () => route.fullPath],
+  () => {
+    const project = currentProject.value;
+    const section = currentSection.value;
+    if (
+      !owner() ||
+      !section ||
+      !project ||
+      (props.projectRef && project !== props.projectRef)
+    )
+      return;
+    setExpanded(sectionKey(section), true);
+    if (!props.projectRef)
+      setExpanded(pinKey(branchIdentity(project, section)), true);
+    if (typeof route.params.runRef === "string" && route.query.sessionRef)
+      setExpanded(chatNodeKey("WORK", route.params.runRef), true);
+    if (typeof route.query.targetRef === "string")
+      setExpanded(
+        chatNodeKey(
+          section === "workflows" ? "WORKFLOW" : "AGENT",
+          route.query.targetRef,
+        ),
+        true,
+      );
+  },
+  { immediate: true },
+);
+watch([projects, currentProject, cursor, loading, problem], () => {
+  if (
+    !props.projectRef &&
+    currentProject.value &&
+    cursor.value &&
+    !problem.value &&
+    !loading.value &&
+    !projects.value.some((item) => item.ref === currentProject.value)
+  )
+    void load(true);
+});
+const revealBranch = ref<string>();
+function showSection(section: ChatSection) {
+  void nextTick(() => {
+    navigation.value
+      ?.querySelector<HTMLElement>('[data-section="' + section + '"]')
+      ?.scrollIntoView({ block: "start" });
+  });
+}
 function openPin(pin: ChatPin): void {
   const section = chatSections.find(
     (category) => branchKinds[category] === pin.kind,
@@ -375,14 +499,20 @@ function openPin(pin: ChatPin): void {
   if (section) {
     setExpanded(sectionKey(section, pin.ref), true);
     emit("selectProject", pin.ref);
-  } else if (pin.kind === "PROJECT") emit("selectProject", pin.ref);
-  else if (pin.kind === "WORK_SESSIONS") {
+    showSection(section);
+  } else if (pin.kind === "PROJECT") {
+    setExpanded(sectionKey("agents", pin.ref), true);
+    emit("selectProject", pin.ref);
+    showSection("agents");
+  } else if (pin.kind === "WORK_SESSIONS") {
     setExpanded(sectionKey("runs", pin.projectRef), true);
     if (pin.projectRef) {
       setExpanded(pinKey(branchIdentity(pin.projectRef, "runs")), true);
       emit("selectProject", pin.projectRef);
     }
     setExpanded(chatNodeKey("WORK", pin.ref), true);
+    revealBranch.value = pin.ref;
+    showSection("runs");
   } else if (
     pin.projectRef &&
     (pin.kind === "AGENT" || pin.kind === "WORKFLOW")
@@ -397,10 +527,32 @@ function openPin(pin: ChatPin): void {
   }
   useNode(pinKey(pin), pin.projectRef);
 }
+watch(
+  [
+    revealBranch,
+    () => projectWorkCatalogs.get(props.projectRef ?? "")?.catalog.items.value,
+    projects,
+  ],
+  () => {
+    if (!revealBranch.value) return;
+    const row = Array.from(
+      navigation.value?.querySelectorAll<HTMLElement>("[data-work]") ?? [],
+    ).find((element) => element.dataset.work === revealBranch.value);
+    if (row) {
+      row.scrollIntoView({ block: "start" });
+      revealBranch.value = undefined;
+    }
+  },
+  { flush: "post" },
+);
 </script>
 
 <template>
-  <nav class="chat-navigation" :aria-label="$t('chatNavigation.chats')">
+  <nav
+    ref="navigation"
+    class="chat-navigation"
+    :aria-label="$t('chatNavigation.chats')"
+  >
     <AssistantChatBranch
       scope="SYSTEM"
       :entry-title="$t('chatNavigation.kodex')"
@@ -410,6 +562,7 @@ function openPin(pin: ChatPin): void {
     <ChatNavRow
       :title="$t('chatNavigation.pinned')"
       group-icon="PINNED"
+      heading
       :expanded="page?.items.length ? (expanded.pinned ?? true) : undefined"
       @expand="setExpanded('pinned', !(expanded.pinned ?? true))"
     />
@@ -447,8 +600,17 @@ function openPin(pin: ChatPin): void {
         @drop="completePinDrop($event, pin)"
       >
         <ChatNavRow
-          :title="pinTitle(pin)"
-          :extra="pin.projectName !== pin.title ? pin.projectName : undefined"
+          :title="pin.kind === 'SESSION' ? pin.title : pinTitle(pin)"
+          :session-number="pinSessionNumber(pin)"
+          :priority="0"
+          v-bind="pinAvatar(pin)"
+          :extra="
+            pinGroupIcon(pin)
+              ? (pin.projectName ?? pin.title)
+              : pin.projectName !== pin.title
+                ? pin.projectName
+                : undefined
+          "
           :path="pinnedPath(pin)"
           :group-icon="pinGroupIcon(pin)"
           :image="pinImage(pin)"
@@ -481,21 +643,14 @@ function openPin(pin: ChatPin): void {
         </ChatNavRow>
       </div>
     </div>
-    <div
-      v-if="projectRef && projects[0]"
-      class="chat-navigation__project chat-pin-reveal"
-    >
-      <ChatAvatar :name="projects[0].name" :image-url="selectedProjectIcon" />
-      <span class="chat-navigation__project-name" :title="projects[0].name">{{
-        projects[0].name
-      }}</span>
+    <Teleport to="#chat-project-pin" v-if="projectRef && projects[0]">
       <ChatPinButton
         :title="projects[0].name"
         :pinned="pinned.has(pinKey(projectIdentity(projects[0])))"
         :disabled="pinDisabled"
         @toggle="toggle(projectIdentity(projects[0]))"
       />
-    </div>
+    </Teleport>
     <p v-if="unavailableProject && !projectRef" role="status">
       {{ $t("chatNavigation.projectUnavailable") }}
     </p>
@@ -507,13 +662,10 @@ function openPin(pin: ChatPin): void {
       <ChatNavRow
         :title="$t(`chatNavigation.${section}`)"
         :group-icon="sectionIcons[section]"
-        :expanded="expanded[sectionKey(section)] ?? true"
-        @expand="
-          setExpanded(
-            sectionKey(section),
-            !(expanded[sectionKey(section)] ?? true),
-          )
-        "
+        heading
+        :data-section="section"
+        :expanded="projects.length ? sectionOpen(section) : undefined"
+        @expand="setExpanded(sectionKey(section), !sectionOpen(section))"
       >
         <ChatPinButton
           v-if="projectRef && projects[0]"
@@ -523,17 +675,28 @@ function openPin(pin: ChatPin): void {
           @toggle="toggle(branchIdentity(projectRef, section))"
         />
       </ChatNavRow>
-      <div
-        v-if="expanded[sectionKey(section)] ?? true"
-        class="chat-navigation__group"
-      >
-        <p v-if="!projects.length && !loading && !problem">
+      <div v-if="sectionOpen(section)" class="chat-navigation__group">
+        <p
+          v-if="
+            !projectRef &&
+            !projects.some((p) => available(p, section)) &&
+            !loading &&
+            !problem
+          "
+        >
           {{ $t("common.empty") }}
         </p>
-        <div v-for="project in projects" :key="project.ref">
+        <div
+          v-for="project in projects"
+          v-show="projectRef || available(project, section)"
+          :key="project.ref"
+          class="chat-tree-branch"
+        >
           <ChatNavRow
             v-if="!projectRef"
             :title="project.name"
+            kind="project"
+            :entity-ref="project.ref"
             :image="resourceIconPath(project.iconContentPath)"
             :expanded="
               Boolean(expanded[pinKey(branchIdentity(project.ref, section))])
@@ -572,7 +735,12 @@ function openPin(pin: ChatPin): void {
             :pinned="pinned"
             :pin-disabled="pinDisabled"
             :work-catalog="projectWorkCatalogs.get(project.ref)?.catalog"
+            :reveal-work="revealBranch"
             @load-works="ensureProjectWorks(project.ref)"
+            @empty="
+              emptyBranches[pinKey(branchIdentity(project.ref, section))] =
+                $event
+            "
             @expand="setExpanded"
             @open="useNode($event, project.ref)"
             @read="markRead"
@@ -598,32 +766,26 @@ function openPin(pin: ChatPin): void {
   min-width: 0;
   padding-bottom: 12px;
 }
-.chat-navigation__group {
-  margin-inline-start: 10px;
-  padding-inline-start: 4px;
-  border-inline-start: 1px solid var(--hairline);
+.chat-navigation {
+  --tree-step: 16px;
+  flex: none;
 }
-.chat-navigation__project {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  margin: 5px 0;
-  padding-inline-start: 7px;
-  --chat-avatar-size: 30px;
-  color: var(--muted);
-  font-size: 0.79rem;
+.chat-navigation :deep(.chat-navigation__group) {
+  margin-inline-start: 11px;
+  padding-inline-start: calc(var(--tree-step) - 12px);
+  border-inline-start: 1px solid var(--border);
 }
-.chat-navigation__project-name {
-  flex: 1 1 auto;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+.chat-navigation
+  :deep(
+    .chat-tree-branch:has([aria-current])
+      > .chat-nav-row:not(.chat-nav-row--active)
+  ) {
+  color: var(--accent-strong);
 }
 .chat-navigation__drag {
   flex: 0 0 24px;
   width: 24px;
+  min-width: 0;
   min-height: 34px;
   padding: 0;
   color: var(--muted);

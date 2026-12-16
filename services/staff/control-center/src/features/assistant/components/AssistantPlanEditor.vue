@@ -11,6 +11,8 @@ import {
   Check,
   ChevronDown,
   Maximize2,
+  Play,
+  Pencil,
   Save,
   Trash2,
 } from "@lucide/vue";
@@ -103,6 +105,7 @@ const props = defineProps<{
   problem?: AppProblem;
   canRequestChanges?: boolean;
   variant?: number;
+  inline?: boolean;
 }>();
 const emit = defineEmits<{
   close: [];
@@ -110,7 +113,7 @@ const emit = defineEmits<{
   validate: [];
   apply: [];
   reject: [];
-  requestChanges: [];
+  requestChanges: [note?: string];
   prepareSecret: [suggestion: AssistantSecretSuggestion];
 }>();
 const { t } = useI18n();
@@ -486,7 +489,11 @@ type EditorTarget =
     };
 const editorTarget = ref<EditorTarget>();
 
+const adjusting = ref(false);
+const changeNote = ref("");
 function resetDraft(): void {
+  adjusting.value = false;
+  changeNote.value = "";
   footerActionsOpen.value = false;
   grantExpanded.value = {};
   projectGrantContexts.value = {};
@@ -567,7 +574,12 @@ function resetDraft(): void {
   inputProblem.value = "";
 }
 
-watch(() => props.plan, resetDraft, { immediate: true });
+// Повторный снимок той же редакции не должен сбрасывать ввод в чате.
+watch(
+  () => (props.inline ? JSON.stringify(props.plan) : props.plan),
+  resetDraft,
+  { immediate: true },
+);
 function clearFileReplacementBuffers(): void {
   for (const operation of operations.value) {
     if (!isProjectFileOperation(operation.value.type)) continue;
@@ -990,7 +1002,9 @@ watch(
 );
 
 async function requestChanges(): Promise<void> {
-  if (!editable.value || !props.canRequestChanges) return;
+  const allowed = () => editable.value && props.canRequestChanges;
+  if (!allowed()) return;
+  const source = props.plan;
   if (
     !draftMatchesSavedPlan.value &&
     !(await requestConfirmation(
@@ -998,7 +1012,9 @@ async function requestChanges(): Promise<void> {
     ))
   )
     return;
-  emit("requestChanges");
+  if (source !== props.plan || !allowed()) return;
+  if (props.inline) emit("requestChanges", changeNote.value.trim());
+  else emit("requestChanges");
 }
 
 function save(): void {
@@ -1274,11 +1290,32 @@ function setRoleImageEnvironment(
   );
 }
 
-function setRunTarget(
-  operation: EditablePlanOperation,
-  target: { kind: string; ref?: string; name: string; version?: number },
-): void {
-  operation.value.target = { ...target };
+function launchHandlers(operation: EditablePlanOperation) {
+  return {
+    valid(ready: boolean) {
+      runFormValidity.value[operation.value.ref] = ready;
+    },
+    publicationReady(ready: boolean) {
+      runFormPublicationReady.value[operation.value.ref] = ready;
+    },
+    dirty() {
+      runFormTouched.value = true;
+    },
+    parameter(
+      key: string,
+      value: string | Record<string, unknown> | undefined,
+    ) {
+      updateOperationParameter(operation, key, value);
+    },
+    target(value: {
+      kind: string;
+      ref?: string;
+      name: string;
+      version?: number;
+    }) {
+      operation.value.target = { ...value };
+    },
+  };
 }
 
 function selectedImage(
@@ -1384,7 +1421,148 @@ function validationProblemLabel(problem: string): string {
 </script>
 
 <template>
-  <section class="assistant-plan-editor" aria-labelledby="assistant-plan-title">
+  <section
+    v-if="inline && launchRecipe && operations.length === 1 && operations[0]"
+    class="assistant-inline-recipe"
+    :aria-label="$t('assistant.launchedRun.recipe')"
+  >
+    <header>
+      <Play :size="18" aria-hidden="true" />
+      <h3>
+        {{
+          $t(
+            fieldValue(operations[0], "targetType") === "WORKFLOW"
+              ? "runs.newRun.processRecipe"
+              : "assistant.launchedRun.recipe",
+          )
+        }}
+      </h3>
+      <small>{{
+        $t("assistant.launchedRun.revision", { revision: plan.revision })
+      }}</small>
+      <StatusBadge :state="plan.state" />
+      <slot
+        name="details"
+        :disabled="busy || !draftMatchesSavedPlan || adjusting"
+      />
+    </header>
+    <p v-if="inputProblem" class="field-error" role="alert">
+      {{ inputProblem }}
+    </p>
+    <p v-if="plan.state === 'STALE'" class="field-error" role="alert">
+      {{ $t("assistant.planEditor.conflictText") }}
+    </p>
+    <p
+      v-for="validationProblem in new Set([
+        ...plan.validationProblems,
+        ...operations[0].value.validationProblems,
+      ])"
+      :key="validationProblem"
+      class="field-error"
+      role="alert"
+    >
+      {{ validationProblemLabel(validationProblem) }}
+    </p>
+    <AssistantLaunchRunForm
+      :key="draftGeneration"
+      :operation="operations[0]"
+      :project-ref="plan.projectRef"
+      :disabled="!editable || adjusting"
+      inline
+      v-on="launchHandlers(operations[0])"
+    />
+    <footer>
+      <template v-if="adjusting">
+        <label class="field">
+          <span>{{ $t("assistant.launchedRun.correction") }}</span>
+          <textarea
+            v-model="changeNote"
+            rows="2"
+            maxlength="4000"
+            :disabled="!editable"
+            :placeholder="$t('assistant.launchedRun.correctionHint')"
+          />
+          <small>{{ $t("assistant.launchedRun.correctionNotice") }}</small>
+        </label>
+        <button
+          type="button"
+          class="button button--primary"
+          :disabled="!editable || !canRequestChanges || !changeNote.trim()"
+          @click="requestChanges"
+        >
+          {{ $t("assistant.launchedRun.correctionDraft") }}
+        </button>
+        <button
+          type="button"
+          class="button"
+          :disabled="busy"
+          @click="adjusting = false"
+        >
+          {{ $t("common.cancel") }}
+        </button>
+      </template>
+      <template v-else>
+        <button
+          v-if="canApply"
+          type="button"
+          class="button button--primary"
+          @click="emit('apply')"
+        >
+          <Check :size="16" aria-hidden="true" />
+          {{ $t("assistant.launchedRun.confirm") }}
+        </button>
+        <button
+          v-else-if="
+            draftMatchesSavedPlan && canValidate && friendlyInputsReady
+          "
+          type="button"
+          class="button button--primary"
+          @click="emit('validate')"
+        >
+          {{ $t("assistant.launchedRun.checkParameters") }}
+        </button>
+        <button
+          v-else-if="
+            !draftMatchesSavedPlan ||
+            !runPublicationsReady ||
+            plan.state === 'STALE' ||
+            (plan.state === 'VALID' && !exactRevisionValidated)
+          "
+          type="button"
+          class="button button--primary"
+          :disabled="!canSave"
+          @click="save"
+        >
+          <Save :size="16" aria-hidden="true" />
+          {{ $t("assistant.launchedRun.saveChanges") }}
+        </button>
+        <button
+          v-if="!draftMatchesSavedPlan"
+          type="button"
+          class="button"
+          :disabled="!editable"
+          @click="resetDraft"
+        >
+          {{ $t("assistant.launchedRun.reset") }}
+        </button>
+        <button
+          v-if="canRequestChanges"
+          type="button"
+          class="button"
+          :disabled="!editable"
+          @click="adjusting = true"
+        >
+          <Pencil :size="16" aria-hidden="true" />
+          {{ $t("assistant.launchedRun.adjust") }}
+        </button>
+      </template>
+    </footer>
+  </section>
+  <section
+    v-else
+    class="assistant-plan-editor"
+    aria-labelledby="assistant-plan-title"
+  >
     <header class="assistant-plan-editor__header">
       <button
         class="icon-button"
@@ -1782,15 +1960,7 @@ function validationProblemLabel(problem: string): string {
               :operation="operation"
               :project-ref="plan.projectRef"
               :disabled="!editable"
-              @valid="runFormValidity[operation.value.ref] = $event"
-              @publication-ready="
-                runFormPublicationReady[operation.value.ref] = $event
-              "
-              @dirty="runFormTouched = true"
-              @parameter="
-                (key, value) => updateOperationParameter(operation, key, value)
-              "
-              @target="setRunTarget(operation, $event)"
+              v-on="launchHandlers(operation)"
             />
             <AssistantWorkflowPlanForm
               v-else-if="
@@ -3632,5 +3802,38 @@ function validationProblemLabel(problem: string): string {
   .assistant-plan-transition {
     grid-template-columns: 1fr;
   }
+}
+.assistant-inline-recipe {
+  container: recipe / inline-size;
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  margin-block: 12px;
+}
+.assistant-inline-recipe > header,
+.assistant-inline-recipe > footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.assistant-inline-recipe h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.assistant-inline-recipe > header svg {
+  color: var(--accent);
+}
+.assistant-inline-recipe > header small {
+  color: var(--muted);
+}
+.assistant-inline-recipe > footer {
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.assistant-inline-recipe > footer .field {
+  flex: 1 1 100%;
 }
 </style>

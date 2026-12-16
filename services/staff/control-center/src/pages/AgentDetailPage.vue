@@ -985,6 +985,7 @@ onBeforeUnmount(() => {
             <AgentProfilePanel
               :model-value="profileDraft"
               :role-name="agent.roleDefinitionName ?? agent.name"
+              :agent-ref="agent.ref"
               :avatar-url="
                 agent.avatar?.source === 'ARTIFACT'
                   ? agent.avatar.contentPath
@@ -995,6 +996,7 @@ onBeforeUnmount(() => {
               :busy="busy"
               :dirty="profileDirty"
               @update:model-value="updateProfile"
+              @apply-avatar="applyAvatar"
               @upload-avatar="avatarFile = $event"
               @remove-avatar="removeAvatar"
               @save="saveProfile"

@@ -11,6 +11,7 @@ import type {
   AgentBackendFeatureAvailability,
   AgentProfileDraft,
 } from "@/features/agents/detail/model";
+import AvatarLibrary from "@/shared/ui/AvatarLibrary.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 
 const props = defineProps<{
@@ -19,12 +20,14 @@ const props = defineProps<{
   canEdit: boolean;
   busy: boolean;
   dirty: boolean;
+  agentRef: string;
   avatarUrl?: string;
   avatarAsset: AgentBackendFeatureAvailability;
 }>();
 const emit = defineEmits<{
   "update:modelValue": [value: AgentProfileDraft];
   "upload-avatar": [file: File];
+  "apply-avatar": [file: File];
   "remove-avatar": [];
   save: [];
 }>();
@@ -56,6 +59,12 @@ function selectAvatarFile(file: File | undefined): void {
   }
   avatarProblem.value = "";
   emit("upload-avatar", file);
+}
+
+function applyPreset(file: File): void {
+  if (!props.canEdit || props.busy || !avatarAvailable.value) return;
+  avatarProblem.value = "";
+  emit("apply-avatar", file);
 }
 
 function uploadAvatar(event: Event): void {
@@ -105,6 +114,7 @@ function confirmAvatarRemoval(): void {
     <div class="profile-panel__identity">
       <AgentAvatar
         :name="modelValue.name"
+        :entity-ref="agentRef"
         :url="avatarUrl"
         :label="copy.avatar.preview"
       />
@@ -150,6 +160,12 @@ function confirmAvatarRemoval(): void {
           @change="uploadAvatar"
         />
         <div class="profile-panel__avatar-actions">
+          <AvatarLibrary
+            :key="agentRef"
+            kind="agent"
+            :disabled="!canEdit || busy || !avatarAvailable"
+            @apply="applyPreset"
+          />
           <button
             class="button"
             type="button"

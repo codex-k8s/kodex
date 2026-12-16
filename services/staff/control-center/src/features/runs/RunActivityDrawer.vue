@@ -5,7 +5,6 @@ import { useI18n } from "vue-i18n";
 import {
   buildRunActivityItems,
   ordinaryRunActiveTranscriptItemId,
-  ordinaryChatItem,
   type PresentedRunEvent,
   type RunActivityItem,
   type RunChatReadingPosition,
@@ -18,6 +17,7 @@ import type {
   RunNode,
   WorkMessage,
 } from "@/shared/api/generated/openapi/types.gen";
+import RunChatSessions from "@/features/runs/RunChatSessions.vue";
 import RunTranscript from "@/features/runs/RunTranscript.vue";
 
 const props = withDefaults(
@@ -45,6 +45,7 @@ const props = withDefaults(
     workMessages?: WorkMessage[];
     commandBusy?: boolean;
     hideHistory?: boolean;
+    externalSessionFilter?: boolean;
   }>(),
   {
     initiatorSummary: undefined,
@@ -79,6 +80,15 @@ const sessionNodes = computed(() =>
 );
 const sessionLabels = computed(
   () => new Map(sessionNodes.value.map((node) => [node.ref, node.displayName])),
+);
+const sessionAgents = computed(
+  () =>
+    new Map(
+      props.workSessions?.map((session) => [
+        session.sessionRef,
+        session.agentRef,
+      ]),
+    ),
 );
 const workSessionLabels = computed(
   () =>
@@ -146,6 +156,15 @@ const items = computed(() => {
   return [...new Map(allItems.map((item) => [item.id, item])).values()].map(
     (item) => ({
       ...item,
+      // У ответа actor.ref может указывать на узел конкретного запуска.
+      // У входного задания автор и адресат могут быть разными сотрудниками.
+      avatarAgentRef:
+        item.kind === "agent" &&
+        item.phase !== "USER" &&
+        item.execution &&
+        sessionAgents.value.has(item.execution.sessionRef)
+          ? sessionAgents.value.get(item.execution.sessionRef)
+          : item.avatarAgentRef,
       contextLabel:
         props.workSessions && item.execution
           ? workSessionLabels.value.get(item.execution.sessionRef)
@@ -160,19 +179,6 @@ const items = computed(() => {
     }),
   );
 });
-const choices = computed(() =>
-  props.workSessions
-    ? props.workSessions.map((session) => ({
-        ref: session.sessionRef,
-        title: workSessionLabels.value.get(session.sessionRef) ?? session.title,
-        state: session.state,
-      }))
-    : sessionNodes.value.map((node) => ({
-        ref: node.ref,
-        title: node.displayName,
-        state: node.state,
-      })),
-);
 const filteredItems = computed(() =>
   selectedNodeRef.value
     ? items.value.filter((item) =>
@@ -186,11 +192,6 @@ const filteredItems = computed(() =>
             sessionOwnership.value.get(item.nodeRef) === selectedNodeRef.value,
       )
     : items.value,
-);
-const visibleCount = computed(() =>
-  props.debug
-    ? filteredItems.value.length
-    : filteredItems.value.filter(ordinaryChatItem).length,
 );
 const activeRun = computed(() => {
   const node = props.nodes.find((entry) => entry.ref === selectedNodeRef.value);
@@ -252,12 +253,19 @@ watch(
     <div
       v-if="
         !hideHistory &&
+        !externalSessionFilter &&
         !initialNodeRef &&
-        (choices.length > 1 || Boolean(workSessions && selectedNodeRef))
+        (workSessions ? workSessions.length : sessionNodes.length > 1)
       "
       class="run-activity-drawer__tools"
     >
-      <label class="run-activity-drawer__session-filter">
+      <RunChatSessions
+        v-if="workSessions"
+        :sessions="workSessions"
+        :selection="selection"
+        @select="emit('selectSession', $event)"
+      />
+      <label v-else class="run-activity-drawer__session-filter">
         <span>{{ $t("runs.sessionFilter") }}</span>
         <select
           :value="selectedNodeRef"
@@ -267,15 +275,14 @@ watch(
         >
           <option value="">{{ $t("runs.allSessions") }}</option>
           <option
-            v-for="session in choices"
+            v-for="session in sessionNodes"
             :key="session.ref"
             :value="session.ref"
           >
-            {{ session.title }} · {{ $t(`states.${session.state}`) }}
+            {{ session.displayName }} · {{ $t(`states.${session.state}`) }}
           </option>
         </select>
       </label>
-      <span>{{ $t("runs.activityItemCount", { count: visibleCount }) }}</span>
     </div>
 
     <div v-if="hideHistory" class="run-activity-drawer__body" />
@@ -312,7 +319,7 @@ watch(
 .run-activity-drawer {
   display: flex;
   width: 100%;
-  height: min(68vh, 720px);
+  height: min(78dvh, 760px);
   min-width: 0;
   min-height: 0;
   flex-direction: column;
@@ -349,36 +356,32 @@ watch(
   max-width: 520px;
   flex: 1 1 auto;
 }
-.run-activity-drawer__tools > span {
-  flex: 0 0 auto;
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.76rem;
-}
 .run-activity-drawer__body {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 8px 18px 24px;
+  padding: 12px clamp(10px, 2vw, 28px);
   overflow: auto;
   overscroll-behavior: contain;
 }
 .run-activity-drawer__composer {
-  flex: 0 0 auto;
-  padding: 12px 16px 14px;
+  flex: none;
+  min-height: 0;
+  max-height: 75%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px clamp(8px, 1.5vw, 20px);
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
 .run-activity-drawer__composer :deep(.field) {
   margin: 0;
 }
-.run-activity-drawer__composer :deep(textarea) {
-  min-height: 78px;
-  max-height: 180px;
-  resize: vertical;
-}
 @media (max-width: 760px) {
   .run-activity-drawer__body {
-    padding-inline: 14px;
+    padding: 8px;
+  }
+  .run-activity-drawer__tools {
+    padding: 6px 8px;
   }
 }
 </style>

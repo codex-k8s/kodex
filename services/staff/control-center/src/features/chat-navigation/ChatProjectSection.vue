@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, watch } from "vue";
+import ChatWorkBranch from "./ChatWorkBranch.vue";
 import { useRoute } from "vue-router";
 import { usePlatformStore } from "@/features/platform/store";
 import { loadCatalog } from "@/features/catalogs/api";
 import { readProjectAssistant } from "@/features/assistant/api";
-import {
-  logicalWorkPath,
-  type useLogicalWorks,
-} from "@/features/workboard/logical-works";
+import { type useLogicalWorks } from "@/features/workboard/logical-works";
 import {
   isEligibleAgent,
   isEligibleWorkflow,
@@ -27,6 +25,7 @@ import { pinKey } from "./pins";
 import { useChatTreePage } from "./catalog";
 import {
   chatNodeKey,
+  groupTargetWorks,
   compareLastUse,
   targetChatPath,
   type ChatSection,
@@ -41,6 +40,7 @@ const props = defineProps<{
   readThrough: Readonly<Record<string, number>>;
   pinned: ReadonlySet<string>;
   pinDisabled: boolean;
+  revealWork?: string;
   workCatalog?: ReturnType<typeof useLogicalWorks>;
 }>();
 const emit = defineEmits<{
@@ -49,8 +49,10 @@ const emit = defineEmits<{
   read: [key: string, timestamp: number];
   pin: [identity: ChatPinIdentity];
   loadWorks: [];
+  empty: [value: boolean];
 }>();
 const route = useRoute();
+
 const platform = usePlatformStore();
 const scope = () =>
   props.owner
@@ -156,6 +158,18 @@ const targetRows = computed(() =>
     .sort((left, right) => compareLastUse(props.lastUsed, left, right)),
 );
 
+const noTargets = computed(
+  () =>
+    props.section !== "runs" &&
+    !catalogLoading.value &&
+    !assistants.loading.value &&
+    !assistantProblem.value &&
+    !catalogProblem.value &&
+    !cursor.value &&
+    !targetRows.value.length &&
+    !assistant.value,
+);
+watch(noTargets, (value) => emit("empty", value), { immediate: true });
 function latestMessages(work: LogicalWork): Map<string, number> {
   const visibleSessionRefs = new Set(
     work.sessions.map((session) => session.sessionRef),
@@ -196,45 +210,74 @@ const workRows = computed(() =>
       return {
         ...work,
         key: chatNodeKey("WORK", work.rootRunRef),
-        messageAt: Math.max(0, ...latest.values()),
+        image: workImage(work),
         children: work.sessions
-          .map((session) => ({
-            ...session,
-            key: chatNodeKey("SESSION", session.sessionRef, work.rootRunRef),
-            messageAt: latest.get(session.sessionRef) ?? 0,
-          }))
+          .map((session) => {
+            const key = chatNodeKey(
+              "SESSION",
+              session.sessionRef,
+              work.rootRunRef,
+            );
+            const messageAt = latest.get(session.sessionRef) ?? 0;
+            return {
+              ...session,
+              key,
+              messageAt,
+              unread: messageAt > (props.readThrough[key] ?? 0),
+              image: agentImage(session.agentRef),
+            };
+          })
           .sort((left, right) => compareLastUse(props.lastUsed, left, right)),
       };
     })
     .sort((left, right) => compareLastUse(props.lastUsed, left, right)),
 );
-type WorkRow = (typeof workRows.value)[number];
-type WorkSessionRow = WorkRow["children"][number];
-interface TargetSession {
-  work: WorkRow;
-  child: WorkSessionRow;
+const targetWorks = computed(() => groupTargetWorks(workRows.value));
+function toggleBranch(key: string, open: boolean) {
+  emit("expand", key, open);
 }
-const targetSessions = computed(() => {
-  const result = new Map<string, TargetSession[]>();
-  const append = (key: string, value: TargetSession) => {
-    const children = result.get(key);
-    if (children) children.push(value);
-    else result.set(key, [value]);
-  };
-  for (const work of workRows.value) {
-    for (const child of work.children) {
-      const agentRef =
-        child.agentRef ??
-        (work.target.type === "AGENT" && work.children.length === 1
-          ? work.target.ref
-          : undefined);
-      if (agentRef) append(chatNodeKey("AGENT", agentRef), { work, child });
-      if (work.target.type === "WORKFLOW")
-        append(chatNodeKey("WORKFLOW", work.target.ref), { work, child });
-    }
-  }
-  return result;
-});
+watch(
+  [
+    workRows,
+    () => route.params.runRef,
+    () => props.revealWork,
+    worksLoading,
+    loadingMore,
+    nextPageToken,
+    workProblem,
+  ],
+  ([rows, ref, requested, loading, more, cursor, error]) => {
+    if (props.section !== "runs" || !cursor || loading || more || error) return;
+    const target =
+      requested ??
+      (route.params.projectRef === props.projectRef ? ref : undefined);
+    if (target && !rows.some((row) => row.rootRunRef === target))
+      void props.workCatalog?.loadMore();
+  },
+  { immediate: true },
+);
+watch(
+  [
+    targetRows,
+    () => route.query.targetRef,
+    catalogLoading,
+    cursor,
+    catalogProblem,
+  ],
+  ([rows, selected, loading, cursor, error]) => {
+    const section = route.query.targetType === "AGENT" ? "agents" : "workflows";
+    if (
+      props.section !== section ||
+      !cursor ||
+      loading ||
+      error ||
+      !selected ||
+      route.params.projectRef !== props.projectRef
+    )
+      return;
+    if (!rows.some((item) => item.ref === selected)) void load(true);
+  },
+);
 function openTarget(target: TargetRow): void {
   if (!props.expanded[target.key]) emit("expand", target.key, true);
   emit("open", target.key);
@@ -246,28 +289,36 @@ function agentImage(agentRef?: string): string | undefined {
     catalogItems.value.find((item) => item.agent?.ref === agentRef)?.agent;
   return agent?.avatar?.contentPath ?? agent?.avatarUrl;
 }
-function workImage(work: WorkRow): string | undefined {
+function workImage(work: LogicalWork): string | undefined {
   const { target } = work;
   return target.type === "WORKFLOW"
-    ? resourceIconPath(platform.workflows[target.ref]?.iconContentPath)
+    ? resourceIconPath(
+        (
+          platform.workflows[target.ref] ??
+          catalogItems.value.find((item) => item.workflow?.ref === target.ref)
+            ?.workflow
+        )?.iconContentPath,
+      )
     : agentImage(target.ref);
 }
-watch([workRows, () => route.fullPath], ([rows]) => {
-  const selected = rows.find((work) => work.rootRunRef === route.params.runRef);
-  if (!selected || route.query.chat !== "1") return;
-  const child = selected.children.find(
-    (item) => item.sessionRef === route.query.sessionRef,
-  );
-  if (child) emit("read", child.key, child.messageAt);
-  else if (!route.query.sessionRef) {
-    emit("read", selected.key, selected.messageAt);
-    for (const session of selected.children)
-      emit("read", session.key, session.messageAt);
-  }
-});
-function isUnread(item: { key: string; messageAt: number }): boolean {
-  return item.messageAt > (props.readThrough[item.key] ?? 0);
-}
+watch(
+  [workRows, () => route.fullPath],
+  ([rows]) => {
+    const selected = rows.find(
+      (work) => work.rootRunRef === route.params.runRef,
+    );
+    if (!selected || route.query.chat !== "1") return;
+    const child = selected.children.find(
+      (item) => item.sessionRef === route.query.sessionRef,
+    );
+    if (child) emit("read", child.key, child.messageAt);
+    else if (!route.query.sessionRef) {
+      for (const session of selected.children)
+        emit("read", session.key, session.messageAt);
+    }
+  },
+  { immediate: true },
+);
 function childPinIdentity(
   kind: ChatPinIdentity["kind"],
   ref: string,
@@ -316,68 +367,17 @@ onBeforeUnmount(() => clearTimeout(timer));
         :problem="workProblem"
         @retry="workCatalog?.reload()"
       />
-      <div v-for="work in workRows" :key="work.key">
-        <ChatNavRow
-          :title="work.title"
-          :path="logicalWorkPath(work, undefined, true)"
-          :image="workImage(work)"
-          :state="work.state"
-          :unread="isUnread(work)"
-          :expanded="
-            work.children.length ? Boolean(expanded[work.key]) : undefined
-          "
-          @expand="emit('expand', work.key, !expanded[work.key])"
-          @open="emit('open', work.key)"
-        >
-          <ChatPinButton
-            :title="work.title"
-            :pinned="pinnedItem('WORK', work.rootRunRef)"
-            :disabled="pinDisabled"
-            @toggle="emit('pin', childPinIdentity('WORK', work.rootRunRef))"
-          />
-        </ChatNavRow>
-        <div
-          v-if="expanded[work.key] && work.children.length"
-          class="chat-project-section__children"
-        >
-          <ChatNavRow :title="$t('chatNavigation.sessions')" group-icon="AGENT">
-            <ChatPinButton
-              :title="$t('chatNavigation.sessionBranch', { work: work.title })"
-              :pinned="pinnedItem('WORK_SESSIONS', work.rootRunRef)"
-              :disabled="pinDisabled"
-              @toggle="
-                emit('pin', childPinIdentity('WORK_SESSIONS', work.rootRunRef))
-              "
-            />
-          </ChatNavRow>
-          <ChatNavRow
-            v-for="child in work.children"
-            :key="child.key"
-            :title="child.title"
-            :path="logicalWorkPath(work, child.sessionRef, true)"
-            :image="agentImage(child.agentRef)"
-            :state="child.state"
-            :unread="isUnread(child)"
-            @open="emit('open', child.key)"
-          >
-            <ChatPinButton
-              :title="child.title"
-              :pinned="pinnedItem('SESSION', child.sessionRef, work.rootRunRef)"
-              :disabled="pinDisabled"
-              @toggle="
-                emit(
-                  'pin',
-                  childPinIdentity(
-                    'SESSION',
-                    child.sessionRef,
-                    work.rootRunRef,
-                  ),
-                )
-              "
-            />
-          </ChatNavRow>
-        </div>
-      </div>
+      <ChatWorkBranch
+        v-for="work in workRows"
+        :key="work.key"
+        :work="work"
+        :expanded="expanded"
+        :pinned="pinned"
+        :pin-disabled="pinDisabled"
+        @open="emit('open', $event)"
+        @expand="toggleBranch"
+        @pin="emit('pin', $event)"
+      />
       <p v-if="worksLoading && !workRows.length" role="status">
         {{ $t("common.loading") }}
       </p>
@@ -414,14 +414,20 @@ onBeforeUnmount(() => clearTimeout(timer));
         :problem="catalogProblem"
         @retry="load()"
       />
-      <div v-for="target in targetRows" :key="target.key">
+      <div
+        v-for="target in targetRows"
+        :key="target.key"
+        class="chat-tree-branch"
+      >
         <ChatNavRow
           :title="target.title"
           :path="target.path"
           :image="target.image"
+          :kind="target.kind === 'AGENT' ? 'agent' : 'workflow'"
+          :entity-ref="target.ref"
           :state="target.state"
           :expanded="
-            targetSessions.get(target.key)?.length
+            targetWorks.get(target.key)?.length
               ? Boolean(expanded[target.key])
               : undefined
           "
@@ -438,40 +444,26 @@ onBeforeUnmount(() => clearTimeout(timer));
         <div
           v-if="
             expanded[target.key] &&
-            (targetSessions.get(target.key)?.length ||
+            (targetWorks.get(target.key)?.length ||
               nextPageToken ||
               worksLoading ||
               workProblem)
           "
-          class="chat-project-section__children"
+          class="chat-navigation__group"
         >
-          <ChatNavRow
-            v-for="{ work, child } in targetSessions.get(target.key)"
-            :key="child.key"
-            :title="work.title"
-            :extra="child.title !== work.title ? child.title : undefined"
-            :path="logicalWorkPath(work, child.sessionRef, true)"
-            :image="agentImage(child.agentRef)"
-            :state="child.state"
-            :unread="isUnread(child)"
-            @open="emit('open', child.key)"
-          >
-            <ChatPinButton
-              :title="child.title"
-              :pinned="pinnedItem('SESSION', child.sessionRef, work.rootRunRef)"
-              :disabled="pinDisabled"
-              @toggle="
-                emit(
-                  'pin',
-                  childPinIdentity(
-                    'SESSION',
-                    child.sessionRef,
-                    work.rootRunRef,
-                  ),
-                )
-              "
-            />
-          </ChatNavRow>
+          <ChatWorkBranch
+            v-for="{ work, children } in targetWorks.get(target.key)"
+            :target-key="target.key"
+            :members="children"
+            :key="work.key"
+            :work="work"
+            :expanded="expanded"
+            :pinned="pinned"
+            :pin-disabled="pinDisabled"
+            @open="emit('open', $event)"
+            @expand="toggleBranch"
+            @pin="emit('pin', $event)"
+          />
           <ProblemNotice
             v-if="workProblem"
             :problem="workProblem"
@@ -513,11 +505,6 @@ onBeforeUnmount(() => clearTimeout(timer));
 <style scoped>
 .chat-project-section {
   min-width: 0;
-}
-.chat-project-section__children {
-  margin-inline-start: 24px;
-  padding-inline-start: 6px;
-  border-inline-start: 1px solid var(--border);
 }
 .chat-project-section p {
   margin: 4px 6px;

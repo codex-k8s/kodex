@@ -22,7 +22,16 @@ import {
   UserRound,
   Wrench,
 } from "@lucide/vue";
-import { computed, inject, nextTick, onMounted, ref, useId, watch } from "vue";
+import {
+  computed,
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useId,
+  watch,
+} from "vue";
 import { useI18n } from "vue-i18n";
 
 import {
@@ -812,10 +821,24 @@ watch(
     if (follow && following.value) latest();
   },
 );
+let chatResizeObserver: ResizeObserver | undefined;
 onMounted(() => {
   if (props.embedded) return;
   if (!restoreReadingPosition() && following.value) latest();
+  if (
+    !props.conversation ||
+    !log.value ||
+    typeof ResizeObserver === "undefined"
+  )
+    return;
+  // При смене ширины и раскрытии поля ввода оставляем последнее сообщение
+  // видимым, пока пользователь сам не перешёл к более ранним сообщениям.
+  chatResizeObserver = new ResizeObserver(() => {
+    if (following.value) latest();
+  });
+  chatResizeObserver.observe(log.value);
 });
+onBeforeUnmount(() => chatResizeObserver?.disconnect());
 
 function time(value: string): string {
   return new Date(value).toLocaleTimeString(locale.value, {
@@ -963,6 +986,12 @@ function time(value: string): string {
                 >
                   <ChatAvatar
                     v-if="showAuthorAvatar(item)"
+                    :kind="
+                      item.kind === 'initiator'
+                        ? 'user'
+                        : (item.avatarKind ?? 'agent')
+                    "
+                    :entity-ref="item.avatarAgentRef"
                     :name="item.actor || $t('runs.platformActor')"
                     :image-url="
                       item.avatarAgentRef
@@ -1003,9 +1032,11 @@ function time(value: string): string {
                       "
                       >{{ authorContext(item) }}</span
                     >
-                    <span v-if="item.phase" class="run-transcript__phase">{{
-                      $t(`runs.messagePhases.${item.phase}`)
-                    }}</span>
+                    <span
+                      v-if="item.phase && (!conversation || debug)"
+                      class="run-transcript__phase"
+                      >{{ $t(`runs.messagePhases.${item.phase}`) }}</span
+                    >
                     <span
                       v-if="item.working"
                       class="run-transcript__work"
@@ -1615,7 +1646,8 @@ function time(value: string): string {
 }
 .run-activity-list {
   display: grid;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1652,6 +1684,9 @@ function time(value: string): string {
 .run-transcript--conversation
   .run-activity-item:has(.run-activity-item__icon--avatar) {
   grid-template-columns: auto minmax(0, 1fr);
+  width: fit-content;
+  max-width: min(94%, 760px);
+  gap: 10px;
 }
 .run-transcript--conversation
   .run-activity-item--initiator:has(.run-activity-item__icon--avatar) {
@@ -1659,7 +1694,7 @@ function time(value: string): string {
 }
 .run-activity-item__icon--avatar {
   --chat-avatar-size: 32px;
-  align-self: end;
+  align-self: start;
   width: auto;
   height: auto;
   background: transparent;
@@ -1684,6 +1719,8 @@ function time(value: string): string {
 .run-transcript--conversation .run-activity-item--initiator > article {
   grid-row: 1;
   grid-column: 1;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-start-end-radius: 3px;
 }
 .run-transcript--conversation
   .run-activity-item--initiator
@@ -1696,6 +1733,42 @@ function time(value: string): string {
 }
 .run-activity-item--agent > article {
   border-left: 3px solid var(--success);
+}
+.run-transcript--conversation .run-activity-item__content {
+  padding: 8px 12px;
+  font-size: 0.9rem;
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 5%);
+}
+.run-transcript--conversation .run-activity-item--agent > article {
+  border-left: 1px solid var(--border);
+  border-start-start-radius: 3px;
+}
+.run-transcript--conversation .run-activity-item header {
+  gap: 4px 14px;
+  font-size: 0.81rem;
+}
+.run-transcript--conversation
+  .run-activity-item__message
+  > :deep(:first-child) {
+  margin-block-start: 3px;
+}
+.run-transcript--conversation .run-activity-item__message > :deep(:last-child) {
+  margin-block-end: 0;
+}
+.run-message-delivery {
+  margin-block: 4px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.run-transcript--conversation .run-transcript__tool-group > details > summary {
+  margin: 0 0 0 42px;
+  padding: 7px 12px;
+  max-width: 718px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--accent-soft);
+  font-size: 0.82rem;
 }
 .run-activity-item--compact > article {
   padding: 6px 10px;

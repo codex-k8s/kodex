@@ -26,6 +26,7 @@ export interface RunActivityItem {
   kind: "initiator" | "agent" | "tool" | "system";
   actor: string;
   avatarAgentRef?: string;
+  avatarKind?: "kodex" | "agent";
   summary?: string;
   progress?: string;
   nodeRef?: string;
@@ -462,6 +463,8 @@ export function buildRunTranscriptItems(
     const item: RunActivityItem = {
       id: previous?.id ?? key ?? event.ref,
       kind,
+      avatarKind:
+        event.actor?.kind === "SYSTEM_ASSISTANT" ? "kodex" : undefined,
       avatarAgentRef:
         event.actor?.kind === "AGENT" ||
         event.actor?.kind === "SYSTEM_ASSISTANT"

@@ -75,7 +75,7 @@ onBeforeUnmount(() => {
       @keydown="handleKeydown"
     >
       <header class="modal__header">
-        <h2 :id="titleId">{{ title }}</h2>
+        <h2 :id="titleId" :title="title">{{ title }}</h2>
         <button
           class="icon-button"
           type="button"

@@ -109,6 +109,7 @@ it("показывает в ленте точный аватар сотрудн�
   expect(html.match(/class="chat-avatar"/g)).toHaveLength(2);
   expect(html).toContain(">АП</span>");
   expect(html).toContain(`src="${image}"`);
+  expect(html).not.toContain("run-transcript__phase");
 });
 
 it("показывает вход модели в отладке только у ответа с измерением точной попытки", async () => {

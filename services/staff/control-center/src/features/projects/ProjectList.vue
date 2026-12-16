@@ -12,7 +12,7 @@ import {
   Workflow,
 } from "@lucide/vue";
 import type { Project } from "@/shared/api/generated/openapi/types.gen";
-import EntityIcon from "@/shared/ui/EntityIcon.vue";
+import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 withDefaults(defineProps<{ items: Project[]; trashed?: boolean }>(), {
   trashed: false,
@@ -54,7 +54,12 @@ const emit = defineEmits<{
         >
           <td>
             <div class="project-list__identity">
-              <EntityIcon kind="PROJECT" />
+              <ChatAvatar
+                kind="project"
+                :name="project.name"
+                :entity-ref="project.ref"
+                :image-url="trashed ? undefined : project.iconContentPath"
+              />
               <div>
                 <strong v-if="trashed" :title="project.name">{{
                   project.name

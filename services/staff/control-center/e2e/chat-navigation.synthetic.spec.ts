@@ -1054,7 +1054,7 @@ async function installChatNavigationFixture(
             }),
           );
     },
-    publishRecipe: () => {
+    publishRecipe: (update: Partial<AssistantPlan> = {}) => {
       const parameters = {
         projectRef: alpha.project.ref,
         targetType: "WORKFLOW",
@@ -1065,6 +1065,7 @@ async function installChatNavigationFixture(
         task: userTurn.content,
         input: {
           brief: "Цель",
+          publish: false,
           retries: 2,
           priority: "норма",
           deadline: "2026-12-11",
@@ -1103,6 +1104,7 @@ async function installChatNavigationFixture(
         validationProblems: [],
         contentDigest: "a".repeat(64),
         nextActions: ["EDIT", "VALIDATE"],
+        ...update,
       };
       projectConversation.version++;
       projectConversation.turns = [
@@ -1136,6 +1138,7 @@ async function installChatNavigationFixture(
             },
           }),
         );
+      return plan;
     },
     completeWork: () => {
       allFinished = true;
@@ -1173,10 +1176,11 @@ test("две вкладки сохраняют проекты и деревья 
   const secondResize = second.getByRole("separator", {
     name: "Ширина левой панели",
   });
-  await expect(firstResize).toHaveAttribute("aria-valuenow", "310");
+  await expect(firstResize).toHaveAttribute("aria-valuenow", "348");
   await expect(firstSidebar).toHaveCSS("scrollbar-width", "thin");
+  await first.bringToFront();
   await firstResize.press("ArrowRight");
-  await expect(firstResize).toHaveAttribute("aria-valuenow", "322");
+  await expect(firstResize).toHaveAttribute("aria-valuenow", "360");
   const grip = await firstResize.boundingBox();
   if (!grip) throw new Error("Sidebar resize handle is unavailable");
   await first.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
@@ -1187,15 +1191,15 @@ test("две вкладки сохраняют проекты и деревья 
     { steps: 4 },
   );
   await first.mouse.up();
-  await expect(firstSidebar).toHaveCSS("width", "362px");
-  await expect(secondResize).toHaveAttribute("aria-valuenow", "310");
+  await expect(firstSidebar).toHaveCSS("width", "400px");
+  await expect(secondResize).toHaveAttribute("aria-valuenow", "348");
   const firstChat = firstSidebar.getByRole("navigation", { name: "Чаты" });
   const secondChat = secondSidebar.getByRole("navigation", { name: "Чаты" });
   const firstWork = firstChat.getByRole("link", {
-    name: /^Работа Альфа(?: Непрочитанное)?$/,
+    name: /^Работа Альфа(?: В очереди)?(?: Непрочитанное)?$/,
   });
   const secondWork = secondChat.getByRole("link", {
-    name: /^Работа Бета(?: Непрочитанное)?$/,
+    name: /^Работа Бета(?: В очереди)?(?: Непрочитанное)?$/,
   });
 
   await firstSidebar.getByRole("button", { name: "Чаты", exact: true }).click();
@@ -1213,7 +1217,7 @@ test("две вкладки сохраняют проекты и деревья 
     .getByRole("button", { name: `Раскрыть: ${alpha.work.title}`, exact: true })
     .click();
   const firstSession = firstChat.getByRole("link", {
-    name: /^Сессия Альфа(?: Непрочитанное)?$/,
+    name: /^Сессия Альфа(?: В очереди)?(?: Непрочитанное)?$/,
   });
   await expect(firstSession).toBeVisible();
   await expect(firstSession.locator(".chat-avatar")).toBeVisible();
@@ -1229,12 +1233,15 @@ test("две вкладки сохраняют проекты и деревья 
     new RegExp(`/projects/${beta.project.ref}/runs$`),
   );
 
+  await second.bringToFront();
   await secondSidebar
     .getByRole("button", { name: "Чаты", exact: true })
     .click();
   await expect(secondWork).toBeVisible();
   await expect(
-    secondChat.getByRole("link", { name: /^Сессия Бета(?: Непрочитанное)?$/ }),
+    secondChat.getByRole("link", {
+      name: /^Сессия Бета(?: В очереди)?(?: Непрочитанное)?$/,
+    }),
   ).toHaveCount(0);
   await expect(
     secondChat.getByRole("button", { name: "Сотрудники", exact: true }),
@@ -1246,16 +1253,12 @@ test("две вкладки сохраняют проекты и деревья 
     name: `Закрепить: ${alpha.work.title}`,
     exact: true,
   });
+  await first.bringToFront();
   await firstChat
     .getByRole("button", { name: `Свернуть: ${alpha.work.title}`, exact: true })
     .blur();
   await first.mouse.move(900, 600);
-  for (const title of [
-    alpha.project.name,
-    "Сотрудники",
-    alpha.work.title,
-    "Сессия Альфа",
-  ]) {
+  for (const title of ["Сотрудники", alpha.work.title, "Сессия Альфа"]) {
     await expect(
       firstChat.getByRole("button", {
         name: `Закрепить: ${title}`,
@@ -1275,6 +1278,7 @@ test("две вкладки сохраняют проекты и деревья 
   await expect(secondWork).toBeVisible();
   expect(pinWrites()).toBe(1);
 
+  await second.bringToFront();
   await secondSidebar
     .getByRole("button", { name: "Платформа", exact: true })
     .click();
@@ -1283,13 +1287,15 @@ test("две вкладки сохраняют проекты и деревья 
   );
   await first.reload();
   await second.reload();
-  await expect(firstResize).toHaveAttribute("aria-valuenow", "362");
-  await expect(secondResize).toHaveAttribute("aria-valuenow", "310");
+  await expect(firstResize).toHaveAttribute("aria-valuenow", "400");
+  await expect(secondResize).toHaveAttribute("aria-valuenow", "348");
   await expect(
     firstSidebar.getByRole("button", { name: "Чаты", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await expect(
-    firstChat.getByRole("link", { name: /^Сессия Альфа(?: Непрочитанное)?$/ }),
+    firstChat.getByRole("link", {
+      name: /^Сессия Альфа(?: В очереди)?(?: Непрочитанное)?$/,
+    }),
   ).toBeVisible();
   await expect(
     firstChat.getByRole("button", { name: "Сотрудники", exact: true }),
@@ -1297,6 +1303,7 @@ test("две вкладки сохраняют проекты и деревья 
   await expect(
     secondSidebar.getByRole("button", { name: "Платформа", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
+  await second.bringToFront();
   await secondSidebar
     .getByRole("button", { name: "Чаты", exact: true })
     .click();
@@ -1305,14 +1312,24 @@ test("две вкладки сохраняют проекты и деревья 
     secondChat.getByRole("button", { name: "Процессы", exact: true }),
   ).toHaveAttribute("aria-expanded", "false");
   await expect(
-    secondChat.getByRole("link", { name: /^Сессия Бета(?: Непрочитанное)?$/ }),
+    secondChat.getByRole("link", {
+      name: /^Сессия Бета(?: В очереди)?(?: Непрочитанное)?$/,
+    }),
   ).toHaveCount(0);
-  await expect(firstChat.locator(".chat-navigation__project-name")).toHaveText(
-    alpha.project.name,
-  );
-  await expect(secondChat.locator(".chat-navigation__project-name")).toHaveText(
-    beta.project.name,
-  );
+  for (const [tab, project] of [
+    [first, alpha.project],
+    [second, beta.project],
+  ] as const) {
+    await expect(
+      tab.locator("#chat-project-pin").getByRole("button", {
+        name: `Закрепить: ${project.name}`,
+        exact: true,
+      }),
+    ).toHaveCSS("opacity", "0");
+    await expect(tab.locator(".topbar-project-picker")).toContainText(
+      project.name,
+    );
+  }
   await expect(
     secondChat.getByRole("link", { name: /Работа Альфа.*Альфа/ }),
   ).toBeVisible();
@@ -1337,7 +1354,10 @@ test("две вкладки сохраняют проекты и деревья 
   await expect(firstPins.first()).toContainText(beta.work.title);
   await expect(betaGrip).toBeFocused();
   await expect(secondPins.first()).toContainText(beta.work.title);
+  // Движение через границу строк должно вызвать dragover до отпускания мыши.
+  await expect(alphaGrip).toHaveAttribute("draggable", "true");
   await alphaGrip.dragTo(firstPins.first(), {
+    steps: 12,
     targetPosition: { x: 30, y: 6 },
   });
   await expect(firstPins.first()).toContainText(alpha.work.title);
@@ -1350,13 +1370,21 @@ test("две вкладки сохраняют проекты и деревья 
       exact: true,
     }),
   ).toHaveCSS("opacity", "1");
+  await second.bringToFront();
   await second.evaluate(() => sessionStorage.clear());
   await second.goto(`/projects/${beta.project.ref}/runs`);
-  await expect(secondResize).toHaveAttribute("aria-valuenow", "362");
+  await expect(secondResize).toHaveAttribute("aria-valuenow", "400");
   await expect(
     second.getByRole("heading", { name: "Запуски", exact: true, level: 1 }),
   ).toBeVisible();
-  await context.unrouteAll({ behavior: "wait" });
+  // После заголовка ещё загружаются работы и аватары. Оставляем перехват
+  // запросов до закрытия вкладок, чтобы браузер не обращался к тестовому домену.
+  await expect(
+    second.locator(".runs-board").getByRole("link", {
+      name: beta.work.title,
+      exact: true,
+    }),
+  ).toBeVisible();
   expect(unexpected).toEqual([]);
   expect(exceptions).toEqual([]);
 });
@@ -1400,10 +1428,32 @@ test("выбор сотрудника и процесса раскрывает �
         exact: true,
       }),
     ).toHaveAttribute("aria-expanded", "true");
+    const base = `${projectPath}/runs/${priorRun.ref}?chat=1`;
+    const directSession = base + `&sessionRef=${workflowRun.sessionRef}`;
     await expect(historical).toHaveAttribute(
       "href",
-      `${projectPath}/runs/${priorRun.ref}?chat=1&sessionRef=${workflowRun.sessionRef}`,
+      kind === "WORKFLOW" ? base : directSession,
     );
+    if (kind === "WORKFLOW") {
+      await expect(
+        targetBranch.getByRole("link", { name: new RegExp(workFixture.title) }),
+      ).toHaveCount(1);
+      await targetBranch
+        .getByRole("button", {
+          name: `Раскрыть: ${workFixture.title}`,
+          exact: true,
+        })
+        .click();
+      await expect(
+        targetBranch.getByRole("link", { name: /^Координатор / }),
+      ).toHaveAttribute("href", directSession);
+      await expect(
+        targetBranch.getByRole("link", { name: /^Участник проверки/ }),
+      ).toHaveAttribute(
+        "href",
+        base + `&sessionRef=${participantRun.sessionRef}`,
+      );
+    }
   }
   expect(launches).toEqual([]);
   expect(unexpected).toEqual([]);
@@ -1475,6 +1525,28 @@ test("Ход работы собирает логическую историю �
     .first();
   await expect(suggestion).toBeVisible();
   await expect(suggestion.locator(".chat-avatar")).toBeVisible();
+  const suggestionBounds = await suggestion.boundingBox();
+  const inputWithSuggestions = await input.boundingBox();
+  if (!suggestionBounds || !inputWithSuggestions)
+    throw new Error("Missing recipient suggestion or input");
+  expect(suggestionBounds.y + suggestionBounds.height).toBeLessThan(
+    inputWithSuggestions.y,
+  );
+  const answerAvatar = activity
+    .locator(".run-activity-item")
+    .filter({
+      hasText: "Ранний ответ координатора",
+    })
+    .locator(".chat-avatar img");
+  await expect(answerAvatar).toBeVisible();
+  expect(
+    await suggestion.locator(".chat-avatar img").getAttribute("src"),
+  ).toEqual(await answerAvatar.getAttribute("src"));
+  await input.press("Escape");
+  await expect(suggestion).toHaveCount(0);
+  await expect(activity).toBeVisible();
+  await input.fill("");
+  await input.fill("@");
   await input.press("ArrowDown");
   await expect(suggestion).toBeFocused();
   await suggestion.press("Enter");
@@ -1570,6 +1642,18 @@ test("Ход работы собирает логическую историю �
   const allInput = page.getByRole("textbox", {
     name: "Дополнительное задание",
   });
+  await expect(allInput).toBeVisible();
+  await expect(page.locator(".page-header .chat-avatar")).toBeVisible();
+  const chatSend = page.getByRole("button", { name: "Отправить", exact: true });
+  for (const width of [1920, 1440, 1280, 1120, 768, 390]) {
+    await page.setViewportSize({ width, height: 700 });
+    await expect(allInput).toBeInViewport({ ratio: 1 });
+    await expect(chatSend).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".run-activity-item").last()).toBeInViewport();
+  }
+  await expect(page.locator(".page-header .status-badge")).toHaveCount(1);
+  await expect(page.getByRole("combobox", { name: "Сессия" })).toHaveValue("");
+  await expect(page.locator(".run-activity-drawer__body")).toBeVisible();
   await allInput.fill("Уточнение всем завершённым участникам");
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
   await expect(
@@ -1809,7 +1893,7 @@ test("чат запускает точную опубликованную ред
   await expect(
     draft.getByRole("heading", { name: coordinator.name }),
   ).toBeVisible();
-  await expect(draft.locator(".chat-avatar")).toHaveText("КП");
+  await expect(draft.locator(".chat-avatar img")).toBeVisible();
   await expect(draft.getByRole("textbox", { name: "Задание" })).toBeVisible();
   await expect(draft.getByText("Уведомления", { exact: true })).toBeVisible();
   await expect(draft.getByText("Что запустить", { exact: true })).toHaveCount(
@@ -1870,7 +1954,14 @@ test("чат запускает точную опубликованную ред
   await expect(deadline).toHaveValue(input.deadline);
   await expect(ticket).toHaveValue(input.ticket);
   const summary = page.locator(".new-run-chat details.launch-summary");
-  await summary.getByText("Что будет запущено", { exact: true }).click();
+  await expect(summary.locator("dl")).toBeVisible();
+  await expect(
+    page.locator(".new-run-chat__composer .new-run-chat__notification-button"),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 700 });
+  await expect(launch).toBeInViewport({ ratio: 1 });
+  await expect(taskField).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await expect(summary).toContainText(coordinator.name);
   await expect(summary).toContainText(input.ticket);
   await expect(launch).toBeEnabled();
@@ -1944,11 +2035,11 @@ test("черновики помощников и открытые слева д�
     exact: true,
   });
   await expect(projectDialog).toHaveCount(0);
-  // «Все Проекты» сохраняет отдельную ветку проекта в каждом разделе.
-  await sidebar
-    .getByRole("button", { name: "Альфа", exact: true })
-    .first()
-    .click();
+  // Прямая ссылка раскрывает раздел и проект. Список диалогов открывается отдельно.
+  await expect(
+    sidebar.getByRole("button", { name: "Альфа", exact: true }).first(),
+  ).toHaveAttribute("aria-expanded", "true");
+  await expect(sidebar.locator('[aria-current="page"]')).toHaveCount(1);
   await sidebar
     .getByRole("button", { name: "Раскрыть: Помощник Альфа" })
     .click();
@@ -1967,7 +2058,9 @@ test("черновики помощников и открытые слева д�
   await expect(panel).not.toHaveAttribute("data-conversation-ref", /./);
   await expect(composer).toHaveValue("");
   await composer.fill(systemDraft);
-  await sidebar.getByRole("button", { name: "Раскрыть: Кодекс" }).click();
+  await expect(
+    sidebar.getByRole("button", { name: "Свернуть: Кодекс" }),
+  ).toHaveAttribute("aria-expanded", "true");
   await sidebar
     .getByRole("link", { name: "Системный диалог", exact: true })
     .click();
@@ -2121,6 +2214,30 @@ test("рецепт проектного помощника открываетс�
   publishRecipeTool("SUCCEEDED");
   await expect(visibleTool.locator('[data-state="SUCCEEDED"]')).toBeVisible();
   publishRecipe();
+  const recipe = workspace.locator(".assistant-inline-recipe");
+  await expect(
+    recipe.getByRole("heading", { name: "Что будет запущено" }),
+  ).toBeVisible();
+  const edit = recipe.getByRole("spinbutton", { name: "Число проверок" });
+  await expect(edit).toHaveValue("2");
+  await edit.fill("5");
+  await expect(recipe.locator("dd").filter({ hasText: /^5$/ })).toBeVisible();
+  await expect(
+    recipe.getByRole("button", { name: "Сохранить изменения" }),
+  ).toBeEnabled();
+  await expect(
+    recipe.getByRole("button", { name: "Подтвердить запуск" }),
+  ).toHaveCount(0);
+  await recipe.getByRole("button", { name: "Сбросить правки" }).click();
+  await expect(edit).toHaveValue("2");
+  await recipe.getByRole("button", { name: "Нет, подправь…" }).click();
+  await recipe
+    .getByRole("textbox", { name: "Что изменить" })
+    .fill("Добавить проверку");
+  await expect(
+    recipe.getByRole("button", { name: "Подготовить сообщение" }),
+  ).toBeEnabled();
+  await recipe.getByRole("button", { name: "Отмена" }).click();
   const review = workspace.getByRole("button", {
     name: "Просмотреть и изменить",
     exact: true,
@@ -2149,7 +2266,166 @@ test("рецепт проектного помощника открываетс�
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(review).toBeFocused();
+  await context.route(
+    "**/assistant-plans/plan_project_recipe/rejection",
+    async (route) => {
+      const request = route.request();
+      expect(request.headers()["if-match"]).toBe('"1"');
+      expect(request.postDataJSON()).toEqual({ revision: 1 });
+      await route.fulfill({
+        json: {
+          plan: {
+            ref: "plan_project_recipe",
+            version: 2,
+            revision: 1,
+            state: "REJECTED",
+          },
+          receipt: {
+            planRef: "plan_project_recipe",
+            planRevision: 1,
+            outcome: "REJECTED",
+            operationReceipts: [],
+            createdResourceRefs: [],
+          },
+        },
+      });
+    },
+  );
+  const composer = workspace.locator('textarea[name="assistant-message"]');
+  await composer.fill("Учесть ограничения");
+  await recipe.getByRole("button", { name: "Нет, подправь…" }).click();
+  await recipe.getByRole("button", { name: "Подготовить сообщение" }).click();
+  await expect(composer).toHaveValue(/Добавить проверку\nУчесть ограничения$/u);
+  await expect(composer).toBeFocused();
+  await expect(recipe).toHaveCount(0);
   expect(launches).toEqual([]);
   expect(unexpected).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test("помощник проверяет исправленную редакцию рецепта и запускает её один раз", async ({
+  context,
+  page,
+}) => {
+  const { publishRecipe, recipeStreams, launches, unexpected } =
+    await installChatNavigationFixture(context, "RECIPE");
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto(
+    `/projects/${alpha.project.ref}/chats/assistant?conversationRef=cnv_project`,
+  );
+  await expect.poll(recipeStreams).toBeGreaterThan(0);
+  const original = publishRecipe({
+    state: "VALID",
+    revision: 2,
+    validatedRevision: 1,
+    nextActions: ["EDIT", "APPLY_PLAN"],
+  });
+  const recipe = page.locator(".assistant-inline-recipe");
+  const confirm = recipe.getByRole("button", { name: "Подтвердить запуск" });
+  const edit = recipe.getByRole("spinbutton", { name: "Число проверок" });
+  await expect(edit).toHaveValue("2");
+  await expect(confirm).toHaveCount(0);
+  await expect(
+    page.locator("#assistant-workspace .chat-composer__send"),
+  ).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(() =>
+      recipe.evaluate((element) => element.scrollWidth - element.clientWidth),
+    )
+    .toBeLessThanOrEqual(1);
+  const commands: string[] = [];
+  let plan: AssistantPlan = original;
+  await context.route(
+    "**/assistant-plans/plan_project_recipe/*",
+    async (route) => {
+      const request = route.request();
+      const command = new URL(request.url()).pathname.split("/").at(-1) ?? "";
+      commands.push(command);
+      expect(request.headers()["idempotency-key"]).toBeTruthy();
+      expect(request.headers()["if-match"]).toBe(`"${String(plan.version)}"`);
+      if (command === "draft") {
+        const updated = request.postDataJSON() as Pick<
+          AssistantPlan,
+          "operations"
+        >;
+        expect(updated.operations).toMatchObject([
+          {
+            parameters: {
+              expectedWorkflowRevisionRef: workflowRevisionRef,
+              coordinatorAgentRef: coordinator.ref,
+              input: { retries: 5 },
+            },
+          },
+        ]);
+        plan = {
+          ...plan,
+          state: "DRAFT",
+          version: 2,
+          revision: 3,
+          nextActions: ["EDIT", "VALIDATE"],
+          operations: plan.operations.map((item, index) => ({
+            ...item,
+            ...updated.operations[index],
+          })),
+        };
+        return route.fulfill({ json: plan });
+      }
+      expect(request.postDataJSON()).toEqual({ revision: 3 });
+      if (command === "validation") {
+        plan = {
+          ...plan,
+          state: "VALID",
+          version: 3,
+          validatedRevision: 3,
+          nextActions: ["EDIT", "APPLY_PLAN"],
+        };
+        return route.fulfill({ json: plan });
+      }
+      expect(command).toBe("application");
+      return route.fulfill({
+        json: {
+          conversation: { ref: plan.conversationRef },
+          plan: {
+            ...plan,
+            state: "APPLIED",
+            version: 4,
+            applied: true,
+            nextActions: [],
+          },
+          createdResourceRefs: [workflowRun.ref],
+          receipt: {
+            ref: "receipt_fixture",
+            planRef: plan.ref,
+            planRevision: 3,
+            outcome: "APPLIED",
+            conflicts: [],
+            operationReceipts: [
+              {
+                operationRef: plan.operations[0]?.ref,
+                resourceRef: workflowRun.ref,
+                outcome: "APPLIED",
+                auditRef: "audit_fixture",
+              },
+            ],
+            auditRefs: ["audit_fixture"],
+            createdResourceRefs: [workflowRun.ref],
+            createdAt: alpha.project.updatedAt,
+          },
+        },
+      });
+    },
+  );
+  await edit.fill("5");
+  await recipe.getByRole("button", { name: "Сохранить изменения" }).click();
+  await expect(recipe.getByText("Редакция 3")).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  await recipe.getByRole("button", { name: "Проверить параметры" }).click();
+  await expect(confirm).toBeEnabled();
+  await confirm.dblclick();
+  await expect(page).toHaveURL(
+    `/projects/${alpha.project.ref}/runs/${workflowRun.ref}?chat=1`,
+  );
+  expect(commands).toEqual(["draft", "validation", "application"]);
+  expect(launches).toEqual([]);
+  expect(unexpected).toEqual([]);
 });

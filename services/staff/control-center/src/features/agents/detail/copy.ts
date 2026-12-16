@@ -125,7 +125,7 @@ const ru: AgentDetailCopy = {
     help: "Изображение обрезается до квадрата и сохраняется как новая неизменяемая ревизия файла Проекта.",
     upload: "Загрузить изображение",
     remove: "Удалить аватар",
-    fallback: "Используются инициалы",
+    fallback: "Аватар по умолчанию",
     cropTitle: "Настроить аватар",
     cropCanvas: "Квадратная область обрезки аватара",
     cropHelp:
@@ -248,7 +248,7 @@ const en: AgentDetailCopy = {
     help: "The image is cropped to a square and stored as a new immutable Project file revision.",
     upload: "Upload image",
     remove: "Remove avatar",
-    fallback: "Initials are used",
+    fallback: "Default avatar",
     cropTitle: "Adjust avatar",
     cropCanvas: "Square avatar crop area",
     cropHelp:

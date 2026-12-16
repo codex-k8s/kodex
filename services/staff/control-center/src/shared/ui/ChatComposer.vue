@@ -37,6 +37,7 @@ defineExpose({
   <div class="chat-composer">
     <slot name="context" />
     <div class="chat-composer__input">
+      <slot name="suggestions" />
       <VoiceTextarea
         ref="field"
         :model-value="props.modelValue"
@@ -86,12 +87,15 @@ defineExpose({
 .chat-composer {
   display: grid;
   min-width: 0;
-  gap: 8px;
+  gap: 6px;
+}
+.chat-composer__input {
+  min-width: 0;
 }
 .chat-composer__input :deep(textarea) {
   field-sizing: content;
   min-height: 56px;
-  max-height: 180px;
+  max-height: clamp(72px, 20dvh, 180px);
   resize: vertical;
 }
 .chat-composer__send {
@@ -119,5 +123,15 @@ defineExpose({
 .chat-composer__meta {
   justify-content: flex-end;
   margin-inline-start: auto;
+}
+.chat-composer__footer:has(.chat-composer__actions:empty):not(
+    :has(.chat-composer__meta)
+  ) {
+  display: none;
+}
+@media (max-width: 760px) {
+  .chat-composer__input :deep(textarea) {
+    font-size: 16px;
+  }
 }
 </style>

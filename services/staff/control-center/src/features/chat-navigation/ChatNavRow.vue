@@ -1,11 +1,27 @@
 <script setup lang="ts">
-import { ChevronDown, ChevronRight, CircleAlert, Pin } from "@lucide/vue";
+import { ref, watch } from "vue";
+import { useChatSelection } from "./selection";
+import {
+  Check,
+  Clock3,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  Pin,
+} from "@lucide/vue";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     title: string;
+    kind?: "agent" | "workflow" | "project" | "kodex";
+    entityRef?: string;
+    priority?: number;
+    ariaName?: string;
+    sessionNumber?: number;
+    subject?: string;
+    heading?: boolean;
     path?: string;
     extra?: string;
     groupIcon?: "PROJECT" | "AGENT" | "WORKFLOW" | "RUN" | "PINNED";
@@ -18,6 +34,40 @@ withDefaults(
   { expanded: undefined },
 );
 const emit = defineEmits<{ expand: []; open: [] }>();
+const row = ref<HTMLElement>();
+const { active, choose } = useChatSelection(
+  () => props.path,
+  () => props.priority ?? 2,
+);
+watch(
+  [active, row],
+  ([selected, element], _old, cleanup) => {
+    if (!selected || !element) return;
+    const tree = element.closest(".chat-navigation");
+    const panel = element.closest(".sidebar");
+    if (!tree || !panel) return;
+    // Ветки выше выбранного чата загружаются независимо и меняют его положение.
+    // После первого действия пользователя оставляем прокрутку под его управлением.
+    const input = new AbortController();
+    const observer = new ResizeObserver(() =>
+      element.scrollIntoView({ block: "nearest", inline: "nearest" }),
+    );
+    const stop = () => {
+      observer.disconnect();
+      input.abort();
+    };
+    for (const event of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+      panel.addEventListener(event, stop, {
+        passive: true,
+        signal: input.signal,
+      });
+    }
+    observer.observe(tree);
+    observer.observe(panel);
+    cleanup(stop);
+  },
+  { flush: "post" },
+);
 function openLink(event: MouseEvent): void {
   if (
     !event.defaultPrevented &&
@@ -26,13 +76,23 @@ function openLink(event: MouseEvent): void {
     !event.ctrlKey &&
     !event.metaKey &&
     !event.shiftKey
-  )
+  ) {
+    choose();
     emit("open");
+  }
 }
 </script>
 
 <template>
-  <div class="chat-nav-row chat-pin-reveal">
+  <div
+    ref="row"
+    class="chat-nav-row chat-pin-reveal"
+    :class="{
+      'chat-nav-row--active': active,
+      'chat-nav-row--heading': heading,
+      'chat-nav-row--project': kind === 'project',
+    }"
+  >
     <button
       v-if="path && expanded !== undefined"
       class="icon-button chat-nav-row__toggle"
@@ -48,35 +108,48 @@ function openLink(event: MouseEvent): void {
       <ChevronDown v-if="expanded" :size="14" aria-hidden="true" />
       <ChevronRight v-else :size="14" aria-hidden="true" />
     </button>
-    <RouterLink
-      v-if="path"
-      v-slot="{ href, isExactActive, navigate }"
-      :to="path"
-      custom
-    >
+    <RouterLink v-if="path" v-slot="{ href, navigate }" :to="path" custom>
       <a
-        class="nav-link chat-nav-row__link"
-        :class="{
-          'nav-link--active': isExactActive && $route.fullPath === path,
-        }"
+        class="chat-nav-row__link"
         :href="href"
-        :aria-current="
-          isExactActive && $route.fullPath === path ? 'page' : undefined
-        "
+        :aria-label="ariaName"
+        :aria-description="ariaName ? extra : undefined"
+        :aria-current="active ? 'page' : undefined"
         :title="extra ? `${title} · ${extra}` : title"
         @click="
           openLink($event);
           navigate($event);
         "
       >
-        <span class="nav-link__label">
-          <ChatAvatar :name="title" :image-url="image" />
+        <span class="chat-nav-row__label">
+          <ChatAvatar
+            :name="title"
+            :kind="kind"
+            :entity-ref="entityRef"
+            :image-url="image"
+          />
           <span
-            >{{ title }}<small v-if="extra">{{ extra }}</small></span
+            >{{
+              subject && title.startsWith(subject + ": ")
+                ? title.slice(subject.length + 2) || title
+                : title
+            }}<small v-if="sessionNumber">{{
+              $t("chatNavigation.sessionNumber", { index: sessionNumber })
+            }}</small>
+            <small v-if="extra">{{ extra }}</small></span
           >
         </span>
         <span
-          v-if="state === 'RUNNING' || state === 'CANCELLING'"
+          v-if="state === 'SUCCEEDED' || state === 'QUEUED'"
+          class="chat-nav-row__status"
+          :title="$t('states.' + state)"
+          :aria-label="$t('states.' + state)"
+        >
+          <Check v-if="state === 'SUCCEEDED'" :size="14" aria-hidden="true" />
+          <Clock3 v-else :size="14" aria-hidden="true" />
+        </span>
+        <span
+          v-else-if="state === 'RUNNING' || state === 'CANCELLING'"
           class="chat-nav-row__dots"
           :aria-label="$t(`states.${state}`)"
           :title="$t(`states.${state}`)"
@@ -107,8 +180,7 @@ function openLink(event: MouseEvent): void {
     <component
       :is="expanded !== undefined || actionable ? 'button' : 'div'"
       v-else
-      class="nav-link chat-nav-row__link"
-      :class="{ 'chat-nav-row__branch': expanded !== undefined || actionable }"
+      class="chat-nav-row__link chat-nav-row__branch"
       :type="expanded !== undefined || actionable ? 'button' : undefined"
       :aria-expanded="expanded"
       :title="extra ? title + ' · ' + extra : title"
@@ -116,16 +188,24 @@ function openLink(event: MouseEvent): void {
         expanded !== undefined ? emit('expand') : actionable && emit('open')
       "
     >
-      <span class="nav-link__label">
+      <span v-if="expanded !== undefined" class="chat-nav-row__toggle">
         <ChevronDown v-if="expanded === true" :size="14" aria-hidden="true" />
         <ChevronRight
           v-else-if="expanded === false"
           :size="14"
           aria-hidden="true"
         />
+      </span>
+      <span class="chat-nav-row__label">
         <Pin v-if="groupIcon === 'PINNED'" :size="16" aria-hidden="true" />
         <EntityIcon v-else-if="groupIcon" :kind="groupIcon" :size="16" />
-        <ChatAvatar v-else :name="title" :image-url="image" />
+        <ChatAvatar
+          v-else
+          :name="title"
+          :kind="kind"
+          :entity-ref="entityRef"
+          :image-url="image"
+        />
         <span
           >{{ title }}<small v-if="extra">{{ extra }}</small></span
         >
@@ -137,54 +217,115 @@ function openLink(event: MouseEvent): void {
 
 <style scoped>
 .chat-nav-row {
+  --chat-avatar-size: 30px;
+  --toggle: 24px;
   display: flex;
   align-items: center;
-  gap: 2px;
   min-width: 0;
-  --chat-avatar-size: 30px;
+  border-radius: 8px;
+  padding-inline-end: 3px;
+  color: var(--text);
+  scroll-margin-block: 4px;
+}
+.chat-nav-row:hover,
+.chat-nav-row:focus-within {
+  background: color-mix(in srgb, var(--accent-soft) 64%, transparent);
+}
+.chat-nav-row.chat-nav-row--active {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+.chat-nav-row--heading {
+  color: var(--muted);
+  font-weight: 600;
+  margin-top: 5px;
+}
+.chat-nav-row--project .chat-nav-row__branch {
+  font-weight: 600;
 }
 .chat-nav-row__toggle {
-  width: 23px;
-  min-height: 28px;
+  flex: 0 0 var(--toggle);
+  width: var(--toggle);
+  min-width: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
   padding: 0;
-  flex: 0 0 23px;
+  min-height: 32px;
 }
 .chat-nav-row__link {
-  flex: 1 1 auto;
-  gap: 4px;
+  flex: 1 1 0;
+  display: flex;
+  gap: 6px;
+  align-items: center;
   min-width: 0;
   min-height: 44px;
   margin: 0;
-  padding: 5px 7px;
-  font-size: 0.84rem;
-}
-.chat-nav-row__branch {
+  padding: 4px 3px 4px var(--toggle);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.87rem;
+  line-height: 1.26;
   border: 0;
-  background: transparent;
-  font-family: inherit;
+  border-radius: 6px;
+  text-decoration: none;
   text-align: start;
+}
+button.chat-nav-row__link {
   cursor: pointer;
 }
-.chat-nav-row__branch:hover,
-.chat-nav-row__branch:focus-visible {
-  background: var(--accent-soft);
+.chat-nav-row__toggle + .chat-nav-row__link,
+.chat-nav-row__branch[aria-expanded] {
+  padding-inline-start: 0;
 }
-.chat-nav-row__link small {
+.chat-nav-row__branch {
+  gap: 0;
+}
+.chat-nav-row__label {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+}
+.chat-nav-row__label > span:last-child,
+.chat-nav-row__label small {
   display: block;
   min-width: 0;
   overflow: hidden;
-  color: var(--muted);
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.chat-nav-row__link :deep(.entity-icon) {
+.chat-nav-row__link:focus-visible .chat-nav-row__label > span:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.chat-nav-row__link:has(.chat-nav-row__label small) {
+  min-height: 50px;
+}
+.chat-nav-row__label small {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+.chat-nav-row__label small {
+  margin-top: 2px;
+}
+.chat-nav-row__label :deep(.entity-icon),
+.chat-nav-row__label > svg {
+  flex: none;
   width: 20px;
   height: 20px;
   border: 0;
-  background: transparent;
-}
-.chat-nav-row__link:not(a):not(button):hover {
-  background: transparent;
   color: var(--muted);
+  background: none;
+}
+.chat-nav-row__status {
+  display: flex;
+  color: var(--muted);
+  flex: none;
 }
 .chat-nav-row__waiting {
   color: var(--warning);

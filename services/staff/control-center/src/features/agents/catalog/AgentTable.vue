@@ -47,9 +47,9 @@ function formattedDate(value: string): string {
           <td>
             <div class="agent-table__identity">
               <AgentAvatar
-                :initials="item.initials"
+                :entity-ref="item.ref"
                 :source="item.avatarUrl"
-                :tone="item.avatarTone"
+                :name="item.name"
                 size="compact"
               />
               <div>
