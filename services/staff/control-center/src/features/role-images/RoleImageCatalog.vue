@@ -39,6 +39,21 @@ const platform = usePlatformStore();
 const query = ref("");
 const state = ref<"ALL" | "ACTIVE" | "ARCHIVED">("ALL");
 const items = computed(() => store.catalog(resourceScope.value));
+const catalogSnapshot = computed(() =>
+  props.organizationScope
+    ? platform.organizationRoleImagePage
+    : platform.realtimeSnapshot("ROLE_IMAGE_RECIPE", props.projectRef),
+);
+const loading = computed(() => !catalogSnapshot.value || store.loadingCatalog);
+const settled = computed(
+  () => !loading.value && !store.loadingMore && !store.problem,
+);
+const showEmpty = computed(
+  () =>
+    settled.value &&
+    !items.value.length &&
+    !store.projectNextPageToken[scopeKey.value],
+);
 const scrollRoot = ref<HTMLElement>();
 const sentinel = ref<HTMLElement>();
 const pageSize = useAdaptiveCursorPageSize({
@@ -48,19 +63,17 @@ const pageSize = useAdaptiveCursorPageSize({
   estimatedItemHeight: 72,
   estimatedColumns: 1,
 });
+const canLoadMore = computed(
+  () => settled.value && Boolean(store.projectNextPageToken[scopeKey.value]),
+);
 useCursorInfiniteScroll({
   sentinel,
-  enabled: () =>
-    Boolean(store.projectNextPageToken[scopeKey.value]) &&
-    !store.loadingCatalog &&
-    !store.loadingMore,
+  enabled: canLoadMore,
   loadMore: () =>
     store.loadCatalog(resourceScope.value, false, undefined, pageSize.value),
 });
 function applyRealtimeCatalog(): boolean {
-  const snapshot = props.organizationScope
-    ? platform.organizationRoleImagePage
-    : platform.realtimeSnapshot("ROLE_IMAGE_RECIPE", props.projectRef);
+  const snapshot = catalogSnapshot.value;
   if (!snapshot) {
     store.applyCatalogSnapshot(resourceScope.value, []);
     if (props.organizationScope) store.createAllowed[scopeKey.value] = false;
@@ -93,9 +106,7 @@ function loadFiltered() {
 }
 
 const realtimeVersion = computed(() => {
-  const snapshot = props.organizationScope
-    ? platform.organizationRoleImagePage
-    : platform.realtimeSnapshot("ROLE_IMAGE_RECIPE", props.projectRef);
+  const snapshot = catalogSnapshot.value;
   return JSON.stringify([
     snapshot?.nextPageToken,
     snapshot?.total,
@@ -224,22 +235,22 @@ onBeforeUnmount(() => store.dispose());
     <div
       ref="scrollRoot"
       class="role-image-catalog__scroll"
-      :aria-busy="store.loadingCatalog || store.loadingMore"
+      :aria-busy="loading || store.loadingMore"
     >
       <div
-        v-if="store.loadingCatalog && !items.length"
+        v-if="loading && !items.length && !store.problem"
         class="catalog-state"
         role="status"
       >
         {{ t("common.loading") }}
       </div>
-      <div v-else-if="!items.length" class="catalog-state">
+      <div v-else-if="showEmpty" class="catalog-state">
         <Box :size="32" aria-hidden="true" />
         <strong>{{ t("roleImages.empty") }}</strong>
         <p>{{ t("roleImages.emptyHelp") }}</p>
       </div>
       <div
-        v-else
+        v-else-if="items.length"
         class="role-image-catalog__table-wrap"
         data-settings-list="facts"
       >

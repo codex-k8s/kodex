@@ -46,7 +46,7 @@ const projectRef = computed(() => String(route.params.projectRef));
 const query = ref("");
 const items = ref<RuntimeEnvironmentSet[]>([]);
 const cursor = ref<string>();
-const loading = ref(false);
+const loading = ref(true);
 const loadingMore = ref(false);
 const expanded = ref(false);
 const problem = ref<AppProblem>();
@@ -85,10 +85,17 @@ const pageSize = useAdaptiveCursorPageSize({
   estimatedItemHeight: 64,
 });
 
+const settled = computed(
+  () => !loading.value && !loadingMore.value && !problem.value,
+);
+const showEmpty = computed(
+  () => settled.value && !items.value.length && !cursor.value,
+);
+const canLoadMore = computed(() => settled.value && Boolean(cursor.value));
 useCursorInfiniteScroll({
   root: scrollRoot,
   sentinel,
-  enabled: () => Boolean(cursor.value) && !loading.value && !loadingMore.value,
+  enabled: canLoadMore,
   loadMore: () => load(false),
 });
 useCursorInfiniteScroll({
@@ -420,11 +427,11 @@ onBeforeUnmount(() => {
           <div v-if="loading" class="environment-state" role="status">
             {{ $t("common.loading") }}
           </div>
-          <div v-else-if="!items.length" class="environment-state">
+          <div v-else-if="showEmpty" class="environment-state">
             <Layers3 :size="28" aria-hidden="true" />
             <strong>{{ $t("runtime.environmentsEmpty") }}</strong>
           </div>
-          <table v-else class="environment-table">
+          <table v-else-if="items.length" class="environment-table">
             <thead>
               <tr>
                 <th>{{ $t("common.name") }}</th>

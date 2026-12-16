@@ -39,6 +39,10 @@ async function catalog() {
     app.use(createI18n({ legacy: false, locale: "ru" })),
   )) as unknown as {
     selectedRef: Ref<string>;
+    canLoadMore: Ref<boolean>;
+    showEmpty: Ref<boolean>;
+    items: Ref<{ ref: string }[]>;
+    load(reset?: boolean): Promise<void>;
     dismissInspectorWithKeyboard(event: KeyboardEvent): void;
   };
 }
@@ -102,4 +106,28 @@ it("обработанный дочерним контролом Escape не з�
     defaultPrevented: false,
   } as KeyboardEvent);
   expect(state.selectedRef.value).toBe("environment_1");
+});
+
+it("после ошибки не показывает пустой каталог и останавливает автоподгрузку до повтора", async () => {
+  const state = await catalog();
+  expect(state.showEmpty.value).toBe(false);
+  runtime.searchEnvironmentPage.mockRejectedValueOnce(new Error("Unavailable"));
+  await state.load();
+  expect(state.showEmpty.value).toBe(false);
+
+  const first = { ref: "env_1", projectRef: "project_1" };
+  runtime.searchEnvironmentPage.mockResolvedValueOnce({
+    items: [first],
+    nextPageToken: "page_2",
+  });
+  await state.load();
+  expect(state.canLoadMore.value).toBe(true);
+  runtime.searchEnvironmentPage.mockRejectedValueOnce(new Error("Unavailable"));
+  await state.load(false);
+  expect(state.canLoadMore.value).toBe(false);
+  expect(state.items.value).toEqual([first]);
+  expect(state.showEmpty.value).toBe(false);
+
+  await state.load();
+  expect(state.showEmpty.value).toBe(true);
 });
