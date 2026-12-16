@@ -39,6 +39,7 @@ const props = withDefaults(
       run: Run;
       nodes: RunNode[];
       events: PresentedRunEvent[];
+      initiatorSummary?: string;
     }[];
     debug?: boolean;
     readingPosition?: RunChatReadingPosition;
@@ -130,8 +131,9 @@ const items = computed(() => {
     props.events,
     props.initiatorSummary,
   );
-  const relatedItems = props.otherExecutions.flatMap(({ run, nodes, events }) =>
-    buildRunActivityItems(run, nodes, events),
+  const relatedItems = props.otherExecutions.flatMap(
+    ({ run, nodes, events, initiatorSummary }) =>
+      buildRunActivityItems(run, nodes, events, initiatorSummary),
   );
   const sentMessages = props.workMessages.map(
     (message): RunActivityItem => ({
@@ -148,6 +150,12 @@ const items = computed(() => {
       phase: "USER",
       messageKind: "USER_MESSAGE",
       workMessage: message,
+      inputFiles: message.attachmentSetRef
+        ? {
+            attachmentSetRef: message.attachmentSetRef,
+            purpose: "SESSION_TURN",
+          }
+        : undefined,
       revision: message.version,
       historical: false,
     }),
@@ -187,6 +195,7 @@ const filteredItems = computed(() =>
               (entry) => entry.sessionRef === selectedNodeRef.value,
             ) ||
             item.execution?.sessionRef === selectedNodeRef.value ||
+            item.inputFiles?.sessionRef === selectedNodeRef.value ||
             item.artifact?.sessionRef === selectedNodeRef.value
           : item.nodeRef &&
             sessionOwnership.value.get(item.nodeRef) === selectedNodeRef.value,

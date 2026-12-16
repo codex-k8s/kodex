@@ -1485,14 +1485,6 @@ function time(value: string): string {
                       {{ $t("runs.delivery.clarify") }}
                     </button>
                   </details>
-                  <ChatMessageAttachments
-                    v-if="
-                      item.workMessage?.attachmentSetRef && artifactProjectRef
-                    "
-                    :attachment-set-ref="item.workMessage.attachmentSetRef"
-                    :project-ref="artifactProjectRef"
-                    purpose="SESSION_TURN"
-                  />
                   <template v-if="item.toolCall">
                     <p
                       v-if="integrationToolAdmissionBlocked(item.toolCall)"
@@ -1546,6 +1538,13 @@ function time(value: string): string {
                       :id="messageBodyId(sectionIndex, groupIndex, itemIndex)"
                       :content="item.summary ?? ''"
                       class="run-activity-item__message"
+                    />
+                    <ChatMessageAttachments
+                      v-if="item.inputFiles && artifactProjectRef"
+                      :attachment-set-ref="item.inputFiles.attachmentSetRef"
+                      :project-ref="artifactProjectRef"
+                      :purpose="item.inputFiles.purpose"
+                      expanded
                     />
                     <SafeMarkdown
                       v-if="

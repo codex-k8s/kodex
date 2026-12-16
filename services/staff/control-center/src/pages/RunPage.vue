@@ -214,10 +214,6 @@ const runSubtitle = computed(
     safeRuntimeText(run.value?.currentActivity) ??
     run.value?.target.displayName,
 );
-const runInputSummary = computed(() =>
-  safeRuntimeText(run.value?.inputSummary),
-);
-
 const presentedGraph = computed(() =>
   graph.value
     ? {
@@ -439,6 +435,9 @@ const relatedExecutions = computed(
       run: execution.run,
       nodes: execution.graph.nodes,
       events: presentEvents([...execution.events]),
+      initiatorSummary: execution.run.inputAttachmentSetRef
+        ? safeRuntimeText(execution.run.inputSummary)
+        : undefined,
     })) ?? [],
 );
 const mainChatExecution = computed(() =>
@@ -2713,7 +2712,9 @@ onBeforeUnmount(() => {
             :reading-position="readingPosition"
             @reading-position="readingPosition = $event"
             :artifacts="artifactList"
-            :initiator-summary="runInputSummary"
+            :initiator-summary="
+              safeRuntimeText((mainChatExecution?.run ?? run).inputSummary)
+            "
             :selection="selectedChatSessionRef"
             :hide-history="
               !logicalChat || unresolvedGraphTarget || unresolvedSession

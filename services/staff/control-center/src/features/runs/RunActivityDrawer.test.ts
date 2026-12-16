@@ -8,11 +8,15 @@ import { createI18n } from "vue-i18n";
 import { describe, expect, it } from "vitest";
 
 import RunActivityDrawer from "@/features/runs/RunActivityDrawer.vue";
-import type { PresentedRunEvent } from "@/features/runs/run-activity";
+import {
+  buildRunActivityItems,
+  type PresentedRunEvent,
+} from "@/features/runs/run-activity";
 import type {
   Artifact,
   Run,
   RunNode,
+  WorkMessage,
 } from "@/shared/api/generated/openapi/types.gen";
 
 const run = runActivityFixture({
@@ -90,6 +94,12 @@ async function render(
   initiatorSummary = run.inputSummary ?? "",
   currentRun: Run = run,
   activityRuns: Run[] = [],
+  otherExecutions: {
+    run: Run;
+    nodes: RunNode[];
+    events: PresentedRunEvent[];
+  }[] = [],
+  workMessages: WorkMessage[] = [],
 ): Promise<string> {
   const app = createSSRApp({
     render: () =>
@@ -97,6 +107,8 @@ async function render(
         open: true,
         run: currentRun,
         activityRuns,
+        otherExecutions,
+        workMessages,
         nodes,
         events,
         artifacts,
@@ -119,6 +131,11 @@ async function render(
             noData: "Нет данных",
           },
           runs: {
+            inputFiles: "Входные файлы",
+            delivery: {
+              recipients: "Получателей: {count}",
+              states: { DELIVERED: "Доставлено" },
+            },
             activity: "Ход работы",
             context: "Контекст узла",
             sessionFilter: "Сессия",
@@ -145,6 +162,147 @@ async function render(
 
 describe("RunActivityDrawer", () => {
   const pinnedNode = { ...node, turnRef: "trn_example" };
+  const root: RunNode = {
+    ...pinnedNode,
+    ref: "nod_root",
+    type: "ROOT_PROCESS",
+  };
+  const request: PresentedRunEvent = {
+    ...event,
+    type: "TURN_STARTED",
+    messageKind: "USER_MESSAGE",
+    actor: {
+      kind: "USER",
+      ref: run.initiator.ref,
+      name: run.initiator.displayName,
+    },
+    message: {
+      ...required(event.message),
+      ref: required(root.turnRef),
+      phase: "USER",
+      text: "Сверь три документа",
+    },
+  };
+  const attached: Run = { ...run, inputAttachmentSetRef: "aset_files" };
+  it("закрепляет файлы за исходным ходом и не повторяет их после согласования или в дочерней сессии", () => {
+    const execution = required(request.execution);
+    const message = required(request.message);
+    const variants: PresentedRunEvent[] = [
+      {
+        ...request,
+        execution: { ...execution, turnRef: "trn_review", turnNumber: 2 },
+        message: { ...message, ref: "trn_review" },
+      },
+      { ...request, execution: { ...execution, runRef: "run_child" } },
+      { ...request, execution: { ...execution, sessionRef: "ses_child" } },
+      { ...request, message: { ...message, ref: "msg_unknown" } },
+      {
+        ...request,
+        actor: { kind: "AGENT", ref: "agt_other", name: "Сотрудник" },
+      },
+    ];
+    for (const variant of variants) {
+      expect(
+        buildRunActivityItems(attached, [root], [variant])[0]?.inputFiles,
+      ).toBeUndefined();
+    }
+    const items = buildRunActivityItems(
+      attached,
+      [root, pinnedNode],
+      [
+        request,
+        {
+          ...request,
+          ref: "evt_revision",
+          sequence: 2,
+          message: { ...message, revision: 2 },
+        },
+        { ...required(variants[0]), ref: "evt_review", sequence: 3 },
+      ],
+      run.inputSummary,
+    );
+    expect(items.filter((item) => item.inputFiles)).toMatchObject([
+      {
+        revision: 2,
+        inputFiles: {
+          attachmentSetRef: "aset_files",
+          purpose: ["RUN_INPUT", "SESSION_TURN"],
+        },
+      },
+    ]);
+    expect(
+      buildRunActivityItems(run, [root], [request])[0]?.inputFiles,
+    ).toBeUndefined();
+    expect(
+      buildRunActivityItems(attached, [root], [], run.inputSummary)[0]
+        ?.inputFiles?.attachmentSetRef,
+    ).toBe("aset_files");
+  });
+
+  it("открывает файлы запуска и сообщения без текста и не наследует их в продолжении", async () => {
+    const followup = {
+      ...run,
+      ref: "run_followup",
+      rootRunRef: "run_followup",
+    };
+    const followupRoot = {
+      ...root,
+      runRef: followup.ref,
+      turnRef: "trn_followup",
+    };
+    const continuation: PresentedRunEvent = {
+      ...request,
+      ref: "evt_followup",
+      runRef: followup.ref,
+      run: { ...event.run, ref: followup.ref },
+      execution: {
+        ...required(event.execution),
+        runRef: followup.ref,
+        turnRef: followupRoot.turnRef,
+        turnNumber: 2,
+      },
+      message: {
+        ...required(request.message),
+        ref: followupRoot.turnRef,
+        text: "Продолжай",
+      },
+    };
+    const workMessage: WorkMessage = {
+      ref: "msg_files",
+      rootRunRef: run.ref,
+      sequence: 1,
+      version: 1,
+      mine: true,
+      mode: "STEER",
+      authorName: run.initiator.displayName,
+      createdAt: run.createdAt,
+      recipients: [
+        { sessionRef: run.sessionRef, title: run.title, state: "DELIVERED" },
+      ],
+      attachmentSetRef: "aset_work",
+    };
+    const html = await render(
+      [root, pinnedNode],
+      [request],
+      [],
+      undefined,
+      run.inputSummary,
+      attached,
+      [],
+      [{ run: followup, nodes: [followupRoot], events: [continuation] }],
+      [workMessage, workMessage],
+    );
+    expect(html.match(/class="work-message-files" open/g)).toHaveLength(2);
+    expect(html).toContain("Продолжай");
+    expect(
+      buildRunActivityItems(
+        { ...followup, inputAttachmentSetRef: "aset_next" },
+        [followupRoot],
+        [continuation],
+      )[0]?.inputFiles?.attachmentSetRef,
+    ).toBe("aset_next");
+  });
+
   const completedTool: PresentedRunEvent = {
     ...event,
     ref: "evt_tool_completed",

@@ -1,6 +1,7 @@
 import { validModelMeasurement } from "@/shared/api/model-measurement";
 import type {
   Artifact,
+  AttachmentSetPurpose,
   AssistantConversation,
   AssistantTurn,
   Run,
@@ -57,6 +58,11 @@ export interface RunActivityItem {
   integrationInvocationRef?: string;
   genericIntegrationFailure?: boolean;
   workMessage?: WorkMessage;
+  inputFiles?: {
+    attachmentSetRef: string;
+    purpose: AttachmentSetPurpose | readonly AttachmentSetPurpose[];
+    sessionRef?: string;
+  };
 }
 
 export interface RunChatReadingPosition {
@@ -1440,6 +1446,28 @@ export function assistantTurnHasAuthoritativeActivity(
   });
 }
 
+// При продолжении в той же сессии новое исполнение получает набор SESSION_TURN.
+// Назначение исходного набора известно из цели, номер хода не определяет его.
+const inputPurposes = {
+  AGENT: ["RUN_INPUT", "SESSION_TURN"],
+  WORKFLOW: ["WORKFLOW_INPUT", "SESSION_TURN"],
+} as const;
+
+function runInputFiles(run: Run): RunActivityItem["inputFiles"] {
+  if (
+    !run.inputAttachmentSetRef ||
+    !run.projectRef ||
+    run.ref !== run.rootRunRef ||
+    run.source !== "CONTROL_CENTER"
+  )
+    return;
+  return {
+    attachmentSetRef: run.inputAttachmentSetRef,
+    purpose: inputPurposes[run.target.type],
+    sessionRef: run.sessionRef,
+  };
+}
+
 export function buildRunActivityItems(
   run: Run,
   nodes: RunNode[],
@@ -1453,6 +1481,34 @@ export function buildRunActivityItems(
     platform: run.title,
     graphRootRunRef: run.rootRunRef,
   });
+  const inputFiles = runInputFiles(run);
+  if (inputFiles) {
+    // Только исходный ход этого исполнения. В общем потоке могут быть задания
+    // дочерних запусков и следующие ходы той же сессии после согласования.
+    const turnRef = nodes.find(
+      (node) => node.runRef === run.ref && node.type === "ROOT_PROCESS",
+    )?.turnRef;
+    const input =
+      turnRef &&
+      items.find(
+        (item) =>
+          item.kind === "initiator" &&
+          item.phase === "USER" &&
+          item.messageOrigin === "ORDINARY" &&
+          item.messageKind === "USER_MESSAGE" &&
+          item.execution?.runRef === run.ref &&
+          item.execution.sessionRef === run.sessionRef &&
+          item.execution.turnRef === turnRef &&
+          events.some(
+            (event) =>
+              event.sequence === item.sequence &&
+              event.runRef === run.ref &&
+              event.run.ref === run.ref &&
+              event.message?.ref === turnRef,
+          ),
+      );
+    if (input) input.inputFiles = inputFiles;
+  }
   if (
     initiatorSummary?.trim() &&
     !items.some((item) => item.phase === "USER")
@@ -1462,6 +1518,7 @@ export function buildRunActivityItems(
       kind: "initiator",
       actor: run.initiator.displayName,
       summary: initiatorSummary.trim(),
+      inputFiles,
       occurredAt: run.createdAt,
       historical: true,
     });

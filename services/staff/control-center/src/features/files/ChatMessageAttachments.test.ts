@@ -1,0 +1,123 @@
+import {
+  computed,
+  nextTick,
+  reactive,
+  ref,
+  ssrContextKey,
+  type Ref,
+  type SetupContext,
+} from "vue";
+import { expect, it, vi } from "vitest";
+
+import { buildRunActivityItems } from "@/features/runs/run-activity";
+import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
+import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
+import { runActivityFixture } from "@/test-utils/run-activity-fixture";
+import ChatMessageAttachments from "./ChatMessageAttachments.vue";
+
+const api = vi.hoisted(() => ({
+  readAttachmentSet: vi.fn(),
+  readProjectArtifact: vi.fn(),
+  loadArtifactRevisionPage: vi.fn(),
+}));
+vi.mock("@/shared/api/attachment-sets", () => api);
+vi.mock("@/shared/api/artifact-revisions", () => api);
+it("показывает три отправленные версии с текущими правами и не перечитывает их при обновлении ленты", async () => {
+  const run = runActivityFixture({
+    activitySummary: "Сверка",
+    lastEventSequence: 2,
+  });
+  const attachments = ref("aset_launch");
+  const version = ref(1);
+  const items = ["pdf", "docx", "xlsx"].map((artifactRef) => ({
+    artifactRef,
+    artifactRevision: 1,
+    digest: "original",
+  }));
+  api.readAttachmentSet.mockImplementation((ref: string) => ({
+    ref,
+    projectRef: run.projectRef,
+    state: "FINALIZED",
+    purpose: ref === "aset_launch" ? "RUN_INPUT" : "SESSION_TURN",
+    itemCount: items.length,
+    items,
+  }));
+  api.readProjectArtifact.mockImplementation(
+    (projectRef: string, ref: string) => ({
+      projectRef,
+      ref,
+      fileName: ref + ".txt",
+      currentRevisionRef: ref + "-1",
+      revision: 1,
+      digest: "original",
+      nextActions: ["DOWNLOAD"],
+      ...(ref === "pdf"
+        ? {
+            revision: 2,
+            digest: "new",
+            currentRevisionRef: "pdf-2",
+            fileName: "changed.txt",
+            nextActions: [],
+          }
+        : {}),
+    }),
+  );
+  api.loadArtifactRevisionPage.mockResolvedValue({
+    items: [
+      { ref: "pdf-1", revision: 1, digest: "original", fileName: "pdf.txt" },
+    ],
+  });
+  const files = computed(() => {
+    const [input] = buildRunActivityItems(
+      {
+        ...run,
+        version: version.value,
+        inputAttachmentSetRef: attachments.value,
+      },
+      [],
+      [],
+      "Сверь документы",
+    );
+    if (!input?.inputFiles) throw new Error("Missing attachment fixture");
+    return input.inputFiles;
+  });
+  const component = ChatMessageAttachments as unknown as {
+    setup(props: object, context: SetupContext): { files: Ref<Artifact[]> };
+  };
+  let loaded!: Ref<Artifact[]>;
+  const app = createNoopRenderer().createApp({
+    setup(_props, context) {
+      loaded = component.setup(
+        reactive({
+          attachmentSetRef: computed(() => files.value.attachmentSetRef),
+          projectRef: run.projectRef,
+          purpose: computed(() => files.value.purpose),
+          expanded: true,
+        }),
+        context,
+      ).files;
+      return () => null;
+    },
+  });
+  app.provide(ssrContextKey, {});
+  app.mount({});
+  try {
+    await vi.waitFor(() => expect(loaded.value).toHaveLength(3));
+    expect(loaded.value).toMatchObject([
+      { fileName: "pdf.txt", currentRevisionRef: "pdf-1", nextActions: [] },
+      { fileName: "docx.txt", nextActions: ["DOWNLOAD"] },
+      { fileName: "xlsx.txt", nextActions: ["DOWNLOAD"] },
+    ]);
+    version.value++;
+    await nextTick();
+    expect(api.readAttachmentSet).toHaveBeenCalledTimes(1);
+    expect(api.readProjectArtifact).toHaveBeenCalledTimes(3);
+    attachments.value = "aset_continuation";
+    await vi.waitFor(() =>
+      expect(api.readProjectArtifact).toHaveBeenCalledTimes(6),
+    );
+    expect(api.readAttachmentSet).toHaveBeenCalledTimes(2);
+  } finally {
+    app.unmount();
+  }
+});

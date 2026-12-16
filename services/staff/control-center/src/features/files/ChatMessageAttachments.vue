@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onScopeDispose, ref, watch } from "vue";
+import { onMounted, onScopeDispose, ref, watch } from "vue";
 
 import type {
   Artifact,
@@ -18,8 +18,10 @@ import ResultFileCard from "./ResultFileCard.vue";
 const props = defineProps<{
   attachmentSetRef: string;
   projectRef?: string;
-  purpose: AttachmentSetPurpose;
+  purpose: AttachmentSetPurpose | readonly AttachmentSetPurpose[];
+  expanded?: boolean;
 }>();
+const opened = ref(props.expanded);
 const files = ref<Artifact[]>([]);
 const loading = ref(false);
 const ready = ref(false);
@@ -84,7 +86,9 @@ async function load(): Promise<void> {
     if (
       set.ref !== attachmentSetRef ||
       set.projectRef !== projectRef ||
-      set.purpose !== purpose ||
+      (typeof purpose === "string"
+        ? set.purpose !== purpose
+        : !purpose.includes(set.purpose)) ||
       set.state !== "FINALIZED" ||
       set.items.length !== set.itemCount
     )
@@ -116,15 +120,28 @@ function reset(): void {
   files.value = [];
 }
 function toggle(event: Event): void {
-  if ((event.currentTarget as HTMLDetailsElement).open) void load();
-  else reset();
+  opened.value = (event.currentTarget as HTMLDetailsElement).open;
 }
-watch(() => [props.attachmentSetRef, props.projectRef, props.purpose], reset);
+onMounted(() => {
+  if (opened.value) void load();
+});
+watch(
+  [
+    opened,
+    () => props.attachmentSetRef,
+    () => props.projectRef,
+    () => props.purpose,
+  ],
+  () => {
+    reset();
+    if (opened.value) void load();
+  },
+);
 onScopeDispose(reset);
 </script>
 
 <template>
-  <details class="work-message-files" @toggle="toggle">
+  <details class="work-message-files" :open="opened" @toggle="toggle">
     <summary>{{ $t("runs.inputFiles") }}</summary>
     <p v-if="loading" role="status">{{ $t("common.loading") }}</p>
     <ProblemNotice v-if="problem" :problem="problem" compact @retry="load" />
@@ -135,3 +152,17 @@ onScopeDispose(reset);
     />
   </details>
 </template>
+
+<style scoped>
+.work-message-files {
+  min-width: 0;
+}
+.work-message-files summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.work-message-files > :not(summary) {
+  margin-top: 4px;
+}
+</style>
