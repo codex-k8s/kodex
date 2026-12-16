@@ -47,7 +47,7 @@ func TestDocumentSandboxDoesNotMountRuntime(t *testing.T) {
 	t.Setenv("UNRELATED_PRIVATE_KEY", "should-not-leak")
 	c := documentCommand(t.Context(), ".pdf", false)
 	args := strings.Join(c.Args, " ")
-	if c.Path != "/usr/bin/bwrap" || c.Dir != "/" || len(c.Env) != 1 || !strings.Contains(args, "--unshare-all --unshare-user --disable-userns") || strings.Contains(args, "/proc") || strings.Contains(args, "--disable-userns") || strings.Contains(args, "/workspace") || strings.Contains(args, "/run/secrets") || strings.Contains(args, "should-not-leak") {
+	if c.Path != "/usr/bin/bwrap" || c.Dir != "/" || len(c.Env) != 1 || !strings.Contains(args, "--unshare-all --unshare-user --die-with-parent --new-session --clearenv") || strings.Contains(args, "/proc") || strings.Contains(args, "--disable-userns") || strings.Contains(args, "/workspace") || strings.Contains(args, "/run/secrets") || strings.Contains(args, "should-not-leak") {
 		t.Fatal("unexpected parser isolation")
 	}
 }
