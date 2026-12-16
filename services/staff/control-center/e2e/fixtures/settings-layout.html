@@ -17,6 +17,11 @@
       const router = createRouter({
         history: createMemoryHistory(),
         routes: [
+          {
+            name: "configuration",
+            path: "/configurations/:kind/:configurationRef",
+            component: { render: () => null },
+          },
           { path: "/:pathMatch(.*)*", component: { render: () => null } },
         ],
       });

@@ -39,6 +39,8 @@ for (const [width, height, available] of sizes) {
         ".provider-account-list",
         ".package-table-wrap",
         ".connection-table-wrap",
+        ".role-image-catalog__table-wrap",
+        ".configuration-catalog__list",
         ".access-table",
         ".group-table",
         ".role-table",
@@ -46,17 +48,30 @@ for (const [width, height, available] of sizes) {
         ".effective-form",
       ].join(","),
     );
-    await expect(surfaces).toHaveCount(15);
+    await expect(surfaces).toHaveCount(19);
     await page.setViewportSize({ width, height });
     await content.evaluate((element, size) => {
       element.style.width = `${String(size)}px`;
     }, available);
+    for (const summary of await page
+      .locator(".role-image-lineage summary")
+      .all())
+      await summary.click();
     const overflow = await surfaces.evaluateAll((nodes) =>
       nodes
         .filter((node) => node.scrollWidth > node.clientWidth + 1)
         .map((node) => node.getAttribute("class") ?? node.id),
     );
     expect(overflow).toEqual([]);
+    const openLinks = page.locator(
+      "td.role-image-catalog__open a, .configuration-catalog__open-cell a",
+    );
+    await expect(openLinks).toHaveCount(4);
+    for (const link of await openLinks.all()) {
+      const box = await link.boundingBox();
+      expect(box && box.x >= 0 && box.x + box.width <= available).toBe(true);
+      await link.click({ trial: true });
+    }
     const label = await page
       .locator(".provider-account-row td[data-label]")
       .first()

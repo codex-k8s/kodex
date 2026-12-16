@@ -1568,6 +1568,16 @@ time,
   }
 }
 
+/* В низком окне оставляем переходы в верхнем меню и место для истории. */
+@media (max-height: 540px) {
+  .app-content--run-workspace:not(:has(> .breadcrumbs)) {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .app-content--run-workspace:not(:has(> .breadcrumbs)) + .mobile-tabs {
+    display: none;
+  }
+}
+
 @media (max-width: 520px) {
   .topbar {
     padding-inline: 8px;

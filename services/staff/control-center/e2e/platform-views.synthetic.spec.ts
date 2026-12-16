@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { PlatformSnapshotEnvelope } from "../src/shared/api/generated/asyncapi/PlatformSnapshotEnvelope";
 import type {
+  Agent,
+  RuntimeEnvironmentSet,
   BootstrapState,
   Project,
   Workflow,
@@ -21,6 +23,7 @@ import {
   forwardSyntheticStaticRequest,
   handleSyntheticRuntimeRequest,
 } from "./synthetic-runtime-route";
+import { installEnvironmentFixture } from "./fixtures/environment";
 import { geometry } from "./ui-acceptance-browser";
 
 const bootstrap: BootstrapState = {
@@ -150,7 +153,31 @@ const base = `/projects/${project.ref}`;
 const run = syntheticCatalogRun(1, project.ref);
 const empty = { items: [], total: 0, nextPageToken: "", nextActions: [] };
 
-async function installViews(page: Page, noProjects: boolean) {
+const agent: Agent = {
+  ref: "agent_layout",
+  projectRef: project.ref,
+  version: 1,
+  name: "Главный аналитик региональных подразделений и внутренней документации",
+  purpose: project.purpose,
+  roleDescription: "Проверка материалов перед выпуском",
+  state: "READY",
+  enabled: true,
+  system: false,
+  runtimeRef: "runtime_layout",
+  runtimeName: "Основная модель обработки документации",
+  runtimeReady: true,
+  capabilities: [],
+  integrations: [],
+  knowledgeArtifactRefs: [],
+  nextActions: [],
+  updatedAt: project.updatedAt,
+};
+
+async function installViews(
+  page: Page,
+  noProjects: boolean,
+  populated = false,
+) {
   const failures: string[] = [];
   page.on("pageerror", () => failures.push("pageerror"));
   page.on("console", (message) => {
@@ -160,6 +187,23 @@ async function installViews(page: Page, noProjects: boolean) {
     if (response.status() >= 400)
       failures.push(`HTTP ${String(response.status())}`);
   });
+  const agents = populated ? [agent] : [];
+  const environments: RuntimeEnvironmentSet[] = [];
+  if (populated) {
+    const { environment } = await installEnvironmentFixture(page, project.ref);
+    environment.organizationRef = bootstrap.organizationRef;
+    environment.name =
+      "Рабочее окружение для автоматизированной проверки пользовательской документации";
+    environment.description = project.purpose;
+    environment.nextActions = ["UPDATE", "DISABLE", "DELETE"];
+    environments.push(environment);
+  }
+  const agentPage = { ...empty, items: agents, total: agents.length };
+  const environmentPage = {
+    ...empty,
+    items: environments,
+    total: environments.length,
+  };
   const projects = noProjects ? [] : [project];
   const workflows = noProjects ? [] : [workflow];
   const runs = noProjects ? [] : [run];
@@ -180,6 +224,8 @@ async function installViews(page: Page, noProjects: boolean) {
     "/projects": { items: projects, nextActions: ["CREATE_PROJECT"] },
     "/projects/trash": { items: [trash] },
     [base]: project,
+    [`${base}/agents`]: agentPage,
+    [`${base}/runtime-environments`]: environmentPage,
     "/workflows": { items: workflows, total: workflows.length },
     [`${base}/workflows`]: { items: workflows, total: workflows.length },
     "/runs": {
@@ -192,9 +238,9 @@ async function installViews(page: Page, noProjects: boolean) {
     "/owner-gates": empty,
     "/artifacts": empty,
     "/project-memberships": empty,
-    "/agents": empty,
+    "/agents": agentPage,
     "/schedules": empty,
-    "/runtime-environments": empty,
+    "/runtime-environments": environmentPage,
     "/runtime-secrets": empty,
     "/organization/role-image-recipes": empty,
     "/organization/runtime-secrets": empty,
@@ -209,14 +255,9 @@ async function installViews(page: Page, noProjects: boolean) {
     "/vfs/nodes": empty,
     "/managed-configurations": empty,
     ...Object.fromEntries(
-      [
-        "agents",
-        "runtime-environments",
-        "runtime-secrets",
-        "schedules",
-        "artifacts",
-        "role-image-recipes",
-      ].map((key) => [`${base}/${key}`, empty]),
+      ["runtime-secrets", "schedules", "artifacts", "role-image-recipes"].map(
+        (key) => [`${base}/${key}`, empty],
+      ),
     ),
   };
   await installSyntheticCsrf(page.context(), "s");
@@ -332,13 +373,13 @@ async function installViews(page: Page, noProjects: boolean) {
             },
           },
         ],
-        ["AGENT", { catalog: { agents: [], page: {} } }],
+        ["AGENT", { catalog: { agents, page: {} } }],
         ["SCHEDULE", { catalog: { schedules: [], page: {} } }],
         [
           "RUNTIME_ENVIRONMENT",
           {
             catalog: {
-              environments: [],
+              environments,
               roleEnvironments: [],
               runtimes: [],
               page: {},
@@ -417,6 +458,8 @@ const scenarios = [
   ["/", ".home-project"],
   [`/onboarding?step=model&projectRef=${project.ref}`, ".setup-sidebar"],
   [base + "/agents", ".empty-state"],
+  [base + "/agents", ".agent-table__action", "с данными"],
+  [base + "/environments", ".environment-row-actions a", "с данными"],
   [base + "/agents?create=1", ".modal form"],
   [base + "/workflows/" + workflow.ref, ".workflow-layout"],
   ["/files?view=skills", ".context-row"],
@@ -432,7 +475,7 @@ const scenarios = [
   [base + "/members", ".access-scope-switch"],
   [base + "/environments/new", ".environment-editor"],
   ["/projects", ".project-list__item"],
-  ["/", ".home-project-section .workboard-section__empty", true],
+  ["/", ".home-project-section .workboard-section__empty", "без проектов"],
   ["/projects?trash=1", ".project-list__table--trash .project-list__item"],
   ["/projects?create=1", ".modal form"],
   [base, ".project-workboard__resources"],
@@ -458,13 +501,17 @@ const scenarios = [
   ["/files", ".vfs-browser__notice:not([role])"],
   ["/configurations/INTEGRATION_DEFINITION", ".configuration-catalog__empty"],
   ["/configurations/PROMPT_TEMPLATE/new", "#managed-project-required"],
-  ["/projects", ".page-frame > p:not([role])", true],
+  ["/projects", ".page-frame > p:not([role])", "без проектов"],
 ] as const;
-for (const [path, ready, noProjects] of scenarios) {
-  test(`Обзор страниц ${path}${noProjects ? " без проектов" : ""}`, async ({
+for (const [path, ready, state] of scenarios) {
+  test(`Обзор страниц ${path}${state ? " " + state : ""}`, async ({
     page,
   }, testInfo) => {
-    const failures = await installViews(page, Boolean(noProjects));
+    const failures = await installViews(
+      page,
+      state === "без проектов",
+      state === "с данными",
+    );
     await page.goto(path);
     const measurements = [];
     await expect(page.locator(".page-header h1")).toBeVisible();
@@ -484,12 +531,21 @@ for (const [path, ready, noProjects] of scenarios) {
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         );
       });
+      if (state === "с данными") {
+        await expect(page.locator(ready)).toBeVisible();
+        if (path === base + "/environments") {
+          await expect(
+            page.locator(".environment-row-actions button:visible"),
+          ).toHaveCount(2);
+        }
+      }
       const metrics = await geometry(page);
       const widths = await page.evaluate(() => {
         const elements = document.querySelectorAll<HTMLElement>(
           [
             ".topbar,.page-frame,.page-header,.page-header__actions,.mobile-tabs",
             ".project-workboard,.home-dashboard,.runs-controls,.setup",
+            ".agent-table-wrap,.environment-table-wrap,.environment-row-actions",
             ".modal,.modal__header,.modal__body,.modal__footer",
             "[data-settings-list],[data-row-actions],.vfs-toolbar",
             ".context-toolbar,.context-form,.audit-table,.audit-table__row,.audit-filters",
@@ -503,7 +559,7 @@ for (const [path, ready, noProjects] of scenarios) {
           .map((el) => [el.classList[0], el.scrollWidth - el.clientWidth]);
         for (const action of Array.from(
           document.querySelectorAll<HTMLElement>(
-            ".page-header__actions > .button,[data-row-actions] .icon-button,.modal__footer .button,.mobile-tabs a",
+            ".page-header__actions > .button,.agent-table__action,[data-row-actions] .icon-button,.modal__footer .button,.mobile-tabs a",
           ),
         )) {
           const { left, right, width } = action.getBoundingClientRect();
@@ -522,6 +578,7 @@ for (const [path, ready, noProjects] of scenarios) {
       body: JSON.stringify(measurements),
       contentType: "application/json",
     });
+    await page.unrouteAll({ behavior: "wait" });
     expect(failures).toEqual([]);
     expect(
       measurements.filter(
@@ -569,5 +626,6 @@ test("Мобильная навигация, действия проекта и 
   await expect(
     page.locator(".project-list__table--trash .project-list__actions button"),
   ).toHaveCount(2);
+  await page.unrouteAll({ behavior: "wait" });
   expect(failures).toEqual([]);
 });

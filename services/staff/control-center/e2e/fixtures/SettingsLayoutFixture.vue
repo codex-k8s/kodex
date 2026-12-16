@@ -7,6 +7,11 @@ import AgentProfilePanel from "@/features/agents/detail/AgentProfilePanel.vue";
 import IntegrationConnectionsPanel from "@/features/integrations/ui/IntegrationConnectionsPanel.vue";
 import IntegrationCatalogPanel from "@/features/integrations/ui/IntegrationCatalogPanel.vue";
 import { buildIntegrationPackages } from "@/features/integrations/ui/model";
+import ConfigurationCatalog from "@/features/managed-configurations/ConfigurationCatalog.vue";
+import RoleImageCatalog from "@/features/role-images/RoleImageCatalog.vue";
+import { useRoleImagesStore } from "@/features/role-images/store";
+import { usePlatformStore } from "@/features/platform/store";
+import { selectProjectRef } from "@/shared/project-context";
 import AccessTabs from "@/features/access/components/AccessTabs.vue";
 import GroupsPanel from "@/features/access/components/GroupsPanel.vue";
 import ParticipantsPanel from "@/features/access/components/ParticipantsPanel.vue";
@@ -16,6 +21,9 @@ import EffectiveAccessPanel from "@/features/access/components/EffectiveAccessPa
 import type {
   AccessRole,
   AccessSubject,
+  BootstrapState,
+  ManagedConfigurationSummary,
+  RoleImageRecipe,
   IntegrationConnection,
   IntegrationDefinition,
 } from "@/shared/api/generated/openapi/types.gen";
@@ -25,6 +33,79 @@ import { useProvidersStore } from "@/features/providers/store";
 const dialog = ref("");
 const name = "Проверка подключения к демонстрационному каталогу";
 const date = "2026-08-30T08:00:00Z";
+const projectRef = "project_demo";
+const organizationRef = "organization_demo";
+const platform = usePlatformStore();
+platform.bootstrap = {
+  organizationRef,
+  currentUser: { ref: "user_demo", displayName: "Демонстрационный участник" },
+} as BootstrapState;
+selectProjectRef(projectRef);
+const recipe: RoleImageRecipe = {
+  ref: "recipe_project",
+  scopeKind: "PROJECT",
+  organizationRef,
+  projectRef,
+  version: 1,
+  name,
+  state: "ACTIVE",
+  environment: { environmentKey: "standard" },
+  generation: 1,
+  promotedImageReady: false,
+  sourceAvailable: false,
+  managedLineage: {
+    origin: "MANAGED",
+    managedBy: "GIT",
+    sourceRef: "repo_demo",
+    sourceRevision: "a".repeat(64),
+  },
+  createdAt: date,
+  updatedAt: date,
+  nextActions: [],
+};
+platform.applyPlatformSnapshot("ROLE_IMAGE_RECIPE", projectRef, {
+  catalog: {
+    recipes: [recipe],
+    organizationRecipes: [
+      {
+        ...recipe,
+        scopeKind: "ORGANIZATION",
+        projectRef: "",
+        ref: "recipe_organization",
+      },
+    ],
+    organizationRecipesPage: {},
+    roleEnvironments: [],
+  },
+});
+// Для проверки разметки достаточно готовых снимков без запроса прав на создание.
+useRoleImagesStore().loadSupportingCatalogs = () => Promise.resolve();
+const configuration: ManagedConfigurationSummary = {
+  ref: "configuration_demo",
+  kind: "INTEGRATION_DEFINITION",
+  version: 1,
+  name,
+  managedBy: "GIT",
+  source: "repo_demo",
+  sourceRevision: "b".repeat(64),
+  updatedAt: date,
+  archived: false,
+  nextActions: [],
+};
+platform.applyPlatformSnapshot("MANAGED_CONFIGURATION", projectRef, {
+  catalog: {
+    managedConfigurations: [
+      configuration,
+      {
+        ...configuration,
+        projectRef,
+        kind: "PROMPT_TEMPLATE",
+        ref: "prompt_demo",
+      },
+    ],
+    managedConfigurationPages: [],
+  },
+});
 const subject: AccessSubject = {
   ref: "user_demo",
   displayName: "Демонстрационный участник",
@@ -174,6 +255,12 @@ useProvidersStore().applySnapshot(
       core-ready
       busy-ref=""
     />
+    <RoleImageCatalog :project-ref="projectRef" />
+    <RoleImageCatalog
+      :organization-scope="{ kind: 'ORGANIZATION', organizationRef }"
+    />
+    <ConfigurationCatalog kind="INTEGRATION_DEFINITION" />
+    <ConfigurationCatalog kind="PROMPT_TEMPLATE" />
     <AccessTabs active="participants" />
     <ParticipantsPanel
       :subjects="[subject]"

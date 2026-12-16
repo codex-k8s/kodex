@@ -373,6 +373,12 @@ watch(
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
+@media (max-height: 540px) {
+  .run-activity-drawer__composer {
+    max-height: 60%;
+    padding-block: 4px;
+  }
+}
 .run-activity-drawer__composer :deep(.field) {
   margin: 0;
 }

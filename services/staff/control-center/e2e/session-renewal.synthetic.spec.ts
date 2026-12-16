@@ -116,6 +116,18 @@ test("synthetic: native WS observer различает две вкладки и 
     }
     await expect.poll(() => tabs.every(resumedAfterRenewal)).toBe(true);
     for (const page of pages) {
+      // Дожидаемся штатного закрытия обоих соединений перед уничтожением вкладок.
+      await page.evaluate(async () => {
+        const { fixtureSocket } = window as unknown as {
+          fixtureSocket: WebSocket;
+        };
+        await new Promise<void>((resolve) => {
+          fixtureSocket.addEventListener("close", () => resolve(), {
+            once: true,
+          });
+          fixtureSocket.close();
+        });
+      });
       expect(
         await page.evaluate(
           () =>

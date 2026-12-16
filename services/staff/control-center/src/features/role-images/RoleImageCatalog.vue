@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "@/shared/ui/settings-table.css";
 import { Box, ChevronRight, Plus, Search } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -237,7 +238,11 @@ onBeforeUnmount(() => store.dispose());
         <strong>{{ t("roleImages.empty") }}</strong>
         <p>{{ t("roleImages.emptyHelp") }}</p>
       </div>
-      <div v-else class="role-image-catalog__table-wrap">
+      <div
+        v-else
+        class="role-image-catalog__table-wrap"
+        data-settings-list="facts"
+      >
         <table class="role-image-catalog__table">
           <thead>
             <tr>
@@ -279,7 +284,7 @@ onBeforeUnmount(() => store.dispose());
                   </div>
                 </div>
               </td>
-              <td>
+              <td :data-label="t('roleImages.buildBase')">
                 <span>{{
                   store.environmentByKey.get(recipe.environment.environmentKey)
                     ? t(
@@ -294,8 +299,10 @@ onBeforeUnmount(() => store.dispose());
                   collapsible
                 />
               </td>
-              <td><StatusBadge :state="recipe.state" /></td>
-              <td>
+              <td :data-label="t('common.status')">
+                <StatusBadge :state="recipe.state" />
+              </td>
+              <td :data-label="t('roleImages.promotion')">
                 <StatusBadge
                   :state="recipe.promotedImageReady ? 'PROMOTED' : 'PENDING'"
                   :label="
@@ -305,8 +312,10 @@ onBeforeUnmount(() => store.dispose());
                   "
                 />
               </td>
-              <td>{{ recipe.generation }}</td>
-              <td>
+              <td :data-label="t('roleImages.generation')">
+                {{ recipe.generation }}
+              </td>
+              <td :data-label="t('roleImages.updatedAt')">
                 <time :datetime="recipe.updatedAt">{{
                   new Date(recipe.updatedAt).toLocaleString()
                 }}</time>
@@ -339,6 +348,7 @@ onBeforeUnmount(() => store.dispose());
 <style scoped>
 .role-image-catalog {
   min-width: 0;
+  container: role-images / inline-size;
 }
 .role-image-catalog__toolbar {
   display: flex;
@@ -357,6 +367,7 @@ onBeforeUnmount(() => store.dispose());
 }
 .catalog-search input {
   width: 100%;
+  min-width: 0;
 }
 .catalog-filter {
   display: grid;
@@ -498,10 +509,32 @@ onBeforeUnmount(() => store.dispose());
 .catalog-loading {
   margin: 16px auto 0;
 }
-@media (max-width: 820px) {
+@container settings-list (width < 1120px) {
+  .role-image-catalog__row > td:first-child {
+    grid-area: 1 / 1 / 2 / -1;
+    align-self: center;
+    margin-inline-end: 52px;
+  }
+  .role-image-catalog__open {
+    grid-area: 1 / -2 / 2 / -1;
+    justify-self: end;
+    align-self: center;
+  }
+  .role-image-catalog__open .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+  .role-image-catalog__identity a,
+  .role-image-catalog__identity small,
+  .role-image-catalog__table td:nth-child(2) > span,
+  .role-image-catalog__table :deep(.role-image-lineage summary) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@container role-images (width < 820px) {
   .role-image-catalog__toolbar {
     align-items: stretch;
-    flex-wrap: wrap;
   }
   .catalog-search {
     flex: 1 1 100%;

@@ -4567,6 +4567,8 @@ onBeforeUnmount(() => {
   z-index: 2;
   bottom: 0;
   display: grid;
+  max-height: 50dvh;
+  overflow: auto;
   flex: 0 0 auto;
   gap: 6px;
   padding: 12px 16px 14px;
@@ -4906,6 +4908,23 @@ onBeforeUnmount(() => {
   .assistant-overlay--routed .assistant-drawer__header > .icon-button {
     width: 40px;
     height: 40px;
+  }
+}
+@media (max-height: 540px) {
+  .assistant-drawer__header {
+    min-height: 48px;
+    height: auto;
+    flex-basis: auto;
+    padding-block: 4px;
+    row-gap: 4px;
+  }
+  .assistant-drawer__tabs {
+    padding-top: 0;
+  }
+  .assistant-composer {
+    max-height: 42dvh;
+    padding-block: 6px max(6px, env(safe-area-inset-bottom));
+    overscroll-behavior: contain;
   }
 }
 </style>

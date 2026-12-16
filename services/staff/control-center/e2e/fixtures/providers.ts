@@ -39,6 +39,13 @@ export async function installProviderFixture(
   await page.route("**/api/v1/provider-**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    if (
+      url.pathname === "/api/v1/provider-route-registrations" &&
+      request.method() === "GET"
+    ) {
+      await route.fulfill({ json: { items: [] } });
+      return;
+    }
     if (url.pathname === "/api/v1/provider-definitions") {
       await route.fulfill({ json: { items: [definition], nextPageToken: "" } });
       return;

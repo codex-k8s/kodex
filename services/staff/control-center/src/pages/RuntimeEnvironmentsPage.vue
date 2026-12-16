@@ -27,6 +27,7 @@ import { invalidSearchResult } from "@/shared/api/search-result";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import PageFrame from "@/shared/ui/PageFrame.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import "@/shared/ui/settings-table.css";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
@@ -412,6 +413,7 @@ onBeforeUnmount(() => {
         <div
           ref="scrollRoot"
           class="environment-table-wrap"
+          data-settings-list="actions"
           :class="{ 'environment-table-wrap--expanded': expanded }"
           :aria-busy="loading || loadingMore"
         >
@@ -454,34 +456,45 @@ onBeforeUnmount(() => {
                     <EntityIcon kind="ENVIRONMENT" />
                     <button
                       class="environment-name"
+                      :title="environment.name"
                       type="button"
                       @click="toggleInspector(environment.ref)"
                       @dblclick="openEditor(environment.ref)"
                     >
                       <strong>{{ environment.name }}</strong>
-                      <small>{{ environment.description }}</small>
+                      <small :title="environment.description">{{
+                        environment.description
+                      }}</small>
                     </button>
                   </div>
                 </td>
-                <td>rev {{ environment.currentVersion.revision }}</td>
-                <td>
+                <td :data-label="$t('runtime.revision')">
+                  rev {{ environment.currentVersion.revision }}
+                </td>
+                <td :data-label="$t('runtime.versionDigest')">
                   <code>{{
                     compactIdentifier(environment.currentVersion.digest)
                   }}</code>
                 </td>
-                <td>
+                <td :data-label="$t('runtime.exactImage')">
                   <code>{{
                     compactIdentifier(environment.currentVersion.image.digest)
                   }}</code>
                 </td>
-                <td>{{ environment.currentVersion.tools.length }}</td>
-                <td>{{ environment.currentVersion.values.length }}</td>
-                <td>
+                <td :data-label="$t('runtime.verifiedTools')">
+                  {{ environment.currentVersion.tools.length }}
+                </td>
+                <td :data-label="$t('runtime.variables')">
+                  {{ environment.currentVersion.values.length }}
+                </td>
+                <td :data-label="$t('runtime.secretDescriptors')">
                   {{ environment.currentVersion.secretDescriptors.length }}
                 </td>
-                <td><StatusBadge :state="environment.state" /></td>
+                <td :data-label="$t('common.status')">
+                  <StatusBadge :state="environment.state" />
+                </td>
                 <td>
-                  <div class="environment-row-actions">
+                  <div class="environment-row-actions" data-row-actions>
                     <RouterLink
                       class="icon-button"
                       :title="$t('runtime.openEditor')"
@@ -831,12 +844,12 @@ onBeforeUnmount(() => {
 }
 .environment-table {
   width: 100%;
-  min-width: 1120px;
+  table-layout: fixed;
   border-collapse: collapse;
 }
 .environment-table th,
 .environment-table td {
-  padding: 12px 14px;
+  padding: 12px 8px;
   border-bottom: 1px solid var(--hairline);
   text-align: left;
   vertical-align: middle;
@@ -850,8 +863,11 @@ onBeforeUnmount(() => {
   font-size: 0.78rem;
   font-weight: 500;
 }
-.environment-table td:first-child {
-  min-width: 280px;
+.environment-table th:first-child {
+  width: 23%;
+}
+.environment-table th:last-child {
+  width: 13%;
 }
 .environment-table small {
   max-width: 520px;
@@ -868,6 +884,8 @@ onBeforeUnmount(() => {
 }
 .environment-name {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   width: 100%;
   gap: 3px;
   padding: 0;
@@ -998,18 +1016,17 @@ onBeforeUnmount(() => {
     align-items: stretch;
     flex-direction: column;
   }
-  .environment-table-wrap {
-    overflow-x: auto;
-  }
   .environment-registry__content {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .environment-inspector {
     border-top: 1px solid var(--border);
     border-left: 0;
   }
-  .environment-table {
-    min-width: 760px;
+}
+@container settings-list (width < 1120px) {
+  .environment-table-wrap .environment-table > tbody > tr {
+    grid-template-columns: repeat(auto-fit, minmax(min(152px, 100%), 1fr));
   }
 }
 </style>

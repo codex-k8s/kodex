@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "@/shared/ui/settings-table.css";
 import { ChevronRight, Plus, Search } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
 import { RouterLink } from "vue-router";
@@ -283,7 +284,11 @@ function created(configurationRef: string): void {
         {{ $t(query.trim() ? "managed.searchEmptyText" : "managed.emptyText") }}
       </p>
     </div>
-    <div ref="list" class="configuration-catalog__list">
+    <div
+      ref="list"
+      class="configuration-catalog__list"
+      data-settings-list="facts"
+    >
       <table
         v-if="items.length"
         class="configuration-catalog__table"
@@ -332,7 +337,11 @@ function created(configurationRef: string): void {
                 <strong>{{ item.name }}</strong>
               </RouterLink>
             </td>
-            <td v-if="showProjectColumn" class="configuration-catalog__project">
+            <td
+              v-if="showProjectColumn"
+              class="configuration-catalog__project"
+              :data-label="$t('catalog.table.project')"
+            >
               <RouterLink
                 :to="`/projects/${encodeURIComponent(item.projectRef!)}`"
                 :title="projectNames[item.projectRef!]"
@@ -340,7 +349,7 @@ function created(configurationRef: string): void {
                 {{ projectNames[item.projectRef!] ?? $t("common.noData") }}
               </RouterLink>
             </td>
-            <td>
+            <td :data-label="$t('managed.catalogSource')">
               <strong>{{
                 $t(`roleImages.managedBy.${item.managedBy}`)
               }}</strong>
@@ -351,7 +360,7 @@ function created(configurationRef: string): void {
                 item.sourceRevision
               }}</small>
             </td>
-            <td>
+            <td :data-label="$t('catalog.table.state')">
               <StatusBadge
                 :state="
                   item.archived
@@ -360,7 +369,9 @@ function created(configurationRef: string): void {
                 "
               />
             </td>
-            <td>v{{ item.currentRevision?.revision ?? item.version }}</td>
+            <td :data-label="$t('managed.catalogRevision')">
+              v{{ item.currentRevision?.revision ?? item.version }}
+            </td>
             <td class="configuration-catalog__open-cell">
               <RouterLink
                 class="icon-button"
@@ -396,6 +407,7 @@ function created(configurationRef: string): void {
 <style scoped>
 .configuration-catalog {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
 }
@@ -410,14 +422,14 @@ function created(configurationRef: string): void {
   gap: 8px;
   align-items: center;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 240px;
 }
 .configuration-catalog input {
   width: 100%;
   min-width: 0;
 }
 .configuration-catalog__list {
-  max-height: min(720px, calc(100dvh - 220px));
+  max-height: clamp(240px, calc(100dvh - 220px), 720px);
   overflow: auto;
   contain: layout paint;
   border: 1px solid var(--border);
@@ -451,24 +463,11 @@ function created(configurationRef: string): void {
   font-weight: 600;
   text-align: left;
 }
-.configuration-catalog__table th:nth-child(1) {
-  width: 44%;
-}
 .configuration-catalog__table th:nth-child(2) {
   width: 30%;
 }
 .configuration-catalog__table th:nth-child(3) {
   width: 15%;
-}
-.configuration-catalog__table th:nth-child(4) {
-  width: 7%;
-}
-.configuration-catalog__table th:nth-child(5) {
-  width: 4%;
-  min-width: 52px;
-}
-.configuration-catalog__table--with-project th:nth-child(1) {
-  width: 30%;
 }
 .configuration-catalog__table--with-project th:nth-child(2) {
   width: 20%;
@@ -479,12 +478,8 @@ function created(configurationRef: string): void {
 .configuration-catalog__table--with-project th:nth-child(4) {
   width: 14%;
 }
-.configuration-catalog__table--with-project th:nth-child(5) {
-  width: 7%;
-}
-.configuration-catalog__table--with-project th:nth-child(6) {
-  width: 5%;
-  min-width: 52px;
+.configuration-catalog__table th:nth-last-child(-n + 2) {
+  width: 92px;
 }
 .configuration-catalog__table td {
   height: 64px;
@@ -535,5 +530,31 @@ function created(configurationRef: string): void {
 }
 .configuration-catalog__open-cell .icon-button {
   display: inline-flex;
+}
+@container settings-list (width < 1120px) {
+  .configuration-catalog__row td {
+    height: auto;
+  }
+  .configuration-catalog__row > td:first-child {
+    grid-area: 1 / 1 / 2 / -1;
+    align-self: center;
+    margin-inline-end: 52px;
+  }
+  .configuration-catalog__open-cell {
+    grid-area: 1 / -2 / 2 / -1;
+    justify-self: end;
+    align-self: center;
+  }
+  .configuration-catalog__open-cell .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+  .configuration-catalog__project a,
+  .configuration-catalog__identity strong,
+  .configuration-catalog__row td > strong,
+  .configuration-catalog__row small {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 </style>
