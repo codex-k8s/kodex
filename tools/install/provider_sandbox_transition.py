@@ -246,11 +246,27 @@ def stopped_runtime_history(pod):
     status = pod.get('status', {})
     name=metadata.get('name','')
     spec=pod.get('spec',{})
+    apps = {c.get('name') for c in spec.get('containers', [])}
+    required = {'role-runtime', 'provider-runtime', 'provider-credential-relay'}
+    if apps == required | {'workspace-executor'}:
+        annotations = metadata.get('annotations', {})
+        ref = annotations.get('runtime.kodex.dev/lease-ref', '')
+        if not isinstance(ref, str) or not LEASE_REF.fullmatch(ref):
+            return False
+        identity = hashlib.sha256(ref.encode()).hexdigest()[:16]
+        profile_key = 'runtime.kodex.dev/workspace-storage-profile'
+        if (labels.get(profile_key) != 'SESSION_WORKSPACE_V2' or annotations.get(profile_key) != labels[profile_key] or
+                name != 'runtime-turn-'+identity or labels.get('runtime.kodex.dev/execution-hash') != identity or
+                not bootstrap_completion.uuid_value(metadata.get('uid')) or spec.get('restartPolicy') != 'Never' or
+                [c.get('name') for c in spec.get('initContainers', [])] != ['workspace-prepare', 'workspace-init'] or
+                spec.get('ephemeralContainers') or status.get('ephemeralContainerStatuses')):
+            return False
+    elif apps != required:
+        return False
     if (labels.get('runtime.kodex.dev/managed') != 'true' or
             labels.get('runtime.kodex.dev/mode') not in ('turn','warm-turn') or
             not re.fullmatch(r'runtime-turn-[a-f0-9]{16}', name) or
             spec.get('serviceAccountName') != 'runtime-sa-'+name.removeprefix('runtime-turn-') or
-            {c.get('name') for c in spec.get('containers',[])} != {'role-runtime','provider-runtime','provider-credential-relay'} or
             not re.fullmatch(r'lea_[A-Za-z0-9_-]{24}',metadata.get('annotations',{}).get('runtime.kodex.dev/lease-ref','')) or
             metadata.get('namespace') != 'kodex-runtime' or not metadata.get('uid') or
             status.get('phase') not in ('Succeeded','Failed') or status.get('reason') in ('NodeLost','Unknown') or
@@ -353,8 +369,12 @@ def runtime_guard(state, previous, reconcile=False, verify_retained=None):
     active = []
     for pod in pods:
         if stopped_runtime_history(pod):
-            continue
-        ref = retained_initialization_lease(pod) if reconcile else None
+            if not any(c['name'] == 'workspace-executor' for c in pod['spec']['containers']):
+                continue
+            # Для исполнителя с томом подтверждаем также закрытие аренды и прав записи.
+            ref = pod['metadata']['annotations']['runtime.kodex.dev/lease-ref'] if reconcile else None
+        else:
+            ref = retained_initialization_lease(pod) if reconcile else None
         if ref:
             require(ref not in retained, 'DUPLICATE_RETAINED_RUNTIME_LEASE')
             retained[ref] = pod['metadata']['uid']

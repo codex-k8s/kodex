@@ -340,8 +340,41 @@ class Tests(unittest.TestCase):
                 self.assertIsNone(delivery.retained_initialization_lease(candidate))
 
     def test_retained_initialization_is_verified_before_plan_and_during_fenced_apply(self):
+        self.check_retained_pod(retained_initialization_pod())
+
+    def test_workspace_executor_requires_full_join_identity_and_closed_lease(self):
+        pod = retained_initialization_pod()
+        for field in ('annotations', 'labels'):
+            pod['metadata'][field]['runtime.kodex.dev/workspace-storage-profile'] = 'SESSION_WORKSPACE_V2'
+        pod['spec']['containers'].append({'name': 'workspace-executor'})
+        for spec, status in (('initContainers', 'initContainerStatuses'), ('containers', 'containerStatuses')):
+            pod['status'][status] = [
+                {'name': c['name'], 'state': {'terminated': {'exitCode': int(c['name'] == 'role-runtime')}}}
+                for c in pod['spec'][spec]]
+        self.assertTrue(delivery.stopped_runtime_history(pod))
+        self.check_retained_pod(pod)
+        for change in ('running', 'missing', 'wrong-profile', 'lease', 'unknown', 'init', 'restart'):
+            bad = copy.deepcopy(pod)
+            statuses = bad['status']['containerStatuses']
+            if change == 'running':
+                statuses[-1]['state'] = {'running': {}}
+            elif change == 'missing':
+                statuses.pop()
+            elif change == 'wrong-profile':
+                bad['metadata']['labels'].pop('runtime.kodex.dev/workspace-storage-profile')
+            elif change == 'lease':
+                bad['metadata']['annotations']['runtime.kodex.dev/lease-ref'] = 'lea_'+'c'*24
+            elif change == 'unknown':
+                bad['spec']['containers'][-1]['name'] = statuses[-1]['name'] = 'other'
+            elif change == 'init':
+                bad['status']['initContainerStatuses'].pop()
+            else:
+                bad['spec']['restartPolicy'] = 'Always'
+            with self.subTest(change=change):
+                self.assertFalse(delivery.stopped_runtime_history(bad))
+
+    def check_retained_pod(self, pod):
         before,target=self.reconciliation()
-        pod=retained_initialization_pod()
         ref=pod['metadata']['annotations']['runtime.kodex.dev/lease-ref']
         binding=next(row for row in target if row['kind']=='ValidatingAdmissionPolicyBinding')
         for change in ('none','unknown-owner','new-uid','fenced-owner-change','lost-binding-ack','retired-after-ack'):
