@@ -9,6 +9,7 @@ import {
   previewContextPrompt,
   type PromptTarget,
 } from "./prompt-context";
+import OfficeInstructionPreset from "./OfficeInstructionPreset.vue";
 import CodeEditorSurface from "@/features/agents/detail/CodeEditorSurface.vue";
 import { agentDetailCopy } from "@/features/agents/detail/copy";
 import type {
@@ -210,6 +211,19 @@ onBeforeUnmount(stopPreview);
         <StatusBadge :state="dirty ? 'DRAFT' : state" />
       </div>
     </div>
+    <OfficeInstructionPreset
+      v-if="canEdit && agentRef"
+      :agent-ref="agentRef"
+      :agent-version="agentVersion"
+      :current="modelValue"
+      :busy="busy"
+      @append="
+        emit(
+          'update:modelValue',
+          [modelValue, $event].filter(Boolean).join('\n\n'),
+        )
+      "
+    />
     <div class="instructions-panel__workspace">
       <div class="instructions-panel__editor">
         <CodeEditorSurface

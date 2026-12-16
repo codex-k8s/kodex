@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { Cpu, Network, Plus, Trash2 } from "@lucide/vue";
 import { computed, useId } from "vue";
+import { useI18n } from "vue-i18n";
+import { addSearchSource, searchSources } from "./search-sources";
 
 import {
   emptyRuntimeVolume,
@@ -32,6 +34,12 @@ const props = withDefaults(
 const emit = defineEmits<{
   "update:policy": [value: RuntimeEnvironmentPolicyInput];
 }>();
+const { locale } = useI18n();
+function useSource(host: (typeof searchSources)[number]) {
+  const webAccess = addSearchSource(props.policy.webAccess, host);
+  if (!props.disabled && webAccess !== props.policy.webAccess)
+    emit("update:policy", { ...props.policy, webAccess });
+}
 const fieldPrefix = `runtime-policy-${useId()}`;
 const effectiveResources = computed(() =>
   effectiveRuntimeResources(props.policy.resources),
@@ -479,6 +487,34 @@ function changeWebRule(index: number, event: Event): void {
           {{ $t(`runtime.webAccessModeHelp.${policy.webAccess.mode}`) }}
           {{ $t("runtime.webAccessToolBoundary") }}
         </p>
+        <div
+          v-if="policy.webAccess.mode === 'ALLOWLIST_READ_ONLY'"
+          class="search-sources"
+        >
+          <strong>{{
+            locale.startsWith("ru") ? "Источники поиска" : "Search sources"
+          }}</strong>
+          <p class="secondary-text">
+            {{
+              locale.startsWith("ru")
+                ? "Кнопка добавит GET для одного домена. Для SearXNG добавьте домен своего сервера вручную. После публикации выберите источник в инструкциях сотрудника."
+                : "Each button adds GET for one domain. Add your own SearXNG host manually. After publishing, select the source in the employee instructions."
+            }}
+          </p>
+          <button
+            v-for="host in searchSources"
+            :key="host"
+            type="button"
+            class="button"
+            :disabled="
+              disabled ||
+              addSearchSource(policy.webAccess, host) === policy.webAccess
+            "
+            @click="useSource(host)"
+          >
+            <Plus :size="15" aria-hidden="true" />{{ host }}
+          </button>
+        </div>
         <template v-if="policy.webAccess.mode.startsWith('ALLOWLIST')">
           <article
             v-for="(rule, index) in policy.webAccess.rules"
@@ -623,7 +659,20 @@ function changeWebRule(index: number, event: Event): void {
 <style scoped src="./runtime-policy-rows.css"></style>
 
 <style scoped>
+.search-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.search-sources p {
+  flex: 1 0 100%;
+  margin: 0;
+}
 .web-access-editor {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  container: web-access / inline-size;
   display: grid;
   gap: 10px;
   padding: 13px;
@@ -673,6 +722,27 @@ function changeWebRule(index: number, event: Event): void {
 }
 .web-rule-add {
   justify-self: start;
+}
+@container web-access (max-width: 810px) {
+  .web-rule-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .web-rule-transport {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .method-list {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .web-rule-row button {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .web-rule-domain {
+    min-width: 0;
+  }
 }
 @media (max-width: 1040px) {
   .volume-row {

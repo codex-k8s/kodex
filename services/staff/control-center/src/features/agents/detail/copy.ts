@@ -193,15 +193,14 @@ const ru: AgentDetailCopy = {
       "API подставляет безопасный тестовый контекст. Это проверка шаблона, а предварительный просмотр будущего запуска ещё недоступен. Секреты и недоступные поля не раскрываются.",
     materializedUnavailable:
       "Результат проверки подстановки пока не получен или устарел.",
-    refreshPreview: "Обновить preview",
+    refreshPreview: "Обновить просмотр",
   },
   environment: {
     current: "Текущее окружение",
     catalog: "Каталог окружений",
-    localSearch:
-      "Поиск и cursor-разбиение выполняются по уже загруженному каталогу.",
+    localSearch: "Поиск по загруженным окружениям.",
     serverSearch:
-      "Поиск и cursor pagination выполняются авторитетным API окружений.",
+      "Поиск по всем доступным окружениям. Список загружается по частям.",
     choose: "Найти окружение по названию, назначению или ПО",
     loadingMore: "Загружаем следующую страницу",
     imageReady: "Образ подготовлен",
@@ -320,10 +319,8 @@ const en: AgentDetailCopy = {
   environment: {
     current: "Current environment",
     catalog: "Environment catalog",
-    localSearch:
-      "Search and cursor paging run over the catalog already loaded by the client.",
-    serverSearch:
-      "Search and cursor pagination are provided by the authoritative environment API.",
+    localSearch: "Search loaded environments.",
+    serverSearch: "Search all available environments. Results load in batches.",
     choose: "Find by name, purpose, or software",
     loadingMore: "Loading the next page",
     imageReady: "Image prepared",
