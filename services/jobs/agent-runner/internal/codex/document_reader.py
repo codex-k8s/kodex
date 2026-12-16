@@ -4,6 +4,7 @@ import base64
 import csv
 import io
 import json
+import os
 from pathlib import Path
 import re
 import resource
@@ -23,8 +24,19 @@ resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 def tool(command, *args):
     with open("stdout", "wb") as stream:
-        subprocess.run(["/usr/bin/" + command, *args], stdin=subprocess.DEVNULL,
-                       stdout=stream, stderr=subprocess.DEVNULL, check=True, timeout=20)
+        program = "/usr/lib/libreoffice/program/soffice.bin" if command == "libreoffice" else "/usr/bin/" + command
+        env = os.environ.copy()
+        if command == "libreoffice":
+            # Обёртка oosplash требует procfs. Вызываем только движок из системного пакета.
+            env["LD_LIBRARY_PATH"] = "/usr/lib/libreoffice/program"
+        for first in (True, False):
+            result = subprocess.run([program, *args], stdin=subprocess.DEVNULL,
+                                    stdout=stream, stderr=subprocess.DEVNULL, env=env, timeout=20)
+            # Код 81 запрашивает перезапуск после инициализации одноразового профиля.
+            if first and command == "libreoffice" and result.returncode == 81:
+                continue
+            result.check_returncode()
+            break
     with open("stdout", "rb") as stream:
         result = stream.read(LIMIT + 1)
     if len(result) > LIMIT:

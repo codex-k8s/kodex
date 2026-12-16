@@ -50,12 +50,12 @@ func supportsImageInput(input model.Input) bool {
 // documentCommand оставляет обработчикам только программы для чтения и временную память. Нет сети,
 // секретов, томов запуска и выбора исполняемой команды или аргументов отправителем.
 func documentCommand(ctx context.Context, ext string, vision bool) *exec.Cmd {
-	args := []string{"--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session", "--clearenv"}
+	args := []string{"--unshare-all", "--unshare-user", "--die-with-parent", "--new-session", "--clearenv"}
 	for _, dir := range []string{"/usr", "/etc/fonts", "/etc/libreoffice", "/var/lib/libreoffice", "/var/spool/libreoffice"} {
 		args = append(args, "--ro-bind", dir, dir)
 	}
 	args = append(args, "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64", "--symlink", "usr/bin", "/bin",
-		"--proc", "/proc", "--dev", "/dev", "--size", "134217728", "--tmpfs", "/tmp", "--chdir", "/tmp",
+		"--dev", "/dev", "--size", "134217728", "--tmpfs", "/tmp", "--chdir", "/tmp",
 		"--setenv", "PATH", "/usr/bin:/bin", "--setenv", "LC_ALL", "C.UTF-8", "--setenv", "HOME", "/tmp", "--setenv", "OMP_THREAD_LIMIT", "1",
 		"/usr/bin/python3", "-ISB", "-c", documentReader, ext, strconv.FormatBool(vision))
 	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
