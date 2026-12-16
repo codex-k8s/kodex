@@ -253,7 +253,7 @@ async function adopt(): Promise<void> {
     <p v-else class="muted">{{ t("wb.permission") }}</p>
     <ProblemNotice v-if="state?.problem" :problem="state.problem" />
     <p v-if="state?.working" role="status">{{ t("wb.preparing") }}</p>
-    <div v-if="pending" class="notice" role="status">
+    <div v-else-if="pending" class="notice" role="status">
       <p>{{ t(state?.rejected ? "wb.rejectedInput" : "wb.unknown") }}</p>
       <button
         v-if="state?.rejected"
@@ -305,7 +305,7 @@ async function adopt(): Promise<void> {
         "
         @click="prepare"
       >
-        {{ t(pending ? "wb.retryPrepare" : "wb.prepare") }}
+        {{ t(pending && !state.working ? "wb.retryPrepare" : "wb.prepare") }}
       </button>
     </div>
     <section class="history" :aria-label="t('wb.history')">
