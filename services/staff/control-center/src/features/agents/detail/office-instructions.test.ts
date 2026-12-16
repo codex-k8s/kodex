@@ -4,6 +4,7 @@ import {
   addSearchSource,
   searchHosts,
   searchSources,
+  webEngines,
 } from "@/features/runtime/search-sources";
 import { emptyRuntimeWebAccessRule } from "@/features/runtime/environment-form";
 import type { RuntimeWebAccess } from "@/shared/api/generated/openapi/types.gen";
@@ -13,6 +14,40 @@ const access: RuntimeWebAccess = {
   rules: [emptyRuntimeWebAccessRule("ALLOWLIST_READ_ONLY")],
 };
 describe("Настройка документов и поиска", () => {
+  it.each(webEngines)(
+    "ограничивает шаблон одним источником SearXNG %s",
+    (engine) => {
+      const host = "search.example.org";
+      const allowed = {
+        ...access,
+        rules: [
+          { ...emptyRuntimeWebAccessRule(access.mode), domainPattern: host },
+        ],
+      };
+      for (const ru of [true, false]) {
+        const value = officeInstructions(ru, host, allowed, engine);
+        expect(value).toContain(
+          `https://${host}/search?engines=${engine}&language=ru-RU&format=json&q=QUERY`,
+        );
+        expect(value).not.toContain("categories=general");
+        expect(value).toContain("unresponsive_engines");
+        expect(officeInstructions(ru, host, access, engine)).not.toContain(
+          "read_public_web",
+        );
+        expect(
+          officeInstructions(ru, wiki, addSearchSource(access, wiki), engine),
+        ).not.toContain("read_public_web");
+      }
+      expect(
+        officeInstructions(
+          true,
+          host,
+          allowed,
+          "google&q=test" as typeof engine,
+        ),
+      ).not.toContain("read_public_web");
+    },
+  );
   it("заполняет пустой домен одним GET, последующие домены сохраняют порядок", () => {
     const first = addSearchSource(access, wiki);
     const next = addSearchSource(first, science);
@@ -52,6 +87,9 @@ describe("Настройка документов и поиска", () => {
       "test.example.org/path",
       "https://bad.example.org",
       "invalid\nexample.org",
+      "bad..example.org",
+      "bad-.example.org",
+      host,
     ].map((domainPattern) => ({
       ...emptyRuntimeWebAccessRule(access.mode),
       domainPattern,

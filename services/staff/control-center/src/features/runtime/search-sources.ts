@@ -1,6 +1,13 @@
 import type { RuntimeWebAccess } from "@/shared/api/generated/openapi/types.gen";
 
 export const searchSources = ["ru.wikipedia.org", "api.openalex.org"] as const;
+export const webEngines = ["yandex", "duckduckgo", "google"] as const;
+export type WebEngine = (typeof webEngines)[number];
+
+export function webEngineLabel(engine: WebEngine, ru: boolean) {
+  if (engine === "yandex") return ru ? "Яндекс" : "Yandex";
+  return engine === "duckduckgo" ? "DuckDuckGo" : "Google";
+}
 
 // Пустая строка появляется при переключении режима. Заполняем её одним
 // точным правилом. Существующие методы, порядок и ограничения сохраняются.
@@ -30,11 +37,15 @@ export function addSearchSource(
 
 export function searchHosts(access?: RuntimeWebAccess): string[] {
   if (access?.mode !== "ALLOWLIST_READ_ONLY") return [];
-  return access.rules
+  const hosts = access.rules
     .filter(
       (rule) =>
         rule.httpMethods.includes("GET") &&
-        /^[a-z0-9][a-z0-9.-]*\.[a-z]+$/.test(rule.domainPattern),
+        rule.domainPattern.length <= 253 &&
+        /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(
+          rule.domainPattern,
+        ),
     )
     .map((rule) => rule.domainPattern);
+  return [...new Set(hosts)];
 }

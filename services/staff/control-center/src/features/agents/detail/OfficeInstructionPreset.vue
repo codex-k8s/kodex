@@ -3,7 +3,13 @@ import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { loadAgentRuntime } from "./runtime-api";
 import { officeInstructions } from "./office-instructions";
-import { searchHosts, searchSources } from "@/features/runtime/search-sources";
+import {
+  searchHosts,
+  searchSources,
+  webEngines,
+  webEngineLabel,
+  type WebEngine,
+} from "@/features/runtime/search-sources";
 import type { RuntimeWebAccess } from "@/shared/api/generated/openapi/types.gen";
 const props = defineProps<{
   agentRef: string;
@@ -17,6 +23,7 @@ const ru = computed(() => locale.value.startsWith("ru"));
 const open = ref(false);
 const access = ref<RuntimeWebAccess>();
 const source = ref("");
+const engine = ref<WebEngine | "">("");
 const confirmSearch = ref(false);
 const customSearch = computed(
   () =>
@@ -26,6 +33,14 @@ const customSearch = computed(
 watch(
   source,
   () => {
+    engine.value = "";
+    confirmSearch.value = false;
+  },
+  { flush: "sync" },
+);
+watch(
+  engine,
+  () => {
     confirmSearch.value = false;
   },
   { flush: "sync" },
@@ -33,8 +48,16 @@ watch(
 const loading = ref(false);
 const failed = ref(false);
 const hosts = computed(() => searchHosts(access.value));
+const hasCustomHost = computed(() =>
+  hosts.value.some((host) => !searchSources.some((known) => known === host)),
+);
 const preview = computed(() =>
-  officeInstructions(ru.value, source.value, access.value),
+  officeInstructions(
+    ru.value,
+    source.value,
+    access.value,
+    engine.value || undefined,
+  ),
 );
 const added = computed(() => props.current.includes(preview.value));
 watch(
@@ -100,7 +123,7 @@ function label(host: string) {
             : "Could not check the environment. Close and reopen to retry."
         }}
       </p>
-      <label v-else-if="hosts.length" class="field">
+      <label v-else class="field">
         {{ ru ? "Источник поиска" : "Search source" }}
         <select v-model="source" :disabled="busy">
           <option value="">
@@ -109,21 +132,46 @@ function label(host: string) {
           <option v-for="host in hosts" :key="host" :value="host">
             {{ label(host) }}
           </option>
+          <option v-if="!hasCustomHost" disabled>
+            {{
+              ru
+                ? "Яндекс, DuckDuckGo, Google · нужен SearXNG"
+                : "Yandex, DuckDuckGo, Google · requires SearXNG"
+            }}
+          </option>
         </select>
       </label>
-      <p v-else class="secondary-text">
+      <p v-if="!loading && !failed && !hosts.length" class="secondary-text">
         {{
           ru
-            ? "Для поиска опубликуйте в окружении режим «Указанные домены · только чтение» и GET для точного домена источника. Примените версию к сотруднику."
+            ? "Для поиска выберите в окружении режим «Указанные домены · только чтение»."
             : "To search, publish read-only access and GET for the exact source domain. Apply the version to this employee."
         }}
       </p>
+      <p v-if="!loading && !failed && !hasCustomHost" class="secondary-text">
+        {{
+          ru
+            ? "Для поиска через Яндекс, DuckDuckGo или Google разрешите GET для домена своего сервера SearXNG. Опубликуйте окружение и примените его к сотруднику."
+            : "To use Yandex, DuckDuckGo or Google, allow GET for your SearXNG host. Publish the environment and apply it to this employee."
+        }}
+      </p>
+      <label v-if="customSearch" class="field">
+        {{ ru ? "Поисковая система" : "Search engine" }}
+        <select v-model="engine" :disabled="busy">
+          <option value="">
+            {{ ru ? "По настройкам сервера" : "Server defaults" }}
+          </option>
+          <option v-for="item in webEngines" :key="item" :value="item">
+            {{ webEngineLabel(item, ru) }}
+          </option>
+        </select>
+      </label>
       <label v-if="customSearch" class="office-preset__confirm">
         <input v-model="confirmSearch" type="checkbox" :disabled="busy" />
         <span>{{
           ru
-            ? "Подтверждаю, что на этом домене работает наш SearXNG с выдачей JSON. Запросы передаются поисковым системам."
-            : "This host runs our SearXNG instance with JSON enabled. Queries are forwarded to search engines."
+            ? "Подтверждаю, что это наш сервер SearXNG, на нём включены выдача JSON и выбранный поиск. Текст запроса передаётся поисковым системам. Список разрешённых систем ограничивает администратор сервера."
+            : "This is our SearXNG server with JSON and the selected search enabled. Search engines receive query text. The server administrator controls allowed engines."
         }}</span>
       </label>
       <pre>{{ preview }}</pre>

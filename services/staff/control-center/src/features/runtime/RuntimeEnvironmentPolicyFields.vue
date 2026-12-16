@@ -497,8 +497,8 @@ function changeWebRule(index: number, event: Event): void {
           <p class="secondary-text">
             {{
               locale.startsWith("ru")
-                ? "Кнопка добавит GET для одного домена. Для SearXNG добавьте домен своего сервера вручную. После публикации выберите источник в инструкциях сотрудника."
-                : "Each button adds GET for one domain. Add your own SearXNG host manually. After publishing, select the source in the employee instructions."
+                ? "Кнопка добавит GET для одного домена. Для Яндекса, DuckDuckGo или Google добавьте домен своего сервера SearXNG с выдачей JSON и разрешите GET. После публикации выберите поисковик в инструкциях сотрудника."
+                : "Each button adds GET for one host. For Yandex, DuckDuckGo or Google, allow GET for your own JSON-enabled SearXNG host. After publishing, select the search engine in employee instructions."
             }}
           </p>
           <button
