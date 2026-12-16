@@ -22,6 +22,10 @@ import (
 	"github.com/codex-k8s/kodex/services/external/egress-gateway/internal/policy"
 )
 
+// publicWebReaderIdentity identifies automated public reads to publishers without exposing tenant, runtime or user data.
+// publicWebReaderIdentity обозначает автоматическое чтение для издателей без раскрытия организации, запуска и пользователя.
+const publicWebReaderIdentity = "KodexBot/0.1 (+https://github.com/codex-k8s/kodex)"
+
 // errProxyHeaderTooLarge terminates a request before an oversized header is parsed further.
 // errProxyHeaderTooLarge прекращает разбор запроса при превышении лимита заголовка.
 var errProxyHeaderTooLarge = errors.New("runtime proxy request header is too large")
@@ -276,6 +280,7 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 	upstreamContext, cancelUpstream := context.WithCancelCause(server.context)
 	defer cancelUpstream(nil)
 	if access.WebRead != nil {
+		upstream.Header.Set("User-Agent", publicWebReaderIdentity)
 		readContext, cancelRead := context.WithDeadline(upstreamContext, time.UnixMilli(access.WebRead.ExpiresAtUnixMilli))
 		defer cancelRead()
 		upstreamContext = readContext

@@ -28,6 +28,9 @@ func TestRuntimeExactWebReadUsesOneTarget(t *testing.T) {
 	var upstreamRequests atomic.Int32
 	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		upstreamRequests.Add(1)
+		if request.UserAgent() != "KodexBot/0.1 (+https://github.com/codex-k8s/kodex)" {
+			t.Error("public reader must identify the project to the publisher")
+		}
 		if request.Method != http.MethodGet || request.Host != "example.com" || request.RequestURI != requestURI ||
 			request.Header.Get("Authorization") != "" || request.Header.Get("Proxy-Authorization") != "" || request.Header.Get("Cookie") != "" {
 			t.Error("exact GET was changed or exposed credentials")
