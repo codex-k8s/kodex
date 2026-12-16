@@ -483,8 +483,9 @@ async function installChatNavigationFixture(
         beta,
       ]
     : fixtures;
+  let recipeApplied = false;
   const workRuns = () =>
-    launches.length || withActivity
+    launches.length || recipeApplied || withActivity
       ? [
           ...ordinaryWorkRuns,
           {
@@ -1003,6 +1004,9 @@ async function installChatNavigationFixture(
     launches,
     sentMessages,
     continuedTurns,
+    applyRecipe: () => {
+      recipeApplied = true;
+    },
     pinWrites: () => pinWrites,
     recipeStreams: () =>
       [...assistantStreams.values()].filter((stream) => stream.runSubscription)
@@ -1149,6 +1153,13 @@ async function installChatNavigationFixture(
     },
   };
 }
+
+// Вкладки могут догружать ресурсы даже после перехода к созданному запуску.
+// Сначала останавливаем их запросы, затем дожидаемся обработчиков до закрытия контекста.
+test.afterEach(async ({ context }) => {
+  await Promise.all(context.pages().map((page) => page.close()));
+  await context.unrouteAll({ behavior: "wait" });
+});
 
 test("две вкладки сохраняют проекты и деревья независимо с общими закреплениями", async ({
   context,
@@ -1385,8 +1396,6 @@ test("две вкладки сохраняют проекты и деревья 
       exact: true,
     }),
   ).toBeVisible();
-  await Promise.all([first.close(), second.close()]);
-  await context.unrouteAll({ behavior: "wait" });
   expect(unexpected).toEqual([]);
   expect(exceptions).toEqual([]);
 });
@@ -2309,7 +2318,7 @@ test("помощник проверяет исправленную редакц�
   context,
   page,
 }) => {
-  const { publishRecipe, recipeStreams, launches, unexpected } =
+  const { publishRecipe, recipeStreams, launches, unexpected, applyRecipe } =
     await installChatNavigationFixture(context, "RECIPE");
   await page.setViewportSize({ width: 390, height: 700 });
   await page.goto(
@@ -2384,6 +2393,7 @@ test("помощник проверяет исправленную редакц�
         return route.fulfill({ json: plan });
       }
       expect(command).toBe("application");
+      applyRecipe();
       return route.fulfill({
         json: {
           conversation: { ref: plan.conversationRef },
@@ -2427,6 +2437,9 @@ test("помощник проверяет исправленную редакц�
   await expect(page).toHaveURL(
     `/projects/${alpha.project.ref}/runs/${workflowRun.ref}?chat=1`,
   );
+  await expect(
+    page.getByRole("heading", { name: workflowRun.title, exact: true }),
+  ).toBeVisible();
   expect(commands).toEqual(["draft", "validation", "application"]);
   expect(launches).toEqual([]);
   expect(unexpected).toEqual([]);
