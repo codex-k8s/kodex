@@ -11,7 +11,7 @@ import { useRoute } from "vue-router";
 
 // Одна работа может быть видна в закреплениях и у цели запуска.
 // При переходе сохраняем место клика, для прямой ссылки выбираем ветку цели.
-function createSelection() {
+function createSelection(currentPath: () => string) {
   const links = shallowReactive(new Map<symbol, number>());
   const preferred = shallowRef<symbol>();
   const current = computed(() => {
@@ -22,13 +22,13 @@ function createSelection() {
     }
     return best;
   });
-  return { links, current, preferred };
+  return { links, current, preferred, currentPath };
 }
 const key: InjectionKey<ReturnType<typeof createSelection>> =
   Symbol("chat-navigation");
 
-export function provideChatSelection() {
-  provide(key, createSelection());
+export function provideChatSelection(currentPath: () => string) {
+  provide(key, createSelection(currentPath));
 }
 
 export function sameChat(
@@ -57,7 +57,9 @@ export function useChatSelection(
   const tree = inject(key);
   const matches = computed(() => {
     const url = path();
-    return !!url && sameChat(url, route.path, route.query);
+    return (
+      !!url && sameChat(url, tree?.currentPath() ?? route.path, route.query)
+    );
   });
   watch(
     [matches, priority],

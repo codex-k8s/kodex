@@ -26,6 +26,47 @@ export interface LogicalChatSnapshot {
   executions: ChatExecutionHistory[];
 }
 
+// Адрес чата остаётся у первой работы. Статус и граф относятся к текущему
+// выполнению. Выбор получателей в поле отправки не меняет контекст шапки.
+export function chatHeaderContext(
+  snapshot: LogicalChatSnapshot,
+  sessionRef?: string,
+  recipient?: Run,
+) {
+  const { work, executions } = snapshot;
+  const session = sessionRef
+    ? work.sessions.find((item) => item.sessionRef === sessionRef)
+    : undefined;
+  if (sessionRef && !session) return;
+  const state = session?.state ?? work.state;
+  const root = session
+    ? recipient?.ref === session.runRef && recipient.sessionRef === sessionRef
+      ? recipient.rootRunRef
+      : session.runRef
+    : work.latestRunRef;
+  const latest = executions.find(({ run }) => run.ref === root);
+  // Сводное состояние может определять ещё работающая параллельная ветка.
+  const active = ["QUEUED", "CANCELLING", "WAITING_HUMAN", "RUNNING"].includes(
+    state,
+  );
+  const matching = active
+    ? executions.filter(({ run }) => run.state === state)
+    : [];
+  const execution =
+    !session && active && latest?.run.state !== state
+      ? (matching.at(-1) ?? latest)
+      : latest;
+  // Команда физического корня затрагивает весь граф. Не предлагаем её
+  // для дочерней сессии, при расхождении снимков или нескольких активных ветках.
+  const commandRun =
+    execution &&
+    execution.run.state === state &&
+    (session ? session.runRef === execution.run.ref : matching.length <= 1)
+      ? execution.run
+      : undefined;
+  return { state, execution, commandRun };
+}
+
 export async function readLogicalChat(
   anchor: Run,
   organizationRef: string,

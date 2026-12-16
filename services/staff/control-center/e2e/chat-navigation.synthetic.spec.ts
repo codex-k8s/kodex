@@ -1701,6 +1701,18 @@ test("Ход работы собирает логическую историю �
   await expect(
     page.getByRole("textbox", { name: "Дополнительное задание" }),
   ).toHaveValue("Черновик выбранной сессии");
+  await expect(
+    page.locator('.chat-navigation [aria-current="page"]'),
+  ).toHaveAttribute(
+    "href",
+    `/projects/${alpha.project.ref}/runs/${priorRun.ref}?chat=1&sessionRef=${participantRun.sessionRef}`,
+  );
+  await expect(page.locator(".page-header .status-badge")).toHaveText(
+    "Выполняется",
+  );
+  await expect(
+    page.getByRole("link", { name: "Граф запуска", exact: true }),
+  ).toHaveAttribute("href", path);
 
   await page.goto(`${path}?nodeRef=${participantNode.ref}`);
   const nodeActivity = page.getByRole("dialog", {

@@ -42,7 +42,8 @@ const single = computed(() =>
     : undefined,
 );
 const direct = computed(() =>
-  route.params.runRef === props.work.rootRunRef && !route.query.sessionRef
+  props.work.executionRootRefs.includes(String(route.params.runRef)) &&
+  !route.query.sessionRef
     ? undefined
     : single.value,
 );

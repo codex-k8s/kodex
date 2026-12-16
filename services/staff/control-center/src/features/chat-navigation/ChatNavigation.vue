@@ -18,7 +18,7 @@ import {
   useLogicalWorks,
 } from "@/features/workboard/logical-works";
 import { asProblem } from "@/shared/api/problem";
-import { projectPath } from "@/shared/routes";
+import { projectPath, runPath } from "@/shared/routes";
 import type {
   ChatPin,
   ChatPinIdentity,
@@ -56,7 +56,6 @@ const emit = defineEmits<{ selectProject: [ref: string] }>();
 const { t } = useI18n();
 const route = useRoute();
 const sessionLabel = useChatSessionLabel();
-provideChatSelection();
 const navigation = ref<HTMLElement>();
 const platform = usePlatformStore();
 const owner = () => props.owner;
@@ -444,11 +443,20 @@ const selectedRun = computed(() =>
 const workCatalog = computed(
   () => projectWorkCatalogs.get(currentProject.value)?.catalog,
 );
-const selectedWork = computed(() =>
-  workCatalog.value?.items.value.find(
-    (work) => work.rootRunRef === selectedRun.value,
-  ),
-);
+const selectedWork = computed(() => {
+  const ref = selectedRun.value;
+  return ref
+    ? workCatalog.value?.items.value.find((work) =>
+        work.executionRootRefs.includes(ref),
+      )
+    : undefined;
+});
+// Ссылка из графа может содержать идентификатор продолжения. В дереве
+// и закреплениях используем один и тот же исходный адрес работы.
+provideChatSelection(() => {
+  const work = selectedWork.value;
+  return work ? runPath(work.rootRunRef, work.projectRef) : route.path;
+});
 // Цель прямой ссылки узнаём из корня работы, даже если ветка ещё закрыта.
 watch(
   [owner, currentProject, selectedRun, () => props.projectRef],
@@ -507,8 +515,8 @@ function revealCurrent() {
   setExpanded(sectionKey(section), true);
   if (!props.projectRef)
     setExpanded(pinKey(branchIdentity(project, section)), true);
-  if (selectedRun.value && route.query.sessionRef)
-    setExpanded(chatNodeKey("WORK", selectedRun.value), true);
+  if (selectedWork.value && route.query.sessionRef)
+    setExpanded(chatNodeKey("WORK", selectedWork.value.rootRunRef), true);
   if (selectedTarget.value)
     setExpanded(
       chatNodeKey(

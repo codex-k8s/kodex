@@ -97,7 +97,10 @@ import { runListSummary } from "@/shared/ui/run-summary";
 import { idempotencyKey } from "@/shared/api/mutation";
 import { decodeRunChatReadingPosition } from "@/features/runs/run-activity";
 import { tabOwnerKey, tabString, useTabValue } from "@/shared/lib/tab-state";
-import { readChatRecipient } from "@/features/runs/logical-chat";
+import {
+  chatHeaderContext,
+  readChatRecipient,
+} from "@/features/runs/logical-chat";
 import { useLogicalRunChat } from "@/features/runs/logical-chat-state";
 import {
   hasRepeatedChatRecipients,
@@ -371,20 +374,6 @@ const resultOutcomeState = computed(() => {
   return run.value.state === "SUCCEEDED" ? "OUTCOME_SUCCEEDED" : undefined;
 });
 
-const chatState = computed(() =>
-  resultOutcomeState.value === "OUTCOME_NEEDS_ATTENTION"
-    ? resultOutcomeState.value
-    : lifecycleState.value,
-);
-const failedDiagnosticNodes = computed(() =>
-  (graph.value?.nodes ?? []).filter((node) => node.state === "FAILED"),
-);
-
-function delegateDiagnostics(): void {
-  if (!run.value || failedDiagnosticNodes.value.length === 0) return;
-  requestAssistantRunDebug(run.value, failedDiagnosticNodes.value);
-}
-
 const integrationConsents = ref<
   Record<string, IntegrationApprovalConsentSelection>
 >({});
@@ -596,6 +585,45 @@ const activityTarget = computed(() => {
     ? recipient
     : undefined;
 });
+const chatHeader = computed(() =>
+  fullChat.value && logicalChat.value && !unresolvedGraphTarget.value
+    ? chatHeaderContext(
+        logicalChat.value,
+        selectedChatSessionRef.value,
+        activityTarget.value,
+      )
+    : undefined,
+);
+const actionRun = computed(() =>
+  fullChat.value
+    ? logicalChatProblem.value
+      ? undefined
+      : chatHeader.value?.commandRun
+    : run.value,
+);
+const chatState = computed(() => {
+  const state = chatHeader.value?.state;
+  const current = actionRun.value;
+  return state === "SUCCEEDED" &&
+    (current?.safeErrorCode ||
+      current?.incidents?.some((incident) => incident.coreAffected))
+    ? "OUTCOME_NEEDS_ATTENTION"
+    : state;
+});
+const chatQueueMessage = computed(() =>
+  safeRuntimeText(runtimeQueueMessage(actionRun.value)),
+);
+const failedDiagnosticNodes = computed(() => {
+  const source = fullChat.value
+    ? chatHeader.value?.execution?.graph
+    : graph.value;
+  return (source?.nodes ?? []).filter((node) => node.state === "FAILED");
+});
+function delegateDiagnostics(): void {
+  if (!actionRun.value || failedDiagnosticNodes.value.length === 0) return;
+  requestAssistantRunDebug(actionRun.value, failedDiagnosticNodes.value);
+}
+
 // Читаем защищённый снимок физического корня даже для уже завершённой ветки.
 // run.changed обновляет его при неизменных версии запуска и курсоре графа.
 watch(
@@ -1770,7 +1798,8 @@ async function load(ref = runRef.value): Promise<void> {
   await refreshScheduler.request(ref);
 }
 async function command(action: "CANCEL" | "RETRY") {
-  const current = run.value;
+  const current = actionRun.value;
+  const anchor = runRef.value;
   if (busy.value || !current?.nextActions.includes(action)) return;
   const generation = mutationGeneration;
   const project = routeProjectRef.value ?? current.projectRef;
@@ -1778,14 +1807,17 @@ async function command(action: "CANCEL" | "RETRY") {
   problem.value = undefined;
   try {
     const next = await platform.changeRun(current, { action });
-    if (!mutationCurrent(generation, current.ref)) return;
+    if (
+      !mutationCurrent(generation, anchor) ||
+      actionRun.value?.ref !== current.ref
+    )
+      return;
     if (action === "RETRY" && next.ref !== runRef.value)
       await router.replace(runPath(next.ref, project));
   } catch (error) {
-    if (mutationCurrent(generation, current.ref))
-      problem.value = asProblem(error);
+    if (mutationCurrent(generation, anchor)) problem.value = asProblem(error);
   } finally {
-    if (mutationCurrent(generation, current.ref)) busy.value = false;
+    if (mutationCurrent(generation, anchor)) busy.value = false;
   }
 }
 async function continueRun() {
@@ -2269,18 +2301,17 @@ onBeforeUnmount(() => {
     <template #actions>
       <template v-if="fullChat && run">
         <StatusBadge
-          :state="chatState ?? run.state"
-          :label="queueMessage ? $t('states.QUEUED') : undefined"
+          v-if="chatState"
+          :state="chatState"
+          :label="chatQueueMessage ? $t('states.QUEUED') : undefined"
           :tone="
-            queueMessage
+            chatQueueMessage
               ? 'warning'
-              : run.state === 'RUNNING'
+              : chatState === 'RUNNING'
                 ? 'accent'
                 : undefined
           "
-          :title="
-            queueMessage ? runSubtitle : $t(`states.${chatState ?? run.state}`)
-          "
+          :title="chatQueueMessage ?? $t(`states.${chatState}`)"
         />
         <RunChatSessions
           v-if="!unresolvedGraphTarget && !unresolvedSession"
@@ -2305,11 +2336,16 @@ onBeforeUnmount(() => {
         </span>
       </div>
       <RouterLink
-        v-if="fullChat && run"
+        v-if="fullChat && chatHeader?.execution"
         class="icon-button"
         :aria-label="$t('runs.openGraph')"
         :title="$t('runs.openGraph')"
-        :to="runPath(runRef, routeProjectRef ?? run.projectRef)"
+        :to="
+          runPath(
+            chatHeader.execution.run.ref,
+            chatHeader.execution.run.projectRef,
+          )
+        "
       >
         <Workflow :size="18" aria-hidden="true" />
       </RouterLink>
@@ -2328,7 +2364,7 @@ onBeforeUnmount(() => {
         $t(streamStatusKey)
       }}</span>
       <button
-        v-if="run?.nextActions.includes('CANCEL')"
+        v-if="actionRun?.nextActions.includes('CANCEL')"
         :class="
           fullChat ? 'icon-button run-chat-cancel' : 'button button--danger'
         "
@@ -2342,8 +2378,8 @@ onBeforeUnmount(() => {
         <template v-else>{{ $t("runs.cancel") }}</template></button
       ><button
         v-if="
-          run?.state === 'FAILED' &&
-          run.target.type !== 'SYSTEM_ASSISTANT' &&
+          actionRun?.state === 'FAILED' &&
+          actionRun.target.type !== 'SYSTEM_ASSISTANT' &&
           failedDiagnosticNodes.length > 0
         "
         :class="fullChat ? 'icon-button' : 'button'"
@@ -2358,7 +2394,7 @@ onBeforeUnmount(() => {
           $t("runs.delegateDiagnostics")
         }}</template></button
       ><button
-        v-if="run?.nextActions.includes('RETRY')"
+        v-if="actionRun?.nextActions.includes('RETRY')"
         :class="fullChat ? 'icon-button' : 'button button--primary'"
         :aria-label="$t('runs.retry')"
         :title="$t('runs.retry')"

@@ -5,7 +5,11 @@ import type {
   RunEvent,
 } from "@/shared/api/generated/openapi/types.gen";
 import { runActivityFixture } from "@/test-utils/run-activity-fixture";
-import { readChatRecipient, readLogicalChat } from "./logical-chat";
+import {
+  chatHeaderContext,
+  readChatRecipient,
+  readLogicalChat,
+} from "./logical-chat";
 
 const api = vi.hoisted(() => ({
   listRuns: vi.fn(),
@@ -156,5 +160,62 @@ describe("История логической работы", () => {
     await expect(
       readChatRecipient(snapshot, anchor.sessionRef, organization, scope),
     ).rejects.toThrow("Run chat recipient scope changed");
+  });
+});
+
+async function headerFixture() {
+  const snapshot = await readLogicalChat(anchor, organization, false, scope);
+  const [first, last] = snapshot.executions;
+  if (!first || !last) throw new Error("Missing execution fixture");
+  return { snapshot, first, last };
+}
+
+describe("Шапка логического чата", () => {
+  it("показывает ошибку продолжения и его граф после успешного исходного запуска", async () => {
+    const { snapshot, first, last } = await headerFixture();
+    first.run = { ...first.run, state: "SUCCEEDED" };
+    last.run = { ...last.run, state: "FAILED", nextActions: ["RETRY"] };
+    const latest = { ...snapshot, work: { ...work, state: "FAILED" as const } };
+    const context = chatHeaderContext(latest);
+    expect(context?.state).toBe("FAILED");
+    expect(context?.execution?.run.ref).toBe(follow.ref);
+    expect(context?.commandRun).toBe(last.run);
+  });
+  it("оставляет у дочерней сессии её состояние и граф без команд корня", async () => {
+    const snapshot = await readLogicalChat(anchor, organization, false, scope);
+    const child = { ...follow, ref: "child", sessionRef: "child-session" };
+    const session = {
+      title: child.title,
+      lastUsedAt: child.createdAt,
+      runRef: child.ref,
+      sessionRef: child.sessionRef,
+      state: "SUCCEEDED" as const,
+    };
+    const scopeWithChild = {
+      ...snapshot,
+      work: { ...work, sessions: [session] },
+    };
+    const context = chatHeaderContext(scopeWithChild, child.sessionRef, child);
+    expect(context?.state).toBe("SUCCEEDED");
+    expect(context?.execution?.run.ref).toBe(follow.ref);
+    expect(context?.commandRun).toBeUndefined();
+    expect(chatHeaderContext(scopeWithChild, "removed", child)).toBeUndefined();
+  });
+  it("учитывает выполняющуюся параллельную ветку даже после завершения последней", async () => {
+    const { snapshot, first, last } = await headerFixture();
+    last.run = { ...last.run, state: "SUCCEEDED" };
+    const context = chatHeaderContext(snapshot);
+    expect(context?.state).toBe("RUNNING");
+    expect(context?.execution?.run.ref).toBe(first.run.ref);
+  });
+  it("не предлагает повтор сбоя из старой попытки при несовпадении снимков", async () => {
+    const { snapshot, first, last } = await headerFixture();
+    first.run = { ...first.run, state: "FAILED", nextActions: ["RETRY"] };
+    const context = chatHeaderContext({
+      ...snapshot,
+      work: { ...work, state: "FAILED" },
+    });
+    expect(context?.execution?.run.ref).toBe(last.run.ref);
+    expect(context?.commandRun).toBeUndefined();
   });
 });
