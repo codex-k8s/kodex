@@ -9,8 +9,8 @@ import {
 } from "vue";
 import { useRoute } from "vue-router";
 
-// Одна работа может быть видна в закреплениях, у цели и в списке запусков.
-// При переходе сохраняем место клика, для прямой ссылки выбираем основной список.
+// Одна работа может быть видна в закреплениях и у цели запуска.
+// При переходе сохраняем место клика, для прямой ссылки выбираем ветку цели.
 function createSelection() {
   const links = shallowReactive(new Map<symbol, number>());
   const preferred = shallowRef<symbol>();

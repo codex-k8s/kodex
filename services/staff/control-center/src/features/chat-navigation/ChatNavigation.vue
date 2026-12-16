@@ -18,6 +18,7 @@ import {
   useLogicalWorks,
 } from "@/features/workboard/logical-works";
 import { asProblem } from "@/shared/api/problem";
+import { projectPath } from "@/shared/routes";
 import type {
   ChatPin,
   ChatPinIdentity,
@@ -274,7 +275,6 @@ onBeforeUnmount(() => clearTimeout(timer));
 const branchKinds = {
   agents: "PROJECT_AGENTS",
   workflows: "PROJECT_WORKFLOWS",
-  runs: "PROJECT_WORKS",
 } as const;
 function sectionKey(
   section: ChatSection,
@@ -312,7 +312,9 @@ function markRead(key: string, timestamp: number): void {
 function pinnedPath(pin: ChatPin): string | undefined {
   if ((pin.kind === "AGENT" || pin.kind === "WORKFLOW") && pin.projectRef)
     return targetChatPath(pin.projectRef, pin.kind, pin.ref);
-  if (pin.kind === "WORK")
+  // Уже сохранённая ссылка на список ведёт в таблицу проекта.
+  if (pin.kind === "PROJECT_WORKS") return projectPath(pin.ref) + "/runs";
+  if (pin.kind === "WORK" || pin.kind === "WORK_SESSIONS")
     return logicalWorkPath(
       { rootRunRef: pin.ref, projectRef: pin.projectRef },
       undefined,
@@ -335,6 +337,7 @@ function pinWork(pin: ChatPin) {
     );
 }
 function pinTitle(pin: ChatPin): string {
+  if (pin.kind === "PROJECT_WORKS") return t("chatNavigation.runs");
   if (pin.kind === "WORK_SESSIONS")
     return t("chatNavigation.sessionBranch", { work: pin.title });
   if (pin.kind === "SESSION") {
@@ -378,9 +381,9 @@ function pinAvatar(pin: ChatPin) {
 const sectionIcons = {
   agents: "AGENT",
   workflows: "WORKFLOW",
-  runs: "RUN",
 } as const;
 function pinGroupIcon(pin: ChatPin) {
+  if (pin.kind === "PROJECT_WORKS") return "RUN";
   if (pin.kind === "WORK_SESSIONS") return "AGENT";
   const section = chatSections.find(
     (category) => branchKinds[category] === pin.kind,
@@ -422,11 +425,8 @@ function sectionOpen(section: ChatSection): boolean {
 const emptyBranches = ref<Record<string, boolean>>({});
 watch([owner, () => props.projectRef], () => {
   emptyBranches.value = {};
-  revealBranch.value = undefined;
 });
 function available(project: Project, section: ChatSection) {
-  if (section === "runs")
-    return (projectWorkCatalogs.get(project.ref)?.catalog.total.value ?? 1) > 0;
   if (
     section === "workflows" &&
     project.workflowCount === 0 &&
@@ -438,39 +438,95 @@ function available(project: Project, section: ChatSection) {
 const currentProject = computed(() =>
   typeof route.params.projectRef === "string" ? route.params.projectRef : "",
 );
-const currentSection = computed<ChatSection | undefined>(() => {
-  if (route.name === "chat-project-assistant") return "agents";
-  if (route.name === "new-run")
-    return route.query.targetType === "WORKFLOW" ? "workflows" : "agents";
-  if (route.params.runRef) return "runs";
-  return undefined;
-});
+const selectedRun = computed(() =>
+  typeof route.params.runRef === "string" ? route.params.runRef : undefined,
+);
+const workCatalog = computed(
+  () => projectWorkCatalogs.get(currentProject.value)?.catalog,
+);
+const selectedWork = computed(() =>
+  workCatalog.value?.items.value.find(
+    (work) => work.rootRunRef === selectedRun.value,
+  ),
+);
+// Цель прямой ссылки узнаём из корня работы, даже если ветка ещё закрыта.
 watch(
-  [owner, () => props.projectRef, () => route.fullPath],
+  [owner, currentProject, selectedRun, () => props.projectRef],
   () => {
     const project = currentProject.value;
-    const section = currentSection.value;
     if (
-      !owner() ||
-      !section ||
-      !project ||
-      (props.projectRef && project !== props.projectRef)
+      project &&
+      selectedRun.value &&
+      (!props.projectRef || props.projectRef === project)
     )
-      return;
-    setExpanded(sectionKey(section), true);
-    if (!props.projectRef)
-      setExpanded(pinKey(branchIdentity(project, section)), true);
-    if (typeof route.params.runRef === "string" && route.query.sessionRef)
-      setExpanded(chatNodeKey("WORK", route.params.runRef), true);
-    if (typeof route.query.targetRef === "string")
-      setExpanded(
-        chatNodeKey(
-          section === "workflows" ? "WORKFLOW" : "AGENT",
-          route.query.targetRef,
-        ),
-        true,
-      );
+      ensureProjectWorks(project);
   },
+  { immediate: true },
+);
+watch(
+  [
+    selectedRun,
+    selectedWork,
+    () => workCatalog.value?.nextPageToken.value,
+    () => workCatalog.value?.loading.value,
+    () => workCatalog.value?.loadingMore.value,
+    () => workCatalog.value?.problem.value,
+  ],
+  ([ref, work, cursor, loading, more, problem]) => {
+    if (ref && !work && cursor && !loading && !more && !problem)
+      void workCatalog.value?.loadMore();
+  },
+  { immediate: true },
+);
+const currentSection = computed<ChatSection | undefined>(() => {
+  if (route.name === "chat-project-assistant") return "agents";
+  const type = selectedRun.value
+    ? selectedWork.value?.target.type
+    : route.query.targetType;
+  if (type === "WORKFLOW") return "workflows";
+  if (type === "AGENT") return "agents";
+  return undefined;
+});
+const selectedTarget = computed(() =>
+  selectedRun.value
+    ? selectedWork.value?.target.ref
+    : typeof route.query.targetRef === "string"
+      ? route.query.targetRef
+      : undefined,
+);
+function revealCurrent() {
+  const project = currentProject.value;
+  const section = currentSection.value;
+  if (
+    !owner() ||
+    !section ||
+    !project ||
+    (props.projectRef && project !== props.projectRef)
+  )
+    return;
+  setExpanded(sectionKey(section), true);
+  if (!props.projectRef)
+    setExpanded(pinKey(branchIdentity(project, section)), true);
+  if (selectedRun.value && route.query.sessionRef)
+    setExpanded(chatNodeKey("WORK", selectedRun.value), true);
+  if (selectedTarget.value)
+    setExpanded(
+      chatNodeKey(
+        section === "workflows" ? "WORKFLOW" : "AGENT",
+        selectedTarget.value,
+      ),
+      true,
+    );
+}
+watch(
+  [
+    owner,
+    () => props.projectRef,
+    () => route.fullPath,
+    currentSection,
+    selectedTarget,
+  ],
+  revealCurrent,
   { immediate: true },
 );
 watch([projects, currentProject, cursor, loading, problem], () => {
@@ -484,7 +540,6 @@ watch([projects, currentProject, cursor, loading, problem], () => {
   )
     void load(true);
 });
-const revealBranch = ref<string>();
 function showSection(section: ChatSection) {
   void nextTick(() => {
     navigation.value
@@ -505,14 +560,8 @@ function openPin(pin: ChatPin): void {
     emit("selectProject", pin.ref);
     showSection("agents");
   } else if (pin.kind === "WORK_SESSIONS") {
-    setExpanded(sectionKey("runs", pin.projectRef), true);
-    if (pin.projectRef) {
-      setExpanded(pinKey(branchIdentity(pin.projectRef, "runs")), true);
-      emit("selectProject", pin.projectRef);
-    }
     setExpanded(chatNodeKey("WORK", pin.ref), true);
-    revealBranch.value = pin.ref;
-    showSection("runs");
+    if (selectedRun.value === pin.ref) revealCurrent();
   } else if (
     pin.projectRef &&
     (pin.kind === "AGENT" || pin.kind === "WORKFLOW")
@@ -527,24 +576,6 @@ function openPin(pin: ChatPin): void {
   }
   useNode(pinKey(pin), pin.projectRef);
 }
-watch(
-  [
-    revealBranch,
-    () => projectWorkCatalogs.get(props.projectRef ?? "")?.catalog.items.value,
-    projects,
-  ],
-  () => {
-    if (!revealBranch.value) return;
-    const row = Array.from(
-      navigation.value?.querySelectorAll<HTMLElement>("[data-work]") ?? [],
-    ).find((element) => element.dataset.work === revealBranch.value);
-    if (row) {
-      row.scrollIntoView({ block: "start" });
-      revealBranch.value = undefined;
-    }
-  },
-  { flush: "post" },
-);
 </script>
 
 <template>
@@ -738,7 +769,11 @@ watch(
             :pinned="pinned"
             :pin-disabled="pinDisabled"
             :work-catalog="projectWorkCatalogs.get(project.ref)?.catalog"
-            :reveal-work="revealBranch"
+            :selected-target="
+              project.ref === currentProject && section === currentSection
+                ? selectedTarget
+                : undefined
+            "
             @load-works="ensureProjectWorks(project.ref)"
             @empty="
               emptyBranches[pinKey(branchIdentity(project.ref, section))] =

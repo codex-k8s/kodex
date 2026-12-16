@@ -371,6 +371,11 @@ const resultOutcomeState = computed(() => {
   return run.value.state === "SUCCEEDED" ? "OUTCOME_SUCCEEDED" : undefined;
 });
 
+const chatState = computed(() =>
+  resultOutcomeState.value === "OUTCOME_NEEDS_ATTENTION"
+    ? resultOutcomeState.value
+    : lifecycleState.value,
+);
 const failedDiagnosticNodes = computed(() =>
   (graph.value?.nodes ?? []).filter((node) => node.state === "FAILED"),
 );
@@ -2264,11 +2269,7 @@ onBeforeUnmount(() => {
     <template #actions>
       <template v-if="fullChat && run">
         <StatusBadge
-          :state="
-            resultOutcomeState === 'OUTCOME_NEEDS_ATTENTION'
-              ? resultOutcomeState
-              : run.state
-          "
+          :state="chatState ?? run.state"
           :label="queueMessage ? $t('states.QUEUED') : undefined"
           :tone="
             queueMessage
@@ -2277,7 +2278,9 @@ onBeforeUnmount(() => {
                 ? 'accent'
                 : undefined
           "
-          :title="queueMessage ? runSubtitle : undefined"
+          :title="
+            queueMessage ? runSubtitle : $t(`states.${chatState ?? run.state}`)
+          "
         />
         <RunChatSessions
           v-if="!unresolvedGraphTarget && !unresolvedSession"
@@ -2321,12 +2324,9 @@ onBeforeUnmount(() => {
       >
         <Plus :size="18" aria-hidden="true" />
       </RouterLink>
-      <span
-        v-if="run && (!fullChat || streamState?.state === 'offline')"
-        class="run-connection"
-        role="status"
-        >{{ $t(streamStatusKey) }}</span
-      >
+      <span v-if="run && !fullChat" class="run-connection" role="status">{{
+        $t(streamStatusKey)
+      }}</span>
       <button
         v-if="run?.nextActions.includes('CANCEL')"
         :class="
@@ -2376,6 +2376,17 @@ onBeforeUnmount(() => {
     >
       <div v-if="run && sessionGraph" class="run-page-body">
         <div class="run-notices" aria-live="polite">
+          <div
+            v-if="
+              fullChat &&
+              streamState?.state === 'offline' &&
+              !streamState.problemTitle
+            "
+            class="offline-banner"
+            role="status"
+          >
+            {{ $t(streamStatusKey) }}
+          </div>
           <div
             v-if="streamState?.problemTitle"
             class="offline-banner"
@@ -3332,8 +3343,17 @@ onBeforeUnmount(() => {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+.run-page--chat :deep(.page-header) {
+  flex-direction: row;
+}
+.run-page--chat :deep(.page-header__copy) {
+  flex: 1 1 0;
+}
 .run-page--chat :deep(.page-header__actions) {
   display: flex;
+  width: auto;
+  max-width: calc(100% - 17rem);
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
 }
@@ -3371,7 +3391,7 @@ onBeforeUnmount(() => {
 .run-chat-modal :deep(.modal) {
   height: min(86dvh, 820px);
 }
-@container run-chat-page (max-width: 800px) {
+@container run-chat-page (max-width: 680px) {
   .run-page--chat :deep(.page-header) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -3380,6 +3400,7 @@ onBeforeUnmount(() => {
   }
   .run-page--chat :deep(.page-header__actions) {
     grid-column: 1 / -1;
+    max-width: 100%;
     justify-content: flex-start;
     gap: 4px;
   }
@@ -3388,6 +3409,17 @@ onBeforeUnmount(() => {
   }
   .run-page--chat :deep(.run-chat-sessions select) {
     flex: 1;
+    max-width: none;
+  }
+}
+@container run-chat-page (max-width: 450px) {
+  .run-page--chat :deep(.page-header__actions .status-badge) {
+    max-width: 32%;
+  }
+  .run-page--chat :deep(.page-header__actions .status-badge__label) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 @media (max-width: 520px) {

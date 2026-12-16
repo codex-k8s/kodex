@@ -40,7 +40,7 @@ const props = defineProps<{
   readThrough: Readonly<Record<string, number>>;
   pinned: ReadonlySet<string>;
   pinDisabled: boolean;
-  revealWork?: string;
+  selectedTarget?: string;
   workCatalog?: ReturnType<typeof useLogicalWorks>;
 }>();
 const emit = defineEmits<{
@@ -59,7 +59,7 @@ const scope = () =>
     ? JSON.stringify([props.owner, props.projectRef, props.section])
     : "";
 const catalog = useChatTreePage(
-  () => (props.section === "runs" ? "" : scope()),
+  scope,
   (cursor, signal) =>
     loadCatalog(
       props.section === "workflows" ? "workflows" : "agents",
@@ -114,62 +114,47 @@ interface TargetRow {
   key: string;
   ref: string;
   title: string;
-  path: string;
+  path?: string;
   kind: "AGENT" | "WORKFLOW";
   image?: string;
-  state: string;
+  state?: string;
 }
-const targetRows = computed(() =>
-  catalogItems.value
-    .flatMap<TargetRow>((item) => {
-      const agent = item.agent;
-      const workflow = item.workflow;
-      if (item.projectRef !== props.projectRef) return [];
-      if (
-        agent &&
-        agent.ref !== assistant.value?.agentRef &&
-        isEligibleAgent(agent)
-      )
-        return [
-          {
-            key: chatNodeKey("AGENT", agent.ref),
-            ref: agent.ref,
-            title: agent.name,
-            path: targetChatPath(item.projectRef, "AGENT", item.ref),
-            kind: "AGENT",
-            image: agent.avatar?.contentPath ?? agent.avatarUrl,
-            state: agent.state,
-          },
-        ];
-      if (workflow && isEligibleWorkflow(workflow))
-        return [
-          {
-            key: chatNodeKey("WORKFLOW", workflow.ref),
-            ref: workflow.ref,
-            title: workflow.name,
-            path: targetChatPath(item.projectRef, "WORKFLOW", item.ref),
-            kind: "WORKFLOW",
-            image: resourceIconPath(workflow.iconContentPath),
-            state: workflow.state,
-          },
-        ];
-      return [];
-    })
-    .sort((left, right) => compareLastUse(props.lastUsed, left, right)),
+const catalogTargets = computed(() =>
+  catalogItems.value.flatMap<TargetRow>((item) => {
+    const agent = item.agent;
+    const workflow = item.workflow;
+    if (item.projectRef !== props.projectRef) return [];
+    if (
+      agent &&
+      agent.ref !== assistant.value?.agentRef &&
+      isEligibleAgent(agent)
+    )
+      return [
+        {
+          key: chatNodeKey("AGENT", agent.ref),
+          ref: agent.ref,
+          title: agent.name,
+          path: targetChatPath(item.projectRef, "AGENT", item.ref),
+          kind: "AGENT",
+          image: agent.avatar?.contentPath ?? agent.avatarUrl,
+          state: agent.state,
+        },
+      ];
+    if (workflow && isEligibleWorkflow(workflow))
+      return [
+        {
+          key: chatNodeKey("WORKFLOW", workflow.ref),
+          ref: workflow.ref,
+          title: workflow.name,
+          path: targetChatPath(item.projectRef, "WORKFLOW", item.ref),
+          kind: "WORKFLOW",
+          image: resourceIconPath(workflow.iconContentPath),
+          state: workflow.state,
+        },
+      ];
+    return [];
+  }),
 );
-
-const noTargets = computed(
-  () =>
-    props.section !== "runs" &&
-    !catalogLoading.value &&
-    !assistants.loading.value &&
-    !assistantProblem.value &&
-    !catalogProblem.value &&
-    !cursor.value &&
-    !targetRows.value.length &&
-    !assistant.value,
-);
-watch(noTargets, (value) => emit("empty", value), { immediate: true });
 function latestMessages(work: LogicalWork): Map<string, number> {
   const visibleSessionRefs = new Set(
     work.sessions.map((session) => session.sessionRef),
@@ -205,6 +190,11 @@ function isAssistantMessage(event: RunEvent): boolean {
 }
 const workRows = computed(() =>
   works.value
+    .filter(
+      (work) =>
+        work.target.type ===
+        (props.section === "agents" ? "AGENT" : "WORKFLOW"),
+    )
     .map((work) => {
       const latest = latestMessages(work);
       return {
@@ -236,45 +226,57 @@ const targetWorks = computed(() => groupTargetWorks(workRows.value));
 function toggleBranch(key: string, open: boolean) {
   emit("expand", key, open);
 }
-watch(
-  [
-    workRows,
-    () => route.params.runRef,
-    () => props.revealWork,
-    worksLoading,
-    loadingMore,
-    nextPageToken,
-    workProblem,
-  ],
-  ([rows, ref, requested, loading, more, cursor, error]) => {
-    if (props.section !== "runs" || !cursor || loading || more || error) return;
-    const target =
-      requested ??
-      (route.params.projectRef === props.projectRef ? ref : undefined);
-    if (target && !rows.some((row) => row.rootRunRef === target))
-      void props.workCatalog?.loadMore();
-  },
-  { immediate: true },
+const targetRows = computed(() => {
+  const targets = new Map(catalogTargets.value.map((row) => [row.key, row]));
+  // Право на чтение старой работы не даёт права запускать её цель.
+  // Если в доступном каталоге цели больше нет, оставляем только историю.
+  if (!cursor.value && !catalogLoading.value && !catalogProblem.value) {
+    for (const [key, rows] of targetWorks.value) {
+      const work = rows[0];
+      if (!work || targets.has(key)) continue;
+      const { ref, type, displayName } = work.target;
+      if (
+        type === "SYSTEM_ASSISTANT" ||
+        (type === "AGENT" && ref === assistant.value?.agentRef)
+      )
+        continue;
+      targets.set(key, {
+        key,
+        ref,
+        kind: type,
+        title: displayName,
+        image: work.image,
+      });
+    }
+  }
+  return [...targets.values()].sort((left, right) =>
+    compareLastUse(props.lastUsed, left, right),
+  );
+});
+const noTargets = computed(
+  () =>
+    !catalogLoading.value &&
+    !worksLoading.value &&
+    !workProblem.value &&
+    !nextPageToken.value &&
+    !assistants.loading.value &&
+    !assistantProblem.value &&
+    !catalogProblem.value &&
+    !cursor.value &&
+    !targetRows.value.length &&
+    !assistant.value,
 );
+watch(noTargets, (value) => emit("empty", value), { immediate: true });
 watch(
   [
-    targetRows,
-    () => route.query.targetRef,
+    catalogItems,
+    () => props.selectedTarget,
     catalogLoading,
     cursor,
     catalogProblem,
   ],
-  ([rows, selected, loading, cursor, error]) => {
-    const section = route.query.targetType === "AGENT" ? "agents" : "workflows";
-    if (
-      props.section !== section ||
-      !cursor ||
-      loading ||
-      error ||
-      !selected ||
-      route.params.projectRef !== props.projectRef
-    )
-      return;
+  ([rows, selected, loading, token, error]) => {
+    if (!selected || !token || loading || error) return;
     if (!rows.some((item) => item.ref === selected)) void load(true);
   },
 );
@@ -336,19 +338,16 @@ function pinnedItem(
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch(
   () =>
-    props.section === "runs"
-      ? ""
-      : props.section === "agents"
-        ? Object.values(platform.agents)
-            .filter((item) => item.projectRef === props.projectRef)
-            .map((item) => `${item.ref}:${String(item.version)}`)
-            .join("|")
-        : Object.values(platform.workflows)
-            .filter((item) => item.projectRef === props.projectRef)
-            .map((item) => `${item.ref}:${String(item.version)}`)
-            .join("|"),
+    props.section === "agents"
+      ? Object.values(platform.agents)
+          .filter((item) => item.projectRef === props.projectRef)
+          .map((item) => `${item.ref}:${String(item.version)}`)
+          .join("|")
+      : Object.values(platform.workflows)
+          .filter((item) => item.projectRef === props.projectRef)
+          .map((item) => `${item.ref}:${String(item.version)}`)
+          .join("|"),
   () => {
-    if (props.section === "runs") return;
     clearTimeout(timer);
     timer = setTimeout(() => {
       void catalog.load();
@@ -361,144 +360,102 @@ onBeforeUnmount(() => clearTimeout(timer));
 
 <template>
   <div class="chat-project-section">
-    <template v-if="section === 'runs'">
-      <ProblemNotice
-        v-if="workProblem"
-        :problem="workProblem"
-        @retry="workCatalog?.reload()"
-      />
-      <ChatWorkBranch
-        v-for="work in workRows"
-        :key="work.key"
-        :work="work"
-        :expanded="expanded"
-        :pinned="pinned"
-        :pin-disabled="pinDisabled"
-        @open="emit('open', $event)"
-        @expand="toggleBranch"
-        @pin="emit('pin', $event)"
-      />
-      <p v-if="worksLoading && !workRows.length" role="status">
-        {{ $t("common.loading") }}
-      </p>
-      <p v-else-if="!workRows.length && !workProblem">
-        {{ $t("workboard.noRuns") }}
-      </p>
-      <button
-        v-if="nextPageToken"
-        class="button button--ghost"
-        type="button"
-        :disabled="loadingMore || worksLoading"
-        @click="workCatalog?.loadMore()"
+    <ProblemNotice
+      v-if="assistantProblem"
+      :problem="assistantProblem"
+      @retry="assistants.load()"
+    />
+    <AssistantChatBranch
+      v-if="assistant"
+      scope="PROJECT"
+      :project-ref="projectRef"
+      :entry-title="assistant.name"
+      :assistant-ref="assistant.agentRef"
+      :profile-ref="assistant.ref"
+      :image-url="agentImage(assistant.agentRef)"
+    />
+    <ProblemNotice
+      v-if="catalogProblem"
+      :problem="catalogProblem"
+      @retry="load()"
+    />
+    <div
+      v-for="target in targetRows"
+      :key="target.key"
+      class="chat-tree-branch"
+    >
+      <ChatNavRow
+        :title="target.title"
+        :path="target.path"
+        :image="target.image"
+        :kind="target.kind === 'AGENT' ? 'agent' : 'workflow'"
+        :entity-ref="target.ref"
+        :state="target.state"
+        :expanded="
+          targetWorks.get(target.key)?.length
+            ? Boolean(expanded[target.key])
+            : undefined
+        "
+        @expand="emit('expand', target.key, !expanded[target.key])"
+        @open="openTarget(target)"
       >
-        {{ $t(loadingMore ? "common.loading" : "chatNavigation.loadMore") }}
-      </button>
-    </template>
-    <template v-else>
-      <ProblemNotice
-        v-if="assistantProblem"
-        :problem="assistantProblem"
-        @retry="assistants.load()"
-      />
-      <AssistantChatBranch
-        v-if="assistant"
-        scope="PROJECT"
-        :project-ref="projectRef"
-        :entry-title="assistant.name"
-        :assistant-ref="assistant.agentRef"
-        :profile-ref="assistant.ref"
-        :image-url="agentImage(assistant.agentRef)"
-      />
-      <ProblemNotice
-        v-if="catalogProblem"
-        :problem="catalogProblem"
-        @retry="load()"
-      />
-      <div
-        v-for="target in targetRows"
-        :key="target.key"
-        class="chat-tree-branch"
-      >
-        <ChatNavRow
+        <ChatPinButton
+          v-if="target.path"
           :title="target.title"
-          :path="target.path"
-          :image="target.image"
-          :kind="target.kind === 'AGENT' ? 'agent' : 'workflow'"
-          :entity-ref="target.ref"
-          :state="target.state"
-          :expanded="
-            targetWorks.get(target.key)?.length
-              ? Boolean(expanded[target.key])
-              : undefined
-          "
-          @expand="emit('expand', target.key, !expanded[target.key])"
-          @open="openTarget(target)"
-        >
-          <ChatPinButton
-            :title="target.title"
-            :pinned="pinnedItem(target.kind, target.ref)"
-            :disabled="pinDisabled"
-            @toggle="emit('pin', childPinIdentity(target.kind, target.ref))"
-          />
-        </ChatNavRow>
-        <div
-          v-if="
-            expanded[target.key] &&
-            (targetWorks.get(target.key)?.length ||
-              nextPageToken ||
-              worksLoading ||
-              workProblem)
-          "
-          class="chat-navigation__group"
-        >
-          <ChatWorkBranch
-            v-for="{ work, children } in targetWorks.get(target.key)"
-            :target-key="target.key"
-            :members="children"
-            :key="work.key"
-            :work="work"
-            :expanded="expanded"
-            :pinned="pinned"
-            :pin-disabled="pinDisabled"
-            @open="emit('open', $event)"
-            @expand="toggleBranch"
-            @pin="emit('pin', $event)"
-          />
-          <ProblemNotice
-            v-if="workProblem"
-            :problem="workProblem"
-            @retry="workCatalog?.reload()"
-          />
-          <p v-else-if="worksLoading" role="status">
-            {{ $t("common.loading") }}
-          </p>
-          <button
-            v-else-if="nextPageToken"
-            class="button button--ghost"
-            type="button"
-            :disabled="loadingMore"
-            @click="workCatalog?.loadMore()"
-          >
-            {{ $t(loadingMore ? "common.loading" : "chatNavigation.loadMore") }}
-          </button>
-        </div>
-      </div>
-      <p v-if="catalogLoading && !targetRows.length" role="status">
-        {{ $t("common.loading") }}
-      </p>
-      <p v-else-if="!targetRows.length && !assistant && !catalogProblem">
-        {{ $t("common.empty") }}
-      </p>
-      <button
-        v-if="cursor"
-        class="button button--ghost"
-        type="button"
-        :disabled="catalogLoading"
-        @click="load(true)"
+          :pinned="pinnedItem(target.kind, target.ref)"
+          :disabled="pinDisabled"
+          @toggle="emit('pin', childPinIdentity(target.kind, target.ref))"
+        />
+      </ChatNavRow>
+      <div
+        v-if="expanded[target.key] && targetWorks.get(target.key)?.length"
+        class="chat-navigation__group"
       >
-        {{ $t(catalogLoading ? "common.loading" : "chatNavigation.loadMore") }}
-      </button>
-    </template>
+        <ChatWorkBranch
+          v-for="work in targetWorks.get(target.key)"
+          :key="work.key"
+          :work="work"
+          :expanded="expanded"
+          :pinned="pinned"
+          :pin-disabled="pinDisabled"
+          @open="emit('open', $event)"
+          @expand="toggleBranch"
+          @pin="emit('pin', $event)"
+        />
+      </div>
+    </div>
+    <ProblemNotice
+      v-if="workProblem"
+      :problem="workProblem"
+      @retry="workCatalog?.reload()"
+    />
+    <button
+      v-else-if="nextPageToken"
+      type="button"
+      class="button button--ghost"
+      :disabled="loadingMore || worksLoading"
+      @click="workCatalog?.loadMore()"
+    >
+      {{ $t(loadingMore ? "common.loading" : "chatNavigation.earlierChats") }}
+    </button>
+    <p
+      v-if="(catalogLoading || worksLoading) && !targetRows.length"
+      role="status"
+    >
+      {{ $t("common.loading") }}
+    </p>
+    <p v-else-if="noTargets">
+      {{ $t("common.empty") }}
+    </p>
+    <button
+      v-if="cursor"
+      class="button button--ghost"
+      type="button"
+      :disabled="catalogLoading"
+      @click="load(true)"
+    >
+      {{ $t(catalogLoading ? "common.loading" : "chatNavigation.loadMore") }}
+    </button>
   </div>
 </template>
 

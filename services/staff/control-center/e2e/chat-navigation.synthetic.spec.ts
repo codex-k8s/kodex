@@ -483,6 +483,34 @@ async function installChatNavigationFixture(
       ? { ...project, nextActions: [...project.nextActions, "CREATE_RUN"] }
       : project,
   );
+  // Координатор также имеет прямой чат. В нём не должно быть истории процесса.
+  const direct: Run = {
+    ...alpha.run,
+    source: "CONTROL_CENTER",
+    target: {
+      type: "AGENT",
+      version: coordinator.version,
+      ref: coordinator.ref,
+      displayName: coordinator.name,
+    },
+  };
+  // Отдельно проверяем историю целей, для которых каталог больше не разрешает запуск.
+  const archived = fixtures.map(({ project, run, work }) => ({
+    project,
+    run,
+    work: {
+      ...work,
+      target: { ...work.target, displayName: "Архив " + project.name },
+      sessions: [
+        ...work.sessions,
+        {
+          ...work.sessions[0],
+          sessionRef: "second_" + run.sessionRef,
+          title: "Второй участник",
+        },
+      ],
+    },
+  }));
   const ordinaryWorkRuns = withContinuation
     ? [
         {
@@ -492,7 +520,18 @@ async function installChatNavigationFixture(
         },
         beta,
       ]
-    : fixtures;
+    : withActivity
+      ? [
+          {
+            ...alpha,
+            run: direct,
+            work: { ...syntheticLogicalWork(direct), title: alpha.work.title },
+          },
+          beta,
+        ]
+      : scenario === "NAVIGATION"
+        ? archived
+        : fixtures;
   let recipeApplied = false;
   const workRuns = () =>
     launches.length || recipeApplied || withActivity
@@ -1224,15 +1263,22 @@ test("две вкладки сохраняют проекты и деревья 
   });
 
   await firstSidebar.getByRole("button", { name: "Чаты", exact: true }).click();
+  await expect(firstChat.locator('[data-section="runs"]')).toHaveCount(0);
+  await expect(
+    firstChat.getByRole("link", { name: "Архив Альфа" }),
+  ).toHaveCount(0);
+  await firstChat
+    .getByRole("button", { name: "Архив Альфа", exact: true })
+    .click();
   await expect(firstWork).toBeVisible();
   await expect(firstWork).toHaveCSS("min-height", "44px");
   await expect(firstWork.locator(".chat-avatar")).toBeVisible();
   await expect(firstWork.getByTitle("Непрочитанное")).toBeVisible();
   await firstChat
-    .getByRole("button", { name: "Сотрудники", exact: true })
+    .getByRole("button", { name: "Процессы", exact: true })
     .click();
   await expect(
-    firstChat.getByRole("button", { name: "Сотрудники", exact: true }),
+    firstChat.getByRole("button", { name: "Процессы", exact: true }),
   ).toHaveAttribute("aria-expanded", "false");
   await firstChat
     .getByRole("button", { name: `Раскрыть: ${alpha.work.title}`, exact: true })
@@ -1258,6 +1304,9 @@ test("две вкладки сохраняют проекты и деревья 
   await secondSidebar
     .getByRole("button", { name: "Чаты", exact: true })
     .click();
+  await secondChat
+    .getByRole("button", { name: "Архив Бета", exact: true })
+    .click();
   await expect(secondWork).toBeVisible();
   await expect(
     secondChat.getByRole("link", {
@@ -1267,9 +1316,6 @@ test("две вкладки сохраняют проекты и деревья 
   await expect(
     secondChat.getByRole("button", { name: "Сотрудники", exact: true }),
   ).toHaveAttribute("aria-expanded", "true");
-  await secondChat
-    .getByRole("button", { name: "Процессы", exact: true })
-    .click();
   const pinAlpha = firstChat.getByRole("button", {
     name: `Закрепить: ${alpha.work.title}`,
     exact: true,
@@ -1319,7 +1365,7 @@ test("две вкладки сохраняют проекты и деревья 
     }),
   ).toBeVisible();
   await expect(
-    firstChat.getByRole("button", { name: "Сотрудники", exact: true }),
+    firstChat.getByRole("button", { name: "Процессы", exact: true }),
   ).toHaveAttribute("aria-expanded", "false");
   await expect(
     secondSidebar.getByRole("button", { name: "Платформа", exact: true }),
@@ -1331,7 +1377,7 @@ test("две вкладки сохраняют проекты и деревья 
   await expect(secondWork).toBeVisible();
   await expect(
     secondChat.getByRole("button", { name: "Процессы", exact: true }),
-  ).toHaveAttribute("aria-expanded", "false");
+  ).toHaveAttribute("aria-expanded", "true");
   await expect(
     secondChat.getByRole("link", {
       name: /^Сессия Бета(?: В очереди)?(?: Непрочитанное)?$/,
@@ -1410,7 +1456,7 @@ test("две вкладки сохраняют проекты и деревья 
   expect(exceptions).toEqual([]);
 });
 
-test("выбор сотрудника и процесса раскрывает прежние сессии и открывает новый черновик", async ({
+test("выбор сотрудника и процесса разделяет личные чаты и сессии процесса и открывает черновик", async ({
   context,
   page,
 }) => {
@@ -1434,9 +1480,11 @@ test("выбор сотрудника и процесса раскрывает �
       name: `Раскрыть: ${target.name}`,
       exact: true,
     });
-    const historical = targetBranch
-      .getByRole("link", { name: new RegExp(workFixture.title) })
-      .first();
+    const historical = targetBranch.getByRole("link", {
+      name: new RegExp(
+        kind === "WORKFLOW" ? workFixture.title : alpha.work.title,
+      ),
+    });
     await expect(disclose).toHaveAttribute("aria-expanded", "false");
     await expect(historical).toHaveCount(0);
     await link.click();
@@ -1453,8 +1501,17 @@ test("выбор сотрудника и процесса раскрывает �
     const directSession = base + `&sessionRef=${workflowRun.sessionRef}`;
     await expect(historical).toHaveAttribute(
       "href",
-      kind === "WORKFLOW" ? base : directSession,
+      kind === "WORKFLOW"
+        ? base
+        : `${projectPath}/runs/${alpha.run.ref}?chat=1&sessionRef=${alpha.run.sessionRef}`,
     );
+    await expect(
+      targetBranch.getByRole("link", {
+        name: new RegExp(
+          kind === "AGENT" ? workFixture.title : alpha.work.title,
+        ),
+      }),
+    ).toHaveCount(0);
     if (kind === "WORKFLOW") {
       await expect(
         targetBranch.getByRole("link", { name: new RegExp(workFixture.title) }),
@@ -1476,6 +1533,21 @@ test("выбор сотрудника и процесса раскрывает �
       );
     }
   }
+  await expect(chat.locator("[data-section]")).toHaveCount(2);
+  await expect(chat.locator('[data-section="runs"]')).toHaveCount(0);
+  await chat.getByRole("button", { name: "Процессы", exact: true }).click();
+  const path = `${projectPath}/runs/${priorRun.ref}?chat=1&sessionRef=${participantRun.sessionRef}`;
+  await page.goto(path);
+  await expect(chat.locator('[aria-current="page"]')).toHaveAttribute(
+    "href",
+    path,
+  );
+  await expect(
+    chat.locator('[data-section="workflows"] button[aria-expanded]').first(),
+  ).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    chat.getByRole("link", { name: new RegExp(workFixture.title) }),
+  ).toHaveCount(1);
   expect(launches).toEqual([]);
   expect(unexpected).toEqual([]);
 });
@@ -1671,6 +1743,28 @@ test("Ход работы собирает логическую историю �
     await expect(allInput).toBeInViewport({ ratio: 1 });
     await expect(chatSend).toBeInViewport({ ratio: 1 });
     await expect(page.locator(".run-activity-item").last()).toBeInViewport();
+    // Статус и граф не занимают отдельные строки при длинном названии.
+    const header = page.locator(".page-header");
+    await expect(graphLink).toBeInViewport({ ratio: 1 });
+    const layout = await header.evaluate((element) => {
+      const centers = Array.from(
+        element.querySelectorAll(".status-badge,select,a.icon-button"),
+      ).map((item) => {
+        const rect = item.getBoundingClientRect();
+        return rect.y + rect.height / 2;
+      });
+      return {
+        centers,
+        overflow: element.scrollWidth - element.clientWidth,
+        height: element.getBoundingClientRect().height,
+      };
+    });
+    expect(layout.centers).toHaveLength(3);
+    expect(
+      Math.max(...layout.centers) - Math.min(...layout.centers),
+    ).toBeLessThan(2);
+    expect(layout.overflow).toBeLessThanOrEqual(1);
+    if (width >= 1280) expect(layout.height).toBeLessThan(76);
   }
   await expect(page.locator(".page-header .status-badge")).toHaveCount(1);
   await expect(page.getByRole("combobox", { name: "Сессия" })).toHaveValue("");

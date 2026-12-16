@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { useRoute } from "vue-router";
 import { logicalWorkPath } from "@/features/workboard/logical-works";
 import {
   sessionNumber,
@@ -13,7 +14,6 @@ import type {
 import ChatNavRow from "./ChatNavRow.vue";
 import ChatPinButton from "./ChatPinButton.vue";
 import { pinKey } from "./pins";
-import { chatNodeKey } from "./model";
 
 type SessionRow = LogicalWorkSession & {
   key: string;
@@ -22,8 +22,6 @@ type SessionRow = LogicalWorkSession & {
 };
 const props = defineProps<{
   work: LogicalWork & { key: string; image?: string; children: SessionRow[] };
-  members?: SessionRow[];
-  targetKey?: string;
   expanded: Readonly<Record<string, boolean>>;
   pinned: ReadonlySet<string>;
   pinDisabled: boolean;
@@ -34,30 +32,27 @@ const emit = defineEmits<{
   pin: [identity: ChatPinIdentity];
 }>();
 const label = useChatSessionLabel();
-const sessions = computed(() => props.members ?? props.work.children);
-// В каталоге одной цели единственное участие сразу открывает адресный чат.
-// В общем списке всегда доступен корень, даже если у него пока один участник.
-const direct = computed(() =>
-  props.targetKey && sessions.value.length === 1
+const route = useRoute();
+const sessions = computed(() => props.work.children);
+// В личной переписке одна сессия не требует ещё одного уровня.
+// При переходе из таблицы сохраняем точный адрес открытого общего чата.
+const single = computed(() =>
+  props.work.target.type === "AGENT" && sessions.value.length === 1
     ? sessions.value[0]
     : undefined,
 );
-const branch = computed(() =>
-  props.targetKey
-    ? chatNodeKey("TARGET_WORK", props.work.rootRunRef, props.targetKey)
-    : props.work.key,
+const direct = computed(() =>
+  route.params.runRef === props.work.rootRunRef && !route.query.sessionRef
+    ? undefined
+    : single.value,
 );
 const open = computed(() =>
-  !direct.value && sessions.value.length
-    ? Boolean(props.expanded[branch.value])
+  !single.value && sessions.value.length
+    ? Boolean(props.expanded[props.work.key])
     : undefined,
 );
 const kind = computed(() =>
-  props.work.target.type === "SYSTEM_ASSISTANT"
-    ? "kodex"
-    : props.work.target.type === "WORKFLOW"
-      ? "workflow"
-      : "agent",
+  props.work.target.type === "WORKFLOW" ? "workflow" : "agent",
 );
 function identity(session?: SessionRow): ChatPinIdentity {
   const { rootRunRef, projectRef } = props.work;
@@ -77,26 +72,22 @@ const group = computed<ChatPinIdentity>(() => ({
 }));
 </script>
 <template>
-  <div
-    class="chat-tree-branch"
-    :data-work="targetKey ? undefined : work.rootRunRef"
-  >
+  <div class="chat-tree-branch" :data-work="work.rootRunRef">
     <ChatNavRow
       :title="work.title"
       :subject="work.target.displayName"
-      :priority="targetKey ? 1 : 2"
       :image="work.image"
       :kind="kind"
       :entity-ref="work.target.ref"
       :path="logicalWorkPath(work, direct?.sessionRef, true)"
-      :state="direct?.state ?? work.state"
+      :state="work.state"
       :unread="sessions.some((child) => child.unread)"
       :expanded="open"
-      @expand="emit('expand', branch, !open)"
-      @open="emit('open', direct?.key ?? work.key)"
+      @expand="emit('expand', work.key, !open)"
+      @open="emit('open', work.key)"
     >
       <ChatPinButton
-        v-if="!targetKey && open"
+        v-if="open"
         branch
         :title="$t('chatNavigation.sessionBranch', { work: work.title })"
         :pinned="pinned.has(pinKey(group))"
@@ -105,16 +96,15 @@ const group = computed<ChatPinIdentity>(() => ({
       />
       <ChatPinButton
         :title="work.title"
-        :pinned="pinned.has(pinKey(identity(direct)))"
+        :pinned="pinned.has(pinKey(identity(single)))"
         :disabled="pinDisabled"
-        @toggle="emit('pin', identity(direct))"
+        @toggle="emit('pin', identity(single))"
       />
     </ChatNavRow>
     <div v-if="open" class="chat-navigation__group">
       <ChatNavRow
         v-for="child in sessions"
         :key="child.key"
-        :priority="targetKey ? 1 : 2"
         :title="child.title"
         :session-number="sessionNumber(child, work.sessions)"
         :path="logicalWorkPath(work, child.sessionRef, true)"

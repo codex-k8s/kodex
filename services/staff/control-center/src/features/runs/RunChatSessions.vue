@@ -87,7 +87,7 @@ function select(event: Event): void {
 .run-chat-sessions select {
   min-width: 0;
   width: auto;
-  max-width: 17rem;
+  max-width: clamp(9rem, 24cqi, 17rem);
   min-height: 32px;
   padding-block: 4px;
   text-overflow: ellipsis;
@@ -96,7 +96,7 @@ function select(event: Event): void {
 .session-count-compact {
   display: none;
 }
-@media (max-width: 1050px) {
+@container (max-width: 850px) {
   .session-count {
     position: absolute;
     width: 1px;

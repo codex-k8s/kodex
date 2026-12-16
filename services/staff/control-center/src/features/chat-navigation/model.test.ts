@@ -12,24 +12,25 @@ const process = {
 };
 
 describe("Группировка чатов", () => {
-  it("оставляет одну работу у каждой цели и не примешивает чужие сессии", () => {
+  it("оставляет координатора и исполнителей только внутри их процесса", () => {
     const byTarget = groupTargetWorks([process]);
-    expect(byTarget.get(chatNodeKey("WORKFLOW", "p"))).toMatchObject([
-      { children: [two, another, one] },
-    ]);
-    expect(byTarget.get(chatNodeKey("AGENT", "a"))).toMatchObject([
-      { children: [two, one] },
-    ]);
-    expect(byTarget.get(chatNodeKey("AGENT", "b"))).toMatchObject([
-      { children: [another] },
-    ]);
+    expect([...byTarget.keys()]).toEqual([chatNodeKey("WORKFLOW", "p")]);
+    expect(byTarget.get(chatNodeKey("WORKFLOW", "p"))).toEqual([process]);
   });
-  it("отличает разные работы при одинаковой цели и показывает её до старта исполнителя", () => {
-    const empty = { target: { type: "AGENT", ref: "a" }, children: [] };
-    const byTarget = groupTargetWorks([process, empty]);
+  it("отделяет прямые работы, в том числе пустые, от участия в процессе и делегирования", () => {
+    const target = { type: "AGENT", ref: "a" };
+    const empty = { target, children: [] };
+    const direct = { target, children: [one, another] };
+    const byTarget = groupTargetWorks([process, direct, empty]);
+    expect(byTarget.get(chatNodeKey("AGENT", "a"))).toEqual([direct, empty]);
+    expect(byTarget.has(chatNodeKey("AGENT", "b"))).toBe(false);
+  });
+  it("не дублирует диалог помощника в личных чатах участника", () => {
     expect(
-      byTarget.get(chatNodeKey("AGENT", "a"))?.map((row) => row.work),
-    ).toEqual([process, empty]);
+      groupTargetWorks([
+        { target: { type: "SYSTEM_ASSISTANT", ref: "a" }, children: [one] },
+      ]).size,
+    ).toBe(0);
   });
   it("номер сессии не меняется при перестановке по недавнему использованию", () => {
     expect(sessionNumber(one, process.children)).toBe(1);

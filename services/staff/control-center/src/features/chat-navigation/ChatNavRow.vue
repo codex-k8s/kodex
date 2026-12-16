@@ -122,7 +122,13 @@ function openLink(event: MouseEvent): void {
         "
       >
         <span class="chat-nav-row__label">
+          <EntityIcon
+            v-if="groupIcon && groupIcon !== 'PINNED'"
+            :kind="groupIcon"
+            :size="16"
+          />
           <ChatAvatar
+            v-else
             :name="title"
             :kind="kind"
             :entity-ref="entityRef"
