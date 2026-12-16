@@ -124,6 +124,12 @@ onBeforeUnmount(() => {
 .modal__footer {
   flex: 0 0 auto;
 }
+.modal__footer {
+  overflow-wrap: anywhere;
+}
+.modal__footer > :slotted(*) {
+  max-width: 100%;
+}
 .modal__header h2 {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -154,6 +160,25 @@ onBeforeUnmount(() => {
     height: 100dvh;
     max-height: 100dvh;
     border-radius: 0;
+  }
+}
+@media (max-height: 480px) {
+  .modal-backdrop {
+    padding-block: 4px;
+  }
+  .modal {
+    max-height: calc(100dvh - 8px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .modal__header,
+  .modal__footer {
+    gap: 8px;
+    padding: 8px 12px;
+  }
+  .modal__body {
+    padding: 12px;
+    min-height: min(120px, 44dvh);
   }
 }
 </style>

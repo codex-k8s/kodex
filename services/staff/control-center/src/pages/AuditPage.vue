@@ -279,9 +279,7 @@ onUnmounted(() => {
 <style scoped>
 .audit-filters {
   display: grid;
-  grid-template-columns:
-    minmax(280px, 520px) minmax(220px, 340px)
-    minmax(220px, auto);
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 12px;
   margin-bottom: 18px;
   align-items: end;
@@ -304,7 +302,10 @@ onUnmounted(() => {
   cursor: pointer;
 }
 .audit-table {
+  container: audit / inline-size;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   border: 1px solid var(--border);
   border-radius: 10px;
   overflow: hidden;
@@ -350,12 +351,12 @@ onUnmounted(() => {
   justify-content: center;
   color: var(--muted);
 }
-@media (max-width: 800px) {
+@container audit (width < 800px) {
   .audit-table__header {
     display: none;
   }
   .audit-table__row {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
   .audit-table__row > * {
     grid-column: 1/-1;

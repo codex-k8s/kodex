@@ -1141,7 +1141,7 @@ onBeforeUnmount(reset);
 <style scoped>
 .runtime-layout {
   display: grid;
-  grid-template-columns: minmax(320px, 0.85fr) minmax(440px, 1.15fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
   gap: 16px;
   align-items: start;
 }
@@ -1151,6 +1151,8 @@ onBeforeUnmount(reset);
 .runtime-panel,
 .overlay-panel {
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 .overlay-panel:not([open]) {
@@ -1226,7 +1228,7 @@ onBeforeUnmount(reset);
 }
 .runtime-panel__summary {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr));
   gap: 1px;
   margin: 0;
   overflow: hidden;
@@ -1263,13 +1265,14 @@ onBeforeUnmount(reset);
 }
 .runtime-panel__account-heading {
   display: flex;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
 }
 .runtime-panel__account-heading > [role="status"] {
-  white-space: nowrap;
-  flex-shrink: 0;
+  white-space: normal;
 }
 .runtime-panel__actions,
 .overlay-panel__actions {
@@ -1295,11 +1298,6 @@ onBeforeUnmount(reset);
   margin-right: auto;
   color: var(--warning);
   font-size: 0.78rem;
-}
-@media (max-width: 1040px) {
-  .runtime-layout {
-    grid-template-columns: 1fr;
-  }
 }
 .runtime-overlay-schema {
   min-width: 0;

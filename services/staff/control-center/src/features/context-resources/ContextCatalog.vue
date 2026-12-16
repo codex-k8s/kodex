@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "@/shared/ui/settings-table.css";
 import { ChevronRight, Plus, RefreshCw, Search, X } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import type { ContextResourceState } from "@/shared/api/generated/openapi/types.gen";
@@ -234,7 +235,11 @@ useCursorInfiniteScroll({
     <ProblemNotice v-if="problem" :problem="problem" @retry="load()" />
     <p v-if="loading" role="status">{{ $t("common.loading") }}</p>
     <div ref="scrollRoot" class="context-catalog__scroll">
-      <div v-if="items.length" class="context-catalog__table-wrap">
+      <div
+        v-if="items.length"
+        class="context-catalog__table-wrap"
+        data-settings-list="actions"
+      >
         <table class="context-catalog__table">
           <thead>
             <tr>
@@ -273,15 +278,20 @@ useCursorInfiniteScroll({
                   >
                 </div>
               </td>
-              <td v-if="!projectRef">
+              <td
+                v-if="!projectRef"
+                :data-label="$t('contextResources.project')"
+              >
                 <RouterLink
                   :to="`/projects/${encodeURIComponent(item.projectRef)}`"
                 >
                   {{ projectNames[item.projectRef] ?? $t("common.noData") }}
                 </RouterLink>
               </td>
-              <td><StatusBadge :state="item.state" /></td>
-              <td>
+              <td :data-label="$t('common.status')">
+                <StatusBadge :state="item.state" />
+              </td>
+              <td :data-label="$t('contextResources.revision')">
                 <span v-if="revisionNumber(item)"
                   >rev {{ revisionNumber(item) }}</span
                 >
@@ -291,7 +301,10 @@ useCursorInfiniteScroll({
                   :state="item.draftRevision.state"
                 />
               </td>
-              <td v-if="kind === 'memory'">
+              <td
+                v-if="kind === 'memory'"
+                :data-label="$t('contextResources.retention')"
+              >
                 <time v-if="retention(item)" :datetime="retention(item)">
                   {{
                     new Date(retention(item)).toLocaleDateString($i18n.locale)
@@ -299,7 +312,7 @@ useCursorInfiniteScroll({
                 </time>
                 <span v-else>{{ $t("common.noData") }}</span>
               </td>
-              <td>
+              <td :data-label="$t('roleImages.updatedAt')">
                 <time :datetime="item.updatedAt">{{
                   new Date(item.updatedAt).toLocaleString($i18n.locale)
                 }}</time>
@@ -350,6 +363,7 @@ useCursorInfiniteScroll({
 }
 .context-toolbar {
   display: flex;
+  flex-wrap: wrap;
   min-height: 58px;
   gap: 8px;
   align-items: center;
@@ -382,7 +396,7 @@ useCursorInfiniteScroll({
 }
 .context-catalog__table {
   width: 100%;
-  min-width: 850px;
+  table-layout: fixed;
   border-collapse: collapse;
 }
 .context-catalog__table th {
@@ -392,7 +406,6 @@ useCursorInfiniteScroll({
   font-size: 0.8rem;
   font-weight: 600;
   text-align: left;
-  white-space: nowrap;
 }
 .context-catalog__table th:first-child {
   width: 36%;
@@ -439,9 +452,6 @@ useCursorInfiniteScroll({
   min-height: 1px;
 }
 @media (max-width: 600px) {
-  .context-toolbar {
-    flex-wrap: wrap;
-  }
   .context-toolbar select {
     width: auto;
     flex: 1 1 160px;

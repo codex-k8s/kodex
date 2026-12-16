@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "@/shared/ui/settings-table.css";
 import { Copy, Info, FileCode2, Plus, Search, ShieldCheck } from "@lucide/vue";
 import { computed, ref, useId } from "vue";
 import IntegrationFieldSchema from "./IntegrationFieldSchema.vue";
@@ -132,7 +133,12 @@ function categoryLabel(category: string): string {
     <p v-if="loading && !packages.length" role="status">
       {{ t("common.loading") }}
     </p>
-    <div v-if="packages.length" class="package-table-wrap" :aria-busy="loading">
+    <div
+      v-if="packages.length"
+      class="package-table-wrap"
+      data-settings-list="actions"
+      :aria-busy="loading"
+    >
       <table class="package-table">
         <thead>
           <tr>
@@ -166,12 +172,12 @@ function categoryLabel(category: string): string {
                 <span>{{ item.name }}</span>
               </button>
             </td>
-            <td>
+            <td :data-label="t('integrationsRedesign.table.description')">
               <span class="package-description">{{
                 item.description || t("integrations.unavailable")
               }}</span>
             </td>
-            <td>
+            <td :data-label="t('integrationsRedesign.table.category')">
               <span class="package-cell-text">{{
                 categoryLabel(item.category)
               }}</span>
@@ -186,7 +192,7 @@ function categoryLabel(category: string): string {
                 }}</small
               >
             </td>
-            <td>
+            <td :data-label="t('integrationsRedesign.table.state')">
               <StatusBadge
                 :state="
                   item.connectionCount
@@ -199,7 +205,7 @@ function categoryLabel(category: string): string {
                 "
               />
             </td>
-            <td>
+            <td :data-label="t('integrationsRedesign.table.access')">
               <span>{{
                 t("integrationsRedesign.connectionCount", {
                   count: item.connectionCount,
@@ -229,7 +235,12 @@ function categoryLabel(category: string): string {
               >
             </td>
             <td>
-              <div class="package-actions" role="group" :aria-label="item.name">
+              <div
+                class="package-actions"
+                data-row-actions
+                role="group"
+                :aria-label="item.name"
+              >
                 <button
                   v-if="integrationCopySource(item.definition)"
                   class="icon-button"
@@ -713,6 +724,14 @@ function categoryLabel(category: string): string {
   }
   .capability-policy {
     grid-template-columns: 1fr;
+  }
+}
+@container settings-list (width < 1120px) {
+  .package-name span:last-child,
+  .package-cell-text,
+  .package-row small {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 </style>

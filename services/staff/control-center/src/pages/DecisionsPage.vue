@@ -441,6 +441,7 @@ watch(view, () => {
 watch(
   () =>
     [
+      Boolean(platform.realtimeSnapshot("RUN")),
       platform.gateCatalogRevision,
       ...platform.gateList
         .map((gate) => `${gate.ref}:${String(gate.version)}`)

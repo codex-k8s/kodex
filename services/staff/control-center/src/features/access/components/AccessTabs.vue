@@ -58,10 +58,6 @@ const sections: AccessSection[] = [
   font-weight: 600;
 }
 @media (max-width: 720px) {
-  .access-tabs {
-    margin-inline: -16px;
-    padding-inline: 16px;
-  }
   .access-tab {
     padding-inline: 10px;
   }

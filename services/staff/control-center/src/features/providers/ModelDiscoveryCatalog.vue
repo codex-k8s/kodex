@@ -359,6 +359,9 @@ function opened(event: Event): void {
 
 <style scoped>
 .model-discovery {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  container: model-catalog / inline-size;
   margin-block: 1rem;
   padding: 1rem;
   border: 1px solid var(--border-color, #d9dce4);
@@ -377,7 +380,9 @@ function opened(event: Event): void {
 .model-discovery__filters {
   display: grid;
   width: 100%;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  min-width: 0;
+  margin: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
   gap: 0.75rem;
   border: 0;
   padding: 0;
@@ -394,7 +399,7 @@ function opened(event: Event): void {
 }
 dl {
   display: grid;
-  grid-template-columns: minmax(8rem, 1fr) 2fr;
+  grid-template-columns: minmax(8rem, 1fr) minmax(0, 2fr);
   gap: 0.4rem 1rem;
 }
 dd {
@@ -405,5 +410,20 @@ code {
 }
 .model-discovery__source code {
   display: block;
+}
+@container model-catalog (width < 480px) {
+  dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  dt {
+    color: var(--muted);
+  }
+  dd {
+    margin-bottom: 8px;
+  }
+  .model-discovery__search label {
+    min-width: 0;
+    width: 100%;
+  }
 }
 </style>

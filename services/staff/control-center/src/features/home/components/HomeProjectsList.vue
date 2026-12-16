@@ -22,8 +22,8 @@ defineProps<{ items: Project[]; expanded?: boolean; dashboard?: boolean }>();
         <FolderKanban :size="20" aria-hidden="true" />
       </span>
       <div class="home-project__copy">
-        <h3>{{ project.name }}</h3>
-        <p>{{ project.purpose }}</p>
+        <h3 :title="project.name">{{ project.name }}</h3>
+        <p :title="project.purpose">{{ project.purpose }}</p>
         <small
           class="home-project__activity"
           :class="{

@@ -569,12 +569,14 @@ onBeforeUnmount(() => {
 <style scoped>
 .environment-layout {
   display: grid;
-  grid-template-columns: minmax(300px, 0.75fr) minmax(0, 1.25fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
   gap: 16px;
 }
 .environment-current,
 .environment-catalog {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   min-width: 0;
   align-content: start;
   gap: 14px;
@@ -792,6 +794,7 @@ onBeforeUnmount(() => {
 }
 .environment-catalog__selection {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -809,11 +812,6 @@ onBeforeUnmount(() => {
 }
 .environment-catalog__selection strong {
   overflow-wrap: anywhere;
-}
-@media (max-width: 900px) {
-  .environment-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 @media (max-width: 640px) {
   .environment-catalog__selection {

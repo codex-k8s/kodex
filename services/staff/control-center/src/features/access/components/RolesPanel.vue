@@ -180,12 +180,15 @@ watch(
                 <span class="role-table__description">{{
                   role.currentVersion.description
                 }}</span>
-                <span>{{
+                <span :data-label="$t('access.rolesWorkspace.scopeColumn')">{{
                   role.currentVersion.allowedScopes
                     .map((scope) => $t(`access.scope.values.${scope}`))
                     .join(", ")
                 }}</span>
-                <span>{{ role.bindingCount ?? 0 }}</span>
+                <span
+                  :data-label="$t('access.rolesWorkspace.bindingsColumn')"
+                  >{{ role.bindingCount ?? 0 }}</span
+                >
                 <button
                   class="button"
                   type="button"
@@ -335,6 +338,12 @@ watch(
 </template>
 
 <style scoped>
+.roles-workspace {
+  container: access-panel / inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .roles-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
@@ -406,7 +415,7 @@ watch(
 .role-detail {
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 310px);
+  max-height: max(360px, calc(100dvh - 310px));
 }
 .role-detail__head,
 .role-detail__body,
@@ -471,9 +480,9 @@ watch(
   gap: 8px;
   border-top: 1px solid var(--border);
 }
-@media (max-width: 1100px) {
+@container access-panel (width < 1140px) {
   .roles-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .roles-header,
@@ -604,10 +613,33 @@ watch(
   display: flex;
   margin: 14px auto 0;
 }
-@media (max-width: 620px) {
+@container access-panel (width < 780px) {
   .roles-header {
     align-items: stretch;
     flex-direction: column;
+  }
+  .role-kind-header,
+  .roles-actions,
+  .role-detail__head {
+    flex-wrap: wrap;
+  }
+  .role-kind-header small {
+    margin-left: 0;
+  }
+  .roles-search {
+    min-width: 0;
+    flex: 1 1 200px;
+  }
+  .role-table__head {
+    display: none;
+  }
+  .role-table__row {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+  .role-table__row [data-label]::before {
+    content: attr(data-label) " · ";
+    color: var(--muted);
   }
 }
 </style>

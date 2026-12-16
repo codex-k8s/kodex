@@ -784,6 +784,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .vfs-browser {
+  container: vfs / inline-size;
   display: grid;
   min-width: 0;
   padding: 0;
@@ -803,7 +804,8 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 .vfs-kind-filter fieldset {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  overflow-wrap: anywhere;
 }
 .vfs-kind-filter label {
   display: flex;
@@ -910,7 +912,8 @@ onBeforeUnmount(() => {
   position: absolute;
   z-index: 5;
   right: 0;
-  width: min(440px, 85vw);
+  width: min(440px, 100cqi - 28px);
+  min-width: 0;
   margin: 5px 0 0;
   padding: 12px;
   border: 1px solid var(--border);
@@ -981,9 +984,9 @@ onBeforeUnmount(() => {
 .vfs-inspector dt {
   color: var(--muted);
 }
-@media (max-width: 760px) {
+@container vfs (width < 900px) {
   .vfs-toolbar {
-    grid-template-columns: 36px minmax(0, 1fr) 36px;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
   }
   .vfs-search,
   .vfs-filter,
@@ -992,9 +995,6 @@ onBeforeUnmount(() => {
   }
   .vfs-content--selected {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .vfs-search {
-    flex: 1 1 100%;
   }
   .vfs-size {
     display: none;

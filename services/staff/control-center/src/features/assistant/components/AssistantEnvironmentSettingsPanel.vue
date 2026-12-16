@@ -359,6 +359,10 @@ onBeforeUnmount(reset);
 }
 .assistant-environment-settings {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  container: assistant-environment / inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
   gap: 16px;
 }
 .assistant-environment-settings__general,
@@ -423,6 +427,7 @@ small {
 }
 .field {
   display: grid;
+  min-width: 0;
   gap: 6px;
 }
 .field--wide {
@@ -439,11 +444,11 @@ small {
   display: flex;
   justify-content: flex-end;
   position: sticky;
-  bottom: -28px;
+  bottom: 0;
   padding: 12px 0 0;
   background: var(--surface);
 }
-@media (max-width: 640px) {
+@container assistant-environment (width < 620px) {
   .form-grid {
     grid-template-columns: minmax(0, 1fr);
   }

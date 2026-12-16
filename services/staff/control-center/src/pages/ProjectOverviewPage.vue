@@ -189,6 +189,7 @@ function refresh(): void {
 <template>
   <Teleport to="#assistant-form-slot" :disabled="!assistantForm" defer>
     <PageFrame
+      class="project-workboard-page"
       :title="project?.name ?? $t('app.project')"
       :subtitle="project?.purpose ?? $t('project.subtitle')"
       :eyebrow="$t('app.project')"
@@ -385,6 +386,9 @@ function refresh(): void {
 </template>
 
 <style scoped>
+.project-workboard-page {
+  container: project-workboard / inline-size;
+}
 .project-workboard {
   display: grid;
   grid-template-columns: minmax(0, 2.15fr) minmax(300px, 0.85fr);
@@ -396,9 +400,9 @@ function refresh(): void {
   display: grid;
   gap: 16px;
 }
-@media (max-width: 980px) {
+@container project-workboard (width < 900px) {
   .project-workboard {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

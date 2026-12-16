@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "@/shared/ui/settings-table.css";
 import {
   Bot,
   Info,
@@ -1146,7 +1147,11 @@ function goBack(): void {
           </label>
         </div>
 
-        <div v-if="grants.length" class="grant-table-scroll">
+        <div
+          v-if="grants.length"
+          class="grant-table-scroll"
+          data-settings-list="actions"
+        >
           <table class="grant-table">
             <thead>
               <tr>
@@ -1192,7 +1197,7 @@ function goBack(): void {
                     </div>
                   </div>
                 </td>
-                <td>
+                <td :data-label="t('integrations.operation')">
                   <div class="grant-capability">
                     <strong
                       :title="
@@ -1208,7 +1213,9 @@ function goBack(): void {
                     >
                   </div>
                 </td>
-                <td>
+                <td
+                  :data-label="t('integrationsRedesign.grantColumns.resource')"
+                >
                   <div class="grant-resource">
                     <span>{{ resourceKindLabel(item.resourceKind) }}</span>
                     <span
@@ -1219,11 +1226,11 @@ function goBack(): void {
                     </span>
                   </div>
                 </td>
-                <td>
+                <td :data-label="t('integrationsRedesign.grantColumns.state')">
                   <StatusBadge :state="item.enabled ? 'ENABLED' : 'REVOKED'" />
                 </td>
                 <td class="grant-actions">
-                  <div class="grant-action-buttons">
+                  <div class="grant-action-buttons" data-row-actions>
                     <button
                       class="icon-button grant-details-button"
                       type="button"
@@ -2123,6 +2130,13 @@ function goBack(): void {
   .connection-picker,
   .grant-list-toolbar {
     grid-template-columns: 1fr;
+  }
+}
+@container settings-list (width < 1120px) {
+  .grant-target-text > *,
+  .grant-capability > * {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 </style>

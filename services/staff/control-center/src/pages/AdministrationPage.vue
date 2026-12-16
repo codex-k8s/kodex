@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "@/shared/ui/settings-table.css";
 import ReleaseUpdatePanel from "@/features/administration/ReleaseUpdatePanel.vue";
 import ArtifactScanningPanel from "@/features/administration/ArtifactScanningPanel.vue";
 import MaintenancePanel from "@/features/administration/MaintenancePanel.vue";
@@ -155,6 +156,7 @@ onUnmounted(() => stopReleaseUpdate?.());
             <div
               v-if="state.incidents.length"
               class="administration-table-wrap"
+              data-settings-list="facts"
             >
               <table
                 class="administration-table administration-table--incidents"
@@ -168,11 +170,15 @@ onUnmounted(() => stopReleaseUpdate?.());
                 </thead>
                 <tbody>
                   <tr v-for="incident in state.incidents" :key="incident.ref">
-                    <td>
+                    <td :data-label="$t('common.description')">
                       <strong>{{ incident.safeSummary }}</strong>
                     </td>
-                    <td>{{ incident.safeNextStep }}</td>
-                    <td><StatusBadge :state="incident.state" /></td>
+                    <td :data-label="$t('administration.nextStep')">
+                      {{ incident.safeNextStep }}
+                    </td>
+                    <td :data-label="$t('common.status')">
+                      <StatusBadge :state="incident.state" />
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -194,9 +200,14 @@ onUnmounted(() => stopReleaseUpdate?.());
 }
 .administration-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 0.8fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(370px, 100%), 1fr));
+  overflow-wrap: anywhere;
   gap: 16px;
 }
+.administration-grid > * {
+  min-width: 0;
+}
+
 .administration-release-update {
   grid-column: 1 / -1;
 }
@@ -238,10 +249,5 @@ onUnmounted(() => stopReleaseUpdate?.());
 }
 .administration-table--incidents th:last-child {
   width: 18%;
-}
-@media (max-width: 900px) {
-  .administration-grid {
-    grid-template-columns: 1fr;
-  }
 }
 </style>

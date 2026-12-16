@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "@/shared/ui/settings-table.css";
 import {
   Box,
   FlaskConical,
@@ -269,7 +270,12 @@ function capabilityPreview(connection: IntegrationConnection): string {
         <p>{{ t("integrations.webOnlyReady") }}</p>
       </div>
     </div>
-    <div v-if="rows.length" class="connection-table-wrap" :aria-busy="loading">
+    <div
+      v-if="rows.length"
+      class="connection-table-wrap"
+      data-settings-list="actions"
+      :aria-busy="loading"
+    >
       <table class="connection-table">
         <thead>
           <tr>
@@ -309,7 +315,7 @@ function capabilityPreview(connection: IntegrationConnection): string {
                   <span>{{ connection.name }}</span>
                 </button>
               </td>
-              <td>
+              <td :data-label="t('integrationsRedesign.table.package')">
                 <strong
                   class="connection-cell-text"
                   :title="
@@ -323,7 +329,7 @@ function capabilityPreview(connection: IntegrationConnection): string {
                   >v{{ connection.definitionVersion }}</small
                 >
               </td>
-              <td>
+              <td :data-label="t('integrationsRedesign.table.state')">
                 <StatusBadge
                   :state="connection.state"
                   :variant="
@@ -331,7 +337,7 @@ function capabilityPreview(connection: IntegrationConnection): string {
                   "
                 />
               </td>
-              <td>
+              <td :data-label="t('integrationsRedesign.table.credentials')">
                 <div class="connection-credentials">
                   <small>{{
                     mailbox
@@ -355,7 +361,7 @@ function capabilityPreview(connection: IntegrationConnection): string {
                   />
                 </div>
               </td>
-              <td>
+              <td :data-label="t('integrationsRedesign.table.access')">
                 <span>{{
                   t("integrationsRedesign.table.grants", {
                     count: activeGrantCount(connection),
@@ -367,7 +373,7 @@ function capabilityPreview(connection: IntegrationConnection): string {
                   })
                 }}</small>
               </td>
-              <td>
+              <td :data-label="t('integrationsRedesign.table.lastTest')">
                 <span
                   v-if="connection.lastTestOutcome"
                   class="connection-cell-text"
@@ -391,7 +397,7 @@ function capabilityPreview(connection: IntegrationConnection): string {
                   <span>{{ mailbox?.name ?? personalConnection?.name }}</span>
                 </span>
               </td>
-              <td>
+              <td :data-label="t('integrationsRedesign.table.package')">
                 <strong class="connection-cell-text">{{
                   mailbox
                     ? t("personalConnections.mailType")
@@ -399,7 +405,7 @@ function capabilityPreview(connection: IntegrationConnection): string {
                         ?.name ?? personalConnection?.definitionKey)
                 }}</strong>
               </td>
-              <td>
+              <td :data-label="t('integrationsRedesign.table.state')">
                 <StatusBadge
                   :state="
                     !(mailbox?.enabled ?? personalConnection?.enabled)
@@ -411,7 +417,7 @@ function capabilityPreview(connection: IntegrationConnection): string {
                   "
                 />
               </td>
-              <td>
+              <td :data-label="t('integrationsRedesign.table.credentials')">
                 <div class="connection-credentials">
                   <small>{{
                     t(
@@ -426,12 +432,17 @@ function capabilityPreview(connection: IntegrationConnection): string {
                   />
                 </div>
               </td>
-              <td>{{ t("integrationsRedesign.forYourself") }}</td>
-              <td>{{ t("common.noData") }}</td>
+              <td :data-label="t('integrationsRedesign.table.access')">
+                {{ t("integrationsRedesign.forYourself") }}
+              </td>
+              <td :data-label="t('integrationsRedesign.table.lastTest')">
+                {{ t("common.noData") }}
+              </td>
             </template>
             <td>
               <div
                 class="connection-actions"
+                data-row-actions
                 role="group"
                 :aria-label="
                   connection?.name ?? mailbox?.name ?? personalConnection?.name
@@ -943,5 +954,14 @@ function capabilityPreview(connection: IntegrationConnection): string {
   border-radius: 8px;
   background: var(--panel);
   text-align: center;
+}
+@container settings-list (width < 1120px) {
+  .connection-name span:last-child,
+  .connection-cell-text,
+  .connection-row small,
+  .connection-row time {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 </style>

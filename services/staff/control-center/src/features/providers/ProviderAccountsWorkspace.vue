@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "@/shared/ui/settings-table.css";
 import {
   Check,
   CircleAlert,
@@ -1132,6 +1133,7 @@ onBeforeUnmount(() => {
     <section
       ref="definitionsRoot"
       class="provider-readiness"
+      data-settings-list="facts"
       :aria-label="$t('providers.definitions')"
     >
       <table v-if="definitions.length" class="provider-readiness__table">
@@ -1148,7 +1150,7 @@ onBeforeUnmount(() => {
             :key="definition.key"
             class="provider-readiness__row"
           >
-            <td>
+            <td :data-label="$t('providers.definition')">
               <strong>{{ definition.name }}</strong>
               <small v-if="definition.key !== definition.name">
                 <code>{{ definition.key }}</code>
@@ -1166,12 +1168,12 @@ onBeforeUnmount(() => {
                 >{{ definitionModels(definition) }}</small
               >
             </td>
-            <td>
+            <td :data-label="$t('common.status')">
               <StatusBadge
                 :state="definition.ready ? 'READY' : 'UNAVAILABLE'"
               />
             </td>
-            <td>
+            <td :data-label="$t('common.details')">
               <span v-if="!definition.readinessBlockers.length">{{
                 $t("providers.noReadinessBlockers")
               }}</span>
@@ -1242,6 +1244,7 @@ onBeforeUnmount(() => {
           v-if="accounts.length"
           ref="accountsRoot"
           class="provider-account-list"
+          data-settings-list="actions"
           :class="{ 'provider-account-list--expanded': expanded }"
         >
           <table class="provider-account-list__table">
@@ -1272,8 +1275,10 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                 </td>
-                <td><StatusBadge :state="account.state" /></td>
-                <td>
+                <td :data-label="$t('common.status')">
+                  <StatusBadge :state="account.state" />
+                </td>
+                <td :data-label="$t('providers.tableAvailability')">
                   <span v-if="account.authorization?.method">{{
                     $t(`providers.methods.${account.authorization.method}`)
                   }}</span>
@@ -1288,16 +1293,19 @@ onBeforeUnmount(() => {
                     }}</small
                   >
                 </td>
-                <td>
+                <td :data-label="$t('providers.tableExternalAccount')">
                   {{
                     account.externalAccountMasked ||
                     $t("providers.externalAccountPending")
                   }}
                 </td>
-                <td><ProviderUsageDetails :usage="account.usage" /></td>
+                <td :data-label="$t('providers.tableUsage')">
+                  <ProviderUsageDetails :usage="account.usage" />
+                </td>
                 <td>
                   <nav
                     class="provider-account-row__actions"
+                    data-row-actions
                     :aria-label="account.name"
                   >
                     <button
@@ -2087,7 +2095,7 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 .provider-account-list--expanded {
-  max-height: calc(100dvh - 230px);
+  max-height: max(180px, calc(100dvh - 230px));
 }
 .provider-account-row__identity {
   display: flex;
@@ -2134,7 +2142,7 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: flex-end;
   gap: 2px;
-  white-space: nowrap;
+  flex-wrap: wrap;
 }
 .provider-account-row__actions .icon-button--danger {
   color: var(--danger);
@@ -2221,6 +2229,13 @@ onBeforeUnmount(() => {
     max-width: 100%;
     flex: 1 1 auto;
     white-space: normal;
+  }
+}
+@container settings-list (width < 1120px) {
+  .provider-account-row__identity strong,
+  .provider-account-row__identity small {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 </style>

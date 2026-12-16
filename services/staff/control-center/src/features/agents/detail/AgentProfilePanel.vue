@@ -252,6 +252,9 @@ function confirmAvatarRemoval(): void {
 <style scoped>
 .profile-panel {
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  container: employee-profile / inline-size;
   gap: 20px;
 }
 .profile-panel__identity {
@@ -340,9 +343,9 @@ function confirmAvatarRemoval(): void {
 .field--wide {
   grid-column: 1 / -1;
 }
-@media (max-width: 640px) {
+@container employee-profile (width < 560px) {
   .profile-panel__form {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .field--wide {
     grid-column: auto;

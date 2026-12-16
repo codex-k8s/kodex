@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "@/shared/ui/settings-table.css";
 import {
   ChevronRight,
   List,
@@ -50,6 +51,15 @@ const entityIconKind = computed(
         members: "MEMBER",
       }) as const
     )[props.kind],
+);
+const columnTitle = computed(() =>
+  props.kind === "members"
+    ? "catalog.table.role"
+    : props.kind === "agents"
+      ? "agents.runtime"
+      : props.kind === "workflows"
+        ? "catalog.table.activity"
+        : "catalog.table.version",
 );
 const platform = usePlatformStore();
 const runtime = useRuntimeStore();
@@ -307,7 +317,11 @@ onBeforeUnmount(() => {
         >{{ $t("catalog.chooseProject") }}</RouterLink
       >
     </div>
-    <div v-if="items.length" class="organization-catalog__table-wrap">
+    <div
+      v-if="items.length"
+      class="organization-catalog__table-wrap"
+      data-settings-list="actions"
+    >
       <table
         class="organization-catalog__table"
         :class="{
@@ -325,17 +339,7 @@ onBeforeUnmount(() => {
             <th scope="col">{{ $t("catalog.table.details") }}</th>
             <th scope="col">{{ $t("catalog.table.state") }}</th>
             <th scope="col">
-              {{
-                $t(
-                  kind === "members"
-                    ? "catalog.table.role"
-                    : kind === "agents"
-                      ? "agents.runtime"
-                      : kind === "workflows"
-                        ? "catalog.table.activity"
-                        : "catalog.table.version",
-                )
-              }}
+              {{ $t(columnTitle) }}
             </th>
             <th scope="col" class="organization-catalog__open-heading">
               {{
@@ -376,7 +380,7 @@ onBeforeUnmount(() => {
                 }}</RouterLink>
               </div>
             </td>
-            <td v-if="!projectRef">
+            <td v-if="!projectRef" :data-label="$t('catalog.table.project')">
               <RouterLink
                 class="organization-catalog__project-link"
                 :to="`/projects/${encodeURIComponent(entry.projectRef)}/${kind}`"
@@ -385,7 +389,7 @@ onBeforeUnmount(() => {
                 {{ projects[entry.projectRef]?.name ?? $t("app.project") }}
               </RouterLink>
             </td>
-            <td>
+            <td :data-label="$t('catalog.table.details')">
               <span
                 class="organization-catalog__description"
                 :title="entry.description"
@@ -426,8 +430,10 @@ onBeforeUnmount(() => {
                 >{{ entry.meta.filter(Boolean).join(" · ") }}</small
               >
             </td>
-            <td><StatusBadge :state="entry.state" /></td>
-            <td>
+            <td :data-label="$t('catalog.table.state')">
+              <StatusBadge :state="entry.state" />
+            </td>
+            <td :data-label="$t(columnTitle)">
               <span v-if="kind === 'members' && entry.role">{{
                 $t(`access.platformRoles.${entry.role}`)
               }}</span>
@@ -462,6 +468,7 @@ onBeforeUnmount(() => {
             <td class="organization-catalog__open-cell">
               <nav
                 class="organization-catalog__actions"
+                data-row-actions
                 :aria-label="entry.title"
               >
                 <RouterLink
@@ -596,7 +603,6 @@ onBeforeUnmount(() => {
 }
 .organization-catalog__table {
   width: 100%;
-  min-width: 760px;
   table-layout: fixed;
   border-collapse: collapse;
 }

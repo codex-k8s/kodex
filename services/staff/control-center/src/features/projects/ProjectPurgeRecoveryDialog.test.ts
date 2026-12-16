@@ -118,8 +118,14 @@ describe("Модалка разрешения неизвестного резу�
     expect(dialog).not.toContain("setInterval");
     expect(dialog).not.toContain("setTimeout");
     expect(dialog).toContain("onBeforeUnmount");
-    expect(list).toContain("@media (max-width: 640px)");
-    expect(list).toContain("flex-wrap: wrap");
+    const layout = readFileSync(
+      new URL("../../shared/ui/settings-table.css", import.meta.url),
+      "utf8",
+    );
+    expect(list).toContain('data-settings-list="actions"');
+    expect(list).toContain("data-row-actions");
+    expect(layout).toContain("@container settings-list");
+    expect(layout).toContain("flex-wrap: wrap");
     expect(page).toContain(':key="recoveryTarget.ref"');
   });
 });
