@@ -318,9 +318,19 @@ async function installChatNavigationFixture(
     | "CONTINUATION"
     | "ASSISTANT"
     | "ASSISTANT_STALE"
+    | "ASSISTANT_RECOVERING"
     | "RECIPE" = "NAVIGATION",
   finishedCoordinator = false,
 ) {
+  const currentAssistant: SystemAssistant =
+    scenario === "ASSISTANT_RECOVERING"
+      ? {
+          ...assistant,
+          warmSessionRef: "session_warm_test",
+          readinessSummary: "Помощник восстанавливается",
+          nextActions: ["OPEN", "EDIT", "RECOVER"],
+        }
+      : assistant;
   const withActivity =
     scenario === "ACTIVITY" || scenario === "ATTACHMENT_PREPARING";
   const withWorkflow =
@@ -778,7 +788,7 @@ async function installChatNavigationFixture(
           (!workRef || work.executionRootRefs.includes(workRef)),
       );
       const named: Record<string, unknown> = {
-        "/api/v1/bootstrap": bootstrap,
+        "/api/v1/bootstrap": { ...bootstrap, assistant: currentAssistant },
         "/api/v1/session": syntheticBrowserSession(),
         "/api/v1/branding": { version: 1 },
         "/api/v1/chat/pins": pins,
@@ -796,7 +806,7 @@ async function installChatNavigationFixture(
             : { items: runs.map(({ run }) => run), total: runs.length },
         "/api/v1/agents": { items: [] },
         "/api/v1/workflows": { items: [] },
-        "/api/v1/system-assistant": assistant,
+        "/api/v1/system-assistant": currentAssistant,
         [`/api/v1/agents/${systemAgent.ref}`]: systemAgent,
         ...(withAssistant
           ? {
@@ -952,7 +962,7 @@ async function installChatNavigationFixture(
         [
           "SYSTEM_ASSISTANT",
           {
-            assistant: { assistant },
+            assistant: { assistant: currentAssistant },
             conversations: {
               conversations: withAssistant
                 ? assistantConversations.filter(
@@ -1137,7 +1147,7 @@ async function installChatNavigationFixture(
             eventName: "ASSISTANT_CONVERSATION_CHANGED",
             projectRef: alpha.project.ref,
             snapshot: {
-              assistant: { assistant },
+              assistant: { assistant: currentAssistant },
               conversations: { conversations: [projectConversation], page: {} },
             },
           }),
@@ -2006,6 +2016,37 @@ test("чат запускает точную опубликованную ред
   });
   expect(unexpected).toEqual([]);
   expect(exceptions).toEqual([]);
+});
+
+test("помощник с утраченным подтверждением готовности объясняет недоступность отправки", async ({
+  context,
+  page,
+}) => {
+  const { unexpected, launches } = await installChatNavigationFixture(
+    context,
+    "ASSISTANT_RECOVERING",
+  );
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto("/chats/kodex");
+  const panel = page.locator(".assistant-drawer");
+  await expect(
+    panel.getByRole("heading", {
+      name: "Отправка временно недоступна",
+    }),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("button", {
+      name: "Проверить настройки модели",
+    }),
+  ).toBeEnabled();
+  await panel.locator('textarea[name="assistant-message"]').fill("Черновик");
+  await expect(
+    panel.getByRole("button", {
+      name: "Отправить помощнику",
+    }),
+  ).toBeDisabled();
+  expect(launches).toEqual([]);
+  expect(unexpected).toEqual([]);
 });
 
 test("черновики помощников и открытые слева диалоги восстанавливаются по истории браузера", async ({

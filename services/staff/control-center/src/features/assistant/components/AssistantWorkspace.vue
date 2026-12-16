@@ -821,6 +821,15 @@ const providerAccountRequired = computed(
     store.assistantScope === "SYSTEM" &&
     assistantRequiresProviderAccount(store.assistant),
 );
+const systemUnavailable = computed(
+  () =>
+    props.live &&
+    store.assistantScope === "SYSTEM" &&
+    !!store.assistant &&
+    (assistantRuntimeState.value === "RECOVERING" ||
+      assistantRuntimeState.value === "FAILED" ||
+      assistantRuntimeState.value === "PROVISIONING"),
+);
 const setupSuggestions = computed(() =>
   (props.projectRef
     ? ["agent", "environment", "integration", "launch"]
@@ -2846,7 +2855,7 @@ onBeforeUnmount(() => {
               <div
                 v-else-if="
                   !store.selectedConversation?.turns.length &&
-                  (!routeScope || providerAccountRequired)
+                  (!routeScope || providerAccountRequired || systemUnavailable)
                 "
                 class="assistant-empty-state"
               >
@@ -2860,6 +2869,26 @@ onBeforeUnmount(() => {
                     @click="close"
                     >{{ $t("assistant.openProviderAccounts") }}</RouterLink
                   >
+                </template>
+                <template v-else-if="systemUnavailable">
+                  <h2>{{ $t("assistant.sendingUnavailable") }}</h2>
+                  <template
+                    v-if="activeSettingsCanEdit && activeSettingsAgentRef"
+                  >
+                    <p>{{ $t("assistant.recoverySettingsHelp") }}</p>
+                    <button
+                      type="button"
+                      class="button"
+                      :disabled="store.busy"
+                      @click="
+                        settingsTab = 'RUNTIME';
+                        openAssistantSettings();
+                      "
+                    >
+                      {{ $t("assistant.checkRuntime") }}
+                    </button>
+                  </template>
+                  <p v-else>{{ $t("assistant.recoveryHelp") }}</p>
                 </template>
                 <template v-else>
                   <h2>{{ $t("assistant.ready") }}</h2>

@@ -5152,6 +5152,12 @@ const ru = {
       "Настраивает платформу через те же типизированные команды и ваши полномочия",
     ready: "Всегда готов",
     working: "Kodex работает",
+    sendingUnavailable: "Отправка временно недоступна",
+    recoveryHelp:
+      "Если помощник долго не отвечает, обратитесь к администратору.",
+    recoverySettingsHelp:
+      "Если ожидание затянулось, проверьте доступность выбранной модели и учётной записи в настройках помощника.",
+    checkRuntime: "Проверить настройки модели",
     providerAccountRequired: "Подключите аккаунт модели",
     providerAccountRequiredHelp:
       "Подключите аккаунт модели, чтобы начать диалог.",
@@ -11018,6 +11024,12 @@ const en = {
       "Configures the platform through the same typed commands and your permissions",
     ready: "Always ready",
     working: "Kodex is working",
+    sendingUnavailable: "Sending is temporarily unavailable",
+    recoveryHelp:
+      "If the assistant remains unavailable, contact your administrator.",
+    recoverySettingsHelp:
+      "If this takes a while, check that the selected model and account are available in the assistant settings.",
+    checkRuntime: "Check model settings",
     providerAccountRequired: "Connect a model account",
     providerAccountRequiredHelp:
       "Create a provider account and complete authorization. Until then, Kodex does not run models or create conversations.",
