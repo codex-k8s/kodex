@@ -13,7 +13,10 @@ import type {
   PDFDocumentProxy,
   RenderTask,
 } from "pdfjs-dist";
-import { readDocxPages, type DocumentPreviewKind } from "@/shared/lib/document-preview";
+import {
+  readDocxPages,
+  type DocumentPreviewKind,
+} from "@/shared/lib/document-preview";
 import type {
   OfficePreviewRequest,
   OfficePreviewResult,

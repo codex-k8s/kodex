@@ -1,5 +1,8 @@
 import { CFB, read, utils, type CellObject, type WorkBook } from "xlsx";
-import { paginateWordText, readBinaryWordText } from "@/shared/lib/document-preview";
+import {
+  paginateWordText,
+  readBinaryWordText,
+} from "@/shared/lib/document-preview";
 
 export type OfficePreviewRequest =
   | { kind: "doc"; bytes: ArrayBuffer }
