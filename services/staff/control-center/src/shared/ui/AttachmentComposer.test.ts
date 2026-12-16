@@ -12,6 +12,8 @@ const messages = {
     attachments: {
       add: "Добавить файлы",
       dropHint: "или перетащите сюда",
+      formats: "PDF, DOCX",
+      chatHint: "Добавить файлы. {formats}",
       drop: "Отпустите файлы для загрузки",
       remove: "Убрать загруженный файл «{name}» из вложений",
       detach: "Убрать файл «{name}» из текущих вложений",

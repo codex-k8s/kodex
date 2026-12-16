@@ -183,6 +183,7 @@ describe("AttachmentSet endpoint routing", () => {
     expect(uploadOptions?.body).toBe(file);
     expect(uploadOptions?.headers["Idempotency-Key"]).toBe("stable-upload-key");
     expect(uploadOptions?.headers["X-File-Name"]).toBe("context.txt");
+    expect(uploadOptions?.headers["Content-Type"]).toBe("text/plain");
     expect(uploadProjectArtifactMock).not.toHaveBeenCalled();
     expect(mutationMock).toHaveBeenCalledTimes(1);
     expect(retryingMutationMock).not.toHaveBeenCalled();
@@ -193,6 +194,54 @@ describe("AttachmentSet endpoint routing", () => {
     expect(onScanning).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["Скан.png", "image/png"],
+    ["Скан.jpg", "image/jpeg"],
+    ["Скан.pdf", "application/pdf"],
+    ["План.doc", "application/msword"],
+    [
+      "План.docx",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ],
+    ["Цены.xls", "application/vnd.ms-excel"],
+    [
+      "Цены.xlsx",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ],
+    ["Отчёт.ppt", "application/vnd.ms-powerpoint"],
+    [
+      "Отчёт.pptx",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ],
+    ["Расчёт.ods", "application/vnd.oasis.opendocument.spreadsheet"],
+    ["Письмо.odt", "application/vnd.oasis.opendocument.text"],
+    ["Текст.txt", "text/plain"],
+    ["План.md", "text/markdown"],
+    ["Без MIME.pdf", ""],
+  ])(
+    "передаёт оригинал %s без преобразования имени, тела и MIME",
+    async (name, type) => {
+      uploadProjectArtifactMock.mockResolvedValue({ data: artifact() });
+      const file = new File([new Uint8Array([0, 240, 255, 1])], name, { type });
+      await uploadCleanAttachmentArtifact("project_1", "RUN_INPUT", file, {
+        idempotencyKey: "upload",
+        signal: new AbortController().signal,
+        onProgress: vi.fn(),
+        onScanning: vi.fn(),
+      });
+      const request = uploadProjectArtifactMock.mock.calls[0]?.[0];
+      expect(request?.body).toBe(file);
+      expect(request?.headers["Content-Type"]).toBe(
+        type || "application/octet-stream",
+      );
+      const header = request?.headers["X-File-Name"] ?? "";
+      expect(
+        new TextDecoder().decode(
+          Uint8Array.from(header, (byte: string) => byte.charCodeAt(0)),
+        ),
+      ).toBe(name);
+    },
+  );
   it("передаёт кириллицу в заголовке без потери байтов и отклоняет перенос строки", async () => {
     uploadProjectArtifactMock.mockResolvedValue({ data: artifact() });
     const request = {

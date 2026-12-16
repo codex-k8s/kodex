@@ -1,8 +1,47 @@
 import { computed, ref } from "vue";
-import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  Artifact,
+  AttachmentSetPurpose,
+} from "@/shared/api/generated/openapi/types.gen";
 
 export const attachmentAggregateLimitBytes = 512 * 1024 * 1024;
 export const attachmentUploadConcurrency = 2;
+
+export const chatFileExtensions = [
+  ".pdf",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".doc",
+  ".docx",
+  ".xls",
+  ".xlsx",
+  ".ppt",
+  ".pptx",
+  ".ods",
+  ".odt",
+  ".txt",
+  ".md",
+  ".markdown",
+];
+export function chatFileSupported(item: { name: string; size: number }) {
+  return (
+    Number.isSafeInteger(item.size) &&
+    item.size > 0 &&
+    chatFileExtensions.some((ext) => item.name.toLowerCase().endsWith(ext))
+  );
+}
+
+export function attachmentLimits(
+  purpose: AttachmentSetPurpose,
+  workMessage: boolean,
+) {
+  if (purpose === "OWNER_GATE_MESSAGE")
+    return { bytes: attachmentAggregateLimitBytes, count: Infinity };
+  return workMessage
+    ? { bytes: 64 * 1024, count: 8 }
+    : { bytes: 8 * 1024 * 1024, count: Infinity };
+}
 
 export type AttachmentUploadState =
   | "QUEUED"
@@ -143,6 +182,7 @@ export function attachmentQueueState(
 export function attachmentComposerState(
   uploadState: AttachmentSelectionState,
   existing: readonly ExistingAttachmentSelection[],
+  limits = { bytes: attachmentAggregateLimitBytes, count: Infinity },
 ): AttachmentSelectionState {
   const selected = new Map(existing.map((item) => [item.ref, item]));
   const references = [
@@ -152,10 +192,11 @@ export function attachmentComposerState(
   const totalBytes =
     uploadState.totalBytes +
     [...selected.values()].reduce((total, item) => total + item.size, 0);
-  const overLimit = totalBytes > attachmentAggregateLimitBytes;
+  const count = uploadState.count + selected.size;
+  const overLimit = totalBytes > limits.bytes || count > limits.count;
   return {
     references,
-    count: uploadState.count + selected.size,
+    count,
     uploadedCount: uploadState.uploadedCount + selected.size,
     totalBytes,
     busy: uploadState.busy,

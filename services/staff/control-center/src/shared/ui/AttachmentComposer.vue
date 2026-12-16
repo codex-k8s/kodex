@@ -24,33 +24,23 @@ import {
   restoreAttachmentArtifact,
   type AttachmentArtifactPickerItem,
 } from "@/shared/api/attachment-artifacts";
-import {
-  documentAccessProblem,
-  assertDocumentAccess,
-} from "@/shared/api/attachment-document";
+import { assertDocumentUploadAccess } from "@/shared/api/attachment-document";
 import { createAttachmentSetDraftStore } from "@/shared/api/attachment-set-store";
 import {
   attachmentTerminalScanState,
   isAttachmentScopeAvailable,
   uploadCleanAttachmentArtifact,
 } from "@/shared/api/attachment-sets";
-import type {
-  Artifact,
-  AttachmentSetPurpose,
-} from "@/shared/api/generated/openapi/types.gen";
+import type { AttachmentSetPurpose } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem } from "@/shared/api/problem";
-import {
-  documentFormat,
-  isUnsupportedArchive,
-  documentImportLimit,
-} from "@/shared/lib/document-import";
-import DocumentImportDialog from "@/shared/ui/DocumentImportDialog.vue";
 import { useTabValue } from "@/shared/lib/tab-state";
 import AsyncEntityPicker, {
   type AsyncEntityPickerLabels,
 } from "@/shared/ui/AsyncEntityPicker.vue";
 import {
-  attachmentAggregateLimitBytes,
+  attachmentLimits,
+  chatFileExtensions,
+  chatFileSupported,
   attachmentComposerState,
   createAttachmentUploadQueue,
   formatAttachmentSize,
@@ -92,9 +82,6 @@ const addFilesButton = ref<HTMLButtonElement>();
 const existingFilesButton = ref<HTMLButtonElement>();
 const queueRoot = ref<HTMLElement>();
 const dragDepth = ref(0);
-const documents = shallowRef<(File | Artifact)[]>([]);
-const derivedFiles = new WeakMap<File, Artifact>();
-const documentIndex = ref(0);
 const existingPickerOpen = ref(false);
 const existingRefs = ref<string[]>([]);
 const storeRevision = ref(0);
@@ -117,15 +104,35 @@ const attachmentSetStore = createAttachmentSetDraftStore({
     storeRevision.value += 1;
   },
 });
+const chat = computed(() => props.purpose !== "OWNER_GATE_MESSAGE");
+const limits = computed(() =>
+  attachmentLimits(props.purpose, props.workMessage),
+);
+const hint = computed(() =>
+  chat.value
+    ? t(props.workMessage ? "attachments.activeHint" : "attachments.chatHint", {
+        formats: t("attachments.formats"),
+      })
+    : undefined,
+);
+class UploadAccessError extends Error {}
+function queueDisabled(): boolean {
+  return cannotAdd.value || restoring.value || blocked.value;
+}
 const queue = createAttachmentUploadQueue({
   upload: async (file, request) => {
-    const source = derivedFiles.get(file);
     const projectRef = props.projectRef;
     const purpose = props.purpose;
-    if (source) {
-      await assertDocumentAccess(source, projectRef, request.signal);
+    if (chat.value) {
+      try {
+        await assertDocumentUploadAccess(projectRef, request.signal);
+      } catch {
+        throw new UploadAccessError(
+          "Unable to confirm artifact upload permission",
+        );
+      }
       if (
-        cannotAdd.value ||
+        queueDisabled() ||
         props.projectRef !== projectRef ||
         props.purpose !== purpose
       )
@@ -133,7 +140,7 @@ const queue = createAttachmentUploadQueue({
     }
     return uploadCleanAttachmentArtifact(projectRef, purpose, file, request);
   },
-  disabled: () => cannotAdd.value,
+  disabled: queueDisabled,
   reservedBytes: () => props.reservedBytes,
   classifyFailure: (error) => {
     const scanState = attachmentTerminalScanState(error);
@@ -142,6 +149,8 @@ const queue = createAttachmentUploadQueue({
     return "RETRYABLE";
   },
   formatError: (error) => {
+    if (error instanceof UploadAccessError)
+      return t("attachments.uploadAccess");
     const scanState = attachmentTerminalScanState(error);
     if (scanState === "FAILED") return t("attachments.scanFailed");
     if (scanState === "QUARANTINED") return t("attachments.quarantinedReplace");
@@ -204,26 +213,23 @@ const existingSelections = computed<ExistingAttachmentSelection[]>(() => {
   return [...merged.values()];
 });
 const selectionState = computed(() =>
-  attachmentComposerState(uploadState.value, existingSelections.value),
-);
-function needsText(item: ExistingAttachmentSelection) {
-  const file = { name: item.name, type: item.mediaType };
-  return (
-    props.compact && Boolean(documentFormat(file) || isUnsupportedArchive(file))
-  );
-}
-const pendingDocuments = computed(() =>
-  existingSelections.value.filter(needsText),
-);
-// Лимиты отправки относятся к выбранным фрагментам. Исходники до
-// извлечения храним в черновике, но их байты сотруднику не передаём.
-const deliverySelection = computed(() =>
   attachmentComposerState(
     uploadState.value,
-    existingSelections.value.filter((item) => !needsText(item)),
+    existingSelections.value,
+    limits.value,
   ),
 );
-const sendReferences = computed(() => deliverySelection.value.references);
+const invalidFile = computed(() =>
+  chat.value
+    ? [...existingSelections.value, ...items.value].find(
+        (item) => !chatFileSupported(item),
+      )
+    : undefined,
+);
+const blocked = computed(
+  () => selectionState.value.overLimit || Boolean(invalidFile.value),
+);
+const sendReferences = computed(() => selectionState.value.references);
 const draftState = computed(() => {
   void storeRevision.value;
   return attachmentSetStore.state();
@@ -251,12 +257,12 @@ const state = computed<AttachmentComposerState>(() => ({
     : {}),
   busy: restoring.value || selectionState.value.busy || draftState.value.busy,
   hasErrors:
-    pendingDocuments.value.length > 0 ||
+    Boolean(invalidFile.value) ||
     selectionState.value.hasErrors ||
     Boolean(draftState.value.error),
   overLimit: selectionState.value.overLimit,
   ready:
-    pendingDocuments.value.length === 0 &&
+    !invalidFile.value &&
     selectionState.value.ready &&
     !restoring.value &&
     !draftState.value.busy &&
@@ -285,13 +291,13 @@ watch(state, (value) => emit("change", { ...value }), {
   immediate: true,
 });
 watch(
-  sendReferences,
-  (references) => {
-    void attachmentSetStore.reconcile(references);
+  [sendReferences, blocked],
+  ([references, invalid]) => {
+    if (!invalid) void attachmentSetStore.reconcile(references);
   },
   { immediate: true },
 );
-watch(cannotAdd, (disabled) => {
+watch(queueDisabled, (disabled) => {
   if (!disabled) queue.process();
 });
 watch(
@@ -309,7 +315,7 @@ watch(
   () => props.purpose,
   () => {
     attachmentSetStore.reset();
-    void attachmentSetStore.reconcile(sendReferences.value);
+    if (!blocked.value) void attachmentSetStore.reconcile(sendReferences.value);
   },
 );
 watch(
@@ -370,84 +376,7 @@ const stopDraftTracking = watch(
 );
 
 function enqueue(files: Iterable<File>): void {
-  if (cannotAdd.value) return;
-  const ordinary: File[] = [];
-  const pending: File[] = [];
-  for (const file of files) {
-    if (props.compact && (documentFormat(file) || isUnsupportedArchive(file)))
-      pending.push(file);
-    else ordinary.push(file);
-  }
-  if (ordinary.length) queue.enqueue(ordinary);
-  documents.value = documents.value.concat(pending);
-}
-
-const activeDocument = computed(() => documents.value[0]);
-const availableDocumentBytes = computed(() => {
-  const { count, totalBytes } = deliverySelection.value;
-  if (props.workMessage && count >= 8) return 0;
-  const remaining =
-    (props.workMessage ? documentImportLimit : 8 * 1024 * 1024) - totalBytes;
-  return Math.max(0, Math.min(documentImportLimit, remaining));
-});
-
-watch(
-  [
-    cannotAdd,
-    () => props.projectRef,
-    () => props.purpose,
-    () => props.draftOwner,
-    () => props.draftContext,
-    () => props.workMessage,
-    () => props.compact,
-  ],
-  () => {
-    documents.value = [];
-  },
-  { flush: "sync" },
-);
-
-watch(
-  existingSelections,
-  () => {
-    if (activeDocument.value && "ref" in activeDocument.value)
-      documents.value = [];
-  },
-  { deep: true, flush: "sync" },
-);
-
-function startDocument(item: ExistingAttachmentSelection) {
-  const artifact = item.artifact;
-  if (
-    !artifact ||
-    cannotAdd.value ||
-    activeDocument.value ||
-    !needsText(item) ||
-    documentAccessProblem(artifact, props.projectRef)
-  )
-    return;
-  documents.value = [{ ...artifact, nextActions: [...artifact.nextActions] }];
-}
-
-function finishDocument(file?: File) {
-  const current = activeDocument.value;
-  if (!current || cannotAdd.value) return;
-  if (file) {
-    if (
-      file === current ||
-      file.type !== "text/plain" ||
-      !file.size ||
-      file.size > availableDocumentBytes.value
-    )
-      return;
-    if ("ref" in current) {
-      derivedFiles.set(file, current);
-      detachExisting(current.ref);
-    }
-    queue.enqueue([file]);
-  }
-  documentIndex.value++;
-  documents.value = documents.value.slice(1);
+  if (!cannotAdd.value) queue.enqueue(files);
 }
 
 function handleInput(event: Event): void {
@@ -522,7 +451,6 @@ function detachExisting(reference: string): void {
 }
 
 function clearLocal(): void {
-  documents.value = [];
   queue.clear();
   dragDepth.value = 0;
   existingPickerOpen.value = false;
@@ -570,17 +498,6 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
     @dragleave.prevent="handleDragLeave"
     @drop.prevent="handleDrop"
   >
-    <Teleport v-if="activeDocument && !cannotAdd" to="body">
-      <DocumentImportDialog
-        :key="documentIndex"
-        :source="activeDocument"
-        :project-ref="projectRef"
-        :available-bytes="availableDocumentBytes"
-        :work-message="workMessage"
-        @attach="finishDocument"
-        @close="finishDocument()"
-      />
-    </Teleport>
     <p v-if="reattach" class="attachment-composer__restore" role="status">
       {{ $t("attachments.reattachDraft") }}
       <button
@@ -595,6 +512,7 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
       ref="input"
       class="sr-only"
       name="attachments"
+      :accept="chat ? chatFileExtensions.join(',') : undefined"
       type="file"
       multiple
       :aria-label="t('attachments.add')"
@@ -608,7 +526,7 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
     >
       <button
         ref="addFilesButton"
-        :title="compact ? t('documentImport.hint') : undefined"
+        :title="hint"
         class="attachment-composer__picker"
         type="button"
         :disabled="cannotAdd"
@@ -689,26 +607,8 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
           />
           <small>
             {{ formatAttachmentSize(item.size, locale) }} ·
-            {{
-              needsText(item)
-                ? t(
-                    `documentImport.${documentAccessProblem(item.artifact, projectRef) ?? "needsText"}`,
-                  )
-                : t("attachments.existing.attached")
-            }}
+            {{ t("attachments.existing.attached") }}
           </small>
-          <button
-            v-if="
-              needsText(item) &&
-              !documentAccessProblem(item.artifact, projectRef)
-            "
-            type="button"
-            class="button attachment-composer__extract"
-            :disabled="cannotAdd"
-            @click="startDocument(item)"
-          >
-            {{ t("documentImport.extract") }}
-          </button>
         </span>
         <span class="attachment-composer__detach-hint">
           {{ t("attachments.existing.detachHint") }}
@@ -806,11 +706,27 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
       </span>
       <span>
         {{ formatAttachmentSize(state.totalBytes, locale) }} /
-        {{ formatAttachmentSize(attachmentAggregateLimitBytes, locale) }}
+        {{ formatAttachmentSize(limits.bytes, locale) }}
       </span>
     </footer>
     <p v-if="state.overLimit" class="attachment-composer__limit" role="alert">
-      {{ t("attachments.aggregateLimit") }}
+      {{
+        t(
+          !chat
+            ? "attachments.aggregateLimit"
+            : workMessage
+              ? "attachments.activeLimit"
+              : "attachments.chatLimit",
+        )
+      }}
+    </p>
+    <p v-if="invalidFile" class="attachment-composer__limit" role="alert">
+      {{
+        t("attachments.invalidFile", {
+          name: invalidFile.name,
+          formats: t("attachments.formats"),
+        })
+      }}
     </p>
     <p v-if="!scopeAvailable" class="attachment-composer__limit" role="status">
       {{ t("attachments.projectRequired") }}
@@ -951,11 +867,6 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
   display: grid;
   min-width: 0;
   gap: 2px;
-}
-.attachment-composer__extract {
-  justify-self: start;
-  max-width: 100%;
-  white-space: normal;
 }
 .attachment-composer__copy strong {
   overflow: hidden;

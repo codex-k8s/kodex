@@ -101,7 +101,6 @@ onMounted(async () => {
       :work-message="options.has('active')"
       :compact="!options.has('professional')"
       :external-selections="external"
-      :reserved-bytes="options.has('external') ? 65_200 : 0"
       draft-owner="fixture"
       draft-context="example"
       @change="ready = $event.ready"

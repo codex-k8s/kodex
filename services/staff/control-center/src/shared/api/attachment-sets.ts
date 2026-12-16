@@ -132,6 +132,7 @@ export async function uploadCleanAttachmentArtifact(
                 "Idempotency-Key": headers["Idempotency-Key"],
                 "X-CSRF-Token": headers["X-CSRF-Token"],
                 "X-File-Name": utf8HeaderValue(file.name),
+                "Content-Type": file.type || "application/octet-stream",
               },
               signal: requestSignal(request.signal),
             })
@@ -141,6 +142,7 @@ export async function uploadCleanAttachmentArtifact(
                 "Idempotency-Key": headers["Idempotency-Key"],
                 "X-CSRF-Token": headers["X-CSRF-Token"],
                 "X-File-Name": utf8HeaderValue(file.name),
+                "Content-Type": file.type || "application/octet-stream",
               },
               signal: requestSignal(request.signal),
             }),

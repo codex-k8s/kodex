@@ -1,4 +1,3 @@
-import { documentImportMessages } from "./document-import";
 import { kubernetesFileMessages } from "@/features/runs/kubernetes-file-input-messages";
 import { kubernetesCaptureMessages } from "@/features/runs/kubernetes-capture-messages";
 import { kubernetesToolMessages } from "@/features/runs/kubernetes-tool-messages";
@@ -4991,12 +4990,22 @@ const ru = {
       SYSTEM_ASSISTANT: "Помощник Kodex",
     },
   },
-  documentImport: documentImportMessages.ru,
   attachments: {
     reattachDraft:
       "Часть вложений не удалось восстановить. Прикрепите эти файлы повторно.",
     add: "Добавить файлы",
     dropHint: "или перетащите сюда",
+    formats:
+      "PDF, PNG, JPEG, DOC, DOCX, XLS, XLSX, PPT, PPTX, ODS, ODT, TXT, MD",
+    chatHint: "Добавить оригиналы файлов до 8 МиБ суммарно. {formats}",
+    activeHint:
+      "Во время работы можно отправить до 8 файлов общим объёмом до 64 КиБ. {formats}",
+    chatLimit: "Вложения превышают 8 МиБ. Уберите лишние файлы.",
+    activeLimit:
+      "Во время работы можно отправить до 8 файлов общим объёмом до 64 КиБ. Уберите лишние файлы или дождитесь завершения работы и отправьте файл как продолжение чата.",
+    invalidFile:
+      "Проверьте размер и формат файла «{name}». Поддерживаются непустые файлы {formats}.",
+    uploadAccess: "Не удалось подтвердить право на загрузку файлов.",
     drop: "Отпустите файлы для загрузки",
     remove: "Убрать загруженный файл «{name}» из вложений",
     detach: "Убрать файл «{name}» из текущих вложений",
@@ -10868,13 +10877,21 @@ const en = {
       SYSTEM_ASSISTANT: "Kodex Assistant",
     },
   },
-  documentImport: documentImportMessages.en,
   attachments: {
     ...ru.attachments,
     reattachDraft:
       "Some attachments could not be restored. Attach those files again.",
     add: "Add files",
     dropHint: "or drag them here",
+    chatHint: "Attach original files up to 8 MiB in total. {formats}",
+    activeHint:
+      "While the agent is working, attach up to 8 files, 64 KiB in total. {formats}",
+    chatLimit: "Attachments exceed 8 MiB. Remove some files.",
+    activeLimit:
+      "While the agent is working, attach up to 8 files, 64 KiB in total. Remove some files or wait for the agent to finish, then send the file in a follow-up.",
+    invalidFile:
+      "Check the size and format of “{name}”. Supported non-empty files include {formats}.",
+    uploadAccess: "Unable to verify permission to upload files.",
     drop: "Drop files to upload",
     remove: "Remove uploaded file “{name}” from attachments",
     detach: "Detach “{name}” from the current attachments",
