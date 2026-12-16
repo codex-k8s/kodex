@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { utf8HeaderValue } from "@/shared/api/artifact-filename";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import { Play, Power, PowerOff } from "@lucide/vue";
 import {
@@ -380,7 +381,7 @@ async function uploadAvatar(file: File): Promise<void> {
         body: file,
         headers: {
           ...avatarMutationHeaders(headers),
-          "X-File-Name": file.name,
+          "X-File-Name": utf8HeaderValue(file.name),
         },
         signal: requestSignal(),
       }),
@@ -1247,6 +1248,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .agent-detail-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  container: employee / inline-size;
   gap: 16px;
 }
 .agent-tabs {
@@ -1346,9 +1349,9 @@ onBeforeUnmount(() => {
   color: var(--warning);
   background: var(--warning-soft);
 }
-@media (max-width: 940px) {
+@container employee (width < 900px) {
   .agent-profile-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 640px) {

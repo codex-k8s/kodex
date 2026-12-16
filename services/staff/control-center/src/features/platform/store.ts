@@ -1,3 +1,4 @@
+import { utf8HeaderValue } from "@/shared/api/artifact-filename";
 import { defineStore } from "pinia";
 import { computed, reactive, ref } from "vue";
 import {
@@ -1200,7 +1201,7 @@ export const usePlatformStore = defineStore("platform", () => {
         body: file,
         headers: {
           ...mutationHeaders(headers),
-          "X-File-Name": file.name,
+          "X-File-Name": utf8HeaderValue(file.name),
         },
         signal: requestSignal(signal),
       }),
@@ -1218,7 +1219,7 @@ export const usePlatformStore = defineStore("platform", () => {
         body: file,
         headers: {
           ...mutationHeaders(headers),
-          "X-File-Name": file.name,
+          "X-File-Name": utf8HeaderValue(file.name),
         },
         signal: requestSignal(signal),
       }),

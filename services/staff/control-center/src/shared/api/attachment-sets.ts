@@ -1,3 +1,4 @@
+import { utf8HeaderValue } from "@/shared/api/artifact-filename";
 import { artifactContentAdmitted } from "@/shared/api/artifact-admission";
 import { versionedMutationHeaders } from "@/shared/api/versioned-mutation-headers";
 import { requestSignal } from "@/shared/api/client";
@@ -130,7 +131,7 @@ export async function uploadCleanAttachmentArtifact(
               headers: {
                 "Idempotency-Key": headers["Idempotency-Key"],
                 "X-CSRF-Token": headers["X-CSRF-Token"],
-                "X-File-Name": file.name,
+                "X-File-Name": utf8HeaderValue(file.name),
               },
               signal: requestSignal(request.signal),
             })
@@ -139,7 +140,7 @@ export async function uploadCleanAttachmentArtifact(
               headers: {
                 "Idempotency-Key": headers["Idempotency-Key"],
                 "X-CSRF-Token": headers["X-CSRF-Token"],
-                "X-File-Name": file.name,
+                "X-File-Name": utf8HeaderValue(file.name),
               },
               signal: requestSignal(request.signal),
             }),

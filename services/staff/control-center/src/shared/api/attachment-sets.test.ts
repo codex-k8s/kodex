@@ -191,6 +191,42 @@ describe("AttachmentSet endpoint routing", () => {
     expect(onScanning).not.toHaveBeenCalled();
   });
 
+  it("передаёт кириллицу в заголовке без потери байтов и отклоняет перенос строки", async () => {
+    uploadProjectArtifactMock.mockResolvedValue({ data: artifact() });
+    const request = {
+      idempotencyKey: "upload-ru",
+      signal: new AbortController().signal,
+      onProgress: vi.fn(),
+      onScanning: vi.fn(),
+    };
+    const file = new File(["test"], "Сводка-декабрь.txt");
+    await uploadCleanAttachmentArtifact(
+      "project_1",
+      "RUN_INPUT",
+      file,
+      request,
+    );
+    const header =
+      uploadProjectArtifactMock.mock.calls[0]?.[0].headers["X-File-Name"] ?? "";
+    expect(new Headers({ "X-File-Name": header }).get("X-File-Name")).toBe(
+      header,
+    );
+    expect(
+      new TextDecoder().decode(
+        Uint8Array.from(header, (c: string) => c.charCodeAt(0)),
+      ),
+    ).toBe(file.name);
+    await expect(
+      uploadCleanAttachmentArtifact(
+        "project_1",
+        "RUN_INPUT",
+        new File([], "bad\nname.txt"),
+        request,
+      ),
+    ).rejects.toThrow("unsupported characters");
+    expect(uploadProjectArtifactMock).toHaveBeenCalledTimes(1);
+  });
+
   it("выполняет create/add/remove/finalize через bounded retry primitive", async () => {
     const draft = attachmentSet("RUN_INPUT");
     createProjectDraftMock.mockResolvedValue({ data: draft });

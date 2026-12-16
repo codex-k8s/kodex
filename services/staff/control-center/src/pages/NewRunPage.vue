@@ -1663,6 +1663,13 @@ watch(
                 :problem="attachmentEligibilityProblem"
                 @retry="attachmentEligibilityReload++"
               />
+              <p
+                v-else-if="attachmentEligibility && !targetSupportsFiles"
+                class="secondary-text"
+                role="status"
+              >
+                {{ attachmentEligibilityMessage }}
+              </p>
               <button
                 v-if="!targetSupportsFiles && attachmentState.count"
                 class="button"

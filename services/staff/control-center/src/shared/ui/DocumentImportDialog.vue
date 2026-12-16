@@ -130,14 +130,14 @@ function attach() {
   if (!ready.value || controller.signal.aborted) return;
   const stem = props.file.name
     .replace(/\.[^.]*$/, "")
-    .replace(/[^a-zA-Z0-9_-]+/g, "-")
+    .replace(/[^\p{L}\p{N}_-]+/gu, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 60);
+    .slice(0, 48);
   emit(
     "attach",
     new File(
       [payload.value],
-      `${stem || "document"}-${crypto.randomUUID().slice(0, 8)}.txt`,
+      `${stem || "document"}-${documentFormat(props.file) ?? "text"}-${crypto.randomUUID().slice(0, 8)}.txt`,
       { type: "text/plain" },
     ),
   );
