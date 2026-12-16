@@ -87,6 +87,13 @@ export const useRoleImagesStore = defineStore("role-images", () => {
   let catalogGeneration = 0;
   let catalogController: AbortController | undefined;
   let detailGeneration = 0;
+  interface DetailLoad {
+    scopeKey: string;
+    recipeRef: string;
+    pageSize: number;
+    replacement?: Promise<void>;
+  }
+  let fullDetailLoad: DetailLoad | undefined;
   let supportingGeneration = 0;
   let supportingController: AbortController | undefined;
 
@@ -233,6 +240,27 @@ export const useRoleImagesStore = defineStore("role-images", () => {
     showLoading = true,
     revisionPageSize = 20,
   ): Promise<void> {
+    const scopeKey = roleImageScopeKey(scope);
+    if (
+      !showLoading &&
+      fullDetailLoad?.scopeKey === scopeKey &&
+      fullDetailLoad.recipeRef === recipeRef
+    ) {
+      // Обновление статуса вытесняет первичное чтение. Новый запрос должен
+      // получить и историю, а редактор дождаться её до заполнения формы.
+      const pending = fullDetailLoad;
+      pending.replacement = loadDetail(
+        scope,
+        recipeRef,
+        true,
+        pending.pageSize,
+      );
+      return pending.replacement;
+    }
+    const request: DetailLoad | undefined = showLoading
+      ? { scopeKey, recipeRef, pageSize: revisionPageSize }
+      : undefined;
+    fullDetailLoad = request;
     const current = ++detailGeneration;
     loadingDetail.value = showLoading;
     problem.value = undefined;
@@ -297,8 +325,11 @@ export const useRoleImagesStore = defineStore("role-images", () => {
         problem.value = asProblem(error);
       }
     } finally {
-      if (current === detailGeneration && showLoading)
+      if (current === detailGeneration && showLoading) {
+        fullDetailLoad = undefined;
         loadingDetail.value = false;
+      }
+      if (request?.replacement) await request.replacement;
     }
   }
 
@@ -523,6 +554,7 @@ export const useRoleImagesStore = defineStore("role-images", () => {
     supportingGeneration += 1;
     catalogGeneration += 1;
     detailGeneration += 1;
+    fullDetailLoad = undefined;
     loadingDetail.value = false;
   }
 

@@ -293,6 +293,55 @@ describe("role image catalog store", () => {
     });
     expect(store.environmentByKey.get(environment.key)).toEqual(environment);
   });
+  it.each(["refresh", "denied"] as const)(
+    "не теряет историю и не возвращает устаревшие ревизии при realtime во время загрузки (%s)",
+    async (transition) => {
+      const store = useRoleImagesStore();
+      let resolveHistory!: (page: { items: { ref: string }[] }) => void;
+      const history = new Promise((resolve) => {
+        resolveHistory = resolve;
+      });
+      api.loadRoleImageDetail.mockResolvedValueOnce({ recipe, builds: [] });
+      api.loadRoleImageRevisionPage.mockReturnValueOnce(history);
+      const initial = store.loadDetail(recipe.projectRef, recipe.ref, true, 12);
+      await vi.waitFor(() =>
+        expect(api.loadRoleImageRevisionPage).toHaveBeenCalledOnce(),
+      );
+      if (transition === "denied") {
+        api.loadRoleImageDetail.mockRejectedValueOnce(
+          new Error("Access denied"),
+        );
+      } else {
+        api.loadRoleImageDetail.mockResolvedValueOnce({
+          recipe: { ...recipe, version: 4 },
+          builds: [],
+        });
+        api.loadRoleImageRevisionPage.mockResolvedValueOnce({
+          items: [{ ref: "new_revision" }],
+          nextPageToken: "next",
+        });
+      }
+      await store.loadDetail(recipe.projectRef, recipe.ref, false);
+      resolveHistory({ items: [{ ref: "old_revision" }] });
+      await initial;
+      expect(store.loadingDetail).toBe(false);
+      if (transition === "denied") {
+        expect(store.recipes[recipe.ref]).toBeUndefined();
+        expect(store.revisions[recipe.ref]).toBeUndefined();
+        expect(store.problem).toBeDefined();
+        return;
+      }
+      expect(store.recipes[recipe.ref]?.version).toBe(4);
+      expect(store.revisions[recipe.ref]).toEqual([{ ref: "new_revision" }]);
+      expect(store.revisionNextPageToken[recipe.ref]).toBe("next");
+      expect(api.loadRoleImageRevisionPage).toHaveBeenLastCalledWith(
+        recipe.projectRef,
+        recipe.ref,
+        undefined,
+        12,
+      );
+    },
+  );
   it.each(["dispose", "denied", "different-detail"] as const)(
     "не возвращает исходник из поздней history page после %s",
     async (transition) => {

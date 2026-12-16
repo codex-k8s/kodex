@@ -835,6 +835,7 @@ async function submit(): Promise<void> {
         )
       : await platform.launch(submission, key);
     if (!current()) return;
+    clearInputFiles();
     launchReceipt.value = { input: "", key: "" };
     if (form.title.trim() === title) form.title = "";
     if (form.task.trim() === task) form.task = "";
@@ -1650,15 +1651,6 @@ watch(
                   @change="attachmentState = $event"
                   @detach-external="detachSelectedArtifact"
                 />
-                <button
-                  type="button"
-                  class="button"
-                  :disabled="busy"
-                  @click="filePickerOpen = true"
-                >
-                  <Files :size="17" aria-hidden="true" />
-                  {{ $t("runs.newRun.files.choose") }}
-                </button>
               </div>
               <ProblemNotice
                 v-if="attachmentEligibilityProblem"
