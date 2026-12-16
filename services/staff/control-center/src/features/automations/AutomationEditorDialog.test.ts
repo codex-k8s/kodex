@@ -135,11 +135,13 @@ describe("AutomationEditorDialog", () => {
     expect(html).toContain('value="Ежедневная сводка"');
     expect(html).not.toContain("Подготовить сводку</textarea>");
     expect(html).toContain('<select value="AGENT"');
-    expect(html).toMatch(/<option value="WEEKLY"[^>]*selected>/);
-    expect(html).toMatch(/<option value="FRIDAY"[^>]*selected>/);
-    expect(html).toMatch(/<option value="CONTINUE_ONE"[^>]*selected>/);
+    expect(html).toMatch(/<option value="WEEKLY"[^>]*\sselected(?:\s[^>]*)?>/);
+    expect(html).toMatch(/<option value="FRIDAY"[^>]*\sselected(?:\s[^>]*)?>/);
     expect(html).toMatch(
-      /<option value="CONTROL_CENTER_AND_OPTIONAL_CHANNELS"[^>]*selected>/,
+      /<option value="CONTINUE_ONE"[^>]*\sselected(?:\s[^>]*)?>/,
+    );
+    expect(html).toMatch(
+      /<option value="CONTROL_CENTER_AND_OPTIONAL_CHANNELS"[^>]*\sselected(?:\s[^>]*)?>/,
     );
     expect(html).toContain("версии 7");
     expect(html).toContain("Аналитик продаж");
