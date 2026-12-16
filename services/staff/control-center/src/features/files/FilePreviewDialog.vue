@@ -4,7 +4,7 @@ import { computed, ref, useId, watch } from "vue";
 
 import FileTypeIcon from "@/features/files/FileTypeIcon.vue";
 import DocumentPreview from "./DocumentPreview.vue";
-import { documentPreviewKind } from "./document-preview";
+import { documentPreviewKind } from "@/shared/lib/document-preview";
 import type { FilePreviewLabels } from "@/features/files/model";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";

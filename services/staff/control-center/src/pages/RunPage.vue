@@ -3086,6 +3086,7 @@ onBeforeUnmount(() => {
                       :draft-context="activityDraftContext()"
                       compact
                       purpose="SESSION_TURN"
+                      :work-message="canDeliverWorkMessage"
                       :project-ref="
                         activeAttachmentProject ?? activityTarget?.projectRef
                       "

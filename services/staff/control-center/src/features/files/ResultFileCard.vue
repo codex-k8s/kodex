@@ -12,7 +12,7 @@ import { downloadBlob } from "@/shared/ui/download-blob";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { readArtifactPreview } from "./api";
-import { documentPreviewKind } from "./document-preview";
+import { documentPreviewKind } from "@/shared/lib/document-preview";
 import FilePreviewDialog from "./FilePreviewDialog.vue";
 import FileTypeIcon from "./FileTypeIcon.vue";
 import { supportsInlinePreview, type FilePreviewLabels } from "./model";

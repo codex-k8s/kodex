@@ -39,7 +39,7 @@ import FilePreviewDialog from "@/features/files/FilePreviewDialog.vue";
 import {
   documentPreviewKind,
   maximumDocumentPreviewBytes,
-} from "./document-preview";
+} from "@/shared/lib/document-preview";
 import FileTypeIcon from "@/features/files/FileTypeIcon.vue";
 import ArtifactBindingTargets from "@/features/files/ArtifactBindingTargets.vue";
 import KubernetesCaptureOrigin from "@/features/files/KubernetesCaptureOrigin.vue";
@@ -2377,10 +2377,6 @@ onBeforeUnmount(() => {
   .files-workspace__toolbar .button {
     min-height: 44px;
     margin-left: auto;
-  }
-  .upload-queue,
-  .trash-toolbar {
-    margin: 0 -16px;
   }
   .trash-toolbar {
     align-items: stretch;

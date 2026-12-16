@@ -3,6 +3,7 @@ import { computed, onMounted, ref, shallowRef } from "vue";
 import { readArtifactPreview } from "../../src/features/files/api";
 import FilePreviewDialog from "../../src/features/files/FilePreviewDialog.vue";
 import VfsBrowser from "../../src/features/files/VfsBrowser.vue";
+import AttachmentComposer from "../../src/shared/ui/AttachmentComposer.vue";
 import ConfirmDialogHost from "../../src/shared/ui/ConfirmDialogHost.vue";
 import type { Artifact } from "../../src/shared/api/generated/openapi/types.gen";
 
@@ -35,6 +36,7 @@ const artifact: Artifact = {
   nextActions: ["DOWNLOAD"],
 };
 const open = ref(true);
+const canAdd = ref(true);
 const body = shallowRef<Blob>();
 const text = ref<string>();
 const loading = ref(true);
@@ -54,7 +56,7 @@ const labels = {
   download: "Скачать",
 };
 onMounted(async () => {
-  if (isVfs.value) return;
+  if (isVfs.value || options.has("import")) return;
   try {
     const bytes = await readArtifactPreview(
       artifact,
@@ -73,6 +75,14 @@ onMounted(async () => {
 <template>
   <main>
     <VfsBrowser v-if="isVfs" project-ref="prj_fixture123456" />
+    <AttachmentComposer
+      v-else-if="options.has('import')"
+      project-ref="prj_fixture123456"
+      purpose="SESSION_TURN"
+      :additions-disabled="!canAdd"
+      :work-message="options.has('active')"
+      compact
+    />
     <FilePreviewDialog
       v-else-if="open"
       :artifact="artifact"
@@ -89,6 +99,9 @@ onMounted(async () => {
       :lifecycle-available="false"
       @close="open = false"
     />
+    <button v-if="options.has('import')" type="button" @click="canAdd = false">
+      Отозвать доступ
+    </button>
     <ConfirmDialogHost />
   </main>
 </template>

@@ -1,4 +1,4 @@
-import { documentPreviewKind } from "./document-preview";
+import { documentPreviewKind } from "@/shared/lib/document-preview";
 import type {
   Artifact,
   ArtifactImpact,

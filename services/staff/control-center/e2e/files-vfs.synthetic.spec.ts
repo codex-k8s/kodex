@@ -99,7 +99,7 @@ function docx(): Buffer {
     }),
   );
 }
-function workbook(type: "xls" | "xlsx"): Buffer {
+function workbook(type: "xls" | "xlsx" | "ods"): Buffer {
   const book = utils.book_new();
   utils.book_append_sheet(
     book,
@@ -115,7 +115,7 @@ function workbook(type: "xls" | "xlsx"): Buffer {
   utils.book_append_sheet(book, utils.aoa_to_sheet(data), "Два");
   return write(book, {
     type: "buffer",
-    bookType: type === "xls" ? "biff8" : "xlsx",
+    bookType: type === "xls" ? "biff8" : type,
   }) as Buffer;
 }
 async function mount(
@@ -514,3 +514,275 @@ for (const kind of ["AGENT", "ENVIRONMENT"] as const) {
     ).toBeVisible();
   });
 }
+
+test.describe("Импорт текста вложений", () => {
+  const selector = 'input[name="attachments"]';
+  async function setup(page: Page, active = true) {
+    await installSyntheticCsrf(page.context(), "f");
+    const uploads: { name: string; bytes: Buffer }[] = [];
+    await mount(
+      page,
+      active ? "import=1&active=1" : "import=1",
+      async (route, url) => {
+        const request = route.request();
+        if (
+          url.pathname === "/api/v1/projects/prj_fixture123456/artifacts" &&
+          request.method() === "POST"
+        ) {
+          const bytes = request.postDataBuffer() ?? Buffer.alloc(0);
+          const name = request.headers()["x-file-name"] ?? "";
+          uploads.push({ name, bytes });
+          return route.fulfill({
+            json: {
+              ref: "art_fixture123456",
+              revision: 1,
+              version: 1,
+              projectRef: "prj_fixture123456",
+              fileName: name,
+              sizeBytes: bytes.length,
+              mediaType: "text/plain",
+              scanState: "CLEAN",
+              lifecycleState: "ACTIVE",
+            },
+          });
+        }
+        if (
+          url.pathname ===
+            "/api/v1/projects/prj_fixture123456/attachment-sets" ||
+          url.pathname ===
+            "/api/v1/attachment-sets/ats_fixture123456/items/additions"
+        )
+          return route.fulfill({
+            json: {
+              ref: "ats_fixture123456",
+              version: 1,
+              state: "DRAFT",
+              projectRef: "prj_fixture123456",
+              purpose: "SESSION_TURN",
+            },
+          });
+        throw new Error("Unexpected attachment request");
+      },
+    );
+    return uploads;
+  }
+
+  async function extract(page: Page, extension: string, buffer: Buffer) {
+    await page.locator(selector).setInputFiles({
+      name: `file.${extension}`,
+      mimeType: "application/octet-stream",
+      buffer,
+    });
+    await page.getByRole("button", { name: "Извлечь текст" }).click();
+  }
+
+  test("Отзыв доступа закрывает просмотр и не отправляет файл", async ({
+    page,
+  }) => {
+    const uploads = await setup(page);
+    await extract(page, "docx", docx());
+    await expect(
+      page.getByRole("button", { name: "Прикрепить TXT" }),
+    ).toBeEnabled();
+    await page
+      .getByRole("button", { name: "Отозвать доступ" })
+      .dispatchEvent("click");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.locator(selector)).toBeDisabled();
+    expect(uploads).toHaveLength(0);
+  });
+
+  test("PDF отправляет только выбранную страницу после просмотра", async ({
+    page,
+  }) => {
+    const uploads = await setup(page);
+    await page.setViewportSize({ width: 390, height: 700 });
+    await extract(page, "pdf", pdf());
+    const dialog = page.getByRole("dialog");
+    await expect(
+      dialog.getByRole("button", { name: "Приложить оригинал" }),
+    ).toHaveCount(0);
+    await expect(dialog.locator("textarea")).toHaveValue(/First fixture page/);
+    await dialog.locator("select").selectOption({ label: "Страница 2" });
+    await expect(dialog.locator("textarea")).toHaveValue("Second fixture page");
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    expect(uploads).toHaveLength(0);
+    await dialog.getByRole("button", { name: "Прикрепить TXT" }).click();
+    await expect.poll(() => uploads.length).toBe(1);
+    expect(uploads[0]?.name).toMatch(/\.txt$/);
+    expect(uploads[0]?.bytes.toString()).toBe(
+      "Документ «file.pdf» · Страница 2 · Строки 1–1 из 1\n\nSecond fixture page",
+    );
+  });
+
+  test("Word, OpenDocument и слайды читаются локально, отмена сохраняет приватность", async ({
+    page,
+  }) => {
+    const uploads = await setup(page, false);
+    const cases: [string, Buffer, string][] = [
+      ["doc", doc(), "Третья страница"],
+      ["docx", docx(), "Second fixture page"],
+      [
+        "odt",
+        Buffer.from(
+          zipSync({
+            "content.xml": strToU8(
+              '<office:text xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><text:p>Первый абзац</text:p></office:text>',
+            ),
+          }),
+        ),
+        "Первый абзац",
+      ],
+      [
+        "pptx",
+        Buffer.from(
+          zipSync({
+            "ppt/slides/slide2.xml": strToU8(
+              '<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:t>Доклад</a:t></a:r></a:p>',
+            ),
+          }),
+        ),
+        "Доклад",
+      ],
+    ];
+    for (const [type, buffer, expected] of cases) {
+      await extract(page, type, buffer);
+      await expect(page.locator("textarea")).toHaveValue(new RegExp(expected));
+      await page.getByRole("button", { name: "Отмена" }).click();
+    }
+    expect(uploads).toHaveLength(0);
+    await page.locator(selector).setInputFiles({
+      name: "file.docx",
+      mimeType: "application/octet-stream",
+      buffer: docx(),
+    });
+    await page.getByRole("button", { name: "Приложить оригинал" }).click();
+    await expect.poll(() => uploads.length).toBe(1);
+    expect(uploads[0]?.name).toEqual("file.docx");
+    expect(uploads[0]?.bytes.subarray(0, 2).toString()).toEqual("PK");
+  });
+
+  test("Таблицы позволяют сократить слишком большой текст до листа, диапазона и выделения", async ({
+    page,
+  }) => {
+    const uploads = await setup(page);
+    const confirm = page.getByRole("button", { name: "Прикрепить TXT" });
+    for (const format of ["xls", "ods", "xlsx"] as const) {
+      await extract(page, format, workbook(format));
+      await expect(confirm).toBeDisabled();
+      await page.locator("select").selectOption({ label: "Лист «Два»" });
+      await page.getByLabel("Со строки").fill("3");
+      await page.getByLabel("По строку").fill("4");
+      await expect(confirm).toBeEnabled();
+      const contents = page.locator("textarea");
+      await expect(contents).toHaveValue(/^3\tЯчейка 3\.1[\s\S]*Ячейка 4\.45$/);
+      await contents.evaluate((node: HTMLTextAreaElement) =>
+        node.setSelectionRange(2, 12),
+      );
+      await page.getByRole("button", { name: "Взять выделение" }).click();
+      await expect(contents).toHaveValue("Ячейка 3.1");
+      expect(uploads).toHaveLength(0);
+      if (format !== "xlsx")
+        await page.getByRole("button", { name: "Отмена" }).click();
+    }
+    await confirm.click();
+    await expect.poll(() => uploads.length).toBe(1);
+    expect(uploads[0]?.bytes.toString()).toBe(
+      "Документ «file.xlsx» · Лист «Два» · Строки 3–4 из 85 · Символы 3–12 в диапазоне\n\nЯчейка 3.1",
+    );
+  });
+
+  test("Скрытые строки, колонки и листы Excel не попадают в текст", async ({
+    page,
+  }) => {
+    const uploads = await setup(page);
+    const book = utils.book_new();
+    const sheet = utils.aoa_to_sheet([
+      ["Открыто", "Скрытая колонка"],
+      ["Скрытая строка"],
+    ]);
+    sheet["!rows"] = [{}, { hidden: true }];
+    sheet["!cols"] = [{}, { hidden: true }];
+    utils.book_append_sheet(book, sheet, "Видимый");
+    utils.book_append_sheet(
+      book,
+      utils.aoa_to_sheet([["Скрытый лист"]]),
+      "Внутренний",
+    );
+    utils.book_set_sheet_visibility(book, 1, 2);
+    await extract(
+      page,
+      "xlsx",
+      write(book, {
+        type: "buffer",
+        bookType: "xlsx",
+        cellStyles: true,
+      }) as Buffer,
+    );
+    await expect(page.locator("textarea")).toHaveValue("1\tОткрыто");
+    await expect(page.locator("select")).toHaveCount(0);
+    expect(uploads).toHaveLength(0);
+  });
+
+  test("Пустые PDF, слишком большие файлы и опасные архивы не загружаются", async ({
+    page,
+  }) => {
+    const uploads = await setup(page);
+    const empty = Buffer.from(
+      pdf()
+        .toString()
+        .replace(/\([^)]*\) Tj/g, (match) => " ".repeat(match.length)),
+    );
+    const cases: [string, Buffer, RegExp][] = [
+      ["pdf", empty, /нет доступного текста/],
+      [
+        "docx",
+        Buffer.from(
+          zipSync({ "word/document.xml": strToU8("<!DOCTYPE doc><doc/>") }),
+        ),
+        /Не удалось/,
+      ],
+      [
+        "docx",
+        Buffer.from(
+          zipSync({ "word/document.xml": new Uint8Array(2 * 1024 * 1024) }),
+        ),
+        /слишком большой/,
+      ],
+      [
+        "ods",
+        Buffer.from(
+          zipSync({
+            "content.xml": strToU8(
+              '<table:table-row table:number-rows-repeated="1000000"/>',
+            ),
+          }),
+        ),
+        /слишком большой/,
+      ],
+      [
+        "docx",
+        Buffer.from(zipSync({ "../word/document.xml": strToU8("<doc/>") })),
+        /Не удалось/,
+      ],
+    ];
+    for (const [type, bytes, error] of cases) {
+      await extract(page, type, bytes);
+      await expect(page.getByRole("alert")).toHaveText(error);
+      await page.getByRole("button", { name: "Отмена" }).click();
+    }
+    await page.locator(selector).evaluate((input: HTMLInputElement) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(
+        new File([new Uint8Array(16 * 1024 * 1024 + 1)], "oversize.pdf"),
+      );
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await page.getByRole("button", { name: "Извлечь текст" }).click();
+    await expect(page.getByRole("alert")).toHaveText(/слишком большой/);
+    expect(uploads).toHaveLength(0);
+  });
+});

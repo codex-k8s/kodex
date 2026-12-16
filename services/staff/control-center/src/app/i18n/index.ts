@@ -1,3 +1,4 @@
+import { documentImportMessages } from "./document-import";
 import { kubernetesFileMessages } from "@/features/runs/kubernetes-file-input-messages";
 import { kubernetesCaptureMessages } from "@/features/runs/kubernetes-capture-messages";
 import { kubernetesToolMessages } from "@/features/runs/kubernetes-tool-messages";
@@ -2202,7 +2203,7 @@ const ru = {
         "При наличии отдельно настроенного веб-клиента правило допускает публичные HTTPS-адреса через прокси платформы с защитой внутренней сети.",
     },
     webAccessToolBoundary:
-      "Встроенные веб-чтение и веб-поиск OpenCode отключены. Команды окружения выполняются без веб-прокси. Внешние действия доступны через настроенные интеграции.",
+      "Встроенные веб-чтение и веб-поиск OpenCode отключены. В режиме «Только чтение» сотрудник OpenCode может вызвать read_public_web для разрешённых GET. Помощникам этот инструмент недоступен. Команды окружения выполняются без веб-прокси.",
     managedWebRead: {
       title: "Управляемое веб-чтение",
       configured: "Условия настроены",
@@ -4987,6 +4988,7 @@ const ru = {
       SYSTEM_ASSISTANT: "Помощник Kodex",
     },
   },
+  documentImport: documentImportMessages.ru,
   attachments: {
     reattachDraft:
       "Часть вложений не удалось восстановить. Прикрепите эти файлы повторно.",
@@ -8241,7 +8243,7 @@ const en = {
         "If a separate web client is configured, this rule allows public HTTPS destinations through the managed proxy with protection for internal networks.",
     },
     webAccessToolBoundary:
-      "Built-in OpenCode web reading and web search are disabled. Environment commands run without the web proxy. Configured integrations provide external actions.",
+      "Built-in OpenCode web reading and web search are disabled. In read-only mode OpenCode employees can use read_public_web for allowed GET requests. Assistants cannot use this tool. Environment commands run without the web proxy.",
     managedWebRead: {
       title: "Managed web reading",
       configured: "Requirements configured",
@@ -10860,6 +10862,7 @@ const en = {
       SYSTEM_ASSISTANT: "Kodex Assistant",
     },
   },
+  documentImport: documentImportMessages.en,
   attachments: {
     ...ru.attachments,
     reattachDraft:

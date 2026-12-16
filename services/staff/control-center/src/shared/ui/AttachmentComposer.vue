@@ -32,6 +32,11 @@ import {
 } from "@/shared/api/attachment-sets";
 import type { AttachmentSetPurpose } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem } from "@/shared/api/problem";
+import {
+  documentFormat,
+  documentImportLimit,
+} from "@/shared/lib/document-import";
+import DocumentImportDialog from "@/shared/ui/DocumentImportDialog.vue";
 import { useTabValue } from "@/shared/lib/tab-state";
 import AsyncEntityPicker, {
   type AsyncEntityPickerLabels,
@@ -53,6 +58,7 @@ const props = withDefaults(
     disabled?: boolean;
     additionsDisabled?: boolean;
     compact?: boolean;
+    workMessage?: boolean;
     reservedBytes?: number;
     projectRef?: string;
     loadExisting?: AsyncEntityLoader<AttachmentArtifactPickerItem>;
@@ -78,6 +84,8 @@ const addFilesButton = ref<HTMLButtonElement>();
 const existingFilesButton = ref<HTMLButtonElement>();
 const queueRoot = ref<HTMLElement>();
 const dragDepth = ref(0);
+const documents = shallowRef<File[]>([]);
+const documentIndex = ref(0);
 const existingPickerOpen = ref(false);
 const existingRefs = ref<string[]>([]);
 const storeRevision = ref(0);
@@ -322,7 +330,54 @@ const stopDraftTracking = watch(
 );
 
 function enqueue(files: Iterable<File>): void {
-  queue.enqueue(files);
+  if (cannotAdd.value) return;
+  const ordinary: File[] = [];
+  const pending: File[] = [];
+  for (const file of files) {
+    if (props.compact && documentFormat(file)) pending.push(file);
+    else ordinary.push(file);
+  }
+  if (ordinary.length) queue.enqueue(ordinary);
+  documents.value = documents.value.concat(pending);
+}
+
+const availableDocumentBytes = computed(() => {
+  if (props.workMessage && state.value.count >= 8) return 0;
+  const remaining =
+    (props.workMessage ? documentImportLimit : 8 * 1024 * 1024) -
+    state.value.totalBytes;
+  return Math.max(0, Math.min(documentImportLimit, remaining));
+});
+
+watch(
+  [
+    cannotAdd,
+    () => props.projectRef,
+    () => props.purpose,
+    () => props.draftOwner,
+    () => props.draftContext,
+    () => props.workMessage,
+  ],
+  () => {
+    documents.value = [];
+  },
+  { flush: "sync" },
+);
+
+function finishDocument(file?: File) {
+  const current = documents.value[0];
+  if (!current || cannotAdd.value) return;
+  if (file) {
+    if (
+      file === current
+        ? props.workMessage
+        : file.type !== "text/plain" || file.size > availableDocumentBytes.value
+    )
+      return;
+    queue.enqueue([file]);
+  }
+  documentIndex.value++;
+  documents.value = documents.value.slice(1);
 }
 
 function handleInput(event: Event): void {
@@ -397,6 +452,7 @@ function detachExisting(reference: string): void {
 }
 
 function clearLocal(): void {
+  documents.value = [];
   queue.clear();
   dragDepth.value = 0;
   existingPickerOpen.value = false;
@@ -444,6 +500,16 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
     @dragleave.prevent="handleDragLeave"
     @drop.prevent="handleDrop"
   >
+    <Teleport v-if="documents[0] && !cannotAdd" to="body">
+      <DocumentImportDialog
+        :key="documentIndex"
+        :file="documents[0]"
+        :available-bytes="availableDocumentBytes"
+        :work-message="workMessage"
+        @attach="finishDocument"
+        @close="finishDocument()"
+      />
+    </Teleport>
     <p v-if="reattach" class="attachment-composer__restore" role="status">
       {{ $t("attachments.reattachDraft") }}
       <button
@@ -471,6 +537,7 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
     >
       <button
         ref="addFilesButton"
+        :title="compact ? t('documentImport.hint') : undefined"
         class="attachment-composer__picker"
         type="button"
         :disabled="cannotAdd"

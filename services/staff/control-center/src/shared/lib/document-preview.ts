@@ -59,12 +59,21 @@ export function readDocxPages(bytes: Uint8Array): string[] {
       file.name === name && file.originalSize <= maximumDocumentPreviewBytes,
   })[name];
   if (!entry) throw new Error("Document body unavailable");
-  const text = new TextDecoder().decode(entry);
+  return docxPagesFromXml(parseDocumentXml(new TextDecoder().decode(entry)));
+}
+
+export function parseDocumentXml(text: string): XMLDocument {
   if (/<!DOCTYPE|<!ENTITY/i.test(text))
     throw new Error("Unsupported document declaration");
   const document = new DOMParser().parseFromString(text, "application/xml");
+  if (document.doctype || document.querySelector("parsererror"))
+    throw new Error("Invalid document XML");
+  return document;
+}
+
+export function docxPagesFromXml(document: XMLDocument): string[] {
   const body = document.getElementsByTagNameNS(wordNamespace, "body")[0];
-  if (document.doctype || !body) throw new Error("Invalid document body");
+  if (!body) throw new Error("Invalid document body");
   let content = "";
   for (const element of body.getElementsByTagNameNS(wordNamespace, "*")) {
     switch (element.localName) {
@@ -72,6 +81,8 @@ export function readDocxPages(bytes: Uint8Array): string[] {
         content += "\n";
         break;
       case "t":
+        if (element.childElementCount)
+          throw new Error("Unexpected Word text element");
         content += element.textContent;
         break;
       case "tab":
