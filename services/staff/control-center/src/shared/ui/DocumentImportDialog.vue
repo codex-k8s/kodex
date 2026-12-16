@@ -173,6 +173,7 @@ function canAttach() {
 async function attach() {
   if (!canAttach()) return;
   verifying.value = true;
+  let checkingSource = Boolean(stored.value);
   try {
     if (stored.value)
       await assertDocumentAccess(
@@ -180,10 +181,11 @@ async function attach() {
         props.projectRef,
         controller.signal,
       );
+    checkingSource = false;
     await assertDocumentUploadAccess(props.projectRef, controller.signal);
   } catch {
     parts.value = [];
-    error.value = stored.value ? "access" : "uploadAccess";
+    error.value = checkingSource ? "access" : "uploadAccess";
     return;
   } finally {
     verifying.value = false;

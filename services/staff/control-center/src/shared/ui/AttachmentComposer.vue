@@ -215,12 +215,15 @@ function needsText(item: ExistingAttachmentSelection) {
 const pendingDocuments = computed(() =>
   existingSelections.value.filter(needsText),
 );
-const sendReferences = computed(() => {
-  const blocked = new Set(pendingDocuments.value.map((item) => item.ref));
-  return selectionState.value.references.filter(
-    (reference) => !blocked.has(reference),
-  );
-});
+// Лимиты отправки относятся к выбранным фрагментам. Исходники до
+// извлечения храним в черновике, но их байты сотруднику не передаём.
+const deliverySelection = computed(() =>
+  attachmentComposerState(
+    uploadState.value,
+    existingSelections.value.filter((item) => !needsText(item)),
+  ),
+);
+const sendReferences = computed(() => deliverySelection.value.references);
 const draftState = computed(() => {
   void storeRevision.value;
   return attachmentSetStore.state();
@@ -381,14 +384,10 @@ function enqueue(files: Iterable<File>): void {
 
 const activeDocument = computed(() => documents.value[0]);
 const availableDocumentBytes = computed(() => {
-  const source = activeDocument.value;
-  const replaced = source && "ref" in source ? source : undefined;
-  if (props.workMessage && state.value.count - (replaced ? 1 : 0) >= 8)
-    return 0;
+  const { count, totalBytes } = deliverySelection.value;
+  if (props.workMessage && count >= 8) return 0;
   const remaining =
-    (props.workMessage ? documentImportLimit : 8 * 1024 * 1024) -
-    state.value.totalBytes +
-    (replaced?.sizeBytes ?? 0);
+    (props.workMessage ? documentImportLimit : 8 * 1024 * 1024) - totalBytes;
   return Math.max(0, Math.min(documentImportLimit, remaining));
 });
 

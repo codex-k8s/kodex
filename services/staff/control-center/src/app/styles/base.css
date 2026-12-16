@@ -1570,10 +1570,13 @@ time,
 
 /* В низком окне оставляем переходы в верхнем меню и место для истории. */
 @media (max-height: 540px) {
-  .app-content--run-workspace:not(:has(> .breadcrumbs)) {
+  .app-shell--chat {
+    --mobile-tabs-height: 0px;
+  }
+  .app-shell--chat .app-content--run-workspace {
     padding-bottom: env(safe-area-inset-bottom);
   }
-  .app-content--run-workspace:not(:has(> .breadcrumbs)) + .mobile-tabs {
+  .app-shell--chat > .mobile-tabs {
     display: none;
   }
 }

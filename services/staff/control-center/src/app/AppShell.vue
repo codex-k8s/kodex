@@ -904,6 +904,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="app-shell"
+    :class="{ 'app-shell--chat': chatRoute }"
     :style="{ '--sidebar-width': `${displayedSidebarWidth}px` }"
     @keydown.esc="dismissMenu"
   >

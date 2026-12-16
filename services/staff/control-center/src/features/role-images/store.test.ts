@@ -245,6 +245,73 @@ describe("role image catalog store", () => {
     );
     expect(store.projectTotal[recipe.projectRef]).toBe(43);
   });
+  it.each(["поиска", "догрузки"] as const)(
+    "после очистки фильтра поздний ответ %s не заменяет полный снимок",
+    async (stage) => {
+      const store = useRoleImagesStore();
+      const scope = recipe.projectRef;
+      const filter = { query: "Среда", state: "ACTIVE" } as const;
+      if (stage === "догрузки") {
+        api.loadRoleImagePage.mockResolvedValueOnce({
+          items: [recipe],
+          total: 3,
+          nextPageToken: "filtered",
+        });
+        await store.loadCatalog(scope, true, filter);
+      }
+      let complete!: (page: RoleImageRecipePage) => void;
+      api.loadRoleImagePage.mockReturnValueOnce(
+        new Promise<RoleImageRecipePage>((resolve) => {
+          complete = resolve;
+        }),
+      );
+      const pending =
+        stage === "поиска"
+          ? store.loadCatalog(scope, true, filter)
+          : store.loadCatalog(scope, false);
+      const signal = api.loadRoleImagePage.mock.lastCall?.[2] as AbortSignal;
+      expect(store.loadingMore).toBe(stage === "догрузки");
+      expect(store.loadingCatalog).toBe(stage === "поиска");
+      expect(() =>
+        store.applyCatalogSnapshot(scope, [recipe, recipe]),
+      ).toThrow();
+      expect(signal.aborted).toBe(false);
+      store.applyCatalogSnapshot(scope, [recipe], "full", 20);
+      expect(signal.aborted).toBe(true);
+      expect(store.loadingCatalog).toBe(false);
+      expect(store.loadingMore).toBe(false);
+      complete({
+        items: [{ ...recipe, ref: "late_result" }],
+        total: 3,
+        nextPageToken: "late",
+      });
+      await pending;
+      expect(store.catalog(scope)).toEqual([recipe]);
+      expect(store.projectTotal[scope]).toBe(20);
+      expect(store.projectNextPageToken[scope]).toBe("full");
+      expect(store.problem).toBeUndefined();
+    },
+  );
+  it("передаёт курсор полного снимка без прежних фильтров имени и статуса", async () => {
+    const store = useRoleImagesStore();
+    const scope = recipe.projectRef;
+    const second = { ...recipe, ref: "second", state: "ARCHIVED" } as const;
+    api.loadRoleImagePage
+      .mockResolvedValueOnce({ items: [recipe], total: 1 })
+      .mockResolvedValueOnce({ items: [second], total: 2 });
+    await store.loadCatalog(scope, true, { query: "Среда", state: "ACTIVE" });
+    store.applyCatalogSnapshot(scope, [recipe], "full", 2);
+    await store.loadCatalog(scope, false, undefined, 12);
+    expect(api.loadRoleImagePage).toHaveBeenLastCalledWith(
+      scope,
+      "full",
+      expect.any(AbortSignal),
+      {},
+      12,
+    );
+    expect(store.catalog(scope)).toEqual([recipe, second]);
+    expect(store.problem).toBeUndefined();
+  });
   it("обновляет справочник ролей при позднем realtime-снимке агентов", () => {
     const store = useRoleImagesStore();
     const environment: RoleEnvironment = {

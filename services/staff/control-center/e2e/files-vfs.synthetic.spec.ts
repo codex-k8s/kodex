@@ -559,7 +559,20 @@ test.describe("Импорт текста вложений", () => {
           const revision = path + "/revisions/arev_fixture123456";
           if (url.pathname === `${scope}/artifacts`)
             return route.fulfill({
-              json: { items: [stored.metadata], total: 1 },
+              json: mode.includes("two=1")
+                ? {
+                    items: [
+                      stored.metadata,
+                      {
+                        ...stored.metadata,
+                        ref: "art_second123456",
+                        fileName: "Большая таблица.pdf",
+                        sizeBytes: 9 * 1024 * 1024,
+                      },
+                    ],
+                    total: 2,
+                  }
+                : { items: [stored.metadata], total: 1 },
             });
           if (url.pathname === path)
             return route.fulfill({ json: stored.metadata });
@@ -788,6 +801,41 @@ test.describe("Импорт текста вложений", () => {
     await extract(page, "docx", docx());
     await page.getByRole("button", { name: "Прикрепить TXT" }).click();
     await expect(page.getByRole("alert")).toHaveText(/право на загрузку/);
+    expect(uploads).toHaveLength(0);
+  });
+
+  test("При двух больших документах лимит расходует только выбранный текст", async ({
+    page,
+  }) => {
+    const source = storedPdf();
+    const uploads = await setup(page, true, "two=1", source);
+    await page.getByRole("button", { name: "Выбрать загруженные" }).click();
+    await page.getByRole("option", { name: /Синтетический файл/ }).click();
+    await page.getByRole("option", { name: /Большая таблица/ }).click();
+    const buttons = page.getByRole("button", { name: "Извлечь текст" });
+    await expect(buttons).toHaveCount(2);
+    await buttons.first().click();
+    await expect(page.locator("textarea")).toHaveValue(/First fixture page/);
+    await page.getByRole("button", { name: "Прикрепить TXT" }).click();
+    await expect(buttons).toHaveCount(1);
+    await expect(
+      page.getByRole("button", { name: "Отправить" }),
+    ).toBeDisabled();
+    await expect.poll(() => uploads.length).toBe(1);
+    await expect.poll(() => source.added.length).toBe(1);
+    expect(source.added[0]).not.toContain("art_second123456");
+  });
+
+  test("При доступном оригинале объясняет отсутствие права загрузить TXT", async ({
+    page,
+  }) => {
+    const uploads = await setup(page, true, "external=1&denied=1");
+    await page.getByRole("button", { name: "Извлечь текст" }).click();
+    await expect(page.locator("textarea")).toHaveValue(/First fixture page/);
+    await page.getByRole("button", { name: "Прикрепить TXT" }).click();
+    await expect(page.getByRole("alert")).toHaveText(
+      /право на загрузку файлов/,
+    );
     expect(uploads).toHaveLength(0);
   });
 

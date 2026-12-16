@@ -119,6 +119,14 @@ export const useRoleImagesStore = defineStore("role-images", () => {
       });
   }
 
+  function invalidateCatalogRequest(): void {
+    catalogGeneration += 1;
+    catalogController?.abort();
+    catalogController = undefined;
+    loadingCatalog.value = false;
+    loadingMore.value = false;
+  }
+
   function applyCatalogSnapshot(
     scope: RoleImageResourceScope,
     values: RoleImageRecipe[],
@@ -130,6 +138,10 @@ export const useRoleImagesStore = defineStore("role-images", () => {
     for (const value of values) assertOwned(scope, value);
     if (new Set(values.map((recipe) => recipe.ref)).size !== values.length)
       throw new Error("Invalid role image realtime catalog scope");
+    // У полного снимка собственный курсор. Запоздалый ответ поиска или
+    // догрузки не должен заменять его, даже если транспорт не успел отмениться.
+    invalidateCatalogRequest();
+    catalogFilters.delete(projectRef);
     const refs = new Set(values.map((recipe) => recipe.ref));
     for (const ref of projectRecipeRefs[projectRef] ?? [])
       if (!refs.has(ref)) Reflect.deleteProperty(recipes, ref);
@@ -142,7 +154,6 @@ export const useRoleImagesStore = defineStore("role-images", () => {
     projectNextPageToken[projectRef] = nextPageToken;
     projectTotal[projectRef] = total;
     problem.value = undefined;
-    loadingCatalog.value = false;
   }
 
   async function loadCatalog(
@@ -214,6 +225,7 @@ export const useRoleImagesStore = defineStore("role-images", () => {
       if (current === catalogGeneration) problem.value = asProblem(error);
     } finally {
       if (current === catalogGeneration) {
+        catalogController = undefined;
         loadingCatalog.value = false;
         loadingMore.value = false;
       }
@@ -549,10 +561,9 @@ export const useRoleImagesStore = defineStore("role-images", () => {
   }
 
   function dispose(): void {
-    catalogController?.abort();
+    invalidateCatalogRequest();
     supportingController?.abort();
     supportingGeneration += 1;
-    catalogGeneration += 1;
     detailGeneration += 1;
     fullDetailLoad = undefined;
     loadingDetail.value = false;
@@ -562,6 +573,7 @@ export const useRoleImagesStore = defineStore("role-images", () => {
     () => platform.bootstrap?.organizationRef,
     () => {
       dispose();
+      catalogFilters.clear();
       for (const cache of [
         recipes,
         builds,
