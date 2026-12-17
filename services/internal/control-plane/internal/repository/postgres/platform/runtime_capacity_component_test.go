@@ -201,4 +201,31 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 	if err := pool.QueryRow(ctx, queryRuntimeClaimFixtureGraphCounts, cancelled.Ref).Scan(&leases, &turns, &revisions); err != nil || leases != 0 || revisions != 0 {
 		t.Fatal("cancelled wait minted execution authority")
 	}
+
+	// После освобождения места помощник не обгоняет более раннее независимое
+	// задание. Без снимка ресурсов прежний клиент сохраняет приоритет помощника.
+	for _, mode := range []string{"capacity", "legacy"} {
+		earlier := launch(small, mode+"-earlier")
+		conversation := execute(command.CreateAssistantConversation, owner, mode+"-conversation", nil, command.AssistantConversationInput{AssistantScope: "SYSTEM"}).Conversation
+		assistant := execute(command.AddAssistantTurn, owner, mode+"-assistant", nil, command.AssistantTurnInput{ConversationRef: conversation.Ref, Content: "Synthetic queue test", DeliveryMode: "QUEUE"}).Conversation
+		if assistant == nil || len(assistant.Turns) != 1 || assistant.Turns[0].RunRef == "" {
+			t.Fatal("assistant turn missing from the queue fixture")
+		}
+		order := []string{earlier.Ref, assistant.Turns[0].RunRef}
+		if mode == "legacy" {
+			order[0], order[1] = order[1], order[0]
+		}
+		for _, expected := range order {
+			request := command.LeaseInput{WorkloadInstance: "synthetic-resource-worker", Limit: 1}
+			if mode == "capacity" {
+				request.SchedulingCapacity = capacity(8 << 30)
+			}
+			admitted := execute(command.ClaimExecution, worker, mode+"-claim-"+expected, nil, request).RuntimeItems
+			if len(admitted) != 1 || stringMap(admitted[0], "runRef") != expected {
+				t.Fatalf("unexpected order of independent project and assistant turns in %s mode", mode)
+			}
+			item := admitted[0]
+			execute(command.CompleteExecution, worker, mode+"-complete-"+expected, nil, command.CompleteExecutionInput{LeaseRef: stringMap(item, "leaseRef"), Fence: stringMap(item, "fence"), Generation: runtimeRevisionMapInt64(item, "generation"), Success: false, SafeErrorCode: "RUNTIME_UNAVAILABLE", ResultSummary: "Synthetic execution completed"})
+		}
+	}
 }

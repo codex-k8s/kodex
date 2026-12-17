@@ -967,7 +967,11 @@ ORDER BY CASE WHEN EXISTS (
          scheduling.fits DESC,
          CASE WHEN NOT scheduling.fits AND n.progress_summary IS DISTINCT FROM scheduling.summary
               THEN 0 ELSE 1 END,
+         -- В ресурсном режиме новые диалоги помощника не оттесняют
+         -- ожидающий запуск, который уже помещается. При равном времени
+         -- и без снимка сохраняется преимущество системного помощника.
+         CASE WHEN $6::jsonb IS NOT NULL AND scheduling.fits THEN n.created_at END,
          CASE WHEN a.system_key = 'system-assistant' THEN 0 ELSE 1 END,
-         n.created_at
+         n.created_at, n.id
 FOR UPDATE OF n SKIP LOCKED
 LIMIT $2;
