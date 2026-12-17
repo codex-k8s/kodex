@@ -2,6 +2,8 @@ RUNTIME_WAITING_SCHEDULER:
   other: "В очереди. Планировщик пока не смог разместить задачу. Следующая проверка пройдёт автоматически."
 WORKLOAD_WAITING_SCHEDULER:
   other: "Исполнитель ожидает места на подходящем узле."
+WORKLOAD_SCHEDULED:
+  other: "Задание передано исполнителю"
 WORKLOAD_WAITING_REGISTRY:
   other: "Исполнитель ожидает загрузки образа из реестра."
 WORKLOAD_PREPARING_WORKSPACE:

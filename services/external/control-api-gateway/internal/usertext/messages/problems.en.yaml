@@ -2,6 +2,8 @@ RUNTIME_WAITING_SCHEDULER:
   other: "Queued. The scheduler could not place the task yet. The next check is automatic."
 WORKLOAD_WAITING_SCHEDULER:
   other: "Waiting for placement on an eligible node."
+WORKLOAD_SCHEDULED:
+  other: "Task handed to the worker"
 WORKLOAD_WAITING_REGISTRY:
   other: "Waiting for the runtime image to download from the registry."
 WORKLOAD_PREPARING_WORKSPACE:
