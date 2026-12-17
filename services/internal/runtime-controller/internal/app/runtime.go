@@ -46,6 +46,12 @@ const (
 	// warmDesiredRevisionMissing reports an absent desired warm revision outside the explicit provider-unconfigured response.
 	// warmDesiredRevisionMissing сообщает об отсутствующей требуемой ревизии прогретой среды вне явного ответа о ненастроенном провайдере.
 	warmDesiredRevisionMissing = "system assistant warm runtime desired revision is missing"
+	// materializationFailureCode closes a permanent setup or Pod publication failure.
+	// materializationFailureCode завершает ход при постоянной ошибке подготовки или создания Pod.
+	materializationFailureCode = "RUNTIME_MATERIALIZATION_FAILED"
+	// waitingSchedulerPhase also covers temporary Pod admission refusal before the scheduler sees it.
+	// waitingSchedulerPhase охватывает и временный отказ допуска Pod до передачи планировщику.
+	waitingSchedulerPhase = "WORKLOAD_WAITING_SCHEDULER"
 	// turnMaterializationFailure labels sanitized credential-projection or workload-creation errors in materialization logs.
 	// turnMaterializationFailure помечает очищенные ошибки проекции учётных данных или создания нагрузки в журнале размещения.
 	turnMaterializationFailure = "runtime turn materialization"
@@ -437,9 +443,9 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 					ProviderAuthKey: projection.ProviderAuthKey, RuntimeSecretKeys: projection.RuntimeSecretKeys,
 				}
 				if preparedNode == "" {
-					projectionErr = runtime.manager.EnsureTurnGuarded(keeper.ctx, input, providerBinding, credentials, keeper.publish)
+					projectionErr = runtime.manager.EnsureTurnGuarded(keeper.ctx, input, providerBinding, credentials, keeper.publishTurn)
 				} else {
-					projectionErr = runtime.manager.EnsurePreparedTurnGuarded(keeper.ctx, input, providerBinding, credentials, keeper.publish, preparedNode)
+					projectionErr = runtime.manager.EnsurePreparedTurnGuarded(keeper.ctx, input, providerBinding, credentials, keeper.publishTurn, preparedNode)
 				}
 			}
 			if projectionErr != nil {
@@ -460,7 +466,7 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 				}
 				runtime.logger.WarnContext(ctx, "runtime turn materialization failed", attributes...)
 				<-runtime.capacity
-				runtime.failClaim(ctx, input, execution, "RUNTIME_MATERIALIZATION_FAILED")
+				runtime.failClaim(ctx, input, execution, materializationFailureCode)
 				continue
 			}
 		}
@@ -472,6 +478,10 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 		runtime.trackers.Add(1)
 		go func() {
 			defer runtime.trackers.Done()
+			if keeper.waitingPod != nil {
+				runtime.trackPod(ctx, input, done, false, keeper.confirmedUntil, startupDeadline, keeper.waitingPod)
+				return
+			}
 			runtime.track(ctx, input, done, warmExecution, keeper.confirmedUntil, startupDeadline)
 		}()
 	}
@@ -516,6 +526,14 @@ func warmFileProjectionEligible(input runtimecontract.RunnerInput) bool {
 // track владеет одним зарезервированным местом ёмкости до завершения обратного вызова, очистки при отзыве или ограниченного завершающего запасного пути.
 // Наблюдаются точные Pod, продлеваются только подтверждённые владельцем полномочия, сохраняются период ожидания обратного вызова и диагностика памяти, а потеря лидерства отличается от мягкого завершения выполнения.
 func (runtime *runtime) track(parent context.Context, input runtimecontract.RunnerInput, done <-chan struct{}, warmExecution bool, confirmedUntil time.Time, startupDeadline time.Time) {
+	runtime.trackPod(parent, input, done, warmExecution, confirmedUntil, startupDeadline, nil)
+}
+
+// trackPod keeps one absolute startup budget during quota deferral, publication and observation.
+// A missing Pod is expected until admission succeeds. Never treat a lost Create response as a retry signal.
+// trackPod сохраняет единый срок запуска во время ожидания квоты, создания и наблюдения.
+// До успешного допуска отсутствие Pod ожидаемо. Потеря ответа Create не даёт права на повтор.
+func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.RunnerInput, done <-chan struct{}, warmExecution bool, confirmedUntil time.Time, startupDeadline time.Time, waitingPod func(context.Context) error) {
 	defer func() { <-runtime.capacity }()
 	turnLimit := runtime.config.ExecutionTimeout
 	if seconds := input.EnvironmentPolicy.Resources.TurnSeconds; seconds != nil {
@@ -553,6 +571,13 @@ func (runtime *runtime) track(parent context.Context, input runtimecontract.Runn
 		displayStartupDeadline = turnDeadline
 	}
 	startupPhase := "WORKLOAD_STARTING"
+	admission := execution
+	if waitingPod != nil {
+		startupPhase = waitingSchedulerPhase
+		var cancelAdmission context.CancelFunc
+		admission, cancelAdmission = context.WithDeadline(execution, displayStartupDeadline)
+		defer cancelAdmission()
+	}
 	_ = runtime.progress(progress, input, startupPhase, displayStartupDeadline)
 	cancelProgress()
 	for {
@@ -604,6 +629,51 @@ func (runtime *runtime) track(parent context.Context, input runtimecontract.Runn
 			confirmedUntil = until
 			expired = resetLeaseExpiry(expiry, confirmedUntil)
 		case <-inspect.C:
+			if waitingPod != nil {
+				if renewalContextError(admission) != nil {
+					continue
+				}
+				select {
+				case <-done:
+					return
+				default:
+				}
+				until, err := runtime.renewLease(admission, input, renewalPhaseMaterialization, confirmedUntil)
+				if err != nil {
+					if renewalContextError(admission) != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || transientControlPlaneFailure(err)) {
+						continue
+					}
+					runtime.closeRevokedTurn(parent, input, done)
+					return
+				}
+				confirmedUntil = until
+				expired = resetLeaseExpiry(expiry, confirmedUntil)
+				publication, cancelPublication := leaseBoundedRequest(admission, runtime.config.RequestTimeout, confirmedUntil)
+				if renewalContextError(publication) != nil {
+					cancelPublication()
+					continue
+				}
+				select {
+				case <-done:
+					cancelPublication()
+					return
+				default:
+				}
+				err = waitingPod(publication)
+				cancelPublication()
+				if errors.Is(err, workload.ErrTurnPodQuota) || renewalContextError(admission) != nil {
+					continue
+				}
+				if err != nil {
+					if execution.Err() != nil || !time.Now().Before(confirmedUntil) {
+						runtime.closeRevokedTurn(parent, input, done)
+						return
+					}
+					runtime.completeFailure(parent, input, materializationFailureCode, "")
+					return
+				}
+				waitingPod = nil
+			}
 			request, cancelRequest := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
 			observation, err := runtime.turns.ObserveTurnPod(request, input, warmExecution)
 			cancelRequest()

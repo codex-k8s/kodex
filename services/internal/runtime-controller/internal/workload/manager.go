@@ -191,6 +191,10 @@ const (
 // ErrProviderCredentialRefreshRejected отделяет отклонённое происхождение либо сверку учётных данных от обычных ошибок доступности Kubernetes; права повторить операцию или переключить ревизию не даёт.
 var ErrProviderCredentialRefreshRejected = errors.New("provider credential refresh is rejected")
 
+// ErrTurnPodQuota represents a confirmed temporary admission refusal for this exact working Pod.
+// ErrTurnPodQuota означает подтверждённый временный отказ в допуске именно этого рабочего Pod.
+var ErrTurnPodQuota = errors.New("working Pod is waiting for resource quota")
+
 // ErrRuntimePodSpec marks a rejected Pod specification before the Kubernetes create request.
 // ErrRuntimePodSpec отмечает отклонённую спецификацию Pod до запроса создания в Kubernetes.
 var ErrRuntimePodSpec = errors.New("runtime Pod specification is invalid")
@@ -1263,7 +1267,7 @@ func (manager *Manager) ensureTurnGuarded(ctx context.Context, input runtimecont
 		if err := publishContext.Err(); err != nil {
 			return err
 		}
-		_, err = manager.client.CoreV1().Pods(manager.config.RuntimeNamespace).Create(publishContext, pod, metav1.CreateOptions{})
+		_, err := manager.client.CoreV1().Pods(manager.config.RuntimeNamespace).Create(publishContext, pod, metav1.CreateOptions{})
 		if apierrors.IsAlreadyExists(err) {
 			existing, getErr := manager.client.CoreV1().Pods(manager.config.RuntimeNamespace).Get(publishContext, podName, metav1.GetOptions{})
 			if getErr != nil || !runtimePodMatches(existing, pod) ||
@@ -1271,6 +1275,9 @@ func (manager *Manager) ensureTurnGuarded(ctx context.Context, input runtimecont
 				return errors.New("existing runtime turn pod conflicts with immutable revision")
 			}
 			return nil
+		}
+		if temporaryPreparationQuota(err, podName) {
+			return ErrTurnPodQuota
 		}
 		if err != nil {
 			return fmt.Errorf("create runtime turn pod: %w", err)
