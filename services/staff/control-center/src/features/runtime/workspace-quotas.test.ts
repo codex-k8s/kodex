@@ -38,14 +38,14 @@ describe("Настройка квот результатов", () => {
     expect(
       quotaWarnings({
         ...limits,
-        resultCount: 10000,
+        resultCount: 9998,
         resultTotalBytes: 16 << 20,
       }),
     ).toEqual([]);
     expect(
       quotaWarnings({
         ...limits,
-        resultCount: 10001,
+        resultCount: 9999,
         resultFileBytes: 4096,
         resultTotalBytes: 2048,
       }),
@@ -68,7 +68,7 @@ describe("Настройка квот результатов", () => {
       "3 MiB",
       "pdf,xlsx",
       "Без квоты",
-      "10 000 файлов",
+      "9 998 файлов",
       "16 МиБ",
     ])
       expect(html).toContain(label);

@@ -2204,7 +2204,7 @@ const ru = {
       title: "Квоты файлов результата",
       help: "Пустое поле снимает отдельную квоту. Укажите расширения через запятую без точек. Файлы внутри папок учитываются по отдельности. Политика применяется ко всем сотрудникам, которым назначена эта версия.",
       transport:
-        "Один ответ может содержать до 10 000 файлов и 16 МиБ суммарно со служебными записями. Проверки безопасности действуют всегда.",
+        "В одном ответе можно передать до 9 998 файлов. Ещё два места занимают сводка и квитанция. Общий предел 16 МиБ включает служебные записи. Проверки безопасности действуют всегда.",
       unit: "Единица измерения для поля «{field}»",
       none: "Отдельные квоты не заданы. Разрешены все расширения.",
       anyFormat: "Все расширения",
@@ -8417,7 +8417,7 @@ const en = {
       title: "Output file quotas",
       help: "Leave blank to omit a quota. Separate extensions with commas without dots. Each file in a folder counts individually. This policy applies to all employees assigned to this version.",
       transport:
-        "One response can carry up to 10,000 files totaling up to 16 MiB including internal records. Security checks always apply.",
+        "One response can carry up to 9,998 files. Two slots are reserved for the summary and receipt. The 16 MiB total includes internal records. Security checks always apply.",
       unit: "Unit for {field}",
       none: "No custom quotas. All extensions are allowed.",
       anyFormat: "All extensions",

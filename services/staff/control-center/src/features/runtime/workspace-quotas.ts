@@ -2,7 +2,8 @@ import type { RuntimeWorkspaceLimits } from "@/shared/api/generated/openapi/type
 
 // Транспортные пределы относятся ко всему ответу, включая служебные записи.
 // Ограничения из версии окружения применяются к файлам сотрудника отдельно.
-export const resultTransport = { count: 10000, bytes: 16 * 1024 * 1024 };
+// Для сводки и квитанции исполнитель оставляет два места из MaximumCompletionFiles.
+export const resultTransport = { count: 10_000 - 2, bytes: 16 * 1024 * 1024 };
 export const quotaUnits = { B: 1, KiB: 1024, MiB: 1024 * 1024 } as const;
 export type QuotaUnit = keyof typeof quotaUnits;
 export type ByteQuota = "resultFileBytes" | "resultTotalBytes";

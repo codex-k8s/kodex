@@ -80,6 +80,18 @@ describe("Обзор таймаутов", () => {
       rows.find((row) => row.source.includes("BUILD_LEASE_DURATION"))?.help,
     ).toContain("продлевает");
   });
+  it("помечает справочные сроки из базовых манифестов отдельно от настроек сервера", () => {
+    const rows = timeoutGroups("ru", sample()).flatMap((group) => group.rows);
+    for (const [source, seconds] of [
+      ["ROLE_IMAGE_BUILDER_RENEW_INTERVAL", "20"],
+      ["RUNTIME_CONTROLLER_FILE_TRANSFER_TIMEOUT", "120"],
+      ["RUNTIME_CONTROLLER_REQUEST_TIMEOUT", "5"],
+    ] as const) {
+      const row = rows.find((item) => item.source.includes(source));
+      expect(row?.value).toBe(seconds + " с · базовый манифест");
+      expect(row?.help).toContain("Действующее значение не передаётся");
+    }
+  });
   it("показывает настройки версии отдельно от предела контроллера и отсеивает невозможный срок", () => {
     const snapshot = sample();
     Object.assign(snapshot.environment.currentVersion.policy.resources, {

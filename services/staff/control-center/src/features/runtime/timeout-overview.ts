@@ -62,6 +62,12 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
     value && value > 0 && Number.isSafeInteger(value)
       ? seconds(value) + text(" · по данным сервера", " · server setting")
       : unknown;
+  const baseline = (value: number) =>
+    seconds(value) + text(" · базовый манифест", " · base manifest");
+  const installationNote = text(
+    " Действующее значение не передаётся. Проверьте параметр в ConfigMap компонента.",
+    " The current value is unavailable. Check the component ConfigMap.",
+  );
   const row = (title: string, value: string, help: string, source: string) => ({
     title,
     value,
@@ -83,11 +89,11 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
         ),
         row(
           text("Продление аренды", "Lease renewal"),
-          text("Интервал не передаётся", "Interval unavailable"),
+          baseline(20),
           text(
             "Сборщик запрашивает продление до истечения текущей аренды.",
             "The builder requests renewal before the current lease expires.",
-          ),
+          ) + installationNote,
           "role-image-builder · ROLE_IMAGE_BUILDER_RENEW_INTERVAL",
         ),
         row(
@@ -222,11 +228,11 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
         ),
         row(
           text("Передача файлов", "File transfer"),
-          text("Значение не передаётся", "Value unavailable"),
+          baseline(120),
           text(
             "Отдельная настройка контроллера для передачи файлов.",
             "The controller has a separate limit for file transfer.",
-          ),
+          ) + installationNote,
           "runtime-controller · RUNTIME_CONTROLLER_FILE_TRANSFER_TIMEOUT",
         ),
       ],
@@ -236,11 +242,11 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
       rows: [
         row(
           text("Остановка хода", "Stop request"),
-          text("Значение не передаётся", "Value unavailable"),
+          baseline(5),
           text(
             "Срок одного запроса контроллера на остановку. Время работы модели при этом не увеличивается.",
             "One controller request to stop the turn. It does not extend model execution.",
-          ),
+          ) + installationNote,
           "runtime-controller · RUNTIME_CONTROLLER_REQUEST_TIMEOUT",
         ),
         row(
