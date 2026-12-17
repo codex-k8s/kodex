@@ -5,6 +5,7 @@ import type {
   RunStageTiming,
 } from "@/shared/api/generated/openapi/types.gen";
 
+import { isRecord } from "@/shared/lib/exact-object";
 import { executionKey } from "./run-activity";
 
 interface StageSource {
@@ -17,7 +18,7 @@ export function validStageEvent(event: RunEvent): boolean {
   const { execution, node, stageTiming: timing } = event;
   if (timing === undefined) return true;
   if (
-    !timing ||
+    !isRecord(timing) ||
     !execution ||
     !executionKey(execution) ||
     !node ||
@@ -35,13 +36,14 @@ export function validStageEvent(event: RunEvent): boolean {
     execution.attempt !== node.attempt
   )
     return false;
-  const paused = timing.pausedSeconds !== undefined;
+  const { pausedSeconds } = timing;
+  const paused = pausedSeconds !== undefined;
   if (paused) {
     if (
       timing.deadlineAt !== undefined ||
-      !Number.isInteger(timing.pausedSeconds) ||
-      timing.pausedSeconds! < 1 ||
-      timing.pausedSeconds! > 1800
+      !Number.isInteger(pausedSeconds) ||
+      pausedSeconds < 1 ||
+      pausedSeconds > 1800
     )
       return false;
   } else if (
@@ -54,7 +56,7 @@ export function validStageEvent(event: RunEvent): boolean {
   }
   return (
     !paused &&
-    (timing.stage === "POD_STARTUP" || timing.stage === "TURN") &&
+    ["POD_STARTUP", "TURN"].includes(timing.stage) &&
     event.type === "TURN_PROGRESS" &&
     node.state === "RUNNING"
   );

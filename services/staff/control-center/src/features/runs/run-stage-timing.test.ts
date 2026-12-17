@@ -56,7 +56,7 @@ function snapshot(timing: RunStageTiming) {
       turnNumber: 1,
     },
   };
-  return { run, nodes: [node], events: [event] };
+  return { run, node, event, nodes: [node], events: [event] };
 }
 
 async function render(timing: RunStageTiming) {
@@ -101,7 +101,7 @@ describe("Срок стадии в чате", () => {
     expect(before).toContain("пауза · осталось 00:51");
     expect(before).not.toContain("datetime");
     const next = snapshot({ stage: "IMAGE_PREPARATION", deadlineAt });
-    next.events[0]!.sequence = 2;
+    next.event.sequence = 2;
     next.events.push(...source.events);
     expect(currentStageTiming(next)).toEqual({
       stage: "IMAGE_PREPARATION",
@@ -114,7 +114,7 @@ describe("Срок стадии в чате", () => {
     const source = snapshot({ stage: "POD_STARTUP", deadlineAt: instant });
     const turn = { stage: "TURN", deadlineAt } as const;
     source.events.push({
-      ...source.events[0]!,
+      ...source.event,
       sequence: 2,
       stageTiming: turn,
     });
@@ -131,11 +131,11 @@ describe("Срок стадии в чате", () => {
     const source = snapshot({ stage: "TURN", deadlineAt });
     expect(currentStageTiming(source, "ses_other")).toBeUndefined();
     expect(currentStageTiming(source, undefined, "nod_other")).toBeUndefined();
-    source.nodes[0]!.attempt++;
+    source.node.attempt++;
     expect(currentStageTiming(source)).toBeUndefined();
-    source.nodes[0]!.attempt--;
+    source.node.attempt--;
     source.events.push({
-      ...source.events[0]!,
+      ...source.event,
       sequence: 2,
       type: "TURN_COMPLETED",
       stageTiming: undefined,
@@ -147,8 +147,12 @@ describe("Срок стадии в чате", () => {
   });
   it("отклоняет подмену вида времени, попытки и значения", () => {
     const source = snapshot({ stage: "POD_STARTUP", deadlineAt });
-    const event = source.events[0]!;
+    const event = source.event;
     expect(validStageEvent(event)).toBe(true);
+    for (const invalid of [null, [], { stage: "UNSUPPORTED", deadlineAt }])
+      expect(
+        validStageEvent({ ...event, stageTiming: invalid as RunStageTiming }),
+      ).toBe(false);
     for (const timing of [
       { stage: "IMAGE_PREPARATION", pausedSeconds: 0 },
       { stage: "POD_STARTUP", deadlineAt, pausedSeconds: 12 },
