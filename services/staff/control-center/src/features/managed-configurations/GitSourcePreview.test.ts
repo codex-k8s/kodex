@@ -62,6 +62,40 @@ describe("проверка внешнего пакета до публикаци
     state.expectedFileDigest.value = preview.rawContentSha256.toUpperCase();
     expect(state.digestMismatch.value).toBe(false);
   });
+  it("закрывает ошибку Git вместе с окном, сохраняя неизвестный исход", async () => {
+    vi.stubGlobal("sessionStorage", { getItem: () => null });
+    try {
+      const state = (await captureSetupState(
+        Panel,
+        (app) => app.use(translations()),
+        {
+          configuration: {
+            ref: "cfg",
+            kind: "INTEGRATION_DEFINITION",
+            managedBy: "UI",
+          },
+        },
+      )) as {
+        problem: Ref<{ status: number } | undefined>;
+        open: Ref<boolean>;
+        pending: Ref<unknown>;
+        closeDialog(): void;
+      };
+      state.open.value = true;
+      state.problem.value = { status: 403 };
+      state.closeDialog();
+      expect(state.open.value).toBe(false);
+      expect(state.problem.value).toBeUndefined();
+      state.open.value = true;
+      state.problem.value = { status: 503 };
+      state.pending.value = { action: "APPLY" };
+      state.closeDialog();
+      expect(state.open.value).toBe(false);
+      expect(state.problem.value.status).toBe(503);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("выбирает разные файлы и сбрасывает предыдущий SHA без запроса публикации", async () => {
     vi.stubGlobal("sessionStorage", { getItem: () => null });
     try {

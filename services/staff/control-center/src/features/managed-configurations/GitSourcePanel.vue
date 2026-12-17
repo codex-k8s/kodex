@@ -105,6 +105,12 @@ const previewCommitValid = computed(
 const configureLabel = computed(() =>
   t(usesPreview.value ? "gitSource.preparePreview" : "gitSource.configure"),
 );
+function closeDialog(): void {
+  if (working.value) return;
+  open.value = false;
+  // Не скрываем ошибку с неподтверждённым исходом или ожидаемым перечитыванием.
+  if (!pending.value && !awaitingRead.value) problem.value = undefined;
+}
 function acceptCurrent(): void {
   const attempt = pending.value;
   if (
@@ -382,7 +388,7 @@ async function run(
       v-if="open"
       :title="configureLabel"
       :busy="working"
-      @close="open = false"
+      @close="closeDialog"
     >
       <form class="git-source-panel__form" @submit.prevent="run('configure')">
         <p>

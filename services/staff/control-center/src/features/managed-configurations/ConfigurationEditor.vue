@@ -52,6 +52,7 @@ import { loadRoleImageSourceCreateAccess } from "@/features/role-images/api";
 import ConfigurationFields from "./ConfigurationFields.vue";
 import SttActivationPanel from "./SttActivationPanel.vue";
 import GitSourcePanel from "./GitSourcePanel.vue";
+import PackageFileImport from "./PackageFileImport.vue";
 import GitWriteBackPanel from "./writeback/GitWriteBackPanel.vue";
 import PromptScopeFields from "./PromptScopeFields.vue";
 import { promptScopeInput } from "./prompt-scope";
@@ -316,6 +317,32 @@ const projectRequired = computed(
     api.configurationRequiresProject(props.kind) &&
     !api.configurationProjectScopeValid(props.kind, props.projectRef),
 );
+const newIntegration = computed(
+  () =>
+    props.kind === "INTEGRATION_DEFINITION" &&
+    !props.configurationRef &&
+    !configuration.value &&
+    !revision.value &&
+    sourceVisible.value &&
+    sourceEditable.value &&
+    !projectRequired.value,
+);
+const packageOccupied = computed(
+  () => !!content.value || format.value !== "JSON",
+);
+function applyPackage(packageName: string, document: string): void {
+  if (
+    disposed ||
+    !newIntegration.value ||
+    busy.value ||
+    sourceBusy.value ||
+    packageOccupied.value
+  )
+    return;
+  if (!name.value.trim()) name.value = packageName;
+  content.value = document;
+  editorMode.value = "SOURCE";
+}
 const dirty = computed(() => {
   if (props.kind === "ROLE_IMAGE" && !sourceVisible.value) return false;
   return (
@@ -1521,6 +1548,12 @@ watch(
         {{ configuration.sourceRevision }}
       </dd>
     </dl>
+    <PackageFileImport
+      v-if="newIntegration"
+      :disabled="busy || sourceBusy"
+      :occupied="packageOccupied"
+      @apply="applyPackage"
+    />
     <GitSourcePanel
       v-if="
         configuration &&

@@ -18,6 +18,7 @@ import type {
   ManagedConfigurationImpact,
   ManagedConfigurationRevision,
 } from "@/shared/api/generated/openapi/types.gen";
+import { AppProblem } from "@/shared/api/problem";
 import type { AsyncEntityOption } from "@/shared/ui/async-entity-picker";
 import type { IntegrationConnectionBindingPlan } from "./integration-binding";
 import {
@@ -31,6 +32,8 @@ vi.mock("./integration-binding", () => ({
   prepareIntegrationConnectionBinding: vi.fn(),
 }));
 vi.mock("./api", () => ({
+  createDraft: vi.fn(),
+  transition: vi.fn(),
   impact: vi.fn(),
   rebind: vi.fn(),
   configurationRequiresProject: () => false,
@@ -99,6 +102,13 @@ function plan(ref: string): IntegrationConnectionBindingPlan {
   };
 }
 interface State {
+  newIntegration: ComputedRef<boolean>;
+  dirty: ComputedRef<boolean>;
+  editorMode: Ref<string>;
+  problem: Ref<AppProblem | undefined>;
+  applyPackage(name: string, document: string): void;
+  save(): Promise<void>;
+  transition(action: "publish" | "validate"): Promise<void>;
   configuration: Ref<ManagedConfiguration>;
   revision: Ref<ManagedConfigurationRevision>;
   name: Ref<string>;
@@ -119,7 +129,7 @@ interface State {
 }
 const apps: App[] = [];
 afterEach(() => apps.splice(0).forEach((app) => app.unmount()));
-async function setup(): Promise<State> {
+async function setup(empty = false): Promise<State> {
   let state: State | undefined;
   const renderer = createNoopRenderer();
   const original = (
@@ -147,6 +157,7 @@ async function setup(): Promise<State> {
   app.mount({});
   apps.push(app);
   if (!state) throw new Error("Missing editor fixture");
+  if (empty) return state;
   const current = state;
   current.configuration.value = configuration;
   current.revision.value = revision;
@@ -166,6 +177,87 @@ beforeEach(() => {
   vi.mocked(prepareIntegrationConnectionBinding).mockImplementation(
     (_config, _revision, ref) => Promise.resolve(plan(ref)),
   );
+});
+
+describe("перенос пакета в редактор интеграций", () => {
+  it("не перезаписывает форму и требует отдельных сохранения, проверки и публикации", async () => {
+    const editor = await setup(true);
+    editor.name.value = "Моё имя";
+    const content = '{"metadata":{"origin":"UI"}}';
+    editor.applyPackage("Имя файла", content);
+    editor.applyPackage("Другая версия", "{}");
+    expect(editor.name.value).toBe("Моё имя");
+    expect(editor.content.value).toBe(content);
+    expect(editor.editorMode.value).toBe("SOURCE");
+    expect(editor.dirty.value).toBe(true);
+    await editor.transition("publish");
+    expect(api.createDraft).not.toHaveBeenCalled();
+    expect(api.transition).not.toHaveBeenCalled();
+    vi.mocked(api.createDraft).mockRejectedValueOnce(
+      new AppProblem({
+        status: 403,
+        code: "PERMISSION_DENIED",
+        kind: "forbidden",
+        retryable: false,
+      }),
+    );
+    await editor.save();
+    expect(editor.problem.value?.status).toBe(403);
+    expect(editor.content.value).toBe(content);
+    expect(editor.dirty.value).toBe(true);
+    const draft = { ...revision, content, state: "DRAFT" as const };
+    vi.mocked(api.createDraft).mockResolvedValueOnce({
+      configuration,
+      revision: draft,
+    });
+    await editor.save();
+    expect(api.createDraft).toHaveBeenLastCalledWith(
+      "INTEGRATION_DEFINITION",
+      {
+        name: "Моё имя",
+        content,
+        contentFormat: "JSON",
+      },
+      undefined,
+    );
+    expect(editor.newIntegration.value).toBe(false);
+    expect(editor.problem.value).toBeUndefined();
+    await editor.transition("publish");
+    expect(api.transition).not.toHaveBeenCalled();
+    const valid = { ...draft, state: "VALID" as const };
+    vi.mocked(api.transition).mockResolvedValueOnce({
+      configuration,
+      revision: valid,
+    });
+    await editor.transition("validate");
+    expect(api.transition).toHaveBeenCalledExactlyOnceWith(
+      "validate",
+      configuration,
+      draft,
+    );
+    vi.mocked(api.transition).mockResolvedValueOnce({
+      configuration,
+      revision,
+    });
+    await editor.transition("publish");
+    expect(api.transition).toHaveBeenLastCalledWith(
+      "publish",
+      configuration,
+      valid,
+    );
+    expect(bindIntegrationConnection).not.toHaveBeenCalled();
+    expect(api.rebind).not.toHaveBeenCalled();
+  });
+  it("не меняет выбранный формат и уже сохранённое определение", async () => {
+    const editor = await setup(true);
+    editor.format.value = "YAML";
+    editor.applyPackage("Пакет", "{}");
+    expect(editor.content.value).toBe("");
+    editor.format.value = "JSON";
+    editor.configuration.value = configuration;
+    editor.applyPackage("Пакет", "{}");
+    expect(editor.content.value).toBe("");
+  });
 });
 
 describe("picker точной привязки подключения", () => {
