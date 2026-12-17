@@ -848,7 +848,7 @@ function focusTimeouts(generation: number) {
     .getElementById(sectionPanelId("POLICY"))
     ?.querySelector<HTMLElement>("[data-timeouts-heading]");
   heading?.focus({ preventScroll: true });
-  heading?.scrollIntoView({ block: "center" });
+  heading?.scrollIntoView({ block: "start" });
 }
 
 async function save(): Promise<void> {
@@ -1367,7 +1367,10 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="#assistant-form-slot" :disabled="!assistantForm" defer>
-    <PageFrame :title="current?.name ?? $t('runtime.newEnvironment')">
+    <PageFrame
+      class="environment-editor-page"
+      :title="current?.name ?? $t('runtime.newEnvironment')"
+    >
       <template #actions>
         <div class="environment-editor-actions">
           <button
@@ -2425,6 +2428,9 @@ onBeforeUnmount(() => {
   color: var(--accent);
   font-weight: 600;
 }
+.environment-editor-page {
+  container: environment-editor-page / inline-size;
+}
 .environment-editor-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(290px, 0.27fr);
@@ -2776,9 +2782,9 @@ code {
 .icon-button--danger {
   color: var(--danger);
 }
-@media (max-width: 1040px) {
+@container environment-editor-page (width < 966px) {
   .environment-editor-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .volume-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));

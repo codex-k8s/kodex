@@ -574,7 +574,7 @@ function changeWebRule(index: number, event: Event): void {
       <h3 data-timeouts-heading tabindex="-1">{{ $t("runtime.timeouts") }}</h3>
       <p>{{ $t("runtime.timeoutsHelp") }}</p>
       <RuntimeSchedulingSummary :resources="effectiveResources" editing />
-      <div class="resource-grid">
+      <div class="resource-grid timeout-grid">
         <label v-for="key in runtimeTimeoutFields" :key="key" class="field">
           <span>{{ $t("runtime." + key) }}</span>
           <input
@@ -611,16 +611,9 @@ function changeWebRule(index: number, event: Event): void {
             >
               {{ $t("runtime.timeoutRangeError") }}
             </span>
-            <span v-else>
-              ·
-              {{
-                $t(
-                  policy.resources[key] === undefined
-                    ? "runtime.defaultDuration"
-                    : "runtime.environmentSource",
-                )
-              }}</span
-            >
+            <span v-else-if="policy.resources[key] !== undefined">
+              · {{ $t("runtime.environmentSource") }}
+            </span>
           </small>
         </label>
       </div>
@@ -942,6 +935,22 @@ function changeWebRule(index: number, event: Event): void {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+[data-timeouts-heading] {
+  scroll-margin-block-start: 76px;
+}
+.resource-grid.timeout-grid {
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, max(202px, 30%)), 1fr)
+  );
+  align-items: start;
+}
+.timeout-grid .field {
+  min-width: 0;
+}
+.timeout-grid .field > span {
+  overflow-wrap: anywhere;
 }
 .resource-grid .field small,
 .volume-mount span {
