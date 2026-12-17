@@ -79,6 +79,10 @@ import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import AttachmentComposer from "@/shared/ui/AttachmentComposer.vue";
+import {
+  folderRunTitle,
+  messageWithFolder,
+} from "@/shared/ui/attachment-folder";
 import type {
   AttachmentComposerHandle,
   AttachmentComposerState,
@@ -525,6 +529,17 @@ useLaunchImageRefresh(
 const targetSupportsFiles = computed(
   () => attachmentEligibility.value?.eligible === true,
 );
+const folderTask = computed(() =>
+  chatLaunch.value &&
+  canLaunch.value &&
+  targetSupportsFiles.value &&
+  form.targetType === "AGENT" &&
+  sessionMode.value === "NEW" &&
+  form.targetRef === route.query.targetRef &&
+  selectedTarget.value?.ref === form.targetRef
+    ? form.task
+    : undefined,
+);
 const attachmentEligibilityMessage = computed(() => {
   if (!selectedTarget.value) return t("runs.chooseTargetBeforeFiles");
   if (sessionMode.value === "CONTINUE" && !selectedSession.value)
@@ -820,7 +835,14 @@ async function submit(): Promise<void> {
   const targetType = form.targetType;
   const targetRef = form.targetRef;
   const title = form.title.trim();
-  const task = form.task.trim();
+  const authorText = form.task.trim();
+  const folderMap = attachmentState.value.folderMap;
+  const task = messageWithFolder(authorText, folderMap);
+  if (
+    folderMap &&
+    (folderTask.value === undefined || Array.from(task).length > 32768)
+  )
+    return;
   const expectedWorkflowRevisionRef =
     selectedWorkflow.value?.publishedRevisionRef;
   const input = selectedWorkflow.value ? workflowInput() : undefined;
@@ -837,10 +859,16 @@ async function submit(): Promise<void> {
             : {}),
         }
       : undefined;
-    const attachmentSetRef = await attachmentComposer.value?.finalize();
+    const attachmentSetRef =
+      await attachmentComposer.value?.finalize(folderMap);
     if (
       !current() ||
       !canLaunch.value ||
+      folderMap !== attachmentState.value.folderMap ||
+      (folderMap &&
+        (!attachmentSetRef ||
+          folderTask.value?.trim() !== authorText ||
+          imageContext !== imageContextVersion)) ||
       (attachmentSetRef && !targetSupportsFiles.value) ||
       savedNotificationChoiceUnavailable.value ||
       targetRef !== form.targetRef ||
@@ -859,7 +887,7 @@ async function submit(): Promise<void> {
       projectRef: exactProject,
       targetRef,
       targetType,
-      title,
+      title: title || (folderMap ? folderRunTitle(authorText) : ""),
       task,
       ...(expectedWorkflowRevisionRef ? { expectedWorkflowRevisionRef } : {}),
       ...(input ? { input } : {}),
@@ -884,7 +912,7 @@ async function submit(): Promise<void> {
     clearInputFiles();
     launchReceipt.value = { input: "", key: "" };
     if (form.title.trim() === title) form.title = "";
-    if (form.task.trim() === task) form.task = "";
+    if (form.task.trim() === authorText) form.task = "";
     if (input && JSON.stringify(workflowInput()) === JSON.stringify(input))
       workflowDraft.value = {};
     await router.push({
@@ -1586,7 +1614,13 @@ watch(
               </div>
               <div v-if="chatLaunch && form.task.trim()">
                 <dt>{{ $t("runs.task") }}</dt>
-                <dd class="launch-summary__input">{{ form.task }}</dd>
+                <dd class="launch-summary__input">
+                  {{
+                    attachmentState.folderMap
+                      ? attachmentState.folderMap + "\n\n" + form.task
+                      : form.task
+                  }}
+                </dd>
               </div>
               <div
                 v-for="field in chatLaunch ? selectedWorkflow?.inputFields : []"
@@ -1730,6 +1764,7 @@ watch(
                   :key="launchContext()"
                   :draft-owner="launchOwner()"
                   :draft-context="launchContext()"
+                  :folder-task="folderTask"
                   :purpose="attachmentPurpose"
                   :project-ref="projectRef"
                   :external-selections="attachmentSelections"

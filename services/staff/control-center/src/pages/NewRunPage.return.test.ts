@@ -39,6 +39,8 @@ vi.mock("@/features/telegram-notifications/mattermost-api", () => ({
 interface FormState {
   form: { task: string; targetRef: string };
   attachmentComposer: Ref<{ finalize(): Promise<string>; clear(): void }>;
+  attachmentState: Ref<{ folderMap?: string; count: number }>;
+  folderTask: Ref<string | undefined>;
   imageReason: Ref<string | undefined>;
   attachmentEligibility: Ref<{ eligible: boolean } | undefined>;
   canSubmit: Ref<boolean>;
@@ -56,6 +58,10 @@ it.each([
   "review",
   "unknown",
   "stale",
+  "folder",
+  "folder-revoked",
+  "folder-stale",
+  "folder-missing",
 ] as const)(
   "после входа восстанавливает черновик и исключает самопроизвольную отправку при %s",
   async (change) => {
@@ -154,6 +160,40 @@ it.each([
       await vi.waitFor(() => expect(form.canSubmit.value).toBe(true));
       expect(form.form.task).toBe("Черновик до входа");
       expect(launch).not.toHaveBeenCalled();
+      if (change.startsWith("folder")) {
+        await vi.waitFor(() =>
+          expect(form.folderTask.value).toBe("Черновик до входа"),
+        );
+        const map = "Данные\n1. Выбор/А/отчёт.txt";
+        form.attachmentState.value.folderMap = map;
+        form.attachmentState.value.count = 1;
+        const prepared = createDeferred<string>();
+        const finalize = vi.fn(() => prepared.promise);
+        const clear = vi.fn();
+        form.attachmentComposer.value = { finalize, clear };
+        const pending = form.submit();
+        expect(finalize).toHaveBeenCalledWith(map);
+        if (change === "folder-revoked")
+          form.attachmentEligibility.value = { eligible: false };
+        if (change === "folder-stale")
+          form.attachmentState.value.folderMap = "other";
+        prepared.resolve(change === "folder-missing" ? "" : "aset");
+        await pending;
+        if (change === "folder") {
+          expect(launch).toHaveBeenCalledOnce();
+          expect(launch.mock.calls[0]?.[0]).toMatchObject({
+            title: "Черновик до входа",
+            task: "~~~\n" + map + "\n~~~\n\nЧерновик до входа",
+            attachmentSetRef: "aset",
+          });
+          expect(clear).toHaveBeenCalledOnce();
+        } else {
+          expect(launch).not.toHaveBeenCalled();
+          expect(clear).not.toHaveBeenCalled();
+          expect(form.form.task).toBe("Черновик до входа");
+        }
+        return;
+      }
       if (
         change === "pending" ||
         change === "review" ||

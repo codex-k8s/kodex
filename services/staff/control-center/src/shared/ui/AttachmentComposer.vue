@@ -2,6 +2,7 @@
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import {
   File,
+  FolderPlus,
   FolderOpen,
   Link2,
   Paperclip,
@@ -49,9 +50,17 @@ import {
   formatAttachmentSize,
   type AttachmentComposerHandle,
   type AttachmentComposerState,
+  type AttachmentUploadQueueItem,
   type ExistingAttachmentSelection,
 } from "@/shared/ui/attachment-composer";
 import type { AsyncEntityLoader } from "@/shared/ui/async-entity-picker";
+import {
+  folderAttachmentMap,
+  folderFileDigest,
+  folderLabels,
+  folderMatchesSet,
+  messageWithFolder,
+} from "@/shared/ui/attachment-folder";
 
 const props = withDefaults(
   defineProps<{
@@ -66,6 +75,7 @@ const props = withDefaults(
     externalSelections?: readonly ExistingAttachmentSelection[];
     draftOwner?: string;
     draftContext?: string;
+    folderTask?: string;
   }>(),
   {
     disabled: false,
@@ -81,6 +91,24 @@ const emit = defineEmits<{
 
 const { locale, t } = useI18n();
 const input = ref<HTMLInputElement>();
+const folderInput = ref<HTMLInputElement>();
+const folderSupported =
+  typeof HTMLInputElement !== "undefined" &&
+  "webkitdirectory" in HTMLInputElement.prototype;
+const folderAllowed = computed(
+  () =>
+    props.folderTask !== undefined &&
+    props.purpose === "RUN_INPUT" &&
+    !props.workMessage &&
+    !!props.projectRef,
+);
+const folderText = computed(
+  () => folderLabels[locale.value === "en" ? "en" : "ru"],
+);
+const folderApproved = ref(false);
+const folderMissing = ref(false);
+const folderError = ref("");
+const folderPins = new WeakMap<File, Artifact>();
 const addFilesButton = ref<HTMLButtonElement>();
 const existingFilesButton = ref<HTMLButtonElement>();
 const queueRoot = ref<HTMLElement>();
@@ -120,7 +148,12 @@ const hint = computed(() =>
 );
 class UploadAccessError extends Error {}
 function queueDisabled(): boolean {
-  return cannotAdd.value || restoring.value || blocked.value;
+  return (
+    cannotAdd.value ||
+    restoring.value ||
+    blocked.value ||
+    (hasFolder.value && (!folderApproved.value || !!folderProblem.value))
+  );
 }
 const queue = createAttachmentUploadQueue({
   upload: async (file, request) => {
@@ -141,7 +174,28 @@ const queue = createAttachmentUploadQueue({
       )
         throw new Error("Attachment scope unavailable");
     }
-    return uploadCleanAttachmentArtifact(projectRef, purpose, file, request);
+    const folder = hasFolder.value;
+    const digest = folder ? await folderFileDigest(file) : undefined;
+    if (request.signal.aborted || (folder && queueDisabled()))
+      throw new Error("Attachment scope unavailable");
+    const artifact = await uploadCleanAttachmentArtifact(
+      projectRef,
+      purpose,
+      file,
+      request,
+    );
+    if (folder) {
+      request.signal.throwIfAborted();
+      if (
+        artifact.digest !== digest ||
+        artifact.fileName !== file.name ||
+        artifact.sizeBytes !== file.size ||
+        artifact.projectRef !== projectRef
+      )
+        throw new Error(folderText.value.changed);
+      folderPins.set(file, artifact);
+    }
+    return artifact;
   },
   disabled: queueDisabled,
   reservedBytes: () => props.reservedBytes,
@@ -168,7 +222,7 @@ const draft = useTabValue(
   () => (props.draftContext ? (props.draftOwner ?? "") : ""),
   () => JSON.stringify([props.projectRef, props.purpose, props.draftContext]),
   "attachment-draft",
-  { refs: [] as string[], incomplete: false },
+  { refs: [] as string[], incomplete: false, folder: false },
   (value) => {
     if (
       !value ||
@@ -176,7 +230,9 @@ const draft = useTabValue(
       !("refs" in value) ||
       !Array.isArray(value.refs)
     )
-      return { refs: [], incomplete: false };
+      return { refs: [], incomplete: false, folder: false };
+    if ("folder" in value && value.folder === true)
+      return { refs: [], incomplete: false, folder: true };
     const refs = value.refs.filter(
       (ref): ref is string =>
         typeof ref === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(ref),
@@ -184,6 +240,7 @@ const draft = useTabValue(
     return {
       refs: [...new Set(refs)],
       incomplete: "incomplete" in value && value.incomplete === true,
+      folder: false,
     };
   },
 );
@@ -259,6 +316,32 @@ const invalidFile = computed(() =>
 const blocked = computed(
   () => selectionState.value.overLimit || Boolean(invalidFile.value),
 );
+const hasFolder = computed(() =>
+  items.value.some((item) => item.relativePath !== undefined),
+);
+const folderMap = computed(() =>
+  hasFolder.value
+    ? folderAttachmentMap(items.value, folderText.value.title)
+    : undefined,
+);
+const folderProblem = computed(() => {
+  if (!hasFolder.value) return "";
+  if (
+    !folderAllowed.value ||
+    existingSelections.value.length ||
+    !folderMap.value
+  )
+    return folderText.value.invalid;
+  const uploaded = uploadState.value.references;
+  if (new Set(uploaded).size !== uploaded.length)
+    return folderText.value.changed;
+  if (
+    Array.from(messageWithFolder(props.folderTask ?? "", folderMap.value))
+      .length > 32768
+  )
+    return folderText.value.tooLong;
+  return "";
+});
 const sendReferences = computed(() => selectionState.value.references);
 const draftState = computed(() => {
   void storeRevision.value;
@@ -273,6 +356,7 @@ const synchronized = computed(() => {
   );
 });
 const state = computed<AttachmentComposerState>(() => ({
+  ...(folderMap.value ? { folderMap: folderMap.value } : {}),
   count: selectionState.value.count,
   uploadedCount: selectionState.value.uploadedCount,
   totalBytes: selectionState.value.totalBytes,
@@ -280,18 +364,22 @@ const state = computed<AttachmentComposerState>(() => ({
     ? {
         fileNames: [
           ...existingSelections.value.map((item) => item.displayName),
-          ...items.value.map((item) => item.name),
+          ...items.value.map((item) => item.relativePath || item.name),
         ],
         fileRefs: sendReferences.value,
       }
     : {}),
   busy: restoring.value || selectionState.value.busy || draftState.value.busy,
   hasErrors:
+    Boolean(folderProblem.value || folderError.value) ||
     Boolean(invalidFile.value) ||
     selectionState.value.hasErrors ||
     Boolean(draftState.value.error),
   overLimit: selectionState.value.overLimit,
   ready:
+    !folderMissing.value &&
+    !folderError.value &&
+    (!hasFolder.value || (folderApproved.value && !folderProblem.value)) &&
     !invalidFile.value &&
     selectionState.value.ready &&
     !restoring.value &&
@@ -321,7 +409,10 @@ watch(state, (value) => emit("change", { ...value }), {
   immediate: true,
 });
 watch(
-  [sendReferences, blocked],
+  [
+    sendReferences,
+    () => blocked.value || (hasFolder.value && !folderAllowed.value),
+  ],
   ([references, invalid]) => {
     if (!invalid) void attachmentSetStore.reconcile(references);
   },
@@ -345,7 +436,8 @@ watch(
   () => props.purpose,
   () => {
     attachmentSetStore.reset();
-    if (!blocked.value) void attachmentSetStore.reconcile(sendReferences.value);
+    if (!blocked.value && (!hasFolder.value || folderAllowed.value))
+      void attachmentSetStore.reconcile(sendReferences.value);
   },
 );
 watch(
@@ -369,6 +461,7 @@ watch(
     restoring.value = true;
     reattach.value = saved.incomplete;
     clearLocal();
+    folderMissing.value = saved.folder;
     const selections = new Map<string, AttachmentArtifactPickerItem>();
     for (const reference of saved.refs) {
       try {
@@ -392,10 +485,22 @@ watch(
   { immediate: true },
 );
 const stopDraftTracking = watch(
-  [() => selectionState.value.references, items, reattach, restored],
-  ([references, queued, needsReattach, loaded]) => {
+  [
+    () => selectionState.value.references,
+    items,
+    reattach,
+    restored,
+    folderMissing,
+  ],
+  ([references, queued, needsReattach, loaded, missing]) => {
     if (!(props.draftOwner && props.draftContext && loaded)) return;
+    // Восстановление только ссылок сделало бы отправку папки без карты возможной.
+    if (hasFolder.value || missing) {
+      draft.value = { refs: [], incomplete: false, folder: true };
+      return;
+    }
     draft.value = {
+      folder: false,
       refs: references.filter(
         (ref) => !props.externalSelections.some((item) => item.ref === ref),
       ),
@@ -406,7 +511,49 @@ const stopDraftTracking = watch(
 );
 
 function enqueue(files: Iterable<File>): void {
-  if (!cannotAdd.value) queue.enqueue(files);
+  if (
+    !cannotAdd.value &&
+    !hasFolder.value &&
+    !folderMissing.value &&
+    !folderError.value
+  )
+    queue.enqueue(files);
+}
+
+function handleFolder(event: Event): void {
+  const field = event.target as HTMLInputElement;
+  const files = field.files;
+  if (
+    folderAllowed.value &&
+    !cannotAdd.value &&
+    !restoring.value &&
+    !selectionState.value.count &&
+    files?.length
+  ) {
+    folderError.value = "";
+    existingPickerOpen.value = false;
+    folderApproved.value = false;
+    // Даже кратчайший элемент карты не поместится в сообщение при таком количестве.
+    if (files.length * "1. a/b\n".length > 32768) {
+      folderError.value = folderText.value.tooLong;
+    } else {
+      folderMissing.value = false;
+      queue.enqueue(files, true);
+    }
+  }
+  field.value = "";
+}
+
+function approveFolder(): void {
+  if (
+    !hasFolder.value ||
+    cannotAdd.value ||
+    folderProblem.value ||
+    blocked.value
+  )
+    return;
+  folderApproved.value = true;
+  queue.process();
 }
 
 function handleInput(event: Event): void {
@@ -461,6 +608,13 @@ function retry(key: string): void {
   if (!cannotAdd.value) queue.retry(key);
 }
 
+function removalLabel(item: AttachmentUploadQueueItem): string {
+  const name = item.relativePath || item.name;
+  return item.state === "UPLOADED"
+    ? t("attachments.remove", { name })
+    : folderText.value.remove(name);
+}
+
 function updateExistingRefs(value: string | null | readonly string[]): void {
   if (value === null || typeof value === "string") return;
   existingRefs.value = [...value];
@@ -481,6 +635,9 @@ function detachExisting(reference: string): void {
 }
 
 function clearLocal(): void {
+  folderMissing.value = false;
+  folderApproved.value = false;
+  folderError.value = "";
   queue.clear();
   dragDepth.value = 0;
   existingPickerOpen.value = false;
@@ -493,14 +650,32 @@ function clear(): void {
   clearLocal();
   reattach.value = false;
   if (props.draftOwner && props.draftContext) {
-    draft.value = { refs: [], incomplete: false };
+    draft.value = { refs: [], incomplete: false, folder: false };
   }
 }
 
-async function finalize(): Promise<string | undefined> {
+async function finalize(expectedMap?: string): Promise<string | undefined> {
   if (!state.value.ready)
     throw new Error("AttachmentSet is not ready for finalization");
-  return attachmentSetStore.finalize();
+  if (expectedMap !== folderMap.value)
+    throw new Error(folderText.value.changed);
+  const reference = await attachmentSetStore.finalize();
+  if (
+    expectedMap &&
+    (expectedMap !== folderMap.value ||
+      folderProblem.value ||
+      !folderMatchesSet(
+        items.value,
+        folderPins,
+        attachmentSetStore.state().attachmentSet,
+        props.projectRef,
+        reference,
+      ))
+  ) {
+    folderError.value = folderText.value.changed;
+    throw new Error(folderError.value);
+  }
+  return reference;
 }
 
 function retrySync(): void {
@@ -547,15 +722,25 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
       type="file"
       multiple
       :aria-label="t('attachments.add')"
-      :disabled="cannotAdd"
+      :disabled="cannotAdd || hasFolder || folderMissing || !!folderError"
       @change="handleInput"
+    />
+    <input
+      v-if="folderAllowed && folderSupported"
+      ref="folderInput"
+      hidden
+      type="file"
+      webkitdirectory
+      :disabled="cannotAdd || restoring || state.count > 0"
+      @change="handleFolder"
     />
 
     <div
-      v-if="!compact || !additionsDisabled"
+      v-if="(!compact || !additionsDisabled) && !hasFolder"
       class="attachment-composer__controls"
     >
       <button
+        v-if="!folderMissing && !folderError"
         ref="addFilesButton"
         :title="hint"
         class="attachment-composer__picker"
@@ -570,7 +755,7 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
         }}</small>
       </button>
       <button
-        v-if="existingLoader"
+        v-if="existingLoader && !folderMissing && !folderError"
         ref="existingFilesButton"
         class="attachment-composer__existing-toggle"
         type="button"
@@ -580,6 +765,50 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
       >
         <FolderOpen :size="17" aria-hidden="true" />
         <span>{{ t("attachments.existing.choose") }}</span>
+      </button>
+      <button
+        v-if="folderAllowed && folderSupported && !state.count"
+        class="attachment-composer__existing-toggle"
+        type="button"
+        :disabled="cannotAdd || restoring"
+        @click="folderInput?.click()"
+      >
+        <FolderPlus :size="17" aria-hidden="true" />
+        <span>{{ folderText.choose }}</span>
+      </button>
+    </div>
+    <div
+      v-if="hasFolder || folderMissing || folderError"
+      class="attachment-composer__folder"
+    >
+      <p v-if="folderMissing" role="status">{{ folderText.missing }}</p>
+      <p
+        v-if="folderProblem || folderError"
+        class="attachment-composer__limit"
+        role="alert"
+      >
+        {{ folderProblem || folderError }}
+      </p>
+      <template v-if="hasFolder">
+        <p>{{ folderText.hint }}</p>
+        <pre v-if="folderMap" dir="ltr" tabindex="0">{{ folderMap }}</pre>
+        <button
+          v-if="!folderApproved"
+          class="button"
+          type="button"
+          :disabled="cannotAdd || blocked || !!folderProblem || !!folderError"
+          @click="approveFolder"
+        >
+          {{ folderText.confirm }}
+        </button>
+      </template>
+      <button
+        class="button button--ghost"
+        type="button"
+        :disabled="effectivelyDisabled"
+        @click="clear"
+      >
+        {{ folderMissing ? folderText.skip : folderText.cancel }}
       </button>
     </div>
 
@@ -675,7 +904,9 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
       >
         <File :size="17" aria-hidden="true" />
         <span class="attachment-composer__copy">
-          <strong :title="item.name">{{ item.name }}</strong>
+          <strong :title="item.relativePath || item.name">{{
+            item.relativePath || item.name
+          }}</strong>
           <StatusBadge
             v-if="item.scanState === 'NOT_SCANNED'"
             state="NOT_SCANNED"
@@ -706,8 +937,12 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
           class="icon-button"
           type="button"
           :disabled="effectivelyDisabled"
-          :aria-label="t('attachments.retry', { name: item.name })"
-          :title="t('attachments.retry', { name: item.name })"
+          :aria-label="
+            t('attachments.retry', { name: item.relativePath || item.name })
+          "
+          :title="
+            t('attachments.retry', { name: item.relativePath || item.name })
+          "
           @click="retry(item.key)"
         >
           <RotateCcw :size="15" aria-hidden="true" />
@@ -716,8 +951,8 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
           class="icon-button attachment-composer__remove"
           type="button"
           :disabled="effectivelyDisabled"
-          :aria-label="t('attachments.remove', { name: item.name })"
-          :title="t('attachments.remove', { name: item.name })"
+          :aria-label="removalLabel(item)"
+          :title="removalLabel(item)"
           @click="
             removeAttachment(
               $event,
@@ -801,6 +1036,27 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
   padding: 0;
   border-color: transparent;
   background: transparent;
+}
+.attachment-composer__folder {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  font-size: 13px;
+}
+.attachment-composer__folder p,
+.attachment-composer__folder pre {
+  margin: 0;
+}
+.attachment-composer__folder pre {
+  max-height: 9rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 8px;
+  background: var(--panel);
+}
+.attachment-composer__folder button {
+  white-space: normal;
 }
 .attachment-composer__controls {
   display: grid;

@@ -60,6 +60,7 @@ export interface AttachmentUploadQueueItem {
   key: string;
   idempotencyKey: string;
   file: File;
+  relativePath?: string;
   name: string;
   mediaType: string;
   size: number;
@@ -94,6 +95,7 @@ export interface AttachmentComposerState {
   attachmentSetRef?: string;
   fileNames?: string[];
   fileRefs?: string[];
+  folderMap?: string;
 }
 
 export interface AttachmentSelectionState extends AttachmentComposerState {
@@ -111,7 +113,7 @@ export interface ExistingAttachmentSelection {
 
 export interface AttachmentComposerHandle {
   clear: () => void;
-  finalize: () => Promise<string | undefined>;
+  finalize: (folderMap?: string) => Promise<string | undefined>;
 }
 
 export interface AttachmentUploadQueueOptions {
@@ -133,15 +135,19 @@ function attachmentKey(file: File): string {
 export function stageAttachments(
   current: readonly AttachmentUploadQueueItem[],
   files: Iterable<File>,
+  folder = false,
 ): AttachmentUploadQueueItem[] {
   const staged = new Map(current.map((item) => [item.key, item]));
   for (const file of files) {
-    const key = attachmentKey(file);
+    // У одноимённых файлов в разных каталогах могут совпадать все метаданные.
+    // Совпадающие пути оставляем видимыми для явного исправления пользователем.
+    const key = folder ? crypto.randomUUID() : attachmentKey(file);
     if (staged.has(key)) continue;
     staged.set(key, {
       key,
       idempotencyKey: crypto.randomUUID(),
       file,
+      ...(folder ? { relativePath: file.webkitRelativePath || "" } : {}),
       name: file.name,
       mediaType: file.type || "application/octet-stream",
       size: file.size,
@@ -235,8 +241,8 @@ export function createAttachmentUploadQueue(
   );
   const concurrency = options.concurrency ?? attachmentUploadConcurrency;
 
-  function enqueue(files: Iterable<File>): void {
-    items.value = stageAttachments(items.value, files);
+  function enqueue(files: Iterable<File>, folder = false): void {
+    items.value = stageAttachments(items.value, files, folder);
     process();
   }
 
