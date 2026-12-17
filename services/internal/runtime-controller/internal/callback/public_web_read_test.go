@@ -127,7 +127,7 @@ func TestPublicWebTextRejectsUnsupportedResponse(t *testing.T) {
 		})
 	}
 	if safeToolCallResult(runtimecontract.PublicWebReadTool, publicWebText{Content: "private response"}, nil) != "" ||
-		safeToolCallResult(runtimecontract.PublicWebReadTool, publicWebText{}, errPublicWebDenied) != "" {
+		safeToolCallResult(runtimecontract.PublicWebReadTool, publicWebText{}, errPublicWebDenied) != "PUBLIC_WEB_DENIED" {
 		t.Fatal("web result was unexpectedly projected into the audit")
 	}
 }

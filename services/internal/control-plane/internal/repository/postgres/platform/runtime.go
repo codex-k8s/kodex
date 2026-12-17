@@ -325,8 +325,8 @@ func (repository *Repository) recordRunToolCall(ctx context.Context, tx pgx.Tx, 
 // serialization сохраняет прежнее asJSON поведение.
 func validToolCallProjection(input command.RunToolCallInput) bool {
 	if input.Tool == runtimecontract.PublicWebReadTool &&
-		(len(input.SafeParameters) != 1 || input.SafeParameters["method"] != runtimecontract.RuntimeHTTPMethodGet ||
-			input.CapabilityRef != "" || input.GrantRef != "" || input.SafeResult != "") {
+		(!runtimecontract.ValidPublicWebActivity(input.SafeParameters, input.SafeResult) ||
+			input.CapabilityRef != "" || input.GrantRef != "") {
 		return false
 	}
 	if input.Tool == runtimecontract.ExecutionSnapshotTool &&

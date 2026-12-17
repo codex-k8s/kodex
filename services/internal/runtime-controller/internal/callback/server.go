@@ -2461,7 +2461,8 @@ func safeToolCallParameters(input runtimecontract.RunnerInput, tool string, argu
 	case runtimecontract.WorkspacePolicyTool:
 		return map[string]any{}, runtimecontract.ArtifactCapability, "", len(arguments) == 0 && runtimecontract.RuntimeWorkspaceToolsAvailable(input)
 	case runtimecontract.PublicWebReadTool:
-		return map[string]any{"method": http.MethodGet}, "", "", runtimecontract.RuntimeWebReaderAvailable(input)
+		raw, _ := arguments["url"].(string)
+		return runtimecontract.PublicWebParameters(raw), "", "", runtimecontract.RuntimeWebReaderAvailable(input)
 	case runtimecontract.ExecutionSnapshotTool:
 		return map[string]any{}, "", "", len(arguments) == 0 && runtimecontract.RuntimeExecutionSnapshotAvailable(input)
 	case "get_configuration_catalog":
@@ -2635,6 +2636,13 @@ func safeInvocationRef(value string) bool {
 // receipts требуют точные digest/ref и известное наблюдённое owner-состояние.
 func safeToolCallResult(tool string, result any, toolErr error) string {
 	if tool == runtimecontract.PublicWebReadTool {
+		if toolErr != nil {
+			code, _ := publicWebReadError(toolErr)["error_code"].(string)
+			return code
+		}
+		if value, ok := result.(publicWebText); ok && value.MediaType != "" {
+			return value.MediaType + " · " + strconv.Itoa(len(value.Content)) + " B"
+		}
 		return ""
 	}
 	if toolErr != nil {

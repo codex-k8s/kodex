@@ -126,10 +126,10 @@ func TestRuntimeWebReadAuthorityComponent(t *testing.T) {
 	}, "runtime-controller")
 	call := command.RunToolCallInput{
 		LeaseRef: lease.LeaseRef, Fence: lease.Fence, Generation: lease.Generation, CallRef: "tcl_public_web_component",
-		Tool: runtimecontract.PublicWebReadTool, State: "RUNNING", Revision: 1, SafeParameters: map[string]any{"method": "GET"},
+		Tool: runtimecontract.PublicWebReadTool, State: "RUNNING", Revision: 1, SafeParameters: runtimecontract.PublicWebParameters("https://search.example.org/search?q=example&token=private"),
 	}
 	started := execute(command.RecordRunToolCall, auditor, "tool-start", nil, call).Event
-	if started == nil || started.ToolCall == nil || len(started.ToolCall.SafeParameters) != 1 {
+	if started == nil || started.ToolCall == nil || len(started.ToolCall.SafeParameters) != 3 || started.ToolCall.SafeParameters["search"] != "example" {
 		t.Fatal("safe tool activity was not recorded")
 	}
 	call.Revision, call.State, call.SafeResult = 2, "SUCCEEDED", "private response"
@@ -137,7 +137,7 @@ func TestRuntimeWebReadAuthorityComponent(t *testing.T) {
 		Mutation: value.Mutation{IdempotencyKey: "web-read-unsafe-tool"}, Payload: call}); !errors.Is(err, errs.ErrInvalid) {
 		t.Fatalf("web response entered activity: %v", err)
 	}
-	call.SafeResult = ""
+	call.SafeResult = "text/html · 128 B"
 	execute(command.RecordRunToolCall, auditor, "tool-finish", nil, call)
 
 	execute(command.RevokeAccessBinding, owner, "revoke", &readerGrant.Version, command.AccessBindingInput{BindingRef: readerGrant.Ref})
