@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TaskMessageHelp from "@/features/managed-configurations/TaskMessageHelp.vue";
 import {
   CheckCheck,
   Archive,
@@ -1577,6 +1578,12 @@ watch(
       @valid="promptScopeValid = $event"
     >
       <template #editor>
+        <TaskMessageHelp
+          v-if="sourceVisible && promptScope?.templateKind === 'INSTRUCTIONS'"
+          :source="content"
+          :disabled="gitOwned || !sourceEditable || busy || sourceBusy"
+          @insert="content = $event"
+        />
         <CodeEditor
           v-if="sourceVisible"
           v-model="content"

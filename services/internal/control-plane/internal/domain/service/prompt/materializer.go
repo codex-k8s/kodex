@@ -407,7 +407,7 @@ func Catalog() map[string]string {
 // parseTemplate разбирает именованный Go-шаблон с ошибками отсутствующих ключей и валидирующей
 // функцией slot; допустимое подмножество языка ограничивают отдельные проверки AST.
 func parseTemplate(templateText string) (*template.Template, error) {
-	return template.New("prompt").Option("missingkey=error").Funcs(template.FuncMap{"slot": validateSlot}).Parse(templateText)
+	return template.New("prompt").Option("missingkey=error").Funcs(template.FuncMap{"slot": validateSlot, "task_message": func() string { return "" }}).Parse(templateText)
 }
 
 // templateLineColumn converts a one-based parser byte position into one-based line and Unicode
@@ -490,7 +490,7 @@ func executionDiagnosticBranchField(branch *parse.BranchNode, executionErr error
 // print/printf и slot языка prompt.
 func allowedTemplateFunction(name string) bool {
 	switch name {
-	case "and", "or", "not", "eq", "ne", "lt", "le", "gt", "ge", "len", "print", "printf", "slot":
+	case "and", "or", "not", "eq", "ne", "lt", "le", "gt", "ge", "len", "print", "printf", "slot", "task_message":
 		return true
 	default:
 		return false

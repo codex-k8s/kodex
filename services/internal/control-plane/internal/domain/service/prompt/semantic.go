@@ -262,7 +262,7 @@ func materializeSemantic(text string, snapshot Snapshot) (Materialization, error
 			userOffset = output.Len()
 		}
 	}
-	slotFunctions := template.FuncMap{"slot": func(name string) (string, error) {
+	insertSlot := func(name string) (string, error) {
 		slot := SemanticSlot(name)
 		if !slices.Contains(required, slot) {
 			return "", ErrInvalid
@@ -277,7 +277,8 @@ func materializeSemantic(text string, snapshot Snapshot) (Materialization, error
 		flushUser()
 		sections = append(sections, Section{Source: "PLATFORM", Slot: slot, Content: values[slot]})
 		return "", nil
-	}}
+	}
+	slotFunctions := template.FuncMap{"slot": insertSlot, "task_message": func() (string, error) { return insertSlot(string(SlotPurpose)) }}
 	parsed.Funcs(slotFunctions)
 	if analyzeTemplate(parsed, Catalog(), data).unknown != "" {
 		return invalid("PROMPT_TEMPLATE_EXECUTION_INVALID", "Prompt template exceeds its execution budget")
@@ -440,6 +441,15 @@ func materializeSemantic(text string, snapshot Snapshot) (Materialization, error
 // присваивания и pipelines, не доказывающие вставку значения.
 func templateSlots(parsed *template.Template) ([]SemanticSlot, bool) {
 	var slots []SemanticSlot
+	var task *parse.ActionNode
+	for _, node := range parsed.Tree.Root.Nodes {
+		if action, ok := node.(*parse.ActionNode); ok && taskMessageAction(action) {
+			if task != nil {
+				return nil, false
+			}
+			task = action
+		}
+	}
 	var visit func(parse.Node) bool
 	visit = func(node parse.Node) bool {
 		if node == nil || (reflect.ValueOf(node).Kind() == reflect.Pointer && reflect.ValueOf(node).IsNil()) {
@@ -453,6 +463,10 @@ func templateSlots(parsed *template.Template) ([]SemanticSlot, bool) {
 				}
 			}
 		case *parse.ActionNode:
+			if current == task {
+				slots = append(slots, SlotPurpose)
+				return true
+			}
 			if len(current.Pipe.Decl) == 0 && len(current.Pipe.Cmds) == 1 {
 				args := current.Pipe.Cmds[0].Args
 				if len(args) == 2 {
@@ -487,7 +501,7 @@ func templateSlots(parsed *template.Template) ([]SemanticSlot, bool) {
 				}
 			}
 		case *parse.IdentifierNode:
-			return current.Ident != "slot"
+			return current.Ident != "slot" && current.Ident != "task_message"
 		}
 		return true
 	}
@@ -495,7 +509,48 @@ func templateSlots(parsed *template.Template) ([]SemanticSlot, bool) {
 	for _, defined := range parsed.Templates() {
 		valid = visit(defined.Tree.Root) && valid
 	}
+	if task != nil {
+		count := 0
+		for _, slot := range slots {
+			if slot == SlotPurpose {
+				count++
+			}
+		}
+		valid = valid && count == 1 && !slices.Contains(templateVariableReferences(parsed), "task")
+	}
 	return slots, valid
+}
+
+// taskMessageAction recognizes a direct insertion without pipeline transformations or binding.
+// taskMessageAction распознаёт прямую вставку без преобразований или присваивания.
+func taskMessageAction(action *parse.ActionNode) bool {
+	pipe := action.Pipe
+	if len(pipe.Decl) != 0 || len(pipe.Cmds) != 1 || len(pipe.Cmds[0].Args) != 1 {
+		return false
+	}
+	id, ok := pipe.Cmds[0].Args[0].(*parse.IdentifierNode)
+	return ok && id.Ident == "task_message"
+}
+
+// HasTaskMessage requires one unconditional first-message insertion on new instruction revisions.
+// HasTaskMessage требует одну безусловную вставку первого сообщения в новых редакциях инструкций.
+func HasTaskMessage(text string) bool {
+	if len(text) > 100000 {
+		return false
+	}
+	parsed, err := parseTemplate(text)
+	if err != nil {
+		return false
+	}
+	if _, valid := templateSlots(parsed); !valid {
+		return false
+	}
+	for _, node := range parsed.Tree.Root.Nodes {
+		if action, ok := node.(*parse.ActionNode); ok && taskMessageAction(action) {
+			return true
+		}
+	}
+	return false
 }
 
 // semanticDigest returns lowercase SHA-256 of JSON-encoded materialization data, returning an
@@ -581,4 +636,23 @@ func semanticValues(snapshot Snapshot, data map[string]any, effective []string, 
 		values[SlotConstraints] += "\n\n" + unexpectedOutcomeConstraints(snapshot.Locale)
 	}
 	return values
+}
+
+// PrepareInstructions makes the implicit task position explicit in new plain instruction drafts.
+// Ambiguous legacy expressions require an edit and immutable versions are never rewritten.
+// PrepareInstructions явно задаёт положение задания в новых черновиках простых инструкций.
+// Неоднозначные выражения требуют правки, неизменяемые версии не перезаписываются.
+func PrepareInstructions(text string) string {
+	if len(text) > 100000 {
+		return text
+	}
+	parsed, err := parseTemplate(text)
+	if err != nil {
+		return text
+	}
+	slots, ok := templateSlots(parsed)
+	if !ok || slices.Contains(slots, SlotPurpose) || slices.Contains(templateVariableReferences(parsed), "task") {
+		return text
+	}
+	return text + "\n\n{{task_message}}"
 }

@@ -142,6 +142,9 @@ func (repository *Repository) validatePromptScopeTx(ctx context.Context, tx pgx.
 		return diagnostics, err
 	}
 	scope := revision.PromptScope
+	if scope.TemplateKind == "INSTRUCTIONS" && !promptservice.HasTaskMessage(revision.Content) {
+		return []revisionservice.Diagnostic{{Code: "PROMPT_TASK_MESSAGE_REQUIRED", Message: "Insert {{task_message}} exactly once at the top level"}}, errs.ErrInvalid
+	}
 	snapshot, err := repository.promptDeclaredContextTx(ctx, tx, current, command.PromptTemplateScopeInput{TargetKind: scope.TargetKind, TargetRef: scope.TargetRef, TemplateKind: scope.TemplateKind,
 		AgentRef: scope.ContextPin.AgentRef, WorkflowRevisionRef: scope.ContextPin.WorkflowRevisionRef, WorkflowStageKey: scope.ContextPin.WorkflowStageKey, ExpectedContextDigest: scope.ContextPin.Digest})
 	if err != nil {

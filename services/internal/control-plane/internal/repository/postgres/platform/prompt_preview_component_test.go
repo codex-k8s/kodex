@@ -165,7 +165,7 @@ func testProspectiveOrganizationName(t *testing.T, ctx context.Context, reposito
 func testPromptDeclaredScope(t *testing.T, ctx context.Context, service *platformservice.Service, owner value.Principal, agent entity.Agent) command.Result {
 	t.Helper()
 	draft, err := service.Execute(ctx, command.Command{Kind: command.CreatePromptTemplateDraft, Principal: owner,
-		Mutation: value.Mutation{IdempotencyKey: "prompt-scoped-draft"}, Payload: command.ManagedConfigurationInput{ProjectRef: agent.ProjectRef, Name: "Contextual instructions", ContentFormat: "TEXT", Content: `Instructions for {{.agent.name}}. {{slot "PURPOSE"}}`,
+		Mutation: value.Mutation{IdempotencyKey: "prompt-scoped-draft"}, Payload: command.ManagedConfigurationInput{ProjectRef: agent.ProjectRef, Name: "Contextual instructions", ContentFormat: "TEXT", Content: `Instructions for {{.agent.name}}. {{task_message}}`,
 			PromptScope: &command.PromptTemplateScopeInput{TargetKind: "AGENT", TargetRef: agent.Ref, TemplateKind: "INSTRUCTIONS"}}})
 	if err != nil || draft.ManagedRevision == nil || draft.ManagedRevision.PromptScope == nil {
 		t.Fatalf("create declared prompt scope: %v", err)
@@ -190,8 +190,9 @@ func testPromptDeclaredScope(t *testing.T, ctx context.Context, service *platfor
 		t.Fatalf("save fresh declared scope: %v", err)
 	}
 	for _, test := range []struct{ key, content, state, kind string }{
-		{"files", `{{.project.files_count}}`, "INVALID", "INSTRUCTIONS"},
-		{"late", `Run {{.run.ref}}`, "VALID", "INSTRUCTIONS"},
+		{"missing-task", `Missing`, "INVALID", "INSTRUCTIONS"},
+		{"files", `{{.project.files_count}} {{task_message}}`, "INVALID", "INSTRUCTIONS"},
+		{"late", `Run {{.run.ref}} {{task_message}}`, "VALID", "INSTRUCTIONS"},
 		{"continuation", `Continue {{.turn.ref}}`, "VALID", "CONTINUATION"},
 	} {
 		created, err := service.Execute(ctx, command.Command{Kind: command.CreatePromptTemplateDraft, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "prompt-scope-availability-" + test.key}, Payload: command.ManagedConfigurationInput{ProjectRef: agent.ProjectRef, Name: "Scope " + test.key, ContentFormat: "TEXT", Content: test.content, PromptScope: &command.PromptTemplateScopeInput{TargetKind: "AGENT", TargetRef: agent.Ref, TemplateKind: test.kind}}})

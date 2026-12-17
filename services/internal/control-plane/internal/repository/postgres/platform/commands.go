@@ -14,6 +14,7 @@ import (
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	promptservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/prompt"
 	workflowservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/workflow"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -997,6 +998,10 @@ func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope 
 		return commandOutcome{}, fmt.Errorf("bootstrap agent runtime configuration: %v: %w", err, errs.ErrUnavailable)
 	}
 	instructionRef, _ := newRef("ins")
+	input.Instructions = promptservice.PrepareInstructions(input.Instructions)
+	if !promptservice.HasTaskMessage(input.Instructions) {
+		return commandOutcome{}, errs.ErrInvalid
+	}
 	digest := sha256.Sum256([]byte(input.Instructions))
 	publishedAt := time.Now().UTC()
 	if _, err = tx.Exec(ctx, queryCommandsCreateagentInsertInstructionVersionsRefAgentIdState, instructionRef, scope.organizationID, agentID, input.Instructions, hex.EncodeToString(digest[:]), scope.actorID, publishedAt); err != nil {
@@ -1227,6 +1232,9 @@ func (repository *Repository) changeInstructions(ctx context.Context, tx pgx.Tx,
 		if strings.TrimSpace(payload.Instructions) == "" {
 			return commandOutcome{}, errs.ErrInvalid
 		}
+		if len(strings.TrimSpace(payload.Instructions)) >= 20 {
+			payload.Instructions = promptservice.PrepareInstructions(payload.Instructions)
+		}
 		digest := sha256.Sum256([]byte(payload.Instructions))
 		tag, err := tx.Exec(ctx, queryCommandsChangeinstructionsUpdateCurrentDraft, agentID, payload.Instructions, hex.EncodeToString(digest[:]), scope.actorID)
 		if err != nil {
@@ -1250,7 +1258,11 @@ func (repository *Repository) changeInstructions(ctx context.Context, tx pgx.Tx,
 		}
 		state := "VALID"
 		problems := []string{}
-		if len(strings.TrimSpace(content)) < 20 {
+		if !promptservice.HasTaskMessage(content) {
+			state = "INVALID"
+			problems = append(problems, "PROMPT_TASK_MESSAGE_REQUIRED")
+		}
+		if len(strings.TrimSpace(strings.ReplaceAll(content, "{{task_message}}", ""))) < 20 {
 			state = "INVALID"
 			problems = append(problems, "i18n:INSTRUCTIONS_TOO_SHORT")
 		}
@@ -1272,6 +1284,9 @@ func (repository *Repository) changeInstructions(ctx context.Context, tx pgx.Tx,
 		var draftRef, draftContent string
 		if err := tx.QueryRow(ctx, queryCommandsChangeinstructionsSelectCurrentDraft, agentID).Scan(&draftRef, &draftContent); err != nil {
 			return commandOutcome{}, errs.ErrNotFound
+		}
+		if !promptservice.HasTaskMessage(draftContent) {
+			return commandOutcome{}, errs.ErrInvalid
 		}
 		if err := repository.validateAgentPromptContextTx(ctx, tx, scope, payload.Ref, draftContent, false); err != nil {
 			return commandOutcome{}, err

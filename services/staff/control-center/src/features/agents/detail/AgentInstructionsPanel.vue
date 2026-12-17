@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TaskMessageHelp from "@/features/managed-configurations/TaskMessageHelp.vue";
 import { LoaderCircle, Save, ShieldCheck } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -226,6 +227,11 @@ onBeforeUnmount(stopPreview);
     />
     <div class="instructions-panel__workspace">
       <div class="instructions-panel__editor">
+        <TaskMessageHelp
+          :source="modelValue"
+          :disabled="!canEdit || busy"
+          @insert="emit('update:modelValue', $event)"
+        />
         <CodeEditorSurface
           ref="editor"
           :model-value="modelValue"

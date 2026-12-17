@@ -489,3 +489,31 @@ func TestPrelaunchRuntimeVariablesDoNotClaimFullMaterialization(t *testing.T) {
 		}
 	}
 }
+
+// TestTaskMessagePosition checks that user text is never evaluated and cannot enter history twice.
+// TestTaskMessagePosition проверяет отсутствие повторного исполнения или дублирования задания.
+func TestTaskMessagePosition(t *testing.T) {
+	for _, source := range []string{"", "{{/* task_message */}}", "{{if true}}{{task_message}}{{end}}", "{{task_message}}{{task_message}}", "{{task_message | printf \"%s\"}}", "{{task_message}}{{.task}}", `{{task_message}}{{slot "PURPOSE"}}`, `{{define "hidden"}}{{task_message}}{{end}}`, `{{"{{task_message}}"}}`} {
+		if HasTaskMessage(source) {
+			t.Fatalf("invalid task insertion accepted: %s", source)
+		}
+	}
+	snapshot := semanticFixture()
+	snapshot.TargetKind = TargetAgent
+	snapshot.Variables["task"] = "{{.project.name}}"
+	source := "Before {{ task_message }} after"
+	result, err := Materialize(source, snapshot)
+	if !HasTaskMessage(source) || err != nil || len(result.FullSections) < 3 || result.FullSections[1].Slot != SlotPurpose || result.FullSections[1].Content != "{{.project.name}}" || strings.Count(result.Prompt, "{{.project.name}}") != 1 || strings.Contains(result.SafePrompt, "{{.project.name}}") {
+		t.Fatalf("unexpected task insertion, error %v, diagnostics %v", err, result.Diagnostics)
+	}
+}
+
+// TestPrepareInstructions checks idempotent draft creation and preserved ambiguous references.
+// TestPrepareInstructions проверяет идемпотентность и сохранение неоднозначных ссылок для правки.
+func TestPrepareInstructions(t *testing.T) {
+	initial := "Hello {{.agent.name}}"
+	next := PrepareInstructions(initial)
+	if !HasTaskMessage(next) || next != PrepareInstructions(next) || PrepareInstructions("{{.task}}") != "{{.task}}" {
+		t.Fatal("invalid draft normalization")
+	}
+}
