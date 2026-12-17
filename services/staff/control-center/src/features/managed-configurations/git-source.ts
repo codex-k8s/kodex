@@ -6,6 +6,14 @@ import type {
 import { requestSignal } from "@/shared/api/client";
 import { etag, idempotencyKey, mutateWithRetry } from "@/shared/api/mutation";
 import { unwrap } from "@/shared/api/problem";
+import {
+  previewPackagePin,
+  validGitPackagePin,
+  validGitText,
+  validGitRef,
+  matchesPublishedPackage,
+  type GitPackagePin,
+} from "./git-package";
 
 export const gitSourceRecoveryKey = "kodex.configuration.git-source-attempts";
 export interface GitSourceAttempt {
@@ -17,20 +25,9 @@ export interface GitSourceAttempt {
   input?: IntegrationDefinitionGitSourceInput;
   previewRef?: string;
   previewCommit?: string;
+  packagePin?: GitPackagePin;
 }
 type RecoveryStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-function validRef(value: unknown): value is string {
-  return typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value);
-}
-function validText(value: unknown, max: number): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    new TextEncoder().encode(value).length <= max &&
-    !value.includes("\0") &&
-    !/[\r\n\\]/.test(value)
-  );
-}
 function validInput(
   value: unknown,
 ): value is IntegrationDefinitionGitSourceInput {
@@ -41,12 +38,12 @@ function validInput(
     Object.keys(input).sort().join(",") ===
       `connectionRef,contentFormat,expectedConnectionVersion,path${extra},refName,repositoryRef` &&
     (!input.previewOnly || /^[a-f0-9]{40}$/.test(input.refName ?? "")) &&
-    validRef(input.connectionRef) &&
+    validGitRef(input.connectionRef) &&
     Number.isSafeInteger(input.expectedConnectionVersion) &&
     (input.expectedConnectionVersion ?? 0) > 0 &&
-    validText(input.repositoryRef, 256) &&
-    validText(input.refName, 256) &&
-    validText(input.path, 512) &&
+    validGitText(input.repositoryRef, 256) &&
+    validGitText(input.refName, 256) &&
+    validGitText(input.path, 512) &&
     ["JSON", "YAML"].includes(input.contentFormat ?? "")
   );
 }
@@ -57,11 +54,13 @@ function validAttempt(value: unknown): value is GitSourceAttempt {
     attempt.action === "CONFIGURE"
       ? "action,configurationRef,input,key,kind,version"
       : attempt.action === "APPLY"
-        ? "action,configurationRef,key,kind,previewCommit,previewRef,version"
+        ? attempt.packagePin === undefined
+          ? "action,configurationRef,key,kind,previewCommit,previewRef,version"
+          : "action,configurationRef,key,kind,packagePin,previewCommit,previewRef,version"
         : "action,configurationRef,key,kind,version";
   return (
     Object.keys(attempt).sort().join(",") === keys &&
-    validRef(attempt.configurationRef) &&
+    validGitRef(attempt.configurationRef) &&
     Number.isSafeInteger(attempt.version) &&
     (attempt.version ?? 0) > 0 &&
     ["ROLE_IMAGE", "INTEGRATION_DEFINITION"].includes(attempt.kind ?? "") &&
@@ -74,8 +73,11 @@ function validAttempt(value: unknown): value is GitSourceAttempt {
       : attempt.action === "REFRESH" ||
         (attempt.action === "APPLY" &&
           attempt.kind === "INTEGRATION_DEFINITION" &&
-          validRef(attempt.previewRef) &&
+          validGitRef(attempt.previewRef) &&
           attempt.previewRef.startsWith("mcswork_") &&
+          (attempt.packagePin === undefined ||
+            (validGitPackagePin(attempt.packagePin) &&
+              attempt.packagePin.refName === attempt.previewCommit)) &&
           /^[a-f0-9]{40}$/.test(attempt.previewCommit ?? "")))
   );
 }
@@ -153,14 +155,9 @@ export function prepareGitSource(
 export function prepareGitSourceApply(
   configuration: ManagedConfiguration,
 ): GitSourceAttempt {
-  const source = configuration.gitSource;
-  const preview = source?.preview;
-  if (
-    !preview ||
-    configuration.managedBy !== "UI" ||
-    source.state !== "PREVIEW_READY" ||
-    source.previewConfigurationVersion !== configuration.version
-  )
+  const preview = configuration.gitSource?.preview;
+  const packagePin = previewPackagePin(configuration);
+  if (!preview || !packagePin)
     throw new Error("Git source preview is no longer current");
   const attempt: GitSourceAttempt = {
     configurationRef: configuration.ref,
@@ -170,6 +167,7 @@ export function prepareGitSourceApply(
     key: idempotencyKey(),
     previewRef: preview.ref,
     previewCommit: preview.commitSha,
+    packagePin,
   };
   if (configuration.kind !== attempt.kind || !validAttempt(attempt))
     throw new Error("Invalid Git source preview intent");
@@ -179,10 +177,31 @@ export function prepareGitSourceApply(
 export async function executeGitSource(
   attempt: GitSourceAttempt,
   signal: AbortSignal,
+  current?: ManagedConfiguration,
 ) {
   signal.throwIfAborted();
   if (!validAttempt(attempt))
     throw new Error("Invalid Git source mutation intent");
+  // Для сохранённого до обновления запроса старый ключ можно использовать
+  // только при наличии того же проверенного предпросмотра в текущей истории.
+  let pin = attempt.packagePin;
+  if (
+    attempt.action === "APPLY" &&
+    (!pin || current?.version === attempt.version)
+  ) {
+    if (
+      !current ||
+      current.ref !== attempt.configurationRef ||
+      current.version !== attempt.version ||
+      current.gitSource?.preview?.ref !== attempt.previewRef ||
+      current.gitSource?.preview?.commitSha !== attempt.previewCommit
+    )
+      throw new Error("Git source preview is no longer current");
+    const reviewed = previewPackagePin(current);
+    if (!reviewed || (pin && JSON.stringify(reviewed) !== JSON.stringify(pin)))
+      throw new Error("Git source preview is no longer current");
+    pin = reviewed;
+  }
   const data = (
     await mutateWithRetry(
       (headers) => {
@@ -216,17 +235,17 @@ export async function executeGitSource(
   const source = data.gitSource;
   const validTransition =
     attempt.action === "APPLY"
-      ? data.managedBy === "GIT" &&
-        source?.state === "READY" &&
-        source.acceptedCommitSha === attempt.previewCommit &&
-        !!source.acceptedRevisionRef &&
-        data.currentRevision?.ref === source.acceptedRevisionRef &&
-        data.currentRevision.state === "PUBLISHED"
+      ? !!pin &&
+        !!attempt.previewCommit &&
+        matchesPublishedPackage(data, pin, attempt.previewCommit)
       : attempt.input?.previewOnly
         ? data.managedBy === "UI" &&
           source?.state === "QUEUED" &&
           source.previewConfigurationVersion === data.version &&
-          source.refName === attempt.input.refName
+          source.refName === attempt.input.refName &&
+          source.connectionRef === attempt.input.connectionRef &&
+          source.repositoryRef === attempt.input.repositoryRef &&
+          source.path === attempt.input.path
         : data.managedBy === "GIT" && source?.state === "QUEUED";
   if (
     data.ref !== attempt.configurationRef ||

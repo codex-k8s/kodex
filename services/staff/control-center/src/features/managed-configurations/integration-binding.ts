@@ -8,6 +8,7 @@ import type {
 import { requestSignal } from "@/shared/api/client";
 import { unwrap } from "@/shared/api/problem";
 import { history, impact, rebind } from "./api";
+import { sameBindingSource } from "./git-package";
 
 export interface IntegrationConnectionBindingPlan {
   configuration: ManagedConfiguration;
@@ -38,7 +39,7 @@ export async function prepareIntegrationConnectionBinding(
     fresh.ref !== configuration.ref ||
     fresh.kind !== "INTEGRATION_DEFINITION" ||
     fresh.projectRef ||
-    fresh.managedBy !== "UI" ||
+    !sameBindingSource(configuration, fresh, revision) ||
     fresh.archived ||
     !positiveVersion(fresh.version) ||
     fresh.version !== configuration.version ||

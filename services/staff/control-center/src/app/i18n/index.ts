@@ -363,7 +363,14 @@ const ru = {
     risk: "Риск",
     resourceScope: "Область доступа",
     defaultApproval: "Согласование по умолчанию",
-    previewDigests: "Контрольные суммы",
+    externalPackages: "Пакеты из GitHub",
+    requiresGitHub: "Для этого пакета выберите подключение GitHub.",
+    packageHelp:
+      "Подставить репозиторий codex-k8s/kodex-integrations и путь к файлу. Выберите подключение GitHub и укажите проверенный коммит.",
+    expectedDigest: "Ожидаемая SHA-256 файла (необязательно)",
+    digestMismatch:
+      "Контрольные суммы не совпадают. Проверьте коммит и путь к файлу.",
+    digestMatch: "Контрольная сумма файла совпадает.",
     fileDigest: "Файл, SHA-256",
     revisionDigest: "Ревизия, SHA-256",
     acceptCurrent:
@@ -6342,7 +6349,13 @@ const en = {
     risk: "Risk",
     resourceScope: "Resource scope",
     defaultApproval: "Default approval",
-    previewDigests: "Checksums",
+    externalPackages: "Packages from GitHub",
+    requiresGitHub: "Select a GitHub connection for this package.",
+    packageHelp:
+      "Fill in the codex-k8s/kodex-integrations repository and file path. Select a GitHub connection and enter a reviewed commit.",
+    expectedDigest: "Expected file SHA-256 (optional)",
+    digestMismatch: "The checksums differ. Check the commit and file path.",
+    digestMatch: "The file checksum matches.",
     fileDigest: "File SHA-256",
     revisionDigest: "Revision SHA-256",
     acceptCurrent:

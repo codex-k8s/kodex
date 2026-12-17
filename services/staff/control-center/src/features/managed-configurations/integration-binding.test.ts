@@ -307,3 +307,69 @@ describe("перепривязка подключения между конфи�
     },
   );
 });
+
+describe("подключение опубликованного определения из Git", () => {
+  const commit = "a".repeat(40);
+  const source = {
+    ref: "source_fixture",
+    version: 3,
+    generation: 1,
+    state: "READY",
+    providerKey: "github",
+    connectionRef: "github_fixture",
+    repositoryRef: "codex-k8s/kodex-integrations",
+    path: "searxng/package.json",
+    refName: commit,
+    acceptedCommitSha: commit,
+    acceptedRevisionRef: revision.ref,
+    acceptedContentSha256: "b".repeat(64),
+  } as const;
+  const target: ManagedConfiguration = {
+    ...configuration,
+    managedBy: "GIT",
+    source: source.ref,
+    sourceRevision: commit,
+    currentRevision: revision,
+    gitSource: source,
+  };
+  function read(configuration: ManagedConfiguration) {
+    vi.mocked(api.history).mockResolvedValue({
+      configuration,
+      items: [revision],
+    } as never);
+  }
+  async function select() {
+    read(target);
+    return prepareIntegrationConnectionBinding(
+      target,
+      revision,
+      connection.ref,
+      connection.definitionKey,
+      new AbortController().signal,
+    );
+  }
+  it("привязывает разрешённое подключение без перевода исходника под управление UI", async () => {
+    const plan = await select();
+    await bindIntegrationConnection(plan, new AbortController().signal);
+    expect(api.rebind).toHaveBeenCalledExactlyOnceWith(
+      target,
+      revision,
+      plan.input,
+    );
+  });
+  it.each([
+    { acceptedContentSha256: "d".repeat(64) },
+    { acceptedRevisionRef: "other" },
+    { acceptedCommitSha: "d".repeat(40) },
+    { path: "crawl4ai/package.json" },
+    { generation: 2 },
+    { state: "SYNC_BLOCKED" as const },
+  ])("останавливает привязку после изменения источника %j", async (change) => {
+    const plan = await select();
+    read({ ...target, gitSource: { ...source, ...change } });
+    await expect(
+      bindIntegrationConnection(plan, new AbortController().signal),
+    ).rejects.toThrow("target changed");
+    expect(api.rebind).not.toHaveBeenCalled();
+  });
+});

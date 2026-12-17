@@ -10,6 +10,7 @@ import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import GitSourcePreview from "./GitSourcePreview.vue";
+import { previewPackagePin } from "./git-package";
 import type { AsyncEntityOption } from "@/shared/ui/async-entity-picker";
 import {
   executeGitSource,
@@ -41,6 +42,26 @@ const refName = ref("");
 const path = ref("");
 const format = ref<"JSON" | "YAML">("YAML");
 const source = computed(() => props.configuration.gitSource);
+const packageRepository = "codex-k8s/kodex-integrations";
+const packagePaths = [
+  { title: "SearXNG", path: "searxng/package.json" },
+  { title: "Crawl4AI", path: "crawl4ai/package.json" },
+] as const;
+const presetPath = ref<string>();
+const selectedGitHubPackage = computed(
+  () =>
+    usesPreview.value &&
+    repository.value === packageRepository &&
+    path.value === presetPath.value,
+);
+function selectPackage(packagePath: string): void {
+  if (!usesPreview.value || locked.value || props.disabled) return;
+  repository.value = packageRepository;
+  presetPath.value = packagePath;
+  path.value = packagePath;
+  format.value = "JSON";
+  refName.value = "";
+}
 const connection = ref<IntegrationConnection>();
 const readingConnection = ref(false);
 const providerLabel = computed(() => {
@@ -140,7 +161,9 @@ async function connections(
       const provider = item.definitionKey;
       const supported = provider === "github" || provider === "gitlab";
       let disabledReason: string | undefined;
-      if (!supported) {
+      if (selectedGitHubPackage.value && provider !== "github") {
+        disabledReason = t("gitSource.requiresGitHub");
+      } else if (!supported) {
         disabledReason = t("gitSource.providerOnly");
       } else if (
         usesPreview.value &&
@@ -188,6 +211,11 @@ async function run(
           controller.signal,
         );
         if (controller.signal.aborted) return;
+        if (
+          selectedGitHubPackage.value &&
+          connection.definitionKey !== "github"
+        )
+          throw new Error("Package requires a GitHub connection");
         attempt = prepareGitSource(props.configuration, {
           connectionRef: connection.ref,
           expectedConnectionVersion: connection.version,
@@ -205,7 +233,7 @@ async function run(
       rememberGitSource(attempt, sessionStorage);
       pending.value = attempt;
     }
-    await executeGitSource(attempt, controller.signal);
+    await executeGitSource(attempt, controller.signal, props.configuration);
     if (controller.signal.aborted) return;
     forgetGitSource(attempt, sessionStorage);
     pending.value = undefined;
@@ -299,8 +327,9 @@ async function run(
     </dl>
     <GitSourcePreview
       v-if="source?.preview"
+      :key="source.preview.ref"
       :preview="source.preview"
-      :stale="source.previewConfigurationVersion !== configuration.version"
+      :stale="!previewPackagePin(configuration)"
       :disabled="locked || !!disabled"
       @apply="run('apply')"
     />
@@ -362,15 +391,41 @@ async function run(
           }}
         </p>
         <ProblemNotice v-if="problem" :problem="problem" />
+        <fieldset v-if="usesPreview" :disabled="locked || disabled">
+          <legend>{{ t("gitSource.externalPackages") }}</legend>
+          <div class="git-source-panel__actions">
+            <button
+              type="button"
+              class="button"
+              v-for="item in packagePaths"
+              :key="item.path"
+              @click="selectPackage(item.path)"
+            >
+              {{ item.title }}
+            </button>
+          </div>
+          <small>{{ t("gitSource.packageHelp") }}</small>
+        </fieldset>
         <AsyncEntityPicker
           :model-value="selected?.ref"
           :selected="selected"
           :load-page="connections"
+          :context-key="selectedGitHubPackage ? packageRepository : 'git'"
           :trigger-label="t('gitSource.connection')"
           :disabled="locked"
           @select="selected = $event"
           @update:model-value="!$event && (selected = undefined)"
         />
+        <p
+          v-if="
+            selectedGitHubPackage &&
+            selected &&
+            selected.description !== 'GitHub'
+          "
+          role="status"
+        >
+          {{ t("gitSource.requiresGitHub") }}
+        </p>
         <label
           >{{ t("gitSource.repository")
           }}<input
@@ -423,7 +478,13 @@ async function run(
         <button
           type="submit"
           class="button button--primary"
-          :disabled="locked || disabled || !selected || !previewCommitValid"
+          :disabled="
+            locked ||
+            disabled ||
+            !selected ||
+            !previewCommitValid ||
+            (selectedGitHubPackage && selected.description !== 'GitHub')
+          "
         >
           {{ configureLabel }}
         </button>
@@ -469,6 +530,15 @@ async function run(
   display: grid;
   gap: 0.75rem;
   min-width: 0;
+}
+.git-source-panel__form fieldset {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 0.5rem;
+}
+.git-source-panel__form fieldset .git-source-panel__actions {
+  justify-self: start;
 }
 .git-source-panel__form input,
 .git-source-panel__form select {
