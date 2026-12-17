@@ -29,7 +29,7 @@ import { loadVfsPage, vfsEntityRoute } from "./vfs";
 import {
   parseVfsTrail,
   resultFolderLabel,
-  type VfsFolderLocation,
+  type EmbeddedVfsLocation,
   vfsKinds as availableKinds,
   vfsLifecycleStates as availableStates,
 } from "./vfs-location";
@@ -49,15 +49,16 @@ const serverMessage = useServerMessage();
 const russian = computed(() => locale.value.toLowerCase().startsWith("ru"));
 const props = defineProps<{
   projectRef?: string;
-  embeddedTrail?: VfsFolderLocation[];
+  embeddedLocation?: EmbeddedVfsLocation;
 }>();
 const emit = defineEmits<{
-  openArtifact: [ref: string, trail: VfsFolderLocation[]];
+  openArtifact: [ref: string];
+  "update:embeddedLocation": [location: EmbeddedVfsLocation];
 }>();
 const route = useRoute();
 const router = useRouter();
 const fieldId = useId();
-const initialQuery: typeof route.query = props.embeddedTrail ? {} : route.query;
+const initialQuery = props.embeddedLocation ?? route.query;
 const lifecycleState = ref<
   NonNullable<SearchVfsData["query"]["lifecycleState"]>
 >(availableStates.find((state) => state === initialQuery.vfsState) ?? "ACTIVE");
@@ -193,9 +194,9 @@ async function download(node: VfsNode): Promise<void> {
   }
 }
 const folders = ref(
-  props.embeddedTrail
-    ? [...props.embeddedTrail]
-    : parseVfsTrail(initialQuery.vfsTrail),
+  props.embeddedLocation
+    ? [...props.embeddedLocation.trail]
+    : parseVfsTrail(route.query.vfsTrail),
 );
 const path = computed(() => folders.value.at(-1)?.path ?? "/projects");
 const trail = ref<HTMLElement>();
@@ -422,7 +423,18 @@ useCursorInfiniteScroll({
 watch(
   [folders, query, lifecycleState, kinds, selected],
   () => {
-    if (props.embeddedTrail) return;
+    const filters = {
+      vfsQuery: query.value || undefined,
+      vfsState: lifecycleState.value,
+      vfsKinds: kinds.value.join(",") || undefined,
+    };
+    if (props.embeddedLocation) {
+      emit("update:embeddedLocation", {
+        trail: [...folders.value],
+        ...filters,
+      });
+      return;
+    }
     void router.replace({
       query: {
         ...route.query,
@@ -434,9 +446,7 @@ watch(
         vfsTrail: folders.value.length
           ? JSON.stringify(folders.value)
           : undefined,
-        vfsQuery: query.value || undefined,
-        vfsState: lifecycleState.value,
-        vfsKinds: kinds.value.join(",") || undefined,
+        ...filters,
       },
     });
   },
@@ -800,19 +810,19 @@ onBeforeUnmount(() => {
         </button>
         <button
           v-if="
-            embeddedTrail &&
+            embeddedLocation &&
             selected.resourceKind === 'ARTIFACT' &&
             selected.lifecycleState === 'ACTIVE' &&
             selected.projectRef === projectRef
           "
           class="button button--secondary"
           type="button"
-          @click="emit('openArtifact', selected.entityRef, [...folders])"
+          @click="emit('openArtifact', selected.entityRef)"
         >
           {{ $t("vfs.entity") }}
         </button>
         <RouterLink
-          v-else-if="!embeddedTrail && entityRoute"
+          v-else-if="!embeddedLocation && entityRoute"
           class="button button--secondary"
           :to="entityLocation ?? entityRoute"
           ><ExternalLink :size="18" />{{ $t("vfs.entity") }}</RouterLink

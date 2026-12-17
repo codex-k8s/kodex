@@ -3,6 +3,15 @@ export interface VfsFolderLocation {
   name: string;
 }
 
+// Для возврата в модальном окне сохраняем только область поиска и фильтры.
+// При повторном открытии узлы, состояние доступа и действия читает сервер.
+export interface EmbeddedVfsLocation {
+  trail: VfsFolderLocation[];
+  vfsQuery?: string;
+  vfsState?: (typeof vfsLifecycleStates)[number];
+  vfsKinds?: string;
+}
+
 export function parseVfsTrail(value: unknown): VfsFolderLocation[] {
   if (typeof value !== "string" || value.length > 8192) return [];
   try {

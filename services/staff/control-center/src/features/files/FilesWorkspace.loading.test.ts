@@ -239,41 +239,51 @@ describe("FilesWorkspace initial loading and retry", () => {
     },
   );
 
-  it("показывает настоящую карточку результата, даже если текущий раздел списка пуст", async () => {
-    const result = {
-      ...artifact,
-      source: "AGENT_RESULT" as const,
-      nextActions: ["DOWNLOAD"] as Artifact["nextActions"],
-    };
-    platform.artifacts[artifact.ref] = result;
-    platform.readArtifact.mockResolvedValue(result);
-    platform.realtimeSnapshot.mockReturnValue({ scopeKey: "prj_fixture" });
-    const app = createSSRApp(FilesWorkspace, {
-      projectRef: "prj_fixture",
-      mode: "ACTIVE",
-      initialArtifactRef: artifact.ref,
-    });
-    app.use(
-      createI18n({
-        legacy: false,
-        locale: "ru",
-        messages: { ru: {} },
-        missingWarn: false,
-        fallbackWarn: false,
-      }),
-    );
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [{ path: "/:pathMatch(.*)*", component: { render: () => null } }],
-    });
-    app.use(router);
-    await router.push("/projects/prj_fixture/files");
-    await router.isReady();
-    const html = await renderToString(app);
-    expect(html).toContain('class="file-details"');
-    expect(html).toContain(result.fileName);
-    expect(html).not.toContain("files.emptyTitle");
-  });
+  it.each([false, true])(
+    "показывает карточку даже при пустом списке и включает её в обход по Tab внутри окна чата (embedded=%s)",
+    async (embedded) => {
+      const result = {
+        ...artifact,
+        source: "AGENT_RESULT" as const,
+        nextActions: ["DOWNLOAD"] as Artifact["nextActions"],
+      };
+      platform.artifacts[artifact.ref] = result;
+      platform.readArtifact.mockResolvedValue(result);
+      platform.realtimeSnapshot.mockReturnValue({ scopeKey: "prj_fixture" });
+      const app = createSSRApp(FilesWorkspace, {
+        projectRef: "prj_fixture",
+        mode: "ACTIVE",
+        initialArtifactRef: artifact.ref,
+        embedded,
+      });
+      app.use(
+        createI18n({
+          legacy: false,
+          locale: "ru",
+          messages: { ru: {} },
+          missingWarn: false,
+          fallbackWarn: false,
+        }),
+      );
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          { path: "/:pathMatch(.*)*", component: { render: () => null } },
+        ],
+      });
+      app.use(router);
+      await router.push("/projects/prj_fixture/files");
+      await router.isReady();
+      const html = await renderToString(app);
+      expect(html).toMatch(
+        new RegExp(
+          `<aside[^>]*tabindex="${embedded ? 0 : -1}"[^>]*class="file-details"`,
+        ),
+      );
+      expect(html).toContain(result.fileName);
+      expect(html).not.toContain("files.emptyTitle");
+    },
+  );
 
   it.each([
     { embedded: true, editing: false, expected: 1 },

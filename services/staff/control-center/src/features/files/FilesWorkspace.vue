@@ -1796,7 +1796,7 @@ onBeforeUnmount(() => {
         <aside
           v-if="selectedArtifact"
           ref="fileDetails"
-          tabindex="-1"
+          :tabindex="embedded ? 0 : -1"
           class="file-details"
           :aria-label="$t('files.details')"
         >
