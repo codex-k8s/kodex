@@ -173,8 +173,8 @@ watch(
         }}
         {{
           ru
-            ? "Пределы в коде относятся к этой версии приложения. Если сервер не сообщает значение, указано только имя параметра."
-            : "Code limits refer to this release. Deployment settings without a server reading show only the parameter name."
+            ? "Пределы в коде относятся к этой версии приложения. Значения из базового манифеста приведены для справки. Фактические настройки можно сверить в ConfigMap указанного компонента."
+            : "Code limits refer to this release. Base manifest values are provided for reference. Check the component’s ConfigMap for deployed settings."
         }}
       </p>
       <div v-if="!environment" class="timeout-picker">
