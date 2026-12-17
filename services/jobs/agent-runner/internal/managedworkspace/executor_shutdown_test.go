@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -71,6 +72,45 @@ func TestExecutorDrainRetainsOnlySameBindingQuiesce(t *testing.T) {
 	}
 	if executorTestRequest(t, handler, request).Code != http.StatusConflict || acknowledged != 1 || cleaned != 1 {
 		t.Fatal("closed or unknown executor operation was replayed")
+	}
+}
+
+// TestExecutorQuiesceResponseEndsAfterAcknowledgement verifies that an HTTP/1.1 client
+// reading to EOF cannot close the socket before a flushed acknowledgement is registered.
+// TestExecutorQuiesceResponseEndsAfterAcknowledgement проверяет, что клиент HTTP/1.1,
+// читающий ответ до конца, не закроет сокет до регистрации отправленного подтверждения.
+func TestExecutorQuiesceResponseEndsAfterAcknowledgement(t *testing.T) {
+	executor := &commandExecutor{cleanup: func() error { return nil }}
+	acknowledged := make(chan struct{})
+	server := httptest.NewServer(executorHTTPHandler(t.Context(), executor, func() { close(acknowledged) }))
+	defer server.Close()
+	raw, err := json.Marshal(ExecutorRequest{Action: "QUIESCE", Binding: strings.Repeat("a", 64)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/execute", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	var result CommandResult
+	if err != nil || response.StatusCode != http.StatusOK || json.Unmarshal(body, &result) != nil || result.Status != "QUIESCENT" {
+		t.Fatal("missing quiescence response")
+	}
+	if response.ContentLength != -1 || len(response.TransferEncoding) != 1 || response.TransferEncoding[0] != "chunked" {
+		t.Fatal("quiescence response can finish before the handler returns")
+	}
+	select {
+	case <-acknowledged:
+	default:
+		t.Fatal("quiescence response finished before acknowledgement")
 	}
 }
 

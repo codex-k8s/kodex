@@ -236,7 +236,13 @@ func executorHTTPHandler(lifecycle context.Context, executor *commandExecutor, a
 		}
 		body = append(body, '\n')
 		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		// Defer the final HTTP/1.1 chunk until the handler returns. A fixed length lets
+		// a fast reader close the socket between a successful flush and acknowledgement.
+		// Для QUIESCE последний блок HTTP/1.1 отправляется при выходе из обработчика.
+		// При фиксированной длине клиент может закрыть сокет между Flush и подтверждением.
+		if request.Action != "QUIESCE" {
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		}
 		if count, err := w.Write(body); err != nil || count != len(body) {
 			return
 		}
