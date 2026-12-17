@@ -198,3 +198,24 @@ func TestInspectOpenDocument(t *testing.T) {
 		}
 	}
 }
+
+// TestOpaqueOutputs keeps opaque downloads distinct from failed parser checks and quarantine.
+// TestOpaqueOutputs отличает скачивание двоичного результата от отказа проверки и карантина.
+func TestOpaqueOutputs(t *testing.T) {
+	raw := []byte{0xff, 0, 1}
+	for _, tc := range []struct {
+		name string
+		data []byte
+		want string
+	}{
+		{"sample.bin", raw, ScanClean}, {"sample.txt", raw, ScanFailed}, {"sample.json", raw, ScanFailed}, {"sample.docx", raw, ScanFailed}, {"sample.svg", raw, ScanQuarantined}, {"sample.bin", []byte("MZexample"), ScanQuarantined}, {"sample.bin", []byte("PK\x03\x04"), ScanQuarantined},
+	} {
+		v := InspectOutput(tc.name, "application/octet-stream", tc.data)
+		if v.ScanState != tc.want || v.PreviewState == PreviewAvailable || tc.want == ScanClean && v.MediaType != "application/octet-stream" {
+			t.Fatal(tc.name, v)
+		}
+	}
+	if Inspect("sample.bin", "application/octet-stream", raw).ScanState == ScanClean {
+		t.Fatal("upload policy changed")
+	}
+}

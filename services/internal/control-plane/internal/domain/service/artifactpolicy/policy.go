@@ -422,3 +422,23 @@ func officeMediaType(contentTypes []byte) string {
 		return ""
 	}
 }
+
+// InspectOutput admits opaque runner results for download only, subject to the separate
+// antivirus policy. It preserves quarantine and validation failures for recognized formats.
+// InspectOutput допускает двоичные результаты неизвестного формата только для скачивания
+// с отдельной проверкой антивируса. Карантин и отказы известных форматов сохраняются.
+func InspectOutput(name, declared string, body []byte) Verdict {
+	v := Inspect(name, declared, body)
+	if v.ScanState != ScanFailed || v.MediaType != "text/plain" || v.PreviewState != PreviewUnavailable {
+		return v
+	}
+	ext := strings.ToLower(filepath.Ext(name))
+	switch ext {
+	case ".txt", ".log", ".json", ".md", ".csv", ".markdown", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".ods", ".odt", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".zip", ".svg", ".html", ".htm", ".xhtml":
+		return v
+	}
+	if strings.HasPrefix(canonicalFallback(declared), "text/") || bytes.HasPrefix(body, []byte("PK")) {
+		return v
+	}
+	return Verdict{MediaType: "application/octet-stream", ScanState: ScanClean, PreviewState: PreviewUnavailable}
+}

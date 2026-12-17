@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -16,6 +18,12 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/jackc/pgx/v5"
 )
+
+// runtimeArtifactLimitsSQL resolves output quotas only for the locked attempt and its tenant.
+// runtimeArtifactLimitsSQL читает квоты результатов закреплённой попытки её организации.
+//
+//go:embed sql/runtime_artifact_limits.sql
+var runtimeArtifactLimitsSQL string
 
 // prepareCommandObjects serializes completion receipt reads with the owner transaction before
 // requiring an active lease; fresh artifact admission stays exact and ObjectStore writes stay outside tx.
@@ -98,6 +106,26 @@ func (repository *Repository) prepareCommandObjects(ctx context.Context, scope s
 		// публиковать новые objects; исходная валидация bytes сохраняется.
 		return nil, validateUnpreparedCompletionArtifacts(payload.Artifacts)
 	}
+	var rawLimits []byte
+	if err := tx.QueryRow(ctx, runtimeArtifactLimitsSQL, scope.organizationID, lease["runtimeRevisionID"], lease["runID"], lease["nodeID"], lease["generation"]).Scan(&rawLimits); err != nil {
+		return nil, errs.ErrUnavailable
+	}
+	var limits *runtimecontract.RuntimeWorkspaceLimits
+	if json.Unmarshal(rawLimits, &limits) != nil {
+		return nil, errs.ErrUnavailable
+	}
+	if limits != nil {
+		if len(payload.Artifacts) > runtimecontract.MaximumCompletionFiles {
+			return nil, errs.ErrInvalid
+		}
+		files := make([]runtimecontract.RunnerArtifact, len(payload.Artifacts))
+		for i, a := range payload.Artifacts {
+			files[i] = runtimecontract.RunnerArtifact{FileName: a.FileName, Content: a.Content}
+		}
+		if limits.ValidateResults(files) != nil {
+			return nil, errs.ErrInvalid
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, errs.ErrConflict
 	}
@@ -123,7 +151,7 @@ func (repository *Repository) prepareCommandObjects(ctx context.Context, scope s
 			repository.cleanupPreparedObjects(ctx, prepared, false)
 			return nil, errs.ErrInvalid
 		}
-		verdict := artifactpolicy.Inspect(artifact.FileName, artifact.MediaType, artifact.Content)
+		verdict := artifactpolicy.InspectOutput(artifact.FileName, artifact.MediaType, artifact.Content)
 		if verdict.ScanState != artifactpolicy.ScanClean {
 			repository.cleanupPreparedObjects(ctx, prepared, false)
 			return nil, errs.ErrInvalid
@@ -179,7 +207,7 @@ func validateUnpreparedCompletionArtifacts(artifacts []command.CompletedArtifact
 		total += artifact.SizeBytes
 		digest := sha256.Sum256(artifact.Content)
 		if total > runtimecontract.MaximumCompletionBytes || !strings.EqualFold(strings.TrimSpace(artifact.SHA256), hex.EncodeToString(digest[:])) ||
-			artifactpolicy.Inspect(artifact.FileName, artifact.MediaType, artifact.Content).ScanState != artifactpolicy.ScanClean {
+			artifactpolicy.InspectOutput(artifact.FileName, artifact.MediaType, artifact.Content).ScanState != artifactpolicy.ScanClean {
 			return errs.ErrInvalid
 		}
 	}
