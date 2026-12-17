@@ -237,7 +237,7 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		execute(command.ObserveWorkspace, observer, "documents-released", released)
 		claimer := sessionArchivePrincipal(t, ctx, repository, "platform.session-archive.tasks.claim")
 		testWorkspaceCheckpointOwner(t, ctx, repository, service, pool, owner, claimer, binding, run.Ref, "SUCCEEDED")
-		testWorkspaceRestoreOwner(t, ctx, repository, service, pool, owner, worker, observer, binding, payload, target, execute, preMain == "restored-changed")
+		testWorkspaceRestoreOwner(t, ctx, repository, service, pool, owner, worker, observer, binding, payload, target, execute, preMain)
 		return
 	}
 	if preMain == "expired-before-checkpoint" {
@@ -255,7 +255,7 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		testWorkspaceCheckpointOwner(t, ctx, repository, service, pool, owner, claimer, binding, run.Ref, "FAILED")
 		if existingCompletion != nil && !t.Failed() {
 			t.Run("retry_claims_new_runtime_revision_after_marked_release", func(t *testing.T) {
-				testWorkspaceRestoreOwner(t, ctx, repository, service, pool, owner, worker, observer, binding, payload, target, execute, false)
+				testWorkspaceRestoreOwner(t, ctx, repository, service, pool, owner, worker, observer, binding, payload, target, execute, "")
 			})
 		}
 		return
@@ -376,7 +376,7 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 	}
 	if restoreProfile && !t.Failed() {
 		if !t.Run("restore_owner_generation", func(t *testing.T) {
-			testWorkspaceRestoreOwner(t, ctx, repository, service, pool, owner, worker, observer, binding, payload, target, execute, false)
+			testWorkspaceRestoreOwner(t, ctx, repository, service, pool, owner, worker, observer, binding, payload, target, execute, "")
 		}) {
 			return
 		}

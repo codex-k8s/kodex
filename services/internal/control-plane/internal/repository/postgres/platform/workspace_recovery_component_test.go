@@ -153,5 +153,5 @@ func testExpiredWorkspaceWriter(t *testing.T, ctx context.Context, repository *R
 		}
 		return result
 	}
-	testWorkspaceRestoreOwner(t, ctx, repository, service, pool, owner, worker, observer, binding, input, run.Target, retry, false)
+	testWorkspaceRestoreOwner(t, ctx, repository, service, pool, owner, worker, observer, binding, input, run.Target, retry, "")
 }
