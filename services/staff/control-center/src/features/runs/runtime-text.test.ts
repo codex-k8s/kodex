@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   presentRuntimeText,
+  activeProgressKey,
+  preparationProgressKey,
   runtimeProgressKey,
   runNodeProgressFallbackKey,
 } from "@/features/runs/runtime-text";
@@ -89,5 +91,32 @@ describe("presentRuntimeText", () => {
         "FINAL_MESSAGE",
       ),
     ).toBe("Готово");
+  });
+});
+
+describe("Индикация активного шага", () => {
+  it("показывает причину очереди и подготовку до начала работы", () => {
+    for (const code of [
+      "RUNTIME_WAITING_MEMORY",
+      "RUNTIME_PREPARING_IMAGES",
+      "WORKLOAD_STARTING",
+      "WORKLOAD_PREPARING_WORKSPACE",
+    ]) {
+      expect(
+        activeProgressKey({
+          state: "QUEUED",
+          preparationKey: preparationProgressKey("i18n:" + code),
+        }),
+      ).toBe("serverMessages." + code);
+    }
+    expect(activeProgressKey({ state: "QUEUED" })).toBe("states.QUEUED");
+    expect(activeProgressKey({ state: "CLAIMED" })).toBe("states.CLAIMED");
+    expect(preparationProgressKey("i18n:ARBITRARY_STATUS")).toBeUndefined();
+    expect(
+      activeProgressKey({
+        state: "RUNNING",
+        serviceProgressCode: "MODEL_REQUEST_RUNNING",
+      }),
+    ).toBe("runs.runtimeProgress.modelRequestRunning");
   });
 });

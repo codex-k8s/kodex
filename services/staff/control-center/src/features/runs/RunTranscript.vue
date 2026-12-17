@@ -52,6 +52,7 @@ import {
 } from "@/features/runs/run-activity";
 import {
   presentRuntimeText,
+  activeProgressKey,
   runtimeProgressKey,
 } from "@/features/runs/runtime-text";
 import type {
@@ -1073,11 +1074,7 @@ function time(value: string): string {
                       class="run-transcript__work"
                       role="status"
                     >
-                      {{
-                        $t(
-                          runtimeProgressKey(item.serviceProgressCode) ??
-                            "runs.workIndicator",
-                        )
+                      {{ $t(activeProgressKey(item))
                       }}<span class="run-transcript__dots" aria-hidden="true"
                         ><i /><i /><i
                       /></span>

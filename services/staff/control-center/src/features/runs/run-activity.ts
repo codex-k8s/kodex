@@ -1,3 +1,4 @@
+import { preparationProgressKey } from "./runtime-text";
 import { validModelMeasurement } from "@/shared/api/model-measurement";
 import type {
   Artifact,
@@ -46,6 +47,7 @@ export interface RunActivityItem {
   revision?: number;
   historical: boolean;
   eventType?: RunEvent["type"];
+  preparationKey?: string;
   serviceProgressCode?:
     | "WORKLOAD_SCHEDULED"
     | "MODEL_REQUEST_RUNNING"
@@ -529,6 +531,14 @@ export function buildRunTranscriptItems(
       revision,
       historical: !scope,
       eventType: event.type,
+      preparationKey:
+        !event.message &&
+        !tool &&
+        !event.artifact &&
+        serviceProgressEvents.has(event.type)
+          ? (preparationProgressKey(event.summary) ??
+            preparationProgressKey(event.progress))
+          : undefined,
       serviceProgressCode:
         transcriptServiceProgressCode(event.summary) ??
         transcriptServiceProgressCode(event.progress),

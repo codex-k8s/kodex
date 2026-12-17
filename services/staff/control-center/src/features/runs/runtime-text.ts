@@ -1,3 +1,4 @@
+import type { serverTokenTranslations } from "@/shared/ui/server-message-catalog";
 import type {
   RunEvent,
   RunNode,
@@ -30,6 +31,43 @@ const conversationalMessageKinds = new Set<RunEvent["messageKind"]>([
   "INTERMEDIATE_MESSAGE",
   "FINAL_MESSAGE",
 ]);
+
+const preparationCodes = [
+  "RUNTIME_WAITING_SCHEDULER",
+  "WORKLOAD_WAITING_SCHEDULER",
+  "WORKLOAD_WAITING_REGISTRY",
+  "WORKLOAD_PREPARING_WORKSPACE",
+  "RUNTIME_WAITING_NODES",
+  "RUNTIME_WAITING_CPU",
+  "RUNTIME_WAITING_MEMORY",
+  "RUNTIME_WAITING_DISK",
+  "RUNTIME_WAITING_SLOTS",
+  "RUNTIME_WAITING_CAPACITY",
+  "RUNTIME_REQUEST_EXCEEDS_CAPACITY",
+  "RUNTIME_PREPARING_IMAGES",
+  "WORKLOAD_STARTING",
+] as const satisfies readonly (keyof typeof serverTokenTranslations)[];
+
+export function preparationProgressKey(value?: string): string | undefined {
+  const code = value?.trim().replace(/^i18n:/, "");
+  return code && preparationCodes.some((item) => item === code)
+    ? `serverMessages.${code}`
+    : undefined;
+}
+
+export function activeProgressKey(item: {
+  state?: string;
+  preparationKey?: string;
+  serviceProgressCode?: string;
+}): string {
+  return (
+    item.preparationKey ??
+    runtimeProgressKey(item.serviceProgressCode) ??
+    (item.state === "QUEUED" || item.state === "CLAIMED"
+      ? `states.${item.state}`
+      : "runs.workIndicator")
+  );
+}
 
 export function runtimeProgressKey(
   value: string | undefined,
