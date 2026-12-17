@@ -1,8 +1,18 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import WorkspaceResultSummary from "./WorkspaceResultSummary.vue";
 import WorkspacePackageHelp from "./WorkspacePackageHelp.vue";
-import type { RuntimeEnvironmentPolicy } from "@/shared/api/generated/openapi/types.gen";
-defineProps<{ policy: RuntimeEnvironmentPolicy; commandsOnly?: boolean }>();
+import type { RuntimeEnvironmentSet } from "@/shared/api/generated/openapi/types.gen";
+const props = defineProps<{
+  version: RuntimeEnvironmentSet["currentVersion"];
+  commandsOnly?: boolean;
+}>();
+const policy = computed(() => props.version.policy);
+const noPrograms = computed(
+  () =>
+    (policy.value.resources.workspaceCommands?.mode ?? "CORPORATE") ===
+      "CORPORATE" && props.version.tools.length === 0,
+);
 </script>
 <template>
   <div>
@@ -16,7 +26,11 @@ defineProps<{ policy: RuntimeEnvironmentPolicy; commandsOnly?: boolean }>();
       <code v-if="policy.resources.workspaceCommands?.mode === 'DENYLIST'">{{
         policy.resources.workspaceCommands.deniedCommands?.join(", ")
       }}</code>
-      <WorkspacePackageHelp />
+      <p v-if="noPrograms" role="note">
+        <strong>{{ $t("runtime.noDirectCommands") }}</strong>
+        {{ $t("runtime.directCommandsSetup") }}
+      </p>
+      <WorkspacePackageHelp v-else />
     </dd>
     <dd v-else>{{ $t("runtime.managedWorkspaceOff") }}</dd>
   </div>
@@ -31,6 +45,10 @@ defineProps<{ policy: RuntimeEnvironmentPolicy; commandsOnly?: boolean }>();
 dd,
 code {
   overflow-wrap: anywhere;
+}
+p {
+  margin: 6px 0 0;
+  color: var(--text);
 }
 code {
   display: block;

@@ -2221,6 +2221,9 @@ const ru = {
       optional: "Без квоты",
     },
     commandMode: "Прямой запуск команд",
+    noDirectCommands: "Запуск программ отключён.",
+    directCommandsSetup:
+      "Для создания XLSX и PDF выберите программу в разделе «Образ и инструменты». Опубликуйте версию и назначьте её сотруднику. Права на файлы и интеграции задаются отдельно.",
     commandModes: {
       CORPORATE: "Корпоративный · только выбранные программы",
       YOLO: "Свободный (YOLO)",
@@ -8438,6 +8441,9 @@ const en = {
       optional: "No quota",
     },
     commandMode: "Direct command execution",
+    noDirectCommands: "Program execution is disabled.",
+    directCommandsSetup:
+      "To create XLSX and PDF files, select an appropriate program under Image and tools and assign the published environment version. File and integration access is configured separately.",
     commandModes: {
       CORPORATE: "Corporate · selected programs only",
       YOLO: "Unrestricted (YOLO)",

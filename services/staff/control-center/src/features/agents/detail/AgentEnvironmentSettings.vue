@@ -28,7 +28,10 @@ const limits = computed(() => policy.value.resources.workspaceLimits);
           }}
         </dd>
       </div>
-      <WorkspaceCommandSummary :policy="policy" commands-only />
+      <WorkspaceCommandSummary
+        :version="environment.currentVersion"
+        commands-only
+      />
       <div>
         <dt>{{ $t("runtime.webAccessMode") }}</dt>
         <dd>
@@ -58,6 +61,9 @@ const limits = computed(() => policy.value.resources.workspaceLimits);
 </template>
 
 <style scoped>
+.agent-settings {
+  container-type: inline-size;
+}
 .agent-settings,
 .agent-settings dl {
   display: grid;
@@ -80,5 +86,11 @@ const limits = computed(() => policy.value.resources.workspaceLimits);
 .agent-settings p {
   margin: 0;
   font-size: 0.82rem;
+}
+@container (max-width: 380px) {
+  .agent-settings :deep(dl > div) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
 }
 </style>

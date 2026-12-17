@@ -387,6 +387,40 @@ describe("Режим команд и сроки закреплённой и вы
     expect(await render()).not.toContain("Срок хода может истечь");
   });
 
+  it("объясняет недоступность команд только при пустом списке в корпоративном режиме", async () => {
+    const item = environment("env_pinned", [], 1);
+    const { policy, tools } = item.currentVersion;
+    const render = async () => {
+      const app = createSSRApp(AgentEnvironmentSettings, { environment: item });
+      app.use(i18n);
+      return renderToString(app);
+    };
+    const disabled = "Запуск программ отключён";
+    policy.managedWorkspace = false;
+    expect(await render()).not.toContain(disabled);
+    policy.managedWorkspace = true;
+    delete policy.resources.workspaceCommands;
+    const empty = await render();
+    expect(empty).toContain(disabled);
+    expect(empty).toContain("XLSX");
+    expect(empty).toContain("Образ и инструменты");
+    expect(empty).not.toContain("Пакеты Python и Node.js");
+    policy.resources.workspaceCommands = { mode: "CORPORATE" };
+    expect(await render()).toContain(disabled);
+    tools.push({
+      name: "Подсчёт",
+      command: "wc",
+      description: "",
+      usageHint: "",
+    });
+    expect(await render()).not.toContain(disabled);
+    tools.pop();
+    for (const mode of ["YOLO", "DENYLIST"] as const) {
+      policy.resources.workspaceCommands = { mode };
+      expect(await render()).not.toContain(disabled);
+    }
+  });
+
   it("различает режимы, квоты и источники значений до привязки", async () => {
     const earlier = environment("env_pinned", [], 1);
     earlier.currentVersion.policy.managedWorkspace = true;

@@ -1882,9 +1882,11 @@ onBeforeUnmount(() => {
                       "
                     />
                   </div>
-                  <template v-if="publishedPolicy">
+                  <template v-if="current && publishedPolicy">
                     <dl class="policy-summary">
-                      <WorkspaceCommandSummary :policy="publishedPolicy" />
+                      <WorkspaceCommandSummary
+                        :version="current.currentVersion"
+                      />
                       <div>
                         <dt>{{ $t("runtime.denyByDefault") }}</dt>
                         <dd>{{ $t("common.yes") }}</dd>

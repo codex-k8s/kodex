@@ -642,9 +642,7 @@ onBeforeUnmount(() => {
               {{ $t("runtime.effectivePolicyPreview") }}
             </h3>
             <dl>
-              <WorkspaceCommandSummary
-                :policy="selected.currentVersion.policy"
-              />
+              <WorkspaceCommandSummary :version="selected.currentVersion" />
               <div>
                 <dt>{{ $t("runtime.resources") }}</dt>
                 <dd>
