@@ -2157,12 +2157,63 @@ const ru = {
     defaultDuration: "По настройке платформы",
     resourcesHelp:
       "Укажите целые значения. Процессор измеряется в mCPU, память и временный диск в MiB.",
+    packages: {
+      title: "Каталог Python и Node.js для сборки",
+      local:
+        "Список остаётся в этой вкладке до смены рецепта или базы. Скачайте его перед выходом. Добавление пакета здесь не меняет образ и не открывает доступ в интернет.",
+      pin: "Включите все зависимости. Нужна одна точная версия каждого пакета и SHA-256 архива из проверенного источника. До 512 записей, 128 МиБ на архив и 480 МиБ на комплект.",
+      wheel: "Имя файла wheel с версией",
+      module: "Пакет npm",
+      version: "Версия npm",
+      digest: "SHA-256 архива",
+      removeRow: "Убрать пакет из строки {row}",
+      remove: "Убрать",
+      addWheel: "Добавить wheel для pip",
+      addNode: "Добавить пакет npm",
+      save: "Скачать catalog.json",
+      unavailable:
+        "Не удалось подготовить загрузку. Проверьте HTTPS и разрешение браузера на скачивание.",
+      row: "Строка {row}.",
+      errors: {
+        size: "Добавьте от 1 до 512 пакетов.",
+        hash: "Укажите SHA-256 из 64 строчных шестнадцатеричных символов.",
+        wheel: "Проверьте имя файла wheel с версией и тегами совместимости.",
+        npm: "Проверьте имя и точную версию npm без диапазона, например 1.2.3.",
+        duplicate: "Это имя пакета уже есть в списке.",
+        archive: "Этот архив npm уже указан.",
+      },
+      steps: "Согласование, установка и удаление",
+      approve:
+        "Согласуйте источники, лицензии, совместимость и хеши всех пакетов. Без согласования оставьте образ без дополнительного слоя.",
+      mirror:
+        "Оператор хранит catalog.json и profile.json в личном каталоге с правами 0700, файлы с правами 0600. В отдельном профиле он закрепляет адрес HTTPS-зеркала, отпечаток сертификата, SHA-256 согласованного каталога, базовый образ по digest и ревизию исходников.",
+      prepare:
+        "В корне репозитория выполните с Python 3.11 или новее. ADMIN указывает на личный каталог. Папка prepared должна быть новой.",
+      publish:
+        "Опубликуйте context.tar как вход сборки и сверьте pins.json. Используйте созданный Dockerfile с той же базой и контекстом. Соберите образ, проверьте допуск, подтвердите публикацию и назначьте новую версию окружения.",
+      drop: "Для удаления соберите новый образ без пакета или без всего слоя и смените назначенную версию. Предыдущие версии сохранятся.",
+      usage: "Пакеты Python и Node.js",
+      limits:
+        "Состав зависит от назначенного образа. Попросите администратора добавить согласованные версии в каталог сборки. Запрет имени команды не блокирует вызов через другой интерпретатор.",
+      offline:
+        "Если комплект установлен, для Python используйте /opt/workspace-packages/venv/bin/python, для Node.js — /opt/workspace-packages/node/node_modules. Сборка использует локальный кеш и отключает сценарии установки npm.",
+      temporary:
+        "Кеш /opt/workspace-cache доступен только для чтения. Копии в /tmp удаляются вместе с контейнером. Для постоянных изменений нужен новый образ.",
+    },
     resultLimits: {
       title: "Квоты файлов результата",
-      help: "Пустое поле оставляет квоту сотрудника не заданной. Расширения укажите через запятую без точек. В одном ответе передаётся до 16 МиБ вместе со служебными записями. Проверки безопасности действуют всегда.",
+      help: "Пустое поле снимает отдельную квоту. Укажите расширения через запятую без точек. Файлы внутри папок учитываются по отдельности. Политика применяется ко всем сотрудникам, которым назначена эта версия.",
+      transport:
+        "Один ответ может содержать до 10 000 файлов и 16 МиБ суммарно со служебными записями. Проверки безопасности действуют всегда.",
+      unit: "Единица измерения для поля «{field}»",
+      none: "Отдельные квоты не заданы. Разрешены все расширения.",
+      anyFormat: "Все расширения",
+      aboveTransport:
+        "Квота выше предела одного ответа. Передача ограничена возможностями платформы.",
+      aboveTotal: "Один файл также должен помещаться в общую квоту.",
       resultCount: "Количество файлов",
-      resultFileBytes: "Байт на файл",
-      resultTotalBytes: "Байт всего",
+      resultFileBytes: "Размер одного файла",
+      resultTotalBytes: "Суммарный размер",
       resultExtensions: "Разрешённые расширения",
       optional: "Без квоты",
     },
@@ -8317,12 +8368,63 @@ const en = {
     defaultDuration: "Platform default",
     resourcesHelp:
       "Values use integer millicores and MiB within the platform admission policy.",
+    packages: {
+      title: "Python and Node.js build catalog",
+      local:
+        "This list stays in the current tab until you switch recipes or bases. Download it before leaving. Adding a package here does not change the image or enable internet access.",
+      pin: "Include every dependency. Pin one exact version per package and the archive SHA-256 from a verified source. Up to 512 entries, 128 MiB per archive and 480 MiB total.",
+      wheel: "Wheel filename with version",
+      module: "npm package",
+      version: "npm version",
+      digest: "Archive SHA-256",
+      removeRow: "Remove package from row {row}",
+      remove: "Remove",
+      addWheel: "Add pip wheel",
+      addNode: "Add npm package",
+      save: "Download catalog.json",
+      unavailable:
+        "Download preparation failed. Check HTTPS and browser download permissions.",
+      row: "Row {row}.",
+      errors: {
+        size: "Include 1 to 512 packages.",
+        hash: "Enter a SHA-256 digest of 64 lowercase hexadecimal characters.",
+        wheel: "Check the wheel filename, version and compatibility tags.",
+        npm: "Check the npm name and exact version such as 1.2.3.",
+        duplicate: "This package name is already in the list.",
+        archive: "This npm archive is already listed.",
+      },
+      steps: "Approval, installation and removal",
+      approve:
+        "Approve all sources, licenses, compatibility and hashes. Without approval, keep the image free of this extra layer.",
+      mirror:
+        "The operator stores catalog.json and profile.json in a private directory with mode 0700, both files with mode 0600. The separate profile pins the HTTPS mirror, certificate fingerprint, approved catalog SHA-256, base image digest and source revision.",
+      prepare:
+        "Run from the repository root with Python 3.11 or newer. ADMIN points to the private directory. Use a new prepared directory.",
+      publish:
+        "Publish context.tar as a build input and check pins.json. Use the generated Dockerfile with the matching base and context. Build the image, verify admission, confirm publication and assign the new environment version.",
+      drop: "To remove a package or the entire layer, rebuild the image without it and assign the new version. Earlier versions are retained.",
+      usage: "Python and Node.js packages",
+      limits:
+        "Installed packages depend on the assigned image. Ask the administrator to add approved versions to the build catalog. Denying a command name cannot block calls through another interpreter.",
+      offline:
+        "If installed, use /opt/workspace-packages/venv/bin/python for Python and /opt/workspace-packages/node/node_modules for Node.js. The build uses a local cache and disables npm install scripts.",
+      temporary:
+        "The /opt/workspace-cache directory is read-only. Copies in /tmp disappear with the container. Persistent changes require a new image.",
+    },
     resultLimits: {
       title: "Output file quotas",
-      help: "Leave blank to omit an employee quota. Separate extensions with commas without dots. The response transport supports up to 16 MiB including internal records. Security checks always apply.",
+      help: "Leave blank to omit a quota. Separate extensions with commas without dots. Each file in a folder counts individually. This policy applies to all employees assigned to this version.",
+      transport:
+        "One response can carry up to 10,000 files totaling up to 16 MiB including internal records. Security checks always apply.",
+      unit: "Unit for {field}",
+      none: "No custom quotas. All extensions are allowed.",
+      anyFormat: "All extensions",
+      aboveTransport:
+        "The quota exceeds the limit for one response. Platform transfer limits still apply.",
+      aboveTotal: "A single file must also fit within the total quota.",
       resultCount: "File count",
-      resultFileBytes: "Bytes per file",
-      resultTotalBytes: "Total bytes",
+      resultFileBytes: "Size per file",
+      resultTotalBytes: "Total size",
       resultExtensions: "Allowed extensions",
       optional: "No quota",
     },

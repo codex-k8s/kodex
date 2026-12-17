@@ -3,10 +3,8 @@ import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { RuntimeEnvironmentSet } from "@/shared/api/generated/openapi/types.gen";
 import WorkspaceCommandSummary from "@/features/runtime/WorkspaceCommandSummary.vue";
-import {
-  publicationFields,
-  runtimeTimeoutFields,
-} from "@/features/runtime/environment-form";
+import WorkspaceResultSummary from "@/features/runtime/WorkspaceResultSummary.vue";
+import { runtimeTimeoutFields } from "@/features/runtime/environment-form";
 import { agentDetailCopy } from "./copy";
 
 const props = defineProps<{ environment: RuntimeEnvironmentSet }>();
@@ -15,9 +13,6 @@ const copy = computed(() => agentDetailCopy(locale.value).environment);
 // Для закреплённой версии не используем сегодняшние настройки каталога.
 const policy = computed(() => props.environment.currentVersion.policy);
 const limits = computed(() => policy.value.resources.workspaceLimits);
-const configuredQuotas = computed(() =>
-  publicationFields.filter((key) => limits.value?.[key] !== undefined),
-);
 </script>
 
 <template>
@@ -33,7 +28,7 @@ const configuredQuotas = computed(() =>
           }}
         </dd>
       </div>
-      <WorkspaceCommandSummary :policy="policy" />
+      <WorkspaceCommandSummary :policy="policy" commands-only />
       <div>
         <dt>{{ $t("runtime.webAccessMode") }}</dt>
         <dd>
@@ -58,13 +53,7 @@ const configuredQuotas = computed(() =>
       </div>
     </dl>
     <strong>{{ $t("runtime.resultLimits.title") }}</strong>
-    <dl v-if="configuredQuotas.length">
-      <div v-for="key in configuredQuotas" :key="key">
-        <dt>{{ $t(`runtime.resultLimits.${key}`) }}</dt>
-        <dd>{{ limits?.[key] }}</dd>
-      </div>
-    </dl>
-    <p v-else class="muted">{{ copy.noResultQuota }}</p>
+    <WorkspaceResultSummary :limits="limits" />
   </div>
 </template>
 

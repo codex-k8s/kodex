@@ -27,6 +27,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { environmentImageRevision } from "@/features/runtime/environment-image-editor-link";
 
+import WorkspaceCatalogEditor from "./WorkspaceCatalogEditor.vue";
 import RoleImageSourceLayers from "@/features/role-images/RoleImageSourceLayers.vue";
 import RoleImageDockerfileEditor from "@/features/role-images/RoleImageDockerfileEditor.vue";
 import { revisionSource } from "./source-layers";
@@ -1242,6 +1243,13 @@ onBeforeUnmount(() => {
                 <small>{{ t("roleImages.buildBaseHelp") }}</small>
               </label>
             </div>
+            <WorkspaceCatalogEditor
+              v-if="
+                sourceVisible &&
+                (!recipe || recipe.nextActions.includes('UPDATE'))
+              "
+              :key="JSON.stringify([scopeKey, recipeRef, environmentKey])"
+            />
             <button
               v-if="
                 sourceVisible &&

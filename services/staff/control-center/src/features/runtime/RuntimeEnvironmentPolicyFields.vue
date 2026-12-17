@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { Cpu, Network, Plus, Trash2 } from "@lucide/vue";
-import { computed, useId } from "vue";
+import { computed, ref, useId } from "vue";
+import WorkspacePackageHelp from "./WorkspacePackageHelp.vue";
+import {
+  isByteQuota,
+  quotaFieldValue,
+  quotaUnits,
+  quotaWarnings,
+  type ByteQuota,
+  type QuotaUnit,
+} from "./workspace-quotas";
 import { useI18n } from "vue-i18n";
 import { addSearchSource, searchSources } from "./search-sources";
 
@@ -114,6 +123,10 @@ function changeManagedWorkspace(event: Event): void {
   });
 }
 
+const units = ref<Record<ByteQuota, QuotaUnit>>({
+  resultFileBytes: "B",
+  resultTotalBytes: "B",
+});
 const resultLimits = computed(() => props.policy.resources.workspaceLimits);
 function updateLimit(key: (typeof publicationFields)[number], event: Event) {
   const input = event.currentTarget;
@@ -122,10 +135,16 @@ function updateLimit(key: (typeof publicationFields)[number], event: Event) {
   const limits = {
     ...(resources.workspaceLimits ?? { maxFiles: 10000, maxBytes: 1073741824 }),
   };
-  if (input.value === "") Reflect.deleteProperty(limits, key);
+  if (input.value === "" && !input.validity.badInput)
+    Reflect.deleteProperty(limits, key);
   else if (key === "resultExtensions")
-    limits.resultExtensions = input.value.toLowerCase().replace(/\s+/g, "");
-  else limits[key] = input.valueAsNumber;
+    limits.resultExtensions = input.value
+      .toLowerCase()
+      .replace(/\s*,\s*/g, ",");
+  else
+    limits[key] =
+      input.valueAsNumber *
+      (isByteQuota(key) ? quotaUnits[units.value[key]] : 1);
   if (
     limits.maxBytes === 1073741824 &&
     limits.maxFiles === 10000 &&
@@ -397,6 +416,7 @@ function changeWebRule(index: number, event: Event): void {
           <p>{{ $t(`runtime.commandModeHelp.${commandMode}`) }}</p>
           <small>{{ $t("runtime.commandLimits") }}</small>
         </div>
+        <WorkspacePackageHelp />
         <label v-if="commandMode === 'DENYLIST'" class="field">
           <span>{{ $t("runtime.deniedCommands") }}</span>
           <textarea
@@ -423,23 +443,68 @@ function changeWebRule(index: number, event: Event): void {
         </div>
       </div>
       <div class="resource-grid">
-        <label class="field" v-for="key in publicationFields" :key="key">
-          <span>{{ $t(`runtime.resultLimits.${key}`) }}</span>
-          <input
-            :type="key === 'resultExtensions' ? 'text' : 'number'"
-            :name="key"
-            :disabled="disabled"
-            :min="key === 'resultExtensions' ? undefined : 1"
-            :placeholder="
-              key === 'resultExtensions'
-                ? 'pdf,docx,xlsx'
-                : $t('runtime.resultLimits.optional')
-            "
-            :value="resultLimits?.[key] ?? ''"
-            @input="updateLimit(key, $event)"
-          />
-        </label>
+        <div class="field" v-for="key in publicationFields" :key="key">
+          <label :for="fieldPrefix + '-' + key">{{
+            $t("runtime.resultLimits." + key)
+          }}</label>
+          <div class="quota-field">
+            <input
+              :id="fieldPrefix + '-' + key"
+              :type="key === 'resultExtensions' ? 'text' : 'number'"
+              :name="key"
+              :disabled="disabled"
+              :min="
+                isByteQuota(key)
+                  ? 1 / quotaUnits[units[key]]
+                  : key === 'resultCount'
+                    ? 1
+                    : undefined
+              "
+              :max="
+                isByteQuota(key)
+                  ? 1073741824 / quotaUnits[units[key]]
+                  : key === 'resultCount'
+                    ? 100000
+                    : undefined
+              "
+              :step="isByteQuota(key) ? 'any' : undefined"
+              :placeholder="
+                key === 'resultExtensions'
+                  ? 'pdf,docx,xlsx'
+                  : $t('runtime.resultLimits.optional')
+              "
+              :value="
+                isByteQuota(key)
+                  ? quotaFieldValue(resultLimits?.[key], units[key])
+                  : (resultLimits?.[key] ?? '')
+              "
+              @input="updateLimit(key, $event)"
+            />
+            <select
+              v-if="isByteQuota(key)"
+              v-model="units[key]"
+              :disabled="disabled"
+              :aria-label="
+                $t('runtime.resultLimits.unit', {
+                  field: $t('runtime.resultLimits.' + key),
+                })
+              "
+            >
+              <option v-for="(_, unit) in quotaUnits" :key="unit" :value="unit">
+                {{ unit }}
+              </option>
+            </select>
+          </div>
+        </div>
       </div>
+      <small>{{ $t("runtime.resultLimits.transport") }}</small>
+      <small
+        v-for="warning in quotaWarnings(resultLimits)"
+        :key="warning"
+        role="status"
+      >
+        {{ $t("runtime.resultLimits." + warning) }}
+      </small>
       <small
         class="field-error"
         v-if="resultLimits && !validWorkspaceLimits(resultLimits)"
@@ -849,6 +914,19 @@ function changeWebRule(index: number, event: Event): void {
 .section-header p,
 .secondary-text {
   color: var(--text-secondary);
+}
+.quota-field {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.quota-field input {
+  flex: 1;
+  min-width: 0;
+}
+.quota-field select {
+  width: auto;
+  min-width: 5.5em;
 }
 .resource-grid {
   display: grid;
