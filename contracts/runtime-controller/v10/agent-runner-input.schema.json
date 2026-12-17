@@ -2478,6 +2478,9 @@
         "ephemeral_storage_limit_mib"
       ],
       "properties": {
+        "image_preparation_seconds": { "type": "integer", "minimum": 30, "maximum": 1800 },
+        "pod_startup_seconds": { "type": "integer", "minimum": 10, "maximum": 300 },
+        "turn_seconds": { "type": "integer", "minimum": 60, "maximum": 14400 },
         "cpu_request_milli": {
           "type": "integer",
           "minimum": 100,

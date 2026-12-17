@@ -4656,6 +4656,7 @@ message RuntimeImagePreparation {
   string role_runtime_contract_sha256 = 18;
   string input_digest = 19;
   string profile = 20;
+  int64 image_preparation_seconds = 21;
 }
 
 enum RuntimeImagePreparationFailure {
@@ -6787,6 +6788,9 @@ enum RuntimeKubernetesAccessKind {
 message RuntimeResourcePolicy {
   RuntimeWorkspaceLimits workspace_limits = 7;
   RuntimeWorkspaceCommands workspace_commands = 8;
+  optional int64 image_preparation_seconds = 9;
+  optional int64 pod_startup_seconds = 10;
+  optional int64 turn_seconds = 11;
   int64 cpu_request_milli = 1;
   int64 cpu_limit_milli = 2;
   int64 memory_request_mib = 3;
@@ -6805,6 +6809,9 @@ message RuntimeResourcePolicyInput {
   optional int64 ephemeral_storage_limit_mib = 6;
   RuntimeWorkspaceLimits workspace_limits = 7;
   RuntimeWorkspaceCommands workspace_commands = 8;
+  optional int64 image_preparation_seconds = 9;
+  optional int64 pod_startup_seconds = 10;
+  optional int64 turn_seconds = 11;
 }
 
 // Режим запуска в контейнере команд. При отсутствии поля действует прежний список.
@@ -6939,6 +6946,11 @@ message RuntimeEnvironmentReadiness {
   bool ready = 5;
   repeated string blockers = 6;
   google.protobuf.Timestamp observed_at = 7;
+  int64 image_build_lease_seconds = 8;
+  int64 image_admission_lease_seconds = 9;
+  int64 image_promotion_lease_seconds = 10;
+  int64 default_image_preparation_seconds = 11;
+  int64 image_report_lease_seconds = 12;
 }
 
 message GetRuntimeEnvironmentReadinessRequest {

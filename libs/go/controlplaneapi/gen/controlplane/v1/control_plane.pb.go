@@ -42934,6 +42934,7 @@ type RuntimeImagePreparation struct {
 	RoleRuntimeContractSha256   string                 `protobuf:"bytes,18,opt,name=role_runtime_contract_sha256,json=roleRuntimeContractSha256,proto3" json:"role_runtime_contract_sha256,omitempty"`
 	InputDigest                 string                 `protobuf:"bytes,19,opt,name=input_digest,json=inputDigest,proto3" json:"input_digest,omitempty"`
 	Profile                     string                 `protobuf:"bytes,20,opt,name=profile,proto3" json:"profile,omitempty"`
+	ImagePreparationSeconds     int64                  `protobuf:"varint,21,opt,name=image_preparation_seconds,json=imagePreparationSeconds,proto3" json:"image_preparation_seconds,omitempty"`
 	unknownFields               protoimpl.UnknownFields
 	sizeCache                   protoimpl.SizeCache
 }
@@ -43106,6 +43107,13 @@ func (x *RuntimeImagePreparation) GetProfile() string {
 		return x.Profile
 	}
 	return ""
+}
+
+func (x *RuntimeImagePreparation) GetImagePreparationSeconds() int64 {
+	if x != nil {
+		return x.ImagePreparationSeconds
+	}
+	return 0
 }
 
 type RuntimeImagePreparationObservation struct {
@@ -62654,6 +62662,9 @@ type RuntimeResourcePolicy struct {
 	state                      protoimpl.MessageState    `protogen:"open.v1"`
 	WorkspaceLimits            *RuntimeWorkspaceLimits   `protobuf:"bytes,7,opt,name=workspace_limits,json=workspaceLimits,proto3" json:"workspace_limits,omitempty"`
 	WorkspaceCommands          *RuntimeWorkspaceCommands `protobuf:"bytes,8,opt,name=workspace_commands,json=workspaceCommands,proto3" json:"workspace_commands,omitempty"`
+	ImagePreparationSeconds    *int64                    `protobuf:"varint,9,opt,name=image_preparation_seconds,json=imagePreparationSeconds,proto3,oneof" json:"image_preparation_seconds,omitempty"`
+	PodStartupSeconds          *int64                    `protobuf:"varint,10,opt,name=pod_startup_seconds,json=podStartupSeconds,proto3,oneof" json:"pod_startup_seconds,omitempty"`
+	TurnSeconds                *int64                    `protobuf:"varint,11,opt,name=turn_seconds,json=turnSeconds,proto3,oneof" json:"turn_seconds,omitempty"`
 	CpuRequestMilli            int64                     `protobuf:"varint,1,opt,name=cpu_request_milli,json=cpuRequestMilli,proto3" json:"cpu_request_milli,omitempty"`
 	CpuLimitMilli              int64                     `protobuf:"varint,2,opt,name=cpu_limit_milli,json=cpuLimitMilli,proto3" json:"cpu_limit_milli,omitempty"`
 	MemoryRequestMib           int64                     `protobuf:"varint,3,opt,name=memory_request_mib,json=memoryRequestMib,proto3" json:"memory_request_mib,omitempty"`
@@ -62706,6 +62717,27 @@ func (x *RuntimeResourcePolicy) GetWorkspaceCommands() *RuntimeWorkspaceCommands
 		return x.WorkspaceCommands
 	}
 	return nil
+}
+
+func (x *RuntimeResourcePolicy) GetImagePreparationSeconds() int64 {
+	if x != nil && x.ImagePreparationSeconds != nil {
+		return *x.ImagePreparationSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicy) GetPodStartupSeconds() int64 {
+	if x != nil && x.PodStartupSeconds != nil {
+		return *x.PodStartupSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicy) GetTurnSeconds() int64 {
+	if x != nil && x.TurnSeconds != nil {
+		return *x.TurnSeconds
+	}
+	return 0
 }
 
 func (x *RuntimeResourcePolicy) GetCpuRequestMilli() int64 {
@@ -62761,6 +62793,9 @@ type RuntimeResourcePolicyInput struct {
 	EphemeralStorageLimitMib   *int64                    `protobuf:"varint,6,opt,name=ephemeral_storage_limit_mib,json=ephemeralStorageLimitMib,proto3,oneof" json:"ephemeral_storage_limit_mib,omitempty"`
 	WorkspaceLimits            *RuntimeWorkspaceLimits   `protobuf:"bytes,7,opt,name=workspace_limits,json=workspaceLimits,proto3" json:"workspace_limits,omitempty"`
 	WorkspaceCommands          *RuntimeWorkspaceCommands `protobuf:"bytes,8,opt,name=workspace_commands,json=workspaceCommands,proto3" json:"workspace_commands,omitempty"`
+	ImagePreparationSeconds    *int64                    `protobuf:"varint,9,opt,name=image_preparation_seconds,json=imagePreparationSeconds,proto3,oneof" json:"image_preparation_seconds,omitempty"`
+	PodStartupSeconds          *int64                    `protobuf:"varint,10,opt,name=pod_startup_seconds,json=podStartupSeconds,proto3,oneof" json:"pod_startup_seconds,omitempty"`
+	TurnSeconds                *int64                    `protobuf:"varint,11,opt,name=turn_seconds,json=turnSeconds,proto3,oneof" json:"turn_seconds,omitempty"`
 	unknownFields              protoimpl.UnknownFields
 	sizeCache                  protoimpl.SizeCache
 }
@@ -62849,6 +62884,27 @@ func (x *RuntimeResourcePolicyInput) GetWorkspaceCommands() *RuntimeWorkspaceCom
 		return x.WorkspaceCommands
 	}
 	return nil
+}
+
+func (x *RuntimeResourcePolicyInput) GetImagePreparationSeconds() int64 {
+	if x != nil && x.ImagePreparationSeconds != nil {
+		return *x.ImagePreparationSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicyInput) GetPodStartupSeconds() int64 {
+	if x != nil && x.PodStartupSeconds != nil {
+		return *x.PodStartupSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicyInput) GetTurnSeconds() int64 {
+	if x != nil && x.TurnSeconds != nil {
+		return *x.TurnSeconds
+	}
+	return 0
 }
 
 // Режим запуска в контейнере команд. При отсутствии поля действует прежний список.
@@ -64029,16 +64085,21 @@ func (x *RuntimeEnvironmentSet) GetOrganizationRef() string {
 }
 
 type RuntimeEnvironmentReadiness struct {
-	state                  protoimpl.MessageState `protogen:"open.v1"`
-	EnvironmentRef         string                 `protobuf:"bytes,1,opt,name=environment_ref,json=environmentRef,proto3" json:"environment_ref,omitempty"`
-	EnvironmentVersion     int64                  `protobuf:"varint,2,opt,name=environment_version,json=environmentVersion,proto3" json:"environment_version,omitempty"`
-	PublishedVersionRef    string                 `protobuf:"bytes,3,opt,name=published_version_ref,json=publishedVersionRef,proto3" json:"published_version_ref,omitempty"`
-	PublishedVersionDigest string                 `protobuf:"bytes,4,opt,name=published_version_digest,json=publishedVersionDigest,proto3" json:"published_version_digest,omitempty"`
-	Ready                  bool                   `protobuf:"varint,5,opt,name=ready,proto3" json:"ready,omitempty"`
-	Blockers               []string               `protobuf:"bytes,6,rep,name=blockers,proto3" json:"blockers,omitempty"`
-	ObservedAt             *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=observed_at,json=observedAt,proto3" json:"observed_at,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	state                          protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentRef                 string                 `protobuf:"bytes,1,opt,name=environment_ref,json=environmentRef,proto3" json:"environment_ref,omitempty"`
+	EnvironmentVersion             int64                  `protobuf:"varint,2,opt,name=environment_version,json=environmentVersion,proto3" json:"environment_version,omitempty"`
+	PublishedVersionRef            string                 `protobuf:"bytes,3,opt,name=published_version_ref,json=publishedVersionRef,proto3" json:"published_version_ref,omitempty"`
+	PublishedVersionDigest         string                 `protobuf:"bytes,4,opt,name=published_version_digest,json=publishedVersionDigest,proto3" json:"published_version_digest,omitempty"`
+	Ready                          bool                   `protobuf:"varint,5,opt,name=ready,proto3" json:"ready,omitempty"`
+	Blockers                       []string               `protobuf:"bytes,6,rep,name=blockers,proto3" json:"blockers,omitempty"`
+	ObservedAt                     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=observed_at,json=observedAt,proto3" json:"observed_at,omitempty"`
+	ImageBuildLeaseSeconds         int64                  `protobuf:"varint,8,opt,name=image_build_lease_seconds,json=imageBuildLeaseSeconds,proto3" json:"image_build_lease_seconds,omitempty"`
+	ImageAdmissionLeaseSeconds     int64                  `protobuf:"varint,9,opt,name=image_admission_lease_seconds,json=imageAdmissionLeaseSeconds,proto3" json:"image_admission_lease_seconds,omitempty"`
+	ImagePromotionLeaseSeconds     int64                  `protobuf:"varint,10,opt,name=image_promotion_lease_seconds,json=imagePromotionLeaseSeconds,proto3" json:"image_promotion_lease_seconds,omitempty"`
+	DefaultImagePreparationSeconds int64                  `protobuf:"varint,11,opt,name=default_image_preparation_seconds,json=defaultImagePreparationSeconds,proto3" json:"default_image_preparation_seconds,omitempty"`
+	ImageReportLeaseSeconds        int64                  `protobuf:"varint,12,opt,name=image_report_lease_seconds,json=imageReportLeaseSeconds,proto3" json:"image_report_lease_seconds,omitempty"`
+	unknownFields                  protoimpl.UnknownFields
+	sizeCache                      protoimpl.SizeCache
 }
 
 func (x *RuntimeEnvironmentReadiness) Reset() {
@@ -64118,6 +64179,41 @@ func (x *RuntimeEnvironmentReadiness) GetObservedAt() *timestamppb.Timestamp {
 		return x.ObservedAt
 	}
 	return nil
+}
+
+func (x *RuntimeEnvironmentReadiness) GetImageBuildLeaseSeconds() int64 {
+	if x != nil {
+		return x.ImageBuildLeaseSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeEnvironmentReadiness) GetImageAdmissionLeaseSeconds() int64 {
+	if x != nil {
+		return x.ImageAdmissionLeaseSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeEnvironmentReadiness) GetImagePromotionLeaseSeconds() int64 {
+	if x != nil {
+		return x.ImagePromotionLeaseSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeEnvironmentReadiness) GetDefaultImagePreparationSeconds() int64 {
+	if x != nil {
+		return x.DefaultImagePreparationSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeEnvironmentReadiness) GetImageReportLeaseSeconds() int64 {
+	if x != nil {
+		return x.ImageReportLeaseSeconds
+	}
+	return 0
 }
 
 type GetRuntimeEnvironmentReadinessRequest struct {
@@ -103956,7 +104052,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\"previous_image_preparation_retired\x18\x05 \x01(\bR\x1fpreviousImagePreparationRetired\"G\n" +
 	"\x0fRuntimeImagePin\x12\x1c\n" +
 	"\treference\x18\x01 \x01(\tR\treference\x12\x16\n" +
-	"\x06digest\x18\x02 \x01(\tR\x06digest\"\xc2\x06\n" +
+	"\x06digest\x18\x02 \x01(\tR\x06digest\"\xfe\x06\n" +
 	"\x17RuntimeImagePreparation\x12\x19\n" +
 	"\btask_ref\x18\x01 \x01(\tR\ataskRef\x12!\n" +
 	"\ftask_attempt\x18\x02 \x01(\x05R\vtaskAttempt\x12+\n" +
@@ -103983,7 +104079,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x1erole_runtime_contract_revision\x18\x11 \x01(\x04R\x1broleRuntimeContractRevision\x12?\n" +
 	"\x1crole_runtime_contract_sha256\x18\x12 \x01(\tR\x19roleRuntimeContractSha256\x12!\n" +
 	"\finput_digest\x18\x13 \x01(\tR\vinputDigest\x12\x18\n" +
-	"\aprofile\x18\x14 \x01(\tR\aprofile\"\xcf\x03\n" +
+	"\aprofile\x18\x14 \x01(\tR\aprofile\x12:\n" +
+	"\x19image_preparation_seconds\x18\x15 \x01(\x03R\x17imagePreparationSeconds\"\xcf\x03\n" +
 	"\"RuntimeImagePreparationObservation\x12\x19\n" +
 	"\btask_ref\x18\x01 \x01(\tR\ataskRef\x12!\n" +
 	"\ftask_attempt\x18\x02 \x01(\x05R\vtaskAttempt\x12!\n" +
@@ -105747,16 +105844,23 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x05image\x18\b \x01(\v2(.controlplane.v1.RuntimeEnvironmentImageR\x05image\x12=\n" +
 	"\x05tools\x18\t \x03(\v2'.controlplane.v1.RuntimeEnvironmentToolR\x05tools\x12A\n" +
 	"\x06policy\x18\n" +
-	" \x01(\v2).controlplane.v1.RuntimeEnvironmentPolicyR\x06policy\"\xf3\x03\n" +
+	" \x01(\v2).controlplane.v1.RuntimeEnvironmentPolicyR\x06policy\"\xd8\x05\n" +
 	"\x15RuntimeResourcePolicy\x12R\n" +
 	"\x10workspace_limits\x18\a \x01(\v2'.controlplane.v1.RuntimeWorkspaceLimitsR\x0fworkspaceLimits\x12X\n" +
-	"\x12workspace_commands\x18\b \x01(\v2).controlplane.v1.RuntimeWorkspaceCommandsR\x11workspaceCommands\x12*\n" +
+	"\x12workspace_commands\x18\b \x01(\v2).controlplane.v1.RuntimeWorkspaceCommandsR\x11workspaceCommands\x12?\n" +
+	"\x19image_preparation_seconds\x18\t \x01(\x03H\x00R\x17imagePreparationSeconds\x88\x01\x01\x123\n" +
+	"\x13pod_startup_seconds\x18\n" +
+	" \x01(\x03H\x01R\x11podStartupSeconds\x88\x01\x01\x12&\n" +
+	"\fturn_seconds\x18\v \x01(\x03H\x02R\vturnSeconds\x88\x01\x01\x12*\n" +
 	"\x11cpu_request_milli\x18\x01 \x01(\x03R\x0fcpuRequestMilli\x12&\n" +
 	"\x0fcpu_limit_milli\x18\x02 \x01(\x03R\rcpuLimitMilli\x12,\n" +
 	"\x12memory_request_mib\x18\x03 \x01(\x03R\x10memoryRequestMib\x12(\n" +
 	"\x10memory_limit_mib\x18\x04 \x01(\x03R\x0ememoryLimitMib\x12A\n" +
 	"\x1dephemeral_storage_request_mib\x18\x05 \x01(\x03R\x1aephemeralStorageRequestMib\x12=\n" +
-	"\x1bephemeral_storage_limit_mib\x18\x06 \x01(\x03R\x18ephemeralStorageLimitMib\"\xae\x05\n" +
+	"\x1bephemeral_storage_limit_mib\x18\x06 \x01(\x03R\x18ephemeralStorageLimitMibB\x1c\n" +
+	"\x1a_image_preparation_secondsB\x16\n" +
+	"\x14_pod_startup_secondsB\x0f\n" +
+	"\r_turn_seconds\"\x93\a\n" +
 	"\x1aRuntimeResourcePolicyInput\x12/\n" +
 	"\x11cpu_request_milli\x18\x01 \x01(\x03H\x00R\x0fcpuRequestMilli\x88\x01\x01\x12+\n" +
 	"\x0fcpu_limit_milli\x18\x02 \x01(\x03H\x01R\rcpuLimitMilli\x88\x01\x01\x121\n" +
@@ -105765,13 +105869,20 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x1dephemeral_storage_request_mib\x18\x05 \x01(\x03H\x04R\x1aephemeralStorageRequestMib\x88\x01\x01\x12B\n" +
 	"\x1bephemeral_storage_limit_mib\x18\x06 \x01(\x03H\x05R\x18ephemeralStorageLimitMib\x88\x01\x01\x12R\n" +
 	"\x10workspace_limits\x18\a \x01(\v2'.controlplane.v1.RuntimeWorkspaceLimitsR\x0fworkspaceLimits\x12X\n" +
-	"\x12workspace_commands\x18\b \x01(\v2).controlplane.v1.RuntimeWorkspaceCommandsR\x11workspaceCommandsB\x14\n" +
+	"\x12workspace_commands\x18\b \x01(\v2).controlplane.v1.RuntimeWorkspaceCommandsR\x11workspaceCommands\x12?\n" +
+	"\x19image_preparation_seconds\x18\t \x01(\x03H\x06R\x17imagePreparationSeconds\x88\x01\x01\x123\n" +
+	"\x13pod_startup_seconds\x18\n" +
+	" \x01(\x03H\aR\x11podStartupSeconds\x88\x01\x01\x12&\n" +
+	"\fturn_seconds\x18\v \x01(\x03H\bR\vturnSeconds\x88\x01\x01B\x14\n" +
 	"\x12_cpu_request_milliB\x12\n" +
 	"\x10_cpu_limit_milliB\x15\n" +
 	"\x13_memory_request_mibB\x13\n" +
 	"\x11_memory_limit_mibB \n" +
 	"\x1e_ephemeral_storage_request_mibB\x1e\n" +
-	"\x1c_ephemeral_storage_limit_mib\"W\n" +
+	"\x1c_ephemeral_storage_limit_mibB\x1c\n" +
+	"\x1a_image_preparation_secondsB\x16\n" +
+	"\x14_pod_startup_secondsB\x0f\n" +
+	"\r_turn_seconds\"W\n" +
 	"\x18RuntimeWorkspaceCommands\x12\x12\n" +
 	"\x04mode\x18\x01 \x01(\tR\x04mode\x12'\n" +
 	"\x0fdenied_commands\x18\x02 \x03(\tR\x0edeniedCommands\"\xfc\x01\n" +
@@ -105872,7 +105983,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\fnext_actions\x18\v \x03(\x0e2\x1b.controlplane.v1.NextActionR\vnextActions\x12H\n" +
 	"\n" +
 	"scope_kind\x18\f \x01(\x0e2).controlplane.v1.RuntimeResourceScopeKindR\tscopeKind\x12)\n" +
-	"\x10organization_ref\x18\r \x01(\tR\x0forganizationRef\"\xd4\x02\n" +
+	"\x10organization_ref\x18\r \x01(\tR\x0forganizationRef\"\x9d\x05\n" +
 	"\x1bRuntimeEnvironmentReadiness\x12'\n" +
 	"\x0fenvironment_ref\x18\x01 \x01(\tR\x0eenvironmentRef\x12/\n" +
 	"\x13environment_version\x18\x02 \x01(\x03R\x12environmentVersion\x122\n" +
@@ -105881,7 +105992,13 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x05ready\x18\x05 \x01(\bR\x05ready\x12\x1a\n" +
 	"\bblockers\x18\x06 \x03(\tR\bblockers\x12;\n" +
 	"\vobserved_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"observedAt\"P\n" +
+	"observedAt\x129\n" +
+	"\x19image_build_lease_seconds\x18\b \x01(\x03R\x16imageBuildLeaseSeconds\x12A\n" +
+	"\x1dimage_admission_lease_seconds\x18\t \x01(\x03R\x1aimageAdmissionLeaseSeconds\x12A\n" +
+	"\x1dimage_promotion_lease_seconds\x18\n" +
+	" \x01(\x03R\x1aimagePromotionLeaseSeconds\x12I\n" +
+	"!default_image_preparation_seconds\x18\v \x01(\x03R\x1edefaultImagePreparationSeconds\x12;\n" +
+	"\x1aimage_report_lease_seconds\x18\f \x01(\x03R\x17imageReportLeaseSeconds\"P\n" +
 	"%GetRuntimeEnvironmentReadinessRequest\x12'\n" +
 	"\x0fenvironment_ref\x18\x01 \x01(\tR\x0eenvironmentRef\"t\n" +
 	"&GetRuntimeEnvironmentReadinessResponse\x12J\n" +
@@ -114896,6 +115013,7 @@ func file_controlplane_v1_control_plane_proto_init() {
 		(*GetExecutionWorkflowCatalogResponse_Publication)(nil),
 		(*GetExecutionWorkflowCatalogResponse_ActiveRuns)(nil),
 	}
+	file_controlplane_v1_control_plane_proto_msgTypes[692].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[693].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[802].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[805].OneofWrappers = []any{}

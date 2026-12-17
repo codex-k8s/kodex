@@ -15075,6 +15075,9 @@ components:
       properties:
         workspaceCommands: { $ref: "#/components/schemas/RuntimeWorkspaceCommands" }
         workspaceLimits: { $ref: "#/components/schemas/RuntimeWorkspaceLimits" }
+        imagePreparationSeconds: { type: integer, format: int64, minimum: 30, maximum: 1800 }
+        podStartupSeconds: { type: integer, format: int64, minimum: 10, maximum: 300 }
+        turnSeconds: { type: integer, format: int64, minimum: 60, maximum: 14400 }
         cpuRequestMilli:
           { type: integer, format: int64, minimum: 100, maximum: 8000 }
         cpuLimitMilli:
@@ -15119,6 +15122,9 @@ components:
       properties:
         workspaceCommands: { $ref: "#/components/schemas/RuntimeWorkspaceCommands" }
         workspaceLimits: { $ref: "#/components/schemas/RuntimeWorkspaceLimits" }
+        imagePreparationSeconds: { type: integer, format: int64, minimum: 30, maximum: 1800 }
+        podStartupSeconds: { type: integer, format: int64, minimum: 10, maximum: 300 }
+        turnSeconds: { type: integer, format: int64, minimum: 60, maximum: 14400 }
         cpuRequestMilli:
           { type: integer, format: int64, minimum: 100, maximum: 8000 }
         cpuLimitMilli:
@@ -15306,6 +15312,11 @@ components:
             items: { type: string, pattern: "^[A-Z0-9_]+$", maxLength: 80 },
           }
         observedAt: { $ref: "#/components/schemas/Timestamp" }
+        imageBuildLeaseSeconds: { type: integer, format: int64, minimum: 1, readOnly: true }
+        imageAdmissionLeaseSeconds: { type: integer, format: int64, minimum: 1, readOnly: true }
+        imagePromotionLeaseSeconds: { type: integer, format: int64, minimum: 1, readOnly: true }
+        defaultImagePreparationSeconds: { type: integer, format: int64, minimum: 1, readOnly: true }
+        imageReportLeaseSeconds: { type: integer, format: int64, minimum: 1, readOnly: true }
     RuntimeSecretImpactConsumer:
       type: object
       additionalProperties: false

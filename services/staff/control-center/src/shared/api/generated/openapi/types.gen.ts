@@ -1900,6 +1900,9 @@ export type RuntimeKubernetesAccessKind = 'NONE';
 export type RuntimeResourcePolicy = {
     workspaceCommands?: RuntimeWorkspaceCommands;
     workspaceLimits?: RuntimeWorkspaceLimits;
+    imagePreparationSeconds?: number;
+    podStartupSeconds?: number;
+    turnSeconds?: number;
     cpuRequestMilli: number;
     cpuLimitMilli: number;
     memoryRequestMib: number;
@@ -1934,6 +1937,9 @@ export type RuntimeWorkspaceLimits = {
 export type RuntimeResourcePolicyInput = {
     workspaceCommands?: RuntimeWorkspaceCommands;
     workspaceLimits?: RuntimeWorkspaceLimits;
+    imagePreparationSeconds?: number;
+    podStartupSeconds?: number;
+    turnSeconds?: number;
     cpuRequestMilli?: number;
     cpuLimitMilli?: number;
     memoryRequestMib?: number;
@@ -2032,6 +2038,11 @@ export type RuntimeEnvironmentReadiness = {
     ready: boolean;
     blockers: Array<string>;
     observedAt: Timestamp;
+    readonly imageBuildLeaseSeconds?: number;
+    readonly imageAdmissionLeaseSeconds?: number;
+    readonly imagePromotionLeaseSeconds?: number;
+    readonly defaultImagePreparationSeconds?: number;
+    readonly imageReportLeaseSeconds?: number;
 };
 
 export type RuntimeSecretImpactConsumer = {
@@ -6445,6 +6456,16 @@ export type ProviderFinancialOverview = {
 export type PersonalTelegramDestinationInputWritable = {
     chatId: string;
     botToken?: string;
+};
+
+export type RuntimeEnvironmentReadinessWritable = {
+    environmentRef: OpaqueRef;
+    environmentVersion: number;
+    publishedVersionRef: OpaqueRef;
+    publishedVersionDigest: string;
+    ready: boolean;
+    blockers: Array<string>;
+    observedAt: Timestamp;
 };
 
 export type RunWritable = ({

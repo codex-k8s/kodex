@@ -20600,13 +20600,18 @@ type RuntimeEnvironmentPublicationResult struct {
 
 // RuntimeEnvironmentReadiness defines model for RuntimeEnvironmentReadiness.
 type RuntimeEnvironmentReadiness struct {
-	Blockers               []string  `json:"blockers"`
-	EnvironmentRef         OpaqueRef `json:"environmentRef"`
-	EnvironmentVersion     int64     `json:"environmentVersion"`
-	ObservedAt             Timestamp `json:"observedAt"`
-	PublishedVersionDigest string    `json:"publishedVersionDigest"`
-	PublishedVersionRef    OpaqueRef `json:"publishedVersionRef"`
-	Ready                  bool      `json:"ready"`
+	Blockers                       []string  `json:"blockers"`
+	DefaultImagePreparationSeconds *int64    `json:"defaultImagePreparationSeconds,omitempty"`
+	EnvironmentRef                 OpaqueRef `json:"environmentRef"`
+	EnvironmentVersion             int64     `json:"environmentVersion"`
+	ImageAdmissionLeaseSeconds     *int64    `json:"imageAdmissionLeaseSeconds,omitempty"`
+	ImageBuildLeaseSeconds         *int64    `json:"imageBuildLeaseSeconds,omitempty"`
+	ImagePromotionLeaseSeconds     *int64    `json:"imagePromotionLeaseSeconds,omitempty"`
+	ImageReportLeaseSeconds        *int64    `json:"imageReportLeaseSeconds,omitempty"`
+	ObservedAt                     Timestamp `json:"observedAt"`
+	PublishedVersionDigest         string    `json:"publishedVersionDigest"`
+	PublishedVersionRef            OpaqueRef `json:"publishedVersionRef"`
+	Ready                          bool      `json:"ready"`
 }
 
 // RuntimeEnvironmentRebindInput defines model for RuntimeEnvironmentRebindInput.
@@ -20715,12 +20720,15 @@ type RuntimeNetworkProtocol string
 
 // RuntimeResourcePolicy defines model for RuntimeResourcePolicy.
 type RuntimeResourcePolicy struct {
-	CpuLimitMilli              int64 `json:"cpuLimitMilli"`
-	CpuRequestMilli            int64 `json:"cpuRequestMilli"`
-	EphemeralStorageLimitMib   int64 `json:"ephemeralStorageLimitMib"`
-	EphemeralStorageRequestMib int64 `json:"ephemeralStorageRequestMib"`
-	MemoryLimitMib             int64 `json:"memoryLimitMib"`
-	MemoryRequestMib           int64 `json:"memoryRequestMib"`
+	CpuLimitMilli              int64  `json:"cpuLimitMilli"`
+	CpuRequestMilli            int64  `json:"cpuRequestMilli"`
+	EphemeralStorageLimitMib   int64  `json:"ephemeralStorageLimitMib"`
+	EphemeralStorageRequestMib int64  `json:"ephemeralStorageRequestMib"`
+	ImagePreparationSeconds    *int64 `json:"imagePreparationSeconds,omitempty"`
+	MemoryLimitMib             int64  `json:"memoryLimitMib"`
+	MemoryRequestMib           int64  `json:"memoryRequestMib"`
+	PodStartupSeconds          *int64 `json:"podStartupSeconds,omitempty"`
+	TurnSeconds                *int64 `json:"turnSeconds,omitempty"`
 
 	// WorkspaceCommands В проектной рабочей области OpenCode отсутствие настройки сохраняет список выбранных программ. Ограничения относятся только к прямому запуску.
 	WorkspaceCommands *RuntimeWorkspaceCommands `json:"workspaceCommands,omitempty"`
@@ -20733,8 +20741,11 @@ type RuntimeResourcePolicyInput struct {
 	CpuRequestMilli            *int64 `json:"cpuRequestMilli,omitempty"`
 	EphemeralStorageLimitMib   *int64 `json:"ephemeralStorageLimitMib,omitempty"`
 	EphemeralStorageRequestMib *int64 `json:"ephemeralStorageRequestMib,omitempty"`
+	ImagePreparationSeconds    *int64 `json:"imagePreparationSeconds,omitempty"`
 	MemoryLimitMib             *int64 `json:"memoryLimitMib,omitempty"`
 	MemoryRequestMib           *int64 `json:"memoryRequestMib,omitempty"`
+	PodStartupSeconds          *int64 `json:"podStartupSeconds,omitempty"`
+	TurnSeconds                *int64 `json:"turnSeconds,omitempty"`
 
 	// WorkspaceCommands В проектной рабочей области OpenCode отсутствие настройки сохраняет список выбранных программ. Ограничения относятся только к прямому запуску.
 	WorkspaceCommands *RuntimeWorkspaceCommands `json:"workspaceCommands,omitempty"`
