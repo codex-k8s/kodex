@@ -33,7 +33,6 @@ const sheet = ref("");
 type SheetPage = Extract<OfficePreviewResult, { kind: "sheet" }>;
 const table = shallowRef<SheetPage>();
 const printPages = shallowRef(new Map<number, SheetPage>());
-let printing: number | undefined;
 const pdf = shallowRef<PDFDocumentProxy>();
 const zoom = ref(100);
 const search = ref("");
@@ -55,11 +54,14 @@ const pageStride = computed(
     ) + 16,
 );
 const visiblePages = computed(() => {
-  const start = Math.max(0, page.value - 1);
-  const end = Math.min(
-    count.value,
-    page.value + 1 + Math.ceil(height.value / pageStride.value),
+  const capacity = Math.ceil(height.value / pageStride.value);
+  const start = Math.max(
+    0,
+    print.value
+      ? Math.min(page.value - 1, count.value - capacity)
+      : page.value - 1,
   );
+  const end = Math.min(count.value, page.value + 1 + capacity);
   return Array.from({ length: end - start }, (_, i) => i + start);
 });
 let observer: ResizeObserver | undefined;
@@ -70,6 +72,7 @@ let pdfLoad: PDFDocumentLoadingTask | undefined;
 let annotationMode = 0;
 const lifetime = new AbortController();
 let pending: ReturnType<typeof setTimeout> | undefined;
+let activeRequest: OfficePreviewRequest | undefined;
 
 const count = computed(
   () => pdf.value?.numPages ?? table.value?.totalParts ?? pages.value.length,
@@ -83,8 +86,12 @@ const pageLabel = computed(() =>
   ),
 );
 function fail(): void {
+  if (lifetime.signal.aborted || failed.value) return;
   clearTimeout(pending);
   worker?.terminate();
+  activeRequest = undefined;
+  table.value = undefined;
+  printPages.value = new Map();
   failed.value = true;
   busy.value = false;
 }
@@ -92,37 +99,74 @@ function requestOffice(
   request: OfficePreviewRequest,
   background = false,
 ): void {
-  if (!worker) return;
-  clearTimeout(pending);
+  if (!worker || activeRequest) return;
+  activeRequest = request;
   if (!background) busy.value = true;
   pending = setTimeout(fail, 12_000);
   worker.postMessage(request, "bytes" in request ? [request.bytes] : []);
 }
-// За раз читаем один фрагмент текущего листа. При быстрой прокрутке
-// пропускаем промежуточные страницы и освобождаем ушедшие из окна строки.
+// Ответ с ошибкой не содержит координат. Оставляем одно чтение в работе
+// даже при смене листа. После ответа выбираем уже актуальную область.
 function requestVisibleSheet(): void {
-  if (!print.value || !table.value || printing !== undefined || failed.value)
-    return;
-  const missing = [page.value, ...visiblePages.value].find(
-    (index) => !printPages.value.has(index),
-  );
-  if (missing === undefined) return;
-  printing = missing;
-  requestOffice(
-    { kind: "sheet", name: sheet.value, part: missing, print: true },
-    true,
-  );
+  const name = sheet.value;
+  if (!name || failed.value || lifetime.signal.aborted) return;
+  const asPrint = print.value;
+  const current = table.value;
+  if (
+    !current ||
+    current.name !== name ||
+    current.print !== asPrint ||
+    (!asPrint && current.part !== page.value)
+  ) {
+    table.value = undefined;
+    printPages.value = new Map();
+    busy.value = true;
+    scroll.value?.scrollTo(0, 0);
+  } else if (!asPrint) return;
+  else if (printPages.value.size > 0) {
+    const visible = new Set(visiblePages.value);
+    const cache = new Map(printPages.value);
+    for (const index of cache.keys())
+      if (!visible.has(index)) cache.delete(index);
+    if (cache.size !== printPages.value.size) printPages.value = cache;
+  }
+  if (activeRequest) return;
+  const part =
+    asPrint && table.value
+      ? [page.value, ...visiblePages.value].find(
+          (index) => !printPages.value.has(index),
+        )
+      : page.value;
+  if (part === undefined) return;
+  requestOffice({ kind: "sheet", name, part, print: asPrint }, !!table.value);
 }
-watch(visiblePages, requestVisibleSheet);
+watch([sheet, page, print, visiblePages], requestVisibleSheet);
+
 function receiveOffice({ data }: MessageEvent<OfficePreviewResult>): void {
+  if (failed.value || lifetime.signal.aborted) return;
+  const active = activeRequest;
+  if (!active || (data.kind !== "error" && data.kind !== active.kind)) return;
   if (
     data.kind === "sheet" &&
-    (sheet.value !== data.name ||
-      (data.print ? printing !== data.part : page.value !== data.part) ||
-      print.value !== data.print)
+    (active.kind !== "sheet" ||
+      active.name !== data.name ||
+      active.part !== data.part ||
+      active.print !== data.print)
   )
     return;
+  activeRequest = undefined;
   clearTimeout(pending);
+  if (
+    active.kind === "sheet" &&
+    (active.name !== sheet.value ||
+      active.print !== print.value ||
+      (active.print && table.value
+        ? !visiblePages.value.includes(active.part)
+        : active.part !== page.value))
+  ) {
+    requestVisibleSheet();
+    return;
+  }
   if (data.kind === "error") {
     fail();
     return;
@@ -137,16 +181,12 @@ function receiveOffice({ data }: MessageEvent<OfficePreviewResult>): void {
       { kind: "paragraph", spans: [{ text }] },
     ]);
   if (data.kind === "sheet") {
-    table.value = data;
     if (data.print) {
-      printing = undefined;
-      const cache = new Map(printPages.value);
-      cache.set(data.part, data);
-      for (const index of cache.keys())
-        if (!visiblePages.value.includes(index)) cache.delete(index);
-      printPages.value = cache;
+      // Строки хранятся только в окне видимых страниц.
+      table.value ??= { ...data, rows: [] };
+      printPages.value = new Map(printPages.value).set(data.part, data);
       requestVisibleSheet();
-    }
+    } else table.value = data;
   }
   busy.value = false;
 }
@@ -204,25 +244,26 @@ onMounted(async () => {
     if (!lifetime.signal.aborted) fail();
   }
 });
-watch([sheet, page, print], ([name, part, asPrint]) => {
-  if (!name) return;
-  if (asPrint && table.value?.print && table.value.name === name) return;
-  printPages.value = new Map();
-  table.value = undefined;
-  printing = asPrint ? 0 : undefined;
-  requestOffice({
-    kind: "sheet",
-    name,
-    part: asPrint ? 0 : part,
-    print: asPrint,
-  });
+
+function selectSheet(name: string): void {
+  if (busy.value || !names.value.includes(name)) return;
+  sheet.value = name;
+  page.value = 0;
   scroll.value?.scrollTo(0, 0);
-});
+}
 
 function onScroll(): void {
   const area = scroll.value;
   if (!area || busy.value || (sheet.value && !print.value)) return;
   if (pdf.value || print.value) {
+    if (
+      print.value &&
+      area.scrollHeight > area.clientHeight &&
+      area.scrollTop + area.clientHeight >= area.scrollHeight - 1
+    ) {
+      page.value = Math.max(0, count.value - 1);
+      return;
+    }
     page.value = Math.max(
       0,
       Math.min(
@@ -284,8 +325,15 @@ onMounted(() => {
 watch(pageStride, async () => {
   if (!pdf.value && !print.value) return;
   const index = page.value;
+  const name = sheet.value;
   await nextTick();
-  jump(index);
+  if (
+    !busy.value &&
+    !lifetime.signal.aborted &&
+    index === page.value &&
+    name === sheet.value
+  )
+    jump(index);
 });
 
 watch(search, () => {
@@ -329,6 +377,7 @@ async function find(): Promise<void> {
 }
 onBeforeUnmount(() => {
   lifetime.abort();
+  activeRequest = undefined;
   clearTimeout(pending);
   worker?.terminate();
   observer?.disconnect();
@@ -339,7 +388,10 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="document-preview">
-    <div v-if="count || names.length" class="document-preview__tools">
+    <div
+      v-if="!failed && (count || names.length)"
+      class="document-preview__tools"
+    >
       <template v-if="names.length">
         <div
           class="document-preview__tabs"
@@ -353,10 +405,7 @@ onBeforeUnmount(() => {
             type="button"
             :disabled="busy"
             :aria-pressed="sheet === name"
-            @click="
-              sheet = name;
-              page = 0;
-            "
+            @click="selectSheet(name)"
           >
             {{ name }}
           </button>
