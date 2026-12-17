@@ -126,16 +126,22 @@ describe("проверка внешнего пакета до публикаци
         selectionIssue: ComputedRef<string | undefined>;
         run: (action: "configure") => Promise<void>;
       };
-      const item = {
+      const item: IntegrationConnection = {
         ref: "connect_one",
         version: 1,
         definitionKey: "github",
         name: "GitHub",
         credentialPolicy: "PROJECT_SHARED",
         credentialsConfigured: true,
+        credentialsHint: "",
+        capabilities: [],
+        grants: [],
+        nextActions: [],
+        definitionVersion: "1.0.0",
+        definitionDigest: "a".repeat(64),
         state: "CONNECTED",
         publicConfiguration: { owner: "team", repository: "packages" },
-      } as IntegrationConnection;
+      };
       state.path.value = "example/package.json";
       state.refName.value = preview.commitSha;
       state.repository.value = "team/other";
