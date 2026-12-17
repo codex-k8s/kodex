@@ -14,6 +14,7 @@ import { useI18n } from "vue-i18n";
 import { loadProject, searchProjects } from "@/features/projects/api";
 import { workCatalogKey } from "@/features/runs/logical-chat-progress";
 import { usePlatformStore } from "@/features/platform/store";
+import { useRealtimeStore } from "@/features/realtime/store";
 import {
   logicalWorkPath,
   useLogicalWorks,
@@ -82,6 +83,48 @@ const readThrough = useTabValue(
   {},
   tabNumberRecord,
 );
+// AppShell открывает поток после монтирования. Начальные PROJECT, RUN и
+// доступные виды уже войдут в первый запрос дерева. При ошибке или медленном
+// соединении читаем независимо. Последующие обновления не задерживаем.
+const realtime = useRealtimeStore();
+const firstConnectionSettled = () =>
+  realtime.platformState.state === "live" || realtime.platformState.attempt > 0;
+const opening = ref(
+  !firstConnectionSettled() &&
+    !realtime.platformSequence &&
+    !platform.realtimeAvailableKinds.length,
+);
+watch(
+  [firstConnectionSettled, owner, () => props.projectRef],
+  () => {
+    opening.value = false;
+  },
+  { once: true, flush: "sync" },
+);
+const initialSnapshot = () =>
+  opening.value && realtime.platformState.state === "recovering";
+const canRead = ref(
+  firstConnectionSettled() ||
+    globalThis.document?.hidden === true ||
+    globalThis.navigator?.onLine === false ||
+    typeof WebSocket === "undefined",
+);
+if (!canRead.value) {
+  const start = () => {
+    dispose();
+    canRead.value = true;
+  };
+  const fallback = setTimeout(start, 350);
+  const stop = watch(firstConnectionSettled, start);
+  globalThis.document?.addEventListener("visibilitychange", start);
+  function dispose() {
+    clearTimeout(fallback);
+    stop();
+    globalThis.document?.removeEventListener("visibilitychange", start);
+  }
+  onBeforeUnmount(dispose);
+}
+const readOwner = () => (canRead.value ? owner() : "");
 const {
   page,
   loading: pinsLoading,
@@ -91,7 +134,7 @@ const {
   move,
   reorder,
   reload: reloadPins,
-} = useChatPins(owner);
+} = useChatPins(readOwner);
 const pinned = computed(
   () => new Set<string>(page.value?.items.map(pinKey) ?? []),
 );
@@ -164,7 +207,7 @@ const projectWorkCatalogs = shallowReactive(
   >(),
 );
 function ensureProjectWorks(projectRef: string): void {
-  if (!owner() || projectWorkCatalogs.has(projectRef)) return;
+  if (!readOwner() || projectWorkCatalogs.has(projectRef)) return;
   const scope = effectScope(true);
   const catalog = scope.run(() => {
     const current = useLogicalWorks(
@@ -208,9 +251,9 @@ watch(page, (pins) => {
   }
 });
 const unavailableProject = ref(false);
-const assistantRevision = useAssistantCardRevision(platform);
+const assistantRevision = useAssistantCardRevision(platform, initialSnapshot);
 const { items, cursor, loading, problem, load } = useChatTreePage(
-  () => (owner() ? JSON.stringify([owner(), props.projectRef]) : ""),
+  () => (readOwner() ? JSON.stringify([readOwner(), props.projectRef]) : ""),
   async (cursor, signal) => {
     const reference = props.projectRef;
     const cardRevision = assistantRevision.value;
@@ -260,18 +303,52 @@ const projects = computed(() =>
     }))
     .sort((left, right) => compareLastUse(lastUsed.value, left, right)),
 );
+// Сопоставляем лишь полный первый ответ. Состав, доступные действия и
+// содержимое карточек должны совпасть, включая изменения без новой версии.
+function matchesProjectPage(): boolean {
+  const entries = Object.values(platform.projects);
+  return (
+    entries.length === items.value.length &&
+    items.value.every((project) => {
+      const live = platform.projects[project.ref];
+      return (
+        live?.version === project.version &&
+        live.lifecycle === project.lifecycle &&
+        live.name === project.name &&
+        live.iconContentPath === project.iconContentPath &&
+        live.workflowCount === project.workflowCount &&
+        live.agentCount === project.agentCount &&
+        JSON.stringify(live.nextActions) === JSON.stringify(project.nextActions)
+      );
+    })
+  );
+}
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch(
   () =>
-    Object.values(platform.projects)
-      .map(
-        (project) =>
-          `${project.ref}:${project.lifecycle}:${String(project.version)}`,
-      )
-      .sort()
-      .join("|"),
-  () => {
+    readOwner()
+      ? Object.values(platform.projects)
+          .map(
+            (project) =>
+              `${project.ref}:${project.lifecycle}:${String(project.version)}`,
+          )
+          .sort()
+          .join("|")
+      : undefined,
+  (current, previous) => {
     clearTimeout(timer);
+    if (previous === undefined || current === undefined) return;
+    if (
+      previous === "" &&
+      initialSnapshot() &&
+      !cursor.value &&
+      !loading.value &&
+      !problem.value &&
+      page.value &&
+      !pinsProblem.value &&
+      matchesProjectPage()
+    )
+      return;
     timer = setTimeout(() => {
       void load();
       void reloadPins();
@@ -468,7 +545,7 @@ provideChatSelection(() => {
 });
 // Цель прямой ссылки узнаём из корня работы, даже если ветка ещё закрыта.
 watch(
-  [owner, currentProject, selectedRun, () => props.projectRef],
+  [readOwner, currentProject, selectedRun, () => props.projectRef],
   () => {
     const project = currentProject.value;
     if (
@@ -623,7 +700,7 @@ function openPin(pin: ChatPin): void {
         :problem="pinsProblem"
         @retry="reloadPins"
       />
-      <p v-else-if="pinsLoading && !page" role="status">
+      <p v-else-if="(!canRead || pinsLoading) && !page" role="status">
         {{ $t("common.loading") }}
       </p>
       <p v-else-if="page?.items.length === 0">{{ $t("common.empty") }}</p>
@@ -706,7 +783,7 @@ function openPin(pin: ChatPin): void {
       {{ $t("chatNavigation.projectUnavailable") }}
     </p>
     <ProblemNotice v-if="problem" :problem="problem" @retry="load()" />
-    <p v-else-if="loading && !projects.length" role="status">
+    <p v-else-if="(!canRead || loading) && !projects.length" role="status">
       {{ $t("common.loading") }}
     </p>
     <template v-for="section in chatSections" :key="section">
@@ -730,6 +807,7 @@ function openPin(pin: ChatPin): void {
         <p
           v-if="
             !projectRef &&
+            canRead &&
             !projects.some((p) => available(p, section)) &&
             !loading &&
             !problem

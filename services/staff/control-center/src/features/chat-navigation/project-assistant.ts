@@ -1,4 +1,4 @@
-import { onScopeDispose, ref } from "vue";
+import { onScopeDispose, ref, watch } from "vue";
 import { useChatTreePage } from "./catalog";
 import { readProjectAssistant } from "@/features/assistant/api";
 import { loadProject } from "@/features/projects/api";
@@ -12,8 +12,22 @@ import { invalidSearchResult } from "@/shared/api/search-result";
 // больше не подтверждает отсутствие профиля. Права меняются независимо.
 export function useAssistantCardRevision(
   platform: ReturnType<typeof usePlatformStore>,
+  initialSnapshot: () => boolean = () => false,
 ) {
   const revision = ref(0);
+  let pending = false;
+  // В первом PLATFORM_READY объединяем части одного начального снимка.
+  // Обрыв до READY не должен отменять уже полученное обновление.
+  watch(
+    initialSnapshot,
+    (collecting) => {
+      if (!collecting && pending) {
+        pending = false;
+        revision.value++;
+      }
+    },
+    { flush: "sync" },
+  );
   const unsubscribe = platform.$onAction(({ name, args }) => {
     if (
       name === "reloadPlatformState" ||
@@ -23,6 +37,11 @@ export function useAssistantCardRevision(
           args[0],
         ))
     ) {
+      if (name === "applyPlatformSnapshot" && !args[3] && initialSnapshot()) {
+        pending = true;
+        return;
+      }
+      if (name === "applyRealtimeAvailability") pending = false;
       revision.value++;
     }
   });
