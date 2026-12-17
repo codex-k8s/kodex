@@ -214,7 +214,20 @@ export async function checkOrganizationCatalog(
         const copy = element
           .querySelector(".organization-catalog__identity")
           ?.getBoundingClientRect();
-        return !!copy && copy.top >= row.top && copy.bottom <= row.bottom;
+        const open = element
+          .querySelector(".organization-catalog__actions > :only-child")
+          ?.getBoundingClientRect();
+        return (
+          !!copy &&
+          copy.top >= row.top &&
+          copy.bottom <= row.bottom &&
+          !!open &&
+          open.right <= row.right &&
+          open.right >= row.right - 32 &&
+          open.top < copy.bottom &&
+          open.bottom > copy.top &&
+          open.left >= copy.right
+        );
       }),
     ),
   ).toBe(true);

@@ -624,7 +624,7 @@ onBeforeUnmount(() => {
   width: 21%;
 }
 .organization-catalog__table th:nth-child(3) {
-  width: 32%;
+  width: 28%;
 }
 .organization-catalog__table th:nth-child(4) {
   width: 11%;
@@ -633,13 +633,13 @@ onBeforeUnmount(() => {
   width: 7%;
 }
 .organization-catalog__table th:last-child {
-  width: 4%;
+  width: 8%;
 }
 .organization-catalog__table--project th:first-child {
   width: 30%;
 }
 .organization-catalog__table--project th:nth-child(2) {
-  width: 42%;
+  width: 38%;
 }
 .organization-catalog__table--project th:nth-child(3) {
   width: 14%;
@@ -743,11 +743,25 @@ onBeforeUnmount(() => {
 }
 .organization-catalog__actions {
   display: flex;
-  justify-content: center;
+  justify-content: flex-end;
   gap: 2px;
 }
 .organization-catalog__open-heading,
 .organization-catalog__open-cell {
-  text-align: center !important;
+  text-align: end !important;
+}
+@container settings-list (width < 1120px) {
+  /* Одиночная стрелка занимает конец строки названия, группа действий — отдельный ряд. */
+  .organization-catalog__row:has(.organization-catalog__actions > :only-child) {
+    > td:first-child {
+      grid-row: 1;
+      align-self: center;
+      padding-inline-end: 48px;
+    }
+    > .organization-catalog__open-cell {
+      grid-row: 1;
+      justify-self: end;
+    }
+  }
 }
 </style>

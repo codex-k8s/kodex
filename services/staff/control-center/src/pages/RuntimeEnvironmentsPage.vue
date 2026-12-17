@@ -977,6 +977,7 @@ onBeforeUnmount(() => {
 }
 .environment-row-actions {
   display: flex;
+  justify-content: flex-end;
   align-items: center;
   gap: 6px;
 }
