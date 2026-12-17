@@ -80,7 +80,7 @@ export function runSessionRecoveryBlocked(run: Run | undefined): boolean {
   const readiness = run?.sessionReadiness;
   return Boolean(
     readiness &&
-    readiness.sessionRef === run?.sessionRef &&
+    readiness.sessionRef === run.sessionRef &&
     (readiness.reason === "SESSION_EFFECT_PENDING" ||
       readiness.reason === "WORKSPACE_WRITER_UNCONFIRMED" ||
       readiness.reason === "DEFAULT_ROLE_IMAGE_STALE" ||
