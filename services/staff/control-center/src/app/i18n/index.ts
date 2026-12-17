@@ -2124,6 +2124,21 @@ const ru = {
     resourcesAndAccessHelp:
       "Сервер рассчитывает действующие правила с учётом ваших полномочий и ограничений платформы.",
     resources: "Запрошенные ресурсы и лимиты",
+    timeouts: "Сроки запуска и исполнения",
+    timeoutsHelp:
+      "Ожидание свободных ресурсов не расходует время подготовки образа. Пустое поле оставляет настройку платформы. Срок запуска Pod ограничен сроком действия учётных данных. Для отдельного хода действует верхний предел контроллера, для процесса — сроки процесса и этапа.",
+    imagePreparationSeconds: "Подготовка образа",
+    podStartupSeconds: "Запуск Pod",
+    turnSeconds: "Отдельный ход",
+    imageBuildLeaseSeconds: "Аренда сборки образа",
+    imageAdmissionLeaseSeconds: "Аренда проверки образа",
+    imagePromotionLeaseSeconds: "Аренда публикации образа",
+    imageReportLeaseSeconds: "Срок отчёта о подготовке образа",
+    platformSource: "Платформа",
+    environmentSource: "Версия окружения",
+    secondUnit: "с",
+    timeoutRangeError: "Введите целое число секунд в указанном диапазоне.",
+    defaultDuration: "По настройке платформы",
     resourcesHelp:
       "Укажите целые значения. Процессор измеряется в mCPU, память и временный диск в MiB.",
     resultLimits: {
@@ -8243,6 +8258,22 @@ const en = {
     resourcesAndAccessHelp:
       "The server must calculate effective policy within user grants and installation admission policy.",
     resources: "Requests and limits",
+    timeouts: "Startup and execution timeouts",
+    timeoutsHelp:
+      "Waiting for capacity pauses the image preparation timer. Leave a field blank to use platform settings. Credentials bound Pod startup. The controller caps standalone turns. Workflows use workflow and step deadlines.",
+    imagePreparationSeconds: "Image preparation",
+    podStartupSeconds: "Pod startup",
+    turnSeconds: "Standalone turn",
+    imageBuildLeaseSeconds: "Build lease",
+    imageAdmissionLeaseSeconds: "Admission lease",
+    imagePromotionLeaseSeconds: "Promotion lease",
+    imageReportLeaseSeconds: "Preparation report lease",
+    platformSource: "Platform",
+    environmentSource: "Environment version",
+    secondUnit: "s",
+    timeoutRangeError:
+      "Enter a whole number of seconds within the indicated range.",
+    defaultDuration: "Platform default",
     resourcesHelp:
       "Values use integer millicores and MiB within the platform admission policy.",
     resultLimits: {

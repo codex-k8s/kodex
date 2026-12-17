@@ -397,6 +397,9 @@ func environmentPolicySchema() map[string]any {
 		"memoryLimitMib":             map[string]any{"type": "integer", "minimum": 128, "maximum": 65536},
 		"ephemeralStorageRequestMib": map[string]any{"type": "integer", "minimum": 256, "maximum": 20480},
 		"ephemeralStorageLimitMib":   map[string]any{"type": "integer", "minimum": 256, "maximum": 102400},
+		"imagePreparationSeconds":    map[string]any{"type": "integer", "minimum": 30, "maximum": 1800},
+		"podStartupSeconds":          map[string]any{"type": "integer", "minimum": 10, "maximum": 300},
+		"turnSeconds":                map[string]any{"type": "integer", "minimum": 60, "maximum": 14400},
 		"workspaceLimits": objectSchema([]string{"maxBytes", "maxFiles"}, map[string]any{
 			"maxBytes": map[string]any{"type": "integer", "minimum": 1, "maximum": runtimecontract.RuntimeWorkspaceWritableBytes},
 			"maxFiles": map[string]any{"type": "integer", "minimum": 1, "maximum": runtimecontract.RuntimeWorkspaceMaximumFiles},

@@ -417,12 +417,14 @@ func environmentDraftPolicyView(input *controlplanev1.RuntimeEnvironmentPolicyIn
 	}
 	managedWorkspace := input.GetManagedWorkspace()
 	result := &generated.RuntimeEnvironmentPolicyInput{ManagedWorkspace: &managedWorkspace, Resources: generated.RuntimeResourcePolicyInput{
+		ImagePreparationSeconds: resources.ImagePreparationSeconds, PodStartupSeconds: resources.PodStartupSeconds, TurnSeconds: resources.TurnSeconds,
 		CpuRequestMilli: &resources.CpuRequestMilli, CpuLimitMilli: &resources.CpuLimitMilli, MemoryRequestMib: &resources.MemoryRequestMib, MemoryLimitMib: &resources.MemoryLimitMib,
 		EphemeralStorageRequestMib: &resources.EphemeralStorageRequestMib, EphemeralStorageLimitMib: &resources.EphemeralStorageLimitMib,
 	}, Volumes: []generated.RuntimeVolumeInput{}, NetworkDestinations: []generated.RuntimeNetworkDestination{},
 		WebAccess: generated.RuntimeWebAccess{Mode: generated.RuntimeWebAccessMode("NONE"), Rules: []generated.RuntimeWebAccessRule{}}}
 	if overrides := input.GetResourceOverrides(); overrides != nil {
 		result.Resources = generated.RuntimeResourcePolicyInput{
+			ImagePreparationSeconds: overrides.ImagePreparationSeconds, PodStartupSeconds: overrides.PodStartupSeconds, TurnSeconds: overrides.TurnSeconds,
 			CpuRequestMilli: overrides.CpuRequestMilli, CpuLimitMilli: overrides.CpuLimitMilli,
 			MemoryRequestMib: overrides.MemoryRequestMib, MemoryLimitMib: overrides.MemoryLimitMib,
 			EphemeralStorageRequestMib: overrides.EphemeralStorageRequestMib, EphemeralStorageLimitMib: overrides.EphemeralStorageLimitMib,

@@ -1001,7 +1001,12 @@ func (repository *Repository) GetRuntimeEnvironmentReadiness(ctx context.Context
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	result := entity.RuntimeEnvironmentReadiness{
-		EnvironmentRef: item.Ref, EnvironmentVersion: item.Version,
+		ImageBuildLeaseSeconds:         int64(repository.roleImages.BuildLeaseDuration / time.Second),
+		ImageAdmissionLeaseSeconds:     int64(repository.roleImages.AdmissionClaimTTL / time.Second),
+		ImagePromotionLeaseSeconds:     int64(repository.roleImages.PromotionClaimTTL / time.Second),
+		DefaultImagePreparationSeconds: int64(runtimeImagePreparationBudget / time.Second),
+		ImageReportLeaseSeconds:        int64(runtimeImagePreparationClaimTTL / time.Second),
+		EnvironmentRef:                 item.Ref, EnvironmentVersion: item.Version,
 		PublishedVersionRef: item.CurrentVersion.Ref, PublishedVersionDigest: item.CurrentVersion.Digest,
 		Ready: item.Ready, Blockers: append([]string(nil), item.ReadinessBlockers...), ObservedAt: time.Now().UTC(),
 	}

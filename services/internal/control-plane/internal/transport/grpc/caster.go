@@ -369,6 +369,7 @@ func castRuntimeEnvironmentPolicy(value runtimecontract.RuntimeEnvironmentPolicy
 	result := &controlplanev1.RuntimeEnvironmentPolicy{
 		ManagedWorkspace: value.ManagedWorkspace,
 		Resources: &controlplanev1.RuntimeResourcePolicy{
+			ImagePreparationSeconds: value.Resources.ImagePreparationSeconds, PodStartupSeconds: value.Resources.PodStartupSeconds, TurnSeconds: value.Resources.TurnSeconds,
 			CpuRequestMilli: value.Resources.CPURequestMilli, CpuLimitMilli: value.Resources.CPULimitMilli,
 			MemoryRequestMib: value.Resources.MemoryRequestMiB, MemoryLimitMib: value.Resources.MemoryLimitMiB,
 			EphemeralStorageRequestMib: value.Resources.EphemeralStorageRequestMiB,

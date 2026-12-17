@@ -71,9 +71,13 @@ func TestRuntimeImagePreparationPodIsCredentialFree(t *testing.T) {
 			t.Fatal("preparation Pod did not constrain the protected command and scratch mount")
 		}
 	}
+	if pod.Spec.ActiveDeadlineSeconds == nil || *pod.Spec.ActiveDeadlineSeconds != 180 {
+		t.Fatal("default preparation lifetime changed")
+	}
+	work.ImagePreparationSeconds = 1200
 	work.RoleImage = work.RelayImage
 	pod, err = render(work, "")
-	if err != nil || len(pod.Spec.Containers) != 1 {
+	if err != nil || len(pod.Spec.Containers) != 1 || pod.Spec.ActiveDeadlineSeconds == nil || *pod.Spec.ActiveDeadlineSeconds != 1200 {
 		t.Fatal("one default image should use a single preparation container")
 	}
 	work.RoleImage.Reference = "foreign.example/kodex/roles@" + work.RoleImage.Digest

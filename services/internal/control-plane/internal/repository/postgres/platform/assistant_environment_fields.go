@@ -105,8 +105,18 @@ func assistantEnvironmentPolicy(input map[string]any) (runtimecontract.RuntimeEn
 	}
 	resources, ok := item["resources"].(map[string]any)
 	fields := []string{"cpuRequestMilli", "cpuLimitMilli", "memoryRequestMib", "memoryLimitMib", "ephemeralStorageRequestMib", "ephemeralStorageLimitMib"}
-	if !ok || !onlyAssistantFields(resources, append(append([]string{}, fields...), "workspaceLimits", "workspaceCommands")...) || !hasAssistantFields(resources, fields...) {
+	if !ok || !onlyAssistantFields(resources, append(append([]string{}, fields...), "workspaceLimits", "workspaceCommands", "imagePreparationSeconds", "podStartupSeconds", "turnSeconds")...) || !hasAssistantFields(resources, fields...) {
 		return runtimecontract.RuntimeEnvironmentPolicy{}, false
+	}
+	var preparation, startup, turn *int64
+	for key, dst := range map[string]**int64{"imagePreparationSeconds": &preparation, "podStartupSeconds": &startup, "turnSeconds": &turn} {
+		if _, supplied := resources[key]; supplied {
+			seconds, valid := assistantInt64(resources, key)
+			if !valid {
+				return runtimecontract.RuntimeEnvironmentPolicy{}, false
+			}
+			*dst = &seconds
+		}
 	}
 	var workspaceCommands *runtimecontract.RuntimeWorkspaceCommands
 	if rawCommands, supplied := resources["workspaceCommands"]; supplied {
@@ -245,6 +255,7 @@ func assistantEnvironmentPolicy(input map[string]any) (runtimecontract.RuntimeEn
 		ManagedWorkspace: managedWorkspace,
 		Resources: runtimecontract.RuntimeResourcePolicy{
 			WorkspaceLimits: workspaceLimits, WorkspaceCommands: workspaceCommands,
+			ImagePreparationSeconds: preparation, PodStartupSeconds: startup, TurnSeconds: turn,
 			CPURequestMilli: numbers[0], CPULimitMilli: numbers[1], MemoryRequestMiB: numbers[2], MemoryLimitMiB: numbers[3],
 			EphemeralStorageRequestMiB: numbers[4], EphemeralStorageLimitMiB: numbers[5],
 		},

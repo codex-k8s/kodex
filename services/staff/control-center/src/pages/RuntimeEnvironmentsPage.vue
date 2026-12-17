@@ -13,6 +13,7 @@ import {
 } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { runtimeTimeoutFields } from "@/features/runtime/environment-form";
 import { environmentReadinessMessage } from "@/features/runtime/environment-readiness-message";
 import { useRoute, useRouter } from "vue-router";
 
@@ -58,6 +59,21 @@ const selected = computed(() =>
 const selectedReadiness = computed(() =>
   selected.value ? runtime.environmentReadiness[selected.value.ref] : undefined,
 );
+const platformLeases = [
+  "imageBuildLeaseSeconds",
+  "imageAdmissionLeaseSeconds",
+  "imagePromotionLeaseSeconds",
+  "imageReportLeaseSeconds",
+] as const;
+const currentReadiness = computed(() => {
+  const version = selected.value?.currentVersion;
+  const snapshot = selectedReadiness.value;
+  return version &&
+    snapshot?.publishedVersionRef === version.ref &&
+    snapshot.publishedVersionDigest === version.digest
+    ? snapshot
+    : undefined;
+});
 const selectedAgents = computed(() =>
   selected.value ? (runtime.environmentAgents[selected.value.ref] ?? []) : [],
 );
@@ -657,6 +673,47 @@ onBeforeUnmount(() => {
                   {{ $t("runtime.denyByDefault") }}
                 </dd>
               </div>
+            </dl>
+          </section>
+          <section class="environment-policy-readback">
+            <h3>{{ $t("runtime.timeouts") }}</h3>
+            <p>{{ $t("runtime.timeoutsHelp") }}</p>
+            <dl>
+              <div v-for="key in runtimeTimeoutFields" :key="key">
+                <dt>{{ $t("runtime." + key) }}</dt>
+                <dd
+                  v-if="
+                    selected.currentVersion.policy.resources[key] !== undefined
+                  "
+                >
+                  {{ selected.currentVersion.policy.resources[key] }}
+                  {{ $t("runtime.secondUnit") }} ·
+                  {{ $t("runtime.environmentSource") }}
+                </dd>
+                <dd
+                  v-else-if="
+                    key === 'imagePreparationSeconds' &&
+                    currentReadiness?.defaultImagePreparationSeconds
+                  "
+                >
+                  {{ currentReadiness.defaultImagePreparationSeconds }}
+                  {{ $t("runtime.secondUnit") }} ·
+                  {{ $t("runtime.platformSource") }}
+                </dd>
+                <dd v-else>{{ $t("runtime.defaultDuration") }}</dd>
+              </div>
+              <template v-if="currentReadiness">
+                <template v-for="key in platformLeases" :key="key">
+                  <div v-if="currentReadiness[key]">
+                    <dt>{{ $t("runtime." + key) }}</dt>
+                    <dd>
+                      {{ currentReadiness[key] }}
+                      {{ $t("runtime.secondUnit") }} ·
+                      {{ $t("runtime.platformSource") }}
+                    </dd>
+                  </div>
+                </template>
+              </template>
             </dl>
           </section>
           <section class="environment-lifecycle">

@@ -7,6 +7,7 @@ import {
 } from "@/features/assistant/model";
 import {
   defaultRuntimeEnvironmentPolicy,
+  runtimeTimeoutFields,
   validateEnvironmentInput,
   workspaceCommandDraft,
   workspaceLimitsDraft,
@@ -76,6 +77,7 @@ function parsePolicy(raw: unknown): RuntimeEnvironmentPolicyInput | undefined {
     !resources ||
     !exactKeys(resources, [
       ...resourceKeys,
+      ...runtimeTimeoutFields.filter((key) => key in resources),
       ...("workspaceLimits" in resources ? ["workspaceLimits"] : []),
       ...("workspaceCommands" in resources ? ["workspaceCommands"] : []),
     ]) ||
@@ -83,6 +85,9 @@ function parsePolicy(raw: unknown): RuntimeEnvironmentPolicyInput | undefined {
       !workspaceLimitsDraft(resources.workspaceLimits)) ||
     ("workspaceCommands" in resources &&
       !workspaceCommandDraft(resources.workspaceCommands)) ||
+    runtimeTimeoutFields.some(
+      (key) => key in resources && typeof resources[key] !== "number",
+    ) ||
     resourceKeys.some((key) => typeof resources[key] !== "number")
   )
     return undefined;
@@ -137,6 +142,11 @@ function parsePolicy(raw: unknown): RuntimeEnvironmentPolicyInput | undefined {
       ...(workspaceCommandDraft(resources.workspaceCommands)
         ? { workspaceCommands: resources.workspaceCommands }
         : {}),
+      ...Object.fromEntries(
+        runtimeTimeoutFields
+          .filter((key) => key in resources)
+          .map((key) => [key, resources[key] as number]),
+      ),
       cpuRequestMilli: resources.cpuRequestMilli as number,
       cpuLimitMilli: resources.cpuLimitMilli as number,
       memoryRequestMib: resources.memoryRequestMib as number,

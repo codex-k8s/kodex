@@ -590,6 +590,7 @@ SELECT n.id::text,
        runtime_environment.rbac_digest,
        scheduling.fits,
        scheduling.possible,
+       scheduling.summary,
        r.work_message_pump
 FROM control_plane.run_nodes n
 JOIN control_plane.runs r ON r.id = n.run_id
@@ -733,25 +734,32 @@ LEFT JOIN LATERAL (
     LIMIT 1
 ) role_image ON true
 CROSS JOIN LATERAL (
-    SELECT ($6::jsonb IS NULL
-        OR EXISTS (
-            SELECT 1 FROM jsonb_array_elements($6::jsonb->'nodes') budget
-            WHERE (budget->>'cpu')::bigint >= (runtime_environment.resource_policy->>'cpu_request_milli')::bigint + ($6::jsonb#>>'{overhead,cpu}')::bigint
-              AND (budget->>'memory')::bigint >= (runtime_environment.resource_policy->>'memory_request_mib')::bigint * 1048576 + ($6::jsonb#>>'{overhead,memory}')::bigint
-              AND (budget->>'ephemeral')::bigint >= (runtime_environment.resource_policy->>'ephemeral_storage_request_mib')::bigint * 1048576 + ($6::jsonb#>>'{overhead,ephemeral}')::bigint
-              AND (budget->>'pods')::bigint >= ($6::jsonb#>>'{overhead,pods}')::bigint
-        )
-    ) AS fits,
-       ($6::jsonb IS NULL
-        OR jsonb_array_length($6::jsonb->'nodes') = 0
-        OR EXISTS (
-            SELECT 1 FROM jsonb_array_elements($6::jsonb->'nodes') budget
-            WHERE (budget->>'totalCpu')::bigint >= (runtime_environment.resource_policy->>'cpu_request_milli')::bigint + ($6::jsonb#>>'{overhead,cpu}')::bigint
-              AND (budget->>'totalMemory')::bigint >= (runtime_environment.resource_policy->>'memory_request_mib')::bigint * 1048576 + ($6::jsonb#>>'{overhead,memory}')::bigint
-              AND (budget->>'totalEphemeral')::bigint >= (runtime_environment.resource_policy->>'ephemeral_storage_request_mib')::bigint * 1048576 + ($6::jsonb#>>'{overhead,ephemeral}')::bigint
-              AND (budget->>'totalPods')::bigint >= ($6::jsonb#>>'{overhead,pods}')::bigint
-        )
-    ) AS possible
+    SELECT ($6::jsonb IS NULL OR coalesce(bool_or(cpu AND memory AND disk AND slots), false)) AS fits,
+           ($6::jsonb IS NULL OR count(*) = 0 OR coalesce(bool_or(possible), false)) AS possible,
+           CASE WHEN count(*) = 0 THEN 'i18n:RUNTIME_WAITING_NODES'
+                WHEN NOT coalesce(bool_or(possible), false) THEN 'i18n:RUNTIME_REQUEST_EXCEEDS_CAPACITY'
+                WHEN NOT bool_or(slots AND possible) THEN 'i18n:RUNTIME_WAITING_SLOTS'
+                WHEN NOT bool_or(cpu AND possible) THEN 'i18n:RUNTIME_WAITING_CPU'
+                WHEN NOT bool_or(memory AND possible) THEN 'i18n:RUNTIME_WAITING_MEMORY'
+                WHEN NOT bool_or(disk AND possible) THEN 'i18n:RUNTIME_WAITING_DISK'
+                ELSE 'i18n:RUNTIME_WAITING_CAPACITY' END AS summary
+    FROM (
+        SELECT (budget->>'cpu')::bigint >= demand.cpu AS cpu,
+               (budget->>'memory')::bigint >= demand.memory AS memory,
+               (budget->>'ephemeral')::bigint >= demand.disk AS disk,
+               (budget->>'pods')::bigint >= demand.slots AS slots,
+               (budget->>'totalCpu')::bigint >= demand.cpu
+               AND (budget->>'totalMemory')::bigint >= demand.memory
+               AND (budget->>'totalEphemeral')::bigint >= demand.disk
+               AND (budget->>'totalPods')::bigint >= demand.slots AS possible
+        FROM jsonb_array_elements($6::jsonb->'nodes') budget
+        CROSS JOIN LATERAL (
+            SELECT (runtime_environment.resource_policy->>'cpu_request_milli')::bigint + ($6::jsonb#>>'{overhead,cpu}')::bigint AS cpu,
+                   (runtime_environment.resource_policy->>'memory_request_mib')::bigint * 1048576 + ($6::jsonb#>>'{overhead,memory}')::bigint AS memory,
+                   (runtime_environment.resource_policy->>'ephemeral_storage_request_mib')::bigint * 1048576 + ($6::jsonb#>>'{overhead,ephemeral}')::bigint AS disk,
+                   ($6::jsonb#>>'{overhead,pods}')::bigint AS slots
+        ) demand
+    ) per_node
 ) scheduling
 WHERE n.organization_id = $1::uuid
   AND (
@@ -934,14 +942,12 @@ WHERE n.organization_id = $1::uuid
         AND earlier.type = 'AGENT_EXECUTION'
         AND earlier.state IN ('QUEUED', 'RUNNING', 'WAITING')
   )
-ORDER BY scheduling.fits DESC,
-         CASE WHEN EXISTS (
+ORDER BY CASE WHEN EXISTS (
            SELECT 1 FROM control_plane.runtime_image_preparations pending
            WHERE pending.organization_id=n.organization_id AND pending.node_id=n.id AND pending.state='OPEN'
          ) THEN 0 ELSE 1 END,
-         CASE WHEN NOT scheduling.fits AND n.progress_summary IS DISTINCT FROM
-                   CASE WHEN scheduling.possible THEN 'i18n:RUNTIME_WAITING_CAPACITY'
-                        ELSE 'i18n:RUNTIME_REQUEST_EXCEEDS_CAPACITY' END
+         scheduling.fits DESC,
+         CASE WHEN NOT scheduling.fits AND n.progress_summary IS DISTINCT FROM scheduling.summary
               THEN 0 ELSE 1 END,
          CASE WHEN a.system_key = 'system-assistant' THEN 0 ELSE 1 END,
          n.created_at

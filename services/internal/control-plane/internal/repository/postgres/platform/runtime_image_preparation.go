@@ -191,7 +191,7 @@ func (repository *Repository) reconcileImagePreparationDeadlines(ctx context.Con
 // decideRuntimeImagePreparation changes only queued owner state. Credential and execution lease publication remain with the caller.
 // decideRuntimeImagePreparation меняет только состояние очереди владельца. За выдачу учётных данных и аренды отвечает вызывающий код.
 func (repository *Repository) decideRuntimeImagePreparation(
-	ctx context.Context, tx pgx.Tx, current scope, candidate claimableExecution, binding *runtimecontract.WorkspaceStorageBinding, input command.LeaseInput,
+	ctx context.Context, tx pgx.Tx, current scope, candidate claimableExecution, binding *runtimecontract.WorkspaceStorageBinding, input command.LeaseInput, preparationSeconds *int64,
 ) (runtimeImagePreparationDecision, error) {
 	var pending runtimeImagePreparationDecision
 	row, err := readRuntimeImagePreparation(ctx, tx, current, candidate)
@@ -206,7 +206,15 @@ func (repository *Repository) decideRuntimeImagePreparation(
 	now := time.Now().UTC()
 	observed := input.ImagePreparation
 	next := repository.runtimeImagePreparationCandidate(candidate, binding)
-	attempt, deadline := int32(1), now.Add(runtimeImagePreparationBudget).Truncate(time.Second)
+	budget := runtimeImagePreparationBudget
+	if preparationSeconds != nil {
+		if !runtimecontract.ValidResourceTimeouts(preparationSeconds, nil, nil) {
+			return pending, errs.ErrConflict
+		}
+		next.ImagePreparationSeconds = *preparationSeconds
+		budget = time.Duration(*preparationSeconds) * time.Second
+	}
+	attempt, deadline := int32(1), now.Add(budget).Truncate(time.Second)
 	if row.ref != "" && row.executionGeneration == candidate.generation {
 		attempt, deadline = row.attempt, row.deadline
 	}
@@ -265,9 +273,9 @@ func (repository *Repository) decideRuntimeImagePreparation(
 	} else if row.state == "SUSPENDED" {
 		// Исходная проверка отозвана вместе с барьером. Новый Pod получает
 		// собственную идентичность и только остаток активного времени.
-		remaining := row.deadline.Sub(row.updatedAt)
+		remaining := min(row.deadline.Sub(row.updatedAt), budget)
 		if row.executionGeneration != candidate.generation || row.executionAttempt != candidate.attempt ||
-			remaining <= 0 || remaining > runtimeImagePreparationBudget || row.claimExpiresAt.Valid || row.workload != "" || row.fenceSHA256 != "" {
+			remaining <= 0 || remaining > budget || row.claimExpiresAt.Valid || row.workload != "" || row.fenceSHA256 != "" {
 			return pending, errs.ErrUnavailable
 		}
 		deadline = now.Add(remaining).Truncate(time.Second)

@@ -59,6 +59,19 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 	claim := func(key string, memory int64) []map[string]any {
 		return execute(command.ClaimExecution, worker, key, nil, command.LeaseInput{WorkloadInstance: "synthetic-resource-worker", Limit: 1, SchedulingCapacity: capacity(memory)}).RuntimeItems
 	}
+	verifyReason := func(reason string) {
+		t.Helper()
+		_, graph, err := service.GetRunGraph(ctx, owner, bigRun.Ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, node := range graph.Nodes {
+			if node.Type == "AGENT_EXECUTION" && node.State == "QUEUED" && node.ProgressSummary == "i18n:RUNTIME_WAITING_"+reason {
+				return
+			}
+		}
+		t.Fatalf("missing queue reason %s", reason)
+	}
 	empty := capacity(0)
 	empty.Nodes = nil
 	if len(execute(command.ClaimExecution, worker, "no-eligible-nodes", nil, command.LeaseInput{WorkloadInstance: "synthetic-resource-worker", Limit: 1, SchedulingCapacity: empty}).RuntimeItems) != 0 {
@@ -68,6 +81,7 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 	if err != nil || noNodes.QueueReason != "WAITING_RESOURCES" {
 		t.Fatal("temporary lack of eligible nodes misclassified as oversized request")
 	}
+	verifyReason("NODES")
 	if len(claim("first-wait", 1<<30)) != 0 {
 		t.Fatal("large demand admitted without headroom")
 	}
@@ -75,6 +89,7 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 	if err != nil || read.QueueReason != "WAITING_RESOURCES" || read.State != "QUEUED" || read.StartedAt != nil {
 		t.Fatal("authoritative queue reason missing")
 	}
+	verifyReason("MEMORY")
 	peer, err := service.GetRun(ctx, owner, waitingPeer.Ref)
 	if err != nil || peer.State != "QUEUED" || peer.QueueReason != "WAITING_RESOURCES" {
 		t.Fatal("later blocked run was left falsely running")
@@ -84,14 +99,16 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 		name  string
 		limit func(*command.RuntimeNodeCapacity)
 	}{
-		{"cpu", func(node *command.RuntimeNodeCapacity) { node.CPU = 100 }},
-		{"temporary-disk", func(node *command.RuntimeNodeCapacity) { node.Ephemeral = 256 << 20 }},
+		{"SLOTS", func(node *command.RuntimeNodeCapacity) { node.Pods = 0 }},
+		{"CPU", func(node *command.RuntimeNodeCapacity) { node.CPU = 100 }},
+		{"DISK", func(node *command.RuntimeNodeCapacity) { node.Ephemeral = 256 << 20 }},
 	} {
 		blocked := capacity(8 << 30)
 		shortage.limit(&blocked.Nodes[0])
 		if pending := execute(command.ClaimExecution, worker, "wait-"+shortage.name, nil, command.LeaseInput{WorkloadInstance: "synthetic-resource-worker", Limit: 1, SchedulingCapacity: blocked}); len(pending.RuntimeItems) != 0 {
 			t.Fatalf("temporary shortage of %s admitted the run", shortage.name)
 		}
+		verifyReason(shortage.name)
 		queued, err := service.GetRun(ctx, owner, bigRun.Ref)
 		if err != nil || queued.State != "QUEUED" || queued.QueueReason != "WAITING_RESOURCES" || queued.StartedAt != nil {
 			t.Fatalf("temporary shortage of %s lost the queue projection", shortage.name)
@@ -109,6 +126,14 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 	}
 	if !foundQueued {
 		t.Fatal("owner queue reason absent from durable realtime delta")
+	}
+	if len(claim("return-to-memory", 1<<30)) != 0 {
+		t.Fatal("waiting demand claimed")
+	}
+	verifyReason("MEMORY")
+	read, err = service.GetRun(ctx, owner, bigRun.Ref)
+	if err != nil {
+		t.Fatal(err)
 	}
 	firstSequence := read.EventSequence
 	if len(claim("same-wait", 1<<30)) != 0 {

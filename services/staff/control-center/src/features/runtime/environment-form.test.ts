@@ -105,6 +105,29 @@ describe("runtime environment form", () => {
     });
   });
 
+  it("различает пустое значение и ноль в сроках исполнения и проверяет границы", () => {
+    expect(
+      runtimeResourceProblems({
+        imagePreparationSeconds: 1800,
+        podStartupSeconds: 10,
+        turnSeconds: 14400,
+      }),
+    ).toEqual([]);
+    expect(
+      runtimeResourceProblems({
+        imagePreparationSeconds: 1801,
+        podStartupSeconds: 0,
+        turnSeconds: 59,
+      }),
+    ).toHaveLength(3);
+    expect(
+      effectiveRuntimeResources({ imagePreparationSeconds: 1200 }),
+    ).toMatchObject({ imagePreparationSeconds: 1200 });
+    expect(effectiveRuntimeResources({})).not.toHaveProperty(
+      "imagePreparationSeconds",
+    );
+  });
+
   it("сохраняет явный режим рабочей копии при нормализации и редактировании", () => {
     const policy = defaultRuntimeEnvironmentPolicy();
     expect(policy.managedWorkspace).toBeUndefined();

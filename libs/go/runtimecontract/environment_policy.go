@@ -100,6 +100,9 @@ var reservedRuntimeVolumeNames = map[string]struct{}{
 // RuntimeResourcePolicy использует целые milli-CPU и MiB и необязательные меньшие квоты workspace,
 // сохраняя типизированный browser-контракт без неоднозначного разбора Kubernetes quantities.
 type RuntimeResourcePolicy struct {
+	ImagePreparationSeconds    *int64                    `json:"image_preparation_seconds,omitempty"`
+	PodStartupSeconds          *int64                    `json:"pod_startup_seconds,omitempty"`
+	TurnSeconds                *int64                    `json:"turn_seconds,omitempty"`
 	WorkspaceCommands          *RuntimeWorkspaceCommands `json:"workspace_commands,omitempty"`
 	WorkspaceLimits            *RuntimeWorkspaceLimits   `json:"workspace_limits,omitempty"`
 	CPURequestMilli            int64                     `json:"cpu_request_milli"`
@@ -234,6 +237,12 @@ func NormalizeRuntimeEnvironmentPolicy(input RuntimeEnvironmentPolicy) (RuntimeE
 		return RuntimeEnvironmentPolicy{}, err
 	}
 	input.Resources.WorkspaceCommands = commands
+	for _, bound := range []**int64{&input.Resources.ImagePreparationSeconds, &input.Resources.PodStartupSeconds, &input.Resources.TurnSeconds} {
+		if *bound != nil {
+			seconds := **bound
+			*bound = &seconds
+		}
+	}
 	if input.Resources.WorkspaceLimits != nil {
 		if err := input.Resources.WorkspaceLimits.Validate(); err != nil {
 			return RuntimeEnvironmentPolicy{}, err
@@ -431,10 +440,19 @@ func RuntimeNetworkPolicyName(leaseRef string) string {
 	return runtimeResourceName("runtime-net-", leaseRef)
 }
 
+// ValidResourceTimeouts rejects explicit zeroes while preserving absent bounds for existing policies.
+// ValidResourceTimeouts отклоняет явные нули, сохраняя отсутствие ограничений в прежних политиках.
+func ValidResourceTimeouts(preparation, startup, turn *int64) bool {
+	return (preparation == nil || *preparation >= 30 && *preparation <= 1800) &&
+		(startup == nil || *startup >= 10 && *startup <= 300) &&
+		(turn == nil || *turn >= 60 && *turn <= 14400)
+}
+
 // validateRuntimeResources enforces fixed CPU, memory, and storage admission bounds with limits at least requests.
 // validateRuntimeResources проверяет фиксированные пределы CPU, памяти и диска и требует limits не ниже requests.
 func validateRuntimeResources(value RuntimeResourcePolicy) error {
-	if value.CPURequestMilli < 100 || value.CPURequestMilli > 8000 || value.CPULimitMilli < value.CPURequestMilli || value.CPULimitMilli > 16000 ||
+	if !ValidResourceTimeouts(value.ImagePreparationSeconds, value.PodStartupSeconds, value.TurnSeconds) ||
+		value.CPURequestMilli < 100 || value.CPURequestMilli > 8000 || value.CPULimitMilli < value.CPURequestMilli || value.CPULimitMilli > 16000 ||
 		value.MemoryRequestMiB < 128 || value.MemoryRequestMiB > 32768 || value.MemoryLimitMiB < value.MemoryRequestMiB || value.MemoryLimitMiB > 65536 ||
 		value.EphemeralStorageRequestMiB < 256 || value.EphemeralStorageRequestMiB > 20480 ||
 		value.EphemeralStorageLimitMiB < value.EphemeralStorageRequestMiB || value.EphemeralStorageLimitMiB > 102400 {
@@ -569,6 +587,15 @@ func digestRuntimeResources(value RuntimeResourcePolicy) string {
 	parts := []string{"resources-v1", strconv.FormatInt(value.CPURequestMilli, 10), strconv.FormatInt(value.CPULimitMilli, 10),
 		strconv.FormatInt(value.MemoryRequestMiB, 10), strconv.FormatInt(value.MemoryLimitMiB, 10),
 		strconv.FormatInt(value.EphemeralStorageRequestMiB, 10), strconv.FormatInt(value.EphemeralStorageLimitMiB, 10)}
+	if value.ImagePreparationSeconds != nil {
+		parts = append(parts, "image-preparation-seconds-v1", strconv.FormatInt(*value.ImagePreparationSeconds, 10))
+	}
+	if value.PodStartupSeconds != nil {
+		parts = append(parts, "pod-startup-seconds-v1", strconv.FormatInt(*value.PodStartupSeconds, 10))
+	}
+	if value.TurnSeconds != nil {
+		parts = append(parts, "turn-seconds-v1", strconv.FormatInt(*value.TurnSeconds, 10))
+	}
 	if value.WorkspaceLimits != nil {
 		parts = append(parts, "workspace-limits-v1", strconv.FormatInt(value.WorkspaceLimits.MaxBytes, 10), strconv.FormatInt(value.WorkspaceLimits.MaxFiles, 10))
 		if l := value.WorkspaceLimits; l.ResultCount != 0 || l.ResultFileBytes != 0 || l.ResultTotalBytes != 0 || l.ResultExtensions != "" {

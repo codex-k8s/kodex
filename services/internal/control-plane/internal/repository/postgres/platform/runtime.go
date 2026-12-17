@@ -433,6 +433,7 @@ func toolCapabilityMatches(tool, capability string, integration, configurationAs
 // values; до claim output выполняются свежие eligibility и materialization.
 type claimableExecution struct {
 	schedulingFits, schedulingPossible bool
+	schedulingSummary                  string
 	workMessagePump, staleDefaultImage bool
 
 	nodeID, nodeRef, runID, runRef, rootRunID, rootRunRef, projectID, projectRef                 string
@@ -593,7 +594,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			&candidate.rawEnvironmentValues, &candidate.rawSecretProjections, &candidate.rawEnvironmentTools,
 			&candidate.managedWorkspace, &candidate.rawResourcePolicy, &candidate.rawVolumePolicy, &candidate.rawNetworkPolicy, &candidate.rawKubernetesAccessProfile,
 			&candidate.resourcesDigest, &candidate.volumesDigest, &candidate.networkDigest, &candidate.rbacDigest,
-			&candidate.schedulingFits, &candidate.schedulingPossible, &candidate.workMessagePump); err != nil {
+			&candidate.schedulingFits, &candidate.schedulingPossible, &candidate.schedulingSummary, &candidate.workMessagePump); err != nil {
 			return commandOutcome{}, fmt.Errorf("scan claimable execution: %v: %w", err, errs.ErrUnavailable)
 		}
 		claimable = append(claimable, candidate)
@@ -643,10 +644,10 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			continue
 		}
 		if !candidate.schedulingFits {
-			reason := "i18n:RUNTIME_WAITING_CAPACITY"
+			reason := candidate.schedulingSummary
 			queueReason := "WAITING_RESOURCES"
 			if !candidate.schedulingPossible {
-				reason = "i18n:RUNTIME_REQUEST_EXCEEDS_CAPACITY"
+
 				queueReason = "REQUEST_EXCEEDS_CAPACITY"
 			}
 			var changed bool
@@ -1090,7 +1091,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			var preparedImages *runtimecontract.RuntimeImagePreparationObservation
 			if projectRef != "" && runtimeAssistantScope(stableKey) == runtimecontract.AssistantScopeNone {
 				eligibilityStage = "image_preparation"
-				decision, err := repository.decideRuntimeImagePreparation(ctx, tx, scope, candidate, workspaceBinding, payload)
+				decision, err := repository.decideRuntimeImagePreparation(ctx, tx, scope, candidate, workspaceBinding, payload, environmentPolicy.Resources.ImagePreparationSeconds)
 				if err != nil {
 					return commandOutcome{}, err
 				}

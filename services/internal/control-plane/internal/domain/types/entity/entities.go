@@ -277,11 +277,12 @@ type RuntimeEnvironmentSet struct {
 // опубликованных версии, хеша и времени наблюдения; view происхождение независимо не проверяет и
 // публикацию не обеспечивает.
 type RuntimeEnvironmentReadiness struct {
-	EnvironmentRef, PublishedVersionRef, PublishedVersionDigest string
-	EnvironmentVersion                                          int64
-	Ready                                                       bool
-	Blockers                                                    []string
-	ObservedAt                                                  time.Time
+	ImageBuildLeaseSeconds, ImageAdmissionLeaseSeconds, ImagePromotionLeaseSeconds, DefaultImagePreparationSeconds, ImageReportLeaseSeconds int64
+	EnvironmentRef, PublishedVersionRef, PublishedVersionDigest                                                                             string
+	EnvironmentVersion                                                                                                                      int64
+	Ready                                                                                                                                   bool
+	Blockers                                                                                                                                []string
+	ObservedAt                                                                                                                              time.Time
 }
 
 // AgentRuntimeEnvironmentBinding identifies a versioned agent-to-environment binding with the exact

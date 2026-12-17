@@ -19,6 +19,34 @@ describe("серверная ресурсная очередь", () => {
       runtimeQueueMessage({ state: "QUEUED", queueReason: "PREPARING_IMAGES" }),
     ).toBe("i18n:RUNTIME_PREPARING_IMAGES");
   });
+  it.each(["CPU", "MEMORY", "DISK", "SLOTS", "NODES"])(
+    "уточняет только активное ожидание ресурсов узлом очереди %s",
+    (code) => {
+      const run = {
+        state: "QUEUED",
+        queueReason: "WAITING_RESOURCES",
+      } as const;
+      const node = {
+        type: "AGENT_EXECUTION",
+        state: "QUEUED",
+        progressSummary: "i18n:RUNTIME_WAITING_" + code,
+      } as const;
+      expect(runtimeQueueMessage(run, [node])).toBe(node.progressSummary);
+      expect(runtimeQueueMessage(run, [{ ...node, state: "FAILED" }])).toBe(
+        "i18n:RUNTIME_WAITING_CAPACITY",
+      );
+      expect(
+        runtimeQueueMessage(run, [
+          { ...node, progressSummary: "i18n:RUNTIME_WAITING_OTHER" },
+        ]),
+      ).toBe("i18n:RUNTIME_WAITING_CAPACITY");
+      expect(
+        runtimeQueueMessage({ ...run, queueReason: "PREPARING_IMAGES" }, [
+          node,
+        ]),
+      ).toBe("i18n:RUNTIME_PREPARING_IMAGES");
+    },
+  );
   it("не выдаёт обычный запуск или завершение за ожидание", () => {
     expect(runtimeQueueMessage({ state: "RUNNING" })).toBeUndefined();
     expect(

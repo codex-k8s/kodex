@@ -73,7 +73,15 @@ export const mandatoryRuntimeNetworkDestinations = [
   "RUNTIME_CALLBACK",
 ] as const satisfies readonly RuntimeNetworkDestination[];
 
+export const runtimeTimeoutFields = [
+  "imagePreparationSeconds",
+  "podStartupSeconds",
+  "turnSeconds",
+] as const;
 export const runtimeResourceBounds = {
+  imagePreparationSeconds: { min: 30, max: 1800 },
+  podStartupSeconds: { min: 10, max: 300 },
+  turnSeconds: { min: 60, max: 14400 },
   cpuRequestMilli: { min: 100, max: 8000 },
   cpuLimitMilli: { min: 100, max: 16000 },
   memoryRequestMib: { min: 128, max: 32768 },
@@ -339,6 +347,17 @@ export function runtimeResourceProblems(
 ): EnvironmentFormProblem[] {
   const resources = effectiveRuntimeResources(input);
   const problems: EnvironmentFormProblem[] = [];
+  for (const key of runtimeTimeoutFields) {
+    const seconds = resources[key];
+    if (seconds !== undefined)
+      validateIntegerRange(
+        seconds,
+        runtimeResourceBounds[key],
+        `policy.resources.${key}`,
+        "runtime.timeoutRangeError",
+        problems,
+      );
+  }
   validateIntegerRange(
     resources.cpuRequestMilli,
     runtimeResourceBounds.cpuRequestMilli,

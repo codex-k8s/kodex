@@ -995,6 +995,7 @@ func runtimeEnvironmentPolicyFromProto(value *controlplanev1.RuntimeEnvironmentP
 	policy := runtimecontract.RuntimeEnvironmentPolicy{
 		ManagedWorkspace: value.GetManagedWorkspace(),
 		Resources: runtimecontract.RuntimeResourcePolicy{
+			ImagePreparationSeconds: resources.ImagePreparationSeconds, PodStartupSeconds: resources.PodStartupSeconds, TurnSeconds: resources.TurnSeconds,
 			WorkspaceLimits: workspaceLimits, WorkspaceCommands: workspaceCommands,
 			CPURequestMilli: resources.GetCpuRequestMilli(), CPULimitMilli: resources.GetCpuLimitMilli(),
 			MemoryRequestMiB: resources.GetMemoryRequestMib(), MemoryLimitMiB: resources.GetMemoryLimitMib(),

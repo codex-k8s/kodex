@@ -142,6 +142,11 @@ func assistantEnvironmentPolicyInput(policy runtimecontract.RuntimeEnvironmentPo
 		"ephemeralStorageRequestMib": resources.EphemeralStorageRequestMiB,
 		"ephemeralStorageLimitMib":   resources.EphemeralStorageLimitMiB,
 	}
+	for key, seconds := range map[string]*int64{"imagePreparationSeconds": resources.ImagePreparationSeconds, "podStartupSeconds": resources.PodStartupSeconds, "turnSeconds": resources.TurnSeconds} {
+		if seconds != nil {
+			resourceInput[key] = *seconds
+		}
+	}
 	if commands := resources.WorkspaceCommands; commands != nil {
 		policyInput := map[string]any{"mode": commands.Mode}
 		if len(commands.DeniedCommands) > 0 {

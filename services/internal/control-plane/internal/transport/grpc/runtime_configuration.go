@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"reflect"
 
 	"google.golang.org/protobuf/proto"
 
@@ -246,7 +247,9 @@ func (server *Server) PublishRuntimeEnvironmentVersion(ctx context.Context, requ
 func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPolicyInput) (runtimecontract.RuntimeEnvironmentPolicy, error) {
 	resources := input.GetResources()
 	if overrides := input.GetResourceOverrides(); overrides != nil {
-		if resources != nil && !proto.Equal(resources.GetWorkspaceCommands(), overrides.GetWorkspaceCommands()) {
+		if resources != nil && (!proto.Equal(resources.GetWorkspaceCommands(), overrides.GetWorkspaceCommands()) ||
+			!reflect.DeepEqual(resources.ImagePreparationSeconds, overrides.ImagePreparationSeconds) ||
+			!reflect.DeepEqual(resources.PodStartupSeconds, overrides.PodStartupSeconds) || !reflect.DeepEqual(resources.TurnSeconds, overrides.TurnSeconds)) {
 			return runtimecontract.RuntimeEnvironmentPolicy{}, errs.ErrInvalid
 		}
 		resources, _ = resolveEnvironmentResourceOverrides(overrides)
@@ -279,6 +282,7 @@ func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPoli
 	return runtimecontract.RuntimeEnvironmentPolicyFromInput(runtimecontract.RuntimeEnvironmentPolicyInput{
 		ManagedWorkspace: input.GetManagedWorkspace(),
 		Resources: runtimecontract.RuntimeResourcePolicy{
+			ImagePreparationSeconds: resources.ImagePreparationSeconds, PodStartupSeconds: resources.PodStartupSeconds, TurnSeconds: resources.TurnSeconds,
 			WorkspaceLimits: workspaceLimits, WorkspaceCommands: workspaceCommands,
 			CPURequestMilli: resources.GetCpuRequestMilli(), CPULimitMilli: resources.GetCpuLimitMilli(),
 			MemoryRequestMiB: resources.GetMemoryRequestMib(), MemoryLimitMiB: resources.GetMemoryLimitMib(),
@@ -304,6 +308,7 @@ func resolveEnvironmentResourceOverrides(input *controlplanev1.RuntimeResourcePo
 		return fallback
 	}
 	resources := &controlplanev1.RuntimeResourcePolicy{
+		ImagePreparationSeconds: input.ImagePreparationSeconds, PodStartupSeconds: input.PodStartupSeconds, TurnSeconds: input.TurnSeconds,
 		CpuRequestMilli:            resolve("cpuRequestMilli", input.CpuRequestMilli, defaults.CPURequestMilli),
 		CpuLimitMilli:              resolve("cpuLimitMilli", input.CpuLimitMilli, defaults.CPULimitMilli),
 		MemoryRequestMib:           resolve("memoryRequestMib", input.MemoryRequestMib, defaults.MemoryRequestMiB),

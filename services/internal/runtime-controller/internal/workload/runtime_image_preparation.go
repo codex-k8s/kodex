@@ -57,6 +57,10 @@ func (manager *Manager) runtimeImagePreparationPod(work runtimecontract.RuntimeI
 		(requiredNode != "" && !validDNSSubdomain(requiredNode)) {
 		return nil, errors.New("runtime image preparation is outside admitted image policy")
 	}
+	deadline := runtimeImagePreparationDeadlineSeconds
+	if work.ImagePreparationSeconds != 0 {
+		deadline = work.ImagePreparationSeconds
+	}
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: manager.config.RuntimeNamespace,
@@ -74,7 +78,7 @@ func (manager *Manager) runtimeImagePreparationPod(work runtimecontract.RuntimeI
 			ServiceAccountName:           manager.config.RunnerServiceAccount,
 			AutomountServiceAccountToken: boolPointer(false), EnableServiceLinks: boolPointer(false),
 			RestartPolicy: corev1.RestartPolicyNever, TerminationGracePeriodSeconds: int64Pointer(3),
-			ActiveDeadlineSeconds: int64Pointer(runtimeImagePreparationDeadlineSeconds),
+			ActiveDeadlineSeconds: int64Pointer(deadline),
 			SecurityContext:       runtimeWorkloadPodSecurityContext(),
 		},
 	}

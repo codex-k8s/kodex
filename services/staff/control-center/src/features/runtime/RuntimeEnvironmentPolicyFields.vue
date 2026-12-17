@@ -9,6 +9,7 @@ import {
   emptyRuntimeWebAccessRule,
   effectiveRuntimeResources,
   mandatoryRuntimeNetworkDestinations,
+  runtimeTimeoutFields,
   runtimeResourceBounds,
   runtimeResourceProblems,
   runtimeWebMethodsForMode,
@@ -190,7 +191,9 @@ function changeResource(
   const target = event.target;
   if (!(target instanceof HTMLInputElement)) return;
   const value =
-    target.value === "" && props.resourceDefaultsAvailable
+    target.value === "" &&
+    (props.resourceDefaultsAvailable ||
+      runtimeTimeoutFields.some((field) => field === key))
       ? undefined
       : Number(target.value);
   emit("update:policy", {
@@ -501,6 +504,40 @@ function changeWebRule(index: number, event: Event): void {
       </div>
     </section>
 
+    <section class="policy-group">
+      <h3>{{ $t("runtime.timeouts") }}</h3>
+      <p>{{ $t("runtime.timeoutsHelp") }}</p>
+      <div class="resource-grid">
+        <label v-for="key in runtimeTimeoutFields" :key="key" class="field">
+          <span>{{ $t("runtime." + key) }}</span>
+          <input
+            type="number"
+            step="1"
+            :name="`runtime-timeout-${key}`"
+            :min="runtimeResourceBounds[key].min"
+            :max="runtimeResourceBounds[key].max"
+            :value="policy.resources[key] ?? ''"
+            :placeholder="$t('runtime.defaultDuration')"
+            :disabled="disabled"
+            :aria-invalid="problemsByResource.has(`policy.resources.${key}`)"
+            :aria-describedby="`${fieldPrefix}-${key}-help`"
+            @input="changeResource(key, $event)"
+          />
+          <small
+            :id="`${fieldPrefix}-${key}-help`"
+            :class="{
+              'resource-problem': problemsByResource.has(
+                `policy.resources.${key}`,
+              ),
+            }"
+            >{{ runtimeResourceBounds[key].min }}–{{
+              runtimeResourceBounds[key].max
+            }}
+            {{ $t("runtime.secondUnit") }}</small
+          >
+        </label>
+      </div>
+    </section>
     <section class="policy-group">
       <div class="section-header">
         <div>

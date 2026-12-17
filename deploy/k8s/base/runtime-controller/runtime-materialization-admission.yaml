@@ -545,7 +545,7 @@ spec:
          object.spec.serviceAccountName == 'agent-runner' &&
          has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
          has(object.spec.enableServiceLinks) && !object.spec.enableServiceLinks &&
-         object.spec.restartPolicy == 'Never' && object.spec.activeDeadlineSeconds == 180 &&
+         object.spec.restartPolicy == 'Never' && object.spec.activeDeadlineSeconds >= 30 && object.spec.activeDeadlineSeconds <= 1800 &&
          object.spec.terminationGracePeriodSeconds == 3 &&
          (!has(object.spec.nodeName) || object.spec.nodeName == '') &&
          (!has(object.spec.nodeSelector) || size(object.spec.nodeSelector) == 0) &&

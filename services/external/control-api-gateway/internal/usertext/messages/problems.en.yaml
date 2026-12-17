@@ -1,3 +1,13 @@
+RUNTIME_WAITING_NODES:
+  other: "Queued until a compute node becomes available. Execution will start automatically."
+RUNTIME_WAITING_CPU:
+  other: "Queued until enough CPU is available. Execution will start automatically."
+RUNTIME_WAITING_MEMORY:
+  other: "Queued until enough memory is available. Execution will start automatically."
+RUNTIME_WAITING_DISK:
+  other: "Queued until enough temporary storage is available. Execution will start automatically."
+RUNTIME_WAITING_SLOTS:
+  other: "Queued until a slot on an eligible node is free. Execution will start automatically."
 RUNTIME_WAITING_CAPACITY:
   other: "Queued: waiting for available resources. Execution will start automatically."
 RUNTIME_REQUEST_EXCEEDS_CAPACITY:

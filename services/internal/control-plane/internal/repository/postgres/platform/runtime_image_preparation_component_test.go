@@ -167,6 +167,15 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	project := execute(command.CreateProject, owner, "project", nil,
 		command.ProjectInput{Name: "Synthetic image preparation", Language: "en"}).Project
 	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "image-preparation-agent", "Synthetic employee")
+	configuration, err := service.GetAgentRuntimeConfiguration(ctx, owner, agent.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := int64(1200)
+	policy := runtimecontract.DefaultRuntimeEnvironmentPolicy()
+	policy.Resources.ImagePreparationSeconds = &budget
+	environment := execute(command.CreateRuntimeEnvironment, owner, "long-preparation", nil, command.RuntimeEnvironmentInput{ProjectRef: project.Ref, Name: "Synthetic long preparation", ImageArtifactRef: configuration.Environment.CurrentVersion.Image.ArtifactRef, Policy: policy}).RuntimeEnvironment
+	execute(command.BindAgentRuntimeEnvironment, owner, "long-bind", &agent.Version, command.RuntimeEnvironmentBindingInput{AgentRef: agent.Ref, EnvironmentRef: environment.Ref, VersionRef: environment.CurrentVersion.Ref})
 	launch := func(key string) entity.Run {
 		return *execute(command.LaunchRun, owner, key, nil, command.LaunchRunInput{ProjectRef: project.Ref,
 			Task: "Synthetic image preparation test", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
@@ -185,6 +194,9 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	if first.ImagePreparation == nil || first.ImagePreparation.Validate() != nil || len(first.RuntimeItems) != 0 ||
 		first.ImagePreparationFence == "" || !first.ImagePreparationExpiresAt.After(time.Now()) {
 		t.Fatal("expected only an exact preparation with a short report fence")
+	}
+	if first.ImagePreparation.ImagePreparationSeconds != budget || first.ImagePreparation.DeadlineUnix < time.Now().Unix()+budget-10 {
+		t.Fatal("custom preparation budget was ignored")
 	}
 	verifyPreparationHasNoAuthority(t, ctx, service, owner, pool, run.Ref)
 	sibling := claim("other-controller", successor, "", nil)

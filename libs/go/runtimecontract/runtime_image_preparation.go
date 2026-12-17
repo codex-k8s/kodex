@@ -65,6 +65,7 @@ func ValidRuntimeImagePreparationTaskRef(ref string) bool {
 // RuntimeImagePreparationWork freezes a queued execution candidate without a provider session, runtime input or credential.
 // RuntimeImagePreparationWork фиксирует кандидата в очереди без сессии провайдера, входа выполнения и учётных данных.
 type RuntimeImagePreparationWork struct {
+	ImagePreparationSeconds     int64                        `json:"image_preparation_seconds,omitempty"`
 	Profile                     string                       `json:"profile"`
 	TaskRef                     string                       `json:"task_ref"`
 	TaskAttempt                 int32                        `json:"task_attempt"`
@@ -88,6 +89,7 @@ type RuntimeImagePreparationWork struct {
 // Digest закрепляет неизменяемую попытку, её кандидата, целевые образы и дедлайн.
 func (work RuntimeImagePreparationWork) Digest() (string, error) {
 	if work.Profile != RuntimeImagePreparationProfile ||
+		work.ImagePreparationSeconds != 0 && !ValidResourceTimeouts(&work.ImagePreparationSeconds, nil, nil) ||
 		!ValidRuntimeImagePreparationTaskRef(work.TaskRef) ||
 		work.TaskAttempt < 1 || work.TaskAttempt > RuntimeImagePreparationMaximumAttempts || work.ExecutionAttempt < 1 ||
 		work.Scope.Validate() != nil ||

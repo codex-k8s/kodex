@@ -6,6 +6,26 @@ import {
 
 // Закрытый реестр безопасных сообщений владельца состояния: ru, en.
 export const serverTokenTranslations = {
+  RUNTIME_WAITING_NODES: [
+    "В очереди пока нет доступных вычислительных узлов. Запуск начнётся автоматически.",
+    "Queued until a compute node becomes available. Execution will start automatically.",
+  ],
+  RUNTIME_WAITING_CPU: [
+    "В очереди. Не хватает свободных процессорных ресурсов. Запуск начнётся автоматически.",
+    "Queued until enough CPU is available. Execution will start automatically.",
+  ],
+  RUNTIME_WAITING_MEMORY: [
+    "В очереди. Не хватает свободной оперативной памяти. Запуск начнётся автоматически.",
+    "Queued until enough memory is available. Execution will start automatically.",
+  ],
+  RUNTIME_WAITING_DISK: [
+    "В очереди. Не хватает места для временных файлов. Запуск начнётся автоматически.",
+    "Queued until enough temporary storage is available. Execution will start automatically.",
+  ],
+  RUNTIME_WAITING_SLOTS: [
+    "В очереди. Все места для запуска на подходящих узлах заняты. Запуск начнётся автоматически.",
+    "Queued until a slot on an eligible node is free. Execution will start automatically.",
+  ],
   RUNTIME_WAITING_CAPACITY: [
     "В очереди: ожидает свободных ресурсов. Запуск начнётся автоматически.",
     "Queued: waiting for available resources. Execution will start automatically.",

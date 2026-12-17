@@ -516,7 +516,11 @@ func warmFileProjectionEligible(input runtimecontract.RunnerInput) bool {
 // Наблюдаются точные Pod, продлеваются только подтверждённые владельцем полномочия, сохраняются период ожидания обратного вызова и диагностика памяти, а потеря лидерства отличается от мягкого завершения выполнения.
 func (runtime *runtime) track(parent context.Context, input runtimecontract.RunnerInput, done <-chan struct{}, warmExecution bool, confirmedUntil time.Time, startupDeadline time.Time) {
 	defer func() { <-runtime.capacity }()
-	execution, cancel := input.BoundExecutionDeadline(parent, runtime.config.ExecutionTimeout)
+	turnLimit := runtime.config.ExecutionTimeout
+	if seconds := input.EnvironmentPolicy.Resources.TurnSeconds; seconds != nil {
+		turnLimit = min(turnLimit, time.Duration(*seconds)*time.Second)
+	}
+	execution, cancel := input.BoundExecutionDeadline(parent, turnLimit)
 	defer cancel()
 	renew := time.NewTicker(runtime.config.LeaseRenewInterval)
 	defer renew.Stop()
@@ -527,6 +531,11 @@ func (runtime *runtime) track(parent context.Context, input runtimecontract.Runn
 	expired := resetLeaseExpiry(expiry, confirmedUntil)
 	if startupDeadline.IsZero() {
 		startupDeadline = time.Now().Add(2 * time.Minute)
+	}
+	if seconds := input.EnvironmentPolicy.Resources.PodStartupSeconds; seconds != nil {
+		if bound := time.Now().Add(time.Duration(*seconds) * time.Second); bound.Before(startupDeadline) {
+			startupDeadline = bound
+		}
 	}
 	startup := time.NewTimer(max(time.Until(startupDeadline), time.Nanosecond))
 	defer startup.Stop()

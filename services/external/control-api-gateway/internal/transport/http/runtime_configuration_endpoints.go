@@ -319,7 +319,7 @@ func runtimeEnvironmentTools(input []generated.RuntimeEnvironmentTool) []*contro
 // количества передаётся отдельно, а прежнее сообщение содержит defaults для поэтапного обновления.
 // Владелец проверяет действующую политику перед сохранением или публикацией.
 func runtimeEnvironmentPolicyInput(input generated.RuntimeEnvironmentPolicyInput) (*controlplanev1.RuntimeEnvironmentPolicyInput, bool) {
-	if !input.KubernetesAccess.Valid() {
+	if !input.KubernetesAccess.Valid() || !runtimecontract.ValidResourceTimeouts(input.Resources.ImagePreparationSeconds, input.Resources.PodStartupSeconds, input.Resources.TurnSeconds) {
 		return nil, false
 	}
 	defaults := runtimecontract.DefaultRuntimeEnvironmentPolicyWithoutDigests().Resources
@@ -332,6 +332,7 @@ func runtimeEnvironmentPolicyInput(input generated.RuntimeEnvironmentPolicyInput
 		return fallback
 	}
 	result := &controlplanev1.RuntimeEnvironmentPolicyInput{ManagedWorkspace: input.ManagedWorkspace != nil && *input.ManagedWorkspace, Resources: &controlplanev1.RuntimeResourcePolicy{
+		ImagePreparationSeconds: input.Resources.ImagePreparationSeconds, PodStartupSeconds: input.Resources.PodStartupSeconds, TurnSeconds: input.Resources.TurnSeconds,
 		CpuRequestMilli: value(input.Resources.CpuRequestMilli, defaults.CPURequestMilli), CpuLimitMilli: value(input.Resources.CpuLimitMilli, defaults.CPULimitMilli),
 		MemoryRequestMib: value(input.Resources.MemoryRequestMib, defaults.MemoryRequestMiB), MemoryLimitMib: value(input.Resources.MemoryLimitMib, defaults.MemoryLimitMiB),
 		EphemeralStorageRequestMib: value(input.Resources.EphemeralStorageRequestMib, defaults.EphemeralStorageRequestMiB),
@@ -384,6 +385,7 @@ func runtimeEnvironmentPolicyInput(input generated.RuntimeEnvironmentPolicyInput
 	}
 	if usingDefaults {
 		result.ResourceOverrides = &controlplanev1.RuntimeResourcePolicyInput{
+			ImagePreparationSeconds: input.Resources.ImagePreparationSeconds, PodStartupSeconds: input.Resources.PodStartupSeconds, TurnSeconds: input.Resources.TurnSeconds,
 			CpuRequestMilli: input.Resources.CpuRequestMilli, CpuLimitMilli: input.Resources.CpuLimitMilli,
 			MemoryRequestMib: input.Resources.MemoryRequestMib, MemoryLimitMib: input.Resources.MemoryLimitMib,
 			EphemeralStorageRequestMib: input.Resources.EphemeralStorageRequestMib, EphemeralStorageLimitMib: input.Resources.EphemeralStorageLimitMib,

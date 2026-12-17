@@ -209,7 +209,9 @@ function safeRuntimeText(
   return presentRuntimeText(value, serverMessage, messageKind);
 }
 
-const queueMessage = computed(() => runtimeQueueMessage(run.value));
+const queueMessage = computed(() =>
+  runtimeQueueMessage(run.value, graph.value?.nodes),
+);
 const runSubtitle = computed(
   () =>
     safeRuntimeText(queueMessage.value) ??
@@ -619,7 +621,14 @@ const chatState = computed(() => {
     : state;
 });
 const chatQueueMessage = computed(() =>
-  safeRuntimeText(runtimeQueueMessage(actionRun.value)),
+  safeRuntimeText(
+    runtimeQueueMessage(
+      actionRun.value,
+      fullChat.value
+        ? chatHeader.value?.execution?.graph.nodes
+        : graph.value?.nodes,
+    ),
+  ),
 );
 const failedDiagnosticNodes = computed(() => {
   const source = fullChat.value
