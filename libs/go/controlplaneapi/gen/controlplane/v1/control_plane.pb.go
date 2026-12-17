@@ -14923,8 +14923,10 @@ type Artifact struct {
 	PurgeAfter         *timestamppb.Timestamp           `protobuf:"bytes,19,opt,name=purge_after,json=purgeAfter,proto3" json:"purge_after,omitempty"`
 	CurrentRevisionRef string                           `protobuf:"bytes,20,opt,name=current_revision_ref,json=currentRevisionRef,proto3" json:"current_revision_ref,omitempty"`
 	CaptureOrigin      *KubernetesArtifactCaptureOrigin `protobuf:"bytes,21,opt,name=capture_origin,json=captureOrigin,proto3" json:"capture_origin,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Имена папок результата относительно workspace/results.
+	FolderPath    string `protobuf:"bytes,22,opt,name=folder_path,json=folderPath,proto3" json:"folder_path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Artifact) Reset() {
@@ -15102,6 +15104,13 @@ func (x *Artifact) GetCaptureOrigin() *KubernetesArtifactCaptureOrigin {
 		return x.CaptureOrigin
 	}
 	return nil
+}
+
+func (x *Artifact) GetFolderPath() string {
+	if x != nil {
+		return x.FolderPath
+	}
+	return ""
 }
 
 // Неизменяемая версия тела стабильного логического Artifact.
@@ -43982,6 +43991,7 @@ type CompletedArtifactInput struct {
 	SizeBytes     int64                  `protobuf:"varint,3,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	Content       []byte                 `protobuf:"bytes,4,opt,name=content,proto3" json:"content,omitempty"`
 	Sha256        string                 `protobuf:"bytes,5,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	FolderPath    string                 `protobuf:"bytes,6,opt,name=folder_path,json=folderPath,proto3" json:"folder_path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -44047,6 +44057,13 @@ func (x *CompletedArtifactInput) GetContent() []byte {
 func (x *CompletedArtifactInput) GetSha256() string {
 	if x != nil {
 		return x.Sha256
+	}
+	return ""
+}
+
+func (x *CompletedArtifactInput) GetFolderPath() string {
+	if x != nil {
+		return x.FolderPath
 	}
 	return ""
 }
@@ -101553,7 +101570,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"reasonCode\x127\n" +
 	"\tsealed_at\x18\x17 \x01(\v2\x1a.google.protobuf.TimestampR\bsealedAtB\f\n" +
 	"\n" +
-	"_exit_code\"\xc0\a\n" +
+	"_exit_code\"\xe1\a\n" +
 	"\bArtifact\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x03R\aversion\x12\x1f\n" +
@@ -101584,7 +101601,9 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\vpurge_after\x18\x13 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"purgeAfter\x120\n" +
 	"\x14current_revision_ref\x18\x14 \x01(\tR\x12currentRevisionRef\x12W\n" +
-	"\x0ecapture_origin\x18\x15 \x01(\v20.controlplane.v1.KubernetesArtifactCaptureOriginR\rcaptureOrigin\"\xce\x03\n" +
+	"\x0ecapture_origin\x18\x15 \x01(\v20.controlplane.v1.KubernetesArtifactCaptureOriginR\rcaptureOrigin\x12\x1f\n" +
+	"\vfolder_path\x18\x16 \x01(\tR\n" +
+	"folderPath\"\xce\x03\n" +
 	"\x10ArtifactRevision\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12!\n" +
 	"\fartifact_ref\x18\x02 \x01(\tR\vartifactRef\x12\x1a\n" +
@@ -104182,7 +104201,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x1fReportExecutionProgressResponse\x12&\n" +
 	"\x03run\x18\x01 \x01(\v2\x14.controlplane.v1.RunR\x03run\x12,\n" +
 	"\x04node\x18\x02 \x01(\v2\x18.controlplane.v1.RunNodeR\x04node\x12/\n" +
-	"\x05event\x18\x03 \x01(\v2\x19.controlplane.v1.RunEventR\x05event\"\xa5\x01\n" +
+	"\x05event\x18\x03 \x01(\v2\x19.controlplane.v1.RunEventR\x05event\"\xc6\x01\n" +
 	"\x16CompletedArtifactInput\x12\x1b\n" +
 	"\tfile_name\x18\x01 \x01(\tR\bfileName\x12\x1d\n" +
 	"\n" +
@@ -104190,7 +104209,9 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\n" +
 	"size_bytes\x18\x03 \x01(\x03R\tsizeBytes\x12\x18\n" +
 	"\acontent\x18\x04 \x01(\fR\acontent\x12\x16\n" +
-	"\x06sha256\x18\x05 \x01(\tR\x06sha256\"\xc4\x04\n" +
+	"\x06sha256\x18\x05 \x01(\tR\x06sha256\x12\x1f\n" +
+	"\vfolder_path\x18\x06 \x01(\tR\n" +
+	"folderPath\"\xc4\x04\n" +
 	"\x18CompleteExecutionRequest\x12<\n" +
 	"\bmutation\x18\x01 \x01(\v2 .controlplane.v1.MutationContextR\bmutation\x12\x1b\n" +
 	"\tlease_ref\x18\x02 \x01(\tR\bleaseRef\x12\x14\n" +

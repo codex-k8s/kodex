@@ -4475,6 +4475,10 @@ export type Artifact = {
     projectRef?: OpaqueRef;
     runRef?: OpaqueRef;
     sessionRef?: OpaqueRef;
+    /**
+     * Относительный путь папки результата от workspace/results с разделителем /. У одиночных файлов отсутствует.
+     */
+    folderPath?: string;
     fileName: string;
     mediaType: string;
     sizeBytes: number;

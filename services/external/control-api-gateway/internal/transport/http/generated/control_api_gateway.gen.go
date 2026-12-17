@@ -14700,20 +14700,23 @@ type Artifact struct {
 	DeletedAt          *Timestamp                       `json:"deletedAt,omitempty"`
 	Digest             string                           `json:"digest"`
 	FileName           string                           `json:"fileName"`
-	LifecycleState     ArtifactLifecycleState           `json:"lifecycleState"`
-	MediaType          string                           `json:"mediaType"`
-	NextActions        []NextAction                     `json:"nextActions"`
-	PreviewAvailable   bool                             `json:"previewAvailable"`
-	ProjectRef         *OpaqueRef                       `json:"projectRef,omitempty"`
-	PurgeAfter         *Timestamp                       `json:"purgeAfter,omitempty"`
-	Ref                OpaqueRef                        `json:"ref"`
-	Revision           int                              `json:"revision"`
-	RunRef             *OpaqueRef                       `json:"runRef,omitempty"`
-	ScanState          ArtifactScanState                `json:"scanState"`
-	SessionRef         *OpaqueRef                       `json:"sessionRef,omitempty"`
-	SizeBytes          int64                            `json:"sizeBytes"`
-	Source             ArtifactSource                   `json:"source"`
-	Version            int64                            `json:"version"`
+
+	// FolderPath Относительный путь папки результата от workspace/results с разделителем /. У одиночных файлов отсутствует.
+	FolderPath       *string                `json:"folderPath,omitempty"`
+	LifecycleState   ArtifactLifecycleState `json:"lifecycleState"`
+	MediaType        string                 `json:"mediaType"`
+	NextActions      []NextAction           `json:"nextActions"`
+	PreviewAvailable bool                   `json:"previewAvailable"`
+	ProjectRef       *OpaqueRef             `json:"projectRef,omitempty"`
+	PurgeAfter       *Timestamp             `json:"purgeAfter,omitempty"`
+	Ref              OpaqueRef              `json:"ref"`
+	Revision         int                    `json:"revision"`
+	RunRef           *OpaqueRef             `json:"runRef,omitempty"`
+	ScanState        ArtifactScanState      `json:"scanState"`
+	SessionRef       *OpaqueRef             `json:"sessionRef,omitempty"`
+	SizeBytes        int64                  `json:"sizeBytes"`
+	Source           ArtifactSource         `json:"source"`
+	Version          int64                  `json:"version"`
 }
 
 // ArtifactLifecycleState defines model for Artifact.LifecycleState.

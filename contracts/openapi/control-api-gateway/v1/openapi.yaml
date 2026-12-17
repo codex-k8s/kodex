@@ -20580,6 +20580,10 @@ components:
         projectRef: { $ref: "#/components/schemas/OpaqueRef" }
         runRef: { $ref: "#/components/schemas/OpaqueRef" }
         sessionRef: { $ref: "#/components/schemas/OpaqueRef" }
+        folderPath:
+          type: string
+          maxLength: 512
+          description: Относительный путь папки результата от workspace/results с разделителем /. У одиночных файлов отсутствует.
         fileName: { type: string, maxLength: 255 }
         mediaType: { type: string, maxLength: 160 }
         sizeBytes:

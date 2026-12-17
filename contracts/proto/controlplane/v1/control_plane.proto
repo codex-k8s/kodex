@@ -1640,6 +1640,8 @@ message Artifact {
   google.protobuf.Timestamp purge_after = 19;
   string current_revision_ref = 20;
   KubernetesArtifactCaptureOrigin capture_origin = 21;
+  // Имена папок результата относительно workspace/results.
+  string folder_path = 22;
 }
 
 // Неизменяемая версия тела стабильного логического Artifact.
@@ -4757,6 +4759,7 @@ message CompletedArtifactInput {
   int64 size_bytes = 3;
   bytes content = 4;
   string sha256 = 5;
+  string folder_path = 6;
 }
 message CompleteExecutionRequest {
   MutationContext mutation = 1;
