@@ -7,6 +7,7 @@ import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import FilesWorkspace from "./FilesWorkspace.vue";
 import VfsBrowser from "./VfsBrowser.vue";
+import type { VfsFolderLocation } from "./vfs-location";
 import { artifactTab, chatFileFolders } from "./chat-file-location";
 
 const props = defineProps<{
@@ -20,12 +21,16 @@ const platform = usePlatformStore();
 const view = ref(props.initialView);
 const selectedRef = ref(props.artifact.ref);
 const initialTab = ref(artifactTab(props.artifact.source));
-const folders = chatFileFolders(
-  props.artifact,
-  platform.projects[props.projectRef]?.name ?? t("vfs.kind.PROJECT"),
-  platform.runs[props.artifact.runRef ?? ""]?.title ?? t("vfs.kind.RUN"),
+const folders = ref(
+  chatFileFolders(
+    props.artifact,
+    platform.projects[props.projectRef]?.name ?? t("vfs.kind.PROJECT"),
+    platform.runs[props.artifact.runRef ?? ""]?.title ?? t("vfs.kind.RUN"),
+  ),
 );
-function selectFile(reference: string): void {
+function selectFile(reference: string, trail: VfsFolderLocation[]): void {
+  // При возврате читаем эту подпапку заново с действующими правами.
+  folders.value = trail;
   selectedRef.value = reference;
   initialTab.value = artifactTab(
     platform.artifacts[reference]?.source ?? props.artifact.source,

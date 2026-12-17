@@ -13,6 +13,7 @@ import {
 } from "@lucide/vue";
 import {
   computed,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
@@ -311,6 +312,42 @@ watch(
   },
   { immediate: true },
 );
+// Переход из структуры проекта должен приводить к карточке даже за длинным
+// списком. Обновления из realtime не перехватывают фокус повторно.
+const fileDetails = ref<HTMLElement>();
+let initialDetails = props.embedded ? props.initialArtifactRef : undefined;
+function showDetails(element: HTMLElement) {
+  element.focus({ preventScroll: true });
+  element.scrollIntoView({ block: "nearest" });
+}
+watch(
+  fileDetails,
+  (element) => {
+    if (!element || !initialDetails) return;
+    const target = initialDetails;
+    initialDetails = undefined;
+    if (
+      selectedRef.value !== target ||
+      element.ownerDocument.activeElement?.closest(
+        "input,textarea,select,[contenteditable=true]",
+      )
+    )
+      return;
+    showDetails(element);
+  },
+  { flush: "post" },
+);
+async function selectRow(reference: string) {
+  initialDetails = undefined;
+  selectedRef.value = reference;
+  await nextTick();
+  if (
+    fileDetails.value &&
+    selectedRef.value === reference &&
+    window.matchMedia("(max-width: 760px)").matches
+  )
+    showDetails(fileDetails.value);
+}
 const selectedArtifacts = computed(() => {
   const refs = new Set(selectedRefs.value);
   return loadedArtifacts.value.filter((artifact) => refs.has(artifact.ref));
@@ -1570,6 +1607,7 @@ onBeforeUnmount(() => {
         class="files-workspace__layout"
         :class="{
           'files-workspace__layout--details': Boolean(selectedArtifact),
+          'files-workspace__layout--embedded': embedded,
         }"
       >
         <div ref="scrollRoot" class="files-workspace__scroll">
@@ -1633,7 +1671,7 @@ onBeforeUnmount(() => {
                   'file-list-row--selected': selectedRef === artifact.ref,
                 }"
                 type="button"
-                @click="selectedRef = artifact.ref"
+                @click="selectRow(artifact.ref)"
                 @dblclick="openPreview(artifact)"
               >
                 <span class="file-list-row__identity">
@@ -1757,6 +1795,8 @@ onBeforeUnmount(() => {
 
         <aside
           v-if="selectedArtifact"
+          ref="fileDetails"
+          tabindex="-1"
           class="file-details"
           :aria-label="$t('files.details')"
         >
@@ -2457,6 +2497,14 @@ onBeforeUnmount(() => {
   }
   .file-list-row .status-badge {
     grid-column: 2;
+  }
+  .files-workspace__layout--embedded {
+    display: flex;
+    flex-direction: column;
+  }
+  .files-workspace__layout--embedded .file-details {
+    order: -1;
+    border-bottom: 1px solid var(--border);
   }
   .file-details {
     max-height: none;

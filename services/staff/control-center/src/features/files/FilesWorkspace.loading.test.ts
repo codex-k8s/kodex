@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import {
   createSSRApp,
   defineComponent,
+  nextTick,
   reactive,
   ssrContextKey,
   type Ref,
@@ -86,11 +87,12 @@ type State = {
   refresh: () => void;
   query: Ref<string>;
   selectedRef: Ref<string>;
+  fileDetails: Ref<HTMLElement | undefined>;
   selectedArtifact: Ref<Artifact | undefined>;
   operationProblem: Ref<AppProblem | undefined>;
 };
 const unmounts: (() => void)[] = [];
-function mount(initialArtifactRef?: string) {
+function mount(initialArtifactRef?: string, embedded = false) {
   let state!: State;
   const renderer = createNoopRenderer();
   const component = FilesWorkspace as unknown as {
@@ -104,6 +106,7 @@ function mount(initialArtifactRef?: string) {
             projectRef: "prj_fixture",
             mode: "ACTIVE",
             initialArtifactRef,
+            embedded,
           }),
           context,
         );
@@ -271,6 +274,45 @@ describe("FilesWorkspace initial loading and retry", () => {
     expect(html).toContain(result.fileName);
     expect(html).not.toContain("files.emptyTitle");
   });
+
+  it.each([
+    { embedded: true, editing: false, expected: 1 },
+    { embedded: false, editing: false, expected: 0 },
+    { embedded: true, editing: true, expected: 0 },
+  ])(
+    "переход к вложенному файлу после загрузки без захвата фокуса при обновлениях %j",
+    async ({ embedded, editing, expected }) => {
+      platform.artifacts[artifact.ref] = artifact;
+      platform.readArtifact.mockResolvedValue(artifact);
+      platform.realtimeSnapshot.mockReturnValue({
+        scopeKey: artifact.projectRef,
+      });
+      const state = mount(artifact.ref, embedded);
+      const focus = vi.fn();
+      const scrollIntoView = vi.fn();
+      const panel = {
+        focus,
+        scrollIntoView,
+        ownerDocument: {
+          activeElement: editing ? { closest: () => ({}) } : null,
+        },
+      } as unknown as HTMLElement;
+      state.fileDetails.value = panel;
+      await nextTick();
+      expect(focus).toHaveBeenCalledTimes(expected);
+      expect(scrollIntoView).toHaveBeenCalledTimes(expected);
+      state.fileDetails.value = undefined;
+      await nextTick();
+      state.fileDetails.value = {
+        focus,
+        scrollIntoView,
+        ownerDocument: { activeElement: null },
+      } as unknown as HTMLElement;
+      await nextTick();
+      expect(focus).toHaveBeenCalledTimes(expected);
+      expect(scrollIntoView).toHaveBeenCalledTimes(expected);
+    },
+  );
 
   it("сохраняет ссылку до загрузки списка и читает файл отдельно от первой страницы", async () => {
     vi.useFakeTimers();

@@ -51,7 +51,9 @@ const props = defineProps<{
   projectRef?: string;
   embeddedTrail?: VfsFolderLocation[];
 }>();
-const emit = defineEmits<{ openArtifact: [ref: string] }>();
+const emit = defineEmits<{
+  openArtifact: [ref: string, trail: VfsFolderLocation[]];
+}>();
 const route = useRoute();
 const router = useRouter();
 const fieldId = useId();
@@ -805,7 +807,7 @@ onBeforeUnmount(() => {
           "
           class="button button--secondary"
           type="button"
-          @click="emit('openArtifact', selected.entityRef)"
+          @click="emit('openArtifact', selected.entityRef, [...folders])"
         >
           {{ $t("vfs.entity") }}
         </button>
