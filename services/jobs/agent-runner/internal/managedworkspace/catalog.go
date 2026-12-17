@@ -48,8 +48,8 @@ func Tools(input runtimecontract.RunnerInput) []map[string]any {
 			arguments = objectSchema([]string{"path"}, map[string]any{"path": workspacePathSchema(), "offset_bytes": integerSchema(0, maximumFileBytes), "maximum_bytes": integerSchema(4, 32768)})
 			output = objectSchema([]string{"text", "sha256", "size_bytes", "offset_bytes", "next_offset_bytes"}, map[string]any{"text": textSchema(32768), "sha256": textSchema(64), "size_bytes": integerSchema(0, maximumFileBytes), "offset_bytes": integerSchema(0, maximumFileBytes), "next_offset_bytes": integerSchema(0, maximumFileBytes)})
 		case runtimecontract.WorkspaceToolWrite:
-			description = "Atomically write local UTF-8 bytes only. expected_sha256 must be the complete previous hash from read_workspace_file, or ABSENT to create a new file. Does not publish an artifact, commit or MR."
-			arguments = objectSchema([]string{"path", "text", "expected_sha256"}, map[string]any{"path": workspacePathSchema(), "text": textSchema(maximumFileBytes), "expected_sha256": textSchema(64)})
+			description = "Supply exactly one of text (UTF-8) or source_path (existing binary or text file under work, copied to outbox/name with ABSENT). Explain what you prepared. Outbox files are submitted for publication at completion. expected_sha256 must be the complete previous hash from read_workspace_file, or ABSENT to create a new file. A local write is not a publication receipt."
+			arguments = objectSchema([]string{"path", "expected_sha256"}, map[string]any{"path": workspacePathSchema(), "source_path": workspacePathSchema(), "text": textSchema(maximumFileBytes), "expected_sha256": textSchema(64)})
 			output = objectSchema([]string{"sha256"}, map[string]any{"sha256": textSchema(64)})
 		case runtimecontract.WorkspaceToolExecute:
 			description = "Run exactly one environment-selected command with separate arguments in work, inside a secret-free container. No personal Git/API/model tokens are supplied. Timeout or unknown outcome must not be automatically retried. This result is local execution, not external CI evidence."

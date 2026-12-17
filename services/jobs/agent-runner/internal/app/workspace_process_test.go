@@ -202,8 +202,8 @@ func TestNextAttemptClearsOutboxWithoutFollowingForeignSymlink(t *testing.T) {
 	}
 }
 
-// TestCompletionKeepsProvenanceAtArtifactLimit exceeds the synthetic outbox file count and requires a sixteen-artifact result with workspace provenance prioritized immediately after result.md.
-// TestCompletionKeepsProvenanceAtArtifactLimit превышает число synthetic outbox files и требует sixteen-artifact result с workspace provenance сразу после result.md.
+// TestCompletionKeepsProvenanceAtArtifactLimit exceeds the synthetic outbox file count and requires a complete result with workspace provenance prioritized immediately after result.md.
+// TestCompletionKeepsProvenanceAtArtifactLimit превышает число synthetic outbox files и требует полный результат с workspace provenance сразу после result.md.
 func TestCompletionKeepsProvenanceAtArtifactLimit(t *testing.T) {
 	root := workspaceProcessFixture(t)
 	for i := 0; i < 20; i++ {
@@ -214,8 +214,11 @@ func TestCompletionKeepsProvenanceAtArtifactLimit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".kodex/outbox/workspace-write-result.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(root, ".kodex/outbox", "wide.txt"), make([]byte, 2<<20), 0600); err != nil {
+		t.Fatal(err)
+	}
 	artifacts, err := collectArtifacts(model.Input{WorkspaceRoot: root}, "done")
-	if err != nil || len(artifacts) != 16 || artifacts[1].FileName != "workspace-write-result.json" {
+	if err != nil || len(artifacts) != 23 || artifacts[1].FileName != "workspace-write-result.json" {
 		t.Fatalf("bounded completion lost provenance: count=%d error=%v", len(artifacts), err)
 	}
 }
@@ -280,15 +283,15 @@ func runWorkspaceProcess(t *testing.T, root, mode string) {
 	}
 }
 
-// TestCollectArtifactsDoesNotBlockOnFIFO places a synthetic FIFO in a temporary outbox and requires immediate collection of only result.md rather than blocking for a pipe writer.
-// TestCollectArtifactsDoesNotBlockOnFIFO помещает synthetic FIFO во временный outbox и требует сбор лишь result.md без ожидания pipe writer.
+// TestCollectArtifactsDoesNotBlockOnFIFO places a synthetic FIFO in a temporary outbox and requires immediate rejection rather than blocking for a pipe writer.
+// TestCollectArtifactsDoesNotBlockOnFIFO помещает synthetic FIFO во временный outbox и требует отказ без ожидания pipe writer.
 func TestCollectArtifactsDoesNotBlockOnFIFO(t *testing.T) {
 	root := workspaceProcessFixture(t)
 	if err := unix.Mkfifo(filepath.Join(root, ".kodex/outbox/pipe"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	artifacts, err := collectArtifacts(model.Input{WorkspaceRoot: root}, "done")
-	if err != nil || len(artifacts) != 1 {
+	if err == nil || len(artifacts) != 0 {
 		t.Fatalf("FIFO collection: count=%d error=%v", len(artifacts), err)
 	}
 }

@@ -354,15 +354,23 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 		result, err = handler.store.read(ctx, params.Path, params.Offset, maximum)
 	case runtimecontract.WorkspaceToolWrite:
 		var params struct {
-			Path     string `json:"path"`
-			Text     string `json:"text"`
-			Expected string `json:"expected_sha256"`
+			Path     string  `json:"path"`
+			Text     *string `json:"text"`
+			Source   *string `json:"source_path"`
+			Expected string  `json:"expected_sha256"`
 		}
 		if internalrpcauth.DecodeStrictJSON(arguments, &params) != nil {
 			return nil, errFiles
 		}
 		var digest string
-		digest, err = handler.store.write(ctx, params.Path, params.Text, params.Expected)
+		if (params.Text == nil) == (params.Source == nil) {
+			return nil, errFiles
+		}
+		if params.Source != nil {
+			digest, err = handler.store.stageResult(ctx, *params.Source, params.Path, params.Expected)
+		} else {
+			digest, err = handler.store.write(ctx, params.Path, *params.Text, params.Expected)
+		}
 		result = map[string]any{"sha256": digest}
 	case runtimecontract.WorkspaceToolExecute:
 		var params struct {

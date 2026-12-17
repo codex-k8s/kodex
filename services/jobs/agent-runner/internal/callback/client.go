@@ -279,7 +279,7 @@ func (client *Client) postRetriable(ctx context.Context, input model.Input, path
 // postWithRetry проверяет пределы тела и расписания, кодирует один раз, очищает байты при выходе и повторно использует их в ограниченных попытках. Повторяются лишь транспортные ошибки и закрытый набор временных статусов; отмена прерывает задержку.
 func (client *Client) postWithRetry(ctx context.Context, input model.Input, path string, payload any, retryDelays []time.Duration) error {
 	raw, err := json.Marshal(payload)
-	if err != nil || len(raw) > runtimecontract.MaximumCompletionBytes+1<<20 || len(retryDelays) > callbackMaximumRetryDelays {
+	if err != nil || len(raw) > runtimecontract.MaximumCompletionWireBytes || len(retryDelays) > callbackMaximumRetryDelays {
 		return errors.New("encode runtime callback request")
 	}
 	for _, delay := range retryDelays {

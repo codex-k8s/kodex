@@ -121,10 +121,10 @@ func (store *fileStore) readAt(parent int, name string) ([]byte, error) {
 	defer file.Close()
 	var before, after unix.Stat_t
 	if unix.Fstat(fd, &before) != nil || before.Mode&unix.S_IFMT != unix.S_IFREG || before.Nlink != 1 || before.Gid != store.group ||
-		(before.Uid != store.runnerUID && before.Uid != store.writerUID) || before.Mode&0o002 != 0 || before.Size < 0 || before.Size > maximumFileBytes {
+		(before.Uid != store.runnerUID && before.Uid != store.writerUID) || before.Mode&0o002 != 0 || before.Size < 0 || before.Size > runtimecontract.MaximumCompletionBytes {
 		return nil, errFiles
 	}
-	data, err := io.ReadAll(io.LimitReader(file, maximumFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(file, before.Size+1))
 	if err != nil || int64(len(data)) != before.Size || unix.Fstat(fd, &after) != nil || !sameFileMetadata(before, after) {
 		return nil, errFiles
 	}
@@ -147,7 +147,7 @@ func (store *fileStore) read(ctx context.Context, selector string, offset, maxim
 		return FileRead{}, errFiles
 	}
 	data, err := store.readAt(int(base.Fd()), relative)
-	if err != nil || !utf8.Valid(data) || offset > int64(len(data)) || (offset < int64(len(data)) && !utf8.RuneStart(data[offset])) {
+	if err != nil || len(data) > maximumFileBytes || !utf8.Valid(data) || offset > int64(len(data)) || (offset < int64(len(data)) && !utf8.RuneStart(data[offset])) {
 		return FileRead{}, errFiles
 	}
 	end := min(offset+maximum, int64(len(data)))
@@ -320,7 +320,7 @@ func (store *fileStore) usage(ctx context.Context, fd int, files, bytes *int64) 
 // write атомарно заменяет точный предыдущий hash либо создаёт лишь отсутствующий путь. Проверяет
 // общие квоты до публикации, fsync bytes и parent; автоматического повторения записи нет.
 func (store *fileStore) write(ctx context.Context, selector, text, expected string) (string, error) {
-	if !utf8.ValidString(text) {
+	if len(text) > maximumFileBytes || !utf8.ValidString(text) {
 		return "", errFiles
 	}
 	return store.writeBytes(ctx, selector, []byte(text), expected)
@@ -331,8 +331,8 @@ func (store *fileStore) write(ctx context.Context, selector, text, expected stri
 // writeBytes — внутренний binary-safe snapshot writer с теми же квотами и CAS. Callers передают
 // проверенные source bytes; публичный edit tool допускает только UTF-8.
 func (store *fileStore) writeBytes(ctx context.Context, selector string, data []byte, expected string) (string, error) {
-	text := string(data)
-	if len(text) > maximumFileBytes || (expected != "ABSENT" && len(expected) != 64) {
+
+	if len(data) > runtimecontract.MaximumCompletionBytes || (expected != "ABSENT" && len(expected) != 64) {
 		return "", errFiles
 	}
 	lock, base, relative, err := store.lock(ctx, selector)
@@ -386,7 +386,7 @@ func (store *fileStore) writeBytes(ctx context.Context, selector string, data []
 	if err != nil {
 		return "", err
 	}
-	if files+additional > store.input.WorkspacePolicy.MaximumFileCount || bytes-oldBytes+int64(len(text)) > store.input.WorkspacePolicy.MaximumWritableBytes {
+	if files+additional > store.input.WorkspacePolicy.MaximumFileCount || bytes-oldBytes+int64(len(data)) > store.input.WorkspacePolicy.MaximumWritableBytes {
 		return "", errFiles
 	}
 	random := make([]byte, 16)
@@ -408,7 +408,7 @@ func (store *fileStore) writeBytes(ctx context.Context, selector string, data []
 	if err := file.Chmod(mode); err != nil {
 		return "", errFiles
 	}
-	if _, err := io.WriteString(file, text); err != nil || file.Sync() != nil {
+	if _, err := file.Write(data); err != nil || file.Sync() != nil {
 		return "", errFiles
 	}
 	flags := uint(0)
@@ -418,7 +418,7 @@ func (store *fileStore) writeBytes(ctx context.Context, selector string, data []
 	if ctx.Err() != nil || unix.Renameat2(int(parent.Fd()), temporary, int(parent.Fd()), name, flags) != nil || unix.Fsync(int(parent.Fd())) != nil {
 		return "", errFiles
 	}
-	digest := sha256.Sum256([]byte(text))
+	digest := sha256.Sum256(data)
 	return hex.EncodeToString(digest[:]), nil
 }
 
@@ -467,4 +467,29 @@ func (store *fileStore) totalUsage(ctx context.Context, root int) (files, bytes 
 		}
 	}
 	return files, bytes, nil
+}
+
+// stageResult pins one regular file under the workspace writer lock and creates the result
+// with no-overwrite semantics. No user-controlled link or path crosses the mount boundary.
+// stageResult фиксирует обычный файл под блокировкой рабочей области и создаёт результат
+// без перезаписи. Ссылки и пути пользователя не пересекают границу монтирования.
+func (store *fileStore) stageResult(ctx context.Context, source, target, expected string) (string, error) {
+	if !strings.HasPrefix(source, "work/") || !strings.HasPrefix(target, "outbox/") || expected != "ABSENT" || target == "outbox/result.md" || target == "outbox/workspace-write-result.json" {
+		return "", errFiles
+	}
+	if _, ok := runtimecontract.ManagedWorkspacePath(store.input, target); !ok || len(path.Base(target)) > 255 {
+		return "", errFiles
+	}
+	lock, base, relative, err := store.lock(ctx, source)
+	if err != nil {
+		return "", err
+	}
+	data, err := store.readAt(int(base.Fd()), relative)
+	base.Close()
+	lock.Close()
+	defer clear(data)
+	if err != nil || len(data) == 0 {
+		return "", errFiles
+	}
+	return store.writeBytes(ctx, target, data, expected)
 }

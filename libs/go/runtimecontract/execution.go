@@ -41,7 +41,10 @@ const (
 	MaximumCompletionBytes = 16 << 20
 	// MaximumCompletionFiles caps the number of artifacts returned by one completion.
 	// MaximumCompletionFiles ограничивает количество артефактов одного завершения.
-	MaximumCompletionFiles = 32
+	MaximumCompletionFiles = int(RuntimeWorkspaceDefaultFiles)
+	// MaximumCompletionWireBytes reserves space for base64 expansion, names and the session pin.
+	// MaximumCompletionWireBytes учитывает расширение base64, имена файлов и привязку сессии.
+	MaximumCompletionWireBytes = 32 << 20
 	// MaximumSessionSourceBytes bounds the declared source session archive size.
 	// MaximumSessionSourceBytes ограничивает объявленный размер исходного архива сессии.
 	MaximumSessionSourceBytes = 64 << 20

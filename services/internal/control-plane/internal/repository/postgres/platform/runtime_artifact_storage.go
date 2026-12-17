@@ -106,14 +106,14 @@ func (repository *Repository) prepareCommandObjects(ctx context.Context, scope s
 	var totalBytes int64
 	for index := range payload.Artifacts {
 		artifact := &payload.Artifacts[index]
-		if len(payload.Artifacts) > 16 || artifact.Prepared != nil || artifact.FileName == "" ||
+		if len(payload.Artifacts) > runtimecontract.MaximumCompletionFiles || artifact.Prepared != nil || artifact.FileName == "" ||
 			safeFileName(artifact.FileName) != artifact.FileName || artifact.SizeBytes != int64(len(artifact.Content)) ||
-			artifact.SizeBytes < 0 || artifact.SizeBytes > 1<<20 {
+			artifact.SizeBytes < 0 || artifact.SizeBytes > runtimecontract.MaximumCompletionBytes {
 			repository.cleanupPreparedObjects(ctx, prepared, false)
 			return nil, errs.ErrInvalid
 		}
 		totalBytes += artifact.SizeBytes
-		if totalBytes > maximumArtifactBytes {
+		if totalBytes > runtimecontract.MaximumCompletionBytes {
 			repository.cleanupPreparedObjects(ctx, prepared, false)
 			return nil, errs.ErrInvalid
 		}
@@ -172,13 +172,13 @@ func (repository *Repository) prepareCommandObjects(ctx context.Context, scope s
 func validateUnpreparedCompletionArtifacts(artifacts []command.CompletedArtifact) error {
 	var total int64
 	for _, artifact := range artifacts {
-		if len(artifacts) > 16 || artifact.Prepared != nil || artifact.FileName == "" || safeFileName(artifact.FileName) != artifact.FileName ||
-			artifact.SizeBytes != int64(len(artifact.Content)) || artifact.SizeBytes < 0 || artifact.SizeBytes > 1<<20 {
+		if len(artifacts) > runtimecontract.MaximumCompletionFiles || artifact.Prepared != nil || artifact.FileName == "" || safeFileName(artifact.FileName) != artifact.FileName ||
+			artifact.SizeBytes != int64(len(artifact.Content)) || artifact.SizeBytes < 0 || artifact.SizeBytes > runtimecontract.MaximumCompletionBytes {
 			return errs.ErrInvalid
 		}
 		total += artifact.SizeBytes
 		digest := sha256.Sum256(artifact.Content)
-		if total > maximumArtifactBytes || !strings.EqualFold(strings.TrimSpace(artifact.SHA256), hex.EncodeToString(digest[:])) ||
+		if total > runtimecontract.MaximumCompletionBytes || !strings.EqualFold(strings.TrimSpace(artifact.SHA256), hex.EncodeToString(digest[:])) ||
 			artifactpolicy.Inspect(artifact.FileName, artifact.MediaType, artifact.Content).ScanState != artifactpolicy.ScanClean {
 			return errs.ErrInvalid
 		}

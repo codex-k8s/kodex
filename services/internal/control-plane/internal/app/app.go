@@ -372,7 +372,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	}
 	serverOptions := append(transportOptions,
 		grpc.WaitForHandlers(true),
-		grpc.MaxRecvMsgSize(8<<20),
+		grpc.MaxRecvMsgSize(runtimecontract.MaximumCompletionWireBytes),
 		grpc.ForceServerCodec(grpcserver.StrictProtoCodec()),
 		grpc.ChainUnaryInterceptor(
 			grpcserver.ErrorBoundary(grpcserver.ErrorObserverFunc(func(_ context.Context, method string, code codes.Code, _ error) {

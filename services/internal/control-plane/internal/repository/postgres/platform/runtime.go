@@ -2217,13 +2217,13 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 	for _, artifact := range payload.Artifacts {
 		projectID := stringMap(lease, "projectID")
 		prepared, preparedErr := preparedArtifact(artifact)
-		if preparedErr != nil || len(payload.Artifacts) > 16 ||
+		if preparedErr != nil || len(payload.Artifacts) > runtimecontract.MaximumCompletionFiles ||
 			artifact.FileName == "" || safeFileName(artifact.FileName) != artifact.FileName ||
-			artifact.SizeBytes < 0 || artifact.SizeBytes > 1<<20 {
+			artifact.SizeBytes < 0 || artifact.SizeBytes > runtimecontract.MaximumCompletionBytes {
 			return commandOutcome{}, errs.ErrInvalid
 		}
 		artifactBytes += artifact.SizeBytes
-		if artifactBytes > maximumArtifactBytes {
+		if artifactBytes > runtimecontract.MaximumCompletionBytes {
 			return commandOutcome{}, errs.ErrInvalid
 		}
 		if prepared.ObjectKey != artifactObjectKey(scope.organizationRef, scope.actorRef, stringMap(lease, "projectRef"), prepared.Ref, prepared.Digest) {

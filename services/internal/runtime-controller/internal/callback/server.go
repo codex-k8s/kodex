@@ -51,7 +51,7 @@ const (
 	// artifact bounds are validated separately rather than implied by this number.
 	// maximumRequestBytes задаёт общий бюджет чтения completion body; ограничения
 	// полей и артефактов проверяются отдельно и не следуют из одного этого числа.
-	maximumRequestBytes = 16 << 20
+	maximumRequestBytes = runtimecontract.MaximumCompletionWireBytes
 	// maximumProviderCredentialRefreshRequestBytes allows Base64 expansion of the
 	// bounded auth blob plus JSON overhead; decoded auth limits remain separate.
 	// maximumProviderCredentialRefreshRequestBytes учитывает расширение ограниченного

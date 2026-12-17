@@ -1090,8 +1090,10 @@ func writeWorkspaceFile(root, relative string, payload []byte) error {
 	return nil
 }
 
-// collectArtifacts begins with result.md, prioritizes workspace provenance and collects at most sixteen total artifacts from guarded immediate outbox files. Unsafe names/directories and unsupported sizes/types are skipped; open/read/link guards fail with redacted typed denials. Single-link regular files are read with a one-MiB bound without traversing subdirectories.
-// collectArtifacts начинает с result.md, отдаёт приоритет workspace provenance и собирает не более шестнадцати артефактов из защищённых непосредственных outbox-файлов. Небезопасные имена/каталоги и недопустимые размеры/типы пропускаются; open/read/link guards дают очищенный typed denial. Single-link обычные файлы читаются с пределом один MiB без обхода подкаталогов.
+// collectArtifacts includes every eligible outbox file or rejects the whole completion.
+// The aggregate transport budget is checked before reading bytes, with no silent truncation.
+// collectArtifacts включает каждый допустимый файл или отклоняет весь результат.
+// Общий предел передачи проверяется до чтения байтов без молчаливого усечения.
 func collectArtifacts(input model.Input, markdown string) ([]runtimecontract.RunnerArtifact, error) {
 	artifacts := []runtimecontract.RunnerArtifact{artifact("result.md", "text/markdown", []byte(markdown))}
 	directory, err := workspacepolicy.OpenOutbox(input.WorkspaceRoot)
@@ -1112,13 +1114,14 @@ func collectArtifacts(input model.Input, markdown string) ([]runtimecontract.Run
 		}
 		return entries[i].Name() < entries[j].Name()
 	})
+	remaining := int64(runtimecontract.MaximumCompletionBytes - len(markdown))
 	for _, entry := range entries {
-		if len(artifacts) >= 16 {
-			break
-		}
 		name := entry.Name()
-		if entry.IsDir() || name == "result.md" || safeFileName(name) != name {
+		if name == "result.md" {
 			continue
+		}
+		if entry.IsDir() || safeFileName(name) != name || len(artifacts) >= runtimecontract.MaximumCompletionFiles {
+			return nil, denyCompletionArtifact(nil)
 		}
 		descriptor, err := unix.Openat(int(directory.Fd()), name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if err != nil {
@@ -1130,10 +1133,11 @@ func collectArtifacts(input model.Input, markdown string) ([]runtimecontract.Run
 			return nil, denyCompletionArtifact(nil)
 		}
 		info, statErr := file.Stat()
-		if statErr != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > 1<<20 {
+		if statErr != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > remaining {
 			file.Close()
-			continue
+			return nil, denyCompletionArtifact(nil)
 		}
+		remaining -= info.Size()
 		metadata, ok := info.Sys().(*syscall.Stat_t)
 		trustedProvenance := name == "workspace-write-result.json" && metadata != nil && metadata.Mode&0o7777 == 0o600
 		if !ok || metadata.Nlink != 1 || runtimecontract.RuntimeWorkspaceToolsAvailable(input) &&
@@ -1141,7 +1145,7 @@ func collectArtifacts(input model.Input, markdown string) ([]runtimecontract.Run
 			file.Close()
 			return nil, denyCompletionArtifact(nil)
 		}
-		raw, readErr := io.ReadAll(io.LimitReader(file, 1<<20+1))
+		raw, readErr := io.ReadAll(io.LimitReader(file, info.Size()+1))
 		closeErr := file.Close()
 		if readErr != nil || closeErr != nil || int64(len(raw)) != info.Size() {
 			return nil, denyCompletionArtifact(errors.Join(readErr, closeErr))
