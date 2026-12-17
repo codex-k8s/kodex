@@ -517,3 +517,23 @@ func initializationManifestFailure(err error) bool {
 	stage, reason := runtimecontract.InitializationErrorDetails(err)
 	return err != nil && stage == "INPUT_MANIFEST" && reason == "INPUT_INVALID"
 }
+
+// TestCollectRejectsInterruptedWrite requires an all-or-nothing refusal after a prior writer crash.
+// TestCollectRejectsInterruptedWrite проверяет отказ от всего набора при незавершённой записи.
+func TestCollectRejectsInterruptedWrite(t *testing.T) {
+	for _, prefix := range []string{".kodex-write-", ".kodex-folder-"} {
+		root := t.TempDir()
+		folder := filepath.Join(root, ".kodex", "outbox")
+		if err := os.MkdirAll(folder, 0o770); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"normal.md", prefix + strings.Repeat("a", 32)} {
+			if err := os.WriteFile(filepath.Join(folder, name), []byte("incomplete"), 0o640); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if files, err := collectArtifacts(t.Context(), model.Input{WorkspaceRoot: root}, "done"); err == nil || len(files) != 0 {
+			t.Fatal("interrupted write entered completion")
+		}
+	}
+}

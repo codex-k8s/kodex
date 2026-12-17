@@ -119,7 +119,8 @@ func materializedWorkspaceGuide(input model.Input) string {
 только собственные временные результаты; входы, историю и чужие файлы сохраняй.
 
 Подготовь файлы в work. При наличии write_workspace_file передай
-source_path="work/отчёт.xlsx", path="outbox/отчёт.xlsx", expected_sha256="ABSENT".
+source_path="work/отчёт.xlsx", path="outbox/отчёт.xlsx", expected_sha256="ABSENT",
+explanation="Отчёт с итогами продаж". Для source_path пояснение обязательно.
 Для папки вызови тот же инструмент один раз со следующими аргументами
 source_path="work/Сводка", path="outbox/Сводка", expected_sha256="ABSENT",
 explanation="Сводка продаж и исходные таблицы по регионам".

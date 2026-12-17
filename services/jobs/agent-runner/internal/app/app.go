@@ -1122,6 +1122,9 @@ func collectArtifacts(ctx context.Context, input model.Input, markdown string) (
 	remaining := int64(runtimecontract.MaximumCompletionBytes - len(markdown))
 	for _, entry := range entries {
 		name := entry.Name()
+		if ctx.Err() != nil || managedworkspace.TemporaryResult(name) {
+			return nil, denyCompletionArtifact(nil)
+		}
 		if name == "result.md" {
 			continue
 		}
@@ -1139,7 +1142,7 @@ func collectArtifacts(ctx context.Context, input model.Input, markdown string) (
 		if safeFileName(name) != name || len(artifacts) >= runtimecontract.MaximumCompletionFiles {
 			return nil, denyCompletionArtifact(nil)
 		}
-		descriptor, err := unix.Openat(int(directory.Fd()), name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		descriptor, err := unix.Openat2(int(directory.Fd()), name, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
 		if err != nil {
 			return nil, denyCompletionArtifact(err)
 		}
@@ -1162,8 +1165,11 @@ func collectArtifacts(ctx context.Context, input model.Input, markdown string) (
 			return nil, denyCompletionArtifact(nil)
 		}
 		raw, readErr := io.ReadAll(io.LimitReader(file, info.Size()+1))
+		var after unix.Stat_t
+		statErr = unix.Fstatat(int(directory.Fd()), name, &after, unix.AT_SYMLINK_NOFOLLOW)
 		closeErr := file.Close()
-		if readErr != nil || closeErr != nil || int64(len(raw)) != info.Size() {
+		if readErr != nil || closeErr != nil || int64(len(raw)) != info.Size() || ctx.Err() != nil || statErr != nil ||
+			metadata.Dev != after.Dev || metadata.Ino != after.Ino || metadata.Ctim.Sec != after.Ctim.Sec || metadata.Ctim.Nsec != after.Ctim.Nsec {
 			return nil, denyCompletionArtifact(errors.Join(readErr, closeErr))
 		}
 		mediaType := mime.TypeByExtension(filepath.Ext(name))

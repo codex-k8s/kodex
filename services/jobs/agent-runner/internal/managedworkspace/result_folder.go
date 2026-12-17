@@ -21,6 +21,48 @@ import (
 // stagingPrefix отмечает незавершённые приватные деревья, исключённые из результата после прерывания.
 const stagingPrefix = ".kodex-folder-"
 
+// stagingFilePrefix reserves incomplete outbox writes until the final no-replace rename.
+// stagingFilePrefix отделяет незаконченные записи до переименования без замены.
+const stagingFilePrefix = ".kodex-write-"
+
+// TemporaryResult prevents publishing either kind of partial output after an interrupted write.
+// TemporaryResult исключает оба вида незаконченного результата после прерывания записи.
+func TemporaryResult(name string) bool {
+	return strings.HasPrefix(name, stagingPrefix) || strings.HasPrefix(name, stagingFilePrefix)
+}
+
+// outboxUsage counts staged user leaves without loading their contents or counting directories.
+// outboxUsage считает уже отложенные файлы пользователя без чтения содержимого и учёта каталогов.
+type outboxUsage struct{ count, bytes int64 }
+
+// fitsOutbox checks aggregate limits across repeated tool calls. Completion rechecks the final set.
+// fitsOutbox сверяет общие квоты нескольких вызовов. При завершении весь набор проверяется заново.
+func (store *fileStore) fitsOutbox(staged outboxUsage, count, bytes int64) bool {
+	total := staged.bytes + bytes
+	files := staged.count + count
+	limits := store.input.EnvironmentPolicy.Resources.WorkspaceLimits
+	if total > runtimecontract.MaximumCompletionBytes || files > int64(runtimecontract.MaximumCompletionFiles-2) {
+		return false
+	}
+	return limits == nil || ((limits.ResultCount == 0 || files <= limits.ResultCount) &&
+		(limits.ResultTotalBytes == 0 || total <= limits.ResultTotalBytes))
+}
+
+// resultMetadata resolves a source relative to the locked directory without traversing links or other mounts.
+// resultMetadata разрешает источник от закреплённого каталога без перехода по ссылкам и на другие тома.
+func resultMetadata(parent int, key string) (unix.Stat_t, error) {
+	var info unix.Stat_t
+	fd, err := unix.Openat2(parent, key, &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
+	if err != nil {
+		return info, errFiles
+	}
+	defer unix.Close(fd)
+	if unix.Fstat(fd, &info) != nil {
+		return info, errFiles
+	}
+	return info, nil
+}
+
 // resultSnapshot retains exact bounded bytes and metadata until a final check against the same root.
 // resultSnapshot удерживает ограниченные байты и метаданные до последней сверки с тем же корнем.
 type resultSnapshot struct {
@@ -100,13 +142,7 @@ func (snapshot *resultSnapshot) unchanged(ctx context.Context, parent int) bool 
 		if ctx.Err() != nil {
 			return false
 		}
-		fd, err := unix.Openat2(parent, key, &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
-		if err != nil {
-			return false
-		}
-		var after unix.Stat_t
-		err = unix.Fstat(fd, &after)
-		unix.Close(fd)
+		after, err := resultMetadata(parent, key)
 		if err != nil || !sameFileMetadata(before, after) {
 			return false
 		}
@@ -117,7 +153,7 @@ func (snapshot *resultSnapshot) unchanged(ctx context.Context, parent int) bool 
 // CollectResultFolder accepts only managed runner-owned trees after writer join and never returns a partial set.
 // CollectResultFolder допускает только деревья управляемого исполнителя после остановки записи и исключает частичную выдачу.
 func CollectResultFolder(ctx context.Context, input runtimecontract.RunnerInput, outbox int, name string, remaining int64, maximum int) ([]runtimecontract.RunnerArtifact, error) {
-	if !runtimecontract.RuntimeWorkspaceToolsAvailable(input) || strings.HasPrefix(name, stagingPrefix) || strings.Contains(name, "/") {
+	if !runtimecontract.RuntimeWorkspaceToolsAvailable(input) || TemporaryResult(name) || strings.Contains(name, "/") {
 		return nil, errFiles
 	}
 	store := fileStore{input: input, runnerUID: 10001, writerUID: 10001, group: 29000}
@@ -132,27 +168,26 @@ func CollectResultFolder(ctx context.Context, input runtimecontract.RunnerInput,
 // A digest commits to ordered relative paths and content digests. It confirms staging only.
 // stageFolder устанавливает полную копию одним переименованием без замены под блокировкой вызывающего.
 // Хеш связывает упорядоченные пути и хеши содержимого. Подтверждается только локальная подготовка.
-func (store *fileStore) stageFolder(ctx context.Context, root, work int, relative, target, explanation string) (string, error) {
-	if strings.TrimSpace(explanation) == "" || len(explanation) > 2048 || strings.HasPrefix(target, stagingPrefix) {
-		return "", errFiles
-	}
+func (store *fileStore) stageFolder(ctx context.Context, root, work int, relative, target, explanation string, source unix.Stat_t) (string, error) {
 	outbox, err := store.openBaseUnderLock(root, "outbox")
 	if err != nil {
 		return "", errFiles
 	}
 	defer outbox.Close()
 	parent := int(outbox.Fd())
-	files, used, err := store.totalUsage(ctx, root)
+	var staged outboxUsage
+	files, used, err := store.workspaceUsage(ctx, root, &staged)
 	if err != nil {
 		return "", errFiles
 	}
 	snapshot := resultSnapshot{remaining: min(store.input.WorkspacePolicy.MaximumWritableBytes-used, runtimecontract.MaximumCompletionBytes), maximum: runtimecontract.MaximumCompletionFiles - 2, pins: make(map[string]unix.Stat_t)}
+	available := snapshot.remaining
 	defer func() {
 		for _, file := range snapshot.files {
 			clear(file.Content)
 		}
 	}()
-	if store.snapshotDirectory(ctx, work, relative, target, &snapshot) != nil || files+int64(len(snapshot.pins)) > store.input.WorkspacePolicy.MaximumFileCount ||
+	if store.snapshotDirectory(ctx, work, relative, target, &snapshot) != nil || !sameFileMetadata(source, snapshot.pins[relative]) || !store.fitsOutbox(staged, int64(len(snapshot.files)), available-snapshot.remaining) || files+int64(len(snapshot.pins)) > store.input.WorkspacePolicy.MaximumFileCount ||
 		runtimecontract.ValidateResultTree(snapshot.files, true, explanation) != nil || store.input.EnvironmentPolicy.Resources.WorkspaceLimits.ValidateResults(snapshot.files) != nil {
 		return "", errFiles
 	}

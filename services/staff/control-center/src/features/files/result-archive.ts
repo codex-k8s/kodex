@@ -41,6 +41,7 @@ async function* walk(
         names.has(key) ||
         node.lifecycleState !== "ACTIVE" ||
         node.parentPath !== path ||
+        node.runRef !== folder.runRef ||
         node.projectRef !== folder.projectRef
       )
         throw new Error("Invalid or ambiguous result name");
@@ -58,9 +59,10 @@ async function* walk(
         if (
           node.resourceKind !== "ARTIFACT" ||
           node.kind !== "RESULT" ||
-          node.runRef !== folder.runRef ||
-          !node.revisionRef ||
-          !node.entityRef ||
+          node.path !== path + "/" + node.entityRef ||
+          !/^[a-zA-Z0-9_-]+$/.test(node.entityRef) ||
+          !/^[a-zA-Z0-9_-]+$/.test(node.revisionRef) ||
+          !/^sha256:[0-9a-f]{64}$/.test(node.digest) ||
           !node.nextActions.includes("DOWNLOAD") ||
           !artifactContentAdmitted(node.scanState)
         )
@@ -89,7 +91,7 @@ export async function resultArchive(
     throw new Error("Invalid result directory");
   const parts: Blob[] = [];
   let bytes = 0;
-  let count = 0;
+  const files = new Set<string>();
   const stream = { finished: false };
   const zip = new Zip((error, data, final) => {
     if (error) throw error;
@@ -100,7 +102,9 @@ export async function resultArchive(
   });
   try {
     for await (const { node, name } of walk(folder, signal)) {
-      if (++count >= 65535 || node.sizeBytes + bytes >= 0xffffffff)
+      if (files.has(node.entityRef)) throw new Error("Repeated result file");
+      files.add(node.entityRef);
+      if (files.size >= 65535 || node.sizeBytes + bytes >= 0xffffffff)
         throw new Error("ZIP64 required");
       const { data } = await unwrap(
         downloadArtifactRevision({
@@ -113,13 +117,28 @@ export async function resultArchive(
       signal.throwIfAborted();
       if (!(data instanceof Blob) || data.size !== node.sizeBytes)
         throw new Error("Invalid result revision size");
+      // Размер сам по себе не подтверждает, что получена выбранная версия.
+      // Проверяем один документ перед добавлением в ZIP, без кеша содержимого.
+      const content = await data.arrayBuffer();
+      signal.throwIfAborted();
+      const digest = new Uint8Array(
+        await crypto.subtle.digest("SHA-256", content),
+      );
+      signal.throwIfAborted();
+      const hex = Array.from(digest, (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+      if ("sha256:" + hex !== node.digest)
+        throw new Error("Invalid result revision digest");
       const entry = new ZipPassThrough(name);
       zip.add(entry);
       for (let offset = 0; offset < data.size; offset += 1 << 20) {
         signal.throwIfAborted();
         entry.push(
           new Uint8Array(
-            await data.slice(offset, offset + (1 << 20)).arrayBuffer(),
+            content,
+            offset,
+            Math.min(1 << 20, data.size - offset),
           ),
         );
       }
@@ -127,7 +146,7 @@ export async function resultArchive(
     }
     zip.end();
     signal.throwIfAborted();
-    if (!stream.finished || !count)
+    if (!stream.finished || !files.size)
       throw new Error("Incomplete result archive");
     return new Blob(parts, { type: "application/zip" });
   } finally {

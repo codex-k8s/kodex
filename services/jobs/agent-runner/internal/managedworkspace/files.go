@@ -265,7 +265,7 @@ func (store *fileStore) parent(base int, relative string, remaining int64) (*os.
 // bounding enumeration with the remaining quota. It reads metadata only and never follows links.
 // usage учитывает каждый regular file и каталог рекурсивно, отклоняет небезопасные записи и
 // ограничивает перечисление оставшейся квотой. Читает лишь metadata без следования ссылкам.
-func (store *fileStore) usage(ctx context.Context, fd int, files, bytes *int64) error {
+func (store *fileStore) usage(ctx context.Context, fd int, files, bytes *int64, staged *outboxUsage, topLevel bool) error {
 	if ctx.Err() != nil || *files >= store.input.WorkspacePolicy.MaximumFileCount {
 		return errFiles
 	}
@@ -291,7 +291,7 @@ func (store *fileStore) usage(ctx context.Context, fd int, files, bytes *int64) 
 			if e != nil {
 				return e
 			}
-			e = store.usage(ctx, child, files, bytes)
+			e = store.usage(ctx, child, files, bytes, staged, false)
 			unix.Close(child)
 			if e != nil {
 				return e
@@ -305,6 +305,10 @@ func (store *fileStore) usage(ctx context.Context, fd int, files, bytes *int64) 
 				return errFiles
 			}
 			*bytes += info.Size
+			if staged != nil && !(topLevel && (entry.Name() == "result.md" || entry.Name() == "workspace-write-result.json")) {
+				staged.count++
+				staged.bytes += info.Size
+			}
 		default:
 			return errFiles
 		}
@@ -331,8 +335,10 @@ func (store *fileStore) write(ctx context.Context, selector, text, expected stri
 // writeBytes — внутренний binary-safe snapshot writer с теми же квотами и CAS. Callers передают
 // проверенные source bytes; публичный edit tool допускает только UTF-8.
 func (store *fileStore) writeBytes(ctx context.Context, selector string, data []byte, expected string) (string, error) {
-
-	if selector == "outbox/result.md" || selector == "outbox/workspace-write-result.json" || len(data) > runtimecontract.MaximumCompletionBytes || (expected != "ABSENT" && len(expected) != 64) {
+	if strings.HasPrefix(selector, "outbox/") && (TemporaryResult(path.Base(selector)) || selector == "outbox/result.md" || selector == "outbox/workspace-write-result.json") {
+		return "", errFiles
+	}
+	if len(data) > runtimecontract.MaximumCompletionBytes || (expected != "ABSENT" && len(expected) != 64) {
 		return "", errFiles
 	}
 	lock, base, relative, err := store.lock(ctx, selector)
@@ -341,11 +347,16 @@ func (store *fileStore) writeBytes(ctx context.Context, selector string, data []
 	}
 	defer lock.Close()
 	defer base.Close()
+	return store.writeUnderLock(ctx, lock, base, selector, relative, data, expected, nil)
+}
+
+// writeUnderLock keeps the same writer fence through the final source check and no-replace rename.
+// writeUnderLock сохраняет общую блокировку до контрольной сверки источника и установки файла без замены.
+func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File, selector, relative string, data []byte, expected string, unchanged func() bool) (string, error) {
 	if relative == "" {
 		return "", errFiles
 	}
-	var files, bytes int64
-	files, bytes, err = store.totalUsage(ctx, int(lock.Fd()))
+	files, _, err := store.totalUsage(ctx, int(lock.Fd()))
 	if err != nil {
 		return "", err
 	}
@@ -381,10 +392,16 @@ func (store *fileStore) writeBytes(ctx context.Context, selector string, data []
 		oldBytes = int64(len(old))
 		additional = 0
 	}
-	files, bytes = 0, 0
-	files, bytes, err = store.totalUsage(ctx, int(lock.Fd()))
+	var staged outboxUsage
+	files, bytes, err := store.workspaceUsage(ctx, int(lock.Fd()), &staged)
 	if err != nil {
 		return "", err
+	}
+	if strings.HasPrefix(selector, "outbox/") {
+		files := []runtimecontract.RunnerArtifact{{FileName: name, Content: data}}
+		if !store.fitsOutbox(staged, additional, int64(len(data))-oldBytes) || store.input.EnvironmentPolicy.Resources.WorkspaceLimits.ValidateResults(files) != nil {
+			return "", errFiles
+		}
 	}
 	if files+additional > store.input.WorkspacePolicy.MaximumFileCount || bytes-oldBytes+int64(len(data)) > store.input.WorkspacePolicy.MaximumWritableBytes {
 		return "", errFiles
@@ -393,7 +410,7 @@ func (store *fileStore) writeBytes(ctx context.Context, selector string, data []
 	if _, err := rand.Read(random); err != nil {
 		return "", errFiles
 	}
-	temporary := ".kodex-write-" + hex.EncodeToString(random)
+	temporary := stagingFilePrefix + hex.EncodeToString(random)
 	fd, err := unix.Openat(int(parent.Fd()), temporary, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0o660)
 	if err != nil {
 		return "", errFiles
@@ -415,7 +432,7 @@ func (store *fileStore) writeBytes(ctx context.Context, selector string, data []
 	if expected == "ABSENT" {
 		flags = unix.RENAME_NOREPLACE
 	}
-	if ctx.Err() != nil || unix.Renameat2(int(parent.Fd()), temporary, int(parent.Fd()), name, flags) != nil || unix.Fsync(int(parent.Fd())) != nil {
+	if ctx.Err() != nil || unchanged != nil && !unchanged() || unix.Renameat2(int(parent.Fd()), temporary, int(parent.Fd()), name, flags) != nil || unix.Fsync(int(parent.Fd())) != nil {
 		return "", errFiles
 	}
 	digest := sha256.Sum256(data)
@@ -455,12 +472,22 @@ func sameFileMetadata(a, b unix.Stat_t) bool {
 // totalUsage считает оба fixed mutable roots с общим file/byte budget под существующим writer
 // lock. Private state, input catalogs и knowledge volumes не перечисляются.
 func (store *fileStore) totalUsage(ctx context.Context, root int) (files, bytes int64, resultErr error) {
+	return store.workspaceUsage(ctx, root, nil)
+}
+
+// workspaceUsage optionally counts user results separately from workspace folders and temporary data.
+// workspaceUsage при необходимости считает результаты отдельно от каталогов и временных данных рабочей области.
+func (store *fileStore) workspaceUsage(ctx context.Context, root int, staged *outboxUsage) (files, bytes int64, resultErr error) {
 	for _, name := range []string{"work", "outbox"} {
 		directory, err := store.openBaseUnderLock(root, name)
 		if err != nil {
 			return 0, 0, err
 		}
-		err = store.usage(ctx, int(directory.Fd()), &files, &bytes)
+		var results *outboxUsage
+		if name == "outbox" {
+			results = staged
+		}
+		err = store.usage(ctx, int(directory.Fd()), &files, &bytes, results, true)
 		directory.Close()
 		if err != nil {
 			return 0, 0, err
@@ -474,28 +501,43 @@ func (store *fileStore) totalUsage(ctx context.Context, root int) (files, bytes 
 // stageResult фиксирует обычный файл или полную папку под блокировкой рабочей области и создаёт результат
 // без перезаписи. Ссылки и пути пользователя не пересекают границу монтирования.
 func (store *fileStore) stageResult(ctx context.Context, source, target, expected, explanation string) (string, error) {
-	if !strings.HasPrefix(source, "work/") || !strings.HasPrefix(target, "outbox/") || expected != "ABSENT" || target == "outbox/result.md" || target == "outbox/workspace-write-result.json" {
+	if strings.TrimSpace(explanation) == "" || len(explanation) > 2048 || !strings.HasPrefix(source, "work/") || !strings.HasPrefix(target, "outbox/") || expected != "ABSENT" || target == "outbox/result.md" || target == "outbox/workspace-write-result.json" {
 		return "", errFiles
 	}
-	if _, ok := runtimecontract.ManagedWorkspacePath(store.input, target); !ok || len(path.Base(target)) > 255 {
+	if _, ok := runtimecontract.ManagedWorkspacePath(store.input, target); !ok || len(path.Base(target)) > 255 || TemporaryResult(path.Base(target)) {
 		return "", errFiles
 	}
 	lock, base, relative, err := store.lock(ctx, source)
 	if err != nil {
 		return "", err
 	}
-	if fd, openErr := store.openDirectory(int(base.Fd()), relative); openErr == nil {
-		unix.Close(fd)
-		defer lock.Close()
-		defer base.Close()
-		return store.stageFolder(ctx, int(lock.Fd()), int(base.Fd()), relative, path.Base(target), explanation)
-	}
-	data, err := store.readAt(int(base.Fd()), relative)
-	base.Close()
-	lock.Close()
-	defer clear(data)
-	if err != nil || len(data) == 0 {
+	defer lock.Close()
+	defer base.Close()
+	work := int(base.Fd())
+	before, err := resultMetadata(work, relative)
+	if err != nil {
 		return "", errFiles
 	}
-	return store.writeBytes(ctx, target, data, expected)
+	if before.Mode&unix.S_IFMT == unix.S_IFDIR {
+		return store.stageFolder(ctx, int(lock.Fd()), work, relative, path.Base(target), explanation, before)
+	}
+	data, err := store.readAt(work, relative)
+	defer clear(data)
+	if err != nil || len(data) == 0 || int64(len(data)) != before.Size {
+		return "", errFiles
+	}
+	name := path.Base(target)
+	file := []runtimecontract.RunnerArtifact{{FileName: name, Content: data}}
+	if runtimecontract.ValidateResultTree(file, true, explanation) != nil {
+		return "", errFiles
+	}
+	outbox, err := store.openBaseUnderLock(int(lock.Fd()), "outbox")
+	if err != nil {
+		return "", errFiles
+	}
+	defer outbox.Close()
+	return store.writeUnderLock(ctx, lock, outbox, target, name, data, expected, func() bool {
+		after, err := resultMetadata(work, relative)
+		return err == nil && sameFileMetadata(before, after)
+	})
 }

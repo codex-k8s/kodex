@@ -126,14 +126,21 @@ func TestCompletionReceiptComponent(t *testing.T) {
 	if keyA != keyB || &a.Artifacts[0] == &b.Artifacts[0] || &a.Artifacts[0].Content[0] == &b.Artifacts[0].Content[0] {
 		t.Fatal("native completion payloads are not independent")
 	}
-	proof := func() completionReceiptProof {
+	// readProof checks a specific lease and callback, including refusals before commit.
+	// readProof проверяет конкретную аренду и вызов, включая отказы до фиксации.
+	readProof := func(runRef, leaseRef, fenceValue, key string, generation int64) completionReceiptProof {
 		t.Helper()
 		var proof completionReceiptProof
-		fence := sha256.Sum256([]byte(request.Fence))
-		if err := pool.QueryRow(ctx, queryCompletionReceiptProof, pgx.StrictNamedArgs{"run_ref": run.Ref, "lease_ref": request.LeaseRef, "receipt_key": keyA, "artifact_digest": "sha256:" + digest, "fence_digest": hex.EncodeToString(fence[:]), "generation": request.Generation}).Scan(&proof.RootState, &proof.LeaseState, &proof.Artifacts, &proof.Revisions, &proof.Content, &proof.Receipts, &proof.Audit, &proof.Turns, &proof.ArtifactEvents, &proof.Callbacks, &proof.Invocations, &proof.AgentCapability, &proof.RevisionCapability, &proof.ActorActive, &proof.FenceMatches, &proof.GenerationMatches); err != nil {
+		fence := sha256.Sum256([]byte(fenceValue))
+		if err := pool.QueryRow(ctx, queryCompletionReceiptProof, pgx.StrictNamedArgs{"run_ref": runRef, "lease_ref": leaseRef, "receipt_key": key, "artifact_digest": "sha256:" + digest, "fence_digest": hex.EncodeToString(fence[:]), "generation": generation}).Scan(&proof.RootState, &proof.LeaseState, &proof.Artifacts, &proof.Revisions, &proof.Content, &proof.Receipts, &proof.Audit, &proof.Turns, &proof.ArtifactEvents, &proof.Callbacks, &proof.Invocations, &proof.AgentCapability, &proof.RevisionCapability, &proof.ActorActive, &proof.FenceMatches, &proof.GenerationMatches); err != nil {
 			t.Fatal("read synthetic completion proof")
 		}
 		return proof
+	}
+	// proof retains the first receipt coordinates for the concurrent replay assertions.
+	// proof закрепляет данные первой квитанции для проверки конкурентных повторов.
+	proof := func() completionReceiptProof {
+		return readProof(run.Ref, request.LeaseRef, request.Fence, keyA, request.Generation)
 	}
 	call := func(callback string, payload command.CompleteExecutionInput, key string, actor value.Principal) completionCallbackOutcome {
 		callbackContext := context.WithValue(ctx, completionCallbackKey{}, callback)
@@ -246,18 +253,60 @@ func TestCompletionReceiptComponent(t *testing.T) {
 	}
 
 	t.Run("folder transaction", func(t *testing.T) {
+		environment, err := service.GetAgentRuntimeConfiguration(ctx, owner, agent.Ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		limits := runtimecontract.DefaultRuntimeEnvironmentPolicy()
+		limits.Resources.WorkspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{
+			MaxFiles: 100, MaxBytes: 1 << 24, ResultCount: 2, ResultFileBytes: 6, ResultTotalBytes: 11, ResultExtensions: "md,html",
+		}
+		restricted := execute(command.CreateRuntimeEnvironment, "folder-quota-environment", nil, command.RuntimeEnvironmentInput{
+			ProjectRef: project.Ref, Name: "Result folder limits", ImageArtifactRef: environment.Environment.CurrentVersion.Image.ArtifactRef, Policy: limits,
+		}).RuntimeEnvironment
+		execute(command.BindAgentRuntimeEnvironment, "folder-quota-bind", &agent.Version, command.RuntimeEnvironmentBindingInput{
+			AgentRef: agent.Ref, EnvironmentRef: restricted.Ref, VersionRef: restricted.CurrentVersion.Ref,
+		})
 		next := execute(command.LaunchRun, "folder-launch", nil, command.LaunchRunInput{ProjectRef: project.Ref, Task: "Опубликовать две части.", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
 		rows := execute(command.ClaimExecution, "folder-claim", nil, command.LeaseInput{WorkloadInstance: "completion-folder-fixture", Limit: 1}).RuntimeItems
 		if len(rows) != 1 || stringMap(rows[0], "runRef") != next.Ref {
 			t.Fatal("missing second claim")
 		}
 		lease := rows[0]
+		// send submits a fresh set for the same lease without using a runner-side quota check.
+		// send передаёт новый набор по одной аренде в обход предварительной проверки исполнителя.
+		send := func(key string, files ...command.CompletedArtifact) error {
+			payload := command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: "Сводка по группам", Artifacts: files}
+			return call("FOLDER", payload, key, worker).err
+		}
+		for _, test := range []struct {
+			key           string
+			names, bodies []string
+		}{
+			{"count", []string{"a.md", "b.md", "c.md"}, []string{"a", "b", "c"}},
+			{"total", []string{"a.md", "b.md"}, []string{"123456", "123456"}},
+			{"size", []string{"a.md"}, []string{"1234567"}},
+			{"format", []string{"a.md", "b.pdf"}, []string{"a", "b"}},
+			{"duplicate", []string{"a.md", "a.md"}, []string{"a", "b"}},
+			{"nested-reserved", []string{"a.md", "b.md", "result.md"}, []string{"a", "b", "c"}},
+		} {
+			files := make([]command.CompletedArtifact, len(test.names))
+			for i, name := range test.names {
+				files[i] = workflowCaptureProgressArtifact(name, []byte(test.bodies[i]))
+				files[i].FolderPath = "Сводка"
+			}
+			before := store.puts.Load()
+			if err := send("folder-quota-"+test.key, files...); !errors.Is(err, errs.ErrInvalid) || store.puts.Load() != before {
+				t.Fatalf("folder quota %s bypassed before object write: %v", test.key, err)
+			}
+		}
+		// publish fixes every coordinate except the final filename, whose bytes are scanned second.
+		// publish фиксирует все параметры, кроме имени второго проверяемого файла.
 		publish := func(key, secondName string) error {
 			firstFile := workflowCaptureProgressArtifact("report.md", []byte("first"))
 			secondFile := workflowCaptureProgressArtifact(secondName, []byte("second"))
 			firstFile.FolderPath, secondFile.FolderPath = "Сводка/A", "Сводка/B"
-			payload := command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: "Сводка по группам", Artifacts: []command.CompletedArtifact{firstFile, secondFile}}
-			return call("FOLDER", payload, key, worker).err
+			return send(key, firstFile, secondFile)
 		}
 		tree := query.Filter{ProjectRef: project.Ref, ResourceRef: "/projects/" + project.Ref + "/runs/" + next.Ref + "/workspace/results", Page: query.Page{Size: 1}}
 		if err := publish("quarantine", "active.html"); !errors.Is(err, errs.ErrInvalid) {
@@ -266,6 +315,9 @@ func TestCompletionReceiptComponent(t *testing.T) {
 		if nodes, total, _, err := service.ListVFSNodes(ctx, owner, tree); err != nil || total != 0 || len(nodes) != 0 {
 			t.Fatalf("partial folder exposed: %v %v", nodes, err)
 		}
+		checkResultFolderRollback(t, ctx, repository, publish, func(key string) completionReceiptProof {
+			return readProof(next.Ref, stringMap(lease, "leaseRef"), stringMap(lease, "fence"), key, runtimeRevisionMapInt64(lease, "generation"))
+		})
 		if err := publish("two-files", "report.md"); err != nil {
 			t.Fatal(err)
 		}
@@ -288,5 +340,6 @@ func TestCompletionReceiptComponent(t *testing.T) {
 		if err != nil || total != 2 || len(leaves) != 2 || leaves[0].EntityRef == leaves[1].EntityRef || leaves[0].Name != leaves[1].Name || leaves[0].ParentPath == leaves[1].ParentPath || leaves[0].Digest == leaves[1].Digest {
 			t.Fatalf("sibling leaves collapsed: %v %v", leaves, err)
 		}
+		checkResultFolderVisibility(t, ctx, repository, service, owner, reader, tree, leaves)
 	})
 }

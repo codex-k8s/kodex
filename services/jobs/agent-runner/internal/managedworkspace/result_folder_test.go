@@ -1,8 +1,10 @@
 package managedworkspace
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
@@ -92,5 +94,157 @@ func TestStageFolderRefusal(t *testing.T) {
 				t.Fatal("incomplete tree visible")
 			}
 		})
+	}
+}
+
+// stagingRaceContext changes the source only after the private output appears under the held lock.
+// stagingRaceContext меняет источник только после появления временного результата под блокировкой.
+type stagingRaceContext struct {
+	context.Context
+	outbox string
+	change func()
+	once   sync.Once
+}
+
+// Err schedules the competing filesystem update at a cancellation checkpoint without timing sleeps.
+// Err инициирует конкурирующую запись в точке проверки отмены без зависимости от скорости диска.
+func (race *stagingRaceContext) Err() error {
+	entries, err := os.ReadDir(race.outbox)
+	if err == nil && len(entries) > 0 && TemporaryResult(entries[0].Name()) {
+		race.once.Do(race.change)
+	}
+	return race.Context.Err()
+}
+
+// TestStageSourceRace exercises both kinds of source, including replacements with identical content.
+// TestStageSourceRace проверяет оба вида источников, включая подмену с совпадающими байтами.
+func TestStageSourceRace(t *testing.T) {
+	for _, kind := range []string{"file", "folder", "link", "remove", "cancel"} {
+		t.Run(kind, func(t *testing.T) {
+			store := fileStoreFixture(t)
+			outbox := filepath.Join(store.root, ".kodex", "outbox")
+			source := filepath.Join(store.root, "work", "input")
+			if err := os.Mkdir(source, 0o770); err != nil {
+				t.Fatal(err)
+			}
+			leaf := filepath.Join(source, "report.md")
+			if err := os.WriteFile(leaf, []byte("abc"), 0o660); err != nil {
+				t.Fatal(err)
+			}
+			selector := "work/input"
+			if kind == "file" {
+				selector += "/report.md"
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			changed := false
+			race := &stagingRaceContext{Context: ctx, outbox: outbox, change: func() {
+				changed = true
+				if kind == "cancel" {
+					cancel()
+					return
+				}
+				if err := os.Rename(leaf, leaf+".old"); err != nil {
+					t.Fatal(err)
+				}
+				if kind == "remove" {
+					return
+				}
+				if kind == "link" {
+					if err := os.Symlink(leaf+".old", leaf); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := os.WriteFile(leaf, []byte("abc"), 0o660); err != nil {
+					t.Fatal(err)
+				}
+			}}
+			if _, err := store.stageResult(race, selector, "outbox/target", "ABSENT", "Отчёт"); err == nil || !changed {
+				t.Fatal("source race missed")
+			}
+			if entries, err := os.ReadDir(outbox); err != nil || len(entries) != 0 {
+				t.Fatal("partial publication survived")
+			}
+		})
+	}
+}
+
+// TestStageSelectionLimits accumulates user documents across calls, excluding only top-level system receipts.
+// TestStageSelectionLimits учитывает файлы нескольких вызовов, исключая лишь служебные записи верхнего уровня.
+func TestStageSelectionLimits(t *testing.T) {
+	for _, kind := range []string{"count", "total", "extension", "size", "explanation", "single-last"} {
+		t.Run(kind, func(t *testing.T) {
+			store := fileStoreFixture(t)
+			dir := filepath.Join(store.root, "work", "batch")
+			if err := os.Mkdir(dir, 0o770); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "result.md"), []byte("abc"), 0o660); err != nil {
+				t.Fatal(err)
+			}
+			limits := &runtimecontract.RuntimeWorkspaceLimits{MaxFiles: 100, MaxBytes: 1 << 20, ResultExtensions: "md", ResultFileBytes: 3, ResultTotalBytes: 6, ResultCount: 2}
+			store.input.EnvironmentPolicy.Resources.WorkspaceLimits = limits
+			outbox := filepath.Join(store.root, ".kodex", "outbox")
+			if err := os.WriteFile(filepath.Join(outbox, "workspace-write-result.json"), []byte("receipt"), 0o640); err != nil {
+				t.Fatal(err)
+			}
+			source, target, explanation := "work/batch/result.md", "outbox/file.md", "Отчёт"
+			if kind == "count" || kind == "total" {
+				if _, err := store.stageResult(t.Context(), source, target, "ABSENT", explanation); err != nil {
+					t.Fatal(err)
+				}
+				source, target = "work/batch", "outbox/folder"
+			}
+			switch kind {
+			case "count":
+				limits.ResultCount = 1
+			case "total":
+				limits.ResultTotalBytes = 5
+			case "extension":
+				target = "outbox/file.bin"
+			case "size":
+				limits.ResultFileBytes = 2
+			case "explanation":
+				explanation = " "
+			case "single-last":
+				limits.ResultCount = 1
+				if _, err := store.stageResult(t.Context(), "work/batch", "outbox/folder", "ABSENT", explanation); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := store.stageResult(t.Context(), source, target, "ABSENT", explanation); err == nil {
+				t.Fatal("invalid staging accepted")
+			}
+			if _, err := os.Stat(filepath.Join(outbox, filepath.Base(target))); !os.IsNotExist(err) {
+				t.Fatal("refused target appeared")
+			}
+		})
+	}
+}
+
+// TestOutboxEditLimits checks text writes and exact replacement deltas under the same quotas as selected bytes.
+// TestOutboxEditLimits сверяет квоты прямой записи текста и замены с учётом освобождённых байтов.
+func TestOutboxEditLimits(t *testing.T) {
+	store := fileStoreFixture(t)
+	store.input.EnvironmentPolicy.Resources.WorkspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{
+		MaxFiles: 100, MaxBytes: 1 << 20, ResultExtensions: "md", ResultTotalBytes: 4, ResultCount: 2,
+	}
+	if _, err := store.write(t.Context(), "outbox/a.txt", "a", "ABSENT"); err == nil {
+		t.Fatal("extension accepted")
+	}
+	digest, err := store.write(t.Context(), "outbox/a.md", "aa", "ABSENT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.write(t.Context(), "outbox/b.md", "bb", "ABSENT"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.write(t.Context(), "outbox/a.md", "aaa", digest); err == nil {
+		t.Fatal("excess replacement accepted")
+	}
+	if _, err := store.write(t.Context(), "outbox/a.md", "a", digest); err != nil {
+		t.Fatal("exact replacement rejected", err)
+	}
+	if _, err := store.write(t.Context(), "outbox/c.md", "c", "ABSENT"); err == nil {
+		t.Fatal("excess count accepted")
 	}
 }

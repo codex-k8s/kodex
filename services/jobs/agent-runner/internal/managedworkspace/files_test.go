@@ -151,7 +151,7 @@ func TestStageResultPreservesBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := "outbox/office.bin"
-	if _, err := store.stageResult(t.Context(), "work/office.bin", target, "ABSENT", ""); err != nil {
+	if _, err := store.stageResult(t.Context(), "work/office.bin", target, "ABSENT", "Binary report"); err != nil {
 		t.Fatal(err)
 	}
 	result, err := os.ReadFile(filepath.Join(store.root, ".kodex", "outbox", "office.bin"))
@@ -159,14 +159,14 @@ func TestStageResultPreservesBinary(t *testing.T) {
 		t.Fatal("binary data changed")
 	}
 	for _, pair := range [][2]string{{"work/office.bin", target}, {"work/office.bin", "outbox/result.md"}, {"work/../x", "outbox/x"}, {"work/office.bin", "work/copy"}} {
-		if _, err := store.stageResult(t.Context(), pair[0], pair[1], "ABSENT", ""); err == nil {
+		if _, err := store.stageResult(t.Context(), pair[0], pair[1], "ABSENT", "Binary report"); err == nil {
 			t.Fatal("invalid copy accepted")
 		}
 	}
 	if err := os.Symlink("office.bin", filepath.Join(store.root, "work", "other")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.stageResult(t.Context(), "work/other", "outbox/alias", "ABSENT", ""); err == nil {
+	if _, err := store.stageResult(t.Context(), "work/other", "outbox/alias", "ABSENT", "Binary report"); err == nil {
 		t.Fatal("symlink accepted")
 	}
 }
