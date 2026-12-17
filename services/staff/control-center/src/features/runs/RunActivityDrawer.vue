@@ -195,6 +195,7 @@ const filteredItems = computed(() =>
               (entry) => entry.sessionRef === selectedNodeRef.value,
             ) ||
             item.execution?.sessionRef === selectedNodeRef.value ||
+            item.inputSessionRef === selectedNodeRef.value ||
             item.inputFiles?.sessionRef === selectedNodeRef.value ||
             item.artifact?.sessionRef === selectedNodeRef.value
           : item.nodeRef &&

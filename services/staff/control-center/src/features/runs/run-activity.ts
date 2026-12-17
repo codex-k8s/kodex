@@ -60,6 +60,7 @@ export interface RunActivityItem {
   integrationInvocationRef?: string;
   genericIntegrationFailure?: boolean;
   workMessage?: WorkMessage;
+  inputSessionRef?: string;
   inputFiles?: {
     attachmentSetRef: string;
     purpose: AttachmentSetPurpose | readonly AttachmentSetPurpose[];
@@ -1519,15 +1520,25 @@ export function buildRunActivityItems(
       );
     if (input) input.inputFiles = inputFiles;
   }
-  if (
-    initiatorSummary?.trim() &&
-    !items.some((item) => item.phase === "USER")
-  ) {
+  // До первого события хода уже есть принятое сервером задание. У технической
+  // доставки оно пустое, а у делегирования относится к другому автору.
+  const directInput =
+    run.source === "CONTROL_CENTER" && run.ref === run.rootRunRef;
+  const accepted = (
+    initiatorSummary ?? (directInput ? run.inputSummary : undefined)
+  )?.trim();
+  if (accepted && !items.some((item) => item.phase === "USER")) {
     items.unshift({
       id: `initiator-${run.ref}`,
       kind: "initiator",
       actor: run.initiator.displayName,
-      summary: initiatorSummary.trim(),
+      summary: accepted,
+      ...(directInput
+        ? {
+            inputSessionRef: run.sessionRef,
+            messageKind: "USER_MESSAGE" as const,
+          }
+        : {}),
       inputFiles,
       occurredAt: run.createdAt,
       historical: true,

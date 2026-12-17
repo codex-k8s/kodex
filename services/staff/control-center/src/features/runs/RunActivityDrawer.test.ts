@@ -239,6 +239,48 @@ describe("RunActivityDrawer", () => {
     ).toBe("aset_files");
   });
 
+  it("показывает принятое продолжение без вложений до старта исполнителя и заменяет его событием хода", () => {
+    const accepted = {
+      ...run,
+      inputSummary: "Сравни две суммы",
+      state: "QUEUED" as const,
+    };
+    const pending = buildRunActivityItems(accepted, [root], []);
+    expect(pending).toMatchObject([
+      {
+        kind: "initiator",
+        summary: "Сравни две суммы",
+        inputSessionRef: run.sessionRef,
+      },
+    ]);
+    expect(pending[0]?.inputFiles).toBeUndefined();
+    const started = buildRunActivityItems(
+      { ...accepted, state: "RUNNING" },
+      [root],
+      [request],
+    );
+    expect(started.filter((item) => item.kind === "initiator")).toMatchObject([
+      { summary: "Сверь три документа" },
+    ]);
+    expect(
+      buildRunActivityItems(
+        { ...accepted, source: "AGENT_DELEGATION" },
+        [root],
+        [],
+      ),
+    ).toEqual([]);
+    expect(
+      buildRunActivityItems(
+        { ...accepted, rootRunRef: "run_another" },
+        [root],
+        [],
+      ),
+    ).toEqual([]);
+    expect(
+      buildRunActivityItems({ ...accepted, inputSummary: "" }, [root], []),
+    ).toEqual([]);
+  });
+
   it("открывает файлы запуска и сообщения без текста и не наследует их в продолжении", async () => {
     const followup = {
       ...run,
