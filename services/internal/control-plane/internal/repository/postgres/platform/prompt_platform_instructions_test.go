@@ -382,8 +382,8 @@ func TestWorkingContextKeepsBoundedPolicyAndActor(t *testing.T) {
 // без копирования текста задания или выбора языка ответа по вложению.
 func TestWorkingContextResponseLanguage(t *testing.T) {
 	for locale, phrases := range map[string][]string{
-		"ru": {"на языке запроса пользователя", "по умолчанию по-русски", "явный выбор языка", "вывода инструментов не меняет язык ответа"},
-		"en": {"in the user's language", "defaulting to English", "explicit language requests", "tool output do not set the reply language"},
+		"ru": {"на языке запроса пользователя", "по умолчанию по-русски", "явный выбор языка", "вывода инструментов не меняет язык ответа", "исходному полю name из FILES", "working_copy_path"},
+		"en": {"in the user's language", "defaulting to English", "explicit language requests", "tool output do not set the reply language", "original name field in FILES", "working_copy_path"},
 	} {
 		snapshot := entity.PromptMaterializationSnapshot{Locale: locale, Variables: map[string]string{"task": "task-example"}, SemanticValues: map[string]string{"CONSTRAINTS": "existing-policy"}}
 		bindWorkingContext(&snapshot, runtimecontract.DefaultRuntimeEnvironmentPolicy(), "", "", 0)
