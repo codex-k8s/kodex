@@ -189,14 +189,26 @@ describe("strict Problem normalization", () => {
       expect(problem.retryable).toBe(true);
     },
   );
-  it("не превращает generic rate limit в STT outcome", () => {
+  it("сохраняет задержку обычного 429 отдельно от ошибки распознавания речи", () => {
     const problem = normalizeProblem(
       { status: 429, code: "RATE_LIMITED", retryable: true },
       new Response(null, { status: 429, headers: { "Retry-After": "30" } }),
     );
     expect(problem.code).toBe("RATE_LIMITED");
-    expect(problem.retryAfterSeconds).toBeUndefined();
+    expect(problem.retryAfterSeconds).toBe(30);
   });
+
+  it.each(["0", "-1", "301", "2.5", "1e2"])(
+    "игнорирует неверную задержку %s для 429",
+    (hint) => {
+      const problem = normalizeProblem(
+        { status: 429, code: "RATE_LIMITED", retryable: false },
+        new Response(null, { status: 429, headers: { "Retry-After": hint } }),
+      );
+      expect(problem.retryAfterSeconds).toBeUndefined();
+      expect(problem.retryable).toBe(false);
+    },
+  );
 
   it("не показывает raw i18n key из невалидного Problem", () => {
     const problem = normalizeProblem(

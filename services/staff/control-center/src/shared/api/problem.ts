@@ -268,7 +268,10 @@ export function normalizeProblem(
     status === 429 && code === "TRANSCRIPTION_RATE_LIMITED";
   const retryAfter = response?.headers.get("Retry-After") ?? "";
   const retryAfterSeconds =
-    transcriptionRateLimit &&
+    (transcriptionRateLimit ||
+      (status === 429 &&
+        response?.status === 429 &&
+        code === "RATE_LIMITED")) &&
     /^[1-9][0-9]{0,2}$/.test(retryAfter) &&
     Number(retryAfter) <= 300
       ? Number(retryAfter)

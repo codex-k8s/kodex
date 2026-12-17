@@ -5,6 +5,7 @@ import {
   authoritativeRunRefreshKey,
   createRunRefreshScheduler,
 } from "@/features/platform/run-refresh";
+import { normalizeProblem } from "@/shared/api/problem";
 import type { Run, RunEvent } from "@/shared/api/generated/openapi/types.gen";
 
 function run(state: Run["state"], lastEventSequence: number): Run {
@@ -143,6 +144,25 @@ describe("authoritative Run refresh", () => {
     scheduler.dispose();
   });
 
+  it("выдерживает Retry-After при чтении графа и не сокращает локальную паузу", async () => {
+    const limit = normalizeProblem(
+      { status: 429, code: "RATE_LIMITED", retryable: true },
+      new Response(null, { status: 429, headers: { "Retry-After": "1" } }),
+    );
+    const wait = vi.fn<(delay: number, signal: AbortSignal) => Promise<void>>(
+      () => Promise.resolve(),
+    );
+    const scheduler = createRunRefreshScheduler(() => Promise.reject(limit), {
+      shouldRetry: () => true,
+      wait,
+    });
+
+    await scheduler.request("run_graph01");
+
+    expect(wait.mock.calls.map(([delay]) => delay)).toEqual([1000, 1000, 1500]);
+    scheduler.dispose();
+  });
+
   it("оставляет постоянную ошибку после ограниченного числа повторов", async () => {
     const refresh = vi.fn(() => Promise.reject(retryableProblem()));
     const wait = vi.fn((delayMs: number, signal: AbortSignal) => {
@@ -187,7 +207,7 @@ describe("authoritative Run refresh", () => {
     scheduler.dispose();
   });
 
-  it("отменяет backoff при navigation и принимает новый run", async () => {
+  it("при смене чата отменяет ожидание Retry-After и читает новую работу", async () => {
     const backoffStarted = deferred();
     const wait = vi.fn((_delay: number, signal: AbortSignal) => {
       backoffStarted.resolve();
@@ -199,7 +219,15 @@ describe("authoritative Run refresh", () => {
     const refresh = vi.fn((runRef: string) => {
       calls.push(runRef);
       return runRef === "run_old01"
-        ? Promise.reject(retryableProblem())
+        ? Promise.reject(
+            normalizeProblem(
+              { status: 429, code: "RATE_LIMITED", retryable: true },
+              new Response(null, {
+                status: 429,
+                headers: { "Retry-After": "30" },
+              }),
+            ),
+          )
         : Promise.resolve();
     });
     const scheduler = createRunRefreshScheduler(refresh, {
@@ -215,6 +243,7 @@ describe("authoritative Run refresh", () => {
     await oldRequest;
 
     expect(calls).toEqual(["run_old01", "run_new01"]);
+    expect(wait.mock.calls[0]?.[0]).toBe(30_000);
     expect(wait.mock.calls[0]?.[1].aborted).toBe(true);
     scheduler.dispose();
   });
