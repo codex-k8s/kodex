@@ -433,7 +433,7 @@ func toolCapabilityMatches(tool, capability string, integration, configurationAs
 // values; до claim output выполняются свежие eligibility и materialization.
 type claimableExecution struct {
 	schedulingFits, schedulingPossible bool
-	workMessagePump                    bool
+	workMessagePump, staleDefaultImage bool
 
 	nodeID, nodeRef, runID, runRef, rootRunID, rootRunRef, projectID, projectRef                 string
 	initiatorRef, initiatorName, organizationRef, organizationName, projectName                  string
@@ -553,7 +553,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 	}
 	rows, err := tx.Query(ctx, queryRuntimeClaimExecutionSelectClaimableAgentExecutions,
 		scope.organizationID, queryLimit, repository.roleImages.RoleRuntimeContractRevision,
-		repository.roleImages.RoleRuntimeContractSHA256, repository.roleImages.WorkspaceStorageProfile, capacityJSON)
+		repository.roleImages.RoleRuntimeContractSHA256, repository.roleImages.WorkspaceStorageProfile, capacityJSON, repository.roleImages.DefaultImageDigest)
 	if err != nil {
 		return commandOutcome{}, fmt.Errorf("select claimable executions: %v: %w", err, errs.ErrUnavailable)
 	}
@@ -583,7 +583,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			&candidate.roleDefinitionID, &candidate.roleDefinitionRef, &candidate.roleImageRecipeID,
 			&candidate.roleImageRecipeRef, &candidate.roleImageArtifactID, &candidate.roleImageArtifactRef,
 			&candidate.roleImageRecipeGeneration,
-			&candidate.imageReference, &candidate.imageManifestDigest,
+			&candidate.imageReference, &candidate.imageManifestDigest, &candidate.staleDefaultImage,
 			&candidate.roleRuntimeContractRevision, &candidate.roleRuntimeContractSHA256,
 			&candidate.runtimeConfigID, &candidate.runtimeConfigRef, &candidate.runtimeConfigVersion, &candidate.runtimeConfigDigest,
 			&candidate.providerPolicyID, &candidate.providerPolicyRef, &candidate.providerPolicyVersion, &candidate.providerPolicyDigest, &candidate.providerPolicyMode,
@@ -711,6 +711,10 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		eligibilityStage := "provider_profile"
 		candidateClaimed := false
 		_, candidateErr := func(tx pgx.Tx) (commandOutcome, error) {
+			if candidate.staleDefaultImage {
+				eligibilityStage = "default_role_image"
+				return commandOutcome{}, errs.ErrConflict
+			}
 			var originAllowed bool
 			if err := tx.QueryRow(ctx, queryWorkflowLaunchClaimOrigin, pgx.StrictNamedArgs{"organization_id": scope.organizationID, "root_run_id": candidate.rootRunID}).Scan(&originAllowed); err != nil {
 				return commandOutcome{}, errs.ErrUnavailable

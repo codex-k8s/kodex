@@ -137,6 +137,10 @@ const runtimeClaimEligibilityChanged = "i18n:RUNTIME_CLAIM_ELIGIBILITY_CHANGED"
 // runtimeInputInvalidCode обозначает закрытый отказ доступности без раскрытия изменённых прав или входа.
 const runtimeInputInvalidCode = "RUNTIME_INPUT_INVALID"
 
+// runtimeDefaultImageStale identifies an admitted run that lost its trusted bootstrap image before claim.
+// runtimeDefaultImageStale отмечает запуск, утративший доверенный штатный образ до выдачи аренды.
+const runtimeDefaultImageStale = "DEFAULT_ROLE_IMAGE_STALE"
+
 // runtimeCheckpointMissing identifies an expired first writer released after main without a native checkpoint.
 // runtimeCheckpointMissing обозначает освобождённого после старта исполнителя с истёкшей арендой без первого снимка сессии.
 const runtimeCheckpointMissing = "RUNTIME_CHECKPOINT_MISSING"
@@ -265,14 +269,17 @@ func (repository *Repository) recordSystemAssistantTerminalTurn(
 	return nil
 }
 
-// failRuntimeCandidateGraph fails only the candidate root graph through the specialized input-invalid path; independent roots in the same claim batch keep their own execution state and leases.
-// failRuntimeCandidateGraph завершает ошибкой лишь граф корня кандидата специализированным input-invalid путём; независимые корни той же пачки сохраняют собственные состояния и аренды.
+// failRuntimeCandidateGraph fails only the candidate root graph through the specialized eligibility failure path; independent roots in the same claim batch keep their own execution state and leases.
+// failRuntimeCandidateGraph завершает ошибкой лишь граф корня кандидата при подтверждённом отказе допуска; независимые корни той же пачки сохраняют собственные состояния и аренды.
 func (repository *Repository) failRuntimeCandidateGraph(ctx context.Context, tx pgx.Tx, current scope, input command.Command, candidate claimableExecution) error {
+	if candidate.staleDefaultImage {
+		return repository.failRuntimeGraph(ctx, tx, current, input, candidate, runtimeDefaultImageStale, "i18n:"+runtimeDefaultImageStale)
+	}
 	return repository.failRuntimeGraph(ctx, tx, current, input, candidate, runtimeInputInvalidCode, runtimeClaimEligibilityChanged)
 }
 
-// failRuntimeGraph accepts only the fixed input-invalid/timeout code-summary pairs, applies the root-scoped SQL closure and emits exact run/node/gate events plus run audits in the caller transaction. System-assistant failures also append a terminal turn before queuing terminal interaction deliveries; the outer owner commits the whole result.
-// failRuntimeGraph принимает лишь фиксированные пары code/summary для input-invalid и timeout, применяет SQL-закрытие по корню и пишет точные run/node/gate события и аудит запусков в транзакции вызывающего. Отказ системного помощника также добавляет итоговый ход до постановки terminal deliveries; внешний владелец фиксирует общий результат.
+// failRuntimeGraph accepts only closed code-summary pairs, applies the root-scoped SQL closure and emits exact run/node/gate events plus run audits in the caller transaction. System-assistant failures also append a terminal turn before queuing terminal interaction deliveries; the outer owner commits the whole result.
+// failRuntimeGraph принимает только известные пары кода и описания, применяет SQL-закрытие по корню и пишет точные run/node/gate события и аудит запусков в транзакции вызывающего. Отказ системного помощника также добавляет итоговый ход до постановки terminal deliveries; внешний владелец фиксирует общий результат.
 func (repository *Repository) failRuntimeGraph(ctx context.Context, tx pgx.Tx, current scope, input command.Command, candidate claimableExecution, code, summary string) error {
 	return repository.failRuntimeGraphWithGateExpiry(ctx, tx, current, input, candidate, code, summary, "")
 }
@@ -293,8 +300,9 @@ func (repository *Repository) failRuntimeGraphWithGateExpiry(ctx context.Context
 	}
 	evidenceBudget := expiredGateID == "" && input.Kind == command.CompleteIntegrationInvocation && code == workflowEvidenceDeliveryLimit && summary == "i18n:"+workflowEvidenceDeliveryLimit
 	imagePreparation := expiredGateID == "" && runtimeImagePreparationFailure(input, code, summary)
-	missingCheckpoint := expiredGateID == "" && input.Kind == command.ClaimExecution && code == runtimeCheckpointMissing && summary == "i18n:"+runtimeCheckpointMissing
-	if !ordinary && !missingCheckpoint && !expiry && !ownerRejected && !ownedReadBudget && !evidenceBudget && !imagePreparation {
+	claimFailure := expiredGateID == "" && input.Kind == command.ClaimExecution && summary == "i18n:"+code &&
+		(code == runtimeCheckpointMissing || code == runtimeDefaultImageStale && candidate.staleDefaultImage)
+	if !ordinary && !claimFailure && !expiry && !ownerRejected && !ownedReadBudget && !evidenceBudget && !imagePreparation {
 		return errs.ErrInvalid
 	}
 	rows, err := tx.Query(ctx, queryRuntimeClaimFailGraph, pgx.StrictNamedArgs{

@@ -552,6 +552,7 @@ SELECT n.id::text,
        COALESCE(role_image.recipe_generation, 0),
        COALESCE(role_image.promoted_reference, ''),
        COALESCE(role_image.manifest_digest, ''),
+       COALESCE(role_image.stale_default_image, false),
        COALESCE(role_image.role_runtime_contract_revision, 0),
        COALESCE(role_image.role_runtime_contract_sha256, ''),
        runtime_config.id::text,
@@ -709,7 +710,10 @@ LEFT JOIN LATERAL (
            artifact.promoted_reference,
            artifact.manifest_digest,
            artifact.role_runtime_contract_revision,
-           artifact.role_runtime_contract_sha256
+           artifact.role_runtime_contract_sha256,
+           artifact.signature_identity='platform-owned-bootstrap'
+              AND (artifact.manifest_digest IS DISTINCT FROM $7 OR artifact.role_runtime_contract_revision IS DISTINCT FROM $3
+                   OR artifact.role_runtime_contract_sha256 IS DISTINCT FROM $4) AS stale_default_image
     FROM control_plane.image_artifacts artifact
     JOIN control_plane.role_image_recipes recipe ON recipe.id = artifact.recipe_id
     WHERE artifact.id = runtime_environment.role_image_artifact_id
@@ -722,8 +726,10 @@ LEFT JOIN LATERAL (
       AND artifact.admission_state = 'ACCEPTED'
       AND artifact.promotion_state = 'PROMOTED'
       AND artifact.promoted_reference <> ''
-      AND artifact.role_runtime_contract_revision = $3
-      AND artifact.role_runtime_contract_sha256 = $4
+      -- Передача устаревшего образа блокируется после точной проверки
+      -- привязки, чтобы уже принятая работа не зависла в очереди навсегда.
+      AND (artifact.signature_identity='platform-owned-bootstrap'
+           OR (artifact.role_runtime_contract_revision = $3 AND artifact.role_runtime_contract_sha256 = $4))
     LIMIT 1
 ) role_image ON true
 CROSS JOIN LATERAL (
