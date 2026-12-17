@@ -93,3 +93,24 @@ describe("Путь после входа", () => {
     expect(takeLoginReturnPath(storage, "first")).toBeUndefined();
   });
 });
+
+describe("Цель запуска после входа", () => {
+  const path = "/projects/prj_fixture/runs/new?chat=1";
+  it.each(["AGENT&targetRef=agt_a", "WORKFLOW&targetRef=wfl_z"])(
+    "сохраняет согласованную пару %s",
+    (tail) => {
+      const route = path + "&targetType=" + tail;
+      expect(safeLoginReturnPath(route + "&code=private")).toBe(route);
+    },
+  );
+  it.each([
+    "AGENT&targetRef=wfl_a",
+    "AGENT&targetRef=agt_a&targetRef=agt_b",
+    "AGENT&targetType=AGENT&targetRef=agt_a",
+    "AGENT&targetRef=agt_%2Fa",
+    "AGENT",
+    "UNKNOWN&targetRef=agt_a",
+  ])("отбрасывает неподходящую пару %s", (tail) => {
+    expect(safeLoginReturnPath(path + "&targetType=" + tail)).toBe(path);
+  });
+});

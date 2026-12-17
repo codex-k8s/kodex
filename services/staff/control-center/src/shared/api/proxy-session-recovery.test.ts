@@ -174,3 +174,23 @@ describe("closed ingress proxy recovery", () => {
     ).toBe(false);
   });
 });
+
+it.each([
+  "/projects/prj_fixture/runs/new?chat=1&targetType=AGENT&targetRef=agt_a",
+  "/projects/prj_fixture/runs/new?chat=1&targetType=WORKFLOW&targetRef=wfl_z",
+  "/chats/kodex?conversationRef=cnv_fixture",
+  "/projects/prj_fixture/chats/assistant?conversationRef=cnv_fixture",
+  "/runs/run_fixture?chat=1&sessionRef=ses_fixture",
+])("возвращает в чат после 401 (%s)", (path) => {
+  const url = new URL(path, "https://kodex.fixture");
+  const current = context(url.pathname);
+  current.location.search = url.search + "&code=private&state=secret";
+  expect(
+    recoverIngressProxySession("Unauthorized\n", response(), current),
+  ).toBe(true);
+  const target = new URL(
+    current.navigate.mock.calls[0]?.[0] ?? "/",
+    url.origin,
+  );
+  expect(target.searchParams.get("rd")).toBe(path);
+});

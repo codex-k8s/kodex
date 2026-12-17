@@ -473,6 +473,36 @@ export default defineConfig({
   cacheDir: process.env.KODEX_DEV_CACHE_DIR ?? "node_modules/.vite",
   plugins: [
     vue(),
+    {
+      name: "kodex-local-ui-links",
+      apply: "serve",
+      configureServer(server) {
+        if (server.config.base !== "/") return;
+        server.middlewares.use((request, response, next) => {
+          const raw = request.url ?? "";
+          if (!/^\/__kodex-dev(?:\/|\?|$)/.test(raw)) return next();
+          const suffix = raw.slice("/__kodex-dev".length);
+          // Только локальный путь. Не перенаправляем на другой хост даже
+          // при двойном слеше или нормализации сегментов URL браузером.
+          const local = new URL(
+            "https://local.invalid/" + suffix.replace(/^\/+/, ""),
+          );
+          if (
+            local.origin !== "https://local.invalid" ||
+            !/^\/(?!\/)[A-Za-z0-9_/-]*$/.test(local.pathname)
+          ) {
+            response.writeHead(400).end();
+            return;
+          }
+          response
+            .writeHead(302, {
+              Location: local.pathname + local.search,
+              "Cache-Control": "no-store",
+            })
+            .end();
+        });
+      },
+    },
     ...(remoteDevelopmentEnabled ? [controlCenterRemoteReloadPlugin()] : []),
   ],
   resolve: {

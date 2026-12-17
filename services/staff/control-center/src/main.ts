@@ -20,6 +20,19 @@ window.addEventListener("vite:preloadError", () => {
 });
 
 async function bootstrap(): Promise<void> {
+  if (import.meta.env.DEV && "serviceWorker" in navigator) {
+    // Только штатный worker этой установки. Не трогаем чужие области и данные PWA.
+    void navigator.serviceWorker
+      .getRegistration("/")
+      .then((registration) => {
+        if (
+          registration?.scope === location.origin + "/" &&
+          registration.active?.scriptURL === location.origin + "/sw.js"
+        )
+          return registration.unregister();
+      })
+      .catch(() => console.warn("Service worker cleanup failed"));
+  }
   await loadRuntimeConfig();
   configureApiClient();
   const app = createApp(App);

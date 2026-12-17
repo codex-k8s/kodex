@@ -24,7 +24,7 @@ function retryAuthentication(): void {
   <main class="auth-gate">
     <section class="auth-card">
       <div class="brand-mark" aria-hidden="true">
-        <img src="/logo.png" alt="" />
+        <img :src="'/logo.png'" alt="" />
       </div>
       <template v-if="session.phase !== 'checking'">
         <h1>{{ $t("auth.title") }}</h1>
