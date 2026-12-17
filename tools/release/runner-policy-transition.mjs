@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { migrationOwnerDatabase, validateMigrationDatabaseIdentity } from "./migration-owner-database.mjs";
 import { portableRunnerTarget } from "./portable-runner-target.mjs";
 import { fingerprint } from "./scoped-release.mjs";
-import { namespace, applyIssuerAdmissionTransition, preparePolicy, requireIdle, requireStaging, buildKitDeploymentName, builderRuntimeConfigName, planBuildKitSpec, prepareBuildKitUpgrade, requireBuildKitDeployment, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue, toolsDigestAnnotation } from "./runner-policy-model.mjs";
+import { namespace, applyIssuerAdmissionTransition, preparePolicy, pinRuntimeContract, requireIdle, requireStaging, buildKitDeploymentName, builderRuntimeConfigName, planBuildKitSpec, prepareBuildKitUpgrade, requireBuildKitDeployment, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue, toolsDigestAnnotation } from "./runner-policy-model.mjs";
 
 const requireValue = (value, code) => { if (!value) throw new Error(code); };
 const phases = ["maintenance", "reader", "schema", "admission", "resources", "binding", "control-plane", "role-image-builder", "controller", "resume", "open"];
@@ -93,22 +93,25 @@ function main(args) {
   requireValue(["prepare", "inspect", "plan", "apply", "recovery-plan", "recovery-apply"].includes(command), "INVALID_COMMAND");
   while (args.length) {
     const key = args.shift();
-    if (key === "--k3s-sudo") { requireValue(!options[key], "INVALID_ARGUMENTS"); options[key] = true; continue; }
+    if (["--k3s-sudo", "--runner-contract-from-source"].includes(key)) { requireValue(!options[key], "INVALID_ARGUMENTS"); options[key] = true; continue; }
     requireValue(["--rollout-timeout-seconds", "--portable-target", "--kubeconfig", "--context", "--authority-issuer-image", "--node-readback-image", "--runner-digest", "--runner-source-pin", "--reader-image", "--admission-job-image", "--admission-tools-image", "--buildkit-image", "--role-image-builder-image", "--bundle", "--phase", "--output", "--plan", "--evidence", "--confirm", "--failed-plan", "--failed-evidence", "--incident"].includes(key) && !Object.hasOwn(options, key) && args.length, "INVALID_ARGUMENTS");
     options[key] = args.shift();
   }
   requireValue(command === "prepare" || (!Object.hasOwn(options, "--admission-job-image") &&
     !Object.hasOwn(options, "--admission-tools-image")), "ADMISSION_IMAGES_REQUIRE_PREPARE");
+  const withContract = options["--runner-contract-from-source"];
+  requireValue(!withContract || options["--runner-source-pin"] && !command.startsWith("recovery-"), "RUNNER_SOURCE_PIN_REQUIRED");
   // Сверяем локальную квитанцию при каждом чтении. Сам bundle не подтверждает происхождение исходника.
   const runnerSource = digest => {
     const pin = options["--runner-source-pin"];
-    if (pin === undefined) return undefined;
+    if (pin === undefined) return [];
     requireValue(pin.startsWith("/") && /^sha256:[0-9a-f]{64}$/.test(digest), "INVALID_RUNNER_SOURCE_PIN");
     const recipe = JSON.parse(execFileSync("python3", ["-B", fileURLToPath(new URL("./role-base-source.py", import.meta.url)),
       "--source-root", fileURLToPath(new URL("../../", import.meta.url)), "--local-pin", pin,
-      "--image-digest", digest], { encoding: "utf8", timeout: 15000 }));
+      "--image-digest", digest, ...(withContract ? ["--runner-contract-from-source"] : [])], { encoding: "utf8", timeout: 15000 }));
     requireValue(recipe.baseDockerfile?.imageDigest === digest, "INVALID_RUNNER_SOURCE_PIN");
-    return recipe.baseDockerfile;
+    requireValue(!withContract || recipe.roleRuntimeContractSHA256, "RUNNER_CONTRACT_SOURCE_REQUIRED");
+    return [recipe.baseDockerfile, withContract ? recipe.roleRuntimeContractSHA256 : undefined];
   };
   const buildKitImage = options["--buildkit-image"], roleBuilderImage = options["--role-image-builder-image"];
   requireValue((buildKitImage === undefined && roleBuilderImage === undefined) ||
@@ -195,7 +198,8 @@ function main(args) {
     const bundle = preparePolicy(previousPolicy, get("imageadmissionpolicyparameters", oldName), get("configmap", catalogs[0].configMap.name),
       options["--runner-digest"], options["--authority-issuer-image"], options["--node-readback-image"], portableTarget, {
         toolsImage: options["--admission-tools-image"], admissionImage: options["--admission-job-image"],
-      }, buildKitImage, runnerSource(options["--runner-digest"]));
+      }, buildKitImage, ...runnerSource(options["--runner-digest"]));
+    pinRuntimeContract(bundle, get, portableTarget, undefined, "prepare");
     if (buildKitImage) {
       bundle.buildKit = prepareBuildKitUpgrade(previousPolicy, bundle, get("deployment", buildKitDeploymentName),
         get("deployment", "role-image-builder"), buildKitImage, roleBuilderImage, get("configmap", builderRuntimeConfigName), portableTarget);
@@ -217,7 +221,14 @@ function main(args) {
     get("configmap", bundle.previous.catalogName), bundle.resources[0].data.trustedRoleBaseDigest,
     nextPolicy.authorityIssuerImage !== previousPolicy.data.authorityIssuerImage ? nextPolicy.authorityIssuerImage : undefined,
     nextPolicy.nodeReadbackImage !== previousPolicy.data.nodeReadbackImage ? nextPolicy.nodeReadbackImage : undefined,
-    portableTarget, admissionImages, bundle.buildKit?.daemon?.image, runnerSource(nextPolicy.trustedRoleBaseDigest));
+    portableTarget, admissionImages, bundle.buildKit?.daemon?.image, ...runnerSource(nextPolicy.trustedRoleBaseDigest));
+  const phase = command === "apply" ? privateRead(options["--plan"]).phase : options["--phase"];
+  const cp = get("deployment", "control-plane"), builder = get("deployment", "role-image-builder"), gateway = get("deployment", "control-api-gateway");
+  const runtime = withContract ? get("deployment", "runtime-controller") : undefined;
+  const currentResource = (kind, name) => kind === "deployment" ?
+    [cp, builder, runtime].find(item => item?.metadata.name === name) : get(kind, name);
+  pinRuntimeContract(recomputed, currentResource, portableTarget, bundle.previous.roleRuntimeContractSources,
+    command === "inspect" ? "inspect" : phase);
   if (bundle.buildKit) {
     requireValue(bundle.buildKit.previousBuilderSHA256 === previousPolicy.data.builderSHA256, "BUILDKIT_PREDECESSOR_POLICY_CHANGED");
     recomputed.buildKit = bundle.buildKit;
@@ -225,8 +236,6 @@ function main(args) {
   requireValue(fingerprint({ ...recomputed, kubeconfig, postgres:bundle.postgres, postgresBackend:bundle.postgresBackend, clusterUID, namespaceUID, ...targetPin }) === fingerprint(bundle), "BUNDLE_OR_PREDECESSOR_CHANGED");
   const readDB = () => ownerDatabase.read(readFileSync(new URL("./runner-policy-readback.sql", import.meta.url), "utf8"), bundle.postgres, bundle.postgresBackend);
   const database = readDB();
-  const phase = command === "apply" ? privateRead(options["--plan"]).phase : options["--phase"];
-  const cp = get("deployment", "control-plane"), builder = get("deployment", "role-image-builder"), gateway = get("deployment", "control-api-gateway");
   const buildkit = get("deployment", buildKitDeploymentName);
   const confirmLegacyBuilderConfig = () => {
     const pin = bundle.buildKit?.legacyConfig;
@@ -261,6 +270,7 @@ function main(args) {
   const pvcs = JSON.parse(kubectl(["get", "persistentvolumeclaims", "-l", "kodex.dev/image-admission-orchestrated=true", "-o", "json"])).items;
   const activeJobs = jobs.filter((job) => !job.status?.conditions?.some((item) => ["Complete", "Failed"].includes(item.type) && item.status === "True"));
   const guards = { cp: { uid: cp.metadata.uid, spec: fingerprint(cp.spec) }, builder: { uid: builder.metadata.uid, spec: fingerprint(builder.spec) },
+    ...(runtime ? { runtime: { uid: runtime.metadata.uid, spec: fingerprint(runtime.spec) } } : {}),
     buildkit: { uid: buildkit.metadata.uid, spec: fingerprint(buildkit.spec) },
     controller: { uid: controller.metadata.uid, spec: fingerprint(controller.spec) }, binding: { uid: binding.metadata.uid, spec: fingerprint(binding.spec) },
     role: { uid: role.metadata.uid, rules: fingerprint(role.rules) }, admission: { uid: admission.metadata.uid, spec: fingerprint(admission.spec) },
@@ -295,6 +305,15 @@ function main(args) {
     "PAUSED_COMPATIBLE_IDLE_READER_REQUIRED");
   }
   const operations = [];
+  const confirmContract = () => {
+    if (!withContract || phase !== "open") return;
+    for (const resource of bundle.resources) {
+      requireValue(fingerprint(content(get(resource.kind, resource.metadata.name))) === fingerprint(content(resource)),
+        "PREPARED_RESOURCES_REQUIRED");
+    }
+    pinRuntimeContract(recomputed, get, portableTarget, bundle.previous.roleRuntimeContractSources, phase);
+  };
+  confirmContract();
   const patch = (resource, field, next) => {
     if (fingerprint(resource[field]) === fingerprint(next)) return;
     operations.push({ type: "patch", kind: resource.kind, name: resource.metadata.name, uid: resource.metadata.uid,
@@ -380,6 +399,7 @@ function main(args) {
     journal({ status: "STARTED", bundleSHA256: current.bundleSHA256, guards });
     for (const operation of operations) {
       requireIdle(readDB());
+      confirmContract();
       confirmLegacyBuilderConfig();
       if (needsSwitchedBuilders || operation.name === "role-image-builder") {
         confirmedBuildKit(get("deployment", buildKitDeploymentName));

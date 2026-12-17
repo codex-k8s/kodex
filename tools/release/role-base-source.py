@@ -11,6 +11,7 @@ import subprocess
 
 
 SOURCE = "services/jobs/agent-runner/Dockerfile"
+CONTRACT = "contracts/runtime-controller/v10/agent-runner-input.schema.json"
 # JSON пересылается в yq отдельным аргументом окружения, под лимитом execve.
 MAX_JSON_BYTES = 110_000
 
@@ -54,18 +55,36 @@ def snapshot(args):
                               env={"PATH": os.defpath, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"},
                               check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10).stdout
 
-    entry = git("ls-tree", "-l", revision, "--", SOURCE).split()
-    if (len(entry) != 5 or entry[0] != b"100644" or entry[1] != b"blob"
-            or entry[4].decode() != SOURCE or not 0 < int(entry[3]) < MAX_JSON_BYTES):
-        return {}
-    raw = git("cat-file", "blob", entry[2].decode())
+    def blob(path, limit):
+        entry = git("ls-tree", "-l", revision, "--", path).split()
+        if (len(entry) != 5 or entry[0] != b"100644" or entry[1] != b"blob"
+                or entry[4].decode() != path or not 0 < int(entry[3]) < limit):
+            raise ValueError("Invalid source blob")
+        return git("cat-file", "blob", entry[2].decode())
+
+    raw = blob(SOURCE, MAX_JSON_BYTES)
     checksum = hashlib.sha256(raw).hexdigest()
     if data["dockerfileSha256"] is not None and checksum != data["dockerfileSha256"]:
         return {}
     text = raw.decode("utf-8")
     if not re.search(r"^FROM .+ AS " + re.escape(data["target"]) + r"$", text, re.MULTILINE):
         return {}
-    return {"baseDockerfile": {**data, "dockerfileSha256": checksum, "dockerfile": text}}
+    result = {"baseDockerfile": {**data, "dockerfileSha256": checksum, "dockerfile": text}}
+    if args.runner_contract_from_source:
+        if not args.local_pin or git("cat-file", "-t", revision) != b"commit\n":
+            return {}
+        contract = blob(CONTRACT, 1 << 20)
+        schema = json.loads(contract)
+        if (not isinstance(schema, dict) or schema.get("$id") != "urn:kodex:contract:runtime:agent-runner-input:v10"
+                or schema.get("properties", {}).get("schema", {}).get("const") != "kodex.agent-runner-input.v10"):
+            return {}
+        # Один формат с render-local.sh и render-web-only.sh, включая последний LF.
+        canonical = subprocess.run(["jq", "-cS", "."], input=contract, env={"PATH": os.defpath},
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=5).stdout
+        if not canonical.endswith(b"\n") or canonical.count(b"\n") != 1:
+            return {}
+        result["roleRuntimeContractSHA256"] = hashlib.sha256(canonical).hexdigest()
+    return result
 
 
 def main():
@@ -76,11 +95,12 @@ def main():
     source.add_argument("--local-pin", type=Path)
     source.add_argument("--revision")
     parser.add_argument("--dockerfile-sha256")
+    parser.add_argument("--runner-contract-from-source", action="store_true")
     args = parser.parse_args()
     try:
         text = json.dumps(snapshot(args), ensure_ascii=False, separators=(",", ":"))
         print(text if len(text.encode()) < MAX_JSON_BYTES else "{}")
-    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError, subprocess.SubprocessError):
         # Старый образ, отсутствующая Git-история или иная база. Доступ не расширяем.
         print("{}")
 

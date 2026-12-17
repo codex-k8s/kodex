@@ -66,7 +66,7 @@ export function requireIdle(state, now = Date.now()) {
 }
 
 // Конфигурационная фаза сохраняет прежнюю policy и опубликованные привязки.
-export function preparePolicy(policy, parameters, catalog, runnerDigest, authorityIssuerImage, nodeReadbackImage, target, admissionImages = {}, buildKitImage, baseDockerfile) {
+export function preparePolicy(policy, parameters, catalog, runnerDigest, authorityIssuerImage, nodeReadbackImage, target, admissionImages = {}, buildKitImage, baseDockerfile, contractSHA256) {
   [policy, parameters, catalog].forEach(resource => requireStaging(resource, target));
   requireValue(policy.kind === "ConfigMap" && policy.immutable === true && policy.metadata.labels["kodex.dev/owner-intent"] === "true" &&
     parameters.kind === "ImageAdmissionPolicyParameters" && parameters.metadata.name === policy.metadata.name &&
@@ -97,7 +97,15 @@ export function preparePolicy(policy, parameters, catalog, runnerDigest, authori
   "NEW_EXACT_NODE_READBACK_IMAGE_REQUIRED");
   const revision = Number(policy.data.policyRevision);
   requireValue(Number.isSafeInteger(revision) && revision > 0 && revision < Number.MAX_SAFE_INTEGER, "POLICY_REVISION_INVALID");
+  if (contractSHA256 !== undefined) {
+    requireValue(runnerChange && baseDockerfile && !issuerChange && !replaceAdmissionImages && !builderSHA256 &&
+      policy.data.roleRuntimeContractRevision === "5" && policy.data.roleRuntimeContractSHA256 !== contractSHA256 &&
+      [policy.data.roleRuntimeContractSHA256, contractSHA256].every(value =>
+        typeof value === "string" && /^[a-f0-9]{64}$/.test(value) && value !== "0".repeat(64)),
+    "EXACT_RUNNER_CONTRACT_TRANSITION_REQUIRED");
+  }
   const data = { ...policy.data, policyRevision: String(revision + 1), trustedRoleBaseDigest: runnerDigest,
+    ...(contractSHA256 ? {roleRuntimeContractSHA256: contractSHA256} : {}),
     ...(issuerChange ? {authorityIssuerImage} : {}), ...(nodeReadbackChange ? {nodeReadbackImage} : {}),
     ...(builderSHA256 ? {builderSHA256} : {}),
     ...(replaceAdmissionImages ? { toolsImage: admissionImages.toolsImage, admissionImage: admissionImages.admissionImage } : {}) };
@@ -125,6 +133,7 @@ export function preparePolicy(policy, parameters, catalog, runnerDigest, authori
   const catalogName = runnerDigest === policy.data.trustedRoleBaseDigest ? catalog.metadata.name : `kodex-role-environments-${fingerprint(catalogData).slice(0, 32)}`;
   const metadata = (original, nextName) => ({ name: nextName, namespace, labels: { ...original.metadata.labels, "kodex.dev/owner-intent": "true" } });
   return { version: 1, previous: { policyName: policy.metadata.name, policyUID: policy.metadata.uid, policySHA256: policy.data.policySHA256,
+    ...(contractSHA256 ? {roleRuntimeContractSHA256: policy.data.roleRuntimeContractSHA256} : {}),
     catalogName: catalog.metadata.name, catalogUID: catalog.metadata.uid, catalogSHA256: fingerprint(catalog.data) },
   resources: [
     { apiVersion: "v1", kind: "ConfigMap", metadata: { ...metadata(policy, name), annotations: { [toolsDigestAnnotation]: toolsDigest } }, immutable: true, data },
@@ -133,12 +142,12 @@ export function preparePolicy(policy, parameters, catalog, runnerDigest, authori
   ] };
 }
 
-function application(deployment, target) {
+function application(deployment, target, inspection = false) {
   requireStaging(deployment, target);
   const name = deployment.metadata.name;
-  requireValue(deployment.kind === "Deployment" && ["control-plane", "role-image-builder", "image-admission-controller", buildKitDeploymentName].includes(name) &&
-    !deployment.spec.paused && deployment.spec.replicas > 0, "EXACT_DEPLOYMENT_REQUIRED");
-  requireValue(deployment.status?.observedGeneration >= deployment.metadata.generation &&
+  requireValue(deployment.kind === "Deployment" && ["control-plane", "role-image-builder", "runtime-controller", "image-admission-controller", buildKitDeploymentName].includes(name) &&
+    (inspection || !deployment.spec.paused && deployment.spec.replicas > 0), "EXACT_DEPLOYMENT_REQUIRED");
+  requireValue(inspection || deployment.status?.observedGeneration >= deployment.metadata.generation &&
     ["replicas", "updatedReplicas", "readyReplicas", "availableReplicas"].every((key) => deployment.status[key] === deployment.spec.replicas), "COMPLETED_HEALTHY_ROLLOUT_REQUIRED");
   const next = structuredClone(deployment.spec);
   const containerName = name === buildKitDeploymentName ? "buildkitd" : name;
@@ -218,6 +227,73 @@ function switchPolicyEnvironment(app, key, field, bundle, expected) {
   entries[0].valueFrom.configMapKeyRef.name = bundle.resources[0].metadata.name;
 }
 
+const contractConsumers = ["control-plane", "role-image-builder", "runtime-controller"];
+const contractFields = [["REVISION", "roleRuntimeContractRevision"], ["SHA256", "roleRuntimeContractSHA256"]];
+
+function contractPair(app) {
+  return contractFields.map(([suffix]) => {
+    const key = app.name.toUpperCase().replaceAll("-", "_") + "_ROLE_RUNTIME_CONTRACT_" + suffix;
+    const entries = app.env.filter(item => item.name === key);
+    requireValue(entries.length === 1, "EXACT_RUNNER_CONTRACT_ENV_REQUIRED");
+    return entries[0];
+  });
+}
+
+function expectedPair(app, policyName, digest) {
+  return contractFields.map(([suffix, key]) => {
+    const name = app.name.toUpperCase().replaceAll("-", "_") + "_ROLE_RUNTIME_CONTRACT_" + suffix;
+    return policyName === undefined ? { name, value: suffix === "REVISION" ? "5" : digest } :
+      { name, valueFrom: { configMapKeyRef: { name: policyName, key } } };
+  });
+}
+
+function contractState(app, previous, source, successor, expected) {
+  const entries = contractPair(app);
+  const before = expectedPair(app, source.policyName, previous.roleRuntimeContractSHA256);
+  const after = expectedPair(app, source.policyName === undefined ? undefined : successor.metadata.name,
+    successor.data.roleRuntimeContractSHA256);
+  const current = fingerprint(entries);
+  requireValue((expected !== "after" && current === fingerprint(before)) ||
+    (expected !== "before" && current === fingerprint(after)), "RUNNER_CONTRACT_ENV_DRIFT");
+  return { entries, after };
+}
+
+// Старая ссылка может пережить несколько смен образа. Сверяем её UID и значения
+// с действующим контрактом даже после переключения конкретного Deployment.
+export function pinRuntimeContract(bundle, get, target, saved, phase) {
+  const previous = bundle.previous;
+  if (!previous.roleRuntimeContractSHA256) return;
+  requireValue(phase === "prepare" || Array.isArray(saved) && saved.length === contractConsumers.length,
+    "RUNNER_CONTRACT_PINS_REQUIRED");
+  previous.roleRuntimeContractSources = contractConsumers.map((name, index) => {
+    const deployment = get("deployment", name);
+    const { app } = application(deployment, target, phase === "inspect");
+    requireValue(app.name === name, "RUNNER_CONTRACT_CONSUMER_DRIFT");
+    const source = { name, uid: deployment.metadata.uid };
+    const policyName = phase === "prepare" ? contractPair(app)[0].valueFrom?.configMapKeyRef?.name : saved[index].policyName;
+    if (policyName !== undefined) {
+      requireValue(typeof policyName === "string" && /^kodex-image-admission-policy(-[a-f0-9]{32})?$/.test(policyName),
+        "RUNNER_CONTRACT_POLICY_NAME_INVALID");
+      const policy = get("configmap", policyName);
+      requireStaging(policy, target);
+      const data = policy.data;
+      requireValue(policy.kind === "ConfigMap" && policy.metadata.name === policyName && policy.immutable === true &&
+        policy.metadata.labels?.["kodex.dev/owner-intent"] === "true" && data.roleRuntimeContractRevision === "5" &&
+        data.roleRuntimeContractSHA256 === previous.roleRuntimeContractSHA256 && policyDigest(data) === data.policySHA256 &&
+        (policyName === policyBase || policyName === policyBase + "-" + data.policySHA256.slice(0, 32)),
+      "RUNNER_CONTRACT_POLICY_DRIFT");
+      Object.assign(source, { policyName, policyUID: policy.metadata.uid, policySHA256: data.policySHA256 });
+    }
+    if (phase !== "prepare") requireValue(fingerprint(source) === fingerprint(saved[index]), "RUNNER_CONTRACT_SOURCE_DRIFT");
+    let expected = "before";
+    if (phase === "open" || index < 2 && ["controller", "resume"].includes(phase) ||
+        index === 0 && phase === "role-image-builder") expected = "after";
+    else if (phase === "inspect" || phase === name) expected = "either";
+    contractState(app, previous, source, bundle.resources[0], expected);
+    return source;
+  });
+}
+
 function builderDigestEnvironment(policyName) {
   return { name: builderDigestKey, valueFrom: { configMapKeyRef: { name: policyName, key: "builderSHA256" } } };
 }
@@ -272,6 +348,12 @@ export function planDeployment(deployment, bundle, phase, readerImage, target) {
     const updatedBuilder = name === "role-image-builder" &&
       annotations?.["kodex.dev/runtime-admission-policy-sha256"] === policy.data.policySHA256 &&
       annotations?.["kodex.dev/trusted-role-base-digest"] === policy.data.trustedRoleBaseDigest;
+    if (bundle.previous.roleRuntimeContractSHA256) {
+      const source = bundle.previous.roleRuntimeContractSources?.find(item => item.name === name);
+      requireValue(source?.uid === deployment.metadata.uid, "RUNNER_CONTRACT_CONSUMER_DRIFT");
+      const { entries, after } = contractState(app, bundle.previous, source, policy, updatedBuilder ? "after" : "before");
+      entries.forEach((entry, index) => Object.assign(entry, after[index]));
+    }
     requireValue(volumes.length === 1 && (volumes[0].configMap?.name === bundle.previous.catalogName ||
       updatedBuilder && volumes[0].configMap?.name === catalog.metadata.name), "CURRENT_CATALOG_MISMATCH");
     volumes[0].configMap.name = catalog.metadata.name;

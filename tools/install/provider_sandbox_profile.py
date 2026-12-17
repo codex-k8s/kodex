@@ -229,6 +229,42 @@ def align_preparation_runner(resources, deployment, old_source, new_source):
     reference['name'] = new_source['metadata']['name']
 
 
+def align_runner_contract(resources, deployment, old_source, new_source):
+    """Переносит только пару входных параметров уже выбранной immutable policy."""
+    old, new = old_source['data'], new_source['data']
+    key = 'roleRuntimeContractSHA256'
+    if old.get(key) == new.get(key):
+        return
+    require(old['roleRuntimeContractRevision'] == new['roleRuntimeContractRevision'] == '5' and
+            all(re.fullmatch(r'[0-9a-f]{64}', data.get(key, '')) and data[key] != '0'*64 and
+                re.fullmatch(r'sha256:[0-9a-f]{64}', data.get('trustedRoleBaseDigest', '')) and
+                data['nodeReadbackImage'].endswith('@' + data['trustedRoleBaseDigest']) for data in (old, new)) and
+            old['trustedRoleBaseDigest'] != new['trustedRoleBaseDigest'] and
+            old['nodeReadbackImage'].partition('@')[0] == new['nodeReadbackImage'].partition('@')[0],
+            'RUNNER_CONTRACT_TRANSITION_REQUIRED')
+    apps = [c for c in deployment['spec']['template']['spec']['containers'] if c.get('name') == DEPLOYMENT]
+    require(len(apps) == 1, 'EXACT_RUNTIME_CONTROLLER_REQUIRED')
+    fields = (('RUNTIME_CONTROLLER_ROLE_RUNTIME_CONTRACT_REVISION', 'roleRuntimeContractRevision'),
+              ('RUNTIME_CONTROLLER_ROLE_RUNTIME_CONTRACT_SHA256', key))
+    entries = []
+    for name, _ in fields:
+        selected = [entry for entry in apps[0].get('env', []) if entry.get('name') == name]
+        require(len(selected) == 1, 'EXACT_RUNNER_CONTRACT_ENV_REQUIRED')
+        entries.append(selected[0])
+    if entries == [{'name': name, 'value': old[field]} for name, field in fields]:
+        entries[1]['value'] = new[key]
+        return
+    reference = entries[0].get('valueFrom', {}).get('configMapKeyRef', {}).get('name')
+    require(isinstance(reference, str) and entries == [
+        {'name': name, 'valueFrom': {'configMapKeyRef': {'name': reference, 'key': field}}} for name, field in fields
+    ], 'EXACT_RUNNER_CONTRACT_ENV_REQUIRED')
+    predecessor = validate_source(one(resources, 'ConfigMap', reference))
+    require(predecessor['metadata'].get('labels', {}).get('kodex.dev/owner-intent') == 'true' and
+            all(predecessor['data'].get(field) == old[field] for _, field in fields), 'RUNNER_CONTRACT_SOURCE_DRIFT')
+    for entry in entries:
+        entry['valueFrom']['configMapKeyRef']['name'] = new_source['metadata']['name']
+
+
 def reconcile_policy(resources):
     """Переносит доказанную прежнюю runtime-проекцию на текущую policy без смены AppArmor.
 
@@ -261,6 +297,7 @@ def reconcile_policy(resources):
             deployment['spec']['template'].get('metadata', {}).get('annotations', {}).get(DIGEST) ==
             current['metadata']['annotations'][DIGEST], 'PROVIDER_PROFILE_DEPLOYMENT_DIGEST_DRIFT')
     align_preparation_runner(result, deployment, old, source)
+    align_runner_contract(result, deployment, old, source)
     desired = projection(source, profile)
     reference['name'] = desired['metadata']['name']
     binding['spec']['paramRef']['name'] = desired['metadata']['name']

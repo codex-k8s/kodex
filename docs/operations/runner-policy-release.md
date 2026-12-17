@@ -4,8 +4,8 @@ title: Ограниченная выкладка runner и admission policy
 type: runbook
 status: approved
 owner: manager
-version: 1.1.5
-updated: 2026-12-05
+version: 1.1.6
+updated: 2026-12-18
 ---
 
 # Ограниченная выкладка runner и admission policy
@@ -40,6 +40,7 @@ system identifier и OID базы; каждый owner read сверяет их �
 | Reader и пауза | Тот же SRE | Совместимый image-admission-controller принимает старое и versioned имя; `IMAGE_ADMISSION_CONTROLLER_PAUSE_NEW_RUNS=true` запрещает новые claim/promote cycles, но завершает существующие фазы | Ready controller, terminal Jobs, отсутствие рабочих PVC и pending owner states |
 | Публикация базы | Отдельная существующая promotion identity | Только точный runner OCI digest; TLS с CA, точным SNI, client/application credentials; durable intent до import; UNKNOWN не повторяется автоматически | Registry digest readback; старые digest остаются доступны |
 | Новая policy | SRE, Kubernetes RBAC/CAS | Новые immutable ConfigMap и Parameters, новая revision; старые ресурсы сохраняются. Catalog меняет только standard base | Полный canonical SHA256 payload и отдельные names/UID |
+| Изменение входного контракта #2519 | SRE с разрешённым контекстом, точным UID установки и квитанцией опубликованного runner | `prepare` и повторное вычисление на `inspect/plan/apply` связывают новый дайджест с Git-ревизией образа. CP и builder переключаются в своих фазах, RC в `sandbox` под действующей блокировкой запусков. При несовпадении источника, версии или потребителя окно остаётся закрытым | Перед `open` проверяются immutable policy, Parameters и оба поля контракта у трёх готовых Deployment. Исторические версии и квитанции сохраняются |
 | Смена образов допуска | Тот же оператор после публикации обоих OCI-образов | Пара точных ссылок из прежних репозиториев входит в новую revision. Аннотация tools получает дайджест из новой ссылки. Действуют те же maintenance, drain и CAS, что при смене runner | Два image pins в immutable policy и parameters, exact Job после переключения |
 | Consumer switch | SRE, UID/resourceVersion CAS | VAP binding остаётся Deny; Control Plane получает политику, образ и каталог. BuildKit переключает базовый образ до сервиса сборки. Сервис сборки получает тот же образ и каталог, контроллер получает точное имя политики. При новой работе или drift следующая фаза закрыто отказывается | Spec digest каждого изменённого ресурса, ready rollout |
 | Resume | SRE после переключения consumers | Удаляется только прежнее точное read permission, новые циклы возобновляются; API получает исходное число replicas | Новые Job policy pins, прежние promoted artifact count/digest |
@@ -237,6 +238,33 @@ tools/dev/seed-local-image-supply-chain.sh --kubeconfig "$KUBECONFIG_PATH" --con
 ```
 
 ## Переход конфигурации
+
+### Изменение схемы входа runner
+
+При смене схемы v10 вместе с образом передавайте на каждом шаге
+`runner-policy-transition.mjs` от `prepare` до `open` оба параметра
+`--runner-source-pin "$RUNNER_STATE/agent-runner-source.json" --runner-contract-from-source`.
+Обычная поставка без второго флага сохраняет предыдущий дайджест.
+Используйте новую квалификацию одного проверенного коммита с актуальными
+инструментами и всеми участниками перехода. Квитанция должна относиться
+к тому же опубликованному OCI-образу. Его проверка и допуск остаются обязательными.
+Из Git по `sourceRevision` читается обычный файл
+`contracts/runtime-controller/v10/agent-runner-input.schema.json`. SHA-256
+вычисляется по выводу `jq -cS .` с завершающим переводом строки.
+Ревизия контракта остаётся 5. Произвольный ввод суммы не поддерживается.
+
+Включите в разрешённую область portable target прежние immutable ConfigMap
+политики из пар `*_ROLE_RUNTIME_CONTRACT_REVISION` и
+`*_ROLE_RUNTIME_CONTRACT_SHA256` трёх потребителей. Поддерживаются две
+литеральные записи либо две точные ссылки на общую карту с действующими
+значениями. При наличии более ранней карты у RC включите её также в снимок
+для `provider_sandbox_profile.py --reconcile-policy`. Этот шаг переносит
+контракт RC одновременно с профилем до смены образа по умолчанию.
+Применяйте обычные `plan/apply/readback` профиля в том же окне обслуживания.
+Держите пользовательский API закрытым до сверки всех потребителей.
+Сборка, допуск и продвижение пользовательских образов требуют новых
+квитанций при смене контракта. При неопределённом исходе выполните сверку
+с фактическим состоянием по прежнему плану до следующих действий.
 
 Bundle готовится read-only по фактически выбранной controller policy и CP catalog:
 
