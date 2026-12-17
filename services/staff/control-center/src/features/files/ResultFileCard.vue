@@ -42,7 +42,7 @@ const displayName = computed(
   () =>
     props.folder?.name ??
     (props.attachmentPosition
-      ? `${props.attachmentPosition}. ${props.artifact.fileName}`
+      ? `${String(props.attachmentPosition)}. ${props.artifact.fileName}`
       : props.artifact.fileName),
 );
 const manager = ref<"file" | "folder">();
