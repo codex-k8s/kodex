@@ -164,7 +164,13 @@ func (repository *Repository) Execute(ctx context.Context, input command.Command
 		return command.Result{}, err
 	}
 	if !expiredExecution {
-		outcome, err = repository.applyCommand(ctx, tx, scope, input)
+		outcome, err = repository.applyWithLaunchPreparation(ctx, tx, scope, input)
+		if errors.Is(err, errs.ErrLaunchImageBuilding) {
+			if commitErr := tx.Commit(ctx); commitErr != nil {
+				return command.Result{}, errs.ErrUnavailable
+			}
+			return command.Result{}, err
+		}
 	}
 	if err != nil {
 		return command.Result{}, err
@@ -2055,18 +2061,11 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		personalLaunchTargets(targetAgentRefs, personalWorkflow), personalLaunchContext{source: source, sessionRef: payload.SessionRef, targetType: payload.Target.Type, targetRef: payload.Target.Ref}); err != nil {
 		return commandOutcome{}, err
 	}
-	var runtimeContractReady bool
-	if err := tx.QueryRow(ctx, queryCommandsLaunchrunValidateAgentRuntimeContract, pgx.StrictNamedArgs{
-		"organization_id":                scope.organizationID,
-		"project_id":                     projectID,
-		"agent_refs":                     targetAgentRefs,
-		"role_runtime_contract_revision": repository.roleImages.RoleRuntimeContractRevision,
-		"role_runtime_contract_sha256":   repository.roleImages.RoleRuntimeContractSHA256,
-		"default_role_image_digest":      repository.roleImages.DefaultImageDigest,
-	}).Scan(&runtimeContractReady); err != nil {
-		return commandOutcome{}, fmt.Errorf("validate run runtime contract: %w", errs.ErrUnavailable)
+	runtimeContractReady, err := repository.launchContractReady(ctx, tx, scope.organizationID, projectID, targetAgentRefs)
+	if err != nil {
+		return commandOutcome{}, fmt.Errorf("validate run runtime contract: %w", err)
 	}
-	if !runtimeContractReady {
+	if !runtimeContractReady && (source != "CONTROL_CENTER" || input.Principal.CallerWorkload != "control-api-gateway") {
 		return commandOutcome{}, errs.ErrConflict
 	}
 	attachmentKind := "RUN_INPUT"
@@ -2139,6 +2138,9 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 	}
 	if err := validateSessionRuntimeCatalog(ctx, tx, scope.organizationID, sessionID, targetAgentRefs[0]); err != nil {
 		return commandOutcome{}, err
+	}
+	if !runtimeContractReady {
+		return commandOutcome{}, &launchImageRequired{projectID: projectID, projectRef: payload.ProjectRef, agents: targetAgentRefs}
 	}
 	runRef, _ := newRef("run")
 	title := strings.TrimSpace(payload.Title)

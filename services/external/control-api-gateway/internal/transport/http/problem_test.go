@@ -112,35 +112,37 @@ func TestWriteRPCProblemMapsTrustedResourceInUseReason(t *testing.T) {
 // получает точную неповторяемую ошибку только для доверенной причины без метаданных.
 func TestWriteRPCProblemMapsWorkspaceSnapshotOnlyFromClosedPrecondition(t *testing.T) {
 	t.Parallel()
-	for _, test := range []struct {
-		name, domain, wantCode string
-		metadata               map[string]string
-	}{
-		{name: "trusted", domain: controlPlaneErrorDomain, wantCode: workspaceSnapshotFailedReason},
-		{name: "foreign", domain: "untrusted.example", wantCode: "STATE_CONFLICT"},
-		{name: "metadata", domain: controlPlaneErrorDomain, wantCode: "STATE_CONFLICT", metadata: map[string]string{"secret": "fixture-private"}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			rpc, err := status.New(codes.FailedPrecondition, "fixture-private").WithDetails(&errdetails.ErrorInfo{
-				Domain: test.domain, Reason: workspaceSnapshotFailedReason, Metadata: test.metadata,
+	for _, reason := range []string{workspaceSnapshotFailedReason, launchImageBuildingReason, launchImageReviewReason} {
+		for _, test := range []struct {
+			name, domain, wantCode string
+			metadata               map[string]string
+		}{
+			{name: "trusted", domain: controlPlaneErrorDomain, wantCode: reason},
+			{name: "foreign", domain: "untrusted.example", wantCode: "STATE_CONFLICT"},
+			{name: "metadata", domain: controlPlaneErrorDomain, wantCode: "STATE_CONFLICT", metadata: map[string]string{"secret": "fixture-private"}},
+		} {
+			t.Run(reason+"/"+test.name, func(t *testing.T) {
+				t.Parallel()
+				rpc, err := status.New(codes.FailedPrecondition, "fixture-private").WithDetails(&errdetails.ErrorInfo{
+					Domain: test.domain, Reason: reason, Metadata: test.metadata,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				recorder := httptest.NewRecorder()
+				writeRPCProblem(recorder, rpc.Err())
+				var body struct {
+					Code      string `json:"code"`
+					Retryable bool   `json:"retryable"`
+				}
+				if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+					t.Fatal(err)
+				}
+				if recorder.Code != http.StatusConflict || body.Code != test.wantCode || body.Retryable || strings.Contains(recorder.Body.String(), "fixture-private") {
+					t.Fatalf("unexpected precondition error shape: HTTP %d code %q, retryable %t", recorder.Code, body.Code, body.Retryable)
+				}
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			recorder := httptest.NewRecorder()
-			writeRPCProblem(recorder, rpc.Err())
-			var body struct {
-				Code      string `json:"code"`
-				Retryable bool   `json:"retryable"`
-			}
-			if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
-				t.Fatal(err)
-			}
-			if recorder.Code != http.StatusConflict || body.Code != test.wantCode || body.Retryable || strings.Contains(recorder.Body.String(), "fixture-private") {
-				t.Fatalf("unexpected workspace error shape: HTTP %d code %q, retryable %t", recorder.Code, body.Code, body.Retryable)
-			}
-		})
+		}
 	}
 }
 

@@ -104,6 +104,18 @@ func TestTransportErrorPreservesAuthenticationBoundary(t *testing.T) {
 	}
 }
 
+// TestTransportErrorReportsLaunchImagePreparation preserves both build states through the RPC boundary.
+// TestTransportErrorReportsLaunchImagePreparation проверяет передачу двух состояний сборки через RPC.
+func TestTransportErrorReportsLaunchImagePreparation(t *testing.T) {
+	t.Parallel()
+	for reason, input := range map[string]error{errs.LaunchImageBuilding: errs.ErrLaunchImageBuilding, errs.LaunchImageReview: errs.ErrLaunchImageReview} {
+		actual := transportError(input)
+		if status.Code(actual) != codes.FailedPrecondition || errorInfoReason(actual) != reason {
+			t.Fatalf("unexpected launch image status for %s: %v", reason, actual)
+		}
+	}
+}
+
 // TestTransportErrorReportsWorkspaceSnapshotFailure checks that a blocked workspace produces a
 // non-retryable precondition failure with the structured reason, independent of status text.
 // TestTransportErrorReportsWorkspaceSnapshotFailure проверяет, что блокировка рабочей области

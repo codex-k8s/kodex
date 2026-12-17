@@ -775,7 +775,7 @@ test-session-workspace-archive-wire: check-go-toolchain
 
 .PHONY: test-runtime-image-update-postgres
 test-runtime-image-update-postgres: check-go-toolchain
-	@timeout --kill-after=10s 600s bash scripts/tests/control-plane-postgres-test.sh '^(TestRunSessionReadinessStaleDefaultBoundVersionComponent|TestVFSFolderKnowledgeComponent|TestRuntimeImagePreparationComponent)$$'
+	@timeout --kill-after=10s 600s bash scripts/tests/control-plane-postgres-test.sh '^(TestLaunchImagePreparationComponent|TestRunSessionReadinessStaleDefaultBoundVersionComponent|TestVFSFolderKnowledgeComponent|TestRuntimeImagePreparationComponent)$$'
 
 .PHONY: test-runtime-workspace-owner-postgres
 test-runtime-workspace-owner-postgres: check-go-toolchain

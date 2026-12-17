@@ -672,15 +672,7 @@ func roleImageAccessTarget(ref, projectRef, ownerSubjectRef string) resolvedAcce
 // добавляет build и читает его точную projection в транзакции caller; отсутствие readback даёт
 // unavailable.
 func (repository *Repository) insertRoleImageBuild(ctx context.Context, tx pgx.Tx, current scope, recipeID string, recipe entity.RoleImageRecipe) (*entity.ImageBuild, error) {
-	immutable := roleImageDigest(struct {
-		ScopeKind, OrganizationRef, ProjectRef string
-		Input                                  entity.RoleImageRecipeInput
-		SpecSHA256, PolicySHA256               string
-		PolicyRevision                         uint64
-		ContractRevision                       uint64
-		ContractSHA256                         string
-	}{recipe.ScopeKind, recipe.OrganizationRef, recipe.ProjectRef, recipe.Input, recipe.SpecSHA256, recipe.PolicySHA256, recipe.PolicyRevision,
-		recipe.RoleRuntimeContractRevision, recipe.RoleRuntimeContractSHA256})
+	immutable := roleImageBuildDigest(recipe)
 	ref, _ := newRef("imgbld")
 	var buildID string
 	if err := tx.QueryRow(ctx, queryRoleImagesInsertBuild, ref, current.organizationID,
@@ -710,4 +702,18 @@ func (repository *Repository) insertRoleImageBuild(ctx context.Context, tx pgx.T
 // fields, канонизации либо проверки владельца.
 func decodeJSON(raw []byte, target any) error {
 	return json.Unmarshal(raw, target)
+}
+
+// roleImageBuildDigest defines the exact worker input shared by manual and launch-time build requests.
+// roleImageBuildDigest задаёт точный вход исполнителя для явной сборки и подготовки при запуске.
+func roleImageBuildDigest(recipe entity.RoleImageRecipe) string {
+	return roleImageDigest(struct {
+		ScopeKind, OrganizationRef, ProjectRef string
+		Input                                  entity.RoleImageRecipeInput
+		SpecSHA256, PolicySHA256               string
+		PolicyRevision                         uint64
+		ContractRevision                       uint64
+		ContractSHA256                         string
+	}{recipe.ScopeKind, recipe.OrganizationRef, recipe.ProjectRef, recipe.Input, recipe.SpecSHA256, recipe.PolicySHA256, recipe.PolicyRevision,
+		recipe.RoleRuntimeContractRevision, recipe.RoleRuntimeContractSHA256})
 }
