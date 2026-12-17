@@ -99,7 +99,11 @@ function openedChat(debug = false) {
     ),
   );
   if (!chat) throw new Error("Chat scope is missing");
-  function append(type: RunEvent["type"], skip = false) {
+  function append(
+    type: RunEvent["type"],
+    skip = false,
+    toolCall?: RunEvent["toolCall"],
+  ) {
     const sequence = events.length + 1;
     const event: RunEvent = {
       ref: "evt_" + String(sequence),
@@ -119,13 +123,23 @@ function openedChat(debug = false) {
       },
       summary: "Текущее действие",
       type,
+      toolCall,
       occurredAt: anchor.createdAt,
       node,
       nodeRef: node.ref,
       nodeState: node.state,
     };
     events.push(event);
-    if (!skip) bucket[sequence] = event;
+    if (!skip)
+      bucket[sequence] = toolCall
+        ? {
+            ...event,
+            toolCall: {
+              ...toolCall,
+              safeParameters: { namespace: "workspace" },
+            },
+          }
+        : event;
     cursor.sequence = sequence;
     cursor.revision = sequence + 1;
     stream.platformSequence++;
@@ -133,7 +147,7 @@ function openedChat(debug = false) {
       { ...anchor, version: sequence + 1, lastEventSequence: sequence },
     ];
   }
-  return { chat, scope, stream, append, active, anchor, page };
+  return { chat, scope, stream, append, active, anchor, page, events };
 }
 
 beforeEach(() => {
@@ -173,6 +187,54 @@ describe("Сверка истории активного чата", () => {
       scope.stop();
     }
   });
+  it.each(["invoke_integration", "CODEX_DYNAMIC_TOOL"])(
+    "дочитывает поля %s без графа и перепроверяет их при возврате",
+    async (tool) => {
+      const { scope, chat, events, append } = openedChat();
+      const key =
+        tool === "invoke_integration" ? "searchActivity" : "workspaceActivity";
+      const details = () =>
+        chat.snapshot.value?.executions[0]?.events[1]?.toolCall?.safeParameters[
+          key
+        ];
+      try {
+        await vi.advanceTimersByTimeAsync(50);
+        append("TURN_PROGRESS");
+        await vi.advanceTimersByTimeAsync(20);
+        append("TOOL_CALL_RECORDED", false, {
+          ref: "tcl_synthetic",
+          state: "SUCCEEDED",
+          durationMs: 20,
+          safeResult: "",
+          tool,
+          safeParameters: { namespace: "workspace", [key]: { test: true } },
+        });
+        append("TURN_PROGRESS");
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(api.listRunEvents).toHaveBeenCalledTimes(1);
+        expect(api.listRunEvents.mock.calls[0]?.[0].query.afterSequence).toBe(
+          1,
+        );
+        expect(api.listRuns).toHaveBeenCalledTimes(1);
+        expect(api.getRunGraph).toHaveBeenCalledTimes(1);
+        expect(details()).toEqual({ test: true });
+        const saved = events[1];
+        if (!saved?.toolCall) throw new Error("Missing synthetic call");
+        events[1] = {
+          ...saved,
+          toolCall: { ...saved.toolCall, safeParameters: {} },
+        };
+        window.dispatchEvent(new Event("focus"));
+        expect(details()).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(api.listRunEvents).toHaveBeenCalledTimes(2);
+        expect(details()).toBeUndefined();
+        expect(chat.snapshot.value?.executions[0]?.events).toHaveLength(3);
+      } finally {
+        scope.stop();
+      }
+    },
+  );
   it("дочитывает пропуск с последнего курсора и сверяет переходы", async () => {
     const { scope, chat, append } = openedChat();
     try {

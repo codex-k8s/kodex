@@ -5,8 +5,16 @@ import { useRealtimeStore } from "@/features/realtime/store";
 import type { Run } from "@/shared/api/generated/openapi/types.gen";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
-import { readLogicalChat, type LogicalChatSnapshot } from "./logical-chat";
-import { advanceChatProgress, workCatalogKey } from "./logical-chat-progress";
+import {
+  readChatEvents,
+  readLogicalChat,
+  type LogicalChatSnapshot,
+} from "./logical-chat";
+import {
+  needsToolDetails,
+  advanceChatProgress,
+  workCatalogKey,
+} from "./logical-chat-progress";
 
 interface ChatReadContext {
   anchor: Run;
@@ -31,10 +39,13 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
   let request: AbortController | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let refreshPending = false;
+  let fullRead = false;
+  let permissionsChanged = false;
   let disposed = false;
   const readers = new Map<string, () => void>();
 
-  async function refresh(): Promise<void> {
+  async function refresh(onlyScheduled = false): Promise<void> {
+    if (!onlyScheduled) fullRead = true;
     const active = context.value;
     const expectedKey = key.value;
     if (disposed || !active || !expectedKey) return;
@@ -44,6 +55,11 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
       refreshPending = true;
       return;
     }
+    const previous = snapshot.value;
+    const renew = permissionsChanged;
+    permissionsChanged = false;
+    const eventsOnly = !fullRead && previous && !active.debug && !renew;
+    fullRead = false;
     const controller = new AbortController();
     request = controller;
     const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
@@ -51,16 +67,51 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
     loading.value = !snapshot.value;
     problem.value = undefined;
     try {
+      if (eventsOnly) {
+        const executions = [...previous.executions];
+        for (const [index, entry] of previous.executions.entries()) {
+          const ref = entry.run.ref;
+          const through = platform.graphs[ref]?.sequence;
+          if (through === undefined || through <= entry.graph.sequence)
+            continue;
+          const next = advanceChatProgress(
+            entry,
+            through,
+            platform.events[ref],
+          );
+          if (!next) {
+            scheduleRefresh();
+            return;
+          }
+          const events = await readChatEvents(
+            ref,
+            through,
+            false,
+            signal,
+            entry.events,
+          );
+          if (events.some((event, i) => event.ref !== next.events[i]?.ref)) {
+            scheduleRefresh();
+            return;
+          }
+          executions[index] = { ...next, events };
+        }
+        if (current() && previous === snapshot.value)
+          snapshot.value = { work: previous.work, executions };
+        else if (current()) scheduleRefresh(false);
+        return;
+      }
       const readback = await readLogicalChat(
         active.anchor,
         active.organizationRef,
         active.debug,
         signal,
-        snapshot.value,
+        renew ? undefined : previous,
       );
       if (current()) snapshot.value = readback;
     } catch (error) {
       if (!current()) return;
+      if (renew) permissionsChanged = true;
       const failure = asProblem(error);
       if ([401, 403, 404].includes(failure.status)) snapshot.value = undefined;
       problem.value = failure;
@@ -70,21 +121,54 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
         loading.value = false;
         if (refreshPending) {
           refreshPending = false;
-          scheduleRefresh();
+          scheduleRefresh(false);
         }
       }
     }
   }
 
-  function scheduleRefresh(): void {
+  function scheduleRefresh(full = true): void {
+    fullRead ||= full;
     if (disposed || !key.value || refreshTimer) return;
     refreshTimer = setTimeout(() => {
       refreshTimer = undefined;
-      void refresh();
+      void refresh(true);
     }, 600);
   }
 
+  function revalidate(): void {
+    if (
+      snapshot.value?.executions.some((entry) =>
+        entry.events.some(needsToolDetails),
+      )
+    ) {
+      cancelReads();
+      permissionsChanged = true;
+      // После возврата или переподключения не показываем ранее разрешённые поля
+      // до подтверждения текущих прав на сервере.
+      snapshot.value = {
+        ...snapshot.value,
+        executions: snapshot.value.executions.map((entry) => ({
+          ...entry,
+          events: entry.events.map((event) => {
+            if (!event.toolCall || !needsToolDetails(event)) return event;
+            const safeParameters = { ...event.toolCall.safeParameters };
+            delete safeParameters.searchActivity;
+            delete safeParameters.workspaceActivity;
+            return {
+              ...event,
+              toolCall: { ...event.toolCall, safeParameters },
+            };
+          }),
+        })),
+      };
+    }
+    scheduleRefresh();
+  }
+
   function cancelReads(): void {
+    permissionsChanged = false;
+    fullRead = false;
     request?.abort();
     request = undefined;
     clearTimeout(refreshTimer);
@@ -120,7 +204,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
   watch(
     () => realtime.platformState.state,
     (state) => {
-      if (state === "live") scheduleRefresh();
+      if (state === "live") revalidate();
     },
   );
   watch(
@@ -169,6 +253,12 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
           scheduleRefresh();
           return execution;
         }
+        if (
+          progress.events.slice(execution.events.length).some(needsToolDetails)
+        ) {
+          scheduleRefresh(false);
+          return execution;
+        }
         return progress;
       });
       if (
@@ -183,7 +273,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
       typeof document === "undefined" ||
       document.visibilityState !== "hidden"
     )
-      scheduleRefresh();
+      revalidate();
   };
   if (typeof window !== "undefined") window.addEventListener("focus", returned);
   if (typeof document !== "undefined")

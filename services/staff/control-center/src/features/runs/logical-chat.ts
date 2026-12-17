@@ -154,10 +154,28 @@ export async function readChatExecutionHistory(
   )
     throw new Error("Run chat history scope changed");
 
-  const events = [...(previous?.events ?? [])];
+  const events = await readChatEvents(
+    ref,
+    graph.sequence,
+    debug,
+    signal,
+    previous?.events,
+  );
+  return { run, graph, events };
+}
+
+export async function readChatEvents(
+  ref: string,
+  through: number,
+  debug: boolean,
+  signal: AbortSignal,
+  previous: readonly RunEvent[] = [],
+): Promise<RunEvent[]> {
+  const path = { runRef: ref };
+  const events = [...previous];
   const seen = new Set(events.map((event) => event.ref));
   let cursor = events.at(-1)?.sequence ?? 0;
-  while (cursor < graph.sequence) {
+  while (cursor < through) {
     const { data: page } = await unwrap(
       listRunEvents({
         path,
@@ -171,7 +189,7 @@ export async function readChatExecutionHistory(
     );
     const before = cursor;
     for (const event of page.items) {
-      if (event.sequence > graph.sequence) break;
+      if (event.sequence > through) break;
       if (
         event.sequence !== cursor + 1 ||
         event.runRef !== ref ||
@@ -183,10 +201,10 @@ export async function readChatExecutionHistory(
       seen.add(event.ref);
       cursor = event.sequence;
     }
-    if (cursor < graph.sequence && (page.complete || cursor === before))
+    if (cursor < through && (page.complete || cursor === before))
       throw new Error("Run chat history ended before its snapshot");
   }
-  return { run, graph, events };
+  return events;
 }
 
 export async function readChatRecipient(
