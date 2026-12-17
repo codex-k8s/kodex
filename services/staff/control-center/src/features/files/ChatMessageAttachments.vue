@@ -3,14 +3,9 @@ import { onMounted, onScopeDispose, ref, watch } from "vue";
 
 import type {
   Artifact,
-  AttachmentSetItem,
   AttachmentSetPurpose,
 } from "@/shared/api/generated/openapi/types.gen";
-import { readAttachmentSet } from "@/shared/api/attachment-sets";
-import {
-  loadArtifactRevisionPage,
-  readProjectArtifact,
-} from "@/shared/api/artifact-revisions";
+import { readChatFiles } from "./chat-attachment-read";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import ResultFileCard from "./ResultFileCard.vue";
@@ -28,51 +23,6 @@ const ready = ref(false);
 const problem = ref<AppProblem>();
 let controller: AbortController | undefined;
 
-async function findVersion(
-  item: AttachmentSetItem,
-  projectRef: string | undefined,
-  signal: AbortSignal,
-): Promise<Artifact> {
-  const artifact = await readProjectArtifact(
-    projectRef,
-    item.artifactRef,
-    signal,
-  );
-  if (
-    artifact.revision === item.artifactRevision &&
-    artifact.digest === item.digest
-  )
-    return artifact;
-  const visited = new Set<string>();
-  let token: string | undefined;
-  do {
-    const page = await loadArtifactRevisionPage(artifact.ref, token, signal);
-    const matching = page.items.find(
-      (entry) =>
-        entry.revision === item.artifactRevision &&
-        entry.digest === item.digest,
-    );
-    if (matching)
-      return {
-        ...artifact,
-        fileName: matching.fileName,
-        mediaType: matching.mediaType,
-        sizeBytes: matching.sizeBytes,
-        digest: matching.digest,
-        scanState: matching.scanState,
-        source: matching.source,
-        revision: matching.revision,
-        currentRevisionRef: matching.ref,
-        previewAvailable: matching.previewAvailable,
-        captureOrigin: matching.captureOrigin,
-      };
-    token = page.nextPageToken;
-    if (token && visited.has(token)) break;
-    if (token) visited.add(token);
-  } while (token);
-  throw new Error("Work attachment version is unavailable");
-}
-
 async function load(): Promise<void> {
   if (ready.value || loading.value) return;
   const read = new AbortController();
@@ -83,20 +33,9 @@ async function load(): Promise<void> {
   files.value = [];
   problem.value = undefined;
   try {
-    const set = await readAttachmentSet(attachmentSetRef, read.signal);
-    if (!current()) return;
-    if (
-      set.ref !== attachmentSetRef ||
-      set.projectRef !== projectRef ||
-      (typeof purpose === "string"
-        ? set.purpose !== purpose
-        : !purpose.includes(set.purpose)) ||
-      set.state !== "FINALIZED" ||
-      set.items.length !== set.itemCount
-    )
-      throw new Error("Work attachment set scope is invalid");
-    const resolved = await Promise.allSettled(
-      set.items.map((item) => findVersion(item, projectRef, read.signal)),
+    const { set, resolved } = await readChatFiles(
+      { attachmentSetRef, projectRef, purpose },
+      read.signal,
     );
     if (!current()) return;
     // Номер из набора совпадает с картой папки даже при недоступности

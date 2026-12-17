@@ -138,3 +138,68 @@ it("показывает три отправленные версии с тек�
     app.unmount();
   }
 });
+
+it("делит текущее чтение двух попыток, освобождает его по последнему читателю и не хранит ответ", async () => {
+  const { readChatFiles } = await import("./chat-attachment-read");
+  const { resetOwnerRequests } = await import("@/shared/api/owner-lifetime");
+  const scope = {
+    attachmentSetRef: "aset_repeat",
+    projectRef: "project",
+    purpose: "RUN_INPUT" as const,
+  };
+  const item = { artifactRef: "a", artifactRevision: 1, digest: "first" };
+  const set = {
+    ref: scope.attachmentSetRef,
+    projectRef: scope.projectRef,
+    purpose: scope.purpose,
+    state: "FINALIZED",
+    itemCount: 1,
+    items: [item],
+  };
+  const signals: AbortSignal[] = [];
+  api.readAttachmentSet
+    .mockReset()
+    .mockImplementation((_ref: string, signal: AbortSignal) => {
+      signals.push(signal);
+      return set;
+    });
+  api.readProjectArtifact
+    .mockReset()
+    .mockResolvedValue({ ref: "a", revision: 1, digest: "first" });
+  const first = new AbortController();
+  const next = () => readChatFiles(scope, new AbortController().signal);
+  const a = readChatFiles(scope, first.signal);
+  const b = next();
+  first.abort();
+  expect(signals).toHaveLength(1);
+  expect(signals[0]?.aborted).toBe(false);
+  await expect(a).rejects.toMatchObject({ name: "AbortError" });
+  await expect(b).resolves.toMatchObject({ set });
+  expect(api.readProjectArtifact).toHaveBeenCalledOnce();
+  await next();
+  expect(signals).toHaveLength(2);
+  const stale = next();
+  resetOwnerRequests();
+  await Promise.all([
+    expect(stale).rejects.toMatchObject({ name: "AbortError" }),
+    expect(next()).resolves.toMatchObject({ set }),
+    expect(
+      readChatFiles(
+        { ...scope, projectRef: "other" },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow("scope"),
+    expect(
+      readChatFiles(
+        { ...scope, purpose: "SESSION_TURN" },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow("scope"),
+  ]);
+  expect(signals).toHaveLength(6);
+  const last = new AbortController();
+  const cancelled = readChatFiles(scope, last.signal);
+  last.abort();
+  expect(signals.at(-1)?.aborted).toBe(true);
+  await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+});

@@ -10,9 +10,22 @@ export async function readWithRetry<T>(
 ): Promise<T> {
   let lastProblem: AppProblem | undefined;
   const scope = ownerRequestSignal();
-  for (const delayMs of delaysMs) {
+  let skippedMs = 0;
+  for (const [index, delayMs] of delaysMs.entries()) {
     signal?.throwIfAborted();
-    if (delayMs > 0) await delay(delayMs, signal);
+    // Пропускаем слишком ранние повторы после 429. Не удлиняем суммарное
+    // ожидание и не удерживаем экран до конца длинного окна ограничения.
+    const minimumMs =
+      lastProblem?.status === 429 && lastProblem.code === "RATE_LIMITED"
+        ? (lastProblem.retryAfterSeconds ?? 0) * 1000
+        : 0;
+    const waitMs = skippedMs + delayMs;
+    if (waitMs < minimumMs) {
+      skippedMs = waitMs;
+      continue;
+    }
+    skippedMs = 0;
+    if (waitMs > 0) await delay(waitMs, signal);
     try {
       assertOwnerRequest(scope);
       signal?.throwIfAborted();
@@ -28,7 +41,7 @@ export async function readWithRetry<T>(
         !lastProblem.retryable ||
         lastProblem.kind === "unauthorized" ||
         lastProblem.kind === "forbidden" ||
-        delayMs === delaysMs.at(-1)
+        index === delaysMs.length - 1
       ) {
         throw lastProblem;
       }

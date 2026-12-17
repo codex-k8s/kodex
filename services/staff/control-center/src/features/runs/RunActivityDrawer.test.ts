@@ -186,7 +186,7 @@ describe("RunActivityDrawer", () => {
     function receipt(sequence: number, entry?: RunNode): PresentedRunEvent {
       return {
         ...event,
-        ref: `evt_failed_${sequence}`,
+        ref: `evt_failed_${String(sequence)}`,
         sequence,
         run: { ...event.run, ...failure, version: 4, lastEventSequence: 3 },
         runState: "FAILED",
