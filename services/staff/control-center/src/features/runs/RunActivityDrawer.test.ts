@@ -243,6 +243,7 @@ describe("RunActivityDrawer", () => {
     const accepted = {
       ...run,
       inputSummary: "Сравни две суммы",
+      target: { ...run.target, type: "AGENT" as const },
       state: "QUEUED" as const,
     };
     const pending = buildRunActivityItems(accepted, [root], []);
