@@ -4,8 +4,8 @@ title: Диагностика нехватки памяти исполнител
 type: operations
 status: approved
 owner: manager
-version: 1.0.2
-updated: 2026-10-25
+version: 1.0.3
+updated: 2026-12-17
 ---
 
 # Граница изменения в bootstrap #1797
@@ -25,7 +25,8 @@ Actor остаётся runtime-controller с прежним workload/RPC profile
 | --- | --- | --- |
 | Tracker без terminal callback | Прежняя exact lease/fence/generation; текущий Pod с matching revision | После прежнего callback grace CompleteExecution сохраняет FAILED, существующий RUNTIME_UNAVAILABLE и локализуемое резюме нехватки памяти |
 | Ошибочный callback | Прежние mTLS/ticket/provenance и owner CompleteExecution | После подтверждённого нового commit до cleanup дополнительно читается cold Pod; закрытая диагностика пишет OBSERVED/UNAVAILABLE, не переписывает payload/usage/archive или owner verdict |
-| Успешный callback / replay AlreadyExists | Прежний owner ответ | Нет новой диагностики отказа или подмены результата |
+| Успех или подтверждённый повтор | Квитанция Control Plane для того же результата | Нет подмены результата |
+| Конфликт AlreadyExists | Другой результат с тем же ключом | HTTP 409. Без удаления Pod, подтверждения и новой диагностики нехватки памяти. [Как сверять квитанцию](../acceptance/completion-receipt-2519.md) |
 | Ошибка чтения / чужая revision / Pod отсутствует | Kubernetes read / существующий exact predicate | Не выдумывается OOM; прежний completion и cleanup сохраняются |
 | Cancel / delete / expiry / stale fence | Прежняя owner-транзакция полного графа | Grants/leases отзываются штатно, поздняя диагностика не восстанавливает исполнение |
 | Retry / continuation | Прежняя новая attempt и свежая RuntimeRevision | Новые pins; старые результаты и незакоммиченный временный checkout не считаются восстановленными |
@@ -86,7 +87,7 @@ Usage (включая completeness), artifacts, archive и diagnostic не ме�
 | Tracker первым видит текущий `Pod.Status.Reason=Evicted` | Один GET cold Pod, exact metadata и непустой observed UID; прежний callback grace и owner completion | Generic `RUNTIME_UNAVAILABLE`, резюме `RUNTIME_ENVIRONMENT_EVICTED`; без нового event/enum |
 | Текущий OOM известного контейнера | Прежний typed State.Terminated, приоритет над Evicted/обычным выходом | Прежнее `RUNTIME_MEMORY_EXHAUSTED`; exit137/history/чужой контейнер OOM не доказывают |
 | Callback первым завершил ошибку | Только новый успешный owner commit, до cleanup; один bounded cold GET (1s) | Операторские closed `pod_observation/pod_reason/observed_pod_uid`; callback не меняется. Старые memory log keys сохранены |
-| Success / owner error / AlreadyExists | Прежний ответ owner | Без нового probe/лога ошибки; cleanup и cardinality не расширяются |
+| Успех, ошибка владельца или конфликт ключа | Исходный ответ владельца | Дополнительная проверка памяти не выполняется. При конфликте ключа сохраняются ресурсы и фиксируется отказ |
 | Чужие metadata, revision/lease/attempt, пустой UID / read error / missing Pod | Закрытый конфликт либо недоступность | Нет Evicted/OOM; raw message не используется и не выводится |
 | Warm | Сохраняется существующий compatibility check; probe не читает общий warm Pod | История его ресурсов не приписывается текущему cold исполнению |
 | Cancel/delete/expiry/late callback | Прежние owner terminal guards и отзыв grants | Наблюдение не открывает root и не восстанавливает lease |

@@ -4,8 +4,8 @@ title: Диагностика подготовки рабочего катало
 type: runbook
 status: approved
 owner: developer
-version: 1.0.0
-updated: 2026-10-27
+version: 1.0.1
+updated: 2026-12-17
 ---
 
 # Граница доказательства
@@ -64,7 +64,8 @@ private execution pins и Pod UID в публичный граф не добав
 | --- | --- |
 | Новый owner ACK | Closed summary уже зафиксирован; затем safe structured log и прежний DeleteTurn |
 | Transient delivery failure | Прежний bounded retry того же request/key; неизвестный ACK не объявляется новым успехом |
-| AlreadyExists | Прежний replay/cleanup path, без нового diagnostic acknowledgment log |
+| Подтверждённый повтор с тем же содержимым | Владелец возвращает прежнюю квитанцию. Очистка разрешена |
+| AlreadyExists | [Конфликт ключа](../acceptance/completion-receipt-2519.md). Прекратить доставку. Не подтверждать завершение и не удалять Pod по конфликтующему запросу. Сверить ранее принятый результат у владельца |
 | Owner deny/cancel/lease loss | Прежнее закрытие ресурсов; late diagnostic не обходит authority, новый owner record не выдумывается |
 | Missing/malformed/foreign termination record | UNKNOWN init explanation, без raw bytes или конкретной выдуманной причины |
 
