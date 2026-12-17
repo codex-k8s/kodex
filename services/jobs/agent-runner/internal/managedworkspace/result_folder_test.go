@@ -1,9 +1,11 @@
 package managedworkspace
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 
@@ -50,6 +52,63 @@ func TestStageFolder(t *testing.T) {
 	}
 	if os.WriteFile(filepath.Join(outbox.Name(), "Итог #1", "A", "report.pdf"), []byte("new"), 0o640) != nil || snapshot.unchanged(t.Context(), int(outbox.Fd())) {
 		t.Fatal("concurrent change not detected")
+	}
+}
+
+// TestStageFolderBeyondLegacyLimits stages seventeen nested binary files, including one over 1 MiB,
+// at the exact employee quotas and checks each original name and byte in the staged copy.
+// TestStageFolderBeyondLegacyLimits подготавливает семнадцать вложенных двоичных файлов, один из них
+// больше 1 МиБ, на точной границе квот сотрудника и сверяет имена и байты всех копий с оригиналами.
+func TestStageFolderBeyondLegacyLimits(t *testing.T) {
+	store := fileStoreFixture(t)
+	dir := filepath.Join(store.root, "work", "batch", "Вложение")
+	if err := os.MkdirAll(dir, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	expected := make(map[string][]byte)
+	for i := range 17 {
+		name := strconv.Itoa(i) + ".OPAQUE"
+		body := []byte{byte(i)}
+		if i == 0 {
+			body = bytes.Repeat([]byte{0xff}, (1<<20)+1)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o660); err != nil {
+			t.Fatal(err)
+		}
+		expected[name] = body
+	}
+	store.input.EnvironmentPolicy.Resources.WorkspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{
+		MaxFiles: store.input.WorkspacePolicy.MaximumFileCount, MaxBytes: store.input.WorkspacePolicy.MaximumWritableBytes,
+		ResultExtensions: "opaque", ResultCount: 17, ResultFileBytes: (1 << 20) + 1, ResultTotalBytes: (1 << 20) + 17,
+	}
+	if _, err := store.stageResult(t.Context(), "work/batch", "outbox/Итог", "ABSENT", "Отчёт"); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(store.root, ".kodex", "outbox", "Итог", "Вложение")
+	entries, err := os.ReadDir(target)
+	if err != nil || len(entries) != len(expected) {
+		t.Fatalf("incomplete staged folder: count=%d error=%v", len(entries), err)
+	}
+	for name, original := range expected {
+		body, err := os.ReadFile(filepath.Join(target, name))
+		if err != nil || !bytes.Equal(body, original) {
+			t.Fatalf("changed staged file %q: %v", name, err)
+		}
+	}
+}
+
+// TestOutboxReservesCompletionSlots checks staged totals across calls without creating thousands of files.
+// The final user file may fill the staging budget while the summary and receipt must retain both slots.
+// TestOutboxReservesCompletionSlots проверяет сумму нескольких операций без создания тысяч файлов.
+// Последний файл может исчерпать объём подготовки, но две позиции должны остаться под текст и квитанцию.
+func TestOutboxReservesCompletionSlots(t *testing.T) {
+	store := fileStoreFixture(t)
+	staged := outboxUsage{count: int64(runtimecontract.MaximumCompletionFiles) - 3, bytes: runtimecontract.MaximumCompletionBytes - 2}
+	if !store.fitsOutbox(staged, 1, 2) {
+		t.Fatal("last user file rejected")
+	}
+	if store.fitsOutbox(staged, 2, 2) || store.fitsOutbox(staged, 1, 3) {
+		t.Fatal("staging exceeded file or byte budget")
 	}
 }
 
