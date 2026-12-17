@@ -315,7 +315,18 @@ export function toolActivityDetails(
             ru ? "Подготовлено к публикации" : "Staged for publication",
           );
       }
-      if (call.state === "FAILED" && detail.error === "INVALID_RANGE")
+      if (
+        call.state === "FAILED" &&
+        params.tool === "list_workspace_files" &&
+        target?.startsWith("outbox/") &&
+        target.split("/").length > 2
+      )
+        output.push(
+          ru
+            ? "Просмотр вложенных папок в outbox недоступен. До публикации проверьте исходную папку в work. После публикации откройте результат в чате."
+            : "Nested outbox folders cannot be listed. Check the source folder in work before publication or open the published result in chat.",
+        );
+      else if (call.state === "FAILED" && detail.error === "INVALID_RANGE")
         output.push(ru ? "Недопустимый диапазон чтения" : "Invalid read range");
     }
   } else return;

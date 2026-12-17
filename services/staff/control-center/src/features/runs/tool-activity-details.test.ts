@@ -74,3 +74,42 @@ describe("Ошибки поисковых систем в истории выз�
     }
   });
 });
+
+describe("Просмотр подготовленной папки", () => {
+  function listing(path: string, state: "FAILED" | "SUCCEEDED" = "FAILED") {
+    return toolActivityDetails(
+      {
+        ref: "tcl_listing",
+        tool: "CODEX_DYNAMIC_TOOL",
+        revision: 1,
+        state,
+        safeParameters: {
+          namespace: "workspace",
+          tool: "list_workspace_files",
+          workspaceActivity: { path },
+        },
+      },
+      "ru",
+      (code) => code,
+    );
+  }
+
+  it("подсказывает, как проверить исходную папку и опубликованный результат", () => {
+    const details = listing("outbox/Проект/Сайт");
+    expect(details?.input).toBe("outbox/Проект/Сайт");
+    expect(details?.output).toContain("исходную папку в work");
+    expect(details?.output).toContain("результат в чате");
+  });
+
+  it("не приписывает причину успеху, другой ошибке или скрытому пути", () => {
+    expect(listing("outbox/Проект/Сайт", "SUCCEEDED")?.output).toBe("");
+    for (const path of [
+      "work/Проект/Сайт",
+      "outbox",
+      "outbox/Проект",
+      "outbox/Проект/.env",
+      "outbox/../Папка",
+    ])
+      expect(listing(path)?.output).toBe("");
+  });
+});
