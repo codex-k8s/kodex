@@ -1815,10 +1815,11 @@ func (manager *Manager) deleteExecutionPolicyByHash(ctx context.Context, executi
 // TurnPodObservation carries a closed observational state and diagnostic code, not an authoritative run result or proof of callback completion.
 // TurnPodObservation содержит закрытое наблюдаемое состояние и диагностический код, а не авторитетный результат запуска или доказательство завершения callback.
 type TurnPodObservation struct {
-	State          string
-	DiagnosticCode string
-	Initialization *InitializationObservation
-	ObservedPodUID string
+	State            string
+	DiagnosticCode   string
+	Initialization   *InitializationObservation
+	ObservedPodUID   string
+	FailedBeforeMain bool
 }
 
 // TurnPodMemoryDiagnostic identifies a current OOMKilled termination of a known runtime container, rather than inferring memory failure from exit code 137 alone.
@@ -1912,6 +1913,14 @@ func (manager *Manager) ObserveTurnPod(ctx context.Context, input runtimecontrac
 				return TurnPodObservation{State: "CONFLICT", DiagnosticCode: "RUNTIME_EXECUTION_CONFLICT"}, nil
 			}
 			observation.Initialization = initialized
+		}
+		if !warmExecution && input.WorkspaceStorage != nil && pod.DeletionTimestamp == nil &&
+			(diagnostic == "WORKSPACE_PREPARE_EXITED_NONZERO" || diagnostic == "WORKSPACE_INIT_EXITED_NONZERO") &&
+			pod.Spec.RestartPolicy == corev1.RestartPolicyNever && manager.workspaceStoragePodMatches(input, pod) && workspaceFailedBeforeMain(pod) {
+			observation.FailedBeforeMain = true
+			if observation.Initialization == nil {
+				observation.Initialization = &InitializationObservation{PodUID: string(pod.UID), Stage: "UNKNOWN", Reason: "UNKNOWN"}
+			}
 		}
 		return observation, nil
 	case corev1.PodRunning:

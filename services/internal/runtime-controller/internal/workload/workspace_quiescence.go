@@ -222,6 +222,12 @@ func (manager *Manager) ReleaseWorkspacePod(ctx context.Context, value Workspace
 		value.Record.StoppedBeforeMain && !workspaceStoppedBeforeMain(pod) {
 		return errors.New("runtime workspace finalizer ownership is unconfirmed")
 	}
+	return manager.releaseWriterFinalizer(ctx, pod)
+}
+
+// releaseWriterFinalizer commits only the observed finalizer list under UID and version checks after owner acknowledgement.
+// releaseWriterFinalizer после квитанции владельца меняет только список finalizer со сверкой UID и версии.
+func (manager *Manager) releaseWriterFinalizer(ctx context.Context, pod *corev1.Pod) error {
 	finalizers := slices.DeleteFunc(slices.Clone(pod.Finalizers), func(name string) bool { return name == workspaceWriterFinalizer })
 	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"uid": pod.UID, "resourceVersion": pod.ResourceVersion, "finalizers": finalizers}})
 	if err != nil {
@@ -238,7 +244,15 @@ func (manager *Manager) ReleaseWorkspacePod(ctx context.Context, value Workspace
 // workspaceStoppedBeforeMain доказывает остановку deleting owned Pod до первого main start.
 // Обязательны explicit failed init termination и waiting main statuses без IDs, restarts и prior start.
 func workspaceStoppedBeforeMain(pod *corev1.Pod) bool {
-	if workspacePodStatusUnreachable(pod) || pod.DeletionTimestamp == nil || pod.Status.Phase != corev1.PodFailed || len(pod.Spec.InitContainers) != 2 || (len(pod.Spec.Containers) != 3 && (len(pod.Spec.Containers) != 4 || pod.Spec.Containers[3].Name != workspaceExecutorName)) ||
+	return pod != nil && pod.DeletionTimestamp != nil && workspaceFailedBeforeMain(pod)
+}
+
+// workspaceFailedBeforeMain proves a terminal init failure with no role process that could submit a callback.
+// This observation alone never authorizes release of storage or deletion of a Pod.
+// workspaceFailedBeforeMain подтверждает ошибку инициализации до старта исполнителя и возможности обратного вызова.
+// Наблюдение само по себе не разрешает освобождать хранилище или удалять Pod.
+func workspaceFailedBeforeMain(pod *corev1.Pod) bool {
+	if workspacePodStatusUnreachable(pod) || pod.Status.Phase != corev1.PodFailed || len(pod.Spec.InitContainers) != 2 || (len(pod.Spec.Containers) != 3 && (len(pod.Spec.Containers) != 4 || pod.Spec.Containers[3].Name != workspaceExecutorName)) ||
 		len(pod.Status.InitContainerStatuses) != 2 || len(pod.Status.ContainerStatuses) != len(pod.Spec.Containers) {
 		return false
 	}
@@ -254,7 +268,7 @@ func workspaceStoppedBeforeMain(pod *corev1.Pod) bool {
 				return false
 			}
 			if failed {
-				if status.State.Waiting == nil || status.ContainerID != "" || status.Started != nil && *status.Started {
+				if status.State.Waiting == nil || status.State.Running != nil || status.State.Terminated != nil || status.LastTerminationState != (corev1.ContainerState{}) || status.ContainerID != "" || status.Started != nil && *status.Started {
 					return false
 				}
 			} else {
@@ -281,7 +295,7 @@ func workspaceStoppedBeforeMain(pod *corev1.Pod) bool {
 		for _, status := range pod.Status.ContainerStatuses {
 			if status.Name == container.Name {
 				count++
-				if status.State.Waiting == nil || status.ContainerID != "" || status.RestartCount != 0 || status.LastTerminationState.Terminated != nil || status.Started != nil && *status.Started {
+				if status.State.Waiting == nil || status.State.Running != nil || status.State.Terminated != nil || status.LastTerminationState != (corev1.ContainerState{}) || status.ContainerID != "" || status.RestartCount != 0 || status.Started != nil && *status.Started {
 					return false
 				}
 			}

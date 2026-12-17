@@ -543,6 +543,7 @@ func (runtime *runtime) track(parent context.Context, input runtimecontract.Runn
 	var terminalObservedAt time.Time
 	terminalDiagnostic := ""
 	terminalInitializationKey := ""
+	failedBeforeMain := false
 	var terminalInitialization *workload.InitializationObservation
 	progress, cancelProgress := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
 	startupPhase := "WORKLOAD_STARTING"
@@ -628,12 +629,24 @@ func (runtime *runtime) track(parent context.Context, input runtimecontract.Runn
 				continue
 			}
 			initializationKey := workload.InitializationObservationKey(observation.Initialization)
-			if terminalObservedAt.IsZero() || terminalInitializationKey != initializationKey {
+			confirmedInitExit := observation.FailedBeforeMain && observation.State == "FAILED" && observation.Initialization != nil &&
+				observation.Initialization.Valid() && observation.Initialization.PodUID == observation.ObservedPodUID
+			if terminalObservedAt.IsZero() || terminalInitializationKey != initializationKey || failedBeforeMain != confirmedInitExit || (confirmedInitExit && terminalDiagnostic != observation.DiagnosticCode) {
+				failedBeforeMain = confirmedInitExit
 				terminalObservedAt = time.Now()
 				terminalDiagnostic = observation.DiagnosticCode
 				terminalInitializationKey = initializationKey
 				terminalInitialization = observation.Initialization
 				continue
+			}
+			if failedBeforeMain {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				runtime.deliverFailureCompletion(context.WithoutCancel(parent), input, runtimecontract.InitializationFailureCode, terminalDiagnostic, terminalInitialization)
+				return
 			}
 			if time.Since(terminalObservedAt) < runtime.terminalGrace {
 				if observation.DiagnosticCode == workload.TurnPodMemoryDiagnostic ||

@@ -147,3 +147,20 @@ func TestTrackInitializationRestartsGraceForReplacementUID(t *testing.T) {
 		t.Fatal("replacement produced duplicate completion")
 	}
 }
+
+// TestTrackPreparationFailurePrecedesStartupTimeout distinguishes proven init exits from a missing callback.
+// TestTrackPreparationFailurePrecedesStartupTimeout отличает доказанную ошибку подготовки от отсутствия обратного вызова.
+func TestTrackPreparationFailurePrecedesStartupTimeout(t *testing.T) {
+	input := runtimeTrackingInput()
+	coordinator := callback.NewCoordinator()
+	done := coordinator.Register(input)
+	client := &runtimeWorkClientStub{}
+	const uid = "10000000-0000-4000-8000-000000001941"
+	turns := &turnLifecycleStub{observation: workload.TurnPodObservation{State: "FAILED", DiagnosticCode: "WORKSPACE_PREPARE_EXITED_NONZERO", ObservedPodUID: uid, FailedBeforeMain: true, Initialization: &workload.InitializationObservation{PodUID: uid, Stage: "UNKNOWN", Reason: "UNKNOWN"}}}
+	runtime := trackingRuntime(client, turns, coordinator)
+	runtime.terminalGrace = time.Second
+	runtime.track(t.Context(), input, done, false, time.Now().Add(time.Second), time.Now().Add(300*time.Millisecond))
+	if client.count() != 1 || turns.stops.Load() != 0 || client.requests[0].ResultSummary != "i18n:RUNTIME_INIT_UNKNOWN_UNKNOWN" {
+		t.Fatal("confirmed initial failure was masked by timeout")
+	}
+}
