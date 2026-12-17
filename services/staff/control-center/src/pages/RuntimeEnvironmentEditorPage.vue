@@ -814,16 +814,32 @@ async function initialize(): Promise<void> {
   } finally {
     if (!disposed && generation === initializationGeneration) {
       loadingDraft.value = false;
-      if (route.hash === "#timeouts" && current.value && !problem.value) {
-        openSection("POLICY");
-        void nextTick(() => focusTimeouts(generation));
-      }
+      revealTimeouts();
     }
   }
 }
 
+function revealTimeouts() {
+  if (
+    route.hash === "#timeouts" &&
+    current.value &&
+    !problem.value &&
+    !loadingDraft.value
+  ) {
+    const generation = initializationGeneration;
+    openSection("POLICY");
+    void nextTick(() => focusTimeouts(generation));
+  }
+}
+
 function focusTimeouts(generation: number) {
-  if (disposed || generation !== initializationGeneration) return;
+  if (
+    disposed ||
+    generation !== initializationGeneration ||
+    route.hash !== "#timeouts" ||
+    activeSection.value !== "POLICY"
+  )
+    return;
   const heading = document
     .getElementById(sectionPanelId("POLICY"))
     ?.querySelector<HTMLElement>("[data-timeouts-heading]");
@@ -1320,6 +1336,8 @@ watch(
   () => [projectRef.value, environmentRef.value],
   () => void initialize(),
 );
+// Переход по якорю внутри того же редактора не должен перезагружать черновик.
+watch(() => route.hash, revealTimeouts);
 watch(draftReference, (value) => {
   if (value !== serverDraft.value?.ref) void initialize();
 });

@@ -7,6 +7,7 @@ import {
   defineComponent,
   h,
   reactive,
+  nextTick,
   ssrContextKey,
   type Ref,
   type SetupContext,
@@ -73,6 +74,7 @@ vi.mock("vue", async (original) => ({
   onBeforeUnmount: (callback: () => void) => cleanup.push(callback),
 }));
 const route = reactive({
+  hash: "",
   params: { projectRef: "project_1", environmentRef: "environment_1" },
   query: {},
 });
@@ -124,6 +126,7 @@ async function editor(localized = false) {
   return (await captureSetupState(RuntimeEnvironmentEditorPage, (app) =>
     app.use(localized ? i18n : createI18n({ legacy: false, locale: "ru" })),
   )) as unknown as {
+    activeSection: Ref<string>;
     input: RuntimeEnvironmentInput;
     nameFieldValue: Ref<string>;
     descriptionFieldValue: Ref<string>;
@@ -304,6 +307,32 @@ describe("ошибка страницы после повторного чтен
       recipeName: "Образ",
     });
   });
+  it("открывает сроки по ссылке в том же окружении и сохраняет незаписанные поля", async () => {
+    const focus = vi.fn();
+    const scrollIntoView = vi.fn();
+    vi.stubGlobal("document", {
+      getElementById: () => ({
+        querySelector: () => ({ focus, scrollIntoView }),
+      }),
+    });
+    const state = mountedEditor();
+    await state.initialize();
+    runtime.loadEnvironment.mockClear();
+    state.input.name = "Несохранённое имя";
+    try {
+      route.hash = "#timeouts";
+      await nextTick();
+      await nextTick();
+      expect(state.activeSection.value).toBe("POLICY");
+      expect(focus).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(runtime.loadEnvironment).not.toHaveBeenCalled();
+      expect(state.input.name).toBe("Несохранённое имя");
+    } finally {
+      route.hash = "";
+    }
+  });
+
   it.each(["load", "initialize"] as const)(
     "успешный текущий %s очищает прежний UNKNOWN",
     async (action) => {
