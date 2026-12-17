@@ -276,7 +276,12 @@ export const router = createRouter({
     },
     { path: "/:pathMatch(.*)*", redirect: "/" },
   ],
-  scrollBehavior: (_to, _from, saved) => saved ?? { top: 0 },
+  scrollBehavior(to, _from, saved) {
+    // Редактор открывает вкладку после загрузки и сам прокручивает её к срокам.
+    if (to.name === "runtime-environment" && to.hash === "#timeouts")
+      return false;
+    return saved ?? { top: 0 };
+  },
 });
 
 router.onError((error, to) => {

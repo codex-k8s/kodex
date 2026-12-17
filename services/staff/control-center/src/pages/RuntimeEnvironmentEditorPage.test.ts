@@ -310,8 +310,10 @@ describe("ошибка страницы после повторного чтен
   it("открывает сроки по ссылке в том же окружении и сохраняет незаписанные поля", async () => {
     const focus = vi.fn();
     const scrollIntoView = vi.fn();
+    const revealTab = vi.fn();
     vi.stubGlobal("document", {
       getElementById: () => ({
+        scrollIntoView: revealTab,
         querySelector: () => ({ focus, scrollIntoView }),
       }),
     });
@@ -325,6 +327,10 @@ describe("ошибка страницы после повторного чтен
       await nextTick();
       expect(state.activeSection.value).toBe("POLICY");
       expect(focus).toHaveBeenCalledTimes(1);
+      expect(revealTab).toHaveBeenCalledWith({
+        block: "nearest",
+        inline: "nearest",
+      });
       expect(scrollIntoView).toHaveBeenCalledTimes(1);
       expect(runtime.loadEnvironment).not.toHaveBeenCalled();
       expect(state.input.name).toBe("Несохранённое имя");

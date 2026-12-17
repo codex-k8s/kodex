@@ -840,6 +840,10 @@ function focusTimeouts(generation: number) {
     activeSection.value !== "POLICY"
   )
     return;
+  document.getElementById(sectionTabId("POLICY"))?.scrollIntoView({
+    block: "nearest",
+    inline: "nearest",
+  });
   const heading = document
     .getElementById(sectionPanelId("POLICY"))
     ?.querySelector<HTMLElement>("[data-timeouts-heading]");
