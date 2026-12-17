@@ -28,6 +28,9 @@ type WorkspaceQuiescenceObservation struct {
 	Record      runtimecontract.WorkspaceQuiescence
 	BlockReason string
 	UnboundStop *runtimecontract.WorkspaceUnboundStop
+	// StopRemaining requests a graceful stop only. The record is not proof of complete Pod termination.
+	// StopRemaining разрешает только запрос штатной остановки. Запись не подтверждает завершение всего Pod.
+	StopRemaining bool
 }
 
 // WorkspacePodAbsent reports only authoritative API NotFound for the frozen lease-derived Pod name.
@@ -132,6 +135,11 @@ func (manager *Manager) PendingWorkspaceQuiescence(ctx context.Context) ([]Works
 			}
 		}
 		if !workspaceAllContainersTerminated(pod) && !workspaceStoppedBeforeMain(pod) {
+			if record, ok := remainingWorkspaceContainers(input, pod); ok {
+				value.Record, value.StopRemaining = record, true
+				result = append(result, value)
+				continue
+			}
 			if pod.DeletionTimestamp != nil && (pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded) {
 				value.BlockReason = "WRITER_JOIN_UNCONFIRMED"
 				result = append(result, value)
@@ -195,6 +203,13 @@ func (manager *Manager) ObserveWorkspaceQuiescence(ctx context.Context, input ru
 	if !found && !workspaceStoppedBeforeMain(pod) {
 		return denied
 	}
+	return manager.verifyWorkspaceVolume(ctx, input, pod, record)
+}
+
+// verifyWorkspaceVolume binds the same live PVC metadata and writer identity to both stop and release.
+// verifyWorkspaceVolume связывает остановку и освобождение с теми же текущими данными PVC и идентификаторами писателя.
+func (manager *Manager) verifyWorkspaceVolume(ctx context.Context, input runtimecontract.RunnerInput, pod *corev1.Pod, record runtimecontract.WorkspaceQuiescence) error {
+	denied := errors.New("runtime workspace volume is unconfirmed")
 	pvcName, err := runtimecontract.SessionPVCName(input.SessionRef)
 	if err != nil {
 		return denied
@@ -427,4 +442,60 @@ func (manager *Manager) cleanupWorkspacePolicies(ctx context.Context, input runt
 		}
 	}
 	return nil
+}
+
+// remainingWorkspaceContainers distinguishes an exited role with a signed-off workspace from a live role.
+// It does not certify the other containers or permit a second writer.
+// remainingWorkspaceContainers отличает завершившую работу с каталогом роль от работающей.
+// Статус других контейнеров не подтверждается и новый писатель не допускается.
+func remainingWorkspaceContainers(input runtimecontract.RunnerInput, pod *corev1.Pod) (runtimecontract.WorkspaceQuiescence, bool) {
+	var empty runtimecontract.WorkspaceQuiescence
+	if input.WorkspaceStorage == nil || input.WorkspaceStorage.VolumeReady == nil || workspacePodStatusUnreachable(pod) || pod.Status.Phase != corev1.PodRunning ||
+		pod.DeletionTimestamp != nil || pod.Spec.RestartPolicy != corev1.RestartPolicyNever ||
+		pod.ResourceVersion == "" || !slices.Contains(pod.Finalizers, workspaceWriterFinalizer) {
+		return empty, false
+	}
+	for _, container := range pod.Spec.Containers {
+		if container.Name == "role-runtime" && (container.RestartPolicy != nil || len(container.RestartPolicyRules) > 0) {
+			return empty, false
+		}
+	}
+	var record runtimecontract.WorkspaceQuiescence
+	found := false
+	for _, status := range pod.Status.ContainerStatuses {
+		if status.Name != "role-runtime" {
+			continue
+		}
+		if found || !workspaceContainerExited(status) {
+			return empty, false
+		}
+		decoded, err := runtimecontract.DecodeWorkspaceQuiescence([]byte(status.State.Terminated.Message))
+		if err != nil || decoded.StoppedBeforeMain || !decoded.Matches(input, *input.WorkspaceStorage, string(pod.UID), input.WorkspaceStorage.VolumeReady.Preparation.PVCUID) {
+			return empty, false
+		}
+		record, found = decoded, true
+	}
+	return record, found
+}
+
+// StopRemainingWorkspaceContainers rechecks the Pod after leader replacement and requests normal termination
+// under UID and version preconditions. It never removes the finalizer, ticket, volume or writer lease.
+// StopRemainingWorkspaceContainers повторно сверяет Pod после смены лидера и запрашивает штатную остановку
+// с проверкой UID и версии. Метод сохраняет finalizer, билет, том и аренду писателя.
+func (manager *Manager) StopRemainingWorkspaceContainers(ctx context.Context, value WorkspaceQuiescenceObservation) error {
+	input := value.Input
+	denied := errors.New("workspace sidecar stop is unconfirmed")
+	if !value.StopRemaining || value.UnboundStop != nil || value.BlockReason != "" || input.WorkspaceStorage == nil || input.WorkspaceStorage.ValidateForInput(input) != nil {
+		return denied
+	}
+	pods := manager.client.CoreV1().Pods(manager.config.RuntimeNamespace)
+	pod, err := pods.Get(ctx, runtimecontract.RuntimeTurnPodName(input.LeaseRef), metav1.GetOptions{})
+	if err != nil || !manager.workspaceStoragePodMatches(input, pod) {
+		return denied
+	}
+	record, ok := remainingWorkspaceContainers(input, pod)
+	if !ok || record != value.Record || manager.verifyWorkspaceVolume(ctx, input, pod, record) != nil {
+		return denied
+	}
+	return pods.Delete(ctx, pod.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &pod.UID, ResourceVersion: &pod.ResourceVersion}})
 }
