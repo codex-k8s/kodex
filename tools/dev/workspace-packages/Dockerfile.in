@@ -1,0 +1,11 @@
+FROM @BASE@
+USER root
+RUN --network=none --mount=type=bind,target=/workspace/source,readonly \
+    mkdir /opt/workspace-packages && chown 10002:29000 /opt/workspace-packages && \
+    cd /workspace/source/offline && printf '%s  SHA256SUMS\n' '@SEAL@' | sha256sum -c - && \
+    sha256sum -c SHA256SUMS && mkdir /opt/workspace-cache && cp SHA256SUMS /opt/workspace-cache/ && \
+    (set -eu; while read -r hash file; do cp -- "$file" /opt/workspace-cache/; done < SHA256SUMS) && \
+    chmod 0444 /opt/workspace-cache/*
+USER 10002:29000
+RUN --network=none cd /opt/workspace-cache && /bin/sh install.sh /opt/workspace-packages
+USER 10001:10001
