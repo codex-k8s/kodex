@@ -2584,7 +2584,18 @@ const ru = {
     sourceTitle: "Исходный Dockerfile",
     sourceHelp:
       "При сборке платформа добавляет защищённые команды запуска Kodex.",
-    dockerfile: "Полный Dockerfile",
+    dockerfile: "Слой сотрудника",
+    baseSource: "Dockerfile базового образа",
+    baseDigest: "Манифест образа",
+    baseSourceMissing:
+      "Для этой базы нет подтверждённого исходника Dockerfile.",
+    platformSource: "Защищённые шаги платформы · шаблон",
+    platformPreview:
+      "При сборке Kodex подставит закреплённые образы, контрольные суммы и итоговую стадию сотрудника. Точный Dockerfile будет в истории сборок.",
+    platformSourceMissing:
+      "Для этой версии не сохранён итоговый Dockerfile сборки.",
+    revisionSourceMissing:
+      "Точный исходник этой версии недоступен в истории сборок.",
     localDraft: "Локальный черновик",
     generationLabel: "Поколение {generation}",
     createHelp:
@@ -7377,7 +7388,18 @@ const en = {
     agentsCount: "employees: {count}",
     sourceTitle: "Source Dockerfile",
     sourceHelp: "Kodex adds protected runtime commands during the build.",
-    dockerfile: "Full Dockerfile",
+    dockerfile: "Employee layer",
+    baseSource: "Base image Dockerfile",
+    baseDigest: "Image manifest",
+    baseSourceMissing:
+      "No verified Dockerfile source is available for this base.",
+    platformSource: "Protected platform steps · template",
+    platformPreview:
+      "Kodex fills in the pinned images, checksums and final employee stage during the build. Build history shows the exact Dockerfile.",
+    platformSourceMissing:
+      "No final build Dockerfile was saved for this version.",
+    revisionSourceMissing:
+      "The exact source of this version is unavailable in build history.",
     localDraft: "Local draft",
     generationLabel: "Generation {generation}",
     createHelp:
