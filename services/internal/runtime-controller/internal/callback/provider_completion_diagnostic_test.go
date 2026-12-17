@@ -57,12 +57,12 @@ func (client *diagnosticCompletionClient) CompleteExecution(_ context.Context, r
 
 // TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup checks local route
 // ordering: a nil mock owner result permits one safe pre-cleanup observation,
-// whereas replay, failure, success and rejected bindings do not fabricate it.
+// whereas conflict, failure, success and rejected bindings do not fabricate it.
 // TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup проверяет порядок
 // локального маршрута: nil от mock владельца допускает одно безопасное наблюдение
-// до очистки; повтор, ошибка, успех и неверные привязки не подделывают его.
+// до очистки. Конфликт, ошибка, успех и неверные привязки не подделывают его.
 func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
-	for _, scenario := range []string{"exact", "overload", "overload missing", "overload quota", "overload input", "interrupted", "workspace", "workspace mismatched code", "missing", "CP error", "replay", "success", "unauthorized", "input", "execution", "session", "turn", "attempt", "private enum"} {
+	for _, scenario := range []string{"exact", "overload", "overload missing", "overload quota", "overload input", "interrupted", "workspace", "workspace mismatched code", "missing", "CP error", "owner conflict", "success", "unauthorized", "input", "execution", "session", "turn", "attempt", "private enum"} {
 		t.Run(scenario, func(t *testing.T) {
 			manager, kube, input, _, ticket := providerCredentialRefreshRouteFixture(t)
 			var logs bytes.Buffer
@@ -74,13 +74,13 @@ func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
 			if scenario == "CP error" {
 				client.err = status.Error(codes.Unavailable, "PRIVATE_OWNER_SENTINEL")
 			}
-			if scenario == "replay" {
+			if scenario == "owner conflict" {
 				client.err = status.Error(codes.AlreadyExists, "PRIVATE_OWNER_SENTINEL")
 			}
 			payload := runtimecontract.RunnerCompletionRequest{RuntimeRevisionDigest: input.RuntimeRevisionDigest, Attempt: input.Attempt,
 				SafeErrorCode: "PROVIDER_UNAVAILABLE", ResultSummary: "PRIVATE_SUMMARY_SENTINEL",
 				Usage: runtimecontract.TokenUsage{Completeness: runtimecontract.UsagePartial, TotalTokens: 3, InputTokens: 2, OutputTokens: 1}, ProviderDiagnostic: completionDiagnostic(input)}
-			wantStatus, commits := http.StatusNoContent, 1
+			wantStatus, calls := http.StatusNoContent, 1
 			switch scenario {
 			case "overload", "overload missing", "overload quota", "overload input":
 				payload.SafeErrorCode = runtimecontract.ProviderOverloadedFailureCode
@@ -88,7 +88,7 @@ func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
 				payload.ProviderDiagnostic.Notification, payload.ProviderDiagnostic.NotificationError = "NONE", "NONE"
 				payload.ProviderDiagnostic.TerminalCode = "server_overloaded"
 				if scenario != "overload" {
-					wantStatus, commits = http.StatusBadRequest, 0
+					wantStatus, calls = http.StatusBadRequest, 0
 				}
 				switch scenario {
 				case "overload missing":
@@ -112,36 +112,38 @@ func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
 				if scenario == "workspace" {
 					payload.SafeErrorCode = "RUNTIME_ARTIFACT_INVALID"
 				} else {
-					wantStatus, commits = http.StatusBadRequest, 0
+					wantStatus, calls = http.StatusBadRequest, 0
 				}
 			case "missing":
 				payload.ProviderDiagnostic = nil
 			case "success":
 				payload.Success, payload.SafeErrorCode, payload.ProviderDiagnostic = true, "", nil
-				wantStatus, commits = http.StatusBadRequest, 0
+				wantStatus, calls = http.StatusBadRequest, 0
 			case "unauthorized":
 				ticket = strings.Repeat("0", 64)
-				wantStatus, commits = http.StatusNotFound, 0
+				wantStatus, calls = http.StatusNotFound, 0
 			case "CP error":
 				wantStatus = http.StatusServiceUnavailable
+			case "owner conflict":
+				wantStatus = http.StatusConflict
 			case "input":
 				payload.ProviderDiagnostic.InputDigest = strings.Repeat("f", 64)
-				wantStatus, commits = http.StatusBadRequest, 0
+				wantStatus, calls = http.StatusBadRequest, 0
 			case "execution":
 				payload.ProviderDiagnostic.ExecutionBindingDigest = strings.Repeat("f", 64)
-				wantStatus, commits = http.StatusBadRequest, 0
+				wantStatus, calls = http.StatusBadRequest, 0
 			case "session":
 				payload.ProviderDiagnostic.SessionRef = "ses_foreign"
-				wantStatus, commits = http.StatusBadRequest, 0
+				wantStatus, calls = http.StatusBadRequest, 0
 			case "turn":
 				payload.ProviderDiagnostic.TurnRef = "trn_foreign"
-				wantStatus, commits = http.StatusBadRequest, 0
+				wantStatus, calls = http.StatusBadRequest, 0
 			case "attempt":
 				payload.ProviderDiagnostic.Attempt++
-				wantStatus, commits = http.StatusBadRequest, 0
+				wantStatus, calls = http.StatusBadRequest, 0
 			case "private enum":
 				payload.ProviderDiagnostic.Detail = "PRIVATE_DIAGNOSTIC_SENTINEL"
-				wantStatus, commits = http.StatusBadRequest, 0
+				wantStatus, calls = http.StatusBadRequest, 0
 			}
 			deleted := false
 			kube.PrependReactor("delete", "pods", func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
@@ -159,8 +161,8 @@ func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
 			bindTestExecutionHeaders(request, input, "complete")
 			response := httptest.NewRecorder()
 			server.route(response, request)
-			if response.Code != wantStatus || len(client.requests) != commits {
-				t.Fatalf("status=%d commits=%d", response.Code, len(client.requests))
+			if response.Code != wantStatus || len(client.requests) != calls {
+				t.Fatalf("status=%d calls=%d", response.Code, len(client.requests))
 			}
 			if scenario == "exact" || scenario == "overload" || scenario == "interrupted" || scenario == "workspace" || scenario == "missing" {
 				if !deleted || strings.Count(logs.String(), providerCompletionDiagnosticLog) != 1 {
@@ -175,15 +177,15 @@ func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
 			} else if strings.Contains(logs.String(), providerCompletionDiagnosticLog) {
 				t.Fatal("non-commit or success acquired failure observation")
 			}
-			if (scenario == "CP error" || commits == 0) && deleted {
+			if wantStatus != http.StatusNoContent && deleted {
 				t.Fatal("failed completion changed cleanup behavior")
 			}
 			for _, secret := range []string{"PRIVATE_SUMMARY_SENTINEL", "PRIVATE_OWNER_SENTINEL", "PRIVATE_DIAGNOSTIC_SENTINEL", ticket, input.LeaseFence} {
-				if secret != "" && strings.Contains(logs.String(), secret) {
+				if secret != "" && (strings.Contains(logs.String(), secret) || strings.Contains(response.Body.String(), secret)) {
 					t.Fatal("failure observation disclosed private data")
 				}
 			}
-			if commits == 1 {
+			if calls == 1 {
 				got := client.requests[0]
 				if got.GetMutation().GetIdempotencyKey() != stableKey(input.LeaseRef, "complete") || got.GetLeaseRef() != input.LeaseRef || got.GetFence() != input.LeaseFence || got.GetGeneration() != input.LeaseGeneration {
 					t.Fatal("completion changed the existing owner intent scope")

@@ -34,6 +34,9 @@ const (
 	// failureCompletionMaximumTries caps repeated delivery of one immutable failure-completion request at five calls.
 	// failureCompletionMaximumTries ограничивает повторную доставку одного неизменного запроса завершения с ошибкой пятью вызовами.
 	failureCompletionMaximumTries = 5
+	// failureCompletionConflict reports a rejected intent without disclosing the owner message or request.
+	// failureCompletionConflict сообщает об отклонённом намерении без раскрытия сообщения владельца или запроса.
+	failureCompletionConflict = "runtime failure completion idempotency conflict"
 	// warmReconcileRPCFailure supplies the fixed operation label for sanitized warm-reconciliation RPC failures.
 	// warmReconcileRPCFailure задаёт фиксированную метку операции для очищенных ошибок RPC согласования прогретой среды.
 	warmReconcileRPCFailure = "reconcile system assistant warm runtime"
@@ -869,18 +872,18 @@ func (runtime *runtime) progress(ctx context.Context, input runtimecontract.Runn
 }
 
 // completeFailure builds one stable-idempotency failure request and retries only transient delivery errors within the fixed attempt/delay limits.
-// Success or AlreadyExists follows the existing delete/coordinator-completion path; PermissionDenied requests revoked-turn cleanup, while other unresolved failures keep resources and log a closed diagnostic.
+// Only a successful RPC confirms the intent. PermissionDenied triggers separate revoked-turn cleanup. Other errors preserve resources.
 // Each RPC has an independent budget, but retry waits still honor the supplied base context; cleanup is best effort rather than proof of owner commit or exactly-once delivery.
 // completeFailure строит один запрос ошибки со стабильной идемпотентностью и повторяет только временные ошибки доставки в фиксированных пределах попыток/задержек.
-// Успех или AlreadyExists ведут по существующему пути удаления/завершения координатора; PermissionDenied запрашивает очистку отозванного хода, а прочие неразрешённые ошибки сохраняют ресурсы и фиксируют закрытую диагностику.
+// Только успешный RPC подтверждает намерение. PermissionDenied запускает отдельную очистку отозванного хода. Прочие ошибки сохраняют ресурсы.
 // Каждый RPC имеет независимый бюджет, но ожидание повторов соблюдает переданный базовый контекст; очистка выполняется по возможности и не доказывает фиксацию владельцем или однократную доставку.
 func (runtime *runtime) completeFailure(base context.Context, input runtimecontract.RunnerInput, code, diagnosticCode string) {
 	runtime.deliverFailureCompletion(base, input, code, diagnosticCode, nil)
 }
 
-// deliverFailureCompletion freezes one request and preserves existing retry/owner/cleanup semantics.
+// deliverFailureCompletion retries only the frozen request on transient errors. A conflicting receipt stops delivery without cleanup.
 // Optional init observation changes only the closed summary and post-ACK safe diagnostic log.
-// deliverFailureCompletion закрепляет один запрос и сохраняет retry/owner/cleanup semantics.
+// deliverFailureCompletion повторяет неизменённый запрос только при временных ошибках. Конфликт квитанции останавливает доставку без очистки.
 // Init observation меняет лишь closed summary и безопасный diagnostic log после ACK.
 func (runtime *runtime) deliverFailureCompletion(base context.Context, input runtimecontract.RunnerInput, code, diagnosticCode string, initialization *workload.InitializationObservation) {
 	safeCode := safeRuntimeErrorCode(code)
@@ -896,15 +899,16 @@ func (runtime *runtime) deliverFailureCompletion(base context.Context, input run
 	}
 	request := &controlplanev1.CompleteExecutionRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: stableIdempotency(input.LeaseRef, "failure:"+code)}, LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, Success: false, ResultSummary: summary, SafeErrorCode: safeCode}
 	var err error
-	acknowledged := false
 	for attempt := 0; attempt < failureCompletionMaximumTries; attempt++ {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(base), runtime.config.RequestTimeout)
 		_, err = runtime.control.CompleteExecution(ctx, request)
 		cancel()
-		if err == nil || status.Code(err) == codes.AlreadyExists {
-			acknowledged = err == nil
-			err = nil
+		if err == nil {
 			break
+		}
+		if status.Code(err) == codes.AlreadyExists {
+			runtime.logger.WarnContext(base, failureCompletionConflict)
+			return
 		}
 		if !transientControlPlaneFailure(err) || attempt >= len(runtime.completionRetries) {
 			break
@@ -925,7 +929,7 @@ func (runtime *runtime) deliverFailureCompletion(base context.Context, input run
 		runtime.logger.ErrorContext(base, "complete failed runtime execution failed", "error_class", "control_plane", "diagnostic_code", diagnosticCode)
 		return
 	}
-	if acknowledged && initialization != nil {
+	if initialization != nil {
 		runtime.logInitializationAcknowledgment(base, input, initialization)
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(base), runtime.config.RequestTimeout)

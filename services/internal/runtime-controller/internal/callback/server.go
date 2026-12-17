@@ -688,14 +688,12 @@ func (server *Server) progress(writer http.ResponseWriter, request *http.Request
 	writer.WriteHeader(http.StatusNoContent)
 }
 
-// complete validates completion provenance before a cancellation-independent
-// owner RPC. Nil or AlreadyExists permits local completion and a flushed 204,
-// then bounded resource cleanup; AlreadyExists is not a new diagnostic commit,
-// and cleanup failure is logged without undoing the accepted owner result.
-// complete проверяет provenance до owner RPC независимо от отмены request.
-// Nil либо AlreadyExists допускает локальное завершение и flush 204,
-// затем ограниченную очистку; AlreadyExists не доказывает новый diagnostic
-// commit, а ошибка cleanup логируется без отмены принятого owner result.
+// complete verifies the execution binding and calls the owner under an independent deadline.
+// A matching receipt returns success. Reuse with a different intent returns a conflict
+// without signaling completion or deleting the workload. Flush 204 before accepted cleanup.
+// complete сверяет привязку исполнения и вызывает владельца с независимым сроком.
+// Совпавшая квитанция даёт успех. Повтор ключа с другим намерением возвращает конфликт
+// без сигнала завершения и удаления ресурсов. Ответ 204 отправляется до разрешённой очистки.
 func (server *Server) complete(writer http.ResponseWriter, request *http.Request, leaseRef string) {
 	input, ok := server.authorize(request, leaseRef)
 	if !ok {
@@ -729,7 +727,7 @@ func (server *Server) complete(writer http.ResponseWriter, request *http.Request
 	defer cancel()
 	usage := &controlplanev1.TokenUsage{Completeness: controlplanev1.UsageCompleteness(payload.Usage.Completeness), TotalTokens: payload.Usage.TotalTokens, InputTokens: payload.Usage.InputTokens, CachedInputTokens: payload.Usage.CachedInputTokens, CacheWriteInputTokens: payload.Usage.CacheWriteInputTokens, OutputTokens: payload.Usage.OutputTokens, ReasoningOutputTokens: payload.Usage.ReasoningOutputTokens, ModelContextWindow: payload.Usage.ModelContextWindow}
 	_, err := server.control.Runtime.CompleteExecution(ctx, &controlplanev1.CompleteExecutionRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: stableKey(input.LeaseRef, "complete")}, LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, Success: payload.Success, ResultSummary: payload.ResultSummary, SafeErrorCode: payload.SafeErrorCode, Artifacts: artifacts, Usage: usage, NativeSession: nativeCompletionProto(payload.NativeSession)})
-	if err != nil && status.Code(err) != codes.AlreadyExists {
+	if err != nil {
 		server.logCompletionRejection(ctx, input, completionOwnerRPCStage, completionRPCRejectedReason, status.Code(err))
 		writeControlError(writer, err)
 		return

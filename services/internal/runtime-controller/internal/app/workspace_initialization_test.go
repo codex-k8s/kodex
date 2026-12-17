@@ -31,7 +31,7 @@ func TestInitializationCompletionFreezesSummaryBeforeCleanup(t *testing.T) {
 			input.TurnRef = "trn_fixture123"
 			input.Attempt = 1
 			coordinator := callback.NewCoordinator()
-			coordinator.Register(input)
+			done := coordinator.Register(input)
 			turns := &turnLifecycleStub{}
 			client := &runtimeWorkClientStub{complete: func(attempt int) error {
 				if turns.deletions.Load() != 0 {
@@ -74,9 +74,17 @@ func TestInitializationCompletionFreezesSummaryBeforeCleanup(t *testing.T) {
 			if strings.Contains(log.String(), initializationAcknowledgedMessage) != ack || strings.Contains(log.String(), "PRIVATE_SENTINEL") {
 				t.Fatal("ack log fabricated or raw cause leaked")
 			}
-			if scenario == "unavailable" {
-				if turns.deletions.Load() != 0 {
-					t.Fatal("unconfirmed owner completion deleted resources")
+			if scenario == "already-exists" && (len(client.requests) != 1 || strings.Count(log.String(), failureCompletionConflict) != 1) {
+				t.Fatal("idempotency conflict retried or lost its diagnostic")
+			}
+			if scenario == "unavailable" || scenario == "already-exists" {
+				if turns.deletions.Load() != 0 || turns.stops.Load() != 0 {
+					t.Fatal("unconfirmed owner completion stopped or deleted resources")
+				}
+				select {
+				case <-done:
+					t.Fatal("unconfirmed owner completion closed the coordinator")
+				default:
 				}
 			} else if turns.deletions.Load() != 1 {
 				t.Fatal("existing cleanup boundary changed")

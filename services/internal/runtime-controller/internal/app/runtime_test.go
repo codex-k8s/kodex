@@ -669,3 +669,40 @@ func TestRuntimeStartupProgressReportsOnce(t *testing.T) {
 		t.Fatal("scheduler delay changed authority or duplicated progress")
 	}
 }
+
+// TestTrackStopsDeliveryOnReceiptConflict returns a transient failure followed by a
+// definitive intent conflict. Tracking must release its slot without retrying again,
+// disclosing the upstream error or treating the other receipt as this turn's acknowledgment.
+// TestTrackStopsDeliveryOnReceiptConflict возвращает временную ошибку, затем конфликт
+// намерений. Наблюдатель должен освободить место без дальнейшего повтора, раскрытия
+// исходной ошибки и принятия чужой квитанции за подтверждение этого хода.
+func TestTrackStopsDeliveryOnReceiptConflict(t *testing.T) {
+	input := runtimeTrackingInput()
+	coordinator := callback.NewCoordinator()
+	done := coordinator.Register(input)
+	client := &runtimeWorkClientStub{complete: func(attempt int) error {
+		if attempt == 1 {
+			return status.Error(codes.Unavailable, "PRIVATE_TRANSIENT_SENTINEL")
+		}
+		return status.Error(codes.AlreadyExists, "PRIVATE_CONFLICT_SENTINEL")
+	}}
+	turns := &turnLifecycleStub{observation: workload.TurnPodObservation{State: "FAILED", DiagnosticCode: "ROLE_RUNTIME_EXITED_NONZERO"}}
+	runtime := trackingRuntime(client, turns, coordinator)
+	var logs bytes.Buffer
+	runtime.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	runtime.track(t.Context(), input, done, false, time.Time{}, time.Time{})
+	if client.count() != 2 || !proto.Equal(client.requests[0], client.requests[1]) || len(runtime.capacity) != 0 {
+		t.Fatal("tracker changed intent, retried a conflict or retained capacity")
+	}
+	if turns.deletions.Load() != 0 || turns.stops.Load() != 0 {
+		t.Fatal("conflicting receipt triggered workload cleanup")
+	}
+	select {
+	case <-done:
+		t.Fatal("conflicting receipt signaled local completion")
+	default:
+	}
+	if strings.Count(logs.String(), failureCompletionConflict) != 1 || strings.Contains(logs.String(), "PRIVATE_") || strings.Contains(logs.String(), input.LeaseFence) {
+		t.Fatal("conflict diagnostic missing, repeated or unsafe")
+	}
+}
