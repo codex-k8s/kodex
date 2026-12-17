@@ -2684,6 +2684,10 @@ const ru = {
     chatParticipants: "Участники · {count}",
     chatPrompt: "Напишите сообщение или выберите {mention}сотрудника",
     chatDirectPrompt: "Напишите сообщение…",
+    chatNoMatches: "Совпадений нет",
+    copyReply: "Скопировать ответ в Markdown",
+    replyCopied: "Ответ скопирован",
+    replyCopyFailed: "Не удалось скопировать ответ",
     tokenStatistics: "Статистика токенов",
     delivery: {
       everyone: "Всем участникам · {count}",
@@ -8595,6 +8599,10 @@ const en = {
     chatParticipants: "Participants · {count}",
     chatPrompt: "Write a message or choose {mention}recipient",
     chatDirectPrompt: "Write a message…",
+    chatNoMatches: "No matches",
+    copyReply: "Copy reply as Markdown",
+    replyCopied: "Reply copied",
+    replyCopyFailed: "Could not copy reply",
     tokenStatistics: "Token statistics",
     delivery: {
       everyone: "All participants · {count}",

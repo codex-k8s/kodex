@@ -4,7 +4,6 @@ import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import PromptTargetPreview from "@/features/agents/detail/PromptTargetPreview.vue";
 import type { PromptTarget } from "@/features/agents/detail/prompt-context";
 import {
-  Bell,
   Bot,
   ChevronDown,
   Files,
@@ -1326,86 +1325,62 @@ watch(
                 </div>
               </section>
 
-              <Teleport
-                defer
-                to="#new-run-chat-notifications"
-                :disabled="!chatLaunch"
+              <section
+                v-if="!chatLaunch"
+                class="panel new-run-section new-run-section--notifications"
+                aria-labelledby="new-run-notifications-title"
               >
-                <component
-                  :is="chatLaunch ? 'details' : 'section'"
-                  :open="
-                    chatLaunch && savedNotificationChoiceUnavailable
-                      ? true
-                      : undefined
-                  "
-                  class="panel new-run-section new-run-section--notifications"
-                  aria-labelledby="new-run-notifications-title"
-                >
-                  <summary
-                    v-if="chatLaunch"
-                    id="new-run-notifications-title"
-                    class="new-run-chat__notification-button"
+                <header class="section-heading">
+                  <h2 id="new-run-notifications-title">
+                    {{ $t("runs.notifications") }}
+                  </h2>
+                </header>
+                <div class="new-run-notifications">
+                  <NewRunNotificationChannels
+                    v-if="notificationChannels?.length"
+                    :channels="notificationChannels"
+                    :model-value="selectedNotificationRefs"
+                    :base="notificationBase"
+                    :base-only="notificationBaseOnly"
+                    :disabled="busy"
+                    @update:model-value="selectNotificationChannels"
+                  />
+                  <div
+                    v-else
+                    class="new-run-notifications__status"
+                    role="status"
                   >
-                    <Bell :size="17" aria-hidden="true" />
-                    <span>{{ $t("runs.notifications") }}</span>
-                    <small :title="notificationSummary">{{
-                      notificationSummary
+                    <strong>{{ notificationSummary }}</strong>
+                    <small v-if="notificationDetail">{{
+                      notificationDetail
                     }}</small>
-                    <ChevronDown :size="15" aria-hidden="true" />
-                  </summary>
-                  <header v-else class="section-heading">
-                    <h2 id="new-run-notifications-title">
-                      {{ $t("runs.notifications") }}
-                    </h2>
-                  </header>
-                  <div class="new-run-notifications">
-                    <NewRunNotificationChannels
-                      v-if="notificationChannels?.length"
-                      :channels="notificationChannels"
-                      :model-value="selectedNotificationRefs"
-                      :base="notificationBase"
-                      :base-only="notificationBaseOnly"
-                      :disabled="busy"
-                      :expanded="chatLaunch"
-                      @update:model-value="selectNotificationChannels"
-                    />
-                    <div
-                      v-else
-                      class="new-run-notifications__status"
-                      role="status"
-                    >
-                      <strong>{{ notificationSummary }}</strong>
-                      <small v-if="notificationDetail">{{
-                        notificationDetail
-                      }}</small>
-                    </div>
-                    <RouterLink
-                      v-if="canLaunch"
-                      :to="{
-                        name: 'integrations',
-                        query: { section: 'communications', projectRef },
-                      }"
-                      target="_blank"
-                      rel="noopener"
-                    >
-                      {{ $t("runs.newRun.configureNotifications") }}
-                    </RouterLink>
-                    <button
-                      v-if="
-                        notificationStatus !== 'LOADING' &&
-                        (savedNotificationChoiceUnavailable ||
-                          (notificationStatus === 'UNAVAILABLE' &&
-                            canManageNotifications))
-                      "
-                      class="button"
-                      type="button"
-                      @click="refreshNotificationChannel"
-                    >
-                      {{ $t("vfs.refresh") }}
-                    </button>
                   </div>
-                </component>
-              </Teleport>
+                  <RouterLink
+                    v-if="canLaunch"
+                    :to="{
+                      name: 'integrations',
+                      query: { section: 'communications', projectRef },
+                    }"
+                    target="_blank"
+                    rel="noopener"
+                  >
+                    {{ $t("runs.newRun.configureNotifications") }}
+                  </RouterLink>
+                  <button
+                    v-if="
+                      notificationStatus !== 'LOADING' &&
+                      (savedNotificationChoiceUnavailable ||
+                        (notificationStatus === 'UNAVAILABLE' &&
+                          canManageNotifications))
+                    "
+                    class="button"
+                    type="button"
+                    @click="refreshNotificationChannel"
+                  >
+                    {{ $t("vfs.refresh") }}
+                  </button>
+                </div>
+              </section>
             </div>
 
             <section
@@ -1584,7 +1559,7 @@ watch(
                   </template>
                 </dd>
               </div>
-              <div>
+              <div v-if="!chatLaunch || notificationChannels?.length">
                 <dt>{{ $t("runs.notifications") }}</dt>
                 <dd>{{ notificationSummary }}</dd>
               </div>
@@ -1631,7 +1606,45 @@ watch(
             @keydown="submitChatOnEnter"
           >
             <template #context>
-              <div id="new-run-chat-notifications" />
+              <NewRunNotificationChannels
+                v-if="notificationChannels?.length"
+                :key="launchContext()"
+                :channels="notificationChannels"
+                :model-value="selectedNotificationRefs"
+                :base="notificationBase"
+                :base-only="notificationBaseOnly"
+                :disabled="busy"
+                chat
+                @update:model-value="selectNotificationChannels"
+              >
+                <RouterLink
+                  v-if="canLaunch"
+                  :to="{
+                    name: 'integrations',
+                    query: { section: 'communications', projectRef },
+                  }"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  {{ $t("runs.newRun.configureNotifications") }}
+                </RouterLink>
+              </NewRunNotificationChannels>
+              <div
+                v-else-if="
+                  savedNotificationChoiceUnavailable &&
+                  notificationStatus !== 'LOADING'
+                "
+                role="alert"
+              >
+                {{ $t("runs.newRun.savedNotificationChoiceUnavailable") }}
+                <button
+                  class="button"
+                  type="button"
+                  @click="refreshNotificationChannel"
+                >
+                  {{ $t("vfs.refresh") }}
+                </button>
+              </div>
             </template>
             <template #attachments>
               <div
@@ -1793,42 +1806,9 @@ watch(
   gap: 12px;
   overflow-wrap: anywhere;
 }
-.new-run-layout--chat .section-heading svg,
-.new-run-chat__notification-button svg {
+.new-run-layout--chat .section-heading svg {
   color: var(--accent);
   flex: none;
-}
-.new-run-layout--chat .new-run-section--notifications {
-  display: block;
-  width: fit-content;
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-}
-.new-run-layout--chat .new-run-notifications {
-  max-height: 23dvh;
-  overflow: auto;
-  padding: 6px;
-}
-.new-run-chat__notification-button {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 32px;
-  cursor: pointer;
-  font-size: 0.85rem;
-  font-weight: 600;
-}
-.new-run-chat__notification-button small {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--muted);
-  font-size: 0.81rem;
-  font-weight: 400;
-}
-details[open] > .new-run-chat__notification-button svg:last-child {
-  transform: rotate(180deg);
 }
 .new-run-layout--chat .launch-summary {
   position: static;

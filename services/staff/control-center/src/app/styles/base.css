@@ -566,6 +566,9 @@ p {
   padding-bottom: 0;
   overflow: hidden;
 }
+.app-shell--chat .app-content--run-workspace {
+  padding-top: var(--topbar-height);
+}
 .app-content--run-workspace > .breadcrumbs {
   flex: 0 0 auto;
 }

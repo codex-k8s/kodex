@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Bell } from "@lucide/vue";
+import ChatChoiceDropdown from "@/shared/ui/ChatChoiceDropdown.vue";
 import { useId } from "vue";
 import { useI18n } from "vue-i18n";
 
@@ -8,7 +10,7 @@ const props = defineProps<{
   base: string;
   baseOnly: string;
   disabled?: boolean;
-  expanded?: boolean;
+  chat?: boolean;
 }>();
 const emit = defineEmits<{ "update:modelValue": [refs: string[]] }>();
 const { t } = useI18n();
@@ -25,8 +27,23 @@ function toggle(ref: string, checked: boolean): void {
 </script>
 
 <template>
+  <ChatChoiceDropdown
+    v-if="chat"
+    :label="t('runs.notifications')"
+    :summary="t('runs.notifications') + ' · ' + (modelValue.length || baseOnly)"
+    :options="channels"
+    :model-value="modelValue"
+    :disabled="disabled"
+    @update:model-value="emit('update:modelValue', $event)"
+  >
+    <template #icon><Bell :size="16" aria-hidden="true" /></template>
+    <template #hint
+      ><small>{{ base }}</small></template
+    >
+    <template #footer><slot /></template>
+  </ChatChoiceDropdown>
   <fieldset
-    v-if="channels.length === 1 && channels[0]"
+    v-else-if="channels.length === 1 && channels[0]"
     class="channels"
     :disabled="disabled"
   >
@@ -57,8 +74,8 @@ function toggle(ref: string, checked: boolean): void {
   </fieldset>
   <div v-else-if="channels.length > 1" class="channels">
     <strong>{{ base }}</strong>
-    <component :is="expanded ? 'div' : 'details'" class="channels__select">
-      <summary v-if="!expanded">
+    <details class="channels__select">
+      <summary>
         {{ t("runs.newRun.selectExtraChannels", { count: modelValue.length }) }}
       </summary>
       <fieldset class="channels" :disabled="disabled">
@@ -78,7 +95,7 @@ function toggle(ref: string, checked: boolean): void {
           {{ channel.label }}
         </label>
       </fieldset>
-    </component>
+    </details>
   </div>
 </template>
 
