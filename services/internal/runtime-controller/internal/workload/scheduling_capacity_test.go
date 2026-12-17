@@ -109,3 +109,26 @@ func TestSchedulingOverheadMatchesPublishedPodTemplate(t *testing.T) {
 		t.Fatal("admission overhead differs from published Pod resources")
 	}
 }
+
+// TestSchedulingCapacityReopensAfterPressure checks that the same node is eligible only after its
+// pressure clears and that deleting nodes cannot trigger a new preparation or consume an attempt.
+// TestSchedulingCapacityReopensAfterPressure проверяет возврат той же ноды только после снятия
+// давления и исключение удаляемой ноды до новой подготовки либо расходования попытки.
+func TestSchedulingCapacityReopensAfterPressure(t *testing.T) {
+	node := schedulingNodeFixture("worker")
+	for _, kind := range []corev1.NodeConditionType{corev1.NodeDiskPressure, corev1.NodeMemoryPressure, corev1.NodePIDPressure} {
+		node.Status.Conditions = append(node.Status.Conditions, corev1.NodeCondition{Type: kind, Status: corev1.ConditionTrue})
+		if len(schedulingCapacity([]corev1.Node{node}, nil, "runtime-test", time.Now()).Nodes) != 0 {
+			t.Fatalf("admitted a node with %s", kind)
+		}
+		node.Status.Conditions[len(node.Status.Conditions)-1].Status = corev1.ConditionFalse
+		if len(schedulingCapacity([]corev1.Node{node}, nil, "runtime-test", time.Now()).Nodes) != 1 {
+			t.Fatalf("capacity was not restored after %s", kind)
+		}
+	}
+	now := metav1.Now()
+	node.DeletionTimestamp = &now
+	if len(schedulingCapacity([]corev1.Node{node}, nil, "runtime-test", time.Now()).Nodes) != 0 {
+		t.Fatal("admitted a deleting node")
+	}
+}

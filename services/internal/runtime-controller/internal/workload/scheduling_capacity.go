@@ -56,7 +56,7 @@ func schedulingCapacity(nodes []corev1.Node, pods []corev1.Pod, runtimeNamespace
 	eligible := make([]corev1.Node, 0, len(nodes))
 	index := map[string]int{}
 	for _, node := range nodes {
-		if !schedulingNodeEligible(node) {
+		if !runtimePreparationNodeHealthy(node) {
 			continue
 		}
 		budget := schedulingRequests(node.Status.Allocatable)

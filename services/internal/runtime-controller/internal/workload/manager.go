@@ -1935,7 +1935,8 @@ func (manager *Manager) ObserveTurnPod(ctx context.Context, input runtimecontrac
 		if podReady(pod) {
 			return TurnPodObservation{State: "READY"}, nil
 		}
-		return TurnPodObservation{State: "STARTING"}, nil
+		// В фазе Running соседний контейнер ещё может ждать загрузки образа.
+		fallthrough
 	case corev1.PodPending:
 		return TurnPodObservation{State: "STARTING", DiagnosticCode: podStartupProgress(pod)}, nil
 	default:
