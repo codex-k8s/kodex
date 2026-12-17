@@ -8,16 +8,21 @@ import (
 	"github.com/richardlehane/mscfb"
 )
 
+// maximumDocumentPreviewBytes limits each original sent to an isolated preview renderer.
+// maximumDocumentPreviewBytes ограничивает размер оригинала для изолированного предпросмотра.
 const maximumDocumentPreviewBytes = 16 << 20
 
 // DocumentPreviewAvailable recognizes formats rendered as inert text, tables, or
 // canvas pixels. Only an exact admitted revision may use the preview route.
+// DocumentPreviewAvailable разрешает текстовый, табличный и растровый просмотр
+// только для проверенной версии с известным типом и допустимым размером.
 func DocumentPreviewAvailable(mediaType, state string, size int64) bool {
 	if state != ScanClean || size < 1 || size > maximumDocumentPreviewBytes {
 		return false
 	}
 	switch mediaType {
-	case "application/pdf", "application/msword", "application/vnd.ms-excel",
+	case "application/pdf", "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint",
+		"application/vnd.openxmlformats-officedocument.presentationml.presentation",
 		"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
 		return true
@@ -26,6 +31,8 @@ func DocumentPreviewAvailable(mediaType, state string, size int64) bool {
 	}
 }
 
+// documentVerdict projects preview availability after the format-specific content checks.
+// documentVerdict определяет доступность просмотра после проверки содержимого по формату.
 func documentVerdict(mediaType string, size int64) Verdict {
 	verdict := Verdict{MediaType: mediaType, ScanState: ScanClean, PreviewState: PreviewUnavailable}
 	if DocumentPreviewAvailable(mediaType, ScanClean, size) {
@@ -99,6 +106,8 @@ func inspectLegacyOffice(content io.ReaderAt, size int64, extension string) Verd
 	return documentVerdict(mediaType, size)
 }
 
+// legacyActiveMember blocks executable and encrypted streams before inspecting the main stream.
+// legacyActiveMember блокирует исполняемые и зашифрованные потоки до проверки основного потока.
 func legacyActiveMember(name string) bool {
 	switch name {
 	case "macros", "vba", "_vba_project_cur", "_vba_project", "projectwm", "encryptedpackage", "objectpool", "package", "\x01ole10native":

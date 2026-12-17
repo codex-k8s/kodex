@@ -83,15 +83,48 @@ func TestInspectReaderQuarantinesDeclaredOrNamedActiveContent(t *testing.T) {
 // content-type метаданным и карантин при добавленном VBA элементе.
 func TestInspectOfficeDocumentAndMacro(t *testing.T) {
 	t.Parallel()
-	document := officeArchive(t, false)
+	document := officeArchive(t, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "word", false)
 	verdict := Inspect("proposal.docx", "application/octet-stream", document)
 	if verdict.ScanState != ScanClean || verdict.MediaType != "application/vnd.openxmlformats-officedocument.wordprocessingml.document" {
 		t.Fatalf("unexpected document verdict: %#v", verdict)
 	}
-	macro := officeArchive(t, true)
+	macro := officeArchive(t, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "word", true)
 	verdict = Inspect("proposal.docm", "application/octet-stream", macro)
 	if verdict.ScanState != ScanQuarantined {
 		t.Fatalf("macro archive was not quarantined: %#v", verdict)
+	}
+}
+
+// TestPresentationPreview confines PDF conversion to scanned, bounded PowerPoint revisions.
+// TestPresentationPreview допускает к преобразованию в PDF только проверенные версии PowerPoint в пределах лимита.
+func TestPresentationPreview(t *testing.T) {
+	t.Parallel()
+	// presentation binds the metadata in this synthetic archive to the detected media type.
+	// presentation связывает метаданные тестового архива с ожидаемым типом презентации.
+	const presentation = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+	for _, mediaType := range []string{"application/vnd.ms-powerpoint", presentation} {
+		if !DocumentPreviewAvailable(mediaType, ScanClean, 1) || !DocumentPreviewAvailable(mediaType, ScanClean, maximumDocumentPreviewBytes) {
+			t.Fatalf("valid presentation denied: %s", mediaType)
+		}
+		for _, invalid := range []struct {
+			state string
+			size  int64
+		}{
+			{ScanClean, 0}, {ScanClean, -1}, {ScanClean, maximumDocumentPreviewBytes + 1},
+			{ScanQuarantined, 1}, {ScanFailed, 1}, {"", 1},
+		} {
+			if DocumentPreviewAvailable(mediaType, invalid.state, invalid.size) {
+				t.Fatalf("invalid presentation admitted: %s %+v", mediaType, invalid)
+			}
+		}
+	}
+	clean := Inspect("slides.pptx", "application/octet-stream", officeArchive(t, presentation, "ppt", false))
+	if clean.MediaType != presentation || clean.ScanState != ScanClean || clean.PreviewState != PreviewAvailable {
+		t.Fatalf("unexpected presentation verdict: %+v", clean)
+	}
+	macro := Inspect("slides.pptx", presentation, officeArchive(t, presentation, "ppt", true))
+	if macro.ScanState != ScanQuarantined || macro.PreviewState != PreviewBlocked {
+		t.Fatalf("presentation with macros admitted: %+v", macro)
 	}
 }
 
@@ -99,7 +132,7 @@ func TestInspectOfficeDocumentAndMacro(t *testing.T) {
 // optional macro-named member for inspection tests.
 // officeArchive создаёт минимальный синтетический Office-подобный ZIP с content-type метаданными и
 // необязательным элементом с macro именем для тестов inspection.
-func officeArchive(t *testing.T, macro bool) []byte {
+func officeArchive(t *testing.T, mediaType, folder string, macro bool) []byte {
 	t.Helper()
 	var buffer bytes.Buffer
 	writer := zip.NewWriter(&buffer)
@@ -107,9 +140,9 @@ func officeArchive(t *testing.T, macro bool) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = part.Write([]byte(`<Types><Override ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`))
+	_, _ = part.Write([]byte(`<Types><Override ContentType="` + mediaType + `.main+xml"/></Types>`))
 	if macro {
-		part, err = writer.Create("word/vbaProject.bin")
+		part, err = writer.Create(folder + "/vbaProject.bin")
 		if err != nil {
 			t.Fatal(err)
 		}
