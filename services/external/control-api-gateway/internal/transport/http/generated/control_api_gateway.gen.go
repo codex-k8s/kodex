@@ -10426,6 +10426,27 @@ func (e RuntimeWebAccessRuleProtocol) Valid() bool {
 	}
 }
 
+// Defines values for RuntimeWorkspaceCommandsMode.
+const (
+	CORPORATE RuntimeWorkspaceCommandsMode = "CORPORATE"
+	DENYLIST  RuntimeWorkspaceCommandsMode = "DENYLIST"
+	YOLO      RuntimeWorkspaceCommandsMode = "YOLO"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeWorkspaceCommandsMode enum.
+func (e RuntimeWorkspaceCommandsMode) Valid() bool {
+	switch e {
+	case CORPORATE:
+		return true
+	case DENYLIST:
+		return true
+	case YOLO:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SSHIdentitySetupPolicy.
 const (
 	INITIATORREQUIRED SSHIdentitySetupPolicy = "INITIATOR_REQUIRED"
@@ -20651,24 +20672,30 @@ type RuntimeNetworkProtocol string
 
 // RuntimeResourcePolicy defines model for RuntimeResourcePolicy.
 type RuntimeResourcePolicy struct {
-	CpuLimitMilli              int64                   `json:"cpuLimitMilli"`
-	CpuRequestMilli            int64                   `json:"cpuRequestMilli"`
-	EphemeralStorageLimitMib   int64                   `json:"ephemeralStorageLimitMib"`
-	EphemeralStorageRequestMib int64                   `json:"ephemeralStorageRequestMib"`
-	MemoryLimitMib             int64                   `json:"memoryLimitMib"`
-	MemoryRequestMib           int64                   `json:"memoryRequestMib"`
-	WorkspaceLimits            *RuntimeWorkspaceLimits `json:"workspaceLimits,omitempty"`
+	CpuLimitMilli              int64 `json:"cpuLimitMilli"`
+	CpuRequestMilli            int64 `json:"cpuRequestMilli"`
+	EphemeralStorageLimitMib   int64 `json:"ephemeralStorageLimitMib"`
+	EphemeralStorageRequestMib int64 `json:"ephemeralStorageRequestMib"`
+	MemoryLimitMib             int64 `json:"memoryLimitMib"`
+	MemoryRequestMib           int64 `json:"memoryRequestMib"`
+
+	// WorkspaceCommands В проектной рабочей области OpenCode отсутствие настройки сохраняет список выбранных программ. Ограничения относятся только к прямому запуску.
+	WorkspaceCommands *RuntimeWorkspaceCommands `json:"workspaceCommands,omitempty"`
+	WorkspaceLimits   *RuntimeWorkspaceLimits   `json:"workspaceLimits,omitempty"`
 }
 
 // RuntimeResourcePolicyInput Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
 type RuntimeResourcePolicyInput struct {
-	CpuLimitMilli              *int64                  `json:"cpuLimitMilli,omitempty"`
-	CpuRequestMilli            *int64                  `json:"cpuRequestMilli,omitempty"`
-	EphemeralStorageLimitMib   *int64                  `json:"ephemeralStorageLimitMib,omitempty"`
-	EphemeralStorageRequestMib *int64                  `json:"ephemeralStorageRequestMib,omitempty"`
-	MemoryLimitMib             *int64                  `json:"memoryLimitMib,omitempty"`
-	MemoryRequestMib           *int64                  `json:"memoryRequestMib,omitempty"`
-	WorkspaceLimits            *RuntimeWorkspaceLimits `json:"workspaceLimits,omitempty"`
+	CpuLimitMilli              *int64 `json:"cpuLimitMilli,omitempty"`
+	CpuRequestMilli            *int64 `json:"cpuRequestMilli,omitempty"`
+	EphemeralStorageLimitMib   *int64 `json:"ephemeralStorageLimitMib,omitempty"`
+	EphemeralStorageRequestMib *int64 `json:"ephemeralStorageRequestMib,omitempty"`
+	MemoryLimitMib             *int64 `json:"memoryLimitMib,omitempty"`
+	MemoryRequestMib           *int64 `json:"memoryRequestMib,omitempty"`
+
+	// WorkspaceCommands В проектной рабочей области OpenCode отсутствие настройки сохраняет список выбранных программ. Ограничения относятся только к прямому запуску.
+	WorkspaceCommands *RuntimeWorkspaceCommands `json:"workspaceCommands,omitempty"`
+	WorkspaceLimits   *RuntimeWorkspaceLimits   `json:"workspaceLimits,omitempty"`
 }
 
 // RuntimeResourceScopeKind defines model for RuntimeResourceScopeKind.
@@ -20979,6 +21006,16 @@ type RuntimeWebAccessRulePort int32
 
 // RuntimeWebAccessRuleProtocol defines model for RuntimeWebAccessRule.Protocol.
 type RuntimeWebAccessRuleProtocol string
+
+// RuntimeWorkspaceCommands В проектной рабочей области OpenCode отсутствие настройки сохраняет список выбранных программ. Ограничения относятся только к прямому запуску.
+type RuntimeWorkspaceCommands struct {
+	// DeniedCommands Непустой список запрещённых имён для DENYLIST. Для остальных режимов список пуст или отсутствует.
+	DeniedCommands *[]string                    `json:"deniedCommands,omitempty"`
+	Mode           RuntimeWorkspaceCommandsMode `json:"mode"`
+}
+
+// RuntimeWorkspaceCommandsMode defines model for RuntimeWorkspaceCommands.Mode.
+type RuntimeWorkspaceCommandsMode string
 
 // RuntimeWorkspaceLimits defines model for RuntimeWorkspaceLimits.
 type RuntimeWorkspaceLimits struct {

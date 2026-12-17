@@ -2507,6 +2507,23 @@
           "minimum": 256,
           "maximum": 102400
         },
+        "workspace_commands": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": {
+            "mode": { "enum": ["CORPORATE", "YOLO", "DENYLIST"] },
+            "denied_commands": {
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 128,
+              "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$" }
+            }
+          },
+          "if": { "properties": { "mode": { "const": "DENYLIST" } } },
+          "then": { "required": ["denied_commands"], "properties": { "denied_commands": { "minItems": 1 } } },
+          "else": { "properties": { "denied_commands": { "maxItems": 0 } } }
+        },
         "workspace_limits": {
           "type": "object",
           "additionalProperties": false,

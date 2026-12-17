@@ -15073,6 +15073,7 @@ components:
           ephemeralStorageLimitMib,
         ]
       properties:
+        workspaceCommands: { $ref: "#/components/schemas/RuntimeWorkspaceCommands" }
         workspaceLimits: { $ref: "#/components/schemas/RuntimeWorkspaceLimits" }
         cpuRequestMilli:
           { type: integer, format: int64, minimum: 100, maximum: 8000 }
@@ -15086,6 +15087,19 @@ components:
           { type: integer, format: int64, minimum: 256, maximum: 20480 }
         ephemeralStorageLimitMib:
           { type: integer, format: int64, minimum: 256, maximum: 102400 }
+    RuntimeWorkspaceCommands:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      description: В проектной рабочей области OpenCode отсутствие настройки сохраняет список выбранных программ. Ограничения относятся только к прямому запуску.
+      properties:
+        mode: { type: string, enum: [CORPORATE, YOLO, DENYLIST] }
+        deniedCommands:
+          type: array
+          description: Непустой список запрещённых имён для DENYLIST. Для остальных режимов список пуст или отсутствует.
+          maxItems: 128
+          uniqueItems: true
+          items: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$" }
     RuntimeWorkspaceLimits:
       type: object
       additionalProperties: false
@@ -15099,6 +15113,7 @@ components:
       additionalProperties: false
       description: Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
       properties:
+        workspaceCommands: { $ref: "#/components/schemas/RuntimeWorkspaceCommands" }
         workspaceLimits: { $ref: "#/components/schemas/RuntimeWorkspaceLimits" }
         cpuRequestMilli:
           { type: integer, format: int64, minimum: 100, maximum: 8000 }

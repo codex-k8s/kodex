@@ -1898,6 +1898,7 @@ export type RuntimeWebAccess = {
 export type RuntimeKubernetesAccessKind = 'NONE';
 
 export type RuntimeResourcePolicy = {
+    workspaceCommands?: RuntimeWorkspaceCommands;
     workspaceLimits?: RuntimeWorkspaceLimits;
     cpuRequestMilli: number;
     cpuLimitMilli: number;
@@ -1905,6 +1906,17 @@ export type RuntimeResourcePolicy = {
     memoryLimitMib: number;
     ephemeralStorageRequestMib: number;
     ephemeralStorageLimitMib: number;
+};
+
+/**
+ * В проектной рабочей области OpenCode отсутствие настройки сохраняет список выбранных программ. Ограничения относятся только к прямому запуску.
+ */
+export type RuntimeWorkspaceCommands = {
+    mode: 'CORPORATE' | 'YOLO' | 'DENYLIST';
+    /**
+     * Непустой список запрещённых имён для DENYLIST. Для остальных режимов список пуст или отсутствует.
+     */
+    deniedCommands?: Array<string>;
 };
 
 export type RuntimeWorkspaceLimits = {
@@ -1916,6 +1928,7 @@ export type RuntimeWorkspaceLimits = {
  * Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
  */
 export type RuntimeResourcePolicyInput = {
+    workspaceCommands?: RuntimeWorkspaceCommands;
     workspaceLimits?: RuntimeWorkspaceLimits;
     cpuRequestMilli?: number;
     cpuLimitMilli?: number;
