@@ -66,7 +66,7 @@ export function requireIdle(state, now = Date.now()) {
 }
 
 // Конфигурационная фаза сохраняет прежнюю policy и опубликованные привязки.
-export function preparePolicy(policy, parameters, catalog, runnerDigest, authorityIssuerImage, nodeReadbackImage, target, admissionImages = {}, buildKitImage) {
+export function preparePolicy(policy, parameters, catalog, runnerDigest, authorityIssuerImage, nodeReadbackImage, target, admissionImages = {}, buildKitImage, baseDockerfile) {
   [policy, parameters, catalog].forEach(resource => requireStaging(resource, target));
   requireValue(policy.kind === "ConfigMap" && policy.immutable === true && policy.metadata.labels["kodex.dev/owner-intent"] === "true" &&
     parameters.kind === "ImageAdmissionPolicyParameters" && parameters.metadata.name === policy.metadata.name &&
@@ -110,7 +110,16 @@ export function preparePolicy(policy, parameters, catalog, runnerDigest, authori
   const bases = nextCatalog.environments.filter((item) => item.key === "standard");
   requireValue(bases.length === 1 && bases[0].available === true && bases[0].baseImageReference === data.trustedRoleBaseRepository &&
     bases[0].baseImageDigest === policy.data.trustedRoleBaseDigest, "CATALOG_BASE_BINDING_INVALID");
-  if (runnerChange) delete bases[0].baseDockerfile;
+  if (baseDockerfile !== undefined) {
+    requireValue(runnerChange && baseDockerfile?.imageDigest === runnerDigest &&
+      ["full-runtime", "local-runtime"].includes(baseDockerfile.target) &&
+      /^[a-f0-9]{40}$/.test(baseDockerfile.sourceRevision) &&
+      typeof baseDockerfile.dockerfile === "string" && baseDockerfile.dockerfile.length > 0 &&
+      Buffer.byteLength(baseDockerfile.dockerfile) < 110000 &&
+      createHash("sha256").update(baseDockerfile.dockerfile).digest("hex") === baseDockerfile.dockerfileSha256,
+      "RUNNER_BASE_SOURCE_MISMATCH");
+    bases[0].baseDockerfile = baseDockerfile;
+  } else if (runnerChange) delete bases[0].baseDockerfile;
   bases[0].baseImageDigest = runnerDigest;
   const catalogData = runnerDigest === policy.data.trustedRoleBaseDigest ? {...catalog.data} : { "catalog.json": `${JSON.stringify(nextCatalog, null, 2)}\n` };
   const catalogName = runnerDigest === policy.data.trustedRoleBaseDigest ? catalog.metadata.name : `kodex-role-environments-${fingerprint(catalogData).slice(0, 32)}`;

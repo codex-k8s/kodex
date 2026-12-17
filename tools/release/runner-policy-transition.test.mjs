@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fingerprint } from "./scoped-release.mjs";
@@ -689,4 +690,20 @@ test("authority issuer update preserves runner, worker image, catalog and old re
  }
  const controller=deployment("image-admission-controller");controller.spec.template.spec.containers[0].env.push({name:"IMAGE_ADMISSION_CONTROLLER_PAUSE_NEW_RUNS",value:"false"});
  assert.equal(planDeployment(controller,bundle,"reader",readerImage).next.template.spec.containers[0].env.find(e=>e.name==="IMAGE_ADMISSION_CONTROLLER_PAUSE_NEW_RUNS").value,"true");
+});
+
+test("При смене базы сохраняется только исходник новой подтверждённой сборки", () => {
+  const f = fixtures(), before = structuredClone(f);
+  const dockerfile = "FROM scratch AS full-runtime\n";
+  const recipe = { imageDigest: newDigest, sourceRevision: "1".repeat(40), target: "full-runtime",
+    dockerfile, dockerfileSha256: createHash("sha256").update(dockerfile).digest("hex") };
+  const build = value => preparePolicy(f.policy, f.parameters, f.catalog, newDigest, undefined,
+    `pull.kodex.works/kodex/agent-runner@${newDigest}`, undefined, {}, undefined, value);
+  const next = build(recipe).resources[2];
+  assert.deepEqual(JSON.parse(next.data["catalog.json"]).environments[0].baseDockerfile, recipe);
+  assert.notEqual(next.metadata.name, prepared().resources[2].metadata.name);
+  for (const change of [{imageDigest: oldDigest}, {dockerfile: "FROM other"}, {sourceRevision: "main"}, {target: "foreign"}]) {
+    assert.throws(() => build({...recipe, ...change}), /RUNNER_BASE_SOURCE_MISMATCH/);
+  }
+  assert.deepEqual(f, before);
 });

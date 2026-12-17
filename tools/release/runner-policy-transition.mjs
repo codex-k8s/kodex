@@ -85,11 +85,22 @@ function main(args) {
   while (args.length) {
     const key = args.shift();
     if (key === "--k3s-sudo") { requireValue(!options[key], "INVALID_ARGUMENTS"); options[key] = true; continue; }
-    requireValue(["--portable-target", "--kubeconfig", "--context", "--authority-issuer-image", "--node-readback-image", "--runner-digest", "--reader-image", "--admission-job-image", "--admission-tools-image", "--buildkit-image", "--role-image-builder-image", "--bundle", "--phase", "--output", "--plan", "--evidence", "--confirm", "--failed-plan", "--failed-evidence", "--incident"].includes(key) && !Object.hasOwn(options, key) && args.length, "INVALID_ARGUMENTS");
+    requireValue(["--portable-target", "--kubeconfig", "--context", "--authority-issuer-image", "--node-readback-image", "--runner-digest", "--runner-source-pin", "--reader-image", "--admission-job-image", "--admission-tools-image", "--buildkit-image", "--role-image-builder-image", "--bundle", "--phase", "--output", "--plan", "--evidence", "--confirm", "--failed-plan", "--failed-evidence", "--incident"].includes(key) && !Object.hasOwn(options, key) && args.length, "INVALID_ARGUMENTS");
     options[key] = args.shift();
   }
   requireValue(command === "prepare" || (!Object.hasOwn(options, "--admission-job-image") &&
     !Object.hasOwn(options, "--admission-tools-image")), "ADMISSION_IMAGES_REQUIRE_PREPARE");
+  // Сверяем локальную квитанцию при каждом чтении. Сам bundle не подтверждает происхождение исходника.
+  const runnerSource = digest => {
+    const pin = options["--runner-source-pin"];
+    if (pin === undefined) return undefined;
+    requireValue(pin.startsWith("/") && /^sha256:[0-9a-f]{64}$/.test(digest), "INVALID_RUNNER_SOURCE_PIN");
+    const recipe = JSON.parse(execFileSync("python3", ["-B", fileURLToPath(new URL("./role-base-source.py", import.meta.url)),
+      "--source-root", fileURLToPath(new URL("../../", import.meta.url)), "--local-pin", pin,
+      "--image-digest", digest], { encoding: "utf8", timeout: 15000 }));
+    requireValue(recipe.baseDockerfile?.imageDigest === digest, "INVALID_RUNNER_SOURCE_PIN");
+    return recipe.baseDockerfile;
+  };
   const buildKitImage = options["--buildkit-image"], roleBuilderImage = options["--role-image-builder-image"];
   requireValue((buildKitImage === undefined && roleBuilderImage === undefined) ||
     (command === "prepare" && buildKitImage && roleBuilderImage), "BUILDKIT_IMAGES_REQUIRE_PREPARE");
@@ -166,7 +177,7 @@ function main(args) {
     const bundle = preparePolicy(previousPolicy, get("imageadmissionpolicyparameters", oldName), get("configmap", catalogs[0].configMap.name),
       options["--runner-digest"], options["--authority-issuer-image"], options["--node-readback-image"], portableTarget, {
         toolsImage: options["--admission-tools-image"], admissionImage: options["--admission-job-image"],
-      }, buildKitImage);
+      }, buildKitImage, runnerSource(options["--runner-digest"]));
     if (buildKitImage) {
       bundle.buildKit = prepareBuildKitUpgrade(previousPolicy, bundle, get("deployment", buildKitDeploymentName),
         get("deployment", "role-image-builder"), buildKitImage, roleBuilderImage, get("configmap", builderRuntimeConfigName), portableTarget);
@@ -188,7 +199,7 @@ function main(args) {
     get("configmap", bundle.previous.catalogName), bundle.resources[0].data.trustedRoleBaseDigest,
     nextPolicy.authorityIssuerImage !== previousPolicy.data.authorityIssuerImage ? nextPolicy.authorityIssuerImage : undefined,
     nextPolicy.nodeReadbackImage !== previousPolicy.data.nodeReadbackImage ? nextPolicy.nodeReadbackImage : undefined,
-    portableTarget, admissionImages, bundle.buildKit?.daemon?.image);
+    portableTarget, admissionImages, bundle.buildKit?.daemon?.image, runnerSource(nextPolicy.trustedRoleBaseDigest));
   if (bundle.buildKit) {
     requireValue(bundle.buildKit.previousBuilderSHA256 === previousPolicy.data.builderSHA256, "BUILDKIT_PREDECESSOR_POLICY_CHANGED");
     recomputed.buildKit = bundle.buildKit;
