@@ -1933,6 +1933,71 @@ describe("RunTranscript: компактная работа", () => {
     return renderToString(app);
   }
 
+  it("один отказ допуска для сотрудника, корня и запуска виден один раз в чате и целиком в отладке", async () => {
+    const summary = "Изменились необходимые разрешения";
+    const failure: Partial<RunActivityItem> = {
+      summary,
+      state: "FAILED",
+      messageKind: "STATE",
+      eventType: "NODE_STATE_CHANGED",
+      graphFailure: { runRef: execution.runRef, version: 4 },
+      executionSafeErrorCode: "RUNTIME_INPUT_INVALID",
+    };
+    const root = progress("root", {
+      ...failure,
+      execution: { ...execution, nodeRef: "nod_root" },
+      executionNodeType: "ROOT_PROCESS",
+    });
+    const agent = progress("agent", {
+      ...failure,
+      executionNodeType: "AGENT_EXECUTION",
+      actor: "Сотрудник",
+    });
+    const run = progress("run", {
+      ...failure,
+      eventType: "RUN_STATE_CHANGED",
+      historical: true,
+      execution: undefined,
+      executionSafeErrorCode: undefined,
+    });
+    const render = async (items: RunActivityItem[], debug = false) =>
+      renderToString(
+        createSSRApp({
+          render: () =>
+            h(RunTranscript, {
+              items,
+              conversation: true,
+              debug,
+              chronological: true,
+            }),
+        }).use(i18n),
+      );
+    const items = [root, agent, run];
+    const html = await render(items);
+    expect(html.split(summary)).toHaveLength(2);
+    expect(html).toContain("Сотрудник");
+    expect(
+      (await render(items, true)).match(/class="run-activity-item__content"/g),
+    ).toHaveLength(3);
+    expect((await render([agent, root])).split(summary)).toHaveLength(2);
+    expect((await render([run])).split(summary)).toHaveLength(2);
+    for (const other of [
+      { ...run, graphFailure: { runRef: "run_other", version: 4 } },
+      { ...run, graphFailure: { runRef: execution.runRef, version: 5 } },
+      { ...root, execution: { ...execution, attempt: 2 } },
+      { ...root, executionSafeErrorCode: undefined },
+      {
+        ...agent,
+        id: "another",
+        execution: { ...execution, nodeRef: "nod_another" },
+      },
+    ])
+      expect((await render([agent, other])).split(summary)).toHaveLength(3);
+    expect(
+      await render([agent, { ...run, summary: "Сбой соединения" }]),
+    ).toContain("Сбой соединения");
+  });
+
   it("убирает верхнюю подсказку только при видимом индикаторе того же запуска", async () => {
     const text = "Исполнитель готовит рабочую область.";
     const item = progress("workspace", {

@@ -22,6 +22,7 @@ export type PresentedRunEvent = RunEvent & {
 };
 
 export interface RunActivityItem {
+  graphFailure?: { runRef: string; version: number };
   modelMeasurement?: RunEvent["modelMeasurement"];
   modelCostEstimate?: RunEvent["modelCostEstimate"];
   id: string;
@@ -105,6 +106,52 @@ const chatServiceTools = new Set([
   "get_execution_snapshot",
   "get_workspace_policy",
 ]);
+
+// Один отказ до начала исполнения закрывает узел, корень и запуск.
+// Скрываем только сводки того же отказа при наличии карточки исполнителя.
+export function distinctChatFailures<T extends RunActivityItem>(
+  items: T[],
+): T[] {
+  const runs = new Set<string>();
+  const attempts = new Set<string>();
+  const runKey = (item: T) =>
+    JSON.stringify([
+      item.graphFailure?.runRef,
+      item.graphFailure?.version,
+      item.summary,
+    ]);
+  const attemptKey = (item: T) =>
+    JSON.stringify([
+      runKey(item),
+      item.execution?.sessionRef,
+      item.execution?.turnRef,
+      item.execution?.attempt,
+      item.executionSafeErrorCode,
+    ]);
+  for (const item of items) {
+    if (
+      item.graphFailure &&
+      item.summary &&
+      item.execution &&
+      item.executionNodeType === "AGENT_EXECUTION" &&
+      item.executionSafeErrorCode === "RUNTIME_INPUT_INVALID" &&
+      item.execution.runRef === item.graphFailure.runRef
+    ) {
+      runs.add(runKey(item));
+      attempts.add(attemptKey(item));
+    }
+  }
+  if (!runs.size) return items;
+  return items.filter((item) => {
+    if (!item.graphFailure) return true;
+    if (item.eventType === "RUN_STATE_CHANGED") return !runs.has(runKey(item));
+    return (
+      item.executionNodeType !== "ROOT_PROCESS" ||
+      item.execution?.runRef !== item.graphFailure.runRef ||
+      !attempts.has(attemptKey(item))
+    );
+  });
+}
 
 export function ordinaryChatItem(item: RunActivityItem): boolean {
   if (item.modelMeasurement) return false;
@@ -532,6 +579,27 @@ export function buildRunTranscriptItems(
       revision,
       historical: !scope,
       eventType: event.type,
+      graphFailure:
+        event.runState === "FAILED" &&
+        event.messageKind === "STATE" &&
+        event.run.ref === event.runRef &&
+        Number.isSafeInteger(event.run.version) &&
+        event.run.version >= 1 &&
+        !event.message &&
+        !event.toolCall &&
+        !event.gateRef &&
+        !event.artifactRef &&
+        !event.artifact &&
+        !event.gate &&
+        !event.progress &&
+        ((event.type === "RUN_STATE_CHANGED" &&
+          !event.nodeRef &&
+          !event.execution) ||
+          (event.type === "NODE_STATE_CHANGED" &&
+            event.nodeState === "FAILED" &&
+            executionNodeBound))
+          ? { runRef: event.runRef, version: event.run.version }
+          : undefined,
       preparationKey:
         !event.message &&
         !tool &&

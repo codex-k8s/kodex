@@ -50,6 +50,7 @@ import {
   isTranscriptNearBottom,
   isUnboundRunCancellation,
   ordinaryChatItem,
+  distinctChatFailures,
   presentRunTranscriptItems,
   type RunActivityItem,
   type RunChatReadingPosition,
@@ -153,7 +154,7 @@ const activeItemId = computed(() =>
     : props.activeItemId,
 );
 const displayItems = computed(() => {
-  const entries = presentRunTranscriptItems(
+  const visible = presentRunTranscriptItems(
     props.items.filter((item) => !item.modelMeasurement),
     activeItemId.value,
     props.closedExecutionKeys,
@@ -163,6 +164,10 @@ const displayItems = computed(() => {
       props.debug ||
       ((ordinaryChatItem(item) || item.working) && !isServiceArtifact(item)),
   );
+  const entries =
+    props.conversation && !props.debug
+      ? distinctChatFailures(visible)
+      : visible;
   const folders =
     props.conversation && !props.debug
       ? groupResultFolders(entries, props.artifactProjectRef)
