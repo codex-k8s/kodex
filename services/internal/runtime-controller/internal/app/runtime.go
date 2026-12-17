@@ -545,7 +545,8 @@ func (runtime *runtime) track(parent context.Context, input runtimecontract.Runn
 	terminalInitializationKey := ""
 	var terminalInitialization *workload.InitializationObservation
 	progress, cancelProgress := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
-	_ = runtime.progress(progress, input, "WORKLOAD_STARTING")
+	startupPhase := "WORKLOAD_STARTING"
+	_ = runtime.progress(progress, input, startupPhase)
 	cancelProgress()
 	for {
 		select {
@@ -599,6 +600,19 @@ func (runtime *runtime) track(parent context.Context, input runtimecontract.Runn
 			request, cancelRequest := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
 			observation, err := runtime.turns.ObserveTurnPod(request, input, warmExecution)
 			cancelRequest()
+			if err == nil && observation.State == "STARTING" && startupExpired != nil {
+				phase := observation.DiagnosticCode
+				if phase == "" {
+					phase = "WORKLOAD_STARTING"
+				}
+				if phase != startupPhase {
+					progress, cancelProgress := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
+					if runtime.progress(progress, input, phase) == nil {
+						startupPhase = phase
+					}
+					cancelProgress()
+				}
+			}
 			if err == nil && observation.State == "READY" && startupExpired != nil {
 				startup.Stop()
 				startupExpired = nil

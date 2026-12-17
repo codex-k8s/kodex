@@ -433,6 +433,7 @@ func toolCapabilityMatches(tool, capability string, integration, configurationAs
 // values; до claim output выполняются свежие eligibility и materialization.
 type claimableExecution struct {
 	schedulingFits, schedulingPossible bool
+	preparationFits, schedulingBlocked bool
 	schedulingSummary                  string
 	workMessagePump, staleDefaultImage bool
 
@@ -594,7 +595,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			&candidate.rawEnvironmentValues, &candidate.rawSecretProjections, &candidate.rawEnvironmentTools,
 			&candidate.managedWorkspace, &candidate.rawResourcePolicy, &candidate.rawVolumePolicy, &candidate.rawNetworkPolicy, &candidate.rawKubernetesAccessProfile,
 			&candidate.resourcesDigest, &candidate.volumesDigest, &candidate.networkDigest, &candidate.rbacDigest,
-			&candidate.schedulingFits, &candidate.schedulingPossible, &candidate.schedulingSummary, &candidate.workMessagePump); err != nil {
+			&candidate.schedulingFits, &candidate.schedulingPossible, &candidate.schedulingSummary, &candidate.preparationFits, &candidate.schedulingBlocked, &candidate.workMessagePump); err != nil {
 			return commandOutcome{}, fmt.Errorf("scan claimable execution: %v: %w", err, errs.ErrUnavailable)
 		}
 		claimable = append(claimable, candidate)
@@ -643,11 +644,14 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		if failedRoots[candidate.rootRunID] {
 			continue
 		}
-		if !candidate.schedulingFits {
+		// Временный Pod может занять последнее место, пока загружается образ.
+		// Продлеваем только подготовку. Для аренды всегда нужна полная ёмкость.
+		probeOnly := payload.ImagePreparationSupported && payload.ImagePreparationScheduling && candidate.preparationFits &&
+			(payload.ImagePreparation == nil || payload.ImagePreparation.Failure != "")
+		if !candidate.schedulingFits && !probeOnly {
 			reason := candidate.schedulingSummary
 			queueReason := "WAITING_RESOURCES"
 			if !candidate.schedulingPossible {
-
 				queueReason = "REQUEST_EXCEEDS_CAPACITY"
 			}
 			var changed bool
@@ -1106,7 +1110,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 					return commandOutcome{}, nil
 				}
 				if decision.waiting {
-					changed, err := repository.recordRuntimeImagePreparationWaiting(ctx, tx, scope, candidate)
+					changed, err := repository.recordRuntimeImagePreparationWaiting(ctx, tx, scope, candidate, decision.schedulingBlocked)
 					if err != nil {
 						return commandOutcome{}, err
 					}
@@ -1118,6 +1122,9 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 					return commandOutcome{}, nil
 				}
 				preparedImages = decision.observed
+			}
+			if !candidate.schedulingFits {
+				return commandOutcome{}, errs.ErrUnavailable
 			}
 			// Pending workspace preparation commits without a lease. Arm clocks only
 			// on the path that commits the revision and lease together.

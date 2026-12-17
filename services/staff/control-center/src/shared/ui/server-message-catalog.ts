@@ -6,6 +6,22 @@ import {
 
 // Закрытый реестр безопасных сообщений владельца состояния: ru, en.
 export const serverTokenTranslations = {
+  RUNTIME_WAITING_SCHEDULER: [
+    "В очереди. Планировщик пока не смог разместить задачу. Следующая проверка пройдёт автоматически.",
+    "Queued. The scheduler could not place the task yet. The next check is automatic.",
+  ],
+  WORKLOAD_WAITING_SCHEDULER: [
+    "Исполнитель ожидает места на подходящем узле.",
+    "Waiting for placement on an eligible node.",
+  ],
+  WORKLOAD_WAITING_REGISTRY: [
+    "Исполнитель ожидает загрузки образа из реестра.",
+    "Waiting for the runtime image to download from the registry.",
+  ],
+  WORKLOAD_PREPARING_WORKSPACE: [
+    "Исполнитель готовит рабочую область.",
+    "The runtime is preparing the workspace.",
+  ],
   RUNTIME_WAITING_NODES: [
     "В очереди пока нет доступных вычислительных узлов. Запуск начнётся автоматически.",
     "Queued until a compute node becomes available. Execution will start automatically.",

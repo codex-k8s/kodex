@@ -3424,6 +3424,8 @@ const (
 	RuntimeImagePreparationFailure_RUNTIME_IMAGE_PREPARATION_FAILURE_NODE_CHANGED          RuntimeImagePreparationFailure = 3
 	RuntimeImagePreparationFailure_RUNTIME_IMAGE_PREPARATION_FAILURE_DEADLINE_EXCEEDED     RuntimeImagePreparationFailure = 4
 	RuntimeImagePreparationFailure_RUNTIME_IMAGE_PREPARATION_FAILURE_WORKSPACE_UNAVAILABLE RuntimeImagePreparationFailure = 5
+	// Временная нехватка ресурсов до назначения Pod. Выполнение не начато.
+	RuntimeImagePreparationFailure_RUNTIME_IMAGE_PREPARATION_FAILURE_SCHEDULING_BLOCKED RuntimeImagePreparationFailure = 6
 )
 
 // Enum value maps for RuntimeImagePreparationFailure.
@@ -3435,6 +3437,7 @@ var (
 		3: "RUNTIME_IMAGE_PREPARATION_FAILURE_NODE_CHANGED",
 		4: "RUNTIME_IMAGE_PREPARATION_FAILURE_DEADLINE_EXCEEDED",
 		5: "RUNTIME_IMAGE_PREPARATION_FAILURE_WORKSPACE_UNAVAILABLE",
+		6: "RUNTIME_IMAGE_PREPARATION_FAILURE_SCHEDULING_BLOCKED",
 	}
 	RuntimeImagePreparationFailure_value = map[string]int32{
 		"RUNTIME_IMAGE_PREPARATION_FAILURE_UNSPECIFIED":           0,
@@ -3443,6 +3446,7 @@ var (
 		"RUNTIME_IMAGE_PREPARATION_FAILURE_NODE_CHANGED":          3,
 		"RUNTIME_IMAGE_PREPARATION_FAILURE_DEADLINE_EXCEEDED":     4,
 		"RUNTIME_IMAGE_PREPARATION_FAILURE_WORKSPACE_UNAVAILABLE": 5,
+		"RUNTIME_IMAGE_PREPARATION_FAILURE_SCHEDULING_BLOCKED":    6,
 	}
 )
 
@@ -42614,8 +42618,10 @@ type ClaimExecutionRequest struct {
 	ImagePreparationFence       string                              `protobuf:"bytes,6,opt,name=image_preparation_fence,json=imagePreparationFence,proto3" json:"image_preparation_fence,omitempty"`
 	// Контроллер передаёт ссылку прежней подготовки для подтверждения её отмены или замены.
 	PreviousImagePreparationRef string `protobuf:"bytes,7,opt,name=previous_image_preparation_ref,json=previousImagePreparationRef,proto3" json:"previous_image_preparation_ref,omitempty"`
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	// Контроллер различает отсутствие размещения и отказ при загрузке.
+	ImagePreparationScheduling bool `protobuf:"varint,8,opt,name=image_preparation_scheduling,json=imagePreparationScheduling,proto3" json:"image_preparation_scheduling,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *ClaimExecutionRequest) Reset() {
@@ -42695,6 +42701,13 @@ func (x *ClaimExecutionRequest) GetPreviousImagePreparationRef() string {
 		return x.PreviousImagePreparationRef
 	}
 	return ""
+}
+
+func (x *ClaimExecutionRequest) GetImagePreparationScheduling() bool {
+	if x != nil {
+		return x.ImagePreparationScheduling
+	}
+	return false
 }
 
 type ClaimedExecution struct {
@@ -42935,8 +42948,10 @@ type RuntimeImagePreparation struct {
 	InputDigest                 string                 `protobuf:"bytes,19,opt,name=input_digest,json=inputDigest,proto3" json:"input_digest,omitempty"`
 	Profile                     string                 `protobuf:"bytes,20,opt,name=profile,proto3" json:"profile,omitempty"`
 	ImagePreparationSeconds     int64                  `protobuf:"varint,21,opt,name=image_preparation_seconds,json=imagePreparationSeconds,proto3" json:"image_preparation_seconds,omitempty"`
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	// Остаток при выдаче проверки до назначения Pod. Ноль означает старый профиль.
+	ActiveBudgetSeconds int64 `protobuf:"varint,22,opt,name=active_budget_seconds,json=activeBudgetSeconds,proto3" json:"active_budget_seconds,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *RuntimeImagePreparation) Reset() {
@@ -43112,6 +43127,13 @@ func (x *RuntimeImagePreparation) GetProfile() string {
 func (x *RuntimeImagePreparation) GetImagePreparationSeconds() int64 {
 	if x != nil {
 		return x.ImagePreparationSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeImagePreparation) GetActiveBudgetSeconds() int64 {
+	if x != nil {
+		return x.ActiveBudgetSeconds
 	}
 	return 0
 }
@@ -104026,7 +104048,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\vobserved_at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"observedAt\x12:\n" +
 	"\x05nodes\x18\x02 \x03(\v2$.controlplane.v1.RuntimeNodeCapacityR\x05nodes\x12@\n" +
-	"\boverhead\x18\x03 \x01(\v2$.controlplane.v1.RuntimeNodeCapacityR\boverhead\"\xed\x03\n" +
+	"\boverhead\x18\x03 \x01(\v2$.controlplane.v1.RuntimeNodeCapacityR\boverhead\"\xaf\x04\n" +
 	"\x15ClaimExecutionRequest\x12+\n" +
 	"\x11workload_instance\x18\x01 \x01(\tR\x10workloadInstance\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x05R\x05limit\x12[\n" +
@@ -104034,7 +104056,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x1bimage_preparation_supported\x18\x04 \x01(\bR\x19imagePreparationSupported\x12w\n" +
 	"\x1dimage_preparation_observation\x18\x05 \x01(\v23.controlplane.v1.RuntimeImagePreparationObservationR\x1bimagePreparationObservation\x126\n" +
 	"\x17image_preparation_fence\x18\x06 \x01(\tR\x15imagePreparationFence\x12C\n" +
-	"\x1eprevious_image_preparation_ref\x18\a \x01(\tR\x1bpreviousImagePreparationRef\"\xd2\x02\n" +
+	"\x1eprevious_image_preparation_ref\x18\a \x01(\tR\x1bpreviousImagePreparationRef\x12@\n" +
+	"\x1cimage_preparation_scheduling\x18\b \x01(\bR\x1aimagePreparationScheduling\"\xd2\x02\n" +
 	"\x10ClaimedExecution\x12&\n" +
 	"\x03run\x18\x01 \x01(\v2\x14.controlplane.v1.RunR\x03run\x12,\n" +
 	"\x04node\x18\x02 \x01(\v2\x18.controlplane.v1.RunNodeR\x04node\x12D\n" +
@@ -104052,7 +104075,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\"previous_image_preparation_retired\x18\x05 \x01(\bR\x1fpreviousImagePreparationRetired\"G\n" +
 	"\x0fRuntimeImagePin\x12\x1c\n" +
 	"\treference\x18\x01 \x01(\tR\treference\x12\x16\n" +
-	"\x06digest\x18\x02 \x01(\tR\x06digest\"\xfe\x06\n" +
+	"\x06digest\x18\x02 \x01(\tR\x06digest\"\xb2\a\n" +
 	"\x17RuntimeImagePreparation\x12\x19\n" +
 	"\btask_ref\x18\x01 \x01(\tR\ataskRef\x12!\n" +
 	"\ftask_attempt\x18\x02 \x01(\x05R\vtaskAttempt\x12+\n" +
@@ -104080,7 +104103,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x1crole_runtime_contract_sha256\x18\x12 \x01(\tR\x19roleRuntimeContractSha256\x12!\n" +
 	"\finput_digest\x18\x13 \x01(\tR\vinputDigest\x12\x18\n" +
 	"\aprofile\x18\x14 \x01(\tR\aprofile\x12:\n" +
-	"\x19image_preparation_seconds\x18\x15 \x01(\x03R\x17imagePreparationSeconds\"\xcf\x03\n" +
+	"\x19image_preparation_seconds\x18\x15 \x01(\x03R\x17imagePreparationSeconds\x122\n" +
+	"\x15active_budget_seconds\x18\x16 \x01(\x03R\x13activeBudgetSeconds\"\xcf\x03\n" +
 	"\"RuntimeImagePreparationObservation\x12\x19\n" +
 	"\btask_ref\x18\x01 \x01(\tR\ataskRef\x12!\n" +
 	"\ftask_attempt\x18\x02 \x01(\x05R\vtaskAttempt\x12!\n" +
@@ -109627,14 +109651,15 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	")RUNTIME_WORKSPACE_DENIAL_REASON_READ_ONLY\x10\x01\x122\n" +
 	".RUNTIME_WORKSPACE_DENIAL_REASON_QUOTA_EXCEEDED\x10\x02\x12:\n" +
 	"6RUNTIME_WORKSPACE_DENIAL_REASON_PATH_OUTSIDE_WORKSPACE\x10\x03\x124\n" +
-	"0RUNTIME_WORKSPACE_DENIAL_REASON_RUNTIME_IO_ERROR\x10\x04*\xef\x02\n" +
+	"0RUNTIME_WORKSPACE_DENIAL_REASON_RUNTIME_IO_ERROR\x10\x04*\xa9\x03\n" +
 	"\x1eRuntimeImagePreparationFailure\x121\n" +
 	"-RUNTIME_IMAGE_PREPARATION_FAILURE_UNSPECIFIED\x10\x00\x12:\n" +
 	"6RUNTIME_IMAGE_PREPARATION_FAILURE_REGISTRY_UNAVAILABLE\x10\x01\x124\n" +
 	"0RUNTIME_IMAGE_PREPARATION_FAILURE_IMAGE_REJECTED\x10\x02\x122\n" +
 	".RUNTIME_IMAGE_PREPARATION_FAILURE_NODE_CHANGED\x10\x03\x127\n" +
 	"3RUNTIME_IMAGE_PREPARATION_FAILURE_DEADLINE_EXCEEDED\x10\x04\x12;\n" +
-	"7RUNTIME_IMAGE_PREPARATION_FAILURE_WORKSPACE_UNAVAILABLE\x10\x05*\xd8\x02\n" +
+	"7RUNTIME_IMAGE_PREPARATION_FAILURE_WORKSPACE_UNAVAILABLE\x10\x05\x128\n" +
+	"4RUNTIME_IMAGE_PREPARATION_FAILURE_SCHEDULING_BLOCKED\x10\x06*\xd8\x02\n" +
 	" RuntimeWorkspaceObservationPhase\x123\n" +
 	"/RUNTIME_WORKSPACE_OBSERVATION_PHASE_UNSPECIFIED\x10\x00\x12,\n" +
 	"(RUNTIME_WORKSPACE_OBSERVATION_PHASE_BIND\x10\x01\x121\n" +

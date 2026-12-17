@@ -193,6 +193,9 @@ func (manager *Manager) ReconcileRuntimeImagePreparation(ctx context.Context, wo
 	actual, err := pods.Get(ctx, desired.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) && now.Unix() < work.DeadlineUnix {
 		_, err := pods.Create(ctx, desired, metav1.CreateOptions{})
+		if work.ActiveBudgetSeconds > 0 && apierrors.IsForbidden(err) && strings.HasPrefix(err.Error(), "pods "+strconv.Quote(desired.Name)+" is forbidden: exceeded quota: ") {
+			return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationSchedulingBlocked), nil
+		}
 		if apierrors.IsForbidden(err) || apierrors.IsInvalid(err) {
 			return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationImageRejected), nil
 		}
@@ -212,6 +215,9 @@ func (manager *Manager) ReconcileRuntimeImagePreparation(ctx context.Context, wo
 	}
 	if actual.DeletionTimestamp != nil {
 		return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationNodeChanged), nil
+	}
+	if work.ActiveBudgetSeconds > 0 && unscheduledPod(actual) {
+		return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationSchedulingBlocked), nil
 	}
 	observedAt := time.Now()
 	if actual.Spec.NodeName != "" {

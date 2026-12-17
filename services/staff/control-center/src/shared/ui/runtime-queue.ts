@@ -1,31 +1,72 @@
 import type { Run, RunNode } from "@/shared/api/generated/openapi/types.gen";
 
-const resourceReasons = new Set([
-  "i18n:RUNTIME_WAITING_NODES",
-  "i18n:RUNTIME_WAITING_CPU",
-  "i18n:RUNTIME_WAITING_MEMORY",
-  "i18n:RUNTIME_WAITING_DISK",
-  "i18n:RUNTIME_WAITING_SLOTS",
+import { serverTokenTranslations } from "./server-message-catalog";
+
+// HTTP возвращает перевод, а событие может содержать исходный ключ.
+function stageMessages(
+  keys: readonly (keyof typeof serverTokenTranslations)[],
+) {
+  const codes = new Map<string, string>();
+  for (const key of keys) {
+    const code = "i18n:" + key;
+    codes.set(code, code);
+    for (const text of serverTokenTranslations[key]) codes.set(text, code);
+  }
+  return codes;
+}
+const resourceReasons = stageMessages([
+  "RUNTIME_WAITING_NODES",
+  "RUNTIME_WAITING_CPU",
+  "RUNTIME_WAITING_MEMORY",
+  "RUNTIME_WAITING_DISK",
+  "RUNTIME_WAITING_SLOTS",
+  "RUNTIME_WAITING_SCHEDULER",
 ]);
+const startupPhases = stageMessages([
+  "WORKLOAD_WAITING_SCHEDULER",
+  "WORKLOAD_WAITING_REGISTRY",
+  "WORKLOAD_PREPARING_WORKSPACE",
+]);
+type PhaseNode = Pick<RunNode, "type" | "state" | "progressSummary">;
+function currentPhase(
+  nodes: readonly PhaseNode[] | undefined,
+  state: RunNode["state"],
+  messages: ReadonlyMap<string, string>,
+) {
+  for (const node of nodes ?? []) {
+    if (
+      node.type !== "AGENT_EXECUTION" ||
+      node.state !== state ||
+      !node.progressSummary
+    )
+      continue;
+    const phase = messages.get(node.progressSummary);
+    if (phase) return phase;
+  }
+  return undefined;
+}
+
+export function runtimeStartupMessage(
+  run?: Pick<Run, "state">,
+  nodes?: readonly PhaseNode[],
+): string | undefined {
+  return run?.state === "RUNNING"
+    ? currentPhase(nodes, "RUNNING", startupPhases)
+    : undefined;
+}
 
 // Только server-owned queueReason управляет сообщением, текст модели не меняет статус.
 export function runtimeQueueMessage(
   run?: Pick<Run, "state" | "queueReason">,
-  nodes?: readonly Pick<RunNode, "type" | "state" | "progressSummary">[],
+  nodes?: readonly PhaseNode[],
 ): string | undefined {
   if (!run || run.state !== "QUEUED") return undefined;
   switch (run.queueReason) {
     case "WAITING_RESOURCES":
-      for (const node of nodes ?? []) {
-        if (
-          node.type === "AGENT_EXECUTION" &&
-          node.state === "QUEUED" &&
-          node.progressSummary &&
-          resourceReasons.has(node.progressSummary)
-        )
-          return node.progressSummary;
-      }
-      return "i18n:RUNTIME_WAITING_CAPACITY";
+      return (
+        currentPhase(nodes, "QUEUED", resourceReasons) ??
+        "i18n:RUNTIME_WAITING_CAPACITY"
+      );
     case "REQUEST_EXCEEDS_CAPACITY":
       return "i18n:RUNTIME_REQUEST_EXCEEDS_CAPACITY";
     case "PREPARING_IMAGES":

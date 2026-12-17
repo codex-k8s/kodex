@@ -66,12 +66,13 @@ type runtimeImagePreparationRow struct {
 // runtimeImagePreparationDecision carries either pending physical work, a handoff, or a terminal closed failure.
 // runtimeImagePreparationDecision передаёт ожидающую физическую работу, передачу на выполнение либо закрытую конечную ошибку.
 type runtimeImagePreparationDecision struct {
-	work        *runtimecontract.RuntimeImagePreparationWork
-	fence       string
-	observed    *runtimecontract.RuntimeImagePreparationObservation
-	failureCode string
-	waiting     bool
-	expiresAt   time.Time
+	work              *runtimecontract.RuntimeImagePreparationWork
+	fence             string
+	observed          *runtimecontract.RuntimeImagePreparationObservation
+	failureCode       string
+	waiting           bool
+	schedulingBlocked bool
+	expiresAt         time.Time
 }
 
 // runtimeImagePreparationCandidate pins executable identity and dependencies while the ordinary claim path rechecks authority.
@@ -219,6 +220,7 @@ func (repository *Repository) decideRuntimeImagePreparation(
 		attempt, deadline = row.attempt, row.deadline
 	}
 	if row.state == "OPEN" {
+		next.ActiveBudgetSeconds = row.work.ActiveBudgetSeconds
 		next.TaskRef, next.TaskAttempt, next.DeadlineUnix = row.ref, row.attempt, row.deadline.Unix()
 		next.InputDigest, err = next.Digest()
 		if err != nil {
@@ -230,6 +232,13 @@ func (repository *Repository) decideRuntimeImagePreparation(
 			observed.TaskRef == row.ref && observed.TaskAttempt == row.attempt && observed.InputDigest == row.work.InputDigest &&
 			subtle.ConstantTimeCompare([]byte(digestBytes([]byte(input.ImagePreparationFence))), []byte(row.fenceSHA256)) == 1 &&
 			observed.ObservedAtUnix <= now.Unix() && now.Sub(time.Unix(observed.ObservedAtUnix, 0)) <= runtimecontract.RuntimeImagePreparationMaximumAge
+		if matches && deadline.After(now) && reported && observed.Failure == runtimecontract.RuntimeImagePreparationSchedulingBlocked {
+			if !input.ImagePreparationScheduling || row.work.ActiveBudgetSeconds == 0 || input.PreviousImagePreparationRef != row.ref {
+				return pending, errs.ErrInvalid
+			}
+			pending.schedulingBlocked = true
+			return pending, nil
+		}
 		if matches && deadline.After(now) && reported && observed.Failure == "" && observed.RuntimeImagePreparationReceipt.Matches(row.work) {
 			if err := closeRuntimeImagePreparation(ctx, tx, current, candidate, row.ref, "HANDOFF", observed); err != nil {
 				return pending, err
@@ -237,7 +246,7 @@ func (repository *Repository) decideRuntimeImagePreparation(
 			return runtimeImagePreparationDecision{observed: observed}, nil
 		}
 		failure := ""
-		if reported {
+		if reported && observed.Failure != runtimecontract.RuntimeImagePreparationSchedulingBlocked {
 			failure = observed.Failure
 		}
 		if !deadline.After(now) && failure == "" {
@@ -274,8 +283,11 @@ func (repository *Repository) decideRuntimeImagePreparation(
 		// Исходная проверка отозвана вместе с барьером. Новый Pod получает
 		// собственную идентичность и только остаток активного времени.
 		remaining := min(row.deadline.Sub(row.updatedAt), budget)
+		if candidate.schedulingBlocked && row.work.ActiveBudgetSeconds > 0 {
+			remaining = min(time.Duration(row.work.ActiveBudgetSeconds)*time.Second, budget)
+		}
 		if row.executionGeneration != candidate.generation || row.executionAttempt != candidate.attempt ||
-			remaining <= 0 || remaining > budget || row.claimExpiresAt.Valid || row.workload != "" || row.fenceSHA256 != "" {
+			remaining <= 0 || row.claimExpiresAt.Valid || row.workload != "" || row.fenceSHA256 != "" {
 			return pending, errs.ErrUnavailable
 		}
 		deadline = now.Add(remaining).Truncate(time.Second)
@@ -291,6 +303,10 @@ func (repository *Repository) decideRuntimeImagePreparation(
 		return pending, errs.ErrUnavailable
 	}
 	next.TaskAttempt, next.DeadlineUnix = attempt, deadline.Unix()
+	next.ActiveBudgetSeconds = 0
+	if input.ImagePreparationScheduling {
+		next.ActiveBudgetSeconds = min(int64(budget/time.Second), deadline.Unix()-now.Unix())
+	}
 	next.InputDigest, err = next.Digest()
 	if err != nil {
 		return pending, errs.ErrConflict
@@ -336,13 +352,16 @@ func issueRuntimeImagePreparation(ctx context.Context, tx pgx.Tx, current scope,
 
 // recordRuntimeImagePreparationWaiting publishes a queue change only when the owner-visible reason changes.
 // recordRuntimeImagePreparationWaiting публикует изменение очереди только при новой видимой причине.
-func (repository *Repository) recordRuntimeImagePreparationWaiting(ctx context.Context, tx pgx.Tx, current scope, candidate claimableExecution) (bool, error) {
-	const summary = "i18n:RUNTIME_PREPARING_IMAGES"
+func (repository *Repository) recordRuntimeImagePreparationWaiting(ctx context.Context, tx pgx.Tx, current scope, candidate claimableExecution, blocked bool) (bool, error) {
+	summary, reason := "i18n:RUNTIME_PREPARING_IMAGES", "PREPARING_IMAGES"
+	if blocked {
+		summary, reason = "i18n:RUNTIME_WAITING_SCHEDULER", "WAITING_RESOURCES"
+	}
 	var changed bool
 	var runState string
 	if err := tx.QueryRow(ctx, queryRuntimeCapacityWait, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "node_id": candidate.nodeID,
-		"reason": summary, "queue_reason": "PREPARING_IMAGES",
+		"reason": summary, "queue_reason": reason,
 	}).Scan(&changed, &runState); err != nil {
 		return false, errs.ErrUnavailable
 	}

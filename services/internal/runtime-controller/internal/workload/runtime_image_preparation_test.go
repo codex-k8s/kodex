@@ -1,13 +1,20 @@
 package workload
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/libs/go/runtimepolicywire"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 // imagePreparationFixture supplies distinct synthetic role and relay images tied to the controller contract.
@@ -160,5 +167,48 @@ func TestObserveRuntimeImagePreparationRejectsStaleAndPartialProof(t *testing.T)
 				t.Fatal("accepted a partial or changed preparation receipt")
 			}
 		})
+	}
+}
+
+// TestRuntimeImagePreparationSchedulingSignal distinguishes an exact scheduling delay, quota refusal and permanent rejection.
+// TestRuntimeImagePreparationSchedulingSignal различает ожидание размещения точного Pod, отказ по квоте и постоянный отказ.
+func TestRuntimeImagePreparationSchedulingSignal(t *testing.T) {
+	manager, work := imagePreparationFixture(t)
+	now := time.Now()
+	work.DeadlineUnix = now.Add(90 * time.Second).Unix()
+	work.ActiveBudgetSeconds = 90
+	digest, err := work.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work.InputDigest = digest
+	roundtrip, ok := runtimepolicywire.ImagePreparationFromProto(runtimepolicywire.ImagePreparationToProto(work))
+	if !ok || roundtrip != work {
+		t.Fatal("preparation budget changed in transit")
+	}
+	desired, err := manager.runtimeImagePreparationPod(work, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	desired.Status = corev1.PodStatus{Phase: corev1.PodPending, Conditions: []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable, Message: "synthetic internal details"}}}
+	manager.client = fake.NewSimpleClientset(desired)
+	result, err := manager.ReconcileRuntimeImagePreparation(t.Context(), work, now)
+	if err != nil || result == nil || result.Failure != runtimecontract.RuntimeImagePreparationSchedulingBlocked {
+		t.Fatal("scheduler refusal did not pause the unassigned preparation", err)
+	}
+	report, valid := runtimepolicywire.ImagePreparationObservationFromProto(runtimepolicywire.ImagePreparationObservationToProto(*result))
+	if !valid || report != *result {
+		t.Fatal("scheduler report changed in transit")
+	}
+	for cause, want := range map[string]string{"exceeded quota: synthetic": runtimecontract.RuntimeImagePreparationSchedulingBlocked, "rejected by admission": runtimecontract.RuntimeImagePreparationImageRejected} {
+		client := fake.NewSimpleClientset()
+		client.PrependReactor("create", "pods", func(ktesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, desired.Name, errors.New(cause))
+		})
+		manager.client = client
+		result, err = manager.ReconcileRuntimeImagePreparation(t.Context(), work, now)
+		if err != nil || result == nil || result.Failure != want {
+			t.Fatal("quota and permanent refusal were not distinguished", want, err)
+		}
 	}
 }

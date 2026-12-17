@@ -1,3 +1,11 @@
+RUNTIME_WAITING_SCHEDULER:
+  other: "В очереди. Планировщик пока не смог разместить задачу. Следующая проверка пройдёт автоматически."
+WORKLOAD_WAITING_SCHEDULER:
+  other: "Исполнитель ожидает места на подходящем узле."
+WORKLOAD_WAITING_REGISTRY:
+  other: "Исполнитель ожидает загрузки образа из реестра."
+WORKLOAD_PREPARING_WORKSPACE:
+  other: "Исполнитель готовит рабочую область."
 RUNTIME_WAITING_NODES:
   other: "В очереди пока нет доступных вычислительных узлов. Запуск начнётся автоматически."
 RUNTIME_WAITING_CPU:

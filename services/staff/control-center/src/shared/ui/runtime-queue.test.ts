@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { runtimeQueueMessage } from "./runtime-queue";
+import { serverTokenTranslations } from "./server-message-catalog";
+import { runtimeQueueMessage, runtimeStartupMessage } from "./runtime-queue";
 
 describe("серверная ресурсная очередь", () => {
   it("показывает ожидание и слишком большой запрос по отдельной причине владельца", () => {
@@ -47,6 +48,33 @@ describe("серверная ресурсная очередь", () => {
       ).toBe("i18n:RUNTIME_PREPARING_IMAGES");
     },
   );
+  it("учитывает перевод HTTP и отличает действующую аренду от очереди", () => {
+    const run = { state: "QUEUED", queueReason: "WAITING_RESOURCES" } as const;
+    for (const text of serverTokenTranslations.RUNTIME_WAITING_SCHEDULER) {
+      const node = {
+        type: "AGENT_EXECUTION",
+        state: "QUEUED",
+        progressSummary: text,
+      } as const;
+      expect(runtimeQueueMessage(run, [node])).toBe(
+        "i18n:RUNTIME_WAITING_SCHEDULER",
+      );
+      expect(runtimeStartupMessage(run, [node])).toBeUndefined();
+    }
+    for (const text of serverTokenTranslations.WORKLOAD_WAITING_SCHEDULER) {
+      const node = {
+        type: "AGENT_EXECUTION",
+        state: "RUNNING",
+        progressSummary: text,
+      } as const;
+      expect(runtimeStartupMessage({ state: "RUNNING" }, [node])).toBe(
+        "i18n:WORKLOAD_WAITING_SCHEDULER",
+      );
+      expect(
+        runtimeStartupMessage({ state: "FAILED" }, [node]),
+      ).toBeUndefined();
+    }
+  });
   it("не выдаёт обычный запуск или завершение за ожидание", () => {
     expect(runtimeQueueMessage({ state: "RUNNING" })).toBeUndefined();
     expect(

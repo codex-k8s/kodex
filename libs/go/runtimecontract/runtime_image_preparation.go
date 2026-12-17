@@ -32,6 +32,9 @@ const (
 	// RuntimeImagePreparationDeadlineExceeded records expiry of the preparation window.
 	// RuntimeImagePreparationDeadlineExceeded обозначает истечение окна подготовки.
 	RuntimeImagePreparationDeadlineExceeded = "DEADLINE_EXCEEDED"
+	// RuntimeImagePreparationSchedulingBlocked denotes a temporary scheduler rejection before any container ran.
+	// RuntimeImagePreparationSchedulingBlocked обозначает временный отказ до запуска контейнеров.
+	RuntimeImagePreparationSchedulingBlocked = "SCHEDULING_BLOCKED"
 	// RuntimeImagePreparationWorkspaceUnavailable records a missing exact volume placement.
 	// RuntimeImagePreparationWorkspaceUnavailable обозначает отсутствие точного размещения тома.
 	RuntimeImagePreparationWorkspaceUnavailable = "WORKSPACE_UNAVAILABLE"
@@ -65,6 +68,7 @@ func ValidRuntimeImagePreparationTaskRef(ref string) bool {
 // RuntimeImagePreparationWork freezes a queued execution candidate without a provider session, runtime input or credential.
 // RuntimeImagePreparationWork фиксирует кандидата в очереди без сессии провайдера, входа выполнения и учётных данных.
 type RuntimeImagePreparationWork struct {
+	ActiveBudgetSeconds         int64                        `json:"active_budget_seconds,omitempty"`
 	ImagePreparationSeconds     int64                        `json:"image_preparation_seconds,omitempty"`
 	Profile                     string                       `json:"profile"`
 	TaskRef                     string                       `json:"task_ref"`
@@ -89,6 +93,7 @@ type RuntimeImagePreparationWork struct {
 // Digest закрепляет неизменяемую попытку, её кандидата, целевые образы и дедлайн.
 func (work RuntimeImagePreparationWork) Digest() (string, error) {
 	if work.Profile != RuntimeImagePreparationProfile ||
+		work.ActiveBudgetSeconds < 0 || work.ActiveBudgetSeconds > 1800 ||
 		work.ImagePreparationSeconds != 0 && !ValidResourceTimeouts(&work.ImagePreparationSeconds, nil, nil) ||
 		!ValidRuntimeImagePreparationTaskRef(work.TaskRef) ||
 		work.TaskAttempt < 1 || work.TaskAttempt > RuntimeImagePreparationMaximumAttempts || work.ExecutionAttempt < 1 ||
@@ -155,7 +160,7 @@ func (observation RuntimeImagePreparationObservation) Valid() bool {
 			len(observation.NodeName) <= 253 && runtimeImagePreparationNodePattern.MatchString(observation.NodeName) &&
 			validPinnedImage(observation.RoleImage.Reference, observation.RoleImage.Digest) &&
 			validPinnedImage(observation.RelayImage.Reference, observation.RelayImage.Digest)
-	case RuntimeImagePreparationRegistryUnavailable, RuntimeImagePreparationImageRejected,
+	case RuntimeImagePreparationSchedulingBlocked, RuntimeImagePreparationRegistryUnavailable, RuntimeImagePreparationImageRejected,
 		RuntimeImagePreparationNodeChanged, RuntimeImagePreparationDeadlineExceeded, RuntimeImagePreparationWorkspaceUnavailable:
 		return observation.PodUID == "" && observation.NodeUID == "" && observation.NodeName == "" &&
 			observation.RoleImage == (RuntimeImagePreparationImage{}) && observation.RelayImage == (RuntimeImagePreparationImage{})

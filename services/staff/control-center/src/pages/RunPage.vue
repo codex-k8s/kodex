@@ -129,7 +129,10 @@ import PageFrame from "@/shared/ui/PageFrame.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
-import { runtimeQueueMessage } from "@/shared/ui/runtime-queue";
+import {
+  runtimeQueueMessage,
+  runtimeStartupMessage,
+} from "@/shared/ui/runtime-queue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 const verifiedBundleManifests = ref<Record<string, number>>({});
 function requiresBundleManifest(gate: OwnerGate): boolean {
@@ -620,22 +623,25 @@ const chatState = computed(() => {
     ? "OUTCOME_NEEDS_ATTENTION"
     : state;
 });
-const chatQueueMessage = computed(() =>
-  safeRuntimeText(
-    runtimeQueueMessage(
-      actionRun.value,
-      fullChat.value
-        ? chatHeader.value?.execution?.graph.nodes
-        : graph.value?.nodes,
-    ),
-  ),
+const actionNodes = computed(() =>
+  fullChat.value
+    ? chatHeader.value?.execution?.graph.nodes
+    : graph.value?.nodes,
 );
-const failedDiagnosticNodes = computed(() => {
-  const source = fullChat.value
-    ? chatHeader.value?.execution?.graph
-    : graph.value;
-  return (source?.nodes ?? []).filter((node) => node.state === "FAILED");
-});
+const chatQueueMessage = computed(() =>
+  safeRuntimeText(runtimeQueueMessage(actionRun.value, actionNodes.value)),
+);
+const launchNotice = computed(() =>
+  fullChat.value
+    ? (chatQueueMessage.value ??
+      safeRuntimeText(
+        runtimeStartupMessage(actionRun.value, actionNodes.value),
+      ))
+    : undefined,
+);
+const failedDiagnosticNodes = computed(() =>
+  (actionNodes.value ?? []).filter((node) => node.state === "FAILED"),
+);
 function delegateDiagnostics(): void {
   if (!actionRun.value || failedDiagnosticNodes.value.length === 0) return;
   requestAssistantRunDebug(actionRun.value, failedDiagnosticNodes.value);
@@ -2489,6 +2495,9 @@ onBeforeUnmount(() => {
     >
       <div v-if="run && sessionGraph" class="run-page-body">
         <div class="run-notices" aria-live="polite">
+          <div v-if="launchNotice" class="runtime-launch-notice" role="status">
+            {{ launchNotice }}
+          </div>
           <div
             v-if="
               fullChat &&
@@ -3359,6 +3368,12 @@ onBeforeUnmount(() => {
 }
 .run-page :deep(.page-header) {
   flex: 0 0 auto;
+}
+.runtime-launch-notice {
+  padding: 6px 12px;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 .run-page-body {
   position: relative;

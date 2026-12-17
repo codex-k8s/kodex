@@ -1,3 +1,11 @@
+RUNTIME_WAITING_SCHEDULER:
+  other: "Queued. The scheduler could not place the task yet. The next check is automatic."
+WORKLOAD_WAITING_SCHEDULER:
+  other: "Waiting for placement on an eligible node."
+WORKLOAD_WAITING_REGISTRY:
+  other: "Waiting for the runtime image to download from the registry."
+WORKLOAD_PREPARING_WORKSPACE:
+  other: "The runtime is preparing the workspace."
 RUNTIME_WAITING_NODES:
   other: "Queued until a compute node becomes available. Execution will start automatically."
 RUNTIME_WAITING_CPU:

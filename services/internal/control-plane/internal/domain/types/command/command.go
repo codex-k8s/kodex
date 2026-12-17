@@ -1661,6 +1661,7 @@ type LeaseInput struct {
 	SchedulingCapacity                *RuntimeSchedulingCapacity
 	ImagePreparation                  *runtimecontract.RuntimeImagePreparationObservation
 	ImagePreparationSupported         bool
+	ImagePreparationScheduling        bool
 	ImagePreparationFence             string
 	PreviousImagePreparationRef       string
 	Financial                         *entity.ProviderFinancialSummary

@@ -182,7 +182,7 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	}
 	claim := func(key, instance, fence string, observation *runtimecontract.RuntimeImagePreparationObservation) command.Result {
 		payload := command.LeaseInput{WorkloadInstance: instance, Limit: 1,
-			ImagePreparationSupported: true, ImagePreparation: observation, ImagePreparationFence: fence}
+			ImagePreparationSupported: true, ImagePreparationScheduling: true, ImagePreparation: observation, ImagePreparationFence: fence}
 		if observation != nil {
 			payload.PreviousImagePreparationRef = observation.TaskRef
 		}
@@ -391,6 +391,60 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	if err != nil || unchanged.Version != read.Version || !replayed.PreviousImagePreparationRetired || len(replayed.RuntimeItems) != 0 {
 		t.Fatal("late image receipt changed the terminal run or created execution authority")
 	}
+
+	schedulerRun := launch("scheduler-blocked")
+	schedulerOffer := claim("scheduler-offer", primary, "", nil)
+	if schedulerOffer.ImagePreparation == nil || schedulerOffer.ImagePreparation.ActiveBudgetSeconds != budget {
+		t.Fatal("missing scheduler-aware offer")
+	}
+	// Проверка заняла последнее место. Без права выдачи аренды её можно довести до квитанции.
+	lastSlot := command.LeaseInput{WorkloadInstance: primary, Limit: 1, ImagePreparationSupported: true, ImagePreparationScheduling: true,
+		PreviousImagePreparationRef: schedulerOffer.ImagePreparation.TaskRef, SchedulingCapacity: &command.RuntimeSchedulingCapacity{
+			ObservedAt: time.Now(), Overhead: command.RuntimeNodeCapacity{CPU: 50, Memory: 128 << 20, Pods: 1}, Nodes: []command.RuntimeNodeCapacity{
+				{CPU: 8000, Memory: 8 << 30, Ephemeral: 20 << 30, Pods: 0, TotalCPU: 8000, TotalMemory: 8 << 30, TotalEphemeral: 20 << 30, TotalPods: 1},
+			}}}
+	continued := execute(command.ClaimExecution, worker, "probe-only-slot", nil, lastSlot)
+	if continued.ImagePreparation == nil || *continued.ImagePreparation != *schedulerOffer.ImagePreparation || len(continued.RuntimeItems) != 0 {
+		t.Fatal("the preparation occupied its own last slot")
+	}
+	unscheduled := runtimecontract.RuntimeImagePreparationObservation{RuntimeImagePreparationReceipt: runtimecontract.RuntimeImagePreparationReceipt{
+		TaskRef: continued.ImagePreparation.TaskRef, TaskAttempt: continued.ImagePreparation.TaskAttempt, InputDigest: continued.ImagePreparation.InputDigest, ObservedAtUnix: time.Now().Unix(),
+	}, Failure: runtimecontract.RuntimeImagePreparationSchedulingBlocked}
+	denied := claim("scheduler-stale", primary, schedulerOffer.ImagePreparationFence, &unscheduled)
+	if denied.ImagePreparation == nil || denied.PreviousImagePreparationRetired {
+		t.Fatal("previous fence suspended the preparation")
+	}
+	waiting = claim("scheduler-refused", primary, denied.ImagePreparationFence, &unscheduled)
+	read, err = service.GetRun(ctx, owner, schedulerRun.Ref)
+	if err != nil || read.State != "QUEUED" || read.QueueReason != "WAITING_RESOURCES" || !waiting.PreviousImagePreparationRetired || len(waiting.RuntimeItems) != 0 {
+		t.Fatal("scheduler refusal was not suspended")
+	}
+	if immediate := claim("scheduler-backoff", successor, "", nil); immediate.ImagePreparation != nil || len(immediate.RuntimeItems) != 0 {
+		t.Fatal("scheduler retry ignored backoff")
+	}
+	delayed := *continued.ImagePreparation
+	delayed.DeadlineUnix = time.Now().Add(-15 * time.Minute).Unix()
+	delayed.InputDigest, err = delayed.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err = json.Marshal(delayed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag, err := administrator.Exec(ctx, pauseImagePreparationFixtureTime, delayed.TaskRef, delayed.DeadlineUnix, string(snapshot)); err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("failed to advance scheduler fixture")
+	}
+	next := claim("scheduler-recovered", successor, "", nil)
+	if next.ImagePreparation == nil || next.ImagePreparation.TaskRef == delayed.TaskRef || next.ImagePreparation.TaskAttempt != delayed.TaskAttempt || next.ImagePreparation.ActiveBudgetSeconds != budget || len(next.RuntimeItems) != 0 {
+		t.Fatal("scheduler wait consumed the active preparation budget")
+	}
+	verifyPreparationHasNoAuthority(t, ctx, service, owner, pool, schedulerRun.Ref)
+	read, err = service.GetRun(ctx, owner, schedulerRun.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execute(command.CancelRun, owner, "cancel-scheduler-fixture", &read.Version, command.RunCommandInput{RunRef: schedulerRun.Ref})
 
 	t.Run("project purge removes its preparation and preserves another project", func(t *testing.T) {
 		prepareProject := func(key, instance string) (*entity.Project, runtimecontract.RuntimeImagePreparationWork) {

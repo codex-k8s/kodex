@@ -1831,6 +1831,39 @@ const TurnPodMemoryDiagnostic = "CONTAINER_OOM_KILLED"
 // памяти, нагрузке узла либо конкретном ресурсе из закрытого сообщения.
 const TurnPodEvictedDiagnostic = "ENVIRONMENT_EVICTED"
 
+// unscheduledPod requires a pending unassigned Pod and the explicit scheduler condition, without exporting its text.
+// unscheduledPod требует неназначенный Pod и явный признак планировщика, не передавая текст сообщения.
+func unscheduledPod(pod *corev1.Pod) bool {
+	if pod.Status.Phase != corev1.PodPending || pod.Spec.NodeName != "" {
+		return false
+	}
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodScheduled {
+			return condition.Status == corev1.ConditionFalse && condition.Reason == corev1.PodReasonUnschedulable
+		}
+	}
+	return false
+}
+
+// podStartupProgress selects a closed stage from the exact Pod status, never forwarding Kubernetes diagnostics.
+// podStartupProgress выбирает закрытый этап из состояния точного Pod без передачи диагностического текста Kubernetes.
+func podStartupProgress(pod *corev1.Pod) string {
+	if unscheduledPod(pod) {
+		return "WORKLOAD_WAITING_SCHEDULER"
+	}
+	for _, statuses := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
+		for _, status := range statuses {
+			if waiting := status.State.Waiting; waiting != nil && (waiting.Reason == "ErrImagePull" || waiting.Reason == "ImagePullBackOff") {
+				return "WORKLOAD_WAITING_REGISTRY"
+			}
+			if (status.Name == "workspace-prepare" || status.Name == "workspace-init") && status.State.Running != nil {
+				return "WORKLOAD_PREPARING_WORKSPACE"
+			}
+		}
+	}
+	return ""
+}
+
 // ObserveTurnPod checks cold execution metadata or warm compatibility from one GET.
 // Closed cold resource diagnostics carry that observed UID, never a historical UID
 // proof. Creation/adoption keeps full spec checks; observation cannot complete a run.
@@ -1895,7 +1928,7 @@ func (manager *Manager) ObserveTurnPod(ctx context.Context, input runtimecontrac
 		}
 		return TurnPodObservation{State: "STARTING"}, nil
 	case corev1.PodPending:
-		return TurnPodObservation{State: "STARTING"}, nil
+		return TurnPodObservation{State: "STARTING", DiagnosticCode: podStartupProgress(pod)}, nil
 	default:
 		return TurnPodObservation{State: "UNKNOWN"}, nil
 	}

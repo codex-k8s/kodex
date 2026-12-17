@@ -395,7 +395,7 @@ func assistantRuntimeState(input controlplanev1.AssistantRuntimeState) string {
 // возвращённый claim исполнения.
 func (server *Server) ClaimExecution(ctx context.Context, request *controlplanev1.ClaimExecutionRequest) (*controlplanev1.ClaimExecutionResponse, error) {
 	payload := command.LeaseInput{WorkloadInstance: request.GetWorkloadInstance(), Limit: request.GetLimit(),
-		ImagePreparationSupported: request.GetImagePreparationSupported(), ImagePreparationFence: request.GetImagePreparationFence(),
+		ImagePreparationScheduling: request.GetImagePreparationScheduling(), ImagePreparationSupported: request.GetImagePreparationSupported(), ImagePreparationFence: request.GetImagePreparationFence(),
 		PreviousImagePreparationRef: request.GetPreviousImagePreparationRef()}
 	if observed := request.GetImagePreparationObservation(); observed != nil {
 		value, valid := runtimepolicywire.ImagePreparationObservationFromProto(observed)

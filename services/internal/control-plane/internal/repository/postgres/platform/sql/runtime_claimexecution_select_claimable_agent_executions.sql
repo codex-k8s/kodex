@@ -591,6 +591,12 @@ SELECT n.id::text,
        scheduling.fits,
        scheduling.possible,
        scheduling.summary,
+       coalesce(scheduling.probe_fits AND EXISTS (
+           SELECT 1 FROM control_plane.runtime_image_preparations pending
+           WHERE pending.organization_id=n.organization_id AND pending.node_id=n.id
+             AND pending.execution_attempt=n.attempt AND pending.state='OPEN'
+       ), false) AS probe_fits,
+       coalesce(n.progress_summary = 'i18n:RUNTIME_WAITING_SCHEDULER', false),
        r.work_message_pump
 FROM control_plane.run_nodes n
 JOIN control_plane.runs r ON r.id = n.run_id
@@ -736,6 +742,7 @@ LEFT JOIN LATERAL (
 CROSS JOIN LATERAL (
     SELECT ($6::jsonb IS NULL OR coalesce(bool_or(cpu AND memory AND disk AND slots), false)) AS fits,
            ($6::jsonb IS NULL OR count(*) = 0 OR coalesce(bool_or(possible), false)) AS possible,
+           bool_or(probe_fits AND possible) AS probe_fits,
            CASE WHEN count(*) = 0 THEN 'i18n:RUNTIME_WAITING_NODES'
                 WHEN NOT coalesce(bool_or(possible), false) THEN 'i18n:RUNTIME_REQUEST_EXCEEDS_CAPACITY'
                 WHEN NOT bool_or(slots AND possible) THEN 'i18n:RUNTIME_WAITING_SLOTS'
@@ -745,6 +752,11 @@ CROSS JOIN LATERAL (
                 ELSE 'i18n:RUNTIME_WAITING_CAPACITY' END AS summary
     FROM (
         SELECT (budget->>'cpu')::bigint >= demand.cpu AS cpu,
+               -- Запросы временного Pod не превышают накладные расходы исполнения.
+               -- Разрешена только продолжающаяся проверка без допуска к выполнению.
+               (budget->>'cpu')::bigint >= demand.cpu - ($6::jsonb#>>'{overhead,cpu}')::bigint
+               AND (budget->>'memory')::bigint >= demand.memory - ($6::jsonb#>>'{overhead,memory}')::bigint
+               AND (budget->>'ephemeral')::bigint >= demand.disk AS probe_fits,
                (budget->>'memory')::bigint >= demand.memory AS memory,
                (budget->>'ephemeral')::bigint >= demand.disk AS disk,
                (budget->>'pods')::bigint >= demand.slots AS slots,
@@ -775,6 +787,12 @@ WHERE n.organization_id = $1::uuid
   AND (workspace_storage.id IS NULL OR ($5='SESSION_WORKSPACE_V2' AND workspace_storage.state IN ('EMPTY','CHECKPOINT_READY','RESTORED')))
   AND n.type = 'AGENT_EXECUTION'
   AND n.state = 'QUEUED'
+  AND (n.progress_summary IS DISTINCT FROM 'i18n:RUNTIME_WAITING_SCHEDULER' OR NOT EXISTS (
+      SELECT 1 FROM control_plane.runtime_image_preparations suspended
+      WHERE suspended.organization_id=n.organization_id AND suspended.node_id=n.id
+        AND suspended.execution_attempt=n.attempt AND suspended.state='SUSPENDED'
+        AND suspended.updated_at > statement_timestamp() - interval '30 seconds'
+  ))
   AND NOT EXISTS (SELECT 1 FROM control_plane.work_message_pauses pause WHERE pause.session_id=s.id)
   AND r.state IN ('RUNNING', 'QUEUED')
   AND ((workflow_version.spec->>'ExecutionMode' IS DISTINCT FROM 'SERVER_DAG_V1' AND n.owner_rework_gate_id IS NULL) OR NOT EXISTS (

@@ -1075,6 +1075,9 @@ func TestTurnPodStateClassifiesColdRuntimeContainers(t *testing.T) {
 		want       string
 		wantDiag   string
 	}{
+		{name: "pending scheduler", phase: corev1.PodPending, conditions: []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable, Message: "synthetic internal details"}}, want: "STARTING", wantDiag: "WORKLOAD_WAITING_SCHEDULER"},
+		{name: "image pull", phase: corev1.PodPending, statuses: []corev1.ContainerStatus{{Name: "role-runtime", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"}}}}, want: "STARTING", wantDiag: "WORKLOAD_WAITING_REGISTRY"},
+		{name: "workspace init running", phase: corev1.PodPending, init: []corev1.ContainerStatus{{Name: "workspace-init", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}, want: "STARTING", wantDiag: "WORKLOAD_PREPARING_WORKSPACE"},
 		{
 			name:  "workspace preparation failed",
 			phase: corev1.PodFailed,

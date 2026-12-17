@@ -4610,6 +4610,8 @@ message ClaimExecutionRequest {
   string image_preparation_fence = 6;
   // Контроллер передаёт ссылку прежней подготовки для подтверждения её отмены или замены.
   string previous_image_preparation_ref = 7;
+  // Контроллер различает отсутствие размещения и отказ при загрузке.
+  bool image_preparation_scheduling = 8;
 }
 message ClaimedExecution {
   Run run = 1;
@@ -4657,6 +4659,8 @@ message RuntimeImagePreparation {
   string input_digest = 19;
   string profile = 20;
   int64 image_preparation_seconds = 21;
+  // Остаток при выдаче проверки до назначения Pod. Ноль означает старый профиль.
+  int64 active_budget_seconds = 22;
 }
 
 enum RuntimeImagePreparationFailure {
@@ -4666,6 +4670,8 @@ enum RuntimeImagePreparationFailure {
   RUNTIME_IMAGE_PREPARATION_FAILURE_NODE_CHANGED = 3;
   RUNTIME_IMAGE_PREPARATION_FAILURE_DEADLINE_EXCEEDED = 4;
   RUNTIME_IMAGE_PREPARATION_FAILURE_WORKSPACE_UNAVAILABLE = 5;
+  // Временная нехватка ресурсов до назначения Pod. Выполнение не начато.
+  RUNTIME_IMAGE_PREPARATION_FAILURE_SCHEDULING_BLOCKED = 6;
 }
 
 message RuntimeImagePreparationObservation {

@@ -30,6 +30,7 @@ type runtimeWorkClientStub struct {
 	controlplanev1.RuntimeWorkServiceClient
 	mu       sync.Mutex
 	requests []*controlplanev1.CompleteExecutionRequest
+	progress []string
 	complete func(int) error
 	renew    func() error
 }
@@ -96,9 +97,12 @@ func renewalTestResponse(request *controlplanev1.RenewExecutionRequest, expiry t
 		Generation: request.Generation, ExpiresAt: timestamppb.New(expiry)}}
 }
 
-// ReportExecutionProgress returns an empty successful synthetic acknowledgement without persisting or inspecting progress.
-// ReportExecutionProgress возвращает пустое успешное синтетическое подтверждение без сохранения или проверки прогресса.
-func (client *runtimeWorkClientStub) ReportExecutionProgress(context.Context, *controlplanev1.ReportExecutionProgressRequest, ...grpc.CallOption) (*controlplanev1.ReportExecutionProgressResponse, error) {
+// ReportExecutionProgress records synthetic progress under the client mutex for phase transition assertions.
+// ReportExecutionProgress сохраняет коды под блокировкой клиента для проверки переходов между этапами.
+func (client *runtimeWorkClientStub) ReportExecutionProgress(_ context.Context, request *controlplanev1.ReportExecutionProgressRequest, _ ...grpc.CallOption) (*controlplanev1.ReportExecutionProgressResponse, error) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	client.progress = append(client.progress, request.GetProgress())
 	return &controlplanev1.ReportExecutionProgressResponse{}, nil
 }
 
@@ -640,5 +644,22 @@ func TestResourceQueueObservationFailureHasNoLegacyFallback(t *testing.T) {
 		} else if err != nil || client.observedCapacity == nil || len(client.observedCapacity.Nodes) != 0 {
 			t.Fatal("empty observation lost its closed meaning")
 		}
+	}
+}
+
+// TestRuntimeStartupProgressReportsOnce keeps the expiry of a previously authorized projection despite a scheduler delay.
+// TestRuntimeStartupProgressReportsOnce сохраняет срок выданной проекции при задержке планировщика и однократно сообщает этап.
+func TestRuntimeStartupProgressReportsOnce(t *testing.T) {
+	input := runtimeTrackingInput()
+	coordinator := callback.NewCoordinator()
+	done := coordinator.Register(input)
+	client := &runtimeWorkClientStub{}
+	turns := &turnLifecycleStub{observation: workload.TurnPodObservation{State: "STARTING", DiagnosticCode: "WORKLOAD_WAITING_SCHEDULER"}}
+	tracker := trackingRuntime(client, turns, coordinator)
+	tracker.track(t.Context(), input, done, false, time.Now().Add(time.Second), time.Now().Add(150*time.Millisecond))
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.progress) != 2 || client.progress[0] != "i18n:WORKLOAD_STARTING" || client.progress[1] != "i18n:WORKLOAD_WAITING_SCHEDULER" || len(client.requests) != 1 || client.requests[0].ResultSummary != "i18n:RUNTIME_STARTUP_TIMEOUT" {
+		t.Fatal("scheduler delay changed authority or duplicated progress")
 	}
 }
