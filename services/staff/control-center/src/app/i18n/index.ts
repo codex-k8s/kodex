@@ -1,3 +1,4 @@
+import { podStartupMessages } from "@/features/runtime/pod-startup-messages";
 import { launchImageMessages } from "@/features/new-run/launch-image-messages";
 import { packageFileMessages } from "@/features/managed-configurations/package-file-messages";
 import { searchServicesMessages } from "@/features/integrations/ui/search-services";
@@ -2146,7 +2147,7 @@ const ru = {
     timeoutsHelp:
       "Ожидание свободных ресурсов не расходует время подготовки образа. Пустое поле оставляет настройку платформы. Срок запуска Pod ограничен сроком действия учётных данных. Для отдельного хода действует верхний предел контроллера, для процесса — сроки процесса и этапа.",
     imagePreparationSeconds: "Подготовка образа",
-    podStartupSeconds: "Запуск Pod",
+    ...podStartupMessages.ru,
     turnSeconds: "Отдельный ход",
     imageBuildLeaseSeconds: "Аренда сборки образа",
     imageAdmissionLeaseSeconds: "Аренда проверки образа",
@@ -8359,7 +8360,7 @@ const en = {
     timeoutsHelp:
       "Waiting for capacity pauses the image preparation timer. Leave a field blank to use platform settings. Credentials bound Pod startup. The controller caps standalone turns. Workflows use workflow and step deadlines.",
     imagePreparationSeconds: "Image preparation",
-    podStartupSeconds: "Pod startup",
+    ...podStartupMessages.en,
     turnSeconds: "Standalone turn",
     imageBuildLeaseSeconds: "Build lease",
     imageAdmissionLeaseSeconds: "Admission lease",

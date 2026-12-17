@@ -587,7 +587,11 @@ function changeWebRule(index: number, event: Event): void {
             :placeholder="$t('runtime.defaultDuration')"
             :disabled="disabled"
             :aria-invalid="problemsByResource.has(`policy.resources.${key}`)"
-            :aria-describedby="`${fieldPrefix}-${key}-help`"
+            :aria-describedby="
+              key === 'podStartupSeconds'
+                ? `${fieldPrefix}-${key}-help ${fieldPrefix}-startup-window`
+                : `${fieldPrefix}-${key}-help`
+            "
             @input="changeResource(key, $event)"
           />
           <small
@@ -620,6 +624,10 @@ function changeWebRule(index: number, event: Event): void {
           </small>
         </label>
       </div>
+      <p :id="`${fieldPrefix}-startup-window`">
+        {{ $t("runtime.podStartupHelp") }}
+        {{ $t("runtime.coldStartupStages") }}
+      </p>
     </section>
     <section class="policy-group">
       <div class="section-header">

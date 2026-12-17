@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { createSSRApp } from "vue";
+import { renderToString } from "@vue/server-renderer";
+import { describe, expect, it, vi } from "vitest";
+import { i18n } from "@/app/i18n";
+import { defaultRuntimeEnvironmentPolicy } from "./environment-form";
+import RuntimeEnvironmentPolicyFields from "./RuntimeEnvironmentPolicyFields.vue";
 import { readFileSync } from "node:fs";
 import {
   matchesTimeoutSnapshot,
@@ -6,6 +11,8 @@ import {
   filterTimeoutGroups,
   type TimeoutSnapshot,
 } from "./timeout-overview";
+
+vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
 
 function sample() {
   return {
@@ -204,4 +211,95 @@ describe("Поиск по таймаутам", () => {
     ).toEqual([]);
     expect(filterTimeoutGroups(groups, "", false)).toEqual(groups);
   });
+});
+
+describe("Срок допуска холодного запуска", () => {
+  for (const locale of ["ru", "en"] as const) {
+    const ru = locale === "ru";
+    const title = ru
+      ? "Верхняя граница запуска Pod"
+      : "Pod startup upper limit";
+    const limit = ru ? "не более 30 с" : "at most 30 s";
+    const renewal = ru
+      ? "Продление аренды не сдвигает"
+      : "Renewing the lease does not extend";
+    it(`отделяет значение окружения от справочной границы и сохраняет подсказку при фильтрации (${locale})`, () => {
+      const snapshot = sample();
+      for (const value of [undefined, 10, 120, 300]) {
+        const resources = snapshot.environment.currentVersion.policy.resources;
+        if (value === undefined) delete resources.podStartupSeconds;
+        else resources.podStartupSeconds = value;
+        const groups = timeoutGroups(locale, snapshot);
+        const field = filterTimeoutGroups(
+          groups,
+          "podStartupSeconds",
+          true,
+        ).flatMap((group) => group.rows);
+        expect(field).toHaveLength(1);
+        expect(field[0]?.title).toBe(title);
+        expect(field[0]?.value).toContain(
+          value === undefined
+            ? ru
+              ? "В окружении не задано"
+              : "Unset in this environment"
+            : String(value),
+        );
+        expect(field[0]?.help).toContain(limit);
+        expect(field[0]?.help).toContain(renewal);
+        const reference = filterTimeoutGroups(
+          groups,
+          "RUNTIME_STARTUP_TIMEOUT",
+          false,
+        ).flatMap((group) => group.rows);
+        expect(reference).toHaveLength(1);
+        expect(reference[0]?.setting).toBeUndefined();
+        expect(reference[0]?.value).toContain(
+          ru
+            ? "после выдачи допуска · справочно"
+            : "after authorization · reference",
+        );
+        expect(reference[0]?.source).toContain("projection.ExpiresAt");
+        expect(reference[0]?.help).toContain(ru ? "подготовку тома" : "volume");
+        expect(reference[0]?.help).toContain(
+          ru ? "до выдачи допуска" : "before authorization",
+        );
+      }
+    });
+    it(`связывает подсказку с полем запуска без изменения диапазона и выбранного значения (${locale})`, async () => {
+      const previous = i18n.global.locale.value;
+      try {
+        i18n.global.locale.value = locale;
+        const policy = defaultRuntimeEnvironmentPolicy();
+        policy.resources.podStartupSeconds = 120;
+        const app = createSSRApp(RuntimeEnvironmentPolicyFields, {
+          policy,
+          disabled: false,
+        });
+        app.use(i18n);
+        const html = await renderToString(app);
+        const field = html.match(
+          /<input[^>]*name="runtime-timeout-podStartupSeconds"[^>]*>/,
+        )?.[0];
+        expect(field).toContain('min="10"');
+        expect(field).toContain('max="300"');
+        expect(field).toContain('value="120"');
+        const id = field?.match(
+          /aria-describedby="[^"]* ([^"]+-startup-window)"/,
+        )?.[1];
+        if (!id) throw new Error("Missing startup help reference");
+        expect(html).toContain(title);
+        const description = html.split(`id="${id}"`)[1]?.split("</p>")[0];
+        for (const phrase of [
+          limit,
+          renewal,
+          ru ? "рабочей области" : "workspace",
+          ru ? "предварительная загрузка" : "image prefetch",
+        ]) {
+          expect(description).toContain(phrase);
+        }
+      } finally {
+        i18n.global.locale.value = previous;
+      }
+    });
+  }
 });

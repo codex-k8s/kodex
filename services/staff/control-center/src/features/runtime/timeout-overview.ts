@@ -1,3 +1,4 @@
+import { podStartupMessages } from "./pod-startup-messages";
 import type {
   RuntimeEnvironmentSet,
   RuntimeEnvironmentReadiness,
@@ -32,6 +33,7 @@ export function matchesTimeoutSnapshot(
 // и число оставшихся продлений из неё вывести нельзя.
 export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
   const ru = locale.startsWith("ru");
+  const startup = podStartupMessages[ru ? "ru" : "en"];
   const text = (ruText: string, enText: string) => (ru ? ruText : enText);
   const seconds = (value: number) =>
     new Intl.NumberFormat(locale).format(value) + text(" с", " s");
@@ -158,14 +160,24 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
           "control-plane · runtimeImagePreparationClaimTTL",
         ),
         row(
-          text("Запуск рабочего Pod", "Execution Pod startup"),
+          startup.podStartupSeconds,
           configured("podStartupSeconds"),
-          text(
-            "Запуск ограничен сроками хода и учётных данных. Если срок учётных данных не указан, контроллер отводит до 120 с. Настройка запуска может сократить это время.",
-            "Startup must finish before the turn and credential deadlines. Missing credential deadlines default to 120 s. The startup setting can shorten this time.",
-          ),
-          "policy.resources.podStartupSeconds · runtime-controller · runtime.track",
+          startup.podStartupHelp,
+          "policy.resources.podStartupSeconds · runtime-controller · runtime.trackPod",
           "podStartupSeconds",
+        ),
+        row(
+          text("Допуск холодного запуска", "Cold start authorization"),
+          text(
+            "До 30 секунд после выдачи допуска · справочно",
+            "Up to 30 s after authorization · reference",
+          ),
+          startup.coldStartupStages +
+            text(
+              " Точный срок конкретного запуска смотрите в чате.",
+              " See the chat for the deadline of an individual run.",
+            ),
+          "control-plane · RenewExecution · secret-broker · projection.ExpiresAt · RUNTIME_STARTUP_TIMEOUT",
         ),
         row(
           text("Загрузка образа при запуске", "Image pull during startup"),
