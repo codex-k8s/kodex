@@ -7,12 +7,10 @@ import { useServerMessage } from "@/shared/ui/server-message";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import {
-  Bell,
   Bot,
   ListChecks,
   Sparkles,
   Workflow,
-  X,
   UsersRound,
   Maximize2,
   RotateCw,
@@ -66,6 +64,7 @@ import {
 import type { PresentedRunEvent } from "@/features/runs/run-activity";
 import {
   runNodeExecutionLabels,
+  runRetryStorageUnavailable,
   runSessionStorageBlocker,
   runWorkspaceSnapshotFailed,
   workspaceSnapshotFailedReason,
@@ -103,6 +102,7 @@ import {
 } from "@/features/runs/logical-chat";
 import { useLogicalRunChat } from "@/features/runs/logical-chat-state";
 import {
+  chatRecipientIdentity,
   hasRepeatedChatRecipients,
   selectChatRecipients,
 } from "@/features/runs/chat-recipients";
@@ -113,6 +113,7 @@ import {
   isExecutionControl,
   workMessageTextAllowed,
 } from "@/features/runs/work-messages";
+import ChatChoiceDropdown from "@/shared/ui/ChatChoiceDropdown.vue";
 import ChatComposer from "@/shared/ui/ChatComposer.vue";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import AsyncState from "@/shared/ui/AsyncState.vue";
@@ -600,17 +601,9 @@ const actionRun = computed(() =>
       : chatHeader.value?.commandRun
     : run.value,
 );
-// Повтор сотрудника или процесса использует прежнюю сессию. Сервер может
-// вернуть RETRY ещё до подтверждения готовности её рабочей области.
-const retryStorageUnavailable = computed(() => {
-  const target = actionRun.value;
-  return Boolean(
-    target?.nextActions.includes("RETRY") &&
-    (target.target.type === "AGENT" || target.target.type === "WORKFLOW") &&
-    target.sessionReadiness?.reason === "STORAGE_NOT_LIVE" &&
-    target.sessionReadiness.sessionRef === target.sessionRef,
-  );
-});
+const retryStorageUnavailable = computed(() =>
+  runRetryStorageUnavailable(actionRun.value),
+);
 const chatState = computed(() => {
   const state = chatHeader.value?.state;
   const current = actionRun.value;
@@ -1053,7 +1046,21 @@ const continuationNotice = computed<
     switch (readiness.reason) {
       case "UNSUPPORTED_NATIVE_VERSION":
         return { message: "runs.chatPriorVersion", action: "START_NEW" };
+      case "WORKSPACE_WRITER_UNCONFIRMED":
+        return {
+          message: "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
+          action: "START_NEW",
+        };
+      case "SESSION_EFFECT_PENDING":
+        return { message: "serverMessages.SESSION_EFFECT_PENDING", action: "REFRESH" };
       case "STORAGE_NOT_LIVE":
+        if (readiness.storageState === "INITIALIZING" && runRetryStorageUnavailable(target))
+          return {
+            message: target.safeErrorCode === "RUNTIME_CHECKPOINT_MISSING"
+              ? "serverMessages.RUNTIME_CHECKPOINT_MISSING"
+              : "runs.retryStorageUnavailable",
+            action: "START_NEW",
+          };
         if (readiness.storageState === "PURGED")
           return { message: "runs.chatStoragePurged", action: "START_NEW" };
         if (readiness.storageState === "ERROR")
@@ -1357,6 +1364,34 @@ const retryWorkMode = computed(() => {
     ? saved.mode
     : undefined;
 });
+const canChooseRecipients = computed(
+  () =>
+    !selectedChatSessionRef.value &&
+    !unresolvedGraphTarget.value &&
+    (participants.value.length > broadcastSessionLimit ||
+      new Set(participants.value.map(chatRecipientIdentity)).size > 1),
+);
+const recipientOptions = computed(() =>
+  participants.value.map((session) => ({
+    ref: session.sessionRef,
+    label: recipientLabel(session),
+    session,
+  })),
+);
+const recipientSummary = computed(() => {
+  const count = addressedRecipients.value.length;
+  if (!count) return translator.t("runs.delivery.chooseRecipient");
+  if (!chatRecipients.value.length)
+    return translator.t("runs.delivery.everyone", { count });
+  return addressedRecipients.value.map(recipientLabel).join(", ");
+});
+function setRecipients(refs: string[]): void {
+  if (!canChooseRecipients.value) return;
+  const recipients = selectChatRecipients(participants.value, refs);
+  if (recipients.length)
+    chatRecipients.value = recipients.map((session) => session.sessionRef);
+}
+
 const mentionCaret = ref<number>();
 const mentionDismissed = ref(false);
 const mentionList = ref<HTMLElement>();
@@ -1367,8 +1402,7 @@ watch([turn, mentionCaret, selectedChatSessionRef, activityVisible], () => {
 const mention = computed(() => {
   if (
     !activityVisible.value ||
-    unresolvedGraphTarget.value ||
-    selectedChatSessionRef.value ||
+    !canChooseRecipients.value ||
     mentionDismissed.value
   )
     return null;
@@ -1409,10 +1443,7 @@ async function addRecipient(sessionRef: string): Promise<void> {
     return;
   const pattern = mention.value;
   if (!chatRecipients.value.includes(sessionRef))
-    chatRecipients.value = selectChatRecipients(participants.value, [
-      ...chatRecipients.value,
-      sessionRef,
-    ]).map((session) => session.sessionRef);
+    setRecipients([...chatRecipients.value, sessionRef]);
   if (!pattern) return;
   turn.value =
     turn.value.slice(0, pattern.start) + turn.value.slice(pattern.end);
@@ -2798,7 +2829,7 @@ onBeforeUnmount(() => {
                   v-else-if="
                     continuationNotice.action === 'START_NEW' &&
                     startAgain &&
-                    !fullChat
+                    (!fullChat || runRetryStorageUnavailable(activityTarget))
                   "
                   class="button button--ghost"
                   :to="startAgain.path"
@@ -2836,7 +2867,7 @@ onBeforeUnmount(() => {
                   @keydown="mentionKey"
                   :label="$t('runs.continueTask')"
                   :placeholder="
-                    !selectedChatSessionRef && participants.length > 1
+                    canChooseRecipients
                       ? $t('runs.chatPrompt', { mention: '@' })
                       : $t('runs.chatDirectPrompt')
                   "
@@ -2870,111 +2901,69 @@ onBeforeUnmount(() => {
                     unresolvedSession
                   "
                 >
-                  <template
-                    v-if="
-                      participants.length &&
-                      !unresolvedGraphTarget &&
-                      !unresolvedSession
-                    "
-                    #context
-                  >
-                    <details
-                      v-if="
-                        !broadcastSessionLimitExceeded &&
-                        !resolvingDefaultRecipients
+                  <template v-if="canChooseRecipients" #context>
+                    <ChatChoiceDropdown
+                      :key="logicalChatKey"
+                      :label="$t('runs.delivery.chooseRecipient')"
+                      :summary="recipientSummary"
+                      :options="recipientOptions"
+                      :model-value="
+                        addressedRecipients.map((session) => session.sessionRef)
                       "
-                      class="run-chat-recipients"
-                      :open="
-                        Boolean(
-                          !selectedChatSessionRef && chatRecipients.length,
-                        )
+                      :disabled="
+                        busy ||
+                        workMessages.busy.value ||
+                        checkingAttachments ||
+                        logicalChatLoading
                       "
+                      required
+                      @open="mentionDismissed = true"
+                      @update:model-value="setRecipients"
                     >
-                      <summary>
+                      <template #icon
+                        ><UsersRound :size="16" aria-hidden="true"
+                      /></template>
+                      <template #hint>
+                        <small v-if="hasRepeatedChatRecipients(participants)">{{
+                          $t("runs.delivery.perEmployeeSession")
+                        }}</small>
+                      </template>
+                      <template #option="{ option }">
                         <ChatAvatar
-                          v-if="selectedChatSessionRef && targetedChatSession"
                           kind="agent"
-                          :entity-ref="targetedChatSession.agentRef"
-                          :name="targetedChatSession.title"
-                          :image-url="
-                            recipientAvatar(targetedChatSession.agentRef)
-                          "
+                          :entity-ref="option.session.agentRef"
+                          :name="option.session.title"
+                          :image-url="recipientAvatar(option.session.agentRef)"
                         />
-                        <UsersRound v-else :size="16" aria-hidden="true" />
-                        <span>{{
-                          selectedChatSessionRef && targetedChatSession
-                            ? recipientLabel(targetedChatSession)
-                            : chatRecipients.length
-                              ? $t("runs.delivery.recipients", {
-                                  count: addressedRecipients.length,
-                                })
-                              : $t("runs.delivery.everyone", {
-                                  count: addressedRecipients.length,
-                                })
-                        }}</span>
-                      </summary>
-                      <p
-                        v-if="defaultRecipientScope"
-                        class="run-chat-delivery-notice"
-                      >
-                        {{ $t("runs.delivery.perEmployeeSession") }}
-                      </p>
-                      <ul>
-                        <li
-                          v-for="session in addressedRecipients"
-                          :key="session.sessionRef"
-                          class="run-chat-recipient"
-                        >
-                          <ChatAvatar
-                            kind="agent"
-                            :entity-ref="session.agentRef"
-                            :name="session.title"
-                            :image-url="recipientAvatar(session.agentRef)"
-                          />
-                          {{ recipientLabel(session) }}
-                          <span v-if="session.paused">
-                            · {{ $t("runs.delivery.paused") }}</span
+                        <span>
+                          {{ option.label }}
+                          <small v-if="option.session.paused">
+                            · {{ $t("runs.delivery.paused") }}</small
                           >
-                          <span
+                          <small
                             v-if="
                               !workspaceSendBlocked &&
-                              workspaceFailures.has(session.sessionRef)
+                              workspaceFailures.has(option.ref)
                             "
                           >
-                            · {{ $t(workspaceSnapshotMessage) }}
-                          </span>
-                          <button
-                            v-if="
-                              !selectedChatSessionRef &&
-                              chatRecipients.length > 1
-                            "
-                            class="icon-button"
-                            :aria-label="
-                              $t('runs.delivery.removeRecipient') +
-                              ' · ' +
-                              recipientLabel(session)
-                            "
-                            :title="$t('runs.delivery.removeRecipient')"
-                            type="button"
-                            @click="
-                              chatRecipients = chatRecipients.filter(
-                                (ref) => ref !== session.sessionRef,
-                              )
-                            "
+                            · {{ $t(workspaceSnapshotMessage) }}</small
                           >
-                            <X :size="14" aria-hidden="true" />
-                          </button>
-                        </li>
-                      </ul>
-                      <button
-                        v-if="!selectedChatSessionRef && chatRecipients.length"
-                        class="button button--ghost"
-                        type="button"
-                        @click="chatRecipients = []"
-                      >
-                        {{ $t("runs.allSessions") }}
-                      </button>
-                    </details>
+                        </span>
+                      </template>
+                      <template #footer>
+                        <button
+                          v-if="
+                            chatRecipients.length &&
+                            participants.length <= broadcastSessionLimit
+                          "
+                          class="button button--ghost"
+                          type="button"
+                          @click="chatRecipients = []"
+                        >
+                          {{ $t("runs.allSessions") }}
+                        </button>
+                      </template>
+                    </ChatChoiceDropdown>
                   </template>
                   <template #suggestions>
                     <ul
@@ -3110,27 +3099,19 @@ onBeforeUnmount(() => {
                     </label>
                   </template>
                   <template #attachments>
-                    <details
+                    <NewRunNotificationChannels
                       v-if="continuationNotificationChannels?.length"
                       :key="activityDraftContext()"
-                      class="run-chat-notifications"
-                    >
-                      <summary>
-                        <Bell :size="15" aria-hidden="true" />
-                        {{ $t("runs.notifications") }}
-                      </summary>
-                      <NewRunNotificationChannels
-                        :channels="continuationNotificationChannels"
-                        :model-value="selectedContinuationNotificationRefs"
-                        :base="notificationBase"
-                        :base-only="notificationBaseOnly"
-                        :disabled="busy"
-                        expanded
-                        @update:model-value="
-                          continuationNotificationRefs = $event
-                        "
-                      />
-                    </details>
+                      :channels="continuationNotificationChannels"
+                      :model-value="selectedContinuationNotificationRefs"
+                      :base="notificationBase"
+                      :base-only="notificationBaseOnly"
+                      :disabled="busy"
+                      chat
+                      @update:model-value="
+                        continuationNotificationRefs = $event
+                      "
+                    />
                     <AttachmentComposer
                       v-if="canAttachToTurn || activeAttachmentProject"
                       ref="turnAttachmentComposer"
@@ -3254,41 +3235,6 @@ onBeforeUnmount(() => {
   height: 100%;
 }
 
-.run-chat-recipients {
-  --chat-avatar-size: 24px;
-  min-width: 0;
-  color: var(--muted);
-  font-size: 0.81rem;
-}
-.run-chat-recipients > summary {
-  display: flex;
-  width: fit-content;
-  max-width: 100%;
-  min-height: 30px;
-  gap: 7px;
-  align-items: center;
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  cursor: pointer;
-}
-.run-chat-recipients > summary > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.run-chat-recipients > summary::after {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-right: 1px solid currentColor;
-  border-bottom: 1px solid currentColor;
-  transform: translateY(-2px) rotate(45deg);
-}
-.run-chat-recipients[open] > summary::after {
-  transform: translateY(2px) rotate(225deg);
-}
-.run-chat-recipients ul,
 .run-chat-mentions {
   display: grid;
   gap: 4px;
@@ -3297,12 +3243,6 @@ onBeforeUnmount(() => {
   overflow: auto;
   overscroll-behavior: contain;
   list-style: none;
-}
-.run-chat-recipients ul {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  max-height: 6rem;
 }
 .run-chat-recipient {
   display: inline-flex;
@@ -3345,7 +3285,6 @@ onBeforeUnmount(() => {
 .run-chat-mentions .run-chat-recipient:focus-visible {
   background: var(--accent-soft);
 }
-.run-chat-recipients > .button,
 .run-continuation :deep(.chat-composer__footer .button) {
   padding: 4px 8px;
   font-size: 0.81rem;
@@ -3727,26 +3666,6 @@ onBeforeUnmount(() => {
 }
 .run-continuation > .button {
   justify-self: end;
-}
-.run-continuation .run-chat-notifications > summary:focus-visible {
-  outline-offset: 2px;
-}
-.run-chat-notifications {
-  inline-size: min(100%, 28rem);
-}
-.run-chat-notifications > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-.run-chat-notifications > summary:hover {
-  background: var(--accent-soft);
-}
-.run-chat-notifications[open] > summary {
-  margin-bottom: 6px;
 }
 .run-page-body :deep(.modal--full .modal__body) {
   display: flex;
