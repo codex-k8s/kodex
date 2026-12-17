@@ -90,29 +90,47 @@ export function bootstrapDigests(data) {
 
 export function publishedState(database) {
   const { promotedArtifactCount: count, promotedPinsSHA256: pins, promotedRecordsSHA256: records,
-    assistantBootstrap: assistant } = database;
-  requireValue(Number.isSafeInteger(count) && count >= 0 &&
-    [pins, records].every(value => /^[a-f0-9]{64}$/.test(value ?? "")) &&
-    (assistant === null || /^[a-f0-9]{64}$/.test(assistant?.owner ?? "") &&
-      [assistant.version, assistant.generation, assistant.recipeVersion].every(value => Number.isSafeInteger(value) && value > 0)),
+    assistantBootstrap: assistant, projectBootstrap: projects } = database;
+  const digest = value => /^[a-f0-9]{64}$/.test(value ?? "");
+  const counter = value => Number.isSafeInteger(value) && value > 0;
+  const valid = item => digest(item?.owner) && digest(item.transaction) && counter(item.generation) && counter(item.recipeVersion);
+  requireValue(Number.isSafeInteger(count) && count >= 0 && digest(pins) && digest(records) &&
+    (assistant === null || valid(assistant) && counter(assistant.version)) &&
+    Array.isArray(projects) && projects.every(item => valid(item) && digest(item.project) &&
+      digest(item.targets) && digest(item.parents) && counter(item.versions) && counter(item.environments) &&
+      item.versions >= item.environments) &&
+    new Set(projects.map(item => item.owner)).size === projects.length &&
+    new Set(projects.map(item => item.project)).size === projects.length,
   publicationError);
-  return { count, pins, records, assistant };
+  return { count, pins, records, assistant, projects };
 }
 
 // Не исключаем исторические системные записи. Убирается только текущая
 // подтверждённая активация, и остаток совпадает со всем исходным множеством.
 export function verifyPublishedState(database, baseline, successor, switched) {
   const current = publishedState(database);
-  if (!switched || !baseline.assistant) {
+  const added = Number(Boolean(baseline.assistant)) + baseline.projects.length;
+  if (!switched || added === 0) {
     requireValue(fingerprint(current) === fingerprint(baseline), publicationError);
     return;
   }
-  const old = baseline.assistant;
-  const expected = { ...bootstrapDigests(successor), owner: old.owner, created: true,
-    version: old.version + 1, generation: old.generation + 1, recipeVersion: old.recipeVersion + 2 };
-  requireValue(current.count === baseline.count + 1 && database.priorPinsSHA256 === baseline.pins &&
-    database.priorRecordsSHA256 === baseline.records && fingerprint(current.assistant) === fingerprint(expected),
+  const transaction = (current.assistant ?? current.projects[0])?.transaction;
+  const expected = old => ({ ...bootstrapDigests(successor), owner: old.owner, created: true,
+    transaction, generation: old.generation + 1, recipeVersion: old.recipeVersion + 2 });
+  requireValue(current.count === baseline.count + added && database.priorPinsSHA256 === baseline.pins &&
+    database.priorRecordsSHA256 === baseline.records && current.projects.length === baseline.projects.length &&
+    (baseline.assistant === null ? current.assistant === null : current.assistant !== null &&
+      transaction !== baseline.assistant.transaction && fingerprint(current.assistant) ===
+        fingerprint({...expected(baseline.assistant), version:baseline.assistant.version + 1})),
   publicationError);
+  // Порядок задаётся отпечатком владельца. Одно окружение может иметь несколько
+  // разных привязок, и каждая должна указывать на своего непосредственного родителя.
+  for (const [index, old] of baseline.projects.entries()) {
+    const { targets, ...project } = current.projects[index];
+    requireValue(targets !== old.targets && transaction !== old.transaction &&
+      fingerprint(project) === fingerprint({...expected(old), project:old.project,
+        environments:old.environments, versions:old.versions, parents:old.targets}), publicationError);
+  }
 }
 
 // Конфигурационная фаза сохраняет прежнюю policy и опубликованные привязки.

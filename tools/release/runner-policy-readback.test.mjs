@@ -71,10 +71,48 @@ VALUES('system-${n}','system','build-${n}',1,${2*n-1},${n},1,'${proof.spec}','${
   'platform-owned-bootstrap','${proof.evidence}','${proof.evidence}','${proof.evidence}','${proof.evidence}','${manifest}',
   '${proof.evidence}',clock_timestamp());
 INSERT INTO control_plane.runtime_environment_versions VALUES('v${n}','org','env',${n},'v${n-1}','system-${n}','actor');
-UPDATE control_plane.runtime_environment_sets SET current_version_id='v${n}';
+UPDATE control_plane.runtime_environment_sets SET current_version_id='v${n}' WHERE id='env';
 INSERT INTO control_plane.audit_events VALUES('actor','agent','org','system_assistant.runtime_environment_reconciled',
   'SUCCEEDED','RUNTIME_ENVIRONMENT','env-ref','bootstrap');
+${projectFixtures(n)}
 COMMIT;`;
+}
+
+// Несколько проектных окружений разделяют один рецепт. У одного окружения
+// каждого проекта есть текущая и отдельно закреплённая версия.
+function projectFixtures(n) {
+  const first = n === 1;
+  return `
+CREATE TEMP TABLE owners ON COMMIT DROP AS SELECT 'project-'||id p, 'role-'||id role_id FROM generate_series(1,6) id;
+CREATE TEMP TABLE environments ON COMMIT DROP AS SELECT o.*, p||'-env-'||idx e, idx FROM owners o
+ CROSS JOIN LATERAL generate_series(1,CASE p WHEN 'project-5' THEN 2 WHEN 'project-6' THEN 5 ELSE 1 END) idx;
+CREATE TEMP TABLE versions ON COMMIT DROP AS SELECT e.*, n slot, e||'-'||n||'-' version_prefix FROM environments e
+ CROSS JOIN LATERAL generate_series(CASE WHEN idx=1 THEN 1 ELSE 2 END,2) n;
+${first ? `
+INSERT INTO control_plane.projects(id,organization_id,lifecycle) SELECT p,'org','ACTIVE' FROM owners;
+INSERT INTO control_plane.agents SELECT p||'-agent','org',p,NULL,role_id FROM owners;
+INSERT INTO control_plane.runtime_environment_sets SELECT e,'org',p,'ACTIVE',e||'-2-1',e,'PROJECT' FROM environments;
+INSERT INTO control_plane.agent_runtime_environment_bindings
+ SELECT p||'-agent',e,p||'-binding','org',e||'-1-1',1,'actor' FROM environments WHERE idx=1;` : `
+UPDATE control_plane.runtime_environment_sets SET current_version_id=id||'-2-2' WHERE scope_kind='PROJECT';
+UPDATE control_plane.agent_runtime_environment_bindings SET version=version+1,environment_version_id=environment_set_id||'-1-2'
+ WHERE organization_id='org';`}
+INSERT INTO control_plane.role_image_recipes
+SELECT (jsonb_populate_record(r,jsonb_build_object('id',p,'project_id',p,'scope_kind','PROJECT','role_definition_id',role_id,
+ 'active_image_artifact_id',p||'-a${n}'))).* FROM control_plane.role_image_recipes r CROSS JOIN owners WHERE r.id='system'
+ON CONFLICT(id) DO UPDATE SET active_image_artifact_id=excluded.active_image_artifact_id, specification=excluded.specification,
+ version=excluded.version,generation=excluded.generation,spec_sha256=excluded.spec_sha256,policy_revision=excluded.policy_revision,
+ policy_sha256=excluded.policy_sha256,role_runtime_contract_sha256=excluded.role_runtime_contract_sha256;
+INSERT INTO control_plane.image_builds
+SELECT (jsonb_populate_record(b,jsonb_build_object('id',p||'-b${n}','project_id',p,'scope_kind','PROJECT','recipe_id',p))).*
+ FROM control_plane.image_builds b CROSS JOIN owners WHERE b.id='build-${n}';
+INSERT INTO control_plane.image_artifacts
+SELECT (jsonb_populate_record(a,jsonb_build_object('id',p||'-a${n}','project_id',p,'scope_kind','PROJECT','recipe_id',p,
+ 'build_id',p||'-b${n}'))).* FROM control_plane.image_artifacts a CROSS JOIN owners WHERE a.id='system-${n}';
+INSERT INTO control_plane.runtime_environment_versions
+ SELECT version_prefix||'${n}','org',e,slot+${2*(n-1)},version_prefix||'${n-1}',p||'-a${n}','actor',version_prefix FROM versions;
+INSERT INTO control_plane.audit_events SELECT 'actor',NULL,'org','runtime_environment.project_default_image_reconciled',
+ 'SUCCEEDED','RUNTIME_ENVIRONMENT',e,'bootstrap',p FROM versions;`;
 }
 
 function verifySystemPublication(sql) {
@@ -87,10 +125,13 @@ INSERT INTO control_plane.runtime_environment_sets VALUES('env','org',NULL,'ACTI
 INSERT INTO control_plane.subjects VALUES('actor','org','kodex-system',true);
 ${assistantFixture(1)}`);
   const old = publishedState(JSON.parse(sql(query)));
-  assert.equal(old.count,3); assert.equal(old.assistant.generation,1);
+  assert.equal(old.count,9); assert.equal(old.assistant.generation,1);
+  assert.equal(old.projects.length,6);
+  assert.equal(old.projects.reduce((sum,item) => sum + item.environments,0),11);
+  assert.equal(old.projects.reduce((sum,item) => sum + item.versions,0),17);
   sql(assistantFixture(2));
   const next = JSON.parse(sql(query)), expected = publication(2);
-  assert.equal(next.promotedArtifactCount,4);
+  assert.equal(next.promotedArtifactCount,16);
   assert.equal(next.assistantBootstrap.created,true);
   verifyPublishedState(next,old,expected,true);
   const reject = (candidate, data=expected, switched=true) =>
@@ -100,14 +141,41 @@ ${assistantFixture(1)}`);
   for (const field of Object.keys(next.assistantBootstrap)) {
     reject({...next, assistantBootstrap:{...next.assistantBootstrap,[field]:null}});
   }
-  sql("UPDATE control_plane.image_artifacts SET provenance_sha256=repeat('9',64) WHERE id='promoted-1'");
-  const stale = JSON.parse(sql(query));
-  assert.equal(stale.priorPinsSHA256,old.pins);
-  reject(stale);
-  sql("UPDATE control_plane.image_artifacts SET provenance_sha256=repeat('a',64) WHERE id='promoted-1'; DELETE FROM control_plane.audit_events");
-  reject(JSON.parse(sql(query)));
-  sql("INSERT INTO control_plane.image_artifacts(id,promotion_state) VALUES('unknown','PROMOTED')");
-  reject(JSON.parse(sql(query)));
+  for (const [index, item] of next.projectBootstrap.entries()) {
+    for (const key of Object.keys(item)) {
+      const bad = structuredClone(next);
+      bad.projectBootstrap[index][key] = key === 'transaction' ? 'f'.repeat(64) : null;
+      reject(bad);
+    }
+    const missing = structuredClone(next);
+    missing.projectBootstrap.splice(index,1);
+    reject(missing);
+  }
+  const duplicate = structuredClone(next);
+  duplicate.projectBootstrap[2] = duplicate.projectBootstrap[1];
+  reject(duplicate);
+  // Каждая подмена живёт в отдельной откатываемой транзакции одноразовой БД.
+  // В контрольном чтении оставляем тот же SELECT и возвращаемся к исходным xmin.
+  const select = query.slice(query.indexOf('WITH promotion_candidates'),query.indexOf('COMMIT;'));
+  for (const change of [
+    "DELETE FROM control_plane.audit_events WHERE project_id='project-6' AND resource_ref='project-6-env-2'",
+    "UPDATE control_plane.runtime_environment_versions SET settings='other' WHERE id='project-2-env-1-2-2'",
+    "UPDATE control_plane.runtime_environment_versions SET parent_version_id='project-3-env-1-2-1' WHERE id='project-3-env-1-1-2'",
+    "UPDATE control_plane.agent_runtime_environment_bindings SET version=4 WHERE id='project-1-binding'",
+    "UPDATE control_plane.agent_runtime_environment_bindings SET agent_id='project-4-agent' WHERE id='project-3-binding'",
+    "UPDATE control_plane.image_artifacts SET signature_identity='manual' WHERE id='project-4-a2'",
+    "UPDATE control_plane.role_image_recipes SET state='ARCHIVED' WHERE id='project-2'",
+    "UPDATE control_plane.image_artifacts SET signature_sha256=repeat('b',64) WHERE id='project-5-a1'",
+    "UPDATE control_plane.image_artifacts SET provenance_sha256=repeat('9',64) WHERE id='promoted-1'",
+    "INSERT INTO control_plane.image_artifacts(id,promotion_state) VALUES('unknown','PROMOTED')",
+  ]) {
+    reject(JSON.parse(sql(`BEGIN; ${change}; ${select} ROLLBACK;`)));
+  }
+  verifyPublishedState(JSON.parse(sql(query)),old,expected,true);
+  sql("DELETE FROM control_plane.agent_runtime_environment_bindings WHERE id='project-1-binding'");
+  const lost = JSON.parse(sql(query));
+  assert.equal(lost.projectBootstrap.reduce((sum,item) => sum + item.versions,0),16);
+  reject(lost);
 }
 test('canonical admission terminal mappings distinguish technical failure from promotion effect', () => {
   const source = name => readFileSync(new URL(name, adapter), 'utf8');
@@ -150,6 +218,13 @@ CREATE TABLE control_plane.runtime_environment_sets(id text,organization_id text
 CREATE TABLE control_plane.runtime_environment_versions(id text,organization_id text,environment_set_id text,version_number integer,parent_version_id text,role_image_artifact_id text,created_by text);
 CREATE TABLE control_plane.subjects(id text,organization_id text,issuer text,active boolean);
 CREATE TABLE control_plane.audit_events(actor_id text,assistant_agent_id text,organization_id text,action text,outcome text,resource_kind text,resource_ref text,correlation_ref text);
+ALTER TABLE control_plane.audit_events ADD COLUMN project_id text;
+ALTER TABLE control_plane.agent_runtime_environment_bindings ADD COLUMN id text,ADD COLUMN organization_id text,
+    ADD COLUMN environment_version_id text,ADD COLUMN version int,ADD COLUMN updated_by text;
+ALTER TABLE control_plane.runtime_environment_sets ADD COLUMN scope_kind text DEFAULT 'ORGANIZATION';
+ALTER TABLE control_plane.runtime_environment_versions ADD COLUMN settings text;
+ALTER TABLE control_plane.projects ADD COLUMN lifecycle text DEFAULT 'ACTIVE';
+ALTER TABLE control_plane.subjects ADD COLUMN ref text DEFAULT 'sys_platform';
 ALTER TABLE control_plane.role_image_recipes ADD COLUMN role_definition_id text, ADD COLUMN name text,
     ADD COLUMN active_image_artifact_id text, ADD COLUMN specification jsonb;
 ALTER TABLE control_plane.image_builds ADD COLUMN maximum_attempts int DEFAULT 1, ADD COLUMN progress_percent int DEFAULT 100,

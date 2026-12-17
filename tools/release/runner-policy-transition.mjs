@@ -214,10 +214,14 @@ function main(args) {
       const state = ownerState(postgres, postgresBackend);
       requireIdle(state);
       bundle.previous.publications = publishedState(state);
+      const old = bootstrapDigests(previousPolicy.data);
       if (state.assistantBootstrap) {
-        const old = bootstrapDigests(previousPolicy.data);
         requireValue(state.assistantBootstrap.image === old.image && state.assistantBootstrap.contract === old.contract,
           "SYSTEM_ASSISTANT_PREDECESSOR_MISMATCH");
+      }
+      for (const project of state.projectBootstrap) {
+        requireValue(Object.entries(old).every(([key, value]) => project[key] === value),
+          "PROJECT_IMAGE_PREDECESSOR_MISMATCH");
       }
     }
     record(options["--output"], { ...bundle, kubeconfig, postgres, postgresBackend, clusterUID, namespaceUID, ...targetPin });

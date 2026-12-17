@@ -545,17 +545,17 @@ if(args[0]==='get') {
   if(JSON.stringify(args)!==JSON.stringify(expected))process.exit(92);
   if(sql.includes('pg_catalog.pg_control_system()'))output({systemIdentifier:'18446744073709551615',databaseOID:process.env.FIXTURE_DATABASE_MISMATCH==='true'?'999':'16384',database:'control_plane',port:'5432',serverAddress:null,serverPort:null});
   else {
-    const observed={at:new Date().toISOString(),openBuilds:0,pendingAdmissions:0,pendingPromotions:0,activeRuntimeRuns:0,claimedRuntimeLeases:0,promotedArtifactCount:4,promotedPinsSHA256:'a'.repeat(64),promotedRecordsSHA256:'b'.repeat(64),assistantBootstrap:null};
+    const observed={at:new Date().toISOString(),openBuilds:0,pendingAdmissions:0,pendingPromotions:0,activeRuntimeRuns:0,claimedRuntimeLeases:0,promotedArtifactCount:4,promotedPinsSHA256:'a'.repeat(64),promotedRecordsSHA256:'b'.repeat(64),assistantBootstrap:null,projectBootstrap:[]};
     if(process.env.FIXTURE_BOOTSTRAP) {
-      const {before,after,successor}=JSON.parse(fs.readFileSync(process.env.FIXTURE_BOOTSTRAP));
+      const {before,after,successor,priorProjects,projects}=JSON.parse(fs.readFileSync(process.env.FIXTURE_BOOTSTRAP));
       const env=find('deployment','control-plane').spec.template.spec.containers[0].env;
       const current=key=>env.find(item=>item.name==='CONTROL_PLANE_'+key).valueFrom.configMapKeyRef.name;
       if(successor && current('ROLE_RUNTIME_CONTRACT_SHA256')===successor) {
         if(current('DEFAULT_ROLE_IMAGE_REFERENCE')!==successor)process.exit(93);
-        Object.assign(observed,{promotedArtifactCount:5,priorPinsSHA256:observed.promotedPinsSHA256,
+        Object.assign(observed,{promotedArtifactCount:5+projects.length,projectBootstrap:projects,priorPinsSHA256:observed.promotedPinsSHA256,
           priorRecordsSHA256:observed.promotedRecordsSHA256,promotedPinsSHA256:'c'.repeat(64),
           promotedRecordsSHA256:'d'.repeat(64),assistantBootstrap:after});
-      } else observed.assistantBootstrap=before;
+      } else Object.assign(observed,{assistantBootstrap:before,projectBootstrap:priorProjects});
     }
     output(observed);
   }
@@ -585,10 +585,14 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
     const cli = fixture?.cli ?? fileURLToPath(new URL("./runner-policy-transition.mjs", import.meta.url));
     const kubeconfig=join(directory,"kubeconfig");writeFileSync(kubeconfig,"synthetic config",{mode:0o600});
     const environment = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FIXTURE_STATE: statePath, FIXTURE_CALLS: callsPath, FIXTURE_KUBECONFIG:kubeconfig };
-    const bootstrapBefore = { ...bootstrapDigests(f.policy.data), owner:"9".repeat(64), generation:4, recipeVersion:8, version:12, created:true };
+    const bootstrapBefore = { ...bootstrapDigests(f.policy.data), owner:"9".repeat(64), generation:4, recipeVersion:8,
+      version:12, created:true,transaction:"5".repeat(64) };
+    const priorProjects = [{...bootstrapDigests(f.policy.data),owner:"1".repeat(64),project:"2".repeat(64),generation:2,
+      recipeVersion:4,created:true,transaction:bootstrapBefore.transaction,targets:"a".repeat(64),parents:"b".repeat(64),
+      versions:3,environments:2}];
     if (contract) {
       environment.FIXTURE_BOOTSTRAP = join(directory,"bootstrap.json");
-      writeFileSync(environment.FIXTURE_BOOTSTRAP, JSON.stringify({before:bootstrapBefore}));
+      writeFileSync(environment.FIXTURE_BOOTSTRAP, JSON.stringify({before:bootstrapBefore,priorProjects}));
     }
     const run = (args) => execFileSync(process.execPath, [cli, ...args, "--kubeconfig",kubeconfig, ...portableArgs, ...(issuerOnly?["--k3s-sudo"]:[])], { env: environment, stdio: "pipe" });
     const bundle = join(directory, "bundle.json");
@@ -604,8 +608,11 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
     if (contract) {
       const prepared = JSON.parse(readFileSync(bundle));
       const successor = prepared.resources[0].metadata.name;
-      const after = {...bootstrapBefore,...bootstrapDigests(prepared.resources[0].data),generation:5,recipeVersion:10,version:13};
-      writeFileSync(environment.FIXTURE_BOOTSTRAP, JSON.stringify({before:bootstrapBefore,after,successor}));
+      const digests = bootstrapDigests(prepared.resources[0].data);
+      const after = {...bootstrapBefore,...digests,generation:5,recipeVersion:10,version:13,transaction:"6".repeat(64)};
+      const projects = priorProjects.map(old => ({...old,...digests,generation:3,recipeVersion:6,parents:old.targets,
+        targets:"f".repeat(64),transaction:after.transaction}));
+      writeFileSync(environment.FIXTURE_BOOTSTRAP, JSON.stringify({before:bootstrapBefore,after,successor,priorProjects,projects}));
       assert.equal(prepared.previous.roleRuntimeContractSHA256, f.policy.data.roleRuntimeContractSHA256);
       assert.deepEqual(prepared.previous.roleRuntimeContractSources.map(pin => pin.name),
         ["control-plane", "role-image-builder", "runtime-controller"]);
