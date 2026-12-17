@@ -649,7 +649,10 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		probeOnly := payload.ImagePreparationSupported && payload.ImagePreparationScheduling && candidate.preparationFits &&
 			(payload.ImagePreparation == nil || payload.ImagePreparation.Failure != "")
 		if !candidate.schedulingFits && !probeOnly {
-			reason := candidate.schedulingSummary
+			reason, err := repository.capacityWaitSummary(ctx, tx, scope, candidate, payload)
+			if err != nil {
+				return commandOutcome{}, err
+			}
 			queueReason := "WAITING_RESOURCES"
 			if !candidate.schedulingPossible {
 				queueReason = "REQUEST_EXCEEDS_CAPACITY"

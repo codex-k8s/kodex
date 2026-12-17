@@ -47,9 +47,9 @@ func (manager *Manager) SchedulingCapacity(ctx context.Context) (*controlplanev1
 }
 
 // schedulingCapacity charges assigned and pending workloads using Kubernetes' native effective requests.
-// Pending reservations are deterministic and conservative; an unplaceable pending reservation closes admission.
+// Pending reservations are deterministic and conservative; a blocked reservation closes only nodes not excluded by its mandatory constraints.
 // schedulingCapacity учитывает назначенные и ожидающие нагрузки по effective requests штатного Kubernetes helper.
-// Резервирование Pending детерминировано и консервативно; неразмещаемый резерв закрывает новый допуск.
+// Резервирование Pending детерминировано и консервативно; неразмещаемый резерв закрывает только узлы, не исключённые обязательными условиями.
 func schedulingCapacity(nodes []corev1.Node, pods []corev1.Pod, runtimeNamespace string, observed time.Time) *controlplanev1.RuntimeSchedulingCapacity {
 	result := &controlplanev1.RuntimeSchedulingCapacity{ObservedAt: timestamppb.New(observed), Overhead: runtimeSchedulingOverhead()}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
@@ -97,27 +97,31 @@ func schedulingCapacity(nodes []corev1.Node, pods []corev1.Pod, runtimeNamespace
 		}
 		return pending[i].Name < pending[j].Name
 	})
+	candidates := make([]int, 0, len(eligible))
 	for _, pod := range pending {
 		requests := schedulingRequests(resourcehelper.PodRequests(&pod, resourcehelper.PodResourcesOptions{}))
-		placed := false
-		for i, node := range eligible {
-			matches, err := nodeaffinity.GetRequiredNodeAffinity(&pod).Match(&node)
-			if err == nil && matches && schedulingRequestsFit(result.Nodes[i], requests) {
+		affinity := nodeaffinity.GetRequiredNodeAffinity(&pod)
+		candidates = candidates[:0]
+		for i := range eligible {
+			matches, err := affinity.Match(&eligible[i])
+			if err == nil && !matches {
+				continue
+			}
+			if err == nil && schedulingRequestsFit(result.Nodes[i], requests) {
 				subtractSchedulingRequests(result.Nodes[i], requests)
-				placed = true
+				candidates = candidates[:0]
 				break
 			}
+			candidates = append(candidates, i)
 		}
-		if !placed {
-			// Preserve allocatable totals for a useful oversized-request diagnosis, but reserve all remaining headroom.
-			// Полная ёмкость остаётся для диагностики слишком большого запроса, но свободный запас закрывается.
-			for _, budget := range result.Nodes {
-				budget.CpuMilli = 0
-				budget.MemoryBytes = 0
-				budget.EphemeralStorageBytes = 0
-				budget.PodSlots = 0
-			}
-			break
+		// Только доказанное обязательное ограничение освобождает узел от резерва.
+		// Неизвестный результат проверки оставляет узел закрытым для нового допуска.
+		for _, i := range candidates {
+			budget := result.Nodes[i]
+			budget.CpuMilli = 0
+			budget.MemoryBytes = 0
+			budget.EphemeralStorageBytes = 0
+			budget.PodSlots = 0
 		}
 	}
 	return result

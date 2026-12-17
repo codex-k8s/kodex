@@ -17,6 +17,9 @@ import (
 )
 
 const (
+	// schedulerWaitSummary identifies a paused probe before node assignment, including quota refusal.
+	// schedulerWaitSummary отмечает паузу до назначения узла, в том числе при отказе квоты.
+	schedulerWaitSummary = "i18n:RUNTIME_WAITING_SCHEDULER"
 	// runtimeImagePreparationBudget bounds all attempts before the user execution deadline starts.
 	// runtimeImagePreparationBudget ограничивает все попытки до старта пользовательского тайм-аута.
 	runtimeImagePreparationBudget = 3 * time.Minute
@@ -189,6 +192,46 @@ func (repository *Repository) reconcileImagePreparationDeadlines(ctx context.Con
 	return failed, nil
 }
 
+// acceptsReport verifies the reporting instance, owner fence and timestamp against the locked
+// immutable work. A report alone never authorizes a handoff, a new attempt or a deadline change.
+// acceptsReport сверяет экземпляр, барьер владельца и время отчёта с заблокированной задачей.
+// Сам отчёт не разрешает передачу, новую попытку или изменение срока.
+func (row runtimeImagePreparationRow) acceptsReport(input command.LeaseInput, now time.Time) bool {
+	observed := input.ImagePreparation
+	fresh := row.workload == input.WorkloadInstance && row.claimExpiresAt.Valid && row.claimExpiresAt.Time.After(now)
+	return observed != nil && observed.Valid() && fresh &&
+		observed.TaskRef == row.ref && observed.TaskAttempt == row.attempt && observed.InputDigest == row.work.InputDigest &&
+		subtle.ConstantTimeCompare([]byte(digestBytes([]byte(input.ImagePreparationFence))), []byte(row.fenceSHA256)) == 1 &&
+		observed.ObservedAtUnix <= now.Unix() && now.Sub(time.Unix(observed.ObservedAtUnix, 0)) <= runtimecontract.RuntimeImagePreparationMaximumAge
+}
+
+// capacityWaitSummary preserves the pre-placement budget on a concurrent scheduler denial and
+// capacity loss only for the exact current preparation. It never issues work or extends a claim.
+// capacityWaitSummary сохраняет бюджет до размещения при одновременном отказе планировщика
+// и нехватке ёмкости только для точной текущей задачи. Работу не выдаёт, аренду не продлевает.
+func (repository *Repository) capacityWaitSummary(ctx context.Context, tx pgx.Tx, current scope,
+	candidate claimableExecution, input command.LeaseInput) (string, error) {
+	if !candidate.schedulingPossible || !input.ImagePreparationSupported || !input.ImagePreparationScheduling ||
+		input.ImagePreparation == nil || input.ImagePreparation.Failure != runtimecontract.RuntimeImagePreparationSchedulingBlocked ||
+		input.PreviousImagePreparationRef != input.ImagePreparation.TaskRef {
+		return candidate.schedulingSummary, nil
+	}
+	row, err := readRuntimeImagePreparation(ctx, tx, current, candidate)
+	if err != nil {
+		return "", err
+	}
+	now := time.Now().UTC()
+	if row.state == "OPEN" && row.executionGeneration == candidate.generation && row.executionAttempt == candidate.attempt &&
+		row.deadline.After(now) && row.work.ActiveBudgetSeconds > 0 && row.acceptsReport(input, now) {
+		expected := repository.runtimeImagePreparationCandidate(candidate, nil)
+		if expected.Scope == row.work.Scope && expected.RootRunRef == row.work.RootRunRef && expected.RunRef == row.work.RunRef &&
+			expected.NodeRef == row.work.NodeRef && expected.TurnRef == row.work.TurnRef && expected.CandidateDigest == row.work.CandidateDigest {
+			return schedulerWaitSummary, nil
+		}
+	}
+	return candidate.schedulingSummary, nil
+}
+
 // decideRuntimeImagePreparation changes only queued owner state. Credential and execution lease publication remain with the caller.
 // decideRuntimeImagePreparation меняет только состояние очереди владельца. За выдачу учётных данных и аренды отвечает вызывающий код.
 func (repository *Repository) decideRuntimeImagePreparation(
@@ -227,11 +270,7 @@ func (repository *Repository) decideRuntimeImagePreparation(
 			return pending, errs.ErrConflict
 		}
 		matches := next == row.work
-		fresh := row.workload == input.WorkloadInstance && row.claimExpiresAt.Valid && row.claimExpiresAt.Time.After(now)
-		reported := observed != nil && observed.Valid() && fresh &&
-			observed.TaskRef == row.ref && observed.TaskAttempt == row.attempt && observed.InputDigest == row.work.InputDigest &&
-			subtle.ConstantTimeCompare([]byte(digestBytes([]byte(input.ImagePreparationFence))), []byte(row.fenceSHA256)) == 1 &&
-			observed.ObservedAtUnix <= now.Unix() && now.Sub(time.Unix(observed.ObservedAtUnix, 0)) <= runtimecontract.RuntimeImagePreparationMaximumAge
+		reported := row.acceptsReport(input, now)
 		if matches && deadline.After(now) && reported && observed.Failure == runtimecontract.RuntimeImagePreparationSchedulingBlocked {
 			if !input.ImagePreparationScheduling || row.work.ActiveBudgetSeconds == 0 || input.PreviousImagePreparationRef != row.ref {
 				return pending, errs.ErrInvalid
@@ -352,7 +391,7 @@ func issueRuntimeImagePreparation(ctx context.Context, tx pgx.Tx, current scope,
 func (repository *Repository) recordRuntimeImagePreparationWaiting(ctx context.Context, tx pgx.Tx, current scope, candidate claimableExecution, blocked bool) (bool, error) {
 	summary, reason := "i18n:RUNTIME_PREPARING_IMAGES", "PREPARING_IMAGES"
 	if blocked {
-		summary, reason = "i18n:RUNTIME_WAITING_SCHEDULER", "WAITING_RESOURCES"
+		summary, reason = schedulerWaitSummary, "WAITING_RESOURCES"
 	}
 	var changed bool
 	var runState string

@@ -132,3 +132,35 @@ func TestSchedulingCapacityReopensAfterPressure(t *testing.T) {
 		t.Fatal("admitted a deleting node")
 	}
 }
+
+// TestSchedulingCapacityIsolatesPinnedBacklog keeps reservations conservative within the
+// required node set, including malformed selectors, without blocking unrelated placements.
+// TestSchedulingCapacityIsolatesPinnedBacklog сохраняет резерв в пределах обязательного
+// набора узлов, учитывает ошибочные селекторы и не блокирует независимое размещение.
+func TestSchedulingCapacityIsolatesPinnedBacklog(t *testing.T) {
+	nodes := []corev1.Node{schedulingNodeFixture("a"), schedulingNodeFixture("b")}
+	busy := schedulingPodFixture("busy", "a")
+	pending := schedulingPodFixture("pending", "")
+	pending.Spec.Containers[0].Resources.Requests[corev1.ResourceMemory] = resource.MustParse("2Gi")
+	pending.Spec.Affinity = runtimePreparationNodeAffinity("a")
+	pending.Status.Phase = corev1.PodPending
+	pending.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable}}
+	check := func(first, second int64) {
+		t.Helper()
+		resources := schedulingCapacity(nodes, []corev1.Pod{busy, pending}, "runtime-test", time.Now())
+		if len(resources.Nodes) != 2 || resources.Nodes[0].MemoryBytes != first || resources.Nodes[1].MemoryBytes != second ||
+			resources.Nodes[0].TotalMemoryBytes != 1<<30 || resources.Nodes[1].TotalMemoryBytes != 1<<30 {
+			t.Fatal("pending reservation escaped its eligible nodes or changed allocatable totals")
+		}
+	}
+	check(0, 1<<30)
+	pending.Spec.Affinity = runtimePreparationNodeAffinity("absent")
+	check(512<<20, 1<<30)
+	pending.Spec.Affinity = nil
+	check(0, 0)
+	pending.Spec.Affinity = runtimePreparationNodeAffinity("a")
+	pending.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms[0].MatchFields[0].Operator = "invalid"
+	check(0, 0)
+	pending.Status.Phase = corev1.PodFailed
+	check(512<<20, 1<<30)
+}

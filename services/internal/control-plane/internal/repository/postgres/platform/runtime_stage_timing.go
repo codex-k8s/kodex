@@ -45,7 +45,7 @@ func preparationTiming(row runtimeImagePreparationRow, candidate claimableExecut
 	if row.work.ImagePreparationSeconds > 0 {
 		budget = time.Duration(row.work.ImagePreparationSeconds) * time.Second
 	}
-	remaining := suspendedPreparationRemaining(row, reason == "i18n:RUNTIME_WAITING_SCHEDULER", budget)
+	remaining := suspendedPreparationRemaining(row, reason == schedulerWaitSummary, budget)
 	if remaining <= 0 {
 		return nil
 	}
