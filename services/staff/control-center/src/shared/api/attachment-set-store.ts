@@ -160,7 +160,10 @@ export function createAttachmentSetDraftStore(options: {
   }
 
   async function finalize(): Promise<string | undefined> {
+    const generationAtStart = generation;
+    const signal = controller.signal;
     await schedule();
+    signal.throwIfAborted();
     if (error) throw operationError(error);
     if (!desiredReferences.length) return undefined;
     if (
@@ -176,18 +179,19 @@ export function createAttachmentSetDraftStore(options: {
     busy = true;
     changed();
     try {
-      attachmentSet = await finalizeAttachmentDraft(
-        attachmentSet,
-        controller.signal,
-      );
+      const finalized = await finalizeAttachmentDraft(attachmentSet, signal);
+      signal.throwIfAborted();
+      attachmentSet = finalized;
       return attachmentSet.ref;
     } catch (cause) {
-      error = cause;
+      if (generationAtStart === generation) error = cause;
       throw cause;
     } finally {
-      pending = Math.max(0, pending - 1);
-      busy = pending > 0;
-      changed();
+      if (generationAtStart === generation) {
+        pending = Math.max(0, pending - 1);
+        busy = pending > 0;
+        changed();
+      }
     }
   }
 

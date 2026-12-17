@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createAttachmentSetDraftStore } from "@/shared/api/attachment-set-store";
 import type { AttachmentSet } from "@/shared/api/generated/openapi/types.gen";
+import { createDeferred } from "@/test-utils/create-deferred";
 
 const createDraftMock = vi.hoisted(() => vi.fn());
 const addItemsMock = vi.hoisted(() =>
@@ -183,6 +184,32 @@ describe("AttachmentSet draft store", () => {
     expect(store.state().references).toEqual(["art_new"]);
     expect(store.state().attachmentSet?.version).toBe(2);
   });
+
+  it.each(["success", "failure"])(
+    "изолирует поздний ответ завершения после повторного выбора папки (%s)",
+    async (outcome) => {
+      const store = createAttachmentSetDraftStore({
+        projectRef: () => "prj_sales",
+        purpose: () => "RUN_INPUT",
+        changed: vi.fn(),
+      });
+      const previous = createDeferred<AttachmentSet>();
+      finalizeDraftMock.mockReturnValueOnce(previous.promise);
+      await store.reconcile(["art_old"]);
+      const pending = store.finalize();
+      await vi.waitFor(() => expect(finalizeDraftMock).toHaveBeenCalledOnce());
+      store.reset();
+      await store.reconcile(["art_new"]);
+      if (outcome === "success")
+        previous.resolve(attachmentSet(20, "FINALIZED"));
+      else previous.reject(new Error("Late failure"));
+      await expect(pending).rejects.toThrow();
+      expect(store.state().references).toEqual(["art_new"]);
+      expect(store.state().error).toBeUndefined();
+      expect(store.state().attachmentSet?.version).toBe(2);
+      await expect(store.finalize()).resolves.toBe("aset_revision_03");
+    },
+  );
 
   it("закрыто блокирует finalize после ошибки и позволяет повторить sync", async () => {
     addItemsMock.mockRejectedValueOnce(new Error("temporary conflict"));

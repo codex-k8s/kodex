@@ -13,6 +13,8 @@ import { createI18n } from "vue-i18n";
 import { afterEach, expect, it, vi } from "vitest";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 import { memoryStorage } from "@/test-utils/memory-storage";
+import { createDeferred } from "@/test-utils/create-deferred";
+import * as existing from "../api/attachment-artifacts";
 import * as access from "../api/attachment-document";
 import * as sets from "../api/attachment-sets";
 import type {
@@ -188,6 +190,9 @@ it("отклоняет чужую область, неполный набор и
 });
 
 interface Composer {
+  enqueue(files: File[]): void;
+  updateExistingRefs(refs: string[]): void;
+  rememberExisting(item: existing.AttachmentArtifactPickerItem): void;
   handleFolder(event: Event): void;
   approveFolder(): void;
   removalLabel(item: AttachmentUploadQueueItem): string;
@@ -372,8 +377,10 @@ it("повторяет только отклонённую загрузку и �
     });
   const draft = { state: "DRAFT" } as AttachmentSet;
   vi.spyOn(sets, "createAttachmentDraft").mockResolvedValue(draft);
-  vi.spyOn(sets, "removeAttachmentItems").mockResolvedValue(draft);
-  vi.spyOn(sets, "addAttachmentItems").mockResolvedValue(draft);
+  const remove = vi
+    .spyOn(sets, "removeAttachmentItems")
+    .mockResolvedValue(draft);
+  const add = vi.spyOn(sets, "addAttachmentItems").mockResolvedValue(draft);
   const finalize = vi
     .spyOn(sets, "finalizeAttachmentDraft")
     .mockResolvedValue(finalized([...pins].reverse()));
@@ -382,12 +389,16 @@ it("повторяет только отклонённую загрузку и �
     pick(selected);
     ui.approveFolder();
     await vi.waitFor(() => expect(ui.state.value.hasErrors).toBe(true));
+    await vi.waitFor(() => expect(ui.state.value.busy).toBe(false));
+    expect(add).not.toHaveBeenCalled();
     await expect(ui.finalize(ui.state.value.folderMap)).rejects.toThrow();
     expect(finalize).not.toHaveBeenCalled();
     retry = true;
     ui.queue.retry(ui.items.value[0]?.key ?? "");
     await vi.waitFor(() => expect(ui.state.value.ready).toBe(true));
     expect(upload).toHaveBeenCalledTimes(3);
+    expect(remove).not.toHaveBeenCalled();
+    expect(add.mock.calls[0]?.[1]).toEqual(["ref_0", "ref_1"]);
     await expect(ui.finalize(ui.state.value.folderMap)).rejects.toThrow();
     expect(ui.state.value.ready).toBe(false);
   } finally {
@@ -413,6 +424,109 @@ it("показывает ошибку при одной ссылке на два
     expect(ui.folderProblem.value).toContain("Набор вложений изменился");
     await expect(ui.finalize(ui.state.value.folderMap)).rejects.toThrow();
     expect(finalize).not.toHaveBeenCalled();
+  } finally {
+    app.unmount();
+  }
+});
+
+it("не смешивает папку с ручным выбором, ждёт первый файл и после отправки очищает карту", async () => {
+  vi.stubGlobal("window", { sessionStorage: memoryStorage() });
+  vi.spyOn(access, "assertDocumentUploadAccess").mockResolvedValue(undefined);
+  const old = local("отчёт.txt");
+  const selected = files();
+  const pins = await Promise.all(
+    selected.map((file, i) => artifact(file, "ref_" + String(i))),
+  );
+  const delayed = createDeferred<Artifact>();
+  const first = createDeferred<Artifact>();
+  const upload = vi
+    .spyOn(sets, "uploadCleanAttachmentArtifact")
+    .mockImplementation((_project, _purpose, file) => {
+      if (file === old) return delayed.promise;
+      if (file === selected[0]) return first.promise;
+      return artifact(file, "ref_1");
+    });
+  const draft = { state: "DRAFT" } as AttachmentSet;
+  vi.spyOn(sets, "createAttachmentDraft").mockResolvedValue(draft);
+  const add = vi.spyOn(sets, "addAttachmentItems").mockResolvedValue(draft);
+  vi.spyOn(sets, "finalizeAttachmentDraft").mockResolvedValue(finalized(pins));
+  const { ui, pick, app } = fixture();
+  try {
+    ui.enqueue([old]);
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledOnce());
+    pick(selected);
+    expect(ui.state.value.folderMap).toBeUndefined();
+    expect(ui.items.value).toHaveLength(1);
+    ui.queue.remove(ui.items.value[0]?.key ?? "");
+    pick(selected);
+    ui.enqueue([old]);
+    expect(ui.items.value).toHaveLength(2);
+    ui.approveFolder();
+    delayed.resolve(await artifact(old, "ref_old"));
+    await vi.waitFor(() => expect(ui.state.value.uploadedCount).toBe(1));
+    expect(ui.items.value.map((item) => item.state)).toEqual([
+      "UPLOADING",
+      "UPLOADED",
+    ]);
+    expect(ui.state.value.folderMap).toContain(
+      "1. Выбор/А/отчёт.txt\n2. Выбор/Б/отчёт.txt",
+    );
+    expect(ui.state.value.ready).toBe(false);
+    expect(add).not.toHaveBeenCalled();
+    first.resolve(await artifact(selected[0] ?? old, "ref_0"));
+    await vi.waitFor(() => expect(ui.state.value.ready).toBe(true));
+    expect(add).toHaveBeenCalledOnce();
+    expect(add.mock.calls[0]?.[1]).toEqual(["ref_0", "ref_1"]);
+    await expect(ui.finalize(ui.state.value.folderMap)).resolves.toBe("aset");
+    ui.clear();
+  } finally {
+    app.unmount();
+  }
+  const after = fixture();
+  try {
+    await vi.waitFor(() => expect(after.ui.state.value.ready).toBe(true));
+    expect(after.ui.state.value.folderMap).toBeUndefined();
+    expect(after.ui.folderMissing.value).toBe(false);
+    expect(after.ui.items.value).toHaveLength(0);
+  } finally {
+    after.app.unmount();
+  }
+});
+
+it("не подмешивает поздний ответ восстановления или подборщика в заново выбранную папку", async () => {
+  const storage = memoryStorage();
+  vi.stubGlobal("window", { sessionStorage: storage });
+  const context = JSON.stringify(["project_1", "RUN_INPUT", "new"]);
+  storage.setItem(
+    "kodex.tab." + JSON.stringify(["owner", context, "attachment-draft"]),
+    JSON.stringify({ refs: ["ref_old"], incomplete: false }),
+  );
+  const pending = createDeferred<existing.AttachmentArtifactPickerItem>();
+  const create = vi
+    .spyOn(sets, "createAttachmentDraft")
+    .mockRejectedValue(new Error("Unexpected draft"));
+  const read = vi
+    .spyOn(existing, "restoreAttachmentArtifact")
+    .mockReturnValueOnce(pending.promise);
+  const item = {
+    id: "ref_old",
+    label: "отчёт.txt",
+    artifact: await artifact(local("отчёт.txt"), "ref_old"),
+  };
+  const { app, ui, pick } = fixture();
+  try {
+    expect(read).toHaveBeenCalledOnce();
+    ui.clear();
+    pick(files());
+    pending.resolve(item);
+    await pending.promise;
+    await nextTick();
+    ui.rememberExisting(item);
+    ui.updateExistingRefs([item.id]);
+    expect(ui.state.value.count).toBe(2);
+    expect(ui.state.value.fileRefs).toEqual([]);
+    expect(ui.folderProblem.value).toBe("");
+    expect(create).not.toHaveBeenCalled();
   } finally {
     app.unmount();
   }

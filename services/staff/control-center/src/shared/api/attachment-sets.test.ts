@@ -32,6 +32,7 @@ const addItemsMock = vi.hoisted(() =>
 );
 const removeItemsMock = vi.hoisted(() => vi.fn());
 const finalizeDraftMock = vi.hoisted(() => vi.fn());
+const getSetMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/shared/api/generated/openapi/sdk.gen", () => ({
   addAttachmentSetItems: addItemsMock,
@@ -39,13 +40,14 @@ vi.mock("@/shared/api/generated/openapi/sdk.gen", () => ({
   createOrganizationAttachmentSetDraft: createOrganizationDraftMock,
   finalizeAttachmentSet: finalizeDraftMock,
   getArtifact: vi.fn(),
-  getAttachmentSet: vi.fn(),
+  getAttachmentSet: getSetMock,
   removeAttachmentSetItems: removeItemsMock,
   uploadArtifact: uploadProjectArtifactMock,
   uploadOrganizationArtifact: uploadOrganizationArtifactMock,
 }));
 vi.mock("@/shared/api/client", () => ({
-  requestSignal: (signal?: AbortSignal) => signal,
+  requestSignal: (signal?: AbortSignal) =>
+    signal ?? new AbortController().signal,
 }));
 vi.mock("@/shared/api/mutation", () => ({
   mutate: mutationMock,
@@ -69,6 +71,7 @@ import {
   addAttachmentItems,
   createAttachmentDraft,
   finalizeAttachmentDraft,
+  readAttachmentSet,
   removeAttachmentItems,
   uploadCleanAttachmentArtifact,
   waitForCleanAttachmentArtifact,
@@ -110,6 +113,86 @@ function artifact(): Artifact {
     nextActions: ["DOWNLOAD"],
   };
 }
+
+describe("Постраничное чтение набора вложений", () => {
+  beforeEach(() => {
+    getSetMock.mockReset();
+  });
+  function page(
+    start: number,
+    end: number,
+    nextPageToken?: string,
+    overrides: Partial<AttachmentSet> = {},
+  ) {
+    return {
+      response: new Response(),
+      data: {
+        nextPageToken,
+        attachmentSet: {
+          ...attachmentSet("RUN_INPUT"),
+          state: "FINALIZED",
+          projectRef: "project_1",
+          manifestDigest: "a".repeat(64),
+          itemCount: 205,
+          totalSizeBytes: 205,
+          items: Array.from({ length: end - start + 1 }, (_, i) => ({
+            artifactRef: "file_" + String(start + i),
+            position: start + i,
+            sizeBytes: 1,
+          })),
+          ...overrides,
+        },
+      },
+    };
+  }
+  it("читает все страницы одного набора без перенумерации и передачи нового сигнала", async () => {
+    const controller = new AbortController();
+    getSetMock
+      .mockResolvedValueOnce(page(1, 100, "second"))
+      .mockResolvedValueOnce(page(101, 200, "third"))
+      .mockResolvedValueOnce(page(201, 205));
+    const result = await readAttachmentSet(
+      "aset_revision_1",
+      controller.signal,
+    );
+    expect(result.items.map((item) => item.position)).toEqual(
+      Array.from({ length: 205 }, (_, i) => i + 1),
+    );
+    expect(getSetMock).toHaveBeenCalledTimes(3);
+    expect(getSetMock).toHaveBeenNthCalledWith(3, {
+      path: { attachmentSetRef: "aset_revision_1" },
+      query: { pageSize: 100, pageToken: "third" },
+      signal: controller.signal,
+    });
+  });
+  it.each([
+    ["преждевременный конец", page(101, 200)],
+    ["пропуск", page(102, 201, "third")],
+    ["повтор позиции", page(100, 199, "third")],
+    ["повтор курсора", page(101, 200, "second")],
+    ["чужая область", page(101, 200, "third", { projectRef: "other" })],
+    ["другая версия", page(101, 200, "third", { version: 2 })],
+    ["другой набор", page(101, 200, "third", { ref: "other" })],
+    [
+      "подмена состава",
+      page(101, 200, "third", { manifestDigest: "b".repeat(64) }),
+    ],
+  ] as const)("отклоняет весь набор при ошибке «%s»", async (_, invalid) => {
+    getSetMock
+      .mockResolvedValueOnce(page(1, 100, "second"))
+      .mockResolvedValueOnce(invalid);
+    await expect(readAttachmentSet("aset_revision_1")).rejects.toThrow();
+    expect(getSetMock).toHaveBeenCalledTimes(2);
+  });
+  it("отмена первой страницы не запускает вторую", async () => {
+    const controller = new AbortController();
+    getSetMock.mockResolvedValueOnce(page(1, 100, "second"));
+    const pending = readAttachmentSet("aset_revision_1", controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    expect(getSetMock).toHaveBeenCalledOnce();
+  });
+});
 
 describe("AttachmentSet endpoint routing", () => {
   beforeEach(() => {

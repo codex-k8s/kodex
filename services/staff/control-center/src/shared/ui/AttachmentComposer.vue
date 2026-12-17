@@ -217,6 +217,7 @@ const queue = createAttachmentUploadQueue({
 const { items, state: uploadState } = queue;
 const restored = ref(false);
 const restoring = ref(false);
+let draftRead: AbortController | undefined;
 const reattach = ref(false);
 const draft = useTabValue(
   () => (props.draftContext ? (props.draftOwner ?? "") : ""),
@@ -408,13 +409,14 @@ const existingPickerLabels = computed<AsyncEntityPickerLabels>(() => ({
 watch(state, (value) => emit("change", { ...value }), {
   immediate: true,
 });
-// Набор на сервере хранит порядок файлов. До окончания загрузки временный
-// список мог начинаться со второго документа и вынуждал снимать его и добавлять снова.
+// До окончания загрузки или при отказе первого файла временный список мог
+// начинаться со второго документа и вынуждал снимать его и добавлять снова.
 const deferDraftSync = computed(
   () =>
     blocked.value ||
     selectionState.value.busy ||
-    (hasFolder.value && !folderAllowed.value),
+    selectionState.value.hasErrors ||
+    !!folderProblem.value,
 );
 watch(
   [sendReferences, deferDraftSync],
@@ -457,10 +459,18 @@ watch(
       props.projectRef,
       props.purpose,
     ] as const,
-  async ([owner, context, project], _, onCleanup) => {
-    if (!owner || !context) return;
+  async ([owner, context, project], previous, onCleanup) => {
+    if (!owner || !context) {
+      if (previous?.[0] && previous[1]) {
+        restored.value = false;
+        restoring.value = false;
+        clearLocal();
+      }
+      return;
+    }
     const saved = draft.value;
     const controller = new AbortController();
+    draftRead = controller;
     onCleanup(() => controller.abort());
     restored.value = false;
     restoring.value = true;
@@ -482,6 +492,7 @@ watch(
       }
     }
     if (controller.signal.aborted) return;
+    draftRead = undefined;
     knownExisting.value = selections;
     existingRefs.value = [...selections.keys()];
     restoring.value = false;
@@ -621,11 +632,18 @@ function removalLabel(item: AttachmentUploadQueueItem): string {
 }
 
 function updateExistingRefs(value: string | null | readonly string[]): void {
-  if (value === null || typeof value === "string") return;
+  if (
+    hasFolder.value ||
+    folderMissing.value ||
+    value === null ||
+    typeof value === "string"
+  )
+    return;
   existingRefs.value = [...value];
 }
 
 function rememberExisting(item: AttachmentArtifactPickerItem): void {
+  if (hasFolder.value || folderMissing.value) return;
   const next = new Map(knownExisting.value);
   next.set(item.artifact.ref, item);
   knownExisting.value = next;
@@ -652,6 +670,11 @@ function clearLocal(): void {
 }
 
 function clear(): void {
+  // Позднее восстановление прежнего набора не должно отменять новый выбор.
+  draftRead?.abort();
+  draftRead = undefined;
+  restoring.value = false;
+  restored.value = true;
   clearLocal();
   reattach.value = false;
   if (props.draftOwner && props.draftContext) {
