@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import {
   computed,
-  nextTick,
   onMounted,
   onBeforeUnmount,
   ref,
@@ -58,16 +57,12 @@ const pageStride = computed(
 );
 const visiblePages = computed(() => {
   const capacity = Math.ceil(height.value / pageStride.value);
-  const start = Math.max(
-    0,
-    print.value
-      ? Math.min(page.value - 1, count.value - capacity)
-      : page.value - 1,
-  );
+  const start = Math.max(0, Math.min(page.value - 1, count.value - capacity));
   const end = Math.min(count.value, page.value + 1 + capacity);
   return Array.from({ length: end - start }, (_, i) => i + start);
 });
 let observer: ResizeObserver | undefined;
+let layoutFrame: number | undefined;
 let querySequence = 0;
 const scroll = ref<HTMLElement>();
 let worker: Worker | undefined;
@@ -259,11 +254,15 @@ function onScroll(): void {
   const area = scroll.value;
   if (!area || busy.value || (sheet.value && !print.value)) return;
   if (pdf.value || print.value) {
+    // При изменении ширины браузер ограничивает смещение ещё до ResizeObserver.
+    // Держим выбранную страницу, пока не пересчитается высота слайда.
     if (
-      print.value &&
-      area.scrollHeight > area.clientHeight &&
-      area.scrollTop + area.clientHeight >= area.scrollHeight - 1
-    ) {
+      layoutFrame !== undefined ||
+      (area.clientWidth && area.clientWidth !== width.value)
+    )
+      return;
+    if (area.scrollHeight <= area.clientHeight) return;
+    if (area.scrollTop + area.clientHeight >= area.scrollHeight - 1) {
       page.value = Math.max(0, count.value - 1);
       return;
     }
@@ -325,19 +324,31 @@ onMounted(() => {
   });
   observer.observe(area);
 });
-watch(pageStride, async () => {
-  if (!pdf.value && !print.value) return;
-  const index = page.value;
-  const name = sheet.value;
-  await nextTick();
-  if (
-    !busy.value &&
-    !lifetime.signal.aborted &&
-    index === page.value &&
-    name === sheet.value
-  )
-    jump(index);
-});
+watch(
+  [pageStride, height],
+  () => {
+    if (!pdf.value && !print.value) return;
+    const index = page.value;
+    const name = sheet.value;
+    const restore = () => {
+      if (
+        !busy.value &&
+        !lifetime.signal.aborted &&
+        index === page.value &&
+        name === sheet.value
+      )
+        jump(index);
+    };
+    if (layoutFrame !== undefined) cancelAnimationFrame(layoutFrame);
+    if (observer)
+      layoutFrame = requestAnimationFrame(() => {
+        layoutFrame = undefined;
+        restore();
+      });
+    restore();
+  },
+  { flush: "post" },
+);
 
 watch(search, () => {
   querySequence++;
@@ -384,6 +395,7 @@ onBeforeUnmount(() => {
   clearTimeout(pending);
   worker?.terminate();
   observer?.disconnect();
+  if (layoutFrame !== undefined) cancelAnimationFrame(layoutFrame);
   querySequence++;
   void pdfLoad?.destroy().catch(() => undefined);
 });
@@ -642,6 +654,7 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 .document-preview__scroll {
+  overflow-anchor: none;
   flex: 1;
   min-height: 0;
   min-width: 0;

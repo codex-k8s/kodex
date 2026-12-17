@@ -17,6 +17,8 @@ import type {
 
 type SheetPage = Extract<OfficePreviewResult, { kind: "sheet" }>;
 interface Preview {
+  pdf: Ref<{ numPages: number } | undefined>;
+  sheet: Ref<string>;
   names: Ref<string[]>;
   print: Ref<boolean>;
   table: Ref<SheetPage | undefined>;
@@ -266,4 +268,19 @@ describe("Предпросмотр книги Excel", () => {
     expect(terminate).toHaveBeenCalledOnce();
     expect(queue).toHaveLength(0);
   });
+});
+
+it("показывает последний слайд PDF в конце прокрутки, даже если на экран помещаются две страницы", async () => {
+  const { state, area } = await mount();
+  state.sheet.value = "";
+  state.pdf.value = { numPages: 6 };
+  state.height.value = area.clientHeight = state.pageStride.value * 2 + 120;
+  area.scrollHeight = state.count.value * state.pageStride.value + 32;
+  area.scrollTop = area.scrollHeight - area.clientHeight;
+  state.onScroll();
+  expect(state.page.value).toBe(5);
+  expect(state.visiblePages.value).toEqual([3, 4, 5]);
+  area.scrollTop = 0;
+  state.onScroll();
+  expect(state.page.value).toBe(0);
 });
