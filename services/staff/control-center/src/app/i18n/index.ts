@@ -2595,6 +2595,7 @@ const ru = {
     declaredToolsCount: "Заявлено программ · {count}",
     noDeclaredTools: "Для этой ревизии программы не заявлены.",
     programName: "Программа",
+    revisionTools: "Программы",
     viewDeclaredTools: "Просмотреть",
     programVersion: "Версия",
     dockerfileBaseChanged:
@@ -7426,6 +7427,7 @@ const en = {
     declaredToolsCount: "Declared programs · {count}",
     noDeclaredTools: "This revision declares no programs.",
     programName: "Program",
+    revisionTools: "Tools",
     viewDeclaredTools: "View",
     programVersion: "Version",
     dockerfileBaseChanged:

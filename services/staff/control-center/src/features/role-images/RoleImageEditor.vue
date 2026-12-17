@@ -1560,7 +1560,7 @@ onBeforeUnmount(() => {
                     }
                   "
                 >
-                  {{ t("roleImages.viewDeclaredTools") }}
+                  {{ t("roleImages.revisionTools") }}
                 </button>
                 <details
                   v-if="
@@ -2192,6 +2192,8 @@ onBeforeUnmount(() => {
   white-space: normal;
 }
 .build-history__scroll--revisions {
+  container: revision-list / inline-size;
+  min-width: 0;
   max-height: 528px;
 }
 .build-history--expanded .build-history__scroll {
@@ -2201,16 +2203,44 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 3px;
 }
-.revision-row code {
+.revision-row > * {
+  min-width: 0;
+}
+.revision-row > code {
   overflow: hidden;
   font-family: var(--font-mono);
   font-size: 0.76rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.revision-row small,
-.revision-row span {
+.revision-row > small,
+.revision-row > div > span {
   color: var(--text-secondary);
+}
+/* Ширина истории зависит и от боковых панелей. Длинный хеш получает отдельную строку. */
+@container revision-list (max-width: 720px) {
+  .revision-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .revision-row > code {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .revision-row > .status-badge {
+    grid-area: 1 / 2;
+    justify-self: end;
+    max-width: 100%;
+    box-sizing: border-box;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .revision-row > .revision-programs {
+    justify-self: end;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 .empty-section {
   padding: 28px;
@@ -2336,9 +2366,6 @@ onBeforeUnmount(() => {
   .build-progress {
     grid-column: 1 / -1;
     grid-row: 2;
-  }
-  .revision-row {
-    grid-template-columns: minmax(0, 1fr) auto;
   }
   .save-boundary {
     align-items: stretch;
