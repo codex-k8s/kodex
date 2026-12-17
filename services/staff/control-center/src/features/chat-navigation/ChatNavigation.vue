@@ -42,6 +42,7 @@ import { resourceIconPath } from "./entity-icon-api";
 import ChatProjectSection from "./ChatProjectSection.vue";
 import ChatPinButton from "./ChatPinButton.vue";
 import { useChatTreePage } from "./catalog";
+import { useAssistantCardRevision } from "./project-assistant";
 import {
   chatNodeKey,
   chatSections,
@@ -207,11 +208,19 @@ watch(page, (pins) => {
   }
 });
 const unavailableProject = ref(false);
+const assistantRevision = useAssistantCardRevision(platform);
 const { items, cursor, loading, problem, load } = useChatTreePage(
   () => (owner() ? JSON.stringify([owner(), props.projectRef]) : ""),
   async (cursor, signal) => {
     const reference = props.projectRef;
-    if (!reference) return searchProjects("", cursor, signal, 30);
+    const cardRevision = assistantRevision.value;
+    if (!reference) {
+      const page = await searchProjects("", cursor, signal, 30);
+      return {
+        ...page,
+        items: page.items.map((project) => ({ ...project, cardRevision })),
+      };
+    }
     const currentOwner = owner();
     const active = () =>
       !signal.aborted &&
@@ -227,7 +236,7 @@ const { items, cursor, loading, problem, load } = useChatTreePage(
       }
       unavailableProject.value = false;
       platform.projects[project.ref] = project;
-      return { items: [project] };
+      return { items: [{ ...project, cardRevision }] };
     } catch (error) {
       if (
         active() &&
@@ -770,6 +779,13 @@ function openPin(pin: ChatPin): void {
             :class="{ 'chat-navigation__group': !projectRef }"
             :owner="owner()"
             :section="section"
+            :assistant-check="{
+              revision: assistantRevision,
+              card:
+                project.cardRevision === assistantRevision
+                  ? project
+                  : undefined,
+            }"
             :project-ref="project.ref"
             :expanded="expanded"
             :last-used="lastUsed"

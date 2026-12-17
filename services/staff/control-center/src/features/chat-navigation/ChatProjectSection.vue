@@ -4,13 +4,12 @@ import ChatWorkBranch from "./ChatWorkBranch.vue";
 import { useRoute } from "vue-router";
 import { usePlatformStore } from "@/features/platform/store";
 import { loadCatalog } from "@/features/catalogs/api";
-import { readProjectAssistant } from "@/features/assistant/api";
+import { useChatAssistantPage, type AssistantCheck } from "./project-assistant";
 import { type useLogicalWorks } from "@/features/workboard/logical-works";
 import {
   isEligibleAgent,
   isEligibleWorkflow,
 } from "@/shared/api/execution-target-picker";
-import { asProblem } from "@/shared/api/problem";
 import type {
   ChatPinIdentity,
   LogicalWork,
@@ -35,6 +34,7 @@ const props = defineProps<{
   owner: string;
   projectRef: string;
   section: ChatSection;
+  assistantCheck: AssistantCheck;
   expanded: Readonly<Record<string, boolean>>;
   lastUsed: Readonly<Record<string, number>>;
   readThrough: Readonly<Record<string, number>>;
@@ -71,19 +71,10 @@ const catalog = useChatTreePage(
     ),
   (item) => item.ref,
 );
-const assistants = useChatTreePage(
+const assistants = useChatAssistantPage(
   () => (props.section === "agents" ? scope() : ""),
-  async (_cursor, signal) => {
-    try {
-      const profile = await readProjectAssistant(props.projectRef, signal);
-      return { items: profile.state === "ACTIVE" ? [profile] : [] };
-    } catch (error) {
-      if (["not-found", "forbidden"].includes(asProblem(error).kind))
-        return { items: [] };
-      throw error;
-    }
-  },
-  (profile) => profile.ref,
+  () => props.projectRef,
+  () => props.assistantCheck,
 );
 const works = computed(() => props.workCatalog?.items.value ?? []);
 const worksLoading = computed(
@@ -351,7 +342,6 @@ watch(
     clearTimeout(timer);
     timer = setTimeout(() => {
       void catalog.load();
-      if (props.section === "agents") void assistants.load();
     }, 400);
   },
 );
