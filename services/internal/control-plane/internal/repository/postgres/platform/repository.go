@@ -287,6 +287,9 @@ func (repository *Repository) bootstrapOnce(ctx context.Context) (failure error)
 		if err := repository.reconcileProjectDefaultEnvironments(ctx, tx); err != nil {
 			return err
 		}
+		if err := repository.reconcileTaskMessages(ctx, tx); err != nil {
+			return err
+		}
 		if err := repository.reconcileIntegrationDefinitions(ctx, tx); err != nil {
 			return err
 		}

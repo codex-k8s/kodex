@@ -25,7 +25,7 @@ function* actions(source: string) {
       } else if (source.startsWith("}}", index)) {
         const expression = source.slice(body, index).replace(/\s-$/, "").trim();
         index += 2;
-        yield { start, end: index, expression };
+        yield { start, body, expression };
         break;
       }
     }
@@ -39,7 +39,7 @@ export function taskPosition(source: string) {
   let invalid = false;
   const markers: number[] = [];
   const previous: Array<{ start: number; end: number }> = [];
-  for (const { start, end, expression } of actions(source)) {
+  for (const { start, body, expression } of actions(source)) {
     if (expression === "end") {
       depth = Math.max(0, depth - 1);
       continue;
@@ -49,7 +49,7 @@ export function taskPosition(source: string) {
       markers.push(start);
       if (depth !== 0) invalid = true;
     } else if (/^(?:\.task|slot\s+(?:"PURPOSE"|`PURPOSE`))$/.test(expression)) {
-      previous.push({ start, end });
+      previous.push({ start: body, end: body + expression.length });
       if (depth !== 0) invalid = true;
     } else if (
       /\btask_message\b|(?:^|\s|\()\.task\b/.test(
@@ -81,7 +81,9 @@ export function insertTask(source: string) {
   const { replace, missing } = taskPosition(source);
   if (replace)
     return (
-      source.slice(0, replace.start) + taskMarker + source.slice(replace.end)
+      source.slice(0, replace.start) +
+      "task_message" +
+      source.slice(replace.end)
     );
   return missing ? [source, taskMarker].filter(Boolean).join("\n\n") : source;
 }

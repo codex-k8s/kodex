@@ -21,6 +21,7 @@ const props = defineProps<{
   target?: PromptTarget;
   preview?: PromptTemplatePreview;
   agentDraft?: boolean;
+  publishedSource?: boolean;
 }>();
 const emit = defineEmits<{ insert: [text: string] }>();
 const { locale, n } = useI18n();
@@ -44,7 +45,17 @@ const fields = computed(() => [
       .map((item) => item.path),
   ]),
 ]);
+const canUpgrade = computed(
+  () =>
+    props.publishedSource &&
+    !props.disabled &&
+    (position.value.missing || !!position.value.replace),
+);
 const hint = computed(() => {
+  if (canUpgrade.value)
+    return ru.value
+      ? "Изменится только текст в редакторе. Сохраните черновик, проверьте его и подтвердите публикацию. Исходная версия останется в истории."
+      : "Only the editor text will change. Save and validate the draft, then confirm publication. The original version stays in history.";
   if (position.value.line)
     return ru.value
       ? `Задание первого сообщения · строка ${n(position.value.line)}`
@@ -141,13 +152,17 @@ function toggle(event: Event) {
         @click="emit('insert', insertTask(source))"
       >
         {{
-          position.replace
+          canUpgrade
             ? ru
-              ? "Заменить прежнюю вставку"
-              : "Replace previous insertion"
-            : ru
-              ? "Вставить задание"
-              : "Insert task"
+              ? "Подготовить новую версию"
+              : "Prepare new version"
+            : position.replace
+              ? ru
+                ? "Заменить прежнюю вставку"
+                : "Replace previous insertion"
+              : ru
+                ? "Вставить задание"
+                : "Insert task"
         }}
       </button>
     </div>

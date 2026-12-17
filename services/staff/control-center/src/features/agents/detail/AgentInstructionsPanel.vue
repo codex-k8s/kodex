@@ -250,6 +250,7 @@ onBeforeUnmount(stopPreview);
           :preview="materializedPreview"
           :target="target"
           agent-draft
+          :published-source="state === 'PUBLISHED' && !dirty"
           :disabled="!canEdit || busy"
           @insert="emit('update:modelValue', $event)"
         />

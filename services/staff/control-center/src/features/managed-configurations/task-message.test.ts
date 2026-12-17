@@ -46,10 +46,34 @@ describe("Первое сообщение в инструкциях", () => {
       "до " + taskMarker + " после",
     );
     expect(insertTask("{{.task}}")).toBe(taskMarker);
+    expect(insertTask('до {{-  slot "PURPOSE"  -}} после')).toBe(
+      "до {{-  task_message  -}} после",
+    );
     expect(insertTask(taskMarker)).toBe(taskMarker);
     expect(insertTask(taskMarker + taskMarker)).toBe(taskMarker + taskMarker);
     expect(contextEstimate("я🙂!")).toEqual({ bytes: 7, tokens: 3 });
   });
+  it.each([
+    ["Указание {{.task}}", false, true],
+    ["Указание без позиции", false, true],
+    ["Указание {{.task}}", true, false],
+    ["{{if .project}}{{.task}}{{end}}", false, false],
+    [taskMarker, false, false],
+  ] as const)(
+    "перенос опубликованной версии %s, запрет %s",
+    async (source, disabled, allowed) => {
+      const app = createSSRApp({
+        render: () =>
+          h(TaskMessageHelp, { source, disabled, publishedSource: true }),
+      });
+      app.use(i18n);
+      const html = await renderToString(app);
+      expect(html.includes("Подготовить новую версию")).toBe(allowed);
+      expect(html.includes("Исходная версия останется в истории")).toBe(
+        allowed,
+      );
+    },
+  );
   it("показывает поля из проекции сервера без раскрытия содержимого", async () => {
     const preview = {
       serviceTemplateRevision: "revision-example",

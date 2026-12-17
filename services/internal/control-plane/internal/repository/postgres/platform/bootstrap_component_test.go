@@ -3597,7 +3597,7 @@ func testInstructionDraftSave(t *testing.T, ctx context.Context, repository *Rep
 	if err := repository.pool.QueryRow(ctx, bootstrapComponentInstructionDraftReadbackQuery, agent.Ref).Scan(&count, &state, &content); err != nil {
 		t.Fatalf("read instruction draft: %v", err)
 	}
-	if count != 1 || state != "DRAFT" || content != "Second mutable instruction draft replaces the first content." {
+	if count != 1 || state != "DRAFT" || content != "Second mutable instruction draft replaces the first content.\n\n{{task_message}}" {
 		t.Fatalf("unexpected instruction draft readback: count=%d state=%s content=%q", count, state, content)
 	}
 	testInstructionBindingLifecycle(t, ctx, repository, service, owner, agent.Ref)

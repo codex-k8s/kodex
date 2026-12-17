@@ -1623,6 +1623,11 @@ watch(
           v-if="sourceVisible && promptScope?.templateKind === 'INSTRUCTIONS'"
           :source="content"
           :target="target"
+          :published-source="
+            revision?.state === 'PUBLISHED' &&
+            revision.ref === configuration?.currentRevision?.ref &&
+            revision.content === content
+          "
           :disabled="gitOwned || !sourceEditable || busy || sourceBusy"
           @insert="content = $event"
         />
