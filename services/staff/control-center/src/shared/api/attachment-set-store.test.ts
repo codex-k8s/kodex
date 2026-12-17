@@ -146,6 +146,44 @@ describe("AttachmentSet draft store", () => {
     expect(store.state().references).toEqual(["art_b", "art_c"]);
   });
 
+  it("собирает документы в порядке выбора при опережающей загрузке второго файла", async () => {
+    const store = createAttachmentSetDraftStore({
+      projectRef: () => "prj_sales",
+      purpose: () => "RUN_INPUT",
+      changed: vi.fn(),
+    });
+    const files = ["art_excel", "art_word", "art_pdf", "art_scan"];
+    await store.reconcile(["art_word"]);
+    await store.reconcile(files);
+    expect(removeItemsMock.mock.calls[0]?.[1]).toEqual(["art_word"]);
+    expect(addItemsMock.mock.calls[1]?.slice(1, 3)).toEqual([files, 0]);
+    expect(store.state().references).toEqual(files);
+    await expect(store.finalize()).resolves.toBe("aset_revision_05");
+  });
+
+  it("не подмешивает ответ предыдущего проекта после смены контекста", async () => {
+    const store = createAttachmentSetDraftStore({
+      projectRef: () => "prj_sales",
+      purpose: () => "RUN_INPUT",
+      changed: vi.fn(),
+    });
+    let finish!: (value: AttachmentSet) => void;
+    addItemsMock.mockImplementationOnce(
+      () =>
+        new Promise<AttachmentSet>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const pending = store.reconcile(["art_old"]);
+    await vi.waitFor(() => expect(addItemsMock).toHaveBeenCalledOnce());
+    store.reset();
+    await store.reconcile(["art_new"]);
+    finish(attachmentSet(20));
+    await pending;
+    expect(store.state().references).toEqual(["art_new"]);
+    expect(store.state().attachmentSet?.version).toBe(2);
+  });
+
   it("закрыто блокирует finalize после ошибки и позволяет повторить sync", async () => {
     addItemsMock.mockRejectedValueOnce(new Error("temporary conflict"));
     const store = createAttachmentSetDraftStore({
