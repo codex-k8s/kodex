@@ -83,6 +83,10 @@ func TestLaunchImagePreparationComponent(t *testing.T) {
 	if err := launch(reader, "ready"); err != nil {
 		t.Fatalf("ordinary launch unexpectedly required build permission: %v", err)
 	}
+	promoted, err := r.Get(ctx, resolved, created.Recipe.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
 	inspect := func(builds int) {
 		t.Helper()
 		detail, err := r.Get(ctx, resolved, created.Recipe.Ref)
@@ -90,7 +94,7 @@ func TestLaunchImagePreparationComponent(t *testing.T) {
 			t.Fatalf("unexpected build count: got %d expected %d error %v", len(detail.Builds), builds, err)
 		}
 		var sessions, runs, audits, events int
-		if err := pool.QueryRow(ctx, queryLaunchImageEffects, project.Ref, created.Recipe.Ref, created.Recipe.Version+1).Scan(&sessions, &runs, &audits, &events); err != nil || sessions != 1 || runs != 1 || audits != builds-1 || events != builds-1 {
+		if err := pool.QueryRow(ctx, queryLaunchImageEffects, project.Ref, created.Recipe.Ref, promoted.Recipe.Version+1).Scan(&sessions, &runs, &audits, &events); err != nil || sessions != 1 || runs != 1 || audits != builds-1 || events != builds-1 {
 			t.Fatalf("unexpected launch effects: %d sessions %d runs %d audits %d events %v", sessions, runs, audits, events, err)
 		}
 	}
