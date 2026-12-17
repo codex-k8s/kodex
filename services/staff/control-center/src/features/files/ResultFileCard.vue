@@ -227,7 +227,7 @@ onBeforeUnmount(resetCard);
 </script>
 
 <template>
-  <div class="result-file">
+  <div class="result-file" :class="{ 'result-file--chat': chat }">
     <button
       class="result-file__open button button--ghost"
       type="button"
@@ -378,6 +378,21 @@ onBeforeUnmount(resetCard);
   min-width: 0;
   flex: 1 1 140px;
   text-align: left;
+}
+.result-file--chat .result-file__open {
+  flex-basis: min(216px, calc(100% - 48px));
+  padding-inline: 4px;
+  gap: 6px;
+}
+.result-file--chat .result-file__name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.result-file--chat > .status-badge {
+  margin-inline-start: auto;
 }
 .result-file__folder {
   flex-shrink: 0;
