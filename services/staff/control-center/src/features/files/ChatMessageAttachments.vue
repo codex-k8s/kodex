@@ -22,7 +22,7 @@ const props = defineProps<{
   expanded?: boolean;
 }>();
 const opened = ref(props.expanded);
-const files = ref<Artifact[]>([]);
+const files = ref<(Artifact & { attachmentPosition?: number })[]>([]);
 const loading = ref(false);
 const ready = ref(false);
 const problem = ref<AppProblem>();
@@ -99,9 +99,18 @@ async function load(): Promise<void> {
       set.items.map((item) => findVersion(item, projectRef, read.signal)),
     );
     if (!current()) return;
-    files.value = resolved.flatMap((result) =>
-      result.status === "fulfilled" ? [result.value] : [],
-    );
+    // Номер из набора совпадает с картой папки даже при недоступности
+    // предыдущего вложения. Имя для скачивания оставляем исходным.
+    files.value = resolved.flatMap((result, index) => {
+      if (result.status !== "fulfilled") return [];
+      return [
+        {
+          ...result.value,
+          attachmentPosition:
+            set.itemCount > 1 ? set.items[index]?.position : undefined,
+        },
+      ];
+    });
     const unavailable = resolved.find((result) => result.status === "rejected");
     if (unavailable?.status === "rejected")
       problem.value = asProblem(unavailable.reason);
@@ -151,6 +160,7 @@ onScopeDispose(reset);
       v-for="artifact in files"
       :key="artifact.currentRevisionRef"
       :artifact="artifact"
+      :attachment-position="artifact.attachmentPosition"
       chat
     />
   </details>

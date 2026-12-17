@@ -408,13 +408,18 @@ const existingPickerLabels = computed<AsyncEntityPickerLabels>(() => ({
 watch(state, (value) => emit("change", { ...value }), {
   immediate: true,
 });
+// Набор на сервере хранит порядок файлов. До окончания загрузки временный
+// список мог начинаться со второго документа и вынуждал снимать его и добавлять снова.
+const deferDraftSync = computed(
+  () =>
+    blocked.value ||
+    selectionState.value.busy ||
+    (hasFolder.value && !folderAllowed.value),
+);
 watch(
-  [
-    sendReferences,
-    () => blocked.value || (hasFolder.value && !folderAllowed.value),
-  ],
-  ([references, invalid]) => {
-    if (!invalid) void attachmentSetStore.reconcile(references);
+  [sendReferences, deferDraftSync],
+  ([references, deferred]) => {
+    if (!deferred) void attachmentSetStore.reconcile(references);
   },
   { immediate: true },
 );
@@ -436,7 +441,7 @@ watch(
   () => props.purpose,
   () => {
     attachmentSetStore.reset();
-    if (!blocked.value && (!hasFolder.value || folderAllowed.value))
+    if (!deferDraftSync.value)
       void attachmentSetStore.reconcile(sendReferences.value);
   },
 );

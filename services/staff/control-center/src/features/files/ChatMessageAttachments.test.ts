@@ -29,7 +29,8 @@ it("показывает три отправленные версии с тек�
   });
   const attachments = ref("aset_launch");
   const version = ref(1);
-  const items = ["pdf", "docx", "xlsx"].map((artifactRef) => ({
+  const items = ["pdf", "docx", "xlsx"].map((artifactRef, index) => ({
+    position: index + 1,
     artifactRef,
     artifactRevision: 1,
     digest: "original",
@@ -126,6 +127,10 @@ it("показывает три отправленные версии с тек�
     );
     expect(api.readAttachmentSet).toHaveBeenCalledTimes(2);
     expect(loaded.value).toHaveLength(2);
+    expect(loaded.value).toMatchObject([
+      { attachmentPosition: 2, fileName: "docx.txt" },
+      { attachmentPosition: 3, fileName: "xlsx.txt" },
+    ]);
     api.readAttachmentSet.mockRejectedValueOnce({ status: 403 });
     await retry();
     expect(loaded.value).toEqual([]);

@@ -35,8 +35,16 @@ const ChatFileManager = defineAsyncComponent(
 const props = defineProps<{
   artifact: Artifact;
   chat?: boolean;
+  attachmentPosition?: number;
   folder?: ResultFolder;
 }>();
+const displayName = computed(
+  () =>
+    props.folder?.name ??
+    (props.attachmentPosition
+      ? `${props.attachmentPosition}. ${props.artifact.fileName}`
+      : props.artifact.fileName),
+);
 const manager = ref<"file" | "folder">();
 const { locale, t } = useI18n();
 const open = ref(false);
@@ -213,11 +221,9 @@ onBeforeUnmount(close);
       />
       <FileTypeIcon v-else :artifact="artifact" />
       <span class="result-file__text">
-        <strong
-          class="result-file__name"
-          :title="folder?.name ?? artifact.fileName"
-          >{{ folder?.name ?? artifact.fileName }}</strong
-        >
+        <strong class="result-file__name" :title="displayName">{{
+          displayName
+        }}</strong>
         <small v-if="folder"
           >{{ $t("files.resultCard.folder") }} · {{ locationLabel }}</small
         >
@@ -234,7 +240,7 @@ onBeforeUnmount(close);
       :aria-label="
         folder
           ? $t('files.resultCard.archive', { name: folder.name })
-          : `${labels.download}: ${artifact.fileName}`
+          : `${labels.download}: ${displayName}`
       "
       :title="
         folder
