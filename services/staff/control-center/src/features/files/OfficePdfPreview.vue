@@ -123,10 +123,17 @@ watch(
 .office-pdf__modes {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   padding: 6px 12px;
   font-size: 0.85rem;
   color: var(--muted);
+}
+.office-pdf__modes span {
+  flex: 1 1 12rem;
+}
+.office-pdf__modes button {
+  white-space: nowrap;
 }
 .office-pdf__modes button[aria-pressed="true"] {
   color: var(--accent);

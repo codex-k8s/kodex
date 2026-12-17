@@ -629,9 +629,11 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 7px;
   margin-right: auto;
+  white-space: nowrap;
 }
 .document-preview__tools select {
-  max-width: 220px;
+  width: auto;
+  min-width: 5.5rem;
 }
 .document-preview__tools output {
   min-width: 100px;
