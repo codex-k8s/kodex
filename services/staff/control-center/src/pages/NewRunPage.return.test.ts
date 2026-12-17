@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import {
   defineComponent,
+  nextTick,
   ssrContextKey,
   type Ref,
   type SetupContext,
@@ -19,12 +20,14 @@ import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 import { createDeferred } from "@/test-utils/create-deferred";
 import { memoryStorage } from "@/test-utils/memory-storage";
 import type { Project, Run } from "@/shared/api/generated/openapi/types.gen";
+import { AppProblem } from "@/shared/api/problem";
 import NewRunPage from "./NewRunPage.vue";
 
 const targetRead = vi.hoisted(() => vi.fn());
 vi.mock("@/features/new-run/api", () => ({ readNewRunTarget: targetRead }));
+const checkEligibility = vi.hoisted(() => vi.fn());
 vi.mock("@/features/new-run/attachment-eligibility", () => ({
-  loadAttachmentEligibility: () => Promise.resolve({ eligible: true }),
+  loadAttachmentEligibility: checkEligibility,
 }));
 vi.mock("@/features/telegram-notifications/api", () => ({
   readSubscription: () => Promise.resolve({ launchChannels: [] }),
@@ -36,15 +39,29 @@ vi.mock("@/features/telegram-notifications/mattermost-api", () => ({
 interface FormState {
   form: { task: string; targetRef: string };
   attachmentComposer: Ref<{ finalize(): Promise<string>; clear(): void }>;
+  imageReason: Ref<string | undefined>;
+  attachmentEligibility: Ref<{ eligible: boolean } | undefined>;
   canSubmit: Ref<boolean>;
   submit(): Promise<void>;
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
-it.each(["owner", "unmount", "revoked", "project"] as const)(
-  "после входа восстанавливает черновик запуска и не отправляет его при смене контекста %s",
+it.each([
+  "owner",
+  "unmount",
+  "revoked",
+  "project",
+  "pending",
+  "review",
+  "unknown",
+  "stale",
+] as const)(
+  "после входа восстанавливает черновик и исключает самопроизвольную отправку при %s",
   async (change) => {
+    checkEligibility
+      .mockReset()
+      .mockResolvedValue({ eligible: true, reason: "AVAILABLE" });
     const storage = memoryStorage();
     vi.stubGlobal(
       "window",
@@ -137,6 +154,82 @@ it.each(["owner", "unmount", "revoked", "project"] as const)(
       await vi.waitFor(() => expect(form.canSubmit.value).toBe(true));
       expect(form.form.task).toBe("Черновик до входа");
       expect(launch).not.toHaveBeenCalled();
+      if (
+        change === "pending" ||
+        change === "review" ||
+        change === "unknown" ||
+        change === "stale"
+      ) {
+        const clear = vi.fn();
+        form.attachmentComposer.value = {
+          finalize: () => Promise.resolve(""),
+          clear,
+        };
+        const failure = new AppProblem({
+          status: change === "unknown" ? 503 : 409,
+          kind: change === "unknown" ? "unavailable" : "conflict",
+          code:
+            change === "review"
+              ? "ROLE_IMAGE_REVIEW_REQUIRED"
+              : "ROLE_IMAGE_BUILD_PENDING",
+          retryable: change === "unknown",
+        });
+        const response = createDeferred<Run>();
+        launch.mockReturnValueOnce(response.promise);
+        checkEligibility.mockClear();
+        const submission = form.submit();
+        await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
+        if (change === "stale") {
+          form.form.targetRef = "agt_other";
+          form.form.targetRef = "agt_fixture";
+          checkEligibility.mockClear();
+        }
+        response.reject(failure);
+        await submission;
+        await nextTick();
+        expect(form.form.task).toBe("Черновик до входа");
+        expect(clear).not.toHaveBeenCalled();
+        if (change === "unknown" || change === "stale") {
+          expect(form.imageReason.value).toBeUndefined();
+          window.dispatchEvent(new Event("focus"));
+          expect(checkEligibility).not.toHaveBeenCalled();
+          expect(launch).toHaveBeenCalledOnce();
+          return;
+        }
+        expect(form.imageReason.value).toBe(change);
+        expect(checkEligibility).toHaveBeenCalledOnce();
+        platform.roleImageRealtimeRevision++;
+        await nextTick();
+        expect(checkEligibility).toHaveBeenCalledTimes(2);
+        const stale = createDeferred<{ eligible: boolean }>();
+        checkEligibility.mockReturnValueOnce(stale.promise);
+        window.dispatchEvent(new Event("focus"));
+        const oldSignal = checkEligibility.mock.calls[2]?.[1] as AbortSignal;
+        window.dispatchEvent(new Event("focus"));
+        expect(oldSignal.aborted).toBe(true);
+        stale.resolve({ eligible: false });
+        await nextTick();
+        expect(form.attachmentEligibility.value?.eligible).toBe(true);
+        expect(launch).toHaveBeenCalledOnce();
+        expect(clear).not.toHaveBeenCalled();
+        if (change === "review") {
+          const project = platform.projects.prj_fixture;
+          if (!project) throw new Error("Missing test project");
+          project.nextActions = [];
+          await nextTick();
+          window.dispatchEvent(new Event("focus"));
+          expect(form.imageReason.value).toBeUndefined();
+          expect(checkEligibility).toHaveBeenCalledTimes(4);
+          expect(form.form.task).toBe("Черновик до входа");
+          return;
+        }
+        await form.submit();
+        expect(launch).toHaveBeenCalledTimes(2);
+        expect(launch.mock.calls[1]).toEqual(launch.mock.calls[0]);
+        expect(clear).toHaveBeenCalledOnce();
+        expect(form.form.task).toBe("");
+        return;
+      }
       const prepared = createDeferred<string>();
       form.attachmentComposer.value = {
         finalize: () => prepared.promise,

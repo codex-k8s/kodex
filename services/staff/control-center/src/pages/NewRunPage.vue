@@ -29,6 +29,11 @@ import {
   createSessionPickerLoader,
   readNewRunTarget,
 } from "@/features/new-run/api";
+import LaunchImageNotice from "@/features/new-run/components/LaunchImageNotice.vue";
+import {
+  launchImageReason,
+  useLaunchImageRefresh,
+} from "@/features/new-run/launch-image";
 import { loadAttachmentEligibility } from "@/features/new-run/attachment-eligibility";
 import NewRunFilePicker, {
   type NewRunFilePickerLabels,
@@ -491,6 +496,32 @@ const attachmentEligibility = ref<RunAttachmentEligibility>();
 const attachmentEligibilityBusy = ref(false);
 const attachmentEligibilityProblem = ref<AppProblem>();
 const attachmentEligibilityReload = ref(0);
+const imageReason = computed(() => launchImageReason(problem.value));
+let imageContextVersion = 0;
+watch(
+  [
+    launchOwner,
+    launchContext,
+    canLaunch,
+    () => form.targetType,
+    () => form.targetRef,
+    sessionMode,
+    () => selectedSession.value?.ref,
+  ],
+  () => {
+    imageContextVersion++;
+    if (imageReason.value) problem.value = undefined;
+  },
+  { flush: "sync" },
+);
+useLaunchImageRefresh(
+  () =>
+    imageReason.value && canLaunch.value && launchOwner()
+      ? projectRef.value
+      : undefined,
+  () => form.targetRef,
+  () => attachmentEligibilityReload.value++,
+);
 const targetSupportsFiles = computed(
   () => attachmentEligibility.value?.eligible === true,
 );
@@ -516,6 +547,7 @@ watch(
       sessionMode.value,
       selectedSession.value?.ref,
       attachmentEligibilityReload.value,
+      canLaunch.value,
     ] as const,
   async ([project, targetType, targetRef, , mode, runRef], _, onCleanup) => {
     const controller = new AbortController();
@@ -524,6 +556,8 @@ watch(
     attachmentEligibilityProblem.value = undefined;
     attachmentEligibilityBusy.value = false;
     if (
+      !launchOwner() ||
+      !canLaunch.value ||
       !targetRef ||
       selectedTarget.value?.ref !== targetRef ||
       selectedTarget.value.projectRef !== project ||
@@ -774,6 +808,7 @@ async function submit(): Promise<void> {
   )
     return;
   const generation = loadGeneration;
+  const imageContext = imageContextVersion;
   const anchor = launchContext();
   const owner = launchOwner();
   const current = () =>
@@ -857,7 +892,11 @@ async function submit(): Promise<void> {
       query: chatLaunch.value ? { chat: "1" } : {},
     });
   } catch (error) {
-    if (current()) problem.value = asProblem(error);
+    if (current()) {
+      const failure = asProblem(error);
+      if (!launchImageReason(failure) || imageContext === imageContextVersion)
+        problem.value = failure;
+    }
   } finally {
     if (current()) busy.value = false;
   }
@@ -1487,8 +1526,23 @@ watch(
                 @checked="continuationPreviewChecked = $event"
               />
             </section>
+            <LaunchImageNotice
+              v-if="imageReason"
+              :reason="imageReason"
+              :project-ref="projectRef"
+              :agent="
+                form.targetType === 'AGENT'
+                  ? (selectedTarget as Agent)
+                  : undefined
+              "
+              :workflow-revision="selectedWorkflow?.publishedRevisionRef"
+              :eligibility="attachmentEligibility"
+              :checking="attachmentEligibilityBusy"
+              :correlation-id="problem?.correlationId"
+              @refresh="attachmentEligibilityReload++"
+            />
             <ProblemNotice
-              v-if="problem && !problem.integrationCredentialIssues.length"
+              v-else-if="problem && !problem.integrationCredentialIssues.length"
               :problem="problem"
               compact
             />
