@@ -21,7 +21,7 @@ import (
 // Worker observations — disposable fixtures; проверяются owner transitions, не physical PVC/S3 effects.
 func testWorkspaceRestoreOwner(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, pool *pgxpool.Pool,
 	owner, worker, observer value.Principal, previous *runtimecontract.WorkspaceStorageBinding, oldBind command.WorkspaceObservationInput, target entity.RunTarget,
-	execute func(command.Kind, value.Principal, string, any) command.Result,
+	execute func(command.Kind, value.Principal, string, any) command.Result, changedTree bool,
 ) {
 	t.Helper()
 	run := execute(command.LaunchRun, owner, "restore-launch", command.LaunchRunInput{
@@ -135,6 +135,9 @@ func testWorkspaceRestoreOwner(t *testing.T, ctx context.Context, repository *Re
 		}
 		t.Run("pre_main_release_preserves_live_checkpoint", func(t *testing.T) {
 			testBoundWorkspacePreMainRelease(t, ctx, pool, service, worker, observer, newBind, ack, true, nil)
+			if target.Type == "AGENT" {
+				testWorkspaceResumeAfterTimeout(t, ctx, repository, service, owner, worker, binding, run, execute, changedTree)
+			}
 		})
 		return
 	}
@@ -146,5 +149,77 @@ func testWorkspaceRestoreOwner(t *testing.T, ctx context.Context, repository *Re
 		Mutation: value.Mutation{IdempotencyKey: "restore-finish-fixture", ExpectedVersion: &current.Version},
 		Payload:  command.RunCommandInput{RunRef: current.Ref}}); err != nil {
 		t.Fatal("cancel restored fixture run", err)
+	}
+}
+
+// testWorkspaceResumeAfterTimeout archives a restored tree after a proven pre-main stop,
+// then requests a new turn and checks that its lease retains the same native history.
+// testWorkspaceResumeAfterTimeout сохраняет восстановленное дерево после доказанной остановки
+// до старта основных контейнеров и проверяет продолжение той же истории новой арендой.
+func testWorkspaceResumeAfterTimeout(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner, worker value.Principal, binding *runtimecontract.WorkspaceStorageBinding, run *entity.Run, execute func(command.Kind, value.Principal, string, any) command.Result, changedTree bool) {
+	t.Helper()
+	claim := func(kind string) (runtimecontract.WorkspaceArchiveWork, command.SessionArchiveTaskInput) {
+		t.Helper()
+		claimer := sessionArchivePrincipal(t, ctx, repository, "platform.session-archive.tasks.claim")
+		items, err := service.ClaimSessionArchiveTasks(ctx, claimer, "workspace-restore-fixture", 1)
+		if err != nil || len(items) != 1 {
+			t.Fatal("missing archive task", kind, err)
+		}
+		work, ok := items[0]["workspaceWork"].(runtimecontract.WorkspaceArchiveWork)
+		if !ok || work.Validate() != nil || work.Kind != kind {
+			t.Fatal("unexpected archive task", kind)
+		}
+		return work, command.SessionArchiveTaskInput{TaskRef: work.TaskRef, LeaseRef: stringMap(items[0], "leaseRef"), Fence: stringMap(items[0], "fence"), Generation: runtimeRevisionMapInt64(items[0], "generation")}
+	}
+	snapshot, payload := claim("SNAPSHOT")
+	source := binding.Source
+	payload.FormatVersion, payload.ObjectKey, payload.ObjectVersion, payload.ObjectETag = 2, snapshot.TargetObjectKey, "version-next", "etag-next"
+	payload.ObjectDigest, payload.ObjectSizeBytes = source.Manifest.Digest, source.Manifest.SizeBytes
+	payload.SnapshotSourceSHA256, payload.SourceSizeBytes, payload.SourceEntryCount = source.TreeSHA256, source.Bytes, source.Entries
+	if changedTree {
+		payload.SnapshotSourceSHA256 = "c" + source.TreeSHA256[1:]
+	}
+	execute(command.CompleteSessionSnapshot, sessionArchivePrincipal(t, ctx, repository, "platform.session-archive.snapshot.complete"), "after-timeout-snapshot", payload)
+	next := execute(command.AddSessionTurn, owner, "after-timeout-turn", command.SessionTurnInput{SessionRef: run.SessionRef, RunRef: run.Ref, Task: "Continue after timeout without replaying the failed turn."})
+	if next.Run == nil || next.Run.SessionRef != run.SessionRef {
+		t.Fatal("missing explicit turn")
+	}
+	request := command.LeaseInput{WorkloadInstance: "workspace-restore-controller", Limit: 1}
+	if len(execute(command.ClaimExecution, worker, "after-timeout-pending", request).RuntimeItems) != 0 {
+		t.Fatal("claimed before restore")
+	}
+	restore, payload := claim("RESTORE")
+	source = restore.Workspace.Checkpoint
+	payload.FormatVersion, payload.ObjectKey, payload.ObjectVersion, payload.ObjectETag = 2, source.Manifest.Key, source.Manifest.Version, source.Manifest.ETag
+	payload.ObjectDigest, payload.ObjectSizeBytes = source.Manifest.Digest, source.Manifest.SizeBytes
+	payload.RestoredSourceSHA256, payload.SourceSizeBytes = source.TreeSHA256, source.Bytes
+	execute(command.CompleteSessionRestore, sessionArchivePrincipal(t, ctx, repository, "platform.session-archive.restore.complete"), "after-timeout-restore", payload)
+	items := execute(command.ClaimExecution, worker, "after-timeout-claim", request).RuntimeItems
+	if changedTree {
+		failed, err := service.GetRun(ctx, owner, next.Run.Ref)
+		if err != nil || len(items) != 0 || failed.State != "FAILED" || failed.SafeErrorCode != runtimeInputInvalidCode {
+			t.Fatal("altered tree was not rejected by the owner", err)
+		}
+		return
+	}
+	if len(items) != 1 || items[0]["nativeSession"] == nil {
+		t.Fatal("missing fresh native continuation after restored workspace timed out")
+	}
+	item := items[0]
+	tree, err := runtimeWorkspaceSnapshotBinding(item)
+	if err != nil || tree == nil || tree.Generation != binding.Generation+1 || tree.Source == nil || *tree.Source != *source {
+		t.Fatal("wrong workspace generation after startup timeout", err)
+	}
+	native := nativeCheckpointForClaimFixture(item)
+	if native.Generation != 2 || stringMap(item, "runRef") != next.Run.Ref || stringMap(item, "sessionRef") != run.SessionRef {
+		t.Fatal("native history restarted or attached to the wrong turn")
+	}
+	native.WorkspaceRef, native.WorkspaceGeneration = tree.WorkspaceRef, tree.Generation
+	result := execute(command.CompleteExecution, worker, "after-timeout-complete", command.CompleteExecutionInput{
+		LeaseRef: stringMap(item, "leaseRef"), Fence: stringMap(item, "fence"), Generation: runtimeRevisionMapInt64(item, "generation"),
+		Success: true, ResultSummary: "Resumed earlier export.", Usage: turnUsageFixture(), NativeSession: native})
+	failed, err := service.GetRun(ctx, owner, run.Ref)
+	if result.Run == nil || result.Run.State != "SUCCEEDED" || err != nil || failed.State != "FAILED" {
+		t.Fatal("completion did not preserve the original failed turn", err)
 	}
 }
