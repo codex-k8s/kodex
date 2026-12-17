@@ -1,4 +1,4 @@
-import type { serverTokenTranslations } from "@/shared/ui/server-message-catalog";
+import { serverTokenTranslations } from "@/shared/ui/server-message-catalog";
 import type {
   RunEvent,
   RunNode,
@@ -50,9 +50,15 @@ const preparationCodes = [
 
 export function preparationProgressKey(value?: string): string | undefined {
   const code = value?.trim().replace(/^i18n:/, "");
-  return code && preparationCodes.some((item) => item === code)
-    ? `serverMessages.${code}`
-    : undefined;
+  if (!code) return undefined;
+  // Шлюз может локализовать служебное событие до выдачи истории.
+  // Сопоставляем только точный перевод из закрытого каталога этапов.
+  const key = preparationCodes.find(
+    (item) =>
+      item === code ||
+      serverTokenTranslations[item].some((label) => label === code),
+  );
+  return key ? `serverMessages.${key}` : undefined;
 }
 
 export function activeProgressKey(item: {

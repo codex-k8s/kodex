@@ -114,6 +114,15 @@ describe("Индикация активного шага", () => {
     ).toBe("runs.waitingForActivity");
     expect(activeProgressKey({ state: "QUEUED" })).toBe("states.QUEUED");
     expect(activeProgressKey({ state: "CLAIMED" })).toBe("states.CLAIMED");
+    expect(preparationProgressKey("Исполнитель готовит рабочую область.")).toBe(
+      "serverMessages.WORKLOAD_PREPARING_WORKSPACE",
+    );
+    expect(preparationProgressKey("Preparing execution runtime")).toBe(
+      "serverMessages.WORKLOAD_STARTING",
+    );
+    expect(
+      preparationProgressKey("Подготовка исполнителя отложена"),
+    ).toBeUndefined();
     expect(preparationProgressKey("i18n:ARBITRARY_STATUS")).toBeUndefined();
     expect(
       activeProgressKey({
