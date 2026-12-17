@@ -873,6 +873,16 @@ const activityDraftContext = () =>
     selectedChatSessionRef.value,
     unresolvedGraphTarget.value ? graphChatNodeRef.value : undefined,
   ]);
+// В общем чате и отдельной сессии может совпадать адресат, но у них разные
+// черновики. Переход туда и обратно также завершает подготовку прежнего хода.
+let continuationGeneration = 0;
+watch(
+  [runTabOwner, activityDraftContext],
+  () => {
+    continuationGeneration++;
+  },
+  { flush: "sync" },
+);
 const turn = useTabValue(
   runTabOwner,
   activityDraftContext,
@@ -1951,10 +1961,12 @@ async function continueRun() {
   const generation = mutationGeneration;
   const anchor = runRef.value;
   const sessionRef = current.sessionRef;
+  const draftGeneration = continuationGeneration;
   const recipientKey = workspaceRecipientKey.value;
   const stillAllowed = () => canContinueDirectly.value;
   const stillSelected = () =>
     mutationCurrent(generation, anchor) &&
+    draftGeneration === continuationGeneration &&
     activityTarget.value?.ref === current.ref &&
     activityTarget.value.sessionRef === sessionRef;
   const composer = canAttachToTurn.value

@@ -775,8 +775,12 @@ async function submit(): Promise<void> {
     return;
   const generation = loadGeneration;
   const anchor = launchContext();
+  const owner = launchOwner();
   const current = () =>
-    generation === loadGeneration && anchor === launchContext();
+    generation === loadGeneration &&
+    anchor === launchContext() &&
+    !!owner &&
+    owner === launchOwner();
   const exactProject = projectRef.value;
   const targetType = form.targetType;
   const targetRef = form.targetRef;
@@ -861,25 +865,32 @@ async function submit(): Promise<void> {
 
 let loadGeneration = 0;
 let targetRead: AbortController | undefined;
-onScopeDispose(() => targetRead?.abort());
+onScopeDispose(() => {
+  loadGeneration++;
+  targetRead?.abort();
+});
 async function load(): Promise<void> {
   const generation = ++loadGeneration;
   targetRead?.abort();
   const controller = new AbortController();
   targetRead = controller;
+  const owner = launchOwner();
   const requestedProject = projectRef.value;
   const requestedType = route.query.targetType;
   const requestedRef = route.query.targetRef;
   const chat = chatLaunch.value;
   const targetSpecified = chatTargetSpecified.value;
   const current = () =>
-    generation === loadGeneration && !controller.signal.aborted;
+    generation === loadGeneration &&
+    !controller.signal.aborted &&
+    owner === launchOwner();
   chatTargetLoading.value = chat;
   chatTargetFailure.value = "missing";
   chatTargetProblem.value = undefined;
   busy.value = false;
   problem.value = undefined;
   resetProjectForm();
+  if (!owner) return;
   try {
     await platform.loadProject(requestedProject);
     if (!current() || !canLaunch.value) return;
@@ -937,6 +948,7 @@ watch(
 );
 watch(
   [
+    launchOwner,
     projectRef,
     chatLaunch,
     () => route.query.targetType,

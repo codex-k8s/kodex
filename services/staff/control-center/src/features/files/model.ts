@@ -295,8 +295,19 @@ export function artifactContentKey(artifact?: Artifact): string | undefined {
   ]);
 }
 
+// Права на артефакт читаются заново, но состояние проверки относится
+// именно к выбранной версии, в том числе к вложению из истории чата.
+export function canDownloadArtifact(artifact: Artifact): boolean {
+  return (
+    artifact.lifecycleState === "ACTIVE" &&
+    artifactContentAdmitted(artifact.scanState) &&
+    artifact.nextActions.includes("DOWNLOAD")
+  );
+}
+
 export function supportsInlinePreview(artifact: Artifact): boolean {
   return (
+    artifact.lifecycleState === "ACTIVE" &&
     artifact.previewAvailable &&
     artifactContentAdmitted(artifact.scanState) &&
     (artifact.mediaType.startsWith("text/") ||

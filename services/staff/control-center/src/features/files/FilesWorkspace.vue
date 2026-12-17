@@ -49,6 +49,7 @@ import { bindingTargetEditable } from "@/features/files/binding-targets";
 import TrashBulkDialog from "@/features/files/TrashBulkDialog.vue";
 import {
   artifactContentKey,
+  canDownloadArtifact,
   artifactLifecycleState,
   artifactLifecycleAnnounced,
   artifactSourceKinds,
@@ -1171,7 +1172,7 @@ async function openPreview(artifact: Artifact): Promise<void> {
 }
 
 async function download(artifact: Artifact): Promise<void> {
-  if (contentBusy.value || !artifact.nextActions.includes("DOWNLOAD")) return;
+  if (contentBusy.value || !canDownloadArtifact(artifact)) return;
   const request = new AbortController();
   downloadRequest = request;
   contentBusy.value = true;

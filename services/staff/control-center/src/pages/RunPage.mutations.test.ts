@@ -12,6 +12,8 @@ import { i18n as applicationI18n } from "@/app/i18n";
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
+import { createDeferred } from "@/test-utils/create-deferred";
+import { memoryStorage } from "@/test-utils/memory-storage";
 import type {
   LogicalWorkSession,
   OwnerGate,
@@ -149,6 +151,11 @@ async function page(
   vi.spyOn(platform, "loadArtifacts").mockResolvedValue();
   interface SetupState {
     turn: Ref<string>;
+    debugMode: Ref<boolean>;
+    chatDebug: Ref<boolean>;
+    canChooseRecipients: Ref<boolean>;
+    mentionCandidates: Ref<LogicalWorkSession[]>;
+    setRecipients(refs: string[]): void;
     busy: Ref<boolean>;
     canAttachToTurn: Ref<boolean>;
     selectedContinuationNotificationRefs: Ref<string[]>;
@@ -485,8 +492,14 @@ it("фиксирует по одному адресату на сотрудни�
     undefined,
   );
 
-  await state.addRecipient(recent.sessionRef);
+  expect(state.canChooseRecipients.value).toBe(true);
+  state.setRecipients([recent.sessionRef]);
+  state.turn.value = "Дополнить @";
+  expect(
+    state.mentionCandidates.value.map(({ sessionRef }) => sessionRef),
+  ).toEqual([other.sessionRef, old.sessionRef]);
   await state.addRecipient(old.sessionRef);
+  expect(state.turn.value).toBe("Дополнить ");
   await state.addRecipient(other.sessionRef);
   expect(
     state.addressedRecipients.value.map((entry) => entry.sessionRef),
@@ -495,6 +508,9 @@ it("фиксирует по одному адресату на сотрудни�
   await vi.waitFor(() =>
     expect(state.addressedRecipients.value).toEqual([old]),
   );
+  expect(state.canChooseRecipients.value).toBe(false);
+  state.turn.value = "@";
+  expect(state.mentionCandidates.value).toEqual([]);
   expect(readChatRecipient).toHaveBeenCalledWith(
     expect.any(Object),
     old.sessionRef,
@@ -1092,4 +1108,72 @@ it("сохраняет исходные version/comment решения при о
       attachmentSetRef: "attachments_one",
     },
   );
+});
+
+it.each(["session", "owner"] as const)(
+  "смена контекста %s во время подготовки прерывает продолжение до мутации",
+  async (change) => {
+    const { state, router, send, platform } = await page("SUCCEEDED", {
+      fullChat: true,
+    });
+    Object.assign(window, { sessionStorage: memoryStorage() });
+    await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+    const prepared = createDeferred<string>();
+    state.turnAttachmentComposer.value = {
+      finalize: () => prepared.promise,
+      clear: vi.fn(),
+    };
+    state.turn.value = "Черновик общего чата";
+    const pending = state.continueRun();
+    if (change === "session")
+      await router.replace({ query: { chat: "1", sessionRef: "session_one" } });
+    else if (platform.bootstrap)
+      platform.bootstrap.currentUser.ref = "usr_other";
+    await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+    expect(state.turn.value).toBe("");
+    state.turn.value = "Отдельный черновик";
+    prepared.resolve("");
+    await pending;
+    expect(send).not.toHaveBeenCalled();
+    expect(state.turn.value).toBe("Отдельный черновик");
+    if (change === "session") await router.replace({ query: { chat: "1" } });
+    else if (platform.bootstrap)
+      platform.bootstrap.currentUser.ref = "usr_synthetic";
+    expect(state.turn.value).toBe("Черновик общего чата");
+  },
+);
+
+it("поздняя квитанция не очищает такой же текст в отдельной сессии того же запуска", async () => {
+  const { state, router, send, platform } = await page("SUCCEEDED", {
+    fullChat: true,
+  });
+  Object.assign(window, { sessionStorage: memoryStorage() });
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+  const run = platform.runs.run_one;
+  if (!run) throw new Error("Missing test run");
+  const receipt = createDeferred<Run>();
+  send.mockImplementationOnce(() => receipt.promise);
+  state.turn.value = "Продолжай";
+  const pending = state.continueRun();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  await router.replace({ query: { chat: "1", sessionRef: run.sessionRef } });
+  expect(state.turn.value).toBe("");
+  state.turn.value = "Продолжай";
+  receipt.resolve(run);
+  await pending;
+  expect(state.turn.value).toBe("Продолжай");
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it("отзыв роли немедленно снимает режим отладки, повторное назначение само его не включает", async () => {
+  const { state, platform } = await page("SUCCEEDED", { fullChat: true });
+  const bootstrap = platform.bootstrap;
+  if (!bootstrap) throw new Error("Missing bootstrap");
+  bootstrap.platformRole = "OWNER";
+  state.debugMode.value = true;
+  expect(state.chatDebug.value).toBe(true);
+  bootstrap.platformRole = "MEMBER";
+  expect(state.chatDebug.value).toBe(false);
+  bootstrap.platformRole = "ADMINISTRATOR";
+  expect(state.chatDebug.value).toBe(false);
 });

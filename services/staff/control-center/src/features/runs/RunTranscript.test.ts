@@ -579,6 +579,23 @@ describe("RunTranscript: компактные файлы результата", 
     },
   );
 
+  it.each([
+    { scanState: "QUARANTINED" },
+    { scanState: "FAILED" },
+    { scanState: "PENDING" },
+    { lifecycleState: "DELETED" },
+    { nextActions: [] },
+  ] satisfies Partial<Artifact>[])(
+    "показывает имя недоступной версии без действия скачивания %o",
+    async (patch) => {
+      const file = { ...artifact, fileName: "result.md", ...patch };
+      // В сообщении может быть старая версия со статусом проверки, отличным от текущего.
+      const html = await fileHtml(file, "ru", true, false, {}, true, true);
+      expect(html).toContain(file.fileName);
+      expect(html).not.toContain('aria-label="Скачать: result.md"');
+    },
+  );
+
   it("открывает каталог вместо служебной сводки и сохраняет файл в отладке", async () => {
     const member = {
       ...artifact,

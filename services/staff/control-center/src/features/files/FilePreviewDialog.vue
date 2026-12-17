@@ -6,7 +6,10 @@ import FileTypeIcon from "@/features/files/FileTypeIcon.vue";
 import DocumentPreview from "./DocumentPreview.vue";
 import OfficePdfPreview from "./OfficePdfPreview.vue";
 import { documentPreviewKind } from "@/shared/lib/document-preview";
-import type { FilePreviewLabels } from "@/features/files/model";
+import {
+  canDownloadArtifact,
+  type FilePreviewLabels,
+} from "@/features/files/model";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
@@ -219,9 +222,9 @@ const textChunks = computed(() => {
       <button
         class="button button--primary"
         type="button"
-        :disabled="loading || !artifact.nextActions.includes('DOWNLOAD')"
+        :disabled="loading || !canDownloadArtifact(artifact)"
         :title="
-          artifact.nextActions.includes('DOWNLOAD')
+          canDownloadArtifact(artifact)
             ? labels.download
             : actionUnavailableLabel
         "

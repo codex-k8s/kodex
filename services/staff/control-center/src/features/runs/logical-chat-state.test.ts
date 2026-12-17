@@ -8,6 +8,7 @@ import {
   runActivityFixture,
   runActivityNodeFixture,
 } from "@/test-utils/run-activity-fixture";
+import { createDeferred } from "@/test-utils/create-deferred";
 import { useLogicalRunChat } from "./logical-chat-state";
 import { workCatalogKey } from "./logical-chat-progress";
 
@@ -235,6 +236,58 @@ describe("Сверка истории активного чата", () => {
       }
     },
   );
+  it.each([false, true])(
+    "при возврате отклоняет первый запоздалый ответ с отозванными подробностями, отладка %s",
+    async (debug) => {
+      const { scope, chat, append, events } = openedChat(debug);
+      const pending = createDeferred<unknown>();
+      const details = () =>
+        chat.snapshot.value?.executions[0]?.events[0]?.toolCall?.safeParameters
+          .workspaceActivity;
+      try {
+        await vi.advanceTimersByTimeAsync(50);
+        api.listRunEvents.mockReturnValueOnce(pending.promise);
+        append("TOOL_CALL_RECORDED", false, {
+          ref: "tcl_synthetic",
+          state: "SUCCEEDED",
+          durationMs: 20,
+          safeResult: "",
+          tool: "CODEX_DYNAMIC_TOOL",
+          safeParameters: {
+            namespace: "workspace",
+            workspaceActivity: { test: true },
+          },
+        });
+        await vi.advanceTimersByTimeAsync(700);
+        expect(api.listRunEvents).toHaveBeenCalledOnce();
+        const old = events[0];
+        if (!old?.toolCall) throw new Error("Missing synthetic call");
+        events[0] = {
+          ...old,
+          toolCall: {
+            ...old.toolCall,
+            safeParameters: { namespace: "workspace" },
+          },
+        };
+        window.dispatchEvent(new Event("focus"));
+        pending.resolve({
+          data: { items: [old], complete: true },
+          response: new Response(),
+        });
+        await vi.advanceTimersByTimeAsync(10);
+        expect(details()).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(api.listRunEvents).toHaveBeenCalledTimes(2);
+        expect(chat.snapshot.value?.executions[0]?.events[0]?.ref).toBe(
+          old.ref,
+        );
+        expect(details()).toBeUndefined();
+      } finally {
+        scope.stop();
+      }
+    },
+  );
+
   it("дочитывает пропуск с последнего курсора и сверяет переходы", async () => {
     const { scope, chat, append } = openedChat();
     try {

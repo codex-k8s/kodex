@@ -15,9 +15,13 @@ export function useChatDebug(owner: () => string) {
     false,
     (value) => value === true,
   );
-  watch(canDebug, (allowed) => {
-    if (!allowed) debugMode.value = false;
-  });
+  watch(
+    [canDebug, debugMode],
+    ([allowed]) => {
+      if (!allowed) debugMode.value = false;
+    },
+    { immediate: true, flush: "sync" },
+  );
   return {
     canDebug,
     debugMode,

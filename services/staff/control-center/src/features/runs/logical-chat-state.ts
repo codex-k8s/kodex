@@ -137,13 +137,16 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
   }
 
   function revalidate(): void {
-    if (
-      snapshot.value?.executions.some((entry) =>
-        entry.events.some(needsToolDetails),
-      )
-    ) {
+    const hasDetails = snapshot.value?.executions.some((entry) =>
+      entry.events.some(needsToolDetails),
+    );
+    // Первый ответ с подробностями мог ещё не попасть в снимок. После смены
+    // прав нельзя принимать его даже при том же курсоре событий.
+    if (request || hasDetails) {
       cancelReads();
       permissionsChanged = true;
+    }
+    if (hasDetails && snapshot.value) {
       // После возврата или переподключения не показываем ранее разрешённые поля
       // до подтверждения текущих прав на сервере.
       snapshot.value = {

@@ -324,6 +324,7 @@ describe("RunPage runtime presentation", () => {
         busy,
         turnAttachmentState: { value: { ready: true } },
         mutationGeneration: 1,
+        continuationGeneration: 1,
         routeProjectRef: { value: "prj_fixture" },
         turnAttachmentComposer: { value: { finalize, clear } },
         canAttachToTurn: { value: true },

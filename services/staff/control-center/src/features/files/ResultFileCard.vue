@@ -11,10 +11,9 @@ import {
 import { useI18n } from "vue-i18n";
 
 import type { ResultFolder } from "./result-folder";
-import { requestSignal } from "@/shared/api/client";
-import { downloadArtifactRevision } from "@/shared/api/generated/openapi/sdk.gen";
+import { downloadRevisionContent } from "@/shared/api/artifact-revisions";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
-import { asProblem, unwrap, type AppProblem } from "@/shared/api/problem";
+import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { formatFileSize } from "@/shared/lib/file-size";
 import { downloadBlob } from "@/shared/ui/download-blob";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
@@ -25,6 +24,7 @@ import FilePreviewDialog from "./FilePreviewDialog.vue";
 import FileTypeIcon from "./FileTypeIcon.vue";
 import {
   artifactContentKey,
+  canDownloadArtifact,
   supportsInlinePreview,
   type FilePreviewLabels,
 } from "./model";
@@ -51,9 +51,7 @@ const problem = ref<AppProblem>();
 const scanHintId = `artifact-scan-${useId()}`;
 let pending: AbortController | undefined;
 let downloadRequest: AbortController | undefined;
-const downloadAllowed = computed(() =>
-  props.artifact.nextActions.includes("DOWNLOAD"),
-);
+const downloadAllowed = computed(() => canDownloadArtifact(props.artifact));
 const location = computed(() =>
   props.artifact.projectRef
     ? `/projects/${encodeURIComponent(props.artifact.projectRef)}/files?artifactRef=${encodeURIComponent(props.artifact.ref)}`
@@ -160,20 +158,16 @@ async function download(): Promise<void> {
       downloadBlob(archive, folder.name + ".zip");
       return;
     }
-    const { data } = await unwrap(
-      downloadArtifactRevision({
-        path: {
-          artifactRef: artifact.ref,
-          revisionRef: artifact.currentRevisionRef,
-        },
-        query: { purpose: "DOWNLOAD" },
-        parseAs: "blob",
-        signal: requestSignal(request.signal),
-      }),
+    const data = await downloadRevisionContent(
+      {
+        ...artifact,
+        artifactRef: artifact.ref,
+        ref: artifact.currentRevisionRef,
+      },
+      "DOWNLOAD",
+      request.signal,
     );
     request.signal.throwIfAborted();
-    if (!(data instanceof Blob))
-      throw new Error("Missing file version content");
     downloadBlob(data, artifact.fileName);
   } catch (error) {
     if (request.signal.aborted) return;
