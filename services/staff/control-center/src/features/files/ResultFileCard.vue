@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, CircleAlert, Copy, Download, FolderOpen } from "@lucide/vue";
+import { Check, CircleAlert, Copy, Download, FolderOpen, X } from "@lucide/vue";
 import {
   computed,
   defineAsyncComponent,
@@ -13,6 +13,7 @@ import { useI18n } from "vue-i18n";
 import type { ResultFolder } from "./result-folder";
 import { downloadRevisionContent } from "@/shared/api/artifact-revisions";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
+import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { formatFileSize } from "@/shared/lib/file-size";
 import { downloadBlob } from "@/shared/ui/download-blob";
@@ -91,10 +92,13 @@ function size(value: number): string {
 function date(value: string): string {
   return new Date(value).toLocaleString(locale.value);
 }
-function resetCard(): void {
+function cancelDownload(): void {
   downloadRequest?.abort();
   downloadRequest = undefined;
   downloading.value = false;
+}
+function resetCard(): void {
+  cancelDownload();
   close();
 }
 function close(): void {
@@ -159,6 +163,8 @@ async function download(): Promise<void> {
   if (!downloadAllowed.value || downloading.value) return;
   const artifact = props.artifact;
   const request = new AbortController();
+  // Область пользователя фиксируется до импорта ZIP и действует до сохранения файла.
+  const signal = AbortSignal.any([request.signal, ownerRequestSignal()]);
   downloadRequest = request;
   downloading.value = true;
   problem.value = undefined;
@@ -166,8 +172,9 @@ async function download(): Promise<void> {
     if (props.folder) {
       const folder = props.folder;
       const { resultArchive } = await import("./result-archive");
-      const archive = await resultArchive(folder, request.signal);
-      request.signal.throwIfAborted();
+      signal.throwIfAborted();
+      const archive = await resultArchive(folder, signal);
+      signal.throwIfAborted();
       downloadBlob(archive, folder.name + ".zip");
       return;
     }
@@ -178,12 +185,12 @@ async function download(): Promise<void> {
         ref: artifact.currentRevisionRef,
       },
       "DOWNLOAD",
-      request.signal,
+      signal,
     );
-    request.signal.throwIfAborted();
+    signal.throwIfAborted();
     downloadBlob(data, artifact.fileName);
   } catch (error) {
-    if (request.signal.aborted) return;
+    if (signal.aborted) return;
     const failure = asProblem(error);
     if ([401, 403, 404].includes(failure.status)) resetCard();
     problem.value = failure;
@@ -249,20 +256,24 @@ onBeforeUnmount(resetCard);
       v-if="downloadAllowed"
       type="button"
       class="icon-button result-file__download"
-      :disabled="downloading"
       :aria-label="
-        folder
-          ? $t('files.resultCard.archive', { name: folder.name })
-          : `${labels.download}: ${displayName}`
+        downloading
+          ? $t('files.resultCard.cancelDownload', { name: displayName })
+          : folder
+            ? $t('files.resultCard.archive', { name: folder.name })
+            : `${labels.download}: ${displayName}`
       "
       :title="
-        folder
-          ? $t('files.resultCard.archive', { name: folder.name })
-          : labels.download
+        downloading
+          ? $t('files.resultCard.cancelDownload', { name: displayName })
+          : folder
+            ? $t('files.resultCard.archive', { name: folder.name })
+            : labels.download
       "
-      @click="download"
+      @click="downloading ? cancelDownload() : download()"
     >
-      <Download :size="17" aria-hidden="true" />
+      <X v-if="downloading" :size="17" aria-hidden="true" />
+      <Download v-else :size="17" aria-hidden="true" />
     </button>
     <span
       v-if="!folder && artifact.scanState === 'NOT_SCANNED'"
