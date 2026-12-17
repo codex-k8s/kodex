@@ -993,7 +993,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 				SessionContinuation: continuation,
 			}
 			eligibilityStage = "prompt_context"
-			if err := repository.hydrateRuntimePromptContext(ctx, tx, scope, nodeRef, &promptSnapshot); err != nil {
+			if err := repository.hydrateRuntimePromptContext(ctx, tx, scope, nodeRef, &promptSnapshot, environmentPolicy, len(delegationTargets)); err != nil {
 				return commandOutcome{}, err
 			}
 			targetKind = promptSnapshot.TargetKind

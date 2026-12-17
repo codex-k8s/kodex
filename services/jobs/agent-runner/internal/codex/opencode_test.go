@@ -381,3 +381,29 @@ func nativeTestPermissions(config map[string]any) map[string]any {
 	}
 	return permissions
 }
+
+// TestWorkingCopiesRequireBoundExecution checks loss of the executor, workspace and turn grant.
+// TestWorkingCopiesRequireBoundExecution проверяет потерю исполнителя, рабочей области и допуска.
+func TestWorkingCopiesRequireBoundExecution(t *testing.T) {
+	input := managedOutboxInputFixture()
+	binding, _, _ := persistentWorkingFixture(t)
+	input.ProjectRef, input.AgentRef, input.SessionRef, input.OrganizationRef = binding.ProjectRef, binding.AgentRef, binding.SessionRef, binding.OrganizationRef
+	input.RoleRuntimeContractRevision = binding.RoleRuntimeContractRevision
+	input.WorkspaceStorage = binding.WorkspaceStorage
+	if useWorkingCopies(input) {
+		t.Fatal("corporate profile lost its attachments")
+	}
+	input.EnvironmentPolicy.Resources.WorkspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: runtimecontract.WorkspaceCommandsYOLO}
+	if !useWorkingCopies(input) {
+		t.Fatal("managed workspace forced conversion")
+	}
+	input.WorkMessagePump = true
+	if useWorkingCopies(input) {
+		t.Fatal("inbox delivery assumed a materialized copy")
+	}
+	input.WorkMessagePump = false
+	input.AgentRef = "other"
+	if useWorkingCopies(input) {
+		t.Fatal("foreign workspace accepted")
+	}
+}

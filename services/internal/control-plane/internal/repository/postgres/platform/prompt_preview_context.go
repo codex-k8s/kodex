@@ -416,6 +416,7 @@ func (repository *Repository) promptPreviewAgentForActorTx(ctx context.Context, 
 	snapshot.Variables["organization.name"] = organizationName
 	snapshot.Variables["user.name"] = execution.actorName
 	snapshot.Variables["environment.ref"] = view.Environment.CurrentVersion.Ref
+	bindWorkingContext(&snapshot, view.Environment.CurrentVersion.Policy, "", "", -1)
 	tools := make([]runtimecontract.RuntimeEnvironmentTool, 0, len(view.Environment.CurrentVersion.Tools))
 	for _, tool := range view.Environment.CurrentVersion.Tools {
 		tools = append(tools, runtimecontract.RuntimeEnvironmentTool{Name: tool.Name, Description: tool.Description, Command: tool.Command})

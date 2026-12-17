@@ -352,3 +352,26 @@ func TestPlatformInstructionsV5ConsumerBudget(t *testing.T) {
 		t.Logf("locale=%s instruction_bytes=%d instruction_sha256=%s composite_bytes=%d", locale, len(current.Content), current.Digest, len(after.Prompt))
 	}
 }
+
+// TestWorkingContextKeepsBoundedPolicyAndActor checks trusted names, policy scope and a bounded
+// domain summary without copying a task into the service instructions.
+// TestWorkingContextKeepsBoundedPolicyAndActor проверяет имена, политику и ограниченный перечень
+// доменов без переноса пользовательского задания в служебную часть.
+func TestWorkingContextKeepsBoundedPolicyAndActor(t *testing.T) {
+	snapshot := entity.PromptMaterializationSnapshot{Locale: "ru", Variables: map[string]string{"agent.name": "staff-example", "project.name": "project-example", "user.name": "caller-example", "task": "task-example"}}
+	policy := runtimecontract.DefaultRuntimeEnvironmentPolicy()
+	policy.ManagedWorkspace = true
+	policy.Resources.WorkspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: runtimecontract.WorkspaceCommandsYOLO}
+	policy.Network.WebAccess.Rules = make([]runtimecontract.RuntimeWebAccessRule, 6)
+	policy.Network.WebAccess.Rules[5].DomainPattern = "hidden.example"
+	bindWorkingContext(&snapshot, policy, "agt_example", "coordinator-example", 2)
+	content := snapshot.SemanticValues["CONSTRAINTS"]
+	for _, want := range []string{"staff-example", "project-example", "caller-example", "coordinator-example", "agt_example", "YOLO", "MCP", "FILES", "делегируй"} {
+		if !strings.Contains(strings.ToLower(content), strings.ToLower(want)) {
+			t.Fatalf("missing %s", want)
+		}
+	}
+	if len(content) > 2500 || strings.Contains(content, "hidden.example") || strings.Contains(content, "task-example") {
+		t.Fatal("unbounded working context")
+	}
+}
