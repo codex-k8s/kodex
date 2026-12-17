@@ -30,6 +30,12 @@ var expireImagePreparationFixtureClaim string
 //go:embed testdata/sql/runtime_image_preparation_expire_budget.sql
 var expireImagePreparationFixtureBudget string
 
+// pauseImagePreparationFixtureTime places a suspended fixture in the past with a known active time remaining.
+// pauseImagePreparationFixtureTime переносит остановленную тестовую подготовку в прошлое с известным остатком времени.
+//
+//go:embed testdata/sql/runtime_image_preparation_pause_time.sql
+var pauseImagePreparationFixtureTime string
+
 // queryImagePreparationPurgeReadback compares the state and digest of an exact preparation in an isolated database.
 // queryImagePreparationPurgeReadback сверяет состояние и отпечаток точной подготовки в одноразовой базе.
 //
@@ -279,10 +285,62 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	}
 	waiting := execute(command.ClaimExecution, worker, "wait-without-capacity", nil, noCapacity)
 	read, err = service.GetRun(ctx, owner, blockedRun.Ref)
-	if err != nil || read.State != "QUEUED" || read.StartedAt != nil || waiting.PreviousImagePreparationRetired {
-		t.Fatal("temporary node pressure retired a preparation before its deadline")
+	if err != nil || read.State != "QUEUED" || read.QueueReason != "WAITING_RESOURCES" || read.StartedAt != nil ||
+		!waiting.PreviousImagePreparationRetired || waiting.ImagePreparation != nil || len(waiting.RuntimeItems) != 0 {
+		t.Fatal("capacity loss did not suspend the exact preparation without granting execution")
 	}
-	expiredWork := *inProgress.ImagePreparation
+	administrator := evidenceRetentionAdministrator(t, ctx, pool.Config().ConnConfig)
+	paused := *inProgress.ImagePreparation
+	paused.DeadlineUnix = time.Now().Add(-15 * time.Minute).Unix()
+	paused.InputDigest, err = paused.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := json.Marshal(paused)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag, err := administrator.Exec(ctx, pauseImagePreparationFixtureTime, paused.TaskRef, paused.DeadlineUnix, string(snapshot)); err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("could not advance suspended fixture time", err)
+	}
+	noCapacity.SchedulingCapacity.ObservedAt = time.Now()
+	repeated := execute(command.ClaimExecution, worker, "pressure-remains", nil, noCapacity)
+	queued, err := service.GetRun(ctx, owner, blockedRun.Ref)
+	if err != nil || queued.Version != read.Version || queued.EventSequence != read.EventSequence || !repeated.PreviousImagePreparationRetired {
+		t.Fatal("unchanged resource pressure expired the run or repeated the queue transition", err)
+	}
+	legacy = execute(command.ClaimExecution, worker, "legacy-while-paused", nil, command.LeaseInput{WorkloadInstance: primary, Limit: 1})
+	if len(legacy.RuntimeItems) != 0 {
+		t.Fatal("legacy controller bypassed the suspended preparation")
+	}
+	stale := ready
+	stale.TaskRef, stale.TaskAttempt, stale.InputDigest = paused.TaskRef, paused.TaskAttempt, paused.InputDigest
+	stale.RoleImage, stale.RelayImage = paused.RoleImage, paused.RelayImage
+	stale.ObservedAtUnix = time.Now().Unix()
+	resumed := claim("resumed-successor", successor, inProgress.ImagePreparationFence, &stale)
+	if resumed.ImagePreparation == nil || !resumed.PreviousImagePreparationRetired || len(resumed.RuntimeItems) != 0 ||
+		resumed.ImagePreparation.TaskAttempt != paused.TaskAttempt || resumed.ImagePreparation.TaskRef == paused.TaskRef ||
+		resumed.ImagePreparation.InputDigest == paused.InputDigest || resumed.ImagePreparationFence == inProgress.ImagePreparationFence ||
+		resumed.ImagePreparation.DeadlineUnix < time.Now().Unix()+55 || resumed.ImagePreparation.DeadlineUnix > time.Now().Unix()+65 {
+		t.Fatal("resumption did not preserve the active budget under a new task identity and fence")
+	}
+	verifyPreparationHasNoAuthority(t, ctx, service, owner, pool, blockedRun.Ref)
+	// Повторное исчезновение ёмкости не расходует попытки смены ноды.
+	for retry := 0; retry < 4; retry++ {
+		noCapacity.PreviousImagePreparationRef = resumed.ImagePreparation.TaskRef
+		noCapacity.SchedulingCapacity.ObservedAt = time.Now()
+		pause := execute(command.ClaimExecution, worker, "suspend-again-"+strconv.Itoa(retry), nil, noCapacity)
+		if !pause.PreviousImagePreparationRetired || len(pause.RuntimeItems) != 0 {
+			t.Fatal("suspended task retained its reporting authority")
+		}
+		resumed = claim("restart-again-"+strconv.Itoa(retry), successor, "", nil)
+		if resumed.ImagePreparation == nil || resumed.ImagePreparation.TaskAttempt != paused.TaskAttempt ||
+			resumed.ImagePreparation.TaskRef == noCapacity.PreviousImagePreparationRef || len(resumed.RuntimeItems) != 0 {
+			t.Fatal("repeated capacity loss consumed a node replacement or admitted a task")
+		}
+	}
+	noCapacity.PreviousImagePreparationRef = resumed.ImagePreparation.TaskRef
+	expiredWork := *resumed.ImagePreparation
 	expiredWork.DeadlineUnix = time.Now().Add(-time.Second).Unix()
 	expiredWork.InputDigest, err = expiredWork.Digest()
 	if err != nil {
@@ -292,7 +350,6 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	administrator := evidenceRetentionAdministrator(t, ctx, pool.Config().ConnConfig)
 	changed, err := administrator.Exec(ctx, expireImagePreparationFixtureBudget, expiredWork.TaskRef, expiredWork.DeadlineUnix, string(rawWork))
 	if err != nil {
 		t.Fatal(err)
@@ -317,7 +374,7 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	late.TaskRef, late.TaskAttempt, late.InputDigest = expiredWork.TaskRef, expiredWork.TaskAttempt, expiredWork.InputDigest
 	late.ObservedAtUnix = time.Now().Unix()
 	late.RoleImage, late.RelayImage = expiredWork.RoleImage, expiredWork.RelayImage
-	replayed := claim("late-after-expiry", primary, inProgress.ImagePreparationFence, &late)
+	replayed := claim("late-after-expiry", successor, resumed.ImagePreparationFence, &late)
 	unchanged, err := service.GetRun(ctx, owner, blockedRun.Ref)
 	if err != nil || unchanged.Version != read.Version || !replayed.PreviousImagePreparationRetired || len(replayed.RuntimeItems) != 0 {
 		t.Fatal("late image receipt changed the terminal run or created execution authority")

@@ -1,5 +1,23 @@
 -- name: runtime_capacity_wait :one
-WITH changed AS (
+-- Поиск ёмкости не расходует остаток бюджета подготовки. Квитанции
+-- прежней задачи после этой транзакции больше не дают права на запуск.
+WITH suspended AS (
+    UPDATE control_plane.runtime_image_preparations prep
+    SET state = 'SUSPENDED', updated_at = statement_timestamp(),
+        workload_instance = '', fence_sha256 = '', claim_expires_at = NULL
+    FROM control_plane.run_nodes node
+    WHERE @queue_reason::text IN ('WAITING_RESOURCES', 'REQUEST_EXCEEDS_CAPACITY')
+      AND node.organization_id = @organization_id::uuid AND node.id = @node_id::uuid
+      AND node.state = 'QUEUED' AND node.type = 'AGENT_EXECUTION'
+      AND prep.organization_id = node.organization_id AND prep.node_id = node.id
+      AND prep.state = 'OPEN' AND prep.execution_attempt = node.attempt
+      AND prep.execution_generation = (
+          SELECT COALESCE(max(lease.generation), 0) + 1
+          FROM control_plane.runtime_leases lease
+          WHERE lease.organization_id = node.organization_id AND lease.node_id = node.id
+      )
+      AND prep.deadline_at > statement_timestamp()
+), changed AS (
     UPDATE control_plane.run_nodes
     SET progress_summary = @reason, version = version + 1
     WHERE organization_id = @organization_id::uuid AND id = @node_id::uuid

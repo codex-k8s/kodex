@@ -58,7 +58,7 @@ type runtimeImagePreparationRow struct {
 	ref, state, workload, fenceSHA256 string
 	executionAttempt, attempt         int32
 	executionGeneration               int64
-	deadline                          time.Time
+	deadline, updatedAt               time.Time
 	claimExpiresAt                    pgtype.Timestamptz
 	work                              runtimecontract.RuntimeImagePreparationWork
 }
@@ -106,7 +106,7 @@ func readRuntimeImagePreparation(ctx context.Context, tx pgx.Tx, current scope, 
 	err := tx.QueryRow(ctx, queryRuntimeImagePreparationCurrent, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "node_id": candidate.nodeID, "execution_generation": candidate.generation,
 	}).Scan(&row.ref, &row.executionAttempt, &row.executionGeneration, &row.attempt, &row.state, &raw, &row.deadline,
-		&row.workload, &row.fenceSHA256, &row.claimExpiresAt)
+		&row.workload, &row.fenceSHA256, &row.claimExpiresAt, &row.updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return row, nil
 	}
@@ -199,7 +199,7 @@ func (repository *Repository) decideRuntimeImagePreparation(
 		return pending, err
 	}
 	if !input.ImagePreparationSupported {
-		pending.waiting = row.state == "OPEN"
+		pending.waiting = row.state == "OPEN" || row.state == "SUSPENDED"
 		return pending, nil
 	}
 	pending.waiting = true
@@ -262,8 +262,20 @@ func (repository *Repository) decideRuntimeImagePreparation(
 		if row.executionGeneration == candidate.generation {
 			attempt++
 		}
+	} else if row.state == "SUSPENDED" {
+		// Исходная проверка отозвана вместе с барьером. Новый Pod получает
+		// собственную идентичность и только остаток активного времени.
+		remaining := row.deadline.Sub(row.updatedAt)
+		if row.executionGeneration != candidate.generation || row.executionAttempt != candidate.attempt ||
+			remaining <= 0 || remaining > runtimeImagePreparationBudget || row.claimExpiresAt.Valid || row.workload != "" || row.fenceSHA256 != "" {
+			return pending, errs.ErrUnavailable
+		}
+		deadline = now.Add(remaining).Truncate(time.Second)
+		if !deadline.After(now) {
+			return runtimeImagePreparationDecision{failureCode: "RUNTIME_IMAGE_PREPARATION_" + runtimecontract.RuntimeImagePreparationDeadlineExceeded}, nil
+		}
 	} else if row.ref != "" {
-		// Closed work in the current execution attempt cannot be replayed as authority.
+		// Закрытая работа больше не подтверждает полномочия текущей попытки.
 		return pending, errs.ErrConflict
 	}
 	next.TaskRef, err = newRef("rip")
