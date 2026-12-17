@@ -20,6 +20,19 @@ export function searchServiceAction(
 export const searchServicesMessages = {
   ru: {
     title: "Службы веб-поиска",
+    profile: "Подготовить настройки SearXNG",
+    profileHelp:
+      "Создайте файл для оператора установки. Здесь показан новый профиль. Он вступит в силу после применения через Helm и проверки доступа к выбранным источникам.",
+    sources: "Источники поиска",
+    choose: "Выберите хотя бы один источник.",
+    language: "Язык по умолчанию",
+    market: "Регион Bing",
+    auto: "Автоматически",
+    all: "Все языки",
+    operator:
+      "Brave API может быть платным. Согласуйте доступ с оператором. Укажите только номер версии выделенного Secret. Ключ хранится в Kubernetes в поле api-key.",
+    secretRevision: "Версия Secret для Brave API (1–999999)",
+    download: "Скачать настройки для Helm",
     purpose:
       "Настройки действуют для всей установки Kodex. Запуск создаёт Pod в Kubernetes. Для доступа сотрудника отдельно настройте подключение и разрешения.",
     setup:
@@ -48,6 +61,19 @@ export const searchServicesMessages = {
   },
   en: {
     title: "Web search services",
+    profile: "Prepare SearXNG settings",
+    profileHelp:
+      "Prepare a file for the installation operator. This new profile takes effect once the operator applies it with Helm and verifies access to the selected sources.",
+    sources: "Search engines",
+    choose: "Select at least one source.",
+    language: "Default language",
+    market: "Bing region",
+    auto: "Automatic",
+    all: "All languages",
+    operator:
+      "Brave API may incur charges. Agree on access with the operator and enter only the dedicated Secret version number. Store the key in the Kubernetes api-key field.",
+    secretRevision: "Brave API Secret version (1–999999)",
+    download: "Download Helm settings",
     purpose:
       "These settings affect the entire Kodex installation. Starting a service creates a Kubernetes Pod. Configure the connection and agent permissions separately.",
     setup:

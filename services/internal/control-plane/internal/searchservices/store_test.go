@@ -11,7 +11,9 @@ import (
 	apps "k8s.io/api/apps/v1"
 	autoscaling "k8s.io/api/autoscaling/v1"
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	typed "k8s.io/client-go/kubernetes/typed/apps/v1"
 )
 
@@ -37,8 +39,11 @@ func (f *scaleFixture) Get(_ context.Context, name string, _ metav1.GetOptions) 
 // UpdateScale проверяет идентичность и версию и при необходимости теряет ответ после изменения.
 func (f *scaleFixture) UpdateScale(_ context.Context, name string, scale *autoscaling.Scale, _ metav1.UpdateOptions) (*autoscaling.Scale, error) {
 	d := f.deployment
-	if scale.Namespace != namespace || scale.Name != name || d.Name != name || d.UID != scale.UID || d.ResourceVersion != scale.ResourceVersion {
+	if scale.Namespace != namespace || scale.Name != name || d.Name != name || d.UID != scale.UID {
 		return nil, errs.ErrForbidden
+	}
+	if d.ResourceVersion != scale.ResourceVersion {
+		return nil, apierrors.NewConflict(schema.GroupResource{Group: "apps", Resource: "deployments"}, name, errors.New("resource version changed"))
 	}
 	f.writes++
 	d.Generation++
@@ -129,6 +134,36 @@ func TestSearchServiceGuards(t *testing.T) {
 		mutate(d)
 		if _, err := s.Set(t.Context(), c, 3, func(bool) (bool, error) { return false, errs.ErrForbidden }); err == nil || f.writes != 0 {
 			t.Fatal("unauthorized scale")
+		}
+	}
+}
+
+// TestSearchServiceConcurrentScale checks a competing change after admission and revoked access on replay.
+// TestSearchServiceConcurrentScale проверяет смену версии после допуска и отзыв доступа при повторном обращении.
+func TestSearchServiceConcurrentScale(t *testing.T) {
+	for _, name := range []string{search, reader} {
+		d := deploymentFixture(name)
+		f := &scaleFixture{deployment: d}
+		s := &Store{deployments: f}
+		c := entity.SearchServiceChange{Service: name, Revision: status(d, name).Revision, Enabled: true}
+		_, err := s.Set(t.Context(), c, 3, func(eligible bool) (bool, error) {
+			if !eligible {
+				t.Fatal("missing initial admission")
+			}
+			d.ResourceVersion = "2"
+			return false, nil
+		})
+		if !errors.Is(err, errs.ErrVersionMismatch) || f.writes != 0 || *d.Spec.Replicas != 0 {
+			t.Fatal("unexpected effect after conflict", err)
+		}
+		f.loseACK = true
+		_, err = s.Set(t.Context(), c, 3, func(bool) (bool, error) { return false, nil })
+		if !errors.Is(err, errs.ErrUnavailable) || f.writes != 1 {
+			t.Fatal("missing lost response", err)
+		}
+		got, err := s.Set(t.Context(), c, 3, func(bool) (bool, error) { return false, errs.ErrForbidden })
+		if !errors.Is(err, errs.ErrForbidden) || got.Service != "" || f.writes != 1 {
+			t.Fatal("revoked replay allowed", err)
 		}
 	}
 }

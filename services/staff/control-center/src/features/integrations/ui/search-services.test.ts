@@ -1,3 +1,4 @@
+import { searchProfile } from "./search-profile";
 import { describe, expect, it } from "vitest";
 import { searchServiceAction, searchServicesMessages } from "./search-services";
 import type { SearchServiceStatus } from "@/shared/api/generated/openapi/types.gen";
@@ -22,5 +23,36 @@ describe("Управление службами поиска", () => {
     expect(Object.keys(searchServicesMessages.ru.state)).toEqual(
       Object.keys(searchServicesMessages.en.state),
     );
+  });
+});
+
+describe("Профиль поиска для оператора", () => {
+  it("сохраняет только разрешённые параметры и исключает отключённые источники", () => {
+    expect(
+      searchProfile(["bing", "bing", "duckduckgo"], "ru-RU", "en-GB", "1"),
+    ).toEqual({
+      searxng: {
+        engines: ["bing", "duckduckgo"],
+        defaultLanguage: "ru-RU",
+        bingMarket: "en-GB",
+        braveSecret: "",
+      },
+    });
+    expect(searchProfile(["braveapi"], "all", "ru-RU", "12")).toEqual({
+      searxng: {
+        engines: ["braveapi"],
+        defaultLanguage: "all",
+        bingMarket: "",
+        braveSecret: "kodex-brave-v12",
+      },
+    });
+  });
+  it("не принимает произвольные реквизиты и неизвестные варианты", () => {
+    for (const bad of ["", "0", "01", "1000000", "/dev/null", "abc", "12\n"]) {
+      expect(searchProfile(["braveapi"], "auto", "", bad)).toBeUndefined();
+    }
+    expect(searchProfile([], "en", "", "")).toBeUndefined();
+    expect(searchProfile(["bing"], "unknown", "", "")).toBeUndefined();
+    expect(searchProfile(["bing"], "ru", "bad", "")).toBeUndefined();
   });
 });

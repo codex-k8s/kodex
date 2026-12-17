@@ -12,6 +12,7 @@ import { asProblem, unwrap, type AppProblem } from "@/shared/api/problem";
 import { versionedMutationHeaders } from "@/shared/api/versioned-mutation-headers";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import SearchProfile from "./SearchProfile.vue";
 import { searchServiceAction } from "./search-services";
 
 const names = { searxng: "SearXNG", crawl4ai: "Crawl4AI" };
@@ -118,6 +119,7 @@ async function change(item: SearchServiceStatus) {
     <ModalDialog
       v-if="opened"
       :title="$t('searchServices.title')"
+      size="lg"
       :busy="writing"
       @close="close"
     >
@@ -183,6 +185,7 @@ async function change(item: SearchServiceStatus) {
         >
           {{ $t("searchServices.setup") }}
         </p>
+        <SearchProfile v-if="services.length" />
         <p>{{ $t("searchServices.instructions") }}</p>
         <p>{{ $t("searchServices.check") }}</p>
       </div>
