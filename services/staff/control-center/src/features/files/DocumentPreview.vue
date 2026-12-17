@@ -30,7 +30,10 @@ const page = ref(0);
 const pages = shallowRef<WordBlock[][]>([]);
 const names = ref<string[]>([]);
 const sheet = ref("");
-const table = shallowRef<Extract<OfficePreviewResult, { kind: "sheet" }>>();
+type SheetPage = Extract<OfficePreviewResult, { kind: "sheet" }>;
+const table = shallowRef<SheetPage>();
+const printPages = shallowRef(new Map<number, SheetPage>());
+let printing: number | undefined;
 const pdf = shallowRef<PDFDocumentProxy>();
 const zoom = ref(100);
 const search = ref("");
@@ -44,7 +47,12 @@ const pageWidth = computed(
   () => (Math.max(160, Math.min(780, width.value - 32)) * zoom.value) / 100,
 );
 const pageStride = computed(
-  () => Math.ceil(pageWidth.value * firstRatio.value) + 16,
+  () =>
+    Math.ceil(
+      print.value
+        ? Math.max(920, (pageWidth.value * 297) / 210)
+        : pageWidth.value * firstRatio.value,
+    ) + 16,
 );
 const visiblePages = computed(() => {
   const start = Math.max(0, page.value - 1);
@@ -80,18 +88,37 @@ function fail(): void {
   failed.value = true;
   busy.value = false;
 }
-function requestOffice(request: OfficePreviewRequest): void {
+function requestOffice(
+  request: OfficePreviewRequest,
+  background = false,
+): void {
   if (!worker) return;
   clearTimeout(pending);
-  busy.value = true;
+  if (!background) busy.value = true;
   pending = setTimeout(fail, 12_000);
   worker.postMessage(request, "bytes" in request ? [request.bytes] : []);
 }
+// За раз читаем один фрагмент текущего листа. При быстрой прокрутке
+// пропускаем промежуточные страницы и освобождаем ушедшие из окна строки.
+function requestVisibleSheet(): void {
+  if (!print.value || !table.value || printing !== undefined || failed.value)
+    return;
+  const missing = [page.value, ...visiblePages.value].find(
+    (index) => !printPages.value.has(index),
+  );
+  if (missing === undefined) return;
+  printing = missing;
+  requestOffice(
+    { kind: "sheet", name: sheet.value, part: missing, print: true },
+    true,
+  );
+}
+watch(visiblePages, requestVisibleSheet);
 function receiveOffice({ data }: MessageEvent<OfficePreviewResult>): void {
   if (
     data.kind === "sheet" &&
     (sheet.value !== data.name ||
-      page.value !== data.part ||
+      (data.print ? printing !== data.part : page.value !== data.part) ||
       print.value !== data.print)
   )
     return;
@@ -111,6 +138,15 @@ function receiveOffice({ data }: MessageEvent<OfficePreviewResult>): void {
     ]);
   if (data.kind === "sheet") {
     table.value = data;
+    if (data.print) {
+      printing = undefined;
+      const cache = new Map(printPages.value);
+      cache.set(data.part, data);
+      for (const index of cache.keys())
+        if (!visiblePages.value.includes(index)) cache.delete(index);
+      printPages.value = cache;
+      requestVisibleSheet();
+    }
   }
   busy.value = false;
 }
@@ -170,14 +206,23 @@ onMounted(async () => {
 });
 watch([sheet, page, print], ([name, part, asPrint]) => {
   if (!name) return;
-  requestOffice({ kind: "sheet", name, part, print: asPrint });
+  if (asPrint && table.value?.print && table.value.name === name) return;
+  printPages.value = new Map();
+  table.value = undefined;
+  printing = asPrint ? 0 : undefined;
+  requestOffice({
+    kind: "sheet",
+    name,
+    part: asPrint ? 0 : part,
+    print: asPrint,
+  });
   scroll.value?.scrollTo(0, 0);
 });
 
 function onScroll(): void {
   const area = scroll.value;
-  if (!area || busy.value || sheet.value) return;
-  if (pdf.value) {
+  if (!area || busy.value || (sheet.value && !print.value)) return;
+  if (pdf.value || print.value) {
     page.value = Math.max(
       0,
       Math.min(
@@ -214,8 +259,8 @@ function jump(index: number): void {
   if (index < 0 || index >= count.value) return;
   page.value = index;
   const area = scroll.value;
-  if (!area || sheet.value) return;
-  if (pdf.value) area.scrollTop = index * pageStride.value;
+  if (!area || (sheet.value && !print.value)) return;
+  if (pdf.value || print.value) area.scrollTop = index * pageStride.value;
   else {
     const target = area.children.item(index);
     if (target)
@@ -237,7 +282,7 @@ onMounted(() => {
   observer.observe(area);
 });
 watch(pageStride, async () => {
-  if (!pdf.value) return;
+  if (!pdf.value && !print.value) return;
   const index = page.value;
   await nextTick();
   jump(index);
@@ -363,7 +408,7 @@ onBeforeUnmount(() => {
           t("files.resultCard.noMatches")
         }}</span>
       </template>
-      <template v-if="count">
+      <template v-if="count > 1">
         <button
           class="button"
           type="button"
@@ -393,7 +438,6 @@ onBeforeUnmount(() => {
       v-show="!failed && !busy"
       ref="scroll"
       class="document-preview__scroll"
-      :class="{ 'document-preview__scroll--print': print }"
       tabindex="0"
       @scroll.passive="onScroll"
     >
@@ -446,22 +490,65 @@ onBeforeUnmount(() => {
           </template>
         </section>
       </template>
-      <table v-else-if="table?.columns.length" class="document-preview__sheet">
-        <thead>
-          <tr>
-            <th scope="col"></th>
-            <th v-for="column in table.columns" :key="column" scope="col">
-              {{ column }}
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(row, index) in table.rows" :key="table.firstRow + index">
-            <th scope="row">{{ table.firstRow + index }}</th>
-            <td v-for="(value, column) in row" :key="column">{{ value }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <div
+        v-else-if="table?.columns.length"
+        :class="{ 'document-preview__stack': print }"
+        :style="
+          print
+            ? { width: pageWidth + 'px', height: count * pageStride + 'px' }
+            : undefined
+        "
+      >
+        <div
+          v-for="index in print ? visiblePages : [table.part]"
+          :key="index"
+          :class="{ 'document-preview__paper': print }"
+          :aria-label="
+            print
+              ? t('files.resultCard.page', { number: index + 1 })
+              : undefined
+          "
+          :style="
+            print
+              ? {
+                  top: index * pageStride + 'px',
+                  height: pageStride - 16 + 'px',
+                }
+              : undefined
+          "
+        >
+          <template
+            v-for="part in [print ? printPages.get(index) : table]"
+            :key="part?.part"
+          >
+            <table v-if="part" class="document-preview__sheet">
+              <thead>
+                <tr>
+                  <th scope="col"></th>
+                  <th v-for="column in part.columns" :key="column" scope="col">
+                    {{ column }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="(row, index) in part.rows"
+                  :key="part.firstRow + index"
+                >
+                  <th scope="row">{{ part.firstRow + index }}</th>
+                  <td v-for="(value, column) in row" :key="column">
+                    {{ value }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+
+            <p v-else class="document-preview__status">
+              {{ t("common.loading") }}
+            </p>
+          </template>
+        </div>
+      </div>
       <p v-else class="document-preview__status">{{ t("common.empty") }}</p>
     </div>
   </div>
@@ -589,23 +676,30 @@ onBeforeUnmount(() => {
   left: 0;
   min-width: 45px;
 }
-.document-preview__scroll--print .document-preview__sheet {
-  width: min(48rem, 100%);
-  min-width: 38rem;
-  table-layout: fixed;
-  margin: auto;
-  padding: 1.75rem;
-  font-size: 0.76rem;
-  box-shadow: 0 2px 6px rgb(0 0 0 / 15%);
+.document-preview__paper {
+  position: absolute;
+  box-sizing: border-box;
+  width: 100%;
+  overflow: auto;
+  background: var(--surface);
+  padding: clamp(8px, 4%, 32px);
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 8%);
 }
-.document-preview__scroll--print .document-preview__sheet :is(td, th) {
+.document-preview__paper .document-preview__sheet {
+  width: 100%;
+  table-layout: fixed;
+  font-size: 0.76rem;
+}
+.document-preview__paper .document-preview__sheet :is(td, th) {
   position: static;
+  padding: 3px 4px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.document-preview__scroll--print .document-preview__sheet th:first-child {
-  width: 3rem;
+.document-preview__paper .document-preview__sheet th:first-child {
+  width: 2rem;
 }
 .document-preview__status {
   padding: 16px;
