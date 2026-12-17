@@ -21,6 +21,23 @@ func workingInputFixture(t *testing.T) (model.Input, string, string) {
 	return workingInputAtRoot(t, t.TempDir())
 }
 
+// setFixtureInputModes sets exact access on synthetic inputs independently of the test process umask.
+// setFixtureInputModes задаёт точные права тестовых входных файлов независимо от маски процесса.
+func setFixtureInputModes(t *testing.T, root, source string, mode os.FileMode) {
+	t.Helper()
+	if err := os.Chmod(source, mode); err != nil {
+		t.Fatal(err)
+	}
+	for dir := filepath.Dir(source); dir != root; dir = filepath.Dir(dir) {
+		if !strings.HasPrefix(dir, root+string(filepath.Separator)) {
+			t.Fatal("input fixture outside temporary directory")
+		}
+		if err := os.Chmod(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // workingInputAtRoot creates deterministic INPUT bytes and the minimal runtime directories under
 // a caller-selected disposable root, returning descriptor/source/copy paths with current process ownership.
 // workingInputAtRoot создаёт детерминированные INPUT bytes и минимальные runtime directories под
@@ -37,6 +54,7 @@ func workingInputAtRoot(t *testing.T, root string) (model.Input, string, string)
 	if err := os.WriteFile(source, []byte("bounded task input\n"), 0o440); err != nil {
 		t.Fatal(err)
 	}
+	setFixtureInputModes(t, root, source, 0o440)
 	return input, source, target
 }
 
