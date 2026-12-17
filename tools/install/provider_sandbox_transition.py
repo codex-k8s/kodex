@@ -406,6 +406,12 @@ def controller_stopped(state, deployment):
             current['metadata']['uid'] == deployment['metadata']['uid'], 'PROVIDER_PROFILE_RESOURCE_UID_DRIFT')
     require(current is not None and current['spec']['replicas'] == 0, 'PROVIDER_PROFILE_PRODUCER_STOP_REQUIRED')
     verify_resource(deployment,current)
+    # Во время остановки Pod может исчезнуть между двумя чтениями инвентаря.
+    # Счётчики только откладывают проверку. Даже при нуле нужны UID и все контейнеры.
+    status=current.get('status',{})
+    if (status.get('observedGeneration') != current['metadata']['generation'] or
+            any(status.get(name,0) != 0 for name in ('replicas','terminatingReplicas'))):
+        return False
     return controller_serving_readback(state,current,'stopped')
 
 

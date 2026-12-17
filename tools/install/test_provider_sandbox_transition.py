@@ -128,6 +128,27 @@ class FakeFence:
 
 
 class Tests(unittest.TestCase):
+    def test_controller_stop_waits_for_observation_before_exact_pod_readback(self):
+        before,_=self.reconciliation()
+        state=FakeState(before)
+        expected=state.get(before[1])
+        expected['spec']['replicas']=0
+        state.store(expected)
+        current=state.values[key(expected)]
+        observed=current['metadata']['generation']
+        with patch.object(delivery,'controller_serving_readback',side_effect=[False,True]) as bridge:
+            for change in ({'observedGeneration':observed-1},{'replicas':1},{'terminatingReplicas':1}):
+                current['status']={'observedGeneration':observed,**change}
+                self.assertFalse(delivery.controller_stopped(state,expected))
+                bridge.assert_not_called()
+            # В кластерах без счётчика завершающихся Pod проверка остаётся обязательной.
+            current['status']={'observedGeneration':observed}
+            self.assertFalse(delivery.controller_stopped(state,expected))
+            current['status']['terminatingReplicas']=0
+            self.assertTrue(delivery.controller_stopped(state,expected))
+            self.assertEqual(bridge.call_count,2)
+            bridge.assert_called_with(state,current,'stopped')
+
     def test_controller_replacement_before_bridge_rejects_old_lineage_loss(self):
         before,target=self.reconciliation();state=FakeState(before)
         expected=state.get(before[1])
