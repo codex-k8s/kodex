@@ -533,8 +533,24 @@ function changeWebRule(index: number, event: Event): void {
             >{{ runtimeResourceBounds[key].min }}–{{
               runtimeResourceBounds[key].max
             }}
-            {{ $t("runtime.secondUnit") }}</small
-          >
+            {{ $t("runtime.secondUnit") }}
+            <span
+              v-if="problemsByResource.has(`policy.resources.${key}`)"
+              role="alert"
+            >
+              {{ $t("runtime.timeoutRangeError") }}
+            </span>
+            <span v-else>
+              ·
+              {{
+                $t(
+                  policy.resources[key] === undefined
+                    ? "runtime.defaultDuration"
+                    : "runtime.environmentSource",
+                )
+              }}</span
+            >
+          </small>
         </label>
       </div>
     </section>

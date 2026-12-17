@@ -77,6 +77,11 @@ export interface AgentDetailCopy {
     refreshPreview: string;
   };
   environment: {
+    scope: string;
+    project: string;
+    organization: string;
+    noResultQuota: string;
+    versionChanged: string;
     current: string;
     catalog: string;
     localSearch: string;
@@ -196,6 +201,13 @@ const ru: AgentDetailCopy = {
     refreshPreview: "Обновить просмотр",
   },
   environment: {
+    scope: "Область окружения",
+    project: "Проект",
+    organization: "Организация",
+    noResultQuota:
+      "Отдельные квоты не заданы. Действуют ограничения платформы.",
+    versionChanged:
+      "За время выбора окружение обновилось. Проверьте фактически закреплённую ревизию и режим команд.",
     current: "Текущее окружение",
     catalog: "Каталог окружений",
     localSearch: "Поиск по загруженным окружениям.",
@@ -317,6 +329,12 @@ const en: AgentDetailCopy = {
     refreshPreview: "Refresh preview",
   },
   environment: {
+    scope: "Environment scope",
+    project: "Project",
+    organization: "Organization",
+    noResultQuota: "No custom quotas. Platform limits still apply.",
+    versionChanged:
+      "The environment changed while you were selecting it. Check the bound revision and command mode.",
     current: "Current environment",
     catalog: "Environment catalog",
     localSearch: "Search loaded environments.",

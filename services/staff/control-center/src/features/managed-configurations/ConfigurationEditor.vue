@@ -699,6 +699,7 @@ async function transition(action: "validate" | "publish"): Promise<void> {
     !current ||
     !target ||
     dirty.value ||
+    !promptScopeValid.value ||
     !(action === "validate"
       ? canValidate(current, target)
       : taskValid.value && canPublish(current, target))
@@ -1741,7 +1742,11 @@ watch(
         v-if="configuration && revision"
         class="button"
         :disabled="
-          busy || sourceBusy || dirty || !canValidate(configuration, revision)
+          busy ||
+          sourceBusy ||
+          dirty ||
+          !promptScopeValid ||
+          !canValidate(configuration, revision)
         "
         @click="transition('validate')"
       >
@@ -1754,6 +1759,7 @@ watch(
           busy ||
           sourceBusy ||
           dirty ||
+          !promptScopeValid ||
           !taskValid ||
           !canPublish(configuration, revision)
         "

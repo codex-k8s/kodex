@@ -64,6 +64,13 @@ watch(
   invalidate,
   { flush: "sync" },
 );
+function closePreview(): void {
+  // Удаляем содержимое, сохраняя исход проверки для запуска продолжения.
+  previewOpen.value = false;
+  preview.value = undefined;
+  sectionCopyProblem.value = undefined;
+  copiedSectionIndex.value = null;
+}
 onBeforeUnmount(invalidate);
 async function refresh(): Promise<void> {
   if (!props.target || props.disabled || busy.value) return;
@@ -173,7 +180,7 @@ defineExpose({ refresh });
       v-if="previewOpen && preview"
       :title="t('promptContext.preview')"
       size="xl"
-      @close="previewOpen = false"
+      @close="closePreview"
     >
       <div class="prompt-target-preview__result">
         <div class="prompt-target-preview__meta">

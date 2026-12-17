@@ -1,4 +1,9 @@
-import type { Ref } from "vue";
+import { createSSRApp, type Ref } from "vue";
+import { renderToString } from "@vue/server-renderer";
+import { i18n } from "@/app/i18n";
+import PolicyFields from "@/features/runtime/RuntimeEnvironmentPolicyFields.vue";
+import AgentEnvironmentSettings from "./AgentEnvironmentSettings.vue";
+vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createI18n } from "vue-i18n";
 
@@ -82,6 +87,9 @@ interface State {
   candidateEnvironmentLink: Readonly<Ref<Link | undefined>>;
   selectedOption: Readonly<Ref<Option | undefined>>;
   dirty: Readonly<Ref<boolean>>;
+  versionChanged: Ref<boolean>;
+  exactBinding: Readonly<Ref<boolean>>;
+  expandedCommands(environment: RuntimeEnvironmentSet): boolean;
   webReadStatus: Readonly<Ref<{ badge: string; reason: string } | undefined>>;
   loadEnvironmentPage(search: string): Promise<{ items: Option[] }>;
   select(value: string): void;
@@ -102,7 +110,8 @@ function link(environmentRef: string, label: string): Link {
 async function panel(canEdit: boolean): Promise<State> {
   const state = (await captureSetupState(
     Panel,
-    (app) => app.use(createI18n({ legacy: false, locale: "ru" })),
+    (app) =>
+      app.use(createI18n({ legacy: false, locale: "ru", missingWarn: false })),
     { agentRef: "agt_sales", projectRef: "prj_sales", canEdit },
   )) as unknown as State;
   await vi.waitFor(() => expect(state.view.value).toBeDefined());
@@ -329,6 +338,101 @@ describe("Переход из окружения агента в редакто�
     );
     expect(state.dirty.value).toBe(false);
     await state.bind();
+    expect(api.bindRuntimeEnvironment).not.toHaveBeenCalled();
+  });
+});
+
+describe("Режим команд и сроки закреплённой и выбранной версий", () => {
+  it("различает режимы, квоты и источники значений до привязки", async () => {
+    const earlier = environment("env_pinned", [], 1);
+    earlier.currentVersion.policy.managedWorkspace = true;
+    const candidate = environment("env_pinned", ["OPEN"]);
+    candidate.currentVersion.policy.managedWorkspace = true;
+    Object.assign(candidate.currentVersion.policy.resources, {
+      workspaceCommands: { mode: "DENYLIST", deniedCommands: ["curl", "wget"] },
+      workspaceLimits: {
+        maxFiles: 123,
+        maxBytes: 4096,
+        resultCount: 13,
+        resultExtensions: "pdf,zip",
+      },
+      imagePreparationSeconds: 1000,
+      turnSeconds: 480,
+    });
+    const render = async (item: RuntimeEnvironmentSet) => {
+      const app = createSSRApp(AgentEnvironmentSettings, { environment: item });
+      app.use(i18n);
+      return renderToString(app);
+    };
+    const previous = await render(earlier);
+    expect(previous).toContain("Корпоративный");
+    expect(previous).toContain("Отдельные квоты не заданы");
+    expect(previous).not.toContain("pdf,zip");
+    const html = await render(candidate);
+    for (const text of [
+      "Все программы, кроме запрещённых",
+      "curl, wget",
+      "pdf,zip",
+      "Количество файлов",
+      "13",
+      "480 с",
+      "1000 с",
+      "По настройке платформы",
+      "Версия окружения",
+    ])
+      expect(html).toContain(text);
+    candidate.currentVersion.policy.resources.workspaceCommands = {
+      mode: "YOLO",
+    };
+    expect(await render(candidate)).toContain("Свободный (YOLO)");
+    candidate.currentVersion.policy.managedWorkspace = false;
+    expect(await render(candidate)).not.toContain("Свободный (YOLO)");
+  });
+
+  it("показывает ошибку рядом с неверным сроком и отдельно отмечает оставленное значение платформы", async () => {
+    const policy = defaultRuntimeEnvironmentPolicy();
+    policy.resources.turnSeconds = 59;
+    const app = createSSRApp(PolicyFields, { policy, disabled: false });
+    app.use(i18n);
+    const html = await renderToString(app);
+    expect(html).toContain("Введите целое число секунд в указанном диапазоне.");
+    expect(html).toContain("По настройке платформы");
+  });
+
+  it("при параллельной публикации показывает полученную привязку и предупреждает о другой версии", async () => {
+    const candidate = environment("env_pinned", ["OPEN"], 2);
+    candidate.currentVersion.policy.managedWorkspace = true;
+    candidate.currentVersion.policy.resources.workspaceCommands = {
+      mode: "YOLO",
+    };
+    const bound = environment("env_pinned", ["OPEN"], 3);
+    api.loadRuntimeEnvironment
+      .mockResolvedValueOnce(candidate)
+      .mockResolvedValue(bound);
+    api.bindRuntimeEnvironment.mockResolvedValue(agentRuntime(bound, 4));
+    const state = await panel(true);
+    expect(state.expandedCommands(candidate)).toBe(true);
+    expect(state.versionChanged.value).toBe(false);
+    await state.bind();
+    expect(state.versionChanged.value).toBe(true);
+    expect(state.view.value.environment.currentVersion.ref).toBe(
+      "env_pinned_3",
+    );
+    expect(state.expandedCommands(state.view.value.environment)).toBe(false);
+  });
+
+  it("не выдаёт за текущую версию чужое окружение и исключает его из выбора", async () => {
+    const foreign = {
+      ...environment("env_other", ["OPEN"]),
+      projectRef: "prj_other",
+    };
+    api.loadAgentRuntime.mockResolvedValueOnce(agentRuntime(foreign, 3));
+    const wrong = await panel(true);
+    expect(wrong.exactBinding.value).toBe(false);
+    expect(wrong.dirty.value).toBe(false);
+    const state = await panel(true);
+    api.searchRuntimeEnvironments.mockResolvedValue({ items: [foreign] });
+    await expect(state.loadEnvironmentPage("")).rejects.toThrow();
     expect(api.bindRuntimeEnvironment).not.toHaveBeenCalled();
   });
 });

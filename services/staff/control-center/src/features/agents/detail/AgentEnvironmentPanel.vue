@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { publicationFields } from "@/features/runtime/environment-form";
-import WorkspaceCommandSummary from "@/features/runtime/WorkspaceCommandSummary.vue";
+import AgentEnvironmentSettings from "./AgentEnvironmentSettings.vue";
 import { Layers3, Save, Search } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -15,6 +14,7 @@ import {
   searchRuntimeEnvironments,
 } from "@/features/agents/detail/runtime-api";
 import type { RuntimeEnvironmentSet } from "@/shared/api/generated/openapi/types.gen";
+import { invalidSearchResult } from "@/shared/api/search-result";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
@@ -47,6 +47,29 @@ interface EnvironmentPickerOption extends AsyncEntityOption {
 }
 const selectedCandidate = ref<EnvironmentPickerOption>();
 const busy = ref(false);
+const versionChanged = ref(false);
+function expandedCommands(environment: RuntimeEnvironmentSet): boolean {
+  const { managedWorkspace, resources } = environment.currentVersion.policy;
+  const mode = resources.workspaceCommands?.mode;
+  return !!managedWorkspace && (mode === "YOLO" || mode === "DENYLIST");
+}
+function inScope(environment: RuntimeEnvironmentSet): boolean {
+  return props.projectRef
+    ? environment.scopeKind === "PROJECT" &&
+        environment.projectRef === props.projectRef
+    : environment.scopeKind === "ORGANIZATION" && !environment.projectRef;
+}
+const exactBinding = computed(() => {
+  const current = view.value;
+  if (!current) return false;
+  const { environmentBinding, environment } = current;
+  return (
+    inScope(environment) &&
+    environmentBinding.agentRef === props.agentRef &&
+    environmentBinding.environmentRef === environment.ref &&
+    environmentBinding.versionRef === environment.currentVersion.ref
+  );
+});
 const loading = ref(false);
 const problem = ref<AppProblem>();
 const currentEnvironmentHead = ref<RuntimeEnvironmentSet>();
@@ -58,7 +81,13 @@ const dirty = computed(() => {
   return Boolean(
     props.canEdit &&
     current &&
+    exactBinding.value &&
     candidate?.ref === selectedEnvironment.value &&
+    candidate.environment.ref === candidate.ref &&
+    candidate.environment.organizationRef ===
+      current.environment.organizationRef &&
+    candidate.environment.state === "ACTIVE" &&
+    inScope(candidate.environment) &&
     needsEnvironmentBinding(
       current.environmentBinding.environmentRef,
       current.environmentBinding.versionRef,
@@ -99,12 +128,8 @@ const currentEnvironmentLink = computed(() =>
 const webReadStatus = computed(() => {
   const current = view.value;
   if (!current) return;
-  const { environment, environmentBinding } = current;
-  if (
-    environmentBinding.agentRef !== props.agentRef ||
-    environmentBinding.environmentRef !== environment.ref ||
-    environmentBinding.versionRef !== environment.currentVersion.ref
-  ) {
+  const { environment } = current;
+  if (!exactBinding.value) {
     return { badge: "UNAVAILABLE", reason: "bindingUnavailable" } as const;
   }
   if (environment.state !== "ACTIVE" || !environment.ready) {
@@ -136,8 +161,15 @@ function environmentOption(
     title: value.name,
     description: [
       value.description,
-      `rev ${String(value.currentVersion.revision)}`,
-      toolNames,
+      `${t("runtime.revision")} ${String(value.currentVersion.revision)}`,
+      ...(value.currentVersion.policy.managedWorkspace
+        ? [
+            t(
+              `runtime.commandModes.${value.currentVersion.policy.resources.workspaceCommands?.mode ?? "CORPORATE"}`,
+            ),
+          ]
+        : []),
+      expandedCommands(value) ? "" : toolNames,
     ]
       .filter(Boolean)
       .join(" · "),
@@ -202,6 +234,10 @@ async function loadCurrentEnvironmentHead(controller: AbortController) {
 function sync(controller: AbortController): void {
   const current = view.value;
   if (!current) return;
+  if (!exactBinding.value) {
+    notify("FAILED");
+    return;
+  }
   selectedEnvironment.value = current.environment.ref;
   selectedCandidate.value = undefined;
   notify("APPLIED");
@@ -213,6 +249,7 @@ async function load(): Promise<void> {
   const controller = new AbortController();
   request = controller;
   view.value = undefined;
+  versionChanged.value = false;
   selectedEnvironment.value = "";
   selectedCandidate.value = undefined;
   currentEnvironmentHead.value = undefined;
@@ -237,6 +274,8 @@ async function loadEnvironmentPage(
   signal?: AbortSignal,
   pageSize = 30,
 ): Promise<AsyncEntityOptionPage> {
+  const current = view.value;
+  if (!current || !exactBinding.value) return { items: [] };
   const page = await searchRuntimeEnvironments(
     props.projectRef,
     query,
@@ -244,6 +283,15 @@ async function loadEnvironmentPage(
     pageSize,
     signal,
   );
+  if (current !== view.value || signal?.aborted) return { items: [] };
+  if (
+    page.items.some(
+      (item) =>
+        !inScope(item) ||
+        item.organizationRef !== current.environment.organizationRef,
+    )
+  )
+    throw invalidSearchResult();
   return {
     items: page.items.map(environmentOption),
     ...(page.nextPageToken ? { nextPageToken: page.nextPageToken } : {}),
@@ -264,7 +312,9 @@ function selectOption(value: EnvironmentPickerOption): void {
 async function bind(): Promise<void> {
   const current = view.value;
   const controller = request;
-  if (!current || !controller || busy.value || !dirty.value) return;
+  const selectedVersion = selectedOption.value?.environment.currentVersion;
+  if (!current || !controller || busy.value || !dirty.value || !selectedVersion)
+    return;
   busy.value = true;
   problem.value = undefined;
   notify("RUNNING");
@@ -276,6 +326,11 @@ async function bind(): Promise<void> {
     );
     if (request !== controller) return;
     view.value = next;
+    // Команда привязки принимает ссылку на окружение и версию сотрудника.
+    // После записи сверяем ревизию сервера с предпросмотром перед выбором.
+    versionChanged.value =
+      selectedVersion.ref !== next.environment.currentVersion.ref ||
+      selectedVersion.digest !== next.environment.currentVersion.digest;
     sync(controller);
   } catch (error) {
     if (request !== controller) return;
@@ -297,7 +352,10 @@ onBeforeUnmount(() => {
 
 <template>
   <AsyncState :loading="loading" :problem="problem" @retry="load">
-    <div v-if="view" class="environment-layout">
+    <p v-if="view && !exactBinding" role="alert">
+      {{ $t("runtime.managedWebRead.bindingUnavailable") }}
+    </p>
+    <div v-else-if="view" class="environment-layout">
       <article class="environment-current panel">
         <div class="environment-current__head">
           <div>
@@ -337,10 +395,10 @@ onBeforeUnmount(() => {
             </li>
           </ul>
         </div>
+        <p v-if="versionChanged" role="alert">
+          {{ copy.environment.versionChanged }}
+        </p>
         <dl class="environment-current__meta">
-          <WorkspaceCommandSummary
-            :policy="view.environment.currentVersion.policy"
-          />
           <div>
             <dt>{{ $t("runtime.managedWorkspace") }}</dt>
             <dd>
@@ -351,16 +409,6 @@ onBeforeUnmount(() => {
                     : 'DISABLED'
                 "
               />
-            </dd>
-          </div>
-          <div>
-            <dt>{{ $t("runtime.webAccessMode") }}</dt>
-            <dd>
-              {{
-                $t(
-                  `runtime.webAccessModeLabel.${view.environment.currentVersion.policy.network.webAccess.mode}`,
-                )
-              }}
             </dd>
           </div>
           <div>
@@ -384,6 +432,7 @@ onBeforeUnmount(() => {
             <dd>{{ view.environment.currentVersion.image.reference }}</dd>
           </div>
         </dl>
+        <AgentEnvironmentSettings :environment="view.environment" />
         <p class="environment-web-access__help">
           <template
             v-if="
@@ -441,30 +490,11 @@ onBeforeUnmount(() => {
         <section class="environment-tools">
           <div class="environment-tools__head">
             <h3>{{ copy.environment.tools }}</h3>
-            <span>{{ view.environment.currentVersion.tools.length }}</span>
+            <span v-if="!expandedCommands(view.environment)">{{
+              view.environment.currentVersion.tools.length
+            }}</span>
           </div>
-          <template v-for="key in publicationFields" :key="key">
-            <p
-              v-if="
-                view.environment.currentVersion.policy.resources
-                  .workspaceLimits?.[key]
-              "
-            >
-              {{ $t(`runtime.resultLimits.${key}`) }} ·
-              {{
-                view.environment.currentVersion.policy.resources
-                  .workspaceLimits[key]
-              }}
-            </p>
-          </template>
-          <p
-            v-if="
-              view.environment.currentVersion.policy.resources.workspaceCommands
-                ?.mode === 'YOLO' ||
-              view.environment.currentVersion.policy.resources.workspaceCommands
-                ?.mode === 'DENYLIST'
-            "
-          >
+          <p v-if="expandedCommands(view.environment)">
             {{ $t("runtime.expandedCommands") }}
           </p>
           <p v-else-if="view.environment.currentVersion.tools.length === 0">
@@ -497,6 +527,7 @@ onBeforeUnmount(() => {
           <Search :size="19" aria-hidden="true" />
         </div>
         <AsyncEntityPicker
+          :key="view.environmentBinding.versionRef"
           :model-value="selectedEnvironment"
           :selected="selectedOption"
           :load-page="loadEnvironmentPage"
@@ -541,7 +572,10 @@ onBeforeUnmount(() => {
             </div>
             <div>
               <dt>{{ copy.environment.tools }}</dt>
-              <dd>
+              <dd v-if="expandedCommands(selectedOption.environment)">
+                {{ $t("runtime.expandedCommands") }}
+              </dd>
+              <dd v-else>
                 {{
                   selectedOption.environment.currentVersion.tools
                     .map((tool) => tool.name)
@@ -550,6 +584,14 @@ onBeforeUnmount(() => {
               </dd>
             </div>
           </dl>
+          <AgentEnvironmentSettings
+            v-if="
+              selectedOption.environment.ref !== view.environment.ref ||
+              selectedOption.environment.currentVersion.ref !==
+                view.environment.currentVersion.ref
+            "
+            :environment="selectedOption.environment"
+          />
           <div
             v-if="selectedOption.environment.readinessBlockers.length"
             class="environment-candidate__blockers"
