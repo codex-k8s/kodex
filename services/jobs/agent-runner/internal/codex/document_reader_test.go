@@ -8,26 +8,21 @@ import (
 	"testing"
 )
 
-// TestDocumentImageProfile checks the exact endpoint and model, and rejects a binary type mismatch
-// before handling the payload. This gate has no network access.
-// TestDocumentImageProfile проверяет точный адрес и модель и отклоняет подмену типа до обработки
-// байтов. На этом этапе сеть не используется.
+// TestDocumentImageProfile checks opt-in by exact model in the assigned profile and mismatched input.
+// TestDocumentImageProfile проверяет допуск точной модели из назначенного профиля и подмену типа.
 func TestDocumentImageProfile(t *testing.T) {
 	input := openCodeInputFixture()
-	input.Model = "glm-5.3-flash"
-	input.ModelProvider.Models[0].ID = input.Model
-	input.ModelProvider.ProviderID = "zai-coding-plan"
 	if supportsImageInput(input) {
-		t.Fatal("untrusted alias enabled images")
+		t.Fatal("missing image capability was accepted")
 	}
-	input.ModelProvider.BaseURL = "https://api.z.ai/api/coding/paas/v4"
+	input.ModelProvider.Models[0].ImageInput = true
 	config, err := OpenCodeConfiguration(input, "http://127.0.0.1:12345/mcp")
 	if err != nil || !supportsImageInput(input) || !bytes.Contains(config, []byte(`"input":["text","image"]`)) {
 		t.Fatal("missing image capability", err)
 	}
-	input.Model = "glm-5.3"
+	input.Model = "another-model"
 	if supportsImageInput(input) {
-		t.Fatal("text profile enabled images")
+		t.Fatal("image capability leaked to another model")
 	}
 	var raw bytes.Buffer
 	if err := png.Encode(&raw, image.NewGray(image.Rect(0, 0, 9, 10))); err != nil {

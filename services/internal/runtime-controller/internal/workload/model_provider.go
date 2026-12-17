@@ -49,7 +49,7 @@ func runtimeModelProvider(value *controlplanev1.RuntimeModelProviderConfiguratio
 			value := model.GetThinkingBudgetTokens()
 			budget = &value
 		}
-		config.Models = append(config.Models, runtimecontract.ModelProviderModel{ID: model.GetId(), CachePolicy: policy, ContextPolicy: contextPolicy,
+		config.Models = append(config.Models, runtimecontract.ModelProviderModel{ID: model.GetId(), ImageInput: model.GetImageInput(), CachePolicy: policy, ContextPolicy: contextPolicy,
 			ContextWindowTokens: int(model.GetContextWindowTokens()), MaximumOutputTokens: int(model.GetMaximumOutputTokens()),
 			ReasoningEffort: reasoningPolicy, ThinkingBudgetTokens: budget})
 	}

@@ -10095,6 +10095,7 @@ message RuntimeModelProviderModel {
   RuntimeModelContextPolicy context_policy = 5;
   RuntimeModelReasoningEffortPolicy reasoning_effort = 6;
   optional int32 thinking_budget_tokens = 7;
+  bool image_input = 8;
 }
 
 message RuntimeModelCachePolicy {

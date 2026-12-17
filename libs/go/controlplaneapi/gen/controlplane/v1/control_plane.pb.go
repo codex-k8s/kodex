@@ -91554,6 +91554,7 @@ type RuntimeModelProviderModel struct {
 	ContextPolicy        *RuntimeModelContextPolicy         `protobuf:"bytes,5,opt,name=context_policy,json=contextPolicy,proto3" json:"context_policy,omitempty"`
 	ReasoningEffort      *RuntimeModelReasoningEffortPolicy `protobuf:"bytes,6,opt,name=reasoning_effort,json=reasoningEffort,proto3" json:"reasoning_effort,omitempty"`
 	ThinkingBudgetTokens *int32                             `protobuf:"varint,7,opt,name=thinking_budget_tokens,json=thinkingBudgetTokens,proto3,oneof" json:"thinking_budget_tokens,omitempty"`
+	ImageInput           bool                               `protobuf:"varint,8,opt,name=image_input,json=imageInput,proto3" json:"image_input,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -91635,6 +91636,13 @@ func (x *RuntimeModelProviderModel) GetThinkingBudgetTokens() int32 {
 		return *x.ThinkingBudgetTokens
 	}
 	return 0
+}
+
+func (x *RuntimeModelProviderModel) GetImageInput() bool {
+	if x != nil {
+		return x.ImageInput
+	}
+	return false
 }
 
 type RuntimeModelCachePolicy struct {
@@ -108150,7 +108158,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x03api\x18\v \x01(\tR\x03api\x12\x1d\n" +
 	"\n" +
 	"route_kind\x18\f \x01(\tR\trouteKind\x12#\n" +
-	"\rroute_version\x18\r \x01(\tR\frouteVersion\"\xe8\x03\n" +
+	"\rroute_version\x18\r \x01(\tR\frouteVersion\"\x89\x04\n" +
 	"\x19RuntimeModelProviderModel\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x122\n" +
 	"\x15context_window_tokens\x18\x02 \x01(\x03R\x13contextWindowTokens\x122\n" +
@@ -108158,7 +108166,9 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\fcache_policy\x18\x04 \x01(\v2(.controlplane.v1.RuntimeModelCachePolicyR\vcachePolicy\x12Q\n" +
 	"\x0econtext_policy\x18\x05 \x01(\v2*.controlplane.v1.RuntimeModelContextPolicyR\rcontextPolicy\x12]\n" +
 	"\x10reasoning_effort\x18\x06 \x01(\v22.controlplane.v1.RuntimeModelReasoningEffortPolicyR\x0freasoningEffort\x129\n" +
-	"\x16thinking_budget_tokens\x18\a \x01(\x05H\x00R\x14thinkingBudgetTokens\x88\x01\x01B\x19\n" +
+	"\x16thinking_budget_tokens\x18\a \x01(\x05H\x00R\x14thinkingBudgetTokens\x88\x01\x01\x12\x1f\n" +
+	"\vimage_input\x18\b \x01(\bR\n" +
+	"imageInputB\x19\n" +
 	"\x17_thinking_budget_tokens\"\xa3\x02\n" +
 	"\x17RuntimeModelCachePolicy\x12\x1a\n" +
 	"\brevision\x18\x01 \x01(\x05R\brevision\x12\"\n" +

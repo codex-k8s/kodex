@@ -33,16 +33,14 @@ type documentPart struct {
 	PNG  []byte `json:"png"`
 }
 
-// supportsImageInput pins the verified direct Chat Completions routes, never a lookalike custom alias.
-// supportsImageInput принимает только проверенные прямые маршруты Chat Completions, без пользовательских псевдонимов.
+// supportsImageInput reads the selected model capability from the execution snapshot.
+// supportsImageInput читает возможность выбранной модели из снимка исполнения.
 func supportsImageInput(input model.Input) bool {
-	p := input.ModelProvider
-	if p == nil || (p.API != "" && p.API != runtimecontract.ModelAPIChatCompletions) || (p.RouteKind != "" && p.RouteKind != "DIRECT") ||
-		(input.Model != "glm-5.3-flash" && input.Model != "glm-5.3-flashx") {
+	if input.ModelProvider == nil {
 		return false
 	}
-	return p.ProviderID == "zai-coding-plan" && p.BaseURL == "https://api.z.ai/api/coding/paas/v4" ||
-		p.ProviderID == "zai" && p.BaseURL == "https://api.z.ai/api/paas/v4"
+	selected, found := input.ModelProvider.Model(input.Model)
+	return found && selected.ImageInput
 }
 
 // documentCommand confines parsers to read-only software and disposable memory, with no inherited secrets,
