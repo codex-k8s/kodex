@@ -339,7 +339,7 @@ func validToolCallProjection(input command.RunToolCallInput) bool {
 		len(asJSON(input.SafeParameters)) > 4096 {
 		return false
 	}
-	return !containsSensitiveToolKey(input.SafeParameters)
+	return !containsSensitiveToolKey(input.SafeParameters) && validActivityDetails(input)
 }
 
 // containsSensitiveToolKey recurses only through map[string]any and []any, lowercases keys after

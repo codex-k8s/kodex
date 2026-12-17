@@ -279,3 +279,34 @@ func TestWorkspaceMCPNegotiatesItsImplementedProtocol(t *testing.T) {
 		t.Fatal("protocol negotiation failed", writer.Code, writer.Body.String())
 	}
 }
+
+// TestWorkspaceActivitySnapshots verifies immutable phase-specific command results and public
+// file coordinates without writing process output or document contents into either callback.
+// TestWorkspaceActivitySnapshots проверяет неизменяемые снимки команды и координаты файлов
+// без записи вывода процесса и содержимого документов в обе версии события.
+func TestWorkspaceActivitySnapshots(t *testing.T) {
+	handler, calls := handlerFixture(t)
+	handler.store.input.EnvironmentTools = []runtimecontract.RuntimeEnvironmentTool{{Name: "Bash", Command: "bash"}}
+	handler.execute = func(context.Context, ExecutorRequest) (CommandResult, error) {
+		return CommandResult{Status: "FAILED", ExitCode: 7, Output: "NEVER", Truncated: true}, nil
+	}
+	if _, err := handler.call(t.Context(), "workspace-commands", runtimecontract.WorkspaceToolExecute, json.RawMessage(`{"command":"bash","arguments":["convert.sh","file.pdf"],"directory":"work","timeout_seconds":20}`)); err != nil {
+		t.Fatal(err)
+	}
+	start := (*calls)[0].SafeParameters["workspaceActivity"].(map[string]any)
+	end := (*calls)[1].SafeParameters["workspaceActivity"].(map[string]any)
+	if start["exitCode"] != nil || start["command"] != "bash" || end["exitCode"] != 7 || end["outputBytes"] != 5 || end["truncated"] != true || end["status"] != "FAILED" || (*calls)[1].State != "FAILED" {
+		t.Fatal("phase or command result lost")
+	}
+	if _, err := handler.call(t.Context(), "workspace-write", runtimecontract.WorkspaceToolWrite, json.RawMessage(`{"path":"work/test.txt","text":"NEVER","expected_sha256":"ABSENT"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handler.call(t.Context(), "workspace-read", runtimecontract.WorkspaceToolRead, json.RawMessage(`{"path":"work/test.txt","maximum_bytes":4}`)); err != nil {
+		t.Fatal(err)
+	}
+	read := (*calls)[5].SafeParameters["workspaceActivity"].(map[string]any)
+	raw, _ := json.Marshal(*calls)
+	if read["path"] != "work/test.txt" || read["bytes"] != 4 || read["more"] != true || strings.Contains(string(raw), "NEVER") || !strings.Contains(string(raw), "convert.sh") {
+		t.Fatal("file coordinates or command masking invalid")
+	}
+}

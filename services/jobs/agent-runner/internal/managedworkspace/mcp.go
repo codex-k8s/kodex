@@ -290,8 +290,8 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 	if handler.closed.Load() || handler.authorize(ctx, id+"-before") != nil {
 		return nil, errFiles
 	}
-	call := runtimecontract.NativeToolCall{CallID: id, Revision: 1, Kind: runtimecontract.NativeToolKindDynamicTool, State: runtimecontract.NativeToolStateRunning,
-		SafeParameters: map[string]any{"namespace": "workspace", "tool": name, "argument_count": argumentCount, "argument_shape": "OBJECT"}}
+	call := runtimecontract.NativeToolCall{CallID: id, Revision: 1, Kind: runtimecontract.NativeToolKindDynamicTool, State: runtimecontract.NativeToolStateRunning}
+	call.SafeParameters = workspaceActivity(name, argumentCount, arguments, nil, nil)
 	if handler.record(ctx, call) != nil {
 		return nil, errFiles
 	}
@@ -309,6 +309,7 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 			call.SafeResult = runtimecontract.NativeToolResultCompleted
 		}
 		call.DurationMS = time.Since(started).Milliseconds()
+		call.SafeParameters = workspaceActivity(name, argumentCount, arguments, value, resultErr)
 		terminal, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		if err := handler.record(terminal, call); err != nil {

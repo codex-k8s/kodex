@@ -2386,6 +2386,22 @@ func (server *Server) recordToolCallPhase(ctx context.Context, input runtimecont
 	if !ok {
 		return errors.New("record tool call projection")
 	}
+	if tool == "invoke_integration" {
+		if grant, ok := integrationGrantForCall(input, arguments); ok {
+			bounded, _ := arguments["input"].(map[string]any)
+			summary, code := "", ""
+			if observed, ok := result.(integrationToolResult); ok && revision == 2 && toolErr == nil {
+				if observed.OK && observed.state == "SUCCEEDED" {
+					summary = observed.Result
+				} else {
+					code = observed.ErrorCode
+				}
+			}
+			if details := runtimecontract.SearchActivity(grant, bounded, summary, code); details != nil {
+				parameters["searchActivity"] = details
+			}
+		}
+	}
 	structure, err := structpb.NewStruct(parameters)
 	if err != nil {
 		return errors.New("record tool call projection")

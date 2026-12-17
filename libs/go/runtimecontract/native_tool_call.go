@@ -172,7 +172,15 @@ func validNativeToolParameters(kind string, values map[string]any) bool {
 			closedString(values["action"], "SEARCH", "OPEN_PAGE", "FIND_IN_PAGE", "OTHER", "UNSPECIFIED") &&
 			boundedInteger(values["query_count"], 0, 100)
 	case NativeToolKindDynamicTool:
-		return exactParameterKeys(values, "argument_count", "argument_shape", "namespace", "tool") &&
+		keys := []string{"argument_count", "argument_shape", "namespace", "tool"}
+		if activity, present := values["workspaceActivity"]; present {
+			tool, _ := values["tool"].(string)
+			if values["namespace"] != "workspace" || values["argument_shape"] != "OBJECT" || !ValidWorkspaceActivity(tool, activity) {
+				return false
+			}
+			keys = append(keys, "workspaceActivity")
+		}
+		return exactParameterKeys(values, keys...) &&
 			boundedInteger(values["argument_count"], 0, 10_000) &&
 			closedString(values["argument_shape"], "OBJECT", "ARRAY", "SCALAR", "NULL") &&
 			boundedSafeLabel(values["namespace"], 128) && boundedSafeLabel(values["tool"], 128)
