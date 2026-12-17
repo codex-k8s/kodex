@@ -333,7 +333,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 		}()
 		refreshOIDC = proofService.RefreshOIDC
 		verifiedUnary = authorityclient.VerifierUnaryServerInterceptor(authority.Verifier())
-		verifiedStream = authorityclient.VerifierStreamServerInterceptor(authority.Verifier(), controlplanev1.RuntimeWorkService_StreamExecutionArtifact_FullMethodName)
+		verifiedStream = authorityclient.VerifierStreamServerInterceptor(authority.Verifier(), authorityclient.RequestBoundStream{Method: controlplanev1.RuntimeWorkService_StreamExecutionArtifact_FullMethodName}, authorityclient.RequestBoundStream{Method: controlplanev1.RuntimeWorkService_CompleteExecution_FullMethodName, Upload: true})
 		verifiedUnary, verifiedStream, err = serviceIdentityReaderWithOIDCMode(service, proofService, verifiedUnary, verifiedStream, oidcverifier.AuthorityMode(config.OIDCAuthorityMode))
 		if err != nil {
 			return startupFailure(stageConstructServiceIdentityReader, err)

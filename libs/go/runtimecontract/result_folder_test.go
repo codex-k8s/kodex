@@ -8,7 +8,7 @@ import (
 // TestResultFolderContract checks nested duplicate names, path collisions, alias denial and quota accounting.
 // TestResultFolderContract проверяет совпадение имён в разных папках, конфликты путей, запреты и квоты.
 func TestResultFolderContract(t *testing.T) {
-	files := []RunnerArtifact{{FolderPath: "Сводка №1/А", FileName: "result.md", Content: []byte("A")}, {FolderPath: "Сводка №1/Б", FileName: "result.md", Content: []byte("B")}}
+	files := []RunnerArtifact{{FolderPath: "Сводка №1/А", FileName: "result.md", SizeBytes: 1}, {FolderPath: "Сводка №1/Б", FileName: "result.md", SizeBytes: 1}}
 	if ValidateResultTree(files, true, "Отчёт") != nil || ValidateResultTree(files, false, "Отчёт") == nil || ValidateResultTree(files, true, "  ") == nil {
 		t.Fatal("invalid folder admission")
 	}

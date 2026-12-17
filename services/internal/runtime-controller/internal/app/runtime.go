@@ -901,7 +901,7 @@ func (runtime *runtime) deliverFailureCompletion(base context.Context, input run
 	var err error
 	for attempt := 0; attempt < failureCompletionMaximumTries; attempt++ {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(base), runtime.config.RequestTimeout)
-		_, err = runtime.control.CompleteExecution(ctx, request)
+		err = callback.SendFailureCompletion(ctx, runtime.control, request)
 		cancel()
 		if err == nil {
 			break

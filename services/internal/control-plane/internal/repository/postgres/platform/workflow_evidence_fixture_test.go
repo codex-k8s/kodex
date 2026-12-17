@@ -5,7 +5,6 @@ import (
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/artifactpolicy"
-	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 )
 
@@ -29,8 +28,8 @@ func workflowEvidenceQARequirements(retention bool) []entity.WorkflowResultRequi
 // Both the declared and policy-derived MIME must match the published exact artifact requirement.
 // workflowEvidenceQALogFiles готовит actual UTF-8 text, не выдуманный receipt выполнения QA.
 // Declared и policy-derived MIME обязаны совпадать с published exact artifact requirement.
-func workflowEvidenceQALogFiles(retention bool) []command.CompletedArtifact {
-	items := []command.CompletedArtifact{workflowCaptureProgressArtifact("test-output.txt", []byte("Fixture-reported command output; no real business tests are claimed.\n"))}
+func workflowEvidenceQALogFiles(retention bool) []completionFileFixture {
+	items := []completionFileFixture{workflowCaptureProgressArtifact("test-output.txt", []byte("Fixture-reported command output; no real business tests are claimed.\n"))}
 	if retention {
 		items = append(items, workflowCaptureProgressArtifact("unrelated-output.txt", []byte("Captured by the same employee, absent from the QA report log selectors.")))
 	}

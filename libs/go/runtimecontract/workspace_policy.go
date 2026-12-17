@@ -252,7 +252,10 @@ func (limits *RuntimeWorkspaceLimits) ValidateResults(artifacts []RunnerArtifact
 			continue
 		}
 		count++
-		size := int64(len(file.Content))
+		size := file.SizeBytes
+		if size < 0 || size > MaximumCompletionFileBytes || size > MaximumCompletionTotalBytes-total {
+			return errCompletionStream
+		}
 		total += size
 		if limits.ResultCount > 0 && count > limits.ResultCount {
 			return errors.New("result count limit exceeded")

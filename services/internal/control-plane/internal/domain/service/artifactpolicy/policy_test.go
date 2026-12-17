@@ -243,7 +243,10 @@ func TestOpaqueOutputs(t *testing.T) {
 	}{
 		{"sample.bin", raw, ScanClean}, {"sample.txt", raw, ScanFailed}, {"sample.json", raw, ScanFailed}, {"sample.docx", raw, ScanFailed}, {"sample.svg", raw, ScanQuarantined}, {"sample.bin", []byte("MZexample"), ScanQuarantined}, {"sample.bin", []byte("PK\x03\x04"), ScanQuarantined},
 	} {
-		v := InspectOutput(tc.name, "application/octet-stream", tc.data)
+		v, err := InspectOutputReader(tc.name, "application/octet-stream", bytes.NewReader(tc.data), int64(len(tc.data)))
+		if err != nil {
+			t.Fatal(err)
+		}
 		if v.ScanState != tc.want || v.PreviewState == PreviewAvailable || tc.want == ScanClean && v.MediaType != "application/octet-stream" {
 			t.Fatal(tc.name, v)
 		}

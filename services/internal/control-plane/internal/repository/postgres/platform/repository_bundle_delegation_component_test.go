@@ -133,13 +133,13 @@ func testRepositoryBundleNestedOrder(t *testing.T, order string) {
 // completeBundleChildContinuation сообщает один actual final artifact с exact native execution lease и поддерживает command receipt replay; source publication сама Put не выполняет.
 func completeBundleChildContinuation(t *testing.T, f *repositoryBundleFixture, lease map[string]any, key string, artifact bool) {
 	t.Helper()
-	artifacts := []command.CompletedArtifact{}
+	artifacts := []completionFileFixture{}
 	if artifact {
 		raw := []byte("Exact final child receipt.\n")
 		digest := sha256.Sum256(raw)
-		artifacts = append(artifacts, command.CompletedArtifact{FileName: "publication-receipt.txt", MediaType: "text/plain", SizeBytes: int64(len(raw)), SHA256: hex.EncodeToString(digest[:]), Content: raw})
+		artifacts = append(artifacts, completionFileFixture{FileName: "publication-receipt.txt", MediaType: "text/plain", SizeBytes: int64(len(raw)), SHA256: hex.EncodeToString(digest[:]), Content: raw})
 	}
-	_, err := f.service.Execute(f.ctx, command.Command{Kind: command.CompleteExecution, Principal: f.worker, Mutation: value.Mutation{IdempotencyKey: key}, Payload: command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, ResultSummary: "published successfully", Artifacts: artifacts, Usage: turnUsageFixture()}})
+	_, err := f.service.Execute(f.ctx, command.Command{Kind: command.CompleteExecution, Principal: f.worker, Mutation: value.Mutation{IdempotencyKey: key}, Payload: withCompletionFiles(command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, ResultSummary: "published successfully", Usage: turnUsageFixture()}, artifacts)})
 	if err != nil {
 		t.Fatal("final child completion", err)
 	}

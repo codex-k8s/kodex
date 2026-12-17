@@ -93,9 +93,9 @@ func assertWorkflowCaptureProgressClaim(t *testing.T, proof workflowCaptureProgr
 // It supplies no prepared storage receipt, antivirus verdict or accepted-result assertion.
 // workflowCaptureProgressArtifact готовит реальные completion bytes с ожидаемым SHA256, не задавая
 // prepared storage receipt, антивирусный verdict или утверждение о принятом результате.
-func workflowCaptureProgressArtifact(name string, body []byte) command.CompletedArtifact {
+func workflowCaptureProgressArtifact(name string, body []byte) completionFileFixture {
 	sum := sha256.Sum256(body)
-	return command.CompletedArtifact{FileName: name, MediaType: "text/markdown", Content: body, SizeBytes: int64(len(body)), SHA256: hex.EncodeToString(sum[:])}
+	return completionFileFixture{FileName: name, MediaType: "text/markdown", Content: body, SizeBytes: int64(len(body)), SHA256: hex.EncodeToString(sum[:])}
 }
 
 // assertWorkflowCaptureProgressFile reads one exact RUN_RESULT descriptor and its owner-authorized
@@ -237,6 +237,7 @@ func testWorkflowCaptureProgressComponent(t *testing.T, denseCatalog bool) {
 			if json.Unmarshal(intent, &decoded) != nil {
 				t.Fatal("decode independent capture progress completion")
 			}
+			decoded.Stream = payload.Stream
 			return decoded
 		}
 		result := execute(command.CompleteExecution, key, nil, fresh())
@@ -255,8 +256,8 @@ func testWorkflowCaptureProgressComponent(t *testing.T, denseCatalog bool) {
 	}
 	earlyBody := []byte("Ранний материал: проверяется точная ревизия, а не новый HEAD.\n")
 	artifact := workflowCaptureProgressArtifact("early.md", earlyBody)
-	progress := complete("capture", command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(first), LeaseRef: stringMap(first, "leaseRef"), Fence: stringMap(first, "fence"), Generation: runtimeRevisionMapInt64(first, "generation"),
-		Success: true, Usage: turnUsageFixture(), ResultSummary: `{"schema":"kodex.workflow-capture-progress.v1","phase":"CAPTURE_PROGRESS","cause":"ARTIFACTS_FOR_CONTINUATION","artifactKeys":["source"]}`, Artifacts: []command.CompletedArtifact{artifact}})
+	progress := complete("capture", withCompletionFiles(command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(first), LeaseRef: stringMap(first, "leaseRef"), Fence: stringMap(first, "fence"), Generation: runtimeRevisionMapInt64(first, "generation"),
+		Success: true, Usage: turnUsageFixture(), ResultSummary: `{"schema":"kodex.workflow-capture-progress.v1","phase":"CAPTURE_PROGRESS","cause":"ARTIFACTS_FOR_CONTINUATION","artifactKeys":["source"]}`}, []completionFileFixture{artifact}))
 	afterCapture := read()
 	if len(progress.CreatedRefs) != 1 || afterCapture.State != "RUNNING" || afterCapture.Journals != 0 || afterCapture.Continues != 1 || afterCapture.NodeCount != 3 || afterCapture.ClaimedLeases != 0 || afterCapture.RunCount != initial.RunCount {
 		t.Fatal("capture progress accepted business work or failed to create one same-run continuation")
@@ -314,9 +315,9 @@ func testWorkflowCaptureProgressComponent(t *testing.T, denseCatalog bool) {
 		t.Fatal("consumer did not receive the exact accepted producer snapshot")
 	}
 	assertWorkflowCaptureProgressFile(t, ctx, repository, service, consumerLease, earlyFile.ArtifactRef, earlyFile.Name, earlyFile.Digest, earlyFile.Revision, earlyBody)
-	consumerResult := complete("consumer-final", command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(consumerLease), LeaseRef: stringMap(consumerLease, "leaseRef"), Fence: stringMap(consumerLease, "fence"), Generation: runtimeRevisionMapInt64(consumerLease, "generation"), Success: true, Usage: turnUsageFixture(),
+	consumerResult := complete("consumer-final", withCompletionFiles(command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(consumerLease), LeaseRef: stringMap(consumerLease, "leaseRef"), Fence: stringMap(consumerLease, "fence"), Generation: runtimeRevisionMapInt64(consumerLease, "generation"), Success: true, Usage: turnUsageFixture(),
 		ResultSummary: `{"schema":"kodex.workflow-result.v1","results":[{"key":"report","source":{"kind":"CURRENT_COMPLETION"}}]}`,
-		Artifacts:     []command.CompletedArtifact{workflowCaptureProgressArtifact("consumer.md", []byte("Проверенный результат потребителя.\n"))}})
+	}, []completionFileFixture{workflowCaptureProgressArtifact("consumer.md", []byte("Проверенный результат потребителя.\n"))}))
 	final := read()
 	if final.State != "SUCCEEDED" || final.Journals != 2 || final.NodeCount != 3 || final.Continues != 1 || final.ClaimedLeases != 0 || final.RunCount != initial.RunCount+1 || len(consumerResult.CreatedRefs) != 1 {
 		t.Fatal("accepted EARLY pipeline did not close the complete server DAG")

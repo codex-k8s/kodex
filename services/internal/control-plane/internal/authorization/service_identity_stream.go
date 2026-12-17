@@ -29,14 +29,15 @@ func ServiceIdentityStream(authorizer AdmissionAuthorizer, resolver *rpcprincipa
 		clientStream := (info.FullMethod == cp.PlatformCommandService_UploadArtifact_FullMethodName ||
 			info.FullMethod == cp.PlatformCommandService_UploadOrganizationArtifact_FullMethodName ||
 			info.FullMethod == cp.PlatformCommandService_UploadAgentAvatar_FullMethodName) && info.IsClientStream && !info.IsServerStream
-		if !serverStream && !clientStream {
+		runtimeUpload := info.FullMethod == cp.RuntimeWorkService_CompleteExecution_FullMethodName && info.IsClientStream && !info.IsServerStream
+		if !serverStream && !clientStream && !runtimeUpload {
 			return status.Error(codes.PermissionDenied, "service stream method rejected")
 		}
 		admission, err := authorizer.Admit(stream.Context(), info.FullMethod)
 		if err != nil {
 			return err
 		}
-		if runtimeServerStream && admission.ActorMode != serviceidentity.ServiceActor ||
+		if (runtimeServerStream || runtimeUpload) && admission.ActorMode != serviceidentity.ServiceActor ||
 			(userServerStream || clientStream) && admission.ActorMode != serviceidentity.UserActor {
 			return status.Error(codes.PermissionDenied, "service stream actor rejected")
 		}

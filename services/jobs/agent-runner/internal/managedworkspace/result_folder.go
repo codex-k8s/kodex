@@ -7,9 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"mime"
 	"os"
-	"path"
 	"slices"
 	"strings"
 
@@ -41,7 +39,7 @@ func (store *fileStore) fitsOutbox(staged outboxUsage, count, bytes int64) bool 
 	total := staged.bytes + bytes
 	files := staged.count + count
 	limits := store.input.EnvironmentPolicy.Resources.WorkspaceLimits
-	if total > runtimecontract.MaximumCompletionBytes || files > int64(runtimecontract.MaximumCompletionFiles-2) {
+	if total > runtimecontract.MaximumCompletionTotalBytes || files > int64(runtimecontract.MaximumCompletionFiles-2) {
 		return false
 	}
 	return limits == nil || ((limits.ResultCount == 0 || files <= limits.ResultCount) &&
@@ -54,7 +52,7 @@ func resultMetadata(parent int, key string) (unix.Stat_t, error) {
 	var info unix.Stat_t
 	fd, err := unix.Openat2(parent, key, &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
 	if err != nil {
-		return info, errFiles
+		return info, errors.Join(errFiles, err)
 	}
 	defer unix.Close(fd)
 	if unix.Fstat(fd, &info) != nil {
@@ -63,8 +61,15 @@ func resultMetadata(parent int, key string) (unix.Stat_t, error) {
 	return info, nil
 }
 
-// resultSnapshot retains exact bounded bytes and metadata until a final check against the same root.
-// resultSnapshot удерживает ограниченные байты и метаданные до последней сверки с тем же корнем.
+// eligibleSource restricts streamed copies to single-link regular files owned by workspace writers.
+// eligibleSource разрешает копирование обычных файлов писателей рабочей области с одной ссылкой.
+func (store *fileStore) eligibleSource(info unix.Stat_t) bool {
+	return info.Mode&unix.S_IFMT == unix.S_IFREG && info.Nlink == 1 && info.Size >= 1 && info.Size <= runtimecontract.MaximumCompletionFileBytes &&
+		info.Gid == store.group && (info.Uid == store.runnerUID || info.Uid == store.writerUID) && info.Mode&0o002 == 0
+}
+
+// resultSnapshot keeps bounded metadata and reopen operations for the final consistency check.
+// resultSnapshot хранит ограниченные метаданные и операции открытия для итоговой сверки.
 type resultSnapshot struct {
 	files     []runtimecontract.RunnerArtifact
 	pins      map[string]unix.Stat_t
@@ -78,6 +83,13 @@ type resultSnapshot struct {
 // snapshotDirectory читает файлы через ограниченные дескрипторы, отклоняет пустые ветки, ссылки,
 // чужих владельцев и подмену после перечисления. При выдаче также проверяет права исполнителя.
 func (store *fileStore) snapshotDirectory(ctx context.Context, parent int, relative, folder string, snapshot *resultSnapshot) error {
+	if snapshot.published && len(snapshot.pins) == 0 {
+		root, err := resultMetadata(parent, ".")
+		if err != nil {
+			return errFiles
+		}
+		snapshot.pins["."] = root
+	}
 	if ctx.Err() != nil || !runtimecontract.ValidResultFolder(folder) {
 		return errFiles
 	}
@@ -92,7 +104,12 @@ func (store *fileStore) snapshotDirectory(ctx context.Context, parent int, relat
 		return errFiles
 	}
 	snapshot.pins[relative] = before
-	count := int(store.input.WorkspacePolicy.MaximumFileCount) - len(snapshot.pins)
+	maximumPins := int(store.input.WorkspacePolicy.MaximumFileCount)
+	if snapshot.published {
+		// Корень уже учтён при проверке рабочей области и не входит в выдаваемую папку.
+		maximumPins++
+	}
+	count := maximumPins - len(snapshot.pins)
 	if count < 1 {
 		return errFiles
 	}
@@ -104,7 +121,7 @@ func (store *fileStore) snapshotDirectory(ctx context.Context, parent int, relat
 	for _, entry := range entries {
 		name := entry.Name()
 		var info unix.Stat_t
-		if ctx.Err() != nil || int64(len(snapshot.pins)) >= store.input.WorkspacePolicy.MaximumFileCount ||
+		if ctx.Err() != nil || len(snapshot.pins) >= maximumPins ||
 			unix.Fstatat(fd, name, &info, unix.AT_SYMLINK_NOFOLLOW) != nil {
 			return errFiles
 		}
@@ -115,20 +132,21 @@ func (store *fileStore) snapshotDirectory(ctx context.Context, parent int, relat
 			}
 			continue
 		}
-		if info.Mode&unix.S_IFMT != unix.S_IFREG || info.Nlink != 1 || info.Size < 1 || info.Size > snapshot.remaining || len(snapshot.files) >= snapshot.maximum ||
+		if !store.eligibleSource(info) || info.Size > snapshot.remaining || len(snapshot.files) >= snapshot.maximum ||
 			snapshot.published && (info.Uid != store.runnerUID || info.Mode&0o7777 != 0o640) {
 			return errFiles
 		}
-		data, err := store.readAt(fd, name)
-		if err != nil || int64(len(data)) != info.Size {
-			return errFiles
+		pin := resultSource{parent: parent, key: key, before: info}
+		file := runtimecontract.RunnerArtifact{FolderPath: folder, FileName: name, SizeBytes: info.Size, Open: pin.open}
+		if snapshot.published {
+			pin.root = store.root
+			pin.directories = snapshot.pins
+			file, err = pin.publishedResult(ctx, folder)
+			if err != nil {
+				return errFiles
+			}
 		}
-		media := mime.TypeByExtension(path.Ext(name))
-		if media == "" {
-			media = "application/octet-stream"
-		}
-		sum := sha256.Sum256(data)
-		snapshot.files = append(snapshot.files, runtimecontract.RunnerArtifact{FolderPath: folder, FileName: name, MediaType: media, Content: data, SHA256: hex.EncodeToString(sum[:])})
+		snapshot.files = append(snapshot.files, file)
 		snapshot.remaining -= info.Size
 		snapshot.pins[key] = info
 	}
@@ -156,7 +174,7 @@ func CollectResultFolder(ctx context.Context, input runtimecontract.RunnerInput,
 	if !runtimecontract.RuntimeWorkspaceToolsAvailable(input) || TemporaryResult(name) || strings.Contains(name, "/") {
 		return nil, errFiles
 	}
-	store := fileStore{input: input, runnerUID: 10001, writerUID: 10001, group: 29000}
+	store := fileStore{input: input, root: input.WorkspaceRoot, runnerUID: 10001, writerUID: 10001, group: 29000}
 	snapshot := resultSnapshot{remaining: remaining, maximum: maximum, pins: make(map[string]unix.Stat_t), published: true}
 	if store.snapshotDirectory(ctx, outbox, name, name, &snapshot) != nil || !snapshot.unchanged(ctx, outbox) {
 		return nil, errFiles
@@ -180,13 +198,8 @@ func (store *fileStore) stageFolder(ctx context.Context, root, work int, relativ
 	if err != nil {
 		return "", errFiles
 	}
-	snapshot := resultSnapshot{remaining: min(store.input.WorkspacePolicy.MaximumWritableBytes-used, runtimecontract.MaximumCompletionBytes), maximum: runtimecontract.MaximumCompletionFiles - 2, pins: make(map[string]unix.Stat_t)}
+	snapshot := resultSnapshot{remaining: min(store.input.WorkspacePolicy.MaximumWritableBytes-used, runtimecontract.MaximumCompletionTotalBytes), maximum: runtimecontract.MaximumCompletionFiles - 2, pins: make(map[string]unix.Stat_t)}
 	available := snapshot.remaining
-	defer func() {
-		for _, file := range snapshot.files {
-			clear(file.Content)
-		}
-	}()
 	if store.snapshotDirectory(ctx, work, relative, target, &snapshot) != nil || !sameFileMetadata(source, snapshot.pins[relative]) || !store.fitsOutbox(staged, int64(len(snapshot.files)), available-snapshot.remaining) || files+int64(len(snapshot.pins)) > store.input.WorkspacePolicy.MaximumFileCount ||
 		runtimecontract.ValidateResultTree(snapshot.files, true, explanation) != nil || store.input.EnvironmentPolicy.Resources.WorkspaceLimits.ValidateResults(snapshot.files) != nil {
 		return "", errFiles
@@ -209,12 +222,13 @@ func (store *fileStore) stageFolder(ctx context.Context, root, work int, relativ
 		}
 	}()
 	digest := sha256.New()
-	for _, file := range snapshot.files {
+	for i := range snapshot.files {
+		file := &snapshot.files[i]
 		if ctx.Err() != nil {
 			return "", errFiles
 		}
 		folder := temp + strings.TrimPrefix(file.FolderPath, target)
-		if store.stageLeaf(parent, folder, file) != nil {
+		if store.stageLeaf(ctx, parent, folder, file) != nil {
 			return "", errFiles
 		}
 		_, _ = io.WriteString(digest, file.FolderPath+"/"+file.FileName+"\x00"+file.SHA256)
@@ -231,7 +245,7 @@ func (store *fileStore) stageFolder(ctx context.Context, root, work int, relativ
 
 // stageLeaf syncs one exclusive regular file and its runner-owned ancestors in a private staging tree.
 // stageLeaf синхронизирует новый обычный файл и его родительские каталоги исполнителя во временном дереве.
-func (store *fileStore) stageLeaf(parent int, folder string, file runtimecontract.RunnerArtifact) error {
+func (store *fileStore) stageLeaf(ctx context.Context, parent int, folder string, file *runtimecontract.RunnerArtifact) error {
 	first, rest, nested := strings.Cut(folder, "/")
 	fd, err := store.openDirectory(parent, first)
 	if err != nil {
@@ -246,7 +260,7 @@ func (store *fileStore) stageLeaf(parent int, folder string, file runtimecontrac
 		if e := unix.Mkdirat(fd, next, 0o700); e != nil && !errors.Is(e, unix.EEXIST) {
 			return errFiles
 		}
-		if store.stageLeaf(fd, rest, file) != nil {
+		if store.stageLeaf(ctx, fd, rest, file) != nil {
 			return errFiles
 		}
 	} else {
@@ -255,7 +269,8 @@ func (store *fileStore) stageLeaf(parent int, folder string, file runtimecontrac
 			return errFiles
 		}
 		output := os.NewFile(uintptr(leaf), "result-file")
-		_, writeErr := output.Write(file.Content)
+		digest, writeErr := copyResult(ctx, output, *file)
+		file.SHA256 = digest
 		modeErr := output.Chmod(0o640)
 		syncErr := output.Sync()
 		closeErr := output.Close()

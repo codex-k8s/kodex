@@ -177,7 +177,7 @@ func (f *workflowRecoveryRegression) complete(key string, lease map[string]any, 
 	} else if valid {
 		body := []byte("Проверенный материал " + file + "\n")
 		sum := sha256.Sum256(body)
-		payload.Artifacts = []command.CompletedArtifact{{FileName: file, MediaType: "text/markdown", Content: body, SizeBytes: int64(len(body)), SHA256: hex.EncodeToString(sum[:])}}
+		payload = withCompletionFiles(payload, []completionFileFixture{{FileName: file, MediaType: "text/markdown", Content: body, SizeBytes: int64(len(body)), SHA256: hex.EncodeToString(sum[:])}})
 	}
 	f.execute(command.CompleteExecution, key, nil, payload)
 }

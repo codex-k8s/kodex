@@ -36,7 +36,7 @@ func TestExecutedUsageCompletenessCallback(t *testing.T) {
 				server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 					calls++
 					var payload runtimecontract.RunnerCompletionRequest
-					if json.NewDecoder(request.Body).Decode(&payload) != nil || payload.Validate() != nil ||
+					if readTestCompletion(request.Body, &payload) != nil || payload.Validate() != nil ||
 						payload.Usage.Completeness != quality || payload.Usage.TotalTokens != usage.TotalTokens ||
 						payload.Usage.ModelContextWindow != 475000 || payload.Success != success {
 						t.Error("terminal callback collapsed measured zero or lost usage quality")

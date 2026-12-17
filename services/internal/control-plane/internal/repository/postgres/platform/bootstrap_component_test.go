@@ -7591,19 +7591,19 @@ func completeClaimedExecutionWithSummary(t *testing.T, ctx context.Context, serv
 		}}); err != nil {
 		t.Fatalf("report %s progress: %v", key, err)
 	}
-	artifacts := []command.CompletedArtifact{}
+	artifacts := []completionFileFixture{}
 	if artifact {
 		content := []byte("Customer response is ready.\n")
 		digest := sha256.Sum256(content)
-		artifacts = append(artifacts, command.CompletedArtifact{FileName: "customer-response.txt", MediaType: "text/plain",
+		artifacts = append(artifacts, completionFileFixture{FileName: "customer-response.txt", MediaType: "text/plain",
 			SHA256: hex.EncodeToString(digest[:]), SizeBytes: int64(len(content)), Content: content})
 	}
 	completed, err := service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker,
-		Mutation: value.Mutation{IdempotencyKey: key + "-complete"}, Payload: command.CompleteExecutionInput{
+		Mutation: value.Mutation{IdempotencyKey: key + "-complete"}, Payload: withCompletionFiles(command.CompleteExecutionInput{
 			LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: lease["generation"].(int64),
-			Success: true, ResultSummary: resultSummary, Artifacts: artifacts, NativeSession: nativeCheckpointForClaimFixture(lease),
+			Success: true, ResultSummary: resultSummary, NativeSession: nativeCheckpointForClaimFixture(lease),
 			Usage: turnUsageFixture(),
-		}})
+		}, artifacts)})
 	if err != nil {
 		t.Fatalf("complete %s execution: %v", key, err)
 	}
@@ -7937,13 +7937,12 @@ func testSystemAssistantTypedPlan(t *testing.T, ctx context.Context, repository 
 	assistantOutputBody := []byte("Assistant result\n")
 	assistantOutputDigest := sha256.Sum256(assistantOutputBody)
 	completed, err := service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker,
-		Mutation: value.Mutation{IdempotencyKey: "assistant-complete-1"}, Payload: command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease),
+		Mutation: value.Mutation{IdempotencyKey: "assistant-complete-1"}, Payload: withCompletionFiles(command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease),
 			LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: lease["generation"].(int64),
-			Success: true, ResultSummary: "The configuration plan is ready for review.", Artifacts: []command.CompletedArtifact{{
-				FileName: "assistant-result.txt", MediaType: "text/plain", SHA256: hex.EncodeToString(assistantOutputDigest[:]),
-				SizeBytes: int64(len(assistantOutputBody)), Content: assistantOutputBody,
-			}},
-		}})
+			Success: true, ResultSummary: "The configuration plan is ready for review."}, []completionFileFixture{{
+			FileName: "assistant-result.txt", MediaType: "text/plain", SHA256: hex.EncodeToString(assistantOutputDigest[:]),
+			SizeBytes: int64(len(assistantOutputBody)), Content: assistantOutputBody,
+		}})})
 	if err != nil || completed.Run == nil || completed.Run.State != "SUCCEEDED" || len(completed.CreatedRefs) != 1 {
 		t.Fatalf("complete direct assistant execution: run=%#v err=%v", completed.Run, err)
 	}

@@ -162,7 +162,7 @@ func TestWorkspaceCompletionArtifactCollectionDenialIsObserved(t *testing.T) {
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		calls++
 		var payload runtimecontract.RunnerCompletionRequest
-		if json.NewDecoder(request.Body).Decode(&payload) != nil || payload.Validate() != nil || payload.Success ||
+		if readTestCompletion(request.Body, &payload) != nil || payload.Validate() != nil || payload.Success ||
 			payload.SafeErrorCode != "RUNTIME_ARTIFACT_INVALID" || payload.Usage != result.Usage || len(payload.Artifacts) != 0 {
 			t.Error("artifact collection changed the failed completion or usage")
 		}

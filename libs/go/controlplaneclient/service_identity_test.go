@@ -212,3 +212,27 @@ func TestServiceProjectOperationsRejectsUnknownOperation(t *testing.T) {
 		t.Fatalf("unknown operation must be rejected: %v", err)
 	}
 }
+
+// TestCompletionServiceStreamShape permits the registered upload only in the controller direction.
+// TestCompletionServiceStreamShape разрешает зарегистрированную загрузку только со стороны контроллера.
+func TestCompletionServiceStreamShape(t *testing.T) {
+	const method = cp.RuntimeWorkService_CompleteExecution_FullMethodName
+	call := serviceIdentityStream(operationSet{method: "platform.runtime.execution.complete"}, nil)
+	calls := 0
+	next := func(ctx context.Context, _ *grpc.StreamDesc, _ *grpc.ClientConn, _ string, _ ...grpc.CallOption) (grpc.ClientStream, error) {
+		calls++
+		md, _ := metadata.FromOutgoingContext(ctx)
+		if len(md.Get("authorization")) != 0 || len(md.Get("x-kodex-rpc-profile")) != 1 {
+			t.Fatal("unexpected service credentials")
+		}
+		return serviceIdentityClientStream{}, nil
+	}
+	for _, shape := range []*grpc.StreamDesc{nil, {}, {ServerStreams: true}, {ClientStreams: true, ServerStreams: true}} {
+		if _, err := call(t.Context(), shape, nil, method, next); status.Code(err) != codes.PermissionDenied {
+			t.Fatal("invalid stream direction", err)
+		}
+	}
+	if _, err := call(t.Context(), &grpc.StreamDesc{ClientStreams: true}, nil, method, next); err != nil || calls != 1 {
+		t.Fatal("registered completion rejected", err)
+	}
+}

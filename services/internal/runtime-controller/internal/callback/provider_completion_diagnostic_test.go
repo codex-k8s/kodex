@@ -3,7 +3,6 @@ package callback
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -34,25 +33,75 @@ func completionDiagnostic(input runtimecontract.RunnerInput) *runtimecontract.Pr
 		Notification: "thread/tokenUsage/updated", NotificationError: "TOKEN_USAGE_LAST_EXCEEDS_TOTAL", AccountRead: "NONE"}
 }
 
-// diagnosticCompletionClient is a typed completion RPC spy with a pre-call
-// assertion hook and configurable result; embedded unexercised RPCs are not fakes.
-// diagnosticCompletionClient записывает типизированные completion RPC с hook
-// проверки до записи и заданным результатом; остальные встроенные RPC не подменены.
+// diagnosticCompletionClient records each authorized stream and supplies its final RPC status.
+// diagnosticCompletionClient сохраняет каждый авторизованный поток и задаёт итоговый статус RPC.
 type diagnosticCompletionClient struct {
 	cp.RuntimeWorkServiceClient
-	err      error
-	requests []*cp.CompleteExecutionRequest
-	before   func()
+	err        error
+	incomplete bool
+	requests   []*cp.CompleteExecutionRequest
+	streams    []*diagnosticCompletionStream
+	before     func()
+	onSend     func(*cp.CompletionFrame) error
 }
 
-// CompleteExecution invokes the required hook, retains the request and returns
-// an empty response plus the configured error without committing owner state.
-// CompleteExecution вызывает обязательный hook, сохраняет запрос и возвращает
-// пустой ответ с заданной ошибкой, не фиксируя состояние владельца.
-func (client *diagnosticCompletionClient) CompleteExecution(_ context.Context, request *cp.CompleteExecutionRequest, _ ...grpc.CallOption) (*cp.CompleteExecutionResponse, error) {
-	client.before()
-	client.requests = append(client.requests, request)
-	return &cp.CompleteExecutionResponse{}, client.err
+// CompleteExecution opens a fresh synthetic stream without observing a successful delivery yet.
+// CompleteExecution открывает новый тестовый поток без предварительного подтверждения доставки.
+func (client *diagnosticCompletionClient) CompleteExecution(ctx context.Context, _ ...grpc.CallOption) (cp.RuntimeWorkService_CompleteExecutionClient, error) {
+	if client.before != nil {
+		client.before()
+	}
+	stream := &diagnosticCompletionStream{client: client, ctx: ctx}
+	client.streams = append(client.streams, stream)
+	return stream, nil
+}
+
+// diagnosticCompletionStream tracks frame ordering, cancellation and terminal receipt reads.
+// diagnosticCompletionStream учитывает порядок кадров, отмену и чтение итоговой квитанции.
+type diagnosticCompletionStream struct {
+	grpc.ClientStream
+	client                     *diagnosticCompletionClient
+	ctx                        context.Context
+	started, committed, closed bool
+	chunks                     []*cp.CompletionChunk
+}
+
+// Send rejects misplaced frames and permits early simulated owner rejections at each step.
+// Send отклоняет кадры вне очереди и позволяет моделировать ранний отказ на каждом шаге.
+func (stream *diagnosticCompletionStream) Send(frame *cp.CompletionFrame) error {
+	if stream.client.onSend != nil {
+		if err := stream.client.onSend(frame); err != nil {
+			return err
+		}
+	}
+	switch {
+	case !stream.started && frame.GetManifest() != nil:
+		stream.started = true
+		stream.client.requests = append(stream.client.requests, frame.GetManifest())
+	case stream.started && !stream.committed && frame.GetChunk() != nil:
+		stream.chunks = append(stream.chunks, frame.GetChunk())
+	case stream.started && !stream.committed && frame.GetCommit():
+		stream.committed = true
+	default:
+		return status.Error(codes.InvalidArgument, "unexpected completion frame")
+	}
+	return nil
+}
+
+// CloseAndRecv returns the configured status, including early rejection before commit.
+// CloseAndRecv возвращает заданный статус, включая ранний отказ до фиксации.
+func (stream *diagnosticCompletionStream) CloseAndRecv() (*cp.CompleteExecutionResponse, error) {
+	if stream.closed {
+		return nil, status.Error(codes.FailedPrecondition, "completion receipt already read")
+	}
+	stream.closed = true
+	if stream.client.err != nil {
+		return nil, stream.client.err
+	}
+	if stream.client.incomplete {
+		return &cp.CompleteExecutionResponse{Run: &cp.Run{}}, nil
+	}
+	return &cp.CompleteExecutionResponse{Run: &cp.Run{}, Graph: &cp.RunGraph{}}, nil
 }
 
 // TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup checks local route
@@ -155,9 +204,10 @@ func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
 			})
 			server := &Server{manager: manager, coordinator: NewCoordinator(), config: Config{RequestTimeout: time.Second},
 				control: &controlplaneclient.Client{Runtime: client}, logger: slog.New(slog.NewJSONHandler(&logs, nil))}
-			raw, _ := json.Marshal(payload)
+			raw := completionWire(t, payload)
 			request := httptest.NewRequest(http.MethodPost, "/v1/executions/"+input.LeaseRef+"/complete", bytes.NewReader(raw))
 			request.Header.Set("Authorization", "Bearer "+ticket)
+			request.Header.Set("Content-Type", runtimecontract.CompletionMediaType)
 			bindTestExecutionHeaders(request, input, "complete")
 			response := httptest.NewRecorder()
 			server.route(response, request)
@@ -186,6 +236,9 @@ func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
 				}
 			}
 			if calls == 1 {
+				if len(client.streams) != 1 || !client.streams[0].committed || !client.streams[0].closed || len(client.streams[0].chunks) != 0 {
+					t.Fatal("fileless completion framing changed")
+				}
 				got := client.requests[0]
 				if got.GetMutation().GetIdempotencyKey() != stableKey(input.LeaseRef, "complete") || got.GetLeaseRef() != input.LeaseRef || got.GetFence() != input.LeaseFence || got.GetGeneration() != input.LeaseGeneration {
 					t.Fatal("completion changed the existing owner intent scope")

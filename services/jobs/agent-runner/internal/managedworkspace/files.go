@@ -5,6 +5,7 @@
 package managedworkspace
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -25,6 +26,10 @@ import (
 // maximumFileBytes bounds reads and replacements independently of the whole workspace quota.
 // maximumFileBytes ограничивает чтение и замену файла независимо от общей квоты workspace.
 const maximumFileBytes = 1 << 20
+
+// maximumInlineFileBytes keeps text reads and replacements independent of streaming publication.
+// maximumInlineFileBytes ограничивает чтение и замену текста независимо от потоковой публикации.
+const maximumInlineFileBytes = 16 << 20
 
 // errFiles refuses unsafe paths, metadata, quotas and compare-and-swap conflicts without paths.
 // errFiles закрыто отклоняет пути, metadata, превышение квот и CAS conflict без раскрытия путей.
@@ -121,7 +126,7 @@ func (store *fileStore) readAt(parent int, name string) ([]byte, error) {
 	defer file.Close()
 	var before, after unix.Stat_t
 	if unix.Fstat(fd, &before) != nil || before.Mode&unix.S_IFMT != unix.S_IFREG || before.Nlink != 1 || before.Gid != store.group ||
-		(before.Uid != store.runnerUID && before.Uid != store.writerUID) || before.Mode&0o002 != 0 || before.Size < 0 || before.Size > runtimecontract.MaximumCompletionBytes {
+		(before.Uid != store.runnerUID && before.Uid != store.writerUID) || before.Mode&0o002 != 0 || before.Size < 0 || before.Size > maximumInlineFileBytes {
 		return nil, errFiles
 	}
 	data, err := io.ReadAll(io.LimitReader(file, before.Size+1))
@@ -338,7 +343,7 @@ func (store *fileStore) writeBytes(ctx context.Context, selector string, data []
 	if strings.HasPrefix(selector, "outbox/") && (TemporaryResult(path.Base(selector)) || selector == "outbox/result.md" || selector == "outbox/workspace-write-result.json") {
 		return "", errFiles
 	}
-	if len(data) > runtimecontract.MaximumCompletionBytes || (expected != "ABSENT" && len(expected) != 64) {
+	if len(data) > maximumInlineFileBytes || (expected != "ABSENT" && len(expected) != 64) {
 		return "", errFiles
 	}
 	lock, base, relative, err := store.lock(ctx, selector)
@@ -347,12 +352,13 @@ func (store *fileStore) writeBytes(ctx context.Context, selector string, data []
 	}
 	defer lock.Close()
 	defer base.Close()
-	return store.writeUnderLock(ctx, lock, base, selector, relative, data, expected, nil)
+	source := runtimecontract.RunnerArtifact{FileName: path.Base(relative), SizeBytes: int64(len(data)), Open: func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil }}
+	return store.writeUnderLock(ctx, lock, base, selector, relative, source, expected, nil)
 }
 
 // writeUnderLock keeps the same writer fence through the final source check and no-replace rename.
 // writeUnderLock сохраняет общую блокировку до контрольной сверки источника и установки файла без замены.
-func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File, selector, relative string, data []byte, expected string, unchanged func() bool) (string, error) {
+func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File, selector, relative string, source runtimecontract.RunnerArtifact, expected string, unchanged func() bool) (string, error) {
 	if relative == "" {
 		return "", errFiles
 	}
@@ -398,12 +404,12 @@ func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File,
 		return "", err
 	}
 	if strings.HasPrefix(selector, "outbox/") {
-		files := []runtimecontract.RunnerArtifact{{FileName: name, Content: data}}
-		if !store.fitsOutbox(staged, additional, int64(len(data))-oldBytes) || store.input.EnvironmentPolicy.Resources.WorkspaceLimits.ValidateResults(files) != nil {
+		files := []runtimecontract.RunnerArtifact{source}
+		if !store.fitsOutbox(staged, additional, source.SizeBytes-oldBytes) || store.input.EnvironmentPolicy.Resources.WorkspaceLimits.ValidateResults(files) != nil {
 			return "", errFiles
 		}
 	}
-	if files+additional > store.input.WorkspacePolicy.MaximumFileCount || bytes-oldBytes+int64(len(data)) > store.input.WorkspacePolicy.MaximumWritableBytes {
+	if files+additional > store.input.WorkspacePolicy.MaximumFileCount || bytes-oldBytes+source.SizeBytes > store.input.WorkspacePolicy.MaximumWritableBytes {
 		return "", errFiles
 	}
 	random := make([]byte, 16)
@@ -416,16 +422,20 @@ func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File,
 		return "", errFiles
 	}
 	file := os.NewFile(uintptr(fd), "managed-workspace-write")
-	defer file.Close()
 	defer unix.Unlinkat(int(parent.Fd()), temporary, 0)
 	mode := os.FileMode(0o660)
 	if strings.HasPrefix(selector, "outbox/") {
 		mode = 0o640
 	}
 	if err := file.Chmod(mode); err != nil {
+		file.Close()
 		return "", errFiles
 	}
-	if _, err := file.Write(data); err != nil || file.Sync() != nil {
+	digest, err := copyResult(ctx, file, source)
+	if err == nil {
+		err = file.Sync()
+	}
+	if file.Close() != nil || err != nil {
 		return "", errFiles
 	}
 	flags := uint(0)
@@ -435,8 +445,7 @@ func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File,
 	if ctx.Err() != nil || unchanged != nil && !unchanged() || unix.Renameat2(int(parent.Fd()), temporary, int(parent.Fd()), name, flags) != nil || unix.Fsync(int(parent.Fd())) != nil {
 		return "", errFiles
 	}
-	digest := sha256.Sum256(data)
-	return hex.EncodeToString(digest[:]), nil
+	return digest, nil
 }
 
 // openBaseUnderLock opens only the two fixed quota roots while the caller already owns the lock.
@@ -521,13 +530,12 @@ func (store *fileStore) stageResult(ctx context.Context, source, target, expecte
 	if before.Mode&unix.S_IFMT == unix.S_IFDIR {
 		return store.stageFolder(ctx, int(lock.Fd()), work, relative, path.Base(target), explanation, before)
 	}
-	data, err := store.readAt(work, relative)
-	defer clear(data)
-	if err != nil || len(data) == 0 || int64(len(data)) != before.Size {
+	if !store.eligibleSource(before) {
 		return "", errFiles
 	}
 	name := path.Base(target)
-	file := []runtimecontract.RunnerArtifact{{FileName: name, Content: data}}
+	pin := resultSource{parent: work, key: relative, before: before}
+	file := []runtimecontract.RunnerArtifact{{FileName: name, SizeBytes: before.Size, Open: pin.open}}
 	if runtimecontract.ValidateResultTree(file, true, explanation) != nil {
 		return "", errFiles
 	}
@@ -536,7 +544,7 @@ func (store *fileStore) stageResult(ctx context.Context, source, target, expecte
 		return "", errFiles
 	}
 	defer outbox.Close()
-	return store.writeUnderLock(ctx, lock, outbox, target, name, data, expected, func() bool {
+	return store.writeUnderLock(ctx, lock, outbox, target, name, file[0], expected, func() bool {
 		after, err := resultMetadata(work, relative)
 		return err == nil && sameFileMetadata(before, after)
 	})

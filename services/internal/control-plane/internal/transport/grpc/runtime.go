@@ -678,31 +678,6 @@ func castProviderCredential(values map[string]any) *controlplanev1.ProviderCrede
 	}
 }
 
-// CompleteExecution converts outcome, usage, archive metadata and artifact content before
-// executing the dedicated completion command.
-// CompleteExecution преобразует исход, использование, метаданные архива и содержимое артефактов до
-// отдельной команды завершения.
-func (server *Server) CompleteExecution(ctx context.Context, request *controlplanev1.CompleteExecutionRequest) (*controlplanev1.CompleteExecutionResponse, error) {
-	payload := command.CompleteExecutionInput{LeaseRef: request.GetLeaseRef(), Fence: request.GetFence(), Generation: request.GetGeneration(), Success: request.GetSuccess(), ResultSummary: request.GetResultSummary(), SafeErrorCode: request.GetSafeErrorCode(), Usage: usageFromProto(request.GetUsage())}
-	native, err := nativeCompletionFromProto(request.GetNativeSession())
-	if err != nil {
-		return nil, transportError(errs.ErrInvalid)
-	}
-	payload.NativeSession = native
-	if len(request.GetArtifacts()) > runtimecontract.MaximumCompletionFiles {
-		return nil, transportError(errs.ErrInvalid)
-	}
-	for _, item := range request.GetArtifacts() {
-		if folder := item.GetFolderPath(); folder != "" && (!request.GetSuccess() || strings.TrimSpace(request.GetResultSummary()) == "" || !runtimecontract.ValidResultFolder(folder)) {
-			return nil, transportError(errs.ErrInvalid)
-		}
-		payload.Artifacts = append(payload.Artifacts, command.CompletedArtifact{FolderPath: item.GetFolderPath(), FileName: item.GetFileName(), MediaType: item.GetMediaType(), SizeBytes: item.GetSizeBytes(), Content: item.GetContent(), SHA256: item.GetSha256()})
-	}
-	return executeResponse(ctx, server.service, controlplanev1.RuntimeWorkService_CompleteExecution_FullMethodName, command.CompleteExecution, request.GetMutation(), payload, func(result command.Result) *controlplanev1.CompleteExecutionResponse {
-		return &controlplanev1.CompleteExecutionResponse{Run: castRun(*result.Run), Graph: castGraph(*result.Graph)}
-	})
-}
-
 // DelegateExecution passes the parent lease and requested target to the dedicated delegation
 // command and returns the child, root graph and callback edge.
 // DelegateExecution передаёт родительскую lease и запрошенную цель отдельной команде делегирования

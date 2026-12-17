@@ -418,12 +418,11 @@ func testAutomationScheduler(t *testing.T, ctx context.Context, repository *Repo
 			t.Fatal("claimed execution belongs to another scheduled run", completionOutcomeClass(err))
 		}
 		if scenario.outcome == "COMPLETED" {
-			execute(command.CompleteExecution, runtimeWorker, scenario.key+"-complete", command.CompleteExecutionInput{
+			execute(command.CompleteExecution, runtimeWorker, scenario.key+"-complete", withCompletionFiles(command.CompleteExecutionInput{
 				LeaseRef: stringMap(execution, "leaseRef"), Fence: stringMap(execution, "fence"), Generation: runtimeRevisionMapInt64(execution, "generation"),
 				Success: true, Usage: turnUsageFixture(), NativeSession: nativeCheckpointForClaimFixture(execution),
 				ResultSummary: `{"schema":"kodex.workflow-result.v1","results":[{"key":"report","source":{"kind":"CURRENT_COMPLETION"}}]}`,
-				Artifacts:     []command.CompletedArtifact{workflowCaptureProgressArtifact("report.md", []byte("Synthetic schedule report.\n"))},
-			}, nil)
+			}, []completionFileFixture{workflowCaptureProgressArtifact("report.md", []byte("Synthetic schedule report.\n"))}), nil)
 		} else {
 			timer := time.NewTimer(time.Duration(scenario.timeout+1) * time.Second)
 			select {

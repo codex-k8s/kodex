@@ -78,7 +78,7 @@ func TestRunnerOutboxPublicationContainer(t *testing.T) {
 	for _, artifact := range artifacts {
 		body, ok := want[artifact.FileName]
 		digest := sha256.Sum256([]byte(body))
-		if !ok || string(artifact.Content) != body || artifact.SHA256 != hex.EncodeToString(digest[:]) {
+		if !ok || string(testArtifactBytes(t, artifact)) != body || artifact.SHA256 != hex.EncodeToString(digest[:]) {
 			t.Fatal("published artifact bytes or digest changed")
 		}
 	}
@@ -129,7 +129,7 @@ func testManagedOutboxCollection(t *testing.T, mode string) {
 		t.Fatal("managed artifact metadata changed")
 	}
 	digest := sha256.Sum256(body)
-	if artifacts[1].FileName != "managed-report.md" || string(artifacts[1].Content) != string(body) || artifacts[1].SHA256 != hex.EncodeToString(digest[:]) {
+	if artifacts[1].FileName != "managed-report.md" || string(testArtifactBytes(t, artifacts[1])) != string(body) || artifacts[1].SHA256 != hex.EncodeToString(digest[:]) {
 		t.Fatal("managed artifact bytes or digest changed")
 	}
 	testManagedFolderCollection(t, input)
@@ -217,7 +217,7 @@ func testManagedCompletionPublication(t *testing.T, input model.Input) {
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		var payload runtimecontract.RunnerCompletionRequest
-		if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Validate() != nil || payload.Success || payload.SafeErrorCode != "PROVIDER_RESPONSE_INVALID" || payload.ResultSummary != "i18n:RUNTIME_RESULT_INVALID" {
+		if readTestCompletion(r.Body, &payload) != nil || payload.Validate() != nil || payload.Success || payload.SafeErrorCode != "PROVIDER_RESPONSE_INVALID" || payload.ResultSummary != "i18n:RUNTIME_RESULT_INVALID" {
 			t.Errorf("completion did not reach native checkpoint boundary: success=%t code=%s", payload.Success, payload.SafeErrorCode)
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -244,8 +244,9 @@ func testManagedCompletionPublication(t *testing.T, input model.Input) {
 	}
 	var provenance workspacepolicy.ResultProvenance
 	provenanceArtifact := artifacts[1]
-	digest := sha256.Sum256(provenanceArtifact.Content)
-	if json.Unmarshal(provenanceArtifact.Content, &provenance) != nil || provenance.RuntimeRevisionDigest != input.RuntimeRevisionDigest || provenance.ExecutionBindingDigest != input.ExecutionBindingDigest || provenance.Attempt != input.Attempt || provenanceArtifact.SHA256 != hex.EncodeToString(digest[:]) {
+	provenanceBytes := testArtifactBytes(t, provenanceArtifact)
+	digest := sha256.Sum256(provenanceBytes)
+	if json.Unmarshal(provenanceBytes, &provenance) != nil || provenance.RuntimeRevisionDigest != input.RuntimeRevisionDigest || provenance.ExecutionBindingDigest != input.ExecutionBindingDigest || provenance.Attempt != input.Attempt || provenanceArtifact.SHA256 != hex.EncodeToString(digest[:]) {
 		t.Fatal("completion provenance binding or hash changed")
 	}
 }
@@ -289,7 +290,7 @@ func testManagedFolderCollection(t *testing.T, input model.Input) {
 		t.Fatal(err)
 	}
 	files, err := completionArtifacts(t.Context(), input, "Папка подготовлена")
-	if err != nil || len(files) != 3 || files[2].FolderPath != "Итог/part" || files[2].FileName != "a.bin" || string(files[2].Content) != "\x00\xff" {
+	if err != nil || len(files) != 3 || files[2].FolderPath != "Итог/part" || files[2].FileName != "a.bin" || string(testArtifactBytes(t, files[2])) != "\x00\xff" {
 		t.Fatal("folder did not reach completion", err)
 	}
 	if os.Chmod(filepath.Join(dest, "part", "a.bin"), 0o660) != nil {

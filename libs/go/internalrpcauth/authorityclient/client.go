@@ -458,7 +458,7 @@ func IssuerStreamClientInterceptor(
 	issuer internalrpcauthorityv1.AuthorizationIssuerServiceClient,
 	operations OperationResolver,
 	proofs ProofProvider,
-	requestBoundMethods ...string,
+	requestBoundMethods ...RequestBoundStream,
 ) grpc.StreamClientInterceptor {
 	return func(
 		ctx context.Context,
@@ -468,7 +468,10 @@ func IssuerStreamClientInterceptor(
 		streamer grpc.Streamer,
 		options ...grpc.CallOption,
 	) (grpc.ClientStream, error) {
-		if requestBoundStreamMethod(method, requestBoundMethods) {
+		if profile, ok := requestBoundStreamMethod(method, requestBoundMethods); ok {
+			if description == nil || description.ClientStreams != profile.Upload {
+				return nil, status.Error(codes.Internal, "request-bound stream direction rejected")
+			}
 			return newRequestBoundClientStream(ctx, description, connection, method, streamer, options, issuer, operations, proofs)
 		}
 		operationID, ok := operations.OperationID(method)
@@ -565,7 +568,7 @@ func VerifierUnaryServerInterceptor(
 // digest первого сообщения до публикации контекста или отправки ответа.
 func VerifierStreamServerInterceptor(
 	verifier internalrpcauthorityv1.AuthorizationVerifierServiceClient,
-	requestBoundMethods ...string,
+	requestBoundMethods ...RequestBoundStream,
 ) grpc.StreamServerInterceptor {
 	return func(
 		service any,
@@ -586,11 +589,11 @@ func VerifierStreamServerInterceptor(
 		if len(values) != 1 || values[0] == "" {
 			return status.Error(codes.Unauthenticated, "authorization context required")
 		}
-		if requestBoundStreamMethod(info.FullMethod, requestBoundMethods) {
-			if info.IsClientStream || !info.IsServerStream {
-				return status.Error(codes.Internal, "request-bound server stream descriptor is invalid")
+		if profile, ok := requestBoundStreamMethod(info.FullMethod, requestBoundMethods); ok {
+			if info.IsClientStream != profile.Upload || info.IsServerStream == profile.Upload {
+				return status.Error(codes.Internal, "request-bound stream descriptor is invalid")
 			}
-			return handler(service, &requestBoundServerStream{ServerStream: stream, ctx: ctx,
+			return handler(service, &requestBoundServerStream{ServerStream: stream, ctx: ctx, upload: profile.Upload,
 				verifier: verifier, transport: transport, compact: values[0], method: info.FullMethod})
 		}
 		verified, err := verifier.VerifyAuthorizationContext(

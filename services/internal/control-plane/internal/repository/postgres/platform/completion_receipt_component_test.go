@@ -1,12 +1,14 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"reflect"
 	"testing"
 	"time"
@@ -104,26 +106,27 @@ func TestCompletionReceiptComponent(t *testing.T) {
 	project := execute(command.CreateProject, "project", nil, command.ProjectInput{Name: "Completion receipt", Language: "ru"}).Project
 	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "completion-fixture-agent", "Исполнитель")
 	agent = *execute(command.ChangeAgentCapability, "artifact-cap", &agent.Version, command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true}).Agent
-	run := execute(command.LaunchRun, "launch", nil, command.LaunchRunInput{ProjectRef: project.Ref, Task: "Создать маленький проверенный материал.", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
+	run := execute(command.LaunchRun, "launch", nil, command.LaunchRunInput{ProjectRef: project.Ref, Task: "Создать результат больше 16 МиБ.", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
 	items := execute(command.ClaimExecution, "claim", nil, command.LeaseInput{WorkloadInstance: "completion-receipt-fixture", Limit: 1}).RuntimeItems
 	if len(items) != 1 || stringMap(items[0], "runRef") != run.Ref {
 		t.Fatal("actual ordinary-agent claim missing")
 	}
 	claimed := items[0]
-	body := []byte("Проверенный материал completion receipt.\n")
+	body := bytes.Repeat([]byte("a"), (16<<20)+1)
+	body[len(body)-1] = 'b'
 	sum := sha256.Sum256(body)
 	digest := hex.EncodeToString(sum[:])
 	usage := turnUsageFixture()
-	request := &controlplanev1.CompleteExecutionRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: "completion-receipt-exact"}, LeaseRef: stringMap(claimed, "leaseRef"), Fence: stringMap(claimed, "fence"), Generation: runtimeRevisionMapInt64(claimed, "generation"), Success: true, ResultSummary: "Verified completion fixture", Artifacts: []*controlplanev1.CompletedArtifactInput{{FolderPath: "Папка №1/Часть..2", FileName: "report.md", MediaType: "text/markdown", SizeBytes: int64(len(body)), Content: body, Sha256: digest}}, Usage: &controlplanev1.TokenUsage{TotalTokens: usage.TotalTokens, InputTokens: usage.InputTokens, CachedInputTokens: usage.CachedInputTokens, CacheWriteInputTokens: usage.CacheWriteInputTokens, OutputTokens: usage.OutputTokens, ReasoningOutputTokens: usage.ReasoningOutputTokens, ModelContextWindow: usage.ModelContextWindow}}
+	request := &controlplanev1.CompleteExecutionRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: "completion-receipt-exact"}, LeaseRef: stringMap(claimed, "leaseRef"), Fence: stringMap(claimed, "fence"), Generation: runtimeRevisionMapInt64(claimed, "generation"), Success: true, ResultSummary: "Verified completion fixture", Artifacts: []*controlplanev1.CompletedArtifactInput{{FolderPath: "Папка №1/Часть..2", FileName: "report.md", MediaType: "text/markdown", SizeBytes: int64(len(body)), Sha256: digest}}, Usage: &controlplanev1.TokenUsage{TotalTokens: usage.TotalTokens, InputTokens: usage.InputTokens, CachedInputTokens: usage.CachedInputTokens, CacheWriteInputTokens: usage.CacheWriteInputTokens, OutputTokens: usage.OutputTokens, ReasoningOutputTokens: usage.ReasoningOutputTokens, ModelContextWindow: usage.ModelContextWindow}}
 	checkpoint := nativeCheckpointForClaimFixture(claimed)
 	request.NativeSession = &controlplanev1.NativeSessionCheckpoint{SessionId: checkpoint.SessionID, Version: checkpoint.Version, Generation: checkpoint.Generation, RelativePath: checkpoint.RelativePath, Sha256: checkpoint.SHA256, SizeBytes: checkpoint.SizeBytes}
 	wire, err := proto.Marshal(request)
 	if err != nil {
 		t.Fatal("encode native completion fixture")
 	}
-	a, keyA := completionPayloadFromWire(t, wire)
-	b, keyB := completionPayloadFromWire(t, wire)
-	if keyA != keyB || &a.Artifacts[0] == &b.Artifacts[0] || &a.Artifacts[0].Content[0] == &b.Artifacts[0].Content[0] {
+	a, keyA := completionPayloadFromWire(t, wire, body)
+	b, keyB := completionPayloadFromWire(t, wire, body)
+	if keyA != keyB || &a.Artifacts[0] == &b.Artifacts[0] || a.Stream == b.Stream {
 		t.Fatal("native completion payloads are not independent")
 	}
 	// readProof checks a specific lease and callback, including refusals before commit.
@@ -199,6 +202,16 @@ func TestCompletionReceiptComponent(t *testing.T) {
 	if getErr != nil || document.FolderPath != itemsList[0].FolderPath || document.CurrentRevisionRef == "" {
 		t.Fatalf("missing result metadata: %v", getErr)
 	}
+	download, err := service.DownloadArtifactRevision(ctx, owner, document.Ref, document.CurrentRevisionRef, "DOWNLOAD")
+	if err != nil {
+		t.Fatal("read immutable streamed version", err)
+	}
+	full := sha256.New()
+	n, readErr := io.Copy(full, io.LimitReader(download.Reader, int64(len(body))+1))
+	closeErr := download.Reader.Close()
+	if readErr != nil || closeErr != nil || n != int64(len(body)) || document.SizeBytes != n || hex.EncodeToString(full.Sum(nil)) != digest {
+		t.Fatal("streamed completion was truncated or modified")
+	}
 	filter.ResourceRef = "/projects/" + project.Ref + "/runs/" + run.Ref + "/workspace/results"
 	for _, name := range []string{"Папка №1", "Часть..2"} {
 		nodes, total, _, err := service.ListVFSNodes(ctx, owner, filter)
@@ -218,27 +231,37 @@ func TestCompletionReceiptComponent(t *testing.T) {
 		t.Fatalf("lost published version: %v %v", nodes, findErr)
 	}
 	// Lost ACK: ещё один независимо decoded запрос того же intent не повторяет persistence/PUT.
-	replayed, key := completionPayloadFromWire(t, wire)
+	replayed, key := completionPayloadFromWire(t, wire, body)
 	replay := call("REPLAY", replayed, key, worker)
 	if replay.err != nil || replay.result.Run == nil || replay.result.Run.Ref != first.result.Run.Ref || proof() != stored || store.puts.Load() != 1 {
 		t.Fatal("fresh sequential receipt replay duplicated or lost committed outcome")
 	}
-	changed, key := completionPayloadFromWire(t, wire)
+	incomplete, key := completionPayloadFromWire(t, wire, body)
+	incomplete.Stream.(*completionFixtureStream).finishErr = io.ErrUnexpectedEOF
+	if got := call("NEGATIVE", incomplete, key, worker); !errors.Is(got.err, io.ErrUnexpectedEOF) {
+		t.Fatal("receipt bypassed stream commit")
+	}
+	tampered, key := completionPayloadFromWire(t, wire, body)
+	tampered.Stream.(*completionFixtureStream).bodies[0][len(body)-1] = 'c'
+	if got := call("NEGATIVE", tampered, key, worker); !errors.Is(got.err, errs.ErrInvalid) {
+		t.Fatal("receipt bypassed complete file digest")
+	}
+	changed, key := completionPayloadFromWire(t, wire, body)
 	changed.Artifacts[0].FolderPath = "Другая"
 	if got := call("NEGATIVE", changed, key, worker); !errors.Is(got.err, errs.ErrIdempotencyReuse) {
 		t.Fatal("receipt did not bind folder")
 	}
-	changed, key = completionPayloadFromWire(t, wire)
+	changed, key = completionPayloadFromWire(t, wire, body)
 	changed.ResultSummary = "Different semantic completion"
 	if got := call("NEGATIVE", changed, key, worker); !errors.Is(got.err, errs.ErrIdempotencyReuse) {
 		t.Fatal("same receipt key accepted another semantic intent")
 	}
-	wrongLease, key := completionPayloadFromWire(t, wire)
+	wrongLease, key := completionPayloadFromWire(t, wire, body)
 	wrongLease.Fence += "invalid"
 	if got := call("NEGATIVE", wrongLease, key+"-fresh", worker); !errors.Is(got.err, errs.ErrForbidden) {
 		t.Fatal("fresh invalid lease bypassed completion guards")
 	}
-	foreign, key := completionPayloadFromWire(t, wire)
+	foreign, key := completionPayloadFromWire(t, wire, body)
 	foreignWorker := worker
 	foreignWorker.AuthorityTenant = "00000000-0000-4000-8000-000000000000"
 	if got := call("NEGATIVE", foreign, key, foreignWorker); got.err == nil {
@@ -275,8 +298,8 @@ func TestCompletionReceiptComponent(t *testing.T) {
 		lease := rows[0]
 		// send submits a fresh set for the same lease without using a runner-side quota check.
 		// send передаёт новый набор по одной аренде в обход предварительной проверки исполнителя.
-		send := func(key string, files ...command.CompletedArtifact) error {
-			payload := command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: "Сводка по группам", Artifacts: files}
+		send := func(key string, files ...completionFileFixture) error {
+			payload := withCompletionFiles(command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: "Сводка по группам"}, files)
 			return call("FOLDER", payload, key, worker).err
 		}
 		for _, test := range []struct {
@@ -290,7 +313,7 @@ func TestCompletionReceiptComponent(t *testing.T) {
 			{"duplicate", []string{"a.md", "a.md"}, []string{"a", "b"}},
 			{"nested-reserved", []string{"a.md", "b.md", "result.md"}, []string{"a", "b", "c"}},
 		} {
-			files := make([]command.CompletedArtifact, len(test.names))
+			files := make([]completionFileFixture, len(test.names))
 			for i, name := range test.names {
 				files[i] = workflowCaptureProgressArtifact(name, []byte(test.bodies[i]))
 				files[i].FolderPath = "Сводка"

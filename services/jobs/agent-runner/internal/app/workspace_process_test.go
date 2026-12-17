@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -155,7 +156,7 @@ func TestWorkspaceSubprocessWriteAndCompletionProvenance(t *testing.T) {
 	for _, artifact := range artifacts {
 		if artifact.FileName == "workspace-write-result.json" {
 			var actual workspace.ResultProvenance
-			if json.Unmarshal(artifact.Content, &actual) != nil || actual != provenance {
+			if json.Unmarshal(testArtifactBytes(t, artifact), &actual) != nil || actual != provenance {
 				t.Fatal("completion lost exact revision/attempt provenance")
 			}
 			found = true
@@ -223,44 +224,38 @@ func TestCompletionKeepsProvenanceAtArtifactLimit(t *testing.T) {
 	}
 }
 
-// TestCompletionInlineByteBoundary fills the transport budget with a summary, receipt and binary.
-// One extra receipt byte must invalidate both the entire local collection and a correctly hashed request.
-// TestCompletionInlineByteBoundary заполняет предел передачи текстом, квитанцией и двоичным файлом.
-// Лишний байт квитанции должен вызвать отказ при сборе всего набора и при проверке запроса с верными хешами.
-func TestCompletionInlineByteBoundary(t *testing.T) {
+// TestCompletionStreamByteBoundary sends a large original twice and rejects a replaced source or a file exceeding scanner limits.
+// TestCompletionStreamByteBoundary дважды отправляет крупный оригинал и отклоняет замену и превышение лимита сканера.
+func TestCompletionStreamByteBoundary(t *testing.T) {
 	input := model.Input{WorkspaceRoot: workspaceProcessFixture(t)}
 	outbox := filepath.Join(input.WorkspaceRoot, ".kodex", "outbox")
-	receipt := "workspace-write-result.json"
-	content := []byte("{}")
-	summary := "Готово"
-	size := runtimecontract.MaximumCompletionBytes - len(summary) - len(content)
-	if err := os.WriteFile(filepath.Join(outbox, receipt), content, 0o600); err != nil {
+	file := filepath.Join(outbox, "wide.bin")
+	const size = 17<<20 + 7
+	if os.WriteFile(filepath.Join(outbox, "workspace-write-result.json"), []byte("{}"), 0o600) != nil ||
+		os.WriteFile(file, []byte("original"), 0o600) != nil || os.Truncate(file, size) != nil {
+		t.Fatal("setup failed")
+	}
+	files, err := collectArtifacts(t.Context(), input, "Готово")
+	if err != nil || len(files) != 3 || files[0].FileName != "result.md" || files[1].FileName != "workspace-write-result.json" || files[2].FileName != "wide.bin" || files[2].SizeBytes != size {
+		t.Fatal("incomplete collection", err)
+	}
+	request := runtimecontract.RunnerCompletionRequest{RuntimeRevisionDigest: strings.Repeat("a", 64), Attempt: 1, Success: true, ResultSummary: "Готово", Artifacts: files}
+	for range 2 {
+		if err := runtimecontract.WriteCompletionStream(io.Discard, request); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if os.Remove(file) != nil || os.WriteFile(file, []byte("original"), 0o600) != nil || os.Truncate(file, size) != nil {
+		t.Fatal("replacement failed")
+	}
+	if runtimecontract.WriteCompletionStream(io.Discard, request) == nil {
+		t.Fatal("replaced inode accepted")
+	}
+	if err := os.Truncate(file, runtimecontract.MaximumCompletionFileBytes+1); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(outbox, "wide.bin"), make([]byte, size), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	files, err := collectArtifacts(t.Context(), input, summary)
-	if err != nil || len(files) != 3 || files[0].FileName != "result.md" || files[1].FileName != receipt ||
-		files[2].FileName != "wide.bin" || len(files[2].Content) != size {
-		t.Fatalf("incomplete collection at byte limit: count=%d error=%v", len(files), err)
-	}
-	request := runtimecontract.RunnerCompletionRequest{
-		RuntimeRevisionDigest: strings.Repeat("a", 64), Attempt: 1, Success: true, ResultSummary: summary, Artifacts: files,
-	}
-	if err := request.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	content = append(content, '\n')
-	request.Artifacts[1] = artifact(receipt, files[1].MediaType, content)
-	if err := request.Validate(); err == nil {
-		t.Fatal("oversized completion accepted")
-	}
-	if err := os.WriteFile(filepath.Join(outbox, receipt), content, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if partial, err := collectArtifacts(t.Context(), input, summary); err == nil || len(partial) != 0 {
-		t.Fatal("oversized collection returned a partial result or succeeded")
+	if partial, err := collectArtifacts(t.Context(), input, "Готово"); err == nil || len(partial) != 0 {
+		t.Fatal("oversized file accepted")
 	}
 }
 

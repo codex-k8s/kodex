@@ -5,7 +5,7 @@ import "testing"
 // TestEmployeeResultLimits checks optional ceilings without charging runner records.
 // TestEmployeeResultLimits проверяет необязательные квоты без учёта служебных записей.
 func TestEmployeeResultLimits(t *testing.T) {
-	files := []RunnerArtifact{{FileName: "result.md"}, {FileName: "workspace-write-result.json"}, {FileName: "a.XLSX", Content: []byte("ab")}, {FileName: "b.pdf", Content: []byte("c")}}
+	files := []RunnerArtifact{{FileName: "result.md"}, {FileName: "workspace-write-result.json"}, {FileName: "a.XLSX", SizeBytes: 2}, {FileName: "b.pdf", SizeBytes: 1}}
 	var none *RuntimeWorkspaceLimits
 	good := RuntimeWorkspaceLimits{MaxBytes: 2048, MaxFiles: 10, ResultCount: 2, ResultTotalBytes: 3, ResultFileBytes: 2, ResultExtensions: "xlsx,pdf"}
 	if none.ValidateResults(files) != nil || good.ValidateResults(files) != nil {

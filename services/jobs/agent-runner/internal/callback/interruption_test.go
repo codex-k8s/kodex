@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -31,7 +30,7 @@ func interruptionFixture() (runtimecontract.RunnerInput, runtimecontract.RunnerC
 		RuntimeRevisionDigest: input.RuntimeRevisionDigest, Attempt: input.Attempt,
 		SafeErrorCode: "PROVIDER_UNAVAILABLE", ResultSummary: "i18n:RUNTIME_PROVIDER_UNAVAILABLE",
 		Usage:         runtimecontract.TokenUsage{Completeness: runtimecontract.UsagePartial, InputTokens: 4, OutputTokens: 2, TotalTokens: 6},
-		Artifacts:     []runtimecontract.RunnerArtifact{{FileName: "result.md", MediaType: "text/markdown", SHA256: hex.EncodeToString(digest[:]), Content: content}},
+		Artifacts:     []runtimecontract.RunnerArtifact{{FileName: "result.md", MediaType: "text/markdown", SHA256: hex.EncodeToString(digest[:]), SizeBytes: int64(len(content)), Open: func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(content)), nil }}},
 		NativeSession: &runtimecontract.NativeSessionCheckpoint{SessionID: "ses_previous", Version: runtimecontract.OpenCodeVersion, Generation: 1, RelativePath: ".kodex/state/opencode/checkpoints/g1/ses_previous.json", SHA256: strings.Repeat("a", 64), SizeBytes: 800},
 		ProviderDiagnostic: &runtimecontract.ProviderFailureDiagnostic{Schema: runtimecontract.ProviderFailureDiagnosticSchema,
 			RuntimeRevisionDigest: input.RuntimeRevisionDigest, InputDigest: input.InputDigest, ExecutionBindingDigest: input.ExecutionBindingDigest,
@@ -99,11 +98,11 @@ func TestInterruptedCompletionRequiresExactValidatedFailure(t *testing.T) {
 
 // TestInterruptedCompletionLostACKKeepsFrozenHTTPIntent simulates a committed
 // first request with a lost HTTP reply, then a retry after a mutable observation
-// changes. The callback serializes once: two requests carry identical evidence
+// changes. Both streams carry identical evidence
 // and the simulated owner accepts one intent. No Kubernetes or PostgreSQL is used.
 // TestInterruptedCompletionLostACKKeepsFrozenHTTPIntent имитирует commit первого
-// запроса с потерей HTTP-ответа и повтор после изменения наблюдения. Callback
-// сериализуется один раз: два запроса несут одинаковые данные, условный owner
+// запроса с потерей HTTP-ответа и повтор после изменения наблюдения. Два потока
+// несут одинаковые данные, условный владелец
 // принимает один intent. Kubernetes и PostgreSQL здесь не используются.
 func TestInterruptedCompletionLostACKKeepsFrozenHTTPIntent(t *testing.T) {
 	input, payload := interruptionFixture()
@@ -150,11 +149,13 @@ func TestInterruptedCompletionLostACKKeepsFrozenHTTPIntent(t *testing.T) {
 	if len(bodies) != 2 || ownerIntents != 1 || observedPod != "Evicted" || !bytes.Equal(bodies[0], bodies[1]) {
 		t.Fatal("lost ACK changed immutable callback intent")
 	}
-	var delivered runtimecontract.RunnerCompletionRequest
-	if err := json.Unmarshal(bodies[0], &delivered); err != nil {
+	stream := bytes.NewReader(bodies[0])
+	delivered, err := runtimecontract.ReadCompletionManifest(stream)
+	if err != nil || runtimecontract.ForwardCompletionStream(stream, delivered.Artifacts, func(int, int64, []byte) error { return nil }) != nil {
 		t.Fatal(err)
 	}
 	want := interruptedCompletion(input, payload)
+	want.Artifacts[0].Open = nil
 	if !reflect.DeepEqual(delivered, want) {
 		t.Fatal("HTTP callback lost completion evidence")
 	}

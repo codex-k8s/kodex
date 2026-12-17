@@ -126,11 +126,12 @@ func heavyWorkspaceRunnerChild(t *testing.T, stage string) {
 	}
 	total := 0
 	for _, artifact := range artifacts {
-		sum := sha256.Sum256(artifact.Content)
+		raw := testArtifactBytes(t, artifact)
+		sum := sha256.Sum256(raw)
 		if artifact.SHA256 != hex.EncodeToString(sum[:]) {
 			t.Fatal("heavy fixture artifact digest mismatch")
 		}
-		total += len(artifact.Content)
+		total += len(raw)
 	}
 	completion := runtimecontract.RunnerCompletionRequest{RuntimeRevisionDigest: strings.Repeat("a", 64), Attempt: 1, Success: true, ResultSummary: "synthetic heavy result", Artifacts: artifacts}
 	if completion.Validate() != nil {

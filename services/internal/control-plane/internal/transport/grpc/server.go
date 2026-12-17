@@ -76,8 +76,9 @@ type Server struct {
 	controlplanev1.UnimplementedManagedKubernetesPortForwardConnectionServiceServer
 	controlplanev1.UnimplementedInteractionWorkServiceServer
 	controlplanev1.UnimplementedAccessServiceServer
-	service    *platformservice.Service
-	roleImages *roleimageservice.Service
+	service         *platformservice.Service
+	roleImages      *roleimageservice.Service
+	completionSlots chan struct{}
 }
 
 // NewServer requires both domain services before constructing the transport without opening
@@ -88,7 +89,7 @@ func NewServer(service *platformservice.Service, roleImages *roleimageservice.Se
 	if service == nil || roleImages == nil {
 		return nil, errors.New("platform and role image services are required")
 	}
-	return &Server{service: service, roleImages: roleImages}, nil
+	return &Server{service: service, roleImages: roleImages, completionSlots: make(chan struct{}, 2)}, nil
 }
 
 // principal resolves the already verified exact-method domain principal and maps any

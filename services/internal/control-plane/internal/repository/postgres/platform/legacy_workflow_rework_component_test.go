@@ -132,7 +132,7 @@ func runLegacyWorkflowReworkScenario(t *testing.T, decision string) {
 			if !contains(runtimeRevisionStringSlice(lease["capabilities"]), runtimecontract.ArtifactCapability) {
 				t.Fatal("native artifact completion lacks its published runtime capability", stage)
 			}
-			payload.Artifacts = []command.CompletedArtifact{workflowCaptureProgressArtifact(file, []byte(summary+"\n"))}
+			payload = withCompletionFiles(payload, []completionFileFixture{workflowCaptureProgressArtifact(file, []byte(summary+"\n"))})
 		}
 		return execute(worker, command.CompleteExecution, key, nil, payload)
 	}

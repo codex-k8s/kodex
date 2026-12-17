@@ -108,13 +108,45 @@ func (client *runtimeWorkClientStub) ReportExecutionProgress(_ context.Context, 
 	return &controlplanev1.ReportExecutionProgressResponse{}, nil
 }
 
-// CompleteExecution stores an independent protobuf copy before applying the failure callback with the one-based attempt number.
-// Failed calls remain in the request count; a successful empty response does not mutate a real owner execution.
-// CompleteExecution сохраняет независимую копию protobuf до вызова функции ошибки с номером попытки, начиная с единицы.
-// Неуспешные вызовы остаются в счётчике запросов; пустой успешный ответ не меняет настоящее выполнение владельца.
-func (client *runtimeWorkClientStub) CompleteExecution(_ context.Context, request *controlplanev1.CompleteExecutionRequest, _ ...grpc.CallOption) (*controlplanev1.CompleteExecutionResponse, error) {
+// CompleteExecution opens an independent fake stream for each controller failure attempt.
+// CompleteExecution открывает отдельный тестовый поток для каждой доставки ошибки контроллера.
+func (client *runtimeWorkClientStub) CompleteExecution(_ context.Context, _ ...grpc.CallOption) (controlplanev1.RuntimeWorkService_CompleteExecutionClient, error) {
+	return &failureCompletionStream{client: client}, nil
+}
+
+// failureCompletionStream admits only one fileless failure manifest followed by a true commit.
+// failureCompletionStream допускает только один манифест ошибки без файлов и явную фиксацию.
+type failureCompletionStream struct {
+	grpc.ClientStream
+	client    *runtimeWorkClientStub
+	manifest  *controlplanev1.CompleteExecutionRequest
+	committed bool
+}
+
+// Send snapshots the manifest and rejects unexpected chunks and repeated frames.
+// Send сохраняет манифест и отвергает неожиданные части файлов и повторные кадры.
+func (stream *failureCompletionStream) Send(frame *controlplanev1.CompletionFrame) error {
+	if manifest := frame.GetManifest(); stream.manifest == nil && manifest != nil && !manifest.Success && len(manifest.Artifacts) == 0 {
+		stream.manifest = proto.Clone(manifest).(*controlplanev1.CompleteExecutionRequest)
+		return nil
+	}
+	if stream.manifest == nil || stream.committed || !frame.GetCommit() {
+		return status.Error(codes.InvalidArgument, "unexpected failure completion frame")
+	}
+	stream.committed = true
+	return nil
+}
+
+// CloseAndRecv records only a complete stream and applies the synthetic owner outcome once.
+// CloseAndRecv учитывает только полный поток и однократно применяет тестовый ответ владельца.
+func (stream *failureCompletionStream) CloseAndRecv() (*controlplanev1.CompleteExecutionResponse, error) {
+	if !stream.committed {
+		return nil, status.Error(codes.InvalidArgument, "failure completion commit required")
+	}
+	stream.committed = false
+	client := stream.client
 	client.mu.Lock()
-	client.requests = append(client.requests, proto.Clone(request).(*controlplanev1.CompleteExecutionRequest))
+	client.requests = append(client.requests, stream.manifest)
 	attempt := len(client.requests)
 	client.mu.Unlock()
 	if client.complete != nil {
@@ -122,7 +154,7 @@ func (client *runtimeWorkClientStub) CompleteExecution(_ context.Context, reques
 			return nil, err
 		}
 	}
-	return &controlplanev1.CompleteExecutionResponse{}, nil
+	return &controlplanev1.CompleteExecutionResponse{Run: &controlplanev1.Run{}, Graph: &controlplanev1.RunGraph{}}, nil
 }
 
 // count returns the number of recorded completion attempts while holding the request mutex, including failed deliveries.

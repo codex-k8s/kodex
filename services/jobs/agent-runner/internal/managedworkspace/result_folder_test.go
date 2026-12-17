@@ -43,7 +43,11 @@ func TestStageFolder(t *testing.T) {
 	}
 	for i, name := range []string{"A", "B"} {
 		file := snapshot.files[i]
-		if file.FileName != "report.pdf" || file.FolderPath != "Итог #1/"+name || string(file.Content) != name+"\x00\xff" {
+		var result bytes.Buffer
+		if digest, err := copyResult(t.Context(), &result, file); err != nil || digest != file.SHA256 {
+			t.Fatal("failed to reopen result", err)
+		}
+		if file.FileName != "report.pdf" || file.FolderPath != "Итог #1/"+name || result.String() != name+"\x00\xff" {
 			t.Fatal("changed original")
 		}
 	}
@@ -103,7 +107,7 @@ func TestStageFolderBeyondLegacyLimits(t *testing.T) {
 // Последний файл может исчерпать объём подготовки, но две позиции должны остаться под текст и квитанцию.
 func TestOutboxReservesCompletionSlots(t *testing.T) {
 	store := fileStoreFixture(t)
-	staged := outboxUsage{count: int64(runtimecontract.MaximumCompletionFiles) - 3, bytes: runtimecontract.MaximumCompletionBytes - 2}
+	staged := outboxUsage{count: int64(runtimecontract.MaximumCompletionFiles) - 3, bytes: runtimecontract.MaximumCompletionTotalBytes - 2}
 	if !store.fitsOutbox(staged, 1, 2) {
 		t.Fatal("last user file rejected")
 	}
@@ -138,7 +142,7 @@ func TestStageFolderRefusal(t *testing.T) {
 			case "blank":
 				err = os.WriteFile(other, nil, 0o660)
 			case "quota":
-				store.input.WorkspacePolicy.MaximumWritableBytes = 10
+				store.input.WorkspacePolicy, err = runtimecontract.RuntimeWorkspacePolicyWithLimits(&runtimecontract.RuntimeWorkspaceLimits{MaxBytes: 10, MaxFiles: 100})
 			case "no explanation":
 				explanation = " "
 			}
@@ -305,5 +309,101 @@ func TestOutboxEditLimits(t *testing.T) {
 	}
 	if _, err := store.write(t.Context(), "outbox/c.md", "c", "ABSENT"); err == nil {
 		t.Fatal("excess count accepted")
+	}
+}
+
+// TestStageLargeSourceStreamsOriginal verifies single-file and directory publication independently
+// of inline text reads and checks the workspace budget includes both copies.
+// TestStageLargeSourceStreamsOriginal проверяет выдачу файла и каталога независимо от чтения текста
+// и учитывает в квоте рабочей области обе копии.
+func TestStageLargeSourceStreamsOriginal(t *testing.T) {
+	for _, folder := range []bool{false, true} {
+		t.Run(strconv.FormatBool(folder), func(t *testing.T) {
+			store := fileStoreFixture(t)
+			const size = 17<<20 + 37
+			name := "batch/data.bin"
+			original := filepath.Join(store.root, "work", name)
+			if os.Mkdir(filepath.Dir(original), 0o770) != nil || os.WriteFile(original, []byte("original"), 0o660) != nil || os.Truncate(original, size) != nil {
+				t.Fatal("setup failed")
+			}
+			target := "copy.bin"
+			if folder {
+				name = "batch"
+				target = "copy"
+			}
+			stage := func() (string, error) {
+				return store.stageResult(t.Context(), "work/"+name, "outbox/"+target, "ABSENT", "Отчёт")
+			}
+			setLimit := func(n int64) {
+				policy, err := runtimecontract.RuntimeWorkspacePolicyWithLimits(&runtimecontract.RuntimeWorkspaceLimits{MaxBytes: n, MaxFiles: 100})
+				if err != nil {
+					t.Fatal(err)
+				}
+				store.input.WorkspacePolicy = policy
+			}
+			setLimit(2*size - 1)
+			if _, err := stage(); err == nil {
+				t.Fatal("staging ignored workspace capacity")
+			}
+			setLimit(2 * size)
+			if _, err := stage(); err != nil {
+				t.Fatal(err)
+			}
+			destination := filepath.Join(store.root, ".kodex", "outbox", target)
+			if folder {
+				destination = filepath.Join(destination, "data.bin")
+			}
+			if err := os.WriteFile(original, []byte("changed"), 0o660); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.Open(destination)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer got.Close()
+			var head [8]byte
+			info, err := got.Stat()
+			if err != nil || info.Size() != size || info.Mode().Perm() != 0o640 {
+				t.Fatal("invalid copy")
+			}
+			if _, err := got.ReadAt(head[:], 0); err != nil || string(head[:]) != "original" {
+				t.Fatal("staged copy changed")
+			}
+		})
+	}
+}
+
+// TestPublishedFolderPinsAncestors detects a renamed directory even if the same original inode reappears.
+// TestPublishedFolderPinsAncestors выявляет переименование каталога даже при возврате исходного inode.
+func TestPublishedFolderPinsAncestors(t *testing.T) {
+	store := fileStoreFixture(t)
+	root := filepath.Join(store.root, ".kodex", "outbox")
+	dir := filepath.Join(root, "batch")
+	if os.Mkdir(dir, 0o750) != nil || unix.Chmod(dir, 0o2750) != nil || os.WriteFile(filepath.Join(dir, "data"), []byte("data"), 0o640) != nil || unix.Chmod(filepath.Join(dir, "data"), 0o640) != nil {
+		t.Fatal("setup failed")
+	}
+	outbox, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outbox.Close()
+	snapshot := resultSnapshot{remaining: 4, maximum: 1, published: true, pins: make(map[string]unix.Stat_t)}
+	if err := store.snapshotDirectory(t.Context(), int(outbox.Fd()), "batch", "batch", &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	source := snapshot.files[0]
+	stream, err := source.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.Rename(dir, dir+"-moved") != nil || os.Mkdir(dir, 0o750) != nil || os.Rename(filepath.Join(dir+"-moved", "data"), filepath.Join(dir, "data")) != nil {
+		t.Fatal("replacement failed")
+	}
+	if stream.Close() == nil {
+		t.Fatal("late replacement accepted")
+	}
+	if replay, err := source.Open(); err == nil {
+		replay.Close()
+		t.Fatal("replaced directory accepted on replay")
 	}
 }

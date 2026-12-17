@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -82,7 +81,7 @@ func checkCancelledWorkspaceDiagnostic(t *testing.T, store bool) {
 				t.Error("diagnostic did not precede completion or changed on failed write")
 			}
 			var payload runtimecontract.RunnerCompletionRequest
-			if json.NewDecoder(request.Body).Decode(&payload) != nil || payload.Validate() != nil || payload.Success || payload.SafeErrorCode != "RUNTIME_UNAVAILABLE" || payload.Usage != usage || len(payload.Artifacts) != 0 {
+			if readTestCompletion(request.Body, &payload) != nil || payload.Validate() != nil || payload.Success || payload.SafeErrorCode != "RUNTIME_UNAVAILABLE" || payload.Usage != usage || len(payload.Artifacts) != 0 {
 				t.Error("cancelled executor failure changed measured completion or published an artifact")
 			}
 			completed++

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -1100,14 +1099,18 @@ func writeWorkspaceFile(root, relative string, payload []byte) error {
 // collectArtifacts включает каждый допустимый файл или отклоняет весь результат.
 // Общий предел передачи проверяется до чтения байтов без молчаливого усечения.
 func collectArtifacts(ctx context.Context, input model.Input, markdown string) ([]runtimecontract.RunnerArtifact, error) {
-	artifacts := []runtimecontract.RunnerArtifact{artifact("result.md", "text/markdown", []byte(markdown))}
+	artifacts := []runtimecontract.RunnerArtifact{summaryArtifact(markdown)}
 	directory, err := workspacepolicy.OpenOutbox(input.WorkspaceRoot)
 	if err != nil {
 		return nil, denyCompletionArtifact(err)
 	}
 	defer directory.Close()
-	entries, err := directory.ReadDir(-1)
-	if err != nil {
+	var before, after unix.Stat_t
+	if err := unix.Fstat(int(directory.Fd()), &before); err != nil {
+		return nil, denyCompletionArtifact(err)
+	}
+	entries, err := directory.ReadDir(runtimecontract.MaximumCompletionFiles + 1)
+	if err != nil && !errors.Is(err, io.EOF) || len(entries) > runtimecontract.MaximumCompletionFiles {
 		return nil, denyCompletionArtifact(err)
 	}
 	sort.Slice(entries, func(i, j int) bool {
@@ -1119,7 +1122,7 @@ func collectArtifacts(ctx context.Context, input model.Input, markdown string) (
 		}
 		return entries[i].Name() < entries[j].Name()
 	})
-	remaining := int64(runtimecontract.MaximumCompletionBytes - len(markdown))
+	remaining := int64(runtimecontract.MaximumCompletionTotalBytes - len(markdown))
 	for _, entry := range entries {
 		name := entry.Name()
 		if ctx.Err() != nil || managedworkspace.TemporaryResult(name) {
@@ -1134,7 +1137,7 @@ func collectArtifacts(ctx context.Context, input model.Input, markdown string) (
 				return nil, denyCompletionArtifact(nil)
 			}
 			for _, file := range files {
-				remaining -= int64(len(file.Content))
+				remaining -= file.SizeBytes
 			}
 			artifacts = append(artifacts, files...)
 			continue
@@ -1142,41 +1145,15 @@ func collectArtifacts(ctx context.Context, input model.Input, markdown string) (
 		if safeFileName(name) != name || len(artifacts) >= runtimecontract.MaximumCompletionFiles {
 			return nil, denyCompletionArtifact(nil)
 		}
-		descriptor, err := unix.Openat2(int(directory.Fd()), name, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
+		file, err := managedworkspace.CollectResultFile(ctx, input, int(directory.Fd()), name, remaining)
 		if err != nil {
 			return nil, denyCompletionArtifact(err)
 		}
-		file := os.NewFile(uintptr(descriptor), "runtime-artifact")
-		if file == nil {
-			_ = unix.Close(descriptor)
-			return nil, denyCompletionArtifact(nil)
-		}
-		info, statErr := file.Stat()
-		if statErr != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > remaining {
-			file.Close()
-			return nil, denyCompletionArtifact(nil)
-		}
-		remaining -= info.Size()
-		metadata, ok := info.Sys().(*syscall.Stat_t)
-		trustedProvenance := name == "workspace-write-result.json" && metadata != nil && metadata.Mode&0o7777 == 0o600
-		if !ok || metadata.Nlink != 1 || runtimecontract.RuntimeWorkspaceToolsAvailable(input) &&
-			(metadata.Uid != 10001 || metadata.Gid != 29000 || metadata.Mode&0o7777 != 0o640 && !trustedProvenance) {
-			file.Close()
-			return nil, denyCompletionArtifact(nil)
-		}
-		raw, readErr := io.ReadAll(io.LimitReader(file, info.Size()+1))
-		var after unix.Stat_t
-		statErr = unix.Fstatat(int(directory.Fd()), name, &after, unix.AT_SYMLINK_NOFOLLOW)
-		closeErr := file.Close()
-		if readErr != nil || closeErr != nil || int64(len(raw)) != info.Size() || ctx.Err() != nil || statErr != nil ||
-			metadata.Dev != after.Dev || metadata.Ino != after.Ino || metadata.Ctim.Sec != after.Ctim.Sec || metadata.Ctim.Nsec != after.Ctim.Nsec {
-			return nil, denyCompletionArtifact(errors.Join(readErr, closeErr))
-		}
-		mediaType := mime.TypeByExtension(filepath.Ext(name))
-		if mediaType == "" {
-			mediaType = "application/octet-stream"
-		}
-		artifacts = append(artifacts, artifact(name, mediaType, raw))
+		remaining -= file.SizeBytes
+		artifacts = append(artifacts, file)
+	}
+	if err := unix.Fstat(int(directory.Fd()), &after); err != nil || before.Ctim != after.Ctim || before.Mtim != after.Mtim || before.Nlink != after.Nlink {
+		return nil, denyCompletionArtifact(err)
 	}
 	if err := input.EnvironmentPolicy.Resources.WorkspaceLimits.ValidateResults(artifacts); err != nil {
 		return nil, denyCompletionArtifact(err)
@@ -1184,11 +1161,11 @@ func collectArtifacts(ctx context.Context, input model.Input, markdown string) (
 	return artifacts, nil
 }
 
-// artifact computes the content SHA-256 and pairs it with name/media type while retaining the supplied byte slice rather than copying it; callers own content immutability until serialization.
-// artifact вычисляет SHA-256 содержимого и связывает его с name/media type, сохраняя исходный срез без копирования; вызывающий отвечает за immutable content до сериализации.
-func artifact(name, mediaType string, content []byte) runtimecontract.RunnerArtifact {
-	digest := sha256.Sum256(content)
-	return runtimecontract.RunnerArtifact{FileName: name, MediaType: mediaType, SHA256: hex.EncodeToString(digest[:]), Content: content}
+// summaryArtifact exposes the immutable final message without creating another file in the outbox.
+// summaryArtifact передаёт неизменяемый итоговый текст без создания дополнительного файла в outbox.
+func summaryArtifact(markdown string) runtimecontract.RunnerArtifact {
+	digest := sha256.Sum256([]byte(markdown))
+	return runtimecontract.RunnerArtifact{FileName: "result.md", MediaType: "text/markdown", SHA256: hex.EncodeToString(digest[:]), SizeBytes: int64(len(markdown)), Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(markdown)), nil }}
 }
 
 // safeFileName accepts only a nonempty single filename up to 255 bytes without separators, NUL or line breaks and rejects dot names; it returns the original spelling without normalization.

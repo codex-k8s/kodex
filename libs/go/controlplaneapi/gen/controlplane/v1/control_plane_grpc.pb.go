@@ -14213,7 +14213,7 @@ type RuntimeWorkServiceClient interface {
 	RecordSessionDelivery(ctx context.Context, in *RecordSessionDeliveryRequest, opts ...grpc.CallOption) (*RecordSessionDeliveryResponse, error)
 	ReportExecutionProgress(ctx context.Context, in *ReportExecutionProgressRequest, opts ...grpc.CallOption) (*ReportExecutionProgressResponse, error)
 	CommitProviderCredentialRefresh(ctx context.Context, in *CommitProviderCredentialRefreshRequest, opts ...grpc.CallOption) (*CommitProviderCredentialRefreshResponse, error)
-	CompleteExecution(ctx context.Context, in *CompleteExecutionRequest, opts ...grpc.CallOption) (*CompleteExecutionResponse, error)
+	CompleteExecution(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[CompletionFrame, CompleteExecutionResponse], error)
 	// Сохраняет только exact writer BIND либо past quiescence fact. Terminal ACK
 	// не создаёт grant, RuntimeRevision, run transition или новую generation.
 	ObserveWorkspace(ctx context.Context, in *ObserveWorkspaceRequest, opts ...grpc.CallOption) (*ObserveWorkspaceResponse, error)
@@ -14468,15 +14468,18 @@ func (c *runtimeWorkServiceClient) CommitProviderCredentialRefresh(ctx context.C
 	return out, nil
 }
 
-func (c *runtimeWorkServiceClient) CompleteExecution(ctx context.Context, in *CompleteExecutionRequest, opts ...grpc.CallOption) (*CompleteExecutionResponse, error) {
+func (c *runtimeWorkServiceClient) CompleteExecution(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[CompletionFrame, CompleteExecutionResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(CompleteExecutionResponse)
-	err := c.cc.Invoke(ctx, RuntimeWorkService_CompleteExecution_FullMethodName, in, out, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &RuntimeWorkService_ServiceDesc.Streams[1], RuntimeWorkService_CompleteExecution_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	x := &grpc.GenericClientStream[CompletionFrame, CompleteExecutionResponse]{ClientStream: stream}
+	return x, nil
 }
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type RuntimeWorkService_CompleteExecutionClient = grpc.ClientStreamingClient[CompletionFrame, CompleteExecutionResponse]
 
 func (c *runtimeWorkServiceClient) ObserveWorkspace(ctx context.Context, in *ObserveWorkspaceRequest, opts ...grpc.CallOption) (*ObserveWorkspaceResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -14748,7 +14751,7 @@ type RuntimeWorkServiceServer interface {
 	RecordSessionDelivery(context.Context, *RecordSessionDeliveryRequest) (*RecordSessionDeliveryResponse, error)
 	ReportExecutionProgress(context.Context, *ReportExecutionProgressRequest) (*ReportExecutionProgressResponse, error)
 	CommitProviderCredentialRefresh(context.Context, *CommitProviderCredentialRefreshRequest) (*CommitProviderCredentialRefreshResponse, error)
-	CompleteExecution(context.Context, *CompleteExecutionRequest) (*CompleteExecutionResponse, error)
+	CompleteExecution(grpc.ClientStreamingServer[CompletionFrame, CompleteExecutionResponse]) error
 	// Сохраняет только exact writer BIND либо past quiescence fact. Terminal ACK
 	// не создаёт grant, RuntimeRevision, run transition или новую generation.
 	ObserveWorkspace(context.Context, *ObserveWorkspaceRequest) (*ObserveWorkspaceResponse, error)
@@ -14854,8 +14857,8 @@ func (UnimplementedRuntimeWorkServiceServer) ReportExecutionProgress(context.Con
 func (UnimplementedRuntimeWorkServiceServer) CommitProviderCredentialRefresh(context.Context, *CommitProviderCredentialRefreshRequest) (*CommitProviderCredentialRefreshResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CommitProviderCredentialRefresh not implemented")
 }
-func (UnimplementedRuntimeWorkServiceServer) CompleteExecution(context.Context, *CompleteExecutionRequest) (*CompleteExecutionResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method CompleteExecution not implemented")
+func (UnimplementedRuntimeWorkServiceServer) CompleteExecution(grpc.ClientStreamingServer[CompletionFrame, CompleteExecutionResponse]) error {
+	return status.Error(codes.Unimplemented, "method CompleteExecution not implemented")
 }
 func (UnimplementedRuntimeWorkServiceServer) ObserveWorkspace(context.Context, *ObserveWorkspaceRequest) (*ObserveWorkspaceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ObserveWorkspace not implemented")
@@ -15303,23 +15306,12 @@ func _RuntimeWorkService_CommitProviderCredentialRefresh_Handler(srv interface{}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _RuntimeWorkService_CompleteExecution_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(CompleteExecutionRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(RuntimeWorkServiceServer).CompleteExecution(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: RuntimeWorkService_CompleteExecution_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(RuntimeWorkServiceServer).CompleteExecution(ctx, req.(*CompleteExecutionRequest))
-	}
-	return interceptor(ctx, in, info, handler)
+func _RuntimeWorkService_CompleteExecution_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(RuntimeWorkServiceServer).CompleteExecution(&grpc.GenericServerStream[CompletionFrame, CompleteExecutionResponse]{ServerStream: stream})
 }
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type RuntimeWorkService_CompleteExecutionServer = grpc.ClientStreamingServer[CompletionFrame, CompleteExecutionResponse]
 
 func _RuntimeWorkService_ObserveWorkspace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ObserveWorkspaceRequest)
@@ -15837,10 +15829,6 @@ var RuntimeWorkService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _RuntimeWorkService_CommitProviderCredentialRefresh_Handler,
 		},
 		{
-			MethodName: "CompleteExecution",
-			Handler:    _RuntimeWorkService_CompleteExecution_Handler,
-		},
-		{
 			MethodName: "ObserveWorkspace",
 			Handler:    _RuntimeWorkService_ObserveWorkspace_Handler,
 		},
@@ -15942,6 +15930,11 @@ var RuntimeWorkService_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "StreamExecutionArtifact",
 			Handler:       _RuntimeWorkService_StreamExecutionArtifact_Handler,
 			ServerStreams: true,
+		},
+		{
+			StreamName:    "CompleteExecution",
+			Handler:       _RuntimeWorkService_CompleteExecution_Handler,
+			ClientStreams: true,
 		},
 	},
 	Metadata: "controlplane/v1/control_plane.proto",

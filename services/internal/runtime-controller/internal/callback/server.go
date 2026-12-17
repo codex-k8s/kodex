@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -47,11 +48,6 @@ const (
 	// toolProjectionUnavailable обозначает, что безопасный результат вызова недоступен.
 	toolProjectionUnavailable = "TOOL_UNAVAILABLE"
 
-	// maximumRequestBytes is the general completion-body reader budget; field and
-	// artifact bounds are validated separately rather than implied by this number.
-	// maximumRequestBytes задаёт общий бюджет чтения completion body; ограничения
-	// полей и артефактов проверяются отдельно и не следуют из одного этого числа.
-	maximumRequestBytes = runtimecontract.MaximumCompletionWireBytes
 	// maximumProviderCredentialRefreshRequestBytes allows Base64 expansion of the
 	// bounded auth blob plus JSON overhead; decoded auth limits remain separate.
 	// maximumProviderCredentialRefreshRequestBytes учитывает расширение ограниченного
@@ -226,6 +222,7 @@ type Server struct {
 	logger      *slog.Logger
 	http        *http.Server
 	spool       *artifactSpool
+	completions atomic.Int32
 }
 
 // New validates required collaborators and timeout bounds, constructs the
@@ -252,7 +249,7 @@ func New(config Config, manager *workload.Manager, control *controlplaneclient.C
 	server := &Server{config: config, manager: manager, control: control, coordinator: coordinator, logger: logger, spool: spool}
 	server.http = &http.Server{Addr: config.Listen, Handler: http.HandlerFunc(server.route), TLSConfig: tlsConfig,
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 30 * time.Second,
-		WriteTimeout: max(2*config.FileTransferTimeout+10*time.Second, time.Duration(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds+10)*time.Second),
+		WriteTimeout: max(runtimecontract.CompletionStreamTimeout+10*time.Second, 2*config.FileTransferTimeout+10*time.Second, time.Duration(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds+10)*time.Second),
 		IdleTimeout:  60 * time.Second, MaxHeaderBytes: 16 << 10}
 	return server, nil
 }
@@ -686,63 +683,6 @@ func (server *Server) progress(writer http.ResponseWriter, request *http.Request
 		return
 	}
 	writer.WriteHeader(http.StatusNoContent)
-}
-
-// complete verifies the execution binding and calls the owner under an independent deadline.
-// A matching receipt returns success. Reuse with a different intent returns a conflict
-// without signaling completion or deleting the workload. Flush 204 before accepted cleanup.
-// complete сверяет привязку исполнения и вызывает владельца с независимым сроком.
-// Совпавшая квитанция даёт успех. Повтор ключа с другим намерением возвращает конфликт
-// без сигнала завершения и удаления ресурсов. Ответ 204 отправляется до разрешённой очистки.
-func (server *Server) complete(writer http.ResponseWriter, request *http.Request, leaseRef string) {
-	input, ok := server.authorize(request, leaseRef)
-	if !ok {
-		http.NotFound(writer, request)
-		return
-	}
-	var payload runtimecontract.RunnerCompletionRequest
-	// Порядок и predicates прежнего short-circuit guard сохраняются.
-	rejectionReason := ""
-	if decode(request, &payload, maximumRequestBytes) != nil {
-		rejectionReason = completionDecodeReason
-	} else if payload.Validate() != nil || input.EnvironmentPolicy.Resources.WorkspaceLimits.ValidateResults(payload.Artifacts) != nil {
-		rejectionReason = completionValidateReason
-	} else if payload.RuntimeRevisionDigest != input.RuntimeRevisionDigest || payload.Attempt != input.Attempt {
-		rejectionReason = completionProvenanceReason
-	} else if payload.ProviderDiagnostic != nil && !payload.ProviderDiagnostic.Matches(input) {
-		rejectionReason = completionProviderDiagnosticReason
-	} else if input.Provider == "opencode" && payload.Success && payload.NativeSession == nil || payload.NativeSession != nil && payload.NativeSession.ValidateCompletion(input) != nil {
-		rejectionReason = completionProvenanceReason
-	}
-	if rejectionReason != "" {
-		server.logCompletionRejection(request.Context(), input, completionPayloadStage, rejectionReason, codes.InvalidArgument)
-		http.Error(writer, "invalid runtime completion", http.StatusBadRequest)
-		return
-	}
-	artifacts := make([]*controlplanev1.CompletedArtifactInput, 0, len(payload.Artifacts))
-	for _, artifact := range payload.Artifacts {
-		artifacts = append(artifacts, &controlplanev1.CompletedArtifactInput{FolderPath: artifact.FolderPath, FileName: artifact.FileName, MediaType: artifact.MediaType, SizeBytes: int64(len(artifact.Content)), Content: artifact.Content, Sha256: artifact.SHA256})
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), server.config.RequestTimeout)
-	defer cancel()
-	usage := &controlplanev1.TokenUsage{Completeness: controlplanev1.UsageCompleteness(payload.Usage.Completeness), TotalTokens: payload.Usage.TotalTokens, InputTokens: payload.Usage.InputTokens, CachedInputTokens: payload.Usage.CachedInputTokens, CacheWriteInputTokens: payload.Usage.CacheWriteInputTokens, OutputTokens: payload.Usage.OutputTokens, ReasoningOutputTokens: payload.Usage.ReasoningOutputTokens, ModelContextWindow: payload.Usage.ModelContextWindow}
-	_, err := server.control.Runtime.CompleteExecution(ctx, &controlplanev1.CompleteExecutionRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: stableKey(input.LeaseRef, "complete")}, LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, Success: payload.Success, ResultSummary: payload.ResultSummary, SafeErrorCode: payload.SafeErrorCode, Artifacts: artifacts, Usage: usage, NativeSession: nativeCompletionProto(payload.NativeSession)})
-	if err != nil {
-		server.logCompletionRejection(ctx, input, completionOwnerRPCStage, completionRPCRejectedReason, status.Code(err))
-		writeControlError(writer, err)
-		return
-	}
-	server.logCommittedProviderDiagnostic(ctx, input, payload, err)
-	server.coordinator.Complete(input.LeaseRef)
-	writer.WriteHeader(http.StatusNoContent)
-	// Ответ о durable commit отправляется до удаления вызывающего Pod;
-	// cleanup остаётся частью handler, которого дожидается HTTP shutdown.
-	_ = http.NewResponseController(writer).Flush()
-	cleanup, cleanupCancel := context.WithTimeout(context.WithoutCancel(request.Context()), 10*time.Second)
-	defer cleanupCancel()
-	if cleanupErr := server.manager.DeleteTurn(cleanup, input.LeaseRef); cleanupErr != nil {
-		server.logger.ErrorContext(cleanup, "runtime resource cleanup failed", "error_class", "kubernetes")
-	}
 }
 
 // mcpRequest stores the JSON-RPC envelope and raw ID/params for route-specific

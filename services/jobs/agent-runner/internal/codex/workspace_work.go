@@ -128,12 +128,14 @@ explanation="Сводка продаж и исходные таблицы по �
 Иерархия и оригинальные байты сохраняются. Проверь STAGED и staged_path.
 Это подтверждение локальной подготовки. Платформа публикует результат при успешном
 завершении хода. Объясни пользователю в итоговом ответе, что подготовил и для чего.
-Не передавай файлы нулевого размера. Общий предел передачи с ответом %d байт.
+Не передавай файлы нулевого размера. Предел передачи одного файла %d байт,
+всего с ответом и квитанцией %d байт. Учитывай также ограничения окружения
+и место для отдельной копии в outbox.
 Не оставляй там пустые логи, checkout, кэши или ссылки. Не создавай служебные
 result.md и workspace-write-result.json: их назначает платформа.
 Сохрани итог работы разрешённым способом до очистки своих scratch
 файлов; Git commit/push и фактическая публикация — разные подтверждения.
-`, input.WorkspacePolicy.MaximumWritableBytes, input.WorkspacePolicy.MaximumFileCount, maximumPublishedArtifactBytes)
+`, input.WorkspacePolicy.MaximumWritableBytes, input.WorkspacePolicy.MaximumFileCount, maximumPublishedArtifactBytes, runtimecontract.MaximumCompletionTotalBytes)
 }
 
 // workingDirectory joins the supplied root with the canonical working-root basename;

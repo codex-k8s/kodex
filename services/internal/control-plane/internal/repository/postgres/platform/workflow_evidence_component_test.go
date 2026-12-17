@@ -73,10 +73,10 @@ func (fixture *workflowEvidenceNativeFixture) claim(agent string) map[string]any
 // mutation of prepared artifact buffers cannot silently change the replay's intent.
 // complete повторяет независимо decoded original bytes и сравнивает authoritative owner graph;
 // mutation prepared artifact buffers не меняет replay intent молча.
-func (fixture *workflowEvidenceNativeFixture) complete(lease map[string]any, summary string, artifacts ...command.CompletedArtifact) command.Result {
+func (fixture *workflowEvidenceNativeFixture) complete(lease map[string]any, summary string, artifacts ...completionFileFixture) command.Result {
 	f := fixture.f
 	f.t.Helper()
-	payload := command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: summary, Artifacts: artifacts}
+	payload := withCompletionFiles(command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: summary}, artifacts)
 	intent, err := json.Marshal(payload)
 	if err != nil {
 		f.t.Fatal("encode immutable evidence completion")
@@ -86,6 +86,7 @@ func (fixture *workflowEvidenceNativeFixture) complete(lease map[string]any, sum
 		if json.Unmarshal(intent, &value) != nil {
 			f.t.Fatal("decode immutable evidence completion")
 		}
+		value.Stream = payload.Stream
 		return value
 	}
 	key := fixture.key("complete")

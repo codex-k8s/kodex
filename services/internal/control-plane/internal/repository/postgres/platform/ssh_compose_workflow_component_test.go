@@ -136,7 +136,7 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		t.Helper()
 		payload := command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: declaration}
 		if artifact {
-			payload.Artifacts = []command.CompletedArtifact{workflowCaptureProgressArtifact("report.md", []byte("Exact native SSH owner receipt.\n"))}
+			payload = withCompletionFiles(payload, []completionFileFixture{workflowCaptureProgressArtifact("report.md", []byte("Exact native SSH owner receipt.\n"))})
 		}
 		f.execute(command.CompleteExecution, key, nil, payload)
 	}

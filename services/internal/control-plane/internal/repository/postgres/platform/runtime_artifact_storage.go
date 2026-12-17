@@ -1,11 +1,8 @@
 package platform
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	_ "embed"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -46,15 +43,42 @@ func (repository *Repository) prepareCommandObjects(ctx context.Context, scope s
 		return nil, nil
 	}
 	payload, ok := input.Payload.(command.CompleteExecutionInput)
-	if !ok || len(payload.Artifacts) == 0 {
+	if !ok {
+		return nil, errs.ErrInvalid
+	}
+	if len(payload.Artifacts) == 0 {
+		if payload.Stream != nil {
+			return nil, payload.Stream.Finish()
+		}
 		return nil, nil
 	}
+	files, err := completionManifest(payload)
+	if err != nil {
+		return nil, err
+	}
+	lease, err := repository.admitCompletion(ctx, scope, *input, payload, files)
+	if err != nil {
+		return nil, err
+	}
+	prepared, err := repository.receiveCompletion(ctx, scope, lease, &payload)
+	if err != nil {
+		return nil, err
+	}
+	input.Payload = payload
+	return prepared, nil
+}
+
+// admitCompletion releases all locks before the first file. A nil lease permits only validation
+// of a replay or stopped writer. The final owner transaction independently checks current rights.
+// admitCompletion снимает блокировки до первого файла. Пустая аренда разрешает только проверку
+// повтора или остановки писателя. Итоговая транзакция владельца заново проверяет текущие права.
+func (repository *Repository) admitCompletion(ctx context.Context, scope scope, input command.Command, payload command.CompleteExecutionInput, files []runtimecontract.RunnerArtifact) (map[string]any, error) {
 	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return nil, errs.ErrUnavailable
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err := repository.authorizeCommand(ctx, tx, scope, *input); err != nil {
+	if err := repository.authorizeCommand(ctx, tx, scope, input); err != nil {
 		return nil, err
 	}
 	if _, err := tx.Exec(ctx, queryCommandsExecuteLockIdempotencyScope, scope.organizationID, scope.actorID,
@@ -85,7 +109,7 @@ func (repository *Repository) prepareCommandObjects(ctx context.Context, scope s
 		if errors.Is(err, errs.ErrForbidden) && payload.NativeSession != nil && payload.NativeSession.Validate() == nil {
 			// A closed lease may still report its exact stopped-writer fact in the owner transaction.
 			// Закрытая lease может передать exact stopped-writer fact основной owner-транзакции.
-			return nil, validateUnpreparedCompletionArtifacts(payload.Artifacts)
+			return nil, nil
 		}
 		return nil, err
 	}
@@ -93,7 +117,7 @@ func (repository *Repository) prepareCommandObjects(ctx context.Context, scope s
 		if errors.Is(err, errs.ErrForbidden) && payload.NativeSession != nil && payload.NativeSession.Validate() == nil {
 			// Do not write S3 or rewrite the immutable intent; the owner rechecks denial and checkpoint CAS.
 			// Не записываем S3 и не меняем immutable intent; owner повторяет проверку отказа и checkpoint CAS.
-			return nil, validateUnpreparedCompletionArtifacts(payload.Artifacts)
+			return nil, nil
 		}
 		return nil, err
 	}
@@ -104,7 +128,7 @@ func (repository *Repository) prepareCommandObjects(ctx context.Context, scope s
 	if expired {
 		// Expiry будет committed основной owner-транзакцией. До неё нельзя
 		// публиковать новые objects; исходная валидация bytes сохраняется.
-		return nil, validateUnpreparedCompletionArtifacts(payload.Artifacts)
+		return nil, nil
 	}
 	var rawLimits []byte
 	if err := tx.QueryRow(ctx, runtimeArtifactLimitsSQL, scope.organizationID, lease["runtimeRevisionID"], lease["runID"], lease["nodeID"], lease["generation"]).Scan(&rawLimits); err != nil {
@@ -114,102 +138,13 @@ func (repository *Repository) prepareCommandObjects(ctx context.Context, scope s
 	if json.Unmarshal(rawLimits, &limits) != nil {
 		return nil, errs.ErrUnavailable
 	}
-	if len(payload.Artifacts) > runtimecontract.MaximumCompletionFiles {
-		return nil, errs.ErrInvalid
-	}
-	files := make([]runtimecontract.RunnerArtifact, len(payload.Artifacts))
-	for i, a := range payload.Artifacts {
-		files[i] = runtimecontract.RunnerArtifact{FolderPath: a.FolderPath, FileName: a.FileName, Content: a.Content}
-	}
-	if runtimecontract.ValidateResultTree(files, payload.Success, payload.ResultSummary) != nil || limits.ValidateResults(files) != nil {
+	if limits.ValidateResults(files) != nil {
 		return nil, errs.ErrInvalid
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, errs.ErrConflict
 	}
-
-	prepared := make([]objectstorage.Receipt, 0, len(payload.Artifacts))
-	var totalBytes int64
-	for index := range payload.Artifacts {
-		artifact := &payload.Artifacts[index]
-		if len(payload.Artifacts) > runtimecontract.MaximumCompletionFiles || artifact.Prepared != nil || artifact.FileName == "" ||
-			safeFileName(artifact.FileName) != artifact.FileName || artifact.SizeBytes != int64(len(artifact.Content)) ||
-			artifact.SizeBytes < 0 || artifact.SizeBytes > runtimecontract.MaximumCompletionBytes {
-			repository.cleanupPreparedObjects(ctx, prepared, false)
-			return nil, errs.ErrInvalid
-		}
-		totalBytes += artifact.SizeBytes
-		if totalBytes > runtimecontract.MaximumCompletionBytes {
-			repository.cleanupPreparedObjects(ctx, prepared, false)
-			return nil, errs.ErrInvalid
-		}
-		digest := sha256.Sum256(artifact.Content)
-		digestHex := hex.EncodeToString(digest[:])
-		if !strings.EqualFold(strings.TrimSpace(artifact.SHA256), digestHex) {
-			repository.cleanupPreparedObjects(ctx, prepared, false)
-			return nil, errs.ErrInvalid
-		}
-		verdict := artifactpolicy.InspectOutput(artifact.FileName, artifact.MediaType, artifact.Content)
-		if verdict.ScanState != artifactpolicy.ScanClean {
-			repository.cleanupPreparedObjects(ctx, prepared, false)
-			return nil, errs.ErrInvalid
-		}
-		ref, refErr := newRef("art")
-		if refErr != nil {
-			repository.cleanupPreparedObjects(ctx, prepared, false)
-			return nil, errs.ErrUnavailable
-		}
-		digestValue := "sha256:" + digestHex
-		scan, scanErr := repository.scanArtifact(ctx, bytes.NewReader(artifact.Content), digestValue, artifact.SizeBytes)
-		if scanErr != nil || scan.Infected {
-			repository.cleanupPreparedObjects(ctx, prepared, false)
-			if scanErr != nil {
-				return nil, scanErr
-			}
-			return nil, errs.ErrInvalid
-		}
-		key := artifactObjectKey(scope.organizationRef, scope.actorRef, stringMap(lease, "projectRef"), ref, digestValue)
-		receipt, putErr := repository.objects.Put(ctx, objectstorage.PutInput{
-			Key: key, MediaType: verdict.MediaType, Digest: digestValue,
-			SizeBytes: artifact.SizeBytes, Body: bytes.NewReader(artifact.Content),
-		})
-		if putErr != nil {
-			repository.cleanupPreparedObjects(ctx, prepared, false)
-			return nil, mapObjectStorageError(putErr)
-		}
-		prepared = append(prepared, receipt)
-		artifact.Prepared = &command.PreparedArtifact{
-			Ref: ref, ObjectKey: receipt.Key, ObjectVersion: receipt.VersionID,
-			ObjectETag: receipt.ETag, MediaType: verdict.MediaType,
-			Digest: receipt.Digest, SizeBytes: receipt.SizeBytes,
-			ScanState: artifactAdmissionState(verdict.ScanState, scan), PreviewState: verdict.PreviewState,
-			Antivirus: scan,
-		}
-		artifact.Content = nil
-	}
-	input.Payload = payload
-	return prepared, nil
-}
-
-// validateUnpreparedCompletionArtifacts preserves bounded shape, digest and local content checks
-// when terminal processing must not stage new objects; it neither scans externally nor grants publication.
-// validateUnpreparedCompletionArtifacts сохраняет проверки формы, размера, digest и локального содержимого,
-// когда terminal processing не должен создавать объекты; внешнее сканирование и публикация не разрешаются.
-func validateUnpreparedCompletionArtifacts(artifacts []command.CompletedArtifact) error {
-	var total int64
-	for _, artifact := range artifacts {
-		if len(artifacts) > runtimecontract.MaximumCompletionFiles || artifact.Prepared != nil || artifact.FileName == "" || safeFileName(artifact.FileName) != artifact.FileName ||
-			artifact.SizeBytes != int64(len(artifact.Content)) || artifact.SizeBytes < 0 || artifact.SizeBytes > runtimecontract.MaximumCompletionBytes {
-			return errs.ErrInvalid
-		}
-		total += artifact.SizeBytes
-		digest := sha256.Sum256(artifact.Content)
-		if total > runtimecontract.MaximumCompletionBytes || !strings.EqualFold(strings.TrimSpace(artifact.SHA256), hex.EncodeToString(digest[:])) ||
-			artifactpolicy.InspectOutput(artifact.FileName, artifact.MediaType, artifact.Content).ScanState != artifactpolicy.ScanClean {
-			return errs.ErrInvalid
-		}
-	}
-	return nil
+	return lease, nil
 }
 
 // requireRuntimeArtifactWrite requires the artifact capability in both current agent and pinned
@@ -302,16 +237,16 @@ func resultContainsPreparedObjects(result command.Result, prepared []objectstora
 	return true
 }
 
-// preparedArtifact requires a prepared descriptor without inline content and validates
+// preparedArtifact requires a prepared descriptor and validates
 // key/digest/size/media, admitted state and its matching real AV or explicit no-AV receipt. It returns a
 // descriptor copy or Invalid; object version/ETag and actual stored bytes are not independently
 // read or verified here.
-// preparedArtifact требует подготовленный дескриптор без inline-содержимого и проверяет
+// preparedArtifact требует подготовленный дескриптор и проверяет
 // key/digest/size/media, допущенное состояние и совпадающий реальный AV либо явный no-AV receipt. Возвращает копию
 // дескриптора либо Invalid; версия объекта, ETag и реальные байты здесь независимо не читаются и
 // не проверяются.
 func preparedArtifact(artifact command.CompletedArtifact) (command.PreparedArtifact, error) {
-	if artifact.Prepared == nil || artifact.Content != nil ||
+	if artifact.Prepared == nil ||
 		artifact.Prepared.Ref == "" || !objectstorage.ValidKey(artifact.Prepared.ObjectKey) ||
 		!objectstorage.ValidDigest(artifact.Prepared.Digest) || artifact.Prepared.SizeBytes != artifact.SizeBytes ||
 		artifact.Prepared.Digest != "sha256:"+strings.ToLower(strings.TrimSpace(artifact.SHA256)) ||

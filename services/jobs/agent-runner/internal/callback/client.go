@@ -117,12 +117,10 @@ func (client *Client) PublishedMessage(ctx context.Context, input model.Input, m
 		runtimecontract.RunnerProgressRequest{RuntimeRevisionDigest: input.RuntimeRevisionDigest, Message: &message})
 }
 
-// Complete validates terminal provenance, normalizes only the exact interrupted
-// wait diagnostic, then freezes one delivery body for bounded retries independent
-// of caller cancellation. Pod state cannot change the accepted completion intent.
-// Complete проверяет provenance завершения, нормализует только exact diagnostic
-// прерванного ожидания и фиксирует одно тело для ограниченных повторов независимо
-// от отмены caller. Состояние Pod не меняет принятый intent завершения.
+// Complete fixes terminal metadata before retries. Successful uploads obey cancellation.
+// Terminal diagnostics retain a bounded delivery window even after executor cancellation.
+// Complete закрепляет метаданные до повторов. Успешная выгрузка учитывает отмену.
+// Итоговая диагностика сохраняет ограниченное окно доставки после отмены исполнения.
 func (client *Client) Complete(ctx context.Context, input model.Input, payload runtimecontract.RunnerCompletionRequest) error {
 	if err := payload.Validate(); err != nil {
 		return errors.New("validate runtime completion: " + err.Error())
@@ -131,9 +129,7 @@ func (client *Client) Complete(ctx context.Context, input model.Input, payload r
 		return errors.New("validate runtime completion: provenance does not match RuntimeRevision")
 	}
 	payload = interruptedCompletion(input, payload)
-	delivery, cancel := context.WithTimeout(context.WithoutCancel(ctx), callbackDeliveryTimeout)
-	defer cancel()
-	return client.postRetriable(delivery, input, "/v1/executions/"+url.PathEscape(input.LeaseRef)+"/complete", payload)
+	return client.deliverCompletion(ctx, input, payload)
 }
 
 // RecordNativeToolCall validates the bounded native-tool projection before retrying its execution-scoped callback; raw command text is not a permitted substitute for safe parameters.
@@ -279,7 +275,21 @@ func (client *Client) postRetriable(ctx context.Context, input model.Input, path
 // postWithRetry проверяет пределы тела и расписания, кодирует один раз, очищает байты при выходе и повторно использует их в ограниченных попытках. Повторяются лишь транспортные ошибки и закрытый набор временных статусов; отмена прерывает задержку.
 func (client *Client) postWithRetry(ctx context.Context, input model.Input, path string, payload any, retryDelays []time.Duration) error {
 	raw, err := json.Marshal(payload)
-	if err != nil || len(raw) > runtimecontract.MaximumCompletionWireBytes || len(retryDelays) > callbackMaximumRetryDelays {
+	if err != nil || len(raw) > runtimecontract.MaximumCompletionWireBytes {
+		return errors.New("encode runtime callback request")
+	}
+	defer clear(raw)
+	endpoint := *client.base
+	endpoint.Path = path
+	return retryCallback(ctx, retryDelays, callbackAttemptTimeout, func(attempt context.Context) (bool, error) {
+		return client.postOnce(attempt, input, endpoint.String(), raw)
+	})
+}
+
+// retryCallback bounds the schedule and joins each attempt before another may start.
+// retryCallback ограничивает расписание и дожидается конца каждой попытки до начала следующей.
+func retryCallback(ctx context.Context, retryDelays []time.Duration, timeout time.Duration, send func(context.Context) (bool, error)) error {
+	if len(retryDelays) > callbackMaximumRetryDelays {
 		return errors.New("encode runtime callback request")
 	}
 	for _, delay := range retryDelays {
@@ -287,17 +297,14 @@ func (client *Client) postWithRetry(ctx context.Context, input model.Input, path
 			return errors.New("encode runtime callback request")
 		}
 	}
-	defer clear(raw)
-	endpoint := *client.base
-	endpoint.Path = path
 	var lastErr error
 	for attempt := 0; attempt <= len(retryDelays); attempt++ {
 		attemptContext := ctx
 		cancel := func() {}
 		if len(retryDelays) > 0 {
-			attemptContext, cancel = context.WithTimeout(ctx, callbackAttemptTimeout)
+			attemptContext, cancel = context.WithTimeout(ctx, timeout)
 		}
-		retry, postErr := client.postOnce(attemptContext, input, endpoint.String(), raw)
+		retry, postErr := send(attemptContext)
 		cancel()
 		if postErr == nil {
 			return nil

@@ -423,22 +423,28 @@ func officeMediaType(contentTypes []byte) string {
 	}
 }
 
-// InspectOutput admits opaque runner results for download only, subject to the separate
-// antivirus policy. It preserves quarantine and validation failures for recognized formats.
-// InspectOutput допускает двоичные результаты неизвестного формата только для скачивания
-// с отдельной проверкой антивируса. Карантин и отказы известных форматов сохраняются.
-func InspectOutput(name, declared string, body []byte) Verdict {
-	v := Inspect(name, declared, body)
-	if v.ScanState != ScanFailed || v.MediaType != "text/plain" || v.PreviewState != PreviewUnavailable {
-		return v
+// InspectOutputReader admits opaque downloads only after successful reads. Recognized formats
+// keep all parser and quarantine decisions, and the caller separately scans the complete file.
+// InspectOutputReader допускает двоичные результаты только для скачивания при успешном чтении.
+// Для известных форматов сохраняются решения проверки и карантина. Весь файл сканируется отдельно.
+func InspectOutputReader(name, declared string, reader Reader, size int64) (Verdict, error) {
+	v, err := InspectReader(name, declared, reader, size)
+	if err != nil || v.ScanState != ScanFailed || v.MediaType != "text/plain" || v.PreviewState != PreviewUnavailable {
+		return v, err
 	}
 	ext := strings.ToLower(filepath.Ext(name))
 	switch ext {
 	case ".txt", ".log", ".json", ".md", ".csv", ".markdown", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".ods", ".odt", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".zip", ".svg", ".html", ".htm", ".xhtml":
-		return v
+		return v, nil
 	}
-	if strings.HasPrefix(canonicalFallback(declared), "text/") || bytes.HasPrefix(body, []byte("PK")) {
-		return v
+	var prefix [2]byte
+	if size >= 2 {
+		if _, err := reader.ReadAt(prefix[:], 0); err != nil {
+			return Verdict{}, err
+		}
 	}
-	return Verdict{MediaType: "application/octet-stream", ScanState: ScanClean, PreviewState: PreviewUnavailable}
+	if strings.HasPrefix(canonicalFallback(declared), "text/") || string(prefix[:]) == "PK" {
+		return v, nil
+	}
+	return Verdict{MediaType: "application/octet-stream", ScanState: ScanClean, PreviewState: PreviewUnavailable}, nil
 }

@@ -184,7 +184,7 @@ func (store *completionTrackedStore) Put(ctx context.Context, input objectstorag
 // CompleteExecution transport mapping; trusted principal/lease authority is supplied separately.
 // completionPayloadFromWire независимо декодирует native protobuf bytes и повторяет существующий
 // transport mapping CompleteExecution; trusted principal/lease authority задаётся отдельно.
-func completionPayloadFromWire(t *testing.T, wire []byte) (value command.CompleteExecutionInput, key string) {
+func completionPayloadFromWire(t *testing.T, wire, body []byte) (value command.CompleteExecutionInput, key string) {
 	t.Helper()
 	var request controlplanev1.CompleteExecutionRequest
 	if proto.Unmarshal(wire, &request) != nil {
@@ -198,26 +198,27 @@ func completionPayloadFromWire(t *testing.T, wire []byte) (value command.Complet
 		value.NativeSession = &runtimecontract.NativeSessionCheckpoint{SessionID: n.GetSessionId(), Version: n.GetVersion(), Generation: n.GetGeneration(), RelativePath: n.GetRelativePath(), SHA256: n.GetSha256(), SizeBytes: n.GetSizeBytes(), WorkspaceRef: n.GetWorkspaceRef(), WorkspaceGeneration: n.GetWorkspaceGeneration()}
 	}
 	for _, artifact := range request.GetArtifacts() {
-		value.Artifacts = append(value.Artifacts, command.CompletedArtifact{FolderPath: artifact.GetFolderPath(), FileName: artifact.GetFileName(), MediaType: artifact.GetMediaType(), SizeBytes: artifact.GetSizeBytes(), SHA256: artifact.GetSha256(), Content: artifact.GetContent()})
+		value.Artifacts = append(value.Artifacts, command.CompletedArtifact{FolderPath: artifact.GetFolderPath(), FileName: artifact.GetFileName(), MediaType: artifact.GetMediaType(), SizeBytes: artifact.GetSizeBytes(), SHA256: artifact.GetSha256()})
 	}
+	value.Stream = &completionFixtureStream{bodies: [][]byte{append([]byte(nil), body...)}}
 	return value, request.GetMutation().GetIdempotencyKey()
 }
 
 // TestCompletionReceiptPayloadsIndependent prevents the old shared backing-array fixture defect.
 // TestCompletionReceiptPayloadsIndependent предотвращает старый fixture defect общего backing array.
 func TestCompletionReceiptPayloadsIndependent(t *testing.T) {
-	wire, err := proto.Marshal(&controlplanev1.CompleteExecutionRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: "same-key"}, Success: true, Artifacts: []*controlplanev1.CompletedArtifactInput{{FileName: "report.md", Content: []byte("immutable bytes")}}})
+	wire, err := proto.Marshal(&controlplanev1.CompleteExecutionRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: "same-key"}, Success: true, Artifacts: []*controlplanev1.CompletedArtifactInput{{FileName: "report.md", SizeBytes: 15}}})
 	if err != nil {
 		t.Fatal("encode native fixture")
 	}
-	a, keyA := completionPayloadFromWire(t, wire)
-	b, keyB := completionPayloadFromWire(t, wire)
-	if keyA != keyB || &a.Artifacts[0] == &b.Artifacts[0] || &a.Artifacts[0].Content[0] == &b.Artifacts[0].Content[0] {
+	a, keyA := completionPayloadFromWire(t, wire, []byte("immutable bytes"))
+	b, keyB := completionPayloadFromWire(t, wire, []byte("immutable bytes"))
+	if keyA != keyB || &a.Artifacts[0] == &b.Artifacts[0] || a.Stream == b.Stream {
 		t.Fatal("independent native callbacks share artifact storage")
 	}
 	a.Artifacts[0].Prepared = &command.PreparedArtifact{Ref: "synthetic"}
-	a.Artifacts[0].Content = nil
-	if b.Artifacts[0].Prepared != nil || string(b.Artifacts[0].Content) != "immutable bytes" {
+	a.Stream.(*completionFixtureStream).bodies[0][0] = 'x'
+	if b.Artifacts[0].Prepared != nil || string(b.Stream.(*completionFixtureStream).bodies[0]) != "immutable bytes" {
 		t.Fatal("one callback preparation changed another decoded request")
 	}
 }
