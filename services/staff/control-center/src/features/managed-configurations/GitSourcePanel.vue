@@ -412,6 +412,22 @@ async function run(
           </div>
           <small>{{ t("gitSource.packageHelp") }}</small>
         </fieldset>
+        <small v-if="usesPreview && !disabled && !locked">
+          {{ t("packageFile.restricted") }}
+          <RouterLink
+            :to="{
+              name: 'configuration',
+              params: {
+                kind: 'INTEGRATION_DEFINITION',
+                configurationRef: 'new',
+              },
+            }"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {{ t("packageFile.openArchive") }}
+          </RouterLink>
+        </small>
         <AsyncEntityPicker
           :model-value="selected?.ref"
           :selected="selected"

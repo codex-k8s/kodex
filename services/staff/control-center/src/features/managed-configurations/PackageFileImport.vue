@@ -1,13 +1,27 @@
 <script setup lang="ts">
-import { FileUp } from "@lucide/vue";
+import { FileUp, FileArchive } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
-import { previewPackageFile, type PackageFilePreview } from "./package-file";
+import {
+  openGitPackageArchive,
+  type GitPackageArchive,
+} from "./git-package-archive";
+import {
+  PackageDigestMismatch,
+  previewPackageFile,
+  type PackageFilePreview,
+} from "./package-file";
 
 const props = defineProps<{ disabled: boolean; occupied: boolean }>();
 const emit = defineEmits<{ apply: [name: string, content: string] }>();
 const picker = ref<HTMLInputElement>();
+const zipPicker = ref<HTMLInputElement>();
+const archive = shallowRef<GitPackageArchive>();
+const path = ref("");
+const commit = ref("");
+const archiveError = ref("");
+const invalidArchive = ref(false);
 const preview = shallowRef<PackageFilePreview>();
 const reading = ref(false);
 const failed = ref(false);
@@ -19,10 +33,44 @@ const mismatch = computed(
     !!expected.value.trim() &&
     expected.value.trim().toLowerCase() !== preview.value?.sha256,
 );
+const commitMismatch = computed(
+  () =>
+    !!archive.value &&
+    archive.value.commit !== commit.value.trim().toLowerCase(),
+);
+const ready = computed(
+  () =>
+    !!archive.value &&
+    !blocked.value &&
+    !reading.value &&
+    !!path.value &&
+    !commitMismatch.value &&
+    /^[a-f0-9]{64}$/i.test(expected.value.trim()),
+);
+watch(
+  path,
+  () => {
+    expected.value = "";
+  },
+  { flush: "sync" },
+);
+watch(
+  [path, commit, expected],
+  () => {
+    archiveError.value = "";
+    if (archive.value) preview.value = undefined;
+  },
+  { flush: "sync" },
+);
 let active: AbortSignal | undefined;
 function clear(): void {
   active?.removeEventListener("abort", clear);
   active = undefined;
+  archive.value = undefined;
+  path.value = "";
+  commit.value = "";
+  archiveError.value = "";
+  invalidArchive.value = false;
   preview.value = undefined;
   reading.value = false;
   failed.value = false;
@@ -38,7 +86,7 @@ watch(
 );
 onBeforeUnmount(clear);
 
-async function choose(file?: File): Promise<void> {
+async function choose(file?: File, fromArchive = false): Promise<void> {
   clear();
   if (!file || blocked.value) return;
   const signal = ownerRequestSignal();
@@ -46,27 +94,69 @@ async function choose(file?: File): Promise<void> {
   active = signal;
   signal.addEventListener("abort", clear, { once: true });
   reading.value = true;
+  const isArchive = fromArchive || /\.zip$/i.test(file.name);
   try {
+    if (isArchive) {
+      const result = await openGitPackageArchive(file);
+      if (active === signal) {
+        archive.value = result;
+        if (result.paths.length === 1) path.value = result.paths[0] ?? "";
+      }
+      return;
+    }
     const result = await previewPackageFile(file);
     if (active === signal) preview.value = result;
   } catch {
-    if (active === signal) failed.value = true;
+    if (active === signal) {
+      failed.value = true;
+      invalidArchive.value = isArchive;
+    }
   } finally {
     if (active === signal) reading.value = false;
   }
 }
-function selectFile(): void {
-  const input = picker.value;
+async function verify(): Promise<void> {
+  const current = archive.value;
+  if (!current || !ready.value || !active || active.aborted) return;
+  const selected = path.value;
+  const digest = expected.value.trim().toLowerCase();
+  archiveError.value = "";
+  reading.value = true;
+  try {
+    const result = await current.preview(
+      selected,
+      commit.value.trim().toLowerCase(),
+      digest,
+    );
+    if (
+      archive.value === current &&
+      selected === path.value &&
+      !commitMismatch.value &&
+      digest === expected.value.trim().toLowerCase()
+    )
+      preview.value = result;
+  } catch (error) {
+    if (archive.value === current)
+      archiveError.value =
+        error instanceof PackageDigestMismatch
+          ? "gitSource.digestMismatch"
+          : "packageFile.invalid";
+  } finally {
+    if (archive.value === current) reading.value = false;
+  }
+}
+function selectFile(input?: HTMLInputElement): void {
   if (!input) return;
   const file = input.files?.[0];
   input.value = "";
-  void choose(file);
+  void choose(file, input === zipPicker.value);
 }
 function apply(): void {
   if (
     !preview.value ||
     blocked.value ||
     mismatch.value ||
+    (archive.value && !ready.value) ||
     !active ||
     active.aborted
   )
@@ -95,14 +185,101 @@ function apply(): void {
       accept=".json,application/json"
       :disabled="blocked"
       :aria-label="$t('packageFile.choose')"
-      @change="selectFile"
+      @change="selectFile(picker)"
     />
-    <p v-if="failed" role="alert">{{ $t("packageFile.invalid") }}</p>
+    <button
+      class="button"
+      type="button"
+      :disabled="blocked"
+      @click="zipPicker?.click()"
+    >
+      <FileArchive :size="18" aria-hidden="true" />{{
+        $t("packageFile.chooseArchive")
+      }}
+    </button>
+    <input
+      hidden
+      ref="zipPicker"
+      type="file"
+      accept=".zip,application/zip"
+      :disabled="blocked"
+      :aria-label="$t('packageFile.chooseArchive')"
+      @change="selectFile(zipPicker)"
+    />
+    <p v-if="failed" role="alert">
+      {{
+        $t(
+          invalidArchive ? "packageFile.invalidArchive" : "packageFile.invalid",
+        )
+      }}
+    </p>
     <p v-else-if="reading" role="status">{{ $t("common.loading") }}</p>
     <p v-else-if="occupied" role="status">
       {{ $t(applied ? "packageFile.ready" : "packageFile.occupied") }}
     </p>
     <p v-else class="muted">{{ $t("packageFile.help") }}</p>
+    <ModalDialog
+      v-if="archive && !preview"
+      :title="$t('packageFile.archiveTitle')"
+      @close="clear"
+    >
+      <div class="package-file__review" :aria-busy="reading">
+        <p>{{ $t("packageFile.archiveHelp") }}</p>
+        <label
+          >{{ $t("gitSource.path") }}
+          <select v-model="path" :disabled="reading" required>
+            <option value="" disabled>
+              {{ $t("packageFile.selectPath") }}
+            </option>
+            <option v-for="name in archive.paths" :value="name" :key="name">
+              {{ name }}
+            </option>
+          </select>
+        </label>
+        <code v-if="path" dir="ltr">{{ path }}</code>
+        <label
+          >{{ $t("packageFile.commit") }}
+          <input
+            v-model="commit"
+            dir="ltr"
+            autocomplete="off"
+            spellcheck="false"
+            :aria-invalid="!!commit && commitMismatch"
+            :disabled="reading"
+            required
+          />
+        </label>
+        <p v-if="commit.trim() && commitMismatch" role="alert">
+          {{ $t("packageFile.wrongCommit") }}
+        </p>
+        <label
+          >{{ $t("packageFile.digest") }}
+          <input
+            v-model="expected"
+            dir="ltr"
+            autocomplete="off"
+            spellcheck="false"
+            :disabled="reading || !path"
+            required
+          />
+        </label>
+        <p v-if="archiveError" role="alert">{{ $t(archiveError) }}</p>
+        <p v-else-if="reading" role="status">{{ $t("common.loading") }}</p>
+      </div>
+      <template #actions>
+        <button type="button" class="button" @click="clear">
+          {{ $t("common.cancel") }}
+        </button>
+        <button
+          type="button"
+          class="button button--primary"
+          :disabled="!ready"
+          @click="verify"
+        >
+          {{ $t("packageFile.verify") }}
+        </button>
+      </template>
+    </ModalDialog>
     <ModalDialog
       v-if="preview"
       :title="$t('packageFile.preview')"
@@ -116,6 +293,16 @@ function apply(): void {
         </h3>
         <p>{{ preview.spec.description }}</p>
         <dl>
+          <template v-if="archive">
+            <dt>{{ $t("gitSource.commit") }}</dt>
+            <dd>
+              <code dir="ltr">{{ archive.commit }}</code>
+            </dd>
+            <dt>{{ $t("gitSource.path") }}</dt>
+            <dd>
+              <code dir="ltr">{{ path }}</code>
+            </dd>
+          </template>
           <dt>{{ $t("gitSource.fileDigest") }}</dt>
           <dd>
             <code>{{ preview.sha256 }}</code>
@@ -152,8 +339,8 @@ function apply(): void {
             </div>
           </dd>
         </dl>
-        <p>{{ $t("packageFile.compare") }}</p>
-        <label
+        <p v-if="!archive">{{ $t("packageFile.compare") }}</p>
+        <label v-if="!archive"
           >{{ $t("gitSource.expectedDigest") }}
           <input
             v-model="expected"
@@ -207,7 +394,7 @@ function apply(): void {
         <button
           type="button"
           class="button button--primary"
-          :disabled="blocked || mismatch"
+          :disabled="blocked || mismatch || (!!archive && !ready)"
           @click="apply"
         >
           {{ $t("packageFile.apply") }}
@@ -245,6 +432,10 @@ function apply(): void {
 .package-file__review ul {
   padding-inline-start: 20px;
 }
+.package-file__review code {
+  overflow-wrap: anywhere;
+}
+.package-file__review select,
 .package-file__review input {
   width: 100%;
   min-width: 0;

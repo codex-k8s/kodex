@@ -1,7 +1,22 @@
 export const packageFileMessages = {
   ru: {
     choose: "Выбрать package.json",
-    help: "Скачайте файл пакета из проверенного коммита Git. Выберите JSON без паролей и токенов. Браузер прочитает его на устройстве. Для синхронизации с Git после сохранения выберите доверенное подключение и закрепите коммит.",
+    restricted:
+      "Подключение не видит репозиторий? Создайте отдельное определение из ZIP коммита без синхронизации.",
+    openArchive: "Открыть новый редактор в другой вкладке",
+    chooseArchive: "Выбрать ZIP из Git",
+    help: "Если подключение Git не видит репозиторий, выберите ZIP коммита или отдельный JSON без секретов. Браузер проверит пакет на устройстве. Для автоматической синхронизации нужен доступ к репозиторию.",
+    archiveTitle: "Пакет из архива Git",
+    archiveHelp:
+      "Выберите JSON пакета и введите обе суммы из доверенного источника. Метку коммита в ZIP можно подменить. Проверка не подтверждает авторство. В редактор попадёт только выбранный пакет под управлением UI.",
+    selectPath: "Выберите файл пакета",
+    commit: "Ожидаемый SHA коммита (40 или 64 символа)",
+    digest: "Ожидаемый SHA-256 файла (64 символа)",
+    wrongCommit:
+      "SHA не совпадает с коммитом в ZIP. Проверьте ревизию и архив.",
+    verify: "Проверить пакет",
+    invalidArchive:
+      "Выберите ZIP, созданный командой git archive --format=zip для коммита. Допускается до 8 МиБ и 2048 записей без ссылок. Нужен JSON размером до 256 КиБ.",
     preview: "Проверка пакета с устройства",
     compare:
       "Сверьте SHA-256 исходного файла с суммой из доверенного источника. Локальная проверка схемы не подтверждает авторство.",
@@ -17,7 +32,22 @@ export const packageFileMessages = {
   },
   en: {
     choose: "Choose package.json",
-    help: "Download the package file from a trusted Git commit. Choose JSON without passwords or tokens. The browser reads it on this device. To sync with Git after saving, select a trusted connection and pin the commit.",
+    restricted:
+      "Cannot access the repository? Create a separate definition from a commit ZIP without sync.",
+    openArchive: "Open a new editor in another tab",
+    chooseArchive: "Choose Git ZIP",
+    help: "If the Git connection cannot access the repository, choose a commit ZIP or an individual JSON file without secrets. Your browser checks the package locally. Automatic sync requires repository access.",
+    archiveTitle: "Package from a Git archive",
+    archiveHelp:
+      "Choose a package JSON and enter both hashes from a trusted source. The commit label in a ZIP can be forged. Verification does not establish authorship. Only the selected package is copied to the UI editor.",
+    selectPath: "Choose a package file",
+    commit: "Expected commit SHA (40 or 64 characters)",
+    digest: "Expected file SHA-256 (64 characters)",
+    wrongCommit:
+      "The SHA does not match the ZIP commit. Check the revision and archive.",
+    verify: "Verify package",
+    invalidArchive:
+      "Choose a commit ZIP created with git archive --format=zip. Limit 8 MiB and 2048 entries without links. Include a JSON file up to 256 KiB.",
     preview: "Review package from this device",
     compare:
       "Compare the original file SHA-256 with a trusted source. Local schema validation does not establish authorship.",

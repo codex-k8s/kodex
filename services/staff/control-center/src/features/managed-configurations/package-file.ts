@@ -1,7 +1,7 @@
 import validate from "@/shared/api/generated/integration-package/validate";
 import { parseConfigurationDocument } from "./document";
 
-const maxBytes = 256 * 1024;
+export const maxPackageBytes = 256 * 1024;
 
 // Поля предпросмотра читаются только после проверки полного пакета по схеме.
 interface PackageSpec {
@@ -54,14 +54,23 @@ function checkMembers(source: string, value: unknown): void {
   if (members !== 0) throw new Error("Duplicate package property");
 }
 
+export class PackageDigestMismatch extends Error {}
+
 export async function previewPackageFile(
   file: File,
+  expectedDigest?: string,
 ): Promise<PackageFilePreview> {
-  if (!/\.json$/i.test(file.name) || !file.size || file.size > maxBytes)
+  if (!/\.json$/i.test(file.name) || !file.size || file.size > maxPackageBytes)
     throw new Error("Invalid package file");
   const bytes = await file.arrayBuffer();
   if (bytes.byteLength !== file.size)
     throw new Error("Incomplete package file");
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  const sha256 = Array.from(new Uint8Array(hash), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  if (expectedDigest !== undefined && expectedDigest !== sha256)
+    throw new PackageDigestMismatch("Package digest mismatch");
   const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const document = parseConfigurationDocument(source, "JSON");
   checkMembers(source, document);
@@ -87,13 +96,9 @@ export async function previewPackageFile(
   }
   const edited = { ...document, metadata: { ...metadata, origin: "UI" } };
   let content = JSON.stringify(edited, null, 2);
-  if (new TextEncoder().encode(content).length > maxBytes)
+  if (new TextEncoder().encode(content).length > maxPackageBytes)
     content = JSON.stringify(edited);
-  if (new TextEncoder().encode(content).length > maxBytes)
+  if (new TextEncoder().encode(content).length > maxPackageBytes)
     throw new Error("Package content is too large");
-  const hash = await crypto.subtle.digest("SHA-256", bytes);
-  const sha256 = Array.from(new Uint8Array(hash), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
   return { metadata, spec, sha256, content };
 }

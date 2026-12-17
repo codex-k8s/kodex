@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { strToU8, zipSync, type Zippable } from "fflate";
 import { describe, expect, it, vi } from "vitest";
 import {
   defineComponent,
@@ -11,6 +12,10 @@ import {
 import { createI18n } from "vue-i18n";
 import { resetOwnerRequests } from "@/shared/api/owner-lifetime";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
+import {
+  openGitPackageArchive,
+  type GitPackageArchive,
+} from "./git-package-archive";
 import { parseConfigurationDocument } from "./document";
 import { previewPackageFile, type PackageFilePreview } from "./package-file";
 import ImportPanel from "./PackageFileImport.vue";
@@ -31,7 +36,13 @@ function file(content = source) {
 }
 
 interface State {
-  choose(file: File): Promise<void>;
+  choose(file: File, fromArchive?: boolean): Promise<void>;
+  archive: Ref<GitPackageArchive | undefined>;
+  archiveError: Ref<string>;
+  path: Ref<string>;
+  commit: Ref<string>;
+  ready: Ref<boolean>;
+  verify(): Promise<void>;
   preview: Ref<PackageFilePreview | undefined>;
   expected: Ref<string>;
   failed: Ref<boolean>;
@@ -178,5 +189,183 @@ describe("импорт пакета интеграции с устройства
     state.apply();
     expect(state.preview.value).toBeUndefined();
     expect(emitted).not.toHaveBeenCalled();
+  });
+});
+
+const revision = "a".repeat(40);
+const packageDigest = createHash("sha256").update(source).digest("hex");
+
+// git archive записывает ID коммита в комментарий всего ZIP.
+function gitZip(entries: Zippable, commit = revision) {
+  const zip = zipSync(entries);
+  const bytes = new Uint8Array(zip.length + commit.length);
+  bytes.set(zip);
+  bytes.set(strToU8(commit), zip.length);
+  new DataView(bytes.buffer).setUint16(zip.length - 2, commit.length, true);
+  return bytes;
+}
+function archiveFile(bytes: Uint8Array<ArrayBuffer>) {
+  return new File([bytes], "snapshot.zip");
+}
+
+describe("импорт из закреплённого ZIP Git", () => {
+  it("выбирает нужный JSON, проверяет обе суммы и переносит лишь подтверждённую копию", async () => {
+    const { state, emitted, app } = setup();
+    const first = "third-party/first/package.json";
+    const second = "third-party/second/package.json";
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("Unexpected request"));
+    try {
+      await state.choose(
+        archiveFile(
+          gitZip({
+            [first]: strToU8(source.replace("OpenAPI / MCP", "Другой пакет")),
+            [second]: strToU8(source),
+            "deploy/setup.sh": strToU8("ignored"),
+          }),
+        ),
+      );
+      expect(state.archive.value?.paths).toEqual([first, second]);
+      expect(state.path.value).toBe("");
+      state.path.value = first;
+      state.expected.value = packageDigest;
+      for (const sha of ["", "main", revision.slice(0, 7), "b".repeat(40)]) {
+        state.commit.value = sha;
+        expect(state.ready.value).toBe(false);
+        await state.verify();
+        expect(state.preview.value).toBeUndefined();
+      }
+      state.commit.value = revision;
+      await state.verify();
+      expect(state.archiveError.value).toBe("gitSource.digestMismatch");
+      state.apply();
+      expect(emitted).not.toHaveBeenCalled();
+      state.path.value = second;
+      expect(state.expected.value).toBe("");
+      expect(state.ready.value).toBe(false);
+      state.expected.value = packageDigest.toUpperCase();
+      await state.verify();
+      expect(state.preview.value?.sha256).toBe(packageDigest);
+      expect(emitted).not.toHaveBeenCalled();
+      state.commit.value = "";
+      state.apply();
+      expect(emitted).not.toHaveBeenCalled();
+      state.commit.value = revision;
+      await state.verify();
+      state.apply();
+      state.apply();
+      expect(emitted).toHaveBeenCalledOnce();
+      const content: unknown = emitted.mock.calls[0]?.[2];
+      if (typeof content !== "string") throw new Error("Missing package body");
+      expect(JSON.parse(content)).toEqual({
+        ...template,
+        metadata: { ...(template.metadata as object), origin: "UI" },
+      });
+      expect(state.archive.value).toBeUndefined();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      app.unmount();
+      fetch.mockRestore();
+    }
+  });
+  it("поддерживает несжатый пакет и длинный идентификатор Git, проверяет схему даже при совпадающем хеше", async () => {
+    const sha = "d".repeat(64);
+    const archive = await openGitPackageArchive(
+      archiveFile(
+        gitZip(
+          {
+            "пакеты/test.json": [strToU8(source), { level: 0 }],
+            "invalid.json": strToU8("{}"),
+          },
+          sha,
+        ),
+      ),
+    );
+    await expect(
+      archive.preview("пакеты/test.json", sha, packageDigest),
+    ).resolves.toMatchObject({ sha256: packageDigest });
+    await expect(
+      archive.preview("пакеты/test.json", revision, packageDigest),
+    ).rejects.toThrow();
+    await expect(
+      archive.preview("test.json", sha, packageDigest),
+    ).rejects.toThrow();
+    await expect(
+      archive.preview(
+        "invalid.json",
+        sha,
+        createHash("sha256").update("{}").digest("hex"),
+      ),
+    ).rejects.toThrow();
+  });
+  it("отвергает некорректный архив, повтор, подмену пути, ссылку и неверные границы", async () => {
+    const item = { "package.json": strToU8(source) };
+    const renamed = gitZip(item);
+    renamed[30] = "x".charCodeAt(0);
+    const large = archiveFile(new Uint8Array(8 * 1024 * 1024 + 1));
+    const read = vi.spyOn(large, "arrayBuffer");
+    const truncated = gitZip(item).slice(0, -1);
+    const forged = gitZip(item);
+    const view = new DataView(forged.buffer);
+    const directory = view.getUint32(forged.length - 62 + 16, true);
+    view.setUint32(directory + 42, directory, true);
+    for (const invalid of [
+      large,
+      archiveFile(renamed),
+      archiveFile(forged),
+      archiveFile(truncated),
+      archiveFile(zipSync(item)),
+      archiveFile(gitZip(item, "z".repeat(40))),
+      archiveFile(gitZip({ "package.json": new Uint8Array(256 * 1024 + 1) })),
+      archiveFile(gitZip({ ...item, "PACKAGE.JSON": strToU8(source) })),
+      archiveFile(
+        gitZip({
+          "package.json": [strToU8(source), { os: 3, attrs: 0xa1ff << 16 }],
+        }),
+      ),
+      ...[
+        "../file.json",
+        "/file.json",
+        "x/./file.json",
+        "C:/file.json",
+        "x\\file.json",
+        "x/\u202efile.json",
+      ].map((path) =>
+        archiveFile(gitZip({ ...item, [path]: strToU8(source) })),
+      ),
+    ])
+      await expect(openGitPackageArchive(invalid)).rejects.toThrow();
+    expect(read).not.toHaveBeenCalled();
+  });
+  it("не выдаёт предварительный просмотр после смены полномочий, отмены или повторного выбора", async () => {
+    const { state, emitted, props, app } = setup();
+    try {
+      const fileZip = archiveFile(gitZip({ "package.json": strToU8(source) }));
+      for (const cancel of [
+        () => state.clear(),
+        () => resetOwnerRequests(),
+        () => {
+          props.occupied = true;
+          props.occupied = false;
+        },
+        () => state.choose(fileZip),
+      ]) {
+        await state.choose(fileZip);
+        state.commit.value = revision;
+        state.expected.value = packageDigest;
+        expect(state.ready.value).toBe(true);
+        const pending = state.verify();
+        await Promise.resolve(cancel());
+        await pending;
+        expect(state.preview.value).toBeUndefined();
+        state.apply();
+      }
+      await state.choose(file(), true);
+      expect(state.failed.value).toBe(true);
+      expect(emitted).not.toHaveBeenCalled();
+    } finally {
+      app.unmount();
+    }
   });
 });
