@@ -18,6 +18,28 @@ describe("точные файлы снимка запуска", () => {
       ),
     ).toEqual(["art_root", "art_child"]);
   });
+  it("читает результат продолжения из события, пропускает чужой проект и смену работы", () => {
+    const build = (ref: string, projectRef: string) => ({
+      run: {
+        ref,
+        projectRef,
+        rootRunRef: ref,
+        artifactRefs: [],
+      } as unknown as Run,
+      graph: { runRef: ref, nodes: [] } as unknown as RunGraph,
+      events: [
+        { type: "ARTIFACT_AVAILABLE", artifactRef: "art_" + ref },
+      ] as import("./logical-chat").ChatExecutionHistory["events"],
+    });
+    const first = build("run_first", "prj_one");
+    const more = build("run_extra", "prj_one");
+    const unrelated = build("run_other", "prj_other");
+    const { run, graph } = first;
+    expect(runArtifactReferences(run, graph, [first, more, unrelated])).toEqual(
+      ["art_run_first", "art_run_extra"],
+    );
+    expect(runArtifactReferences(run, graph, [more, unrelated])).toEqual([]);
+  });
   it("не принимает чужой граф или недопустимую ссылку", () => {
     const run = {
       ref: "run_root",

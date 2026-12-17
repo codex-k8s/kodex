@@ -27,7 +27,16 @@ const titleId = `modal-title-${useId()}`;
 let returnFocusTo: HTMLElement | null = null;
 
 function handleKeydown(event: KeyboardEvent): void {
+  // Вложенный просмотр документа обрабатывает выход и фокус самостоятельно.
+  if (
+    event.defaultPrevented ||
+    (event.target instanceof Element &&
+      event.target.closest('[role="dialog"]') !== panel.value)
+  )
+    return;
   if (event.key === "Escape") {
+    event.stopPropagation();
+    event.preventDefault();
     if (!props.busy) emit("close");
     return;
   }

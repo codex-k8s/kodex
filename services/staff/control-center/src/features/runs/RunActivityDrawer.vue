@@ -122,10 +122,33 @@ const artifactsByRef = computed(
   () => new Map(props.artifacts.map((artifact) => [artifact.ref, artifact])),
 );
 function applyArtifact(item: RunActivityItem): Artifact | undefined {
-  return (
-    item.artifact ??
-    (item.artifactRef ? artifactsByRef.value.get(item.artifactRef) : undefined)
-  );
+  // Событие не содержит путь VFS. Только чтение конкретной версии с проверкой
+  // прав может дополнить его. Не переносим путь на другую ревизию или запуск.
+  const snapshot = item.artifact;
+  const ref = item.artifactRef ?? snapshot?.ref;
+  const current = ref && artifactsByRef.value.get(ref);
+  if (!current) return snapshot;
+  if (!snapshot) return current;
+  if (
+    current.ref !== snapshot.ref ||
+    current.projectRef !== snapshot.projectRef ||
+    current.runRef !== snapshot.runRef ||
+    current.source !== snapshot.source ||
+    current.version < snapshot.version
+  )
+    return snapshot;
+  if (
+    current.currentRevisionRef !== snapshot.currentRevisionRef ||
+    current.revision !== snapshot.revision ||
+    current.digest !== snapshot.digest
+  )
+    return {
+      ...snapshot,
+      folderPath: undefined,
+      previewAvailable: false,
+      nextActions: [],
+    };
+  return current;
 }
 const items = computed(() => {
   const rootItems = buildRunActivityItems(

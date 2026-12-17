@@ -1059,5 +1059,26 @@ describe("RunActivityDrawer", () => {
     expect(html).toContain("result-file__open");
     expect(html).toContain("2 кБ");
     expect(html).toContain("Скачать");
+    // Уведомление о выдаче приходит раньше полного чтения с путём VFS.
+    const delta = { ...artifactEvent, artifact };
+    const exact = { ...artifact, folderPath: "Источники/Поиск" };
+    const directory = await render([node], [delta], [exact]);
+    expect(directory).toContain("Источники");
+    expect(directory).not.toContain("report.md");
+    for (const mismatch of [
+      { digest: "sha256:other" },
+      { runRef: "run_other" },
+      { projectRef: "prj_other" },
+      { currentRevisionRef: "arv_other", scanState: "NOT_SCANNED" as const },
+      { scanState: "QUARANTINED" as const, nextActions: [] },
+    ]) {
+      const updated = await render(
+        [node],
+        [delta],
+        [{ ...exact, ...mismatch }],
+      );
+      expect(updated).not.toContain("Источники");
+      expect(updated).toContain("report.md");
+    }
   });
 });

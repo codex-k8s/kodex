@@ -340,10 +340,15 @@ const artifactRefs = computed(
   () =>
     new Set(
       run.value && graph.value
-        ? runArtifactReferences(run.value, graph.value)
+        ? runArtifactReferences(
+            run.value,
+            graph.value,
+            logicalChat.value?.executions,
+          )
         : [],
     ),
 );
+const hydratedArtifacts = new WeakSet<Artifact>();
 let artifactController: AbortController | undefined;
 let artifactHydrationKey: string | undefined;
 let artifactHydrationPromise: Promise<void> | undefined;
@@ -1823,9 +1828,14 @@ async function hydrateSnapshotArtifacts(
   snapshotGraph: RunGraph,
   missingOnly = false,
 ): Promise<void> {
-  const refs = runArtifactReferences(snapshot, snapshotGraph).filter(
-    (ref) => !missingOnly || !platform.artifacts[ref],
-  );
+  const refs = runArtifactReferences(
+    snapshot,
+    snapshotGraph,
+    logicalChat.value?.executions,
+  ).filter((ref) => {
+    const cached = platform.artifacts[ref];
+    return !missingOnly || !cached || !hydratedArtifacts.has(cached);
+  });
   if (!refs.length) return;
   const key = `${snapshot.ref}:${refs.join(",")}`;
   if (artifactHydrationKey === key && artifactHydrationPromise)
@@ -1837,12 +1847,20 @@ async function hydrateSnapshotArtifacts(
   artifactProblem.value = undefined;
   const reading = hydrateRunArtifacts(
     refs,
-    (artifactRef) =>
-      platform.readArtifact(
+    async (artifactRef) => {
+      const artifact = await platform.readArtifact(
         artifactRef,
         controller.signal,
         snapshot.projectRef,
-      ),
+      );
+      const stored = platform.artifacts[artifactRef];
+      if (
+        stored?.version === artifact.version &&
+        stored.currentRevisionRef === artifact.currentRevisionRef &&
+        stored.digest === artifact.digest
+      )
+        hydratedArtifacts.add(stored);
+    },
     controller.signal,
   );
   artifactHydrationPromise = reading;
