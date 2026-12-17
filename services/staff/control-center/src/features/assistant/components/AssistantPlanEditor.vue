@@ -49,6 +49,7 @@ import { prepareConnectionConfiguration } from "@/features/integrations/connecti
 import { loadExactIntegrationDefinition } from "@/features/integrations/definition-lookup";
 import IntegrationPublicConfigurationFields from "@/features/integrations/ui/IntegrationPublicConfigurationFields.vue";
 import { loadRoleEnvironmentCatalog } from "@/features/role-images/api";
+import RoleImageSourceLayers from "@/features/role-images/RoleImageSourceLayers.vue";
 import RoleImageDockerfileEditor from "@/features/role-images/RoleImageDockerfileEditor.vue";
 import { validateDockerfile } from "@/features/role-images/model";
 import ProjectFormFields from "@/features/projects/ProjectFormFields.vue";
@@ -2781,21 +2782,26 @@ function validationProblemLabel(problem: string): string {
                   }}</span>
                   <strong>{{ roleImageEnvironmentName(operation) }}</strong>
                 </div>
-                <RoleImageDockerfileEditor
+                <RoleImageSourceLayers
                   v-if="editable || fieldValue(operation, 'dockerfile')"
                   class="assistant-plan-dockerfile"
-                  :model-value="fieldValue(operation, 'dockerfile')"
-                  :label="$t('roleImages.dockerfile')"
-                  :validation-messages="
-                    validateDockerfile(fieldValue(operation, 'dockerfile')).map(
-                      (key) => $t(key),
-                    )
-                  "
-                  :readonly="!editable"
-                  @update:model-value="
-                    updateOperationParameter(operation, 'dockerfile', $event)
-                  "
-                />
+                  :source="fieldValue(operation, 'dockerfile')"
+                  :environments="roleImageEnvironments"
+                  :preview="editable"
+                >
+                  <RoleImageDockerfileEditor
+                    :model-value="fieldValue(operation, 'dockerfile')"
+                    :label="$t('roleImages.dockerfile')"
+                    :validation-messages="
+                      validateDockerfile(
+                        fieldValue(operation, 'dockerfile'),
+                      ).map((key) => $t(key))
+                    "
+                    :readonly="!editable"
+                    @update:model-value="
+                      updateOperationParameter(operation, 'dockerfile', $event)
+                    "
+                /></RoleImageSourceLayers>
                 <p v-else class="assistant-plan-friendly__hint">
                   {{ $t("assistant.planEditor.roleImageHistoricalSource") }}
                 </p>

@@ -27,7 +27,9 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { environmentImageRevision } from "@/features/runtime/environment-image-editor-link";
 
+import RoleImageSourceLayers from "@/features/role-images/RoleImageSourceLayers.vue";
 import RoleImageDockerfileEditor from "@/features/role-images/RoleImageDockerfileEditor.vue";
+import { revisionSource } from "./source-layers";
 import RoleImageLineage from "./RoleImageLineage.vue";
 import RoleImageAdmissionFailureNotice from "./RoleImageAdmissionFailureNotice.vue";
 import RoleImageAdmissionRejectionNotice from "./RoleImageAdmissionRejectionNotice.vue";
@@ -219,6 +221,25 @@ const rejectedWithScannerEvidence = computed(
 const revisions = computed(() =>
   props.recipeRef ? (store.revisions[props.recipeRef] ?? []) : [],
 );
+const revisionSources = computed(
+  () =>
+    new Map(
+      revisions.value.map((revision) => [
+        revision.ref,
+        revisionSource(revision, builds.value),
+      ]),
+    ),
+);
+const currentSource = computed(() => {
+  const build = currentBuild.value;
+  return build?.sourceAvailable &&
+    build.recipeRef === recipe.value?.ref &&
+    build.recipeGeneration === recipe.value.generation &&
+    build.dockerfile === dockerfile.value &&
+    recipe.value.environment.environmentKey === environmentKey.value
+    ? build.generatedDockerfile
+    : undefined;
+});
 const revisionPageSize = useAdaptiveCursorPageSize({
   container: revisionRoot,
   itemSelector: ".revision-row",
@@ -1159,16 +1180,27 @@ onBeforeUnmount(() => {
             >
               {{ t("roleImages.applyDockerfileTemplate") }}
             </button>
-            <RoleImageDockerfileEditor
+            <RoleImageSourceLayers
               v-if="sourceVisible"
-              v-model="dockerfile"
-              :label="t('roleImages.dockerfile')"
-              :validation-messages="dockerfileMessages"
-              :readonly="
-                store.mutating ||
-                (!!recipe && !recipe.nextActions.includes('UPDATE'))
+              :source="dockerfile"
+              :environments="store.environments"
+              :system-base="
+                recipe?.environment.environmentKey === 'system-base' &&
+                !recipe.nextActions.includes('UPDATE') &&
+                recipe.environment.dockerfile === dockerfile
               "
-            />
+              :generated="currentSource"
+              :preview="!historicalDockerfileBase"
+            >
+              <RoleImageDockerfileEditor
+                v-model="dockerfile"
+                :label="t('roleImages.dockerfile')"
+                :validation-messages="dockerfileMessages"
+                :readonly="
+                  store.mutating ||
+                  (!!recipe && !recipe.nextActions.includes('UPDATE'))
+                "
+            /></RoleImageSourceLayers>
             <p v-else class="source-unavailable">
               {{ t("roleImages.sourceUnavailable") }}
             </p>
@@ -1334,12 +1366,11 @@ onBeforeUnmount(() => {
                     {{ t("roleImages.configuration") }}:
                     {{ build.configurationRevisionRef }}
                   </p>
-                  <CodeEditor
+                  <RoleImageSourceLayers
                     v-if="openedBuildSources.has(build.ref)"
-                    :model-value="build.dockerfile"
-                    :label="t('roleImages.sourceTitle')"
-                    language="dockerfile"
-                    readonly
+                    :source="build.dockerfile"
+                    :environments="store.environments"
+                    :separate-platform="!!build.generatedDockerfile"
                   />
                 </details>
                 <details
@@ -1437,6 +1468,31 @@ onBeforeUnmount(() => {
                 >
                   {{ t("roleImages.viewDeclaredTools") }}
                 </button>
+                <details
+                  v-if="
+                    sourceVisible &&
+                    revisionSources.get(revision.ref)?.dockerfile
+                  "
+                  class="build-source"
+                  @toggle="
+                    toggleBuildSource('revision:' + revision.ref, $event)
+                  "
+                >
+                  <summary>{{ t("roleImages.sourceTitle") }}</summary>
+                  <RoleImageSourceLayers
+                    v-if="openedBuildSources.has('revision:' + revision.ref)"
+                    :source="
+                      revisionSources.get(revision.ref)?.dockerfile ?? ''
+                    "
+                    :environments="store.environments"
+                    :generated="
+                      revisionSources.get(revision.ref)?.generatedDockerfile
+                    "
+                  />
+                </details>
+                <small v-else-if="sourceVisible" class="build-source">{{
+                  t("roleImages.revisionSourceMissing")
+                }}</small>
               </article>
               <div
                 v-if="store.revisionNextPageToken[recipe.ref]"

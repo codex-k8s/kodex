@@ -31,6 +31,7 @@ import {
   setPrimarySttLanguage,
 } from "./stt-language";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
+import RoleImageSourceLayers from "@/features/role-images/RoleImageSourceLayers.vue";
 import RoleImageDockerfileEditor from "@/features/role-images/RoleImageDockerfileEditor.vue";
 import type { ConfigurationKind } from "./api";
 import {
@@ -550,13 +551,18 @@ function update(key: string, event: Event, group?: "stt"): void {
           </label>
         </div>
       </details>
-      <RoleImageDockerfileEditor
+      <RoleImageSourceLayers
         class="configuration-fields__wide"
-        :model-value="text(roleImageEnvironment.dockerfile)"
-        :label="$t('roleImages.dockerfile')"
-        :readonly="disabled"
-        @update:model-value="updateRoleImageEnvironment({ dockerfile: $event })"
-      />
+        :source="text(roleImageEnvironment.dockerfile)"
+        :preview="!disabled"
+        ><RoleImageDockerfileEditor
+          :model-value="text(roleImageEnvironment.dockerfile)"
+          :label="$t('roleImages.dockerfile')"
+          :readonly="disabled"
+          @update:model-value="
+            updateRoleImageEnvironment({ dockerfile: $event })
+          "
+      /></RoleImageSourceLayers>
     </div>
     <IntegrationPackageField
       v-if="kind === 'INTEGRATION_DEFINITION'"
