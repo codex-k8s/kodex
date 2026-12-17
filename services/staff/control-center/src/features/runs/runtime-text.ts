@@ -56,6 +56,7 @@ export function preparationProgressKey(value?: string): string | undefined {
 }
 
 export function activeProgressKey(item: {
+  eventType?: string;
   state?: string;
   preparationKey?: string;
   serviceProgressCode?: string;
@@ -65,7 +66,9 @@ export function activeProgressKey(item: {
     runtimeProgressKey(item.serviceProgressCode) ??
     (item.state === "QUEUED" || item.state === "CLAIMED"
       ? `states.${item.state}`
-      : "runs.workIndicator")
+      : item.eventType === "RUN_CREATED"
+        ? "runs.waitingForActivity"
+        : "runs.workIndicator")
   );
 }
 

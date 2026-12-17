@@ -109,6 +109,9 @@ describe("Индикация активного шага", () => {
         }),
       ).toBe("serverMessages." + code);
     }
+    expect(
+      activeProgressKey({ state: "RUNNING", eventType: "RUN_CREATED" }),
+    ).toBe("runs.waitingForActivity");
     expect(activeProgressKey({ state: "QUEUED" })).toBe("states.QUEUED");
     expect(activeProgressKey({ state: "CLAIMED" })).toBe("states.CLAIMED");
     expect(preparationProgressKey("i18n:ARBITRARY_STATUS")).toBeUndefined();

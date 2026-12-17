@@ -244,6 +244,14 @@ const input = reactive<RuntimeEnvironmentInput>({
   secretBindings: [],
   policy: defaultPolicyDraft(),
 });
+const expandedCommandMode = computed(() => {
+  const mode = input.policy.resources.workspaceCommands?.mode;
+  return policySelected.value &&
+    input.policy.managedWorkspace &&
+    (mode === "YOLO" || mode === "DENYLIST")
+    ? mode
+    : undefined;
+});
 const effectiveResources = computed(() =>
   effectiveRuntimeResources(input.policy.resources),
 );
@@ -1691,7 +1699,15 @@ onBeforeUnmount(() => {
                 <div class="section-header">
                   <div>
                     <h2>{{ $t("runtime.imageAndTools") }}</h2>
-                    <p>{{ $t("runtime.imageAndToolsHelp") }}</p>
+                    <p>
+                      {{
+                        $t(
+                          expandedCommandMode
+                            ? "runtime.expandedCommands"
+                            : "runtime.imageAndToolsHelp",
+                        )
+                      }}
+                    </p>
                   </div>
                 </div>
                 <label class="field">
@@ -1750,6 +1766,7 @@ onBeforeUnmount(() => {
 
                 <RuntimeEnvironmentToolsEditor
                   v-if="!imageProblem"
+                  :expanded-mode="expandedCommandMode"
                   :tools="input.tools"
                   :catalog="verifiedImageTools(imageArtifact)"
                   :inventory-available="imageInventoryReady"
@@ -1987,8 +2004,22 @@ onBeforeUnmount(() => {
                       </dd>
                     </div>
                     <div>
-                      <dt>{{ $t("runtime.verifiedTools") }}</dt>
-                      <dd>{{ input.tools.length }}</dd>
+                      <dt>
+                        {{
+                          $t(
+                            expandedCommandMode
+                              ? "runtime.commandMode"
+                              : "runtime.verifiedTools",
+                          )
+                        }}
+                      </dt>
+                      <dd>
+                        {{
+                          expandedCommandMode
+                            ? $t(`runtime.commandModes.${expandedCommandMode}`)
+                            : input.tools.length
+                        }}
+                      </dd>
                     </div>
                     <div>
                       <dt>{{ $t("runtime.resources") }}</dt>

@@ -15,6 +15,7 @@ const props = defineProps<{
   loading?: boolean;
   inventoryAvailable: boolean;
   inventoryInvalid?: boolean;
+  expandedMode?: "YOLO" | "DENYLIST";
 }>();
 const fieldPrefix = `environment-tools-${useId()}`;
 const expandedTools = reactive(new Map<string, boolean>());
@@ -96,10 +97,26 @@ function update(
   <div class="environment-tools-editor">
     <div class="tool-heading">
       <div>
-        <h3>{{ $t("runtime.directTools") }}</h3>
-        <p :id="`${fieldPrefix}-help`">{{ $t("runtime.directToolsHelp") }}</p>
+        <h3>
+          {{
+            $t(
+              expandedMode
+                ? `runtime.commandModes.${expandedMode}`
+                : "runtime.directTools",
+            )
+          }}
+        </h3>
+        <p :id="`${fieldPrefix}-help`">
+          {{
+            $t(
+              expandedMode
+                ? `runtime.commandModeHelp.${expandedMode}`
+                : "runtime.directToolsHelp",
+            )
+          }}
+        </p>
       </div>
-      <span class="tool-count">
+      <span v-if="!expandedMode" class="tool-count">
         {{
           inventoryAvailable && !loading && catalog.length > 0
             ? $t("runtime.selectedToolsCount", {
@@ -112,6 +129,13 @@ function update(
     </div>
     <div v-if="loading" class="secondary-text" role="status">
       {{ $t("common.loading") }}
+    </div>
+    <div
+      v-else-if="expandedMode && !inventoryInvalid && !catalog.length"
+      class="secondary-text"
+      role="note"
+    >
+      {{ $t("runtime.commandLimits") }}
     </div>
     <div
       v-else-if="imageSelected && inventoryAvailable === false"
