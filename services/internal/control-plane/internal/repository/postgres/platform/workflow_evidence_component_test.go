@@ -205,11 +205,24 @@ func (fixture *workflowEvidenceNativeFixture) stopPendingReview(mode string, lea
 			contains(interrupted.NextActions, "RETRY") || contains(interrupted.NextActions, "ADD_TURN") {
 			f.t.Fatal("unknown write did not block the original session", err)
 		}
-		retry := command.Command{Kind: command.RetryRun, Principal: f.owner,
-			Mutation: value.Mutation{IdempotencyKey: fixture.key("rejected-retry"), ExpectedVersion: &interrupted.Version},
-			Payload:  command.RunCommandInput{RunRef: interrupted.Ref}}
-		if result, err := f.service.Execute(f.ctx, retry); !errors.Is(err, errs.ErrConflict) || result.Run != nil {
-			f.t.Fatal("unknown write admitted another attempt", err)
+		before, history := f.read(), fixture.history(lease)
+		for _, request := range []command.Command{
+			{Kind: command.RetryRun, Mutation: value.Mutation{IdempotencyKey: fixture.key("rejected-retry"), ExpectedVersion: &interrupted.Version},
+				Payload: command.RunCommandInput{RunRef: interrupted.Ref}},
+			{Kind: command.AddSessionTurn, Mutation: value.Mutation{IdempotencyKey: fixture.key("rejected-turn"), ExpectedVersion: &interrupted.Version},
+				Payload: command.SessionTurnInput{RunRef: interrupted.Ref, SessionRef: interrupted.SessionRef, Task: "Continue the interrupted session."}},
+			{Kind: command.LaunchRun, Mutation: value.Mutation{IdempotencyKey: fixture.key("rejected-launch")},
+				Payload: command.LaunchRunInput{ProjectRef: interrupted.ProjectRef, Target: interrupted.Target, SessionRef: interrupted.SessionRef, Task: "Reuse the interrupted session."}},
+		} {
+			request.Principal = f.owner
+			for range 2 {
+				if result, err := f.service.Execute(f.ctx, request); !errors.Is(err, errs.ErrConflict) || result.Run != nil {
+					f.t.Fatalf("unknown WRITE did not block %s: %v", request.Kind, err)
+				}
+			}
+		}
+		if len(f.claims(fixture.key("no-model-after-retry"))) != 0 || !reflect.DeepEqual(before, f.read()) || !reflect.DeepEqual(history, fixture.history(lease)) {
+			f.t.Fatal("unknown WRITE replay changed the cancelled graph, history or leases")
 		}
 	}
 	state, err := f.service.GetIntegrationInvocation(f.ctx, f.worker, stringMap(invocation, "invocationRef"))

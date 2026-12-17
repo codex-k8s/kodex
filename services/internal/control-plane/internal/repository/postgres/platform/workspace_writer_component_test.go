@@ -156,13 +156,18 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		RuntimeRevisionDigest: stringMap(item, "revisionDigest"), ExecutionBindingDigest: strings.Repeat("c", 64),
 		WorkspaceRef: binding.WorkspaceRef, WorkspaceGeneration: binding.Generation, Phase: runtimecontract.WorkspaceObserveBind,
 		PodUID: "00000000-0000-4000-8000-000000000009", PVCUID: "00000000-0000-4000-8000-000000000010"}
+	var firstAck string
 	if !t.Run("fresh_bind", func(t *testing.T) {
 		result := execute(command.ObserveWorkspace, observer, "bind", payload)
-		if stringMap(result.Runtime, "workspaceStorageState") != "WRITING" || stringMap(result.Runtime, "workspaceWriterAck") == "" {
+		firstAck = stringMap(result.Runtime, "workspaceWriterAck")
+		if stringMap(result.Runtime, "workspaceStorageState") != "WRITING" || firstAck == "" {
 			t.Fatal("owner did not acknowledge current writer")
 		}
 	}) {
 		return
+	}
+	if preMain == "startup-timeout" {
+		assertWorkspaceBindReplay(t, ctx, service, pool, run.Ref, observer, worker, owner, payload, firstAck)
 	}
 	bound := execute(command.ObserveWorkspace, observer, "bind", payload)
 	ack, err := runtimecontract.DecodeWorkspaceWriterAcknowledgement([]byte(stringMap(bound.Runtime, "workspaceWriterAck")))

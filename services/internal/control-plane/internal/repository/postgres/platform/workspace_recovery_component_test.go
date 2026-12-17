@@ -92,6 +92,10 @@ func testExpiredWorkspaceWriter(t *testing.T, ctx context.Context, repository *R
 	if len(execute(command.ClaimExecution, worker, "expire-open-writer", claim).RuntimeItems) != 0 {
 		t.Fatal("lease expiry assigned a second writer")
 	}
+	if result, err := service.Execute(ctx, command.Command{Kind: command.ObserveWorkspace, Principal: observer,
+		Mutation: value.Mutation{IdempotencyKey: "workspace-owner-bind"}, Payload: input}); !errors.Is(err, errs.ErrForbidden) || len(result.Runtime) != 0 {
+		t.Fatal("expired writer recovered BIND authority from its receipt", err)
+	}
 	hasWriterState := func(graph entity.RunGraph, state string) bool {
 		return slices.ContainsFunc(graph.Nodes, func(node entity.RunNode) bool {
 			return node.RunRef == run.Ref && node.Ref == stringMap(item, "nodeRef") && node.Type == "AGENT_EXECUTION" && node.State == state
