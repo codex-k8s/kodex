@@ -98,7 +98,11 @@ import { runPath } from "@/shared/routes";
 import { chatAgentAvatarLookup, resourceIconPath } from "@/shared/lib/avatar";
 import { runListSummary } from "@/shared/ui/run-summary";
 import { idempotencyKey } from "@/shared/api/mutation";
-import { decodeRunChatReadingPosition } from "@/features/runs/run-activity";
+import {
+  decodeRunChatReadingPosition,
+  imageRejectionCode,
+  type RunChatNotice,
+} from "@/features/runs/run-activity";
 import { tabOwnerKey, tabString, useTabValue } from "@/shared/lib/tab-state";
 import {
   chatHeaderContext,
@@ -640,7 +644,27 @@ const actionNodes = computed(() =>
 const chatQueueMessage = computed(() =>
   safeRuntimeText(runtimeQueueMessage(actionRun.value, actionNodes.value)),
 );
+const imageFailureNotice = computed<RunChatNotice | undefined>(() => {
+  const current = run.value;
+  if (
+    !fullChat.value ||
+    chatDebug.value ||
+    current?.state !== "FAILED" ||
+    current.safeErrorCode !== imageRejectionCode ||
+    (chatHeader.value?.execution?.run.ref !== current.ref &&
+      (logicalChat.value ||
+        selectedChatSessionRef.value ||
+        graphChatNodeRef.value))
+  )
+    return;
+  return {
+    runRef: current.ref,
+    text: serverMessage(`i18n:${imageRejectionCode}`),
+    imageRejection: { version: current.version, attempt: current.attempt },
+  };
+});
 const launchNotice = computed(() => {
+  if (imageFailureNotice.value) return imageFailureNotice.value;
   const current = actionRun.value;
   if (!fullChat.value || !current) return;
   const text =
@@ -2586,6 +2610,7 @@ onBeforeUnmount(() => {
             v-if="
               run.state === 'FAILED' &&
               run.safeErrorCode &&
+              !imageFailureNotice &&
               (!fullChat || chatHeader?.execution?.run.ref === run.ref)
             "
             class="offline-banner"

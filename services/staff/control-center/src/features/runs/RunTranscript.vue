@@ -51,8 +51,10 @@ import {
   isUnboundRunCancellation,
   ordinaryChatItem,
   distinctChatFailures,
+  isImageRejection,
   presentRunTranscriptItems,
   type RunActivityItem,
+  type RunChatNotice,
   type RunChatReadingPosition,
   type PresentedTranscriptItem,
 } from "@/features/runs/run-activity";
@@ -86,7 +88,7 @@ const props = withDefaults(
     activeItemId?: string | null;
     closedExecutionKeys?: readonly string[];
     chronological?: boolean;
-    launchNotice?: { runRef: string; text: string };
+    launchNotice?: RunChatNotice;
     conversation?: boolean;
     debug?: boolean;
     readingPosition?: RunChatReadingPosition;
@@ -834,6 +836,22 @@ const sections = computed(() =>
 const showLaunchNotice = computed(() => {
   const notice = props.launchNotice;
   if (!notice) return false;
+  // Сводку отказа заменяет только реально показанная запись этой попытки.
+  // Смена фильтра или неполная страница не должна скрывать причину.
+  const failure = notice.imageRejection;
+  if (failure)
+    return !sections.value.some((section) =>
+      section.groups.some((group) =>
+        group.items.some(
+          (item) =>
+            item.graphFailure?.runRef === notice.runRef &&
+            item.graphFailure.version === failure.version &&
+            isImageRejection(item) &&
+            (!item.execution || item.execution.attempt === failure.attempt) &&
+            item.summary === notice.text,
+        ),
+      ),
+    );
   const last = sections.value[0]?.groups.at(-1)?.items.at(-1);
   return !(
     following.value &&

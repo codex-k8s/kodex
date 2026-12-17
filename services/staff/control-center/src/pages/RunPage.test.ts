@@ -13,6 +13,7 @@ import RunPage from "@/pages/RunPage.vue";
 import type { Run } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem } from "@/shared/api/problem";
 import { serverTokenTranslations } from "@/shared/ui/server-message-catalog";
+import { runActivityFixture } from "@/test-utils/run-activity-fixture";
 
 beforeAll(() => {
   vi.stubGlobal("window", {
@@ -25,11 +26,44 @@ beforeAll(() => {
 
 afterAll(() => vi.unstubAllGlobals());
 
+it("показывает отказ проверки образа в чате до загрузки истории", async () => {
+  const pinia = createPinia();
+  const run = runActivityFixture({ activitySummary: "", lastEventSequence: 3 });
+  const safeErrorCode = "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED";
+  const platform = usePlatformStore(pinia);
+  platform.runs[run.ref] = { ...run, state: "FAILED", safeErrorCode };
+  platform.graphs[run.ref] = {
+    runRef: run.ref,
+    revision: run.graphRevision,
+    sequence: run.lastEventSequence,
+    nodes: [],
+    edges: [],
+  };
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: "/runs/:runRef", component: RunPage }],
+  });
+  await router.push(`/runs/${run.ref}?chat=1`);
+  const app = createSSRApp(RunPage);
+  app
+    .use(pinia)
+    .use(router)
+    .use(
+      createI18n({ legacy: false, locale: "ru", messages: { ru: messages() } }),
+    );
+  const html = await renderToString(app);
+  const text = serverTokenTranslations[safeErrorCode][0];
+  expect(html.split(text)).toHaveLength(2);
+  expect(html.slice(html.indexOf("run-activity-drawer__body"))).toContain(text);
+});
+
 function messages() {
   return {
     workboard: { projectAssistantCommand: "Команда помощнику проекта" },
     assistant: { open: "Открыть Kodex" },
     serverMessages: {
+      RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED:
+        serverTokenTranslations.RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED[0],
       RUN_COORDINATION_ROLE: "Координатор запуска",
       REQUIRED_WORKFLOW_FAILED:
         serverTokenTranslations.REQUIRED_WORKFLOW_FAILED[0],

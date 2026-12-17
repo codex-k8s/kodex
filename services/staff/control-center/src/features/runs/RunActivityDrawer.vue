@@ -7,6 +7,7 @@ import {
   ordinaryRunActiveTranscriptItemId,
   type PresentedRunEvent,
   type RunActivityItem,
+  type RunChatNotice,
   type RunChatReadingPosition,
 } from "@/features/runs/run-activity";
 import { indexVisibleRunSessionOwnership } from "@/features/runs/run-session-graph";
@@ -48,7 +49,7 @@ const props = withDefaults(
     workMessages?: WorkMessage[];
     commandBusy?: boolean;
     hideHistory?: boolean;
-    launchNotice?: { runRef: string; text: string };
+    launchNotice?: RunChatNotice;
     externalSessionFilter?: boolean;
   }>(),
   {
@@ -345,7 +346,11 @@ watch(
       <p v-if="launchNotice" role="status">{{ launchNotice.text }}</p>
     </div>
     <p v-else-if="notStarted" class="run-activity-drawer__empty" role="status">
-      {{ $t("runs.activityNotStarted") }}
+      {{
+        launchNotice?.imageRejection
+          ? launchNotice.text
+          : $t("runs.activityNotStarted")
+      }}
     </p>
     <RunTranscript
       v-else

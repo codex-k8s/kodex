@@ -79,8 +79,8 @@ export const serverTokenTranslations = {
     "The image could not be pulled from the registry. Retry the run when access is restored.",
   ],
   RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED: [
-    "Образ не прошёл проверку перед запуском. Проверьте допуск образа в настройках окружения.",
-    "The image failed its pre-execution check. Check the image admission status in the environment settings.",
+    "Образ рабочего окружения не прошёл проверку. Повторите запуск. Если ошибка повторится, обратитесь к администратору.",
+    "The workspace image failed its checks. Try running again. If the problem persists, contact your administrator.",
   ],
   RUNTIME_IMAGE_PREPARATION_NODE_CHANGED: [
     "Нода для запуска стала недоступна во время подготовки образа.",

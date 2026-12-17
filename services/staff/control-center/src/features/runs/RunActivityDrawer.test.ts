@@ -5,11 +5,14 @@ import {
 import { renderToString } from "@vue/server-renderer";
 import { createSSRApp, h } from "vue";
 import { createI18n } from "vue-i18n";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { i18n } from "@/app/i18n";
 
 import RunActivityDrawer from "@/features/runs/RunActivityDrawer.vue";
+import { serverTokenTranslations } from "@/shared/ui/server-message-catalog";
 import {
   buildRunActivityItems,
+  imageRejectionCode,
   type PresentedRunEvent,
 } from "@/features/runs/run-activity";
 import type {
@@ -18,6 +21,8 @@ import type {
   RunNode,
   WorkMessage,
 } from "@/shared/api/generated/openapi/types.gen";
+
+vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
 
 const run = runActivityFixture({
   activitySummary: "Аналитик собирает данные для отчёта",
@@ -167,6 +172,118 @@ describe("RunActivityDrawer", () => {
     ref: "nod_root",
     type: "ROOT_PROCESS",
   };
+  it("оставляет один отказ образа при загрузке истории и все три события в отладке", async () => {
+    const text = serverTokenTranslations[imageRejectionCode][0];
+    const fromGateway =
+      "Образ не прошёл проверку перед запуском. Проверьте допуск образа в настройках окружения.";
+    const failure = {
+      state: "FAILED",
+      safeErrorCode: imageRejectionCode,
+    } as const;
+    const failedRun = { ...run, ...failure, version: 4, lastEventSequence: 3 };
+    const failedRoot = { ...root, ...failure };
+    const failedAgent = { ...pinnedNode, ...failure };
+    function receipt(sequence: number, entry?: RunNode): PresentedRunEvent {
+      return {
+        ...event,
+        ref: `evt_failed_${sequence}`,
+        sequence,
+        run: { ...event.run, ...failure, version: 4, lastEventSequence: 3 },
+        runState: "FAILED",
+        messageKind: "STATE",
+        message: undefined,
+        type: entry ? "NODE_STATE_CHANGED" : "RUN_STATE_CHANGED",
+        nodeState: entry?.state,
+        nodeRef: entry?.ref,
+        node: entry,
+        execution: entry
+          ? {
+              ...required(event.execution),
+              nodeRef: entry.ref,
+              attempt: entry.attempt,
+            }
+          : undefined,
+        summary: fromGateway,
+        displaySummary: fromGateway,
+      };
+    }
+    const agent = receipt(2, failedAgent);
+    const outcome = receipt(3);
+    const items = [receipt(1, failedRoot), agent, outcome];
+    async function chat(
+      events: PresentedRunEvent[],
+      hideHistory = false,
+      debug = false,
+    ) {
+      const app = createSSRApp({
+        render: () =>
+          h(RunActivityDrawer, {
+            run: failedRun,
+            open: true,
+            events,
+            hideHistory,
+            debug,
+            nodes: [failedRoot, failedAgent],
+            artifacts: [],
+            launchNotice: debug
+              ? undefined
+              : {
+                  runRef: run.ref,
+                  imageRejection: { version: 4, attempt: 1 },
+                  text,
+                },
+          }),
+      });
+      return renderToString(app.use(i18n));
+    }
+    expect(text).toContain("Повторите запуск");
+    expect(text).toContain("обратитесь к администратору");
+    expect((await chat(items, true)).split(text)).toHaveLength(2);
+    expect((await chat([])).split(text)).toHaveLength(2);
+    expect(
+      (await chat([receipt(1, failedRoot), outcome])).split(text),
+    ).toHaveLength(2);
+    expect(
+      (
+        await chat([
+          agent,
+          { ...outcome, displaySummary: `i18n:${imageRejectionCode}` },
+        ])
+      ).split(text),
+    ).toHaveLength(2);
+    const html = await chat(items);
+    expect(html.split(text)).toHaveLength(2);
+    expect(html).toContain(failedAgent.displayName);
+    expect(html).not.toContain("run-transcript__launch-notice");
+    expect(html).not.toContain(fromGateway);
+    const debug = await chat(items, false, true);
+    expect(
+      debug.split("</article>").filter((block) => block.includes(fromGateway)),
+    ).toHaveLength(3);
+    expect(
+      (await chat([agent, receipt(4, { ...failedRoot, attempt: 2 })])).split(
+        text,
+      ),
+    ).toHaveLength(3);
+    expect(
+      await chat([
+        agent,
+        {
+          ...outcome,
+          summary: "Другая ошибка",
+          displaySummary: "Другая ошибка",
+        },
+      ]),
+    ).toContain("Другая ошибка");
+    expect(
+      await chat([{ ...agent, run: { ...agent.run, version: 3 } }]),
+    ).toContain("run-transcript__launch-notice");
+    const otherFailure = receipt(4, {
+      ...failedRoot,
+      safeErrorCode: "RUNTIME_INPUT_INVALID",
+    });
+    expect(await chat([agent, otherFailure])).toContain(fromGateway);
+  });
   const request: PresentedRunEvent = {
     ...event,
     type: "TURN_STARTED",

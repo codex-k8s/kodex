@@ -22,7 +22,7 @@ export type PresentedRunEvent = RunEvent & {
 };
 
 export interface RunActivityItem {
-  graphFailure?: { runRef: string; version: number };
+  graphFailure?: { runRef: string; version: number; code?: string };
   modelMeasurement?: RunEvent["modelMeasurement"];
   modelCostEstimate?: RunEvent["modelCostEstimate"];
   id: string;
@@ -107,17 +107,53 @@ const chatServiceTools = new Set([
   "get_workspace_policy",
 ]);
 
+export interface RunChatNotice {
+  runRef: string;
+  text: string;
+  imageRejection?: Pick<Run, "version" | "attempt">;
+}
+
+export const imageRejectionCode = "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED";
+
+// HTTP уже может содержать перевод шлюза, тогда как поток передаёт ключ.
+// Меняем только точную служебную сводку. Текст сотрудника остаётся авторским.
+const imageRejectionSummaries = new Set<string>([
+  imageRejectionCode,
+  `i18n:${imageRejectionCode}`,
+  ...serverTokenTranslations[imageRejectionCode],
+  "Образ не прошёл проверку перед запуском. Проверьте допуск образа в настройках окружения.",
+  "The image failed its pre-execution check. Check the image admission status in the environment settings.",
+]);
+
+export function isImageRejection(item: RunActivityItem): boolean {
+  const failure = item.graphFailure;
+  return Boolean(
+    failure &&
+    (failure.code === undefined || failure.code === imageRejectionCode) &&
+    (item.executionSafeErrorCode === undefined ||
+      item.executionSafeErrorCode === imageRejectionCode) &&
+    item.summary &&
+    imageRejectionSummaries.has(item.summary),
+  );
+}
+
 // Один отказ до начала исполнения закрывает узел, корень и запуск.
-// Скрываем только сводки того же отказа при наличии карточки исполнителя.
+// Приоритет у карточки сотрудника. До её загрузки сохраняем сводку корня.
 export function distinctChatFailures<T extends RunActivityItem>(
-  items: T[],
+  entries: T[],
 ): T[] {
+  const items = entries.map((item) =>
+    isImageRejection(item)
+      ? { ...item, summary: `i18n:${imageRejectionCode}` }
+      : item,
+  );
   const runs = new Set<string>();
   const attempts = new Set<string>();
   const runKey = (item: T) =>
     JSON.stringify([
       item.graphFailure?.runRef,
       item.graphFailure?.version,
+      item.graphFailure?.code,
       item.summary,
     ]);
   const attemptKey = (item: T) =>
@@ -130,16 +166,23 @@ export function distinctChatFailures<T extends RunActivityItem>(
     ]);
   for (const item of items) {
     if (
-      item.graphFailure &&
-      item.summary &&
-      item.execution &&
+      !item.graphFailure ||
+      !item.summary ||
+      !item.execution ||
+      item.execution.runRef !== item.graphFailure.runRef
+    )
+      continue;
+    const imageFailure =
+      item.executionSafeErrorCode === imageRejectionCode &&
+      item.summary === `i18n:${imageRejectionCode}`;
+    if (
       item.executionNodeType === "AGENT_EXECUTION" &&
-      item.executionSafeErrorCode === "RUNTIME_INPUT_INVALID" &&
-      item.execution.runRef === item.graphFailure.runRef
+      (item.executionSafeErrorCode === "RUNTIME_INPUT_INVALID" || imageFailure)
     ) {
       runs.add(runKey(item));
       attempts.add(attemptKey(item));
-    }
+    } else if (item.executionNodeType === "ROOT_PROCESS" && imageFailure)
+      runs.add(runKey(item));
   }
   if (!runs.size) return items;
   return items.filter((item) => {
@@ -598,7 +641,11 @@ export function buildRunTranscriptItems(
           (event.type === "NODE_STATE_CHANGED" &&
             event.nodeState === "FAILED" &&
             executionNodeBound))
-          ? { runRef: event.runRef, version: event.run.version }
+          ? {
+              runRef: event.runRef,
+              version: event.run.version,
+              code: event.run.safeErrorCode,
+            }
           : undefined,
       preparationKey:
         !event.message &&
