@@ -78,12 +78,12 @@ const work = {
 
 // Vitest компилирует SFC для SSR. Сохраняем setup, props и события настоящих
 // компонентов, монтируем только раскрытые ветки без браузерной разметки.
-function branch<T>(
+function branch(
   component: unknown,
-  children: (state: T) => VNodeChild,
+  children: (state: unknown) => VNodeChild,
 ): Component {
   const source = component as {
-    setup: (props: object, context: SetupContext) => T;
+    setup: (props: object, context: SetupContext) => unknown;
   };
   return {
     ...source,
@@ -94,12 +94,13 @@ function branch<T>(
   };
 }
 const conversations = branch(AssistantChatBranch, () => null);
-const agents = branch<{
-  assistant: Ref<
-    { projectRef: string; ref: string; agentRef: string } | undefined
-  >;
-}>(ChatProjectSection, ({ assistant }) =>
-  assistant.value
+const agents = branch(ChatProjectSection, (state) => {
+  const { assistant } = state as {
+    assistant: Ref<
+      { projectRef: string; ref: string; agentRef: string } | undefined
+    >;
+  };
+  return assistant.value
     ? h(conversations, {
         scope: "PROJECT",
         projectRef: assistant.value.projectRef,
@@ -107,15 +108,16 @@ const agents = branch<{
         assistantRef: assistant.value.agentRef,
         entryTitle: "Помощник",
       })
-    : null,
-);
-const navigationTree = branch<{
-  projects: Ref<Array<{ ref: string; cardRevision: number }>>;
-  assistantRevision: Ref<number>;
-  owner: () => string;
-  ensureProjectWorks: (ref: string) => void;
-}>(ChatNavigation, (tree) =>
-  tree.projects.value.map((project) =>
+    : null;
+});
+const navigationTree = branch(ChatNavigation, (state) => {
+  const tree = state as {
+    projects: Ref<Array<{ ref: string; cardRevision: number }>>;
+    assistantRevision: Ref<number>;
+    owner: () => string;
+    ensureProjectWorks: (ref: string) => void;
+  };
+  return tree.projects.value.map((project) =>
     h(agents, {
       key: project.ref,
       projectRef: project.ref,
@@ -135,8 +137,8 @@ const navigationTree = branch<{
       },
       onLoadWorks: () => tree.ensureProjectWorks(project.ref),
     }),
-  ),
-);
+  );
+});
 let unmount: (() => void) | undefined;
 afterEach(() => {
   unmount?.();
@@ -167,6 +169,7 @@ async function navigation(hidden = false) {
     Object.assign(new EventTarget(), { sessionStorage: storage }),
   );
   vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden }));
+  vi.stubGlobal("navigator", { onLine: true });
   vi.stubGlobal("BroadcastChannel", undefined);
   vi.stubGlobal("WebSocket", vi.fn());
   reads.listProjects.mockImplementation(() => apiResponse({ items: projects }));

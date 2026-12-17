@@ -105,8 +105,9 @@ const initialSnapshot = () =>
   opening.value && realtime.platformState.state === "recovering";
 const canRead = ref(
   firstConnectionSettled() ||
-    globalThis.document?.hidden === true ||
-    globalThis.navigator?.onLine === false ||
+    typeof document === "undefined" ||
+    document.hidden ||
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
     typeof WebSocket === "undefined",
 );
 if (!canRead.value) {
@@ -116,11 +117,11 @@ if (!canRead.value) {
   };
   const fallback = setTimeout(start, 350);
   const stop = watch(firstConnectionSettled, start);
-  globalThis.document?.addEventListener("visibilitychange", start);
+  document.addEventListener("visibilitychange", start);
   function dispose() {
     clearTimeout(fallback);
     stop();
-    globalThis.document?.removeEventListener("visibilitychange", start);
+    document.removeEventListener("visibilitychange", start);
   }
   onBeforeUnmount(dispose);
 }
