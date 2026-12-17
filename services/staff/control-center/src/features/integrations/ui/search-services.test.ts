@@ -35,6 +35,7 @@ describe("Профиль поиска для оператора", () => {
         engines: ["bing", "duckduckgo"],
         defaultLanguage: "ru-RU",
         bingMarket: "en-GB",
+        contactURL: "",
         braveSecret: "",
       },
     });
@@ -43,9 +44,22 @@ describe("Профиль поиска для оператора", () => {
         engines: ["braveapi"],
         defaultLanguage: "all",
         bingMarket: "",
+        contactURL: "",
         braveSecret: "kodex-brave-v12",
       },
     });
+  });
+  it("при выборе одного Bing сбрасывает прежние настройки Wikipedia и Brave в файле для Helm", () => {
+    const previous = {
+      engines: ["braveapi"],
+      contactURL: "https://operator.test/contact",
+      braveSecret: "kodex-brave-v1",
+    };
+    const profile = searchProfile(["bing"], "ru-RU", "", "");
+    const merged = { ...previous, ...profile?.searxng };
+    expect(merged.engines).toEqual(["bing"]);
+    expect(merged.contactURL).toBe("");
+    expect(merged.braveSecret).toBe("");
   });
   it("не принимает произвольные реквизиты и неизвестные варианты", () => {
     for (const bad of ["", "0", "01", "1000000", "/dev/null", "abc", "12\n"]) {

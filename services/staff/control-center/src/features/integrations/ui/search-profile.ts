@@ -34,6 +34,8 @@ export function searchProfile(
   return {
     searxng: {
       engines: sources,
+      // При объединении файлов Helm прежний контакт включил бы Wikipedia независимо от списка.
+      contactURL: "",
       defaultLanguage: language,
       bingMarket: sources.includes("bing") ? market : "",
       braveSecret: sources.includes("braveapi")
