@@ -804,9 +804,23 @@ async function initialize(): Promise<void> {
     if (!disposed && generation === initializationGeneration)
       problem.value = asProblem(error);
   } finally {
-    if (!disposed && generation === initializationGeneration)
+    if (!disposed && generation === initializationGeneration) {
       loadingDraft.value = false;
+      if (route.hash === "#timeouts" && current.value && !problem.value) {
+        openSection("POLICY");
+        void nextTick(() => focusTimeouts(generation));
+      }
+    }
   }
+}
+
+function focusTimeouts(generation: number) {
+  if (disposed || generation !== initializationGeneration) return;
+  const heading = document
+    .getElementById(sectionPanelId("POLICY"))
+    ?.querySelector<HTMLElement>("[data-timeouts-heading]");
+  heading?.focus({ preventScroll: true });
+  heading?.scrollIntoView({ block: "center" });
 }
 
 async function save(): Promise<void> {

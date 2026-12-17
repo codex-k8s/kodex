@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RuntimeTimeoutOverview from "@/features/runtime/RuntimeTimeoutOverview.vue";
 import "@/shared/ui/settings-table.css";
 import ReleaseUpdatePanel from "@/features/administration/ReleaseUpdatePanel.vue";
 import ArtifactScanningPanel from "@/features/administration/ArtifactScanningPanel.vue";
@@ -88,6 +89,7 @@ onUnmounted(() => stopReleaseUpdate?.());
     >
       <template v-if="state"
         ><nav class="configuration-links" :aria-label="$t('managed.title')">
+          <RuntimeTimeoutOverview />
           <RouterLink
             v-for="kind in ['ROLE_IMAGE', 'SYSTEM_STT']"
             :key="kind"

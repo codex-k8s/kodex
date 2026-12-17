@@ -505,7 +505,7 @@ function changeWebRule(index: number, event: Event): void {
     </section>
 
     <section class="policy-group">
-      <h3>{{ $t("runtime.timeouts") }}</h3>
+      <h3 data-timeouts-heading tabindex="-1">{{ $t("runtime.timeouts") }}</h3>
       <p>{{ $t("runtime.timeoutsHelp") }}</p>
       <div class="resource-grid">
         <label v-for="key in runtimeTimeoutFields" :key="key" class="field">

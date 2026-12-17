@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RuntimeTimeoutOverview from "@/features/runtime/RuntimeTimeoutOverview.vue";
 import WorkspaceCommandSummary from "@/features/runtime/WorkspaceCommandSummary.vue";
 import {
   Layers3,
@@ -13,6 +14,7 @@ import {
 } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { matchesTimeoutSnapshot } from "@/features/runtime/timeout-overview";
 import { runtimeTimeoutFields } from "@/features/runtime/environment-form";
 import { environmentReadinessMessage } from "@/features/runtime/environment-readiness-message";
 import { useRoute, useRouter } from "vue-router";
@@ -66,11 +68,8 @@ const platformLeases = [
   "imageReportLeaseSeconds",
 ] as const;
 const currentReadiness = computed(() => {
-  const version = selected.value?.currentVersion;
   const snapshot = selectedReadiness.value;
-  return version &&
-    snapshot?.publishedVersionRef === version.ref &&
-    snapshot.publishedVersionDigest === version.digest
+  return selected.value && matchesTimeoutSnapshot(selected.value, snapshot)
     ? snapshot
     : undefined;
 });
@@ -677,6 +676,10 @@ onBeforeUnmount(() => {
           </section>
           <section class="environment-policy-readback">
             <h3>{{ $t("runtime.timeouts") }}</h3>
+            <RuntimeTimeoutOverview
+              :key="selected.ref"
+              :environment="selected"
+            />
             <p>{{ $t("runtime.timeoutsHelp") }}</p>
             <dl>
               <div v-for="key in runtimeTimeoutFields" :key="key">
