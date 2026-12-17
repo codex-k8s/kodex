@@ -820,9 +820,10 @@ test-personal-integration-assistant-regression-postgres: check-go-toolchain
 	@timeout --kill-after=10s 240s env KODEX_TEST_POSTGRES_STORAGE=ram ./scripts/tests/control-plane-postgres-test.sh --personal-credentials-assistant-regression
 
 .PHONY: test-runner-policy-transition
+RUNNER_POLICY_SLOW_CLI := CLI: .*(BuildKit и образы допуска|контракт runner|issuer)$$
 test-runner-policy-transition:
-	@timeout 300s node --test --test-skip-pattern='CLI: .*BuildKit и образы допуска$$' tools/release/portable-runner-target.test.mjs tools/release/runner-policy-transition.test.mjs tools/release/default-runner-transition.test.mjs tools/release/component-serving-readback.test.mjs
-	@timeout 180s node --test --test-name-pattern='CLI: .*BuildKit и образы допуска$$' tools/release/runner-policy-transition.test.mjs
+	@timeout 300s node --test --test-skip-pattern='$(RUNNER_POLICY_SLOW_CLI)' tools/release/portable-runner-target.test.mjs tools/release/runner-policy-transition.test.mjs tools/release/default-runner-transition.test.mjs tools/release/component-serving-readback.test.mjs
+	@timeout 360s node --test --test-name-pattern='$(RUNNER_POLICY_SLOW_CLI)' tools/release/runner-policy-transition.test.mjs
 	@timeout 30s python3 -B tools/install/test_provider_sandbox_profile.py
 	@timeout 30s python3 -B tools/install/test_provider_sandbox_transition.py
 
