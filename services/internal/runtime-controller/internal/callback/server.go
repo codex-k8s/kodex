@@ -707,7 +707,7 @@ func (server *Server) complete(writer http.ResponseWriter, request *http.Request
 	rejectionReason := ""
 	if decode(request, &payload, maximumRequestBytes) != nil {
 		rejectionReason = completionDecodeReason
-	} else if payload.Validate() != nil {
+	} else if payload.Validate() != nil || input.EnvironmentPolicy.Resources.WorkspaceLimits.ValidateResults(payload.Artifacts) != nil {
 		rejectionReason = completionValidateReason
 	} else if payload.RuntimeRevisionDigest != input.RuntimeRevisionDigest || payload.Attempt != input.Attempt {
 		rejectionReason = completionProvenanceReason

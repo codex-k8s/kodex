@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { publicationFields } from "@/features/runtime/environment-form";
 import WorkspaceCommandSummary from "@/features/runtime/WorkspaceCommandSummary.vue";
 import { Layers3, Save, Search } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
@@ -442,6 +443,20 @@ onBeforeUnmount(() => {
             <h3>{{ copy.environment.tools }}</h3>
             <span>{{ view.environment.currentVersion.tools.length }}</span>
           </div>
+          <template v-for="key in publicationFields" :key="key">
+            <p
+              v-if="
+                view.environment.currentVersion.policy.resources
+                  .workspaceLimits?.[key]
+              "
+            >
+              {{ $t(`runtime.resultLimits.${key}`) }} ·
+              {{
+                view.environment.currentVersion.policy.resources
+                  .workspaceLimits[key]
+              }}
+            </p>
+          </template>
           <p
             v-if="
               view.environment.currentVersion.policy.resources.workspaceCommands

@@ -990,7 +990,7 @@ func runtimeEnvironmentPolicyFromProto(value *controlplanev1.RuntimeEnvironmentP
 	}
 	var workspaceLimits *runtimecontract.RuntimeWorkspaceLimits
 	if limits := resources.GetWorkspaceLimits(); limits != nil {
-		workspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{MaxBytes: limits.GetMaxBytes(), MaxFiles: limits.GetMaxFiles()}
+		workspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{MaxBytes: limits.GetMaxBytes(), MaxFiles: limits.GetMaxFiles(), ResultCount: limits.GetResultCount(), ResultFileBytes: limits.GetResultFileBytes(), ResultTotalBytes: limits.GetResultTotalBytes(), ResultExtensions: limits.GetResultExtensions()}
 	}
 	policy := runtimecontract.RuntimeEnvironmentPolicy{
 		ManagedWorkspace: value.GetManagedWorkspace(),

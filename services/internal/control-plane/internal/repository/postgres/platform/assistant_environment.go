@@ -150,7 +150,21 @@ func assistantEnvironmentPolicyInput(policy runtimecontract.RuntimeEnvironmentPo
 		resourceInput["workspaceCommands"] = policyInput
 	}
 	if resources.WorkspaceLimits != nil {
-		resourceInput["workspaceLimits"] = map[string]any{"maxBytes": resources.WorkspaceLimits.MaxBytes, "maxFiles": resources.WorkspaceLimits.MaxFiles}
+		l := resources.WorkspaceLimits
+		out := map[string]any{"maxBytes": l.MaxBytes, "maxFiles": l.MaxFiles}
+		if l.ResultCount != 0 {
+			out["resultCount"] = l.ResultCount
+		}
+		if l.ResultFileBytes != 0 {
+			out["resultFileBytes"] = l.ResultFileBytes
+		}
+		if l.ResultTotalBytes != 0 {
+			out["resultTotalBytes"] = l.ResultTotalBytes
+		}
+		if l.ResultExtensions != "" {
+			out["resultExtensions"] = l.ResultExtensions
+		}
+		resourceInput["workspaceLimits"] = out
 	}
 	volumes := make([]map[string]any, 0, len(policy.Volumes))
 	for _, volume := range policy.Volumes {

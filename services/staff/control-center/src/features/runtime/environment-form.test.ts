@@ -11,9 +11,34 @@ import {
   runtimeResourceProblems,
   validateEnvironmentInput,
   validWorkspaceCommands,
+  validWorkspaceLimits,
 } from "@/features/runtime/environment-form";
 
 describe("runtime environment form", () => {
+  it("проверяет независимые квоты результатов, не меняя лимиты рабочих файлов", () => {
+    const base = { maxBytes: 4096, maxFiles: 22 };
+    expect(validWorkspaceLimits(base)).toBe(true);
+    expect(
+      validWorkspaceLimits({
+        ...base,
+        resultCount: 22,
+        resultFileBytes: 3000000,
+        resultTotalBytes: 5000000,
+        resultExtensions: "pdf,xlsx",
+      }),
+    ).toBe(true);
+    for (const bad of [
+      { resultExtensions: "pdf," },
+      { resultExtensions: "*.pdf" },
+      { resultCount: 0 },
+      { resultFileBytes: 1.5 },
+      { resultTotalBytes: -3 },
+      { unknown: 3 },
+    ]) {
+      expect(validWorkspaceLimits({ ...base, ...bad })).toBe(false);
+    }
+  });
+
   it("свободный режим задаётся явно и требует разрешённую рабочую область", () => {
     const policy = defaultRuntimeEnvironmentPolicy();
     expect(policy.resources.workspaceCommands).toBeUndefined();

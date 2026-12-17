@@ -14,6 +14,8 @@ import {
   runtimeWebMethodsForMode,
   runtimeVolumeBounds,
   validWorkspaceCommands,
+  publicationFields,
+  validWorkspaceLimits,
 } from "@/features/runtime/environment-form";
 import type {
   RuntimeEnvironmentPolicyInput,
@@ -111,6 +113,27 @@ function changeManagedWorkspace(event: Event): void {
   });
 }
 
+const resultLimits = computed(() => props.policy.resources.workspaceLimits);
+function updateLimit(key: (typeof publicationFields)[number], event: Event) {
+  const input = event.currentTarget;
+  if (props.disabled || !(input instanceof HTMLInputElement)) return;
+  const resources = { ...props.policy.resources };
+  const limits = {
+    ...(resources.workspaceLimits ?? { maxFiles: 10000, maxBytes: 1073741824 }),
+  };
+  if (input.value === "") Reflect.deleteProperty(limits, key);
+  else if (key === "resultExtensions")
+    limits.resultExtensions = input.value.toLowerCase().replace(/\s+/g, "");
+  else limits[key] = input.valueAsNumber;
+  if (
+    limits.maxBytes === 1073741824 &&
+    limits.maxFiles === 10000 &&
+    publicationFields.every((name) => limits[name] === undefined)
+  )
+    delete resources.workspaceLimits;
+  else resources.workspaceLimits = limits;
+  emit("update:policy", { ...props.policy, resources });
+}
 const commands = computed(() => props.policy.resources.workspaceCommands);
 const commandMode = computed(() => commands.value?.mode ?? "CORPORATE");
 
@@ -388,6 +411,37 @@ function changeWebRule(index: number, event: Event): void {
           }}</small>
         </label>
       </template>
+    </section>
+    <section class="policy-group">
+      <div class="section-header">
+        <div>
+          <h3>{{ $t("runtime.resultLimits.title") }}</h3>
+          <p>{{ $t("runtime.resultLimits.help") }}</p>
+        </div>
+      </div>
+      <div class="resource-grid">
+        <label class="field" v-for="key in publicationFields" :key="key">
+          <span>{{ $t(`runtime.resultLimits.${key}`) }}</span>
+          <input
+            :type="key === 'resultExtensions' ? 'text' : 'number'"
+            :name="key"
+            :disabled="disabled"
+            :min="key === 'resultExtensions' ? undefined : 1"
+            :placeholder="
+              key === 'resultExtensions'
+                ? 'pdf,docx,xlsx'
+                : $t('runtime.resultLimits.optional')
+            "
+            :value="resultLimits?.[key] ?? ''"
+            @input="updateLimit(key, $event)"
+          />
+        </label>
+      </div>
+      <small
+        class="field-error"
+        v-if="resultLimits && !validWorkspaceLimits(resultLimits)"
+        >{{ $t("runtime.errors.resultLimits") }}</small
+      >
     </section>
     <section class="policy-group">
       <div class="section-header">

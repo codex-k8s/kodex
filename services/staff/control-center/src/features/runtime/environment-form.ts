@@ -14,7 +14,7 @@ import type {
   RuntimeWorkspaceLimits,
 } from "@/shared/api/generated/openapi/types.gen";
 
-import { hasExactKeys, isRecord } from "@/shared/lib/exact-object";
+import { isRecord } from "@/shared/lib/exact-object";
 
 export function toolDescriptionProblem(description: string) {
   const trimmed = description.trim();
@@ -399,20 +399,48 @@ export function runtimeResourceProblems(
   return problems;
 }
 
-export function validWorkspaceLimits(
+export const publicationFields = [
+  "resultCount",
+  "resultFileBytes",
+  "resultTotalBytes",
+  "resultExtensions",
+] as const;
+
+export function workspaceLimitsDraft(
   value: unknown,
 ): value is RuntimeWorkspaceLimits {
   return (
     isRecord(value) &&
-    hasExactKeys(value, ["maxBytes", "maxFiles"]) &&
+    Object.keys(value).every((key) =>
+      ["maxBytes", "maxFiles", ...publicationFields].includes(key),
+    ) &&
     typeof value.maxBytes === "number" &&
-    Number.isSafeInteger(value.maxBytes) &&
-    value.maxBytes >= 1 &&
-    value.maxBytes <= 1_073_741_824 &&
     typeof value.maxFiles === "number" &&
-    Number.isSafeInteger(value.maxFiles) &&
-    value.maxFiles >= 1 &&
-    value.maxFiles <= 100_000
+    publicationFields.every(
+      (key) =>
+        !(key in value) ||
+        typeof value[key] ===
+          (key === "resultExtensions" ? "string" : "number"),
+    )
+  );
+}
+
+export function validWorkspaceLimits(
+  value: unknown,
+): value is RuntimeWorkspaceLimits {
+  if (!workspaceLimitsDraft(value)) return false;
+  const positive = (n: number, cap: number) =>
+    Number.isSafeInteger(n) && n >= 1 && n <= cap;
+  return (
+    positive(value.maxBytes, 1_073_741_824) &&
+    positive(value.maxFiles, 100_000) &&
+    publicationFields.every((key) => {
+      const v = value[key];
+      if (v === undefined) return true;
+      if (typeof v === "string")
+        return v.length <= 512 && /^[a-z0-9]{1,16}(,[a-z0-9]{1,16})*$/.test(v);
+      return positive(v, key === "resultCount" ? 100_000 : 1_073_741_824);
+    })
   );
 }
 
@@ -454,6 +482,15 @@ function validateRuntimePolicy(
   problems: EnvironmentFormProblem[],
 ): void {
   problems.push(...runtimeResourceProblems(policy.resources));
+  if (
+    policy.resources.workspaceLimits !== undefined &&
+    !validWorkspaceLimits(policy.resources.workspaceLimits)
+  ) {
+    problems.push({
+      field: "policy.resources.workspaceLimits",
+      message: "runtime.errors.resultLimits",
+    });
+  }
   if (
     policy.resources.workspaceCommands !== undefined &&
     (!policy.managedWorkspace ||

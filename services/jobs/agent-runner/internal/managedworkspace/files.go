@@ -332,7 +332,7 @@ func (store *fileStore) write(ctx context.Context, selector, text, expected stri
 // проверенные source bytes; публичный edit tool допускает только UTF-8.
 func (store *fileStore) writeBytes(ctx context.Context, selector string, data []byte, expected string) (string, error) {
 
-	if len(data) > runtimecontract.MaximumCompletionBytes || (expected != "ABSENT" && len(expected) != 64) {
+	if selector == "outbox/result.md" || selector == "outbox/workspace-write-result.json" || len(data) > runtimecontract.MaximumCompletionBytes || (expected != "ABSENT" && len(expected) != 64) {
 		return "", errFiles
 	}
 	lock, base, relative, err := store.lock(ctx, selector)

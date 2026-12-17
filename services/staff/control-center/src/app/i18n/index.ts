@@ -2126,6 +2126,15 @@ const ru = {
     resources: "Запрошенные ресурсы и лимиты",
     resourcesHelp:
       "Укажите целые значения. Процессор измеряется в mCPU, память и временный диск в MiB.",
+    resultLimits: {
+      title: "Квоты файлов результата",
+      help: "Пустое поле оставляет квоту сотрудника не заданной. Расширения укажите через запятую без точек. В одном ответе передаётся до 16 МиБ вместе со служебными записями. Проверки безопасности действуют всегда.",
+      resultCount: "Количество файлов",
+      resultFileBytes: "Байт на файл",
+      resultTotalBytes: "Байт всего",
+      resultExtensions: "Разрешённые расширения",
+      optional: "Без квоты",
+    },
     commandMode: "Прямой запуск команд",
     commandModes: {
       CORPORATE: "Корпоративный · только выбранные программы",
@@ -2288,6 +2297,8 @@ const ru = {
         "Сервис вернул несовместимый результат поиска. Обновите страницу или обратитесь к администратору.",
       nameRequired: "Укажите название окружения.",
       imageRequired: "Выберите опубликованный образ для окружения.",
+      resultLimits:
+        "Введите целые значения от 1 до 100 000 для количества и до 1 ГиБ для размера. Проверьте перечень расширений.",
       workspaceCommands:
         "Укажите от 1 до 128 разных имён программ без путей, пробелов и аргументов.",
       toolNameRequired: "Укажите название инструмента без пробелов по краям.",
@@ -8234,6 +8245,15 @@ const en = {
     resources: "Requests and limits",
     resourcesHelp:
       "Values use integer millicores and MiB within the platform admission policy.",
+    resultLimits: {
+      title: "Output file quotas",
+      help: "Leave blank to omit an employee quota. Separate extensions with commas without dots. The response transport supports up to 16 MiB including internal records. Security checks always apply.",
+      resultCount: "File count",
+      resultFileBytes: "Bytes per file",
+      resultTotalBytes: "Total bytes",
+      resultExtensions: "Allowed extensions",
+      optional: "No quota",
+    },
     commandMode: "Direct command execution",
     commandModes: {
       CORPORATE: "Corporate · selected programs only",
@@ -8396,6 +8416,8 @@ const en = {
         "The service returned an incompatible search result. Refresh the page or contact your administrator.",
       nameRequired: "Enter an environment name.",
       imageRequired: "Choose a promoted image for the environment.",
+      resultLimits:
+        "Enter whole numbers from 1 to 100,000 for the count and up to 1 GiB for sizes. Check the extensions.",
       workspaceCommands:
         "Enter 1 to 128 distinct program names without paths, spaces or arguments.",
       toolNameRequired: "Enter a tool name without surrounding whitespace.",

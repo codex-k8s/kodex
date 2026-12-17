@@ -1156,6 +1156,9 @@ func collectArtifacts(input model.Input, markdown string) ([]runtimecontract.Run
 		}
 		artifacts = append(artifacts, artifact(name, mediaType, raw))
 	}
+	if err := input.EnvironmentPolicy.Resources.WorkspaceLimits.ValidateResults(artifacts); err != nil {
+		return nil, denyCompletionArtifact(err)
+	}
 	return artifacts, nil
 }
 

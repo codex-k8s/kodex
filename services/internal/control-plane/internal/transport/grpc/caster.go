@@ -384,7 +384,7 @@ func castRuntimeEnvironmentPolicy(value runtimecontract.RuntimeEnvironmentPolicy
 		result.Resources.WorkspaceCommands = &controlplanev1.RuntimeWorkspaceCommands{Mode: commands.Mode, DeniedCommands: append([]string(nil), commands.DeniedCommands...)}
 	}
 	if limits := value.Resources.WorkspaceLimits; limits != nil {
-		result.Resources.WorkspaceLimits = &controlplanev1.RuntimeWorkspaceLimits{MaxBytes: limits.MaxBytes, MaxFiles: limits.MaxFiles}
+		result.Resources.WorkspaceLimits = &controlplanev1.RuntimeWorkspaceLimits{MaxBytes: limits.MaxBytes, MaxFiles: limits.MaxFiles, ResultCount: limits.ResultCount, ResultFileBytes: limits.ResultFileBytes, ResultTotalBytes: limits.ResultTotalBytes, ResultExtensions: limits.ResultExtensions}
 	}
 	for _, volume := range value.Volumes {
 		result.Volumes = append(result.Volumes, &controlplanev1.RuntimeVolume{

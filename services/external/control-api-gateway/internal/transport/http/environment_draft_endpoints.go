@@ -440,6 +440,18 @@ func environmentDraftPolicyView(input *controlplanev1.RuntimeEnvironmentPolicyIn
 	}
 	if limits := resources.GetWorkspaceLimits(); limits != nil {
 		result.Resources.WorkspaceLimits = &generated.RuntimeWorkspaceLimits{MaxBytes: limits.MaxBytes, MaxFiles: limits.MaxFiles}
+		if limits.ResultExtensions != "" {
+			result.Resources.WorkspaceLimits.ResultExtensions = &limits.ResultExtensions
+		}
+		if limits.ResultTotalBytes != 0 {
+			result.Resources.WorkspaceLimits.ResultTotalBytes = &limits.ResultTotalBytes
+		}
+		if limits.ResultFileBytes != 0 {
+			result.Resources.WorkspaceLimits.ResultFileBytes = &limits.ResultFileBytes
+		}
+		if limits.ResultCount != 0 {
+			result.Resources.WorkspaceLimits.ResultCount = &limits.ResultCount
+		}
 	}
 	switch input.GetKubernetesAccess() {
 	case controlplanev1.RuntimeKubernetesAccessKind_RUNTIME_KUBERNETES_ACCESS_KIND_NONE:

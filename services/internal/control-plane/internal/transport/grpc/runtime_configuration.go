@@ -260,7 +260,7 @@ func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPoli
 	}
 	var workspaceLimits *runtimecontract.RuntimeWorkspaceLimits
 	if limits := resources.GetWorkspaceLimits(); limits != nil {
-		workspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{MaxBytes: limits.GetMaxBytes(), MaxFiles: limits.GetMaxFiles()}
+		workspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{MaxBytes: limits.GetMaxBytes(), MaxFiles: limits.GetMaxFiles(), ResultCount: limits.GetResultCount(), ResultFileBytes: limits.GetResultFileBytes(), ResultTotalBytes: limits.GetResultTotalBytes(), ResultExtensions: limits.GetResultExtensions()}
 	}
 	volumes := make([]runtimecontract.RuntimeVolume, 0, len(input.GetVolumes()))
 	for _, volume := range input.GetVolumes() {

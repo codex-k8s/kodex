@@ -352,7 +352,35 @@ func runtimeEnvironmentPolicyInput(input generated.RuntimeEnvironmentPolicyInput
 		if limits.MaxBytes < 1 || limits.MaxBytes > runtimecontract.RuntimeWorkspaceWritableBytes || limits.MaxFiles < 1 || limits.MaxFiles > runtimecontract.RuntimeWorkspaceMaximumFiles {
 			return nil, false
 		}
-		result.Resources.WorkspaceLimits = &controlplanev1.RuntimeWorkspaceLimits{MaxBytes: limits.MaxBytes, MaxFiles: limits.MaxFiles}
+		quota := runtimecontract.RuntimeWorkspaceLimits{MaxBytes: limits.MaxBytes, MaxFiles: limits.MaxFiles}
+		if limits.ResultCount != nil {
+			if *limits.ResultCount < 1 {
+				return nil, false
+			}
+			quota.ResultCount = *limits.ResultCount
+		}
+		if limits.ResultFileBytes != nil {
+			if *limits.ResultFileBytes < 1 {
+				return nil, false
+			}
+			quota.ResultFileBytes = *limits.ResultFileBytes
+		}
+		if limits.ResultTotalBytes != nil {
+			if *limits.ResultTotalBytes < 1 {
+				return nil, false
+			}
+			quota.ResultTotalBytes = *limits.ResultTotalBytes
+		}
+		if limits.ResultExtensions != nil {
+			if *limits.ResultExtensions == "" {
+				return nil, false
+			}
+			quota.ResultExtensions = *limits.ResultExtensions
+		}
+		if quota.Validate() != nil {
+			return nil, false
+		}
+		result.Resources.WorkspaceLimits = &controlplanev1.RuntimeWorkspaceLimits{MaxBytes: limits.MaxBytes, MaxFiles: limits.MaxFiles, ResultCount: quota.ResultCount, ResultFileBytes: quota.ResultFileBytes, ResultTotalBytes: quota.ResultTotalBytes, ResultExtensions: quota.ResultExtensions}
 	}
 	if usingDefaults {
 		result.ResourceOverrides = &controlplanev1.RuntimeResourcePolicyInput{

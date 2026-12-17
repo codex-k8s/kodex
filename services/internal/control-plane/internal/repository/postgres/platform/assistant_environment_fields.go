@@ -129,12 +129,28 @@ func assistantEnvironmentPolicy(input map[string]any) (runtimecontract.RuntimeEn
 	var workspaceLimits *runtimecontract.RuntimeWorkspaceLimits
 	if rawLimits, supplied := resources["workspaceLimits"]; supplied {
 		limits, valid := rawLimits.(map[string]any)
-		if !valid || !onlyAssistantFields(limits, "maxBytes", "maxFiles") || !hasAssistantFields(limits, "maxBytes", "maxFiles") {
+		if !valid || !onlyAssistantFields(limits, "maxBytes", "maxFiles", "resultCount", "resultTotalBytes", "resultFileBytes", "resultExtensions") || !hasAssistantFields(limits, "maxBytes", "maxFiles") {
 			return runtimecontract.RuntimeEnvironmentPolicy{}, false
 		}
 		maxBytes, bytesOK := assistantInt64(limits, "maxBytes")
 		maxFiles, filesOK := assistantInt64(limits, "maxFiles")
 		workspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{MaxBytes: maxBytes, MaxFiles: maxFiles}
+		for key, dst := range map[string]*int64{"resultCount": &workspaceLimits.ResultCount, "resultTotalBytes": &workspaceLimits.ResultTotalBytes, "resultFileBytes": &workspaceLimits.ResultFileBytes} {
+			if _, present := limits[key]; present {
+				number, ok := assistantInt64(limits, key)
+				if !ok || number < 1 {
+					return runtimecontract.RuntimeEnvironmentPolicy{}, false
+				}
+				*dst = number
+			}
+		}
+		if raw, ok := limits["resultExtensions"]; ok {
+			ext, valid := raw.(string)
+			if !valid || ext == "" {
+				return runtimecontract.RuntimeEnvironmentPolicy{}, false
+			}
+			workspaceLimits.ResultExtensions = ext
+		}
 		if !bytesOK || !filesOK || workspaceLimits.Validate() != nil {
 			return runtimecontract.RuntimeEnvironmentPolicy{}, false
 		}

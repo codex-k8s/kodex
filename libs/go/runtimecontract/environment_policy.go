@@ -571,6 +571,9 @@ func digestRuntimeResources(value RuntimeResourcePolicy) string {
 		strconv.FormatInt(value.EphemeralStorageRequestMiB, 10), strconv.FormatInt(value.EphemeralStorageLimitMiB, 10)}
 	if value.WorkspaceLimits != nil {
 		parts = append(parts, "workspace-limits-v1", strconv.FormatInt(value.WorkspaceLimits.MaxBytes, 10), strconv.FormatInt(value.WorkspaceLimits.MaxFiles, 10))
+		if l := value.WorkspaceLimits; l.ResultCount != 0 || l.ResultFileBytes != 0 || l.ResultTotalBytes != 0 || l.ResultExtensions != "" {
+			parts = append(parts, "result-limits-v1", strconv.FormatInt(l.ResultCount, 10), strconv.FormatInt(l.ResultFileBytes, 10), strconv.FormatInt(l.ResultTotalBytes, 10), l.ResultExtensions)
+		}
 	}
 	if commands := value.WorkspaceCommands; commands != nil {
 		parts = append(parts, "workspace-commands-v1", commands.Mode)
