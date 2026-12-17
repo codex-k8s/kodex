@@ -2126,9 +2126,27 @@ const ru = {
     resources: "Запрошенные ресурсы и лимиты",
     resourcesHelp:
       "Укажите целые значения. Процессор измеряется в mCPU, память и временный диск в MiB.",
+    commandMode: "Прямой запуск команд",
+    commandModes: {
+      CORPORATE: "Корпоративный · только выбранные программы",
+      YOLO: "Свободный (YOLO)",
+      DENYLIST: "Все программы, кроме запрещённых",
+    },
+    commandModeHelp: {
+      CORPORATE:
+        "Разрешены только программы, выбранные в разделе инструментов. Пустой список отключает запуск команд.",
+      YOLO: "Сотрудник может запускать установленные программы и выполнять скрипты в своей рабочей области.",
+      DENYLIST:
+        "Прямой запуск перечисленных программ по точному имени запрещён. Остальные программы образа доступны.",
+    },
+    deniedCommands: "Запрещённые имена программ, по одному в строке",
+    commandLimits:
+      "Для запуска нужны OpenCode, право на артефакты и запись в рабочую область. Интерпретатор может запустить другую программу. Правила сети и доступа к файлам действуют во всех режимах.",
+    expandedCommands:
+      "Настроенный режим допускает команды вне списка выбранных программ.",
     managedWorkspace: "Рабочая копия и команды (OpenCode)",
     managedWorkspaceHelp:
-      "Сотрудник сможет работать с файлами рабочей области, получать разрешённые снимки репозиториев и выполнять выбранные команды. Доступные операции зависят от его полномочий.",
+      "Сотрудник сможет работать с файлами рабочей области, получать разрешённые снимки репозиториев и выполнять разрешённые команды. Доступные операции зависят от его полномочий.",
     managedWorkspaceEnable: "Включить рабочую область для OpenCode",
     managedWorkspaceOff:
       "Управляемые операции с файлами, репозиториями и командами выключены.",
@@ -2270,6 +2288,8 @@ const ru = {
         "Сервис вернул несовместимый результат поиска. Обновите страницу или обратитесь к администратору.",
       nameRequired: "Укажите название окружения.",
       imageRequired: "Выберите опубликованный образ для окружения.",
+      workspaceCommands:
+        "Укажите от 1 до 128 разных имён программ без путей, пробелов и аргументов.",
       toolNameRequired: "Укажите название инструмента без пробелов по краям.",
       toolCommand: "Executable имеет недопустимый формат.",
       toolDescriptionRequired:
@@ -8184,9 +8204,27 @@ const en = {
     resources: "Requests and limits",
     resourcesHelp:
       "Values use integer millicores and MiB within the platform admission policy.",
+    commandMode: "Direct command execution",
+    commandModes: {
+      CORPORATE: "Corporate · selected programs only",
+      YOLO: "Unrestricted (YOLO)",
+      DENYLIST: "All programs except denied names",
+    },
+    commandModeHelp: {
+      CORPORATE:
+        "Only programs selected in Tools are available. An empty list disables commands.",
+      YOLO: "The employee can run installed programs and execute scripts in the workspace.",
+      DENYLIST:
+        "The listed program names are blocked for direct calls. Other programs in the image are available.",
+    },
+    deniedCommands: "Blocked program names, one per line",
+    commandLimits:
+      "Requires OpenCode, artifact access and a writable workspace. Interpreters can launch other programs. Network and file access rules apply in all modes.",
+    expandedCommands:
+      "This mode allows commands outside the selected programs.",
     managedWorkspace: "Managed workspace (OpenCode)",
     managedWorkspaceHelp:
-      "The employee can work with workspace files, retrieve authorized repository snapshots, and run selected commands. Available operations depend on their permissions.",
+      "The employee can work with workspace files, retrieve authorized repository snapshots, and run permitted commands. Available operations depend on their permissions.",
     managedWorkspaceEnable: "Enable the workspace for OpenCode",
     managedWorkspaceOff:
       "Managed file, repository, and command operations are off.",
@@ -8328,6 +8366,8 @@ const en = {
         "The service returned an incompatible search result. Refresh the page or contact your administrator.",
       nameRequired: "Enter an environment name.",
       imageRequired: "Choose a promoted image for the environment.",
+      workspaceCommands:
+        "Enter 1 to 128 distinct program names without paths, spaces or arguments.",
       toolNameRequired: "Enter a tool name without surrounding whitespace.",
       toolCommand: "The executable has an invalid format.",
       toolDescriptionRequired:
