@@ -378,4 +378,22 @@ func TestSearchActivityPhases(t *testing.T) {
 			t.Fatal("unexpected search projection")
 		}
 	}
+	grant.DefinitionVersion = "1.0.0"
+	grant.DefinitionDigest = "c0618006a05e2044c8d041dfe0e2ad42a0a6642b4ba3fa1afef9044b0313c2d5"
+	grant.CapabilityKey = "op.4561657f86a58366"
+	grant.Operation = "openapi." + grant.CapabilityKey
+	input.IntegrationGrants[0] = grant
+	args["input"] = map[string]any{"query": map[string]any{"q": "fixture", "format": "json"}}
+	result.Result = `{"body_json":"{\"results\":[],\"unresponsive_engines\":[[\"bing\",\"too many requests\"],[\"duckduckgo\",\"NEVER\"]]}"}`
+	for _, revision := range []int64{1, 2} {
+		if err := server.recordToolCallPhase(t.Context(), input, "invoke_integration", args, result, nil, json.RawMessage(`"search"`), 0, revision); err != nil {
+			t.Fatal(err)
+		}
+		fields := client.projection.SafeParameters.AsMap()["searchActivity"].(map[string]any)
+		codes, _ := fields["engineFailures"].(map[string]any)
+		if !runtimecontract.ValidSearchActivity(grant.CapabilityKey, fields) || strings.Contains(client.projection.String(), "NEVER") ||
+			revision == 1 && fields["engineFailures"] != nil || revision == 2 && (codes["bing"] != "RATE_LIMITED" || fields["unresponsiveCount"] != float64(2)) {
+			t.Fatal("unexpected engine failure details")
+		}
+	}
 }

@@ -5,7 +5,18 @@ import { integrationToolPresentationState } from "./run-activity";
 
 const privateValue =
   /\.env|\.ssh|\.netrc|\.pem|\.key|\.p12|id_rsa|id_ed25519|kubeconfig|\.npmrc|private|access[-_ ]?key|passwd|парол|секрет|токен|[0-9]{10,}|[\p{Cf}<>|$;&]/iu;
-const engines = new Set(["bing", "duckduckgo", "wikipedia", "braveapi"]);
+const engines = new Map([
+  ["bing", "Bing"],
+  ["duckduckgo", "DuckDuckGo"],
+  ["wikipedia", "Wikipedia"],
+  ["braveapi", "Brave Search API"],
+]);
+const engineFailures = new Map<string, [string, string]>([
+  ["CAPTCHA", ["Требуется проверка CAPTCHA", "CAPTCHA required"]],
+  ["RATE_LIMITED", ["Достигнут лимит запросов", "Rate limit reached"]],
+  ["ACCESS_DENIED", ["Источник отклонил запрос", "Access denied"]],
+  ["PARSE_ERROR", ["Не удалось разобрать ответ", "Could not parse response"]],
+]);
 const workspaceNames = new Map<string, [string, string]>([
   ["run_workspace_tool", ["Работа в терминале", "Terminal action"]],
   ["list_workspace_files", ["Список файлов", "File list"]],
@@ -77,13 +88,40 @@ function address(value: unknown) {
     return url;
 }
 function engineName(name: string) {
-  return name === "bing" ? "Bing" : name;
+  return engines.get(name) ?? "";
 }
 function formatLine(label: string, value: string | number) {
   return label + " · " + String(value);
 }
 function byteCount(value: number, ru: boolean) {
   return String(value) + (ru ? " байт" : " bytes");
+}
+
+// Если разбивка противоречит счётчикам или содержит неизвестные значения,
+// показываем только общую сводку. Текст ответа сервиса не используется.
+function engineFailureLines(detail: Record<string, unknown>, ru: boolean) {
+  const failures = detail.engineFailures;
+  if (
+    !isRecord(failures) ||
+    !count(detail.resultCount) ||
+    !count(detail.unresponsiveCount) ||
+    Object.hasOwn(detail, "error")
+  )
+    return [];
+  const entries = Object.entries(failures);
+  if (
+    entries.length > detail.unresponsiveCount ||
+    entries.length > engines.size
+  )
+    return [];
+  const lines: string[] = [];
+  for (const [name, code] of entries) {
+    if (!engines.has(name) || typeof code !== "string") return [];
+    const messages = engineFailures.get(code);
+    if (!messages) return [];
+    lines.push(formatLine(engineName(name), messages[ru ? 0 : 1]));
+  }
+  return lines;
 }
 
 // Только закрытые координаты из нового события. Из текста модели и старых
@@ -139,6 +177,7 @@ export function toolActivityDetails(
               detail.unresponsiveCount,
             ),
           );
+        output.push(...engineFailureLines(detail, ru));
         let visibleSources = 0;
         if (Array.isArray(detail.sources))
           for (const source of detail.sources.slice(0, 20)) {

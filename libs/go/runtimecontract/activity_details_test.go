@@ -2,6 +2,7 @@ package runtimecontract
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -50,6 +51,53 @@ func TestSearchActivityBounds(t *testing.T) {
 	fields["url"] = "https://example.org/read?token=NEVER"
 	if ValidSearchActivity(readerCapability, fields) {
 		t.Fatal("signed URL accepted")
+	}
+}
+
+// TestEngineFailureProjection checks the exact SearXNG pairs, counter preservation and closed
+// validation after JSON serialization. No upstream text may reach the activity record.
+// TestEngineFailureProjection проверяет точные пары SearXNG, сохранение счётчиков и закрытую
+// проверку после сериализации JSON. Произвольный текст службы не попадает в историю.
+func TestEngineFailureProjection(t *testing.T) {
+	gr := RunnerIntegrationGrant{DefinitionKey: "openapi-mcp", DefinitionVersion: "1.0.0", GrantVersion: 1, ConnectionVersion: 2, DefinitionDigest: "c0618006a05e2044c8d041dfe0e2ad42a0a6642b4ba3fa1afef9044b0313c2d5", Risk: "READ", CapabilityKey: searchCapability, Operation: "openapi." + searchCapability}
+	input := map[string]any{"query": map[string]any{"q": "fixture"}}
+	rows := `[["bing","CAPTCHA"],["duckduckgo","access denied"],["braveapi","too many requests"],["wikipedia","parsing error"],["other","NEVER"]]`
+	envelope, _ := json.Marshal(map[string]string{"body_json": `{"results":[],"unresponsive_engines":` + rows + `}`})
+	fields := SearchActivity(gr, input, string(envelope), "")
+	expected := map[string]any{"bing": "CAPTCHA", "duckduckgo": "ACCESS_DENIED", "braveapi": "RATE_LIMITED", "wikipedia": "PARSE_ERROR"}
+	codes, _ := fields["engineFailures"].(map[string]any)
+	raw, err := json.Marshal(fields)
+	var wire map[string]any
+	if err != nil || json.Unmarshal(raw, &wire) != nil || !ValidSearchActivity(searchCapability, wire) ||
+		fields["unresponsiveCount"] != 5 || fields["resultCount"] != 0 || !maps.Equal(codes, expected) || strings.Contains(string(raw), "NEVER") {
+		t.Fatal("invalid search failure projection")
+	}
+	for _, invalid := range []any{
+		"CAPTCHA", []any{"bing", "CAPTCHA"}, map[string]any{}, map[string]any{"bing": []any{"CAPTCHA"}},
+		map[string]any{"bing": "CAPTCHA NEVER"}, map[string]any{"unknown": "CAPTCHA"},
+		map[string]any{"bing,duckduckgo": "RATE_LIMITED"}, map[string]any{"bing": "CAPTCHA", "wikipedia": "NEVER"},
+	} {
+		wire["engineFailures"] = invalid
+		if ValidSearchActivity(searchCapability, wire) {
+			t.Fatal("malformed breakdown accepted")
+		}
+	}
+	for _, changed := range []map[string]any{{"resultCount": nil}, {"unresponsiveCount": 3}, {"error": "INTEGRATION_RATE_LIMITED"}} {
+		altered := maps.Clone(fields)
+		maps.Copy(altered, changed)
+		if ValidSearchActivity(searchCapability, altered) {
+			t.Fatal("inconsistent result accepted")
+		}
+	}
+	for _, upstream := range []string{
+		`[]`, `[["bing","CAPTCHA"],["bing","access denied"]]`, `[["bing","CAPTCHA NEVER"]]`,
+		`[["bing","CAPTCHA","NEVER"],["bing",{}],["unknown","CAPTCHA"],["bing,duckduckgo","CAPTCHA"]]`,
+	} {
+		fields = map[string]any{"grantVersion": "1", "connectionVersion": "2"}
+		appendSearchResponse(fields, searchCapability, `{"results":[],"unresponsive_engines":`+upstream+`}`)
+		if !ValidSearchActivity(searchCapability, fields) || fields["engineFailures"] != nil || fields["unresponsiveCount"] == nil {
+			t.Fatal("expected counts without fabricated cause")
+		}
 	}
 }
 

@@ -53,6 +53,12 @@ func activityURL(raw string) string {
 	return ""
 }
 
+// searchEngine accepts one published engine identifier without selectors or extra text.
+// searchEngine принимает одно имя источника без списков и дополнительного текста.
+func searchEngine(name string) bool {
+	return closedString(name, "bing", "duckduckgo", "wikipedia", "braveapi")
+}
+
 // searchEngines retains only published engine selectors, without copying free-form strings.
 // searchEngines оставляет только опубликованные поисковые системы без произвольного текста.
 func searchEngines(value string) bool {
@@ -60,7 +66,7 @@ func searchEngines(value string) bool {
 		return false
 	}
 	for _, name := range strings.Split(value, ",") {
-		if !closedString(name, "bing", "duckduckgo", "wikipedia", "braveapi") {
+		if !searchEngine(name) {
 			return false
 		}
 	}
@@ -125,6 +131,53 @@ func searchError(value any) bool {
 	return closedString(value, "INTEGRATION_REQUEST_REJECTED", "INTEGRATION_RESPONSE_INVALID", "INTEGRATION_CREDENTIAL_UNAVAILABLE", "INTEGRATION_CONFIGURATION_INVALID", "INTEGRATION_AUTH_REJECTED", "INTEGRATION_RATE_LIMITED", "INTEGRATION_UNAVAILABLE", "INTEGRATION_OUTCOME_UNKNOWN")
 }
 
+// searchFailureCodes maps exact upstream labels to safe categories. An ambiguous duplicate
+// suppresses the breakdown without changing the original error count.
+// searchFailureCodes переводит точные метки источников в безопасные категории. При повторе
+// одного имени пропускает неоднозначную разбивку, сохраняя исходный счётчик.
+func searchFailureCodes(rows []json.RawMessage) map[string]any {
+	codes := make(map[string]any)
+	seen := make(map[string]bool)
+	for _, row := range rows {
+		var pair []string
+		if json.Unmarshal(row, &pair) != nil || len(pair) != 2 || !searchEngine(pair[0]) {
+			continue
+		}
+		name := pair[0]
+		if seen[name] {
+			return nil
+		}
+		seen[name] = true
+		switch pair[1] {
+		case "CAPTCHA":
+			codes[name] = "CAPTCHA"
+		case "too many requests":
+			codes[name] = "RATE_LIMITED"
+		case "access denied":
+			codes[name] = "ACCESS_DENIED"
+		case "parsing error":
+			codes[name] = "PARSE_ERROR"
+		}
+	}
+	return codes
+}
+
+// validSearchFailures requires a measured response and limits the breakdown to known codes.
+// validSearchFailures требует измеренный ответ и разрешает только известные коды ошибок.
+func validSearchFailures(fields map[string]any) bool {
+	codes, ok := fields["engineFailures"].(map[string]any)
+	if !ok || len(codes) == 0 || !boundedInteger(fields["unresponsiveCount"], int64(len(codes)), 32768) ||
+		!boundedInteger(fields["resultCount"], 0, 32768) || fields["error"] != nil {
+		return false
+	}
+	for name, code := range codes {
+		if !searchEngine(name) || !closedString(code, "CAPTCHA", "RATE_LIMITED", "ACCESS_DENIED", "PARSE_ERROR") {
+			return false
+		}
+	}
+	return true
+}
+
 // appendSearchResponse decodes the two approved response shapes and ignores all other documents.
 // appendSearchResponse разбирает две разрешённые формы ответа и игнорирует любые иные документы.
 func appendSearchResponse(fields map[string]any, key, body string) {
@@ -151,12 +204,15 @@ func appendSearchResponse(fields map[string]any, key, body string) {
 	fields["resultCount"] = len(data.Results)
 	if data.Unresponsive != nil {
 		fields["unresponsiveCount"] = len(data.Unresponsive)
+		if codes := searchFailureCodes(data.Unresponsive); len(codes) != 0 {
+			fields["engineFailures"] = codes
+		}
 	}
 	sources := make([]any, 0, min(len(data.Results), searchSourceLimit))
 	for _, result := range data.Results {
 		if text := activityURL(result.URL); text != "" {
 			source := map[string]any{"url": text}
-			if searchEngines(result.Engine) && !strings.Contains(result.Engine, ",") {
+			if searchEngine(result.Engine) {
 				source["engine"] = result.Engine
 			}
 			sources = append(sources, source)
@@ -208,6 +264,8 @@ func ValidSearchActivity(key string, value any) bool {
 			valid = key == searchCapability && boundedInteger(v, 1, 10)
 		case "resultCount", "unresponsiveCount":
 			valid = key == searchCapability && boundedInteger(v, 0, 32768)
+		case "engineFailures":
+			valid = key == searchCapability && validSearchFailures(fields)
 		case "url":
 			valid = key == readerCapability && text != "" && activityURL(text) == text
 		case "bytes":
@@ -221,7 +279,7 @@ func ValidSearchActivity(key string, value any) bool {
 				row, ok := item.(map[string]any)
 				url, _ := row["url"].(string)
 				engine, _ := row["engine"].(string)
-				if !ok || url == "" || url != activityURL(url) || !(exactParameterKeys(row, "url") || exactParameterKeys(row, "url", "engine") && searchEngines(engine) && !strings.Contains(engine, ",")) {
+				if !ok || url == "" || url != activityURL(url) || !(exactParameterKeys(row, "url") || exactParameterKeys(row, "url", "engine") && searchEngine(engine)) {
 					return false
 				}
 			}
