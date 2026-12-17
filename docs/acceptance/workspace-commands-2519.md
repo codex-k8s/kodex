@@ -4,7 +4,7 @@ title: Прямые команды рабочей области OpenCode
 type: acceptance
 status: approved
 owner: developer
-version: 1.0.0
+version: 1.1.0
 updated: 2026-12-17
 ---
 
@@ -202,6 +202,35 @@ Python с venv и pip, Node.js и npm. Используются временно
 запросах, отсутствие контрольной строки в комплекте, автономная установка
 и импорт обоих модулей, отключённый сценарий `postinstall` и отказ при
 порче кеша. Сборку образа и публикацию в реестр этот тест не выполняет.
+
+## Локальная сверка команд, файлов и первого сообщения
+
+Основание — пункты 3 и 4 [плана приёмки](chat-workspace-2519.md) на
+`c49a85d3ebf9e23d89250764bf69d7efb1342ee0`. Ниже указаны результаты
+отдельного локального прогона для этой ревизии. Проверки интерфейса,
+развёрнутого образа, сетевых ограничений кластера и внешней модели
+в этот прогон не входили.
+
+| Область | Что прошло локально | Граница проверки или реализации |
+| --- | --- | --- |
+| Режимы команд | `TestWorkspaceCommandModesPreserveLegacyPinsAndDenyUnknown`, `TestWorkspaceToolsKeepDefaultAndAssistantProfilesClosed`, `TestDirectCommandPolicyFencesExecutor`, `TestExpandedModeUsesARealProgramAndScript` проверяют запреты, отсутствие новых прав у помощников и прежних профилей, прямой запуск программы и скрипта | `bootstrapAgentRuntime` задаёт YOLO при создании стандартного окружения проекта. Новый сотрудник может получить уже опубликованный профиль проекта с более строгими правилами. Запрет имени команды не исключает выполнение операции через интерпретатор |
+| Изоляция и отзыв | `TestManagedWorkspaceActualProducerFullAdmission` и `TestManagedWorkspaceActualPodRenderSeparatesCredentialsAndPreservesBudget` проверяют допуск и итоговую конфигурацию Pod. `TestLocalMCPUsesFreshOwnerBeforeEffectAndBeforeReturningBytes`, `TestMCPRequestCancellationStopsTheOwnCommand` и `TestExecutorFailedCleanupCannotAcknowledgeOrReopen` проверяют повторный допуск, отмену и отказ при ошибке очистки | Остановка всех потомков и фактические ограничения образа требуют отдельного прогона с PID 1 |
+| Python и Node.js | `TestExpandedPackageDefaults` и все семь тестов `tools/dev/test_workspace_packages.py` прошли. В частности, `test_https_context_and_offline_install` проверил установку и импорт из локального комплекта, `test_approval_scope` — область согласования | Согласование и зеркало относятся к подготовке комплекта администратором. Сохранение и удаление зависимостей между ходами в опубликованном образе не проверялись |
+| Входные файлы | `TestBuildTurnInputCarriesExactAttachmentProvenance`, `TestWorkingCopiesRequireBoundExecution`, `TestPersistentWorkingTreeKeepsDraftAndEditedInput` и `TestInitialArtifactUsesFileBudgetAndExactSizeDigest` проверяют происхождение, допуск, сохранность правок и сверку оригинала | В `RunnerInputArtifact` отсутствует путь исходной папки VFS. `ArtifactWorkspacePath` формирует путь по набору, позиции и имени. Вложенность исходного каталога на входе не восстанавливается |
+| [Папки результата](result-folders-2519.md) и квоты | `TestStageFolder`, `TestStageFolderRefusal`, `TestStageSourceRace`, `TestStageSelectionLimits`, `TestOutboxEditLimits` и `TestCompletionReceiptComponent/folder_transaction` проверяют сохранение дерева из work, отказы и повторную проверку квот до записи объектов | `collectArtifacts` собирает содержимое в памяти. На завершение отведено 16 МиБ с текстом и квитанцией, на сериализованное сообщение — 32 МиБ. Из 10 000 позиций при подготовке зарезервированы две. Повышение квоты сотрудника не увеличивает бюджет передачи. Потоковой отправки результатов частями здесь нет |
+| Первое сообщение | `TestTaskMessagePosition`, `TestTaskPositionPreservesLiteralInput`, `TestCurrentTaskKeepsUserRole` и `TestUpgradeTaskMessageRejectsAmbiguity` проверяют единственную безусловную вставку, буквальный текст задания и его роль. В `TestInstructionCommandProjectionComponent/bootstrap_task_message` прошли все шесть сценариев | Автоперенос ограничен подходящей первой публикацией без других версий, активной сессии и управляемой привязки. Для остальных шаблонов требуется отдельная проверка в редакторе |
+| Служебный контекст | `TestWorkingContextKeepsBoundedPolicyAndActor`, `TestContinuationCoreProducerPinsFullCurrentInstructionsWithoutDuplicateBody` и `TestNativeV2MaterializedTemplatesOnWire` проверяют краткую памятку, обновление инструкций и единственный экземпляр синтетического сообщения в запросе к локальному имитатору модели | В `bindWorkingContext` указаны ID сотрудника и делегирующего сотрудника, для инициатора передано только имя. Отдельного режима пакетов в памятке нет. `TestNativeV2CompactionKeepsHistory` и `TestNativeV2RechecksFileAccessAtEveryModelRequest` проверяют сжатие истории и отзыв доступа по отдельности. Совместный сценарий с тем же заданием после сжатия не доказан |
+
+В `make test-opencode-native` прошли 29 проверок без пропусков. В тесте
+шаблонов используются четыре материализации Control Plane и отдельные
+синтетические сообщения пользователя. Для PostgreSQL использована
+одноразовая локальная БД. Также прошёл `TestVFSFolderKnowledgeComponent`.
+
+В обычном прогоне Go пропущены семь проверок со специальными требованиями
+к ядру, пользователю процесса или контейнеру — `TestWorkspaceNestedMountContainer`,
+`TestWorkspaceProtectionContainer`, `TestHeavyWorkspacePublicationKernel`,
+`TestNativeCaptureFixedUID`, `TestProviderWorkspaceAccessKernel`,
+`TestProviderHeavyWorkspaceKernel` и `TestArtifactSpoolContainerStartup`.
 
 ## Источники стандартной базы и этапов сборки
 
