@@ -652,6 +652,12 @@ func (service *Service) previewPromptTemplate(ctx context.Context, p value.Princ
 	}
 	if strings.TrimSpace(template) == "" {
 		template = snapshot.TemplateContent
+		if targetKind == promptservice.TargetAgent || targetKind == promptservice.TargetWorkflowStage {
+			template, err = promptservice.FirstMessageTemplate(template)
+			if err != nil {
+				return promptservice.Materialization{}, errs.ErrInvalid
+			}
+		}
 	} else {
 		digest := sha256.Sum256([]byte(template))
 		snapshot.TemplateDigest = hex.EncodeToString(digest[:])

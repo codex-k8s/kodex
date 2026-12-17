@@ -5,12 +5,17 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
+	promptservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/prompt"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
 
@@ -37,6 +42,7 @@ var queryTaskMessageReadback string
 // testBootstrapTaskMessage проверяет однократный перенос, идемпотентность, защиту активной
 // сессии, сохранение черновика и отказ от неоднозначного старого выражения в PostgreSQL.
 func testBootstrapTaskMessage(t *testing.T) {
+	t.Run("active_session_legacy_projection", testActiveSessionLegacyTask)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
@@ -78,6 +84,14 @@ func testBootstrapTaskMessage(t *testing.T) {
 			switch mode {
 			case "initial":
 				want, binding, audit, expected, count = "Complete only the assigned task: {{task_message}}", 2, 1, expected+1, 2
+			case "ambiguous":
+				events := instructionRealtimeEventCount(t, ctx, repository, agent.Ref)
+				_, err := service.Execute(ctx, command.Command{Kind: command.RollbackInstructions, Principal: owner,
+					Mutation: value.Mutation{IdempotencyKey: "task-rollback-ambiguous", ExpectedVersion: &agent.Version},
+					Payload:  command.AgentInput{Ref: agent.Ref, Instructions: agent.PublishedInstructions.Ref}})
+				if !errors.Is(err, errs.ErrInvalid) || instructionRealtimeEventCount(t, ctx, repository, agent.Ref) != events {
+					t.Fatal("ambiguous rollback did not fail atomically", err)
+				}
 			case "session":
 				if tag, err := pool.Exec(ctx, queryTaskMessageSession, agent.Ref); err != nil || tag.RowsAffected() != 1 {
 					t.Fatal("open active fixture session", err)
@@ -145,5 +159,84 @@ func seedLegacyTaskMessage(t *testing.T, ctx context.Context, repository *Reposi
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// testActiveSessionLegacyTask runs a legacy assignment across bootstrap and a new turn.
+// Each new prompt must put the task in its own slot without changing the historical binding.
+// testActiveSessionLegacyTask проводит первое задание и продолжение со старой привязкой
+// через повторную установку. Каждая задача занимает один слот, прежняя привязка неизменна.
+func testActiveSessionLegacyTask(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	repository, service, owner, worker, err := newRunComponentFixture(t, ctx, pool, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportReadyUsingWorkerFixture(t, ctx, service, owner, worker)
+	project, err := service.Execute(ctx, command.Command{Kind: command.CreateProject, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "legacy-task-project"}, Payload: command.ProjectInput{Name: "Legacy task", Language: "en"}})
+	if err != nil || project.Project == nil {
+		t.Fatal("create legacy project", err)
+	}
+	seed := createLifecycleAgent(t, ctx, service, owner, project.Project.Ref, "legacy-task-seed", "Legacy task")
+	const agentRef = "agt_task_projection"
+	const source = "Complete only the assigned task: {{.task}}."
+	const initial = "SYNTHETIC_1 {{.project.name}}"
+	const next = "SYNTHETIC_2 {{task_message}}"
+	seedLegacyTaskMessage(t, ctx, repository, seed.Ref, agentRef, source, false)
+	first, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "legacy-task-first"}, Payload: command.LaunchRunInput{
+			ProjectRef: project.Project.Ref, Task: initial, Target: entity.RunTarget{Type: "AGENT", Ref: agentRef}}})
+	if err != nil || first.Run == nil {
+		t.Fatal("launch first legacy task", err)
+	}
+	resolved, err := repository.ResolvePrincipal(ctx, owner)
+	if err != nil {
+		t.Fatal("resolve session owner", err)
+	}
+	pin := sha256.Sum256([]byte(source))
+	check := func(runRef, task string) string {
+		t.Helper()
+		snapshot, err := repository.GetPromptMaterializationSnapshot(ctx, resolved, "RUN", runRef)
+		if err != nil || snapshot.TemplateRef != "ins_"+agentRef || snapshot.TemplateDigest != hex.EncodeToString(pin[:]) ||
+			snapshot.TemplateContent != "Complete only the assigned task: {{task_message}}." {
+			t.Fatal("fresh task lost the original instruction pin or task projection", err)
+		}
+		prompt, err := promptservice.Materialize(snapshot.TemplateContent, promptservice.FromSnapshot(snapshot))
+		purposes := 0
+		for _, section := range prompt.FullSections {
+			if section.Slot == promptservice.SlotPurpose && section.Content == task {
+				purposes++
+			}
+		}
+		if err != nil || !prompt.Complete || strings.Count(prompt.Prompt, task) != 1 || purposes != 1 {
+			t.Fatalf("unexpected task projection complete=%t occurrences=%d purposes=%d error=%v", prompt.Complete, strings.Count(prompt.Prompt, task), purposes, err)
+		}
+		return prompt.Digest
+	}
+	lease := claimComponentExecution(t, ctx, service, worker, first.Run.Ref, "legacy-task-first")
+	original := check(first.Run.Ref, initial)
+	completeClaimedExecution(t, ctx, service, worker, lease, "legacy-task-first", false)
+	if err := repository.Bootstrap(ctx); err != nil {
+		t.Fatal("repeat bootstrap", err)
+	}
+	continued, err := service.Execute(ctx, command.Command{Kind: command.AddSessionTurn, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "legacy-task-second"}, Payload: command.SessionTurnInput{
+			RunRef: first.Run.Ref, SessionRef: first.Run.SessionRef, Task: next}})
+	if err != nil || continued.Run == nil || continued.Run.SessionRef != first.Run.SessionRef {
+		t.Fatal("continue active session", err)
+	}
+	second := claimComponentExecution(t, ctx, service, worker, continued.Run.Ref, "legacy-task-second")
+	check(continued.Run.Ref, next)
+	completeClaimedExecution(t, ctx, service, worker, second, "legacy-task-second", false)
+	if check(first.Run.Ref, initial) != original {
+		t.Fatal("historical prompt changed during continuation")
+	}
+	agent, err := service.GetAgent(ctx, owner, agentRef)
+	if err != nil || agent.PublishedInstructions == nil || agent.PublishedInstructions.Ref != "ins_"+agentRef || agent.PublishedInstructions.Content != source {
+		t.Fatal("active legacy binding was rewritten", err)
 	}
 }

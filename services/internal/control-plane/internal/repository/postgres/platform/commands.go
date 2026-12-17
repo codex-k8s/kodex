@@ -1325,7 +1325,11 @@ func (repository *Repository) changeInstructions(ctx context.Context, tx pgx.Tx,
 		if err := tx.QueryRow(ctx, queryCommandsChangeinstructionsSelectInstructionVersionsAgentIdRefState, agentID, payload.Instructions).Scan(&content); errors.Is(err, pgx.ErrNoRows) {
 			return commandOutcome{}, errs.ErrNotFound
 		}
-		if err := repository.validateAgentPromptContextTx(ctx, tx, scope, payload.Ref, content, false); err != nil {
+		projected, err := promptservice.FirstMessageTemplate(content)
+		if err != nil {
+			return commandOutcome{}, errs.ErrInvalid
+		}
+		if err := repository.validateAgentPromptContextTx(ctx, tx, scope, payload.Ref, projected, false); err != nil {
 			return commandOutcome{}, err
 		}
 		var number int32

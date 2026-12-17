@@ -1,6 +1,7 @@
 package prompt
 
 import (
+	"slices"
 	"strings"
 	"text/template/parse"
 )
@@ -44,4 +45,29 @@ func UpgradeTaskMessage(source string) (string, bool) {
 		return source, false
 	}
 	return next, true
+}
+
+// FirstMessageTemplate normalizes an explicit legacy task reference only for a newly
+// selected source. Its immutable ref and digest still identify the published bytes.
+// FirstMessageTemplate преобразует явную прежнюю ссылку на задачу только при новом
+// выборе источника. Его ссылка и хеш сохраняют привязку к опубликованным байтам.
+func FirstMessageTemplate(source string) (string, error) {
+	if !strings.Contains(source, ".task") {
+		return source, nil
+	}
+	if len(source) > 100000 {
+		return "", ErrInvalid
+	}
+	parsed, err := parseTemplate(source)
+	if err != nil {
+		return "", ErrInvalid
+	}
+	if !slices.Contains(templateVariableReferences(parsed), "task") {
+		return source, nil
+	}
+	next, upgraded := UpgradeTaskMessage(source)
+	if !upgraded {
+		return "", ErrInvalid
+	}
+	return next, nil
 }

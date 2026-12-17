@@ -1027,7 +1027,11 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 				}
 			}
 			eligibilityStage = "prompt_materialization"
-			materializedPrompt, err := promptservice.Materialize(instructions, promptservice.FromSnapshot(promptSnapshot))
+			promptSnapshot.TemplateContent, err = promptservice.FirstMessageTemplate(promptSnapshot.TemplateContent)
+			if err != nil {
+				return commandOutcome{}, errs.ErrConflict
+			}
+			materializedPrompt, err := promptservice.Materialize(promptSnapshot.TemplateContent, promptservice.FromSnapshot(promptSnapshot))
 			if err != nil || !materializedPrompt.Complete {
 				return commandOutcome{}, errs.ErrConflict
 			}

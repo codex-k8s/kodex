@@ -42,3 +42,42 @@ func TestUpgradeTaskMessageRejectsAmbiguity(t *testing.T) {
 		}
 	}
 }
+
+// TestFirstMessageTemplateProjectsOnlyAnUnambiguousTask compares a fresh projection against
+// historical replay. It keeps both the digest of the published source and literal user text.
+// TestFirstMessageTemplateProjectsOnlyAnUnambiguousTask сравнивает новый шаблон с повторным
+// чтением истории. Сохраняет хеш опубликованного источника и буквальный текст задания.
+func TestFirstMessageTemplateProjectsOnlyAnUnambiguousTask(t *testing.T) {
+	const source = "Before {{ .task }} after"
+	const task = "{{.project.name}}"
+	snapshot := semanticFixture()
+	snapshot.TargetKind = TargetAgent
+	snapshot.Variables["task"] = task
+	original, err := Materialize(source, snapshot)
+	if err != nil || !original.Complete {
+		t.Fatal("cannot read original snapshot")
+	}
+	projected, err := FirstMessageTemplate(source)
+	if err != nil || projected != "Before {{ task_message }} after" {
+		t.Fatal("missing single task projection", err)
+	}
+	fresh, err := Materialize(projected, snapshot)
+	if err != nil || !fresh.Complete || fresh.TemplateRef != original.TemplateRef || fresh.TemplateDigest != original.TemplateDigest ||
+		strings.Count(fresh.Prompt, task) != 1 || len(fresh.FullSections) < 3 || fresh.FullSections[1].Slot != SlotPurpose || fresh.FullSections[1].Content != task {
+		t.Fatal("fresh projection lost the source pin or changed the task")
+	}
+	history, err := Materialize(source, snapshot)
+	if err != nil || history.Prompt != original.Prompt || history.Digest != original.Digest {
+		t.Fatal("historical projection changed")
+	}
+	for _, input := range []string{"{{.task}}{{.task}}", "{{if true}}{{.task}}{{end}}", "{{.task | print}}", "{{task_message}}{{.task}}", "{{.task"} {
+		if got, err := FirstMessageTemplate(input); got != "" || err == nil {
+			t.Error("ambiguous task was accepted")
+		}
+	}
+	for _, input := range []string{projected, "{{/* .task */}}", "literal .task", "{{task_message}}", "plain template"} {
+		if got, err := FirstMessageTemplate(input); got != input || err != nil {
+			t.Error("unrelated source was changed")
+		}
+	}
+}
