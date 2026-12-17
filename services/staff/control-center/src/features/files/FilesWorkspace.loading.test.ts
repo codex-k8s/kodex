@@ -277,7 +277,7 @@ describe("FilesWorkspace initial loading and retry", () => {
       const html = await renderToString(app);
       expect(html).toMatch(
         new RegExp(
-          `<aside[^>]*tabindex="${embedded ? 0 : -1}"[^>]*class="file-details"`,
+          `<aside[^>]*tabindex="${embedded ? "0" : "-1"}"[^>]*class="file-details"`,
         ),
       );
       expect(html).toContain(result.fileName);
