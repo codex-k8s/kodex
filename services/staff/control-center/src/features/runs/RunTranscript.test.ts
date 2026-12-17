@@ -108,6 +108,9 @@ it("показывает в ленте точный аватар сотрудн�
   const html = await renderToString(app);
   expect(html.match(/class="chat-avatar"/g)).toHaveLength(2);
   expect(html).toContain(">АП</span>");
+  expect(html.match(/aria-label="Скопировать ответ в Markdown"/g)).toHaveLength(
+    1,
+  );
   expect(html).toContain(`src="${image}"`);
   expect(html).not.toContain("run-transcript__phase");
 });
@@ -471,6 +474,8 @@ describe("RunTranscript: компактные файлы результата", 
     embedded = true,
     historical = false,
     overrides: Partial<RunActivityItem> = {},
+    conversation = false,
+    debug = false,
   ): Promise<string> {
     const item: RunActivityItem = {
       id: "artifact-fixture",
@@ -482,6 +487,8 @@ describe("RunTranscript: компактные файлы результата", 
       progress: "DUPLICATE_ARTIFACT_PROGRESS",
       messageKind: "ARTIFACT",
       occurredAt: artifact.createdAt,
+      eventType: "ARTIFACT_AVAILABLE",
+      artifactRef: nextArtifact?.ref,
       artifact: nextArtifact,
       execution,
       ...overrides,
@@ -490,7 +497,8 @@ describe("RunTranscript: компактные файлы результата", 
     i18n.global.locale.value = locale;
     try {
       const app = createSSRApp({
-        render: () => h(RunTranscript, { items: [item], embedded }),
+        render: () =>
+          h(RunTranscript, { items: [item], embedded, conversation, debug }),
       });
       app.use(i18n);
       return await renderToString(app);
@@ -561,6 +569,34 @@ describe("RunTranscript: компактные файлы результата", 
       const visible = html.replace(/<details[^>]*>[^]*?<\/details>/g, "");
       expect(visible).not.toContain("workspace-write-result.json");
       expect(receipt).toEqual(before);
+    },
+  );
+
+  it.each([
+    ["workspace-write-result.json", "application/json"],
+    ["result.md", "text/markdown"],
+  ])(
+    "в чате показывает служебный файл %s только в отладке",
+    async (fileName, mediaType) => {
+      const result = { ...artifact, fileName, mediaType };
+      const chat = (overrides: Partial<RunActivityItem> = {}, debug = false) =>
+        fileHtml(result, "ru", true, false, overrides, true, debug);
+      expect(await chat()).not.toContain(fileName);
+      expect(await chat({}, true)).toContain(fileName);
+      for (const overrides of [
+        { artifactRef: "art_other" },
+        { artifactRef: undefined },
+        { execution: undefined },
+        { eventType: "TURN_COMPLETED" as const },
+        { state: "FAILED" as const },
+        { artifact: { ...result, source: "CONTROL_CENTER" as const } },
+        { artifact: { ...result, scanState: "QUARANTINED" as const } },
+        { artifact: { ...result, scanState: "FAILED" as const } },
+        { artifact: { ...result, mediaType: "text/plain" } },
+        { artifact: { ...result, sessionRef: "ses_other" } },
+        { artifact: { ...result, runRef: "run_other" } },
+      ])
+        expect(await chat(overrides)).toContain(fileName);
     },
   );
 

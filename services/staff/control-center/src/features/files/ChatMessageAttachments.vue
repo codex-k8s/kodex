@@ -149,6 +149,7 @@ onScopeDispose(reset);
       v-for="artifact in files"
       :key="artifact.currentRevisionRef"
       :artifact="artifact"
+      chat
     />
   </details>
 </template>

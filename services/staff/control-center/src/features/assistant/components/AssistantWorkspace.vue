@@ -146,6 +146,7 @@ import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import OverlayPanel from "@/shared/ui/OverlayPanel.vue";
 import { requestConfirmation } from "@/shared/ui/confirmation";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
+import ChatReplyCopy from "@/shared/ui/ChatReplyCopy.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
@@ -2983,6 +2984,10 @@ onBeforeUnmount(() => {
                         <time :datetime="turn.createdAt">{{
                           turnTime(turn.createdAt)
                         }}</time>
+                        <ChatReplyCopy
+                          v-if="turn.role === 'ASSISTANT'"
+                          :markdown="transcriptTurnContent(turn)"
+                        />
                         <RouterLink
                           v-if="turn.runRef"
                           class="button assistant-message__run-link"
@@ -3097,6 +3102,14 @@ onBeforeUnmount(() => {
                             planCardFallbackContent(turn)
                           "
                           :content="planCardFallbackContent(turn)"
+                        />
+                        <ChatReplyCopy
+                          v-if="
+                            turn.role === 'ASSISTANT' &&
+                            turn.plan.state === 'APPLIED' &&
+                            !turnHasPublishedMessage(turn)
+                          "
+                          :markdown="planCardFallbackContent(turn)"
                         />
                         <header>
                           <ListChecks :size="19" aria-hidden="true" />

@@ -86,6 +86,8 @@ const props = defineProps<{
   projectRef: string;
   mode: FileCollectionMode;
   initialArtifactRef?: string;
+  initialTab?: Exclude<FileTab, "TRASH">;
+  embedded?: boolean;
 }>();
 const emit = defineEmits<{ selection: [ref: string] }>();
 const maximumUploadBytes = 512 << 20;
@@ -105,7 +107,7 @@ const pageSize = useAdaptiveCursorPageSize({
   minimum: 8,
   maximum: 100,
 });
-const activeTab = ref<Exclude<FileTab, "TRASH">>("FILES");
+const activeTab = ref<Exclude<FileTab, "TRASH">>(props.initialTab ?? "FILES");
 const kind = ref<FileKind>("ALL");
 const scanState = ref<"ALL" | Artifact["scanState"]>("ALL");
 const source = ref<FileSource>("ALL");
@@ -1236,6 +1238,7 @@ onBeforeUnmount(() => {
         </select>
       </label>
       <RouterLink
+        v-if="!embedded"
         class="button button--small"
         :to="trashMode ? filesPath : trashPath"
       >

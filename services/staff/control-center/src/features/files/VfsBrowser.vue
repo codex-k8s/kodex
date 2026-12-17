@@ -28,6 +28,7 @@ import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 import { loadVfsPage, vfsEntityRoute } from "./vfs";
 import {
   parseVfsTrail,
+  type VfsFolderLocation,
   vfsKinds as availableKinds,
   vfsLifecycleStates as availableStates,
 } from "./vfs-location";
@@ -45,18 +46,23 @@ import {
 const { locale, t } = useI18n();
 const serverMessage = useServerMessage();
 const russian = computed(() => locale.value.toLowerCase().startsWith("ru"));
-const props = defineProps<{ projectRef?: string }>();
+const props = defineProps<{
+  projectRef?: string;
+  embeddedTrail?: VfsFolderLocation[];
+}>();
+const emit = defineEmits<{ openArtifact: [ref: string] }>();
 const route = useRoute();
 const router = useRouter();
 const fieldId = useId();
+const initialQuery: typeof route.query = props.embeddedTrail ? {} : route.query;
 const lifecycleState = ref<
   NonNullable<SearchVfsData["query"]["lifecycleState"]>
->(availableStates.find((state) => state === route.query.vfsState) ?? "ACTIVE");
+>(availableStates.find((state) => state === initialQuery.vfsState) ?? "ACTIVE");
 const kinds = ref<VfsKind[]>(
   availableKinds.filter(
     (kind) =>
-      typeof route.query.vfsKinds === "string" &&
-      route.query.vfsKinds.split(",").includes(kind),
+      typeof initialQuery.vfsKinds === "string" &&
+      initialQuery.vfsKinds.split(",").includes(kind),
   ),
 );
 const checked = ref<VfsNode[]>([]);
@@ -183,11 +189,15 @@ async function download(node: VfsNode): Promise<void> {
     if (actionController === request) actionBusy.value = false;
   }
 }
-const folders = ref(parseVfsTrail(route.query.vfsTrail));
+const folders = ref(
+  props.embeddedTrail
+    ? [...props.embeddedTrail]
+    : parseVfsTrail(initialQuery.vfsTrail),
+);
 const path = computed(() => folders.value.at(-1)?.path ?? "/projects");
 const query = ref(
-  typeof route.query.vfsQuery === "string"
-    ? route.query.vfsQuery.slice(0, 200)
+  typeof initialQuery.vfsQuery === "string"
+    ? initialQuery.vfsQuery.slice(0, 200)
     : "",
 );
 const queryNeedsMoreCharacters = computed(
@@ -392,6 +402,7 @@ useCursorInfiniteScroll({
 watch(
   [folders, query, lifecycleState, kinds, selected],
   () => {
+    if (props.embeddedTrail) return;
     void router.replace({
       query: {
         ...route.query,
@@ -751,8 +762,21 @@ onBeforeUnmount(() => {
         >
           <Folder :size="18" />{{ $t("common.open") }}
         </button>
+        <button
+          v-if="
+            embeddedTrail &&
+            selected.resourceKind === 'ARTIFACT' &&
+            selected.lifecycleState === 'ACTIVE' &&
+            selected.projectRef === projectRef
+          "
+          class="button button--secondary"
+          type="button"
+          @click="emit('openArtifact', selected.entityRef)"
+        >
+          {{ $t("vfs.entity") }}
+        </button>
         <RouterLink
-          v-if="entityRoute"
+          v-else-if="!embeddedTrail && entityRoute"
           class="button button--secondary"
           :to="entityLocation ?? entityRoute"
           ><ExternalLink :size="18" />{{ $t("vfs.entity") }}</RouterLink

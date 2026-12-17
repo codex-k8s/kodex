@@ -1,6 +1,13 @@
 <script setup lang="ts">
-import { CircleAlert, Copy, Download } from "@lucide/vue";
-import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
+import { Check, CircleAlert, Copy, Download, FolderOpen } from "@lucide/vue";
+import {
+  computed,
+  defineAsyncComponent,
+  onBeforeUnmount,
+  ref,
+  useId,
+  watch,
+} from "vue";
 import { useI18n } from "vue-i18n";
 
 import { requestSignal } from "@/shared/api/client";
@@ -17,7 +24,11 @@ import FilePreviewDialog from "./FilePreviewDialog.vue";
 import FileTypeIcon from "./FileTypeIcon.vue";
 import { supportsInlinePreview, type FilePreviewLabels } from "./model";
 
-const props = defineProps<{ artifact: Artifact }>();
+const ChatFileManager = defineAsyncComponent(
+  () => import("./ChatFileManager.vue"),
+);
+const props = defineProps<{ artifact: Artifact; chat?: boolean }>();
+const manager = ref<"file" | "folder">();
 const { locale, t } = useI18n();
 const open = ref(false);
 const loading = ref(false);
@@ -69,6 +80,7 @@ function close(): void {
   pending?.abort();
   downloadRequest?.abort();
   if (previewImage.value) URL.revokeObjectURL(previewImage.value);
+  manager.value = undefined;
   open.value = false;
   loading.value = false;
   downloading.value = false;
@@ -148,11 +160,15 @@ async function download(): Promise<void> {
   }
 }
 async function copyLocation(): Promise<void> {
+  const current = pending;
+  const path = location.value;
+  copied.value = false;
+  problem.value = undefined;
   try {
-    await navigator.clipboard.writeText(location.value);
-    if (open.value) copied.value = true;
+    await navigator.clipboard.writeText(path);
+    if (open.value && current === pending) copied.value = true;
   } catch (error) {
-    if (open.value) problem.value = asProblem(error);
+    if (open.value && current === pending) problem.value = asProblem(error);
   }
 }
 watch(
@@ -224,30 +240,53 @@ onBeforeUnmount(close);
   >
     <template #location>
       <dt>{{ $t("files.resultCard.location") }}</dt>
-      <dd>
-        <RouterLink v-if="artifact.projectRef" :to="location">{{
+      <dd class="result-file__location">
+        <template v-if="artifact.projectRef && chat">
+          <button
+            type="button"
+            class="result-file__link"
+            @click="manager = 'file'"
+          >
+            {{ locationLabel }}
+          </button>
+          <button
+            class="icon-button"
+            type="button"
+            :aria-label="$t('vfs.structure')"
+            :title="$t('vfs.structure')"
+            @click="manager = 'folder'"
+          >
+            <FolderOpen :size="17" aria-hidden="true" />
+          </button>
+        </template>
+        <RouterLink v-else-if="artifact.projectRef" :to="location">{{
           locationLabel
         }}</RouterLink>
         <span v-else>{{ locationLabel }}</span>
-        <code>{{ location }}</code>
         <button
-          class="button button--ghost"
+          class="icon-button"
           type="button"
+          :aria-label="$t('files.resultCard.copyLocation')"
+          :title="$t('files.resultCard.copyLocation')"
           @click="copyLocation"
         >
-          <Copy :size="16" aria-hidden="true" />
-          {{
-            $t(
-              copied
-                ? "files.resultCard.copied"
-                : "files.resultCard.copyLocation",
-            )
-          }}
+          <Check v-if="copied" :size="16" aria-hidden="true" />
+          <Copy v-else :size="16" aria-hidden="true" />
         </button>
+        <span class="sr-only" aria-live="polite">{{
+          copied ? $t("files.resultCard.copied") : ""
+        }}</span>
       </dd>
       <ProblemNotice v-if="problem" :problem="problem" compact />
     </template>
   </FilePreviewDialog>
+  <ChatFileManager
+    v-if="manager && artifact.projectRef"
+    :project-ref="artifact.projectRef"
+    :artifact="artifact"
+    :initial-view="manager"
+    @close="manager = undefined"
+  />
 </template>
 
 <style scoped>
@@ -305,7 +344,21 @@ onBeforeUnmount(close);
 .result-file__scan:focus-within [role="tooltip"] {
   display: block;
 }
-.result-file code {
-  overflow-wrap: anywhere;
+.result-file__location {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+}
+.result-file__link {
+  padding: 0;
+  color: var(--accent);
+  border: 0;
+  background: none;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-align: start;
 }
 </style>

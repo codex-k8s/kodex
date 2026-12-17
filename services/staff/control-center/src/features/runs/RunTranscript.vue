@@ -58,6 +58,7 @@ import type {
   WorkMessage,
   WorkMessageRecipient,
 } from "@/shared/api/generated/openapi/types.gen";
+import ChatReplyCopy from "@/shared/ui/ChatReplyCopy.vue";
 import ResultFileCard from "@/features/files/ResultFileCard.vue";
 import ChatMessageAttachments from "@/features/files/ChatMessageAttachments.vue";
 import { chatAgentAvatarLookup } from "@/shared/lib/avatar";
@@ -152,8 +153,7 @@ const displayItems = computed(() =>
       (item) =>
         !props.conversation ||
         props.debug ||
-        ordinaryChatItem(item) ||
-        item.working,
+        ((ordinaryChatItem(item) || item.working) && !isServiceArtifact(item)),
     )
     .map((item) => {
       const fileRead = item.toolCall && fileReadPage(item.toolCall);
@@ -254,18 +254,37 @@ function isStandaloneIntegrationSuccess(
   );
 }
 
-// Только представление зарезервированной runner-квитанции; доступ не меняется.
-function isWorkspaceReceipt(item: RunActivityItem): boolean {
+// Исполнитель резервирует оба имени только для собственных итоговых файлов.
+// При неполной привязке, ошибке или карантине оставляем карточку в чате.
+function isServiceArtifact(item: RunActivityItem): boolean {
   const artifact = item.artifact;
   return Boolean(
+    item.eventType === "ARTIFACT_AVAILABLE" &&
+    item.messageKind === "ARTIFACT" &&
+    item.state !== "FAILED" &&
+    item.state !== "CANCELLED" &&
     artifact?.source === "AGENT_RESULT" &&
-    artifact.fileName === "workspace-write-result.json" &&
-    artifact.mediaType === "application/json" &&
+    !artifact.captureOrigin &&
+    artifact.lifecycleState === "ACTIVE" &&
     artifactContentAdmitted(artifact.scanState) &&
-    artifact.runRef &&
-    artifact.sessionRef &&
+    item.artifactRef &&
+    item.artifactRef === artifact.ref &&
+    executionKey(item.execution) &&
     artifact.runRef === item.execution?.runRef &&
-    artifact.sessionRef === item.execution.sessionRef,
+    artifact.sessionRef === item.execution?.sessionRef &&
+    (!props.artifactProjectRef ||
+      artifact.projectRef === props.artifactProjectRef) &&
+    ((artifact.fileName === "result.md" &&
+      artifact.mediaType === "text/markdown") ||
+      (artifact.fileName === "workspace-write-result.json" &&
+        artifact.mediaType === "application/json")),
+  );
+}
+
+function isWorkspaceReceipt(item: RunActivityItem): boolean {
+  return (
+    item.artifact?.fileName === "workspace-write-result.json" &&
+    isServiceArtifact(item)
   );
 }
 
@@ -1078,6 +1097,17 @@ function time(value: string): string {
                     <time :datetime="item.occurredAt">{{
                       time(item.occurredAt)
                     }}</time>
+                    <ChatReplyCopy
+                      v-if="
+                        showMessageSummary(item) &&
+                        !item.toolCall &&
+                        (item.phase === 'FINAL' ||
+                          item.phase === 'COMMENTARY' ||
+                          item.messageKind === 'FINAL_MESSAGE' ||
+                          item.messageKind === 'ASSISTANT_MESSAGE')
+                      "
+                      :markdown="item.summary ?? ''"
+                    />
                     <button
                       v-if="inputScopeForAnswer(item)"
                       class="button button--ghost run-transcript__model-input"
@@ -1362,21 +1392,20 @@ function time(value: string): string {
                   >
                   <component
                     :is="
-                      (!conversation || debug) && isWorkspaceReceipt(item)
+                      !conversation && isWorkspaceReceipt(item)
                         ? 'details'
                         : 'div'
                     "
                     v-if="item.artifact"
                     :class="{ 'run-file-receipt': isWorkspaceReceipt(item) }"
                   >
-                    <summary
-                      v-if="
-                        (!conversation || debug) && isWorkspaceReceipt(item)
-                      "
-                    >
+                    <summary v-if="!conversation && isWorkspaceReceipt(item)">
                       {{ $t("runs.workspaceReceipt") }}
                     </summary>
-                    <ResultFileCard :artifact="item.artifact" />
+                    <ResultFileCard
+                      :artifact="item.artifact"
+                      :chat="conversation"
+                    />
                     <details
                       v-if="item.artifact && (!conversation || debug)"
                       class="run-file-event__details"

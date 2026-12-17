@@ -37,10 +37,10 @@ watch(
 );
 
 function lastRequired(key: string): boolean {
-  return Boolean(
+  return (
     props.required &&
     props.modelValue.length === 1 &&
-    props.modelValue[0] === key,
+    props.modelValue[0] === key
   );
 }
 
@@ -105,7 +105,7 @@ function navigate(event: KeyboardEvent): void {
   <div v-if="options.length" class="chat-choice">
     <DismissiblePopover
       v-model:open="open"
-      :aria-label="label"
+      :ariaLabel="label"
       :max-height="340"
     >
       <template #trigger="{ attrs, toggle: toggleMenu }">

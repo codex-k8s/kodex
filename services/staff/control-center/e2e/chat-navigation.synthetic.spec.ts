@@ -6,6 +6,7 @@ import {
 } from "@playwright/test";
 import type {
   Agent,
+  Artifact,
   AgentEffectiveCapabilityPage,
   AssistantConversation,
   AssistantPlan,
@@ -642,7 +643,7 @@ async function installChatNavigationFixture(
         [`/api/v1/runs/${priorRun.ref}/events`]: {
           complete: true,
           items: [
-            activityEvent(priorRun, priorNode, "Ранний ответ координатора"),
+            activityEvent(priorRun, priorNode, "**Ранний ответ координатора**"),
           ],
         },
         [`/api/v1/runs/${participantRun.ref}`]: participantRun,
@@ -1556,6 +1557,18 @@ test("Ход работы собирает логическую историю �
   context,
   page,
 }) => {
+  const copied: string[] = [];
+  await page.exposeFunction("copyFixture", (text: string) => copied.push(text));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: (
+          window as unknown as { copyFixture: (text: string) => Promise<void> }
+        ).copyFixture,
+      },
+      configurable: true,
+    });
+  });
   const { unexpected, sentMessages, completeWork } =
     await installChatNavigationFixture(context, "ACTIVITY");
   const errors: string[] = [];
@@ -1632,6 +1645,24 @@ test("Ход работы собирает логическую историю �
     })
     .locator(".chat-avatar img");
   await expect(answerAvatar).toBeVisible();
+  const replyCopy = activity
+    .locator(".run-activity-item")
+    .filter({ hasText: "Ранний ответ координатора" })
+    .getByRole("button", { name: "Скопировать ответ в Markdown" });
+  await answerAvatar.hover();
+  await expect(replyCopy).toHaveCSS("opacity", "1");
+  await page.mouse.move(1, 1);
+  await replyCopy.focus();
+  await expect(replyCopy).toHaveCSS("opacity", "1");
+  await replyCopy.press("Enter");
+  await expect.poll(() => copied).toEqual(["**Ранний ответ координатора**"]);
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", { value: undefined }),
+  );
+  await replyCopy.click();
+  await expect(
+    activity.getByText("Не удалось скопировать ответ"),
+  ).toBeVisible();
   expect(
     await suggestion.locator(".chat-avatar img").getAttribute("src"),
   ).toEqual(await answerAvatar.getAttribute("src"));
@@ -1645,13 +1676,36 @@ test("Ход работы собирает логическую историю �
   await suggestion.press("Enter");
   await expect(input).toHaveValue("");
   await expect(input).toBeFocused();
-  await activity
+  const picker = activity.locator(".chat-choice__trigger").first();
+  await expect(picker).toContainText("Координатор");
+  await picker.click();
+  const recipients = activity.getByRole("dialog", {
+    name: "Выберите получателя",
+  });
+  const search = recipients.getByRole("searchbox");
+  await expect(search).toBeFocused();
+  await expect(
+    recipients.getByRole("checkbox", { name: /Координатор/ }),
+  ).toBeChecked();
+  await search.fill("участ");
+  await expect(recipients.getByRole("checkbox")).toHaveCount(1);
+  await search.press("ArrowDown");
+  await expect(recipients.getByRole("checkbox")).toBeFocused();
+  await recipients.getByRole("checkbox").press("Space");
+  await expect(recipients.getByRole("checkbox")).toBeChecked();
+  await recipients.getByRole("checkbox").press("Escape");
+  await expect(picker).toBeFocused();
+  await expect(picker).toContainText("Участник проверки");
+  await picker.click();
+  await recipients
     .getByRole("button", { name: "Все сессии", exact: true })
     .click();
+  await page.keyboard.press("Escape");
   const sessions = activity.getByRole("combobox", { name: "Сессия" });
   await sessions.focus();
   await sessions.selectOption(participantRun.sessionRef);
   await expect(sessions).toBeFocused();
+  await expect(picker).toHaveCount(0);
   await expect(
     activity.getByText("Ранний ответ координатора", { exact: true }),
   ).toHaveCount(0);
@@ -1810,13 +1864,21 @@ test("продолжение из чата отправляет только в�
   await page.setViewportSize({ width: 1040, height: 900 });
   const path = `/projects/${alpha.project.ref}/runs/${alpha.run.ref}?chat=1`;
   await page.goto(path);
-  await page.locator(".run-chat-notifications > summary").click();
+  await page.getByRole("button", { name: /^Уведомления/ }).click();
   const projectChannel = page.getByRole("checkbox", {
     name: "Mattermost · канал проекта",
   });
   const personalChannel = page.getByRole("checkbox", {
     name: "Mattermost · личные сообщения",
   });
+  const search = page
+    .getByRole("dialog", { name: "Уведомления" })
+    .getByRole("searchbox");
+  await expect(search).toBeFocused();
+  await search.fill("ЛИЧНЫЕ");
+  await expect(projectChannel).toHaveCount(0);
+  await expect(personalChannel).toBeChecked();
+  await search.clear();
   await expect(projectChannel).toBeChecked();
   await expect(personalChannel).toBeChecked();
   expect(
@@ -1828,14 +1890,14 @@ test("продолжение из чата отправляет только в�
 
   const other = await context.newPage();
   await other.goto(path);
-  await other.locator(".run-chat-notifications > summary").click();
+  await other.getByRole("button", { name: /^Уведомления/ }).click();
   await expect(
     other.getByRole("checkbox", { name: "Mattermost · канал проекта" }),
   ).toBeChecked();
   await other.close();
 
   await page.reload();
-  await page.locator(".run-chat-notifications > summary").click();
+  await page.getByRole("button", { name: /^Уведомления/ }).click();
   await expect(projectChannel).not.toBeChecked();
   await expect(personalChannel).toBeChecked();
   const task = page.getByRole("textbox", { name: "Дополнительное задание" });
@@ -1855,6 +1917,7 @@ test("продолжение из чата отправляет только в�
       },
     ]);
   await expect(task).toHaveValue("");
+  await page.getByRole("button", { name: /^Уведомления/ }).click();
   await personalChannel.uncheck();
   await task.fill("Продолжить без внешних уведомлений");
   await send.click();
@@ -1865,6 +1928,164 @@ test("продолжение из чата отправляет только в�
       task: "Продолжить без внешних уведомлений",
       notificationSelection: { channelRefs: [], explicitPersonal: true },
     });
+  expect(unexpected).toEqual([]);
+});
+
+test("файл и папка открываются в чате без потери черновика и маршрута", async ({
+  context,
+  page,
+}) => {
+  const { unexpected } = await installChatNavigationFixture(
+    context,
+    "ACTIVITY",
+  );
+  const artifact: Artifact = {
+    ref: "art_fixture_123456",
+    currentRevisionRef: "rev_fixture_123456",
+    fileName: "Отчёт.txt",
+    mediaType: "text/plain",
+    source: "AGENT_RESULT",
+    scanState: "CLEAN",
+    sizeBytes: 4,
+    previewAvailable: true,
+    agentBindings: [],
+    projectRef: alpha.project.ref,
+    runRef: priorRun.ref,
+    sessionRef: priorRun.sessionRef,
+    version: 1,
+    revision: 1,
+    lifecycleState: "ACTIVE",
+    digest: "sha256:" + "a".repeat(64),
+    createdAt: priorRun.createdAt,
+    nextActions: ["DOWNLOAD"],
+  };
+  const errorMessages: string[] = [];
+  page.on("pageerror", (error) => errorMessages.push(error.message));
+  await page.route(`**/runs/${priorRun.ref}/events?*`, async (route) =>
+    route.fulfill({
+      json: {
+        complete: true,
+        items: [
+          {
+            ...activityEvent(
+              priorRun,
+              priorNode,
+              "i18n:RESULT_ARTIFACT_AVAILABLE",
+            ),
+            message: undefined,
+            messageKind: "ARTIFACT",
+            type: "ARTIFACT_AVAILABLE",
+            artifact,
+            artifactRef: artifact.ref,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route(`**/artifacts/${artifact.ref}`, async (route) =>
+    route.fulfill({ json: artifact }),
+  );
+  await page.route(
+    `**/artifacts/${artifact.ref}/revisions/*/content?*`,
+    async (route) => route.fulfill({ body: "Text", contentType: "text/plain" }),
+  );
+  await page.route(`**/artifacts/${artifact.ref}/revisions?*`, async (route) =>
+    route.fulfill({ json: { items: [], total: 0 } }),
+  );
+  await page.route(
+    `**/artifacts/${artifact.ref}/binding-targets?*`,
+    async (route) =>
+      route.fulfill({
+        json: {
+          items: [],
+          total: 0,
+          artifactRef: artifact.ref,
+          artifactVersion: 1,
+          projectRef: artifact.projectRef,
+          digest: artifact.digest,
+          evaluatedAt: artifact.createdAt,
+        },
+      }),
+  );
+  await page.route(
+    `**/projects/${alpha.project.ref}/artifacts?*`,
+    async (route) => route.fulfill({ json: { items: [artifact], total: 1 } }),
+  );
+  const paths: string[] = [];
+  await page.route("**/vfs/nodes?*", async (route) => {
+    paths.push(new URL(route.request().url()).searchParams.get("path") ?? "");
+    await route.fulfill({ json: { items: [], total: 0, nextPageToken: "" } });
+  });
+  const path = `/projects/${alpha.project.ref}/runs/${priorRun.ref}?chat=1`;
+  await page.goto(path);
+  const draft = page.getByRole("textbox", { name: "Дополнительное задание" });
+  await draft.fill("Проверить файлы");
+  await page.locator(".result-file__open").click();
+  const location = page.locator(".result-file__location");
+  await expect(location).not.toContainText("/projects/");
+  await expect(location).toHaveCSS("margin-left", "0px");
+  await location.getByRole("button", { name: "Файлы проекта" }).click();
+  const manager = page.locator(".chat-file-manager");
+  await expect(manager.locator(".file-details")).toContainText(
+    artifact.fileName,
+  );
+  await expect(page).toHaveURL(path);
+  await page.goBack();
+  await expect(manager).toHaveCount(0);
+  await expect(page).toHaveURL(path);
+  await location.getByRole("button", { name: "Структура проекта" }).click();
+  await expect(manager.locator(".vfs-browser")).toBeVisible();
+  await expect
+    .poll(() => paths)
+    .toEqual([
+      `/projects/${alpha.project.ref}/runs/${priorRun.ref}/workspace/results`,
+    ]);
+  await page.keyboard.press("Escape");
+  await expect(manager).toHaveCount(0);
+  await expect(location).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(location).toHaveCount(0);
+  await expect(page).toHaveURL(path);
+  await expect(draft).toHaveValue("Проверить файлы");
+  expect(errorMessages).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test("после отзыва каналов чат скрывает список и не отправляет сохранённые ссылки", async ({
+  context,
+  page,
+}) => {
+  const { unexpected, continuedTurns } = await installChatNavigationFixture(
+    context,
+    "CONTINUATION",
+  );
+  await page.goto(
+    `/projects/${alpha.project.ref}/runs/${alpha.run.ref}?chat=1`,
+  );
+  const picker = page.getByRole("button", { name: /^Уведомления/ });
+  await picker.click();
+  await page
+    .getByRole("checkbox", { name: "Mattermost · канал проекта" })
+    .uncheck();
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeFocused();
+  await page.route("**/mattermost-subscription?*", async (route) => {
+    await route.fulfill({
+      json: {
+        audience: new URL(route.request().url()).searchParams.get("audience"),
+        canManage: false,
+      },
+    });
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(picker).toHaveCount(0);
+  await page
+    .getByRole("textbox", { name: "Дополнительное задание" })
+    .fill("Без внешних каналов");
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  await expect
+    .poll(() => continuedTurns[0]?.notificationSelection)
+    .toEqual({ channelRefs: [], explicitPersonal: true });
   expect(unexpected).toEqual([]);
 });
 
@@ -2017,12 +2238,26 @@ test("чат запускает точную опубликованную ред
     .getByRole("link", { name: coordinator.name, exact: true })
     .click();
   const draft = page.getByRole("main");
+  await expect
+    .poll(async () =>
+      page
+        .locator(".app-content")
+        .evaluate(
+          (node) =>
+            parseFloat(getComputedStyle(node).paddingTop) -
+            (document.querySelector(".topbar")?.getBoundingClientRect()
+              .height ?? 0),
+        ),
+    )
+    .toBe(0);
   await expect(
     draft.getByRole("heading", { name: coordinator.name }),
   ).toBeVisible();
   await expect(draft.locator(".chat-avatar img")).toBeVisible();
   await expect(draft.getByRole("textbox", { name: "Задание" })).toBeVisible();
-  await expect(draft.getByText("Уведомления", { exact: true })).toBeVisible();
+  await expect(draft.getByRole("button", { name: /^Уведомления/ })).toHaveCount(
+    0,
+  );
   await expect(draft.getByText("Что запустить", { exact: true })).toHaveCount(
     0,
   );
@@ -2083,9 +2318,21 @@ test("чат запускает точную опубликованную ред
   const summary = page.locator(".new-run-chat details.launch-summary");
   await expect(summary.locator("dl")).toBeVisible();
   await expect(
-    page.locator(".new-run-chat__composer .new-run-chat__notification-button"),
-  ).toBeVisible();
+    page.locator(".new-run-chat__composer .chat-choice__trigger"),
+  ).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 700 });
+  await expect
+    .poll(async () =>
+      page
+        .locator(".app-content")
+        .evaluate(
+          (node) =>
+            parseFloat(getComputedStyle(node).paddingTop) -
+            (document.querySelector(".topbar")?.getBoundingClientRect()
+              .height ?? 0),
+        ),
+    )
+    .toBe(0);
   await expect(launch).toBeInViewport({ ratio: 1 });
   await expect(taskField).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 1440, height: 900 });
