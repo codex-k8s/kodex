@@ -370,6 +370,8 @@ describe("Режим команд и сроки закреплённой и вы
     const html = await render();
     for (const text of [
       "Срок хода может истечь",
+      "до 30 с после выдачи допуска",
+      "Значение 90 с в окружении не продлевает допуск",
       "125 mCPU",
       "600 mCPU",
       "256 МиБ",
@@ -383,6 +385,14 @@ describe("Режим команд и сроки закреплённой и вы
     const updated = await render();
     expect(updated).not.toContain("Срок хода может истечь");
     expect(updated).not.toContain("35 mCPU");
+    resources.podStartupSeconds = 14;
+    const reduced = await render();
+    expect(reduced).toContain("до 14 с после выдачи допуска");
+    expect(reduced).not.toContain("не продлевает допуск");
+    resources.podStartupSeconds = 9;
+    expect(await render()).not.toContain("с после выдачи допуска");
+    delete resources.podStartupSeconds;
+    expect(await render()).not.toContain("с после выдачи допуска");
     delete resources.turnSeconds;
     expect(await render()).not.toContain("Срок хода может истечь");
   });

@@ -1,4 +1,7 @@
-import { podStartupMessages } from "./pod-startup-messages";
+import {
+  podStartupMessages,
+  coldStartupAuthorizationSeconds,
+} from "./pod-startup-messages";
 import type {
   RuntimeEnvironmentSet,
   RuntimeEnvironmentReadiness,
@@ -169,8 +172,8 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
         row(
           text("Допуск холодного запуска", "Cold start authorization"),
           text(
-            "До 30 секунд после выдачи допуска · справочно",
-            "Up to 30 s after authorization · reference",
+            `До ${String(coldStartupAuthorizationSeconds)} секунд после выдачи допуска · справочно`,
+            `Up to ${String(coldStartupAuthorizationSeconds)} s after authorization · reference`,
           ),
           startup.coldStartupStages +
             text(

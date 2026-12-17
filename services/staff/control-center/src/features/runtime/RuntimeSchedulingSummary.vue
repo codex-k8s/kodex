@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { RuntimeResourcePolicy } from "@/shared/api/generated/openapi/types.gen";
+import { coldStartupAuthorizationSeconds } from "./pod-startup-messages";
 import { runtimeResourceBounds } from "./environment-form";
 
 const props = defineProps<{
@@ -10,6 +11,14 @@ const props = defineProps<{
 }>();
 const { locale } = useI18n();
 const ru = computed(() => locale.value.startsWith("ru"));
+const startup = computed(() => {
+  const { podStartupSeconds } = props.resources;
+  if (podStartupSeconds === undefined || !valid("podStartupSeconds")) return;
+  return {
+    value: podStartupSeconds,
+    maximum: Math.min(podStartupSeconds, coldStartupAuthorizationSeconds),
+  };
+});
 const startupWithinTurn = computed(() => {
   const { podStartupSeconds, turnSeconds } = props.resources;
   return (
@@ -57,7 +66,27 @@ const entries = computed(() => {
 const format = computed(() => new Intl.NumberFormat(locale.value));
 </script>
 <template>
-  <div v-if="!editing || startupWithinTurn" class="scheduling-summary">
+  <div v-if="!editing || startup" class="scheduling-summary">
+    <p
+      v-if="startup"
+      :class="{
+        'scheduling-summary__warning': startup.value > startup.maximum,
+      }"
+      role="status"
+    >
+      {{
+        ru
+          ? `Холодный запуск в базовой версии — до ${String(startup.maximum)} с после выдачи допуска.`
+          : `Cold start in the base version takes up to ${String(startup.maximum)} s after authorization.`
+      }}
+      <template v-if="startup.value > startup.maximum">
+        {{
+          ru
+            ? `Значение ${String(startup.value)} с в окружении не продлевает допуск.`
+            : `The environment setting of ${String(startup.value)} s does not extend authorization.`
+        }}
+      </template>
+    </p>
     <p
       v-if="startupWithinTurn"
       class="scheduling-summary__warning"
