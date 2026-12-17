@@ -5,6 +5,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, useId } from "vue";
 import {
   focusableElements,
   initialDialogFocusTarget,
+  ownsUnfocusedKey,
   trappedFocusTarget,
 } from "@/shared/ui/dialog-focus";
 
@@ -34,6 +35,20 @@ function handleKeydown(event: KeyboardEvent): void {
       event.target.closest('[role="dialog"]') !== panel.value)
   )
     return;
+  handleDialogKey(event);
+}
+
+function handleUnfocusedKey(event: KeyboardEvent): void {
+  if (
+    !event.defaultPrevented &&
+    panel.value &&
+    (event.key === "Tab" || event.key === "Escape") &&
+    ownsUnfocusedKey(panel.value, event)
+  )
+    handleDialogKey(event);
+}
+
+function handleDialogKey(event: KeyboardEvent): void {
   if (event.key === "Escape") {
     event.stopPropagation();
     event.preventDefault();
@@ -52,6 +67,7 @@ function handleKeydown(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
+  document.addEventListener("keydown", handleUnfocusedKey);
   returnFocusTo =
     document.activeElement instanceof HTMLElement
       ? document.activeElement
@@ -62,6 +78,7 @@ onMounted(() => {
   });
 });
 onBeforeUnmount(() => {
+  document.removeEventListener("keydown", handleUnfocusedKey);
   if (returnFocusTo?.isConnected) returnFocusTo.focus();
 });
 </script>

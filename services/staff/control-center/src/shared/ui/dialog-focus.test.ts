@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   initialDialogFocusTarget,
+  ownsUnfocusedKey,
   trappedFocusTarget,
 } from "@/shared/ui/dialog-focus";
 
@@ -55,4 +56,20 @@ describe("отложенный начальный focus диалога", () => {
     const container = panel();
     expect(initialDialogFocusTarget(container, outside)).toBe(container);
   });
+});
+
+it("после исчезновения кнопки клавиши доступны только верхнему диалогу", () => {
+  const body = element("body");
+  const dialogs: HTMLElement[] = [];
+  const page = { body, activeElement: body, querySelectorAll: () => dialogs };
+  const outer = { ownerDocument: page } as unknown as HTMLElement;
+  const inner = { ownerDocument: page } as unknown as HTMLElement;
+  dialogs.push(outer, inner);
+  const event = { target: body } as unknown as KeyboardEvent;
+  expect(ownsUnfocusedKey(outer, event)).toBe(false);
+  expect(ownsUnfocusedKey(inner, event)).toBe(true);
+  dialogs.pop();
+  expect(ownsUnfocusedKey(outer, event)).toBe(true);
+  page.activeElement = element("button");
+  expect(ownsUnfocusedKey(outer, event)).toBe(false);
 });

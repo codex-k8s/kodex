@@ -35,3 +35,16 @@ export function initialDialogFocusTarget(
     container
   );
 }
+
+// После отключения или удаления кнопки браузер может перевести фокус на body.
+// Для такого события клавиатуру получает только верхняя модальная панель.
+export function ownsUnfocusedKey(
+  panel: HTMLElement,
+  event: KeyboardEvent,
+): boolean {
+  const page = panel.ownerDocument;
+  if (event.target !== page.body || page.activeElement !== page.body)
+    return false;
+  const dialogs = page.querySelectorAll('[role="dialog"][aria-modal="true"]');
+  return dialogs[dialogs.length - 1] === panel;
+}
