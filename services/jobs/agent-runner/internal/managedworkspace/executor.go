@@ -537,7 +537,7 @@ func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot 
 	if workRoot == runtimecontract.RuntimeWorkspaceWorkingRoot {
 		command = exec.CommandContext(ctx, "/usr/local/bin/kodex-agent-runner", append(childArguments, request.Arguments...)...)
 	}
-	command.Env = commandEnvironment()
+	command.Env = commandEnvironment(request.Policy.Expanded())
 	command.Dir = "/proc/self/fd/" + strconv.Itoa(int(cwd.Fd()))
 	command.Stdin = bytes.NewReader(nil)
 	output := &cappedOutput{}
@@ -593,7 +593,7 @@ func probeExecutorSandbox(parent context.Context) error {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "/usr/local/bin/kodex-agent-runner", CommandChildMode, "--sandbox-probe")
-	command.Env = commandEnvironment()
+	command.Env = commandEnvironment(false)
 	command.Dir = runtimecontract.RuntimeWorkspaceWorkingRoot
 	command.Stdin = bytes.NewReader(nil)
 	command.Stdout = io.Discard

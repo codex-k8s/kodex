@@ -8,7 +8,34 @@ cd "$scratch"
 export HOME="$scratch" XDG_CONFIG_HOME="$scratch/config" XDG_CACHE_HOME="$scratch/cache"
 export LC_ALL=C.UTF-8 OMP_THREAD_LIMIT=1
 
-python3 -c 'import csv, zipfile, xml.etree.ElementTree'
+# Выполняется от UID роли без сети. Обе установки работают в пределах временного
+# каталога, с проверкой целостности и без запуска сторонних сценариев установки.
+for program in bash rg jq zip unzip git file python python3 pip pip3 node npm npx; do
+  command -v "$program" >/dev/null
+done
+export PIP_NO_INDEX=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+python3 -m pip --version
+python3 -m venv --copies env
+wheel=$(find /usr/share/python-wheels -name 'setuptools-*.whl' -type f -print -quit)
+test -s "$wheel"
+printf '%s --hash=sha256:%s\n' "$wheel" "$(sha256sum "$wheel" | cut -d ' ' -f 1)" > requirements.txt
+env/bin/python -m pip install --no-index --no-deps --force-reinstall --require-hashes -r requirements.txt
+env/bin/python -c 'import setuptools'
+
+export NPM_CONFIG_CACHE="$scratch/npm-cache" NPM_CONFIG_OFFLINE=true NPM_CONFIG_UPDATE_NOTIFIER=false
+mkdir package
+printf '%s\n' '{"name":"offline-fixture","version":"1.0.0","scripts":{"postinstall":"exit 9"}}' > package/package.json
+printf '%s\n' 'module.exports = 2519' > package/index.js
+tar -czf fixture.tgz package
+printf '%s\n' '{"name":"workspace-probe","version":"1.0.0","private":true}' > package.json
+npm --version
+npm install --ignore-scripts --offline --no-bin-links --no-audit --no-fund ./fixture.tgz
+jq -e '.packages["node_modules/offline-fixture"].integrity | startswith("sha512-")' package-lock.json >/dev/null
+npm ci --ignore-scripts --offline --no-bin-links --no-audit --no-fund
+node -e 'if (require("offline-fixture") !== 2519) process.exit(1)'
+
+python3 -c 'import csv, zipfile, xml.etree.ElementTree, lxml, odf, reportlab, xlsxwriter, PyPDF2'
+
 tesseract --list-langs > languages.txt
 grep -Fxq rus languages.txt
 grep -Fxq eng languages.txt
@@ -48,6 +75,18 @@ grep -Fq 'Монитор' sheet.txt
 grep -Fq '1478' sheet.txt
 grep -Fq 'Продажи 5927' slides.txt
 pdftoppm -singlefile -f 1 -l 1 -r 200 -png document.pdf page
+python3 - <<'PYTHON'
+from docx import Document
+from openpyxl import load_workbook
+from PIL import Image
+
+document = Document("document.docx")
+assert any("12600" in p.text for p in document.paragraphs)
+sheet = load_workbook("sheet.xlsx").active
+assert sheet["A2"].value == "Монитор" and str(sheet["B2"].value) == "1478"
+with Image.open("page.png") as page:
+    page.verify()
+PYTHON
 timeout 30s tesseract page.png stdout -l rus+eng --psm 6 > recognized.txt
 grep -Fq '12600' recognized.txt
 grep -Fq 'рублей' recognized.txt

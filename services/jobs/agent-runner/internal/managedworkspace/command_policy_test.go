@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -102,5 +103,23 @@ func TestWorkspacePolicyRoundTripRejectsDrift(t *testing.T) {
 	}
 	if err := handler.Close(t.Context()); err != nil || len(requests) != 3 || requests[0].Policy != policy || requests[1].Policy != nil || requests[2].Action != "QUIESCE" {
 		t.Fatal("invalid command lifecycle", err)
+	}
+}
+
+// TestExpandedPackageDefaults verifies that package management starts offline in the new
+// modes and does not change established environments or import caller-supplied settings.
+// TestExpandedPackageDefaults проверяет автономный режим пакетов для новых настроек,
+// неизменность существующих окружений и исключение переменных вызывающей стороны.
+func TestExpandedPackageDefaults(t *testing.T) {
+	t.Setenv("PIP_INDEX_URL", "https://synthetic.invalid/")
+	t.Setenv("NPM_CONFIG_IGNORE_SCRIPTS", "false")
+	legacy, expanded := commandEnvironment(false), commandEnvironment(true)
+	for _, setting := range []string{"PIP_NO_INDEX=1", "PIP_ONLY_BINARY=:all:", "NPM_CONFIG_OFFLINE=true", "NPM_CONFIG_IGNORE_SCRIPTS=true", "NPM_CONFIG_BIN_LINKS=false"} {
+		if slices.Contains(legacy, setting) || !slices.Contains(expanded, setting) {
+			t.Fatal("incorrect package defaults")
+		}
+	}
+	if slices.Contains(expanded, "PIP_INDEX_URL=https://synthetic.invalid/") || slices.Contains(expanded, "NPM_CONFIG_IGNORE_SCRIPTS=false") {
+		t.Fatal("process environment leaked into executor")
 	}
 }

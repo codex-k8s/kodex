@@ -30,7 +30,8 @@ const commandSearchPath = "/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin"
 // может удалить либо перепривязать authority socket daemon.
 func RunCommandChild(args []string) error {
 	lookup := commandPath
-	if len(args) > 1 && args[0] == installedCommandFlag {
+	expanded := len(args) > 1 && args[0] == installedCommandFlag
+	if expanded {
 		lookup = installedCommand
 		args = args[1:]
 	}
@@ -60,7 +61,7 @@ func RunCommandChild(args []string) error {
 		}
 		return nil
 	}
-	if unix.Exec(executable, append([]string{executable}, args[1:]...), commandEnvironment()) != nil {
+	if unix.Exec(executable, append([]string{executable}, args[1:]...), commandEnvironment(expanded)) != nil {
 		return errExecutor
 	}
 	return nil
@@ -70,6 +71,16 @@ func RunCommandChild(args []string) error {
 // integration and user environment variables are never inherited by repository commands.
 // commandEnvironment перечисляет лишь fixed public process settings. Provider, callback,
 // integration и user environment variables не наследуются командами репозитория.
-func commandEnvironment() []string {
-	return []string{"PATH=" + commandSearchPath, "HOME=/tmp", "TMPDIR=/tmp", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "CI=true", "NO_COLOR=1", "GOMAXPROCS=2", "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOCACHE=/tmp/go-cache", "GOMODCACHE=/tmp/go-mod", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"}
+func commandEnvironment(expanded bool) []string {
+	environment := []string{"PATH=" + commandSearchPath, "HOME=/tmp", "TMPDIR=/tmp", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "CI=true", "NO_COLOR=1", "GOMAXPROCS=2", "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOCACHE=/tmp/go-cache", "GOMODCACHE=/tmp/go-mod", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"}
+	if expanded {
+		// Offline defaults reduce accidental network attempts and installation side effects.
+		// Network and filesystem enforcement remain independent of process variables.
+		// Автономные настройки снижают риск случайных сетевых запросов и побочных эффектов.
+		// Ограничения сети и файловой системы не зависят от переменных процесса.
+		environment = append(environment, "PIP_NO_INDEX=1", "PIP_DISABLE_PIP_VERSION_CHECK=1", "PIP_ONLY_BINARY=:all:",
+			"NPM_CONFIG_OFFLINE=true", "NPM_CONFIG_IGNORE_SCRIPTS=true", "NPM_CONFIG_BIN_LINKS=false",
+			"NPM_CONFIG_AUDIT=false", "NPM_CONFIG_FUND=false", "NPM_CONFIG_UPDATE_NOTIFIER=false")
+	}
+	return environment
 }
