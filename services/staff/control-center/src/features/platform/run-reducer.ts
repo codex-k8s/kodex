@@ -1,3 +1,4 @@
+import { validStageEvent } from "@/features/runs/run-stage-timing";
 import { validModelMeasurement } from "@/shared/api/model-measurement";
 import type {
   Artifact,
@@ -100,6 +101,7 @@ function isConsistent(event: RunEvent): boolean {
     event.run.graphRevision !== event.graphRevision
   )
     return false;
+  if (!validStageEvent(event)) return false;
   if (event.runState && event.runState !== event.run.state) return false;
   if (event.nodeRef && (!event.node || event.node.ref !== event.nodeRef))
     return false;

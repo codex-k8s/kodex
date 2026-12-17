@@ -95,6 +95,8 @@ import {
   restoreAssistantScope,
   restoreAssistantWorkspaceOpen,
 } from "@/features/assistant/workspace-state";
+import RunStageTimer from "@/features/runs/RunStageTimer.vue";
+import { currentStageTiming } from "@/features/runs/run-stage-timing";
 import RunActivityView from "@/features/runs/RunActivityView.vue";
 import { useChatDebug } from "@/features/runs/chat-debug";
 import {
@@ -801,6 +803,28 @@ const activeUserTurn = computed(() =>
   ),
 );
 const awaitingReply = computed(() => Boolean(activeUserTurn.value));
+const stageTiming = computed(() => {
+  const turn = activeUserTurn.value;
+  const run = turn?.runRef ? platform.runs[turn.runRef] : undefined;
+  if (
+    !run ||
+    !turn ||
+    transcriptProblem.value ||
+    store.loading ||
+    store.problem
+  )
+    return;
+  const graph = platform.graphs[run.rootRunRef] ?? platform.graphs[run.ref];
+  if (!graph) return;
+  const events = chatTimeline.value.flatMap((entry) =>
+    entry.kind === "ACTIVITY" &&
+    !entry.isolated &&
+    entry.id === `activity:${turn.ref}`
+      ? entry.events
+      : [],
+  );
+  return currentStageTiming({ run, nodes: graph.nodes, events });
+});
 const showWorkingFallback = computed(() => {
   if (!awaitingReply.value) return false;
   const runRef = activeUserTurn.value?.runRef;
@@ -3316,6 +3340,7 @@ onBeforeUnmount(() => {
             </section>
 
             <footer class="assistant-composer">
+              <RunStageTimer v-if="stageTiming" :timing="stageTiming" />
               <p
                 v-if="store.sessionStorageBlocker"
                 class="assistant-composer__storage-notice"

@@ -18,6 +18,8 @@ import type {
   WorkMessage,
 } from "@/shared/api/generated/openapi/types.gen";
 import RunChatSessions from "@/features/runs/RunChatSessions.vue";
+import { currentStageTiming } from "@/features/runs/run-stage-timing";
+import RunStageTimer from "@/features/runs/RunStageTimer.vue";
 import RunTranscript from "@/features/runs/RunTranscript.vue";
 
 const props = withDefaults(
@@ -211,6 +213,26 @@ const activeRun = computed(() => {
     ? props.run
     : props.activityRuns.find((entry) => entry.ref === runRef);
 });
+const stageTiming = computed(() => {
+  if (props.hideHistory || notStarted.value) return;
+  const clocks = [
+    {
+      run: activeRun.value ?? props.run,
+      nodes: props.nodes,
+      events: props.events,
+    },
+    ...props.otherExecutions,
+  ]
+    .map((source) =>
+      currentStageTiming(
+        source,
+        props.workSessions ? selectedNodeRef.value : undefined,
+        props.workSessions ? undefined : selectedNodeRef.value,
+      ),
+    )
+    .filter(Boolean);
+  return clocks.length === 1 ? clocks[0] : undefined;
+});
 const activeItemId = computed(() => {
   if (props.workSessions) return undefined;
   if (!selectedNodeRef.value && props.run.source !== "SYSTEM_ASSISTANT") {
@@ -323,6 +345,7 @@ watch(
       @edit-message="emit('editMessage', $event)"
       @clarify-message="emit('clarifyMessage', $event)"
     />
+    <RunStageTimer v-if="stageTiming" :timing="stageTiming" />
     <footer v-if="$slots.composer" class="run-activity-drawer__composer">
       <slot name="composer" />
     </footer>

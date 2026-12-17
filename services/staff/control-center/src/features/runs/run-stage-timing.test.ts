@@ -1,0 +1,163 @@
+import { renderToString } from "@vue/server-renderer";
+import { createSSRApp, h } from "vue";
+import { createI18n } from "vue-i18n";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type {
+  RunEvent,
+  RunStageTiming,
+} from "@/shared/api/generated/openapi/types.gen";
+import {
+  runActivityFixture,
+  runActivityNodeFixture,
+} from "@/test-utils/run-activity-fixture";
+import {
+  currentStageTiming,
+  remainingTime,
+  validStageEvent,
+} from "./run-stage-timing";
+import RunStageTimer from "./RunStageTimer.vue";
+
+const instant = "2026-12-17T10:00:00Z";
+const deadlineAt = "2026-12-17T10:01:01Z";
+
+function snapshot(timing: RunStageTiming) {
+  const run = runActivityFixture({ activitySummary: "", lastEventSequence: 3 });
+  if (timing.stage === "IMAGE_PREPARATION") {
+    run.state = "QUEUED";
+    Object.assign(run, {
+      queueReason: timing.pausedSeconds
+        ? "WAITING_RESOURCES"
+        : "PREPARING_IMAGES",
+    });
+  }
+  const node = runActivityNodeFixture(run.ref);
+  node.turnRef = "trn_fixture01";
+  node.state = timing.stage === "IMAGE_PREPARATION" ? "QUEUED" : "RUNNING";
+  const event: RunEvent = {
+    ref: "evt_fixture01",
+    runRef: run.ref,
+    sequence: 1,
+    graphRevision: 1,
+    type: run.state === "QUEUED" ? "NODE_STATE_CHANGED" : "TURN_PROGRESS",
+    nodeRef: node.ref,
+    nodeState: node.state,
+    node,
+    run,
+    summary: "",
+    occurredAt: instant,
+    stageTiming: timing,
+    execution: {
+      runRef: run.ref,
+      turnRef: node.turnRef,
+      nodeRef: node.ref,
+      sessionRef: run.sessionRef,
+      attempt: 1,
+      turnNumber: 1,
+    },
+  };
+  return { run, nodes: [node], events: [event] };
+}
+
+async function render(timing: RunStageTiming) {
+  const app = createSSRApp({ render: () => h(RunStageTimer, { timing }) });
+  app.use(
+    createI18n({
+      legacy: false,
+      locale: "ru",
+      messages: {
+        ru: {
+          runs: {
+            stageTiming: {
+              IMAGE_PREPARATION: "Подготовка",
+              TURN: "Выполнение",
+              POD_STARTUP: "Запуск",
+              until: "до {time}",
+              left: "осталось {remaining}",
+              paused: "пауза · осталось {remaining}",
+              confirming: "ждём подтверждения",
+            },
+          },
+        },
+      },
+    }),
+  );
+  return renderToString(app);
+}
+
+describe("Срок стадии в чате", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  it("отличает замороженную подготовку от нового срока и не расходует паузу", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(instant));
+    const paused = { stage: "IMAGE_PREPARATION", pausedSeconds: 51 } as const;
+    const source = snapshot(paused);
+    expect(currentStageTiming(source)).toEqual(paused);
+    const before = await render(paused);
+    vi.setSystemTime(new Date(deadlineAt));
+    expect(await render(paused)).toBe(before);
+    expect(before).toContain("пауза · осталось 00:51");
+    expect(before).not.toContain("datetime");
+    const next = snapshot({ stage: "IMAGE_PREPARATION", deadlineAt });
+    next.events[0]!.sequence = 2;
+    next.events.push(...source.events);
+    expect(currentStageTiming(next)).toEqual({
+      stage: "IMAGE_PREPARATION",
+      deadlineAt,
+    });
+  });
+  it("использует новый срок хода и ожидает сервер после его истечения", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(instant));
+    const source = snapshot({ stage: "POD_STARTUP", deadlineAt: instant });
+    const turn = { stage: "TURN", deadlineAt } as const;
+    source.events.push({
+      ...source.events[0]!,
+      sequence: 2,
+      stageTiming: turn,
+    });
+    expect(currentStageTiming(source)).toEqual(turn);
+    const markup = await render(turn);
+    expect(markup).toContain("осталось 01:01");
+    expect(markup).toContain(deadlineAt);
+    vi.setSystemTime(new Date(deadlineAt));
+    expect(await render(turn)).toContain("ждём подтверждения");
+    expect(remainingTime(3661)).toBe("01:01:01");
+    expect(remainingTime(0.1)).toBe("00:01");
+  });
+  it("не наследует время в другом сеансе, после смены попытки, отмены и завершения", () => {
+    const source = snapshot({ stage: "TURN", deadlineAt });
+    expect(currentStageTiming(source, "ses_other")).toBeUndefined();
+    expect(currentStageTiming(source, undefined, "nod_other")).toBeUndefined();
+    source.nodes[0]!.attempt++;
+    expect(currentStageTiming(source)).toBeUndefined();
+    source.nodes[0]!.attempt--;
+    source.events.push({
+      ...source.events[0]!,
+      sequence: 2,
+      type: "TURN_COMPLETED",
+      stageTiming: undefined,
+    });
+    expect(currentStageTiming(source)).toBeUndefined();
+    source.events.pop();
+    source.run.state = "CANCELLED";
+    expect(currentStageTiming(source)).toBeUndefined();
+  });
+  it("отклоняет подмену вида времени, попытки и значения", () => {
+    const source = snapshot({ stage: "POD_STARTUP", deadlineAt });
+    const event = source.events[0]!;
+    expect(validStageEvent(event)).toBe(true);
+    for (const timing of [
+      { stage: "IMAGE_PREPARATION", pausedSeconds: 0 },
+      { stage: "POD_STARTUP", deadlineAt, pausedSeconds: 12 },
+      { stage: "TURN", deadlineAt: "bad" },
+      { stage: "TURN", pausedSeconds: 15 },
+      { stage: "TURN" },
+    ] as const)
+      expect(validStageEvent({ ...event, stageTiming: timing })).toBe(false);
+    expect(validStageEvent({ ...event, execution: undefined })).toBe(false);
+    expect(validStageEvent({ ...event, stageTiming: undefined })).toBe(true);
+  });
+});
