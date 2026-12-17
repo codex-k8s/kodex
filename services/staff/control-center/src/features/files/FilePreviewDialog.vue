@@ -385,6 +385,7 @@ const textChunks = computed(() => {
   }
   .file-preview-dialog__viewer {
     min-height: 54vh;
+    height: max(54dvh, 23rem);
     border-right: 0;
   }
   .file-preview-dialog__details {

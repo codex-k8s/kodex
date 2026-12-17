@@ -7,7 +7,7 @@ import {
 export type OfficePreviewRequest =
   | { kind: "doc"; bytes: ArrayBuffer }
   | { kind: "spreadsheet"; bytes: ArrayBuffer }
-  | { kind: "sheet"; name: string; part: number };
+  | { kind: "sheet"; name: string; part: number; print: boolean };
 export type OfficePreviewResult =
   | { kind: "doc"; pages: string[] }
   | { kind: "spreadsheet"; names: string[] }
@@ -15,6 +15,7 @@ export type OfficePreviewResult =
       kind: "sheet";
       name: string;
       part: number;
+      print: boolean;
       columns: string[];
       rows: string[][];
       firstRow: number;
@@ -24,8 +25,7 @@ export type OfficePreviewResult =
 
 let workbook: WorkBook | undefined;
 let visibleSheets: string[] = [];
-const rowsPerPart = 80;
-const columnsPerPart = 40;
+
 const compoundFile = CFB as {
   read(
     bytes: Uint8Array,
@@ -60,6 +60,8 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
     return { kind: "spreadsheet", names: visibleSheets };
   }
   if (!visibleSheets.includes(request.name)) return { kind: "error" };
+  const rowsPerPart = request.print ? 36 : 80;
+  const columnsPerPart = request.print ? 6 : 40;
   const sheet = workbook?.Sheets[request.name];
   const rows: string[][] = [];
   const columns: string[] = [];
@@ -68,6 +70,7 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
       kind: "sheet",
       name: request.name,
       part: 0,
+      print: request.print,
       columns,
       rows,
       firstRow: 1,
@@ -112,6 +115,7 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
     kind: "sheet",
     name: request.name,
     part: request.part,
+    print: request.print,
     columns,
     rows,
     firstRow: firstRow + 1,

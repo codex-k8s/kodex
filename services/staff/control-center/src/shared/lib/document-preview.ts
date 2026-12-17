@@ -25,8 +25,8 @@ export function documentPreviewKind(
   );
 }
 
-// Preview text uses saved page breaks where available. Pages that have no saved
-// layout are divided by a fixed text budget rather than loading fonts or links.
+// Без сохранённой разметки приблизительно делим текст на страницы.
+const pageSize = 52 * 90;
 export function paginateWordText(text: string): string[] {
   const savedPages = text
     .split("\f")
@@ -35,7 +35,6 @@ export function paginateWordText(text: string): string[] {
   if (savedPages.length > 1) return savedPages;
   const pages: string[] = [];
   let remainder = savedPages[0] ?? "";
-  const pageSize = 52 * 90;
   while (remainder.length > pageSize) {
     const threshold = pageSize / 2;
     const paragraph = remainder.lastIndexOf("\n", pageSize);
@@ -52,7 +51,17 @@ export function paginateWordText(text: string): string[] {
   return [...pages, remainder];
 }
 
-export function readDocxPages(bytes: Uint8Array): string[] {
+export interface WordSpan {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+}
+export type WordBlock =
+  | { kind: "paragraph"; spans: WordSpan[] }
+  | { kind: "table"; rows: WordSpan[][][] };
+
+export function readDocxPages(bytes: Uint8Array): WordBlock[][] {
   const name = "word/document.xml";
   const entry = unzipSync(bytes, {
     filter: (file) =>
@@ -71,43 +80,140 @@ export function parseDocumentXml(text: string): XMLDocument {
   return document;
 }
 
-export function docxPagesFromXml(document: XMLDocument): string[] {
-  const body = document.getElementsByTagNameNS(wordNamespace, "body")[0];
-  if (!body) throw new Error("Invalid document body");
-  let content = "";
-  for (const element of body.getElementsByTagNameNS(wordNamespace, "*")) {
+function wordPropertyEnabled(element: Element): boolean {
+  return !["0", "false", "off", "none"].includes(
+    element.getAttributeNS(wordNamespace, "val") ?? "",
+  );
+}
+
+// Переносим только текст и явно разрешённые признаки оформления. Отношения
+// документа, ссылки, макросы и произвольная разметка в DOM не попадают.
+function paragraphSpans(paragraph: Element): WordSpan[] {
+  const spans: WordSpan[] = [];
+  let format: Omit<WordSpan, "text"> = {};
+  for (const element of paragraph.getElementsByTagNameNS(wordNamespace, "*")) {
     switch (element.localName) {
-      case "p":
-        content += "\n";
+      case "r":
+        format = {};
+        break;
+      case "b":
+        format.bold = wordPropertyEnabled(element);
+        break;
+      case "i":
+        format.italic = wordPropertyEnabled(element);
+        break;
+      case "u":
+        format.underline = wordPropertyEnabled(element);
         break;
       case "t":
         if (element.childElementCount)
           throw new Error("Unexpected Word text element");
-        content += element.textContent;
+        spans.push({ ...format, text: element.textContent });
         break;
       case "tab":
-        content += "\t";
+        spans.push({ text: "\t" });
         break;
       case "lastRenderedPageBreak":
-        content += "\f";
-        break;
       case "pageBreakBefore":
-        if (
-          !["0", "false", "off"].includes(
-            element.getAttributeNS(wordNamespace, "val") ?? "",
-          )
-        )
-          content += "\f";
+        if (wordPropertyEnabled(element)) spans.push({ text: "\f" });
         break;
       case "br":
-        content +=
-          element.getAttributeNS(wordNamespace, "type") === "page"
-            ? "\f"
-            : "\n";
+        spans.push({
+          text:
+            element.getAttributeNS(wordNamespace, "type") === "page"
+              ? "\f"
+              : "\n",
+        });
         break;
     }
   }
-  return paginateWordText(content);
+  return spans;
+}
+
+function wordAncestor(element: Element, name: string): Element | undefined {
+  for (
+    let parent = element.parentElement;
+    parent;
+    parent = parent.parentElement
+  ) {
+    if (parent.namespaceURI === wordNamespace && parent.localName === name)
+      return parent;
+  }
+}
+
+export function docxPagesFromXml(document: XMLDocument): WordBlock[][] {
+  const body = document.getElementsByTagNameNS(wordNamespace, "body")[0];
+  if (!body) throw new Error("Invalid document body");
+  const pages: WordBlock[][] = [];
+  let page: WordBlock[] = [];
+  let rows: WordSpan[][][] = [];
+  let row: WordSpan[][] = [];
+  let cell: WordSpan[] = [];
+  let currentTable: Element | undefined;
+  let currentRow: Element | undefined;
+  let currentCell: Element | undefined;
+  const next = () => {
+    if (page.length) pages.push(page);
+    page = [];
+    currentTable = currentRow = currentCell = undefined;
+  };
+  for (const paragraph of body.getElementsByTagNameNS(wordNamespace, "p")) {
+    if (wordAncestor(paragraph, "p")) continue;
+    const table = wordAncestor(paragraph, "tbl");
+    const tr = wordAncestor(paragraph, "tr");
+    const tc = wordAncestor(paragraph, "tc");
+    let spans: WordSpan[] | undefined;
+    const content = paragraphSpans(paragraph);
+    if (!content.length && tc) content.push({ text: "" });
+    for (const span of content) {
+      if (span.text === "\f") {
+        next();
+        spans = undefined;
+        continue;
+      }
+      if (!spans && table && tr && tc) {
+        if (currentTable !== table) {
+          currentTable = table;
+          rows = [];
+          page.push({ kind: "table", rows });
+        }
+        if (currentRow !== tr) {
+          currentRow = tr;
+          row = [];
+          rows.push(row);
+        }
+        if (currentCell !== tc) {
+          currentCell = tc;
+          cell = [];
+          row.push(cell);
+        } else if (cell.length) cell.push({ text: "\n" });
+        spans = cell;
+      }
+      if (!spans) {
+        spans = [];
+        page.push({ kind: "paragraph", spans });
+      }
+      spans.push(span);
+    }
+  }
+  next();
+  if (pages.length !== 1 || !pages[0]) return pages;
+  // Если Word не сохранил разрывы, переносим целые абзацы и таблицы.
+  const chunks: WordBlock[][] = [];
+  let length = 0;
+  let chunk: WordBlock[] = [];
+  for (const block of pages[0]) {
+    const spans = block.kind === "table" ? block.rows.flat(2) : block.spans;
+    const size = spans.reduce((total, span) => total + span.text.length, 1);
+    if (chunk.length && length + size > pageSize) {
+      chunks.push(chunk);
+      chunk = [];
+      length = 0;
+    }
+    length += size;
+    chunk.push(block);
+  }
+  return [...chunks, chunk];
 }
 
 interface CompoundFile {

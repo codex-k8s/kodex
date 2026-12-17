@@ -1015,6 +1015,12 @@ async function installChatNavigationFixture(
           },
         ],
       ];
+      // Доступ координатора и снимок realtime совпадают с ответом API.
+      if (scenario === "LAUNCH" && input.projectRef === alpha.project.ref)
+        snapshots.push([
+          "AGENT",
+          { catalog: { agents: [coordinator], page: {} } },
+        ]);
       const platform = {
         streamKind: "PLATFORM",
         streamRef: "PLATFORM",

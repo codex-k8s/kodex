@@ -11,16 +11,20 @@ import type {
 } from "../src/shared/api/generated/openapi/types.gen";
 
 function pdf(): Buffer {
-  const first = "BT /F1 22 Tf 55 720 Td (First fixture page) Tj ET";
-  const second = "BT /F1 22 Tf 55 650 Td (Second fixture page) Tj ET";
+  const texts = Array.from(
+    { length: 8 },
+    (_, index) =>
+      `BT /F1 22 Tf 55 720 Td (${index === 0 ? "First" : String(index + 1)} fixture page) Tj ET`,
+  );
+  const children = texts.map((_, index) => `${String(4 + index * 2)} 0 R`);
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 4 0 R >>",
-    `<< /Length ${String(first.length)} >>\nstream\n${first}\nendstream`,
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>",
-    `<< /Length ${String(second.length)} >>\nstream\n${second}\nendstream`,
+    `<< /Type /Pages /Kids [${children.join(" ")}] /Count ${String(texts.length)} >>`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ...texts.flatMap((text, index) => [
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${String(5 + index * 2)} 0 R >>`,
+      `<< /Length ${String(text.length)} >>\nstream\n${text}\nendstream`,
+    ]),
   ];
   let body = "%PDF-1.4\n";
   const offsets = ["0000000000 65535 f \n"];
@@ -95,7 +99,7 @@ function docx(): Buffer {
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
       ),
       "word/document.xml": strToU8(
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>First fixture page</w:t><w:br w:type="page"/><w:t>Second fixture page</w:t></w:r></w:p></w:body></w:document>',
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>First fixture page</w:t><w:br w:type="page"/><w:t>Second fixture page</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Сумма</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>42</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>',
       ),
     }),
   );
@@ -183,39 +187,72 @@ for (const [type, bytes] of Object.entries(documents)) {
         }),
       ).toBeGreaterThan(300);
     } else if (type === "pdf" || type === "doc" || type === "docx") {
-      const totalPages = type === "doc" ? "3" : "2";
+      const totalPages = type === "pdf" ? "8" : type === "doc" ? "3" : "2";
       await expect(
         dialog.getByText(`Страница 1 из ${totalPages}`),
       ).toBeVisible();
-      const canvas = dialog.locator("canvas");
-      const firstPixels =
-        type === "pdf"
-          ? await canvas.evaluate((element: HTMLCanvasElement) =>
-              element.toDataURL(),
-            )
-          : undefined;
-      await dialog.getByRole("button", { name: "Далее" }).click();
-      await expect(
-        dialog.getByText(`Страница 2 из ${totalPages}`),
-      ).toBeVisible();
+      const scroll = dialog.locator(".document-preview__scroll");
       if (type === "pdf") {
-        await expect(canvas).toBeVisible();
-        expect(
-          await canvas.evaluate((element: HTMLCanvasElement) =>
-            element.toDataURL(),
-          ),
-        ).not.toBe(firstPixels);
+        const first = dialog.getByRole("img", {
+          name: "Страница 1",
+          exact: true,
+        });
+        const last = dialog.getByRole("img", {
+          name: "Страница 8",
+          exact: true,
+        });
+        await expect(first).toHaveAttribute("aria-busy", "false");
+        await expect(last).toHaveCount(0);
+        const pixels = (element: HTMLCanvasElement) => element.toDataURL();
+        const firstPixels = await first.evaluate(pixels);
+        await scroll.evaluate((node) => {
+          node.scrollTop = node.scrollHeight;
+        });
+        await expect(last).toHaveAttribute("aria-busy", "false");
+        await expect(last).toBeInViewport();
+        await expect(first).toHaveCount(0);
+        expect(await last.evaluate(pixels)).not.toBe(firstPixels);
+        await expect(dialog.getByText("Страница 8 из 8")).toBeVisible();
+        const width = (await last.boundingBox())?.width ?? 0;
+        await dialog.getByLabel("Масштаб").selectOption("150");
+        await expect
+          .poll(async () => (await last.boundingBox())?.width ?? 0)
+          .toBeGreaterThan(width);
+        await dialog.getByRole("searchbox").fill("FIRST fixture");
+        await dialog.getByRole("searchbox").press("Enter");
+        await expect(dialog.getByText("Страница 1 из 8")).toBeVisible();
+        await expect(first).toBeInViewport();
+        await dialog.getByRole("searchbox").fill("absent-123");
+        await dialog.getByRole("searchbox").press("Enter");
+        await expect(dialog.getByText("Совпадений нет")).toBeVisible();
       } else {
-        await expect(dialog.getByText("Second fixture page")).toBeVisible();
-      }
-      if (type === "doc") {
-        await expect(dialog.getByText("Третья страница")).toHaveCount(0);
+        await expect(scroll.locator(".document-preview__page")).toHaveCount(
+          Number(totalPages),
+        );
         await dialog.getByRole("button", { name: "Далее" }).click();
-        await expect(dialog.getByText("Страница 3 из 3")).toBeVisible();
-        await expect(dialog.getByText("Третья страница")).toBeVisible();
+        await expect(
+          dialog.getByText(`Страница 2 из ${totalPages}`),
+        ).toBeVisible();
+        await expect(dialog.getByText("Second fixture page")).toBeInViewport();
+        if (type === "docx") {
+          await expect(
+            dialog.getByRole("cell", { name: "Сумма" }).locator("span"),
+          ).toHaveCSS("font-weight", "700");
+          await expect(dialog.getByRole("cell", { name: "42" })).toBeVisible();
+        }
+        if (type === "doc") {
+          await scroll
+            .locator(".document-preview__page")
+            .last()
+            .evaluate((node) => {
+              node.scrollIntoView({ block: "start" });
+            });
+          await expect(dialog.getByText("Страница 3 из 3")).toBeVisible();
+          await expect(dialog.getByText("Третья страница")).toBeInViewport();
+        }
       }
     } else {
-      await dialog.getByLabel("Лист").selectOption("Два");
+      await dialog.getByRole("button", { name: "Два", exact: true }).click();
       await expect(
         dialog.getByText("Ячейка 1.1", { exact: true }),
       ).toBeVisible();
@@ -233,6 +270,14 @@ for (const [type, bytes] of Object.entries(documents)) {
       await expect(
         dialog.getByText("Ячейка 1.41", { exact: true }),
       ).toBeVisible();
+      await dialog.getByRole("button", { name: "Разметка страниц" }).click();
+      await expect(dialog.getByText("Страница 1 из 24")).toBeVisible();
+      await expect(
+        dialog.getByText("Ячейка 1.1", { exact: true }),
+      ).toBeVisible();
+      await expect(dialog.getByText("Ячейка 1.7", { exact: true })).toHaveCount(
+        0,
+      );
     }
     await expect(
       dialog.getByRole("button", { name: "Скачать" }),

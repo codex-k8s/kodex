@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   computed,
+  nextTick,
   onMounted,
   onBeforeUnmount,
   ref,
@@ -8,36 +9,56 @@ import {
   watch,
 } from "vue";
 import { useI18n } from "vue-i18n";
-import type {
-  PDFDocumentLoadingTask,
-  PDFDocumentProxy,
-  RenderTask,
-} from "pdfjs-dist";
+import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist";
 import {
   readDocxPages,
+  type WordBlock,
   type DocumentPreviewKind,
 } from "@/shared/lib/document-preview";
+import WordSpans from "./WordSpans.vue";
+import PdfPreviewCanvas from "./PdfPreviewCanvas.vue";
 import type {
   OfficePreviewRequest,
   OfficePreviewResult,
 } from "./office-preview.worker";
 
 const props = defineProps<{ kind: DocumentPreviewKind; body: Blob }>();
-const { locale, t } = useI18n();
-const russian = computed(() => locale.value.toLowerCase().startsWith("ru"));
+const { t } = useI18n();
 const busy = ref(true);
 const failed = ref(false);
 const page = ref(0);
-const pages = ref<string[]>([]);
+const pages = shallowRef<WordBlock[][]>([]);
 const names = ref<string[]>([]);
 const sheet = ref("");
 const table = shallowRef<Extract<OfficePreviewResult, { kind: "sheet" }>>();
 const pdf = shallowRef<PDFDocumentProxy>();
-const canvas = ref<HTMLCanvasElement>();
+const zoom = ref(100);
+const search = ref("");
+const searching = ref(false);
+const matched = ref<number>();
+const print = ref(false);
+const firstRatio = ref(1.41);
+const width = ref(720);
+const height = ref(600);
+const pageWidth = computed(
+  () => (Math.max(160, Math.min(780, width.value - 32)) * zoom.value) / 100,
+);
+const pageStride = computed(
+  () => Math.ceil(pageWidth.value * firstRatio.value) + 16,
+);
+const visiblePages = computed(() => {
+  const start = Math.max(0, page.value - 1);
+  const end = Math.min(
+    count.value,
+    page.value + 1 + Math.ceil(height.value / pageStride.value),
+  );
+  return Array.from({ length: end - start }, (_, i) => i + start);
+});
+let observer: ResizeObserver | undefined;
+let querySequence = 0;
 const scroll = ref<HTMLElement>();
 let worker: Worker | undefined;
 let pdfLoad: PDFDocumentLoadingTask | undefined;
-let rendering: RenderTask | undefined;
 let annotationMode = 0;
 const lifetime = new AbortController();
 let pending: ReturnType<typeof setTimeout> | undefined;
@@ -45,17 +66,14 @@ let pending: ReturnType<typeof setTimeout> | undefined;
 const count = computed(
   () => pdf.value?.numPages ?? table.value?.totalParts ?? pages.value.length,
 );
-const pageLabel = computed(() => {
-  const current = String(page.value + 1);
-  const total = String(count.value);
-  if (props.kind === "spreadsheet")
-    return russian.value
-      ? `Часть ${current} из ${total}`
-      : `Part ${current} of ${total}`;
-  return russian.value
-    ? `Страница ${current} из ${total}`
-    : `Page ${current} of ${total}`;
-});
+const pageLabel = computed(() =>
+  t(
+    props.kind === "spreadsheet" && !print.value
+      ? "files.resultCard.partOf"
+      : "files.resultCard.pageOf",
+    { current: page.value + 1, total: count.value },
+  ),
+);
 function fail(): void {
   clearTimeout(pending);
   worker?.terminate();
@@ -70,6 +88,13 @@ function requestOffice(request: OfficePreviewRequest): void {
   worker.postMessage(request, "bytes" in request ? [request.bytes] : []);
 }
 function receiveOffice({ data }: MessageEvent<OfficePreviewResult>): void {
+  if (
+    data.kind === "sheet" &&
+    (sheet.value !== data.name ||
+      page.value !== data.part ||
+      print.value !== data.print)
+  )
+    return;
   clearTimeout(pending);
   if (data.kind === "error") {
     fail();
@@ -80,9 +105,11 @@ function receiveOffice({ data }: MessageEvent<OfficePreviewResult>): void {
     sheet.value = data.names[0] ?? "";
     return;
   }
-  if (data.kind === "doc") pages.value = data.pages;
+  if (data.kind === "doc")
+    pages.value = data.pages.map((text) => [
+      { kind: "paragraph", spans: [{ text }] },
+    ]);
   if (data.kind === "sheet") {
-    if (sheet.value !== data.name || page.value !== data.part) return;
     table.value = data;
   }
   busy.value = false;
@@ -114,7 +141,15 @@ onMounted(async () => {
       });
       const loaded = await pdfLoad.promise;
       lifetime.signal.throwIfAborted();
+      const first = await loaded.getPage(1);
+      const natural = first.getViewport({ scale: 1 });
+      lifetime.signal.throwIfAborted();
+      firstRatio.value = Math.max(
+        0.5,
+        Math.min(3, natural.height / natural.width),
+      );
       pdf.value = loaded;
+      busy.value = false;
       return;
     }
     if (props.kind === "docx") {
@@ -133,45 +168,117 @@ onMounted(async () => {
     if (!lifetime.signal.aborted) fail();
   }
 });
-watch([pdf, page, canvas], async ([document, index, target], _, onCleanup) => {
-  if (!document || !target) return;
-  const request = new AbortController();
-  onCleanup(() => {
-    request.abort();
-    rendering?.cancel();
-  });
-  busy.value = true;
-  try {
-    const source = await document.getPage(index + 1);
-    lifetime.signal.throwIfAborted();
-    request.signal.throwIfAborted();
-    const natural = source.getViewport({ scale: 1 });
-    const scale = Math.min(
-      1.7,
-      1200 / Math.max(natural.width, 1),
-      1500 / Math.max(natural.height, 1),
-    );
-    const viewport = source.getViewport({ scale });
-    target.width = Math.ceil(viewport.width);
-    target.height = Math.ceil(viewport.height);
-    rendering = source.render({ canvas: target, viewport, annotationMode });
-    await rendering.promise;
-    lifetime.signal.throwIfAborted();
-    request.signal.throwIfAborted();
-    busy.value = false;
-  } catch {
-    if (!lifetime.signal.aborted && !request.signal.aborted) fail();
-  }
-});
-watch([sheet, page], ([name, part]) => {
-  if (name) requestOffice({ kind: "sheet", name, part });
+watch([sheet, page, print], ([name, part, asPrint]) => {
+  if (!name) return;
+  requestOffice({ kind: "sheet", name, part, print: asPrint });
   scroll.value?.scrollTo(0, 0);
 });
+
+function onScroll(): void {
+  const area = scroll.value;
+  if (!area || busy.value || sheet.value) return;
+  if (pdf.value) {
+    page.value = Math.max(
+      0,
+      Math.min(
+        count.value - 1,
+        Math.floor(
+          (area.scrollTop +
+            Math.min(area.clientHeight / 2, pageStride.value / 2)) /
+            pageStride.value,
+        ),
+      ),
+    );
+    return;
+  }
+  const center = area.getBoundingClientRect().top + area.clientHeight / 2;
+  for (let index = 0; index < area.children.length; index++) {
+    const entry = area.children.item(index);
+    if (entry && entry.getBoundingClientRect().bottom >= center) {
+      page.value = index;
+      return;
+    }
+  }
+}
+
+function jump(index: number): void {
+  if (index < 0 || index >= count.value) return;
+  page.value = index;
+  const area = scroll.value;
+  if (!area || sheet.value) return;
+  if (pdf.value) area.scrollTop = index * pageStride.value;
+  else {
+    const target = area.children.item(index);
+    if (target)
+      area.scrollTop +=
+        target.getBoundingClientRect().top -
+        area.getBoundingClientRect().top -
+        16;
+  }
+}
+
+onMounted(() => {
+  const area = scroll.value;
+  if (!area) return;
+  observer = new ResizeObserver(() => {
+    if (!area.clientWidth) return;
+    width.value = area.clientWidth;
+    height.value = area.clientHeight;
+  });
+  observer.observe(area);
+});
+watch(pageStride, async () => {
+  if (!pdf.value) return;
+  const index = page.value;
+  await nextTick();
+  jump(index);
+});
+
+watch(search, () => {
+  querySequence++;
+  matched.value = undefined;
+  searching.value = false;
+});
+async function find(): Promise<void> {
+  const document = pdf.value;
+  const pattern = search.value.trim().toLocaleLowerCase();
+  if (!document || !pattern || searching.value) return;
+  const sequence = ++querySequence;
+  searching.value = true;
+  const start = matched.value === undefined ? page.value : matched.value + 1;
+  try {
+    for (let offset = 0; offset < document.numPages; offset++) {
+      const index = (start + offset) % document.numPages;
+      const source = await document.getPage(index + 1);
+      if (sequence !== querySequence) return;
+      const text = await source.getTextContent();
+      source.cleanup();
+      if (sequence !== querySequence) return;
+      const content = text.items
+        .map((item) =>
+          "str" in item ? item.str + (item.hasEOL ? " " : "") : "",
+        )
+        .join("")
+        .toLocaleLowerCase();
+      if (content.includes(pattern)) {
+        matched.value = index;
+        jump(index);
+        return;
+      }
+    }
+    matched.value = -1;
+  } catch {
+    if (sequence === querySequence) fail();
+  } finally {
+    if (sequence === querySequence) searching.value = false;
+  }
+}
 onBeforeUnmount(() => {
   lifetime.abort();
   clearTimeout(pending);
   worker?.terminate();
-  rendering?.cancel();
+  observer?.disconnect();
+  querySequence++;
   void pdfLoad?.destroy().catch(() => undefined);
 });
 </script>
@@ -179,38 +286,91 @@ onBeforeUnmount(() => {
 <template>
   <div class="document-preview">
     <div v-if="count || names.length" class="document-preview__tools">
-      <label v-if="names.length">
-        <span>{{ russian ? "Лист" : "Sheet" }}</span>
-        <select
-          :value="sheet"
+      <template v-if="names.length">
+        <div
+          class="document-preview__tabs"
+          role="group"
+          :aria-label="t('files.resultCard.sheet')"
+        >
+          <button
+            v-for="name in names"
+            :key="name"
+            class="button"
+            type="button"
+            :disabled="busy"
+            :aria-pressed="sheet === name"
+            @click="
+              sheet = name;
+              page = 0;
+            "
+          >
+            {{ name }}
+          </button>
+        </div>
+        <button
+          class="button"
+          type="button"
           :disabled="busy"
-          @change="
-            sheet = ($event.target as HTMLSelectElement).value;
+          :aria-pressed="print"
+          @click="
+            print = !print;
             page = 0;
           "
         >
-          <option v-for="name in names" :key="name" :value="name">
-            {{ name }}
-          </option>
-        </select>
-      </label>
+          {{ t("files.resultCard.printView") }}
+        </button>
+      </template>
+      <template v-if="pdf && !failed">
+        <label>
+          <span>{{ t("files.resultCard.zoom") }}</span>
+          <select v-model.number="zoom">
+            <option
+              v-for="factor in [50, 75, 100, 125, 150, 200, 250]"
+              :key="factor"
+              :value="factor"
+            >
+              {{ factor }}%
+            </option>
+          </select>
+        </label>
+        <input
+          v-model="search"
+          type="search"
+          maxlength="160"
+          :placeholder="t('files.resultCard.find')"
+          :aria-label="t('files.resultCard.find')"
+          @keydown.enter.prevent="find"
+        />
+        <button
+          class="button"
+          type="button"
+          :disabled="searching || !search.trim()"
+          @click="find"
+        >
+          {{ t("common.search") }}
+        </button>
+        <span v-if="searching" role="status">{{ t("common.loading") }}</span>
+        <span v-else-if="matched === -1" role="status">{{
+          t("files.resultCard.noMatches")
+        }}</span>
+      </template>
       <template v-if="count">
         <button
           class="button"
           type="button"
           :disabled="busy || page === 0"
-          @click="page--"
+          @click="jump(page - 1)"
         >
-          {{ russian ? "Назад" : "Previous" }}
+          {{ t("files.resultCard.previous") }}
         </button>
         <output aria-live="polite">{{ pageLabel }}</output>
         <button
           class="button"
           type="button"
           :disabled="busy || page + 1 >= count"
-          @click="page++"
+          @click="jump(page + 1)"
         >
-          {{ russian ? "Далее" : "Next" }}
+          {{ t("files.resultCard.next") }}
         </button>
       </template>
     </div>
@@ -224,17 +384,59 @@ onBeforeUnmount(() => {
       v-show="!failed && !busy"
       ref="scroll"
       class="document-preview__scroll"
+      :class="{ 'document-preview__scroll--print': print }"
       tabindex="0"
+      @scroll.passive="onScroll"
     >
-      <canvas
-        v-if="kind === 'pdf'"
-        ref="canvas"
-        :role="'img'"
-        :aria-label="pageLabel"
-      />
-      <pre v-else-if="pages.length" class="document-preview__page">{{
-        pages[page]
-      }}</pre>
+      <div
+        v-if="pdf && !failed"
+        class="document-preview__stack"
+        :style="{ width: pageWidth + 'px', height: count * pageStride + 'px' }"
+      >
+        <div
+          v-for="index in visiblePages"
+          :key="index"
+          class="document-preview__pdf-page"
+          :class="{ 'document-preview__pdf-page--match': matched === index }"
+          :style="{
+            top: index * pageStride + 'px',
+            height: pageStride - 16 + 'px',
+          }"
+        >
+          <PdfPreviewCanvas
+            :key="zoom"
+            :pdf="pdf"
+            :number="index + 1"
+            :zoom="zoom"
+            :annotation-mode="annotationMode"
+            :aria-label="t('files.resultCard.page', { number: index + 1 })"
+            @unavailable="fail"
+          />
+        </div>
+      </div>
+      <template v-else-if="pages.length">
+        <section
+          v-for="(blocks, index) in pages"
+          :key="index"
+          class="document-preview__page"
+          :aria-label="t('files.resultCard.page', { number: index + 1 })"
+        >
+          <template v-for="(block, i) in blocks" :key="i">
+            <p v-if="block.kind === 'paragraph'">
+              <WordSpans :spans="block.spans" />
+            </p>
+            <table v-else>
+              <tbody>
+                <tr v-for="(row, r) in block.rows" :key="r">
+                  <td v-for="(cell, c) in row" :key="c">
+                    <WordSpans :spans="cell" />
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </template>
+        </section>
+      </template>
       <table v-else-if="table?.columns.length" class="document-preview__sheet">
         <thead>
           <tr>
@@ -294,22 +496,60 @@ onBeforeUnmount(() => {
   overflow: auto;
   padding: 16px;
 }
-.document-preview__scroll canvas {
-  display: block;
+.document-preview__tools input {
+  width: min(100%, 12rem);
+  min-width: 0;
+}
+.document-preview__tabs {
+  display: flex;
+  gap: 4px;
   max-width: 100%;
-  height: auto;
+  overflow: auto;
+}
+.document-preview__tools button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.document-preview__stack {
+  position: relative;
   margin: auto;
-  background: white;
+}
+.document-preview__pdf-page {
+  position: absolute;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.document-preview__pdf-page :deep(canvas) {
+  display: block;
+  object-fit: contain;
+  width: 100%;
+  height: 100%;
+}
+.document-preview__pdf-page--match {
+  outline: 3px solid var(--accent);
 }
 .document-preview__page {
   width: min(720px, 100%);
   box-sizing: border-box;
-  margin: auto;
+  margin: 0 auto 16px;
+  min-height: max(100%, 56rem);
   padding: 24px;
   background: var(--surface);
   border: 1px solid var(--border);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.document-preview__page table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.document-preview__page td {
+  border: 1px solid var(--border-strong);
+  padding: 6px;
 }
 .document-preview__sheet {
   min-width: 100%;
@@ -337,6 +577,24 @@ onBeforeUnmount(() => {
   position: sticky;
   left: 0;
   min-width: 45px;
+}
+.document-preview__scroll--print .document-preview__sheet {
+  width: min(48rem, 100%);
+  min-width: 38rem;
+  table-layout: fixed;
+  margin: auto;
+  padding: 1.75rem;
+  font-size: 0.76rem;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 15%);
+}
+.document-preview__scroll--print .document-preview__sheet :is(td, th) {
+  position: static;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.document-preview__scroll--print .document-preview__sheet th:first-child {
+  width: 3rem;
 }
 .document-preview__status {
   padding: 16px;
