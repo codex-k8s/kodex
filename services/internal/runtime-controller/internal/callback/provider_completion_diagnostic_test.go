@@ -39,10 +39,10 @@ type diagnosticCompletionClient struct {
 	cp.RuntimeWorkServiceClient
 	err        error
 	incomplete bool
-	requests   []*cp.CompleteExecutionRequest
+	requests   []*cp.CompleteExecutionManifest
 	streams    []*diagnosticCompletionStream
 	before     func()
-	onSend     func(*cp.CompletionFrame) error
+	onSend     func(*cp.CompleteExecutionRequest) error
 }
 
 // CompleteExecution opens a fresh synthetic stream without observing a successful delivery yet.
@@ -68,7 +68,7 @@ type diagnosticCompletionStream struct {
 
 // Send rejects misplaced frames and permits early simulated owner rejections at each step.
 // Send отклоняет кадры вне очереди и позволяет моделировать ранний отказ на каждом шаге.
-func (stream *diagnosticCompletionStream) Send(frame *cp.CompletionFrame) error {
+func (stream *diagnosticCompletionStream) Send(frame *cp.CompleteExecutionRequest) error {
 	if stream.client.onSend != nil {
 		if err := stream.client.onSend(frame); err != nil {
 			return err

@@ -186,7 +186,7 @@ func (store *completionTrackedStore) Put(ctx context.Context, input objectstorag
 // transport mapping CompleteExecution; trusted principal/lease authority задаётся отдельно.
 func completionPayloadFromWire(t *testing.T, wire, body []byte) (value command.CompleteExecutionInput, key string) {
 	t.Helper()
-	var request controlplanev1.CompleteExecutionRequest
+	var request controlplanev1.CompleteExecutionManifest
 	if proto.Unmarshal(wire, &request) != nil {
 		t.Fatal("decode native completion fixture")
 	}
@@ -207,7 +207,7 @@ func completionPayloadFromWire(t *testing.T, wire, body []byte) (value command.C
 // TestCompletionReceiptPayloadsIndependent prevents the old shared backing-array fixture defect.
 // TestCompletionReceiptPayloadsIndependent предотвращает старый fixture defect общего backing array.
 func TestCompletionReceiptPayloadsIndependent(t *testing.T) {
-	wire, err := proto.Marshal(&controlplanev1.CompleteExecutionRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: "same-key"}, Success: true, Artifacts: []*controlplanev1.CompletedArtifactInput{{FileName: "report.md", SizeBytes: 15}}})
+	wire, err := proto.Marshal(&controlplanev1.CompleteExecutionManifest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: "same-key"}, Success: true, Artifacts: []*controlplanev1.CompletedArtifactInput{{FileName: "report.md", SizeBytes: 15}}})
 	if err != nil {
 		t.Fatal("encode native fixture")
 	}

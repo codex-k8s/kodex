@@ -332,10 +332,10 @@ func TestRuntimeResourceTimeouts(t *testing.T) {
 	for _, test := range []struct {
 		field     **int64
 		low, high int64
-	}{{&policy.Resources.ImagePreparationSeconds, 30, 1800}, {&policy.Resources.PodStartupSeconds, 10, 300}, {&policy.Resources.TurnSeconds, 60, 14400},
+	}{{&policy.Resources.ImagePreparationSeconds, 30, 604800}, {&policy.Resources.PodStartupSeconds, 10, 300}, {&policy.Resources.TurnSeconds, 60, 604800},
 		{&policy.Resources.ImagePullSeconds, 5, 300},
 		{&policy.Resources.WorkspaceInitSeconds, 5, 300},
-		{&policy.Resources.ModelRequestSeconds, 5, 14400},
+		{&policy.Resources.ModelRequestSeconds, 5, 604800},
 		{&policy.Resources.ToolSeconds, 2, 60},
 		{&policy.Resources.CommandSeconds, 1, 45},
 		{&policy.Resources.StopSeconds, 1, 10},

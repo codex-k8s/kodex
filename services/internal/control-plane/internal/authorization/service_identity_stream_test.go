@@ -284,18 +284,18 @@ func TestCompletionServiceAdmission(t *testing.T) {
 		t.Fatal("wrong direction accepted", err)
 	}
 	err = admit(nil, transport, &grpc.StreamServerInfo{FullMethod: method, IsClientStream: true}, func(_ any, stream grpc.ServerStream) error {
-		if err := stream.RecvMsg(&cp.CompletionFrame{Part: &cp.CompletionFrame_Manifest{Manifest: &cp.CompleteExecutionRequest{LeaseRef: "synthetic"}}}); err != nil {
+		if err := stream.RecvMsg(&cp.CompleteExecutionRequest{Part: &cp.CompleteExecutionRequest_Manifest{Manifest: &cp.CompleteExecutionManifest{LeaseRef: "synthetic"}}}); err != nil {
 			return err
 		}
 		first := owner.digest
 		if _, err := Principal(stream.Context(), method); err != nil || len(first) != 64 {
 			t.Fatal("missing initial principal")
 		}
-		if err := stream.RecvMsg(&cp.CompletionFrame{Part: &cp.CompletionFrame_Chunk{Chunk: &cp.CompletionChunk{Data: []byte("body")}}}); err != nil || first != owner.digest {
+		if err := stream.RecvMsg(&cp.CompleteExecutionRequest{Part: &cp.CompleteExecutionRequest_Chunk{Chunk: &cp.CompletionChunk{Data: []byte("body")}}}); err != nil || first != owner.digest {
 			t.Fatal("initial digest lost", err)
 		}
 		revoked.revoked = true
-		return stream.RecvMsg(&cp.CompletionFrame{Part: &cp.CompletionFrame_Commit{Commit: true}})
+		return stream.RecvMsg(&cp.CompleteExecutionRequest{Part: &cp.CompleteExecutionRequest_Commit{Commit: true}})
 	})
 	if status.Code(err) != codes.PermissionDenied || transport.sent != 0 {
 		t.Fatal("accepted revoked completion", err)

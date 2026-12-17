@@ -198,7 +198,7 @@ func (config Config) validate() error {
 		config.LeaseRenewInterval < time.Second || config.LeaseRenewInterval > 20*time.Second ||
 		config.RequestTimeout < time.Second || config.RequestTimeout > 10*time.Second ||
 		config.FileTransferTimeout < time.Second || config.FileTransferTimeout > runtimecontract.MaximumArtifactTransferDuration ||
-		config.ExecutionTimeout < time.Minute || config.ExecutionTimeout > 4*time.Hour ||
+		config.ExecutionTimeout < time.Minute || config.ExecutionTimeout > runtimecontract.MaximumRuntimeStageSeconds*time.Second ||
 		config.ShutdownTimeout < 5*time.Second || config.ShutdownTimeout > time.Minute ||
 		config.WarmLongPoll < time.Second || config.WarmLongPoll > 30*time.Second {
 		return errors.New("runtime controller bounded configuration is invalid")

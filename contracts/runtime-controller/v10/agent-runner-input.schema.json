@@ -2478,9 +2478,18 @@
         "ephemeral_storage_limit_mib"
       ],
       "properties": {
-        "image_preparation_seconds": { "type": "integer", "minimum": 30, "maximum": 1800 },
+        "image_preparation_seconds": { "type": "integer", "minimum": 30, "maximum": 604800 },
         "pod_startup_seconds": { "type": "integer", "minimum": 10, "maximum": 300 },
-        "turn_seconds": { "type": "integer", "minimum": 60, "maximum": 14400 },
+        "turn_seconds": { "type": "integer", "minimum": 60, "maximum": 604800 },
+        "image_pull_seconds": { "type": "integer", "minimum": 5, "maximum": 300 },
+        "workspace_init_seconds": { "type": "integer", "minimum": 5, "maximum": 300 },
+        "model_request_seconds": { "type": "integer", "minimum": 5, "maximum": 604800 },
+        "tool_seconds": { "type": "integer", "minimum": 2, "maximum": 60 },
+        "command_seconds": { "type": "integer", "minimum": 1, "maximum": 45 },
+        "stop_seconds": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "checkpoint_seconds": { "type": "integer", "minimum": 3, "maximum": 20 },
+        "result_transfer_seconds": { "type": "integer", "minimum": 5, "maximum": 120 },
+        "terminal_report_seconds": { "type": "integer", "minimum": 10, "maximum": 120 },
         "cpu_request_milli": {
           "type": "integer",
           "minimum": 100,

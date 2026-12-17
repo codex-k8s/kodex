@@ -44078,7 +44078,7 @@ func (x *CompletedArtifactInput) GetFolderPath() string {
 	return ""
 }
 
-type CompleteExecutionRequest struct {
+type CompleteExecutionManifest struct {
 	state         protoimpl.MessageState    `protogen:"open.v1"`
 	Mutation      *MutationContext          `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
 	LeaseRef      string                    `protobuf:"bytes,2,opt,name=lease_ref,json=leaseRef,proto3" json:"lease_ref,omitempty"`
@@ -44094,20 +44094,20 @@ type CompleteExecutionRequest struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *CompleteExecutionRequest) Reset() {
-	*x = CompleteExecutionRequest{}
+func (x *CompleteExecutionManifest) Reset() {
+	*x = CompleteExecutionManifest{}
 	mi := &file_controlplane_v1_control_plane_proto_msgTypes[442]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *CompleteExecutionRequest) String() string {
+func (x *CompleteExecutionManifest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*CompleteExecutionRequest) ProtoMessage() {}
+func (*CompleteExecutionManifest) ProtoMessage() {}
 
-func (x *CompleteExecutionRequest) ProtoReflect() protoreflect.Message {
+func (x *CompleteExecutionManifest) ProtoReflect() protoreflect.Message {
 	mi := &file_controlplane_v1_control_plane_proto_msgTypes[442]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -44119,75 +44119,75 @@ func (x *CompleteExecutionRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use CompleteExecutionRequest.ProtoReflect.Descriptor instead.
-func (*CompleteExecutionRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use CompleteExecutionManifest.ProtoReflect.Descriptor instead.
+func (*CompleteExecutionManifest) Descriptor() ([]byte, []int) {
 	return file_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{442}
 }
 
-func (x *CompleteExecutionRequest) GetMutation() *MutationContext {
+func (x *CompleteExecutionManifest) GetMutation() *MutationContext {
 	if x != nil {
 		return x.Mutation
 	}
 	return nil
 }
 
-func (x *CompleteExecutionRequest) GetLeaseRef() string {
+func (x *CompleteExecutionManifest) GetLeaseRef() string {
 	if x != nil {
 		return x.LeaseRef
 	}
 	return ""
 }
 
-func (x *CompleteExecutionRequest) GetFence() string {
+func (x *CompleteExecutionManifest) GetFence() string {
 	if x != nil {
 		return x.Fence
 	}
 	return ""
 }
 
-func (x *CompleteExecutionRequest) GetGeneration() int64 {
+func (x *CompleteExecutionManifest) GetGeneration() int64 {
 	if x != nil {
 		return x.Generation
 	}
 	return 0
 }
 
-func (x *CompleteExecutionRequest) GetSuccess() bool {
+func (x *CompleteExecutionManifest) GetSuccess() bool {
 	if x != nil {
 		return x.Success
 	}
 	return false
 }
 
-func (x *CompleteExecutionRequest) GetResultSummary() string {
+func (x *CompleteExecutionManifest) GetResultSummary() string {
 	if x != nil {
 		return x.ResultSummary
 	}
 	return ""
 }
 
-func (x *CompleteExecutionRequest) GetSafeErrorCode() string {
+func (x *CompleteExecutionManifest) GetSafeErrorCode() string {
 	if x != nil {
 		return x.SafeErrorCode
 	}
 	return ""
 }
 
-func (x *CompleteExecutionRequest) GetArtifacts() []*CompletedArtifactInput {
+func (x *CompleteExecutionManifest) GetArtifacts() []*CompletedArtifactInput {
 	if x != nil {
 		return x.Artifacts
 	}
 	return nil
 }
 
-func (x *CompleteExecutionRequest) GetUsage() *TokenUsage {
+func (x *CompleteExecutionManifest) GetUsage() *TokenUsage {
 	if x != nil {
 		return x.Usage
 	}
 	return nil
 }
 
-func (x *CompleteExecutionRequest) GetNativeSession() *NativeSessionCheckpoint {
+func (x *CompleteExecutionManifest) GetNativeSession() *NativeSessionCheckpoint {
 	if x != nil {
 		return x.NativeSession
 	}
@@ -101439,32 +101439,32 @@ func (x *RunStageTiming) GetPausedSeconds() int32 {
 
 // Первый кадр закрепляет порядок файлов и хеши. После последней части
 // требуется единственный commit=true и закрытие потока со стороны клиента.
-type CompletionFrame struct {
+type CompleteExecutionRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Part:
 	//
-	//	*CompletionFrame_Manifest
-	//	*CompletionFrame_Chunk
-	//	*CompletionFrame_Commit
-	Part          isCompletionFrame_Part `protobuf_oneof:"part"`
+	//	*CompleteExecutionRequest_Manifest
+	//	*CompleteExecutionRequest_Chunk
+	//	*CompleteExecutionRequest_Commit
+	Part          isCompleteExecutionRequest_Part `protobuf_oneof:"part"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *CompletionFrame) Reset() {
-	*x = CompletionFrame{}
+func (x *CompleteExecutionRequest) Reset() {
+	*x = CompleteExecutionRequest{}
 	mi := &file_controlplane_v1_control_plane_proto_msgTypes[1240]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *CompletionFrame) String() string {
+func (x *CompleteExecutionRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*CompletionFrame) ProtoMessage() {}
+func (*CompleteExecutionRequest) ProtoMessage() {}
 
-func (x *CompletionFrame) ProtoReflect() protoreflect.Message {
+func (x *CompleteExecutionRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_controlplane_v1_control_plane_proto_msgTypes[1240]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -101476,66 +101476,66 @@ func (x *CompletionFrame) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use CompletionFrame.ProtoReflect.Descriptor instead.
-func (*CompletionFrame) Descriptor() ([]byte, []int) {
+// Deprecated: Use CompleteExecutionRequest.ProtoReflect.Descriptor instead.
+func (*CompleteExecutionRequest) Descriptor() ([]byte, []int) {
 	return file_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{1240}
 }
 
-func (x *CompletionFrame) GetPart() isCompletionFrame_Part {
+func (x *CompleteExecutionRequest) GetPart() isCompleteExecutionRequest_Part {
 	if x != nil {
 		return x.Part
 	}
 	return nil
 }
 
-func (x *CompletionFrame) GetManifest() *CompleteExecutionRequest {
+func (x *CompleteExecutionRequest) GetManifest() *CompleteExecutionManifest {
 	if x != nil {
-		if x, ok := x.Part.(*CompletionFrame_Manifest); ok {
+		if x, ok := x.Part.(*CompleteExecutionRequest_Manifest); ok {
 			return x.Manifest
 		}
 	}
 	return nil
 }
 
-func (x *CompletionFrame) GetChunk() *CompletionChunk {
+func (x *CompleteExecutionRequest) GetChunk() *CompletionChunk {
 	if x != nil {
-		if x, ok := x.Part.(*CompletionFrame_Chunk); ok {
+		if x, ok := x.Part.(*CompleteExecutionRequest_Chunk); ok {
 			return x.Chunk
 		}
 	}
 	return nil
 }
 
-func (x *CompletionFrame) GetCommit() bool {
+func (x *CompleteExecutionRequest) GetCommit() bool {
 	if x != nil {
-		if x, ok := x.Part.(*CompletionFrame_Commit); ok {
+		if x, ok := x.Part.(*CompleteExecutionRequest_Commit); ok {
 			return x.Commit
 		}
 	}
 	return false
 }
 
-type isCompletionFrame_Part interface {
-	isCompletionFrame_Part()
+type isCompleteExecutionRequest_Part interface {
+	isCompleteExecutionRequest_Part()
 }
 
-type CompletionFrame_Manifest struct {
-	Manifest *CompleteExecutionRequest `protobuf:"bytes,1,opt,name=manifest,proto3,oneof"`
+type CompleteExecutionRequest_Manifest struct {
+	Manifest *CompleteExecutionManifest `protobuf:"bytes,1,opt,name=manifest,proto3,oneof"`
 }
 
-type CompletionFrame_Chunk struct {
+type CompleteExecutionRequest_Chunk struct {
 	Chunk *CompletionChunk `protobuf:"bytes,2,opt,name=chunk,proto3,oneof"`
 }
 
-type CompletionFrame_Commit struct {
+type CompleteExecutionRequest_Commit struct {
 	Commit bool `protobuf:"varint,3,opt,name=commit,proto3,oneof"`
 }
 
-func (*CompletionFrame_Manifest) isCompletionFrame_Part() {}
+func (*CompleteExecutionRequest_Manifest) isCompleteExecutionRequest_Part() {}
 
-func (*CompletionFrame_Chunk) isCompletionFrame_Part() {}
+func (*CompleteExecutionRequest_Chunk) isCompleteExecutionRequest_Part() {}
 
-func (*CompletionFrame_Commit) isCompletionFrame_Part() {}
+func (*CompleteExecutionRequest_Commit) isCompleteExecutionRequest_Part() {}
 
 type CompletionChunk struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -104847,8 +104847,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"size_bytes\x18\x03 \x01(\x03R\tsizeBytes\x12\x16\n" +
 	"\x06sha256\x18\x05 \x01(\tR\x06sha256\x12\x1f\n" +
 	"\vfolder_path\x18\x06 \x01(\tR\n" +
-	"folderPathJ\x04\b\x04\x10\x05R\acontent\"\xc4\x04\n" +
-	"\x18CompleteExecutionRequest\x12<\n" +
+	"folderPathJ\x04\b\x04\x10\x05R\acontent\"\xc5\x04\n" +
+	"\x19CompleteExecutionManifest\x12<\n" +
 	"\bmutation\x18\x01 \x01(\v2 .controlplane.v1.MutationContextR\bmutation\x12\x1b\n" +
 	"\tlease_ref\x18\x02 \x01(\tR\bleaseRef\x12\x14\n" +
 	"\x05fence\x18\x03 \x01(\tR\x05fence\x12\x1e\n" +
@@ -109923,9 +109923,9 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\vdeadline_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"deadlineAt\x12*\n" +
 	"\x0epaused_seconds\x18\x03 \x01(\x05H\x00R\rpausedSeconds\x88\x01\x01B\x11\n" +
-	"\x0f_paused_seconds\"\xb6\x01\n" +
-	"\x0fCompletionFrame\x12G\n" +
-	"\bmanifest\x18\x01 \x01(\v2).controlplane.v1.CompleteExecutionRequestH\x00R\bmanifest\x128\n" +
+	"\x0f_paused_seconds\"\xc0\x01\n" +
+	"\x18CompleteExecutionRequest\x12H\n" +
+	"\bmanifest\x18\x01 \x01(\v2*.controlplane.v1.CompleteExecutionManifestH\x00R\bmanifest\x128\n" +
 	"\x05chunk\x18\x02 \x01(\v2 .controlplane.v1.CompletionChunkH\x00R\x05chunk\x12\x18\n" +
 	"\x06commit\x18\x03 \x01(\bH\x00R\x06commitB\x06\n" +
 	"\x04part\"S\n" +
@@ -111432,7 +111432,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x12ApplyAssistantPlan\x12*.controlplane.v1.ApplyAssistantPlanRequest\x1a+.controlplane.v1.ApplyAssistantPlanResponse\x12p\n" +
 	"\x13RejectAssistantPlan\x12+.controlplane.v1.RejectAssistantPlanRequest\x1a,.controlplane.v1.RejectAssistantPlanResponse\x12\x97\x01\n" +
 	" UpdateAssistantOwnerInstructions\x128.controlplane.v1.UpdateAssistantOwnerInstructionsRequest\x1a9.controlplane.v1.UpdateAssistantOwnerInstructionsResponse\x12y\n" +
-	"\x16RecoverSystemAssistant\x12..controlplane.v1.RecoverSystemAssistantRequest\x1a/.controlplane.v1.RecoverSystemAssistantResponse2\xdf-\n" +
+	"\x16RecoverSystemAssistant\x12..controlplane.v1.RecoverSystemAssistantRequest\x1a/.controlplane.v1.RecoverSystemAssistantResponse2\xe8-\n" +
 	"\x12RuntimeWorkService\x12\x97\x01\n" +
 	" ReportEmailConfigurationReadback\x128.controlplane.v1.ReportEmailConfigurationReadbackRequest\x1a9.controlplane.v1.ReportEmailConfigurationReadbackResponse\x12\x82\x01\n" +
 	"\x19ResolveEmailAuthorization\x121.controlplane.v1.ResolveEmailAuthorizationRequest\x1a2.controlplane.v1.ResolveEmailAuthorizationResponse\x12\x7f\n" +
@@ -111453,8 +111453,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x17AuthorizeRuntimeWebRead\x12/.controlplane.v1.AuthorizeRuntimeWebReadRequest\x1a0.controlplane.v1.AuthorizeRuntimeWebReadResponse\x12v\n" +
 	"\x15RecordSessionDelivery\x12-.controlplane.v1.RecordSessionDeliveryRequest\x1a..controlplane.v1.RecordSessionDeliveryResponse\x12|\n" +
 	"\x17ReportExecutionProgress\x12/.controlplane.v1.ReportExecutionProgressRequest\x1a0.controlplane.v1.ReportExecutionProgressResponse\x12\x94\x01\n" +
-	"\x1fCommitProviderCredentialRefresh\x127.controlplane.v1.CommitProviderCredentialRefreshRequest\x1a8.controlplane.v1.CommitProviderCredentialRefreshResponse\x12c\n" +
-	"\x11CompleteExecution\x12 .controlplane.v1.CompletionFrame\x1a*.controlplane.v1.CompleteExecutionResponse(\x01\x12g\n" +
+	"\x1fCommitProviderCredentialRefresh\x127.controlplane.v1.CommitProviderCredentialRefreshRequest\x1a8.controlplane.v1.CommitProviderCredentialRefreshResponse\x12l\n" +
+	"\x11CompleteExecution\x12).controlplane.v1.CompleteExecutionRequest\x1a*.controlplane.v1.CompleteExecutionResponse(\x01\x12g\n" +
 	"\x10ObserveWorkspace\x12(.controlplane.v1.ObserveWorkspaceRequest\x1a).controlplane.v1.ObserveWorkspaceResponse\x12j\n" +
 	"\x11DelegateExecution\x12).controlplane.v1.DelegateExecutionRequest\x1a*.controlplane.v1.DelegateExecutionResponse\x12|\n" +
 	"\x17LaunchWorkflowExecution\x12/.controlplane.v1.LaunchWorkflowExecutionRequest\x1a0.controlplane.v1.LaunchWorkflowExecutionResponse\x12\x88\x01\n" +
@@ -112131,7 +112131,7 @@ var file_controlplane_v1_control_plane_proto_goTypes = []any{
 	(*ModelInputChunk)(nil),                                                         // 597: controlplane.v1.ModelInputChunk
 	(*ReportExecutionProgressResponse)(nil),                                         // 598: controlplane.v1.ReportExecutionProgressResponse
 	(*CompletedArtifactInput)(nil),                                                  // 599: controlplane.v1.CompletedArtifactInput
-	(*CompleteExecutionRequest)(nil),                                                // 600: controlplane.v1.CompleteExecutionRequest
+	(*CompleteExecutionManifest)(nil),                                               // 600: controlplane.v1.CompleteExecutionManifest
 	(*CompleteExecutionResponse)(nil),                                               // 601: controlplane.v1.CompleteExecutionResponse
 	(*ObserveWorkspaceRequest)(nil),                                                 // 602: controlplane.v1.ObserveWorkspaceRequest
 	(*ObserveWorkspaceResponse)(nil),                                                // 603: controlplane.v1.ObserveWorkspaceResponse
@@ -112929,7 +112929,7 @@ var file_controlplane_v1_control_plane_proto_goTypes = []any{
 	(*SetSearchServiceRequest)(nil),                                                 // 1395: controlplane.v1.SetSearchServiceRequest
 	(*SetSearchServiceResponse)(nil),                                                // 1396: controlplane.v1.SetSearchServiceResponse
 	(*RunStageTiming)(nil),                                                          // 1397: controlplane.v1.RunStageTiming
-	(*CompletionFrame)(nil),                                                         // 1398: controlplane.v1.CompletionFrame
+	(*CompleteExecutionRequest)(nil),                                                // 1398: controlplane.v1.CompleteExecutionRequest
 	(*CompletionChunk)(nil),                                                         // 1399: controlplane.v1.CompletionChunk
 	nil,                                                                             // 1400: controlplane.v1.IntegrationFieldDisplay.OptionLabelsEntry
 	nil,                                                                             // 1401: controlplane.v1.IntegrationConfigurationField.LocalizedEntry
@@ -113729,10 +113729,10 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	180,  // 782: controlplane.v1.ReportExecutionProgressResponse.run:type_name -> controlplane.v1.Run
 	183,  // 783: controlplane.v1.ReportExecutionProgressResponse.node:type_name -> controlplane.v1.RunNode
 	186,  // 784: controlplane.v1.ReportExecutionProgressResponse.event:type_name -> controlplane.v1.RunEvent
-	158,  // 785: controlplane.v1.CompleteExecutionRequest.mutation:type_name -> controlplane.v1.MutationContext
-	599,  // 786: controlplane.v1.CompleteExecutionRequest.artifacts:type_name -> controlplane.v1.CompletedArtifactInput
-	178,  // 787: controlplane.v1.CompleteExecutionRequest.usage:type_name -> controlplane.v1.TokenUsage
-	1301, // 788: controlplane.v1.CompleteExecutionRequest.native_session:type_name -> controlplane.v1.NativeSessionCheckpoint
+	158,  // 785: controlplane.v1.CompleteExecutionManifest.mutation:type_name -> controlplane.v1.MutationContext
+	599,  // 786: controlplane.v1.CompleteExecutionManifest.artifacts:type_name -> controlplane.v1.CompletedArtifactInput
+	178,  // 787: controlplane.v1.CompleteExecutionManifest.usage:type_name -> controlplane.v1.TokenUsage
+	1301, // 788: controlplane.v1.CompleteExecutionManifest.native_session:type_name -> controlplane.v1.NativeSessionCheckpoint
 	180,  // 789: controlplane.v1.CompleteExecutionResponse.run:type_name -> controlplane.v1.Run
 	194,  // 790: controlplane.v1.CompleteExecutionResponse.graph:type_name -> controlplane.v1.RunGraph
 	158,  // 791: controlplane.v1.ObserveWorkspaceRequest.mutation:type_name -> controlplane.v1.MutationContext
@@ -114860,8 +114860,8 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	158,  // 1913: controlplane.v1.SetSearchServiceRequest.mutation:type_name -> controlplane.v1.MutationContext
 	1392, // 1914: controlplane.v1.SetSearchServiceResponse.status:type_name -> controlplane.v1.SearchServiceStatus
 	1408, // 1915: controlplane.v1.RunStageTiming.deadline_at:type_name -> google.protobuf.Timestamp
-	600,  // 1916: controlplane.v1.CompletionFrame.manifest:type_name -> controlplane.v1.CompleteExecutionRequest
-	1399, // 1917: controlplane.v1.CompletionFrame.chunk:type_name -> controlplane.v1.CompletionChunk
+	600,  // 1916: controlplane.v1.CompleteExecutionRequest.manifest:type_name -> controlplane.v1.CompleteExecutionManifest
+	1399, // 1917: controlplane.v1.CompleteExecutionRequest.chunk:type_name -> controlplane.v1.CompletionChunk
 	219,  // 1918: controlplane.v1.IntegrationConfigurationField.LocalizedEntry.value:type_name -> controlplane.v1.IntegrationFieldDisplay
 	219,  // 1919: controlplane.v1.IntegrationDefinition.CredentialLocalizedEntry.value:type_name -> controlplane.v1.IntegrationFieldDisplay
 	219,  // 1920: controlplane.v1.IntegrationConnection.CredentialLocalizedEntry.value:type_name -> controlplane.v1.IntegrationFieldDisplay
@@ -115242,7 +115242,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	1379, // 2295: controlplane.v1.RuntimeWorkService.RecordSessionDelivery:input_type -> controlplane.v1.RecordSessionDeliveryRequest
 	596,  // 2296: controlplane.v1.RuntimeWorkService.ReportExecutionProgress:input_type -> controlplane.v1.ReportExecutionProgressRequest
 	1181, // 2297: controlplane.v1.RuntimeWorkService.CommitProviderCredentialRefresh:input_type -> controlplane.v1.CommitProviderCredentialRefreshRequest
-	1398, // 2298: controlplane.v1.RuntimeWorkService.CompleteExecution:input_type -> controlplane.v1.CompletionFrame
+	1398, // 2298: controlplane.v1.RuntimeWorkService.CompleteExecution:input_type -> controlplane.v1.CompleteExecutionRequest
 	602,  // 2299: controlplane.v1.RuntimeWorkService.ObserveWorkspace:input_type -> controlplane.v1.ObserveWorkspaceRequest
 	621,  // 2300: controlplane.v1.RuntimeWorkService.DelegateExecution:input_type -> controlplane.v1.DelegateExecutionRequest
 	623,  // 2301: controlplane.v1.RuntimeWorkService.LaunchWorkflowExecution:input_type -> controlplane.v1.LaunchWorkflowExecutionRequest
@@ -115820,9 +115820,9 @@ func file_controlplane_v1_control_plane_proto_init() {
 	file_controlplane_v1_control_plane_proto_msgTypes[1237].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[1239].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[1240].OneofWrappers = []any{
-		(*CompletionFrame_Manifest)(nil),
-		(*CompletionFrame_Chunk)(nil),
-		(*CompletionFrame_Commit)(nil),
+		(*CompleteExecutionRequest_Manifest)(nil),
+		(*CompleteExecutionRequest_Chunk)(nil),
+		(*CompleteExecutionRequest_Commit)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

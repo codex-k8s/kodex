@@ -285,7 +285,7 @@ func prepareRuntimeTurn(ctx context.Context, input model.Input, client *callback
 		return preparedTurn{}, "RUNTIME_INPUT_INVALID", errors.New("runtime context is invalid")
 	}
 	ctx, cancelContext := snapshot.BoundExecutionContext(ctx)
-	deadlineContext, cancelDeadline := input.BoundExecutionDeadline(ctx, 0)
+	deadlineContext, cancelDeadline := model.BoundTurnContext(ctx, input)
 	previousCancel := cancelContext
 	ctx = deadlineContext
 	cancelContext = func() { cancelDeadline(); previousCancel() }
@@ -294,7 +294,7 @@ func prepareRuntimeTurn(ctx context.Context, input model.Input, client *callback
 			cancelContext()
 		}
 	}()
-	if input.ExecutionDeadline != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if model.TurnTimedOut(ctx, input) {
 		return preparedTurn{}, "RUNTIME_TIMEOUT", ctx.Err()
 	}
 	if err := materializeWorkspace(ctx, input); err != nil {
@@ -381,7 +381,7 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 		}
 		return completeMeasuredFailure(ctx, input, client, result, "RUNTIME_UNAVAILABLE")
 	}
-	if input.ExecutionDeadline != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if model.TurnTimedOut(ctx, input) {
 		return completeMeasuredFailure(ctx, input, client, result, "RUNTIME_TIMEOUT")
 	}
 	if activityFailed {
@@ -389,7 +389,7 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 	}
 	if executionErr != nil {
 		code := runtimeExecutionFailureCode(executionErr)
-		if input.ExecutionDeadline != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if model.TurnTimedOut(ctx, input) {
 			code = "RUNTIME_TIMEOUT"
 		}
 		return completeMeasuredFailure(ctx, input, client, result, code)

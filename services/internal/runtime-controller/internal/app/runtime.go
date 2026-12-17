@@ -532,16 +532,24 @@ func (runtime *runtime) track(parent context.Context, input runtimecontract.Runn
 	runtime.trackPod(parent, input, done, warmExecution, confirmedUntil, startupDeadline, nil)
 }
 
+// standaloneTurnLimit uses the controller default only for an unset environment field.
+// The owner workflow clock and the parent context still take precedence in BoundExecutionDeadline.
+// standaloneTurnLimit берёт значение контроллера только при пустом поле окружения.
+// В BoundExecutionDeadline сохраняется приоритет часов процесса и родительского контекста.
+func standaloneTurnLimit(fallback time.Duration, seconds *int64) time.Duration {
+	if seconds == nil {
+		return fallback
+	}
+	return runtimecontract.ShorterTimeout(runtimecontract.MaximumRuntimeStageSeconds*time.Second, seconds)
+}
+
 // trackPod keeps one absolute startup budget during quota deferral, publication and observation.
 // A missing Pod is expected until admission succeeds. Never treat a lost Create response as a retry signal.
 // trackPod сохраняет единый срок запуска во время ожидания квоты, создания и наблюдения.
 // До успешного допуска отсутствие Pod ожидаемо. Потеря ответа Create не даёт права на повтор.
 func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.RunnerInput, done <-chan struct{}, warmExecution bool, confirmedUntil time.Time, startupDeadline time.Time, waitingPod func(context.Context) error) {
 	defer func() { <-runtime.capacity }()
-	turnLimit := runtime.config.ExecutionTimeout
-	if seconds := input.EnvironmentPolicy.Resources.TurnSeconds; seconds != nil {
-		turnLimit = min(turnLimit, time.Duration(*seconds)*time.Second)
-	}
+	turnLimit := standaloneTurnLimit(runtime.config.ExecutionTimeout, input.EnvironmentPolicy.Resources.TurnSeconds)
 	execution, cancel := input.BoundExecutionDeadline(parent, turnLimit)
 	defer cancel()
 	renew := time.NewTicker(runtime.config.LeaseRenewInterval)
@@ -908,7 +916,7 @@ func (runtime *runtime) deliverFailureCompletion(base context.Context, input run
 	if initialization != nil && code == runtimecontract.InitializationFailureCode {
 		summary = runtimecontract.InitializationFailureSummary(initialization.Stage, initialization.Reason)
 	}
-	request := &controlplanev1.CompleteExecutionRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: stableIdempotency(input.LeaseRef, "failure:"+code)}, LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, Success: false, ResultSummary: summary, SafeErrorCode: safeCode}
+	request := &controlplanev1.CompleteExecutionManifest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: stableIdempotency(input.LeaseRef, "failure:"+code)}, LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, Success: false, ResultSummary: summary, SafeErrorCode: safeCode}
 	var err error
 	for attempt := 0; attempt < failureCompletionMaximumTries; attempt++ {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(base), runtime.config.RequestTimeout)

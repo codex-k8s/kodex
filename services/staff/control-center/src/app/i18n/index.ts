@@ -2145,7 +2145,7 @@ const ru = {
     resources: "Запрошенные ресурсы и лимиты",
     timeouts: "Сроки запуска и исполнения",
     timeoutsHelp:
-      "Ожидание свободных ресурсов не расходует время подготовки образа. Пустое поле оставляет настройку платформы. Срок запуска Pod ограничен сроком действия учётных данных. Для отдельного хода действует верхний предел контроллера, для процесса — сроки процесса и этапа. Сроки отдельных операций могут только сократить общий предел. На возврат результата команды нужна минимум одна секунда из времени инструмента.",
+      "Ожидание свободных ресурсов не расходует время подготовки образа. Пустое поле оставляет настройку платформы. Срок запуска Pod ограничен сроком действия учётных данных. Подготовку образа, отдельный ход и запрос модели можно настроить на срок до 7 суток. Единица применяется к введённому числу. Для процесса действуют сроки процесса и этапа. Сроки отдельных операций могут только сократить общий предел. На возврат результата команды нужна минимум одна секунда из времени инструмента.",
     imagePreparationSeconds: "Подготовка образа",
     ...podStartupMessages.ru,
     turnSeconds: "Отдельный ход",
@@ -2165,6 +2165,9 @@ const ru = {
     platformSource: "Платформа",
     environmentSource: "Версия окружения",
     secondUnit: "с",
+    durationRangeError:
+      "Укажите срок в допустимом диапазоне с точностью до секунды.",
+    durationUnit: "Единица времени для поля «{field}»",
     timeoutRangeError: "Введите целое число секунд в указанном диапазоне.",
     defaultDuration: "По настройке платформы",
     resourcesHelp:
@@ -8374,7 +8377,7 @@ const en = {
     resources: "Requests and limits",
     timeouts: "Startup and execution timeouts",
     timeoutsHelp:
-      "Waiting for capacity pauses the image preparation timer. Leave a field blank to use platform settings. Credentials bound Pod startup. The controller caps standalone turns. Workflows use workflow and step deadlines. Operation limits can only shorten the parent deadline. Commands reserve at least one second of the tool budget for returning output.",
+      "Waiting for capacity pauses the image preparation timer. Leave a field blank to use platform settings. Credentials bound Pod startup. Image preparation, standalone turns and model requests allow up to 7 days. The unit applies to the entered number. Workflows use workflow and step deadlines. Operation limits can only shorten the parent deadline. Commands reserve at least one second of the tool budget for returning output.",
     imagePreparationSeconds: "Image preparation",
     ...podStartupMessages.en,
     turnSeconds: "Standalone turn",
@@ -8394,6 +8397,8 @@ const en = {
     platformSource: "Platform",
     environmentSource: "Environment version",
     secondUnit: "s",
+    durationRangeError: "Enter a duration in range, to the nearest second.",
+    durationUnit: "Unit for {field}",
     timeoutRangeError:
       "Enter a whole number of seconds within the indicated range.",
     defaultDuration: "Platform default",

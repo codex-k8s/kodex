@@ -88,12 +88,12 @@ export const runtimeTimeoutFields = [
   "terminalReportSeconds",
 ] as const;
 export const runtimeResourceBounds = {
-  imagePreparationSeconds: { min: 30, max: 1800 },
+  imagePreparationSeconds: { min: 30, max: 604800 },
   podStartupSeconds: { min: 10, max: 300 },
   imagePullSeconds: { min: 5, max: 300 },
   workspaceInitSeconds: { min: 5, max: 300 },
-  turnSeconds: { min: 60, max: 14400 },
-  modelRequestSeconds: { min: 5, max: 14400 },
+  turnSeconds: { min: 60, max: 604800 },
+  modelRequestSeconds: { min: 5, max: 604800 },
   toolSeconds: { min: 2, max: 60 },
   commandSeconds: { min: 1, max: 45 },
   resultTransferSeconds: { min: 5, max: 120 },

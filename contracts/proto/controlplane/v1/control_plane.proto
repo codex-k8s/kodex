@@ -446,7 +446,7 @@ service RuntimeWorkService {
   rpc RecordSessionDelivery(RecordSessionDeliveryRequest) returns (RecordSessionDeliveryResponse);
   rpc ReportExecutionProgress(ReportExecutionProgressRequest) returns (ReportExecutionProgressResponse);
   rpc CommitProviderCredentialRefresh(CommitProviderCredentialRefreshRequest) returns (CommitProviderCredentialRefreshResponse);
-  rpc CompleteExecution(stream CompletionFrame) returns (CompleteExecutionResponse);
+  rpc CompleteExecution(stream CompleteExecutionRequest) returns (CompleteExecutionResponse);
   // Сохраняет только exact writer BIND либо past quiescence fact. Terminal ACK
   // не создаёт grant, RuntimeRevision, run transition или новую generation.
   rpc ObserveWorkspace(ObserveWorkspaceRequest) returns (ObserveWorkspaceResponse);
@@ -4768,7 +4768,7 @@ message CompletedArtifactInput {
   string sha256 = 5;
   string folder_path = 6;
 }
-message CompleteExecutionRequest {
+message CompleteExecutionManifest {
   MutationContext mutation = 1;
   string lease_ref = 2;
   string fence = 3;
@@ -11182,9 +11182,9 @@ message RunStageTiming {
 
 // Первый кадр закрепляет порядок файлов и хеши. После последней части
 // требуется единственный commit=true и закрытие потока со стороны клиента.
-message CompletionFrame {
+message CompleteExecutionRequest {
   oneof part {
-    CompleteExecutionRequest manifest = 1;
+    CompleteExecutionManifest manifest = 1;
     CompletionChunk chunk = 2;
     bool commit = 3;
   }

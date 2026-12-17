@@ -100,6 +100,17 @@ func OpenCodeConfiguration(input model.Input, bridgeURL string) ([]byte, error) 
 	if supportsImageInput(input) {
 		modelConfig["capabilities"] = map[string]any{"input": []string{"text", "image"}}
 	}
+	providerSettings := map[string]any{"baseURL": provider.BaseURL, "apiKey": "{env:" + openCodeAPIKeyEnvironment + "}"}
+	if seconds := input.EnvironmentPolicy.Resources.ModelRequestSeconds; seconds != nil {
+		if !input.EnvironmentPolicy.Resources.ValidTimeouts() {
+			return nil, ErrRuntimeProfile
+		}
+		// OpenCode ограничивает ожидание заголовков и паузу в потоке независимо от
+		// общего срока, который применяет measuredModelRequest на каждом запросе.
+		milliseconds := *seconds * 1000
+		providerSettings["headerTimeout"] = milliseconds
+		providerSettings["chunkTimeout"] = milliseconds
+	}
 	configuration := map[string]any{
 		"$schema": "https://opencode.ai/config.json", "model": modelRef,
 		"update": "disable", "share": "disabled", "snapshots": false, "automations": false, "default_agent": "build",
@@ -107,7 +118,7 @@ func OpenCodeConfiguration(input model.Input, bridgeURL string) ([]byte, error) 
 		"compaction": map[string]bool{"auto": contextPolicy.AutoCompaction, "background": false},
 		"providers": map[string]any{provider.ProviderID: map[string]any{
 			"package": provider.AdapterPackage(), "name": "Kodex managed model gateway",
-			"settings": map[string]any{"baseURL": provider.BaseURL, "apiKey": "{env:" + openCodeAPIKeyEnvironment + "}"},
+			"settings": providerSettings,
 			"models":   map[string]any{input.Model: modelConfig},
 		}},
 		"mcp": map[string]any{"servers": mcpServers},

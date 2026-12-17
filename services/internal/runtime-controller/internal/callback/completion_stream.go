@@ -146,7 +146,7 @@ func readCompletion(request *http.Request, input runtimecontract.RunnerInput) (r
 // lease, fence, generation and stable key. The runner cannot set these authority fields.
 // completionManifest закрепляет порядок файлов, их метаданные и расход за проверенной
 // арендой, ограждением, поколением и ключом контроллера. Исполнитель их не назначает.
-func completionManifest(input runtimecontract.RunnerInput, payload runtimecontract.RunnerCompletionRequest) *cp.CompleteExecutionRequest {
+func completionManifest(input runtimecontract.RunnerInput, payload runtimecontract.RunnerCompletionRequest) *cp.CompleteExecutionManifest {
 	files := make([]*cp.CompletedArtifactInput, 0, len(payload.Artifacts))
 	for _, artifact := range payload.Artifacts {
 		files = append(files, &cp.CompletedArtifactInput{
@@ -155,7 +155,7 @@ func completionManifest(input runtimecontract.RunnerInput, payload runtimecontra
 		})
 	}
 	usage := payload.Usage
-	return &cp.CompleteExecutionRequest{
+	return &cp.CompleteExecutionManifest{
 		Mutation: &cp.MutationContext{IdempotencyKey: stableKey(input.LeaseRef, "complete")},
 		LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration,
 		Success: payload.Success, ResultSummary: payload.ResultSummary, SafeErrorCode: payload.SafeErrorCode,
@@ -177,7 +177,7 @@ func forwardCompletion(body io.Reader, files []runtimecontract.RunnerArtifact, s
 	var sendErr error
 	err := runtimecontract.ForwardCompletionStream(body, files, func(index int, offset int64, data []byte) error {
 		chunk := &cp.CompletionChunk{Index: uint32(index), Offset: offset, Data: data}
-		sendErr = stream.Send(&cp.CompletionFrame{Part: &cp.CompletionFrame_Chunk{Chunk: chunk}})
+		sendErr = stream.Send(&cp.CompleteExecutionRequest{Part: &cp.CompleteExecutionRequest_Chunk{Chunk: chunk}})
 		return sendErr
 	})
 	if sendErr != nil {
@@ -193,7 +193,7 @@ func forwardCompletion(body io.Reader, files []runtimecontract.RunnerArtifact, s
 // The caller owns retry and deadline policy. Each attempt opens a new authorized stream.
 // SendFailureCompletion доставляет одну ошибку контроллера без файлов. Срок и повторы
 // назначает вызывающий код. Каждая попытка открывает новый авторизованный поток.
-func SendFailureCompletion(ctx context.Context, client cp.RuntimeWorkServiceClient, manifest *cp.CompleteExecutionRequest) error {
+func SendFailureCompletion(ctx context.Context, client cp.RuntimeWorkServiceClient, manifest *cp.CompleteExecutionManifest) error {
 	if manifest == nil || manifest.Success || len(manifest.Artifacts) != 0 {
 		return status.Error(codes.InvalidArgument, "invalid runtime failure completion")
 	}
@@ -206,14 +206,14 @@ func SendFailureCompletion(ctx context.Context, client cp.RuntimeWorkServiceClie
 // sendCompletion передаёт один манифест и запрашивает фиксацию после полной проверки
 // тела при его наличии. При раннем EOF отправки считывает статус владельца. Даже
 // успешный ранний ответ не подтверждает незавершённую передачу.
-func sendCompletion(ctx context.Context, client cp.RuntimeWorkServiceClient, manifest *cp.CompleteExecutionRequest, forward func(cp.RuntimeWorkService_CompleteExecutionClient) error) error {
+func sendCompletion(ctx context.Context, client cp.RuntimeWorkServiceClient, manifest *cp.CompleteExecutionManifest, forward func(cp.RuntimeWorkService_CompleteExecutionClient) error) error {
 	attempt, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stream, err := client.CompleteExecution(attempt)
 	if err != nil {
 		return err
 	}
-	err = stream.Send(&cp.CompletionFrame{Part: &cp.CompletionFrame_Manifest{Manifest: manifest}})
+	err = stream.Send(&cp.CompleteExecutionRequest{Part: &cp.CompleteExecutionRequest_Manifest{Manifest: manifest}})
 	if err == nil && forward != nil {
 		err = forward(stream)
 	}
@@ -221,7 +221,7 @@ func sendCompletion(ctx context.Context, client cp.RuntimeWorkServiceClient, man
 		if attempt.Err() != nil {
 			return status.FromContextError(attempt.Err()).Err()
 		}
-		err = stream.Send(&cp.CompletionFrame{Part: &cp.CompletionFrame_Commit{Commit: true}})
+		err = stream.Send(&cp.CompleteExecutionRequest{Part: &cp.CompleteExecutionRequest_Commit{Commit: true}})
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err

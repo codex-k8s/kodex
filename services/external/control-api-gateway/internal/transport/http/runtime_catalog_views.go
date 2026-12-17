@@ -332,7 +332,7 @@ func validRunStageTiming(event *cp.RunEvent) bool {
 	switch timing.Stage {
 	case "IMAGE_PREPARATION":
 		return event.Type == cp.RunEventType_RUN_EVENT_TYPE_NODE_STATE_CHANGED && node.State == cp.RunNodeState_RUN_NODE_STATE_QUEUED &&
-			(timing.PausedSeconds == nil || *timing.PausedSeconds > 0 && *timing.PausedSeconds <= 1800)
+			(timing.PausedSeconds == nil || *timing.PausedSeconds > 0 && *timing.PausedSeconds <= runtimecontract.MaximumRuntimeStageSeconds)
 	case "POD_STARTUP", "TURN":
 		return event.Type == cp.RunEventType_RUN_EVENT_TYPE_TURN_PROGRESS && node.State == cp.RunNodeState_RUN_NODE_STATE_RUNNING && timing.DeadlineAt != nil
 	default:

@@ -2,6 +2,10 @@ package runtimecontract
 
 import "time"
 
+// MaximumRuntimeStageSeconds bounds pre-authorization image preparation, a standalone turn and a single model request.
+// MaximumRuntimeStageSeconds ограничивает подготовку образа до допуска, отдельный ход и один запрос модели семью сутками.
+const MaximumRuntimeStageSeconds = 7 * 24 * 60 * 60
+
 // stageTimeout holds an optional runtime ceiling with its stable digest key and admission range.
 // stageTimeout хранит необязательную границу этапа с постоянным ключом хеша и диапазоном допуска.
 type stageTimeout struct {
@@ -16,7 +20,7 @@ func (policy RuntimeResourcePolicy) stageTimeouts() []stageTimeout {
 	return []stageTimeout{
 		{"image-pull-seconds-v1", policy.ImagePullSeconds, 5, 300},
 		{"workspace-init-seconds-v1", policy.WorkspaceInitSeconds, 5, 300},
-		{"model-request-seconds-v1", policy.ModelRequestSeconds, 5, 14400},
+		{"model-request-seconds-v1", policy.ModelRequestSeconds, 5, MaximumRuntimeStageSeconds},
 		{"tool-seconds-v1", policy.ToolSeconds, 2, 60},
 		{"command-seconds-v1", policy.CommandSeconds, 1, 45},
 		{"stop-seconds-v1", policy.StopSeconds, 1, 10},

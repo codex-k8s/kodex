@@ -63,7 +63,7 @@ export function validStageEvent(event: RunEvent): boolean {
       timing.deadlineAt !== undefined ||
       !Number.isInteger(pausedSeconds) ||
       pausedSeconds < 1 ||
-      pausedSeconds > 1800
+      pausedSeconds > 604800
     )
       return false;
   } else if (
@@ -150,9 +150,15 @@ export function currentStageTiming(
     : { stage, pausedSeconds };
 }
 
-export function remainingTime(seconds: number): string {
+export function remainingTime(seconds: number, locale = "ru"): string {
   const total = Math.max(0, Math.ceil(seconds));
   const parts = [Math.floor(total / 60) % 60, total % 60];
-  if (total >= 3600) parts.unshift(Math.floor(total / 3600));
-  return parts.map((value) => String(value).padStart(2, "0")).join(":");
+  const days = Math.floor(total / 86400);
+  if (total >= 3600) parts.unshift(Math.floor(total / 3600) % 24);
+  const prefix = days
+    ? String(days) + (locale.startsWith("ru") ? " сут. " : " d ")
+    : "";
+  return (
+    prefix + parts.map((value) => String(value).padStart(2, "0")).join(":")
+  );
 }

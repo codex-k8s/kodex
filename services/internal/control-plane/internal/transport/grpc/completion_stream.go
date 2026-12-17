@@ -73,7 +73,7 @@ func (server *Server) CompleteExecution(stream cp.RuntimeWorkService_CompleteExe
 // completionReader переходит к следующему файлу лишь после приёма и сверки предыдущего.
 type completionReader struct {
 	files    []runtimecontract.RunnerArtifact
-	recv     func() (*cp.CompletionFrame, error)
+	recv     func() (*cp.CompleteExecutionRequest, error)
 	next     int
 	finished bool
 	failure  error
@@ -81,7 +81,7 @@ type completionReader struct {
 
 // receive preserves admission and network failures for transport mapping after owner cleanup.
 // receive сохраняет ошибки авторизации и сети до завершения очистки у владельца.
-func (r *completionReader) receive() (*cp.CompletionFrame, error) {
+func (r *completionReader) receive() (*cp.CompleteExecutionRequest, error) {
 	frame, err := r.recv()
 	if err == io.EOF {
 		return nil, errs.ErrInvalid

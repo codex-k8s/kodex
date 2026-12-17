@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RuntimeTimeoutField from "./RuntimeTimeoutField.vue";
 import RuntimeSchedulingSummary from "./RuntimeSchedulingSummary.vue";
 import { Cpu, Network, Plus, Trash2 } from "@lucide/vue";
 import { computed, ref, useId } from "vue";
@@ -210,12 +211,15 @@ function changeResource(
   if (props.disabled) return;
   const target = event.target;
   if (!(target instanceof HTMLInputElement)) return;
-  const value =
-    target.value === "" &&
-    (props.resourceDefaultsAvailable ||
-      runtimeTimeoutFields.some((field) => field === key))
+  setResource(
+    key,
+    target.value === "" && props.resourceDefaultsAvailable
       ? undefined
-      : Number(target.value);
+      : Number(target.value),
+  );
+}
+
+function setResource(key: keyof typeof runtimeResourceBounds, value?: number) {
   emit("update:policy", {
     ...props.policy,
     resources: { ...props.policy.resources, [key]: value },
@@ -575,47 +579,16 @@ function changeWebRule(index: number, event: Event): void {
       <p>{{ $t("runtime.timeoutsHelp") }}</p>
       <RuntimeSchedulingSummary :resources="effectiveResources" editing />
       <div class="resource-grid timeout-grid">
-        <label v-for="key in runtimeTimeoutFields" :key="key" class="field">
-          <span>{{ $t("runtime." + key) }}</span>
-          <input
-            type="number"
-            step="1"
-            :name="`runtime-timeout-${key}`"
-            :min="runtimeResourceBounds[key].min"
-            :max="runtimeResourceBounds[key].max"
-            :value="policy.resources[key] ?? ''"
-            :placeholder="$t('runtime.defaultDuration')"
-            :disabled="disabled"
-            :aria-invalid="problemsByResource.has(`policy.resources.${key}`)"
-            :aria-describedby="
-              key === 'podStartupSeconds'
-                ? `${fieldPrefix}-${key}-help ${fieldPrefix}-startup-window`
-                : `${fieldPrefix}-${key}-help`
-            "
-            @input="changeResource(key, $event)"
-          />
-          <small
-            :id="`${fieldPrefix}-${key}-help`"
-            :class="{
-              'resource-problem': problemsByResource.has(
-                `policy.resources.${key}`,
-              ),
-            }"
-            >{{ runtimeResourceBounds[key].min }}–{{
-              runtimeResourceBounds[key].max
-            }}
-            {{ $t("runtime.secondUnit") }}
-            <span
-              v-if="problemsByResource.has(`policy.resources.${key}`)"
-              role="alert"
-            >
-              {{ $t("runtime.timeoutRangeError") }}
-            </span>
-            <span v-else-if="policy.resources[key] !== undefined">
-              · {{ $t("runtime.environmentSource") }}
-            </span>
-          </small>
-        </label>
+        <RuntimeTimeoutField
+          v-for="key in runtimeTimeoutFields"
+          :key="key"
+          :field="key"
+          :prefix="fieldPrefix"
+          :seconds="policy.resources[key]"
+          :disabled="disabled"
+          :invalid="problemsByResource.has('policy.resources.' + key)"
+          @change="setResource(key, $event)"
+        />
       </div>
       <p :id="`${fieldPrefix}-startup-window`">
         {{ $t("runtime.podStartupHelp") }}
@@ -945,12 +918,6 @@ function changeWebRule(index: number, event: Event): void {
     minmax(min(100%, max(202px, 30%)), 1fr)
   );
   align-items: start;
-}
-.timeout-grid .field {
-  min-width: 0;
-}
-.timeout-grid .field > span {
-  overflow-wrap: anywhere;
 }
 .resource-grid .field small,
 .volume-mount span {

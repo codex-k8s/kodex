@@ -93,7 +93,7 @@ type RuntimeImagePreparationWork struct {
 // Digest закрепляет неизменяемую попытку, её кандидата, целевые образы и дедлайн.
 func (work RuntimeImagePreparationWork) Digest() (string, error) {
 	if work.Profile != RuntimeImagePreparationProfile ||
-		work.ActiveBudgetSeconds < 0 || work.ActiveBudgetSeconds > 1800 ||
+		work.ActiveBudgetSeconds < 0 || work.ActiveBudgetSeconds > MaximumRuntimeStageSeconds ||
 		work.ImagePreparationSeconds != 0 && !ValidResourceTimeouts(&work.ImagePreparationSeconds, nil, nil) ||
 		!ValidRuntimeImagePreparationTaskRef(work.TaskRef) ||
 		work.TaskAttempt < 1 || work.TaskAttempt > RuntimeImagePreparationMaximumAttempts || work.ExecutionAttempt < 1 ||

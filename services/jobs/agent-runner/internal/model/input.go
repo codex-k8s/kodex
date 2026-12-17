@@ -3,10 +3,12 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 )
@@ -37,4 +39,26 @@ func DecodeInput(path string) (Input, error) {
 		return Input{}, errors.New("read runtime input")
 	}
 	return runtimecontract.DecodeRunnerInput(raw)
+}
+
+// errTurnTimeout distinguishes the configured turn deadline from parent cancellation or memory expiry.
+// errTurnTimeout отличает срок хода от отмены родителя и окончания действия памяти.
+var errTurnTimeout = errors.New("runtime turn deadline reached")
+
+// BoundTurnContext applies the ordinary turn ceiling to the runner and broker independently.
+// An existing workflow clock remains authoritative. No earlier parent deadline may be extended.
+// BoundTurnContext ограничивает обычный ход и в исполнителе, и в посреднике.
+// Срок процесса остаётся за владельцем. Более ранняя граница родителя сохраняется.
+func BoundTurnContext(parent context.Context, input Input) (context.Context, context.CancelFunc) {
+	seconds := input.EnvironmentPolicy.Resources.TurnSeconds
+	if input.ExecutionDeadline != nil || seconds == nil {
+		return input.BoundExecutionDeadline(parent, 0)
+	}
+	return context.WithTimeoutCause(parent, time.Duration(*seconds)*time.Second, errTurnTimeout)
+}
+
+// TurnTimedOut preserves workflow timeout reporting and identifies the local ordinary-turn limit.
+// TurnTimedOut сохраняет отчёт об истечении срока процесса и учитывает местный предел обычного хода.
+func TurnTimedOut(ctx context.Context, input Input) bool {
+	return errors.Is(ctx.Err(), context.DeadlineExceeded) && (input.ExecutionDeadline != nil || errors.Is(context.Cause(ctx), errTurnTimeout))
 }

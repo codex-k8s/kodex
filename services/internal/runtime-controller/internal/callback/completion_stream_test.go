@@ -93,7 +93,7 @@ func TestCompletionStreamsBeyondInlineLimit(t *testing.T) {
 	second := []byte{4, 5, 6}
 	body := bytes.NewReader(completionWire(t, completionWithFiles(t, input,
 		completionArtifact("Итог/a", "file.bin", first), completionArtifact("Итог/b", "file.bin", second))))
-	client := &diagnosticCompletionClient{onSend: func(frame *cp.CompletionFrame) error {
+	client := &diagnosticCompletionClient{onSend: func(frame *cp.CompleteExecutionRequest) error {
 		if chunk := frame.GetChunk(); chunk != nil && chunk.Index == 0 && chunk.Offset == 0 && body.Len() < 15<<20 {
 			t.Fatal("controller buffered the HTTP body before sending the first chunk")
 		}
@@ -180,7 +180,7 @@ func TestCompletionStopsBeforeCommit(t *testing.T) {
 			case "early success":
 				want, readStatus = http.StatusServiceUnavailable, true
 			}
-			client.onSend = func(frame *cp.CompletionFrame) error {
+			client.onSend = func(frame *cp.CompleteExecutionRequest) error {
 				if frame.GetChunk() == nil {
 					return nil
 				}

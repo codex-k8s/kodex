@@ -94,8 +94,8 @@ const format = computed(() => new Intl.NumberFormat(locale.value));
     >
       {{
         ru
-          ? "Срок хода может истечь ещё до начала ответа модели. Отведите на отдельный ход время и для запуска, и для ответа. Учитывайте верхний предел контроллера."
-          : "Startup is part of a standalone turn. The turn may expire before the model can respond. Allow time for both startup and the response within the controller limit."
+          ? "Срок хода может истечь ещё до начала ответа модели. Отведите на отдельный ход время и для запуска, и для ответа."
+          : "Startup is part of a standalone turn. The turn may expire before the model can respond. Allow time for both startup and the response."
       }}
     </p>
     <details v-if="!editing">

@@ -161,6 +161,8 @@ describe("Срок стадии в чате", () => {
     expect(markup).toContain(deadlineAt);
     vi.setSystemTime(new Date(deadlineAt));
     expect(await render(turn)).toContain("ждём подтверждения");
+    expect(remainingTime(604800)).toBe("7 сут. 00:00:00");
+    expect(remainingTime(86400 + 3661, "en")).toBe("1 d 01:01:01");
     expect(remainingTime(3661)).toBe("01:01:01");
     expect(remainingTime(0.1)).toBe("00:01");
   });

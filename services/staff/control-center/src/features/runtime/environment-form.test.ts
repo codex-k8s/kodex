@@ -115,7 +115,7 @@ describe("runtime environment form", () => {
     ).toEqual([]);
     expect(
       runtimeResourceProblems({
-        imagePreparationSeconds: 1801,
+        imagePreparationSeconds: 604801,
         podStartupSeconds: 0,
         turnSeconds: 59,
       }),

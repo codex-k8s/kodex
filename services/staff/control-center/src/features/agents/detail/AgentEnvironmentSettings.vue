@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import type { RuntimeEnvironmentSet } from "@/shared/api/generated/openapi/types.gen";
 import WorkspaceCommandSummary from "@/features/runtime/WorkspaceCommandSummary.vue";
 import WorkspaceResultSummary from "@/features/runtime/WorkspaceResultSummary.vue";
+import { durationDays } from "@/features/runtime/runtime-duration";
 import { runtimeTimeoutFields } from "@/features/runtime/environment-form";
 import { agentDetailCopy } from "./copy";
 
@@ -49,7 +50,8 @@ const limits = computed(() => policy.value.resources.workspaceLimits);
       <div v-for="key in runtimeTimeoutFields" :key="key">
         <dt>{{ $t("runtime." + key) }}</dt>
         <dd v-if="policy.resources[key] !== undefined">
-          {{ policy.resources[key] }} {{ $t("runtime.secondUnit") }} ·
+          {{ policy.resources[key] }} {{ $t("runtime.secondUnit")
+          }}{{ durationDays(policy.resources[key], locale) }} ·
           {{ $t("runtime.environmentSource") }}
         </dd>
         <dd v-else>{{ $t("runtime.defaultDuration") }}</dd>

@@ -518,7 +518,7 @@ func serveBrokerRequest(ctx context.Context, connection net.Conn, proofObserver 
 	}
 	ctx, commands, joinPeer := bindBrokerCommands(ctx, connection, scanner, request.Input)
 	defer joinPeer()
-	ctx, cancelDeadline := request.Input.BoundExecutionDeadline(ctx, 0)
+	ctx, cancelDeadline := model.BoundTurnContext(ctx, request.Input)
 	defer cancelDeadline()
 	auth, err := readProviderAuthentication(request.Input)
 	if err != nil {

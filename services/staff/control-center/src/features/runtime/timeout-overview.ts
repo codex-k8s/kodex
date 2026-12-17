@@ -1,3 +1,4 @@
+import { durationDays } from "./runtime-duration";
 import {
   podStartupMessages,
   coldStartupAuthorizationSeconds,
@@ -49,6 +50,7 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
       const { min, max } = runtimeResourceBounds[key];
       return Number.isInteger(value) && value >= min && value <= max
         ? seconds(value) +
+            durationDays(value, locale) +
             text(" · в версии окружения", " · environment version")
         : unknown;
     }
@@ -218,8 +220,8 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
           text("Отдельный ход сотрудника", "Standalone employee turn"),
           configured("turnSeconds"),
           text(
-            "Действует меньший срок из настроек окружения и контроллера. Сервер не сообщает предел контроллера. Отсчёт включает наблюдение за запуском Pod.",
-            "The smaller environment or controller limit applies. The controller cap is unavailable here. Tracking includes Pod startup.",
+            "Срок окружения до 7 суток заменяет значение контроллера по умолчанию. Отсчёт включает наблюдение за запуском Pod.",
+            "A setting of up to 7 days overrides the controller default. Tracking includes Pod startup.",
           ),
           "policy.resources.turnSeconds · runtime-controller · RUNTIME_CONTROLLER_EXECUTION_TIMEOUT",
           "turnSeconds",

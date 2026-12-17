@@ -146,14 +146,45 @@ test("без ограничения используется исходный с
   const caller = new AbortController();
   await fixture("CHAT_COMPLETIONS", async (_url, init) => {
     assert.equal(init.signal, caller.signal);
+    assert.equal(init.timeout, undefined);
     return new Response(null, { status: 204 });
   }, async request => { await request(); }, undefined, { signal: caller.signal });
-  for (const seconds of [0, 4, "5.5", 14401]) {
+  for (const seconds of [0, 4, "5.5", 604801]) {
     let calls = 0;
     await fixture("CHAT_COMPLETIONS", async () => { calls++; }, async (request, reports) => {
       await assert.rejects(request(), /timeout is invalid/);
       assert.equal(calls, 0);
       assert.equal(reports[0].outcome, "FAILED");
+    }, undefined, { seconds });
+  }
+});
+
+test("явный срок до семи суток охватывает ответ модели и длительное ожидание первого фрагмента", async t => {
+  const deadlines = [];
+  const original = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", ms => {
+    if (ms === 5000) return original(ms);
+    deadlines.push(ms);
+    return new AbortController().signal;
+  });
+  let elapsed = 0;
+  t.mock.method(performance, "now", () => elapsed);
+  for (const seconds of [14401, 172800, 604800]) {
+    elapsed = 0;
+    await fixture("CHAT_COMPLETIONS", async (_url, init) => {
+      assert.equal(init.timeout, false);
+      assert.equal(init.signal.aborted, false);
+      assert.equal(deadlines.at(-1), seconds * 1000);
+      elapsed = seconds * 1000 - 1;
+      const body = 'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n';
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    }, async (request, reports) => {
+      const response = await request();
+      await response.text();
+      assert.equal(reports.length, 1);
+      assert.equal(reports[0].duration_ms, seconds * 1000 - 1);
+      assert.equal(reports[0].ttft_ms, seconds * 1000 - 1);
+      assert.equal(reports[0].completeness, "COMPLETE");
     }, undefined, { seconds });
   }
 });

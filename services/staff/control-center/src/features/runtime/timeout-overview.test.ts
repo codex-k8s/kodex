@@ -106,7 +106,7 @@ describe("Обзор таймаутов", () => {
       expect(row?.help).toContain("Действующее значение не передаётся");
     }
   });
-  it("показывает настройки версии отдельно от предела контроллера и отсеивает невозможный срок", () => {
+  it("показывает настройки версии отдельно от значения контроллера по умолчанию и отсеивает невозможный срок", () => {
     const snapshot = sample();
     Object.assign(snapshot.environment.currentVersion.policy.resources, {
       imagePreparationSeconds: 1600,
@@ -122,7 +122,7 @@ describe("Обзор таймаутов", () => {
     ).toContain("81 s · environment version");
     expect(
       rows.find((row) => row.source.includes("EXECUTION_TIMEOUT"))?.help,
-    ).toContain("smaller");
+    ).toContain("overrides the controller default");
     expect(
       rows.find((row) => row.source.includes("EXECUTION_TIMEOUT"))?.value,
     ).toContain("14,400 s · environment version");
@@ -212,7 +212,9 @@ describe("Поиск по таймаутам", () => {
           .filter((row) => row.setting === key);
         expect(selected.map((row) => row.value)).toEqual([
           new Intl.NumberFormat("en").format(seconds) +
-            " s · environment version",
+            (seconds === 604800
+              ? " s (7 d) · environment version"
+              : " s · environment version"),
         ]);
       }
     },
@@ -351,5 +353,31 @@ describe("Срок допуска холодного запуска", () => {
         i18n.global.locale.value = previous;
       }
     });
+  }
+});
+
+it("выбирает точные единицы для многодневной версии и не округляет неполные минуты", async () => {
+  const policy = defaultRuntimeEnvironmentPolicy();
+  Object.assign(policy.resources, {
+    turnSeconds: 259200,
+    imagePreparationSeconds: 3600,
+    modelRequestSeconds: 3599,
+  });
+  const app = createSSRApp(RuntimeEnvironmentPolicyFields, {
+    policy,
+    disabled: false,
+  });
+  app.use(i18n);
+  const html = await renderToString(app);
+  for (const [field, count, unit] of [
+    ["turnSeconds", 3, 86400],
+    ["imagePreparationSeconds", 1, 3600],
+    ["modelRequestSeconds", 3599, 1],
+  ]) {
+    const row = html
+      .split('name="runtime-timeout-' + field + '"')[1]
+      ?.split("</select>")[0];
+    expect(row?.split(">")[0]).toContain('value="' + count + '"');
+    expect(row).toContain('<option value="' + unit + '"');
   }
 });

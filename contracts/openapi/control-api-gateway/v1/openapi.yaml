@@ -15113,12 +15113,12 @@ components:
       properties:
         workspaceCommands: { $ref: "#/components/schemas/RuntimeWorkspaceCommands" }
         workspaceLimits: { $ref: "#/components/schemas/RuntimeWorkspaceLimits" }
-        imagePreparationSeconds: { type: integer, format: int64, minimum: 30, maximum: 1800 }
+        imagePreparationSeconds: { type: integer, format: int64, minimum: 30, maximum: 604800 }
         podStartupSeconds: { type: integer, format: int64, minimum: 10, maximum: 300 }
-        turnSeconds: { type: integer, format: int64, minimum: 60, maximum: 14400 }
+        turnSeconds: { type: integer, format: int64, minimum: 60, maximum: 604800 }
         imagePullSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
         workspaceInitSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
-        modelRequestSeconds: { type: integer, format: int64, minimum: 5, maximum: 14400 }
+        modelRequestSeconds: { type: integer, format: int64, minimum: 5, maximum: 604800 }
         toolSeconds: { type: integer, format: int64, minimum: 2, maximum: 60 }
         commandSeconds: { type: integer, format: int64, minimum: 1, maximum: 45 }
         stopSeconds: { type: integer, format: int64, minimum: 1, maximum: 10 }
@@ -15169,12 +15169,12 @@ components:
       properties:
         workspaceCommands: { $ref: "#/components/schemas/RuntimeWorkspaceCommands" }
         workspaceLimits: { $ref: "#/components/schemas/RuntimeWorkspaceLimits" }
-        imagePreparationSeconds: { type: integer, format: int64, minimum: 30, maximum: 1800 }
+        imagePreparationSeconds: { type: integer, format: int64, minimum: 30, maximum: 604800 }
         podStartupSeconds: { type: integer, format: int64, minimum: 10, maximum: 300 }
-        turnSeconds: { type: integer, format: int64, minimum: 60, maximum: 14400 }
+        turnSeconds: { type: integer, format: int64, minimum: 60, maximum: 604800 }
         imagePullSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
         workspaceInitSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
-        modelRequestSeconds: { type: integer, format: int64, minimum: 5, maximum: 14400 }
+        modelRequestSeconds: { type: integer, format: int64, minimum: 5, maximum: 604800 }
         toolSeconds: { type: integer, format: int64, minimum: 2, maximum: 60 }
         commandSeconds: { type: integer, format: int64, minimum: 1, maximum: 45 }
         stopSeconds: { type: integer, format: int64, minimum: 1, maximum: 10 }
@@ -19561,8 +19561,8 @@ components:
         completeness:
           { $ref: "#/components/schemas/ModelMeasurementCompleteness" }
         durationMs:
-          { type: integer, format: int64, minimum: 0, maximum: 86400000 }
-        ttftMs: { type: integer, format: int64, minimum: 0, maximum: 86400000 }
+          { type: integer, format: int64, minimum: 0, maximum: 604800000 }
+        ttftMs: { type: integer, format: int64, minimum: 0, maximum: 604800000 }
         usage: { $ref: "#/components/schemas/TokenUsage" }
     ModelMeasurementSource:
       type: string
@@ -19587,7 +19587,7 @@ components:
       properties:
         stage: { $ref: "#/components/schemas/RunStage" }
         deadlineAt: { $ref: "#/components/schemas/Timestamp" }
-        pausedSeconds: { type: integer, format: int32, minimum: 1, maximum: 1800 }
+        pausedSeconds: { type: integer, format: int32, minimum: 1, maximum: 604800 }
     RunEventExecution:
       type: object
       additionalProperties: false

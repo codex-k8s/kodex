@@ -863,6 +863,23 @@ async function persistDraft(attachReference: boolean): Promise<boolean> {
     !draftDirty.value
   )
     return false;
+  if (
+    validationErrors.value.some(
+      ({ message }) => message === "runtime.timeoutRangeError",
+    )
+  ) {
+    openSection("POLICY");
+    await nextTick();
+    if (disposed || activeSection.value !== "POLICY") return false;
+    const field = document
+      .getElementById(sectionPanelId("POLICY"))
+      ?.querySelector<HTMLInputElement>(
+        'input[name^="runtime-timeout-"][aria-invalid="true"]',
+      );
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: "center" });
+    return false;
+  }
   busy.value = true;
   problem.value = undefined;
   try {

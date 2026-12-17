@@ -465,9 +465,9 @@ func RuntimeNetworkPolicyName(leaseRef string) string {
 // ValidResourceTimeouts rejects explicit zeroes while preserving absent bounds for existing policies.
 // ValidResourceTimeouts отклоняет явные нули, сохраняя отсутствие ограничений в прежних политиках.
 func ValidResourceTimeouts(preparation, startup, turn *int64) bool {
-	return (preparation == nil || *preparation >= 30 && *preparation <= 1800) &&
+	return (preparation == nil || *preparation >= 30 && *preparation <= MaximumRuntimeStageSeconds) &&
 		(startup == nil || *startup >= 10 && *startup <= 300) &&
-		(turn == nil || *turn >= 60 && *turn <= 14400)
+		(turn == nil || *turn >= 60 && *turn <= MaximumRuntimeStageSeconds)
 }
 
 // validateRuntimeResources enforces fixed CPU, memory, and storage admission bounds with limits at least requests.

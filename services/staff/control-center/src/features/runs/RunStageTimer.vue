@@ -13,7 +13,11 @@ const deadline = computed(() =>
 const until = computed(() =>
   deadline.value === undefined
     ? undefined
-    : new Date(deadline.value).toLocaleTimeString(locale.value, {
+    : new Date(deadline.value).toLocaleString(locale.value, {
+        ...(new Date(now.value).toDateString() ===
+        new Date(deadline.value).toDateString()
+          ? {}
+          : { day: "numeric", month: "short" }),
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
@@ -47,7 +51,7 @@ onMounted(() => {
     <template v-if="timing.pausedSeconds !== undefined">
       <span>{{
         t("runs.stageTiming.paused", {
-          remaining: remainingTime(timing.pausedSeconds),
+          remaining: remainingTime(timing.pausedSeconds, locale),
         })
       }}</span>
     </template>
@@ -56,7 +60,9 @@ onMounted(() => {
         t("runs.stageTiming.until", { time: until })
       }}</time>
       <span>{{
-        t("runs.stageTiming.left", { remaining: remainingTime(left / 1000) })
+        t("runs.stageTiming.left", {
+          remaining: remainingTime(left / 1000, locale),
+        })
       }}</span>
     </template>
     <span v-else>{{ t("runs.stageTiming.confirming") }}</span>

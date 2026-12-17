@@ -29,7 +29,7 @@ import (
 type runtimeWorkClientStub struct {
 	controlplanev1.RuntimeWorkServiceClient
 	mu        sync.Mutex
-	requests  []*controlplanev1.CompleteExecutionRequest
+	requests  []*controlplanev1.CompleteExecutionManifest
 	progress  []string
 	deadlines []time.Time
 	complete  func(int) error
@@ -119,15 +119,15 @@ func (client *runtimeWorkClientStub) CompleteExecution(_ context.Context, _ ...g
 type failureCompletionStream struct {
 	grpc.ClientStream
 	client    *runtimeWorkClientStub
-	manifest  *controlplanev1.CompleteExecutionRequest
+	manifest  *controlplanev1.CompleteExecutionManifest
 	committed bool
 }
 
 // Send snapshots the manifest and rejects unexpected chunks and repeated frames.
 // Send сохраняет манифест и отвергает неожиданные части файлов и повторные кадры.
-func (stream *failureCompletionStream) Send(frame *controlplanev1.CompletionFrame) error {
+func (stream *failureCompletionStream) Send(frame *controlplanev1.CompleteExecutionRequest) error {
 	if manifest := frame.GetManifest(); stream.manifest == nil && manifest != nil && !manifest.Success && len(manifest.Artifacts) == 0 {
-		stream.manifest = proto.Clone(manifest).(*controlplanev1.CompleteExecutionRequest)
+		stream.manifest = proto.Clone(manifest).(*controlplanev1.CompleteExecutionManifest)
 		return nil
 	}
 	if stream.manifest == nil || stream.committed || !frame.GetCommit() {
@@ -736,5 +736,18 @@ func TestTrackStopsDeliveryOnReceiptConflict(t *testing.T) {
 	}
 	if strings.Count(logs.String(), failureCompletionConflict) != 1 || strings.Contains(logs.String(), "PRIVATE_") || strings.Contains(logs.String(), input.LeaseFence) {
 		t.Fatal("conflict diagnostic missing, repeated or unsafe")
+	}
+}
+
+// TestStandaloneTurnLimit checks explicit multi-day turns, short overrides and an omitted setting.
+// TestStandaloneTurnLimit проверяет многодневные ходы, короткие сроки и отсутствие настройки.
+func TestStandaloneTurnLimit(t *testing.T) {
+	if standaloneTurnLimit(time.Hour, nil) != time.Hour {
+		t.Fatal("lost installation default")
+	}
+	for _, seconds := range []int64{60, 3 * 86400, 7 * 86400} {
+		if standaloneTurnLimit(time.Hour, &seconds) != time.Duration(seconds)*time.Second {
+			t.Fatalf("environment timeout ignored: %d", seconds)
+		}
 	}
 }

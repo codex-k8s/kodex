@@ -27,7 +27,7 @@ func TestCompletionReader(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			offset := 0
 			reader := &completionReader{files: []runtimecontract.RunnerArtifact{file}}
-			reader.recv = func() (*cp.CompletionFrame, error) {
+			reader.recv = func() (*cp.CompleteExecutionRequest, error) {
 				if offset >= length {
 					if scenario == "cancelled" {
 						return nil, status.Error(codes.Canceled, "cancelled")
@@ -36,7 +36,7 @@ func TestCompletionReader(t *testing.T) {
 						return nil, io.EOF
 					}
 					offset++
-					return &cp.CompletionFrame{Part: &cp.CompletionFrame_Commit{Commit: scenario != "false"}}, nil
+					return &cp.CompleteExecutionRequest{Part: &cp.CompleteExecutionRequest_Commit{Commit: scenario != "false"}}, nil
 				}
 				part := &cp.CompletionChunk{Offset: int64(offset), Data: chunk[:min(len(chunk), length-offset)]}
 				if offset != 0 {
@@ -57,7 +57,7 @@ func TestCompletionReader(t *testing.T) {
 					}
 				}
 				offset += len(part.Data)
-				return &cp.CompletionFrame{Part: &cp.CompletionFrame_Chunk{Chunk: part}}, nil
+				return &cp.CompleteExecutionRequest{Part: &cp.CompleteExecutionRequest_Chunk{Chunk: part}}, nil
 			}
 			err := reader.WriteArtifact(0, io.Discard)
 			if err == nil {

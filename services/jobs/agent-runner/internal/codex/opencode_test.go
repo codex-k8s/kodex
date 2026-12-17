@@ -448,3 +448,41 @@ func TestCheckpointBudgetAfterCancellation(t *testing.T) {
 		cancel()
 	}
 }
+
+// TestOpenCodeModelRequestDeadline keeps the provider header and stream clocks in milliseconds
+// while preserving the independent tool ceiling and the defaults for an absent request limit.
+// TestOpenCodeModelRequestDeadline проверяет сроки заголовков и потока в миллисекундах,
+// независимый предел инструментов и прежнее поведение без срока запроса.
+func TestOpenCodeModelRequestDeadline(t *testing.T) {
+	input := openCodeInputFixture()
+	toolSeconds := int64(9)
+	input.EnvironmentPolicy.Resources.ToolSeconds = &toolSeconds
+	for _, seconds := range []int64{0, 5, 14401, 604800, 604801} {
+		if seconds != 0 {
+			input.EnvironmentPolicy.Resources.ModelRequestSeconds = &seconds
+		}
+		raw, err := OpenCodeConfiguration(input, "http://127.0.0.1:12345/mcp")
+		if seconds > 604800 {
+			if err == nil {
+				t.Fatal("excessive model request limit was accepted")
+			}
+			continue
+		}
+		var config map[string]any
+		if err != nil || json.Unmarshal(raw, &config) != nil {
+			t.Fatalf("cannot configure model request duration %d: %v", seconds, err)
+		}
+		settings := config["providers"].(map[string]any)[input.ModelProvider.ProviderID].(map[string]any)["settings"].(map[string]any)
+		for _, key := range []string{"headerTimeout", "chunkTimeout"} {
+			got, found := settings[key]
+			if seconds == 0 && found || seconds > 0 && got != float64(seconds*1000) {
+				t.Fatalf("unexpected %s for %d seconds", key, seconds)
+			}
+		}
+		servers := config["mcp"].(map[string]any)["servers"].(map[string]any)
+		timeout := servers["kodex"].(map[string]any)["timeout"].(map[string]any)
+		if timeout["execution"] != float64(toolSeconds*1000) {
+			t.Fatal("model request deadline changed tool execution limit")
+		}
+	}
+}

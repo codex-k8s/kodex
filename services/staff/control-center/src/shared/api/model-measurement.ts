@@ -30,7 +30,7 @@ export function validModelMeasurement(
   for (const duration of [value.durationMs, value.ttftMs])
     if (
       duration !== undefined &&
-      (!Number.isSafeInteger(duration) || duration < 0 || duration > 86400000)
+      (!Number.isSafeInteger(duration) || duration < 0 || duration > 604800000)
     )
       return false;
   if (

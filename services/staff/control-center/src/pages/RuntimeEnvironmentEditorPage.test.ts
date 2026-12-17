@@ -155,6 +155,7 @@ async function editor(localized = false) {
     loadImagePage(query: string): Promise<AsyncEntityOptionPage>;
     load(): Promise<void>;
     initialize(): Promise<void>;
+    save(): Promise<void>;
     validateDraft(): Promise<void>;
     publish(selected: string[]): Promise<void>;
     preparePublication(): Promise<void>;
@@ -247,6 +248,22 @@ it("показывает незаполненные обязательные п�
   expect(state.validationErrors.value.map(({ field }) => field)).toEqual([
     "description",
   ]);
+});
+
+it("при сохранении срока свыше недели возвращает фокус к полю без записи черновика", async () => {
+  route.params.environmentRef = "";
+  const state = await editor();
+  const focus = vi.fn();
+  vi.stubGlobal("document", {
+    getElementById: () => ({
+      querySelector: () => ({ focus, scrollIntoView: vi.fn() }),
+    }),
+  });
+  state.input.policy.resources.turnSeconds = 8 * 86400;
+  await state.save();
+  expect(state.activeSection.value).toBe("POLICY");
+  expect(focus).toHaveBeenCalledOnce();
+  expect(draftApi.createEnvironmentDraft).not.toHaveBeenCalled();
 });
 
 describe("ошибка страницы после повторного чтения", () => {
