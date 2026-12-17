@@ -114,7 +114,7 @@ async function setup(retainedComponent, builtComponent = "control-plane", config
     return { mediaType, digest: "sha256:" + digest, size: Buffer.byteLength(bytes) };
   };
   const component = retainedComponent ?? builtComponent, referenceTag = retainedComponent ? "local-" + "c".repeat(64) : "a".repeat(40);
-  const config = await document({ os: "linux", architecture: "amd64", config: { User: component === "internal-rpc-authority" ? "65532:65532" : "10001:10001",
+  const config = await document({ os: "linux", architecture: "amd64", config: { User: component === "role-image-builder" ? "1000:1000" : component === "internal-rpc-authority" ? "65532:65532" : "10001:10001",
     ...(retainedComponent ? { Cmd: ["/bin/sh"], Labels: { "org.opencontainers.image.revision": "a".repeat(40) } } :
       { Entrypoint: ["/usr/local/bin/" + component + (component === "internal-rpc-authority" ? "-verifier" : "")] }), ...configOverride } }, "application/vnd.oci.image.config.v1+json");
   const layer = await document("synthetic layer", "application/vnd.oci.image.layer.v1.tar");
@@ -127,8 +127,8 @@ async function setup(retainedComponent, builtComponent = "control-plane", config
   execFileSync("tar", ["-cf", archive, "-C", layout, ...files]); await chmod(archive, 0o600);
   const receipt = { schema: "kodex.stable-local-build/v1", component, sourceSHA: "a".repeat(40),
     contextSHA256: sha("synthetic git archive"), archiveSHA256: sha(await readFile(archive)), imageDigest: manifest.digest,
-    dockerfile: component === "backup-controller" ? "services/jobs/backup-controller/Dockerfile" : component === "interaction-gateway" ? "services/external/interaction-gateway/Dockerfile" : "services/internal/" + component + "/Dockerfile",
-    target: "", admission: "NOT_RUN", publication: "NOT_RUN", nodePull: "NOT_RUN" };
+    dockerfile: component === "role-image-builder" ? "services/jobs/role-image-builder/Dockerfile" : component === "backup-controller" ? "services/jobs/backup-controller/Dockerfile" : component === "interaction-gateway" ? "services/external/interaction-gateway/Dockerfile" : "services/internal/" + component + "/Dockerfile",
+    target: component === "role-image-builder" ? "runtime" : "", admission: "NOT_RUN", publication: "NOT_RUN", nodePull: "NOT_RUN" };
   if (!retainedComponent) await writeFile(join(directory, "receipt.json"), JSON.stringify(receipt), { mode: 0o600 });
   else {
     const name = component === "image-admission" ? "image-admission-controller" : "kodex-image-registry-promotion";
@@ -174,7 +174,7 @@ test("capability-free publication container reads private inputs only as their a
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-for (const component of ["control-plane", "backup-controller", "interaction-gateway"]) test(`real publication CLI and worker keep credentials private and readback never imports again: ${component}`, async () => {
+for (const component of ["control-plane", "backup-controller", "interaction-gateway", "role-image-builder"]) test(`real publication CLI and worker keep credentials private and readback never imports again: ${component}`, async () => {
   const { directory, run, plan } = await setup(undefined, component);
   try {
     const planned = plan(); assert.equal(planned.status, 0, planned.output);
